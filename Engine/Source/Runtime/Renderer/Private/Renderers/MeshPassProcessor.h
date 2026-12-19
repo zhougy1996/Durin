@@ -51,7 +51,7 @@ namespace Durin::RendererPrivate
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology;
 		FPrimitiveRenderParticipation Participation;
 		bool bSupportsGBuffer = true;
-		bool bReversedZ = false;
+
 	};
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
@@ -292,7 +292,7 @@ namespace Durin::RendererPrivate
 			RENDERER_API auto MatchesMaterial(const FMaterialRenderProxy* Proxy, const FRHIResource* Uniform) const -> bool;
 		};
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
-			uint32 MeshIndex, FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input = nullptr) const
+			uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FSelectedCommand;
 		RENDERER_API auto GetCommand(const FCachedMeshDrawCommandInfo& Source) const -> const FMeshDrawCommand*;
 		RENDERER_API auto FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
@@ -334,7 +334,7 @@ namespace Durin::RendererPrivate
 		auto ReleaseStateBucket(int32 Id) -> void;
 		auto GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*;
 		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
-			uint32 MeshIndex, FStaticMeshCommandVariant Variant) const -> const FEntry*;
+			uint32 MeshIndex, EMeshPipelinePass Pass, bool* Excluded = nullptr) const -> const FEntry*;
 		auto RemoveEntry(size_t Index) -> void;
 		std::vector<std::unique_ptr<FStateBucket>> StateBuckets;
 		std::vector<int32> FreeStateBucketIds;
@@ -429,7 +429,7 @@ namespace Durin::RendererPrivate
 		virtual auto GetFragmentShader(EMaterialBlendMode BlendMode) const -> FMeshPassFragmentShader = 0;
 		virtual auto DescribeMeshDraw(const FMeshPipelineState& State,
 			FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-			EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque, bool bReversedZ = false) const -> FMeshPipelineDescription = 0;
+			EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque) const -> FMeshPipelineDescription = 0;
 		virtual auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config,
 			const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> = 0;
 

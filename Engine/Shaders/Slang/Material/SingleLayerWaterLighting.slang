@@ -19,7 +19,7 @@ public struct FWaterBackground
 public float3 WaterViewForward(FWaterViewUniform view)
 {
     float3 perspectiveAxis = view.Projection[3].xyz;
-    float3 orthographicAxis = view.Projection[2].xyz * (view.DepthParameters.x == 0.0 ? -1.0 : 1.0);
+    float3 orthographicAxis = -view.Projection[2].xyz;
     return normalize(dot(perspectiveAxis, perspectiveAxis) > 1.0e-12 ? perspectiveAxis : orthographicAxis);
 }
 
@@ -70,7 +70,7 @@ public FWaterBackground SampleWaterBackground(
         }
         float deviceDepth = sceneDepth.Load(pixel);
         if (!isfinite(deviceDepth)) continue;
-        bool clear = deviceDepth == view.DepthParameters.x;
+        bool clear = deviceDepth == 0.0;
         float3 viewPosition;
         float tapDepth;
         if (ReconstructViewPositionAnalytic(view.Projection[0], view.Projection[1],

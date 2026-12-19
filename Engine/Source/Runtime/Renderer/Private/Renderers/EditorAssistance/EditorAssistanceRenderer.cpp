@@ -31,7 +31,6 @@ namespace Durin
 	{
 		FRequest Request;
 		Request.OutputFormat = OutputFormat;
-		Request.DepthConvention = View.DepthConvention;
 		Request.bEditorGrid = View.EditorGrid.bVisible;
 		Request.bSimpleElements = !View.SimpleElements.GetElements().empty()
 			|| !AdditionalElements.empty();

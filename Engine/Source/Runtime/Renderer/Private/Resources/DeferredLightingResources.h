@@ -16,7 +16,7 @@ namespace Durin
 		FVertexDeclarationRHIRef VolumeDeclaration;
 		FBufferRHIRef VolumeVertices, VolumeIndices;
 		FRasterizerStateRHIRef ExitRasterizer, EntryRasterizer;
-		FDepthStencilStateRHIRef NearOrEqual[2];
+		FDepthStencilStateRHIRef NearOrEqual;
 		static constexpr uint32 Sides = 16, Rings = 8, NumIndices = Sides * Rings * 6;
 
 		auto EnsureCommonResources() -> bool;

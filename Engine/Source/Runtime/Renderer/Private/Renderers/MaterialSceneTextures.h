@@ -29,15 +29,13 @@ namespace Durin
 		FVector4f DepthViewport{0};
 		FVector4f DepthTextureSize{0};
 		std::array<FVector4f, 4> ProjectionRows{};
-		FVector4f DepthParameters{0};
 	};
-	static_assert(sizeof(FMaterialSceneTextureUniform) == 144);
+	static_assert(sizeof(FMaterialSceneTextureUniform) == 128);
 	struct FMaterialSceneTextureInputs
 	{
 		std::optional<FScreenPassTexture> PostProcessInput0;
 		std::optional<FScreenPassTexture> SceneDepth;
 		std::array<FVector4f, 4> ProjectionRows{};
-		float ClearDepth = 1.f;
 	};
 	struct FMaterialSceneTexturePassParameters
 	{

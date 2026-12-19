@@ -42,8 +42,8 @@ submissions. Other viewports, captures, and retries in the same render frame do
 not age a view's history. Cloud history rejects a gap above 120 render frames or a backwards counter.
 
 After `FitViewToOutput`, Renderer begins a cloud-local candidate with fitted
-projection and view-projection matrices, viewport/output extents, depth
-convention, and scene identity. The history object compares this compatibility
+projection and view-projection matrices, viewport/output extents,
+and scene identity. The history object compares this compatibility
 metadata against its last publication. Reconstruction receives only the previous
 view-projection matrix and current output size, plus validity, render-frame age,
 discontinuities, and the cloud's successful reconstruction sequence.
@@ -93,7 +93,7 @@ test index mapping in each feedback slot. Each visibility range projects
 eligible bounds and reads immutable history. A zero stride marks an invalid
 projection. An unchanged camera can reuse projected bounds. Identical
 projection data can reuse an immutable GPU buffer across batches.
-After opaque GBuffer depth is available, the GPU reduces 16×16 tiles and tests
+After opaque GBuffer depth is available, the GPU stores the minimum depth per 16×16 tile and tests
 each expanded bound against all covered tiles. Each candidate gets one 32-bit
 result. The graph records this prefix before independent directional-shadow
 passes and requests early dispatch after the readback. Vulkan publishes
@@ -119,7 +119,7 @@ first 4096 eligible candidates in packed order receive tests for the next
 submission. A full ring skips production and retains in-flight copies.
 Only complete, successful GBuffer draws can enqueue a copy. Missing,
 failed or incompatible history leaves each candidate visible. Reuse requires matching
-projection, viewport, depth convention, scene, resource
+projection, viewport, scene, resource
 generation and the scene's occlusion revision. A view ignores previous results after more
 than eight seconds idle, a time reset, or a camera step exceeding 45 degrees on
 any view axis or 10,000 world units of translation. Smaller camera steps submit

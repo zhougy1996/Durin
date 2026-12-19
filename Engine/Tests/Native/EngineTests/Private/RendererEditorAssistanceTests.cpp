@@ -52,14 +52,12 @@ namespace Durin
 	{
 		FSceneView View;
 		View.EditorGrid.bVisible = true;
-		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 		const FRequest Request = FEditorAssistanceRenderer::AnalyzeRequest(
 			View, EPixelFormat::SBGRA8_UNORM);
 		EXPECT_TRUE(Request.bEditorGrid);
 		EXPECT_TRUE(Request.bSolidGizmos);
 		EXPECT_FALSE(Request.bSimpleElements);
-		EXPECT_EQ(Request.DepthConvention, ESceneDepthConvention::ReversedZ);
 		EXPECT_EQ(Request.OutputFormat, EPixelFormat::SBGRA8_UNORM);
 	}
 

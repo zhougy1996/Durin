@@ -4,7 +4,7 @@ Summary: Define the procedural editor grid's screen-space generation, camera-rel
 
 Modules: RenderCore, Renderer, LevelEditor, RHI
 
-Last reviewed: 2026-09-03
+Last reviewed: 2026-12-19
 
 ## Purpose and mental model
 
@@ -144,12 +144,11 @@ camera position back to the relative hit.
 The vertex shader forwards the shared fullscreen triangle's clip XY and emits
 it directly as `SV_Position`. It does not construct world-space grid vertices.
 
-For each covered pixel, the fragment shader unprojects the convention-selected
-near depth and device depth `0.5` through `ClipToRelativeWorld`, performs
+For each covered pixel, the fragment shader unprojects the near depth
+`1` and device depth `0.5` through `ClipToRelativeWorld`, performs
 homogeneous division, and forms a normalized ray. Any two depths define the
 same view ray; the middle sample avoids the large float magnitude and precision
-loss of a very long or infinite far endpoint. Main reversed-Z perspective views
-select near depth `1`.
+loss of a very long or infinite far endpoint.
 
 The CPU also transforms the relative horizontal plane into homogeneous clip
 space. The shader solves this plane equation at the pixel's NDC XY, then
@@ -237,8 +236,7 @@ coplanarity cannot rely on bit-identical depth because scene meshes obtain
 depth through vertex projection and raster interpolation, while the grid uses
 fragment plane evaluation. The grid therefore moves only its submitted D32
 value through a bounded window of 1024 representable float steps toward the
-camera. Reversed-Z increments the positive float depth value; forward-Z
-decrements it. For normalized positive floats this is approximately `1.2e-4`
+camera. Reversed-Z increments the positive float depth value. For normalized positive floats this is approximately `1.2e-4`
 relative depth.
 
 This bounded priority covers the numerical disagreement observed while a
@@ -282,7 +280,7 @@ Use the symptom to isolate the responsible stage:
 | --- | --- |
 | Lines fragment at large absolute coordinates but not near origin | Camera-relative matrices and decimal phase upload/indexing |
 | Entire distant region disappears | Fade distance, grazing fade, projected depth range, and far-plane saturation |
-| Only intersections with scene surfaces flicker | Coplanar depth separation, D32 format, and the submitted depth convention |
+| Only intersections with scene surfaces flicker | Coplanar depth separation, D32 format, and the reversed-Z comparison |
 | Scale changes as a sharp band | Derivatives occurring after LOD selection or broken decimal transition continuity |
 | Grid moves when the camera translates | Missing or incorrect per-spacing world phase |
 | Grid has a hard outer edge | Early hard discard or accidental finite geometry/scissor mismatch |

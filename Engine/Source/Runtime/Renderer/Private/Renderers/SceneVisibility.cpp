@@ -222,7 +222,7 @@ namespace Durin
 		{
 			FSceneViewVisibilityStatistics Counts;
 			std::vector<uint32> DynamicIndices;
-			std::vector<FStaticMeshReference> StaticReferences;
+			std::vector<uint32> StaticReferences;
 			std::vector<uint32> StaticIndices;
 			bool bReferencesReady = false;
 			bool bComplete = false;
@@ -268,12 +268,7 @@ namespace Durin
 			{
 				Fact.SelectLOD(Static->LODs, Force);
 				Range.StaticIndices.push_back(Index);
-				Output.FirstReference = static_cast<uint32>(Range.StaticReferences.size());
-				for (const auto& Section : Static->Sections)
-					if (Section.LOD == Fact.LOD->Selected)
-						for (uint32 Offset = 0; Offset < Section.Count; ++Offset)
-							Range.StaticReferences.push_back({Section.First + Offset, UINT64_MAX});
-				Output.NumReferences = static_cast<uint32>(Range.StaticReferences.size()) - Output.FirstReference;
+				if (Range.bReferencesReady) AppendStaticReferences(Range, Index);
 			}
 			else if (const auto* Parallel = dynamic_cast<const FParallelMeshBatchProvider*>(&Info.GetProxy()))
 			{
@@ -283,22 +278,22 @@ namespace Durin
 			else Range.DynamicIndices.push_back(Index);
 		}
 
+		void AppendStaticReferences(FRange& Range, uint32 Primitive)
+		{
+			auto& Output = Result->PrimitiveViewRelevanceMap[Primitive];
+			Output.FirstReference = static_cast<uint32>(Range.StaticReferences.size());
+			for (const auto& Section : Infos[Primitive]->GetStaticMeshes()->Sections)
+				if (Section.LOD == Output.ViewFact.LOD->Selected)
+					for (uint32 Offset = 0; Offset < Section.Count; ++Offset)
+						Range.StaticReferences.push_back(Section.First + Offset);
+			Output.NumReferences = static_cast<uint32>(Range.StaticReferences.size()) - Output.FirstReference;
+		}
+
 		void ResolveStaticReferences(size_t Index)
 		{
 			auto& Range = Ranges[Index];
 			if (!Range.bComplete) return;
-			for (const auto Primitive : Range.StaticIndices)
-			{
-				const auto& Output = Result->PrimitiveViewRelevanceMap[Primitive];
-				for (auto& Ref : std::span(Range.StaticReferences).subspan(Output.FirstReference, Output.NumReferences))
-				{
-					const auto Published = Infos[Primitive]->GetPublishedMeshRelevance(Ref.MeshIndex);
-					// Preserve definitive exclusions for the binding-aware lookup at admission.
-					Ref.CommandVariants = Published.CommandInfosMask;
-					for (auto Mask = Published.ExcludedPasses; Mask; Mask &= Mask - 1)
-						Ref.CommandVariants |= uint64{15} << (4 * std::countr_zero(Mask));
-				}
-			}
+			for (const auto Primitive : Range.StaticIndices) AppendStaticReferences(Range, Primitive);
 			Range.bReferencesReady = true;
 		}
 

@@ -39,7 +39,6 @@ namespace Durin
 			const FSceneView& RenderView,
 			FResolvedSceneResources& ResolvedSceneResources,
 			FSceneRenderTelemetry& Telemetry,
-			bool bHasModelData,
 			uint32 Width,
 			uint32 Height,
 			FRHIParallelRenderPassRef CompletePass,
@@ -55,7 +54,7 @@ namespace Durin
 			const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::GBuffer);
 			auto* Statistics = ResolvedView.GBufferPassStats;
 			if (Statistics) Statistics->DrawData.clear();
-			auto Publish = [&ResolvedView, &Telemetry, Statistics, Width, Height, bHasModelData](
+			auto Publish = [&ResolvedView, &Telemetry, Statistics, Width, Height](
 				RendererPrivate::FMeshDrawCommandPassResult Result) {
 				auto& O = ResolvedView.Observations;
 				if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O, ResolvedView.GBufferSourceFamilies);
@@ -68,7 +67,7 @@ namespace Durin
 				Telemetry.View.GBuffer.GPUCullingDirectDraws += O.GBufferLocalDirectSubmissions;
 				++Telemetry.View.GBuffer.GBufferEnabledViews;
 				Telemetry.View.GBuffer.GBufferAttachmentBytes =
-					GBufferContract::CalculateTargetBytes(Width, Height, bHasModelData);
+					GBufferContract::CalculateTargetBytes(Width, Height);
 				Telemetry.View.GBuffer.GBufferAttemptedDraws = O.GBufferAttemptedDraws;
 				Telemetry.View.GBuffer.GBufferSuccessfulDraws = O.GBufferSuccessfulDraws;
 				Telemetry.View.GBuffer.GBufferRejectedDraws = O.GBufferRejectedDraws;
@@ -98,7 +97,7 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
 
-	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextures
+	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FGBufferTextures
 	{
 		const auto [Width, Height] = Extent;
 		const auto Create = [&](const char* Name) {
@@ -108,8 +107,7 @@ namespace Durin
 		};
 		FGBufferTextures Textures{{Create("Scene.GBuffer.Material"),
 			Create("Scene.GBuffer.Normals"), Create("Scene.GBuffer.Surface")}};
-		if (Layout == EGBufferLayout::WithModelData)
-			Textures.ModelData = Create("Scene.GBuffer.ModelData");
+		Textures.ModelData = Create("Scene.GBuffer.ModelData");
 		return Textures;
 	}
 
@@ -157,7 +155,7 @@ namespace Durin
 		for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
 			Parameters->RenderTargets[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
 		Parameters->RenderTargets[3] = ColorBinding(Inputs.SceneTextures.Color, Inputs.bLoadSceneTextures);
-		if (GBuffer.ModelData) Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadModelData);
+		Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadColors);
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->View = Inputs.View.Settings.Mode.RenderMode == ERenderMode::Lit
@@ -168,7 +166,7 @@ namespace Durin
 		Raster.ColorClearValues.fill(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
 		const auto& Clear = Inputs.View.ClearColor;
 		Raster.ColorClearValues[3] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
-		Raster.DepthStencilClearValue = FClearValueBinding(Inputs.View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
+		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		auto Record = [&Resolved = Inputs.Resolved,
 				&Telemetry = Inputs.Telemetry,
 				&View = Inputs.View,
@@ -178,7 +176,6 @@ namespace Durin
 				const auto OverrideArgs = GetMeshDrawCommandOverrideArgs(PassParameters.InstanceCulling);
 				RecordGBuffer_RenderThread(
 					Commands, View, Resolved, Telemetry,
-					PassParameters.RenderTargets[4].Texture != nullptr,
 					Width, Height, std::move(CompletePass), OverrideArgs);
 			};
 		const bool bSplit = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(

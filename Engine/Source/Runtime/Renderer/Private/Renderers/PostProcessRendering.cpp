@@ -38,7 +38,6 @@ namespace Durin
 			Textures.SceneDepth = FScreenPassTexture{SceneColor.Depth, Textures.PostProcessInput0->ViewMin, Textures.PostProcessInput0->ViewSize};
 			const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
 			for (uint32 Row = 0; Row < 4; ++Row) Textures.ProjectionRows[Row] = Projection[Row];
-			Textures.ClearDepth = View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f;
 			auto Effect = Graph.AllocParameters<FMaterialEffectParameters>();
 			if (!TryFillMaterialSceneTextureParameters(Graph,
 				Prepared->ShaderMap->GetCompilationOutput().Entries[0], Textures, Effect->Scene))

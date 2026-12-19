@@ -282,7 +282,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
     auto Collect = [&](const auto& Input, auto& Items) {
         auto Result = CollectPSOPrecacheData(Input, Items);
         ++Collections;
-        EXPECT_EQ(Items.size(), Input.PrecachePSOParams.Participation.bRenderInMainPass ? 4u : 0u);
+        EXPECT_EQ(Items.size(), Input.PrecachePSOParams.Participation.bRenderInMainPass ? 2u : 0u);
         for (const auto& Item : Items) {
             EXPECT_FALSE(Item.bRequired);
             EXPECT_EQ(Item.GetType(), FPSOPrecacheData::EType::Graphics);
@@ -297,7 +297,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
     EXPECT_TRUE(Empty.GetProgress().bRequiredReady);
     EXPECT_EQ(Empty.GetProgress().Pipelines, 0u);
     EXPECT_EQ(HitProxy.GetProgress().State, EMaterialPSOPrecacheState::Ready) << HitProxy.GetDiagnostic();
-    EXPECT_EQ(HitProxy.GetProgress().Pipelines, 4u);
+    EXPECT_EQ(HitProxy.GetProgress().Pipelines, 2u);
     EXPECT_EQ(Collections, 2u);
     EnqueueRenderCommand("ReleaseOptionalHitProxy", [&](FRHICommandListImmediate&) { Manager.Close(); });
     FlushRenderingCommands();
@@ -381,10 +381,9 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             if (Scenario == 10) Case.Params.Participation = {false, false};
             if (Scenario == 11) {
                 Case.Config.Settings.bHybrid = Case.Config.Settings.bHitProxy = Case.Config.bSupportsWireframe = false;
-                Case.Params.bReversedZ = true;
             }
             if (Scenario == 12) Case.Config.Settings.bForward = false;
-            if (Scenario == 13) { Case.Params.bWireframe = Case.Config.bSupportsWireframe; Case.Params.bReversedZ = true; }
+            if (Scenario == 13) { Case.Params.bWireframe = Case.Config.bSupportsWireframe; Case.Params.bOrientationChanging = true; }
             if (Scenario == 14) Case.Params.bWireframe = Case.Config.bSupportsWireframe;
             Case.Initializers.emplace_back(); // Caller-owned prefix must survive collection.
             Cases.push_back(std::move(Case));
@@ -406,14 +405,13 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             if (Case.Scenario != 18) continue;
             auto Changed = Params;
             Changed.Material = DoubleSided->Material;
-            Changed.PrecachePSOParams.bReversedZ = !Case.Params.bReversedZ;
             FPSOPrecacheDataArray Current;
             ASSERT_TRUE(Case.Processor->CollectPSOInitializers(Changed, Current));
             ASSERT_EQ(Current.size() + 1, Case.Initializers.size());
             for (const auto& Data : Current) EXPECT_EQ(Data.GetGraphicsInitializer().RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
             EXPECT_EQ(std::ranges::count_if(Current, [&](const auto& Data) {
                 return Data.bRequired && Data.GetGraphicsInitializer().DepthStencilState->GetInitializer().CompareOp
-                    == (Changed.PrecachePSOParams.bReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::Less);
+                    == ERHIDepthCompareOp::GreaterOrEqual;
             }), 2);
             Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&LimitedFactories[0]->GetType());
             FPSOPrecacheDataArray NewFactory;
@@ -453,9 +451,9 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             ASSERT_FALSE(Case.Initializers.front().IsValid());
             if (!Applicable) { EXPECT_EQ(Case.Initializers.size(), 1u); continue; }
             ASSERT_GT(Case.Initializers.size(), 1u);
-            size_t ExpectedInitializers = Case.Pass == EMeshPipelinePass::ShadowDepth ? 2u
-                : Case.Pass == EMeshPipelinePass::HitProxy ? 4u : Case.Config.bSupportsWireframe ? 8u : 4u;
-            if (Case.Pass == EMeshPipelinePass::GBuffer && Shading != EMaterialShadingModel::ClearCoat) ExpectedInitializers *= 2;
+            const bool SupportsWireframe = Case.Config.bSupportsWireframe && Case.Pass != EMeshPipelinePass::ShadowDepth
+                && Case.Pass != EMeshPipelinePass::HitProxy;
+            const size_t ExpectedInitializers = SupportsWireframe ? 4u : 2u;
             EXPECT_EQ(Case.Initializers.size() - 1, ExpectedInitializers);
             EXPECT_EQ(std::ranges::count_if(Case.Initializers, [](const auto& Data) { return Data.IsValid() && Data.bRequired; }),
                 Case.Pass == EMeshPipelinePass::HitProxy ? 0 : 2);
@@ -465,13 +463,12 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 if (Case.Pass == EMeshPipelinePass::ShadowDepth) EXPECT_TRUE(Case.Initializers[Index].bRequired);
                 if (Case.Pass == EMeshPipelinePass::HitProxy) EXPECT_FALSE(Case.Initializers[Index].bRequired);
             }
-            for (uint8 Bits = 0; Bits < 8; ++Bits) {
-                const FMeshPipelineRasterOptions Raster{(Bits & 4) != 0, (Bits & 1) != 0,
-                    Case.Params.bOrientationChanging, (Bits & 2) != 0};
+            for (uint8 Bits = 0; Bits < 4; ++Bits) {
+                const FMeshPipelineRasterOptions Raster{(Bits & 2) != 0, (Bits & 1) != 0,
+                    Case.Params.bOrientationChanging};
                 if (Raster.bWireframe && !Case.Config.bSupportsWireframe) continue;
                 auto State = MakeMeshPipelineState(Identity, Raster);
-                State.bGBufferModelData = Case.Pass == EMeshPipelinePass::GBuffer && Shading == EMaterialShadingModel::ClearCoat;
-                const auto Draw = Case.Processor->DescribeMeshDraw(State, Case.Params.Topology, Blend, Raster.bReversedZ);
+                const auto Draw = Case.Processor->DescribeMeshDraw(State, Case.Params.Topology, Blend);
                 auto Matches = [&](const FPSOPrecacheData& Data) {
                     const auto& PSO = Data.GetGraphicsInitializer();
                     return Data.IsValid() && PSO.PrimitiveTopology == Draw.Topology && PSO.RenderTargetLayout == Draw.RenderTargets
@@ -479,7 +476,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 };
                 EXPECT_TRUE(std::ranges::any_of(Case.Initializers, Matches));
                 const bool Required = Case.Pass == EMeshPipelinePass::ShadowDepth || (Case.Pass != EMeshPipelinePass::HitProxy
-                    && Raster.bWireframe == Case.Params.bWireframe && Raster.bReversedZ == Case.Params.bReversedZ);
+                    && Raster.bWireframe == Case.Params.bWireframe);
                 if (Required) EXPECT_TRUE(std::ranges::any_of(Case.Initializers, [&](const auto& Data) { return Data.bRequired && Matches(Data); }));
             }
         }

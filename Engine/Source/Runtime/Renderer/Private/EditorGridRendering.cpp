@@ -70,7 +70,7 @@ namespace Durin::EditorGridRendering
 		OutUniform.ClipToRelativeWorld = ClipToRelativeWorld;
 		OutUniform.GridPlane = {
 			static_cast<float>(RelativeGridHeight), 0.0f,
-			View.DepthConvention == ESceneDepthConvention::ReversedZ ? 1.0f : 0.0f,
+			0.0f,
 			0.0f};
 		OutUniform.ViewPositionFadeDistance = FVector4f(FVector3f(View.ViewLocation), FadeDistance);
 		for (int32 Exponent = MinimumGridExponent;

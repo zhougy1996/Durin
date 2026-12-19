@@ -27,7 +27,7 @@ namespace Durin::RendererPrivate
 	{
 		FXxHash64 FactoryKey, LayoutKey;
 		uint32 VertexFactoryPass = 0;
-		FStaticMeshCommandVariant Variant;
+		EMeshPipelinePass Pass = EMeshPipelinePass::Forward;
 		auto operator==(const FMeshDrawSelection&) const -> bool = default;
 	};
 	struct FMeshDrawPipelineKey
@@ -45,11 +45,11 @@ namespace Durin::RendererPrivate
 		FMeshPassShaderBindings() = default;
 		FMeshPassShaderBindings(const FMeshPassShaders& Shaders, FMeshDrawPipelineKey InKey)
 			: MaterialShaders(Shaders.MaterialShaders), Key(std::move(InKey)) {}
-		RENDERER_API explicit FMeshPassShaderBindings(FStaticMeshCommandVariant Variant,
+		RENDERER_API explicit FMeshPassShaderBindings(EMeshPipelinePass Pass,
 			FGraphicsMinimalPipelineStateInitializer State = {}, const FMeshPassShaders& InShaders = {});
 		auto GetState() const -> const FGraphicsMinimalPipelineStateInitializer& { return *Key.PipelineId; }
 		explicit operator bool() const { return bool(Key.PipelineId); }
-		auto GetPass() const -> EMeshPipelinePass { return Key.Selection.Variant.Pass; }
+		auto GetPass() const -> EMeshPipelinePass { return Key.Selection.Pass; }
 
 		auto GetPipelineId() const -> const FGraphicsMinimalPipelineStateId& { return Key.PipelineId; }
 		auto GetDrawKey() const -> const FMeshDrawPipelineKey& { return Key; }

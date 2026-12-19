@@ -1120,6 +1120,10 @@ namespace Durin
 		GreaterOrEqual,
 		Always,
 		Count,
+		DepthNear = Greater,
+		DepthNearOrEqual = GreaterOrEqual,
+		DepthFarther = Less,
+		DepthFartherOrEqual = LessOrEqual,
 	};
 
 	enum class ERHIStencilOp : uint8

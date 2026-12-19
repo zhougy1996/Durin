@@ -126,8 +126,7 @@ namespace Durin
 			Viewport = FVector4f(Source.ViewMin.x, Source.ViewMin.y, Source.ViewSize.x, Source.ViewSize.y);
 			Size = FVector4f(Desc->Extent.x, Desc->Extent.y, 1.f / Desc->Extent.x, 1.f / Desc->Extent.y);
 		}
-		if (Required[1] && (!std::isfinite(Inputs.ClearDepth) || (Inputs.ClearDepth != 0.f && Inputs.ClearDepth != 1.f)
-			|| !std::ranges::all_of(Inputs.ProjectionRows, [](const auto& V) { return std::isfinite(V.x) && std::isfinite(V.y) && std::isfinite(V.z) && std::isfinite(V.w); })))
+		if (Required[1] && !std::ranges::all_of(Inputs.ProjectionRows, [](const auto& V) { return std::isfinite(V.x) && std::isfinite(V.y) && std::isfinite(V.z) && std::isfinite(V.w); }))
 			return false;
 		if (Required[1])
 		{
@@ -137,7 +136,6 @@ namespace Durin
 				return false;
 		}
 		Uniform.ProjectionRows = Inputs.ProjectionRows;
-		Uniform.DepthParameters.x = Inputs.ClearDepth;
 		const auto& Input0 = *Inputs.PostProcessInput0;
 		Parameters.PostProcessInput0 = Graph.CreateSRV(Input0.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1});
 		if (Required[1]) Parameters.SceneDepth = Graph.CreateSRV(Inputs.SceneDepth->Texture, {ERHITextureAspect::Depth, 0, 1, 0, 1});

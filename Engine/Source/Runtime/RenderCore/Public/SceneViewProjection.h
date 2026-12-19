@@ -17,14 +17,6 @@ namespace Durin::SceneViewProjection
 	inline constexpr double DefaultViewRenderDistance = 200000.0;
 	inline constexpr double MaximumFarPlaneSafetyMargin = 10000.0;
 	inline constexpr double MaximumPerspectiveFarClip = 10000000.0;
-	inline auto GetNearDeviceDepth(ESceneDepthConvention DepthConvention) -> double
-	{
-		return DepthConvention == ESceneDepthConvention::ReversedZ ? 1.0 : 0.0;
-	}
-	inline auto GetFarDeviceDepth(ESceneDepthConvention DepthConvention) -> double
-	{
-		return 1.0 - GetNearDeviceDepth(DepthConvention);
-	}
 	inline auto GetFarPlaneSafetyMargin(double FarClip) -> double
 	{
 		return std::min(MaximumFarPlaneSafetyMargin,
@@ -71,7 +63,7 @@ namespace Durin::SceneViewProjection
 	// Builds the engine's x-forward Vulkan perspective matrix after bounded validation.
 	RENDERCORE_API auto BuildPerspectiveProjection(double FieldOfViewDegrees,
 		double AspectRatio, double NearClip, double FarClip,
-		ESceneDepthConvention DepthConvention, FMatrix& OutProjection) -> bool;
+		FMatrix& OutProjection) -> bool;
 	RENDERCORE_API auto IsValidPerspectiveClipRange(double NearClip,
 		double FarClip) -> bool;
 	RENDERCORE_API auto ProjectWorldToViewport(const FSceneView& View, const FVector3& WorldPosition, FVector2f& OutPosition) -> bool;

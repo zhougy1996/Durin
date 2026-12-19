@@ -23,7 +23,6 @@ namespace Durin
 		OutputExtentChange = 1 << 4,
 		ViewportRectChange = 1 << 5,
 		ProjectionChange = 1 << 6,
-		DepthConventionChange = 1 << 7,
 		InactiveGapExpiry = 1 << 8,
 		DeviceInvalidation = 1 << 9,
 		ManualInvalidation = 1 << 10,
@@ -65,8 +64,6 @@ namespace Durin
 		FSceneViewRect ViewRect;
 		uint32 OutputWidth = 0;
 		uint32 OutputHeight = 0;
-		ESceneDepthConvention DepthConvention =
-			ESceneDepthConvention::ForwardZ;
 		const FScene* Scene = nullptr;
 	};
 

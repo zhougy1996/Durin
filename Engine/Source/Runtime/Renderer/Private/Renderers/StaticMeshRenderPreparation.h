@@ -70,17 +70,16 @@ namespace Durin
 		std::shared_ptr<const FVertexFactoryInputBinding> Binding;
 		std::shared_ptr<const RendererPrivate::FMeshVertexFactoryImplementation> Factory;
 		bool bFactoryCompatible = false;
-		std::vector<FStaticMeshSectionFact> Elements;
+		FStaticMeshSectionFact Element;
 	};
 	struct FStaticMeshPassSections
 	{
 		std::shared_ptr<const FStaticMeshSectionFacts> Facts;
-		std::vector<std::shared_ptr<const FMeshDrawDescription>> Commands;
+		std::shared_ptr<const FMeshDrawDescription> Command;
 	};
 	struct FResolvedStaticMeshSection
 	{
 		std::shared_ptr<const FMeshDrawDescription> Command;
-		uint32 MaterialUniformIndex = 0;
 		bool bTemplateReused = false;
 		bool bMaterialUnavailable = false;
 	};
@@ -90,10 +89,10 @@ namespace Durin
 		FRHIUniformBufferRange PrimitiveUniform;
 		FPrimitiveSceneTransform Transform;
 		std::vector<FResolvedStaticMeshSection> Elements;
-		std::shared_ptr<const std::vector<FResolvedStaticMeshSection>> StaticElements;
+		FResolvedStaticMeshSection StaticElement;
 		auto GetElement(size_t Index) const -> const FResolvedStaticMeshSection&
 		{
-			return StaticElements ? (*StaticElements)[Index] : Elements[Index];
+			return Elements.empty() ? StaticElement : Elements[Index];
 		}
 	};
 	struct FStaticMeshBatchList;
@@ -142,7 +141,6 @@ namespace Durin
 		{
 			std::shared_ptr<const FStaticBatchSnapshot> Snapshot;
 			ERasterMode RasterMode{};
-			ESceneDepthConvention DepthConvention{};
 			std::shared_ptr<const FStaticMeshSectionFacts> ShadowFacts;
 			std::shared_ptr<const FResolvedStaticMeshBatch> ResolvedShadow;
 		};
@@ -158,16 +156,13 @@ namespace Durin
 			std::vector<FStaticBatchEntry> Batches;
 			std::unordered_map<const FPrimitiveSceneInfo*, FStaticPrimitive> Primitives;
 		} StaticCollection;
-		// Frame-local uniform indices never enter the persistent Section tables.
-		struct FResolvedSections
-		{
-			std::shared_ptr<const FStaticMeshPassSections> Owner;
-			std::shared_ptr<const std::vector<FResolvedStaticMeshSection>> Elements;
-		};
-		std::unordered_map<const FStaticMeshPassSections*, FResolvedSections> ResolvedSections;
 		FMeshBatchValidationCache Admission;
+	};
+
+	// Assigned once in final draw order, including mixed retained and frame-built draws.
+	struct FMeshMaterialGroups
+	{
 		std::unordered_map<const FMaterialRenderProxy*, uint32> MaterialIndices;
-		size_t MaterialBuilds = 0;
 
 		RENDERER_API auto ResolveMaterial(const FMaterialRenderProxy* Proxy) -> std::optional<uint32>;
 	};
@@ -297,7 +292,6 @@ namespace Durin
 	struct FPreparedStaticMeshDraw
 	{
 		std::shared_ptr<const FMeshDrawDescription> Command;
-		uint64 CommandVariants = UINT64_MAX;
 		FVisibleMeshDrawSortKey SortKey;
 		std::optional<std::array<float, 3>> RasterBias;
 		uint32 ResolvedIndex = 0;
@@ -313,7 +307,6 @@ namespace Durin
 	struct FPreparedStaticMeshView
 	{
 		// Frozen from visible sections before resource admission can withhold draws.
-		EGBufferLayout GBufferLayout = EGBufferLayout::Default;
 		uint64 RenderFrame = GRenderFrameCounterRenderThread;
 		struct FMaterialUniformGroup
 		{
@@ -496,13 +489,24 @@ namespace Durin
 		using FElementFacts = FStaticMeshSectionFact;
 		struct FBatch
 		{
-			std::variant<FStaticMeshPreparationCache::FAdmittedBatch, FMeshBatch> Source;
-			uint64 CommandVariants = UINT64_MAX;
+			// The primitive owns the immutable mesh list. Only the live proxy values
+			// and a reference to the matching pass description cross the task boundary.
+			struct FRetainedReceiver
+			{
+				const FMeshBatch* Mesh;
+				FResolvedStaticMeshSection Section;
+				FRHIUniformBufferRange PrimitiveUniform;
+				FPrimitiveSceneTransform Transform;
+				FPrimitiveCustomData CustomPrimitiveData;
+				FPrimitiveCustomData CustomInstanceData;
+			};
+			std::variant<FStaticMeshPreparationCache::FAdmittedBatch, FMeshBatch, FRetainedReceiver> Source;
 			uint32 StaticMeshIndex = INDEX_NONE_U32;
 			// Views can request different LODs and select the same admitted fallback.
 			uint32 RequestedLOD = 0;
 			auto GetBatch() const -> const FMeshBatch&
 			{
+				if (auto* Receiver = std::get_if<FRetainedReceiver>(&Source)) return *Receiver->Mesh;
 				if (auto* Dynamic = std::get_if<FMeshBatch>(&Source)) return *Dynamic;
 				return std::get<FStaticMeshPreparationCache::FAdmittedBatch>(Source).Snapshot->Batch;
 			}
@@ -513,9 +517,18 @@ namespace Durin
 			bool bSplineChangesOrientation = false;
 			std::vector<FElementFacts> Elements;
 			std::shared_ptr<const FStaticMeshSectionFacts> StaticFacts;
+			auto GetElement(size_t Index) const -> FMeshBatchElementView
+			{
+				const auto* Receiver = std::get_if<FRetainedReceiver>(&Source);
+				if (!Receiver) return GetBatch().GetElement(Index);
+				const auto& Mesh = *Receiver->Mesh;
+				const auto& Element = Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex];
+				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices, Element.InstanceStreams,
+					Receiver->Section.Command->MaterialRenderProxy.GetReference(), Element.LocalBounds, Element.MaterialSlotIndex};
+			}
 			auto GetElementFacts(size_t Index) const -> const FElementFacts&
 			{
-				return StaticFacts ? StaticFacts->Elements[Index] : Elements[Index];
+				return StaticFacts ? StaticFacts->Element : Elements[Index];
 			}
 		};
 		struct FPrimitive
@@ -570,7 +583,6 @@ namespace Durin
 			return Primitive.FirstSharedShadowBatch == SIZE_MAX ? Primitive.Batches[BatchIndex]
 				: *SharedShadowBatches[Primitive.FirstSharedShadowBatch + BatchIndex];
 		}
-		size_t MaterialCount = 0;
 	};
 
 	RENDERER_API auto ResolveCollectedStaticMeshView_RenderThread(

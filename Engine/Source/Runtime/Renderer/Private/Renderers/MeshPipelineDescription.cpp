@@ -13,7 +13,7 @@ namespace Durin::RendererPrivate
 		Result.Rasterizer.CullMode = Material.bTwoSided || Options.bOrientationChanging ? ERHICullMode::None : ERHICullMode::Back;
 		Result.Rasterizer.FrontFace = Options.bReverseCulling ? ERHIFrontFace::CounterClockwise : ERHIFrontFace::Clockwise;
 		Result.Depth.bEnableTest = true;
-		Result.Depth.CompareOp = Options.bReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::Less;
+		Result.Depth.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual;
 		const bool Translucent = Material.BlendMode == EMaterialBlendMode::Translucent;
 		Result.Depth.bEnableWrite = Material.DepthWritePolicy == EMaterialDepthWritePolicy::Enabled
 			|| (Material.DepthWritePolicy == EMaterialDepthWritePolicy::Automatic && !Translucent);
@@ -38,9 +38,9 @@ namespace Durin::RendererPrivate
 
 	auto DescribeMeshPipeline(EMeshPipelinePass Pass, const FMeshPipelineState& State,
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-		EMaterialBlendMode BlendMode, bool bReversedZ) -> FMeshPipelineDescription
+		EMaterialBlendMode BlendMode) -> FMeshPipelineDescription
 	{
-		return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass).DescribeMeshDraw(State, Topology, BlendMode, bReversedZ);
+		return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass).DescribeMeshDraw(State, Topology, BlendMode);
 	}
 
 	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer

@@ -257,9 +257,9 @@ namespace Durin
 			FMatrix Projection(0.0);
 			Projection[1][0] = YScale / AspectRatio;
 			Projection[2][1] = -YScale;
-			Projection[0][2] = FarClip / (FarClip - NearClip);
+			Projection[0][2] = -NearClip / (FarClip - NearClip);
 			Projection[3][2] =
-				-NearClip * FarClip / (FarClip - NearClip);
+				NearClip * FarClip / (FarClip - NearClip);
 			Projection[0][3] = 1.0;
 			return Projection;
 		}
@@ -273,8 +273,8 @@ namespace Durin
 			FMatrix Projection(0.0);
 			Projection[1][0] = 1.0 / HalfWidth;
 			Projection[2][1] = -1.0 / HalfHeight;
-			Projection[0][2] = 1.0 / (FarClip - NearClip);
-			Projection[3][2] = -NearClip / (FarClip - NearClip);
+			Projection[0][2] = -1.0 / (FarClip - NearClip);
+			Projection[3][2] = FarClip / (FarClip - NearClip);
 			Projection[3][3] = 1.0;
 			return Projection;
 		}
@@ -288,8 +288,8 @@ namespace Durin
 				Projection * FVector4(NearClip, 0.0, 0.0, 1.0);
 			const FVector4 FarPoint =
 				Projection * FVector4(FarClip, 0.0, 0.0, 1.0);
-			EXPECT_NEAR(NearPoint.z / NearPoint.w, 0.0, 1.0e-12);
-			EXPECT_NEAR(FarPoint.z / FarPoint.w, 1.0, 1.0e-12);
+			EXPECT_NEAR(NearPoint.z / NearPoint.w, 1.0, 1.0e-12);
+			EXPECT_NEAR(FarPoint.z / FarPoint.w, 0.0, 1.0e-12);
 		}
 	} // namespace
 
@@ -356,7 +356,7 @@ namespace Durin
 		FMatrix Perspective;
 		ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
 			FieldOfViewDegrees, AspectRatio, NearClip, FarClip,
-			ESceneDepthConvention::ReversedZ, Perspective));
+			Perspective));
 		const std::array PerspectivePoints{
 			FVector3f{0.1f, 0.0f, 0.0f},
 			FVector3f{1.0f, 0.25f, -0.1f},
@@ -375,9 +375,6 @@ namespace Durin
 		constexpr float HalfHeight = 100000.0f;
 		FMatrix Orthographic = MakeOrthographicProjection(
 			HalfWidth, HalfHeight, NearClip, FarClip);
-		Orthographic[0][2] = -Orthographic[0][2];
-		Orthographic[3][2] =
-			500000.0 / (500000.0 - 0.1);
 		const std::array OrthographicPoints{
 			FVector3f{0.1f, 0.0f, 0.0f},
 			FVector3f{1000.0f, 700.0f, 300.0f},
@@ -482,15 +479,8 @@ namespace Durin
 		View.ViewMatrix[3] = FVector4(-20.0, 10.0, -30.0, 1.0);
 		const FVector3 Near(110.0, 25.0, 30.0);
 		const FVector3 Far(10.0, 30.0, 30.0);
-		for (const auto Convention : {ESceneDepthConvention::ForwardZ, ESceneDepthConvention::ReversedZ})
 		{
-			View.DepthConvention = Convention;
 			View.ProjectionMatrix = MakeOrthographicProjection(100.0, 100.0, 0.1, 1000.0);
-			if (Convention == ESceneDepthConvention::ReversedZ)
-			{
-				View.ProjectionMatrix[0][2] *= -1.0;
-				View.ProjectionMatrix[3][2] = 1000.0 / (1000.0 - 0.1);
-			}
 			EXPECT_DOUBLE_EQ(ComputeTranslucentSortDepth(View, Near), 5.0);
 			EXPECT_DOUBLE_EQ(ComputeTranslucentSortDepth(View, Far), 10.0);
 			EXPECT_DOUBLE_EQ(ComputeTranslucentSortDepth(View, Near + FVector3(200.0, 0.0, 50.0)), 5.0);
@@ -513,7 +503,6 @@ namespace Durin
 		Collected->Primitives.resize(1);
 		auto Inputs = std::make_shared<FStaticMeshPreparationInputs>();
 		Inputs->Collected = Collected;
-		Inputs->MaterialCount = 1;
 		FStaticMeshPreparationChunk Chunk;
 		Chunk.Inputs = Inputs;
 		Chunk.PrimitiveCount = 1;
@@ -582,7 +571,7 @@ namespace Durin
 		EXPECT_EQ(TallResult.ViewRect.Height, 600u);
 	}
 
-	TEST(FRendererSceneViewTests, ProjectionGoldensUseForwardXAndOrdinaryZeroToOneDepth)
+	TEST(FRendererSceneViewTests, ProjectionGoldensUseForwardXAndReversedDepth)
 	{
 		const FMatrix Perspective =
 			MakePerspectiveProjection(90.0, 2.0, 1.0, 11.0);
@@ -608,18 +597,12 @@ namespace Durin
 	TEST(FRendererSceneViewTests,
 		FiniteReversedZProjectionMatchesFrozenDepthOracle)
 	{
-		EXPECT_EQ(SceneViewProjection::GetNearDeviceDepth(
-			ESceneDepthConvention::ForwardZ), 0.0);
-		EXPECT_EQ(SceneViewProjection::GetFarDeviceDepth(
-			ESceneDepthConvention::ForwardZ), 1.0);
-		EXPECT_EQ(SceneViewProjection::GetNearDeviceDepth(
-			ESceneDepthConvention::ReversedZ), 1.0);
-		EXPECT_EQ(SceneViewProjection::GetFarDeviceDepth(
-			ESceneDepthConvention::ReversedZ), 0.0);
+		EXPECT_EQ(SceneDepthNear, 1.f);
+		EXPECT_EQ(SceneDepthFar, 0.f);
 		FMatrix Projection;
 		ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
 			90.0, 2.0, 1.0, 1001.0,
-			ESceneDepthConvention::ReversedZ, Projection));
+			Projection));
 		auto DepthAt = [&Projection](double Distance) {
 			const FVector4 Clip = Projection
 				* FVector4(Distance, 0.0, 0.0, 1.0);
@@ -630,10 +613,10 @@ namespace Durin
 		EXPECT_GT(DepthAt(500.0), DepthAt(900.0));
 		EXPECT_FALSE(SceneViewProjection::BuildPerspectiveProjection(
 			90.0, 2.0, 0.0, 1001.0,
-			ESceneDepthConvention::ReversedZ, Projection));
+			Projection));
 		EXPECT_FALSE(SceneViewProjection::BuildPerspectiveProjection(
 			90.0, 2.0, 1001.0, 1001.0,
-			ESceneDepthConvention::ReversedZ, Projection));
+			Projection));
 	}
 
 	TEST(FRendererSceneViewTests,
@@ -642,9 +625,8 @@ namespace Durin
 		FSceneView View;
 		ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
 			75.0, 16.0 / 9.0, 0.1, 500000.0,
-			ESceneDepthConvention::ReversedZ, View.ProjectionMatrix));
+			View.ProjectionMatrix));
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		View.ViewRect.Width = 1920;
 		View.ViewRect.Height = 1080;
 		FDirectionalLightSceneData Light;
@@ -670,8 +652,6 @@ namespace Durin
 				const auto& Cascade = Shadow.Cascades[CascadeIndex];
 				EXPECT_TRUE(Cascade.bEnabled);
 				EXPECT_EQ(Cascade.CasterView.MaterialTimeSeconds, View.MaterialTimeSeconds);
-				EXPECT_EQ(Cascade.CasterView.DepthConvention,
-					ESceneDepthConvention::ForwardZ);
 				EXPECT_GT(Cascade.FarDepth, Cascade.NearDepth);
 			}
 		}
@@ -1288,13 +1268,11 @@ namespace Durin
 			EXPECT_EQ(Actual.Status, Expected.Status);
 			EXPECT_EQ(Actual.NormalizedScreenSize, Expected.NormalizedScreenSize);
 		};
-		for (auto Depth : {ESceneDepthConvention::ForwardZ, ESceneDepthConvention::ReversedZ})
 		{
-			View.DepthConvention = Depth;
 			for (double Offset : {-1.0e-12, 0.0, 1.0e-12})
 			{
 				const double Near = PlaneTouchRelativeEpsilon + Offset;
-				const double Z = Depth == ESceneDepthConvention::ForwardZ ? Near : 1.0 - Near;
+				const double Z = 1.0 - Near;
 				Check(FBox({-1.0, -1.0, Z}, {1.0, 1.0, Z}));
 			}
 		}

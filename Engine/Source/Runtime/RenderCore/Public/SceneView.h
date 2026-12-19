@@ -49,12 +49,9 @@ namespace Durin
 		Count,
 	};
 
-	// Defines how normalized device depth maps the validated view clip interval.
-	enum class ESceneDepthConvention : uint8
-	{
-		ForwardZ,
-		ReversedZ
-	};
+	// Scene projections use reversed Z. Shadow maps own their depth convention.
+	inline constexpr float SceneDepthNear = 1.0f;
+	inline constexpr float SceneDepthFar = 0.0f;
 
 	// Development-only directional-shadow evidence selected per submitted view.
 	enum class EDirectionalShadowDiagnosticMode : uint8
@@ -323,7 +320,6 @@ namespace Durin
 		FVector3 ViewLocation{0.0};
 		uint8 ViewLightingChannelMask = 1;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		ESceneDepthConvention DepthConvention = ESceneDepthConvention::ForwardZ;
 		double NearClipDistance = 0.1;
 		double FarClipDistance = 500000.0;
 		// Horizontal radial distance policy; the transition ends before the projection far plane.

@@ -473,7 +473,7 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			ASSERT_NE(Durin::GDynamicRHI, nullptr);
 			const auto* Capabilities = Durin::GDynamicRHI->RHIGetCapabilities();
 			ASSERT_NE(Capabilities, nullptr);
-			EXPECT_EQ(Capabilities->MaxColorAttachments, 4u);
+			EXPECT_EQ(Capabilities->MaxColorAttachments, Durin::MaxSimultaneousRenderTargets);
 			EXPECT_TRUE(Capabilities->bSupportsIndirectDraw);
 			EXPECT_TRUE(Capabilities->bSupportsIndirectDispatch);
 			const auto& Queues = Durin::GDynamicRHI->RHIGetQueueCapabilities();
@@ -684,10 +684,10 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				"fragment uint2 idsMain() { return uint2(0x12345678u, 0x9abcdef0u); }\n"
 				"fragment float4 blendMain() { return float4(1, 0, 0, 0.5); }\n"
 				"struct MRTOutput { float4 a [[color(0)]]; float4 b [[color(1)]]; "
-				"float4 c [[color(2)]]; float4 d [[color(3)]]; };\n"
+				"float4 c [[color(2)]]; float4 d [[color(3)]]; float4 e [[color(4)]]; };\n"
 				"fragment MRTOutput mrtMain() { MRTOutput o; "
 				"o.a=float4(1,0,0,1); o.b=float4(0,1,0,1); "
-				"o.c=float4(0,0,1,1); o.d=float4(1,0,0,1); return o; }\n"
+				"o.c=float4(0,0,1,1); o.d=float4(1,0,0,1); o.e=float4(1,1,0,1); return o; }\n"
 				"kernel void writeArgs(device uint* args [[buffer(0)]]) { "
 				"args[0]=3; args[1]=1; args[2]=1; args[3]=0; args[4]=0; }\n";
 			Durin::FByteBuffer Code;
@@ -1135,6 +1135,8 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				Commands, TextureDesc);
 			auto ThirdTextureResult = Durin::GDynamicRHI->RHICreateTexture(
 				Commands, TextureDesc);
+			auto CustomData = Durin::GDynamicRHI->RHICreateTexture(Commands, TextureDesc);
+			ASSERT_TRUE(CustomData);
 			auto EmissiveDesc = TextureDesc;
 			EmissiveDesc.Format = Durin::EPixelFormat::R11G11B10_FLOAT;
 			auto EmissiveResult = Durin::GDynamicRHI->RHICreateTexture(
@@ -1154,8 +1156,8 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			auto Emissive = std::move(EmissiveResult);
 			auto GBufferDepth = std::move(GBufferDepthResult);
 			auto MrtPass = Pass;
-			MrtPass.RenderTargetLayout.NumColorRenderTargets = 4;
-			for (uint32_t Index = 1; Index < 4; ++Index)
+			MrtPass.RenderTargetLayout.NumColorRenderTargets = 5;
+			for (uint32_t Index = 1; Index < MrtPass.RenderTargetLayout.NumColorRenderTargets; ++Index)
 				MrtPass.RenderTargetLayout.ColorAttachments[Index] =
 					MrtPass.RenderTargetLayout.ColorAttachments[0];
 			MrtPass.RenderTargetLayout.ColorAttachments[3].RenderTarget.Format =
@@ -1163,6 +1165,8 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			MrtPass.ColorRenderTargets[1] = SecondTexture.GetReference();
 			MrtPass.ColorRenderTargets[2] = ThirdTexture.GetReference();
 			MrtPass.ColorRenderTargets[3] = Emissive.GetReference();
+			MrtPass.ColorRenderTargets[4] = CustomData.GetReference();
+			MrtPass.ColorClearValues[4] = Durin::FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
 			MrtPass.ColorClearValues[1] = Durin::FClearValueBinding(0.0f, 0.0f, 1.0f, 1.0f);
 			MrtPass.ColorClearValues[2] = Durin::FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
 			MrtPass.ColorClearValues[3] = Durin::FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
@@ -1183,7 +1187,7 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				MrtInitializer.DepthStencilState = Durin::RHICreateDepthStencilState(StateDesc);
 			}
 			auto MrtPipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
-				"MetalFourColorTargets", MrtInitializer);
+				"MetalFiveColorTargets", MrtInitializer);
 			ASSERT_TRUE(MrtPipeline);
 			const auto MrtSignal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
@@ -1191,8 +1195,9 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				Durin::FRHITransitionInfo::Whole(MrtPass.ColorRenderTargets[1], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
 				Durin::FRHITransitionInfo::Whole(MrtPass.ColorRenderTargets[2], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
 				Durin::FRHITransitionInfo::Whole(MrtPass.ColorRenderTargets[3], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
+				Durin::FRHITransitionInfo::Whole(MrtPass.ColorRenderTargets[4], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
 				Durin::FRHITransitionInfo::Whole(MrtPass.DepthStencilRenderTarget, Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
-			Commands.BeginRenderPass(MrtPass, "MetalFourColorTargets");
+			Commands.BeginRenderPass(MrtPass, "MetalFiveColorTargets");
 			Commands.SetGraphicsPipelineState(*MrtPipeline);
 			Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
 			Commands.Draw({.VertexCount = 3});
@@ -1203,7 +1208,7 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(
 				MrtSignal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
 			for (auto* Target : {Texture.GetReference(), SecondTexture.GetReference(),
-				ThirdTexture.GetReference()})
+				ThirdTexture.GetReference(), CustomData.GetReference()})
 			{
 				Pixels.clear();
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
@@ -1213,7 +1218,7 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				const bool bThird = Target == ThirdTexture.GetReference();
 				for (size_t Index = 0; Index < Pixels.size(); Index += 4)
 				{
-					EXPECT_EQ(Pixels[Index], bFirst ? std::byte{255} : std::byte{0});
+					EXPECT_EQ(Pixels[Index], (bFirst || Target == CustomData.GetReference()) ? std::byte{255} : std::byte{0});
 					EXPECT_EQ(Pixels[Index + 1], (!bFirst && !bThird)
 						? std::byte{255} : std::byte{0});
 					EXPECT_EQ(Pixels[Index + 2], bThird ? std::byte{255} : std::byte{0});

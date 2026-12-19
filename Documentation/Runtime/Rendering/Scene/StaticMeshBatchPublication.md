@@ -16,7 +16,8 @@ traverse it concurrently with read-only view collection. For each enabled pass r
 `CachedMeshCommands`, the scene calls the processor’s `AddMeshBatch` with the
 submitted batch, all local elements, the proxy and the batch’s list index. The
 processor checks batch usage, material and vertex factory support before building
-its pipeline variants. Several commands or no commands can result from one call.
+one command per eligible mesh and pass. Scene depth is always reversed-Z.
+A mesh eligible for Forward, GBuffer and ShadowDepth occupies three slots.
 The batch list groups consecutive sections of each LOD into ranges.
 A view visits every matching range in submission order, including repeated
 runs of one LOD. Each section retains its geometry segment and factory
@@ -29,7 +30,7 @@ A prepared static draw carries its index in the submitted list. The primitive
 retains that list while the view uses it. At command selection, the scene info
 checks that the list is still current, then indexes `StaticMeshRelevances` by
 that mesh index. A bit in `CommandInfosMask` identifies each published
-variant. The mesh's `CommandInfosBase` plus the number of lower set bits
+pass. The mesh's `CommandInfosBase` plus the number of lower set bits
 addresses one slot in the primitive's contiguous `StaticMeshCommandInfos`.
 That slot indexes scene storage. The prefix layout is independent of
 pass traversal order. A single-command insertion shifts following bases.
@@ -108,7 +109,7 @@ for each receiver/shadow view and preserves unavailable-LOD fallback.
 
 ## Stable Section preparation
 
-For ordinary StaticMesh with the exact `FStaticMeshBatchBinding` local factory,
+For factories that opt into `SupportsCachingMeshDrawCommands`,
 `FMeshDrawDescriptionCache` retains two immutable renderer-owned tables. One
 stores binding compatibility and capabilities per submitted batch.
 Receiver preparation checks Forward and GBuffer independently. A GBuffer-only
@@ -122,14 +123,14 @@ command-description lookups. Dynamic providers, render instances, derived
 bindings and custom vertex factories retain the existing preparation path.
 
 The table identity includes the immutable `FStaticMeshBatchInputs` owner and
-pass policy: Full/Shadow preparation, raster mode, depth convention and mirrored
+pass policy: Full/Shadow preparation, raster mode and mirrored
 winding. Each input owner identifies its geometry, binding, segment and material representation. LOD selection and readiness checks still run for each view;
 tables contain no requested/selected LOD indices or visibility decisions.
 
 | Dependency/change | Section preparation response |
 | --- | --- |
 | Material publication, slot replacement, fallback selection, geometry or LOD-policy/readiness replacement | New immutable input owner selects new tables; older captured tables remain immutable |
-| Raster mode, depth convention or determinant sign | Select a distinct policy table |
+| Raster mode or determinant sign | Select a distinct policy table |
 | Transform within the same winding, bounds, custom data, view matrices or shadow bias | Reuse stable tables; rebuild current instance/view overlay |
 | Missing factory registration or unavailable binding | Do not retain a negative capability result; retry normal preparation |
 | Material binding requires renderer-selected fallback | Keep the result frame-local; do not persist the fallback-dependent Section table |
@@ -140,9 +141,17 @@ keys cannot be replaced. A future replaceable factory or scene-dependent shader
 permutation must add its revision to the table dependencies or invalidate the
 tables; it cannot silently reuse this contract.
 
-Current material-uniform indices are resolved once per table per preparation
-command and shared among that command's views. They never enter persistent
-tables. Batch admission still validates current instance data and transforms.
+Each published static mesh references exactly one geometry segment. Its
+factory facts and pass description are scalar entries. For solid receivers,
+collection checks the selected LOD, current material inputs, geometry,
+binding, winding, bounds, custom values and transform. A matching entry uses
+the retained mesh directly. The view owns its publication and snapshots the
+current instance values. No batch recapture or resolved section array is
+needed. Missing descriptions, unsupported factories and wireframe use normal
+admission. Mixed views consume resolved batches in miss order.
+
+After sorting, each view assigns material groups by proxy identity in final
+draw order. No group index enters a persistent table or a primitive snapshot.
 Only translucent sections compute a per-view sort center and depth.
 View-dependent sorting, primitive IDs, final resource bindings and per-cascade
 bias remain downstream. No scene/proxy pointer escapes into a table or job.
@@ -155,22 +164,23 @@ not an implementation of UE's complete AddToScene command cache or shadow pass.
 ## Command-local Section resources
 
 The scene owns published commands. Receiver and cascade preparation select
-the current primitive's submitted mesh and pass variant before requesting
+the current primitive's submitted mesh and pass before requesting
 shaders or a pipeline layout. Eligible local StaticMesh draws use the exact
-published geometry record and binding. Derived bindings and view-only
-providers keep frame-local preparation. Water depth and shading select
-independently. GBuffer waits for the view's final attachment count.
+published geometry record and binding. The static draw interface records
+eligibility for single-element meshes whose factory guarantees view-independent
+inputs. Local opts in. Spline and unregistered factories use frame builds.
+View-only providers stay frame-local. Water depth and shading select
+independently. The [GBuffer layout](../Pipeline/GBuffer.md) is fixed for the device.
 
 The renderer resolves material uniform groups before borrowing commands.
 A single slot read identifies a direct command or its shared state bucket.
-Pass, view depth direction and GBuffer model data determine the
-slot. Shadow depth, sky and water shading have fixed depth behavior. Water
-depth keeps separate directions. Wireframe receivers take the frame path.
+Only the pass selects the slot. Water depth and shading have independent
+slots. Wireframe receivers take the frame path.
 Publication validates the pipeline, factory and declaration. Selection
 checks the live list and input without reconstructing the pass description.
 A matching publication can exclude a pass explicitly through `ExcludedPasses`
 when a batch has no material use or the installed material is irrelevant.
-A rejected pass contributes no command. An absent variant alone cannot
+A rejected pass contributes no command. A missing pass bit alone cannot
 prove exclusion. A missing or incompatible publication still permits a
 frame build after ordinary pass admission. Invalidation clears both
 the negative decisions and the command indices.

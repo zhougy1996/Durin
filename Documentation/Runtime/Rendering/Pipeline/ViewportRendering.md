@@ -60,7 +60,7 @@ deferred route, including translucency, follow their existing pass contracts.
 The family allocates one HDR scene-color texture and one depth texture at the
 output extent. Forward and GBuffer passes load these attachments and draw in
 the view's fitted rectangle. The family clears both attachments once and draws
-rectangle clears for views with a different background color or depth convention.
+rectangle clears for views with a different background color.
 The family submits every deferred view's GBuffer base pass before the first
 view's deferred lighting pass. After all views finish scene color, each view's
 final post-process pass samples its rectangle and writes directly to the
@@ -467,13 +467,12 @@ The Level Editor camera preview uses this auxiliary path. Selecting an actor wit
 
 Camera aspect ratios support viewport-driven framing, common fixed presets, and a custom numeric ratio. Fixed ratios produce a centered content rectangle inside a mismatched output target. Each view clears its assigned `UnconstrainedViewRect`, including any bars. Projection, scene drawing and scissor setup use the fitted `ViewRect` in target pixels.
 
-Perspective scene views use the shared finite-far reversed-Z projection
-builder. `FSceneView` carries the depth convention and validated near/far
+Scene cameras use reversed-Z for both perspective and orthographic projections.
+The shared perspective builder uses a finite far plane. `FSceneView` carries validated near/far
 distances explicitly. Reversed-Z scene depth clears to `0`; opaque and masked
 geometry plus depth-tested editor assistance use `GreaterOrEqual`. Viewport
-ray construction selects clip endpoints from the explicit convention, and
-CPU frustum/projected-size code does not infer the convention from matrix
-coefficients. Directional-shadow caster views remain explicitly forward-Z,
+rays and CPU visibility tests use the same fixed near (1) and far (0)
+endpoints. Directional-shadow caster views remain explicitly forward-Z,
 clear to `1`, and compare with `Less`, so shadow bias and comparison sampling
 are isolated from the main-scene migration.
 

@@ -261,7 +261,7 @@ namespace Durin
 		const bool bValid = SceneViewProjection::BuildPerspectiveProjection(
 			ProjectionSettings.FieldOfViewDegrees, AspectRatio,
 			ProjectionSettings.NearClip, ProjectionSettings.FarClip,
-			ESceneDepthConvention::ReversedZ, Projection);
+			Projection);
 		check(bValid);
 		return Projection;
 	}

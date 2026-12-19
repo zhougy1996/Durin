@@ -210,10 +210,8 @@ namespace Durin::LevelEditor
 		const float AspectRatio = Height > 0 ? static_cast<float>(Width) / static_cast<float>(Height) : 1.0f;
 		OutView.ViewMatrix = CameraTransform.GetViewMatrix();
 		if (!SceneViewProjection::BuildPerspectiveProjection(FieldOfViewDegrees,
-			AspectRatio, NearClip, FarClip, ESceneDepthConvention::ReversedZ,
-			OutView.ProjectionMatrix)) return false;
+			AspectRatio, NearClip, FarClip, OutView.ProjectionMatrix)) return false;
 		OutView.ViewLocation = CameraTransform.GetLocation();
-		OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
 		OutView.NearClipDistance = NearClip;
 		OutView.FarClipDistance = FarClip;
 		OutView.ViewFadeStart = ViewFadeStart;

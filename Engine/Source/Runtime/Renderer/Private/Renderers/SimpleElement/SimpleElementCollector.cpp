@@ -64,12 +64,9 @@ namespace Durin
 			return Result;
 		}
 
-		auto ApplyDepthBias(FVector4 Position, float DepthBias,
-			ESceneDepthConvention Convention) -> FVector4
+		auto ApplyDepthBias(FVector4 Position, float DepthBias) -> FVector4
 		{
-			const double Direction = Convention == ESceneDepthConvention::ReversedZ
-				? 1.0 : -1.0;
-			Position.z += Direction * static_cast<double>(DepthBias) * Position.w;
+			Position.z += static_cast<double>(DepthBias) * Position.w;
 			return Position;
 		}
 
@@ -91,7 +88,6 @@ namespace Durin
 					: ESimpleElementShaderClass::Untextured,
 				.BlendMode = Element.BlendMode,
 				.DepthPriorityGroup = Element.DepthPriorityGroup,
-				.DepthConvention = View.DepthConvention,
 			};
 			if (Element.Type == ESimpleElementType::Sprite)
 				Key.Texture = std::get<FSimpleElementSprite>(Element.Value).Texture;
@@ -114,10 +110,10 @@ namespace Durin
 		{
 			const FVector4 OriginalStart = ApplyDepthBias(
 				View.ViewProjectionMatrix * FVector4(Line.Start, 1.0),
-				Line.Style.DepthBias, View.DepthConvention);
+				Line.Style.DepthBias);
 			const FVector4 OriginalEnd = ApplyDepthBias(
 				View.ViewProjectionMatrix * FVector4(Line.End, 1.0),
-				Line.Style.DepthBias, View.DepthConvention);
+				Line.Style.DepthBias);
 			const std::optional<FClippedSegment> Clipped =
 				ClipSegment(OriginalStart, OriginalEnd);
 			if (!Clipped)
@@ -169,7 +165,7 @@ namespace Durin
 		{
 			const FVector4 Clip = ApplyDepthBias(
 				View.ViewProjectionMatrix * FVector4(Position, 1.0),
-				DepthBias, View.DepthConvention);
+				DepthBias);
 			if (!IsFinite(Clip) || Clip.w <= ClipEpsilon || Clip.z < 0.0)
 				return false;
 			const double HalfNdcX = static_cast<double>(SizePixels.x)

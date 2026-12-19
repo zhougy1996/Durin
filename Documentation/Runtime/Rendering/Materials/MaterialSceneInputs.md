@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-19
 
 ## Authoring and Compilation
 
@@ -58,8 +58,7 @@ the scene-input adapter adds no second Y flip.
 
 Depth reconstruction uses the actual point-sampled texel center in the depth
 viewport, rather than an unclamped/interpolated ray. Projection rows support
-NormalZ and ReversedZ, including oblique projections. The declared clear value
-is 0 or 1. Clear depth within `1e-7`, nonfinite depth or failed reconstruction
+reversed-Z, including oblique projections. The clear value is zero. Clear depth within `1e-7`, nonfinite depth or failed reconstruction
 produces view depth 0 and validity 0. Positive view depth is the magnitude of
 the reconstructed view Z. Projection rows must be finite and nonsingular.
 

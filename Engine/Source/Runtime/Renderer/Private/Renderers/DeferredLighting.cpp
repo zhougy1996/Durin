@@ -118,10 +118,10 @@ namespace Durin::DeferredLighting
 	}
 
 	static void SetVolumeState(FGraphicsPipelineStateInitializer& Pipeline, const FDeferredLightingResources& Resources,
-		const FDepthStencilStateRHIRef& ExitDepth, bool bEntry, bool bReversed)
+		const FDepthStencilStateRHIRef& ExitDepth, bool bEntry)
 	{
 		Pipeline.RasterizerState = bEntry ? Resources.EntryRasterizer : Resources.ExitRasterizer;
-		Pipeline.DepthStencilState = bEntry ? Resources.NearOrEqual[bReversed] : ExitDepth;
+		Pipeline.DepthStencilState = bEntry ? Resources.NearOrEqual : ExitDepth;
 	}
 
 	auto PrepareResources(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
@@ -395,7 +395,6 @@ namespace Durin::DeferredLighting
 		const auto& Map = GetGlobalShaderMap();
 		const auto VolumeVS = Map.GetShader<FLightVolumeVS>();
 		const auto VolumePS = Map.GetShader<FLightVolumePS>();
-		const bool Reversed = View.DepthConvention == ESceneDepthConvention::ReversedZ;
 
 		struct FLightDraw { FRHIUniformBufferRange Uniform; bool bEntry; };
 		std::vector<FLightDraw> LightDraws;
@@ -404,7 +403,7 @@ namespace Durin::DeferredLighting
 		// A reflected camera reverses the winding of the exit surface.
 		const double Winding = glm::dot(glm::cross(Row(0), Row(1)), Row(3)) > 0 ? -1.0 : 1.0;
 		const bool Perspective = glm::dot(Row(3), Row(3)) > 1e-12;
-		const FVector3 NearNormal = Reversed ? Row(3) - Row(2) : Row(2);
+		const FVector3 NearNormal = Row(3) - Row(2);
 		const double NearNormalLength = glm::length(NearNormal);
 		LightDraws.reserve(View.NumStandardDeferredLights());
 		for (const auto& SortedLight : View.GetStandardDeferredLights(SortedLightSet))
@@ -440,7 +439,7 @@ namespace Durin::DeferredLighting
 			const FVector3 BoundsCenter = View.TranslateWorldPosition(FVector3(Sphere));
 			const double PaddedRadius = 1.05 * Sphere.w;
 			const double Guard = PaddedRadius + 2.0 * View.NearClipDistance;
-			const double NearDistance = (Reversed ? Center.w - Center.z : Center.z) + glm::dot(NearNormal, BoundsCenter - Position);
+			const double NearDistance = (Center.w - Center.z) + glm::dot(NearNormal, BoundsCenter - Position);
 			const bool Entry = Perspective && glm::dot(BoundsCenter, BoundsCenter) > Guard * Guard
 				&& NearDistance > PaddedRadius * NearNormalLength;
 			// Keep the exit surface for near-plane intersections and orthographic views.
@@ -450,7 +449,7 @@ namespace Durin::DeferredLighting
 		}
 
 		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredLightVolumes"), Parameters,
-			[VolumeVS, VolumePS, &Resources, Reversed, LightDraws = std::move(LightDraws),
+			[VolumeVS, VolumePS, &Resources, LightDraws = std::move(LightDraws),
 			 Rect = View.ViewRect, &Timing = View.Observation.SceneColorTiming](FRHICommandListImmediate& Cmd,
 				const FDeferredLightVolumePassParameters& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
@@ -466,7 +465,7 @@ namespace Durin::DeferredLighting
 				{
 					if (BoundEntry != Volume.bEntry)
 					{
-						SetVolumeState(Pipeline, Resources, ExitDepth, Volume.bEntry, Reversed);
+						SetVolumeState(Pipeline, Resources, ExitDepth, Volume.bEntry);
 						SetGraphicsPipelineState(Cmd, Pipeline, "DeferredLocalLight");
 						BoundEntry = Volume.bEntry;
 					}

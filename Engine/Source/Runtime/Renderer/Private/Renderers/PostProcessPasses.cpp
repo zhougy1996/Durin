@@ -200,7 +200,7 @@ namespace Durin::PostProcess
 	{
 		const auto& First = Views.front();
 		const auto DifferentClear = [&First](const FViewInfo& Entry) {
-			return Entry.ClearColor != First.ClearColor || Entry.DepthConvention != First.DepthConvention;
+			return Entry.ClearColor != First.ClearColor;
 		};
 		// A single attachment clear covers the usual case. Mixed clear values need
 		// a rectangle draw only for the views whose background or depth differs.
@@ -223,7 +223,7 @@ namespace Durin::PostProcess
 		P->RenderTargets.DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(First.ClearColor.r, First.ClearColor.g, First.ClearColor.b, First.ClearColor.a);
-		Raster.DepthStencilClearValue = FClearValueBinding(First.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
+		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ClearFamily"), P, [&FullscreenGeometry, Views, DifferentClear, bDrawRects, Pipeline, Fragment]
 			(FRHICommandListImmediate& Cmd) {
 			if (!bDrawRects) return;
@@ -235,7 +235,7 @@ namespace Durin::PostProcess
 				if (!DifferentClear(Entry)) continue;
 				RendererPrivate::SetViewportAndScissor(Cmd, Entry.UnconstrainedViewRect);
 				const std::array<FVector4f, 2> Values{FVector4f(Entry.ClearColor),
-					FVector4f(Entry.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f)};
+					FVector4f(SceneDepthFar)};
 				FSceneRectClearShader::FParameters Params;
 				Params.RectClear = Cmd.CreateUniformBufferRange(Values.data(), sizeof(Values));
 				SetShaderParameters(Cmd, Fragment, Params);

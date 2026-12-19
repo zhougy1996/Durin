@@ -18,7 +18,7 @@ The direct migration supersedes the original consumer switch gate. Stage 2
 now borrows finalized scene commands after uniform preparation. Stage 3 uses the
 same path for directional cascades. The former comparison modes and
 command-local section cache have been removed. The Stage 2 follow-up uses
-a variant mask and ranked indices to skip pipeline description construction
+a pass mask and ranked indices to skip pipeline description construction
 on hits. Receivers and cascades now collect material requests while
 computing relevance. Earlier switches and packet descriptions document historical
 experiments only.
@@ -26,20 +26,24 @@ experiments only.
 The [P1 producer](Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
 publishes LOD section ranges, GPUScene demand, explicit pass exclusions
 and a compact command array per primitive. P3 supplies pass inputs.
-P4 selects mesh indices and command variants during relevance. Preserve
+P4 selects mesh indices during relevance. P5 ranks variants in scene storage
+by mesh pass. Preserve
 the [split-view case](UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
 when measuring the remaining per-view capture and binding costs.
 The late lookup below describes the intermediate implementation.
 
 Source review at `3384ede11` found water depth and shading recording from
-prepared mesh passes. The old selection trace and comparison switches
-are gone. [Shadow preparation](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
-owns the shared-caster proof. Keep the receiver fast path open while
-StaticMeshRenderPreparation.cpp still collects and resolves view inputs
-and the warm-hit counters have yet to establish the bypass.
+prepared mesh passes. The comparison switches are gone. A smaller selection
+trace remains. [Shadow preparation](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+owns the shared-caster proof. Stage 2 receiver implementation and Win64
+qualification are complete. One platform check remains open for Metal MRT
+readback on macOS. The next implementation work is Stage 3.
 
-Stage 0's quiet GPU baseline and remaining parity, failure recovery
-and image checks stay open. The original water demo Debug editor capture
+Stages 0 and 1 are complete. See the [Release baseline and budgets](#release-baseline-and-budgets),
+[UE comparison](#ue-58-contract-comparison) and [selection evidence](#stage-1-validation).
+Stage 2 now uses a fixed five-target GBuffer and reversed-Z scene depth.
+Each eligible mesh publishes at most one command per pass. The Metal headless test
+still needs a macOS run. Stage 4 retains the water-specific image and update checks. The original water demo Debug editor capture
 `2.tracy` (SHA-256
 `08429DA159A953E52332B28F08BF337A7E641DB18B07BE898557E2A7D1766236`)
 has no GPU zones. Use the new work counts to assess redundant preparation
@@ -69,14 +73,13 @@ Keep Durin's existing scene storage, processor registrations and pass owners.
 | Reference | Durin decision |
 | --- | --- |
 | `PrimitiveSceneInfo.cpp` and `RendererScene.cpp` | Publish registered static pass commands on scene updates. Invalidate affected sources before slot reuse. |
-| `StaticMeshBatch.cpp` and `SceneVisibility.cpp` | Give `FStaticMeshBatchRelevance` a variant-aware equivalent of `GetStaticMeshCommandInfoIndex`. Use the responsibility of `FDrawCommandRelevancePacket::AddCommandsForMesh` to separate retained selections from frame builds. |
+| `StaticMeshBatch.cpp` and `SceneVisibility.cpp` | Give `FStaticMeshBatchRelevance` a pass-indexed equivalent of `GetStaticMeshCommandInfoIndex`. Use the responsibility of `FDrawCommandRelevancePacket::AddCommandsForMesh` to separate retained selections from frame builds. |
 | `ShadowSetup.cpp` | Share selection with the equivalent of `FProjectedShadowInfo::AddCachedMeshDrawCommandsForPass`. Keep caster admission, LOD, instance ranges and bias per cascade. |
 | `SingleLayerWaterRendering.cpp` | Select eligible depth and shading commands independently. Supply current scene textures through pass parameters and resolve binding locations before recording. |
 
 The logical plan carries only frame-local source and selection facts. Use the
-current submitted list identity, mesh index and variant (pass, view depth direction
-and GBuffer model data). Defer GBuffer selection until the view layout is
-known. Resolve the selection against the owning primitive before borrowing a
+current submitted list identity, mesh index and pass. Resolve the selection
+against the owning primitive before borrowing a
 command. Keep independent source metadata even when state buckets are shared.
 Preserve the [cache read phase](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
 before compaction through recording. Complete permitted cache writes before
@@ -89,7 +92,7 @@ in scene commands.
 
 Use `FStaticMeshBatchRelevance::CommandInfosMask` and its packed command indices.
 Select by source handle, current list identity, submitted mesh index and
-`FStaticMeshCommandVariant`. Carry the candidate's existing source info
+`EMeshPipelinePass`. Carry the candidate's existing source info
 identity in frame-local resolution storage. A numeric slot alone is unsafe.
 Keep the logical plan free of resource owners. No second index table is needed.
 
@@ -107,7 +110,7 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | Observation | Resource check and interactive draw |
 | --- | --- |
 | Processor rejects this pass | Omit only the rejected pass. Determine this from relevance independently of slot presence. |
-| Eligible matching slot | Validate the source and current resources. Honor the existing preparation handle and native PSO completion before reporting ready. |
+| Eligible matching slot | Validate the source and current resources. Warmup submits the same draw as interactive rendering. Command admission cannot certify native completion. |
 | Missing ordinary variant | Use the current frame build path if ready. Only scene changes schedule republication. Never infer pass rejection from absence. |
 | Stale selection | Discard it and re-resolve against the current source. Reject a removed source. Fail recording on invalid retained metadata and release readers before mutation. |
 | Dynamic or view-only provider | Build frame-local commands without publishing scene entries. |
@@ -116,17 +119,48 @@ Keep the logical plan free of resource owners. No second index table is needed.
 
 ### Work-count probe
 
-Set `DURIN_MESH_SELECTION_TRACE=1` before launching a non-Shipping process.
-Use ordered `MeshSelection` log records only for attribution. Split submissions
-at `receiver` or `cascade` for the same frame and view token. Addresses can
-repeat. Separate `check` from `bind`. Scene publications have a null view.
-Pass numbers follow `EMeshPipelinePass`. Count eligible lookups as hits plus
-misses separately for static and provider sources. `section` counts requests
-before intra-view reuse, `gbuffer_resolve` counts pipeline queries and
-`validated` counts retained sources entering recording before compaction.
-Group counts and dynamic storage are view-wide. Binding allocations are per
-pass group. Allocation events count explicit owner constructions only, not
-allocator bytes. Disable tracing for all timing comparisons.
+Use `DURIN_MESH_WORK_COUNTS=1` in a separate non-Shipping run. Per-family
+`MeshWork` records include static receiver captures, resolved section arrays
+and calls to the full material selector. The counters include non-shadow
+auxiliary submissions. Isolate the intended view. A shared array counts
+once when created. Two water passes can hit the same source. Neither the
+number of hits nor the number of arrays measures native draw calls.
+
+`DURIN_MESH_SELECTION_TRACE=1` still emits `receiver`, `cascade`, `groups`,
+`static_publish`, `static_hit` and `dynamic_build`. Pass numbers follow
+`EMeshPipelinePass`. The older check/bind and validation events below
+belong to historical builds. A dynamic build can be an intentional provider
+request. Do not infer static misses from it. Disable both probes for timing.
+
+### UE 5.8 contract comparison
+
+Inspected local UE 5.8.2 CL 56702186 under `D:/Programs/UE_5.8/Engine/Source/Runtime`.
+Paths below are relative to `Renderer/Private` unless noted. P5 can adopt
+the selection order. The following differences explain why copying only
+the lookup branch would change output.
+
+UE `StaticMeshBatch.cpp:73` counts present passes below the requested
+pass. Durin `SceneInfo.h` uses population count over the lower variant
+bits. Both address a compact array. The remaining difference is where
+the renderer consumes that index. Durin `SceneVisibility.cpp` emits
+references. `StaticMeshRenderPreparation.cpp` still calls
+`GetAdmittedStaticBatch` and `ResolveCollectedStaticMeshView_RenderThread`
+before `StaticMeshRenderer.cpp::QueueDrawPasses_RenderThread` selects
+the command. UE selects inside relevance.
+
+| Contract | UE behavior | Durin constraint and route to alignment |
+| --- | --- | --- |
+| Publication and ownership | `SceneVisibility.cpp:3826,4504` orders relevance after cache publication. `PrimitiveSceneInfo.cpp:791` retires an owner's entries and decrements shared bucket references. | Already aligned. Keep the prerequisite, live owner and list checks and the recording lifetime. A shared bucket can survive the source that first published it. Reuse the packed index rather than adding a per-view ownership table. |
+| Cache eligibility | `Engine/Private/PrimitiveSceneProxy.cpp:160–193` checks element count, view dependence and factory capability. | The static draw interface records the single-element and factory decision. Durin has no separate view-dependent arguments flag. An opt-in factory must guarantee stable arguments. Spline still resolves deformation and winding during frame preparation. The current publisher only builds local transforms. |
+| Missing pass | `FDrawCommandRelevancePacket::AddCommandsForMesh` in `SceneVisibility.cpp:1286–1323` queues a dynamic build when caching is ineligible. In the eligible branch a negative index adds no draw. | Missing variants, stale inputs and unpublished work can all return an empty selection. Only an explicit exclusion for the live list and binding permits omission. Preserve explicit build, pending and failure paths for the rest. |
+| Variant policy | UE ranks commands by pass. `MeshDrawCommands.cpp:827` applies view overrides for reverse culling, two-sided rendering and depth access. | Durin ranks by pass alone. Scene depth is reversed-Z and the GBuffer has five targets. Mirrored winding remains independent. |
+| Source versus frame data | UE reads the cached command or state bucket directly at relevance. `Engine/Private/Materials/MaterialRenderProxy.cpp:606` updates an existing uniform buffer when reusable. | The selector needs the live owner, list, index, pass and binding. The caller still derives pass policy from prepared sections and compares the proxy and submitted buffer after ordered uniform updates. Stage 2 must supply these inputs without reconstructing each hit. |
+| Pipeline readiness | `MeshPassProcessor.cpp:56,1291` makes skipping draws during active PSO precaching conditional and defaults it off. | Durin warmup submits an ordinary family and reports pending CPU work through its preparation scope. Native PSO completion belongs to RHI submission. A command hit cannot certify native PSO completion. |
+| Water and shadows | `SingleLayerWaterRendering.cpp:1247,1999` consumes separate depth and shading passes. `ShadowSetup.cpp:1264` selects cached commands for shadow passes. | Keep independent pass eligibility. Share the source lookup without retaining scene textures, per-view instance IDs or cascade bias in the cached command. P6 owns projection reuse. |
+
+The avoidable work is the dependency of selection on already reconstructed
+draw descriptions. No backend limitation requires that ordering. The checks
+for source validity, layout, frame bindings and readiness survive the move.
 
 ### Diagnostic evidence
 
@@ -199,11 +233,105 @@ logs. Median/P95 in microseconds were 500.05/660.5, 496.6/662.6 and
 487.1/620.4. Other GPU clients were active during preflight. Use these
 as diagnostic references only.
 
-For performance qualification, collect quiet runs under the linked performance policy. Use
-a fixed offscreen water view (the Game test's initial ForceLOD0 projection,
-time 0.75, no readback in the measured interval), small and overlap shadows
-and mixed control. Record noise and agree on improvement and regression
-budgets for the measured phases before accepting any speedup.
+### Release baseline and budgets
+
+2026-12-19, base `2e3cfb25a`. Stage 0 adds opt-in counters only. No
+selection, admission or rendering behavior changed. Win64 Release
+DurinGame and DurinEditor, RTX 3090, driver 616.64, Vulkan 1.4.351,
+threaded RHI, two scheduler workers, default mesh scheduling and one
+test job. Both builds verified `DURIN_WITH_TRACY=0`. No validation
+override. The operator confirmed exclusive use. Final pre-run GPU
+samples ranged from 5 to 21%. Both preset caches returned to AUTO.
+
+Local evidence under `Build/P5S0/` includes `measure.ps1`, `verify.ps1`,
+`repeat.ps1`, `stats.py`, `final.py`, all CSVs, per-launch GPU snapshots,
+CTest logs and XML. Retain work with `DURIN_TEST_KEEP_WORK=1`. Runs 1–3
+precede the counter extension. Runs 4–6 repeat the measurements with
+the extension compiled and both count and trace probes disabled.
+
+- Game used `SandboxGameReceipt`, Release Sandbox Cook roots
+  `/Game/Levels/WaterBodiesDemo` and `/Engine/Materials/DefaultMaterial`.
+  All 16 packages succeeded. Point `DURIN_WATER_DEMO_COOK_DIR` at
+  `Build/P5S0/Cooked` and set `DURIN_WATER_DEMO_TIMINGS=1` for
+  `CookedWaterBodiesDemoVulkanTests`. The 257 × 257 ForceLOD0 camera at
+  0.75 s measures the render-thread family call without readback.
+- Editor used `DirectionalShadowBaselineVulkanTests` filtered to
+  `FDirectionalShadowBaselineVulkanTests.ProfilesF*`. Preserve both layouts.
+  The table uses the 1920 × 1080 three-cascade rows for five boxes and
+  128 overlapping quads. Submission includes the end-frame submission.
+- Editor `StaticMeshRenderPreparationQualificationTests` filtered to
+  `*.RecordsMixedGeometryPreparationBaseline` runs three blocks in one
+  process. `mixedFinal-samples.csv` covers 32 static and 32 spline inputs,
+  including 128 opaque, 64 masked and 64 translucent draws. Peak reported
+  container capacity was 90,096 bytes.
+
+Each run uses 30 warm-ups and 120 samples. Values are median/p95 in µs,
+using the average of the central pair and nearest-rank p95. Spread is
+maximum minus minimum across runs. Rows have different scopes.
+
+| CPU scope | Run 4 | Run 5 | Run 6 | Spread |
+| --- | ---: | ---: | ---: | ---: |
+| Water family | 351.80/516.80 | 339.55/545.30 | 351.85/506.80 | 12.30/38.50 |
+| Boxes submission | 457.65/652.10 | 449.25/579.00 | 458.00/629.50 | 8.75/73.10 |
+| Boxes logical shadow | 34.80/47.40 | 34.65/46.80 | 35.50/47.80 | 0.85/1.00 |
+| Boxes shadow resources | 3.80/5.50 | 3.30/4.90 | 3.40/5.00 | 0.50/0.60 |
+| Overlap submission | 5693.05/6438.30 | 5658.85/6267.20 | 5800.20/6593.10 | 141.35/325.90 |
+| Overlap logical shadow | 712.40/1152.20 | 323.20/1077.60 | 651.65/1049.60 | 389.20/102.60 |
+| Overlap shadow resources | 89.80/122.50 | 43.45/152.90 | 83.20/130.00 | 46.35/30.40 |
+| Mixed preparation | 305.45/350.90 | 299.85/398.50 | 298.60/367.20 | 6.85/47.60 |
+
+Runs 1–3 already showed a 560.65 µs spread in overlap logical medians.
+The repeated spread rules out treating that phase as a stable pass/fail
+signal. Use the submission interval for its CPU budget. Also retain the
+[P4 split-view control](UE58VisibilityAndInitViews.md#release-results)
+at the same production revision. Its three warm InitViews medians ranged
+from 9656.65 to 11056.50 µs. Reproduce both views for final comparisons.
+
+#### Work-count acceptance
+
+In `waterCounts-CTest.log`, every fixed-camera frame 32–151 had 15
+receiver captures, 15 section arrays, zero full material selections,
+30 static hits and zero dynamic builds, shader selections or binding
+builds. The initial cold sample had 15 full material selections.
+`counts-CTest.log` separately traced 624 hits each for shading and depth
+across the entire test. Do not combine these totals with the timing loop.
+`shadowCounts-CTest.log` uses 512 quads by fixture design. Warm three-cascade
+families recorded 512 receiver captures and arrays, 2048 family hits and
+zero dynamic builds. The boxes recorded 5 captures, 5 arrays and 15 hits.
+
+For eligible warmed receivers reduce both captures and arrays by 100%
+to zero. Keep full material selections, dynamic builds, shader selections
+and binding builds at zero on the all-hit path. Preserve pass membership,
+current uniform updates and source validity. On mixed inputs attribute
+provider builds separately. Zero missing or duplicate draws are permitted.
+These are work targets for Stage 2. Full material selection is already
+absent in the measured warm water path.
+
+#### CPU comparison rules
+
+Freeze these project-local budgets before changing selection. Collect
+at least three alternating matched pairs using the final protocol below.
+Recompute the reference spread per metric in the same window.
+
+1. Target at least 5% lower water family median and 5% lower warm static
+   InitViews median on the P4 1024-quad control. Require the paired
+   reduction to exceed the reference spread in at least two of three
+   pairs for each claimed improvement.
+2. Guard water, boxes and overlap submission, mixed preparation, and
+   static and split-view InitViews. Investigate median increases above
+   5% or p95 increases above 10% in two pairs. Repeat noisy comparisons
+   before deciding. A repeated overrun beyond reference spread blocks
+   acceptance until resolved. If spread masks an overrun, collect more
+   pairs and report the result as inconclusive until resolved.
+3. Check scene publication, recording and RHI replay for displaced work.
+   GPU duration remains diagnostic. The baseline alone establishes no gain.
+
+Verification with probes off passed 215 cases across
+`RendererSceneContractTests`, `StaticMeshRenderPreparationVulkanTests`,
+`StaticMeshRenderPreparationQualificationTests`,
+`DirectionalShadowBaselineVulkanTests`, `WaterSurfaceRenderingVulkanTests`
+and `WaterZoneVulkanTests` (`verify.xml`, `DURIN_OCCLUSION_CSV` set).
+Game and the focused Editor runs passed separately.
 
 ## Implementation Stages
 
@@ -225,7 +353,7 @@ removing any consumer checks.
   pass and view. Separate dynamic work and frame bindings from static work.
   Identify the actual water provider and coverage. Include an eligible static
   fixture if the demo uses dynamic geometry.
-- [ ] Record baseline fixtures, raw evidence, run variance and numerical
+- [x] Record baseline fixtures, raw evidence, run variance and numerical
   improvement and regression budgets before changing behavior. Close this
   stage when the dependency matrix, expected counters and budgets are recorded.
 
@@ -234,29 +362,63 @@ removing any consumer checks.
 Comparison depends on the Stage 0 identity audit and count probes.
 Historical comparison runs below precede the direct Stage 2 migration.
 
+Decision for the Stage 1 closeout. Follow UE 5.8's factory capability and
+single-element publication rule. Remove concrete binding RTTI gates and the
+copied variant mask that expanded exclusions into fake hits. Resolve selected
+LOD indices behind the publication dependency. Rank the requested variant
+once against live scene metadata when pass policy and layout are known.
+Only an explicit exclusion suppresses a draw. A cold slot still needs a
+frame build because Durin can publish before shader readiness. Keep uniform
+and PSO validation. Stage 2 owns bypassing prepared sections on hits.
+
 - [x] Add a Renderer-private relevance lookup independent of resolved pipelines
   and material buffers. Reuse the scene's command indices. Preserve the full
   identity checks at publication and in diagnostic comparisons.
 - [x] Consolidate static slot reads after independent comparison. Route receiver,
-  water and cascade decisions through `FDrawCommandRelevancePacket::AddCommandsForMesh`.
+  water and cascade decisions through the shared storage selector.
   Preserve scene-owned retries and separate provider build requests.
 - [x] Compare opt-in pipeline reuse with the default path on the same build.
   Keep the ordered uniform update, PSO requests and full command lookup.
   Reject retired sources, foreign storage and generation changes.
 - [x] Compare GBuffer reuse and direct static entry validation with the
-  reference lookup. Keep four and five attachments distinct, enforce
+  reference lookup. The original four/five-target comparison preceded the
+  fixed layout in Stage 2. Enforce
   Clear Coat requirements and recheck the exact submitted material range.
 - [x] Reuse a live source without searching the variant list a second time.
   Check stale, foreign and republished entries and verify the fallback counts.
 - [x] Remove `CandidateSources`, `TraceCandidate` and the parallel selected-command map.
-- [ ] Close gaps in producer invalidation before trusting early hits. Exercise
+- [x] Close gaps in producer invalidation before trusting early hits. Exercise
   list replacement with the same numeric index, removal of one shared bucket
   owner, LOD readiness, mirrored winding, vertex input, shader, buffer, layout,
   route and generation changes. Verify same-layout numeric and texture target
   updates retain identity and expose current values.
-- [ ] Compare source, variant and draw membership against recorded reference
-  outcomes across multiple views, reversed depth and both GBuffer layouts.
+- [x] Compare source, variant and draw membership against recorded reference
+  outcomes across multiple views, reversed depth and both original GBuffer layouts.
   Reject stale selections before dereference, including failed frames.
+
+#### Stage 1 validation
+
+Win64 Release Editor on `cf5eec445` plus the Stage 1 changes, Tracy off,
+2026-12-19. See `Build/P5S1Final.xml`, `Build/P5S1Inline.xml`,
+`Build/P5S1Counts.xml` and the matching `-CTest.log` files. All 389 cases
+across 15 threaded targets passed. Inline RHI and mesh preparation passed
+16 cases across static preparation and GBuffer. Two counter cases passed.
+
+- Static preparation checked factory opt-in, mismatched inputs and lists,
+  same-index replacement, LOD readiness, mirrored draws, shader and buffer
+  replacement, generation reset and abandoned publication. The two-view
+  fixture consumed LOD 0 in reverse view order with inline and parallel
+  visibility. Forward and reversed depth selected distinct slots. The
+  per-LOD matrix checked both GBuffer layouts, Forward and ShadowDepth.
+- Scene and GPUScene contracts exercised shared-bucket removal and stale
+  scene handles. Material Vulkan tests checked current values and retained
+  buffer, slot and revision across compatible edits. Material runtime,
+  compile lifecycle, shader reload, resource reload, PSO, water, collection,
+  GBuffer and Road viewport tests covered the affected consumers.
+- All 604 ordered `MeshWork` lines matched `Build/P5S0/shadowCounts-CTest.log`.
+  The 512-quad warm frames kept 1024 or 2048 hits and zero frame builds.
+  They still captured 512 receiver batches and allocated 512 section arrays.
+  These counts establish parity. Timing and the warm bypass remain open.
 
 #### Read-only comparison evidence
 
@@ -464,8 +626,8 @@ The existing primitive dirty queue handles later rebuilds.
   parameter edits. Preserve independent RHI release and submitted ranges.
 - [x] Verify explicit registration, independent scopes, default recreation,
   component reregistration and retained uniform updates across compatible edits and recreation.
-- [ ] Profile scene traversal cost during multi-material compile completion
-  and shader reload on a quiet host.
+Stage 5 retains the editor traversal profile alongside the other performance
+measurements. It measures update cost independently of selection correctness.
 
 The explicit implementation on base `7716caabf` passed the Win64 Release
 `all` build and 341 test executions. Reports under `Build/MeshSelection` include `uectx-*`
@@ -500,8 +662,72 @@ or lifecycle test. The cause remains unconfirmed.
 
 ### Stage 2: Consume retained receiver commands
 
-The direct migration covers ordinary solid local static meshes. Track
-remaining Stage 1 parity checks separately.
+Depth decision (2026-12-19). Follow UE 5.8 CameraStackTypes.cpp,
+RHIDefinitions.h and StaticMeshBatch.cpp. All camera projections map near
+to one and far to zero. Remove the view switch, secondary cache slots and
+depth permutations from precaching. Keep mirroring independent. Directional
+shadow maps own their forward projection, depth test and clear independently
+of scene depth, as in ShadowDepthRendering.cpp. Retain Durin's strict
+shadow comparison pending a separate shadow bias and equality review.
+
+- [x] Migrate view construction, clears, comparisons, visibility, history,
+  debug rendering, shader consumers and tests to fixed reversed scene depth.
+- [x] Rank command entries by pass alone. Verify three common commands per
+  opaque LOD and remove the redundant PSO variants. Keep shadow coverage.
+
+Win64 Release Editor, 2026-12-19, base d0b9d4fbf, Tracy off. The all
+build and all 24 threaded test targets passed (Build/P5Z.xml). The two
+views share a command slot. A typical opaque LOD now has three commands
+instead of five. Mesh PSO collection still covers both windings and
+optional wireframe. Tests include scene and shadow depth readback, near
+clipping, occlusion history, contact shadows, water, clouds, editor picking
+and material reconstruction. The occlusion reduction now writes one minimum
+float per 16×16 tile instead of a minimum/maximum pair. These checks do not
+establish a frame-time improvement or complete the warm-hit bypass.
+
+Win64 Release Game passed CookedWaterBodiesDemoVulkanTests (Build/P5ZGame.xml)
+after rebuilding SandboxGameReceipt and cooking all 16 packages into
+Build/P5ZCook with no cache hits.
+
+Remove layout discovery from receiver preparation. UE 5.8
+`RenderCore/Private/GBufferInfo.cpp:330–392` reserves GBufferD in the
+traditional desktop layout independently of visible materials. Use the
+same five color targets for precache and rendering. Preserve Durin's
+existing output order. Per the revised scope, drop the four-target layout
+entirely. Disable hybrid rendering on devices below five targets while
+leaving forward rendering available. The macOS Metal limit
+of four was hard-coded in capability publication, pipeline creation and
+render pass encoding. Use the RHI limit of eight as in UE's Metal backend
+and check the fifth output in the Metal headless fixture.
+The fifth RGBA8 attachment costs four bytes per pixel on capable devices.
+
+- [x] Replace per-view layout selection and mixed-layout family tracking
+  with one five-target layout. Check writer load actions and byte accounting.
+- [x] Remove the layout bit from static commands and PSO enumeration.
+  Verify one command per eligible pass,
+  ClearCoat and ordinary rendering, and the five-target capability boundary.
+- [ ] Run the extended Metal headless MRT test on macOS. Confirm creation,
+  encoding and fifth-target readback in both execution modes.
+
+Win64 Release Editor on `3a7c34619` plus the fixed-layout changes,
+2026-12-19, Tracy off. All 417 cases in 16 threaded targets passed
+(`Build/P5Layout.xml`). Inline RHI and mesh preparation passed 33 cases
+in static preparation, GBuffer, material rendering and mesh PSO precache
+(`Build/P5LayoutInline.xml`). Matching `-CTest.log` files contain the
+telemetry. Tracy configuration was restored to AUTO.
+
+The split-view fixture checked shared MRT4 identity and first-writer
+clear versus subsequent load in both camera orders. Before the reversed-Z migration the ordinary opaque
+LOD fixture published five commands instead of seven. The component
+precache fixture with wireframe support collects 22 pipelines instead of
+30. At 1920×1080 the GBuffer records occupy 33,177,600 bytes, an increase
+of 8,294,400 bytes for formerly default-only views. SceneColor and depth
+are separate. No frame-time improvement is inferred from these counts.
+The capability predicate was tested at four, five and eight targets.
+This Windows run did not exercise Metal or a four-target device.
+
+The direct migration covers ordinary solid local static meshes. The
+Stage 1 source and pass checks remain in the submission path.
 
 The initial 2026-12-16 migration selected retained bindings before
 pipeline resolution and validated source indices after uniform updates.
@@ -524,10 +750,8 @@ full image qualification remain unverified.
 
 The 2026-12-16 index follow-up on `36107152b` uses UE 5.8
 `StaticMeshBatch.cpp` and `SceneVisibility.cpp` as references. Durin ranks
-published variants by counting lower set bits. The slot identity comes
-from the pass, depth direction and GBuffer model-data flag. The shading
-pass for water, sky and shadow depth each publish once per mesh. Water
-depth keeps both directions. Pipeline descriptions remain part of command
+published passes by counting lower set bits. The subsequent layout and
+depth changes removed the two additional slot dimensions. Pipeline descriptions remain part of command
 construction. Only misses need processor batch construction during selection.
 
 Three instrumented Win64 Release Editor Vulkan runs used 512 static meshes.
@@ -597,21 +821,75 @@ rejected counts for one and two draws sharing a failed group.
   variant derivation private and pass frame bindings to recording separately.
   Remove `MakeKey` from the eligible static hit path only after proving current
   input, program and exact submission buffer identity without resolving a PSO.
-- [ ] Share readiness checks between prepare-only and interactive paths.
+- [x] Share readiness checks between real-draw warmup and interactive paths.
   Preserve native PSO completion, current uniform updates and GPUScene upload
   ordering. Test cold, pending, failed, retried and warm submissions. A missing
   slot alone must never silently discard a required draw.
-- [ ] In a warmed all-hit fixture require zero per-hit section pipeline
+- [x] In a warmed all-hit fixture require zero per-hit section pipeline
   resolutions, static material binding rebuilds and dynamic command builds.
   Verify mixed hits and misses, wireframe, spline, instanced and dynamic
   providers against the reference for draw membership, pixels and failures.
 
-- [ ] For an eligible warm receiver, verify zero batch recaptures, resolved
+- [x] For an eligible warm receiver, verify zero batch recaptures, resolved
   section allocations and full material resolutions. Select after visibility,
   LOD and pass policy. Validate publication identity and instance mapping
   before borrowing. Route dynamic or unsupported variants through explicit
   build requests and retain missing-resource failure and recovery behavior.
   Remove migrated intermediate arrays and late lookup together.
+
+#### Stage 2 receiver verification (2026-12-19)
+
+Win64 Release on 1a15c7f30 plus the receiver changes, Tracy off. See
+[frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
+and [static publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
+The selected segment now uses the cached description and current proxy values.
+The receiver no longer materializes a batch, a resolved batch slot or a
+section array on this path. Only misses advance the resolved batch cursor.
+Material groups are assigned once in final draw order by live proxy identity.
+A mixed four-section test expires the second input and verifies exactly one
+capture and one resolved batch, identical draw descriptions, section order,
+material groups and translucent depth. The all-hit repeat has neither allocation.
+
+UE 5.8 SceneVisibility.cpp lines 1269–1323 reads command indices during
+relevance. Durin can still be publishing commands at that point. Collection
+uses immutable section facts, then the family joins publication before reading
+slots. After uniform updates and GPUScene mapping validation there is one
+selection per requested pass and no second lookup during recording. The
+renderer rejects retired lists. An absent slot on a live list still permits
+a frame build because shader publication can be incomplete. Only an explicit
+exclusion can omit the pass. Wireframe, splines and dynamic providers keep
+their frame paths. Shadow admission still captures batches independently.
+
+The old prepare-only interface has been removed. SceneViewWarmup.h calls
+RenderViewFamily_RenderThread with disposable history and reports pending CPU
+dependencies. UE defaults r.SkipDrawOnPSOPrecaching to zero. Durin also leaves
+native completion to the recorded RHI dependency. No CPU wait was added.
+Resource creation and reload tests cover pending dependencies, failure,
+retry and generation changes. Mesh tests cover cold shader publication,
+replacement, mirrored and spline images, provider geometry and wireframe.
+
+The work-count probe checks each measured frame. The 512-quad fixture
+checks 120 frames per shadow configuration after 30 warmups. Single-map
+and three-cascade families had 1,024 and 2,048 hits respectively. Receiver
+captures and section arrays fell from 512 each to zero. The remaining 512
+captures belong to shadow admission. Release SandboxGameReceipt and the
+matching Editor host cooked 16 packages in Build/P5S2Cook. With
+DURIN_MESH_WORK_COUNTS=1 and DURIN_WATER_DEMO_TIMINGS=1 the cooked water
+fixture checked 120 measured frames after 30 warmups. All had 30 hits and
+zero receiver captures and arrays, down from 15 each. Neither fixture ran
+full receiver material selection, pipeline preparation, shader selection,
+binding construction or dynamic builds in the measured frames. See
+Build/P5S2Game.xml and Build/P5S2Game-CTest.log. These are work counts.
+Stage 5 owns paired timings.
+
+The Release Editor all build passed. All 20 threaded targets in
+Build/P5S2All.xml passed. StaticMeshRenderPreparationVulkanTests,
+WaterSurfaceRenderingVulkanTests and DirectionalShadowBaselineVulkanTests
+also passed with the work probe enabled under both forced tasks with
+threaded RHI and inline preparation with inline RHI. Reports and full logs
+are Build/P5S2Tasks.xml, Build/P5S2Inline.xml and their matching
+-CTest.log files. No case filters or isolated runs were used. Both Release
+presets were restored to Tracy AUTO after qualification.
 
 ### Stage 3: Reuse commands across directional cascades
 
@@ -645,6 +923,8 @@ Depends on Stages 2 and 3. Preserve ordered updates for every submission.
 Depends on Stages 0–4. Close only with evidence for the final relevant inputs.
 
 - [x] Retire `SelectStaticPipeline` tracing and the comparison switches.
+- [ ] Profile scene traversal during multi-material compile completion and
+  shader reload on a quiet host. Record update cost separately from warm frames.
 - [ ] Remove remaining temporary probes and redundant hit-only scans and
   containers as Stage 2 migrates the receiver. Preserve the frame build
   path and verify clean error exits and read-scope release after cleanup.

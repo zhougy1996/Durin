@@ -16,6 +16,7 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
+#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Shader/ShaderData.h"
 #include "Texture/Texture2D.h"
@@ -141,7 +142,6 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		View.MaterialTimeSeconds = Time;
 		View.ViewLocation = SceneOrigin + ViewOrigin;
 		View.ViewMatrix[3] = FVector4(-SceneOrigin, 1);
-		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		View.Settings.Mode.LODMode = Mode;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		if (HalfWidth == 0) HalfWidth = ViewHalfWidth;
@@ -213,7 +213,21 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 				const auto Elapsed = std::chrono::steady_clock::now() - Start;
 				ASSERT_EQ(Result.Result, ERenderViewResult::Success);
 				if (Index >= Warmup)
+				{
 					Times[Index - Warmup] = std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count();
+					if (const auto* Work = RendererPrivate::GetLastMeshWorkSample())
+					{
+						EXPECT_EQ(Work->Frame, GRenderFrameCounterRenderThread);
+						EXPECT_EQ(Work->StaticHits, 30u);
+						EXPECT_EQ(Work->ReceiverCaptures, 0u);
+						EXPECT_EQ(Work->ReceiverSectionArrays, 0u);
+						EXPECT_EQ(Work->ReceiverMaterialSelections, 0u);
+						EXPECT_EQ(Work->DynamicBuilds, 0u);
+						EXPECT_EQ(Work->ShaderSelections, 0u);
+						EXPECT_EQ(Work->Pipelines, 0u);
+						EXPECT_EQ(Work->Bindings, 0u);
+					}
+				}
 			}
 		});
 		FlushRenderingCommands();

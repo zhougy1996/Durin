@@ -63,12 +63,11 @@ namespace Durin
 			const float FarClip = static_cast<float>(Preview.FarClipDistance);
 			const bool bValidProjection = SceneViewProjection::BuildPerspectiveProjection(
 				Preview.VerticalFieldOfViewDegrees, AspectRatio, NearClip, FarClip,
-				ESceneDepthConvention::ReversedZ, View.ProjectionMatrix
+				View.ProjectionMatrix
 			);
 			if (!bValidProjection) return std::nullopt;
 			View.NearClipDistance = NearClip;
 			View.FarClipDistance = FarClip;
-			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.UnconstrainedViewRect = {0, 0, Output.Width, Output.Height};
 			View.Settings.Mode.LODMode = Preview.bForceLOD0 ? EViewLODMode::ForceLOD0 : EViewLODMode::Automatic;
 			View.ClearColor = {

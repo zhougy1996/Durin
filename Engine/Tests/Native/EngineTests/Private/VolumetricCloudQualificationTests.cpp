@@ -50,15 +50,14 @@ namespace Durin
 			uint32 ViewportY;
 			uint32 ViewportWidth;
 			uint32 ViewportHeight;
-			ESceneDepthConvention DepthConvention =
-				ESceneDepthConvention::ReversedZ;
+
 		};
 
 		constexpr std::array Extents{
 			FExtentFixture{1280, 720, 0, 0, 1280, 720},
 			FExtentFixture{1919, 1079, 137, 89, 1601, 901},
 			FExtentFixture{1920, 1080, 0, 0, 1920, 1080},
-			FExtentFixture{1279, 719, 73, 41, 1101, 623, ESceneDepthConvention::ForwardZ}
+			FExtentFixture{1279, 719, 73, 41, 1101, 623}
 		};
 
 		struct FTimingSummary
@@ -386,7 +385,7 @@ namespace Durin
 						RenderTargetLayouts::MakeDirectionalShadowDepth();
 					DepthPass.DepthStencilRenderTarget = Depth;
 					DepthPass.DepthStencilClearValue = FClearValueBinding(
-						Extent.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u
+						0.0f, 0u
 					);
 					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
@@ -405,8 +404,7 @@ namespace Durin
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Forward);
 					if (!SceneViewProjection::BuildPerspectiveProjection(
 							60.0, static_cast<double>(Extent.ViewportWidth) / Extent.ViewportHeight,
-							0.1, 500000.0, Extent.DepthConvention,
-							View.ProjectionMatrix
+							0.1, 500000.0, View.ProjectionMatrix
 						))
 					{
 						continue;
@@ -416,7 +414,6 @@ namespace Durin
 					View.ViewRect.Y = Extent.ViewportY;
 					View.ViewRect.Width = Extent.ViewportWidth;
 					View.ViewRect.Height = Extent.ViewportHeight;
-					View.DepthConvention = Extent.DepthConvention;
 					const FVolumetricCloudRenderer::FRenderInput Input{
 						.bRequested = true,
 						.Textures = {
@@ -616,14 +613,12 @@ namespace Durin
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Forward);
 					(void)SceneViewProjection::BuildPerspectiveProjection(
 						60.0, static_cast<double>(OutputWidth) / OutputHeight,
-						0.1, 500000.0, ESceneDepthConvention::ReversedZ,
-						View.ProjectionMatrix
+						0.1, 500000.0, View.ProjectionMatrix
 					);
 					View.ViewProjectionMatrix =
 						View.ProjectionMatrix * View.ViewMatrix;
 					View.ViewRect.Width = OutputWidth;
 					View.ViewRect.Height = OutputHeight;
-					View.DepthConvention = ESceneDepthConvention::ReversedZ;
 					return View;
 				};
 
@@ -887,7 +882,7 @@ namespace Durin
 					  << Profile.Extent.ViewportY << ':'
 					  << Profile.Extent.ViewportWidth << 'x'
 					  << Profile.Extent.ViewportHeight
-					  << ",depth=" << (Profile.Extent.DepthConvention == ESceneDepthConvention::ReversedZ ? "reversed" : "forward")
+					  << ",depth=" << "reversed"
 					  << ",warmup_frames=" << WarmupFrames
 					  << ",measured_frames=" << MeasuredFrames
 					  << ",compute_median_ns=" << Compute.MedianNanoseconds

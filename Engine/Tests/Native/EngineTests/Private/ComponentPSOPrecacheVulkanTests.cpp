@@ -112,7 +112,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 			for (const auto& Id : Requests)
 			{
 				EXPECT_EQ(Id.GetProgress().State, EMaterialPSOPrecacheState::Ready) << Id.GetDiagnostic();
-				EXPECT_TRUE(Id.GetProgress().bRequiredReady); EXPECT_EQ(Id.GetProgress().Pipelines, GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill ? 30u : 18u);
+				EXPECT_TRUE(Id.GetProgress().bRequiredReady); EXPECT_EQ(Id.GetProgress().Pipelines, GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill ? 12u : 8u);
 			}
 		};
 		PumpUntilFinished(Dynamic);
@@ -135,7 +135,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 		auto Pending = FMaterialPSOPrecacheParams::FromMaterial(*Material, FSceneInterface::GetDefaultFeatureLevel());
 		ASSERT_TRUE(Pending);
 		Pending->VertexFactoryData = Factories.front();
-		Pending->PrecachePSOParams.bReversedZ = !Options.bReversedZ;
+		Pending->PrecachePSOParams.bOrientationChanging = !Options.bOrientationChanging;
 		const auto Old = Renderer.PrecacheMaterialPSOs(*Pending);
 		ASSERT_NE(Old.GetValue(), 0u);
 		const auto Map = Pending->Material->GetGameThreadShaderMap();

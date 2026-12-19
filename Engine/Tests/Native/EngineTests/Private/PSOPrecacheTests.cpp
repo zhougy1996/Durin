@@ -398,7 +398,7 @@ TEST(FPSOPrecacheTests, ComponentPSOSetsWaitOnlyForRequiredWorkAndIgnoreLateBatc
 	EXPECT_FALSE(Component.IsPSOPrecaching());
 	EXPECT_TRUE(Component.IsReadyForProxyCreation());
 	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Ready);
-	auto Params = MaterialPSOTestParams(); Params.PrecachePSOParams.bReversedZ = true;
+	auto Params = MaterialPSOTestParams(); Params.PrecachePSOParams.bWireframe = true;
 	auto New = Manager.PrecachePSOs(Params, [&](const auto&, auto& Items) -> FPSOCollectorResult {
         Items = {Pipelines.Describe(Ready, true)};
         return {}; });
@@ -584,7 +584,7 @@ TEST(FPSOPrecacheTests, ClearingAcceptedProgramReleasesAllSharedRequestsBeforeNo
 	Params.Material = Resource;
 	auto First = Manager.PrecachePSOs(Params, EmptyCollection);
 	auto Peer = Manager.PrecachePSOs(Params, EmptyCollection);
-	Params.PrecachePSOParams.bReversedZ = !Params.PrecachePSOParams.bReversedZ;
+	Params.PrecachePSOParams.bWireframe = !Params.PrecachePSOParams.bWireframe;
 	auto Other = Manager.PrecachePSOs(Params, EmptyCollection);
 	ASSERT_NE(Other.GetValue(), First.GetValue());
 	ASSERT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Ready);
@@ -660,7 +660,6 @@ TEST(FPSOPrecacheTests, ShadowPSORequirementsUseTheNormalizedDrawingState)
     auto Params = MaterialPSOTestParams();
     Params.PrecachePSOParams.Participation = {true, false};
     Params.PrecachePSOParams.bWireframe = true;
-    Params.PrecachePSOParams.bReversedZ = true;
     FSceneRenderPreparationConfig Config;
     Config.bSupportsWireframe = false;
     const auto Plan = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth).GetPSOPrecacheVariants(Config, Params.PrecachePSOParams);
@@ -668,10 +667,9 @@ TEST(FPSOPrecacheTests, ShadowPSORequirementsUseTheNormalizedDrawingState)
     for (const auto& Entry : Plan) {
         EXPECT_TRUE(Entry.bRequired);
         EXPECT_FALSE(Entry.Raster.bWireframe);
-        EXPECT_FALSE(Entry.Raster.bReversedZ);
         const auto State = MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), Entry.Raster);
         const auto Draw = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth,
-            MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), {true, Entry.Raster.bReverseCulling, false, true}),
+            MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), {true, Entry.Raster.bReverseCulling, false}),
             Params.PrecachePSOParams.Topology);
         const auto Precache = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth, State, Params.PrecachePSOParams.Topology);
         EXPECT_EQ(Draw.Rasterizer, Precache.Rasterizer);

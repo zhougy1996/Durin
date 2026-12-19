@@ -345,7 +345,7 @@ namespace Durin
 			Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			Initializer.DepthStencilState = RHICreateDepthStencilState({
 				.bEnableTest = DepthMode == EDepthMode::Visible,
-				.CompareOp = GetVisibleDepthCompareOp(Request.DepthConvention)});
+				.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
 			Initializer.PipelineLayout =
 				FragmentShader.GetPipelineLayout();
 			Prepared.GizmoPipelines[static_cast<size_t>(DepthMode)] = FPreparedGizmoPipeline{

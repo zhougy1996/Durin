@@ -415,7 +415,7 @@ namespace Durin
 	{
 		const FRHIRenderTargetLayout Layout = MakeGBufferTargets();
 		ASSERT_TRUE(Layout.IsValid());
-		ASSERT_EQ(Layout.NumColorRenderTargets, 4u);
+		ASSERT_EQ(Layout.NumColorRenderTargets, 5u);
 		for (uint32 Index = 0; Index < 3; ++Index)
 		{
 			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.Format, EPixelFormat::RGBA8_UNORM);
@@ -427,24 +427,12 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
 		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
 
-		EXPECT_EQ(GBufferContract::BytesPerPixel, 12u);
-		EXPECT_EQ(GBufferContract::CalculateTargetBytes(1920, 1080), 24'883'200u);
+		EXPECT_EQ(Layout.ColorAttachments[4].RenderTarget.Format, EPixelFormat::RGBA8_UNORM);
+		EXPECT_EQ(GBufferContract::BytesPerPixel, 16u);
+		EXPECT_EQ(GBufferContract::CalculateTargetBytes(1920, 1080), 33'177'600u);
 		EXPECT_EQ(GBufferContract::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
 	}
 
-
-	TEST(FRendererRenderTargetLayoutTests, ClearCoatAddsOnlyOptionalModelDataMRT)
-	{
-		const auto Base = Durin::RenderTargetLayouts::MakeGBufferTargets();
-		const auto Coat = Durin::RenderTargetLayouts::MakeGBufferTargets(true);
-		EXPECT_EQ(Base.NumColorRenderTargets, 4u);
-		EXPECT_EQ(Coat.NumColorRenderTargets, 5u);
-		for (uint32 I = 0; I < 4; ++I)
-			EXPECT_EQ(Base.ColorAttachments[I], Coat.ColorAttachments[I]);
-		EXPECT_EQ(Coat.ColorAttachments[4].RenderTarget.Format, Durin::EPixelFormat::RGBA8_UNORM);
-		EXPECT_EQ(Durin::GBufferContract::CalculateTargetBytes(1920, 1080, true), 33'177'600u);
-		EXPECT_EQ(Durin::GBufferContract::CalculateTargetBytes(1920, 1080), 24'883'200u);
-	}
 
 	TEST(FRendererRenderTargetLayoutTests, SceneTargetByteBudgetIsFormatAware)
 	{

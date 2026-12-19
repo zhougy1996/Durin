@@ -18,7 +18,7 @@ namespace Durin::SceneViewProjection
 
 	auto BuildPerspectiveProjection(double FieldOfViewDegrees,
 		double AspectRatio, double NearClip, double FarClip,
-		ESceneDepthConvention DepthConvention, FMatrix& OutProjection) -> bool
+		FMatrix& OutProjection) -> bool
 	{
 		if (!std::isfinite(FieldOfViewDegrees)
 			|| FieldOfViewDegrees < MinimumPerspectiveFieldOfViewDegrees
@@ -32,10 +32,8 @@ namespace Durin::SceneViewProjection
 		FMatrix Projection(0.0);
 		Projection[1][0] = YScale / AspectRatio;
 		Projection[2][1] = -YScale;
-		Projection[0][2] = DepthConvention == ESceneDepthConvention::ReversedZ
-			? -NearClip / Range : FarClip / Range;
-		Projection[3][2] = DepthConvention == ESceneDepthConvention::ReversedZ
-			? NearClip * FarClip / Range : -NearClip * FarClip / Range;
+		Projection[0][2] = -NearClip / Range;
+		Projection[3][2] = NearClip * FarClip / Range;
 		Projection[0][3] = 1.0;
 		OutProjection = Projection;
 		return true;
@@ -64,8 +62,8 @@ namespace Durin::SceneViewProjection
 		if (!Math::TryInverse(View.ViewProjectionMatrix, ClipToWorld, ProjectionEpsilon)) return false;
 		const double NdcX = (static_cast<double>(ViewportPosition.x) - View.ViewRect.X) / View.ViewRect.Width * 2.0 - 1.0;
 		const double NdcY = (static_cast<double>(ViewportPosition.y) - View.ViewRect.Y) / View.ViewRect.Height * 2.0 - 1.0;
-		const double NearDepth = GetNearDeviceDepth(View.DepthConvention);
-		const double FarDepth = GetFarDeviceDepth(View.DepthConvention);
+		const double NearDepth = SceneDepthNear;
+		const double FarDepth = SceneDepthFar;
 		FVector4 Near = ClipToWorld * FVector4(NdcX, NdcY, NearDepth, 1.0);
 		FVector4 Far = ClipToWorld * FVector4(NdcX, NdcY, FarDepth, 1.0);
 		if (std::abs(Near.w) <= ProjectionEpsilon || std::abs(Far.w) <= ProjectionEpsilon) return false;

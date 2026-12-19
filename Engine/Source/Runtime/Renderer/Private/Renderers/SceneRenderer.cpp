@@ -116,7 +116,7 @@ namespace Durin
 		for (const auto& Extension : Extensions) Extension->PreRenderViewFamily_RenderThread(Graph, Family);
 
 		const auto WaterData = SharedResources.GetWaterData(Graph, Scene);
-		FGBufferFamilyLayout GBufferLayout;
+		std::optional<size_t> FirstGBufferWriter;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -124,13 +124,12 @@ namespace Durin
 			View.ViewUniformBuffer = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
 			if (!View.ViewUniformBuffer.operator->()) return false;
 			check(View.Logical.PreparedView.has_value());
-			if (View.PipelineState.bNeedsGBuffer)
-				GBufferLayout.AddView(Index, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
+			if (View.PipelineState.bNeedsGBuffer && !FirstGBufferWriter) FirstGBufferWriter = Index;
 		}
-		if (const auto Layout = GBufferLayout.GetLayout())
+		if (FirstGBufferWriter)
 		{
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
-			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent, *Layout);
+			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent);
 		}
 
 		if (!InstanceCullingManager.EndDeferredCulling()) return false;
@@ -146,8 +145,7 @@ namespace Durin
 			std::optional<FGBufferViewBindings> Bindings;
 			if (View.PipelineState.bNeedsGBuffer)
 			{
-				Bindings = GBufferLayout.BindView(Index,
-					View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout, *SceneTextures.GBuffer);
+				Bindings = FGBufferViewBindings{*SceneTextures.GBuffer, Index != *FirstGBufferWriter};
 			}
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);

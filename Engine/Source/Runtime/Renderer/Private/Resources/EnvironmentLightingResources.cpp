@@ -132,7 +132,7 @@ namespace Durin
                 Options.ViewLocation = Origin;
                 Options.ViewMatrix = glm::inverse(Camera);
                 if (!SceneViewProjection::BuildPerspectiveProjection(90.0, 1.0, Options.NearClipDistance,
-                    Options.FarClipDistance, Options.DepthConvention, Options.ProjectionMatrix)) return {};
+                    Options.FarClipDistance, Options.ProjectionMatrix)) return {};
                 Options.FeatureLevel = Scene.GetFeatureLevel();
                 Options.MaterialTimeSeconds = MaterialTime;
                 auto& [View, Prepared, Resolved] = Faces[Face];

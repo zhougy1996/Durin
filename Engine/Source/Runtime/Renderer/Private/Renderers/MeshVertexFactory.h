@@ -19,6 +19,8 @@ namespace Durin::RendererPrivate
 		virtual auto GetType() const -> const FVertexFactoryType& = 0;
 		virtual auto GetLayoutKey() const -> FXxHash64 = 0;
 		virtual auto SupportsGPUScene() const -> bool { return false; }
+		// The published binding and draw arguments must be independent of the view.
+		virtual auto SupportsCachingMeshDrawCommands() const -> bool { return false; }
 		virtual auto GetShaderType(uint32 Pass) const -> FShaderType* = 0;
 		virtual auto GetShaderPermutationId(uint32 Pass) const -> uint32 { return 0; }
 		virtual auto Supports(uint32 Pass, const FGeometryDrawRange& Draw) const -> bool

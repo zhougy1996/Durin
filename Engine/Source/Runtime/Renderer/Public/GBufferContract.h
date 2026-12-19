@@ -7,13 +7,17 @@
 
 namespace Durin::GBufferContract
 {
-	// Material, normals and surface are RGBA8. Clear coat adds one model-data attachment.
-	inline constexpr uint64 BytesPerPixel = 12;
-	inline constexpr auto CalculateTargetBytes(uint32 Width, uint32 Height, bool bModelData = false) -> uint64
+	// Four RGBA8 GBuffer records plus the existing SceneColor target.
+	inline constexpr uint32 ColorTargetCount = 5;
+	inline constexpr uint64 BytesPerPixel = 16;
+	inline constexpr auto IsSupported(uint32 MaxColorAttachments) -> bool
 	{
-		const uint64 Cost = BytesPerPixel + (bModelData ? 4 : 0);
+		return MaxColorAttachments >= ColorTargetCount;
+	}
+	inline constexpr auto CalculateTargetBytes(uint32 Width, uint32 Height) -> uint64
+	{
 		const uint64 Pixels = static_cast<uint64>(Width) * Height;
-		return Pixels > std::numeric_limits<uint64>::max() / Cost ? std::numeric_limits<uint64>::max() : Pixels * Cost;
+		return Pixels > std::numeric_limits<uint64>::max() / BytesPerPixel ? std::numeric_limits<uint64>::max() : Pixels * BytesPerPixel;
 	}
 
 	inline constexpr uint8 StandardLitFlag = 1u;

@@ -63,7 +63,7 @@ namespace Durin
 	};
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FMaterialSceneInputVertexShader);
 }
-TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilteringSubrectResizeAndDepthConventions)
+TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilteringSubrectResizeAndReversedDepth)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
@@ -104,11 +104,10 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		Geometry.EnsureResources_RenderThread(Commands);
 		for (const uint32 Extent : {8u, 12u})
 		for (const uint32 MaterialMode : {0u,1u,2u,3u,4u,5u})
-		for (const bool Reversed : {false, true})
 		for (const bool Clear : {false, true})
 		{
 			const bool Depth = MaterialMode == 1 || MaterialMode == 5;
-			SCOPED_TRACE(std::format("extent {} mode {} reversed {} clear {}", Extent, MaterialMode, Reversed, Clear));
+			SCOPED_TRACE(std::format("extent {} mode {} clear {}", Extent, MaterialMode, Clear));
 			++GRenderFrameCounterRenderThread; Commands.GetExecutor().SubmitBeginFrame();
 			const auto Input0 = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MaterialInput0", Extent, Extent, EPixelFormat::RGBA16_FLOAT)
 				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy)); ASSERT_TRUE(Input0);
@@ -122,7 +121,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Commands.Transition(std::array{FRHITransitionInfo{Input0,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::TransferWrite,ERHIAccess::GraphicsShaderRead}});
 			const auto DepthTexture = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MaterialDepth",Extent,Extent,EPixelFormat::D32)
 				.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)); ASSERT_TRUE(DepthTexture);
-			const float Device = Clear ? (Reversed ? 0.f : 1.f) : (Reversed ? .25f : .75f);
+			const float Device = Clear ? 0.f : .25f;
 			FRHIRenderPassInfo DepthPass; DepthPass.RenderTargetLayout.bHasDepthStencil = true;
 			DepthPass.RenderTargetLayout.DepthStencilAttachment.Format = EPixelFormat::D32;
 			DepthPass.DepthStencilRenderTarget = DepthTexture; DepthPass.DepthStencilClearValue = FClearValueBinding(Device,0u);
@@ -138,8 +137,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			FMaterialSceneTextureInputs Inputs;
 			Inputs.PostProcessInput0 = FScreenPassTexture{ColorHandle,{2,1},{4,4}};
 			Inputs.SceneDepth = FScreenPassTexture{DepthHandle,{1,2},{4,4}};
-			Inputs.ClearDepth = Reversed ? 0.f : 1.f;
-			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,Reversed ? .1f : -1.1f,Reversed ? 1.1f : -1.1f),FVector4f(0,0,-1,0)};
+			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,.1f,1.1f),FVector4f(0,0,-1,0)};
 			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetCompilationOutput().Entries[0];
 			auto Parameters = MakeMaterialTestParameters(Graph);
 			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
@@ -203,7 +201,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				std::array<uint16,4> Value; std::memcpy(Value.data(),Result.data()+(Y*4+X)*8,8);
 				const auto Channel=[&](uint32 C) { return glm::unpackHalf2x16(Value[C]).x; };
 				EXPECT_NEAR(Channel(0),Depth ? Device : (MaterialMode == 2 ? 4.f : MaterialMode == 3 ? 3.5f : MaterialMode == 4 ? 2.f : float(X+2))/Extent,.002f);
-				EXPECT_NEAR(Channel(1),Depth ? (Clear ? 0.f : 1.1f/(.35f+(Reversed ? -.1f : .1f)*(MaterialMode == 5 ? .25f : (float(X)+.5f)/2.f-1.f))) : (MaterialMode == 2 ? 3.f : MaterialMode == 3 ? 2.5f : MaterialMode == 4 ? 4.f : float(Y+1))/Extent,.01f);
+				EXPECT_NEAR(Channel(1),Depth ? (Clear ? 0.f : 1.1f/(.35f+(-.1f)*(MaterialMode == 5 ? .25f : (float(X)+.5f)/2.f-1.f))) : (MaterialMode == 2 ? 3.f : MaterialMode == 3 ? 2.5f : MaterialMode == 4 ? 4.f : float(Y+1))/Extent,.01f);
 				EXPECT_NEAR(Channel(2),Depth ? (Clear ? 0.f : 1.f) : .25f,.002f); EXPECT_NEAR(Channel(3),.5f,.002f); }
 			Commands.GetExecutor().SubmitEndFrame();
 		}

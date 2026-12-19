@@ -1908,7 +1908,7 @@ namespace
 				EXPECT_NE(First.StateBucketId, Other.StateBucketId);
 				EXPECT_NE(Cache.GetCommand(First), Cache.GetCommand(Other));
 				EXPECT_EQ(Cache.SelectStaticCommand(*SourceC, *OtherKey.Mesh.List, Draw.StaticMeshIndex,
-					OtherKey.Pipeline.Selection.Variant).Command, Cache.GetCommand(Other));
+					OtherKey.Pipeline.Selection.Pass).Command, Cache.GetCommand(Other));
 				SourceC->RemoveCachedMeshDrawCommands();
 				auto Multi = MakeCommand(OtherLayout);
 				std::get<FRHIDrawIndexedArguments>(Multi.DrawParameters).InstanceCount = 2;
@@ -1917,7 +1917,7 @@ namespace
 				EXPECT_EQ(Direct.StateBucketId, INDEX_NONE);
 				ASSERT_TRUE(Cache.GetCommand(Direct));
 				EXPECT_EQ(Cache.SelectStaticCommand(*SourceC, *OtherKey.Mesh.List, Draw.StaticMeshIndex,
-					OtherKey.Pipeline.Selection.Variant).Command, Cache.GetCommand(Direct));
+					OtherKey.Pipeline.Selection.Pass).Command, Cache.GetCommand(Direct));
 				const auto Reused = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC);
 				EXPECT_EQ(Reused.StateBucketId, Other.StateBucketId);
 				EXPECT_EQ(Cache.FindCachedCommand(OtherKey, *SourceC), Reused);

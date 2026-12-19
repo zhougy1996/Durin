@@ -30,11 +30,11 @@ After scene update, `BeginInitViews` acquires view states and owns
 before launching light and frustum work for all views. Before consuming
 frustum results it finishes light visibility and sorts the family lights.
 `ProcessRenderThreadTasks` finalizes relevance at collection. Each range
-selects mesh indices from immutable LOD sections. Its command references
-depend on classification and scene command publication. A range can resolve
-the references immediately when publication has completed. Otherwise a
-continuation narrows the candidate variants using published masks and
-exclusions. A candidate bit alone never authorizes a draw.
+selects a LOD during classification. After classification and scene command
+publication it expands the matching sections into mesh indices. Primitives
+recovered from provisional culling append indices through the same helper.
+Command masks, offsets and exclusions stay on the scene. Pass admission
+reads them after checking the live source.
 `Finish` releases the visibility packets after collection has transferred
 the inputs to view-owned work. A failed submission also drains outstanding
 readers on scope exit. One event covers reduction and the outstanding
@@ -100,21 +100,21 @@ Geometry preparation has three boundaries:
 
 1. Each receiver range runs `ComputeRelevance` on surviving bits. It
    projects bounds once and selects the requested and available static
-   LOD. Each selected section retains its mesh index and the candidate
-   command variants for pass admission. Dynamic indices belong to the
+   LOD. Each selected section retains its mesh index for pass admission.
+   Dynamic indices belong to the
    current view and range. Each shadow packet uses its own fitted projection.
    Auxiliary calls select LOD directly and may defer projection statistics
    for single-LOD and forced-LOD inputs.
    Unit-w orthographic views project AABB centers and half-extents. When
    rounding could change the near-plane status or the float used for LOD
    selection, they use the same eight-corner calculation as perspective views.
-   Within a submission the receiver and cascades share the admitted ordinary
-   static batches for each primitive and selected LOD, subject to their material and shadow flags. Each view keeps its own
-   requested LOD, purpose filter and pass-specific section facts. After a static
-   section cache hit, sibling shadow cascades can reference the same immutable
-   resolved transform and sections through the admitted batch index. Reuse
-   requires matching batch identity, shadow section facts, raster mode and depth
-   convention. Each view still checks source availability.
+   For a solid receiver, collection first tries the retained pass description
+   for the submitted segment, current material inputs and winding. A hit
+   keeps the live transform, bounds and custom data with the published mesh.
+   Only misses enter batch admission and resolved batch storage. Cascades can
+   still share admitted batches, resolved transforms and shadow descriptions
+   when the batch identity, shadow facts and raster mode match. Each view
+   checks its source and keeps its own requested LOD.
 2. A proxy deriving from `FParallelMeshBatchProvider` supplies immutable
    LODs, instance data and a reentrant collector. Workers use private
    collectors and check dynamic stream inputs and factory support in the
@@ -133,8 +133,18 @@ to log static admission, dynamic stream checks, section reuse, command
 selection and binding work at the end of InitViews. Counts accumulate
 between reports, including any intervening publication or standalone
 preparation. Layouts count unique vertex binding layout addresses.
+`receiver_captures` counts admitted-cache misses that capture a static
+batch for non-shadow use. `receiver_section_arrays` counts static non-shadow
+section arrays materialized on the batch path. `pipelines` counts calls to
+mesh pass pipeline preparation.
+`receiver_material_selections` counts full material selection calls for
+those static sources. These counters exclude dynamic providers and include
+auxiliary views. Use a single known workload to attribute them to warm hits.
 The high-overlap shadow fixture uses 512 primitives with this probe and
-128 otherwise. Disable the probe for timing runs.
+128 otherwise. The frozen shadow and cooked water fixtures assert that
+measured all-hit frames skip receiver captures, arrays, material selection,
+pipeline and shader preparation, binding construction and dynamic builds.
+Disable the probe for timing comparisons.
 
 LOD threshold equality selects higher detail. Invalid inputs request LOD zero.
 Availability searches lower detail before higher detail. Collection/resource
@@ -245,8 +255,8 @@ and zero for inline preparation.
   shading path at all supported feature levels.
   RenderThread freezes batches, material data, uniforms and material map
   references once per update. Each range (one primitive in Editor, up to 12 in
-  Game) runs enabled pass processors and builds private commands. Receiver depth
-  conventions and GBuffer attachment counts occupy distinct cache slots.
+  Game) runs enabled pass processors and builds private commands. Each published
+  mesh has at most one command per pass. Scene depth and GBuffer layout are fixed.
   The cache task merges in range order, checking generation, owner, list,
   revision and binding before obtaining persistent pipeline IDs and publishing.
   Geometry release and LOD readiness changes retire the affected slots.
@@ -265,7 +275,7 @@ and zero for inline preparation.
 - A view selects scene commands after deciding its LOD and pass.
   `PrepareDrawCommands_RenderThread` stages a pass mask and resolves the
   material uniform groups. `SelectStaticCommand` reads the current source
-  by variant and input. A material match borrows the scene command directly
+  by mesh index, pass and input. A material match borrows the scene command directly
   for the visible pass. For misses the render thread captures a retained
   material shader map and a reference to the prepared uniform group.
   The return value reports uniform preparation only. Each pass resolves
@@ -412,7 +422,7 @@ switch the preselected feature route. See [typed parameters](RenderGraph.md#type
 Unrequested optional features declare no pass, value or target. Consumers read only
 present handles and interpret absence as NotRequested. Requested features preserve
 failure reporting; a disabled requested cloud route retains its diagnostic producer.
-GBuffer's four colors cross boundaries as one set; optional reconstruction pairs
+GBuffer colors cross boundaries as one set. Optional reconstruction pairs
 must be complete. Persistent physical aliases resolve through their declared member.
 
 | Boundary | Failure policy |

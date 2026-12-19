@@ -4,7 +4,7 @@ Summary: Define ownership, readiness and invalidation for material programs, dra
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-19
 
 ## Object and program readiness
 
@@ -180,8 +180,8 @@ existing publication contract.
 
 Components snapshot their Scene's FeatureLevel and material/Vertex Factory facts.
 Renderer owns Forward/Hybrid/shadow/GBuffer/translucency/HitProxy eligibility and
-raster variants. Main-pass active raster/depth variants and both shadow winding
-variants are required; other warming variants and HitProxy are optional. Excluded
+raster variants. Main passes use fixed reversed-Z. The active raster variants and both
+shadow winding variants are required. Other warming variants and HitProxy are optional. Excluded
 components emit no requests. Ordinary transforms and instance numeric data do not
 recreate the PSO set. Shadow PSOs use the same material substitution as drawing. Global and
 GPU-culling PSOs remain outside component coverage.

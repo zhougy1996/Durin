@@ -44,7 +44,7 @@ namespace Durin
 		Views.GBufferMaterial = ColorView(Textures.Colors[0]);
 		Views.GBufferNormals = ColorView(Textures.Colors[1]);
 		Views.GBufferSurface = ColorView(Textures.Colors[2]);
-		Views.GBufferModelData = Textures.ModelData ? ColorView(Textures.ModelData) : Views.GBufferMaterial;
+		Views.GBufferModelData = ColorView(Textures.ModelData);
 		Views.SceneDepth = Depth ? Graph.CreateSRV(Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}) : nullptr;
 		return Views;
 	}

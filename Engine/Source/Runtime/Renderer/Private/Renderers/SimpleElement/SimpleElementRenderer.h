@@ -20,8 +20,6 @@ namespace Durin
 		ESimpleElementBlendMode BlendMode = ESimpleElementBlendMode::Opaque;
 		ESceneDepthPriorityGroup DepthPriorityGroup =
 			ESceneDepthPriorityGroup::World;
-		ESceneDepthConvention DepthConvention =
-			ESceneDepthConvention::ForwardZ;
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM;
 
 		auto operator==(const FSimplePipelineKey&) const -> bool = default;

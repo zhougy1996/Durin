@@ -90,7 +90,7 @@ namespace Durin
 			Matrix(View.ViewMatrix); Matrix(View.ProjectionMatrix); Matrix(View.ViewProjectionMatrix);
 			Add(View.ViewLocation.x); Add(View.ViewLocation.y); Add(View.ViewLocation.z);
 			Add(View.ViewRect.X); Add(View.ViewRect.Y); Add(View.ViewRect.Width); Add(View.ViewRect.Height);
-			Add(View.MaterialTimeSeconds); Add(View.DepthConvention); Add(View.FeatureLevel);
+			Add(View.MaterialTimeSeconds); Add(View.FeatureLevel);
 			Add(View.AspectRatioConstraint); Add(View.bDiscardHistory);
 			Add(View.NearClipDistance); Add(View.FarClipDistance); Add(View.ViewFadeStart); Add(View.ViewRenderDistance);
 			Add(View.Settings.Mode.VisibilityMode); Add(View.Settings.Mode.LODMode);
@@ -214,8 +214,7 @@ namespace Durin
 				if (!Item.Primitive || !Factory) { bReady = false; break; }
 				const auto& Processor = *LocalProcessor;
 				const FMeshPassProcessorBatch Batch{Draw.Command->Material->GetRenderingThreadProperties(), *Factory,
-					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer,
-					View.DepthConvention == ESceneDepthConvention::ReversedZ};
+					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer};
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
 				if (!Draw.Command->Material->IsRenderingThreadShaderMapComplete()) { bReady = false; break; }
 				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
@@ -281,7 +280,7 @@ namespace Durin
 				Pipeline.DepthStencilState = RHICreateDepthStencilState({
 					.bEnableTest = !Foreground,
 					.bEnableWrite = !Foreground,
-					.CompareOp = View.DepthConvention == ESceneDepthConvention::ReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::LessOrEqual});
+					.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
 				Pipeline.PipelineLayout = OverlayFragment.GetPipelineLayout();
 				OverlayPipelines[Foreground] = Pipeline;
 
@@ -336,7 +335,7 @@ namespace Durin
 		}
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
-		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
+		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		Graph.AddRasterPass(RDG_EVENT_NAME("HitProxies"), Pass,
 			[Params = &Pass.Get(), &View, &CommandPass, &bReady, &OverlayPipelines, &OverlayOrder,
 			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
@@ -391,14 +390,14 @@ namespace Durin::RendererPrivate
 				return {&FHitProxyFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
-			{ return RasterVariants(Config, Params, 4, false, true); }
+			{ return RasterVariants(Config, Params, 2, false, true); }
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode, bool bReversedZ) const -> FMeshPipelineDescription override
+				EMaterialBlendMode) const -> FMeshPipelineDescription override
 			{
 				FMeshPipelineDescription Result{.RenderTargets = MakeHitProxyLayout(), .Topology = Topology, .Rasterizer = State.Rasterizer};
 				Result.Rasterizer.PolygonMode = ERHIPolygonMode::Fill;
 				Result.Depth.bEnableTest = Result.Depth.bEnableWrite = true;
-				Result.Depth.CompareOp = bReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::LessOrEqual;
+				Result.Depth.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual;
 				return Result;
 			}
 		};

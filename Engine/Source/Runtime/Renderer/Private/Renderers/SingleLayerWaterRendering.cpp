@@ -123,7 +123,7 @@ namespace Durin
 			const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
 			const FViewUniform Data{Math::TransposeToFloat(ViewToWorld),
 				{Projection[0], Projection[1], Projection[2], Projection[3]},
-				{View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0.f, 0.f, 0.f},
+				{},
 				{float(View.ViewRect.X), float(View.ViewRect.Y), float(View.ViewRect.Width), float(View.ViewRect.Height)}};
 			return Commands.CreateUniformBufferRange(&Data, sizeof(Data));
 		}
@@ -243,7 +243,7 @@ namespace Durin
 			Graph.CreateSRV(BackgroundDepth, ColorRange),
 			Graph.CreateSRV(Coverage, ColorRange),
 			{{Projection[0], Projection[1], Projection[2], Projection[3]},
-				FVector4f(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f,
+				FVector4f(0.0f,
 					0.0f, View.Settings.Mode.bEnableWaterRefractionMask ? 1.0f : 0.0f, 0.0f)}});
 		Shading->BasePass = Shared.BasePassUniformBuffer;
 		Shading->RenderTargets.DepthStencil = {Base.Depth, DepthRange};

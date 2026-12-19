@@ -51,6 +51,7 @@
 #include "Renderers/DirectionalShadowRendering.h"
 #include "Renderers/EditorAssistanceRendering.h"
 #include "Renderers/GBufferRendering.h"
+#include "GBufferContract.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -124,7 +125,7 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPa
 			FMaterialStaticProperties Material;
 			Material.BlendMode = Blend;
 			Material.DepthWritePolicy = Policy;
-			const auto State = MakeMeshPipelineState(Material, {.bWireframe = true, .bReverseCulling = true, .bReversedZ = true});
+			const auto State = MakeMeshPipelineState(Material, {.bWireframe = true, .bReverseCulling = true});
 			EXPECT_EQ(State.Rasterizer.PolygonMode, ERHIPolygonMode::Line);
 			EXPECT_EQ(State.Rasterizer.CullMode, ERHICullMode::Back);
 			EXPECT_EQ(State.Rasterizer.FrontFace, ERHIFrontFace::CounterClockwise);
@@ -135,7 +136,7 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPa
 				EMeshPipelinePass::SortedTranslucency, EMeshPipelinePass::ShadowDepth, EMeshPipelinePass::GBuffer, EMeshPipelinePass::HitProxy})
 			{
 				SCOPED_TRACE(std::format("blend={},policy={},pass={}", uint8(Blend), uint8(Policy), uint8(Pass)));
-				const auto Description = DescribeMeshPipeline(Pass, State, Topology, Blend, true);
+				const auto Description = DescribeMeshPipeline(Pass, State, Topology, Blend);
 				const auto Initializer = Description.MakeInitializer(nullptr, nullptr, nullptr, {});
 				EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr);
 				EXPECT_EQ(Initializer.VertexDeclaration, nullptr);
@@ -163,7 +164,7 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPa
 					if (Pass == EMeshPipelinePass::GBuffer) ExpectedDepth.bEnableWrite = true;
 					EXPECT_EQ(Initializer.DepthStencilState->GetInitializer(), ExpectedDepth);
 					EXPECT_EQ(Initializer.RasterizerState->GetInitializer(), State.Rasterizer);
-					EXPECT_EQ(Initializer.RenderTargetLayout.NumColorRenderTargets, Pass == EMeshPipelinePass::GBuffer ? 4u : 1u);
+					EXPECT_EQ(Initializer.RenderTargetLayout.NumColorRenderTargets, Pass == EMeshPipelinePass::GBuffer ? 5u : 1u);
 					EXPECT_EQ(Initializer.BlendState->GetInitializer()[0].bEnable, Pass != EMeshPipelinePass::GBuffer && Blend == EMaterialBlendMode::Translucent);
 					if (Pass == EMeshPipelinePass::SortedTranslucency)
 						EXPECT_EQ(Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
@@ -197,7 +198,7 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdent
 	EXPECT_EQ(Description.Rasterizer.DepthBiasSlopeFactor, 0.f);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasClamp, 0.f);
 	const auto HitProxy = DescribeMeshPipeline(EMeshPipelinePass::HitProxy, {}, Source.Topology);
-	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::LessOrEqual);
+	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
 }
 
 TEST_F(FRendererSceneContractTests, MeshSortKeyGroupsByEffectiveRasterState)
@@ -277,7 +278,7 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 		const auto PrefilteredRange = bPartialCube ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 2, 0, 6} : CubeRange;
 		Parameters->Environment = CreateDeferredEnvironmentParameters(Graph, {
 			.Irradiance = {Cube, CubeRange}, .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
-		if (bOptionalProducers) Attachments.ModelData = Import("ModelData");
+		Attachments.ModelData = Import("ModelData");
 		Parameters->GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
 		Parameters->AmbientOcclusion = CreateDeferredAOParameters(AO, WhiteView);
 		auto Disabled = Graph.AllocParameters<FDeferredAOParameters>();
@@ -307,8 +308,8 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 					EXPECT_EQ(Native->GetTexture(), Index < 3 ? Textures[Index].GetReference() :
 						Pass.GBuffer.GBufferModelData->GetParentRHI());
 				}
-				EXPECT_EQ(Views.GBufferModelData->Texture, Attachments.ModelData ? Attachments.ModelData : Attachments.Colors[0]);
-				EXPECT_EQ(Views.GBufferModelData == Views.GBufferMaterial, !bOptionalProducers);
+				EXPECT_EQ(Views.GBufferModelData->Texture, Attachments.ModelData);
+				EXPECT_NE(Views.GBufferModelData, Views.GBufferMaterial);
 				ASSERT_TRUE(Views.SceneDepth->GetRHI());
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetTexture(), Textures[3].GetReference());
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
@@ -344,7 +345,7 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 					EXPECT_EQ(View->GetRHI()->GetDesc().Range, ColorRange);
 				}
 				for (const auto Member : {&FDeferredGBufferParameters::GBufferMaterial, &FDeferredGBufferParameters::GBufferNormals,
-					&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::SceneDepth})
+					&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::GBufferModelData, &FDeferredGBufferParameters::SceneDepth})
 				{
 					auto Incomplete = Views;
 					Incomplete.*Member = nullptr;
@@ -571,39 +572,12 @@ TEST_F(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequ
 	EXPECT_TRUE(BuildSceneViewRequirements(View, Options).bIsolatedDeferred);
 }
 
-TEST_F(FRendererSceneContractTests, FamilyGBufferLayoutTracksFirstWritersPerAttachment)
+TEST_F(FRendererSceneContractTests, GBufferRequiresFiveColorAttachments)
 {
 	using namespace Durin;
-	FGBufferFamilyLayout Layout;
-	EXPECT_FALSE(Layout.GetLayout());
-	Layout.AddView(1, EGBufferLayout::Default);
-	EXPECT_EQ(Layout.GetLayout(), EGBufferLayout::Default);
-	Layout.AddView(2, EGBufferLayout::WithModelData);
-	Layout.AddView(3, EGBufferLayout::Default);
-	Layout.AddView(4, EGBufferLayout::WithModelData);
-	EXPECT_EQ(Layout.GetLayout(), EGBufferLayout::WithModelData);
-
-	FRDGBuilder Graph;
-	const auto ModelData = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-		"ModelData", 1, 1, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable)}, "ModelData");
-	const FGBufferTextures Textures{.ModelData = ModelData};
-	const auto FirstColor = Layout.BindView(1, EGBufferLayout::Default, Textures);
-	EXPECT_FALSE(FirstColor.bLoadColors);
-	EXPECT_FALSE(FirstColor.Textures.ModelData);
-
-	const auto FirstModelData = Layout.BindView(2, EGBufferLayout::WithModelData, Textures);
-	EXPECT_TRUE(FirstModelData.bLoadColors);
-	EXPECT_FALSE(FirstModelData.bLoadModelData);
-	EXPECT_EQ(FirstModelData.Textures.ModelData, ModelData);
-
-	const auto LaterColor = Layout.BindView(3, EGBufferLayout::Default, Textures);
-	EXPECT_TRUE(LaterColor.bLoadColors);
-	EXPECT_FALSE(LaterColor.Textures.ModelData);
-
-	const auto LaterModelData = Layout.BindView(4, EGBufferLayout::WithModelData, Textures);
-	EXPECT_TRUE(LaterModelData.bLoadColors);
-	EXPECT_TRUE(LaterModelData.bLoadModelData);
-	EXPECT_EQ(LaterModelData.Textures.ModelData, ModelData);
+	EXPECT_FALSE(GBufferContract::IsSupported(4));
+	EXPECT_TRUE(GBufferContract::IsSupported(5));
+	EXPECT_TRUE(GBufferContract::IsSupported(8));
 }
 
 TEST_F(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColorRoute)
@@ -838,8 +812,8 @@ namespace
 		Durin::FMatrix Projection(0.0);
 		Projection[1][0] = 0.5;
 		Projection[2][1] = -1.0;
-		Projection[0][2] = 11.0 / 10.0;
-		Projection[3][2] = -11.0 / 10.0;
+		Projection[0][2] = -1.0 / 10.0;
+		Projection[3][2] = 11.0 / 10.0;
 		Projection[0][3] = 1.0;
 		return Projection;
 	}
@@ -984,19 +958,14 @@ TEST_F(FRendererSceneContractTests, OcclusionRequiresStrictDepthOnEveryCoveredTi
 	FSceneView View;
 	View.ViewRect.Width = View.ViewRect.Height = 64;
 	const FBox Bounds({-0.25, -0.25, 0.6}, {0.25, 0.25, 0.7});
-	std::array<FVector2f, 16> Tiles;
-	Tiles.fill(FVector2f(0.2f));
+	std::array<float, 16> Tiles;
+	Tiles.fill(0.7f);
+	EXPECT_FALSE(IsOccludedByDepthTiles(View, Bounds, 64, 64, Tiles));
+	Tiles.fill(0.8f);
 	EXPECT_TRUE(IsOccludedByDepthTiles(View, Bounds, 64, 64, Tiles));
-	Tiles[5].y = 1.f;
+	Tiles[10] = 0.f;
 	EXPECT_FALSE(IsOccludedByDepthTiles(View, Bounds, 64, 64, Tiles));
-	Tiles.fill(FVector2f(0.6f));
-	EXPECT_FALSE(IsOccludedByDepthTiles(View, Bounds, 64, 64, Tiles));
-	View.DepthConvention = ESceneDepthConvention::ReversedZ;
-	Tiles.fill(FVector2f(0.8f));
-	EXPECT_TRUE(IsOccludedByDepthTiles(View, Bounds, 64, 64, Tiles));
-	Tiles[10].x = 0.f;
-	EXPECT_FALSE(IsOccludedByDepthTiles(View, Bounds, 64, 64, Tiles));
-	Tiles.fill(FVector2f(0.8f));
+	Tiles.fill(0.8f);
 	EXPECT_FALSE(IsOccludedByDepthTiles(View, FBox({0.0, 0.0, -0.1}, {0.2, 0.2, 0.1}), 64, 64, Tiles));
 	EXPECT_FALSE(IsOccludedByDepthTiles(View, Bounds, 64, 64, {}));
 }
@@ -1007,23 +976,20 @@ TEST_F(FRendererSceneContractTests, PerspectiveOcclusionKeepsThinExposedAndNearC
 	FSceneView View;
 	View.ViewRect.Width = View.ViewRect.Height = 64;
 	// Positive-Z perspective with near=1, far=10. The thin box straddles a tile edge.
-	for (const bool Reversed : {false, true})
 	{
-		SCOPED_TRACE(Reversed);
-		View.DepthConvention = Reversed ? ESceneDepthConvention::ReversedZ : ESceneDepthConvention::ForwardZ;
-		View.ProjectionMatrix = FMatrix(1);
-		View.ProjectionMatrix[2][2] = Reversed ? -1.0 / 9 : 10.0 / 9;
-		View.ProjectionMatrix[3][2] = Reversed ? 10.0 / 9 : -10.0 / 9;
+		View.ProjectionMatrix = FMatrix(1.0);
+		View.ProjectionMatrix[2][2] = -1.0 / 9;
+		View.ProjectionMatrix[3][2] = 10.0 / 9;
 		View.ProjectionMatrix[2][3] = 1;
 		View.ProjectionMatrix[3][3] = 0;
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		std::array<FVector2f, 16> Tiles;
-		Tiles.fill(FVector2f(0.5f));
+		std::array<float, 16> Tiles;
+		Tiles.fill(0.5f);
 		const FBox Thin({-0.001, -0.2, 4.0}, {0.001, 0.2, 4.0});
 		EXPECT_TRUE(IsOccludedByDepthTiles(View, Thin, 64, 64, Tiles));
 		EXPECT_FALSE(IsOccludedByDepthTiles(View, FBox({-0.2, -0.2, 0.9}, {0.2, 0.2, 4}), 64, 64, Tiles));
 		EXPECT_FALSE(IsOccludedByDepthTiles(View, FBox({-0.2, -0.2, -1}, {0.2, 0.2, 4}), 64, 64, Tiles));
-		Tiles[5] = FVector2f(Reversed ? 0.f : 1.f);
+		Tiles[5] = 0.f;
 		EXPECT_FALSE(IsOccludedByDepthTiles(View, Thin, 64, 64, Tiles));
 	}
 }
@@ -1401,8 +1367,7 @@ TEST_F(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesC
 			Candidate.ViewRect.X = 1;
 			ObserveAbort(Candidate, 4);
 			Candidate = Baseline;
-			Candidate.DepthConvention =
-				Durin::ESceneDepthConvention::ReversedZ;
+			Candidate.ProjectionMatrix[0][0] += 1.0;
 			ObserveAbort(Candidate, 5);
 			State.Invalidate(
 				Durin::ESceneViewDiscontinuity::ExplicitCameraCut
@@ -1421,7 +1386,7 @@ TEST_F(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesC
 		Durin::ESceneViewDiscontinuity::SceneChange,
 		Durin::ESceneViewDiscontinuity::OutputExtentChange,
 		Durin::ESceneViewDiscontinuity::ViewportRectChange,
-		Durin::ESceneViewDiscontinuity::DepthConventionChange,
+		Durin::ESceneViewDiscontinuity::ProjectionChange,
 		Durin::ESceneViewDiscontinuity::ExplicitCameraCut,
 		Durin::ESceneViewDiscontinuity::ExplicitCameraCut,
 		Durin::ESceneViewDiscontinuity::InactiveGapExpiry,

@@ -27,7 +27,6 @@ namespace Durin
 		FVector3 Origin;
 		std::array<uint32, 4> Viewport;
 		uint32 Width = 0, Height = 0;
-		ESceneDepthConvention Depth{};
 		EViewLODMode LODMode{};
 		auto CanReuseResults(const FOcclusionViewKey& Previous) const -> bool;
 		auto SameCamera(const FOcclusionViewKey& Other) const -> bool
@@ -36,15 +35,15 @@ namespace Durin
 		}
 	};
 
-	// One farthest-depth level, with both depth conventions. Each word pair covers an entire 16x16 tile.
+	// Minimum depth is the farthest sample. Each value covers an entire 16x16 tile.
 	RENDERER_API auto IsOccludedByDepthTiles(const FSceneView& View, const FBox& Bounds,
-		uint32 Width, uint32 Height, std::span<const FVector2f> Tiles) -> bool;
+		uint32 Width, uint32 Height, std::span<const float> Tiles) -> bool;
 
 	// Tile rectangle in the producing view. A zero stride always yields visible.
 	struct FHZBProjectedBounds
 	{
 		uint32 FirstX, FirstY, LastX, LastY;
-		uint32 Stride, Reversed;
+		uint32 Stride;
 		float Nearest;
 		auto operator==(const FHZBProjectedBounds&) const -> bool = default;
 	};

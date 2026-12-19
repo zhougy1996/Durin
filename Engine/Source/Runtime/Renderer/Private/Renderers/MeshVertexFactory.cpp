@@ -21,6 +21,7 @@ namespace Durin::RendererPrivate
 				else return FStaticMeshBatchBinding{}.GetLayoutKey();
 			}
 			auto SupportsGPUScene() const -> bool override { return true; }
+			auto SupportsCachingMeshDrawCommands() const -> bool override { return !bSpline; }
 			auto GetShaderType(uint32 Pass) const -> FShaderType* override
 			{
 				if (Pass > MaterialMeshPassShadow) return nullptr;

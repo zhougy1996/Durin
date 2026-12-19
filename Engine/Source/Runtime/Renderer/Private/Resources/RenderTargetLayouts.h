@@ -9,9 +9,7 @@ namespace Durin::RenderTargetLayouts
 {
 	// Scene Color followed by the preserved scene depth attachment.
 	RENDERER_API auto MakeSceneTargets() -> FRHIRenderTargetLayout;
-	// Four stored color attachments plus D32 depth for the qualified opaque and
-	// masked geometry transport.
-	RENDERER_API auto MakeGBufferTargets(bool bModelData = false) -> FRHIRenderTargetLayout;
+	RENDERER_API auto MakeGBufferTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeDirectionalShadowDepth() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeScenePostProcessOutput(
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM,

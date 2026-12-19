@@ -344,7 +344,7 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		bool bMixedDepth = false;
 		bool bSky = false;
 	};
-	const auto Render = [&](bool bReversed, FVariant Variant, FCapture& Out, bool bCaptureGraph = false,
+	const auto Render = [&](FVariant Variant, FCapture& Out, bool bCaptureGraph = false,
 		const FMaterialRenderProxyRef& FrontWater = {}, FStaticMeshRenderData* FrontGrid = nullptr) {
 		SCOPED_TRACE(std::format("overlay={} front={} back={} hole={} swap={} post={}", Variant.bOverlay,
 			Variant.bFront, Variant.bBack, Variant.bHole, Variant.bSwap, Variant.bPost));
@@ -371,9 +371,7 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		View.Settings.AmbientOcclusion.bEnabled = false;
-		if (bReversed)
 		{
-			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ProjectionMatrix[2][2] = -1;
 			View.ProjectionMatrix[3][2] = 1;
 		}
@@ -384,25 +382,23 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 			{}, bCaptureGraph ? &Out.Graph : nullptr);
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 	};
-	for (bool bReversed : {false, true})
 	{
-		SCOPED_TRACE(bReversed);
 		FCapture BedOnly, NoWater, Front, Back, HoleAtFront, Swapped, PostOnly, PostAndWater;
 		FCapture SkyOnly, SkyWithOverlay, SkyThroughWater;
-		Render(bReversed, {.bSky = true}, SkyOnly);
-		Render(bReversed, {.bOverlay = true, .bSky = true}, SkyWithOverlay);
-		Render(bReversed, {.bOverlay = true, .bFront = true, .bSky = true}, SkyThroughWater);
+		Render({.bSky = true}, SkyOnly);
+		Render({.bOverlay = true, .bSky = true}, SkyWithOverlay);
+		Render({.bOverlay = true, .bFront = true, .bSky = true}, SkyThroughWater);
 		ASSERT_FALSE(HasFailure());
 		EXPECT_NE(SkyOnly.Pixels, SkyWithOverlay.Pixels);
 		EXPECT_EQ(SkyThroughWater.Pixels, SkyOnly.Pixels);
-		Render(bReversed, {}, BedOnly);
-		Render(bReversed, {.bOverlay = true}, NoWater, true);
-		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true}, Front, true);
-		Render(bReversed, {.bOverlay = true, .bBack = true}, Back);
-		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true, .bHole = true}, HoleAtFront);
-		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true, .bSwap = true}, Swapped);
-		Render(bReversed, {.bOverlay = true, .bPost = true}, PostOnly);
-		Render(bReversed, {.bOverlay = true, .bFront = true, .bPost = true}, PostAndWater);
+		Render({}, BedOnly);
+		Render({.bOverlay = true}, NoWater, true);
+		Render({.bOverlay = true, .bFront = true, .bBack = true}, Front, true);
+		Render({.bOverlay = true, .bBack = true}, Back);
+		Render({.bOverlay = true, .bFront = true, .bBack = true, .bHole = true}, HoleAtFront);
+		Render({.bOverlay = true, .bFront = true, .bBack = true, .bSwap = true}, Swapped);
+		Render({.bOverlay = true, .bPost = true}, PostOnly);
+		Render({.bOverlay = true, .bFront = true, .bPost = true}, PostAndWater);
 		ASSERT_FALSE(HasFailure());
 		EXPECT_EQ(Front.Pixels, BedOnly.Pixels);
 		EXPECT_EQ(Swapped.Pixels, Front.Pixels);
@@ -488,9 +484,9 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		}
 		const FVariant Mixed{.bOverlay = true, .bFront = true, .bPost = true, .bMixedDepth = true};
 		FCapture Flat, GPUDisplaced, CPUDisplaced;
-		Render(bReversed, Mixed, Flat);
-		Render(bReversed, Mixed, GPUDisplaced, false, Animated);
-		Render(bReversed, Mixed, CPUDisplaced, false, Water, DisplacedGrid.get());
+		Render(Mixed, Flat);
+		Render(Mixed, GPUDisplaced, false, Animated);
+		Render(Mixed, CPUDisplaced, false, Water, DisplacedGrid.get());
 		ASSERT_FALSE(HasFailure());
 		ASSERT_EQ(GPUDisplaced.Pixels.size(), CPUDisplaced.Pixels.size());
 		uint32 Different = 0;
@@ -600,14 +596,11 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 			EXPECT_NEAR(ReadChannel(HDR, X, Y, Channel), Expected[Channel], std::max(.002f, std::abs(Expected[Channel]) * .01f))
 				<< "pixel " << X << ", " << Y << ", channel " << Channel;
 	};
-	for (auto Depth : {ESceneDepthConvention::ForwardZ, ESceneDepthConvention::ReversedZ})
 	{
-		View.DepthConvention = Depth;
-		ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(VerticalFov, Aspect, .1, 100.0, Depth, View.ProjectionMatrix));
+		ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(VerticalFov, Aspect, .1, 100.0, View.ProjectionMatrix));
 		FByteBuffer HDR;
 		CaptureHDR(HDR);
 		ASSERT_FALSE(HasFailure());
-		SCOPED_TRACE(Depth == ESceneDepthConvention::ForwardZ ? "ForwardZ" : "ReversedZ");
 		for (const auto& [Y, DepthMeters] : std::array{std::pair{195u, .25f}, std::pair{120u, 1.0f}, std::pair{45u, 2.0f}})
 		{
 			const float Transmission = std::exp(-DepthMeters);
@@ -875,7 +868,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 	View.Settings.AmbientOcclusion.bEnabled = false;
 	View.ClearColor = {.05f, .05f, .05f, .7f};
 	ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(60.0, 1.0, .1, 100.0,
-		View.DepthConvention, View.ProjectionMatrix));
+		View.ProjectionMatrix));
 	const auto Aim = [&](FVector3 Position) {
 		const FVector3 Forward = Math::Normalize(-Position);
 		const FVector3 Right = Math::Normalize(Math::Cross(FVector3(1, 0, 0), Forward));
@@ -938,15 +931,12 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 	ExpectEnvironmentRead("Water.SkyReflection", "Scene.Environment.BrdfLut");
 	FCapture Disabled, Rear, Rough, Grazing, Masked, MaskedDisabled;
 	const auto Perspective = View.ProjectionMatrix;
-	for (auto Depth : {ESceneDepthConvention::ForwardZ, ESceneDepthConvention::ReversedZ})
 	{
-		const auto SavedDepth = View.DepthConvention;
-		View.DepthConvention = Depth;
 		View.ProjectionMatrix = FMatrix(0.0);
 		View.ProjectionMatrix[1][0] = .5;
 		View.ProjectionMatrix[2][1] = -.5;
-		View.ProjectionMatrix[0][2] = Depth == ESceneDepthConvention::ForwardZ ? .01 : -.01;
-		View.ProjectionMatrix[3][2] = Depth == ESceneDepthConvention::ForwardZ ? 0.0 : 1.0;
+		View.ProjectionMatrix[0][2] = -.01;
+		View.ProjectionMatrix[3][2] = 1.0;
 		View.ProjectionMatrix[3][3] = 1.0;
 		Aim({0, 0, 3});
 		FCapture Ortho, OrthoDisabled;
@@ -958,7 +948,6 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 		};
 		EXPECT_FALSE(std::ranges::equal(Pixel(Ortho, 48), Pixel(OrthoDisabled, 48)));
 		EXPECT_TRUE(std::ranges::equal(Pixel(Ortho, 48), Pixel(Ortho, 80)));
-		View.DepthConvention = SavedDepth;
 	}
 	View.ProjectionMatrix = Perspective;
 	Aim({0, 0, 3});

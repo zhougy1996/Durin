@@ -502,7 +502,6 @@ namespace Durin
 		Uniform.Sampling[0] = static_cast<float>(Parameters.PrimarySampleCount);
 		Uniform.Sampling[1] = static_cast<float>(Parameters.LightSampleCount);
 		Uniform.Sampling[2] = Parameters.TransmittanceCutoff;
-		Uniform.Sampling[3] = View->DepthConvention == ESceneDepthConvention::ReversedZ ? 1.0f : 0.0f;
 		Copy3(Uniform.BaseFrequency, Parameters.BaseFrequency);
 		Copy3(Uniform.DetailFrequency, Parameters.DetailFrequency);
 		const auto Phases = FSpatial::CalculateTexturePhases(Parameters, View->ViewLocation);
@@ -754,10 +753,6 @@ namespace Durin
 		Uniform.Layer[0] = static_cast<float>(Parameters.MinimumZ - View.ViewLocation.z);
 		Uniform.Layer[1] = static_cast<float>(Parameters.MaximumZ - View.ViewLocation.z);
 		Uniform.Layer[2] = static_cast<float>(Parameters.MaximumDistance);
-		Uniform.Layer[3] = View.DepthConvention
-								   == ESceneDepthConvention::ReversedZ ?
-							   1.0f :
-							   0.0f;
 		Uniform.CameraPosition[0] = 0.0f;
 		Uniform.CameraPosition[1] = 0.0f;
 		Uniform.CameraPosition[2] = 0.0f;

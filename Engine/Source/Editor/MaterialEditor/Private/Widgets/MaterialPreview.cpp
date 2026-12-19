@@ -108,11 +108,9 @@ namespace Durin::MaterialEditor
 				OutView.ViewMatrix[3][2] = -Math::Dot(Up, Eye);
 
 				if (!SceneViewProjection::BuildPerspectiveProjection(MaterialPreviewFieldOfView,
-					AspectRatio, NearClip, FarClip, ESceneDepthConvention::ReversedZ,
-					OutView.ProjectionMatrix)) return false;
+					AspectRatio, NearClip, FarClip, OutView.ProjectionMatrix)) return false;
 				OutView.NearClipDistance = NearClip;
 				OutView.FarClipDistance = FarClip;
-				OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
 				return true;
 			}
 

@@ -53,6 +53,7 @@
 #include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/ShadowMapLayout.h"
+#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/ViewRenderTelemetry.h"
@@ -1003,16 +1004,14 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					View.ProjectionMatrix[1][0] = YScale;
 					View.ProjectionMatrix[2][1] = -YScale;
 					View.ProjectionMatrix[0][2] =
-						FarClip / (FarClip - NearClip);
+						-NearClip / (FarClip - NearClip);
 					View.ProjectionMatrix[3][2] =
-						-NearClip * FarClip / (FarClip - NearClip);
+						NearClip * FarClip / (FarClip - NearClip);
 					View.ProjectionMatrix[0][3] = 1.0;
 				}
 				else
 				{
 					View.ProjectionMatrix = Durin::FMatrix(1.0);
-					View.ProjectionMatrix[2][2] = -1.0;
-					View.ProjectionMatrix[3][2] = 1.0;
 				}
 				View.UnconstrainedViewRect.Width = CaptureWidth;
 				View.UnconstrainedViewRect.Height = CaptureHeight;
@@ -1701,8 +1700,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FlushRenderingCommands();
 		FSceneViewInitOptions View;
 		View.ViewState = State.GetId();
-		View.ProjectionMatrix[2][2] = -1.0;
-		View.ProjectionMatrix[3][2] = 1.0;
 		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 128;
 		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 		View.Settings.DirectionalShadow.Resolution = 256;
@@ -2014,8 +2011,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FlushRenderingCommands();
 		CheckChange("output resize", [&] { View.UnconstrainedViewRect.Width = 160; });
 		CheckChange("fitted viewport", [&] { View.AspectRatioConstraint = 1.0f; });
-		CheckChange("depth convention", [&] { View.DepthConvention = ESceneDepthConvention::ReversedZ; });
-		View.DepthConvention = ESceneDepthConvention::ForwardZ;
 		CheckChange("new primitive", [&] {
 			Place(3, {-0.6, -0.5, 0.5}, {0.1, 0.1, 1});
 			FlushRenderingCommands();
@@ -2152,7 +2147,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		GPreparationTimingQueries = &Profile->Queries;
 		auto ShadowDepthSampling = Durin::RendererSamples::ShadowDepth.Observe(CapturePreparationTiming);
 		Durin::EnqueueRenderCommand("ShadowBaselineCapture",
-			[&Renderer, &Scene, Candidate, Profile](
+			[&Renderer, &Scene, Candidate, Profile, PrimitiveCount](
 				Durin::FRHICommandListImmediate& CommandList) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
 					"DirectionalShadowPreparationQualificationTarget",
@@ -2174,9 +2169,9 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 					View.ProjectionMatrix[1][0] = YScale;
 					View.ProjectionMatrix[2][1] = -YScale;
 					View.ProjectionMatrix[0][2] =
-						FarClip / (FarClip - NearClip);
+						-NearClip / (FarClip - NearClip);
 					View.ProjectionMatrix[3][2] =
-						-NearClip * FarClip / (FarClip - NearClip);
+						NearClip * FarClip / (FarClip - NearClip);
 					View.ProjectionMatrix[0][3] = 1.0;
 					View.UnconstrainedViewRect.Width = 1920;
 					View.UnconstrainedViewRect.Height = 1080;
@@ -2197,6 +2192,18 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 					if (Frame >= WarmupFrames)
 					{
 						Profile->Submission.push_back(static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - SubmissionStart).count()));
+						if (const auto* Work = Durin::RendererPrivate::GetLastMeshWorkSample())
+						{
+							EXPECT_EQ(Work->Frame, Durin::GRenderFrameCounterRenderThread);
+							EXPECT_GE(Work->StaticHits, PrimitiveCount);
+							EXPECT_EQ(Work->ReceiverCaptures, 0u);
+							EXPECT_EQ(Work->ReceiverSectionArrays, 0u);
+							EXPECT_EQ(Work->ReceiverMaterialSelections, 0u);
+							EXPECT_EQ(Work->Pipelines, 0u);
+							EXPECT_EQ(Work->ShaderSelections, 0u);
+							EXPECT_EQ(Work->Bindings, 0u);
+							EXPECT_EQ(Work->DynamicBuilds, 0u);
+						}
 						Profile->Resources.push_back(GLastTelemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds);
 						Profile->Logical.push_back(
 							GLastTelemetry.DirectionalShadow.ShadowLogicalPreparationNanoseconds);
@@ -2369,8 +2376,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
 				FSceneViewInitOptions View;
 				View.ViewState = State.GetId();
-				View.ProjectionMatrix[2][2] = -1;
-				View.ProjectionMatrix[3][2] = 1;
 				View.UnconstrainedViewRect.Width = 1920;
 				View.UnconstrainedViewRect.Height = 1080;
 				View.MaterialTimeSeconds = 0;
@@ -2598,8 +2603,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 								 Durin::EDirectionalShadowDiagnosticMode::Lit,
 								 float AspectRatioConstraint = 0.0f,
 								 bool bForceFragmentContactVisibility = false,
-							 float CameraTranslationX = 0.0f,
-							 bool bReversedZ = false)
+							 float CameraTranslationX = 0.0f)
 		-> void {
 		std::shared_ptr<const Durin::FRDGCapture> Graph;
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
@@ -2610,7 +2614,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			 GBufferDebugMode, RenderMode,
 			 DeferredDebugMode, ShadowCandidate,
 			 ShadowFilter, ShadowDiagnostic, AspectRatioConstraint,
-			 bForceFragmentContactVisibility, CameraTranslationX, bReversedZ, Pixels, GBufferColors, DepthPixels,
+			 bForceFragmentContactVisibility, CameraTranslationX, Pixels, GBufferColors, DepthPixels,
 			 HDRSceneColorPixels, HDRPostProcessInputPixels, DeferredDirectionalPixels](
 				Durin::FRHICommandListImmediate& CommandList, const auto& RenderReadyView
 			) {
@@ -2655,24 +2659,16 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					View.ProjectionMatrix[1][0] = YScale;
 					View.ProjectionMatrix[2][1] = -YScale;
 					View.ProjectionMatrix[0][2] =
-						FarClip / (FarClip - NearClip);
+						-NearClip / (FarClip - NearClip);
 					View.ProjectionMatrix[3][2] =
-						-NearClip * FarClip / (FarClip - NearClip);
+						NearClip * FarClip / (FarClip - NearClip);
 					View.ProjectionMatrix[0][3] = 1.0;
 				}
 				else
 				{
 					View.ViewMatrix = Durin::FMatrix(1.0);
 					View.ProjectionMatrix = Durin::FMatrix(1.0);
-					View.ProjectionMatrix[2][2] = -1.0;
-					View.ProjectionMatrix[3][2] = 0.0;
-				}
-				if (bReversedZ)
-				{
-					View.DepthConvention = Durin::ESceneDepthConvention::ReversedZ;
-					for (uint32 Column = 0; Column < 4; ++Column)
-						View.ProjectionMatrix[Column][2] =
-							View.ProjectionMatrix[Column][3] - View.ProjectionMatrix[Column][2];
+					View.ProjectionMatrix[3][2] = 1.0;
 				}
 				View.ViewLocation.x = CameraTranslationX;
 				View.ViewMatrix[3][bPerspective ? 1 : 0] = -CameraTranslationX;
@@ -2930,7 +2926,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 				const bool bUnlit = bInFront && (!bMasked || bRight);
 				float DeviceDepth;
 				std::memcpy(&DeviceDepth, Depth.data() + Pixel * sizeof(float), sizeof(float));
-				EXPECT_NEAR(DeviceDepth, bUnlit ? 0.25f : 0.5f, 1e-5f);
+				EXPECT_NEAR(DeviceDepth, bUnlit ? 0.75f : 0.5f, 1e-5f);
 				EXPECT_EQ(std::to_integer<uint32>(Surface[Pixel * 4 + 3]) & 3u, bUnlit ? 0u : 1u);
 				if (bUnlit) EXPECT_NEAR(DecodeHalf(HDR.data() + Pixel * 8), bMasked ? 4.0 : 2.12, 0.01);
 				else EXPECT_GE(DecodeHalf(HDR.data() + Pixel * 8 + 4), 1.09);
@@ -3622,7 +3618,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Scene, Durin::FLightComponentId(100), Directional);
 	Durin::FlushRenderingCommands();
 	auto CaptureThinWall = [&](bool bPerspective, bool bFragment, float CameraX,
-		bool bReversedZ, Durin::FByteBuffer& Pixels) {
+		Durin::FByteBuffer& Pixels) {
 		RenderFrame({.ContactRoute = bFragment ? Durin::ERDGPassType::Graphics : Durin::ERDGPassType::Compute,
 			.bDetailedTelemetry = !bFragment}, true, true, Pixels, bPerspective,
 			nullptr, nullptr, nullptr, nullptr,
@@ -3632,44 +3628,40 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			Durin::EDirectionalShadowCandidate::SingleMap,
 			Durin::EDirectionalShadowFilterQuality::Low,
 			Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f,
-			bFragment, CameraX, bReversedZ);
+			bFragment, CameraX);
 		if (!bFragment) EXPECT_EQ(GLastTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
 	};
 	for (bool bPerspective : {false, true})
 	{
-		for (bool bReversedZ : {false, true})
+		Durin::FByteBuffer PreviousPixels;
+		for (float CameraX : {-0.0015f, 0.0f, 0.0015f})
 		{
-			Durin::FByteBuffer PreviousPixels;
-			for (float CameraX : {-0.0015f, 0.0f, 0.0015f})
+			SCOPED_TRACE(std::format("thin-wall perspective={} cameraX={}",
+				bPerspective, CameraX));
+			Durin::FByteBuffer ComputePixels;
+			Durin::FByteBuffer FragmentPixels;
+			CaptureThinWall(
+				bPerspective, false, CameraX, ComputePixels);
+			CaptureThinWall(
+				bPerspective, true, CameraX, FragmentPixels);
+
+			EXPECT_EQ(ComputePixels, FragmentPixels);
+			ASSERT_EQ(ComputePixels.size(), CaptureWidth * CaptureHeight * 4u);
+			// These columns project well inside the analytic wall shadow for
+			// both cameras. Any bright gap is a missing blocker, not its edge.
+			for (uint32 X = 117; X <= 123; ++X)
 			{
-				SCOPED_TRACE(std::format("thin-wall perspective={} reversedZ={} cameraX={}",
-					bPerspective, bReversedZ, CameraX));
-				Durin::FByteBuffer ComputePixels;
-				Durin::FByteBuffer FragmentPixels;
-				CaptureThinWall(
-					bPerspective, false, CameraX, bReversedZ, ComputePixels);
-				CaptureThinWall(
-					bPerspective, true, CameraX, bReversedZ, FragmentPixels);
-
-
-				EXPECT_EQ(ComputePixels, FragmentPixels);
-				ASSERT_EQ(ComputePixels.size(), CaptureWidth * CaptureHeight * 4u);
-				// These columns project well inside the analytic wall shadow for
-				// both cameras. Any bright gap is a missing blocker, not its edge.
-				for (uint32 X = 117; X <= 123; ++X)
-				{
-					const size_t Offset = ((CaptureHeight / 2) * CaptureWidth + X) * 4u;
-					EXPECT_GT(ByteValue(ComputePixels[Offset]), 8u) << "column=" << X;
-					if (!PreviousPixels.empty())
-						EXPECT_LE(std::abs(static_cast<int>(ByteValue(ComputePixels[Offset]))
-							- static_cast<int>(ByteValue(PreviousPixels[Offset]))), 4)
-							<< "camera movement changed column=" << X;
-				}
-				WritePpm(OutputDirectory / std::format("thin-wall-{}-{}-{}.ppm",
-					bPerspective ? "perspective" : "ortho",
-					bReversedZ ? "reversed" : "forward", CameraX), ComputePixels);
-				PreviousPixels = ComputePixels;
+				const size_t Offset = ((CaptureHeight / 2) * CaptureWidth + X) * 4u;
+				EXPECT_GT(ByteValue(ComputePixels[Offset]), 8u) << "column=" << X;
+				if (!PreviousPixels.empty())
+					EXPECT_LE(std::abs(static_cast<int>(ByteValue(ComputePixels[Offset]))
+						- static_cast<int>(ByteValue(PreviousPixels[Offset]))), 4)
+						<< "camera movement changed column=" << X;
 			}
+			WritePpm(OutputDirectory / std::format("thin-wall-{}-{}-{}.ppm",
+				bPerspective ? "perspective" : "ortho",
+				"reversed", CameraX), ComputePixels);
+			PreviousPixels = ComputePixels;
 		}
 	}
 

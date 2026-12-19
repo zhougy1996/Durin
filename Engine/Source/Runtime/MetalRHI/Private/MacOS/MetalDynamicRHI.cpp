@@ -107,7 +107,7 @@ namespace Durin
 				Supported.MaxTextureArrayLayers = TextureCubeFaceCount;
 				Supported.ColorSampleCounts = ERHISampleCountFlags::Samples1;
 				Supported.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-				Supported.MaxColorAttachments = 4;
+				Supported.MaxColorAttachments = MaxSimultaneousRenderTargets;
 				Supported.MinStorageBufferOffsetAlignment = 16;
 				Supported.MaxStorageBufferRange = 1u << 27;
 				Supported.MaxFragmentSampledImages = 16;

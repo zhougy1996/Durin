@@ -4,7 +4,7 @@ Summary: Defines the deterministic volumetric-cloud spatial producer, scene-line
 
 Modules: Renderer
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 ## Ownership and input
 
@@ -95,7 +95,7 @@ contract rather than publishing a partial frame.
 ## Qualification
 
 `VolumetricCloudQualificationTests` runs the frozen 1280x720, 1920x1080,
-1919x1079-with-1601x901-fitted-viewport, and forward-Z odd/fitted matrix. Each compute and forced-fragment
+1919x1079-with-1601x901-fitted-viewport, and 1279x719-with-1101x623-fitted-viewport matrix. Each compute and forced-fragment
 route receives 30 warm-up frames and 120 timestamped frames. The test always
 requires compute/fragment agreement within 2/1024 per half-float channel,
 exact dispatch/draw/copy structure, bounded retained bytes, and clean resource

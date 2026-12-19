@@ -1118,9 +1118,9 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 				View.ProjectionMatrix[1][0] = YScale;
 				View.ProjectionMatrix[2][1] = -YScale;
 				View.ProjectionMatrix[0][2] =
-					FarClip / (FarClip - NearClip);
+					-NearClip / (FarClip - NearClip);
 				View.ProjectionMatrix[3][2] =
-					-NearClip * FarClip / (FarClip - NearClip);
+					NearClip * FarClip / (FarClip - NearClip);
 				View.ProjectionMatrix[0][3] = 1.0;
 				View.UnconstrainedViewRect.Width = Width;
 				View.UnconstrainedViewRect.Height = Height;
@@ -1829,8 +1829,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 		+ static_cast<uint64>(TimingWidth) * TimingHeight * 4u;
 	constexpr uint64 ShadowBytes = 50'331'648u;
 	constexpr uint64 GTAORetainedCeiling = 32ull * 1024ull * 1024ull;
-	EXPECT_EQ(ProductionActiveBytes, 61'689'600u);
-	EXPECT_EQ(ProductionActiveBytes + ShadowBytes, 112'021'248u);
+	EXPECT_EQ(ProductionActiveBytes, 69'984'000u);
+	EXPECT_EQ(ProductionActiveBytes + ShadowBytes, 120'315'648u);
 	EXPECT_EQ(ProductionRouteTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 	EXPECT_EQ(
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);

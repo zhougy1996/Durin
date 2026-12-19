@@ -68,8 +68,9 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 {
 	using namespace Durin;
 	FStaticMeshPreparationCache Cache;
-	EXPECT_FALSE(Cache.ResolveMaterial(nullptr));
-	EXPECT_TRUE(Cache.MaterialIndices.empty());
+	FMeshMaterialGroups Groups;
+	EXPECT_FALSE(Groups.ResolveMaterial(nullptr));
+	EXPECT_TRUE(Groups.MaterialIndices.empty());
 
 	const FPrimitiveComponentId Id(1);
 	const FMatrix Transform = Math::ScaleMatrix(FVector3(-2.0, 3.0, 4.0));
@@ -101,17 +102,17 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 	const FMaterialUniformSortKey FirstSortKey{First};
 	const auto FirstProxy = MakeRefCount<FMaterialRenderProxy>();
 	const auto OtherProxy = MakeRefCount<FMaterialRenderProxy>();
-	const auto FirstIndex = Cache.ResolveMaterial(FirstProxy.GetReference());
+	const auto FirstIndex = Groups.ResolveMaterial(FirstProxy.GetReference());
 	ASSERT_TRUE(FirstIndex);
 	const auto Copy = FirstProxy;
-	EXPECT_EQ(Cache.ResolveMaterial(Copy.GetReference()), FirstIndex);
+	EXPECT_EQ(Groups.ResolveMaterial(Copy.GetReference()), FirstIndex);
 	ASSERT_TRUE(Builder.SetTexture(Texture, {}, {}, EMaterialTextureFallback::Black));
 	FMaterialRenderRepresentation Other;
 	ASSERT_TRUE(Builder.Build(Other, Diagnostic));
 	const FMaterialUniformSortKey EqualUniformKey{Other};
 	EXPECT_NE(FirstSortKey.Representation.GetRecordId(), EqualUniformKey.Representation.GetRecordId());
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);
-	const auto OtherIndex = Cache.ResolveMaterial(OtherProxy.GetReference());
+	const auto OtherIndex = Groups.ResolveMaterial(OtherProxy.GetReference());
 	ASSERT_TRUE(OtherIndex);
 	EXPECT_NE(OtherIndex, FirstIndex);
 	ASSERT_TRUE(Builder.SetScalar(Scalar, 2.0f));
@@ -119,7 +120,7 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 	const FMaterialUniformSortKey ChangedSortKey{Other};
 	EXPECT_NE(FirstSortKey, ChangedSortKey);
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);
-	const auto ChangedIndex = Cache.ResolveMaterial(OtherProxy.GetReference());
+	const auto ChangedIndex = Groups.ResolveMaterial(OtherProxy.GetReference());
 	ASSERT_TRUE(ChangedIndex);
 	EXPECT_EQ(ChangedIndex, OtherIndex);
 	EXPECT_NE(ChangedIndex, FirstIndex);

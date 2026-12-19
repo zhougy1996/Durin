@@ -33,15 +33,14 @@ namespace Durin
 
 	auto FDeferredLightingResources::EnsureVolumeMesh(FRHICommandListImmediate& Commands) -> bool
 	{
-		if (VolumeVertices && VolumeIndices && ExitRasterizer && VolumeDeclaration && EntryRasterizer && NearOrEqual[0] && NearOrEqual[1]) return true;
+		if (VolumeVertices && VolumeIndices && ExitRasterizer && VolumeDeclaration && EntryRasterizer && NearOrEqual) return true;
 		FVertexDeclarationElementList Elements{};
 		Elements[0] = FVertexElement(0, 0, EVertexElementType::Float4, 0, sizeof(FVector4f));
 		VolumeDeclaration = GDynamicRHI->RHICreateVertexDeclaration(Elements);
 		ExitRasterizer = RHICreateRasterizerState({.CullMode = ERHICullMode::Front});
 		EntryRasterizer = RHICreateRasterizerState({.CullMode = ERHICullMode::Back});
-		for (int Reversed = 0; Reversed < 2; ++Reversed)
-			NearOrEqual[Reversed] = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = false,
-				.CompareOp = Reversed ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::LessOrEqual});
+		NearOrEqual = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = false,
+			.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
 		std::array<FVector4f, Sides * (Rings + 1)> Vertices;
 		std::array<uint16, NumIndices> Indices;
 		// Inflate the inscribed mesh so that every face encloses the physical sphere.
@@ -69,6 +68,6 @@ namespace Durin
 		auto I = FRHIBufferCreateDesc::CreateIndex("DeferredLightVolume.Indices", sizeof(Indices), sizeof(uint16));
 		I.InitialData = {Indices.data(), sizeof(Indices)};
 		VolumeIndices = GDynamicRHI->RHICreateBuffer(Commands, I);
-		return VolumeVertices && VolumeIndices && ExitRasterizer && VolumeDeclaration && EntryRasterizer && NearOrEqual[0] && NearOrEqual[1];
+		return VolumeVertices && VolumeIndices && ExitRasterizer && VolumeDeclaration && EntryRasterizer && NearOrEqual;
 	}
 } // namespace Durin

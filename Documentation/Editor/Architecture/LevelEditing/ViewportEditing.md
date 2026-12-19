@@ -124,8 +124,7 @@ can only be created through its validating factory, which checks nonzero extent,
 dimension/pixel limits, and exact byte count before exposing immutable pixels.
 Pixel reads only check coordinates. Invalid readback payloads never enter the
 cache. Overlay priority and foreground policy remain render inputs rather than
-returned hit metadata. Forward and
-reversed depth conventions are supported. The viewport submits an ordered
+returned hit metadata. Picking uses reversed-Z scene depth. The viewport submits an ordered
 render command and flushes it before returning. On a cache miss,
 `ReadTexture2D` synchronously copies the complete target and waits for that copy's
 GPU completion. The limit is 8,388,608 pixels / 64 MiB, with dimensions no larger

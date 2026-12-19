@@ -146,9 +146,9 @@ namespace Durin
 			OutFrustum.bPerspective = bPerspective;
 			OutFrustum.DepthTransform = GetRow(View.ViewMatrix, 0);
 			const double NearDeviceDepth =
-				SceneViewProjection::GetNearDeviceDepth(View.DepthConvention);
+				SceneDepthNear;
 			const double FarDeviceDepth =
-				SceneViewProjection::GetFarDeviceDepth(View.DepthConvention);
+				SceneDepthFar;
 			double NearMinimum = std::numeric_limits<double>::max();
 			double NearMaximum = std::numeric_limits<double>::lowest();
 			double FarMinimum = std::numeric_limits<double>::max();
@@ -203,9 +203,9 @@ namespace Durin
 			if (!Math::TryInverse(
 					View.ViewProjectionMatrix, ClipToWorld, MatrixEpsilon)) return false;
 			const double NearDeviceDepth =
-				SceneViewProjection::GetNearDeviceDepth(View.DepthConvention);
+				SceneDepthNear;
 			const double FarDeviceDepth =
-				SceneViewProjection::GetFarDeviceDepth(View.DepthConvention);
+				SceneDepthFar;
 			for (uint32 Corner = 0; Corner < 4; ++Corner)
 			{
 				const double X = (Corner & 1u) != 0 ? 1.0 : -1.0;
@@ -369,7 +369,6 @@ namespace Durin
 				|| !Math::IsFinite(Candidate.WorldToShadowMatrix)) return false;
 			Candidate.CasterView.ViewRect.Width = Resolution;
 			Candidate.CasterView.ViewRect.Height = Resolution;
-			Candidate.CasterView.DepthConvention = ESceneDepthConvention::ForwardZ;
 			Candidate.CasterView.Settings.Mode.RasterMode = ERasterMode::Solid;
 			Candidate.bEnabled = true;
 			OutCascade = Candidate;

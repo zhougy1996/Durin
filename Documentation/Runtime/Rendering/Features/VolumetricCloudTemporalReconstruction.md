@@ -4,7 +4,7 @@ Summary: Defines Renderer-owned cloud quality tiers, low-resolution spatial reco
 
 Modules: RenderCore, Renderer
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-19
 
 ## Quality policy and target extent
 
@@ -129,7 +129,7 @@ route, composite, temporal-pipeline, and per-view history resources.
 fragment fallback, fitted composition, the opaque-depth edge fixture, temporal
 candidate creation failure followed by recovery, policy rejection, publication surviving outer cleanup, unfinished-candidate
 preservation, device invalidation, and release. The spatial qualification matrix
-adds odd fitted extents and both forward and reversed depth conventions.
+adds odd fitted extents and reversed-Z depth reconstruction.
 
 The 4K image matrix uses six static/translation/rotation/cut frames against
 `Reference`. Production-tier mean RGB errors are bounded by 0.08/0.06/0.04;

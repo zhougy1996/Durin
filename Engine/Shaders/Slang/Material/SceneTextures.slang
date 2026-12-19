@@ -12,7 +12,6 @@ struct FMaterialSceneTextureUniform
     float4 ProjectionRow1;
     float4 ProjectionRow2;
     float4 ProjectionRow3;
-    float4 DepthParameters; // x: clear depth
 };
 #define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "SceneTexturesParameters.inl"
@@ -47,7 +46,7 @@ float ReadMaterialDeviceDepth(float2 uv)
 float3 ReadMaterialSceneDepth(float2 uv)
 {
     float deviceDepth = ReadMaterialDeviceDepth(uv);
-    if (!isfinite(deviceDepth) || abs(deviceDepth - MaterialSceneTextures.DepthParameters.x) <= 1.0e-7)
+    if (!isfinite(deviceDepth) || abs(deviceDepth) <= 1.0e-7)
         return float3(deviceDepth, 0, 0);
     float2 textureUV = MaterialSceneTextureUV(uv, MaterialSceneTextures.DepthViewport, MaterialSceneTextures.DepthTextureSize);
     float2 pixelCenter = floor(textureUV * MaterialSceneTextures.DepthTextureSize.xy) + 0.5;

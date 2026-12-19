@@ -28,7 +28,6 @@ namespace Durin
 		ESimpleElementBlendMode BlendMode = ESimpleElementBlendMode::Opaque;
 		ESceneDepthPriorityGroup DepthPriorityGroup =
 			ESceneDepthPriorityGroup::World;
-		ESceneDepthConvention DepthConvention = ESceneDepthConvention::ForwardZ;
 		FSimpleElementTexture Texture;
 
 		auto operator==(const FSimpleElementBatchKey&) const -> bool = default;

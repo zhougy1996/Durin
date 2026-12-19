@@ -17,7 +17,6 @@ namespace Durin::LevelEditor
 		OutView.ViewMatrix = CameraComponent->GetViewMatrix();
 		OutView.ProjectionMatrix = CameraComponent->GetProjectionMatrix(AspectRatio);
 		OutView.ViewLocation = CameraComponent->GetWorldLocation();
-		OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
 		const FCameraProjectionSettings& Projection =
 			CameraComponent->GetProjectionSettings();
 		OutView.NearClipDistance = Projection.NearClip;

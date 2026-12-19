@@ -34,6 +34,13 @@
 
 namespace Durin
 {
+	auto RendererPrivate::GetLastMeshWorkSample() -> const FMeshWorkSample*
+	{
+		check(IsInRenderingThread());
+		const auto* Counts = GetMeshWorkCounts();
+		return Counts ? &Counts->Last : nullptr;
+	}
+
 	namespace
 	{
 		auto ReportSceneRenderGraphRejectedViewState(
@@ -471,14 +478,6 @@ namespace Durin
 				 .bAllowCompute = Family.Options.bAllowVolumetricCloudCompute,
 				 .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},
 				SharedResources.VolumetricCloudRenderer, SharedResources.VolumetricCloudShadowRenderer);
-			const FRHICapabilities* Capabilities = GDynamicRHI
-				? GDynamicRHI->RHIGetCapabilities() : nullptr;
-			if (FeaturePlan.bNeedsGBuffer)
-			{
-				if (PreparedView.Receiver.StaticMeshes.GBufferLayout == EGBufferLayout::WithModelData
-					&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
-					return ERenderViewResult::RendererResourcesUnavailable;
-			}
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
 			auto& ResolvedReceiver = ResolvedSceneResources.Receiver.StaticMeshes;
 			const auto MeshCommands = StaticMeshRenderer.PrepareDrawCommands_RenderThread(CommandList, Scene, Receiver,

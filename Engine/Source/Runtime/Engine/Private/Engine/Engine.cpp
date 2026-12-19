@@ -92,7 +92,6 @@ namespace Durin
 			Options.ViewLocation = Camera.GetWorldLocation();
 			Options.ViewMatrix = Camera.GetViewMatrix();
 			Options.ProjectionMatrix = Camera.GetProjectionMatrix(AspectRatio);
-			Options.DepthConvention = ESceneDepthConvention::ReversedZ;
 			Options.NearClipDistance = Camera.GetNearClip();
 			Options.FarClipDistance = Camera.GetFarClip();
 			const auto& Distance = Camera.GetViewDistance();

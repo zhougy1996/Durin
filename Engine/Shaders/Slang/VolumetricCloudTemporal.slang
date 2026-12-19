@@ -58,7 +58,7 @@ float4 FragmentMain(VSOutput input) : SV_Target0
 
 	float2 localUV = (float2(pixel) + 0.5 - Params.Viewport.xy)
 		/ Params.Viewport.zw;
-	float nearDeviceDepth = Params.Layer.w > 0.5 ? 1.0 : 0.0;
+	float nearDeviceDepth = 1.0;
 	float farDeviceDepth = 1.0 - nearDeviceDepth;
 	float3 nearWorld = ReconstructWorld(localUV, nearDeviceDepth);
 	float3 farWorld = ReconstructWorld(localUV, farDeviceDepth);

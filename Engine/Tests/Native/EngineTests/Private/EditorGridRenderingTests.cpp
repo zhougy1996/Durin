@@ -57,9 +57,8 @@ namespace Durin
 		EXPECT_FLOAT_EQ(Uniform.ClipPlane.y, 0.0f);
 		EXPECT_FLOAT_EQ(Uniform.ClipPlane.z, 0.25f);
 		EXPECT_FLOAT_EQ(Uniform.ClipPlane.w, 10.5f);
-		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		ASSERT_TRUE(EditorGridRendering::BuildUniform(View, Uniform));
-		EXPECT_FLOAT_EQ(Uniform.GridPlane.z, 1.0f);
+		EXPECT_FLOAT_EQ(Uniform.GridPlane.z, 0.0f);
 	}
 
 	TEST(FEditorGridRenderingTests, RejectsInvalidTransformsBeforeUniformUploadAndDraw)

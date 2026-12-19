@@ -2,7 +2,6 @@
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/GBufferMeshPass.h"
-#include "RHICapabilities.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshRendererShared.h"
@@ -46,22 +45,14 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	auto IsGBufferLayoutSupported(const FMaterialStaticProperties& Material, bool bModelData) -> bool
-	{
-		if (!bModelData) return Material.ShadingModel != EMaterialShadingModel::ClearCoat;
-		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		return Caps && Caps->MaxColorAttachments >= 5;
-	}
-
-	auto ResolveGBufferPipeline(const FMeshDrawDescription& Draw, FRHIVertexDeclaration* Declaration,
-		bool bModelData) -> FMeshPassShaderBindings
+	auto ResolveGBufferPipeline(const FMeshDrawDescription& Draw, FRHIVertexDeclaration* Declaration) -> FMeshPassShaderBindings
 	{
 		const auto& Key = Draw.PipelineKey;
-		if (!Declaration || !IsGBufferLayoutSupported(Draw.Material->GetRenderingThreadProperties(), bModelData)) return {};
+		if (!Declaration) return {};
 		const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
 		if (!Factory || Factory->GetLayoutKey() != Key.LayoutKey) return {};
 		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-		const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
+		const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory, {Key.Rasterizer, Key.Depth, {}},
 			Key.Topology, {}, Draw.bSupportsGBuffer};
 		if (!Processor.ShouldDrawBatch(Batch)) return {};
 		return Processor.ResolvePipeline(Batch, Draw.Material->GetRenderingThreadShaderMap(), Declaration);
@@ -88,21 +79,14 @@ namespace Durin::RendererPrivate
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{
-				auto Result = RasterVariants(Config, Params, 8);
-				const auto Base = Result;
-				for (auto Variant : Base)
-				{
-					Variant.bGBufferModelData = true;
-					Result.push_back(Variant);
-				}
-				return Result;
+				return RasterVariants(Config, Params, 4);
 			}
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode, bool) const -> FMeshPipelineDescription override
+				EMaterialBlendMode) const -> FMeshPipelineDescription override
 			{
 				auto Depth = State.Depth;
 				Depth.bEnableWrite = true;
-				return {.RenderTargets = RenderTargetLayouts::MakeGBufferTargets(State.bGBufferModelData), .Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = Depth};
+				return {.RenderTargets = RenderTargetLayouts::MakeGBufferTargets(), .Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = Depth};
 			}
 		};
 		auto CreateGBufferMeshPassProcessor(int32 PSOCollectorIndex) -> std::unique_ptr<FMeshPassProcessor>

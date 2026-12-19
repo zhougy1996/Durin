@@ -34,8 +34,6 @@ namespace Durin::RendererEditorAssistance
 	struct FRequest
 	{
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM;
-		ESceneDepthConvention DepthConvention =
-			ESceneDepthConvention::ForwardZ;
 		bool bEditorGrid = false;
 		bool bSolidGizmos = false;
 		bool bSimpleElements = false;
@@ -47,13 +45,6 @@ namespace Durin::RendererEditorAssistance
 		}
 	};
 
-	inline auto GetVisibleDepthCompareOp(
-		ESceneDepthConvention DepthConvention) -> ERHIDepthCompareOp
-	{
-		return DepthConvention == ESceneDepthConvention::ReversedZ
-			? ERHIDepthCompareOp::GreaterOrEqual
-			: ERHIDepthCompareOp::Less;
-	}
 
 	enum class EDrawOperation : uint8
 	{

@@ -60,7 +60,7 @@ namespace Durin
 			|| SceneRevision != Previous.SceneRevision || Generation != Previous.Generation
 			|| Projection != Previous.Projection || FeatureLevel != Previous.FeatureLevel || FadeRange != Previous.FadeRange
 			|| Viewport != Previous.Viewport || Width != Previous.Width || Height != Previous.Height
-			|| Depth != Previous.Depth || LODMode != Previous.LODMode) return false;
+			|| LODMode != Previous.LODMode) return false;
 		if (View == Previous.View) return Origin == Previous.Origin && ViewProjection == Previous.ViewProjection;
 
 		// UE IsLargeCameraMovement, using rows for Durin's column-vector world-to-view convention.
@@ -84,9 +84,8 @@ namespace Durin
 			|| uint64(View.ViewRect.X) + View.ViewRect.Width > Width || uint64(View.ViewRect.Y) + View.ViewRect.Height > Height
 			|| !Bounds.bIsValid
 			|| !Math::IsFinite(Bounds.Min) || !Math::IsFinite(Bounds.Max) || glm::any(glm::greaterThan(Bounds.Min, Bounds.Max))) return {};
-		const bool bReversed = View.DepthConvention == ESceneDepthConvention::ReversedZ;
 		FVector2 Min(1.0), Max(-1.0);
-		double Nearest = bReversed ? 0.0 : 1.0;
+		double Nearest = SceneDepthFar;
 		for (uint32 Corner = 0; Corner < 8; ++Corner)
 		{
 			const FVector4 Position(FVector3(Corner & 1 ? Bounds.Max.x : Bounds.Min.x,
@@ -101,19 +100,19 @@ namespace Durin
 			if (std::abs(Ndc.x) >= 1 || std::abs(Ndc.y) >= 1 || Ndc.z <= 0 || Ndc.z >= 1) return {};
 			Min = glm::min(Min, FVector2(Ndc));
 			Max = glm::max(Max, FVector2(Ndc));
-			Nearest = bReversed ? std::max(Nearest, Ndc.z) : std::min(Nearest, Ndc.z);
+			Nearest = std::max(Nearest, Ndc.z);
 		}
 		const FVector2 Extent(View.ViewRect.Width, View.ViewRect.Height), Origin(View.ViewRect.X, View.ViewRect.Y);
 		const auto First = glm::floor(Origin + (Min * 0.5 + 0.5) * Extent) - 1.0;
 		const auto Last = glm::ceil(Origin + (Max * 0.5 + 0.5) * Extent) + 1.0;
 		if (glm::any(glm::lessThan(First, Origin)) || glm::any(glm::greaterThanEqual(Last, Origin + Extent))) return {};
 		return {uint32(First.x) / TileSize, uint32(First.y) / TileSize, uint32(Last.x) / TileSize,
-			uint32(Last.y) / TileSize, TileCount(Width), uint32(bReversed), std::nextafter(float(Nearest), bReversed ? 1.f : 0.f)};
+			uint32(Last.y) / TileSize, TileCount(Width), std::nextafter(float(Nearest), SceneDepthNear)};
 	}
 
 
 	auto IsOccludedByDepthTiles(const FSceneView& View, const FBox& Bounds, uint32 Width, uint32 Height,
-		std::span<const FVector2f> Tiles) -> bool
+		std::span<const float> Tiles) -> bool
 	{
 		const auto B = ProjectBounds(View, View.GetTranslatedWorldToClip(), Bounds, Width, Height);
 		if (!B.Stride || Tiles.size() != size_t(B.Stride) * TileCount(Height)) return false;
@@ -121,8 +120,7 @@ namespace Durin
 			for (uint32 X = B.FirstX; X <= B.LastX; ++X)
 			{
 				const auto Z = Tiles[size_t(Y) * TileCount(Width) + X];
-				if (!std::isfinite(Z.x) || !std::isfinite(Z.y) || Z.x < 0 || Z.y > 1 || Z.x > Z.y
-					|| (B.Reversed ? B.Nearest >= Z.x - 1.e-4f : B.Nearest <= Z.y + 1.e-4f)) return false;
+				if (!std::isfinite(Z) || Z < 0 || Z > 1 || B.Nearest >= Z - 1.e-4f) return false;
 			}
 		return true;
 	}
@@ -187,7 +185,7 @@ namespace Durin
 		Snapshot->Key = {Scene.GPUScene, Scene.GetOcclusionRevision_RenderThread(), Generation, View.ViewMatrix,
 			View.ProjectionMatrix, View.ViewProjectionMatrix, View.FeatureLevel, {View.ViewFadeStart, View.ViewRenderDistance},
 			View.ViewLocation, {View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height},
-			Width, Height, View.DepthConvention, View.Settings.Mode.LODMode};
+			Width, Height, View.Settings.Mode.LODMode};
 		if (LastFrame) MapResults(*Snapshot, RealTimeSeconds);
 		++Sequence;
 		LastRenderTime = RealTimeSeconds;
@@ -283,7 +281,7 @@ namespace Durin
 	{
 		if (!Feedback || !GBuffer.Textures || !GBuffer.bHasDrawCommands) return;
 		const auto X = TileCount(Feedback->Batch->Key.Width), Y = TileCount(Feedback->Batch->Key.Height);
-		const uint32 Bytes = X * Y * sizeof(FVector2f);
+		const uint32 Bytes = X * Y * sizeof(float);
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		if (!Caps || Caps->MaxComputeWorkGroupCount[0] < X || Caps->MaxComputeWorkGroupCount[1] < Y || Caps->MaxStorageBufferRange < Bytes) return;
 		const auto Shader = GetGlobalShaderMap().GetShader<FHZBReduceDepthCS>();
@@ -302,12 +300,12 @@ namespace Durin
 		auto& TestPipeline = Feedback->TestPipeline;
 		TestPipeline = PipelineStateCache::PrecacheComputePipelineState(TestInit, "SceneOcclusion.TestBounds");
 		if (!TestPipeline || TestPipeline->GetState() != ERHIPipelineState::Ready) return;
-		static_assert(sizeof(FHZBProjectedBounds) == 7 * sizeof(uint32));
+		static_assert(sizeof(FHZBProjectedBounds) == 6 * sizeof(uint32));
 		const uint32 Count = uint32(Feedback->Batch->Bounds.size());
 		const uint32 BoundsBytes = Count * sizeof(FHZBProjectedBounds);
 		const uint32 ResultBytes = Count * sizeof(uint32);
 		if (Count > Caps->MaxComputeWorkGroupCount[0] || BoundsBytes > Caps->MaxStorageBufferRange) return;
-		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(FVector2f),
+		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(float),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess)}, "Scene.Occlusion.DepthTiles");
 		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
 		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});

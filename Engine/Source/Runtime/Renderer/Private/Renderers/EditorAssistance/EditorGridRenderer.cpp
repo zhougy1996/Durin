@@ -90,7 +90,7 @@ namespace Durin
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 		Initializer.DepthStencilState = RHICreateDepthStencilState({
 			.bEnableTest = true,
-			.CompareOp = GetVisibleDepthCompareOp(View.DepthConvention)});
+			.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
 		Initializer.PipelineLayout =
 			FragmentShader.GetPipelineLayout();
 

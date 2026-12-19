@@ -281,8 +281,7 @@ reach StaticMesh preparation or a base-pass draw.
 
 The selected LOD addresses the [published section ranges](StaticMeshBatchPublication.md#publication-boundary).
 A section's geometry and factory, GPUScene demand and cached pass variants
-are stable until invalidation. View depth convention, GBuffer layout,
-shadow bias and current instance IDs remain view decisions.
+are stable until invalidation. Shadow bias and current instance IDs remain view decisions.
 
 Each `FViewInfo` owns the visibility and relevance maps. Collection merges
 static references in packed order and rebases each primitive's first reference.

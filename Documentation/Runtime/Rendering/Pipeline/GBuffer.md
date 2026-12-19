@@ -110,23 +110,24 @@ publishes incomplete geometry or performs an unordered late redraw.
 
 ## Record Encoding
 
-Every extent owns three cleared GBuffer attachments and uses existing sampled
-`D32` scene depth. Default-only geometry has four MRT outputs: these three records
-and the existing `RGBA16_FLOAT` SceneColor, seeded with Emissive RGB and alpha one:
+Deferred rendering requires five color attachments. Renderer startup and
+settings updates disable hybrid rendering below that limit. Forward
+rendering remains independent. All deferred views use four RGBA8 records,
+the existing RGBA16_FLOAT SceneColor at MRT3 and sampled D32 scene depth.
+Geometry seeds SceneColor with emissive RGB and alpha one.
 
 | Attachment | Format | Channels |
 | --- | --- | --- |
 | `GBufferMaterial` | `RGBA8_UNORM` | Base color RGB, ambient occlusion A |
 | `GBufferNormals` | `RGBA8_UNORM` | Octahedral shading normal RG, octahedral geometric normal BA |
 | `GBufferSurface` | `RGBA8_UNORM` | Metallic R, Specular G, effective perceptual roughness B, flags/255 A |
-| Optional `GBufferModelData` | `RGBA8_UNORM` | ClearCoat weight R, clamped coat perceptual roughness G, zero B/A |
+| MRT4 `GBufferModelData` | `RGBA8_UNORM` | ClearCoat weight R, clamped coat perceptual roughness G, zero B/A |
 
 Production and isolated deferred lighting declare the same texture SRVs. Each reads
 mip zero and layer zero, using the color aspect for GBuffer and the depth aspect
-for SceneDepth. A view without ModelData binds the material SRV to the ModelData
-slot. Both lighting routes obtain the native views during pass recording.
+for SceneDepth. Both lighting routes obtain the native views during pass recording.
 
-The three GBuffer attachments clear to zero; SceneColor clears to the view clear color. Bit 0 of the decoded flags is `StandardLit`;
+GBuffer records clear to zero. SceneColor clears to the view clear color. Bit 0 of the decoded flags is `StandardLit`;
 baseline records use `1`. Low model bits `2` identify ClearCoat; authored
 Specular adds bit 7, giving `130` for ClearCoat. Bit 7 identifies authored nondefault or dynamic
 Specular; these DefaultLit records use `129`. Zero denotes a pixel without a deferred lighting receiver, including Unlit geometry and the cleared background.
@@ -135,14 +136,10 @@ avoiding midpoint UNorm8 bias in baseline lighting. Authored Specular has error
 <=1/510 and dielectric F0 error <=0.08/510. This compatibility flag is a Durin
 policy, not UE's binary layout. The metallic/specular/roughness grouping follows
 UE's GBufferB semantic packing. Opaque/masked effective opacity decodes as one;
-translucent opacity remains in the forward path. DefaultLit-only Specular views
-retain three GBuffer attachments plus SceneColor. A view containing eligible ClearCoat
-adds ModelData at MRT4 and uses the common five-output layout for every draw.
-DefaultLit does not write or consume ModelData; its pixels do not promise
-meaningful channels in that optional attachment. Fewer than five supported color attachments
-reject deferred coat preparation with resources unavailable, without changing model.
-MRT layouts participate in pipeline identity. DefaultLit precaches the five-target
-mixed-view variant as optional; required ClearCoat raster variants use five targets.
+translucent opacity remains in the forward path. The model-specific custom data slot
+at MRT4 carries ClearCoat parameters. DefaultLit and Unlit pixels leave it
+undefined. Consumers check the shading model before using these channels.
+PSO precaching, scene publication and rendering use the same five-target layout.
 Primitive identity is counter-owned and not stored per pixel.
 
 The shading normal includes the authored normal-map perturbation. The
@@ -182,9 +179,9 @@ range.
 ## Pass and Resource Lifecycle
 
 A ViewFamily allocates one set of material, normal and surface records at the
-output extent when its first deferred view is prepared. ModelData is shared
-and bound only by views whose material layout requires it. The first writer
-clears each attachment and subsequent writers load it. Each geometry pass
+output extent when its first deferred view is prepared. All deferred views bind the same
+set, including ModelData. The first writer clears all
+GBuffer records together and subsequent writers load them. Each geometry pass
 draws in its fitted view rectangle. Production lighting reads those same
 texels and accumulates into the corresponding scene-color rectangle. SceneColor retains the HDR seed;
 HybridBootstrap loads it; sky draws test equality against the view far depth
@@ -217,10 +214,8 @@ failed production pass returns `RendererResourcesUnavailable`; it does not
 present a partial image or select another lighting owner. No
 view may sample stale attachments from another view or extent.
 
-The three GBuffer attachments cost exactly 12 bytes per pixel, or `24,883,200` bytes at
-1920x1080, including authored or dynamic Specular. ClearCoat views add four
-bytes/pixel (16 total, 33,177,600 bytes at 1920x1080); default-only views allocate
-no ModelData. Coat channels use UNorm8 with error <=1/510 before roughness clamps
+The four GBuffer records cost 16 bytes per pixel, or 33,177,600 bytes at
+1920x1080. Coat channels use UNorm8 with error <=1/510 before roughness clamps
 to [0.045,1]. Both models retain the same two octahedral normals. Scene Color/depth and final SDR output are accounted separately.
 Allocation and retention follow [frame resource lifetimes](RendererFramePreparation.md#resource-lifetime-classes);
 feature byte costs do not define independent cache quotas.
@@ -237,7 +232,7 @@ separately for StaticMesh and SplineMesh, plus active
 attachment and retained bytes. Development captures can read the three records
 and the RGBA16F SceneColor seed directly. Emissive/MaterialInputs debug captures the seed before
 lighting in an on-demand graph output; ordinary frames allocate no Emissive
-texture or debug output. ModelData visualization reads the optional per-view model-data attachment. Sampled D32 is inspected through the depth and
+texture or debug output. ModelData visualization reads the shared model-data attachment. Sampled D32 is inspected through the depth and
 reconstruction debug routes because generic depth-image copies are not an RHI
 contract.
 
@@ -273,7 +268,8 @@ depth transfers remain outside the RHI contract.
 Debug modes expose material, shading normal, geometric normal, surface,
 emissive, flags, depth, reconstructed view position, reconstruction error, and
 the combined material inputs. ModelData displays ClearCoat weight in red and
-roughness in green. The deferred material-input view is compared against
+roughness in green. Other shading models display black. A missing GBuffer
+retains the magenta diagnostic. The deferred material-input view is compared against
 the unlit forward fixture within
 `2/255` display-channel error.
 

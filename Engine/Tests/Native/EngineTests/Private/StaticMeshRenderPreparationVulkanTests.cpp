@@ -765,7 +765,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			ASSERT_TRUE(Initializer.VertexDeclaration);
 			const auto Forward = FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer);
 			Initializer.DepthStencilState = RHICreateDepthStencilState({.CompareOp = ERHIDepthCompareOp::GreaterOrEqual});
-			const auto Reversed = FMeshPassShaderBindings({EMeshPipelinePass::Forward, true}, Initializer);
+			const auto GBuffer = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer, Initializer);
 			auto Publish = [&](const auto& Key, const auto& Pipeline) {
 				FMeshDrawCommand Command;
 				Command.bFinalized = Command.bCached = true;
@@ -778,22 +778,22 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_EQ(Shadow.GetDraw(0).StaticMeshIndex, 0u);
 			const auto FirstKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), Forward);
 			const auto SecondKey = Cache.MakeKey(Second, *Receiver.GetPrimitive(Second), Forward);
-			const auto ReversedKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), Reversed);
+			const auto GBufferKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), GBuffer);
 			const auto FirstCommand = Publish(FirstKey, Forward);
 			const auto SecondCommand = Publish(SecondKey, Forward);
-			const auto ReversedCommand = Publish(ReversedKey, Reversed);
+			const auto GBufferCommand = Publish(GBufferKey, GBuffer);
 			ASSERT_EQ(Cache.Num(), 3u);
 			EXPECT_EQ(Cache.FindCachedCommand(FirstKey, Owner), FirstCommand);
 			EXPECT_EQ(Cache.FindCachedCommand(SecondKey, Owner), SecondCommand);
-			EXPECT_EQ(Cache.FindCachedCommand(ReversedKey, Owner), ReversedCommand);
+			EXPECT_EQ(Cache.FindCachedCommand(GBufferKey, Owner), GBufferCommand);
 			const auto Candidate = [&](const FCachedMeshDrawCommandStorage::FKey& Key) {
 				const auto& Location = Key.Mesh;
-				return Cache.SelectStaticCommand(Owner, *Location.List, Location.MeshIndex, Key.Pipeline.Selection.Variant).Source;
+				return Cache.SelectStaticCommand(Owner, *Location.List, Location.MeshIndex, Key.Pipeline.Selection.Pass).Source;
 			};
 			EXPECT_EQ(Candidate(FirstKey), FirstCommand);
 			EXPECT_EQ(Candidate(SecondKey), SecondCommand);
-			EXPECT_EQ(Candidate(ReversedKey), ReversedCommand);
-			const auto Variant = FirstKey.Pipeline.Selection.Variant;
+			EXPECT_EQ(Candidate(GBufferKey), GBufferCommand);
+			const auto Variant = FirstKey.Pipeline.Selection.Pass;
 			const auto SelectFirst = [&]() {
 				return Cache.SelectStaticCommand(Owner, *FirstKey.Mesh.List, First.StaticMeshIndex, Variant, Input).Command;
 			};
@@ -803,7 +803,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_EQ(Borrowed.Command, Cache.GetCommand(FirstCommand));
 			EXPECT_EQ(Borrowed.Source, FirstCommand);
 			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex,
-				ReversedKey.Pipeline.Selection.Variant, Input).Command, Cache.GetCommand(ReversedCommand));
+				GBufferKey.Pipeline.Selection.Pass, Input).Command, Cache.GetCommand(GBufferCommand));
 			EXPECT_FALSE(Cache.SelectStaticCommand(Owner, *List, INDEX_NONE_U32, Variant).Source);
 			FStaticMeshBatchBinding OtherInput;
 			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input).Source, FirstCommand);
@@ -813,19 +813,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_FALSE(OtherCache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant).Command);
 			EXPECT_FALSE(OtherCache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant).Source);
 
-			const auto Base = FMeshPassShaderBindings({EMeshPipelinePass::GBuffer, true}, Initializer);
-			const auto BaseKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), Base);
-			const auto BaseCommand = Publish(BaseKey, Base);
-			const auto Extended = FMeshPassShaderBindings({EMeshPipelinePass::GBuffer, true, true}, Initializer);
-			const auto ExtendedKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), Extended);
-			EXPECT_FALSE(Candidate(ExtendedKey));
-			const auto ExtendedCommand = Publish(ExtendedKey, Extended);
-			ASSERT_TRUE(BaseCommand && ExtendedCommand);
-			EXPECT_EQ(Candidate(BaseKey), BaseCommand);
-			EXPECT_EQ(Candidate(ExtendedKey), ExtendedCommand);
-			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, BaseKey.Pipeline.Selection.Variant, Input).Command, Cache.GetCommand(BaseCommand));
-			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, ExtendedKey.Pipeline.Selection.Variant, Input).Command, Cache.GetCommand(ExtendedCommand));
-			EXPECT_NE(BaseCommand, ExtendedCommand);
+			EXPECT_NE(FirstCommand, GBufferCommand);
 
 			// Compatible scalar updates reuse the current material buffer.
 			auto Description = std::make_shared<FMeshDrawDescription>();
@@ -1075,9 +1063,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			Summary->FirstViewDistance =
 				First.Translucent.front().TranslucentSortDepth;
 			const size_t TransformBuilds = SharedFacts.Admission.GetTransformBuilds();
-			const size_t MaterialBuilds = SharedFacts.MaterialBuilds;
+			const size_t MaterialGroups = First.MaterialUniformGroups.size();
 			EXPECT_EQ(TransformBuilds, 0u);
-			EXPECT_GT(MaterialBuilds, 0u);
+			EXPECT_GT(MaterialGroups, 0u);
 
 			Durin::FSceneView SecondView;
 			SecondView.Settings.Mode.TranslucentSortPolicy = Durin::ETranslucentSortPolicy::Distance;
@@ -1089,7 +1077,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 				);
 			ASSERT_EQ(Second.GetNumSections(), First.GetNumSections());
 			EXPECT_EQ(SharedFacts.Admission.GetTransformBuilds(), TransformBuilds);
-			EXPECT_EQ(SharedFacts.MaterialBuilds, MaterialBuilds);
+			EXPECT_EQ(Second.MaterialUniformGroups.size(), MaterialGroups);
 			EXPECT_EQ(Second.Opaque.front().MaterialUniformIndex, First.Opaque.front().MaterialUniformIndex);
 			Summary->SecondViewDistance =
 				Second.Translucent.front().TranslucentSortDepth;
@@ -1111,7 +1099,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto SecondCascade = ResolveShadow(SecondView, Durin::ERasterMode::Solid);
 			const auto WireCascade = ResolveShadow(SecondView, Durin::ERasterMode::Wireframe);
 			const auto& SolidBatch = FirstCascade->GetBatch(0, 0);
-			ASSERT_TRUE(SolidBatch.StaticElements);
+			ASSERT_TRUE(SolidBatch.Elements.empty());
+			ASSERT_TRUE(SolidBatch.StaticElement.Command);
 			EXPECT_EQ(&SolidBatch, &SecondCascade->GetBatch(0, 0));
 			EXPECT_NE(&SolidBatch, &WireCascade->GetBatch(0, 0));
 			const auto PreparedWire = Durin::PrepareStaticMeshInputs(*WireCascade);
@@ -1122,6 +1111,32 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto& AdmittedBatchIndices = SharedFacts.StaticCollection.Primitives.at(SceneInfos.front()).AdmittedBatchIndices;
 			ASSERT_EQ(AdmittedBatchIndices.size(), 4u);
 			EXPECT_EQ(&SharedFacts.StaticCollection.Batches[AdmittedBatchIndices.front()].Snapshot->Batch, &Collected->Primitives.front().Batches.front().GetBatch());
+
+			// Repeat with a fresh submission. A changed material input in the middle
+			// must not shift the resolved indices of the surrounding retained draws.
+			for (const bool Mixed : {false, true})
+			{
+				Durin::FStaticMeshPreparationCache Next;
+				Next.Commands = &Commands;
+				if (Mixed) SceneInfos.front()->GetStaticMeshes()->Meshes[1].MaterialInputs.reset();
+				auto Selection = Durin::CollectStaticMeshView_RenderThread(CommandList, SceneInfos, SecondView,
+					Durin::ERasterMode::Solid, Durin::ERenderPreparationMode::Full, &Next);
+				auto Inputs = Durin::ResolveCollectedStaticMeshView_RenderThread(CommandList, Selection, &Next);
+				ASSERT_EQ(Inputs->Primitives.size(), 1u);
+				EXPECT_EQ(Next.StaticCollection.Batches.size(), Mixed ? 1u : 0u);
+				EXPECT_EQ(Inputs->Primitives.front().Batches.size(), Mixed ? 1u : 0u);
+				const auto Warm = Durin::PrepareStaticMeshInputs(*Inputs);
+				ASSERT_EQ(Warm.GetNumSections(), Second.GetNumSections());
+				for (uint32 Index = 0; Index < Warm.GetNumSections(); ++Index)
+				{
+					const auto& Draw = Warm.GetDraw(Index);
+					const auto& Expected = Second.GetDraw(Index);
+					EXPECT_EQ(Draw.StaticMeshIndex, Expected.StaticMeshIndex);
+					EXPECT_EQ(Draw.Command, Expected.Command);
+					EXPECT_EQ(Draw.MaterialUniformIndex, Expected.MaterialUniformIndex);
+					EXPECT_EQ(Draw.TranslucentSortDepth, Expected.TranslucentSortDepth);
+				}
+			}
 		}
 	);
 	Durin::FlushRenderingCommands();
@@ -1310,8 +1325,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 				View.ProjectionMatrix = Durin::FMatrix(0.0);
 				View.ProjectionMatrix[1][0] = 1.0 / HalfExtent;
 				View.ProjectionMatrix[2][1] = -1.0 / HalfExtent;
-				View.ProjectionMatrix[0][2] = 0.1;
-				View.ProjectionMatrix[3][2] = -0.1;
+				View.ProjectionMatrix[0][2] = -0.1;
+				View.ProjectionMatrix[3][2] = 1.1;
 				View.ProjectionMatrix[3][3] = 1.0;
 				View.ViewProjectionMatrix = View.ProjectionMatrix;
 				View.ViewRect.Width = 800;
@@ -1327,8 +1342,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 				View.ProjectionMatrix = Durin::FMatrix(0.0);
 				View.ProjectionMatrix[1][0] = 1.0 / Aspect;
 				View.ProjectionMatrix[2][1] = -1.0;
-				View.ProjectionMatrix[0][2] = 1.1;
-				View.ProjectionMatrix[3][2] = -1.1;
+				View.ProjectionMatrix[0][2] = -0.1;
+				View.ProjectionMatrix[3][2] = 1.1;
 				View.ProjectionMatrix[0][3] = 1.0;
 				View.ViewProjectionMatrix =
 					View.ProjectionMatrix * View.ViewMatrix;
@@ -1504,8 +1519,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			View.ProjectionMatrix = Durin::FMatrix(0.0);
 			View.ProjectionMatrix[1][0] = 0.2;
 			View.ProjectionMatrix[2][1] = -0.2;
-			View.ProjectionMatrix[0][2] = 0.1;
-			View.ProjectionMatrix[3][2] = -0.1;
+			View.ProjectionMatrix[0][2] = -0.1;
+			View.ProjectionMatrix[3][2] = 1.1;
 			View.ProjectionMatrix[3][3] = 1.0;
 			View.ViewProjectionMatrix = View.ProjectionMatrix;
 			View.ViewRect.Width = 800;
@@ -1615,7 +1630,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 				const auto Captured = Durin::ResolveCollectedStaticMeshView_RenderThread(CommandList, Collected);
 				EXPECT_EQ(Captured->GetBatch(0, 0).Transform.WorldToLocal, Durin::FMatrix(1.0));
 				SourceView.ViewLocation = Durin::FVector3(500.0);
-				SourceView.DepthConvention = Durin::ESceneDepthConvention::ReversedZ;
 				Scene.GPUScene->RemovePrimitive(*RetainedInfo);
 			}
 			ASSERT_EQ(RetainedFrame.GetNumSections(), 4u);
@@ -1735,6 +1749,12 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
+	const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+	const auto Spline = RendererPrivate::FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
+	ASSERT_TRUE(Local && Spline);
+	EXPECT_TRUE(Local->SupportsCachingMeshDrawCommands());
+	EXPECT_FALSE(Spline->SupportsCachingMeshDrawCommands());
+	EXPECT_FALSE(FQualificationFactory{}.SupportsCachingMeshDrawCommands());
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 
@@ -2288,8 +2308,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 				float Depth[2];
 				for (size_t I = 0; I < 2; ++I) std::memcpy(&Depth[I], Attachments[I][4].data() + Offset, sizeof(float));
 				ASSERT_TRUE(std::isfinite(Depth[0]) && std::isfinite(Depth[1]));
-				ASSERT_EQ(Depth[0] < 1.0f, Depth[1] < 1.0f) << Offset;
-				if (Depth[0] >= 1.0f) continue;
+				ASSERT_EQ(Depth[0] > 0.f, Depth[1] > 0.f) << Offset;
+				if (Depth[0] <= 0.0f) continue;
 				++Covered;
 				ASSERT_NEAR(Depth[0], Depth[1], 1e-5f) << Offset;
 				// These constant material values have identical quantized encodings;
@@ -2879,7 +2899,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 						{
 							float Depth;
 							std::memcpy(&Depth, A.Depth.data() + Offset, sizeof(float));
-							Covered += Depth < 1.0f;
+							Covered += Depth > 0.0f;
 						}
 						// Two-sided captures always contain geometry; single-sided
 						// mirrors also test the reference's intentionally culled side.
@@ -2976,8 +2996,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	Request.View.ProjectionMatrix = FMatrix(0.0);
 	Request.View.ProjectionMatrix[1][0] = 0.5;
 	Request.View.ProjectionMatrix[2][1] = -0.5;
-	Request.View.ProjectionMatrix[0][2] = 0.1;
-	Request.View.ProjectionMatrix[3][2] = -0.1;
+	Request.View.ProjectionMatrix[0][2] = -0.1;
+	Request.View.ProjectionMatrix[3][2] = 1.1;
 	Request.View.ProjectionMatrix[3][3] = 1.0;
 	Request.View.ViewProjectionMatrix = Request.View.ProjectionMatrix;
 	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 64;
@@ -3131,8 +3151,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 
 	FHitProxyOverlay Handle;
 	Handle.Id = FHitProxyId{91};
-	const std::array<FVector4f, 4> Corners{FVector4f(-.2f,-.2f,.8f,1.f), FVector4f(.2f,-.2f,.8f,1.f),
-		FVector4f(.2f,.2f,.8f,1.f), FVector4f(-.2f,.2f,.8f,1.f)};
+	const std::array<FVector4f, 4> Corners{FVector4f(-.2f,-.2f,.2f,1.f), FVector4f(.2f,-.2f,.2f,1.f),
+		FVector4f(.2f,.2f,.2f,1.f), FVector4f(-.2f,.2f,.2f,1.f)};
 	constexpr uint32 Indices[]{0,1,2,0,2,3};
 	for (uint32 I=0; I<6; ++I) Handle.Vertices[I] = {Corners[Indices[I]], 9.f};
 	Request.Overlays = {Handle};
@@ -3149,7 +3169,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_EQ(CaptureCenter(), 0u); // Unselectable foreground geometry still occludes.
 	Request.Primitives.insert(Request.Primitives.begin(), {501, {0xabcdef12}});
 
-	Request.View.DepthConvention = ESceneDepthConvention::ReversedZ;
 	Request.View.ProjectionMatrix[0][2] = -.1;
 	Request.View.ProjectionMatrix[3][2] = 1.1;
 	Request.View.ViewProjectionMatrix = Request.View.ProjectionMatrix;
@@ -3351,7 +3370,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		FlushRenderingCommands();
 	};
 	// A complete generated map publishes all hidden LODs in the first update.
-	const size_t PerLOD = GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5 ? 7u : 5u;
+	constexpr size_t PerLOD = 3;
 	const size_t TwoLODs = 2 * PerLOD;
 	// Inspect one family before the normal helper can retry pending view resources.
 	EnqueueRenderCommand("InspectColdHiddenLODs", [&](FRHICommandListImmediate& Commands) {
@@ -3372,6 +3391,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			EXPECT_EQ(List.Sections[LOD].First, LOD);
 			EXPECT_EQ(List.Sections[LOD].Count, 1u);
 			EXPECT_EQ(List.Meshes[LOD].GPUSceneInstanceCount, 1u);
+			EXPECT_TRUE(List.Meshes[LOD].bSupportsCachingMeshDrawCommands);
 		}
 		const auto* Storage = Scene->FindCachedMeshDrawCommands();
 		ASSERT_TRUE(Storage);
@@ -3439,6 +3459,36 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		EXPECT_EQ(Scene->FindCachedMeshDrawCommands()->Num(), TwoLODs);
 		EXPECT_FALSE(Storage.CacheMeshDrawCommands(Graph, *Scene, Scene->UpdateStaticMeshes(), Config).IsValid());
 
+		Visibility.Finish();
+		Owner->SetVisible(true);
+		for (const bool Parallel : {false, true})
+		{
+			using namespace RendererPrivate;
+			std::vector<FViewInfo> Family(2);
+			for (auto& Eye : Family) Eye.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
+			FVisibilityTaskData Work;
+			Work.LaunchVisibilityTasks(*Scene, Family, Parallel);
+			ASSERT_TRUE(Work.FinishLightVisibility());
+			int32 PreviousSlot = INDEX_NONE;
+			for (const size_t Index : {1u, 0u})
+			{
+				ASSERT_TRUE(Work.ProcessRenderThreadTasks(Index));
+				const auto& Eye = Family[Index];
+				const auto& Visible = Eye.Logical.Visibility;
+				ASSERT_EQ(Visible.StaticReferences, std::vector<uint32>{0});
+				const auto& Packet = Visible.PrimitiveViewRelevanceMap[Owner->GetIndex()];
+				ASSERT_EQ(Packet.FirstReference, 0u);
+				ASSERT_EQ(Packet.NumReferences, 1u);
+				const auto Selected = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(),
+					Visible.StaticReferences[Packet.FirstReference], EMeshPipelinePass::GBuffer);
+				ASSERT_TRUE(Selected.Command);
+				if (PreviousSlot != INDEX_NONE) EXPECT_EQ(Selected.Source.CommandIndex, PreviousSlot);
+				PreviousSlot = Selected.Source.CommandIndex;
+				EXPECT_EQ(Selected.Command->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp,
+					ERHIDepthCompareOp::GreaterOrEqual);
+			}
+		}
+		Owner->SetVisible(false);
 		Owner->BeginDeferredUpdateStaticMeshes();
 		Tasks::FTask Abandoned;
 		{
@@ -3489,8 +3539,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	const auto OriginalSettings = Settings;
 	Settings.bHybrid = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
-	const auto ForwardOnly = RenderHidden(6);
-	EXPECT_EQ(ForwardOnly, 6u);
+	const auto ForwardOnly = RenderHidden(4);
+	EXPECT_EQ(ForwardOnly, 4u);
 	EXPECT_LT(ForwardOnly, Restored);
 	ASSERT_TRUE(Renderer.SetPreparationSettings(OriginalSettings));
 	EXPECT_EQ(RenderHidden(Restored), Restored);
@@ -3521,29 +3571,33 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 				const auto Rejected = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
 				EXPECT_FALSE(Rejected.Command);
 				EXPECT_TRUE(Rejected.bExcluded);
+				FStaticMeshBatchBinding OtherInput;
+				EXPECT_FALSE(Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+					EMeshPipelinePass::Forward, &OtherInput).bExcluded);
+				const auto OtherList = *Owner->GetStaticMeshes();
+				EXPECT_FALSE(Storage.SelectStaticCommand(*Owner, OtherList, 0, EMeshPipelinePass::Forward).bExcluded);
 				continue;
 			}
 			const auto& List = *Owner->GetStaticMeshes();
 			ASSERT_EQ(List.Meshes.size(), 3u);
 			for (uint32 Mesh = 0; Mesh < 3; ++Mesh)
 			{
-				const auto Check = [&](EMeshPipelinePass Pass, ERHIDepthCompareOp Depth, uint8 Targets) {
-					const FStaticMeshCommandVariant Variant{Pass, Depth == ERHIDepthCompareOp::GreaterOrEqual, Targets == 5};
-					const auto Selected = Storage.SelectStaticCommand(*Owner, List, Mesh, Variant);
+				std::vector<int32> Slots;
+				const auto Check = [&](EMeshPipelinePass Pass, ERHIDepthCompareOp Depth) {
+					const auto Selected = Storage.SelectStaticCommand(*Owner, List, Mesh, Pass);
 					ASSERT_TRUE(Selected.Command);
 					EXPECT_EQ(Selected.Source.MeshPass, Pass);
+					EXPECT_FALSE(Selected.bExcluded);
+					EXPECT_EQ(std::ranges::find(Slots, Selected.Source.CommandIndex), Slots.end());
+					Slots.push_back(Selected.Source.CommandIndex);
 					const auto Info = Selected.Source;
 					const auto* Command = Storage.GetCommand(Info);
 					ASSERT_TRUE(Command && Command->bFinalized && Command->bCached);
 					EXPECT_EQ(Command->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp, Depth);
 				};
-				Check(EMeshPipelinePass::ShadowDepth, ERHIDepthCompareOp::Less, 0);
-				for (const auto Depth : {ERHIDepthCompareOp::Less, ERHIDepthCompareOp::GreaterOrEqual})
-				{
-					Check(EMeshPipelinePass::Forward, Depth, 1);
-					Check(EMeshPipelinePass::GBuffer, Depth, 4);
-					if (PerLOD == 7) Check(EMeshPipelinePass::GBuffer, Depth, 5);
-				}
+				Check(EMeshPipelinePass::ShadowDepth, ERHIDepthCompareOp::Less);
+				Check(EMeshPipelinePass::Forward, ERHIDepthCompareOp::GreaterOrEqual);
+				Check(EMeshPipelinePass::GBuffer, ERHIDepthCompareOp::GreaterOrEqual);
 			}
 		}
 	});
@@ -3843,7 +3897,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				auto Identity = Properties;
 				const auto Raster = DirectCollector->GetPSOPrecacheVariants(InitialConfig, {}).front().Raster;
 				FMeshPassProcessorBatch Batch{Identity, *Factory, MakeMeshPipelineState(Identity, Raster),
-					EGeometryTopology::TriangleList, {}, true, Raster.bReversedZ};
+					EGeometryTopology::TriangleList, {}, true};
 				FMeshPassShaders Shaders;
 				const auto Generation = Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation;
 				const auto ShaderContext = DirectCollector->PrepareShaders(Batch, LowResource.ShaderMap, Shaders);
@@ -3991,7 +4045,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					if (!Persistent.Num()) { CommandReady = false; return; }
 					ASSERT_EQ(Persistent.Num(), 1u);
 					const auto Selection = Persistent.SelectStaticCommand(*Source, *Primitive->StaticMeshes, BindingDraw.StaticMeshIndex,
-						Pipeline.GetDrawKey().Selection.Variant, Primitive->CollectedBinding.get());
+						Pipeline.GetDrawKey().Selection.Pass, Primitive->CollectedBinding.get());
 					const auto Info = Selection.Source;
 					ASSERT_TRUE(Info);
 					ASSERT_TRUE(Selection.MatchesMaterial(BindingDraw.Command->MaterialRenderProxy.GetReference(), Input.Material.Uniform.Buffer));
@@ -4228,7 +4282,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	} while (!CommandReady && std::chrono::steady_clock::now() < DirectDeadline);
 	ASSERT_TRUE(CommandReady);
 	ASSERT_TRUE(BindingContextsValidated);
-	ASSERT_EQ(DirectInitializers.size(), 1u + (InitialConfig.bSupportsWireframe ? 8u : 4u));
+	ASSERT_EQ(DirectInitializers.size(), 1u + (InitialConfig.bSupportsWireframe ? 4u : 2u));
 	const auto DirectEntries = std::span(DirectInitializers).subspan(1);
 	EXPECT_EQ(std::ranges::count_if(DirectEntries, [](const auto& Entry) { return Entry.bRequired; }), 2);
 	EXPECT_TRUE(std::ranges::any_of(DirectEntries, [](const auto& Entry) { return !Entry.bRequired; }));

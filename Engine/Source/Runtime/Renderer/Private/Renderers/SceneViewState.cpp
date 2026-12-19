@@ -121,9 +121,7 @@ namespace Durin
 				))
 				Context.Discontinuities |=
 					ESceneViewDiscontinuity::ProjectionChange;
-			if (Committed->DepthConvention != Current.DepthConvention)
-				Context.Discontinuities |=
-					ESceneViewDiscontinuity::DepthConventionChange;
+
 		}
 
 		Context.bHistoryValid = Committed.has_value()
@@ -205,7 +203,6 @@ namespace Durin
 			.ViewRect = View.ViewRect,
 			.OutputWidth = OutputWidth,
 			.OutputHeight = OutputHeight,
-			.DepthConvention = View.DepthConvention,
 			.Scene = Scene,
 		};
 	}

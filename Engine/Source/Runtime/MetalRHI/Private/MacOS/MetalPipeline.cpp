@@ -126,7 +126,7 @@ namespace Durin
 			|| !Initializer.RasterizerState || !Initializer.DepthStencilState || !Initializer.BlendState
 			|| (Initializer.PrimitiveTopology != FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList
 				&& Initializer.PrimitiveTopology != FGraphicsPipelineStateInitializer::EPrimitiveTopology::LineList)
-			|| Initializer.RenderTargetLayout.NumColorRenderTargets > 4
+			|| Initializer.RenderTargetLayout.NumColorRenderTargets > MaxSimultaneousRenderTargets
 			|| (Initializer.RenderTargetLayout.NumColorRenderTargets == 0
 				&& !Initializer.RenderTargetLayout.bHasDepthStencil)
 			|| (Initializer.RenderTargetLayout.bHasDepthStencil

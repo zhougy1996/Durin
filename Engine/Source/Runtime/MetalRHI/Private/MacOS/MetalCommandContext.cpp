@@ -195,7 +195,7 @@ namespace Durin
 					bImplicitRenderSubmission = true;
 				}
 				requiref(Active && !RenderEncoder && Info.RenderTargetLayout.IsValid()
-					&& Info.RenderTargetLayout.NumColorRenderTargets <= 4
+					&& Info.RenderTargetLayout.NumColorRenderTargets <= MaxSimultaneousRenderTargets
 					&& (Info.RenderTargetLayout.NumColorRenderTargets > 0
 						|| Info.RenderTargetLayout.bHasDepthStencil)
 					&& bool(Info.DepthStencilRenderTarget)

@@ -81,6 +81,9 @@ float4 DebugFragmentMain(VSOutput input) : SV_Target
         if (mode == GBufferDebugSurface)
             return float4(record.roughness, record.ambientOcclusion,
                 record.effectiveOpacity, 1.0);
+        // Only ClearCoat writes model data. Other pixels may have undefined MRT4 values.
+        if (mode == GBufferDebugModelData && (record.flags & GBufferLitModelMask) != 2u)
+            return float4(0.0, 0.0, 0.0, 1.0);
         if (mode == GBufferDebugEmissive || mode == GBufferDebugModelData)
             return float4(DebugColor.Load(int3(pixel, 0)).rgb, 1.0);
         // Display the lowest three raw flag bits in RGB.

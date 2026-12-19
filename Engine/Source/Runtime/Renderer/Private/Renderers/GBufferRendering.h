@@ -29,43 +29,9 @@ namespace Durin
 	{
 		FGBufferTextures Textures;
 		bool bLoadColors;
-		bool bLoadModelData;
 	};
 
-	// Collect GBuffer writers in view order before creating the shared attachments.
-	class FGBufferFamilyLayout final
-	{
-	public:
-		void AddView(size_t Index, EGBufferLayout Layout)
-		{
-			if (!FirstColorWriter) FirstColorWriter = Index;
-			if (Layout == EGBufferLayout::WithModelData && !FirstModelDataWriter) FirstModelDataWriter = Index;
-		}
-
-		auto GetLayout() const -> std::optional<EGBufferLayout>
-		{
-			if (FirstModelDataWriter) return EGBufferLayout::WithModelData;
-			if (FirstColorWriter) return EGBufferLayout::Default;
-			return std::nullopt;
-		}
-
-		auto BindView(size_t Index, EGBufferLayout Layout, const FGBufferTextures& Textures) const -> FGBufferViewBindings
-		{
-			check(FirstColorWriter && Index >= *FirstColorWriter);
-			const bool bUsesModelData = Layout == EGBufferLayout::WithModelData;
-			check(!bUsesModelData || (Textures.ModelData && FirstModelDataWriter && Index >= *FirstModelDataWriter));
-			return {
-				{Textures.Colors, bUsesModelData ? Textures.ModelData : FRDGTextureRef{}},
-				Index != *FirstColorWriter,
-				bUsesModelData && Index != *FirstModelDataWriter};
-		}
-
-	private:
-		std::optional<size_t> FirstColorWriter;
-		std::optional<size_t> FirstModelDataWriter;
-	};
-
-	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextures;
+	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FGBufferTextures;
 
 	struct FGBufferFeatureInputs final
 	{

@@ -11,7 +11,6 @@ namespace Durin
 		uint32 Height = 0;
 	};
 
-	enum class EGBufferLayout : uint8 { Default, WithModelData };
 
 	// Shared allocations for all views in one scene render graph.
 	struct FSceneTextures final

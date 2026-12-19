@@ -111,7 +111,7 @@ namespace Durin::RendererPrivate
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 2, true); }
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode, bool) const -> FMeshPipelineDescription override
+				EMaterialBlendMode) const -> FMeshPipelineDescription override
 			{
 				const auto Shadow = MakeShadowMeshPipelineState(State);
 				return {.RenderTargets = RenderTargetLayouts::MakeDirectionalShadowDepth(), .Topology = Topology,

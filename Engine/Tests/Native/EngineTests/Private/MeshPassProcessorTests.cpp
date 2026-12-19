@@ -75,7 +75,7 @@ TEST_F(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 	WaterMaterial.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	EXPECT_TRUE(Water.IsMeshRelevant(WaterMaterial));
 	const auto Pipeline = Water.DescribeMeshDraw(MakeMeshPipelineState(WaterMaterial, {}),
-		FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, EMaterialBlendMode::Opaque, false);
+		FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, EMaterialBlendMode::Opaque);
 	EXPECT_EQ(Pipeline.RenderTargets.NumColorRenderTargets, 3u);
 	EXPECT_EQ(Pipeline.Depth.CompareOp, ERHIDepthCompareOp::Equal);
 	EXPECT_FALSE(Pipeline.Depth.bEnableWrite);
@@ -88,21 +88,20 @@ TEST_F(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterSt
 	FSceneRenderPreparationConfig Config;
 	for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
 		for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
-			for (uint8 Bits = 0; Bits < 16; ++Bits)
+			for (uint8 Bits = 0; Bits < 8; ++Bits)
 			{
 				const auto* Processor = &FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
 				FMaterialStaticProperties Material;
 				Material.BlendMode = Blend;
 				FPSOPrecacheParams Params;
-				Params.bWireframe = (Bits & 4) != 0;
-				Params.bReversedZ = (Bits & 2) != 0;
-				Params.bOrientationChanging = (Bits & 8) != 0;
+				Params.bWireframe = (Bits & 2) != 0;
+				Params.bOrientationChanging = (Bits & 4) != 0;
 				const auto Draw = Processor->DescribeMeshDraw(MakeMeshPipelineState(Material,
-					{Params.bWireframe, (Bits & 1) != 0, Params.bOrientationChanging, Params.bReversedZ}), Params.Topology, Blend, Params.bReversedZ);
+					{Params.bWireframe, (Bits & 1) != 0, Params.bOrientationChanging}), Params.Topology, Blend);
 				const auto Variants = Processor->GetPSOPrecacheVariants(Config, Params);
 				EXPECT_TRUE(std::ranges::any_of(Variants, [&](const auto& Variant) {
 					const auto Collected = Processor->DescribeMeshDraw(MakeMeshPipelineState(Material, Variant.Raster),
-						Params.Topology, Blend, Variant.Raster.bReversedZ);
+						Params.Topology, Blend);
 					return Draw.RenderTargets == Collected.RenderTargets && Draw.Rasterizer == Collected.Rasterizer
 						&& Draw.Depth == Collected.Depth && Draw.ColorBlends == Collected.ColorBlends;
 				}));
@@ -701,29 +700,20 @@ namespace
         }
     };
 }
-TEST_F(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedVariants)
+TEST_F(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedPasses)
 {
     using namespace Durin; using namespace RendererPrivate;
     using EPass = EMeshPipelinePass;
     FStaticMeshBatchRelevance Relevance;
-    const FStaticMeshCommandVariant Extended{EPass::GBuffer, true, true};
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), INDEX_NONE);
-    Relevance.CommandInfosBase = 5;
-    Relevance.CommandInfosMask = Extended.Mask() | FStaticMeshCommandVariant(EPass::Forward).Mask()
-        | FStaticMeshCommandVariant(EPass::GBuffer, false, true).Mask() | FStaticMeshCommandVariant(EPass::GBuffer, true).Mask();
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::GBuffer), INDEX_NONE);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::Forward, true}), INDEX_NONE);
+    Relevance.CommandInfosBase = 5;
+    Relevance.CommandInfosMask = MeshPassMask(EPass::GBuffer) | MeshPassMask(EPass::Forward);
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::Forward), 5);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, true}), 6);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, false, true}), 7);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), 8);
-    for (auto Pass : {EPass::ShadowDepth, EPass::Sky, EPass::HybridSky, EPass::SingleLayerWater})
-    {
-        Relevance.CommandInfosMask = FStaticMeshCommandVariant(Pass).Mask();
-        EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({Pass, true, true}), 5);
-    }
-    Relevance.CommandInfosMask = FStaticMeshCommandVariant(EPass::SingleLayerWaterDepth).Mask();
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::SingleLayerWaterDepth, true}), INDEX_NONE);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::GBuffer), 6);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::ShadowDepth), INDEX_NONE);
+    Relevance.CommandInfosMask |= MeshPassMask(EPass::ShadowDepth);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::ShadowDepth), 6);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::GBuffer), 7);
 }
 
 TEST_F(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFirst)

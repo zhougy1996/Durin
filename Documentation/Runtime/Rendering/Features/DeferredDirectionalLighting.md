@@ -176,7 +176,7 @@ The default volume path starts at zero. The clustered path starts volume draws
 at the view's filtered clustered capability boundary.
 Point lights use a sphere. Spot lights use an oriented cone with a spherical cap.
 Both meshes conservatively enclose the physical attenuation volume. For spot lights the depth-test decision uses the sphere enclosing the spherical sector, with its center offset along the light direction according to the outer half-angle. The eye-distance and near-plane checks both use this sphere. Perspective views outside the padded sphere render entry faces with a read-only
-hardware depth test (near-or-equal under the view's depth convention). Near-plane
+hardware depth test (greater or equal). Near-plane
 intersections, inside views and orthographic projections use exit faces with depth
 testing disabled. The fragment shader reconstructs the receiver from SceneDepth and the view
 rectangle, tests the physical radius, and adds RGB while preserving destination alpha.
@@ -221,8 +221,8 @@ feature byte costs do not define independent cache quotas.
 An isolated deferred target costs 8 bytes per pixel, or `16,588,800` bytes at
 1920x1080. Production renders directly into Scene Color and allocates no
 isolated target. The qualification fixture's Scene Color/depth, GBuffer,
-half-resolution GTAO, and SDR output subtotal is `61,689,600` bytes, or
-`112,021,248` bytes with the 6144×2048 D32 shadow atlas. These are named fixture
+half-resolution GTAO, and SDR output subtotal with five color targets is
+69,984,000 bytes, or 120,315,648 bytes with the 6144×2048 D32 shadow atlas. These are named fixture
 subtotals, not a frame-wide allocation ceiling or a count of every optional
 cloud/contact/debug resource.
 

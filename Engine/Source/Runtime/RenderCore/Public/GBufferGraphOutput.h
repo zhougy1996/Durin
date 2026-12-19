@@ -4,7 +4,7 @@
 
 namespace Durin
 {
-	// The three GBuffer color attachments are declared and consumed as one set.
+	// Material, normals, surface and model data are shared by all deferred views.
 	struct FGBufferTextures final
 	{
 		std::array<FRDGTextureRef, 3> Colors{};

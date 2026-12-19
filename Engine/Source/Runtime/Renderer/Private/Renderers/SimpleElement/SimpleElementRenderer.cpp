@@ -83,7 +83,6 @@ namespace Durin
 				.ShaderClass = Key.ShaderClass,
 				.BlendMode = Key.BlendMode,
 				.DepthPriorityGroup = Key.DepthPriorityGroup,
-				.DepthConvention = Key.DepthConvention,
 				.OutputFormat = OutputFormat,
 			};
 		}
@@ -291,7 +290,7 @@ namespace Durin
 				Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 				Initializer.DepthStencilState = RHICreateDepthStencilState({
 					.bEnableTest = Key.DepthPriorityGroup == ESceneDepthPriorityGroup::World,
-					.CompareOp = GetVisibleDepthCompareOp(Key.DepthConvention)});
+					.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
 				Initializer.PipelineLayout = bTextured ? SpriteFragmentShader.GetPipelineLayout() : LineFragmentShader.GetPipelineLayout();
 
 				Prepared.Pipelines.push_back({Key, Initializer.VertexDeclaration, std::move(Initializer)});

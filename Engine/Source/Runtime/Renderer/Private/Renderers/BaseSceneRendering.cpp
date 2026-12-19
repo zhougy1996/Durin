@@ -114,7 +114,7 @@ namespace Durin
 		FRDGRasterPassOptions Raster;
 		const auto& View = RecordInputs.View;
 		Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
-		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
+		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		if (!Inputs.bDeferredSceneColor)
 		{
 			if (!Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height)
@@ -216,9 +216,9 @@ namespace Durin::RendererPrivate
 				else return {&FSurfaceFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
-			{ return RasterVariants(Config, Params, 8); }
+			{ return RasterVariants(Config, Params, 4); }
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode Blend, bool bReversedZ) const -> FMeshPipelineDescription override
+				EMaterialBlendMode Blend) const -> FMeshPipelineDescription override
 			{
 				FMeshPipelineDescription Result{.Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = State.Depth};
 				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky)
@@ -243,7 +243,7 @@ namespace Durin::RendererPrivate
 				{
 					Result.RenderTargets = RenderTargetLayouts::MakeGraphSingleLayerWaterDepth();
 					Result.Depth.bEnableWrite = true;
-					Result.Depth.CompareOp = bReversedZ ? ERHIDepthCompareOp::Greater : ERHIDepthCompareOp::Less;
+					Result.Depth.CompareOp = ERHIDepthCompareOp::DepthNear;
 					return Result;
 				}
 				else Result.RenderTargets = RenderTargetLayouts::MakeGraphSceneColorDepthLoad();

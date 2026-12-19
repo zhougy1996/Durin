@@ -82,7 +82,7 @@ float AxisLine(float coordinate)
 [shader("fragment")]
 GridFragmentOutput FragmentMain(GridVSOutput input)
 {
-    float nearDepth = Grid.GridPlane.z > 0.5 ? 1.0 : 0.0;
+    float nearDepth = 1.0;
     // Any two device-depth samples define the same view ray. Avoid the far endpoint:
     // with a very long or infinite projection its unprojected magnitude loses enough
     // float precision to make a grazing plane intersection unstable while rotating.
@@ -188,19 +188,8 @@ GridFragmentOutput FragmentMain(GridVSOutput input)
     GridFragmentOutput output;
     output.color = color;
     // Give the editor reference plane bounded coplanar priority without moving it in
-    // world space. Reversed-Z grows toward the camera; forward-Z shrinks toward it.
+    // world space. Reversed Z grows toward the camera.
     uint depthBits = asuint(hitDepth);
-    if (Grid.GridPlane.z > 0.5)
-    {
-        output.depth = asfloat(min(
-            depthBits + CoplanarDepthPrioritySteps, asuint(1.0)));
-    }
-    else
-    {
-        output.depth = asfloat(
-            depthBits > CoplanarDepthPrioritySteps
-                ? depthBits - CoplanarDepthPrioritySteps
-                : 0u);
-    }
+    output.depth = asfloat(min(depthBits + CoplanarDepthPrioritySteps, asuint(1.0)));
     return output;
 }

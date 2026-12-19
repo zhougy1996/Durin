@@ -503,7 +503,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			Durin::FSceneViewInitOptions Camera;
 			Camera.ViewLocation = Location;
 			Camera.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, Location);
-			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
 			return Camera;
 		};
 		auto RenderWithOptions = [&](const Durin::FSceneViewInitOptions& View, Durin::FByteBuffer& OutPixels,
@@ -930,13 +930,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 				FlushRenderingCommands();
 			}
 
-			// The constrained right view has its own clear values and depth convention.
+			// The constrained right view has its own clear color.
 			GridView.EditorGrid.bVisible = false;
 			GridView.AspectRatioConstraint = 0.5f;
 			GridView.ClearColor = {0.0625f, 0.25f, 0.5f, 1.f};
-			GridView.DepthConvention = ESceneDepthConvention::ReversedZ;
 			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 0.5, GridView.NearClipDistance,
-				GridView.FarClipDistance, GridView.DepthConvention, GridView.ProjectionMatrix));
+				GridView.FarClipDistance, GridView.ProjectionMatrix));
 
 			FByteBuffer Constrained;
 			ASSERT_TRUE(Render(GridView, Constrained));
@@ -1120,9 +1119,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, Id, std::move(MaterialProxy), glm::scale(FMatrix(1), FVector3(-4)));
 			// The editor uses a reversed-Z perspective view for the lit sky pass.
 			auto EditorView = Perspective;
-			EditorView.DepthConvention = ESceneDepthConvention::ReversedZ;
 			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 1.0,
-				EditorView.NearClipDistance, EditorView.FarClipDistance, EditorView.DepthConvention, EditorView.ProjectionMatrix));
+				EditorView.NearClipDistance, EditorView.FarClipDistance, EditorView.ProjectionMatrix));
 			FByteBuffer MaterialPixels, EditorPixels;
 			const bool MaterialDrawn = Render(Perspective, MaterialPixels)
 				&& RenderWithOptions(EditorView, EditorPixels, {}, ERenderMode::Lit);
@@ -1350,7 +1348,7 @@ TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
 			auto& Camera = Cameras[Eye];
 			Camera.ViewLocation = FVector3(Eye * 0.25, 0, 0);
 			Camera.ViewMatrix = MakePrincipalAxisViewMatrix({0, 0, 1}, Camera.ViewLocation);
-			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
 			Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
 			Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
 			Camera.ViewFamily = &Family;
@@ -1630,7 +1628,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             FSceneViewInitOptions View;
             View.UnconstrainedViewRect = {0, 0, 17, 17};
             View.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, {});
-            View.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+            View.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
             return View;
         };
         if (VisibleColor)

@@ -99,12 +99,6 @@ namespace Durin
 		std::shared_ptr<FDynamicMeshElements> Dynamic;
 	};
 
-	struct FStaticMeshReference
-	{
-		uint32 MeshIndex;
-		uint64 CommandVariants;
-	};
-
 	// All primitive maps use the packed scene index. SceneInfos preserves that order.
 	struct FSceneVisibilityResult
 	{
@@ -116,7 +110,7 @@ namespace Durin
 		std::vector<uint64> PrimitiveDefinitelyUnoccludedMap;
 		std::vector<FPrimitiveViewRelevance> PrimitiveViewRelevanceMap;
 		std::vector<uint64> StaticMeshVisibilityMap;
-		std::vector<FStaticMeshReference> StaticReferences;
+		std::vector<uint32> StaticReferences;
 		bool bHasReceiverPackets = false;
 		std::vector<FPrimitiveVisibilityRecord> PrimitiveRecords;
 		std::vector<const FPrimitiveSceneInfo*> SceneInfos;

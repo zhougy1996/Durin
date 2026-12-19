@@ -8,6 +8,7 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
+#include "GBufferContract.h"
 #include "RHICommandList.h"
 #include "SceneView.h"
 #include "Renderers/SceneRenderer.h"
@@ -57,6 +58,13 @@ namespace Durin
 			);
 		}
 
+
+		auto GetSupportedSettings(FRendererPreparationSettings Settings) -> FRendererPreparationSettings
+		{
+			const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+			if (Caps && !GBufferContract::IsSupported(Caps->MaxColorAttachments)) Settings.bHybrid = false;
+			return Settings;
+		}
 	} // namespace
 
 	FRendererModule::FRendererModule() = default;
@@ -76,9 +84,10 @@ namespace Durin
 		CheckGameThread();
 		if (!State) return false;
 		auto& Config = State->PreparationConfigGameThread;
-		if (Config.Settings == Settings) return true;
+		const auto Supported = GetSupportedSettings(Settings);
+		if (Config.Settings == Supported) return true;
 		require(Config.Version != UINT64_MAX);
-		Config.Settings = Settings;
+		Config.Settings = Supported;
 		++Config.Version;
 		State->MaterialPSORequests.SetPreparationConfigVersion(Config.Version);
 		EnqueueRenderCommand("UpdateRendererPreparationConfig", [this, Config](FRHICommandListImmediate&) {
@@ -135,6 +144,7 @@ namespace Durin
 		Config.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		Config.bSupportsWireframe = Caps && Caps->bSupportsNonSolidFill;
+		Config.Settings = GetSupportedSettings(Config.Settings);
 		Config.Version = 1;
 		Resources.PreparationConfigRenderThread = Config;
 		State->MaterialPSORequests.SetPreparationConfigVersion(Config.Version);

@@ -171,8 +171,7 @@ namespace Durin
 		const FVector3 Radius = AbsoluteX * Half.x + AbsoluteY * Half.y + AbsoluteZ * Half.z;
 		const auto& M = View.ViewProjectionMatrix;
 		const double CenterZ = Math::Dot(FVector3(GetRow(M, 2)), Center) + M[3][2];
-		const double NearDistance = (View.DepthConvention == ESceneDepthConvention::ReversedZ
-			? 1.0 - CenterZ : CenterZ) - Radius.z;
+		const double NearDistance = (1.0 - CenterZ) - Radius.z;
 
 		// Bound rounding error for both the affine extrema and the eight-corner
 		// calculation. At a classification or float rounding boundary use the latter.
@@ -230,8 +229,7 @@ namespace Durin
 				return {1.0f, EProjectedScreenSizeStatus::InvalidView};
 			}
 			const double NearPlaneDistance =
-				View.DepthConvention == ESceneDepthConvention::ReversedZ
-					? Clip.w - Clip.z : Clip.z;
+				Clip.w - Clip.z;
 			if (Clip.w <= CrossingEpsilon || NearPlaneDistance <= CrossingEpsilon)
 			{
 				return {

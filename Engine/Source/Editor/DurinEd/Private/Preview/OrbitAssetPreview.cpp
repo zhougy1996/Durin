@@ -95,10 +95,9 @@ namespace Durin
 		const float FarClip = static_cast<float>(std::max(100.0, Controller.GetDistance() * 20.0));
 		if (!SceneViewProjection::BuildPerspectiveProjection(FieldOfViewDegrees,
 			static_cast<double>(Width) / Height, NearClip, FarClip,
-			ESceneDepthConvention::ReversedZ, OutView.ProjectionMatrix)) return false;
+			OutView.ProjectionMatrix)) return false;
 		OutView.NearClipDistance = NearClip;
 		OutView.FarClipDistance = FarClip;
-		OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
 		return true;
 	}
 

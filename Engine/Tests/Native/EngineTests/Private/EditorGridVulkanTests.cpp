@@ -258,12 +258,10 @@ namespace Durin
 			View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(Forward));
 			EXPECT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
 				60.0, 1.0, 0.1, 500000.0,
-				ESceneDepthConvention::ReversedZ,
 				View.ProjectionMatrix
 			));
 			View.UnconstrainedViewRect.Width = 129;
 			View.UnconstrainedViewRect.Height = 129;
-			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.0f, 0.0f, 0.0f, 1.0f};
 			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 			View.Settings.Mode.VisibilityMode =
@@ -824,9 +822,8 @@ namespace Durin
 			}
 		});
 		FlushRenderingCommands();
-		auto Resolve = [&](const FMeshDrawDescription& Draw, bool bModelData = false) {
-			return RendererPrivate::ResolveGBufferPipeline(Draw, Draw.PipelineKey.VertexDeclaration,
-				bModelData);
+		auto Resolve = [&](const FMeshDrawDescription& Draw) {
+			return RendererPrivate::ResolveGBufferPipeline(Draw, Draw.PipelineKey.VertexDeclaration);
 		};
 		auto PreparePipeline = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
@@ -873,21 +870,9 @@ namespace Durin
 			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 			Resource->SetRenderingThreadShaderMap(Equivalent.Material->GetRenderingThreadShaderMap(), Properties, false);
 			ClearCoat.Material = Resource;
-			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(Properties, false));
+			// A DefaultLit shader map cannot serve a ClearCoat material even with the same MRT layout.
 			EXPECT_FALSE(Resolve(ClearCoat));
-			EXPECT_EQ(RendererPrivate::IsGBufferLayoutSupported(Properties, true),
-				GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5);
-			if (GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5)
-			{
-				const auto Extended = Resolve(Equivalent, true);
-				EXPECT_TRUE(Extended);
-				if (Extended)
-				{
-					EXPECT_EQ(Extended.GetPipelineId(), Retained.GetPipelineId());
-					EXPECT_FALSE(Retained.GetDrawKey().Selection.Variant.bGBufferModelData);
-					EXPECT_TRUE(Extended.GetDrawKey().Selection.Variant.bGBufferModelData);
-				}
-			}
+			EXPECT_EQ(RenderTargetLayouts::MakeGBufferTargets().NumColorRenderTargets, 5u);
 			Retained = {};
 			return true;
 		}));

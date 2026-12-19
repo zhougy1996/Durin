@@ -10,7 +10,7 @@ struct ContactShadowUniform
     float4x4 InverseViewProjection;
     float4x4 ViewProjection;
     float4 ToLightMaxDistance;
-    float4 SurfaceBiasReversedZ; // x = footprint dilation, y = min bias, z = reversed Z
+    float4 SurfaceBias; // x = footprint dilation, y = min bias
     float4 Viewport; // xy = inverse local extent, zw = absolute origin
     float4 Trace;    // x = max screen displacement in pixels
 };
@@ -59,8 +59,7 @@ bool IsContactHit(float3 segmentStart, float3 segmentEnd,
 {
     hitFraction = 0.0;
     float sceneDepth = SceneDepth.Load(int3(rayPixel, 0));
-    bool reversedZ = Params.SurfaceBiasReversedZ.z > 0.5;
-    bool sceneValid = reversedZ ? sceneDepth > 0.001 : sceneDepth < 0.999;
+    bool sceneValid = sceneDepth > 0.001;
     if (!sceneValid)
         return false;
     float2 sceneLocalUV = (float2(rayPixel) + 0.5 - Params.Viewport.zw)
@@ -74,7 +73,7 @@ bool IsContactHit(float3 segmentStart, float3 segmentEnd,
     float receiverAlignment = abs(dot(surfaceNormal, receiverNormal));
     float receiverPlaneDistance = abs(dot(
         surfacePosition - receiverPosition, receiverNormal));
-    float coplanarTolerance = max(Params.SurfaceBiasReversedZ.y,
+    float coplanarTolerance = max(Params.SurfaceBias.y,
         receiverRadius * 0.05);
     if (receiverAlignment >= 0.98
         && receiverPlaneDistance <= coplanarTolerance)
@@ -104,8 +103,7 @@ float CalculateContactVisibility(int2 pixel)
     if ((receiver.flags & GBufferLitModelMask) == 0u)
         return 1.0;
     float centerDepth = SceneDepth.Load(int3(pixel, 0));
-    bool reversedZ = Params.SurfaceBiasReversedZ.z > 0.5;
-    if (reversedZ ? centerDepth <= 0.001 : centerDepth >= 0.999)
+    if (centerDepth <= 0.001)
         return 1.0;
 
     float3 toLight = Params.ToLightMaxDistance.xyz;
@@ -119,8 +117,8 @@ float CalculateContactVisibility(int2 pixel)
     float maxDistance = Params.ToLightMaxDistance.w;
     float receiverRadius = PixelWorldRadius(localUV, centerDepth,
         worldPosition, receiver.geometricNormal)
-        * Params.SurfaceBiasReversedZ.x;
-    float normalBias = max(Params.SurfaceBiasReversedZ.y,
+        * Params.SurfaceBias.x;
+    float normalBias = max(Params.SurfaceBias.y,
         receiverRadius * 0.5);
     normalBias = min(normalBias, maxDistance * 0.05);
     int2 viewportSize = max(int2(round(rcp(Params.Viewport.xy))), int2(1));

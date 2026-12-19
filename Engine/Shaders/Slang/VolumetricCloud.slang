@@ -8,7 +8,7 @@ struct VolumetricCloudUniform
     float4x4 InverseViewProjection;
     float4 Layer;       // min Z, max Z, max distance, extinction
     float4 Density;     // coverage, erosion, light extinction, ambient
-    float4 Sampling;    // primary samples, light samples, cutoff, reversed Z
+    float4 Sampling;    // primary samples, light samples, cutoff, reserved
     float4 BaseFrequency;
     float4 DetailFrequency;
     float4 BasePhase;
@@ -95,7 +95,7 @@ float4 IntegrateCloud(int2 pixel)
     float2 localUV = (float2(pixel) + 0.5 + Params.Jitter.xy
         - Params.Viewport.zw)
         * Params.Viewport.xy;
-    float nearDeviceDepth = Params.Sampling.w > 0.5 ? 1.0 : 0.0;
+    float nearDeviceDepth = 1.0;
     float farDeviceDepth = 1.0 - nearDeviceDepth;
     float3 nearWorld = ReconstructWorld(localUV, nearDeviceDepth);
     float3 farWorld = ReconstructWorld(localUV, farDeviceDepth);
@@ -110,8 +110,7 @@ float4 IntegrateCloud(int2 pixel)
         floor(Params.OutputViewport.xy + localUV * Params.OutputViewport.zw),
         float2(0.0), Params.Target.zw - 1.0));
     float deviceDepth = SceneDepth.Load(int3(outputPixel, 0));
-    bool sceneValid = Params.Sampling.w > 0.5
-        ? deviceDepth > 0.001 : deviceDepth < 0.999;
+    bool sceneValid = deviceDepth > 0.001;
     if (sceneValid)
     {
         float3 opaqueWorld = ReconstructWorld(localUV, deviceDepth);

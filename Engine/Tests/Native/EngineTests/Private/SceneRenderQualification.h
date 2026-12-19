@@ -206,11 +206,10 @@ namespace Durin
 			View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Forward);
 			EXPECT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
 				60.0, static_cast<double>(Width) / Height, 0.1, 500000.0,
-				ESceneDepthConvention::ReversedZ, View.ProjectionMatrix
+				View.ProjectionMatrix
 			));
 			View.UnconstrainedViewRect.Width = Width;
 			View.UnconstrainedViewRect.Height = Height;
-			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.05f, 0.08f, 0.12f, 1.0f};
 			return View;
 		}
@@ -1825,7 +1824,7 @@ namespace Durin
 			{
 				for (size_t Pixel = 0; Pixel < DebugColor->size(); Pixel += 4)
 				{
-					ASSERT_GT((*DebugColor)[Pixel], (*DebugColor)[Pixel + 1]);
+					ASSERT_EQ((*DebugColor)[Pixel], (*DebugColor)[Pixel + 1]);
 					ASSERT_EQ((*DebugColor)[Pixel], (*DebugColor)[Pixel + 2]);
 				}
 			}

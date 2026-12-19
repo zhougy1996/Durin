@@ -439,6 +439,7 @@ namespace Durin
 			FStaticMeshBatchList List;
 			bool bNeedsUniform = false;
 			bool bGPUScene = false;
+			bool bCacheCommands = false;
 			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void override
 			{
 				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size() && Mesh.SelectedLOD < Mesh.LODCount);
@@ -446,6 +447,7 @@ namespace Durin
 				{
 					const auto Factory = RendererPrivate::FindMeshVertexFactory(Mesh.FactoryKey);
 					bGPUScene = Factory && Factory->SupportsGPUScene();
+					bCacheCommands = Factory && Factory->SupportsCachingMeshDrawCommands();
 					bNeedsUniform |= Factory && !bGPUScene;
 				}
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
@@ -456,6 +458,7 @@ namespace Durin
 					List.Sections.push_back({Mesh.SelectedLOD, static_cast<uint32>(List.Meshes.size()), 0});
 				++List.Sections.back().Count;
 				auto& Static = List.Meshes.emplace_back(Mesh);
+				Static.bSupportsCachingMeshDrawCommands = bCacheCommands && Mesh.GetNumElements() == 1;
 				if (bGPUScene)
 					Static.GPUSceneInstanceCount = std::max(1u, Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].Draw.InstanceCount);
 			}

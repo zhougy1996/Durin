@@ -1,5 +1,6 @@
 #include "Resources/RenderTargetLayouts.h"
 #include "RDG/RDGParameters.h"
+#include "GBufferContract.h"
 
 namespace Durin::RenderTargetLayouts
 {
@@ -19,10 +20,10 @@ namespace Durin::RenderTargetLayouts
 		return Layout;
 	}
 
-	auto MakeGBufferTargets(bool bModelData) -> FRHIRenderTargetLayout
+	auto MakeGBufferTargets() -> FRHIRenderTargetLayout
 	{
 		auto Layout = MakeDirectionalShadowDepth();
-		Layout.NumColorRenderTargets = bModelData ? 5 : 4;
+		Layout.NumColorRenderTargets = GBufferContract::ColorTargetCount;
 		for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
 			Layout.ColorAttachments[Index].RenderTarget.Format = Index == 3 ? EPixelFormat::RGBA16_FLOAT : EPixelFormat::RGBA8_UNORM;
 		return Layout;

@@ -246,7 +246,6 @@ namespace Durin
 				View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Forward);
 				if (!SceneViewProjection::BuildPerspectiveProjection(
 						60.0, 1.0, 0.1, 500000.0,
-						ESceneDepthConvention::ReversedZ,
 						View.ProjectionMatrix
 					))
 				{
@@ -258,7 +257,6 @@ namespace Durin
 				View.ViewRect.Y = 5;
 				View.ViewRect.Width = 40;
 				View.ViewRect.Height = 20;
-				View.DepthConvention = ESceneDepthConvention::ReversedZ;
 				FTextureRHIRef Weather = GDynamicRHI->RHICreateTexture(
 					CommandList, FRHITextureCreateDesc::Create2D(
 									 "CloudWeather", 1, 1, EPixelFormat::R8_UNORM
