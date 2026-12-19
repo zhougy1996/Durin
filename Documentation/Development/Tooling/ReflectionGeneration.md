@@ -25,8 +25,8 @@ cache identity still depend on the build target.
 - DHT recognizes `0`, `1`, a DHT flag or `defined(NAME)` with optional
   leading `!`. It supports nested `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
   and `#endif`. Zero-valued flags are defined. Known names are `_DHT_PARSER`,
-  `NDEBUG`, `DURIN_WITH_EDITOR`, `DURIN_WITH_EDITORONLY_DATA` and
-  `_DHT_EXPORTS_PARSER`. Only Export defines the last flag.
+  `NDEBUG`, `DURIN_WITH_EDITOR` and `DURIN_WITH_EDITORONLY_DATA`.
+  Both commands select identical branches.
 - Platform macros, local macro conditions and compound expressions are opaque.
   When such a condition determines which branch runs, DHT skips all remaining
   alternatives in that group, including `#else`. A reflection marker there
@@ -40,8 +40,11 @@ cache identity still depend on the build target.
 For a `DCLASS` with bases, only the first declared base participates in
 reflection. Its name must resolve to an exported class. Later bases supply
 native C++ behavior only, even when they also have reflected declarations.
-They contribute no inherited reflected functions. DHT resolves the first
-base from its source spelling and the declaring namespace. A native base
+They contribute no inherited reflected functions. Export resolves the first
+base from its source spelling and the declaring namespace. Reflection looks
+up the resulting key directly for inheritance and method checks. A global
+base such as `::Base` has the key `Base`. Generated references inside a
+namespace restore the leading `::` to avoid shadowing. A native base
 of a `DSTRUCT` does not create a reflected class relationship.
 
 Reflected base and property type lookup follows a deterministic subset of C++
@@ -92,14 +95,16 @@ reflection markers. Numeric value validity remains the native compiler's concern
 character literals and their encoding prefixes retain their own lexical state.
 
 Each header parse owns a `HeaderSourceContext` for its immutable source snapshot.
-The shared reader records namespace segments, type markers, the primary base,
-record bounds, direct member markers and generated-body lines. Reflection
-matches definitions by qualified name and uses those exact source ranges,
-including when multiple records share a line. A missing definition is an error.
+The reader records namespace segments, type markers, primary bases, enum
+values, alias positions, field spellings and extents, method heads, defaults,
+and diagnostic locations. These immutable records contain no scanner or
+symbol table. Both phases build fresh models from them. Unmarked members
+remain available for hiding checks when an ancestor later adds a method.
 
-DHT validates active marker payloads in the order `DMETA`, `DCLASS`,
-`DSTRUCT`, `DENUM`, `DPROPERTY`, `DFUNCTION` and `GENERATED_BODY`, preserving
-source order within each family. It matches metadata to the declaration by
+Structural failures stop the reader without rescanning marker payloads.
+Field and enumerator syntax errors belong to Reflection and do not prevent
+Export from projecting types. Reflection checks active marker payloads in
+source order and matches metadata to the declaration by
 source offset, so diagnostics retain original columns even on a shared line.
 Validation and model construction share a bounded cache of immutable
 key/value pairs for identical marker payloads. It preserves duplicate keys
@@ -111,7 +116,7 @@ generated files or updates its state.
 
 Conditional-branch masking creates a new context only when its text differs.
 Each context belongs to one header, parse call, target and runtime variant.
-Explicit reuse with different source text is rejected.
+Only the immutable source records survive the parse.
 
 Each direct `DPROPERTY` marker in a reflected record introduces one named
 field. The reader uses the marker payload, declared type and field name in
@@ -244,13 +249,12 @@ The export file uses schema v13 JSON:
 Export files are intentionally thin. They persist semantic identity and the
 structured namespace path, not a derived helper spelling. All consumers derive
 the same local and absolute C++ names through the central generated-symbol
-model. Exports are used for symbol resolution during parsing/generation, not as
-the full runtime reflection database.
+model. Each phase resolves source spellings against current exports.
 
 Export checks declaration boundaries, preprocessor dependencies, inheritance
-and reflected function signatures. It skips property collection
-and ignores balanced metadata payloads on types, fields, methods and enum
-values. Malformed delimiters can still prevent declaration discovery.
+and reflected function signatures. The shared reader captures field syntax
+and balanced marker payloads without binding fields or validating metadata
+during Export. Malformed delimiters can still prevent declaration discovery.
 Reflection owns field type and metadata validation, including script access,
 weak references, legacy names, deprecations and enumerator marker placement.
 
@@ -317,11 +321,10 @@ resolution resolves names across the complete module/dependency symbol set;
 unreflected or wrong-kind references fail before generation. Function-only type
 dependencies include nested and return types in these diagnostic snapshots.
 
-Private export-phase state v5
-retains unresolved bare names as `Named` until the complete symbol set resolves
-them to `Struct` or `Enum`, including map keys. Resolved exports reject `Named`
-and unsupported map keys. Tool identity v39 invalidates previous generated
-sources and cached parse models. Primitive spellings, object
+Private source records hold the original function type tokens. Export
+projection temporarily represents unresolved bare names as `Named` until the
+complete symbol set resolves them to `Struct` or `Enum`, including map keys.
+Resolved exports reject `Named` and unsupported map keys. Primitive spellings, object
 wrappers, and reference qualifiers share the same function type definitions
 between parsing and generated thunks.
 
@@ -348,9 +351,10 @@ Export files should only change when the exported reflected-symbol contract chan
 
 Private generation-state ownership and invalidation follow
 [Build System](../Build/BuildSystem.md). Consumers must not read
-private phase state. Unchanged public exports retain their bytes and timestamps.
-Export generation reparses only changed headers, reusing raw symbol projections
-(including empty ones) for other headers.
+other modules' private state. Unchanged public exports retain their bytes
+and timestamps. Reflection can reuse its own module's Export source records,
+including empty headers. A dependency change triggers fresh binding even
+when the input declarations have not changed.
 
 ### Export declaration grammar
 
@@ -358,12 +362,14 @@ Export and Reflection use the shared Python source reader. The CLI
 needs no Clang bindings, native parser library or library fingerprint.
 Reflection state v4 invalidates older parsed results while retaining output
 ownership for cleanup.
-The public export schema remains v13. Change the Export grammar version
-when changing the raw projection or its interpretation.
+The public export schema remains v13. Increment `SOURCE_VERSION` when
+changing the private record layout or interpretation.
 
 - Write markers directly in global scope or named namespaces. Nested and
   inline namespaces contribute to the qualified name. Each qualified name
-  must be unique. An anonymous scope cannot own a reflected type.
+  must be unique. Export rejects duplicates across headers in the same module
+  and reports both paths before publication. An anonymous scope cannot own a
+  reflected type.
 - Mark a class or struct with `DCLASS`, a struct with `DSTRUCT`, or an enum
   with `DENUM`. A record can specify `alignas(64)` or another decimal
   alignment before the optional module API macro and the name. A record
@@ -371,7 +377,7 @@ when changing the raw projection or its interpretation.
   Additional bases and native struct bases contribute no symbols. Scoped enums
   default to `int`. Explicit underlying types include `int`, `unsigned char`
   and Durin fixed-width integer names inside `Durin`.
-- Inside a `DCLASS` record, Export reads only `DFUNCTION` methods. It records
+- Inside a `DCLASS` record, Export publishes only `DFUNCTION` methods. It records
   the name, line, parameter and return types, `const`, virtual and final
   status. Parameters must be named. A trailing return type, plain `noexcept`,
   `override`, and balanced inline bodies are accepted. Unmarked overloads
@@ -388,12 +394,12 @@ symbol set. Inactive text is masked without moving source lines.
 
 Resolution merges the complete module
 projection and dependency exports in deterministic header/name order. The
-export writer sorts JSON object keys recursively so fresh and cached function
+export writer sorts JSON object keys recursively so fresh and reconstructed function
 summaries produce identical bytes. Arrays preserve declaration order. Timestamp
-and size are a cheap guard for content hashing: touching unchanged content only
-refreshes cached filesystem metadata.
+and size guard content hashing. Touching unchanged content preserves the
+source identity.
 
-`CoreDObject` uses `DObject/MirrorExportTypes.h` under `_DHT_EXPORTS_PARSER` to publish intrinsic core types such as `Durin::DObject`, `Durin::DType`, `Durin::DStructBase`, and `Durin::DClass` without generating duplicate runtime class registration for those intrinsic types.
+`CoreDObject` uses `DObject/MirrorExportTypes.h` under `#ifdef _DHT_PARSER` with empty `DCLASS(ExportOnly)` declarations (no other specifiers or members) to publish intrinsic core types such as `Durin::DObject`, `Durin::DType`, `Durin::DStructBase`, and `Durin::DClass` without generating duplicate runtime class registration for those intrinsic types.
 
 ## Persistent Generation State
 

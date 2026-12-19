@@ -1,4 +1,5 @@
 import sys
+import json
 import gc
 import weakref
 from collections import Counter
@@ -13,13 +14,13 @@ if str(ROOT) not in sys.path:
 
 from durin_header_tool import config as configs
 from durin_header_tool.config.module_config import DurinModuleConfig
-from durin_header_tool.parser import property_parser
 from durin_header_tool.parser.annotation_parser import validate_annotations
-from durin_header_tool.parser import reflection_parser
+from durin_header_tool.model.source import SourceHeader
+from durin_header_tool.parser import declaration_reader
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.declaration_reader import read_declarations
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
-from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
+from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content, generate_header_content
 
 
@@ -48,39 +49,18 @@ DCLASS() class FSecond
 '''
     context = HeaderSourceContext(source)
     with mock.patch.object(context.scanner, "find_matching_brace", wraps=context.scanner.find_matching_brace) as match:
-        first, second = read_declarations(context, "FIXTURE_API", "Test.h").values()
-        assert tuple(context.scanner.line_number(i) for i in first.bounds) == (4, 8)
+        first, second = read_declarations(context, "FIXTURE_API", "Test.h").declarations
+        assert tuple(context.scanner.line_number(i) for i in (first.opening, first.closing)) == (4, 8)
         assert first.generated_body_line == 6
         assert second.generated_body_line == 11
         assert match.call_count == 2
 
 
-def test_changed_source_cannot_reuse_an_old_snapshot():
+def test_context_owns_the_exact_source_snapshot():
     context = HeaderSourceContext("class FOld { GENERATED_BODY() };")
-    assert source_context_for(context.source, context) is context
-    changed = "class FNew { GENERATED_BODY() };"
-    with pytest.raises(ValueError, match="different source snapshot"):
-        source_context_for(changed, context)
-    with pytest.raises(ValueError, match="different source snapshot"):
-        property_parser.HeaderPropertyContext.from_source(changed, annotations={}, source_context=context)
-
-
-def test_line_table_is_built_only_on_first_access():
-    context = HeaderSourceContext("class FType {\nGENERATED_BODY()\n};\n")
-    assert "lines" not in vars(context)
-    assert context.lines == ("class FType {", "GENERATED_BODY()", "};")
-    assert context.lines is context.lines
-    assert vars(context)["lines"] is context.lines
-
-
-def test_identical_source_needs_no_content_comparison():
-    class IdentityOnlySource(str):
-        def __ne__(self, other):
-            raise AssertionError("identical source must not compare its contents")
-
-    source = IdentityOnlySource("class FType { GENERATED_BODY() };")
-    context = HeaderSourceContext(source)
-    assert source_context_for(source, context) is context
+    assert context.scanner.source is context.source
+    changed = HeaderSourceContext(context.source.replace("Old", "New"))
+    assert changed.scanner.source != context.scanner.source
 
 
 @pytest.mark.parametrize("include", ["", '#include "Unused.h"\n'])
@@ -99,11 +79,10 @@ def test_validation_reuses_input_context_even_with_includes(include):
         uses = validate_annotations(context)
     assert not uses.metadata and not uses.functions
     assert not scans
-    assert "lines" not in vars(context)
 
 
 @pytest.mark.parametrize("mask", ["none", "inactive"])
-def test_parse_preserves_snapshot_identity_at_all_context_checks(tmp_path, mask):
+def test_property_offsets_survive_inactive_text(tmp_path, mask):
     source = """\nDCLASS()
 class FType {
     GENERATED_BODY()
@@ -114,13 +93,7 @@ class FType {
     if mask == "inactive":
         source += "#if 0\nDCLASS()\nclass FInactive { GENERATED_BODY() };\n#endif\n"
 
-    def checked(text, context=None):
-        if context is not None:
-            assert text is context.source
-        return source_context_for(text, context)
-
-    with mock.patch.object(property_parser, "source_context_for", checked):
-        result = parse(tmp_path, source)
+    result = parse(tmp_path, source)
     assert [item.short_name for item in result.classes] == ["FType"]
     assert result.classes[0].generated_body_line == 4
     assert [item.name for item in result.classes[0].properties] == ["Value"]
@@ -153,7 +126,7 @@ class FType{index} {{
     assert totals[1] == 1
 
 
-def test_cached_and_fresh_contexts_generate_identical_outputs(tmp_path):
+def test_independent_parses_generate_identical_outputs(tmp_path):
     source = '''#if DURIN_WITH_EDITORONLY_DATA
 DCLASS()
 class FEditorType {
@@ -177,9 +150,7 @@ class FCommon {
     for variant, expected in (("DurinEditor", "FEditorType"), ("DurinGame", "FGameType")):
         with mock.patch.object(configs, "RUNTIME_VARIANT", variant):
             shared = parse(tmp_path, source)
-            with mock.patch.object(property_parser, "source_context_for",
-                                   side_effect=lambda text, context=None: HeaderSourceContext(text)):
-                fresh = parse(tmp_path, source)
+            fresh = parse(tmp_path, source)
         assert [item.short_name for item in shared.classes] == [expected, "FCommon"]
         assert shared == fresh
         assert generate_header_content(shared) == generate_header_content(fresh)
@@ -212,9 +183,11 @@ def test_one_scan_ignores_non_code_and_directive_payloads():
     assert not validate_annotations(HeaderSourceContext(source)).functions
 
 
-def test_marker_diagnostic_priority_and_original_columns():
-    with pytest.raises(ValueError, match="DMETA at line 1, column 22"):
+def test_marker_source_order_and_original_columns():
+    with pytest.raises(ValueError, match="DCLASS at line 1, column 1"):
         validate_annotations(HeaderSourceContext("DCLASS(Bad) DENUM()  DMETA(Bad)"))
+    with pytest.raises(ValueError, match="DMETA at line 1, column 22"):
+        validate_annotations(HeaderSourceContext("DCLASS() DENUM()     DMETA(Bad)"))
     with pytest.raises(ValueError, match="DSTRUCT at line 1, column 10: missing closing"):
         validate_annotations(HeaderSourceContext("DCLASS() DSTRUCT("))
 
@@ -233,7 +206,7 @@ def test_header_context_does_not_survive_its_parse(tmp_path):
         contexts.append(weakref.ref(context))
         return context
 
-    with mock.patch.object(reflection_parser, "HeaderSourceContext", side_effect=record):
+    with mock.patch.object(declaration_reader, "HeaderSourceContext", side_effect=record):
         parse(tmp_path, "DCLASS()\nclass FTemporary { GENERATED_BODY() DFUNCTION() void Run(); };")
     gc.collect()
     assert contexts and all(context() is None for context in contexts)
@@ -269,3 +242,64 @@ def test_validation_and_model_construction_share_annotation_fields(tmp_path):
         record, = parse(tmp_path, source).structs
     assert scans[payload] == 1
     assert [prop.typed_metadata.display_name for prop in record.properties] == ["Reused, payload"] * 2
+
+
+def test_source_records_round_trip_without_resolving_names():
+    source = """namespace N { inline namespace V1 {
+using Item = Missing;
+DCLASS() class Child : public Unknown {
+    GENERATED_BODY()
+    DPROPERTY(Edit) Item Value;
+    DFUNCTION() Unknown Read(Item Value = 42);
+};
+DENUM() enum class E { A, B DMETA(DisplayName="Second") };
+} }
+"""
+    raw = read_declarations(HeaderSourceContext(source), "FIXTURE_API", "Test.h")
+    data = json.loads(json.dumps(raw.to_json()))
+    assert SourceHeader.from_json(data) == raw
+    assert SourceHeader.from_json(raw.to_json()) == raw
+    child, enum = raw.declarations
+    assert child.path[-1].is_inline and child.base == "Unknown"
+    assert raw.aliases[0].key == "N::V1::Item" and raw.aliases[0].target == "Missing"
+    assert child.function_markers[-1].line == 6
+    method = child.member_heads[-1].method
+    assert method.result == ("Unknown",) and method.parameters[0].default == "42"
+    assert raw.to_json()["Source"] is raw
+    with pytest.raises(AttributeError):
+        method.parameters[0].default = "0"
+    assert child.fields[0].spelling == "Item" and child.fields[0].extent == "1"
+    assert [v.name for v in enum.enumerators] == ["A", "B"]
+    assert raw.annotations[-1].offset == source.index("DMETA")
+    with pytest.raises(AttributeError):
+        child.base = "Changed"
+    for invalid in ({}, dict(data, Version=0), dict(data, Source=[]), dict(data, Source=[False, *data["Source"][1:]])):
+        with pytest.raises(ValueError):
+            SourceHeader.from_json(invalid)
+
+
+@pytest.mark.parametrize("damage", ["namespace", "bool", "offset", "tokens", "method", "marker", "duplicate"])
+def test_invalid_nested_source_values_are_rejected(damage):
+    raw = read_declarations(HeaderSourceContext(
+        "namespace N { DCLASS() class Owner { DFUNCTION() void Run(int Count); }; }"
+    ), "FIXTURE_API", "Test.h")
+    decl, = raw.declarations
+    head, = decl.member_heads
+    method = head.method
+    if damage == "namespace":
+        decl = decl._replace(path=(decl.path[0]._replace(name=""),))
+    elif damage == "bool":
+        decl = decl._replace(scoped=0)
+    elif damage == "offset":
+        decl = decl._replace(opening=-1)
+    elif damage == "marker":
+        decl = decl._replace(marker_offset=decl.function_markers[0].offset)
+    elif damage == "tokens":
+        param = method.parameters[0]._replace(tokens=(False,))
+        decl = decl._replace(member_heads=(head._replace(method=method._replace(parameters=(param,))),))
+    elif damage == "method":
+        decl = decl._replace(member_heads=(head._replace(method=method[:-1]),))
+    declarations = (decl, decl) if damage == "duplicate" else (decl,)
+    encoded = json.dumps(raw._replace(declarations=declarations).to_json())
+    with pytest.raises(ValueError):
+        SourceHeader.from_json(json.loads(encoded))

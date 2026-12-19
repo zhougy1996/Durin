@@ -1,7 +1,38 @@
 """Shared inputs for the Export and Reflection caches."""
 
 from durin_header_tool import config as configs, io as utils
-from durin_header_tool.cache.phase_state import ExportPhaseState, ReflectionPhaseState
+from durin_header_tool.cache.phase_state import ExportPhaseState, ReflectionPhaseState, canonical_json_bytes, sha256_bytes
+from durin_header_tool.model.reflection_info import SYMBOL_NAME_SCHEME, TOOL_VERSION
+from durin_header_tool.model.source import SOURCE_VERSION, SourceHeader
+from durin_header_tool.parser.preprocessor import parser_definitions
+
+
+def source_context_digest(module_name: str) -> str:
+    return sha256_bytes(canonical_json_bytes({
+        "SourceVersion": SOURCE_VERSION,
+        "ApiMacro": configs.get_module_config(module_name).api_macro,
+        "Definitions": parser_definitions(),
+        "SymbolNameScheme": SYMBOL_NAME_SCHEME,
+    }))
+
+
+def export_context(module_name: str) -> ExportPhaseState:
+    return ExportPhaseState(
+        module=module_name,
+        runtime_variant=configs.RUNTIME_VARIANT,
+        platform=configs.ARCH,
+        tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
+        context_digest=source_context_digest(module_name),
+    )
+
+
+def reusable_source(
+    previous: ExportPhaseState | None, header: str, fingerprint: utils.FileFingerprint,
+) -> SourceHeader | None:
+    """Decode one matching header after the module context has been checked."""
+    if previous is None or previous.reflect_headers.get(header) != fingerprint:
+        return None
+    return previous.decode_source(header, configs.get_module_config(previous.module).api_macro)
 
 
 def same_cache_context(

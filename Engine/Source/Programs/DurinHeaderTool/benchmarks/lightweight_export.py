@@ -17,9 +17,9 @@ from durin_header_tool import config, io
 from durin_header_tool.cache.phase_state import (
     canonical_json_bytes, export_state_path, load_export_phase_state, reflection_state_path,
 )
-from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
+from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols, project_exports
 from durin_header_tool.generators.module_export_file_generator import generate_module_export_file
-from durin_header_tool.model.export_info import load_module_export_file
+from durin_header_tool.model.source import SourceHeader
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 
 MODULES = ("CoreDObject", "Engine", "DurinEd")
@@ -113,19 +113,85 @@ def prepare_project(engine):
         raise ValueError("Benchmark must use the isolated project")
 
 
-def generate():
-    from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files
+def measure_command(command, module, conversions, sample):
+    """Measure source object conversions separately from bundle JSON and file I/O."""
+    encode, decode = SourceHeader.to_json, SourceHeader.from_json
+    conversions.update(encode=[], decode=[])
+    sample.update(encode_s=0.0, decode_s=0.0)
+
+    def record_encode(source):
+        start = time.perf_counter()
+        data = encode(source)
+        sample["encode_s"] += time.perf_counter() - start
+        conversions["encode"].append(source.header)
+        return data
+
+    def record_decode(data):
+        start = time.perf_counter()
+        source = decode(data)
+        sample["decode_s"] += time.perf_counter() - start
+        conversions["decode"].append(source.header)
+        return source
+
+    with (
+        patch.object(SourceHeader, "to_json", record_encode),
+        patch.object(SourceHeader, "from_json", staticmethod(record_decode)),
+    ):
+        start = time.perf_counter()
+        command(module)
+        return time.perf_counter() - start
+
+
+def generate(work, scenario, conversions, samples):
+    """Count actual parser, resolver and renderer calls independently of output changes."""
+    from durin_header_tool.generators import module_export_file_generator as export
+    from durin_header_tool.generators import module_reflection_files_generator as reflection
+    from durin_header_tool.parser import reflection_parser
 
     times = {}
+    work[scenario] = {}
+    conversions[scenario] = {}
+    samples[scenario] = {}
     for module in MODULES:
-        for phase in (generate_module_export_file, generate_reflection_files):
-            start = time.perf_counter()
-            phase(module)
-            times[f"{module}/{phase.__name__}"] = time.perf_counter() - start
+        # Record logical headers, not source bytes or the in-memory symbol tables.
+        counts = work[scenario][module] = {}
+
+        def track(target, name, label, identity):
+            original = getattr(target, name)
+            calls = counts[label] = []
+
+            def record(*args, **kwargs):
+                calls.append(identity(*args, **kwargs))
+                return original(*args, **kwargs)
+
+            return patch.object(target, name, record)
+
+        def source_header(module_name, header):
+            return header
+
+        def resolved_header(info, symbols):
+            return info.header
+
+        with (
+            track(export, "read_source", "export_parse", source_header),
+            track(reflection_parser, "read_source", "reflection_parse", source_header),
+            track(export, "resolve_module_export_info", "export_resolve", lambda name, raw, deps: name),
+            track(reflection, "resolve_header_symbols", "reflection_resolve", resolved_header),
+            track(reflection, "_render_reflection_output", "reflection_render", resolved_header),
+        ):
+            for phase in (generate_module_export_file, reflection.generate_reflection_files):
+                key = f"{module}/{phase.__name__}"
+                conversions[scenario][key] = {}
+                samples[scenario][key] = {}
+                times[key] = measure_command(phase, module, conversions[scenario][key], samples[scenario][key])
+        samples[scenario][module] = {
+            "export_bytes": export_state_path(module).stat().st_size,
+            "reflection_bytes": reflection_state_path(module).stat().st_size,
+        }
     return times
 
 
-def snapshot(root, modules=MODULES):
+def snapshot(root, modules=MODULES, *, previous=None):
     files = {}
     raw = {}
     for module in modules:
@@ -136,9 +202,20 @@ def snapshot(root, modules=MODULES):
                 data = path.read_bytes()
                 check_snapshot(root / name, data)
                 files[name] = hashlib.sha256(data).hexdigest()
+                if previous is not None:
+                    stamp = path.stat().st_mtime_ns
+                    if name in previous:
+                        digest, old_stamp = previous[name]
+                        if files[name] == digest and stamp != old_stamp:
+                            raise ValueError(f"Unchanged output rewritten: {name}")
+                    previous[name] = files[name], stamp
         state = load_export_phase_state(module)
-        for header, symbols in state.to_json()["RawSymbolsByHeader"].items():
-            raw[f"{module}/{header}"] = symbols
+        api = config.get_module_config(module).api_macro
+        for header in state.reflect_headers:
+            source = state.decode_source(header, api)
+            if source is None:
+                raise ValueError(f"Missing or invalid cached source: {module}/{header}")
+            raw[f"{module}/{header}"] = {key: symbol.to_json() for key, symbol in project_exports(source).items()}
     check_snapshot(root / "raw.json", canonical_json_bytes(raw))
     check_snapshot(root / "files.json", canonical_json_bytes(files))
     return files
@@ -154,23 +231,51 @@ def pipeline(root, rounds):
         "signature": (b"GetActorLabel() const -> std::string;", b"GetActorLabel() const -> bool;"),
     }
     for index in range(rounds):
-        times = {"cold": generate()}
-        base = snapshot(root / "cold")
-        times["warm"] = generate()
-        snapshot(root / "cold")
+        work = {}
+        conversions = {}
+        samples = {}
+        times = {}
+        previous = {}
+
+        def capture(scenario, folder):
+            times[scenario] = generate(work, scenario, conversions, samples)
+            return snapshot(root / folder, previous=previous)
+
+        base = capture("cold", "cold")
+        capture("warm", "cold")
         for label, (old, new) in edits.items():
             if original.count(old) != 1:
                 raise ValueError(f"Update the {label} fixture")
             actor.write_bytes(original.replace(old, new))
-            times[label] = generate()
-            files = snapshot(root / label)
+            files = capture(label, label)
             changed = {key for key in base if files.get(key) != base[key]}
             if not changed or ("Engine/Engine.export" in changed) != (label == "signature"):
                 raise ValueError(f"Unexpected {label} changes: {changed}")
             actor.write_bytes(original)
             if label == "property":
-                generate()
-                snapshot(root / "cold")
+                capture("revert", "cold")
+        for scenario, modules in work.items():
+            for name, counts in modules.items():
+                headers = config.get_module_config(name).reflect_headers
+                expected = headers if scenario == "cold" else (
+                    ["Public/Engine/Actor.h"] if scenario != "warm" and name == "Engine" else [])
+                if counts["export_parse"] != expected or counts["reflection_parse"]:
+                    raise ValueError(f"{scenario}/{name}: unexpected source reads {counts}")
+                export_work = conversions[scenario][f"{name}/generate_module_export_file"]
+                if scenario == "warm" and export_work["decode"]:
+                    raise ValueError(f"{scenario}/{name}: unexpected Export decodes {export_work}")
+                encoded = export_work["encode"]
+                if encoded != expected:
+                    raise ValueError(f"{scenario}/{name}: unexpected source encodes {encoded}")
+                rebound = headers if scenario == "signature" and name in ("Engine", "DurinEd") else expected
+                decoded = conversions[scenario][f"{name}/generate_reflection_files"]["decode"]
+                if decoded != rebound:
+                    raise ValueError(f"{scenario}/{name}: unexpected Reflection decodes {decoded}")
+                if counts["reflection_resolve"] != rebound or counts["reflection_render"] != rebound:
+                    raise ValueError(f"{scenario}/{name}: unexpected semantic work {counts}")
+        check_snapshot(root / "work.json", canonical_json_bytes(work))
+        check_snapshot(root / "conversions.json", canonical_json_bytes(conversions))
+        (root / f"cache-samples-{index}.json").write_bytes(canonical_json_bytes(samples))
         (root / f"pipeline-{index}.json").write_bytes(canonical_json_bytes(times))
         print(index, {key: sum(value.values()) for key, value in times.items()}, flush=True)
         (engine / "Intermediate").rename(root / f"cache-{index}")
@@ -201,6 +306,7 @@ def diagnostics(root):
     previous = published()
     errors = {}
     fixtures = {
+        "duplicate": "DCLASS() class ABase { GENERATED_BODY() };",
         "macro": "#if UNKNOWN_SWITCH\nDCLASS() class AChild {};\n#endif",
         "base": "DCLASS() class AChild : public AMissing { GENERATED_BODY() };",
         "override": "DCLASS() class AChild : public ABase {\nGENERATED_BODY()\npublic:\nDFUNCTION()\nvoid Run() override;\n};",
@@ -216,10 +322,6 @@ def diagnostics(root):
         if published() != previous:
             raise ValueError(f"Export or state changed after {case}")
 
-    path.write_text("DCLASS() class ABase { GENERATED_BODY() };", encoding="utf-8")
-    generate_module_export_file(module)
-    duplicate = load_module_export_file(io.get_module_export_file_path(module))
-    errors["duplicate_owner"] = duplicate.Symbols["ABase"].Header
     def reflection_outputs():
         output = io.get_module_dht_output_dir(module)
         return reflection_state_path(module).read_bytes(), {
@@ -283,13 +385,13 @@ def workspace(root, variant):
     models = {}
     samples = {}
     resolve = reflection._resolve_reflection_header
-    def capture(module_name, header, symbols):
+    def capture(module_name, header, symbols, source):
         key = f"{module_name}/{header}"
         start = time.perf_counter()
-        info = resolve(module_name, header, symbols)
+        info = resolve(module_name, header, symbols, source)
         samples[key] = {"resolve_s": time.perf_counter() - start}
         if key in models:
-            raise ValueError(f"Repeated parse of {key}")
+            raise ValueError(f"Repeated resolution of {key}")
         models[key] = asdict(info)
         return info
 

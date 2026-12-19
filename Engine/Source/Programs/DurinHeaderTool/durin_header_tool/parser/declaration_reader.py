@@ -1,10 +1,13 @@
 """Read source-owned declarations shared by Export and Reflection."""
-from dataclasses import dataclass
 import re
 
-from durin_header_tool.model.export_info import ExportedSymbolInfo
-from durin_header_tool.model.reflection_info import NamespaceSegment
-from durin_header_tool.parser.annotation_parser import MACRO_CALL, skip_trivia, standalone_macro_end
+from durin_header_tool import config
+from durin_header_tool.parser.preprocessor import active_source
+from durin_header_tool.model.source import (
+    Alias, Declaration, Enumerator, Field, MemberMarker, SourceHeader, SourceNamespace,
+)
+from durin_header_tool.parser.annotation_parser import MACRO_CALL, read_annotations, skip_trivia, standalone_macro_end
+from durin_header_tool.parser.method_reader import read_head
 from durin_header_tool.parser.source_context import HeaderSourceContext
 
 
@@ -32,22 +35,21 @@ _TYPE = re.compile(
 _CLOSE = {"{": "}", "(": ")", "[": "]"}
 
 
-@dataclass(frozen=True)
-class MemberMarker:
-    token: re.Match
-    end: int
-    boundary: int
+_USING = re.compile(r"using\s+(\w+)\s*=\s*([^;{}]+);")
+_TYPEDEF = re.compile(r"typedef\s+([^;{}]+?)\s+(\w+)\s*;")
 
 
-@dataclass(frozen=True)
-class Declaration:
-    symbol: ExportedSymbolInfo
-    annotation: str
-    bounds: tuple[int, int]
-    members: list[MemberMarker]
-    member_heads: list[tuple[int, int]]
-    generated_body_line: int
-    marker_offset: int
+def _alias(context, token, scope):
+    using = token.group() == "using"
+    match = (_USING if using else _TYPEDEF).match(context.source, token.start())
+    if not match:
+        return None
+    name, target = match.groups() if using else reversed(match.groups())
+    start, end = match.span(2 if using else 1)
+    if "/" in target:
+        target = "".join(" " if context.scanner.is_comment_position(i) else context.source[i]
+                         for i in range(start, end))
+    return Alias(f"{scope}::{name}" if scope else name, token.start(), target.strip())
 
 
 class UnsupportedDeclaration(ValueError):
@@ -82,14 +84,14 @@ def _declaration(context, marker, path, api, header, on_alias, local_macros):
     if api_token and api_token != api:
         raise UnsupportedDeclaration(f"expected {api}, found {api_token}")
     namespace = "::".join(segment.name for segment in path)
-    symbol = ExportedSymbolInfo(kind, name, namespace, f"{namespace}::{name}" if path else name,
-                                header, api, path)
+    qualified_name = f"{namespace}::{name}" if path else name
+    scoped = False
+    underlying = ""
     if kind == "class":
         if tag not in ("class", "struct"):
             raise UnsupportedDeclaration("base")
         if base and not re.fullmatch(rf"(?:::)?{_PATH}", base):
             raise UnsupportedDeclaration("invalid class base")
-        symbol.BaseQualifiedName = base or ""
     elif kind == "struct":
         # Native struct bases have no entry in the reflected class chain.
         if tag != "struct":
@@ -97,31 +99,49 @@ def _declaration(context, marker, path, api, header, on_alias, local_macros):
     else:
         if not tag.startswith("enum") or final or access or secondary:
             raise UnsupportedDeclaration("enum")
-        symbol.IsScoped = tag != "enum"
-        symbol.UnderlyingType = base or ("int" if symbol.IsScoped else "")
+        scoped = tag != "enum"
+        underlying = base or ("int" if scoped else "")
     closing = scanner.find_matching_brace(end)
     if closing is None or not _TERMINATOR.match(source, closing + 1):
         raise UnsupportedDeclaration("unbalanced declaration or missing semicolon")
-    members, heads, generated = _read_members(context, symbol, end, closing, on_alias, local_macros)
-    annotation = f"{macro},{payload}" if payload else macro
-    return Declaration(symbol, annotation, (end, closing), members, heads, generated, marker.start())
+    if macro == "DCLASS" and payload == "ExportOnly" and skip_trivia(context, end + 1) != closing:
+        raise UnsupportedDeclaration("DCLASS(ExportOnly) requires an empty mirror body")
+    members, heads, generated = _read_members(context, header, kind, qualified_name, name, api, end, closing, on_alias, local_macros)
+    functions = tuple(m for m in members if m.name == "DFUNCTION")
+    fields = ()
+    enumerators = ()
+    syntax_error = ""
+    try:
+        if kind == "enum":
+            enumerators = tuple(_read_enumerators(context, header, members, end, closing))
+        else:
+            fields = tuple(_read_fields(context, members, closing))
+    except ValueError as error:
+        # Only Reflection consumes field and enumerator syntax.
+        syntax_error = str(error)
+    return Declaration(kind, name, path, (base or "") if kind == "class" else "", scoped, underlying,
+                       end, closing, scanner.line_number(end), functions, tuple(heads), generated,
+                       marker.start(), enumerators, fields, syntax_error)
 
 
-def _read_members(context, symbol, opening, closing, on_alias, local_macros):
+def _read_members(context, header, kind, qualified_name, owner, api, opening, closing, on_alias, local_macros):
     source, scanner = context.source, context.scanner
     position = opening + 1
     depth = 0
     members = []
     heads = []
     start = position
+    local_end = None
     generated = 0
     while marker := _MEMBER_TOKEN.search(source, position, closing):
         position = marker.end()
         if not scanner.is_code_position(marker.start()):
             continue
         name = marker.group()
-        if depth == 0 and name in (";", "{") and symbol.Kind == "class":
-            heads.append((start, marker.start()))
+        if depth == 0 and name in (";", "{") and kind == "class":
+            marked = bool(members and members[-1].name == "DFUNCTION" and members[-1].end == start)
+            if head := read_head(context, owner, api, start, marker.start(), marked):
+                heads.append(head)
         if name == ";" or name.endswith(":"):
             if depth == 0:
                 start = position
@@ -132,24 +152,31 @@ def _read_members(context, symbol, opening, closing, on_alias, local_macros):
             if depth == 0 and name == "}":
                 start = position
         elif name in ("using", "typedef"):
-            if depth == 0 and on_alias:
-                on_alias(marker, symbol.QualifiedName)
+            if depth == 0:
+                on_alias(marker, qualified_name)
         elif name == "namespace":
             continue
-        elif marker["call"] and depth == 0 and symbol.Kind != "enum":
+        elif marker["call"] and depth == 0 and kind != "enum":
             end = standalone_macro_end(context, marker)
-            if end is not None and name not in local_macros:
+            if end is not None:
+                if name in local_macros:
+                    local_end = end
                 start = position = end
         elif name in ("GENERATED_BODY", "DPROPERTY", "DMETA", "DFUNCTION"):
-            if symbol.Kind == "enum" and name in ("DPROPERTY", "GENERATED_BODY"):
+            if name == "DFUNCTION" and kind != "class":
+                raise ValueError(f"{header}: line {scanner.line_number(marker.start())}: "
+                                 f"DFUNCTION is not supported on D{kind.upper()}")
+            if kind == "enum" and name in ("DPROPERTY", "GENERATED_BODY"):
                 raise UnsupportedDeclaration(f"{name} is not supported on DENUM")
             position = _after_marker(context, marker)
             if depth == 0:
-                members.append(MemberMarker(marker, position, start))
+                invalid_prefix = skip_trivia(context, start) != marker.start()
+                members.append(MemberMarker(name, marker.start(), position, invalid_prefix, start == local_end,
+                                            scanner.line_number(marker.start())))
                 start = position
                 if name == "GENERATED_BODY":
                     if generated:
-                        raise UnsupportedDeclaration(f"duplicate GENERATED_BODY in {symbol.QualifiedName}")
+                        raise UnsupportedDeclaration(f"duplicate GENERATED_BODY in {qualified_name}")
                     generated = scanner.line_number(marker.start())
             elif name == "DFUNCTION":
                 raise UnsupportedDeclaration("unexpected nested DFUNCTION")
@@ -158,9 +185,25 @@ def _read_members(context, symbol, opening, closing, on_alias, local_macros):
     return members, heads, generated
 
 
+def read_source(module: str, header: str) -> SourceHeader:
+    cfg = config.get_module_config(module)
+    source = (cfg.module_dir / header).read_text(encoding="utf-8")
+    try:
+        context, local_macros = active_source(HeaderSourceContext(source))
+    except ValueError as error:
+        raise ValueError(f"{header}: {error}") from error
+    return read_declarations(context, cfg.api_macro, header, local_macros=local_macros)
+
+
 def read_declarations(
-    context: HeaderSourceContext, api: str, header: str, *, on_alias=None, local_macros=(),
-) -> dict[str, Declaration]:
+    context: HeaderSourceContext, api: str, header: str, *, local_macros=(),
+) -> SourceHeader:
+    aliases = []
+
+    def on_alias(token, scope):
+        if alias := _alias(context, token, scope):
+            aliases.append(alias)
+
     source, scanner = context.source, context.scanner
     declarations = {}
     path = ()
@@ -186,7 +229,7 @@ def read_declarations(
                 if previous is not None:
                     path = previous
             elif word in ("using", "typedef"):
-                if on_alias and (not stack or stack[-1][1] is not None):
+                if not stack or stack[-1][1] is not None:
                     on_alias(token, "::".join(segment.name for segment in path))
             elif word.endswith("namespace"):
                 match = _NAMESPACE.match(source, position)
@@ -197,7 +240,7 @@ def read_declarations(
                 stack.append(("}", path))
                 if word.startswith("inline") and "::" in match[1]:
                     raise UnsupportedDeclaration("namespace")
-                path += tuple(NamespaceSegment(n, word.startswith("inline")) for n in match[1].split("::"))
+                path += tuple(SourceNamespace(n, word.startswith("inline")) for n in match[1].split("::"))
                 position = match.end()
             elif token["call"] and (not stack or stack[-1][1] is not None):
                 position = standalone_macro_end(context, token) or position
@@ -209,33 +252,32 @@ def read_declarations(
                 if stack and stack[-1][1] is None:
                     raise UnsupportedDeclaration("reflected type cannot be declared in an anonymous namespace or nested scope")
                 declaration = _declaration(context, token, path, api, header, on_alias, local_macros)
-                key = declaration.symbol.QualifiedName
+                key = declaration.qualified_name
                 if key in declarations:
                     raise UnsupportedDeclaration(f"duplicate {key}")
                 declarations[key] = declaration
-                position = declaration.bounds[1] + 1
+                position = declaration.closing + 1
             elif not token["call"]:
                 raise UnsupportedDeclaration(f"unexpected {word}")
         if stack:
             raise UnsupportedDeclaration("unbalanced declaration or missing semicolon")
     except UnsupportedDeclaration as error:
         raise ValueError(f"{header}: line {scanner.line_number(position - 1)}: {error}") from error
-    return declarations
+    return SourceHeader(header, api, tuple(declarations.values()), tuple(aliases), tuple(read_annotations(context)))
 
 
 _ENUMERATOR = re.compile(_NAME)
 
 
-def read_enumerators(context: HeaderSourceContext, declaration: Declaration):
+def _read_enumerators(context, header, members, opening, closing):
     """Read names and attached DMETA markers. Leave initializer values to C++."""
     source, scanner = context.source, context.scanner
-    opening, closing = declaration.bounds
-    markers = {m.token.start(): m for m in declaration.members if m.token.group() == "DMETA"}
+    markers = {m.offset: m for m in members if m.name == "DMETA"}
     position = skip_trivia(context, opening + 1)
     while position < closing:
         name = _ENUMERATOR.match(source, position)
         if not name or not scanner.is_code_position(position) or position in markers:
-            raise ValueError(f"{declaration.symbol.Header}:{scanner.line_number(position)}: expected enumerator")
+            raise ValueError(f"{header}:{scanner.line_number(position)}: expected enumerator")
         position = skip_trivia(context, name.end())
         marker = markers.get(position)
         if marker:
@@ -243,7 +285,7 @@ def read_enumerators(context: HeaderSourceContext, declaration: Declaration):
         if source[position] == "=":
             position = skip_trivia(context, position + 1)
             if position == closing or source[position] == ",":
-                raise ValueError(f"{declaration.symbol.Header}:{scanner.line_number(position)}: empty enum initializer")
+                raise ValueError(f"{header}:{scanner.line_number(position)}: empty enum initializer")
             while position < closing:
                 if scanner.is_code_position(position):
                     if source[position] == ",":
@@ -252,6 +294,53 @@ def read_enumerators(context: HeaderSourceContext, declaration: Declaration):
                         position = scanner.find_matching_delimiter(position)
                 position += 1
         if position != closing and source[position] != ",":
-            raise ValueError(f"{declaration.symbol.Header}:{scanner.line_number(position)}: expected ',' after {name[0]}")
-        yield name[0], marker
+            raise ValueError(f"{header}:{scanner.line_number(position)}: expected ',' after {name[0]}")
+        yield Enumerator(name[0], marker.offset if marker else None)
         position = skip_trivia(context, position + 1)
+
+
+_FIELD = re.compile(
+    r"\s*(?:(?:public|private|protected)\s*:\s*)?(.+?)(?:\s+|(?<=\*))([A-Za-z_]\w*)"
+    r"(?:\s*\[\s*([^\]]+)\s*\])?\s*(?:=.*|\{.*\})?", re.DOTALL,
+)
+
+
+def _field_end(scanner, start: int, limit: int, line: int) -> int:
+    # Skip balanced initializers, including lambdas with internal semicolons.
+    stop = start
+    initializer = False
+    while stop < limit:
+        ch = scanner.source[stop]
+        if scanner.is_code_position(stop):
+            if ch == ";":
+                return stop
+            if ch in "({[":
+                close = scanner.find_matching_delimiter(stop)
+                if close is None or close >= limit:
+                    raise ValueError(f"DPROPERTY at line {line}: unbalanced field declaration")
+                stop = close
+            elif ch == "=":
+                initializer = True
+            elif initializer and ch == ",":
+                raise ValueError(f"DPROPERTY at line {line}: expected a single named field")
+        stop += 1
+    raise ValueError(f"DPROPERTY at line {line}: missing field terminator")
+
+
+def _read_fields(context, members, closing):
+    source, scanner = context.source, context.scanner
+    for index, member in enumerate(members):
+        if member.name != "DPROPERTY":
+            continue
+        following = index + 1
+        limit = (members[following].offset
+                 if following < len(members) else closing)
+        start = member.end
+        stop = _field_end(scanner, start, limit, member.line)
+        text = "".join(" " if scanner.is_comment_position(i) else source[i] for i in range(start, stop))
+        match = _FIELD.fullmatch(text)
+        if not match:
+            raise ValueError(f"DPROPERTY at line {member.line}: expected a single named field")
+        spelling, name, extent = match.groups()
+        yield Field(member.offset, scanner.line_number(start + match.start(2)), name,
+                    spelling.strip(), (extent or "1").strip())

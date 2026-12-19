@@ -88,17 +88,10 @@ def load_available_symbols(module_name: str) -> ExportedSymbols:
 
 def resolve_header_symbols(header: ReflectedHeaderInfo, symbols: ExportedSymbols) -> None:
     for class_info in header.classes:
-        if class_info.base_qualified_name:
-            resolution = resolve_symbol(
-                class_info.base_qualified_name, symbols,
-                declaring_namespace=class_info.namespace, kinds=("class",),
-            )
-            if not resolution.resolved:
-                raise ValueError(symbol_resolution_diagnostic(
-                    resolution, header.header,
-                    f"reflected class '{class_info.qualified_name}' base",
-                ))
-            class_info.base_qualified_name = resolution.qualified_name
+        base = class_info.base_qualified_name
+        if base and (base not in symbols or symbols[base].Kind != "class"):
+            raise ValueError(f"{header.header}: reflected class '{class_info.qualified_name}' "
+                             f"base '{base}' is not an exported class")
     for owner in (*header.classes, *header.structs):
         for prop in owner.properties:
             resolve_property_types(prop, symbols, owner.namespace, header.header, owner.qualified_name)

@@ -1,9 +1,10 @@
-import logging
-import time
+"""Project source declarations and resolve the public export against current dependencies."""
+import re
 from dataclasses import replace
 
-from durin_header_tool.extractors.declaration_reader import read_export_symbols
-
+from durin_header_tool.model.source import SourceHeader
+from durin_header_tool.parser.declaration_reader import read_source
+from durin_header_tool.parser.function_parser import project_functions
 from durin_header_tool.model.export_info import (
     ExportedSymbolInfo, ModuleExportInfo, repeated_function_error, visible_functions,
 )
@@ -13,21 +14,25 @@ from durin_header_tool.resolver.reflection_resolver import (
 )
 
 
-def extract_header_export_symbols(
-    module_name: str,
-    header: str,
-) -> dict[str, ExportedSymbolInfo]:
-    header_start_time = time.perf_counter()
-    logging.debug("[DHT] Export %s: parsing %s", module_name, header)
-    symbols = read_export_symbols(module_name, header)
-    elapsed_ms = (time.perf_counter() - header_start_time) * 1000.0
-    logging.debug(
-        "[DHT] Export %s: scanned %s (%d symbols) in %.0f ms",
-        module_name,
-        header,
-        len(symbols),
-        elapsed_ms,
-    )
+_INTEGER = re.compile(r"u?int(?:8|16|32|64)")
+
+
+def extract_header_export_symbols(module_name: str, header: str) -> dict[str, ExportedSymbolInfo]:
+    return project_exports(read_source(module_name, header))
+
+
+def project_exports(raw: SourceHeader) -> dict[str, ExportedSymbolInfo]:
+    symbols = {}
+    for decl in raw.declarations:
+        key = decl.qualified_name
+        symbol = ExportedSymbolInfo.from_declaration(raw, decl)
+        if symbol.Kind == "enum" and symbol.UnderlyingType not in ("int", "unsigned char"):
+            if not (_INTEGER.fullmatch(symbol.UnderlyingType) and symbol.NamespacePath
+                    and symbol.NamespacePath[0].name == "Durin"):
+                line = decl.line
+                raise ValueError(f"{raw.header}: line {line}: unsupported underlying type for enum {key}")
+        symbol.Functions = project_functions(decl, symbol)
+        symbols[key] = symbol
     return symbols
 
 
@@ -54,11 +59,12 @@ def resolve_module_export_info(
     raw_symbols_by_header: dict[str, dict[str, ExportedSymbolInfo]],
     dependency_symbols: dict[str, ExportedSymbolInfo],
 ) -> ModuleExportInfo:
-    raw_symbols = {
-        qualified_name: symbol
-        for header_symbols in raw_symbols_by_header.values()
-        for qualified_name, symbol in header_symbols.items()
-    }
+    raw_symbols = {}
+    for header, symbols in sorted(raw_symbols_by_header.items()):
+        for name, symbol in symbols.items():
+            if name in raw_symbols:
+                raise ValueError(f"Duplicate reflected type '{name}' in {raw_symbols[name].Header} and {header}")
+            raw_symbols[name] = symbol
     available_symbols = {**dependency_symbols, **raw_symbols}
     export_info = ModuleExportInfo(Module=module_name)
     for qualified_name, raw_symbol in sorted(raw_symbols.items()):

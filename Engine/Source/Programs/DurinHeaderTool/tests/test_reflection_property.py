@@ -65,9 +65,9 @@ class TestReflectionProperties:
         return definitions[0]
 
     def test_aliases_are_collected_once_at_their_declaration_scope(self):
-        context = property_parser.HeaderPropertyContext
+        from durin_header_tool.parser import declaration_reader
         with (
-            mock.patch.object(context, "record_alias", autospec=True, side_effect=context.record_alias) as aliases,
+            mock.patch.object(declaration_reader, "_alias", wraps=declaration_reader._alias) as aliases,
             mock.patch.object(configs, "get_module_config", return_value=self.module_config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
         ):

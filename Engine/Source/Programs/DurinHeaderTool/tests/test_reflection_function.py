@@ -583,18 +583,14 @@ def test_external_enum_default_is_local_to_full_parse(tmp_path):
     params = info.classes[0].functions[0].parameters
     assert [p.default_expression for p in params] == ['"a,b"', 'EMode :: Ready']
     assert params[1].default_value == "::Sample::EMode::Ready"
-    assert ExportedSymbolInfo.from_json(symbol.to_json(), allow_unresolved_functions=True) == symbol
+    with pytest.raises(ValueError, match="function"):
+        ExportedSymbolInfo.from_json(symbol.to_json())
 
 
-def test_unresolved_named_types_are_private_to_export_phase_cache():
-    from durin_header_tool.cache.phase_state import ExportPhaseState
+def test_unresolved_named_types_cannot_escape_export_resolution():
     symbol = base_symbol()
     symbol.Functions[0]["Signature"] = FunctionSignature(False, decode_type({
         "Kind": "Map", "Key": {"Kind": "Named", "Name": "EMode"}, "Value": "Int32"}))
-    state = ExportPhaseState(module="Fixture", tool_fingerprint="tool",
-                            platform="Win64", runtime_variant="DurinEditor", context_digest="context",
-                            raw_symbols_by_header={"Public/Base.h": {symbol.QualifiedName: symbol}})
-    assert ExportPhaseState.from_json(state.to_json()) == state
     with pytest.raises(ValueError, match="function"):
         ExportedSymbolInfo.from_json(symbol.to_json())
     with pytest.raises(ValueError, match="Unresolved"):

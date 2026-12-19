@@ -12,7 +12,7 @@ from durin_header_tool.parser.source_context import HeaderSourceContext
 
 
 def selected(source):
-    return active_source(HeaderSourceContext(source), for_export=False)[0].source
+    return active_source(HeaderSourceContext(source))[0].source
 
 
 @pytest.mark.parametrize("source", [
@@ -41,7 +41,7 @@ def test_non_code_define_cannot_whitelist_a_real_unknown_condition(wrapper):
 ])
 def test_non_code_undef_does_not_remove_a_real_local_definition(wrapper):
     source = "#define LOCAL_FEATURE 1\n" + wrapper.format("#undef LOCAL_FEATURE")
-    assert active_source(HeaderSourceContext(source), for_export=False)[1] == {"LOCAL_FEATURE"}
+    assert active_source(HeaderSourceContext(source))[1] == {"LOCAL_FEATURE"}
 
 
 @pytest.mark.parametrize("condition", [

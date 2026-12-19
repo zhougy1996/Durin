@@ -71,9 +71,9 @@ class FunctionSignature:
         return FunctionSignature(self.is_const, resolve(self.result),
                                  tuple((resolve(t), passing) for t, passing in self.parameters))
 
-    def valid(self, unresolved=False):
-        return valid_function_type(self.result, unresolved=unresolved) and all(
-            t.kind != "Void" and valid_function_type(t, unresolved=unresolved) and passing in PASSING
+    def valid(self):
+        return valid_function_type(self.result) and all(
+            t.kind != "Void" and valid_function_type(t) and passing in PASSING
             for t, passing in self.parameters)
 
     def to_json(self):
@@ -81,7 +81,7 @@ class FunctionSignature:
                 "Parameters": [{"Type": encode_type(t), "Passing": passing} for t, passing in self.parameters]}
 
     @classmethod
-    def from_json(cls, data, *, unresolved=False):
+    def from_json(cls, data):
         if (not isinstance(data, dict) or set(data) != {"Const", "Return", "Parameters"}
                 or type(data["Const"]) is not bool or not isinstance(data["Parameters"], list)):
             raise ValueError("Invalid exported function signature")
@@ -91,6 +91,6 @@ class FunctionSignature:
                 raise ValueError("Invalid exported function parameter")
             parameters.append((decode_type(p["Type"]), p["Passing"]))
         signature = cls(data["Const"], decode_type(data["Return"]), tuple(parameters))
-        if not signature.valid(unresolved):
+        if not signature.valid():
             raise ValueError("Invalid exported function signature")
         return signature

@@ -22,7 +22,9 @@ def _constructor_mode(class_info: ReflectedClassInfo) -> str:
 
 
 def _base_name_for_macro(class_info: ReflectedClassInfo) -> str:
-    return class_info.base_qualified_name or "Durin::DObject"
+    base = class_info.base_qualified_name or "Durin::DObject"
+    # A global class has no namespace segment in the export key.
+    return f"::{base}" if class_info.namespace and "::" not in base else base
 
 
 def _bool_literal(value: bool) -> str:

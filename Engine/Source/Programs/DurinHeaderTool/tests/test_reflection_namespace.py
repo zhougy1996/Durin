@@ -157,7 +157,7 @@ class TestNamespaceAwareResolution:
         assert prop.value_type.arguments[0].target == "APawn"
         assert prop.value_type.cpp(field=True) == "std::vector<Durin::TObjectPtr<::APawn>>"
 
-    def test_unresolved_diagnostic_is_source_qualified_and_sorted(self, symbols):
+    def test_missing_exported_base_reports_owner_and_header(self, symbols):
         from durin_header_tool.model.reflection_info import ReflectedClassInfo, ReflectedHeaderInfo
 
         class_info = ReflectedClassInfo(
@@ -172,10 +172,7 @@ class TestNamespaceAwareResolution:
         with pytest.raises(ValueError) as raised:
             resolve_header_symbols(header, symbols)
         assert str(raised.value) == (
-            "Derived.h: reflected class 'Durin::Gameplay::ADerived' base has unresolved "
-            "reflected type spelling 'AMissing' from namespace 'Durin::Gameplay' "
-            "(allowed kinds: class); lexical lookup: Durin::Gameplay::AMissing, "
-            "Durin::AMissing, AMissing; candidates: <none>"
+            "Derived.h: reflected class 'Durin::Gameplay::ADerived' base 'AMissing' is not an exported class"
         )
 
 

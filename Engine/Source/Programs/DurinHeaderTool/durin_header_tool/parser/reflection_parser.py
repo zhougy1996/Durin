@@ -3,7 +3,6 @@ from pathlib import Path
 import re
 from typing import TypeAlias
 
-from durin_header_tool import config as configs
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.reflection_info import (
     ReflectedClassInfo,
@@ -13,13 +12,12 @@ from durin_header_tool.model.reflection_info import (
     ReflectedPropertyInfo,
     ReflectedStructInfo,
 )
-from durin_header_tool.parser.source_context import HeaderSourceContext
+from durin_header_tool.model.source import Declaration, SourceHeader
 from durin_header_tool.parser.script_exposure import script_exposure
-from durin_header_tool.parser.declaration_reader import Declaration, read_declarations, read_enumerators
-from durin_header_tool.parser.preprocessor import active_source
-from durin_header_tool.parser.function_parser import collect_class_methods, function_export, parse_functions
+from durin_header_tool.parser.declaration_reader import read_source
+from durin_header_tool.parser.function_parser import collect_class_methods, function_export
 from durin_header_tool.resolver.reflection_resolver import resolve_symbol_name
-from durin_header_tool.parser.annotation_parser import AnnotationEntries, AnnotationUses, annotation_entries, validate_annotations
+from durin_header_tool.parser.annotation_parser import AnnotationEntries, AnnotationUses, annotation_entries, validate_calls
 from durin_header_tool.parser.property_parser import (
     HeaderPropertyContext,
     _record_properties,
@@ -27,7 +25,7 @@ from durin_header_tool.parser.property_parser import (
 )
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-PARSER_CONTEXT_VERSION = "source-reflection-v32"
+PARSER_CONTEXT_VERSION = "source-reflection-v33"
 _FILE_ID_READABLE_PREFIX_LENGTH = 48
 
 
@@ -50,9 +48,8 @@ def _file_id_for_header(module_name: str, header: str) -> str:
 
 
 def _make_enum(
-    context: HeaderSourceContext, declaration: Declaration, uses: AnnotationUses,
+    declaration: Declaration, symbol: ExportedSymbolInfo, uses: AnnotationUses, annotations,
 ) -> ReflectedEnumInfo:
-    symbol = declaration.symbol
     header = symbol.Header
     result = ReflectedEnumInfo(
         short_name=symbol.ShortName,
@@ -65,17 +62,18 @@ def _make_enum(
         underlying_type=symbol.UnderlyingType,
     )
 
-    for name, marker in read_enumerators(context, declaration):
-        value = ReflectedEnumValueInfo(name=name)
-        if marker:
-            uses.metadata.pop(marker.token.start())
-            opening = context.source.index("(", marker.token.end())
-            metadata = "DMETA," + context.source[opening + 1:marker.end - 1].strip()
-            entries = annotation_entries(metadata)
+    if declaration.syntax_error:
+        raise ValueError(declaration.syntax_error)
+    for item in declaration.enumerators:
+        value = ReflectedEnumValueInfo(name=item.name)
+        if item.metadata is not None:
+            offset = item.metadata
+            uses.metadata.pop(offset)
+            entries = annotation_entries(annotations[offset])
             value.script = script_exposure(entries, {"ScriptName", "ScriptNoExport"}, header)
             value.display_name = _string_metadata(entries, "DisplayName")
         result.values.append(value)
-    entries = annotation_entries(declaration.annotation)
+    entries = annotation_entries(annotations[declaration.marker_offset])
     result.script = _type_script(entries, header)
     result.display_name = _string_metadata(entries, "DisplayName")
     result.legacy_names = _type_legacy_names(entries)
@@ -137,7 +135,7 @@ def _collect_record_members(
     declaration: Declaration,
 ) -> None:
     record.generated_body_line = declaration.generated_body_line
-    declarations = list(_record_properties(context, declaration, symbols))
+    declarations = list(_record_properties(context, declaration, symbols, record))
     _validate_property_legacy_names(record.qualified_name, declarations)
     _validate_property_deprecations(record.qualified_name, declarations)
     for prop in declarations:
@@ -151,48 +149,50 @@ def parse_reflection_header(
     header: str,
     exported_symbols: ExportedSymbols | None = None,
 ) -> ReflectedHeaderInfo:
-    module_config = configs.get_module_config(module_name)
-    header_path = (module_config.module_dir / header).resolve()
-    source = header_path.read_text(encoding="utf-8")
-    try:
-        source_context, local_macros = active_source(HeaderSourceContext(source), for_export=False)
-    except ValueError as error:
-        raise ValueError(f"{header}: {error}") from error
-    source = source_context.source
-    uses = validate_annotations(source_context)
-    property_context = HeaderPropertyContext.from_source(
-        source, source_context=source_context, annotations=uses.properties,
-    )
-    declarations = read_declarations(source_context, module_config.api_macro, header,
-                                     on_alias=property_context.record_alias, local_macros=local_macros)
+    raw = read_source(module_name, header)
+    return bind_reflection_header(module_name, raw, exported_symbols)
 
-    function_symbols = {key: decl.symbol for key, decl in declarations.items()}
-    function_symbols.update(exported_symbols or {})
+
+def bind_reflection_header(
+    module_name: str, raw: SourceHeader, exported_symbols: ExportedSymbols | None = None,
+) -> ReflectedHeaderInfo:
+    header = raw.header
+    uses = validate_calls(raw.annotations)
+    annotations = {a.offset: a for a in raw.annotations}
+    property_context = HeaderPropertyContext(uses.properties, {a.key: (a.offset, a.target) for a in raw.aliases})
+    # Direct header parses can lack a module export. Only construct missing symbols.
+    exports = exported_symbols or {}
+    local = {decl.qualified_name: ExportedSymbolInfo.from_declaration(raw, decl)
+             for decl in raw.declarations if decl.qualified_name not in exports}
+    function_symbols = exports | local if local else exports
+    for symbol in local.values():
+        if symbol.BaseQualifiedName:
+            symbol.BaseQualifiedName = resolve_symbol_name(
+                symbol.BaseQualifiedName, function_symbols, declaring_namespace=symbol.Namespace, kinds=("class",),
+            ) or symbol.BaseQualifiedName
     classes: list[ReflectedClassInfo] = []
     enums: list[ReflectedEnumInfo] = []
     structs: list[ReflectedStructInfo] = []
-    for qualified_name, declaration in declarations.items():
-        symbol = declaration.symbol
+    for declaration in raw.declarations:
+        qualified_name = declaration.qualified_name
+        symbol = function_symbols[qualified_name]
         if symbol.Kind == "enum":
-            enums.append(_make_enum(source_context, declaration, uses))
+            enums.append(_make_enum(declaration, symbol, uses, annotations))
             continue
 
-        entries = annotation_entries(declaration.annotation)
+        entries = annotation_entries(annotations[declaration.marker_offset])
         identity = dict(short_name=symbol.ShortName, namespace=symbol.Namespace, qualified_name=qualified_name,
                         header=header, api=symbol.API, namespace_path=symbol.NamespacePath)
         if symbol.Kind == "struct":
-            parse_functions(source_context, declaration)
             record = ReflectedStructInfo(**identity)
             record.legacy_names = _type_legacy_names(entries)
             structs.append(record)
         else:
-            base = symbol.BaseQualifiedName
-            if exported_symbols and base:
-                base = resolve_symbol_name(base, exported_symbols, declaring_namespace=symbol.Namespace,
-                                           kinds=("class",)) or base
             specifiers = uses.classes[declaration.marker_offset]
+            if specifiers.export_only:
+                continue
             record = ReflectedClassInfo(
-                **identity, base_qualified_name=base, is_abstract=specifiers.is_abstract,
+                **identity, base_qualified_name=symbol.BaseQualifiedName, is_abstract=specifiers.is_abstract,
                 no_class_default_object=specifiers.no_class_default_object,
                 display_name=specifiers.display_name, default_object_name=specifiers.default_object_name,
                 legacy_names=list(specifiers.legacy_names),
@@ -201,11 +201,12 @@ def parse_reflection_header(
         record.script = _type_script(entries, header)
         _collect_record_members(record, property_context, exported_symbols, declaration)
         if isinstance(record, ReflectedClassInfo):
-            collect_class_methods(source_context, declaration, record, function_symbols, uses.functions)
-            symbol.Functions = [function_export(f) for f in record.functions]
+            collect_class_methods(declaration, symbol, record, function_symbols, uses.functions)
+            if qualified_name in local:
+                symbol.Functions = [function_export(f) for f in record.functions]
 
     if uses.functions:
-        line = source_context.scanner.line_number(min(uses.functions))
+        line = annotations[min(uses.functions)].line
         raise ValueError(f"{header}:{line}: DFUNCTION requires a supported method in a reflected DCLASS; "
                          "templates and unattached annotations are unsupported")
 

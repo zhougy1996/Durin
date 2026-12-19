@@ -6,7 +6,6 @@ import platform
 import statistics
 import sys
 import time
-from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -18,8 +17,6 @@ from durin_header_tool.generators.module_reflection_files_generator import (
     _resolve_reflection_header,
 )
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
-from durin_header_tool.parser import property_parser
-from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.resolver.reflection_resolver import load_available_symbols
 from reflection_snapshots import resolved_symbol_dependencies_for_header
 
@@ -50,42 +47,21 @@ def main():
     # Warm native loading and filesystem caches. Generation itself never reads
     # phase bundles or publishes outputs, so each timed round parses the header.
     for header in headers:
-        _render_reflection_output(_resolve_reflection_header(args.module, header, symbols), symbols)
+        _render_reflection_output(_resolve_reflection_header(args.module, header, symbols, None), symbols)
     original = CppSourceScanner.__init__
-    original_context_init = HeaderSourceContext.__post_init__
     samples = []
     for header in headers:
         for iteration in range(args.rounds):
-            counts = {"scanners": 0, "scanned_characters": 0,
-                      "eager_line_tables": 0, "eager_line_characters": 0,
-                      "nonidentical_context_checks": 0, "context_comparison_characters": 0}
+            counts = {"scanners": 0, "scanned_characters": 0}
 
             def counted(self, source):
                 counts["scanners"] += 1
                 counts["scanned_characters"] += len(source)
                 original(self, source)
 
-            def counted_context_init(self):
-                original_context_init(self)
-                if "lines" in vars(self):
-                    counts["eager_line_tables"] += 1
-                    counts["eager_line_characters"] += len(self.source)
-
-            def count_checks(function):
-                def checked(source, context=None):
-                    if context is not None and source is not context.source:
-                        counts["nonidentical_context_checks"] += 1
-                        counts["context_comparison_characters"] += len(source)
-                    return function(source, context)
-                return checked
-
-            with ExitStack() as patches:
-                patches.enter_context(mock.patch.object(CppSourceScanner, "__init__", counted))
-                patches.enter_context(mock.patch.object(HeaderSourceContext, "__post_init__", counted_context_init))
-                patches.enter_context(mock.patch.object(property_parser, "source_context_for",
-                    count_checks(property_parser.source_context_for)))
+            with mock.patch.object(CppSourceScanner, "__init__", counted):
                 start = time.perf_counter()
-                info = _resolve_reflection_header(args.module, header, symbols)
+                info = _resolve_reflection_header(args.module, header, symbols, None)
                 result = _render_reflection_output(info, symbols)
                 seconds = time.perf_counter() - start
             dependencies = resolved_symbol_dependencies_for_header(info, symbols)

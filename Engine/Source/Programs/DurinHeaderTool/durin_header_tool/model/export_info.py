@@ -46,6 +46,12 @@ class ExportedSymbolInfo:
                 if segment
             )
 
+    @classmethod
+    def from_declaration(cls, source, decl):
+        path = tuple(NamespaceSegment(part.name, part.is_inline) for part in decl.path)
+        return cls(decl.kind, decl.name, "::".join(s.name for s in decl.path), decl.qualified_name,
+                   source.header, source.api, path, decl.base, decl.scoped, decl.underlying)
+
     @property
     def generated_symbol(self) -> GeneratedSymbol:
         return make_generated_symbol(self.Kind, self.ShortName, self.NamespacePath)
@@ -60,7 +66,7 @@ class ExportedSymbolInfo:
         return result
 
     @classmethod
-    def from_json(cls, data: object, *, allow_unresolved_functions=False) -> "ExportedSymbolInfo":
+    def from_json(cls, data: object) -> "ExportedSymbolInfo":
         expected_fields = {field_info.name for field_info in fields(cls)}
         if not isinstance(data, dict) or set(data) != expected_fields:
             raise ValueError("The exported symbol has an invalid JSON object shape.")
@@ -99,7 +105,7 @@ class ExportedSymbolInfo:
                     or type(function["Line"]) is not int or function["Line"] < 1):
                 raise ValueError("Invalid exported function summary")
             names.add(function["Name"])
-            signature = FunctionSignature.from_json(function["Signature"], unresolved=allow_unresolved_functions)
+            signature = FunctionSignature.from_json(function["Signature"])
             decoded_functions.append(dict(function, Signature=signature))
         decoded = dict(data, Functions=decoded_functions)
         decoded["NamespacePath"] = tuple(namespace_path)

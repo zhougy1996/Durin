@@ -9,12 +9,12 @@ from pathlib import Path
 
 from durin_header_tool import io as utils
 from durin_header_tool.io import FileFingerprint
-from durin_header_tool.model.export_info import ExportedSymbolInfo
+from durin_header_tool.model.source import SourceHeader
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
 
 
 PHASE_STATE_ENVELOPE_SCHEMA_VERSION = 2
-EXPORT_PHASE_STATE_SCHEMA_VERSION = 5
+EXPORT_PHASE_STATE_SCHEMA_VERSION = 6
 REFLECTION_PHASE_STATE_SCHEMA_VERSION = 4
 
 
@@ -42,8 +42,19 @@ class ExportPhaseState:
     context_digest: str = ""
     dependency_exports: dict[str, str] = field(default_factory=dict)
     reflect_headers: dict[str, FileFingerprint] = field(default_factory=dict)
-    raw_symbols_by_header: dict[str, dict[str, ExportedSymbolInfo]] = field(default_factory=dict)
+    source_records: dict[str, object] = field(default_factory=dict)
     resolved_export_digest: str = ""
+
+    def decode_source(self, header: str, api: str) -> SourceHeader | None:
+        """Validate one cached value before use, leaving its JSON representation intact."""
+        try:
+            source = SourceHeader.from_json(self.source_records[header])
+            if source.header != header or source.api != api:
+                raise ValueError("Mismatched source identity")
+            return source
+        except (TypeError, ValueError, KeyError):
+            logging.debug("[DHT] Ignoring missing or invalid source for %s", header)
+            return None
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -58,13 +69,7 @@ class ExportPhaseState:
                 header: fingerprint.to_json()
                 for header, fingerprint in sorted(self.reflect_headers.items())
             },
-            "RawSymbolsByHeader": {
-                header: {
-                    qualified_name: symbol.to_json()
-                    for qualified_name, symbol in sorted(symbols.items())
-                }
-                for header, symbols in sorted(self.raw_symbols_by_header.items())
-            },
+            "Sources": self.source_records,
             "ResolvedExportDigest": self.resolved_export_digest,
         }
 
@@ -73,7 +78,7 @@ class ExportPhaseState:
         expected = {
             "SchemaVersion", "ToolFingerprint",
             "Platform", "RuntimeVariant", "ContextDigest", "Module",
-            "DependencyExports", "ReflectHeaders", "RawSymbolsByHeader",
+            "DependencyExports", "ReflectHeaders", "Sources",
             "ResolvedExportDigest",
         }
         _require_exact_fields(data, expected, "export phase state")
@@ -95,23 +100,10 @@ class ExportPhaseState:
             _nonempty_key(header, "ReflectHeaders"): FileFingerprint.from_json(raw)
             for header, raw in raw_fingerprints.items()
         }
-        raw_records = data["RawSymbolsByHeader"]
+        raw_records = data["Sources"]
         if not isinstance(raw_records, dict):
-            raise ValueError("Export phase RawSymbolsByHeader must be an object.")
-        for header, raw_symbols in raw_records.items():
-            if not isinstance(header, str) or not header or not isinstance(raw_symbols, dict):
-                continue
-            try:
-                symbols = {
-                    _nonempty_key(name, "RawSymbolsByHeader"): ExportedSymbolInfo.from_json(raw, allow_unresolved_functions=True)
-                    for name, raw in raw_symbols.items()
-                }
-                if any(symbol.QualifiedName != name for name, symbol in symbols.items()):
-                    raise ValueError("Export phase symbol key disagrees with QualifiedName.")
-            except (TypeError, ValueError, KeyError):
-                logging.debug("[DHT] Ignoring invalid export phase record for %s", header)
-                continue
-            state.raw_symbols_by_header[header] = symbols
+            raise ValueError("Export phase Sources must be an object.")
+        state.source_records = raw_records
         return state
 
 

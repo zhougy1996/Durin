@@ -3,13 +3,12 @@ from functools import lru_cache
 from dataclasses import dataclass
 import re
 
+from durin_header_tool.model.source import MARKERS, Annotation
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.script_exposure import script_exposure
 from durin_header_tool.parser.source_context import HeaderSourceContext
 
-# Marker order determines which invalid annotation is diagnosed first.
-_MARKERS = ("DMETA", "DCLASS", "DSTRUCT", "DENUM", "DPROPERTY", "DFUNCTION", "GENERATED_BODY")
-_MARKER = r"\b(" + "|".join(_MARKERS) + r")\b"
+_MARKER = r"\b(" + "|".join(MARKERS) + r")\b"
 # Uppercase names can have mixed-case suffixes, e.g. parameter counts.
 MACRO_CALL = r"\b(?P<call>[A-Z][A-Z0-9]*_\w+|[A-Z][A-Z0-9]+)\b(?=\s*(?:\(|/[/*]))"
 _CALL = re.compile(_MARKER + r"\s*\(")
@@ -27,7 +26,7 @@ def standalone_macro_end(context: HeaderSourceContext, token: re.Match) -> int |
     """Accept a complete call on its own line, never a wrapper around reflection."""
     source, scanner = context.source, context.scanner
     start = source.rfind("\n", 0, token.start()) + 1
-    if token.group() in _MARKERS or skip_trivia(context, start) != token.start():
+    if token.group() in MARKERS or skip_trivia(context, start) != token.start():
         return None
     opening = skip_trivia(context, token.end())
     close = scanner.find_matching_parenthesis(opening)
@@ -55,6 +54,7 @@ class _ClassSpecifiers:
     display_name: str = ""
     default_object_name: str = ""
     legacy_names: tuple[str, ...] = ()
+    export_only: bool = False
 
 
 AnnotationEntries = tuple[tuple[str, str | None], ...]
@@ -72,8 +72,8 @@ def _payload_fields(payload: str) -> AnnotationEntries:
     return tuple(fields)
 
 
-def annotation_entries(annotation: str) -> AnnotationEntries:
-    return _payload_fields(annotation.partition(",")[2].strip())
+def annotation_entries(annotation: Annotation) -> AnnotationEntries:
+    return _payload_fields(annotation.payload.strip())
 
 
 def _validated_fields(payload: str, location: str) -> AnnotationEntries:
@@ -186,6 +186,8 @@ def _class_specifiers_from_payload(
     payload: str, line: int, column: int
 ) -> _ClassSpecifiers:
     location = f"DCLASS at line {line}, column {column}"
+    if payload.strip() == "ExportOnly":
+        return _ClassSpecifiers(export_only=True)
     if not payload.strip():
         return _ClassSpecifiers()
 
@@ -262,11 +264,8 @@ class AnnotationUses:
     properties: dict[int, PropertyAnnotation]
 
 
-def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
-    """Validate active marker payloads in diagnostic priority order, keyed by source offset."""
+def read_annotations(context: HeaderSourceContext):
     source, scanner = context.source, context.scanner
-    uses = AnnotationUses(classes={}, metadata={}, functions={}, properties={})
-    pending = {name: [] for name in _MARKERS}
     search = 0
     while match := _CALL.search(source, search):
         search = match.end()
@@ -276,26 +275,33 @@ def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
         if source[match.start() - column + 1:match.start()].lstrip().startswith("#"):
             continue
         close = scanner.find_matching_parenthesis(match.end() - 1)
-        pending[match[1]].append((match, close, line, column))
+        yield Annotation(match[1], source[match.end():close], match.start(), line, column, close is not None)
         if close is not None:
             search = close + 1
 
-    for macro, calls in pending.items():
-        for match, close, line, column in calls:
-            if close is None:
-                raise ValueError(f"{macro} at line {line}, column {column}: missing closing ')'")
-            payload = source[match.end():close]
-            offset = match.start()
-            if macro == "DCLASS":
-                uses.classes[offset] = _class_specifiers_from_payload(payload, line, column)
-            elif macro == "DPROPERTY":
-                uses.properties[offset] = parse_property_annotation(
-                    payload, f"DPROPERTY at line {line}, column {column}",
-                )
-            elif macro == "DFUNCTION":
-                uses.functions[offset] = function_metadata(payload, f"DFUNCTION at line {line}, column {column}")
-            elif macro != "GENERATED_BODY":
-                _display_name_from_payload(payload, macro, line, column)
-                if macro == "DMETA":
-                    uses.metadata[offset] = _DMetaUse(line, column)
+
+def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
+    return validate_calls(read_annotations(context))
+
+
+def validate_calls(annotations) -> AnnotationUses:
+    """Validate in source order, keyed by source offset."""
+    uses = AnnotationUses(classes={}, metadata={}, functions={}, properties={})
+    for call in annotations:
+        macro = call.name
+        line, column, offset, payload = call.line, call.column, call.offset, call.payload
+        if not call.closed:
+            raise ValueError(f"{macro} at line {line}, column {column}: missing closing ')'")
+        if macro == "DCLASS":
+            uses.classes[offset] = _class_specifiers_from_payload(payload, line, column)
+        elif macro == "DPROPERTY":
+            uses.properties[offset] = parse_property_annotation(
+                payload, f"DPROPERTY at line {line}, column {column}",
+            )
+        elif macro == "DFUNCTION":
+            uses.functions[offset] = function_metadata(payload, f"DFUNCTION at line {line}, column {column}")
+        elif macro != "GENERATED_BODY":
+            _display_name_from_payload(payload, macro, line, column)
+            if macro == "DMETA":
+                uses.metadata[offset] = _DMetaUse(line, column)
     return uses

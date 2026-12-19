@@ -511,8 +511,16 @@ DCLASS() class Owner {
 def test_mirror_declarations_exist_only_in_export(compare):
     path = config.DURIN_ENGINE_PROJECT_DIR / "Source/Runtime/CoreDObject/Public/DObject/MirrorExportTypes.h"
     raw = compare(path.read_text(encoding="utf-8"))
-    assert raw["Durin::DClass"].BaseQualifiedName == "DStructBase"
-    assert "Durin::DObject" in raw
+    assert {name: symbol.BaseQualifiedName for name, symbol in raw.items()} == {
+        "Durin::DObject": "",
+        "Durin::DType": "DObject",
+        "Durin::DStructBase": "DType",
+        "Durin::DClass": "DStructBase",
+        "Durin::DStruct": "DStructBase",
+        "Durin::DFunction": "DStructBase",
+        "Durin::DEnum": "DType",
+    }
+    assert all(symbol.Kind == "class" for symbol in raw.values())
     info = parse_reflection_header("Fixture", "Public/Types.h")
     assert not (info.classes or info.enums or info.structs)
 
@@ -551,3 +559,19 @@ def test_named_intrinsic_spellings_share_the_reflection_signature(compare):
     signature = raw["Owner"].Functions[0]["Signature"]
     assert signature.result.kind == "UInt32"
     assert signature.parameters[0][0].kind == "Int8"
+
+
+def test_mirror_and_regular_declaration_share_active_source(compare):
+    source = """#ifdef _DHT_PARSER
+#define LOCAL_FEATURE 1
+DCLASS(ExportOnly) class ABase {};
+DCLASS() class AChild : public ABase {
+    GENERATED_BODY()
+};
+#endif
+"""
+    assert set(compare(source)) == {"ABase", "AChild"}
+    child, = parse_reflection_header("Fixture", "Public/Types.h").classes
+    assert child.generated_body_line == 5
+    compare("DCLASS(ExportOnly) class A { int Field; };", error="empty mirror body")
+    compare("DCLASS(ExportOnly, Abstract) class A {};", reflection_error="unsupported class specifier")

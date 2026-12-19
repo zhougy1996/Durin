@@ -7,11 +7,15 @@ from durin_header_tool import io as utils
 from durin_header_tool.cache.phase_inputs import (
     collect_dependency_digests,
     collect_header_fingerprints,
+    export_context,
+    reusable_source,
+    source_context_digest,
     same_cache_context,
 )
 from durin_header_tool.cache.phase_state import (
     ReflectionPhaseState,
     canonical_json_bytes,
+    load_export_phase_state,
     load_reflection_phase_state,
     save_reflection_phase_state,
     sha256_bytes,
@@ -24,11 +28,11 @@ from durin_header_tool.model.generated_output import (
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
 from durin_header_tool.model.reflection_info import (
     ReflectedHeaderInfo,
-    SYMBOL_NAME_SCHEME,
     TOOL_VERSION,
 )
 from durin_header_tool.model.export_info import ExportedSymbolInfo
-from durin_header_tool.parser.reflection_parser import PARSER_CONTEXT_VERSION, parse_reflection_header
+from durin_header_tool.model.source import SourceHeader
+from durin_header_tool.parser.reflection_parser import PARSER_CONTEXT_VERSION, parse_reflection_header, bind_reflection_header
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
@@ -39,11 +43,11 @@ from durin_header_tool.writers.reflection_source_writer import generate_cpp_cont
 _GENERATOR_OPTIONS_HASH = "cpp-packages-namespace-scoped-v2"
 
 
-def _reflection_cache_context_digest() -> str:
+def _reflection_cache_context_digest(module_name) -> str:
     return sha256_bytes(canonical_json_bytes({
+        "Source": source_context_digest(module_name),
         "GeneratorOptionsHash": _GENERATOR_OPTIONS_HASH,
         "ParserContextVersion": PARSER_CONTEXT_VERSION,
-        "SymbolNameScheme": SYMBOL_NAME_SCHEME,
     }))
 
 
@@ -70,7 +74,7 @@ def make_new_reflection_state(
         runtime_variant=configs.RUNTIME_VARIANT,
         platform=configs.ARCH,
         tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
-        context_digest=_reflection_cache_context_digest(),
+        context_digest=_reflection_cache_context_digest(module_name),
         dependency_exports=collect_dependency_digests(module_name, include_self=True),
     )
     previous = old_state if same_cache_context(old_state, state) else None
@@ -97,8 +101,12 @@ def _resolve_reflection_header(
     module_name: str,
     header: str,
     symbols: dict[str, ExportedSymbolInfo],
+    source: SourceHeader | None,
 ) -> ReflectedHeaderInfo:
-    header_info = parse_reflection_header(module_name, header, exported_symbols=symbols)
+    if source is not None:
+        header_info = bind_reflection_header(module_name, source, symbols)
+    else:
+        header_info = parse_reflection_header(module_name, header, exported_symbols=symbols)
     resolve_header_symbols(header_info, symbols)
     return header_info
 
@@ -119,7 +127,7 @@ def _render_reflection_output(
 def _prepare_reflection_outputs(
     previous: ReflectionPhaseState | None,
     state: ReflectionPhaseState,
-) -> tuple[list[ReflectionHeaderGenerationResult], int]:
+) -> tuple[list[ReflectionHeaderGenerationResult], int, int]:
     # A new export can shadow a previously resolved name even when the old
     # symbol still exists. Invalidate the whole module on dependency changes.
     if not same_cache_context(previous, state):
@@ -131,7 +139,8 @@ def _prepare_reflection_outputs(
     output_dir = utils.get_module_dht_output_dir(state.module)
     symbols = None
     pending = []
-    parsed_count = 0
+    resolved_count = parsed_count = 0
+    export_state = None
     for header, fingerprint in state.reflect_headers.items():
         result = None
         if previous is not None and previous.reflect_headers.get(header) == fingerprint:
@@ -142,10 +151,15 @@ def _prepare_reflection_outputs(
         else:
             if symbols is None:
                 symbols = load_available_symbols(state.module)
+                export_state = load_export_phase_state(state.module)
+                if not same_cache_context(export_state, export_context(state.module)):
+                    export_state = None
             start_time = time.perf_counter()
-            header_info = _resolve_reflection_header(state.module, header, symbols)
+            source = reusable_source(export_state, header, fingerprint)
+            header_info = _resolve_reflection_header(state.module, header, symbols, source)
             result = _render_reflection_output(header_info, symbols)
-            parsed_count += 1
+            resolved_count += 1
+            parsed_count += source is None
             logging.debug(
                 "[DHT] Reflection %s: generated %s (%d classes, %d properties) in %.0f ms",
                 state.module, header, result.class_count, result.property_count,
@@ -153,7 +167,7 @@ def _prepare_reflection_outputs(
             )
             pending.append(result)
         state.results_by_header[header] = result
-    return pending, parsed_count
+    return pending, resolved_count, parsed_count
 
 
 def _write_reflection_output(
@@ -199,7 +213,7 @@ def generate_reflection_files(module_name: str) -> None:
     new_state = make_new_reflection_state(module_name, old_state)
 
     # A late parse error must leave previously published files untouched.
-    pending, parsed_count = _prepare_reflection_outputs(old_state, new_state)
+    pending, resolved_count, parsed_count = _prepare_reflection_outputs(old_state, new_state)
     class_count, property_count = _write_reflection_files(new_state, pending)
     old_outputs = set(old_state.generated_outputs) if old_state else set()
     old_pending_cleanup = set(old_state.pending_cleanup_outputs) if old_state else set()
@@ -212,13 +226,14 @@ def generate_reflection_files(module_name: str) -> None:
         save_reflection_phase_state(new_state)
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
     logging.info(
-        "[DHT] Reflection %s: prepared %d/%d headers (%d parsed, %d rematerialized, "
+        "[DHT] Reflection %s: prepared %d/%d headers (%d resolved, %d parsed, %d rematerialized, "
         "%d classes, %d properties) in %.0f ms",
         module_name,
         len(pending),
         len(new_state.reflect_headers),
+        resolved_count,
         parsed_count,
-        len(pending) - parsed_count,
+        len(pending) - resolved_count,
         class_count,
         property_count,
         elapsed_ms,

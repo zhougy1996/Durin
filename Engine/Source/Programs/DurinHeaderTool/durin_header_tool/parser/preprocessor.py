@@ -6,7 +6,7 @@ from durin_header_tool.parser.annotation_parser import _MARKER
 from durin_header_tool.parser.source_context import HeaderSourceContext
 
 
-_KNOWN = {"_DHT_PARSER", "_DHT_EXPORTS_PARSER", "DURIN_WITH_EDITOR", "DURIN_WITH_EDITORONLY_DATA", "NDEBUG"}
+_KNOWN = {"_DHT_PARSER", "DURIN_WITH_EDITOR", "DURIN_WITH_EDITORONLY_DATA", "NDEBUG"}
 
 
 def parser_definitions() -> dict[str, int]:
@@ -76,7 +76,7 @@ class _Branch:
 _REFLECTION = re.compile(_MARKER)
 
 
-def active_source(context: HeaderSourceContext, *, for_export: bool) -> tuple[HeaderSourceContext, set[str]]:
+def active_source(context: HeaderSourceContext) -> tuple[HeaderSourceContext, set[str]]:
     """Select branches once, preserving source offsets and active local definitions."""
     source = context.source
     directives = _directives(context)
@@ -87,8 +87,6 @@ def active_source(context: HeaderSourceContext, *, for_export: bool) -> tuple[He
         return context, set()
 
     definitions = parser_definitions()
-    if for_export:
-        definitions["_DHT_EXPORTS_PARSER"] = 1
     local_macros = set()
     stack = []
     active = True

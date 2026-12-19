@@ -11,6 +11,7 @@ from durin_header_tool.parser import property_parser
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     extract_header_export_symbols,
+    project_exports,
     resolve_module_export_info,
 )
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
@@ -383,6 +384,7 @@ namespace B {
 ])
 def test_invalid_source_field_cannot_disappear(header, field, error):
     name = header("DSTRUCT() struct Owner { GENERATED_BODY() " + field + " };")
+    assert "Owner" in extract_header_export_symbols("Fixture", name)
     with pytest.raises(ValueError, match=error):
         parse_reflection_header("Fixture", name)
 
@@ -416,3 +418,110 @@ def test_initializer_and_escaped_metadata_keep_the_next_field(header):
     first, second = parse_reflection_header("Fixture", name).structs[0].properties
     assert first.typed_metadata.display_name == 'Say "Hi"'
     assert second.name == "Next"
+
+
+def test_invalid_field_syntax_discards_partial_fields(header):
+    name = header("DSTRUCT() struct Owner { DPROPERTY() Unknown X; DPROPERTY() float Missing };")
+    assert "Owner" in extract_header_export_symbols("Fixture", name)
+    with pytest.raises(ValueError, match="missing field terminator"):
+        parse_reflection_header("Fixture", name)
+
+
+def test_recheck_ordinary_method_against_changed_ancestor(header):
+    def ancestor(method):
+        path = header("DCLASS() class Base { " + method + " };")
+        return extract_header_export_symbols("Fixture", path)
+
+    versions = [
+        (ancestor(""), ""),
+        (ancestor("DFUNCTION() virtual void Run(int Value);"), ""),
+        (ancestor("DFUNCTION() virtual void Run(float Value);"), "hides reflected ancestor"),
+        (ancestor("DFUNCTION() void Run(int Value);"), "hides reflected ancestor"),
+        (ancestor("DFUNCTION() virtual void Run(int Value) final;"), "final reflected ancestor"),
+    ]
+    name = header("DCLASS() class Child : public Base { void Run(int Value); };")
+    from durin_header_tool.parser.declaration_reader import read_source
+    from durin_header_tool.parser.reflection_parser import bind_reflection_header
+
+    raw = read_source("Fixture", name)
+    before = raw.to_json()
+    assert project_exports(raw)["Child"].BaseQualifiedName == "Base"
+    for symbols, error in versions:
+        if error:
+            with pytest.raises(ValueError, match=error):
+                bind_reflection_header("Fixture", raw, symbols)
+        else:
+            assert not bind_reflection_header("Fixture", raw, symbols).classes[0].functions
+        assert raw.to_json() == before
+
+
+def test_default_only_change_preserves_export_projection(header):
+    def read(default):
+        name = header(f"DCLASS() class Owner {{ DFUNCTION() void Run(int Value = {default}); }};")
+        symbols = extract_header_export_symbols("Fixture", name)
+        method, = parse_reflection_header("Fixture", name, symbols).classes[0].functions
+        return symbols, method.parameters[0].default_value
+
+    before, first = read(3)
+    after, second = read(4)
+    assert before == after and first != second
+
+
+def test_structural_failure_does_not_rescan_annotations(header):
+    name = header("DCLASS(Unsupported) class Owner {")
+    with pytest.raises(ValueError, match="unbalanced declaration"):
+        extract_header_export_symbols("Fixture", name)
+    with pytest.raises(ValueError, match="unbalanced declaration"):
+        parse_reflection_header("Fixture", name)
+
+
+def test_one_source_resolves_unqualified_fields_against_current_symbols(header):
+    from durin_header_tool.parser.declaration_reader import read_source
+    from durin_header_tool.parser.reflection_parser import bind_reflection_header
+    from durin_header_tool.model.export_info import ExportedSymbolInfo
+
+    name = header("namespace Local { DSTRUCT() struct Owner { DPROPERTY() Item Value; }; }")
+    raw = read_source("Fixture", name)
+    before = raw.to_json()
+    symbols = {}
+    for namespace in ("", "Local"):
+        key = "Local::Item" if namespace else "Item"
+        symbols[key] = ExportedSymbolInfo("struct", "Item", namespace, key, "External.h", "")
+        model = bind_reflection_header("Fixture", raw, symbols)
+        assert model.structs[0].properties[0].value_type.target == key
+        assert raw.to_json() == before
+
+
+def test_global_base_identity_survives_method_lookup_and_final_resolution(header):
+    from durin_header_tool.generators.module_reflection_files_generator import _resolve_reflection_header
+    from durin_header_tool.writers.reflection_header_writer import generate_header_content
+    from durin_header_tool.parser.declaration_reader import read_source
+
+    name = header("""
+DCLASS() class Base {};
+namespace N {
+    DCLASS() class Base { public: DFUNCTION() void Run(); };
+    DCLASS() class Child : public ::Base { GENERATED_BODY() public: void Run(); };
+}
+""")
+    raw = read_source("Fixture", name)
+    symbols = resolve_module_export_info("Fixture", {name: project_exports(raw)}, {}).Symbols
+    assert symbols["N::Child"].BaseQualifiedName == "Base"
+    for source in (raw, None):
+        model = _resolve_reflection_header("Fixture", name, symbols, source)
+        assert model.classes[-1].base_qualified_name == "Base"
+        assert "DECLARE_CLASS(Child, ::Base," in generate_header_content(model)
+        assert "&::Base::StaticClass" in generate_cpp_content(model, symbols)
+
+
+@pytest.mark.parametrize("order", [("A.h", "B.h"), ("B.h", "A.h")])
+def test_duplicate_qualified_name_reports_both_headers(order):
+    from durin_header_tool.parser.declaration_reader import read_declarations
+    from durin_header_tool.parser.source_context import HeaderSourceContext
+
+    def symbols(h):
+        context = HeaderSourceContext("namespace N { DCLASS() class Same {}; }")
+        return project_exports(read_declarations(context, "FIXTURE_API", h))
+    with pytest.raises(ValueError) as error:
+        resolve_module_export_info("Fixture", {h: symbols(h) for h in order}, {})
+    assert all(part in str(error.value) for part in ("N::Same", "A.h", "B.h"))

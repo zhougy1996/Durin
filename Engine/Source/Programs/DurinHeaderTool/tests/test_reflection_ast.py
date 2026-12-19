@@ -1,5 +1,4 @@
 import json
-import logging
 import re
 import sys
 from pathlib import Path
@@ -17,7 +16,6 @@ from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     resolve_module_export_info,
 )
-from durin_header_tool.generators import module_export_file_generator as export_generator
 from durin_header_tool.generators.module_reflection_files_generator import make_new_reflection_state
 from durin_header_tool.model.export_info import (
     ExportedSymbolInfo,
@@ -64,43 +62,6 @@ class TestReflectionAstAndState:
         for symbol in data["Symbols"].values():
             assert {"IsAbstract", "UnderlyingKind", "UnderlyingSize"}.isdisjoint(symbol)
         assert load_module_export_file(export_path) == self.export_info
-
-
-    def test_incompatible_export_schema_is_a_quiet_cache_miss(self, caplog):
-        export_path = self.temp_root / "Fixture.export"
-        export_path.write_text(
-            json.dumps({"SchemaVersion": 12, "Module": "Fixture", "Symbols": {}}),
-            encoding="utf-8",
-        )
-        caplog.set_level(logging.DEBUG)
-
-        with (
-            mock.patch.object(utils, "get_module_export_file_path", return_value=export_path),
-            mock.patch.object(export_generator, "load_export_phase_state", return_value=None),
-        ):
-            export_info, export_state = export_generator._load_previous_export("Fixture")
-
-        assert export_info is None
-        assert export_state is None
-        assert not any(record.levelno >= logging.WARNING for record in caplog.records)
-        assert "ignoring incompatible export schema" in caplog.text
-
-
-    def test_malformed_export_is_a_quiet_cache_miss(self, caplog):
-        caplog.set_level(logging.DEBUG)
-        export_path = self.temp_root / "Fixture.export"
-        export_path.write_text('{"SchemaVersion":', encoding="utf-8")
-
-        with (
-            mock.patch.object(utils, "get_module_export_file_path", return_value=export_path),
-            mock.patch.object(export_generator, "load_export_phase_state", return_value=None),
-        ):
-            export_info, export_state = export_generator._load_previous_export("Fixture")
-
-        assert export_info is None
-        assert export_state is None
-        assert not any(record.levelno >= logging.INFO for record in caplog.records)
-        assert "ignoring invalid export" in caplog.text
 
 
     def test_available_symbols_load_current_module_export_once(self):

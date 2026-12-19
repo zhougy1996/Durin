@@ -90,7 +90,24 @@ Reflected modules also keep two persistent phase-state bundles under
 checksummed canonical JSON records. Their
 identity includes the DHT SHA-256 fingerprint, platform, runtime
 variant, module, normalized logical header, current header content, and the
-phase-specific parser/generator context. Reflection state v4 stores export
+module API macro, active DHT flags and phase-specific settings.
+
+Export state v6 stores immutable source declarations per header. Export
+alone writes this bundle. It projects declarations into public symbols and
+resolves them against current dependency exports. A warm Export verifies
+the bundle checksum, context, header set and fingerprints, dependency digests
+and public export digest. It skips reconstructing typed declarations and
+parsing the public export. During projection it validates each reused source
+record and preserves its serialized value. The private JSON arrays follow
+named tuple field order. Incompatible changes require a source version bump.
+
+When Reflection needs semantic work, it reads matching records from its own
+module's bundle.
+Missing, stale or incompatible records use the same reader locally.
+Standalone Reflection still requires the public exports. It never repairs
+or publishes the private Export bundle.
+
+Reflection state v4 stores export
 file digests once per module. Each header record holds generated text and
 counts. On a schema mismatch, DHT retains only the module identity and the
 validated lists of generated and pending output names. These lists remain
@@ -114,17 +131,13 @@ Independent module phases can run concurrently once their dependencies are
 ready. Reflection waits for the module's own export and required dependency
 exports.
 
-DHT emits one INFO state summary per module export/reflection command with hit,
-miss, materialized-output, and parser counts plus aggregated miss reasons.
-Per-header timing and dependency loading details are DEBUG-only. A
-malformed, truncated, checksum-invalid, or incompatible bundle is an ordinary
-miss; diagnostics for discarded bundles, per-header records, and previous export
-files are DEBUG-only because DHT rebuilds them automatically. An invalid
-per-header record reparses only that header. If state publication
-or output materialization is interrupted, rerun the ordinary build: the previous
-complete bundle remains usable, or DHT reparses and replaces the incomplete
-latest result. Manual cache
-deletion is not a recovery step. Set `DURIN_DHT_LOG_LEVEL` to `DEBUG` for
+Export reports how many headers it parsed. Reflection reports how many
+headers it resolved, parsed locally and rematerialized from generated text.
+Per-header timings and cache failures appear at DEBUG level. Invalid bundles
+cause cache misses. When the enclosing checksum remains valid, the next
+Export projection rebuilds only the malformed records. Rerunning the build after an
+interrupted publication reconstructs missing data and retries pending stale
+output cleanup. Set `DURIN_DHT_LOG_LEVEL` to `DEBUG` for
 per-header diagnostics or `WARNING` for Ninja-only progress unless DHT reports
 a problem. Direct DHT invocations may pass `--quiet` to override `--log` and
 retain only warnings and errors.
@@ -172,8 +185,8 @@ so a tool implementation change invalidates both CMake's build edge and DHT's
 internal cache. Both phases use the same tool fingerprint. Changes to schema,
 parser/generator context, platform, runtime variant and header content cause cache misses
 deterministically. A change to the set or digest of any tracked export,
-including the module's own export, invalidates every reflected header in that
-module. A newly exported name can shadow an earlier unqualified lookup even
+including the module's own export, invalidates semantic results for every
+reflected header in that module while preserving source records. A newly exported name can shadow an earlier unqualified lookup even
 when the previous target is unchanged. With stable exports and generation
 context, an isolated header edit only requires parsing that header.
 

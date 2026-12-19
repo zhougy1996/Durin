@@ -36,6 +36,7 @@ from durin_header_tool.model.generated_output import (
     validate_unique_reflected_header_stems,
 )
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
+from durin_header_tool.model.source import SourceHeader
 
 
 HEADER = "Public/Fixture/Actor.h"
@@ -110,6 +111,7 @@ def test_generated_output_naming_is_centralized_and_collision_checked():
 
 
 def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_dir):
+    source = SourceHeader(HEADER, "FIXTURE_API", (), (), ())
     state = ExportPhaseState(
         module="Fixture",
         tool_fingerprint="tool",
@@ -118,7 +120,7 @@ def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_
         context_digest=DIGEST,
         dependency_exports={"CoreDObject": DIGEST},
         reflect_headers={HEADER: _fingerprint()},
-        raw_symbols_by_header={HEADER: {_symbol().QualifiedName: _symbol()}},
+        source_records={HEADER: source.to_json()},
         resolved_export_digest=DIGEST,
     )
 
@@ -127,7 +129,8 @@ def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_
 
     assert "NativeLibClangFingerprint" not in json.loads(content)["Payload"]
     assert export_state_path("Fixture") == isolated_state_dir / "export-state.json"
-    assert loaded == state
+    assert loaded.decode_source(HEADER, source.api) == source
+    assert canonical_json_bytes(loaded.to_json()) == canonical_json_bytes(state.to_json())
     assert content.encode("utf-8") == canonical_json_bytes(json.loads(content))
 
 
@@ -293,7 +296,7 @@ struct F{Path(name).stem} {{
 def test_cold_warm_repair_and_isolated_header_edit(reflection_module):
     module, _ = reflection_module
     output = utils.get_module_dht_output_dir("Fixture")
-    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+    with mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse:
         reflection.generate_reflection_files("Fixture")
         assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
         parse.reset_mock()
@@ -339,14 +342,14 @@ def test_mixed_repair_edit_and_reuse_preserve_order_and_timestamps(reflection_mo
     with (
         caplog.at_level(logging.INFO),
         mock.patch.object(reflection, "load_available_symbols", wraps=reflection.load_available_symbols) as load,
-        mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse,
+        mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse,
         mock.patch.object(reflection, "_write_reflection_output", wraps=reflection._write_reflection_output) as write,
     ):
         reflection.generate_reflection_files("Fixture")
     load.assert_called_once_with("Fixture")
     assert [call.args[1] for call in parse.call_args_list] == [actor]
     assert [call.args[1].header for call in write.call_args_list] == [pawn, actor]
-    assert "prepared 2/3 headers (1 parsed, 1 rematerialized" in caplog.text
+    assert "prepared 2/3 headers (1 resolved, 1 parsed, 1 rematerialized" in caplog.text
     assert repaired.read_bytes() == expected
     assert [path.stat().st_mtime_ns for path in untouched] == timestamps
 
@@ -364,7 +367,7 @@ def test_module_source_repair_uses_only_header_digests(reflection_module):
         for header in module.reflect_headers for name in header_generated_names(header)
     }
 
-    with mock.patch.object(reflection, "parse_reflection_header") as parse:
+    with mock.patch.object(reflection, "_resolve_reflection_header") as parse:
         source.unlink()
         reflection.generate_reflection_files("Fixture")
         assert source.read_bytes() == expected
@@ -420,15 +423,15 @@ def test_mixed_cached_and_fresh_exports_preserve_consumer_cache(reflection_modul
     modified = path.stat().st_mtime_ns
     assert "Defaults" not in json.loads(original)["Symbols"]["AActions"]["Functions"][0]
 
-    # The unchanged function summary now comes from the sorted phase bundle.
+    # Reproject the unchanged function from the private source record.
     with item.open("a", encoding="utf-8") as stream:
         stream.write("\n")
-    with mock.patch.object(export, "extract_header_export_symbols", wraps=export.extract_header_export_symbols) as parse:
+    with mock.patch.object(export, "read_source", wraps=export.read_source) as parse:
         export.generate_module_export_file("Types")
         parse.assert_called_once_with("Types", "Public/Item.h")
     assert path.read_bytes() == original
     assert path.stat().st_mtime_ns == modified
-    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+    with mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse:
         reflection.generate_reflection_files("Fixture")
         parse.assert_not_called()
 
@@ -465,7 +468,7 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
     original = path.read_bytes(), path.stat().st_mtime_ns
     source = utils.get_module_dht_output_dir("Base") / "Base.gen.cpp"
     assert "7LL" in source.read_text(encoding="utf-8")
-    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+    with mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse:
         generate("int Value = 123")
         assert "123LL" in source.read_text(encoding="utf-8")
         assert (path.read_bytes(), path.stat().st_mtime_ns) == original
@@ -502,7 +505,7 @@ def single_header_module(tmp_path, monkeypatch):
     ("ARCH", "Win64", "MacOS"),
     ("RUNTIME_VARIANT", "DurinEditor", "DurinGame"),
 ])
-def test_context_change_reparses_both_phases(single_header_module, monkeypatch, setting, before, after):
+def test_context_change_reparses_once_and_rebinds(single_header_module, monkeypatch, setting, before, after):
     single_header_module.write_text("DSTRUCT() struct FData { GENERATED_BODY() };", encoding="utf-8")
 
     def generate():
@@ -512,8 +515,8 @@ def test_context_change_reparses_both_phases(single_header_module, monkeypatch, 
     monkeypatch.setattr(configs, setting, before)
     generate()
     with (
-        mock.patch.object(export, "extract_header_export_symbols", wraps=export.extract_header_export_symbols) as scan,
-        mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse,
+        mock.patch.object(export, "read_source", wraps=export.read_source) as scan,
+        mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse,
     ):
         generate()
         scan.assert_not_called()
@@ -538,8 +541,8 @@ def test_reconstruct_missing_files_without_rehashing_published_outputs(single_he
         path.unlink()
 
     with (
-        mock.patch.object(export, "extract_header_export_symbols") as scan,
-        mock.patch.object(reflection, "parse_reflection_header") as parse,
+        mock.patch.object(export, "read_source") as scan,
+        mock.patch.object(reflection, "_resolve_reflection_header") as parse,
         mock.patch.object(utils, "calc_sha256", wraps=utils.calc_sha256) as hash_file,
     ):
         export.generate_module_export_file("Fixture")
@@ -558,6 +561,47 @@ def test_reconstruct_missing_files_without_rehashing_published_outputs(single_he
         assert state.generated_output_digests[name] == utils.calc_sha256(output / name)
 
 
+def test_export_reuses_serialized_records_across_edits_and_removals(single_header_module):
+    module = configs.get_module_config("Fixture")
+    empty, other = "Public/Empty.h", "Public/Other.h"
+    module.reflect_headers.extend([empty, other])
+    single_header_module.write_text("DSTRUCT() struct First {};", encoding="utf-8")
+    (module.module_dir / empty).write_text("// no declarations", encoding="utf-8")
+    (module.module_dir / other).write_text("DSTRUCT() struct Other {};", encoding="utf-8")
+    encoded = []
+    original = SourceHeader.to_json
+
+    def encode(source):
+        encoded.append(source.header)
+        return original(source)
+
+    def generate(expected):
+        encoded.clear()
+        export.generate_module_export_file("Fixture")
+        assert encoded == expected
+        return load_export_phase_state("Fixture").source_records
+
+    with mock.patch.object(SourceHeader, "to_json", encode):
+        cold = generate([HEADER, empty, other])
+        with mock.patch.object(ExportPhaseState, "decode_source", side_effect=AssertionError("warm decode")):
+            assert generate([]) == cold
+        single_header_module.write_text("DSTRUCT() struct Replacement {};", encoding="utf-8")
+        mixed = generate([HEADER])
+        assert mixed[HEADER] != cold[HEADER]
+        assert all(mixed[key] == cold[key] for key in (empty, other))
+        module.reflect_headers.remove(other)
+        assert generate([]) == {HEADER: mixed[HEADER], empty: cold[empty]}
+        assert list(json.loads(utils.get_module_export_file_path("Fixture").read_bytes())["Symbols"]) == ["Replacement"]
+
+        # A valid envelope can contain a malformed record. Repair only that header.
+        state = load_export_phase_state("Fixture")
+        state.source_records[empty] = {"Version": 0}
+        save_export_phase_state(state)
+        assert generate([])[empty] == {"Version": 0}
+        utils.get_module_export_file_path("Fixture").unlink()
+        assert generate([empty]) == {HEADER: mixed[HEADER], empty: cold[empty]}
+
+
 def test_export_cache_switches_runtime_variant(single_header_module, monkeypatch):
     single_header_module.write_text(
         """#if DURIN_WITH_EDITORONLY_DATA
@@ -569,7 +613,8 @@ DSTRUCT() struct FData {};
         export.generate_module_export_file("Fixture")
         state = load_export_phase_state("Fixture")
         assert state.runtime_variant == variant
-        assert list(state.raw_symbols_by_header[HEADER]) == (["FData"] if variant == "DurinEditor" else [])
+        source = state.decode_source(HEADER, configs.get_module_config("Fixture").api_macro)
+        assert [decl.name for decl in source.declarations] == (["FData"] if variant == "DurinEditor" else [])
 
 
 @pytest.mark.parametrize("conditional", [False, True])
@@ -599,7 +644,47 @@ def test_cached_export_cannot_hide_invalid_property_metadata(single_header_modul
     assert output.read_bytes() == original[1]
 
 
-def test_nearer_export_reuses_raw_symbols_but_invalidates_all_reflection(reflection_module, monkeypatch):
+def test_reflection_decodes_only_headers_requiring_binding(single_header_module):
+    module = configs.get_module_config("Fixture")
+    other = "Public/Other.h"
+    module.reflect_headers.append(other)
+    (module.module_dir / other).write_text("DSTRUCT() struct Other { GENERATED_BODY() };", encoding="utf-8")
+
+    def publish(category):
+        single_header_module.write_text(
+            'DSTRUCT() struct Actor { GENERATED_BODY() DPROPERTY(Edit, Category="' + category + '") int32 X; };',
+            encoding="utf-8",
+        )
+        export.generate_module_export_file("Fixture")
+
+    def reflect(expected):
+        with (
+            mock.patch.object(reflection, "load_export_phase_state", wraps=load_export_phase_state) as load,
+            mock.patch.object(ExportPhaseState, "decode_source", autospec=True,
+                              side_effect=ExportPhaseState.decode_source) as decode,
+            mock.patch.object(reflection, "parse_reflection_header", side_effect=AssertionError("unexpected parse")),
+        ):
+            reflection.generate_reflection_files("Fixture")
+            assert load.call_count == (1 if expected else 0)
+            assert [call.args[1] for call in decode.call_args_list] == expected
+
+    publish("First")
+    reflect([HEADER, other])
+    reflect([])
+    output = utils.get_module_dht_output_dir("Fixture") / "Other.gen.cpp"
+    original = output.read_bytes()
+    output.unlink()
+    reflect([])
+    assert output.read_bytes() == original
+
+    publish("Updated")
+    output.write_bytes(b"damaged")
+    reflect([HEADER])
+    assert output.read_bytes() == original
+    assert "Updated" in (output.parent / "Actor.gen.cpp").read_text(encoding="utf-8")
+
+
+def test_nearer_export_reuses_source_but_invalidates_all_reflection(reflection_module, monkeypatch):
     module, exports = reflection_module
     monkeypatch.setattr(utils, "get_module_export_file_path", lambda name: module.module_dir / f"{name}.export")
     monkeypatch.setattr(configs, "collect_all_dependent_module_with_export_file", lambda _: ["Fixture", "Types"])
@@ -612,8 +697,8 @@ def test_nearer_export_reuses_raw_symbols_but_invalidates_all_reflection(reflect
     exports.Symbols[nearer.QualifiedName] = nearer
     save_module_export_file(exports)
     with (
-        mock.patch.object(export, "extract_header_export_symbols", wraps=export.extract_header_export_symbols) as scan,
-        mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse,
+        mock.patch.object(export, "read_source", wraps=export.read_source) as scan,
+        mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse,
     ):
         export.generate_module_export_file("Fixture")
         reflection.generate_reflection_files("Fixture")
@@ -671,7 +756,7 @@ def test_upgrade_retries_interrupted_cleanup_without_reparsing(reflection_module
     envelope["PayloadDigest"] = sha256_bytes(canonical_json_bytes(payload))
     state_path.write_bytes(canonical_json_bytes(envelope))
 
-    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+    with mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse:
         with mock.patch.object(reflection, "_cleanup_stale_generated_outputs", side_effect=OSError("interrupted")):
             with pytest.raises(OSError, match="interrupted"):
                 reflection.generate_reflection_files("Fixture")
@@ -702,7 +787,7 @@ def test_interrupted_state_replace_keeps_previous_bundle(reflection_module):
     assert load_reflection_phase_state("Fixture").tool_fingerprint != "changed"
 
     path.write_bytes(previous[:len(previous) // 2])
-    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+    with mock.patch.object(reflection, "_resolve_reflection_header", wraps=reflection._resolve_reflection_header) as parse:
         reflection.generate_reflection_files("Fixture")
         assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
     assert set(load_reflection_phase_state("Fixture").results_by_header) == set(module.reflect_headers)
@@ -714,3 +799,127 @@ def test_legacy_cleanup_rejects_invalid_output_names(name):
         ReflectionPhaseState.from_json({
             "SchemaVersion": 3, "Module": "Fixture", "GeneratedOutputs": [name], "PendingCleanupOutputs": [],
         })
+
+
+@pytest.mark.parametrize("damage", ["missing", "truncated", "legacy", "version", "shape", "identity",
+                                    "absent", "tool", "stale", "marker"])
+def test_reflection_recovers_locally_without_writing_export(single_header_module, damage):
+    from durin_header_tool.parser import reflection_parser
+    single_header_module.write_text("DSTRUCT() struct FData { GENERATED_BODY() };", encoding="utf-8")
+    export.generate_module_export_file("Fixture")
+    path = export_state_path("Fixture")
+    envelope = json.loads(path.read_bytes())
+    payload = envelope["Payload"]
+    record = payload["Sources"][HEADER]
+    if damage == "missing":
+        path.unlink()
+    elif damage == "truncated":
+        path.write_bytes(b"{")
+    elif damage == "stale":
+        single_header_module.write_text(
+            "DSTRUCT() struct FData { GENERATED_BODY() DPROPERTY() float Current; };", encoding="utf-8")
+    else:
+        if damage == "legacy":
+            payload["SchemaVersion"] = 5
+            payload["RawSymbolsByHeader"] = payload.pop("Sources")
+        elif damage == "version":
+            record["Version"] = 0
+        elif damage == "shape":
+            record["Source"][2] = [False]
+        elif damage == "marker":
+            record["Source"][-1] = []
+        elif damage == "identity":
+            record["Source"][0] = "Other.h"
+        elif damage == "tool":
+            payload["ToolFingerprint"] = "old-tool"
+        else:
+            payload["Sources"].clear()
+        envelope["PayloadDigest"] = sha256_bytes(canonical_json_bytes(payload))
+        path.write_bytes(canonical_json_bytes(envelope))
+    before = path.read_bytes() if path.exists() else None
+    with mock.patch.object(reflection_parser, "read_source", wraps=reflection_parser.read_source) as fallback:
+        reflection.generate_reflection_files("Fixture")
+        fallback.assert_called_once_with("Fixture", HEADER)
+    assert (path.read_bytes() if path.exists() else None) == before
+    if damage in {"version", "shape", "identity", "marker"}:
+        # Warm Export trusts the envelope. The next projection repairs damaged records.
+        export.generate_module_export_file("Fixture")
+        assert path.read_bytes() == before
+        utils.get_module_export_file_path("Fixture").unlink()
+    if damage == "stale":
+        assert "Current" in (utils.get_module_dht_output_dir("Fixture") / "Actor.gen.cpp").read_text()
+    with mock.patch.object(export, "read_source", wraps=export.read_source) as scan:
+        export.generate_module_export_file("Fixture")
+        scan.assert_called_once_with("Fixture", HEADER)
+    assert load_export_phase_state("Fixture").decode_source(HEADER, configs.get_module_config("Fixture").api_macro)
+
+
+def test_prior_source_layout_regenerates_without_rewriting_public_export(single_header_module):
+    from durin_header_tool.model.source import SOURCE_VERSION
+
+    single_header_module.write_text("DSTRUCT() struct FData { GENERATED_BODY() };", encoding="utf-8")
+    export.generate_module_export_file("Fixture")
+    path = utils.get_module_export_file_path("Fixture")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    state = load_export_phase_state("Fixture")
+    state.context_digest = "prior-source-layout"
+    state.source_records[HEADER]["Version"] = 4
+    save_export_phase_state(state)
+    with mock.patch.object(export, "read_source", wraps=export.read_source) as scan:
+        export.generate_module_export_file("Fixture")
+        export.generate_module_export_file("Fixture")
+        scan.assert_called_once_with("Fixture", HEADER)
+    assert load_export_phase_state("Fixture").source_records[HEADER]["Version"] == SOURCE_VERSION
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    with mock.patch.object(reflection, "parse_reflection_header", side_effect=AssertionError("unexpected parse")):
+        reflection.generate_reflection_files("Fixture")
+
+
+def test_interrupted_export_bundle_rebuilds_and_hands_off(single_header_module):
+    from durin_header_tool.parser import reflection_parser
+    single_header_module.write_text("DSTRUCT() struct First {};", encoding="utf-8")
+    export.generate_module_export_file("Fixture")
+    state = export_state_path("Fixture")
+    before = state.read_bytes()
+    single_header_module.write_text("DSTRUCT() struct Second { GENERATED_BODY() };", encoding="utf-8")
+    with mock.patch.object(export, "save_export_phase_state", side_effect=OSError("interrupted")):
+        with pytest.raises(OSError, match="interrupted"):
+            export.generate_module_export_file("Fixture")
+    assert state.read_bytes() == before
+    export.generate_module_export_file("Fixture")
+    source = load_export_phase_state("Fixture").decode_source(HEADER, configs.get_module_config("Fixture").api_macro)
+    assert source.declarations[0].name == "Second"
+    with mock.patch.object(reflection_parser, "read_source", side_effect=AssertionError("unexpected parse")):
+        reflection.generate_reflection_files("Fixture")
+        reflection_state_path("Fixture").unlink()
+        reflection.generate_reflection_files("Fixture")
+
+
+@pytest.mark.parametrize("damaged", [b'{"SchemaVersion":12,"Module":"Fixture","Symbols":{}}', b'{"SchemaVersion":'])
+def test_export_digest_repairs_incompatible_or_malformed_file(single_header_module, damaged, caplog):
+    single_header_module.write_text("DSTRUCT() struct FData {};", encoding="utf-8")
+    export.generate_module_export_file("Fixture")
+    path = utils.get_module_export_file_path("Fixture")
+    expected = path.read_bytes()
+    path.write_bytes(damaged)
+    with mock.patch.object(export, "read_source", side_effect=AssertionError("unexpected scan")):
+        export.generate_module_export_file("Fixture")
+    assert path.read_bytes() == expected
+    assert not any(record.levelno >= logging.WARNING for record in caplog.records)
+
+
+def test_source_v5_positional_layout():
+    from durin_header_tool.parser.declaration_reader import read_declarations
+    from durin_header_tool.parser.source_context import HeaderSourceContext
+
+    context = HeaderSourceContext(
+        "namespace N { DCLASS() class C : public B { DFUNCTION() virtual void Run(int Value); }; }")
+    source = read_declarations(context, "FIXTURE_API", "Test.h")
+    method = ["Run", 1, ["void"], [["Value", ["int"], ""]], True, False, False, False]
+    declaration = ["class", "C", [["N", False]], "B", False, "", 42, 85, 1,
+                   [["DFUNCTION", 44, 55, False, False, 1]], [[55, "Run", 1, True, "", method, ""]],
+                   0, 14, [], [], ""]
+    annotations = [["DCLASS", "", 14, 1, 15, True], ["DFUNCTION", "", 44, 1, 45, True]]
+    fixture = {"Version": 5, "Source": ["Test.h", "FIXTURE_API", [declaration], [], annotations]}
+    assert canonical_json_bytes(source.to_json()) == canonical_json_bytes(fixture)
+    assert SourceHeader.from_json(fixture) == source

@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import math
 import re
@@ -8,20 +8,19 @@ from typing import TypeAlias
 
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.reflection_info import (
+    ReflectedClassInfo, ReflectedStructInfo,
     ReflectedPropertyInfo,
     ReflectedPropertyDeprecationInfo,
     ReflectedPropertyMetadataInfo,
 )
-from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.script_exposure import script_exposure
-from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 from durin_header_tool.resolver.reflection_resolver import (
     resolve_symbol,
     resolve_symbol_name,
     symbol_resolution_diagnostic,
 )
 
-from durin_header_tool.parser.declaration_reader import Declaration
+from durin_header_tool.model.source import Declaration
 from durin_header_tool.parser.annotation_parser import (
     AnnotationEntries, PropertyAnnotation, _unescape_string_literal,
 )
@@ -31,8 +30,6 @@ from durin_header_tool.parser.value_spelling import _normalize_type_spelling, _t
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
 _ALIAS_NAME = re.compile(r"(?:::)?[A-Za-z_]\w*(?:::\w+)*")
-_USING = re.compile(r"using\s+(\w+)\s*=\s*([^;{}]+);")
-_TYPEDEF = re.compile(r"typedef\s+([^;{}]+?)\s+(\w+)\s*;")
 _BYTE_BUFFER_TYPE_SPELLINGS = frozenset(("FByteBuffer", "Durin::FByteBuffer", "::Durin::FByteBuffer"))
 
 
@@ -56,42 +53,8 @@ _OBJECT_WRAPPER_POLICIES = (_SOFT_OBJECT_POLICY, _WEAK_OBJECT_POLICY)
 
 @dataclass(frozen=True)
 class HeaderPropertyContext:
-    source_context: HeaderSourceContext
     annotations: dict[int, PropertyAnnotation]
-    aliases: dict[str, tuple[int, str]] = field(default_factory=dict)
-
-    @property
-    def source(self) -> str:
-        return self.source_context.source
-
-    @property
-    def scanner(self) -> CppSourceScanner:
-        return self.source_context.scanner
-
-    @classmethod
-    def from_source(
-        cls, source: str, *, annotations: dict[int, PropertyAnnotation],
-        source_context: HeaderSourceContext | None = None,
-    ) -> "HeaderPropertyContext":
-        return cls(source_context_for(source, source_context), annotations)
-
-    def record_alias(self, token: re.Match, scope: str) -> None:
-        """Only direct using/typedef declarations reach this hook from the shared reader."""
-        if token.group() == "using":
-            match = _USING.match(self.source, token.start())
-            if not match:
-                return
-            name, target = match.groups()
-        else:
-            match = _TYPEDEF.match(self.source, token.start())
-            if not match:
-                return
-            target, name = match.groups()
-        key = f"{scope}::{name}" if scope else name
-        start, end = match.span(2 if token.group() == "using" else 1)
-        if "/" in target:
-            target = "".join(" " if self.scanner.is_comment_position(i) else self.source[i] for i in range(start, end))
-        self.aliases[key] = (token.start(), target.strip())
+    aliases: dict[str, tuple[int, str]]
 
     def expand_aliases(
         self, spelling: str, scope: str, position: int, location: str,
@@ -405,63 +368,21 @@ class _FieldDeclaration:
         return f"DPROPERTY '{self.name}' at line {self.line}"
 
 
-_FIELD = re.compile(
-    r"\s*(?:(?:public|private|protected)\s*:\s*)?(.+?)(?:\s+|(?<=\*))([A-Za-z_]\w*)"
-    r"(?:\s*\[\s*([^\]]+)\s*\])?\s*(?:=.*|\{.*\})?", re.DOTALL,
-)
-
-
-def _field_end(scanner: CppSourceScanner, start: int, limit: int, line: int) -> int:
-    # Skip balanced initializers, including lambdas with internal semicolons.
-    stop = start
-    initializer = False
-    while stop < limit:
-        ch = scanner.source[stop]
-        if scanner.is_code_position(stop):
-            if ch == ";":
-                return stop
-            if ch in "({[":
-                close = scanner.find_matching_delimiter(stop)
-                if close is None or close >= limit:
-                    raise ValueError(f"DPROPERTY at line {line}: unbalanced field declaration")
-                stop = close
-            elif ch == "=":
-                initializer = True
-            elif initializer and ch == ",":
-                raise ValueError(f"DPROPERTY at line {line}: expected a single named field")
-        stop += 1
-    raise ValueError(f"DPROPERTY at line {line}: missing field terminator")
-
-
-def _source_fields(
+def _bind_fields(
     context: HeaderPropertyContext, declaration: Declaration, symbols: ExportedSymbols | None,
 ) -> Iterator[_FieldDeclaration]:
-    source, scanner = context.source, context.scanner
-    for index, member in enumerate(declaration.members):
-        if member.token.group() != "DPROPERTY":
-            continue
-        following = index + 1
-        limit = (declaration.members[following].token.start()
-                 if following < len(declaration.members) else declaration.bounds[1])
-        line = scanner.line_number(member.token.start())
-        start = member.end
-        stop = _field_end(scanner, start, limit, line)
-        text = "".join(" " if scanner.is_comment_position(i) else source[i] for i in range(start, stop))
-        match = _FIELD.fullmatch(text)
-        if not match:
-            raise ValueError(f"DPROPERTY at line {line}: expected a single named field")
-        spelling, name, dimension = match.groups()
-        line = scanner.line_number(start + match.start(2))
-        location = f"DPROPERTY '{name}' at line {line}"
+    for field in declaration.fields:
+        location = f"DPROPERTY '{field.name}' at line {field.line}"
         spelling = context.expand_aliases(
-            spelling.strip(), declaration.symbol.QualifiedName, start, location, symbols,
+            field.spelling, declaration.qualified_name, field.offset, location, symbols,
         )
-        annotation = context.annotations.get(member.token.start())
+        annotation = context.annotations.get(field.offset)
         if annotation is None:
             raise ValueError(f"{location}: missing validated property annotation")
-        extent = (dimension or "1").strip()
-        dimension = int(extent) if re.fullmatch(r"0|[1-9][0-9]*", extent) else None
-        yield _FieldDeclaration(name, line, annotation, spelling, dimension)
+        dimension = int(field.extent) if re.fullmatch(r"0|[1-9][0-9]*", field.extent) else None
+        yield _FieldDeclaration(field.name, field.line, annotation, spelling, dimension)
+    if declaration.syntax_error:
+        raise ValueError(declaration.syntax_error)
 
 
 def _report_unsupported_field(field: _FieldDeclaration, symbols: ExportedSymbols | None,
@@ -634,20 +555,20 @@ def _classify_type(
 
 def _record_properties(
     context: HeaderPropertyContext, declaration: Declaration, symbols: ExportedSymbols | None,
+    owner: ReflectedClassInfo | ReflectedStructInfo,
 ) -> Iterator[ReflectedPropertyInfo]:
-    owner = declaration.symbol
     seen = set()
-    for field in _source_fields(context, declaration, symbols):
+    for field in _bind_fields(context, declaration, symbols):
         if field.name in seen:
             raise ValueError(f"{field.location}: duplicate reflected field")
         seen.add(field.name)
-        selected = _classify_type(field.spelling, symbols, owner.Namespace, location=field.location)
+        selected = _classify_type(field.spelling, symbols, owner.namespace, location=field.location)
         dimension = field.array_dim
         if selected and dimension is not None and not 1 <= dimension <= 65535:
             raise ValueError(f"{field.location}: expected positive array extent fitting uint16")
         flags = _property_flags(field.annotation.entries, field.location)
         if not selected:
-            _report_unsupported_field(field, symbols, owner.Namespace, owner.Header)
+            _report_unsupported_field(field, symbols, owner.namespace, owner.header)
         prop = ReflectedPropertyInfo(field.name, selected, array_dim=dimension, flags=flags)
         _apply_property_annotation(prop, field.annotation, field.location)
         yield prop
