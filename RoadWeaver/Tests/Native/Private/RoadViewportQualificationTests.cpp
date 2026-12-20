@@ -50,14 +50,11 @@ namespace
 		auto Install(IRendererModule& Renderer) -> void
 		{
 			RendererModule = &Renderer;
-			MainScene = Renderer.CreateScene();
 		}
 		auto Reset() -> void
 		{
 			SetWorld(nullptr);
-			if (MainScene) MainScene->Release();
 			FlushRenderingCommands();
-			MainScene.reset();
 			RendererModule = nullptr;
 		}
 	};
@@ -75,7 +72,7 @@ namespace
 			GEngine = Engine.get();
 			World = NewObject<DWorld>();
 			AddToRoot(World);
-			ASSERT_TRUE(World->InitWorld());
+			ASSERT_TRUE(World->InitWorld({.Renderer = &Rendering->GetRenderer()}));
 			Level = World->InitializePersistentLevel();
 			ASSERT_TRUE(World->ActivatePersistentLevel());
 			Engine->SetWorld(World);
@@ -87,6 +84,7 @@ namespace
 			if (Engine)
 			{
 				FAssetCompilingManager::Get().FinishAllCompilation();
+				if (World) World->CleanupWorld();
 				Engine->Reset();
 				if (GEngine == Engine.get()) GEngine = nullptr;
 			}

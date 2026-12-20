@@ -200,15 +200,6 @@ namespace
 		{
 		}
 
-		auto CreateTestScene() -> Durin::FScene*
-		{
-			Durin::FRendererModule SceneFactory;
-			MainScene = SceneFactory.CreateScene();
-			auto* Result = static_cast<Durin::FScene*>(MainScene.get());
-			return Result;
-		}
-
-		auto ResetTestScene() -> void { Durin::FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
 	};
 
 	auto WaitForRenderingThread() -> void
@@ -392,10 +383,11 @@ namespace
 		FRenderSceneHarness()
 		{
 			EXPECT_TRUE(EngineEnv.InitForMaterialTests());
-			Scene = Engine.CreateTestScene();
 			EngineEnv.SetEngine(&Engine);
 			World = Durin::NewObject<Durin::DWorld>(&Engine, "MaterialTestWorld");
-			EXPECT_TRUE(World->InitWorld());
+			Durin::FRendererModule Renderer;
+			EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+			Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 			Durin::AddToRoot(World.Get());
 			World->ActivatePersistentLevel();
 			Engine.SetWorld(World.Get());
@@ -406,7 +398,7 @@ namespace
 			Engine.SetWorld(nullptr);
 			if (Scene != nullptr)
 			{
-				Engine.ResetTestScene();
+				World->CleanupWorld();
 				WaitForRenderingThread();
 				Scene = nullptr;
 			}

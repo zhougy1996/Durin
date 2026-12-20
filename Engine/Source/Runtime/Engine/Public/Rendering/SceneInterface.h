@@ -14,6 +14,7 @@ namespace Durin
 	enum class EMaterialQualityLevel : uint8;
 	class FMaterialRenderProxy;
 	class FWaterSceneData;
+	class DWorld;
 	class DLightComponent;
 	class DInstancedStaticMeshComponent;
 	class IRendererModule;
@@ -31,6 +32,8 @@ namespace Durin
 	public:
 		ENGINE_API FSceneInterface();
 		ENGINE_API explicit FSceneInterface(ERHIFeatureLevel InFeatureLevel);
+		// Game thread only. Standalone and retiring scenes have no World.
+		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
 		// Set by preview scenes before registering primitives.
 		auto SetMaterialQualityOverride(std::optional<EMaterialQualityLevel> Quality) -> void { MaterialQualityOverride = Quality; }
@@ -88,6 +91,8 @@ namespace Durin
 		auto SetWaterData_RenderThread(const std::shared_ptr<FWaterSceneData>& Data) -> void { WaterData = Data; }
 		auto GetWaterData_RenderThread() const -> std::shared_ptr<const FWaterSceneData> { return WaterData.lock(); }
 	private:
+		friend class DWorld;
+		DWorld* OwningWorld = nullptr;
 		friend class DInstancedStaticMeshComponent;
 		// Registration owns membership. Components cancel before detaching from this scene.
 		std::unordered_set<DInstancedStaticMeshComponent*> PendingInstanceUpdates;

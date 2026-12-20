@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -3722,8 +3723,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	SetFixtureMaterial(Opaque);
 	auto* SkyWorld = Durin::NewObject<Durin::DWorld>();
 	Durin::AddToRoot(SkyWorld);
-	ASSERT_TRUE(SkyWorld->InitWorld());
-	SkyWorld->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(SceneOwner.TakeScene());
+	ASSERT_TRUE(SkyWorld->InitWorld({.Renderer = &Factory}));
 	ASSERT_TRUE(SkyWorld->ActivatePersistentLevel());
 	Durin::Testing::FSkyMeshFixture Sky;
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
@@ -3752,13 +3753,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	auto* SkyMesh = Sky.Actor->GetStaticMeshComponent()->GetStaticMesh();
 	EXPECT_TRUE(SkyWorld->DeactivatePersistentLevel());
 	SkyMesh->ReleaseResources();
-	SkyWorld->SetRenderScene(nullptr);
 	SkyWorld->CleanupWorld(); Durin::RemoveFromRoot(SkyWorld);
 	Durin::MarkObjectHierarchyAsGarbage(SkyWorld);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
 	Durin::SetViewRenderTelemetrySink(nullptr);
-	SceneOwner.Reset();
 	Rendering.ReleaseRenderer();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate&) { Quad->ReleaseResources(); }

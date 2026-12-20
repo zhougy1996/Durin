@@ -341,12 +341,14 @@ namespace Durin
 			explicit FViewportEngine(IRendererModule& Renderer) : DEngine(FObjectInitializer::Get()) { RendererModule = &Renderer; }
 			~FViewportEngine() override
 			{
+				if (GetWorld()) GetWorld()->CleanupWorld();
 				SetWorld(nullptr);
-				if (MainScene) MainScene->Release();
 			}
 			void InstallWorld(uint64 Generation)
 			{
-				AdoptSceneWorld(NewObject<DWorld>(), RendererModule->CreateScene(), Generation);
+				auto* World = NewObject<DWorld>();
+				ASSERT_TRUE(World->InitWorld({.Renderer = RendererModule}));
+				PublishWorld(World, Generation);
 			}
 		};
 		FViewportEngine Engine(Renderer);

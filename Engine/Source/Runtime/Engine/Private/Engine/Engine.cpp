@@ -209,7 +209,6 @@ namespace Durin
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.RendererInitialization");
 			RendererModule = &FModuleManager::LoadModuleChecked<IRendererModule>("Renderer");
-			MainScene = RendererModule->CreateScene();
 			if (MainSceneViewport)
 				MainSceneViewport->InitializeViewState(RendererModule);
 			for (const std::shared_ptr<FSceneViewport>& Viewport : AuxiliarySceneViewports)
@@ -289,7 +288,7 @@ namespace Durin
 			DWorld* World;
 			~FUnpublishedWorld() { if (World) { World->CleanupWorld(); MarkObjectHierarchyAsGarbage(World); } }
 		} Unpublished{World};
-		if (!World->InitWorld({.Type = GetInitialWorldType(), .Scene = MainScene.get()}) || !SetWorld(World))
+		if (!World->InitWorld({.Type = GetInitialWorldType(), .Renderer = RendererModule}) || !SetWorld(World))
 			return std::unexpected("World retired during initialization.");
 		Unpublished.World = nullptr;
 		return {};
@@ -303,11 +302,6 @@ namespace Durin
 		AuxiliarySceneViewports.clear();
 		MainSceneViewport.reset();
 		SetWorld(nullptr);
-		if (MainScene != nullptr)
-		{
-			MainScene->Release();
-			MainScene.reset();
-		}
 		DMaterial::ShutdownDefaultMaterials();
 		if (GRenderingThread)
 		{
@@ -420,7 +414,7 @@ namespace Durin
 		auto SubmitViewport = [this](const std::shared_ptr<FSceneViewport>& Viewport, bool bMain) {
 			if (!Viewport || !RendererModule) return;
 			// A Game viewport has no scene while loading, or after a failed handoff.
-			if (!Viewport->GetRenderScene() && (!MainScene || (MapChange && MapChange->Phase != EMapChangePhase::Preflight))) return;
+			if (!Viewport->GetRenderScene() && (!GetMainScene() || (MapChange && MapChange->Phase != EMapChangePhase::Preflight))) return;
 			const bool Window = Viewport->IsWindowBacked();
 			if (Window && !bMain) return;
 			if (!Window && !Viewport->ConsumeDisplayRequest()) return;
@@ -433,7 +427,7 @@ namespace Durin
 			const uint32 Width = Window ? FMath::Max(8, FMath::CeilToInt(Size.x)) : Texture->GetSizeX();
 			const uint32 Height = Window ? FMath::Max(8, FMath::CeilToInt(Size.y)) : Texture->GetSizeY();
 			FSceneViewFamily Family;
-			Family.Scene = Viewport->GetRenderScene() ? Viewport->GetRenderScene() : MainScene.get();
+			Family.Scene = Viewport->GetRenderScene() ? Viewport->GetRenderScene() : GetMainScene();
 			if (!BuildViewportViews(Viewport.get(), Width, Height, bMain, Family)) return;
 			Family.bPresentOutput = Window;
 			if (bMain && !Window) Family.RenderTarget = Texture;
@@ -521,17 +515,14 @@ namespace Durin
 			Previous->CleanupWorld();
 			SetWorld(nullptr);
 		}
-		if (MainScene) { MainScene->Release(); MainScene.reset(); }
 	}
 
-	auto DEngine::AdoptSceneWorld(DWorld* World, FScenePtr Scene, uint64 Generation) -> void
+	auto DEngine::PublishWorld(DWorld* World, uint64 Generation) -> void
 	{
 		CheckGameThread();
-		check(World && Scene && !bShutdownRequested);
+		check(World && !bShutdownRequested);
 		requiref(BindWorld(*World, World->GetWorldType()), "Cannot adopt a foreign or retired World.");
 		if (MainWorld.Get() != World) ReleaseSceneWorld();
-		else if (MainScene) MainScene->Release();
-		MainScene = std::move(Scene);
 		SceneGeneration = Generation;
 		if (MainSceneViewport)
 		{
@@ -540,6 +531,11 @@ namespace Durin
 		for (const auto& Viewport : AuxiliarySceneViewports) if (Viewport) Viewport->SetSceneGeneration(Generation);
 		SetWorld(World);
 	}
+	auto DEngine::GetMainScene() const -> FSceneInterface*
+	{
+		return MainWorld ? MainWorld->GetRenderScene() : nullptr;
+	}
+
 	auto DEngine::SetWorld(DWorld* InWorld) -> bool
 	{
 		if (InWorld && !BindWorld(*InWorld, InWorld->GetWorldType())) return false;
@@ -551,9 +547,7 @@ namespace Durin
 		for (const std::shared_ptr<FSceneViewport>& Viewport : AuxiliarySceneViewports)
 			if (Viewport)
 				Viewport->RequestHistoryReset();
-		if (MainWorld) MainWorld->SetRenderScene(nullptr);
 		MainWorld = InWorld;
-		if (MainWorld) MainWorld->SetRenderScene(MainScene.get());
 		return true;
 	}
 

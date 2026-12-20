@@ -234,8 +234,8 @@ pending-kill objects to release their registrations.
 
 Demand reversal during registration or gameplay routing starts cleanup
 without publishing shown or hidden. Renewed demand during removal finishes
-the reverse pass before a new attachment. Pending removals complete before
-scene replacement. EndPlay also unwinds partial additions. Required startup,
+the reverse pass before a new attachment. EndPlay drains removals and unwinds
+partial additions. Required startup,
 root and editor operations, fault cleanup and mandatory teardown can drain
 work without the ordinary limit.
 
@@ -375,9 +375,8 @@ retains the active World and separate owners retain inactive Worlds.
 
 `InitWorld()` binds the role and host before subsystem callbacks. A callback
 can find the context while another World is still current. `SetWorld()`
-selects the current World and binds it first if necessary. Ordinary Game
-travel selects its destination before initialization. Editor map preparation
-and PIE initialization can run before selection. An independent World can
+selects the current World and binds it first if necessary. Game travel, editor map preparation and PIE initialize the
+destination before selection. An independent World can
 initialize without a host. See [World subsystems](WorldSubsystems.md#initialization-and-shutdown).
 
 A foreign engine Outer, another live host, a closing World or a closing
@@ -386,7 +385,12 @@ unchanged. Selecting null clears the current selection even at shutdown.
 Switching away preserves the context until World cleanup, including while
 the editor World is suspended for play. Cleanup removes the context after
 service deinitialization. A failed initialization unwinds before propagating
-an exception. The owner releases scene resources and any failed selection.
+an exception. The World releases its scene during cleanup.
+
+Each rendered World owns one scene. The editor and PIE Worlds have
+distinct scenes even while the editor level is suspended. Selection changes
+the result of `DEngine::GetMainScene()` without moving components between
+scenes. Map publication also advances the viewport generation.
 
 `DEditorEngine::GetEditorWorldContext()` requires an initialized editor World;
 `GetPIEWorldContext()` returns null outside PIE. Context roles do not change the
@@ -440,8 +444,8 @@ by [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 
 ## World Operation Boundaries
 
-World initialization, BeginPlay, Tick, EndPlay, Level changes, player restart,
-render-scene changes, and shutdown execute on the Game Thread in explicit
+World initialization, BeginPlay, Tick, EndPlay, Level changes, player restart
+and shutdown execute on the Game Thread in explicit
 non-reentrant phases. Public entry points reject incompatible synchronous
 operations. Private implementations compose the steps of suspension and
 shutdown without reopening public admission. Play state describes gameplay;
@@ -463,8 +467,7 @@ The owner chooses the exit path.
 Ordinary travel closes admission, ends play with `LevelTransition`, cleans
 up and deselects the old World. EndPlay alone never upgrades a closed
 World to pending cleanup. A callback that needs cleanup at the boundary
-calls `CleanupWorld()`. The owner must retain the World and scene through
-that boundary. Engine shutdown closes admission and retires registered
+calls `CleanupWorld()`. The host retains the World through that boundary. Engine shutdown closes admission and retires registered
 Worlds in the host exit sequence. An unpublished World whose host closes
 during initialization cleans up at the end of initialization.
 

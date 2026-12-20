@@ -4,7 +4,6 @@
 
 #include "DurinEdAPI.h"
 #include "DObject/ObjectPtr.h"
-#include "SceneOwnership.h"
 #include "RHIFeatureLevel.h"
 
 namespace Durin
@@ -16,7 +15,7 @@ namespace Durin
 
 namespace Durin
 {
-	// Owns an editor-only renderer scene and the ordinary preview world that feeds it.
+	// Owns a preview World with its own renderer scene.
 	class FPreviewScene
 	{
 	public:
@@ -26,9 +25,9 @@ namespace Durin
 		FPreviewScene(const FPreviewScene&) = delete;
 		FPreviewScene& operator=(const FPreviewScene&) = delete;
 
-		auto IsAvailable() const -> bool { return Error.empty() && RenderScene != nullptr && World != nullptr; }
+		auto IsAvailable() const -> bool { return Error.empty() && GetRenderScene() != nullptr; }
 		auto GetDiagnostic() const -> const std::string& { return Error; }
-		auto GetRenderScene() const -> FSceneInterface* { return RenderScene.get(); }
+		DURINED_API auto GetRenderScene() const -> FSceneInterface*;
 		auto GetWorld() const -> DWorld* { return World.Get(); }
 		auto GetLevel() const -> DLevel* { return Level.Get(); }
 
@@ -38,7 +37,6 @@ namespace Durin
 
 	private:
 		auto ReleaseResources() -> void;
-		FScenePtr RenderScene;
 		TObjectPtr<DWorld> World;
 		TObjectPtr<DLevel> Level;
 		std::string Error;

@@ -6,7 +6,6 @@
 #include "DObject/ObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Input/GameInputState.h"
-#include "SceneOwnership.h"
 #include "Engine/World.h"
 #include "Engine/EngineSubsystem.h"
 #include "Engine/HostStartup.h"
@@ -119,7 +118,7 @@ namespace Durin
 		auto IsShutdownRequested() const -> bool { return bShutdownRequested; }
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 
-		auto GetMainScene() const -> FSceneInterface* { return MainScene.get(); }
+		ENGINE_API auto GetMainScene() const -> FSceneInterface*;
 		auto GetMainSceneViewport() const -> const std::shared_ptr<FSceneViewport>& { return MainSceneViewport; }
 		auto GetRendererModule() const -> IRendererModule* { return RendererModule; }
 		ENGINE_API auto GetActiveCameraComponent() const -> DCameraComponent*;
@@ -133,7 +132,7 @@ namespace Durin
 
 	protected:
 		ENGINE_API auto BuildWorldSceneView(const DWorld& World, uint32 Width, uint32 Height) const -> FSceneView;
-		ENGINE_API virtual auto AdoptSceneWorld(DWorld* World, FScenePtr Scene, uint64 Generation) -> void;
+		ENGINE_API virtual auto PublishWorld(DWorld* World, uint64 Generation) -> void;
 		// Both hosts load Providers first. EngineReady must finish before the content scan.
 		ENGINE_API auto InitializeProject() -> std::expected<void, std::string>;
 		ENGINE_API virtual auto RequestSubsystemDeinitialization() -> void;
@@ -172,7 +171,6 @@ namespace Durin
 		virtual auto HandleGameInputMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button) -> bool { return false; }
 
 		IRendererModule* RendererModule = nullptr;
-		FScenePtr MainScene;
 		std::shared_ptr<FSceneViewport> MainSceneViewport;
 		std::vector<std::shared_ptr<FSceneViewport>> AuxiliarySceneViewports;
 		std::unique_ptr<FRenderCommandFence> DestroyFence;

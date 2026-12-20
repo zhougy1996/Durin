@@ -37,7 +37,6 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
-	Durin::FScene* Scene = Engine.CreateTestScene();
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 
 	Durin::AssetForge::Builtins::FTextureCubeImportValidation Validation = Durin::AssetForge::Builtins::ValidateTextureCubeFaces(
@@ -139,18 +138,16 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	EXPECT_FLOAT_EQ(Intensity, 2.5f);
 	EXPECT_EQ(LoadedComponent->GetWorldRotation(), Transform.Rotation);
 
-	EXPECT_TRUE(World->InitWorld());
-	World->SetRenderScene(Scene);
+	Durin::FRendererModule Renderer;
+	EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_TRUE(LoadedComponent->IsRegistered());
 
 
 	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	World->SetRenderScene(nullptr);
 	Durin::FlushRenderingCommands();
 	World->CleanupWorld();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Engine.ResetTestScene();
 	EngineEnv.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(
 		LevelPath,
@@ -169,7 +166,6 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
-	Durin::FScene* Scene = Engine.CreateTestScene();
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 
 	const std::filesystem::path Panorama = std::filesystem::path(DURIN_TEST_DATA_DIR) /
@@ -259,17 +255,15 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	ASSERT_TRUE(LoadedCube->FinishCachePlatformData());
 	EXPECT_EQ(LoadedCube->GetPixelFormat(), Durin::EPixelFormat::BC1_UNORM_SRGB);
 
-	EXPECT_TRUE(World->InitWorld());
-	World->SetRenderScene(Scene);
+	Durin::FRendererModule Renderer;
+	EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_TRUE(LoadedActor->GetStaticMeshComponent()->IsRegistered());
 
 	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	World->SetRenderScene(nullptr);
 	Durin::FlushRenderingCommands();
 	World->CleanupWorld();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Engine.ResetTestScene();
 	EngineEnv.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LevelPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));

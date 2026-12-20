@@ -126,6 +126,7 @@ namespace Durin
 		}
 		auto operator*() const -> FScene& { return *Get(); }
 		auto operator->() const -> FScene* { return Get(); }
+		auto TakeScene() -> FScenePtr { return std::move(Scene); }
 		auto Reset() -> void
 		{
 			FSceneInterfaceTestAccess::ReleaseScene(Scene);

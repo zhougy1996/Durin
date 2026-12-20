@@ -605,14 +605,4 @@ namespace Durin
 		States.clear();
 	}
 
-	auto DMaterialParameterCollectionSubsystem::OnRenderSceneChanged(
-		FSceneInterface* Previous, FSceneInterface* Current) noexcept -> void
-	{
-		for (const auto& [Id, State] : States)
-		{
-			if (Previous) Previous->RemoveMaterialParameterCollection(Id);
-			if (Current && State.Snapshot)
-				Current->UpdateMaterialParameterCollection(State.Snapshot);
-		}
-	}
 }

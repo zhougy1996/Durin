@@ -10,7 +10,6 @@
 
 namespace Durin
 {
-	class FSceneInterface;
 	class FRHICommandListImmediate;
 	struct FRHIUniformBufferRange;
 
@@ -192,8 +191,6 @@ namespace Durin
 		auto GetCounters() const -> FMaterialParameterCollectionCounters { return Counters; }
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API auto Deinitialize() noexcept -> void override;
-		ENGINE_API auto OnRenderSceneChanged(FSceneInterface* Previous,
-			FSceneInterface* Current) noexcept -> void override;
 
 	private:
 		struct FState

@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -384,15 +385,14 @@ TEST_F(FCookedMeshLoadManagerTests, PublicationRefreshesConsumersOnceAfterRender
 		~FWorldCleanup()
 		{
 			World->CleanupWorld();
-			World->SetRenderScene(nullptr);
 			auto* Retired = World.Get();
 			World.Reset();
 			MarkObjectHierarchyAsGarbage(Retired);
 		}
 	} Cleanup{World};
-	World->InitWorld();
+	FWorldSceneTestRenderer Renderer(Scene);
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	ASSERT_TRUE(World->ActivatePersistentLevel());
-	World->SetRenderScene(&Scene);
 	const std::vector<FVector3> Positions{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
 	const std::vector<uint32> Indices{0, 1, 2};
 	FPhysicsCollisionPayloadData Collision;

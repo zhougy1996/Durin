@@ -170,8 +170,7 @@ EndPlay and terminal teardown still clear them.
 Reversible removal preserves component identity, Tick enablement and Tick group. Undo restores membership and uses normal Level activation to register the same component again.
 
 `FComponentReregisterContext` temporarily unregisters a component and restores
-registration when its scope ends. Ordinary World render-scene replacement and
-`ReregisterComponent` use it. It preserves initialization, Play, Tick settings and
+registration when its scope ends. `ReregisterComponent` uses this scope. It preserves initialization, Play, Tick settings and
 bound timers, while preserving explicit Tick configuration edits inside the scope.
 It does not rerun creation/initialization/BeginPlay just to rebuild
 resources. A nested context on an already-unregistered component is a no-op.
@@ -183,9 +182,7 @@ GC and must not execute it; borrowed object use finishes before the host collect
 `FScopedSuspendRerunConstructionScripts` coalesces requests until its outer scope
 ends. Durin scopes one Actor and supports native runtime callers, whereas UE's
 editor helper suspends globally. This adaptation lets each Actor's historical
-completion consume its own cache before other Actor completions finish. World
-scene replacement uses the same scope around resource changes and resumes after
-the World operation gate settles. Exception unwinding discards the pending rerun
+completion consume its own cache before other Actor completions finish. Exception unwinding discards the pending rerun
 rather than constructing from partial inputs. Historical completion holds it through full-object notifications and consumes those requests
 without scheduling a second reconstruction. The remaining guards describe active
 construction/callback work; no transaction-only replay/completion booleans remain.

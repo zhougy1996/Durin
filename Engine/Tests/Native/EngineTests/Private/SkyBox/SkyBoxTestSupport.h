@@ -44,15 +44,6 @@ namespace
 		{
 		}
 
-		auto CreateTestScene() -> Durin::FScene*
-		{
-			Durin::FRendererModule SceneFactory;
-			MainScene = SceneFactory.CreateScene();
-			auto* Result = static_cast<Durin::FScene*>(MainScene.get());
-			return Result;
-		}
-
-		auto ResetTestScene() -> void { Durin::FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
 	};
 
 	auto GetSkyBoxConventionFaces() -> std::array<std::string, Durin::TextureCubeFaceCount>

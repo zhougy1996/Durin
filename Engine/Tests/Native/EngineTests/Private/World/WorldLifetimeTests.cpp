@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
 #include "DObject/DObjectArray.h"
 #include "EngineTestEnvironment.h"
@@ -16,6 +17,7 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "ComponentPSOPrecacheTestSupport.h"
 #include "Engine/MapChange.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Actors/GameMode.h"
 #include "Actors/PlayerStart.h"
 #include "Modules/ModuleManager.h"
@@ -60,7 +62,8 @@ namespace
 		explicit FWorldSceneLifecycleTestScene(int* InDestructions = nullptr) : Destructions(InDestructions) {}
 		~FWorldSceneLifecycleTestScene() override { if (Destructions) ++*Destructions; }
 		int* Destructions;
-		auto Release() -> void override {}
+		int Releases = 0;
+		auto Release() -> void override { EXPECT_EQ(GetWorld(), nullptr); ++Releases; }
 		auto UpdatePrimitiveCustomData(Durin::FPrimitiveComponentId, Durin::FPrimitiveCustomData) -> void override {}
 		std::vector<Durin::FInstanceUpdateChangeSet> InstanceUpdates;
 		auto UpdatePrimitiveInstances(Durin::FPrimitiveComponentId, Durin::FInstanceUpdateChangeSet Changes) -> void override
@@ -125,15 +128,13 @@ namespace
 		{
 		}
 
+		std::shared_ptr<const Durin::FMaterialParameterCollectionSnapshot> Collection;
 		auto UpdateMaterialParameterCollection(
-			std::shared_ptr<const Durin::FMaterialParameterCollectionSnapshot>)
-			-> void override
+			std::shared_ptr<const Durin::FMaterialParameterCollectionSnapshot> Snapshot) -> void override
 		{
+			Collection = std::move(Snapshot);
 		}
-
-		auto RemoveMaterialParameterCollection(Durin::FGuid) -> void override
-		{
-		}
+		auto RemoveMaterialParameterCollection(Durin::FGuid) -> void override { Collection.reset(); }
 
 		auto UpdateSplineMeshDynamicData(
 			Durin::FPrimitiveComponentId,
@@ -198,22 +199,44 @@ TEST(FWorldTests, DestroyingWorldCascadesToActorsAndComponents)
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(ComponentKey), nullptr);
 }
 
-TEST(FWorldTests, DetachingRenderSceneUnregistersPendingKillComponents)
+TEST(FWorldTests, WorldRejectsMissingAndAlreadyOwnedScenesAndReleasesOnce)
 {
-	Durin::DWorld* World = CreateWorld();
+	using namespace Durin;
+	FWorldSceneLifecycleTestScene Scene;
+	FWorldSceneTestRenderer Factory(Scene), Duplicate(Scene);
+	auto* Owner = CreateWorld(nullptr, EWorldType::Game, &Factory);
+	auto* Rejected = NewObject<DWorld>();
+	auto* Missing = NewObject<DWorld>();
+	EXPECT_FALSE(Rejected->InitWorld({.Renderer = &Duplicate}));
+	EXPECT_FALSE(Missing->InitWorld({.Renderer = &Factory}));
+	EXPECT_EQ(Scene.GetWorld(), Owner);
+	EXPECT_EQ(Owner->GetRenderScene(), &Scene);
+	EXPECT_EQ(Scene.Releases, 0);
+	Owner->CleanupWorld();
+	Owner->CleanupWorld();
+	EXPECT_EQ(Owner->GetRenderScene(), nullptr);
+	EXPECT_EQ(Scene.GetWorld(), nullptr);
+	for (auto* World : {Owner, Rejected, Missing}) MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(Scene.Releases, 1);
+}
+
+TEST(FWorldTests, CleaningWorldUnregistersPendingKillComponents)
+{
+	FWorldSceneLifecycleTestScene Scene;
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	Durin::AStaticMeshActor* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("Mesh");
 	ASSERT_NE(Mesh, nullptr);
 	Durin::DStaticMeshComponent* Component = Mesh->GetStaticMeshComponent();
 	ASSERT_NE(Component, nullptr);
 
-	FWorldSceneLifecycleTestScene Scene;
-	World->SetRenderScene(&Scene);
 	ASSERT_TRUE(Component->IsRegistered());
 	ASSERT_EQ(World->GetRenderScene(), &Scene);
 	Scene.RemovePrimitiveCount = 0;
 
 	Durin::MarkObjectHierarchyAsGarbage(World);
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 
 	EXPECT_FALSE(Component->IsRegistered());
 	EXPECT_EQ(World->GetRenderScene(), nullptr);
@@ -257,14 +280,14 @@ TEST(FWorldTests, PersistentLevelSurvivesSuspensionWithoutSceneMembership)
 
 TEST(FWorldTests, DetachingPendingKillLevelUnregistersComponents)
 {
-	Durin::DWorld* World = CreateWorld();
+	FWorldSceneLifecycleTestScene Scene;
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	Durin::AStaticMeshActor* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("Mesh");
 	ASSERT_NE(Mesh, nullptr);
 	Durin::DStaticMeshComponent* Component = Mesh->GetStaticMeshComponent();
 	ASSERT_NE(Component, nullptr);
 
-	FWorldSceneLifecycleTestScene Scene;
-	World->SetRenderScene(&Scene);
 	Scene.RemovePrimitiveCount = 0;
 
 	Durin::MarkObjectHierarchyAsGarbage(World->GetCurrentLevel());
@@ -272,16 +295,16 @@ TEST(FWorldTests, DetachingPendingKillLevelUnregistersComponents)
 
 	EXPECT_FALSE(Component->IsRegistered());
 	EXPECT_EQ(Scene.RemovePrimitiveCount, 1u);
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FWorldTests, LightComponentRebuildsAndRetiresExactProxyTokens)
 {
-	Durin::DWorld* World = CreateWorld();
 	FWorldSceneLifecycleTestScene Scene;
-	World->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("LifecycleLight");
 	ASSERT_NE(Light, nullptr);
 	auto* Component = Light->GetLightComponent();
@@ -309,7 +332,7 @@ TEST(FWorldTests, LightComponentRebuildsAndRetiresExactProxyTokens)
 	EXPECT_EQ(Scene.LastRemovedLight, VisibleToken);
 	EXPECT_TRUE(Scene.Lights.empty());
 
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -319,9 +342,9 @@ TEST(FWorldTests, ComponentReparentUndoRedoRestoresHierarchyTransformsAndLightPu
 	for (const auto Rule : {Durin::EAttachmentTransformRule::KeepRelative, Durin::EAttachmentTransformRule::KeepWorld,
 		Durin::EAttachmentTransformRule::SnapToTarget})
 	{
-		auto* World = CreateWorld(nullptr, Durin::EWorldType::Editor);
 		FWorldSceneLifecycleTestScene Scene;
-		World->SetRenderScene(&Scene);
+		Durin::FWorldSceneTestRenderer Factory(Scene);
+		auto* World = CreateWorld(nullptr, Durin::EWorldType::Editor, &Factory);
 		auto* First = World->SpawnActor<Durin::AStaticMeshActor>("FirstParent")->GetRootComponent();
 		auto* Second = World->SpawnActor<Durin::AStaticMeshActor>("SecondParent")->GetRootComponent();
 		auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("AttachedLight");
@@ -369,7 +392,7 @@ TEST(FWorldTests, ComponentReparentUndoRedoRestoresHierarchyTransformsAndLightPu
 		ASSERT_TRUE(Transactions->Undo());
 		ExpectAttachment(First, Second, 42.0);
 		Transactions->Reset();
-		World->SetRenderScene(nullptr);
+		World->CleanupWorld();
 		Durin::MarkObjectHierarchyAsGarbage(World);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
@@ -495,9 +518,9 @@ TEST(FWorldTests, UnregisteredComponentAttachmentUndoRedoRestoresRotationAndScal
 
 TEST(FWorldTests, RawHiddenAssignmentHasNoComponentSideEffects)
 {
-	Durin::DWorld* World = CreateWorld();
 	FWorldSceneLifecycleTestScene Scene;
-	World->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("RawHiddenLight");
 	ASSERT_TRUE(Scene.Lights.contains(Light->GetLightComponent()));
 	Light->SetHidden(true);
@@ -510,7 +533,7 @@ TEST(FWorldTests, RawHiddenAssignmentHasNoComponentSideEffects)
 	const uint32 Added = Scene.AddLightCount;
 	Light->SetActorHiddenInGame(false);
 	EXPECT_EQ(Scene.AddLightCount, Added);
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -519,9 +542,9 @@ TEST(FWorldTests, ActorVisibilityUndoRedoSynchronizesComponentSceneState)
 {
 	for (const bool bInitiallyHidden : {false, true})
 	{
-		Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Editor);
 		FWorldSceneLifecycleTestScene Scene;
-		World->SetRenderScene(&Scene);
+		Durin::FWorldSceneTestRenderer Factory(Scene);
+		Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Editor, &Factory);
 		auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("VisibilityLight");
 		auto* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("VisibilityMesh");
 		// Actor visibility must not overwrite the component's independent visibility.
@@ -550,7 +573,7 @@ TEST(FWorldTests, ActorVisibilityUndoRedoSynchronizesComponentSceneState)
 		ASSERT_TRUE(Transactions->Undo());
 		ExpectVisibility(bInitiallyHidden);
 		Transactions->Reset();
-		World->SetRenderScene(nullptr);
+		World->CleanupWorld();
 		Durin::MarkObjectHierarchyAsGarbage(World);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
@@ -558,9 +581,9 @@ TEST(FWorldTests, ActorVisibilityUndoRedoSynchronizesComponentSceneState)
 
 TEST(FWorldTests, ReflectedActorVisibilitySynchronizesInteractiveCancelAndHistory)
 {
-	Durin::DWorld* World = CreateWorld();
 	FWorldSceneLifecycleTestScene Scene;
-	World->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("ReflectedVisibilityLight");
 	auto* Hidden = Light->GetClass()->FindPropertyByName("bHidden");
 	ASSERT_NE(Hidden, nullptr);
@@ -590,17 +613,17 @@ TEST(FWorldTests, ReflectedActorVisibilitySynchronizesInteractiveCancelAndHistor
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_TRUE(Scene.Lights.empty());
 	Transactions->Reset();
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnSceneDetach)
+TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 {
 	using namespace Durin;
 	FWorldSceneLifecycleTestScene Scene;
-	auto* World = CreateWorld();
-	World->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	auto* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	auto* Actor = World->SpawnActor<AStaticMeshActor>("InstanceOwner");
 	auto* ISM = Cast<DInstancedStaticMeshComponent>(
 		Actor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass(), "Instances"));
@@ -644,7 +667,7 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnSceneDetach)
 	Scene.InstanceUpdates.clear();
 
 	ASSERT_TRUE(ISM->SetInstanceCustomData(99, 0, std::array{4.f}));
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 	Scene.SendAllEndOfFrameUpdates();
@@ -653,9 +676,9 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnSceneDetach)
 
 TEST(FWorldTests, ComponentIdsRemainStableAcrossRenderStateAndRegistrationChanges)
 {
-	Durin::DWorld* World = CreateWorld();
 	FWorldSceneLifecycleTestScene Scene;
-	World->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	Durin::DWorld* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Factory);
 	auto* Mesh = World->SpawnActor<Durin::AStaticMeshActor>("IdentityMesh")->GetStaticMeshComponent();
 	auto* Light = World->SpawnActor<Durin::ADirectionalLightActor>("IdentityLight")->GetLightComponent();
 	const auto PrimitiveId = Mesh->GetPrimitiveComponentId();
@@ -680,7 +703,7 @@ TEST(FWorldTests, ComponentIdsRemainStableAcrossRenderStateAndRegistrationChange
 	auto* OtherLight = World->SpawnActor<Durin::ADirectionalLightActor>("OtherLight")->GetLightComponent();
 	EXPECT_NE(OtherMesh->GetPrimitiveComponentId(), PrimitiveId);
 	EXPECT_NE(OtherLight->GetLightComponentId(), LightId);
-	World->SetRenderScene(nullptr);
+	World->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -762,6 +785,18 @@ namespace
 	};
 }
 
+TEST(FWorldTests, PreviewConstructionUnwindsWhenSceneCreationThrows)
+{
+	FPreviewLifecycleRenderer Renderer;
+	FPreviewLifecycleEngine Engine(Renderer);
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
+	Renderer.BeforeCreateScene = [] { throw std::runtime_error("Preview creation failed"); };
+	EXPECT_THROW(Durin::FPreviewScene Preview("ThrowingPreview"), std::runtime_error);
+	Renderer.BeforeCreateScene = {};
+	Durin::FPreviewScene Retry("ThrowingPreview");
+	EXPECT_TRUE(Retry.IsAvailable());
+}
+
 TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 {
 	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
@@ -782,6 +817,7 @@ TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 		{
 			EXPECT_EQ(Preview.GetWorld()->GetWorldType(), Durin::EWorldType::EditorPreview);
 			EXPECT_TRUE(Preview.GetWorld()->AreSubsystemsInitialized());
+			EXPECT_EQ(Preview.GetWorld()->GetRenderScene()->GetWorld(), Preview.GetWorld());
 			EXPECT_FALSE(Preview.GetWorld()->HasBegunPlay());
 			auto* Debug = Preview.GetWorld()->GetSubsystem<Durin::DCollisionDebugSubsystem>();
 			EXPECT_NE(Debug, nullptr);
@@ -809,26 +845,70 @@ TEST(FWorldTests, ActorModifyRecordsTheNativeRootTransform)
 	Transactions->Reset(); MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTests, SceneReplacementPreservesPlayingComponentLifecycleAndBoundTimers)
+TEST(FWorldTests, EditorAndPlayPublishTheSameCollectionToSeparateScenes)
 {
-	auto* World = CreateWorld(); FWorldSceneLifecycleTestScene First, Second;
-	World->SetRenderScene(&First);
+	using namespace Durin;
+	FWorldSubsystemRegistration Registration({.Type = DMaterialParameterCollectionSubsystem::StaticClass()});
+	FPreviewLifecycleRenderer Renderer;
+	auto* Editor = CreateWorld(nullptr, EWorldType::Editor, &Renderer);
+	auto* Play = CreateWorld(nullptr, EWorldType::PIE, &Renderer);
+	auto* Collection = NewObject<DMaterialParameterCollection>();
+	const FMaterialParameterCollectionDeclaration Value{.Id = FGuid::NewGuid(), .Name = "Value", .DisplayName = "Value"};
+	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value}));
+	for (auto* World : {Editor, Play})
+	{
+		auto* State = World->GetSubsystem<DMaterialParameterCollectionSubsystem>();
+		ASSERT_NE(State, nullptr);
+		ASSERT_TRUE(State->SetValue(*Collection, Value.Name, FVector4(World == Editor ? 1.0 : 2.0, 0, 0, 0)));
+		EXPECT_EQ(static_cast<FWorldSceneLifecycleTestScene*>(World->GetRenderScene())->Collection, State->GetSnapshot(*Collection));
+	}
+	const auto EditorSnapshot = static_cast<FWorldSceneLifecycleTestScene*>(Editor->GetRenderScene())->Collection;
+	const auto PlaySnapshot = static_cast<FWorldSceneLifecycleTestScene*>(Play->GetRenderScene())->Collection;
+	ASSERT_TRUE(EditorSnapshot && PlaySnapshot);
+	EXPECT_NE(EditorSnapshot->Payload, PlaySnapshot->Payload);
+	Play->CleanupWorld();
+	EXPECT_EQ(static_cast<FWorldSceneLifecycleTestScene*>(Editor->GetRenderScene())->Collection, EditorSnapshot);
+	Editor->CleanupWorld();
+	MarkObjectHierarchyAsGarbage(Editor);
+	MarkObjectHierarchyAsGarbage(Play);
+	MarkObjectHierarchyAsGarbage(Collection);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldTests, ActiveWorldSelectionPreservesPlayingComponentLifecycleAndBoundTimers)
+{
+	FPreviewLifecycleRenderer Renderer;
+	FPreviewLifecycleEngine Engine(Renderer);
+	auto* World = CreateWorld(nullptr, Durin::EWorldType::Game, &Renderer);
+	auto* Other = CreateWorld(nullptr, Durin::EWorldType::PIE, &Renderer);
+	auto& First = *static_cast<FWorldSceneLifecycleTestScene*>(World->GetRenderScene());
+	auto& Second = *static_cast<FWorldSceneLifecycleTestScene*>(Other->GetRenderScene());
+	ASSERT_TRUE(Engine.SetWorld(World));
+	EXPECT_EQ(Engine.GetMainScene(), &First);
 	auto* Actor = World->SpawnActor<Durin::ADirectionalLightActor>("ReregisterLight");
 	auto* Component = Actor->GetLightComponent();
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	int Calls = 0;
 	const auto Timer = World->GetTimerManager().SetTimerForObjectNextTick(Component, [&](Durin::DObject&) { ++Calls; });
-	World->SetRenderScene(&Second);
+	ASSERT_TRUE(Engine.SetWorld(Other));
+	EXPECT_EQ(Engine.GetMainScene(), &Second);
+	EXPECT_EQ(First.GetWorld(), World);
+	EXPECT_EQ(Second.GetWorld(), Other);
 	EXPECT_TRUE(Component->IsRegistered());
 	EXPECT_TRUE(Component->HasBeenInitialized());
 	EXPECT_TRUE(Component->HasBegunPlay());
-	EXPECT_EQ(First.RemoveLightCount, 1u); EXPECT_EQ(Second.AddLightCount, 1u);
-	EXPECT_TRUE(First.Lights.empty()); EXPECT_EQ(Second.Lights.size(), 1u);
+	EXPECT_EQ(First.RemoveLightCount, 0u);
+	EXPECT_EQ(Second.AddLightCount, 0u);
+	EXPECT_EQ(First.Lights.size(), 1u);
 	EXPECT_TRUE(World->GetTimerManager().IsTimerActive(Timer));
 	World->Tick({.DeltaSeconds = 0.1f}); EXPECT_EQ(Calls, 1);
-	World->SetRenderScene(nullptr); EXPECT_TRUE(Second.Lights.empty());
-	World->EndPlay(); Durin::MarkObjectHierarchyAsGarbage(World); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Engine.SetWorld(nullptr);
+	Other->CleanupWorld();
+	Durin::MarkObjectHierarchyAsGarbage(Other);
+	World->CleanupWorld();
+	EXPECT_EQ(Renderer.DestroyedScenes, 2);
+	 Durin::MarkObjectHierarchyAsGarbage(World); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 namespace Durin
@@ -1135,11 +1215,15 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 
 	const int Released = Renderer.DestroyedScenes;
 	int Created = 0;
+	DWorld* Destination = nullptr;
 	Renderer.BeforeCreateScene = [&] {
 		++Created;
 		EXPECT_EQ(Host->GetWorld(), nullptr);
 		EXPECT_EQ(Host->GetMainScene(), nullptr);
-		EXPECT_TRUE(Host->GetWorldContexts().empty());
+		// The destination has a context during InitWorld, but is not active until publication.
+		ASSERT_EQ(Host->GetWorldContexts().size(), 1u);
+		Destination = Host->GetWorldContexts().front().World();
+		EXPECT_NE(Destination, nullptr);
 		EXPECT_EQ(Renderer.DestroyedScenes, Released + 1);
 	};
 	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr}));
@@ -1147,6 +1231,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	ASSERT_TRUE(Progress);
 	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
 	EXPECT_EQ(Created, 1);
+	EXPECT_EQ(Host->GetWorld(), Destination);
 	EXPECT_EQ(Renderer.DestroyedScenes, Released + 1);
 	Renderer.BeforeCreateScene = {};
 	EXPECT_TRUE(Host->GetWorld()->HasBegunPlay());
@@ -1982,8 +2067,8 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	Testing::FScopedMountRegistryFixture Mounts(Definitions);
 	ASSERT_TRUE(Mounts.IsValid());
 	FWorldSceneLifecycleTestScene Scene;
-	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE));
-	Host->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE, &Factory));
 	Host->CreateWorldPartition();
 	Host->MaxLevelStreamingWorkPerUpdate = 8;
 	ASSERT_NE(Host->SpawnActor<APlayerStart>(), nullptr);
@@ -2080,15 +2165,14 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 		EXPECT_EQ(Shown, 1);
 		EXPECT_EQ(Hidden, 1);
 	}
-	// A scene swap must finish unregistration even though the level left the query list.
+	// Unregistration continues after the level leaves the query list.
 	Step();
 	Controller->bEnableStreamingSource = false;
 	Step();
 	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingInvisible);
-	Host->SetRenderScene(nullptr);
+	for (int Frame = 0; Frame < 64 && Cell->GetCurrentState() != EState::Unloaded; ++Frame) Step();
 	EXPECT_TRUE(Scene.Lights.empty());
 	EXPECT_EQ(Cell->GetCurrentState(), EState::Unloaded);
-	Host->SetRenderScene(&Scene);
 	Controller->bEnableStreamingSource = true;
 	for (int Frame = 0; Frame < 27; ++Frame) Step();
 	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
@@ -2127,8 +2211,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	ASSERT_TRUE(UnloadPackage(Path));
 
 	FWorldSceneLifecycleTestScene Scene;
-	TStrongObjectPtr<DWorld> Host(CreateWorld());
-	Host->SetRenderScene(&Scene);
+	Durin::FWorldSceneTestRenderer Factory(Scene);
+	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, Durin::EWorldType::Game, &Factory));
 	auto AddEntry = [&](FName Name, double X) {
 		auto* Entry = NewObject<DLevelStreaming>(Host.Get(), Name);
 		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path))));

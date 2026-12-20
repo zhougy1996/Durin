@@ -112,11 +112,6 @@ namespace Durin
 		if (auto* Active = Zone.Get()) Active->Invalidate();
 	}
 
-	auto DWaterSubsystem::OnRenderSceneChanged(FSceneInterface*, FSceneInterface*) noexcept -> void
-	{
-		ReleaseWaterData();
-		InvalidateZones();
-	}
 
 	auto DWaterSubsystem::Tick(float DeltaSeconds) noexcept -> void
 	{

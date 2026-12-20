@@ -240,8 +240,8 @@ providers retain mapped code under the module lifecycle contract while their
 classes and managed objects can still execute destructors.
 
 Each renderer lazily owns one native `FThumbnailPreviewScene`, released in
-`BeginDestroy`. Its `FPreviewScene` owns the preview world and render scene and
-keeps the world reachable through the existing preview-world lifetime contract.
+`BeginDestroy`. Its `FPreviewScene` keeps the preview World rooted. The World
+owns the render scene and releases it during cleanup.
 The thumbnail scene retains studio lighting and one lazily created actor.
 Material and StaticMesh draw states reuse that actor and its StaticMeshComponent,
 then clear the asset bindings after each submission attempt. They neither own nor destroy

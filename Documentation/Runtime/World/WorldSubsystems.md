@@ -58,8 +58,11 @@ Typed World lookup rejects Engine and Editor subsystem classes.
 
 Call `DWorld::InitWorld()` once before Level activation. Its
 `FWorldInitializationValues` supplies the role (Game by default), optional
-host and initial scene. A preselected travel World keeps its existing scene.
-Changing the render scene later does not recreate the collection.
+host, renderer and optional feature level. Without a renderer the World stays
+scene-free. With one, initialization creates a scene and sets both
+`DWorld::GetRenderScene()` and the game-thread `FSceneInterface::GetWorld()`
+before initializing subsystems. The binding lasts through deinitialization.
+Standalone renderer scenes have no World.
 
 Package-owned Worlds pass the host explicitly. Otherwise initialization uses
 the existing association or the direct Engine Outer. Hostless Worlds are valid.
@@ -67,7 +70,7 @@ The engine binds a weak context before service callbacks. The role is fixed
 at binding or independent initialization. Context visibility does not imply
 selection or service readiness.
 
-A false result signals rejected binding or retirement. Never activate a Level
+A false result signals rejected binding, scene creation failure or retirement. Never activate a Level
 after failure. Exceptions clean the World and propagate. Duplicate initialization
 and reentrant entry violate the one-shot contract. `AreSubsystemsInitialized()`
 reports collection state. World operation and shutdown gates still apply.
@@ -98,9 +101,11 @@ finishes normally unless a callback throws, with external admission closed.
 Host shutdown retires registered Worlds during host exit. An unpublished
 World cleans up at the initialization boundary if its host closes. External
 consumers validate World retirement and clear their own endpoints.
-`DWorld::BeginDestroy` is a fallback; runtime, editor, PIE, and preview hosts explicitly
-shut down before releasing owned scene resources. Suspending EditorWorld through
-`DEngine::SetWorld` during PIE is not retirement.
+Hosts call `CleanupWorld()` explicitly. After subsystem deinitialization the
+World clears the reverse link, calls `Release()` once and drops its scene
+handle. The renderer queues physical destruction behind pending commands.
+`DWorld::BeginDestroy` provides fallback cleanup. Selecting another World
+during PIE preserves the editor World's binding.
 World subsystem destruction does not shut down its World or wait for World
 finish-destroy readiness; the World owns service cleanup.
 

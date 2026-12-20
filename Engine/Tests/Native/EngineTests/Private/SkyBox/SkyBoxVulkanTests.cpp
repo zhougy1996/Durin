@@ -1450,21 +1450,17 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         ~FRestoreSampling() { SetRHIGPUTimingSamplingEnabled(Previous); }
     } RestoreSampling;
     EnqueueRenderCommand("BeginSkySetup",[](FRHICommandListImmediate& Cmd) { Cmd.GetExecutor().SubmitBeginFrame(); });
-    auto SceneOwner=Renderer.CreateScene();
-    auto& Scene=static_cast<FScene&>(*SceneOwner);
     auto* World=NewObject<DWorld>();
     AddToRoot(World);
-    EXPECT_TRUE(World->InitWorld());
-    World->SetRenderScene(&Scene);
+    EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+    auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
     EXPECT_TRUE(World->ActivatePersistentLevel());
     Durin::Testing::FSkyMeshFixture Sky;
     ASSERT_TRUE(Sky.Initialize(*World));
     auto* Light=World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
-    auto OtherSceneOwner=Renderer.CreateScene();
-    auto& OtherScene=static_cast<FScene&>(*OtherSceneOwner);
     auto* OtherWorld=NewObject<DWorld>();
-    AddToRoot(OtherWorld); EXPECT_TRUE(OtherWorld->InitWorld());
-    OtherWorld->SetRenderScene(&OtherScene);
+    AddToRoot(OtherWorld); EXPECT_TRUE(OtherWorld->InitWorld({.Renderer = &Renderer}));
+    auto& OtherScene = static_cast<FScene&>(*OtherWorld->GetRenderScene());
     EXPECT_TRUE(OtherWorld->ActivatePersistentLevel());
     Testing::FSkyMeshFixture OtherSky;
     ASSERT_TRUE(OtherSky.Initialize(*OtherWorld));
@@ -1790,16 +1786,13 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     EXPECT_FALSE(LastSceneLease.expired());
     // Detach the second world directly after admitting a manual refresh.
     OtherLight->Recapture(); Pump(false);
-    EXPECT_TRUE(OtherWorld->DeactivatePersistentLevel()); OtherWorld->SetRenderScene(nullptr);
+    EXPECT_TRUE(OtherWorld->DeactivatePersistentLevel());
     OtherWorld->CleanupWorld(); RemoveFromRoot(OtherWorld); MarkObjectHierarchyAsGarbage(OtherWorld);
-    FSceneInterfaceTestAccess::ReleaseScene(OtherSceneOwner);
     EXPECT_TRUE(World->DeactivatePersistentLevel());
-    World->SetRenderScene(nullptr);
     World->CleanupWorld();
     RemoveFromRoot(World);
     MarkObjectHierarchyAsGarbage(World);
     CollectGarbage(Durin::EObjectFlags::Standalone);
-    FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
     for (int Poll=0; Poll<150 && !LastSceneLease.expired(); ++Poll)
     {
         EnqueueRenderCommand("RetireWithoutScenes", [&](FRHICommandListImmediate& Cmd) {

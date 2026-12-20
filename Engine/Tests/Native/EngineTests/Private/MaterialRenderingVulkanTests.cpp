@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "EngineTestEnvironment.h"
 #include "Client/ViewportClient.h"
 #include "NativeDerivedDataCacheEnvironment.h"
@@ -3330,10 +3331,11 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
         std::array<TStrongObjectPtr<DMaterialInstance>,2> Instances{
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))};
-        FSceneTestOwner Scene;
+        FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
         TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
-        World->InitWorld(); World->SetRenderScene(&*Scene);
-        struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->DeactivatePersistentLevel(); World->SetRenderScene(nullptr); World->CleanupWorld(); } } WorldCleanup{World.Get()};
+        ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+        auto* Scene = static_cast<FScene*>(World->GetRenderScene());
+        struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->DeactivatePersistentLevel(); World->CleanupWorld(); } } WorldCleanup{World.Get()};
         ASSERT_TRUE(World->ActivatePersistentLevel());
         auto* SkyLight=World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
         SkyLight->SetEnabled(false); SkyLight->SetRefreshPolicy(false,60.f);
@@ -3744,17 +3746,16 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))
 		};
-		FSceneTestOwner Scene;
+		FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(), "SpecularWorld"));
-		World->InitWorld();
-		World->SetRenderScene(&*Scene);
+		ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+		auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 		struct FWorldCleanup
 		{
 			DWorld* World;
 			~FWorldCleanup()
 			{
 				World->DeactivatePersistentLevel();
-				World->SetRenderScene(nullptr);
 				World->CleanupWorld();
 			}
 		} WorldCleanup{World.Get()};

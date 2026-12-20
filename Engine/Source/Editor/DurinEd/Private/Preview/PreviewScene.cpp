@@ -21,13 +21,6 @@ namespace Durin
 			return;
 		}
 
-		RenderScene = FeatureLevel ? GEngine->GetRendererModule()->CreateScene(*FeatureLevel) : GEngine->GetRendererModule()->CreateScene();
-		if (RenderScene == nullptr)
-		{
-			Error = "The renderer could not create a preview scene.";
-			return;
-		}
-
 		const std::string BaseName = Name.IsNone() ? "PreviewScene" : Name.ToString();
 		const std::string WorldBase = BaseName + "World";
 		FName WorldName(WorldBase);
@@ -44,13 +37,18 @@ namespace Durin
 		AddToRoot(World.Get());
 		try
 		{
-			if (!World->InitWorld({.Type = EWorldType::EditorPreview, .Scene = RenderScene.get()}))
-				Error = "Preview World retired during initialization.";
+			if (!World->InitWorld({.Type = EWorldType::EditorPreview, .Renderer = GEngine->GetRendererModule(), .FeatureLevel = FeatureLevel}))
+				Error = "Preview World or scene initialization failed.";
+			else if (!World->ActivatePersistentLevel())
+				Error = "The preview level could not be attached to its world.";
 		}
 		catch (...) { ReleaseResources(); throw; }
-		if (Error.empty() && !World->ActivatePersistentLevel())
-			Error = "The preview level could not be attached to its world.";
-		if (!Error.empty()) World->CleanupWorld();
+		if (!Error.empty()) ReleaseResources();
+	}
+
+	auto FPreviewScene::GetRenderScene() const -> FSceneInterface*
+	{
+		return World ? World->GetRenderScene() : nullptr;
 	}
 
 	FPreviewScene::~FPreviewScene()
@@ -66,12 +64,6 @@ namespace Durin
 			World->CleanupWorld();
 		}
 		Level = nullptr;
-
-		if (RenderScene)
-		{
-			RenderScene->Release();
-			RenderScene.reset();
-		}
 
 		if (World)
 		{

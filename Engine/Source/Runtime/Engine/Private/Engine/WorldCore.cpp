@@ -10,8 +10,8 @@
 #include "Actors/PlayerController.h"
 #include "Components/ActorComponent.h"
 #include "Components/SkyLightComponent.h"
-#include "ComponentReregisterContext.h"
-#include "ScopedSuspendRerunConstructionScripts.h"
+#include "IRendererModule.h"
+#include "Rendering/SceneInterface.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
@@ -99,8 +99,24 @@ namespace Durin
 		else WorldType = Values.Type;
 
 		FOperationScope OperationScope(*this, EOperation::Initializing);
-		if (Values.Scene) RenderScene = Values.Scene;
-		try { Subsystems.Initialize(); }
+		try
+		{
+			if (Values.Renderer)
+			{
+				auto Scene = Values.FeatureLevel ? Values.Renderer->CreateScene(*Values.FeatureLevel)
+					: Values.Renderer->CreateScene();
+				if (!Scene || Scene->OwningWorld)
+				{
+					// A broken factory may return an endpoint already owned by another World.
+					Scene.release();
+					CleanupWorld();
+					return false;
+				}
+				Scene->OwningWorld = this;
+				RenderScene = std::move(Scene);
+			}
+			if (!IsShutdownRequested() && (!Host || !Host->IsShutdownRequested())) Subsystems.Initialize();
+		}
 		catch (...) { CleanupWorld(); throw; }
 		if (IsShutdownRequested() || (Host && Host->IsShutdownRequested()))
 		{
@@ -152,7 +168,12 @@ namespace Durin
 			LevelResidency.reset();
 			PackageWorldResidency.Reset();
 			Subsystems.Deinitialize();
-			RenderScene = nullptr;
+			if (RenderScene)
+			{
+				RenderScene->OwningWorld = nullptr;
+				RenderScene->Release();
+				RenderScene.reset();
+			}
 			if (auto* Engine = HostEngine.Get()) Engine->DestroyWorldContext(this);
 			Teardown = ETeardown::Cleaned;
 		}
@@ -429,35 +450,6 @@ namespace Durin
 		}
 		Work.reset();
 		return CanContinue();
-	}
-
-	auto DWorld::SetRenderScene(FSceneInterface* InRenderScene) -> void
-	{
-		if (RenderScene == InRenderScene) return;
-		if (Operation != EOperation::Idle || IsShutdownRequested()) return;
-		// Resume native/script callbacks only after the World operation gate settles.
-		std::vector<std::unique_ptr<FScopedSuspendRerunConstructionScripts>> Suspensions;
-		FOperationScope OperationScope(*this, EOperation::ChangingScene);
-		FinishPendingLevelRemovals();
-		std::vector<TObjectPtr<DActorComponent>> RegisteredComponents;
-		for (const auto& Level : Levels)
-		{
-			for (const TObjectPtr<AActor>& Actor : Level->GetActors())
-			{
-				if (!Actor) continue;
-				Suspensions.push_back(std::make_unique<FScopedSuspendRerunConstructionScripts>(*Actor));
-				for (const auto& Component : Actor->GetComponentsSnapshot())
-					if (Component && Component->IsRegistered()) RegisteredComponents.push_back(Component);
-			}
-		}
-		std::vector<std::unique_ptr<FComponentReregisterContext>> ReregisterContexts;
-		for (const auto& Component : RegisteredComponents)
-			ReregisterContexts.push_back(std::make_unique<FComponentReregisterContext>(Component.Get()));
-		FSceneInterface* PreviousScene = RenderScene;
-		RenderScene = InRenderScene;
-		Subsystems.RenderSceneChanged(PreviousScene, RenderScene);
-		for (const auto& Context : ReregisterContexts)
-			if (auto Result = Context->ReRegister(); !Result) throw std::runtime_error(Result.error());
 	}
 
 	auto DWorld::OnActorDestroyed(AActor* Actor) -> void

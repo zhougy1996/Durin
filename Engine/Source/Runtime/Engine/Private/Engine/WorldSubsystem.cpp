@@ -88,10 +88,4 @@ namespace Durin
 			else static_cast<DWorldSubsystem*>(Entries[Index].Object.Get())->OnLevelDetached(Level);
 		}
 	}
-	auto FWorldSubsystemCollection::RenderSceneChanged(
-		FSceneInterface* Previous, FSceneInterface* Current) -> void
-	{
-		for (auto& Entry : Entries)
-			static_cast<DWorldSubsystem*>(Entry.Object.Get())->OnRenderSceneChanged(Previous, Current);
-	}
 }

@@ -79,12 +79,6 @@ namespace Durin
 				: DEngine(FObjectInitializer::Get())
 			{
 			}
-			auto InstallScene(FScenePtr Scene) -> FScene*
-			{
-				MainScene = std::move(Scene);
-				return static_cast<FScene*>(MainScene.get());
-			}
-			auto ResetScene() -> void { FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
 		};
 
 		FViewRenderTelemetry GSceneCloudTelemetry;
@@ -298,10 +292,10 @@ namespace Durin
 			bPresentation ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless);
 		auto& Renderer = Rendering.GetRenderer();
 		FSceneCloudTestEngine Engine;
-		FScene* Scene = Engine.InstallScene(Renderer.CreateScene());
 		Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 		auto* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
-		EXPECT_TRUE(World->InitWorld());
+		EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+		auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 		ASSERT_TRUE(World->ActivatePersistentLevel());
 		Engine.SetWorld(World);
 		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
@@ -1902,7 +1896,7 @@ namespace Durin
 		Viewport = nullptr;
 		Component->UnregisterComponent();
 		Engine.SetWorld(nullptr);
-		Engine.ResetScene();
+		World->CleanupWorld();
 		EngineEnv.Reset();
 		RemoveFromRoot(LitMaterial);
 		RemoveFromRoot(UnlitMaterial);

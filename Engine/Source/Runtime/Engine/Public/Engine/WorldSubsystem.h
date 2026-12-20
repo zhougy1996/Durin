@@ -11,7 +11,6 @@ namespace Durin
 {
 	class DWorld;
 	class DLevel;
-	class FSceneInterface;
 	enum class EWorldType : uint8;
 
 	// Native per-World service. Workers capture detached data and consumer-owned cancellation state, never this object.
@@ -28,7 +27,6 @@ namespace Durin
 		virtual auto OnWorldEndPlay() noexcept -> void {}
 		virtual auto OnLevelAttached(DLevel&) noexcept -> void {}
 		virtual auto OnLevelDetached(DLevel&) noexcept -> void {}
-		virtual auto OnRenderSceneChanged(FSceneInterface*, FSceneInterface*) noexcept -> void {}
 	};
 
 	// Tick lifetime follows initialization, independently of the World's play lifetime.
@@ -73,7 +71,6 @@ namespace Durin
 		auto BeginPlay() -> void;
 		auto EndPlay() -> void;
 		auto LevelChanged(DLevel& Level, bool bAttached) -> void;
-		auto RenderSceneChanged(FSceneInterface* Previous, FSceneInterface* Current) -> void;
 		friend class DWorld;
 	};
 }

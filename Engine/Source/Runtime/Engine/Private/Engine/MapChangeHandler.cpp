@@ -270,18 +270,12 @@ namespace Durin
 		const auto Instance = DuplicateObject(GetMapAsset(), &Host, FName(std::format("TravelWorld{}", Id)));
 		if (!Instance) return Fail(ToString(Instance.error()));
 		TStrongObjectPtr<DWorld> World(*Instance);
-		auto Scene = Host.GetRendererModule()->CreateScene();
-		if (!Scene) return Fail("Destination scene creation failed.");
-		if (Host.IsShutdownRequested())
-		{
-			Scene->Release();
-			return Fail("Engine retired during travel.");
-		}
 		World->LevelResidency = std::move(Assets);
 		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
-		Host.AdoptSceneWorld(World.Get(), std::move(Scene), Id);
-		if (!World->InitWorld()) return Fail("World retired during initialization.");
+		if (!World->InitWorld({.Host = &Host, .Renderer = Host.GetRendererModule()}))
+			return Fail("Destination World or scene initialization failed.");
+		Host.PublishWorld(World.Get(), Id);
 		if (!World->ActivatePersistentLevel()) return Fail("Persistent level registration failed.");
 		SetPhase(EMapChangePhase::PreparingLevels);
 	}

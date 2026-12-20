@@ -180,7 +180,7 @@ namespace Durin
 		auto IsPlayMouseCaptured() const -> bool { return MouseCaptureState == EMouseCaptureState::Captured; }
 
 	protected:
-		DURINED_API auto AdoptSceneWorld(DWorld* World, FScenePtr Scene, uint64 Generation) -> void override;
+		DURINED_API auto PublishWorld(DWorld* World, uint64 Generation) -> void override;
 		DURINED_API auto HandleGameInputWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused) -> void override;
 		DURINED_API auto HandleGameInputWindowClose(const std::shared_ptr<FGenericWindow>& Window) -> void override;
 		DURINED_API auto HandleGameInputKeyDown(const std::shared_ptr<FGenericWindow>& Window, EKey Key, bool bRepeat) -> bool override;
@@ -203,6 +203,7 @@ namespace Durin
 		bool bLoadingEditorMap = false;
 		auto TeardownPlaySession() -> void;
 		auto RestoreEditorLevelsAfterPlay() -> void;
+		auto RetirePlayWorld(DWorld* World) -> void;
 		auto ReleaseRetiredPlaySessions(bool bReleaseAll = false) -> void;
 		auto SuspendPlayMouseCapture() -> void;
 		DURINED_API auto InitializePlayWindowViewportClient(

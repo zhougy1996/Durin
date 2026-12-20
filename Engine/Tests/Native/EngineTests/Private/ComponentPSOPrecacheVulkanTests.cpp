@@ -200,16 +200,16 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		auto RenderData = MakeRenderData();
 		FStaticMeshTestAccess::SetMaterialSlots(Mesh, std::move(Slots));
 		ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(RenderData)));
-		auto SceneOwner = Renderer.CreateScene(); auto& Scene = *static_cast<FScene*>(SceneOwner.get());
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 		struct FCleanup
 		{
-			DWorld* World; FScenePtr& Scene;
-			~FCleanup() { World->CleanupWorld(); World->SetRenderScene(nullptr); Scene->Release(); Scene.reset(); FlushRenderingCommands(); }
-		} Cleanup{World.Get(), SceneOwner};
-		ASSERT_TRUE(World->InitWorld());
+			DWorld* World;
+			~FCleanup() { World->CleanupWorld(); FlushRenderingCommands(); }
+		} Cleanup{World.Get()};
+		ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+		auto& Scene = *static_cast<FScene*>(World->GetRenderScene());
 		auto* Level = World->InitializePersistentLevel();
-		ASSERT_TRUE(World->ActivatePersistentLevel()); World->SetRenderScene(&Scene);
+		ASSERT_TRUE(World->ActivatePersistentLevel());
 		auto* Actor = Level->SpawnActor<AActor>(); ASSERT_NE(Actor, nullptr);
 		auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
 		ASSERT_NE(Component, nullptr); Component->SetStaticMesh(Mesh);

@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "NativeRenderingEnvironment.h"
 #include "CoreMinimal.h"
 #include "Tasks/TaskScheduler.h"
@@ -61,14 +62,14 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/WaterBodiesDemo.WaterBodiesDemo", LevelPath));
 	TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(LevelPath));
 	ASSERT_TRUE(World);
-	FSceneTestOwner Scene;
+	FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
 	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
-		World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
+		World->CleanupWorld(); FlushRenderingCommands();
 	});
-	World->InitWorld({.Type = EWorldType::Game});
+	ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(Level && World->ActivatePersistentLevel());
-	World->SetRenderScene(Scene.Get());
 	auto* Ocean = Cast<AOceanActor>(Level->FindActorByName("Ocean"));
 	auto* Lake = Cast<ALakeActor>(Level->FindActorByName("Lake"));
 	auto* River = Cast<ARiverActor>(Level->FindActorByName("River"));
@@ -207,7 +208,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 			{
 				FGeometryQualificationFrame Frame(Commands);
 				Renderer.BeginFrame_RenderThread(Commands);
-				FSceneViewFamily Family(Scene.Get(), View);
+				FSceneViewFamily Family(Scene, View);
 				const auto Start = std::chrono::steady_clock::now();
 				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
 				const auto Elapsed = std::chrono::steady_clock::now() - Start;

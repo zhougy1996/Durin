@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
 #include "Materials/MaterialUniformTestSupport.h"
 #include "AssetForgeBuiltinsEnvironment.h"
@@ -3715,25 +3716,26 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	const auto DefaultProgram = Material->GetGameThreadShaderMap(); ASSERT_TRUE(DefaultProgram);
-	auto HighScene = Renderer.CreateScene();
-	auto LowScene = Renderer.CreateScene(ERHIFeatureLevel::ES3_1);
-	ASSERT_TRUE(HighScene && LowScene);
+	TStrongObjectPtr<DWorld> HighWorld(NewObject<DWorld>()), LowWorld(NewObject<DWorld>());
+	ASSERT_TRUE(HighWorld->InitWorld({.Renderer = &Renderer}));
+	ASSERT_TRUE(LowWorld->InitWorld({.Renderer = &Renderer, .FeatureLevel = ERHIFeatureLevel::ES3_1}));
+	auto* HighScene = static_cast<FScene*>(HighWorld->GetRenderScene());
+	auto* LowScene = static_cast<FScene*>(LowWorld->GetRenderScene());
 	EXPECT_EQ(HighScene->GetFeatureLevel(), GDynamicRHI->RHIGetCapabilities()->FeatureLevel);
 	EXPECT_EQ(LowScene->GetFeatureLevel(), ERHIFeatureLevel::ES3_1);
 	EXPECT_FALSE(Renderer.CreateScene(static_cast<ERHIFeatureLevel>(255)));
-	TStrongObjectPtr<DWorld> HighWorld(NewObject<DWorld>()), LowWorld(NewObject<DWorld>());
 	auto* Mesh = NewObject<DStaticMesh>();
 	struct FSceneCleanup {
-		DWorld* High; DWorld* Low; FScenePtr& HighScene; FScenePtr& LowScene; DStaticMesh* Mesh;
+		DWorld* High; DWorld* Low; DStaticMesh* Mesh;
 		~FSceneCleanup() {
 			High->CleanupWorld();
 			Low->CleanupWorld();
-			HighScene->Release(); LowScene->Release(); HighScene.reset(); LowScene.reset(); FlushRenderingCommands();
+			FlushRenderingCommands();
 			auto* Data = FStaticMeshTestAccess::GetMutableRenderData(Mesh);
 			if (Data) EnqueueRenderCommand("CapturePreparedStaticMeshView", [Data](FRHICommandListImmediate&) { Data->ReleaseResources(); });
 			FlushRenderingCommands(); MarkAsGarbage(Mesh); CollectGarbage(Durin::EObjectFlags::Standalone); FlushRenderingCommands();
 		}
-	} Cleanup{HighWorld.Get(), LowWorld.Get(), HighScene, LowScene, Mesh};
+	} Cleanup{HighWorld.Get(), LowWorld.Get(), Mesh};
 	std::vector<FMeshMaterialSlotDefinition> Slots;
 	for (uint32 Slot = 0; Slot < 4; ++Slot) Slots.push_back({.Name = FName(std::format("FeatureSlot{}", Slot)), .SourceMaterialIndex = Slot, .DefaultMaterial = Material.Get()});
 	auto RenderData = MakeRenderData();
@@ -3741,18 +3743,16 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		RenderData->MaterialSlots[Index].Name = Slots[Index].Name.ToString();
 	FStaticMeshTestAccess::SetMaterialSlots(Mesh, std::move(Slots));
 	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(RenderData)));
-	auto AddComponent = [&](DWorld& World, FSceneInterface& Scene) -> DStaticMeshComponent* {
-		World.InitWorld();
+	auto AddComponent = [&](DWorld& World) -> DStaticMeshComponent* {
 		auto* Level = World.InitializePersistentLevel();
 		if (!World.ActivatePersistentLevel()) return nullptr;
-		World.SetRenderScene(&Scene);
 		auto* Actor = Level->SpawnActor<AActor>();
 		auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
 		Component->SetStaticMesh(Mesh);
 		return Component;
 	};
-	auto* HighComponent = AddComponent(*HighWorld, *HighScene);
-	auto* LowComponent = AddComponent(*LowWorld, *LowScene);
+	auto* HighComponent = AddComponent(*HighWorld);
+	auto* LowComponent = AddComponent(*LowWorld);
 	ASSERT_TRUE(HighComponent && LowComponent);
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	bool Ready = false;
@@ -3763,10 +3763,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		});
 		FlushRenderingCommands(); DPrimitiveComponent::ProcessPSOPrecacheRequests(HighWorld.Get()); DPrimitiveComponent::ProcessPSOPrecacheRequests(LowWorld.Get());
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
-			static_cast<FScene*>(HighScene.get())->UpdateAllPrimitiveSceneInfos();
-			static_cast<FScene*>(LowScene.get())->UpdateAllPrimitiveSceneInfos();
-			Ready = static_cast<FScene*>(HighScene.get())->GetPrimitiveSceneInfos().size() == 1
-				&& static_cast<FScene*>(LowScene.get())->GetPrimitiveSceneInfos().size() == 1;
+			HighScene->UpdateAllPrimitiveSceneInfos();
+			LowScene->UpdateAllPrimitiveSceneInfos();
+			Ready = HighScene->GetPrimitiveSceneInfos().size() == 1
+				&& LowScene->GetPrimitiveSceneInfos().size() == 1;
 		});
 		FlushRenderingCommands(); if (!Ready) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
@@ -3810,7 +3810,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		EXPECT_TRUE(ViaHost[0].IsCurrent());
 	}
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
-		for (auto* Scene : {static_cast<FScene*>(HighScene.get()), static_cast<FScene*>(LowScene.get())}) {
+		for (auto* Scene : {HighScene, LowScene}) {
 			FSceneView View; View.ViewRect.Width = View.ViewRect.Height = 64; View.FeatureLevel = Scene->GetFeatureLevel();
 			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(), View, ERasterMode::Solid);
 			ASSERT_GT(Prepared.GetNumSections(), 0u);
@@ -3931,7 +3931,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 #endif
 					FSceneView BindingView; BindingView.ViewRect.Width = BindingView.ViewRect.Height = 64;
 					BindingView.FeatureLevel = LowScene->GetFeatureLevel();
-					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, static_cast<FScene*>(LowScene.get())->GetPrimitiveSceneInfos(), BindingView, ERasterMode::Solid, ERenderPreparationMode::ShadowDepth);
+					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, LowScene->GetPrimitiveSceneInfos(), BindingView, ERasterMode::Solid, ERenderPreparationMode::ShadowDepth);
 					ASSERT_FALSE(Prepared.Opaque.empty());
 					auto BindingDraw = Prepared.Opaque.front();
 					const auto* Primitive = Prepared.GetPrimitive(BindingDraw); ASSERT_TRUE(Primitive && Primitive->CollectedBinding);
@@ -4004,7 +4004,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					using FDeferred = FCachedPassMeshDrawListContextDeferred;
 					auto ShadowConfig = InitialConfig;
 					ShadowConfig.Settings.bForward = ShadowConfig.Settings.bHybrid = false;
-					auto& Low = *static_cast<FScene*>(LowScene.get());
+					auto& Low = *LowScene;
 					Persistent.Generation = Generation;
 					auto Deferred = FDeferred::Capture(Low, Low.GetPrimitiveSceneInfos(), ShadowConfig, Generation);
 					ASSERT_FALSE(Deferred.empty());
@@ -4274,7 +4274,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				FRHITextureCreateDesc::Create2D("PreparationConfigCoverage", 64, 64, EPixelFormat::SRGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 			ASSERT_TRUE(ConfigTarget);
-			Warmup = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(LowScene.get(), ConfigView), ConfigTarget);
+			Warmup = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(LowScene, ConfigView), ConfigTarget);
 		});
 		FlushRenderingCommands();
 		if (Warmup != ERenderViewResult::RendererResourcesPending) break;
@@ -4352,10 +4352,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		FGeometryQualificationFrame Frame(Commands);
-		EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(LowScene.get(), ConfigView), ConfigTarget).Result, ERenderViewResult::RendererResourcesUnavailable);
+		EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(LowScene, ConfigView), ConfigTarget).Result, ERenderViewResult::RendererResourcesUnavailable);
 		FHitProxyRenderRequest Picking;
 		Picking.View = MakeGeometryTestView(ConfigView);
-		EXPECT_FALSE(Renderer.RenderHitProxies(Commands, LowScene.get(), Picking));
+		EXPECT_FALSE(Renderer.RenderHitProxies(Commands, LowScene, Picking));
 	});
 	FlushRenderingCommands();
 }
@@ -4425,16 +4425,15 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	const auto& Last = Instances.back();
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
 	EXPECT_EQ(Proxy->GetInstanceSceneDataBuffers()->GetInstances().back().CustomData.Values[31], 0.f);
-	FSceneTestOwner Scene;
-	World->InitWorld();
-	World->SetRenderScene(&*Scene);
+	FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
+	ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 	struct FWorldCleanup
 	{
 		DWorld* World;
 		~FWorldCleanup()
 		{
 			World->DeactivatePersistentLevel();
-			World->SetRenderScene(nullptr);
 			World->CleanupWorld();
 		}
 	} WorldCleanup{World};

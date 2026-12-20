@@ -71,6 +71,12 @@ namespace Durin
 	public:
 		explicit FMapLifecycleSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		inline static int Deinitializations = 0;
+		inline static std::function<void(DWorld*)> OnInitialize;
+		auto Initialize(FSubsystemCollection& Collection) -> void override
+		{
+			Super::Initialize(Collection);
+			if (OnInitialize) OnInitialize(GetWorld());
+		}
 		inline static std::function<void(DWorld*)> OnBegin;
 		inline static std::function<void(DWorld*)> OnAttach;
 		auto OnLevelAttached(DLevel&) noexcept -> void override { if (OnAttach) OnAttach(GetWorld()); }
@@ -212,7 +218,17 @@ namespace
 		auto RemoveSkyLight(DSkyLightComponent* SkyLight) -> void override {}
 		auto AddVolumetricCloud( DVolumetricCloudComponent* Cloud ) -> void override {}
 		auto RemoveVolumetricCloud( DVolumetricCloudComponent* Cloud ) -> void override {}
-		auto Release() -> void override {}
+		explicit FReloadTestScene(int& ReleaseCount) : Releases(ReleaseCount) {}
+		int& Releases;
+		bool Released = false;
+		auto Release() -> void override
+		{
+			EXPECT_EQ(GetWorld(), nullptr);
+			EXPECT_FALSE(Released);
+			Released = true;
+			++Releases;
+		}
+		~FReloadTestScene() override { EXPECT_TRUE(Released); }
 		auto UpdatePrimitiveTransform( FPrimitiveComponentId PrimitiveId, const FMatrix& Transform ) -> void override {}
 		auto UpdatePrimitiveVisibility( FPrimitiveComponentId PrimitiveId, bool bVisible ) -> void override {}
 		auto UpdatePrimitiveMaterialBinding( FPrimitiveComponentId PrimitiveId, const FMaterialRenderProxyBindingUpdate& Update ) -> void override {}
@@ -225,7 +241,8 @@ namespace
 	class FReloadTestRenderer final : public IRendererModule
 	{
 	public:
-		auto CreateScene() -> FScenePtr override { return {new FReloadTestScene, FSceneDeleter([](FSceneInterface* Scene) { delete Scene; })}; }
+		int Releases = 0;
+		auto CreateScene() -> FScenePtr override { return {new FReloadTestScene(Releases), FSceneDeleter([](FSceneInterface* Scene) { delete Scene; })}; }
 		auto CreateViewState() -> FSceneViewStateOwner override { return {}; }
 		auto InvalidateViewState(FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
@@ -297,7 +314,7 @@ namespace
 			ASSERT_TRUE(Actor->SetActorLabel("On disk"));
 			ASSERT_TRUE(SavePackage(Level->GetPackage()));
 
-			World->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get()});
+			ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get(), .Renderer = &Renderer}));
 			ASSERT_TRUE(World->ActivatePersistentLevel());
 			ASSERT_TRUE(Component->IsRegistered());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
@@ -441,8 +458,31 @@ namespace
 		Host->Tick(0.0f, false);
 	}
 
+	TEST_F(FLevelMapLifecycleTests, CleanupDuringSubsystemInitializationReleasesOnlyTheCandidate)
+	{
+		TStrongObjectPtr<DWorld> Candidate(NewObject<DWorld>());
+		const auto Releases = Renderer.Releases;
+		auto* ActiveScene = Host->GetMainScene();
+		FMapLifecycleSubsystem::OnInitialize = [&](DWorld* Starting) {
+			ASSERT_EQ(Starting, Candidate.Get());
+			ASSERT_NE(Starting->GetRenderScene(), nullptr);
+			EXPECT_EQ(Starting->GetRenderScene()->GetWorld(), Starting);
+			Starting->CleanupWorld();
+			EXPECT_NE(Starting->GetRenderScene(), nullptr);
+		};
+		EXPECT_FALSE(Candidate->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get(), .Renderer = &Renderer}));
+		FMapLifecycleSubsystem::OnInitialize = {};
+		EXPECT_EQ(Candidate->GetRenderScene(), nullptr);
+		EXPECT_EQ(Renderer.Releases, Releases + 1);
+		EXPECT_EQ(Host->GetMainScene(), ActiveScene);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, RequiredPIELevelSuppliesPlayerStartBeforeGameplay)
 	{
+		const auto Releases = Renderer.Releases;
+		auto* EditorScene = World->GetRenderScene();
+		ASSERT_NE(EditorScene, nullptr);
+		EXPECT_EQ(EditorScene->GetWorld(), World);
 		FPackagePath Missing, RoomPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/MissingStartup", Missing));
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/StartingRoom", RoomPath));
@@ -454,6 +494,8 @@ namespace
 		const FPlayRequest Request{.SourceLevel = Level, .GameMode = AGameMode::StaticClass()};
 		EXPECT_FALSE(Host->StartPlaySession(Request, &Error));
 		EXPECT_NE(Error.find("MissingStartup"), std::string::npos) << Error;
+		EXPECT_EQ(Renderer.Releases, Releases + 1);
+		EXPECT_EQ(Host->GetMainScene(), EditorScene);
 		EXPECT_EQ(Host->GetWorld(), World);
 		EXPECT_EQ(Host->GetPlayWorld(), nullptr);
 		EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
@@ -472,6 +514,11 @@ namespace
 			EXPECT_EQ(Host->GetPlayWorld(), Started);
 			EXPECT_EQ(Host->GetPIEWorldContext(), Host->GetWorldContextFromWorld(Started));
 			EXPECT_TRUE(Started->GetStreamingLevels().front()->IsLevelVisible());
+			ASSERT_NE(Started->GetRenderScene(), nullptr);
+			EXPECT_EQ(Started->GetRenderScene()->GetWorld(), Started);
+			EXPECT_EQ(Host->GetMainScene(), Started->GetRenderScene());
+			EXPECT_NE(Host->GetMainScene(), EditorScene);
+			EXPECT_EQ(World->GetRenderScene(), EditorScene);
 			Host->RequestStopPlaySession();
 		};
 		EXPECT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
@@ -481,6 +528,7 @@ namespace
 		Host->Tick(0.0f, false);
 		EXPECT_EQ(Host->GetWorld(), World);
 		EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
+		EXPECT_EQ(Host->GetMainScene(), EditorScene);
 		ASSERT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_EQ(Host->GetWorld(), Play);
@@ -1209,7 +1257,11 @@ namespace
 			Error = "Cancel world switch";
 			return false;
 		});
+		const auto Releases = Renderer.Releases;
+		auto* ActiveScene = Host->GetMainScene();
 		const bool Switched = Host->SaveMapAs(VetoedPath, Error);
+		EXPECT_EQ(Renderer.Releases, Releases + 1);
+		EXPECT_EQ(Host->GetMainScene(), ActiveScene);
 		Host->OnPrepareMapTeardown.Unbind();
 		EXPECT_FALSE(Switched);
 		EXPECT_EQ(Error, "Cancel world switch");

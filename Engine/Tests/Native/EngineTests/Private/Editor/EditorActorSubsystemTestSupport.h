@@ -15,13 +15,13 @@ namespace Durin::Tests
 	class FActorEditorFixture
 	{
 	public:
-		FActorEditorFixture()
+		explicit FActorEditorFixture(IRendererModule* Renderer = nullptr)
 		{
 			Testing::InitializeDObjectSystemForTests();
 			Editor = NewObject<DEditorEngine>();
 			auto* WorldPackage = NewObject<DPackage>(nullptr, MakeUniqueObjectName(nullptr, DPackage::StaticClass(), "/Temp/ActorTestWorld"));
 			World = NewObject<DWorld>(WorldPackage, "ActorTestWorld");
-			if (!World->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get()})) throw std::runtime_error("Actor fixture World initialization failed.");
+			if (!World->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get(), .Renderer = Renderer})) throw std::runtime_error("Actor fixture World initialization failed.");
 			if (!World->ActivatePersistentLevel())
 				throw std::runtime_error("Actor editor fixture world initialization failed.");
 			FEditorEngineTestAccess::SetEditorWorld(*Editor, World.Get());
@@ -36,9 +36,9 @@ namespace Durin::Tests
 			Editor = nullptr;
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
-		auto OpenMap(DWorld* Map) -> bool
+		auto OpenMap(DWorld* Map, IRendererModule* Renderer = nullptr) -> bool
 		{
-			if (!Map->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get()})) return false;
+			if (!Map->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get(), .Renderer = Renderer})) return false;
 			if (!Map->ActivatePersistentLevel()) return false;
 			FEditorEngineTestAccess::SetEditorWorld(*Editor, Map);
 			return true;

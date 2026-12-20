@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "World/WorldLevelTestAccess.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
@@ -131,25 +132,23 @@ namespace
 		FComponentFixture() : Transactions(Editor.GetTransactions())
 		{
 			World = Editor.GetWorld();
-			World->SetRenderScene(&Scene);
 			Actor = World->SpawnActor<AStaticMeshActor>("Owner");
 		}
 		auto OpenMap(DPackage* Package) -> DLevel*
 		{
 			auto* Map = NewObject<DWorld>(Package, Package->GetPackagePathIdentity().GetPackageName(), EObjectFlags::Public);
-			if (!Editor.OpenMap(Map)) return nullptr;
-			World->SetRenderScene(nullptr);
+			FWorldSceneTestRenderer MapRenderer(MapScene);
+			if (!Editor.OpenMap(Map, &MapRenderer)) return nullptr;
 			World = Map;
-			World->SetRenderScene(&Scene);
 			return Map->GetPersistentLevel();
 		}
 		~FComponentFixture()
 		{
-			World->SetRenderScene(nullptr);
 			Editor.Shutdown();
 		}
-		Tests::FActorEditorFixture Editor;
-		FComponentTestScene Scene;
+		FComponentTestScene Scene, MapScene;
+		FWorldSceneTestRenderer Renderer{Scene};
+		Tests::FActorEditorFixture Editor{&Renderer};
 		DWorld* World = nullptr;
 		AActor* Actor = nullptr;
 		TStrongObjectPtr<DTransBuffer> Transactions;

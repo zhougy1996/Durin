@@ -53,12 +53,10 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         ASSERT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsSkyLighting);
         EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
         auto& Renderer = Rendering.GetRenderer();
-        auto SceneOwner = Renderer.CreateScene();
-        auto& Scene = static_cast<FScene&>(*SceneOwner);
         auto* World = NewObject<DWorld>();
         AddToRoot(World);
-        ASSERT_TRUE(World->InitWorld());
-        World->SetRenderScene(&Scene);
+        ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+        auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
         ASSERT_TRUE(World->ActivatePersistentLevel());
         Durin::Testing::FSkyMeshFixture Sky;
         ASSERT_TRUE(Sky.Initialize(*World));
@@ -224,12 +222,10 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         });
         FlushRenderingCommands();
         EXPECT_TRUE(World->DeactivatePersistentLevel());
-        World->SetRenderScene(nullptr);
         World->CleanupWorld();
         RemoveFromRoot(World);
         MarkObjectHierarchyAsGarbage(World);
         CollectGarbage(Durin::EObjectFlags::Standalone);
-        FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
         FlushRenderingCommands();
 
     }

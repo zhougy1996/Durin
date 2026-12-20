@@ -59,12 +59,6 @@ class FReloadSceneEngine final : public DEngine
 {
 public:
     FReloadSceneEngine() : DEngine(FObjectInitializer::Get()) {}
-    auto InstallScene(FScenePtr Scene) -> FScene*
-    {
-        MainScene = std::move(Scene);
-        return static_cast<FScene*>(MainScene.get());
-    }
-    auto ResetScene() -> void { FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
 };
 		auto BuildViewMatrix(const FVector3& Location, const FVector3& Forward)
 			-> FMatrix
@@ -163,11 +157,11 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	FReloadSceneEngine Engine;
-	FScene* Scene = Engine.InstallScene(Renderer.CreateScene());
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = NewObject<DWorld>(&Engine, "ReloadWorld");
 	TStrongObjectPtr<DWorld> WorldRoot(World);
-	ASSERT_TRUE(World->InitWorld());
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	ASSERT_NE(World->SpawnActor<ADirectionalLightActor>("Sun"), nullptr);
@@ -311,7 +305,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	Consumer.Reset();
 	Cloud->UnregisterComponent();
 	Engine.SetWorld(nullptr);
-	Engine.ResetScene();
+	World->CleanupWorld();
 	EngineEnv.Reset();
 	WorldRoot.Reset();
 	MarkObjectHierarchyAsGarbage(World);

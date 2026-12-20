@@ -46,12 +46,6 @@ namespace
 			: DEngine(Durin::FObjectInitializer::Get())
 		{
 		}
-		auto InstallScene(Durin::FScenePtr Scene) -> Durin::FScene*
-		{
-			MainScene = std::move(Scene);
-			return static_cast<Durin::FScene*>(MainScene.get());
-		}
-		auto ResetScene() -> void { Durin::FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
 	};
 
 	struct FCloudObservation
@@ -406,10 +400,10 @@ TEST_F(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesComplet
 {
 	Durin::FRendererModule Factory;
 	FCloudContractEngine Engine;
-	Durin::FScene* Scene = Engine.InstallScene(Factory.CreateScene());
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "CloudContractWorld");
-	EXPECT_TRUE(World->InitWorld());
+	EXPECT_TRUE(World->InitWorld({.Renderer = &Factory}));
+	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* Actor = World->SpawnActor<Durin::AVolumetricCloudActor>("Cloud");
@@ -427,7 +421,7 @@ TEST_F(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesComplet
 	EXPECT_EQ(ObserveClouds(*Scene).Count, 0u);
 
 	Engine.SetWorld(nullptr);
-	Engine.ResetScene();
+	World->CleanupWorld();
 	Durin::FlushRenderingCommands();
 	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);

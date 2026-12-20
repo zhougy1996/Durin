@@ -22,7 +22,6 @@ namespace Durin
 		WATER_API auto Deinitialize() noexcept -> void override;
 		WATER_API auto Tick(float DeltaSeconds) noexcept -> void override;
 		auto IsTickableInEditor() const -> bool override { return true; }
-		WATER_API auto OnRenderSceneChanged(FSceneInterface*, FSceneInterface*) noexcept -> void override;
 	private:
 		friend class DWaterBodyComponent;
 		friend class DWaterZoneComponent;

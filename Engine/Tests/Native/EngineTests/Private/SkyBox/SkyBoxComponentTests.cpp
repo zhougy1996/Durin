@@ -26,10 +26,10 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
-	Engine.CreateTestScene();
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "PendingCubeWorld");
-	ASSERT_TRUE(World->InitWorld());
+	Durin::FRendererModule Renderer;
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* Actor = World->SpawnActor<Durin::ASkyLightActor>("PendingCubeSkyLight");
@@ -48,7 +48,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	}
 	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	Engine.SetWorld(nullptr);
-	Engine.ResetTestScene();
+	World->CleanupWorld();
 	Durin::FlushRenderingCommands();
 	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -85,10 +85,11 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 {
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
-	auto* Scene = Engine.CreateTestScene();
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");
-	ASSERT_TRUE(World->InitWorld());
+	Durin::FRendererModule Renderer;
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* First = World->SpawnActor<Durin::ASkyLightActor>("First");
@@ -145,7 +146,7 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	EXPECT_FALSE(Observe());
 	Engine.SetWorld(nullptr);
-	Engine.ResetTestScene();
+	World->CleanupWorld();
 	Durin::FlushRenderingCommands();
 	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);

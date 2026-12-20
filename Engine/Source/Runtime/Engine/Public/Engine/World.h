@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "SceneOwnership.h"
+#include "RHIFeatureLevel.h"
 #include "Engine/EndPlayReason.h"
 #include "WorldPartition/WorldPartition.h"
 #include "DObject/ObjectPtr.h"
@@ -24,6 +26,7 @@ namespace Durin
 	class AGameMode;
 	class APlayerController;
 	class FSceneInterface;
+	class IRendererModule;
 	class FGameInputState;
 	class DEngine;
 	class FStreamableHandle;
@@ -49,7 +52,9 @@ namespace Durin
 	{
 		EWorldType Type = EWorldType::Game;
 		DEngine* Host = nullptr;
-		FSceneInterface* Scene = nullptr;
+		// A null renderer leaves this World scene-free.
+		IRendererModule* Renderer = nullptr;
+		std::optional<ERHIFeatureLevel> FeatureLevel;
 	};
 
 	enum class EWorldPlayState : uint8
@@ -172,7 +177,6 @@ namespace Durin
 		// During an operation, requests a stop; entered callbacks and the Tick frame finish first.
 		ENGINE_API auto EndPlay(EEndPlayReason Reason = EEndPlayReason::Quit) -> void;
 		ENGINE_API auto RestartPlayer(const FPlayerRestartRequest& Request = {}) -> FPlayerRestartResult;
-		ENGINE_API auto SetRenderScene(FSceneInterface* InRenderScene) -> void;
 		auto HasBegunPlay() const -> bool { return !bBeginningSubsystemPlay && (PlayState == EWorldPlayState::BeginningPlay || PlayState == EWorldPlayState::Playing); }
 		auto IsEndingPlay() const -> bool { return PlayState == EWorldPlayState::EndingPlay; }
 		// Includes subsystem BeginPlay, before HasBegunPlay becomes true for Actors.
@@ -189,7 +193,7 @@ namespace Durin
 		auto IsPhysicsSimulationEnabled() const -> bool { return bPhysicsSimulationEnabled; }
 		auto SetPhysicsSimulationEnabled(bool bEnabled) -> void { bPhysicsSimulationEnabled = bEnabled; }
 		auto GetWorldType() const -> EWorldType { return WorldType; }
-		auto GetRenderScene() const -> FSceneInterface* { return RenderScene; }
+		auto GetRenderScene() const -> FSceneInterface* { return RenderScene.get(); }
 		// A world is valid without an active level. Editor and runtime callers must handle nullptr.
 		auto IsPersistentLevelActive() const -> bool { return !Levels.empty() && Levels.front().Get() == PersistentLevel.Get(); }
 		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : (IsPersistentLevelActive() ? GetPersistentLevel() : nullptr); }
@@ -275,9 +279,7 @@ namespace Durin
 		TStrongObjectPtr<DWorld> PackageWorldResidency;
 		friend class FMapChangeHandler;
 
-		// Owned by the world host (DEngine or an editor preview scene). Components
-		// retain this endpoint only for the duration of one registration.
-		FSceneInterface* RenderScene = nullptr;
+		FScenePtr RenderScene;
 		EWorldType WorldType = EWorldType::Game;
 		EWorldPlayState PlayState = EWorldPlayState::Stopped;
 		bool bPaused = false;
@@ -301,7 +303,7 @@ namespace Durin
 		FWorldSubsystemCollection Subsystems;
 		FTimerManager Timers;
 		// Structural mutation commits only between complete World operations.
-		enum class EOperation : uint8 { Idle, Initializing, BeginningPlay, Ticking, EndingPlay, ChangingLevel, ShuttingDown, RestartingPlayer, ChangingScene, Streaming };
+		enum class EOperation : uint8 { Idle, Initializing, BeginningPlay, Ticking, EndingPlay, ChangingLevel, ShuttingDown, RestartingPlayer, Streaming };
 		class FOperationScope;
 		EOperation Operation = EOperation::Idle;
 		enum class ETeardown : uint8 { Live, Closing, CleanupPending, Cleaned };

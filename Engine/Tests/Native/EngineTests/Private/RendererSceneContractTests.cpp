@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "RenderingThreadTest.h"
 #include "Backend/RHICreation.h"
 #include "Materials/MaterialInterface.h"
@@ -26,6 +27,7 @@
 #include "Rendering/LightSceneProxy.h"
 #include "Actors/DirectionalLightActor.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
 #include "LightSceneTestSupport.h"
 #include "CoreGlobals.h"
 #include "Client/SceneViewport.h"
@@ -854,8 +856,16 @@ TEST_F(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatial
 	FlushRenderingCommands();
 }
 
-TEST_F(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueuedCommands)
+TEST_F(FRendererSceneContractTests, WorldCleanupDefersSceneDeletionBehindQueuedCommands)
 {
+	Durin::FRendererModule RendererModule;
+	auto Standalone = RendererModule.CreateScene();
+	EXPECT_EQ(Standalone->GetWorld(), nullptr);
+	auto* World = Durin::NewObject<Durin::DWorld>();
+	ASSERT_TRUE(World->InitWorld({.Renderer = &RendererModule}));
+	auto* ConcreteScene = static_cast<Durin::FScene*>(World->GetRenderScene());
+	EXPECT_EQ(ConcreteScene->GetWorld(), World);
+	Durin::FSceneInterfaceTestAccess::ReleaseScene(Standalone);
 	struct FBlockedRenderCommandState
 	{
 		std::mutex Mutex;
@@ -882,7 +892,6 @@ TEST_F(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueued
 		});
 	}
 
-	Durin::FRendererModule RendererModule;
 	Durin::FStaticMeshRenderData RenderData;
 	RenderData.LocalBounds = Durin::FBox(
 		Durin::FVector3(-1.0), Durin::FVector3(1.0)
@@ -892,8 +901,6 @@ TEST_F(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueued
 		std::make_shared<std::atomic<bool>>(false);
 	auto ObservedQueuedMutation = std::make_shared<std::atomic<bool>>(false);
 
-	Durin::FScenePtr Scene = RendererModule.CreateScene();
-	auto* ConcreteScene = static_cast<Durin::FScene*>(Scene.get());
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*ConcreteScene, Durin::FPrimitiveComponentId(1), std::make_unique<FTrackedStaticMeshSceneProxy>(&RenderData, Destroyed, DestroyedOnRenderingThread), Durin::FMatrix(1.0));
 	Durin::EnqueueRenderCommand("ObserveQueuedSceneMutation",
 		[ConcreteScene, ObservedQueuedMutation](
@@ -907,7 +914,11 @@ TEST_F(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueued
 		}
 	);
 
-	Durin::FSceneInterfaceTestAccess::ReleaseScene(Scene);
+	World->CleanupWorld();
+	EXPECT_EQ(World->GetRenderScene(), nullptr);
+	EXPECT_EQ(ConcreteScene->GetWorld(), nullptr);
+	EXPECT_FALSE(Destroyed->load());
+	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::FRenderCommandFence Fence;
 	Fence.BeginFence();
 	{
@@ -2507,12 +2518,11 @@ TEST(FStoppedRenderQueueTests, ComponentPublicationRequiresCommandAdmission)
 {
 	ASSERT_FALSE(Durin::IsRenderingThreadRunning());
 	EXPECT_DEATH_IF_SUPPORTED({
-		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
+		Durin::FWorldSceneTestRenderer Factory(Durin::FSceneInterfaceTestAccess::CreateScene());
 		auto* World = Durin::NewObject<Durin::DWorld>();
-		EXPECT_TRUE(World->InitWorld());
+		EXPECT_TRUE(World->InitWorld({.Renderer = &Factory}));
 		auto* Level = World->InitializePersistentLevel();
 		World->ActivatePersistentLevel();
-		World->SetRenderScene(Scene.get());
 		Level->SpawnActor<Durin::ADirectionalLightActor>("RejectedScenePublicationLight"); }, "");
 }
 

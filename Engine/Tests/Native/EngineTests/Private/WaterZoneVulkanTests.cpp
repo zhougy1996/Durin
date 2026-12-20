@@ -1,3 +1,4 @@
+#include "WorldSceneTestRenderer.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -146,15 +147,15 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_TRUE(Material->GetGameThreadShaderMap(Feature)) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Feature));
 
-	FSceneTestOwner Scene;
+	FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
-		World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
+		World->CleanupWorld(); FlushRenderingCommands();
 	});
-	World->InitWorld();
+	ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
-	World->SetRenderScene(Scene.Get());
 	const auto* Water = World->GetSubsystem<DWaterSubsystem>();
 	ASSERT_NE(Water, nullptr);
 	constexpr double Time = .75;
