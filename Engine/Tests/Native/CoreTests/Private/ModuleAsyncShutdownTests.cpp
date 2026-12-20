@@ -49,6 +49,6 @@ namespace Durin
 			"ManagedAsyncCancel", std::make_unique<FModuleWithWorker>(Started)));
 		ASSERT_TRUE(Started.WaitFor(1.0));
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule("ManagedAsyncCancel"));
-		EXPECT_EQ(EModuleState::Unloaded, FModuleManager::Get().FindModule("ManagedAsyncCancel")->State.load());
+		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ManagedAsyncCancel"));
 	}
 }

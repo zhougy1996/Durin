@@ -292,14 +292,11 @@ TEST_F(PythonScriptPanelTests, ProviderShutdownStateStillClosesTheEditorSession)
     ASSERT_TRUE(Python->RunFileForEditor(*Host, Script("pass", "provider_shutdown.py")));
     ASSERT_NE(0u, Python->GetSession());
     const auto Info = FModuleManager::Get().FindModule("DurinPython");
-    const auto Previous = Info->State.exchange(EModuleState::ShuttingDown);
-    struct FRestoreState
-    {
-        FModuleManager::FModuleInfoPtr Info;
-        EModuleState Previous;
-        ~FRestoreState() { Info->State = Previous; }
-    } Restore{Info, Previous};
+    // Teardown must use the cached provider after module lookup stops working.
+    ASSERT_TRUE(Info->bIsReady);
+    Info->bIsReady = false;
     Host->PreExit();
+    Info->bIsReady = true;
     EXPECT_EQ(0u, Python->GetSession());
 }
 

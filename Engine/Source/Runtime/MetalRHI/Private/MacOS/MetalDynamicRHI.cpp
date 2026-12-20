@@ -530,7 +530,6 @@ namespace Durin
 		class FMetalDynamicRHIModule final : public IDynamicRHIModule
 		{
 		public:
-			auto SupportsDynamicReloading() const -> bool override { return true; }
 			auto CreateRHI() -> FDynamicRHI* override
 			{ return new FMetalDynamicRHI(); }
 		};

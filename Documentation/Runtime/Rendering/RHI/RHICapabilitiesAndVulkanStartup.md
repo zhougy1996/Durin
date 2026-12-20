@@ -195,7 +195,8 @@ upload and readback storage through GPU completion; an unsubmitted readback is
 canceled at shutdown. Sampled and storage views, shader functions and pipelines,
 and supported graphics/compute execution are available through the production
 RHI path.
-The selected module is unloaded after its backend and RHI execution thread.
+Process shutdown destroys the selected module's factory while keeping its DLL
+mapped. `RHIExit` then joins the RHI thread and destroys the backend.
 
 ### Metal Native Ownership and Cocoa Boundary
 

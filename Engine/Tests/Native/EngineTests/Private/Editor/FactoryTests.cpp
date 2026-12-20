@@ -2500,7 +2500,7 @@ namespace
 		}
 		else
 		{
-			FModuleManager::Get().ShutdownModule("AssetTools");
+			ASSERT_TRUE(FModuleManager::Get().UnloadModule("AssetTools", true));
 		}
 		EXPECT_TRUE((*FirstRun)->IsDone());
 		EXPECT_TRUE(bFollowUpAttempted);
@@ -2508,7 +2508,7 @@ namespace
 		{
 			EXPECT_EQ(Created, 1);
 			EXPECT_FALSE(Next->GetImportResult());
-			FModuleManager::Get().ShutdownModule("AssetTools");
+			ASSERT_TRUE(FModuleManager::Get().UnloadModule("AssetTools", true));
 			return;
 		}
 		ASSERT_TRUE(FollowUp);

@@ -2,7 +2,6 @@
 #include "PythonToolset.h"
 #include "PythonEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
-#include "DObject/ObjectLifecycle.h"
 #include "Tools/EditorToolSubsystem.h"
 #include "Threading/RunnableThread.h"
 
@@ -50,7 +49,7 @@ namespace Durin
             .Type = DPythonEditorSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
     }
     auto FDurinPythonModule::CanShutdownModule() const -> bool
-    { return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
+    { return FEditorSubsystemRegistration::CanShutdownProvider(); }
     auto FDurinPythonModule::ShutdownModule() -> void
     {
         StopRuntime();

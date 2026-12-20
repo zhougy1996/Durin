@@ -103,7 +103,7 @@ int main(int Argc, char** Argv)
         if (!Projects.LoadModulesForProject(Phase)) { std::cerr << Projects.GetLastError(); return 17; }
     if (Modules.IsModuleLoaded("PluginFixtureConsumer")!=bConsumer) return 18;
     if (!bConsumer && Modules.LoadModule("PluginFixtureConsumer")) return 19;
-    Modules.ShutdownModulesAtExit();
+    Modules.UnloadModulesAtShutdown();
     std::cout << Mode << ": passed; running=" << Active.size() << "; " << Error << "\n";
     return 0;
 }

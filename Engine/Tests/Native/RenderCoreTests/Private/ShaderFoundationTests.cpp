@@ -1753,13 +1753,13 @@ namespace Durin
 	struct FScopedShaderCompletionStub
 	{
 		FModuleManager::FModuleInfoPtr Info = FModuleManager::Get().FindModule("ShaderBuild");
-		EModuleState State = Info->State.load();
+		bool bWasReady = Info->bIsReady;
 		std::unique_ptr<IModuleInterface> Original = std::move(Info->Module);
 		FCompletionShaderStub* Stub = nullptr;
 		FScopedShaderCompletionStub()
 		{
 			auto Module = std::make_unique<FCompletionShaderStub>(); Stub = Module.get();
-			Info->Module = std::move(Module); Info->State = EModuleState::Active;
+			Info->Module = std::move(Module); Info->bIsReady = true;
 			Stub->Completion = {.Status = EShaderBuildStatus::Ok};
 			Stub->Completion.CompiledShaders.emplace_back();
 		}
@@ -1768,7 +1768,7 @@ namespace Durin
 			for (size_t Index = 0; Index < Stub->Pending.size(); ++Index)
 				if (auto Callback = std::move(Stub->Pending[Index])) Callback();
 			FShaderCompilingManager::Get().FinishAllCompilation();
-			Info->Module = std::move(Original); Info->State = State;
+			Info->Module = std::move(Original); Info->bIsReady = bWasReady;
 		}
 	};
 

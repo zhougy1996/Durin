@@ -125,7 +125,7 @@ namespace Durin
 		FModuleManager::Get().LoadModule("RenderCore");
 		struct FShaderExit
 		{
-			~FShaderExit() { FModuleManager::Get().ShutdownModule("ShaderBuild"); }
+			~FShaderExit() { FModuleManager::Get().UnloadModule("ShaderBuild", true); }
 		} ShaderExit;
 		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 		FModuleManager::Get().LoadModuleChecked("Engine");

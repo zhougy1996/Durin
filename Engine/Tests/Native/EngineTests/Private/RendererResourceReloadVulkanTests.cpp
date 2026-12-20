@@ -232,7 +232,7 @@ float4 FragmentMain() : SV_Target
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		struct FShaderExit
 		{
-			~FShaderExit() { FModuleManager::Get().ShutdownModule("ShaderBuild"); }
+			~FShaderExit() { FModuleManager::Get().UnloadModule("ShaderBuild", true); }
 		} ShaderExit;
 
 		ASSERT_EQ(GDynamicRHI, nullptr);

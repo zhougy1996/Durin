@@ -22,7 +22,7 @@
 #include "Asset/Asset.h"
 #include "AssetTools/IAssetTools.h"
 #include "Editor/EditorEngine.h"
-#include "DObject/ObjectLifecycle.h"
+#include "DObject/DObjectGlobals.h"
 #include "Transactions/Transaction.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Engine/Level.h"
@@ -155,11 +155,9 @@ namespace Durin
 
 	LEVELEDITOR_API auto FLevelEditorModule::CanShutdownModule() const -> bool
 	{
-		if (IsGarbageCollecting()) return false;
-		if (!GEditor) return true;
-		const auto* History = GEditor->GetTransactor();
-		return !GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating()
-			&& (!History || (!History->IsActive() && History->CanTransact()));
+		if (!FEditorSubsystemRegistration::CanShutdownProvider()) return false;
+		const auto* History = GEditor ? GEditor->GetTransactor() : nullptr;
+		return !History || (!History->IsActive() && History->CanTransact());
 	}
 
 	LEVELEDITOR_API auto FLevelEditorModule::ShutdownModule() -> void

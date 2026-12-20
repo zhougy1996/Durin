@@ -58,7 +58,7 @@ namespace Durin
 		const auto Root = std::filesystem::absolute(Testing::CreateTestFixtureDirectory("CompilerFreePreparedMetalScene"));
 		std::filesystem::create_directories(Root / "Shaders");
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Fixed, Root / ShaderCookedLibraryRelativePath));
-		FModuleManager::Get().ShutdownModule("ShaderBuild");
+		FModuleManager::Get().UnloadModule("ShaderBuild", true);
 		ASSERT_EQ(IShaderBuildModule::Get(), nullptr);
 		ShutdownShaderData();
 		ASSERT_TRUE(InitializeShaderData(FShaderDataConfiguration::Cooked(Root, EShaderTargetPlatform::MacOS)));

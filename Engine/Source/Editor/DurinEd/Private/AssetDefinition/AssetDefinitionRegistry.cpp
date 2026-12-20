@@ -141,7 +141,7 @@ namespace Durin
 				if (!Entry->second.Provider.IsNone())
 				{
 					const auto Provider = FModuleManager::Get().FindModule(Entry->second.Provider);
-					if (Provider && Provider->State.load() != EModuleState::Active) return nullptr;
+					if (Provider && !Provider->bIsReady) return nullptr;
 				}
 				if (auto* Definition = Cast<DAssetDefinition>(Entry->second.Definition.ResolveObjectPtr()); IsValid(Definition))
 					return Definition;

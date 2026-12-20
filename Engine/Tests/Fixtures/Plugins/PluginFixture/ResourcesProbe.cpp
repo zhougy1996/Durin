@@ -40,7 +40,7 @@ int main(int Argc, char** Argv)
     { std::cerr << Manager.GetLastError(); return 7; }
     if (Mode=="seed-editor" && !Manager.LoadModulesForProject(ELoadingPhase::EditorReady))
     { std::cerr << Manager.GetLastError(); return 7; }
-    const auto Finish = [&](int Code) { ShutdownAssetRuntime(); Modules.ShutdownModulesAtExit(); return Code; };
+    const auto Finish = [&](int Code) { ShutdownAssetRuntime(); Modules.UnloadModulesAtShutdown(); return Code; };
     const auto Config = LoadProjectConfig(GetProjectConfigPath(*GetCurrentProject()));
     if (!Config) return Finish(8);
     FPackagePath ProjectAsset;

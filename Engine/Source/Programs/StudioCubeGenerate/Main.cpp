@@ -62,7 +62,7 @@ namespace
 			ShutdownAssetCompilingManager();
 			ShutdownAssetRuntime();
 			if (FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
-				FModuleManager::Get().ShutdownModule("DerivedDataCache");
+				require(FModuleManager::Get().UnloadModule("DerivedDataCache", true));
 			ShutdownAsyncFileIOThreadPool();
 			ShutdownTaskSystem();
 		}

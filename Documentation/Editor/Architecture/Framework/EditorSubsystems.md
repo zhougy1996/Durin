@@ -211,11 +211,11 @@ collects only after dynamic mutation returns, before any required provider unloa
 The collection does not consult the active editor, transactions or module dispatch.
 There is no global subsystem update permission query or scheduling manager.
 
-ModuleManager owns control-thread and feature-dispatch restrictions. A provider's
-read-only `CanShutdownModule()` protects its current host callbacks, unfinished
-host retirement and GC; its
-ShutdownModule relies on that established sequence rather than repeating the
-preflight. Requests from callbacks must be retried after they unwind. The host's
+ModuleManager owns control-thread and feature-dispatch restrictions.
+Editor providers use `FEditorSubsystemRegistration::CanShutdownProvider()`
+in their read-only `CanShutdownModule()` checks to reject shutdown during
+subsystem updates, unfinished host retirement or GC. Requests from callbacks
+must be retried after they unwind. The host's
 explicit update entries check the active host, retirement, GC and feature-dispatch
 boundary. The common collection batch/removal entries check initialization and
 mutation state; the Editor adapter does not repeat those checks. Single-type

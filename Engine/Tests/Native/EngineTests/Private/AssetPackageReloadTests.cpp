@@ -79,7 +79,7 @@ namespace
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 			{
 				Durin::Testing::FScopedRenderingThread Queue;
-				Durin::FModuleManager::Get().ShutdownModule("Renderer");
+				Durin::FModuleManager::Get().UnloadModule("Renderer", true);
 			}
 			Durin::ShutdownAssetCompilingManager();
 			Durin::ShutdownAssetRuntime();

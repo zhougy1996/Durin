@@ -121,7 +121,7 @@ namespace
 			Durin::Tests::GeometryDepthCaptureOutput = {};
 			Durin::ShutdownAssetCompilingManager();
 			FAssetEnvironment::TearDown();
-			Durin::FModuleManager::Get().ShutdownModule("ShaderBuild");
+			Durin::FModuleManager::Get().UnloadModule("ShaderBuild", true);
 		}
 	};
 

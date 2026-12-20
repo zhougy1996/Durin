@@ -34,17 +34,6 @@ namespace Durin
 		virtual auto ShutdownModule() -> void {}
 	};
 
-	// Describes loading, explicit shutdown, and native-library release.
-	enum class EModuleState : uint8
-	{
-		Registered, // No load attempted; process admission may still replace this record.
-		Loading,
-		Active,
-		ShuttingDown,
-		StoppedMapped, // An instance or library is retained. Reload is unsafe.
-		Unloaded, // No instance or library remains. Loading may be retried.
-	};
-
 	// Owns one logical module record and its current load generation resources.
 	class FModuleInfo
 	{
@@ -53,8 +42,9 @@ namespace Durin
 		std::string FileName;
 		FModuleHandle Handle = nullptr;
 		std::unique_ptr<IModuleInterface> Module;
-		std::atomic<EModuleState> State = EModuleState::Registered;
-		bool bProcessResident = false;
+		// Build workers read this after FindModule releases the map lock.
+		std::atomic<bool> bIsReady = false;
+		bool bWasUnloadedAtShutdown = false;
 		uint32 LoadOrder = 0;
 	};
 
@@ -90,25 +80,22 @@ namespace Durin
 		CORE_API auto LoadModule(const FName& InModuleName) -> IModuleInterface*;
 		CORE_API auto LoadModuleChecked(const FName& InModuleName) -> IModuleInterface&;
 		CORE_API auto IsModuleLoaded(const FName& InModuleName) -> bool;
+		// Only the control thread may query an instance during startup.
 		CORE_API auto GetModule(const FName& InModuleName) -> IModuleInterface*;
-		// Control-thread safe point only: dependent consumers and external dispatch are stopped.
-		// Calls ShutdownModule once and retains the instance and DLL until unload/process exit.
-		// Requires CanShutdownModule(); the provider owns all cleanup before returning.
-		// Independent of SupportsDynamicReloading. Cleanup failures must not be ignored.
-		CORE_API auto ShutdownModule(const FName& InModuleName) -> void;
-		// Runtime DLL release requires explicit dynamic-reload support and module-owned shutdown.
-		// False at an unsafe point leaves an active module unchanged. Cleanup failures propagate.
-		CORE_API auto UnloadModule(const FName& InModuleName) -> bool;
+		// Shutdown destroys the instance, keeps code mapped and prevents reloading.
+		// Runtime unload requires dynamic-reload support and a safe point.
+		CORE_API auto UnloadModule(const FName& InModuleName, bool bIsShutdown = false,
+			bool bAllowUnloadCode = true) -> bool;
 		CORE_API auto StartProcessingNewlyLoadedObjects() -> void;
 		CORE_API auto SetProcessLoadedObjectsCallback(std::function<void()> Callback) -> void;
-		CORE_API auto ShutdownModulesAtExit(
-			std::span<const FName> DeferredModules = {}) -> void;
+		CORE_API auto UnloadModulesAtShutdown() -> void;
 
 	private:
 		FModuleManager();
 		auto IsControlThread() const -> bool;
+		auto FindOrAddModule(const FName& Name, const std::string* FileName = nullptr) -> FModuleInfoPtr;
 
-		mutable std::mutex ModuleMapMutex;
+		std::mutex ModuleMapMutex;
 		bool bAdmissionFrozen = false;
 		std::unordered_set<FName> AdmittedModules;
 		std::unordered_map<FName, std::string> FrozenProcessModules;

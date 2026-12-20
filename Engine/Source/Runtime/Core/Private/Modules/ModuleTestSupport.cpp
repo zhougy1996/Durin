@@ -37,10 +37,7 @@ namespace Durin
 		auto& Manager = FModuleManager::Get();
 		Manager.AddModule(ModuleName, "<core-test-module>");
 		auto ModuleInfo = Manager.FindModule(ModuleName);
-		if (!ModuleInfo) return nullptr;
-		const EModuleState State = ModuleInfo->State.load();
-		if (State != EModuleState::Registered && State != EModuleState::Unloaded) return nullptr;
-		ModuleInfo->State = EModuleState::Loading;
+		if (!ModuleInfo || ModuleInfo->Module || ModuleInfo->Handle || ModuleInfo->bWasUnloadedAtShutdown) return nullptr;
 		ModuleInfo->Module = std::move(Module);
 		Detail::StartModule(*ModuleInfo);
 		return ModuleInfo->Module.get();

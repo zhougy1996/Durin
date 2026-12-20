@@ -392,7 +392,7 @@ namespace Durin
 		FCoreDelegates::OnExit.Broadcast();
 
 		// Modules and executors outlive object destruction.
-		FModuleManager::Get().ShutdownModulesAtExit();
+		FModuleManager::Get().UnloadModulesAtShutdown();
 #if DURIN_WITH_EDITOR
 		DerivedData::LogCacheDiagnostics();
 #endif

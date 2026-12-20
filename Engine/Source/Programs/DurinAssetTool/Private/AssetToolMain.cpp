@@ -1163,7 +1163,7 @@ int main(int ArgC, char** ArgV)
 			Durin::ShutdownAssetCompilingManager();
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-            Durin::FModuleManager::Get().ShutdownModulesAtExit();
+            Durin::FModuleManager::Get().UnloadModulesAtShutdown();
 			Durin::ShutdownAsyncFileIOThreadPool();
 			Durin::ShutdownTaskSystem();
 #if DURIN_WITH_EDITOR

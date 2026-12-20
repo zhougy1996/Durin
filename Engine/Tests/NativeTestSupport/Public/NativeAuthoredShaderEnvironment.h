@@ -18,7 +18,7 @@ namespace Durin::Testing
 
 		auto TearDown() -> void override
 		{
-			FModuleManager::Get().ShutdownModule("ShaderBuild");
+			FModuleManager::Get().UnloadModule("ShaderBuild", true);
 		}
 	};
 }

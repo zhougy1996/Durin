@@ -156,7 +156,7 @@ namespace
 		for (const auto* Name : {"MaterialEditor", "MainFrame", "AssetTools"})
 		{
 			SCOPED_TRACE(Name);
-			Modules.ShutdownModule(Name);
+			ASSERT_TRUE(Modules.UnloadModule(Name, true));
 			EXPECT_EQ(Broadcasts, 0);
 			EXPECT_EQ(History->GetQueueLength(), 2u);
 			EXPECT_EQ(History->GetUndoCount(), 1u);
@@ -176,12 +176,12 @@ namespace
 			Host.Reset();
 			CollectGarbage(EObjectFlags::Standalone);
 			EXPECT_FALSE(Proxy.IsValid());
-			Modules.ShutdownModule("LevelEditor");
+			ASSERT_TRUE(Modules.UnloadModule("LevelEditor", true));
 			EXPECT_EQ(Broadcasts, 0);
 		}
 		else
 		{
-			Modules.ShutdownModule("LevelEditor");
+			ASSERT_TRUE(Modules.UnloadModule("LevelEditor", true));
 			EXPECT_EQ(Broadcasts, 1);
 			EXPECT_EQ(History->GetQueueLength(), 0u);
 			EXPECT_EQ(History->GetUndoCount(), 0u);

@@ -56,10 +56,7 @@ namespace Durin
 			if (Configuration.TargetPlatform != EShaderTargetPlatform::Win64
 				&& Configuration.TargetPlatform != EShaderTargetPlatform::MacOS)
 				return std::unexpected(std::string("Cooked Shader data configuration is invalid."));
-			// Startup initializes the domain before the manager publishes the module as Active.
-			const auto Info = FModuleManager::Get().FindModule("ShaderBuild");
-			if (!Info || !Info->Module || (Info->State.load() != EModuleState::Loading
-				&& Info->State.load() != EModuleState::Active))
+			if (!IShaderBuildModule::Get())
 			{
 				return std::unexpected(std::string("Authored Shader data requires a ShaderBuild module."));
 			}

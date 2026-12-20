@@ -34,7 +34,7 @@ namespace Durin
 			if (const auto* Package = Class->GetPackage())
 			{
 				const auto Provider = FModuleManager::Get().FindModule(Package->GetCppModuleName());
-				if (Provider && Provider->State.load() != EModuleState::Active) return nullptr;
+				if (Provider && !Provider->bIsReady) return nullptr;
 			}
 			return Cast<LevelEditor::DEdMode>(Class->GetDefaultObject());
 		}

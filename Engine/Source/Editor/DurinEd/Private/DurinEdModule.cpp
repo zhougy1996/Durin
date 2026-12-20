@@ -3,7 +3,7 @@
 #include "Source/SourceReferenceIndex.h"
 #include "Preview/TexturePreview.h"
 #include "Editor/EditorEngine.h"
-#include "DObject/ObjectLifecycle.h"
+#include "Editor/EditorSubsystem.h"
 #include "Actors/EditorActorSubsystem.h"
 #include "Notifications/EditorNotificationSubsystem.h"
 #include "Tools/EditorToolSubsystem.h"
@@ -32,7 +32,7 @@ namespace Durin
 			PreExitHandle = FCoreDelegates::OnPreExit.AddStatic(&FSourceReferenceIndex::Drain);
 		}
 		auto CanShutdownModule() const -> bool override
-		{ return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
+		{ return FEditorSubsystemRegistration::CanShutdownProvider(); }
 		auto ShutdownModule() -> void override
 		{
 			FCoreDelegates::OnPreExit.Remove(PreExitHandle);

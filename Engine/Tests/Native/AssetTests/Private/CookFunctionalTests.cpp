@@ -261,7 +261,7 @@ namespace
 			FAssetCompilingManager::Get().FinishAllCompilation();
 			{
 				Durin::Testing::FScopedRenderingThread Queue;
-				FModuleManager::Get().ShutdownModule("Renderer");
+				FModuleManager::Get().UnloadModule("Renderer", true);
 			}
 			ShutdownAssetCompilingManager();
 			TTaskTest::TearDownTestSuite();

@@ -76,18 +76,13 @@ Modules own their services, feature registrations, tasks, and external callbacks
 There is no manager-wide retirement timeout, cancellation policy, resource drain,
 or final owner audit.
 
-```text
-Registered -> Loading -> Active -> ShuttingDown -> StoppedMapped
-Unloaded   -> Loading
-StoppedMapped -> ShuttingDown -> Unloaded
-```
-
-`Registered` records have never attempted a load. Only those records may be
-replaced during process-module admission. A failed load ends in `Unloaded` if
-the manager holds neither an instance nor a library handle. A retained instance
-or handle leaves the record `StoppedMapped` and blocks another load. This
-includes resident libraries with a missing export and failed library releases.
-Cleanup exceptions leave the record in `ShuttingDown`.
+Process-module admission requires a new name and the exact path selected at
+startup. It cannot replace an existing module record. The frozen process-module
+list determines residency even when the module supports dynamic reloading
+or its factory fails before an instance exists. Normal runtime unload
+permits a retry once the instance and handle are gone. A retained handle blocks
+a second load. `bWasUnloadedAtShutdown` prevents a new instance after shutdown
+even when the manager has dropped its handle.
 
 Load and shutdown execute on the module-control thread (the Game Thread once its
 identity is installed). During `StartupModule`, `FModuleStartup::GetModuleName()`
@@ -100,50 +95,45 @@ on return or exception. Each module owns its resources.
   safe-point check, defaulting to true. False postpones cleanup without changing
   state. Editor providers use it to require idle hosts before removing services;
   it does not perform cleanup or coordinate consumers in ModuleManager.
-- `FModuleManager::ShutdownModule(Name) -> void` invokes that hook once, then marks
-  the module `StoppedMapped`. It retains the module instance and DLL for staged
-  process exit. An absent or already stopped module is a no-op. Shutdown requires
-  CanShutdownModule to succeed and does not consult `SupportsDynamicReloading()`.
-- `UnloadModule(Name) -> bool` is explicit runtime DLL release. It rejects wrong
-  threads, feature dispatch, missing instances, invalid states, modules that have
-  not opted into dynamic reloading, and active modules whose CanShutdownModule
-  returns false. Those rejections leave the active module unchanged. Otherwise it
-  calls the module's shutdown hook, destroys the instance while code is mapped,
-  and releases the library. An already stopped instance is not checked for
-  shutdown readiness or shut down twice. The manager
-  has no consumer-retirement callbacks, code-lease counter or resource drain;
-  provider registrations and cleanup belong to the module.
-- `ShutdownModulesAtExit(DeferredModules) -> void` calls active modules in reverse
-  order of **Startup completion**, skipping explicitly deferred and already stopped
-  modules. It leaves libraries mapped for operating-system reclamation.
+- `UnloadModule(Name, bIsShutdown, bAllowUnloadCode)` requires an active module
+  at a safe point on the control thread outside feature dispatch. It calls
+  `ShutdownModule()` and destroys the instance before handling the DLL.
+  Runtime unload requires dynamic reload support and excludes resident modules.
+  It releases the library by default. Passing `false` for `bAllowUnloadCode`
+  leaves the image mapped and permits another instance to load.
+- `UnloadModule(Name, true)` destroys the instance even for resident modules,
+  leaves the DLL mapped for the OS and prevents reloading the module.
+- `UnloadModulesAtShutdown()` unloads active modules in reverse order of
+  startup completion. Each instance is destroyed before the next module stops.
 
 `SupportsDynamicReloading()` defaults to `false`. Shutdown during process exit is
-independent of this capability. MeshBuilder, TextureCompressor and ShaderBuild
-remain process-resident and use their ordinary shutdown contracts. VulkanRHI opts
-in because RHI teardown destroys its backend and joins its threads before releasing
-the DLL. A reflected
+independent of this capability. MeshBuilder, TextureCompressor, ShaderBuild,
+VulkanRHI and MetalRHI keep their code mapped until process exit. A reflected
 module without a complete native-type/object teardown protocol must not opt in.
 
 Shutdown failure is a lifecycle contract error, not a recoverable retirement
 result. Module assertions remain fatal, and thrown cleanup errors propagate out
-of the manager with the instance and library still mapped in `ShuttingDown`.
+of the manager with the instance retained, the library mapped and readiness cleared.
 The manager does not retry or resume the failed cleanup, nor release the DLL.
 Callers must not catch an error and continue process teardown as if it succeeded.
-Failed Startup invokes the module's Shutdown to clean partially initialized state;
-Only successful cleanup of a module that supports dynamic reloading permits
-destroying the instance and releasing the library. Other failed startups remain
-`StoppedMapped`, since process-resident code may already have registered types.
-Shutdown implementations must therefore tolerate partial startup.
+Failed startup invokes the module's shutdown hook to clean partially initialized
+state. Successful cleanup destroys the instance. Only nonresident modules
+supporting dynamic reload can release the DLL after a startup failure.
 
 Stopped and shutting-down instances are never returned by `GetModule` or
-`LoadModule`. Only a physically unloaded instance can start a new load generation.
+`LoadModule`.
 
 ## Locking
 
-The module-map mutex protects map membership and lookup snapshots. Feature
-registration and dispatch are main-thread-only and have no registry mutex.
-Module-map locks are released before logging or calling feature, startup, or
-shutdown code. Modules synchronize their own worker-facing services separately.
+The module-map mutex protects admission, membership and lookup snapshots.
+Loading checks admission and finds or creates the record under one lock.
+The manager releases the lock before logging or invoking module callbacks.
+`StartupModule` can use `GetModule` or `LoadModule` to retrieve its own
+instance. Worker queries return null until the manager sets the atomic
+`bIsReady` flag after startup. The manager clears it before shutdown.
+A successful lookup does not pin the instance or DLL. Owners must drain users
+before unload.
+Feature registration and dispatch remain main-thread-only.
 
 ## Asynchronous Operation Boundary
 
@@ -197,8 +187,8 @@ returning. Cleanup failure must throw so the manager leaves the library mapped;
 logging an error and returning success is insufficient. Failed startup must
 roll back any external registrations it published before propagating failure.
 Modules whose consumers cannot establish this boundary must remain mapped.
-Normal process exit stops modules in reverse load order and leaves libraries
-mapped for operating-system reclamation.
+Normal process exit destroys module instances in reverse startup completion
+order and leaves libraries mapped for operating-system reclamation.
 
 Workspace registration stores the original workspace directly. The host closes
 documents, releases integrations, and destroys external workspace references
@@ -221,14 +211,12 @@ backend remain mapped. If an object owns worker-produced GPU uploads, its
 shutdown first cancels and waits the worker handles, then flushes accepted
 render commands, then destroys publication state.
 
-Process shutdown preserves this ordering mechanically. The general reverse-load
-pass shuts down render-command producers while the task executors, rendering
-thread, and RHI thread are alive. Launch stops the task system after this pass. `VulkanRHI` is explicitly deferred from that pass. After all
-producer shutdown callbacks have flushed, Launch stops the rendering thread and
-calls `RHIExit`; RHI exit flushes recorded commands, joins the RHI thread, drains
-deferred resources and shuts down the backend on the game thread, deletes `GDynamicRHI`, and only then asks
-the module manager to unload `VulkanRHI`. Failure leaves the backend module
-mapped.
+Launch unloads modules while the task executors, rendering thread and RHI
+thread are alive. The RHI module owns the factory. Its DLL stays mapped so
+the backend can outlive the factory. Launch then stops the rendering thread
+and calls `RHIExit` to flush commands, join the RHI thread, drain deferred
+resources and destroy the backend on the game thread. Launch stops the task
+system last among these services.
 
 ## Physical DLL Qualification
 
@@ -250,11 +238,12 @@ worker-thread registry access. Each reload must produce a fixture instance with
 a higher serial. Thirty-two additional serialized cycles verify that
 earlier instances publish no later events and images are physically unmapped.
 
-Failure qualification runs irreversible cleanup failures in a separate process.
-Active workers and retained typed results leave
-images mapped in ShuttingDown. Wrong-thread and reentrant feature-call unload
-are rejected before shutdown and leave the module Active; safe-point unload can
-then succeed. Unit death tests enforce wrong-thread registry access and mutation
+Failure qualification first verifies that shutdown destroys the instance,
+leaves the DLL mapped and rejects reload. It then exercises irreversible failures.
+Active workers and retained typed results leave images mapped and block further
+lookup, reload and unload. Wrong-thread and reentrant feature-call unload
+requests leave the module ready for a later safe-point unload.
+Unit death tests enforce wrong-thread registry access and mutation
 during dispatch. Feature callbacks never overlap module unload.
 
 The dedicated native targets are `DynamicDllUnloadQualificationTests` and

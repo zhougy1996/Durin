@@ -150,7 +150,9 @@ namespace Durin::Tests
 			const FModuleManager::FModuleInfoPtr& Info) -> void
 		{
 			ASSERT_NE(Info, nullptr);
-			EXPECT_EQ(Info->State.load(), EModuleState::ShuttingDown);
+			EXPECT_EQ(nullptr, FModuleManager::Get().GetModule(Info->ModuleName));
+			EXPECT_EQ(nullptr, FModuleManager::Get().LoadModule(Info->ModuleName));
+			EXPECT_FALSE(FModuleManager::Get().UnloadModule(Info->ModuleName));
 			EXPECT_NE(Info->Handle, nullptr);
 			EXPECT_NE(Info->Module, nullptr);
 			EXPECT_TRUE(IsMapped(Info));
@@ -169,6 +171,19 @@ namespace Durin::Tests
 			Durin::RegisterModularFeature<IDynamicUnloadHostFeature>(Host);
 		ASSERT_TRUE(HostRegistration.IsValid());
 		auto& Manager = FModuleManager::Get();
+
+		// Check shutdown before any other fixture retains a reference to this image.
+		const FName ExitName("DynamicUnloadFixtureExit");
+		const auto ExitInfo = LoadFixture(ExitName);
+		ASSERT_NE(ExitInfo, nullptr);
+		const auto ExitSerial = InvokeSerial();
+		ASSERT_TRUE(ExitSerial.has_value());
+		ASSERT_TRUE(Manager.UnloadModule(ExitName, true));
+		EXPECT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::ModuleDestroyed, *ExitSerial));
+		EXPECT_EQ(nullptr, ExitInfo->Module);
+		EXPECT_EQ(nullptr, ExitInfo->Handle);
+		EXPECT_TRUE(IsMapped(ExitInfo));
+		EXPECT_EQ(nullptr, Manager.LoadModule(ExitName));
 
 		const FName WorkerName("DynamicUnloadFixtureWorkerTimeout");
 		const auto WorkerInfo = LoadFixture(WorkerName);
@@ -210,7 +225,7 @@ namespace Durin::Tests
 		});
 		WrongThread.join();
 		EXPECT_FALSE(bWrongThreadUnload);
-		EXPECT_EQ(WrongThreadInfo->State.load(), EModuleState::Active);
+		EXPECT_TRUE(Manager.IsModuleLoaded(WrongThreadName));
 		EXPECT_TRUE(IsMapped(WrongThreadInfo));
 		EXPECT_TRUE(Manager.UnloadModule(WrongThreadName));
 
@@ -224,11 +239,23 @@ namespace Durin::Tests
 				return Fixture.RequestRecursiveUnloadForFailure();
 			});
 		EXPECT_EQ(false, Recursive);
-		EXPECT_EQ(RecursiveInfo->State.load(), EModuleState::Active);
+		EXPECT_TRUE(Manager.IsModuleLoaded(RecursiveName));
 		EXPECT_TRUE(IsMapped(RecursiveInfo));
 		EXPECT_FALSE(Host.HasEvent(
 			EDynamicUnloadFixtureEvent::ModuleDestroyed, *RecursiveSerial));
 		EXPECT_TRUE(Manager.UnloadModule(RecursiveName));
+
+		// The same reloadable DLL must stay resident when admitted as a process module.
+		const FName ProcessName("DynamicUnloadFixtureProcess");
+		const std::array ProcessModules{std::pair{ProcessName, RecursiveInfo->FileName}};
+		ASSERT_TRUE(Manager.FreezeModuleLoading({}, ProcessModules));
+		ASSERT_TRUE(Manager.AdmitProcessModule(ProcessName, RecursiveInfo->FileName));
+		ASSERT_NE(nullptr, Manager.LoadModule(ProcessName));
+		EXPECT_FALSE(Manager.UnloadModule(ProcessName));
+		EXPECT_TRUE(Manager.IsModuleLoaded(ProcessName));
+		EXPECT_TRUE(Manager.UnloadModule(ProcessName, true));
+		EXPECT_EQ(nullptr, Manager.LoadModule(ProcessName));
+
 		// Failed modules remain mapped, but their released workers must finish while Host is alive.
 		ShutdownTaskSystem();
 	}

@@ -55,7 +55,6 @@ namespace Durin::Tests
 		}
 
 		auto SupportsDynamicReloading() const -> bool override { return bDynamicReloading; }
-		auto SetDynamicReloadingForTest(bool bEnabled) -> void { bDynamicReloading = bEnabled; }
 		auto StartupModule() -> void override
 		{
 			Registration = RegisterModularFeature<IManagedModuleFeature>(*this);
@@ -281,33 +280,26 @@ namespace Durin::Tests
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule("DispatchUnload"));
 		const auto Info = FModuleManager::Get().FindModule("DispatchUnload");
 		ASSERT_NE(nullptr, Info);
-		EXPECT_EQ(EModuleState::Unloaded, Info->State.load());
+		EXPECT_EQ(nullptr, Info->Module);
 		EXPECT_TRUE(Observations.bDestroyed);
 	}
 
-	TEST(FModuleManagerLifecycleTests, NonReloadableModuleAllowsShutdownButRejectsUnload)
+	TEST(FModuleManagerLifecycleTests, NonReloadableModuleIsDestroyedOnlyAtShutdown)
 	{
 		EXPECT_FALSE(IModuleInterface{}.SupportsDynamicReloading());
 		FManagedModuleObservations Observations;
-		auto* Module = static_cast<FManagedTestModule*>(FModuleTestHarness::InstallStartedModule(
+		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(
 			"ManagedModuleNonReloadable", std::make_unique<FManagedTestModule>(Observations, false)));
-		ASSERT_NE(nullptr, Module);
 		auto& Manager = FModuleManager::Get();
 		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleNonReloadable"));
 		EXPECT_TRUE(Manager.IsModuleLoaded("ManagedModuleNonReloadable"));
 		EXPECT_EQ(0u, Observations.ShutdownCount);
-		Manager.ShutdownModule("ManagedModuleNonReloadable");
-		Manager.ShutdownModule("ManagedModuleNonReloadable");
+		EXPECT_TRUE(Manager.UnloadModule("ManagedModuleNonReloadable", true));
+		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleNonReloadable", true));
 		EXPECT_EQ(1u, Observations.ShutdownCount);
 		EXPECT_FALSE(Manager.IsModuleLoaded("ManagedModuleNonReloadable"));
 		EXPECT_EQ(nullptr, Manager.LoadModule("ManagedModuleNonReloadable"));
 		EXPECT_EQ(nullptr, Manager.GetModule("ManagedModuleNonReloadable"));
-		EXPECT_EQ(EModuleState::StoppedMapped, Manager.FindModule("ManagedModuleNonReloadable")->State.load());
-		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleNonReloadable"));
-		EXPECT_FALSE(Observations.bDestroyed);
-		Module->SetDynamicReloadingForTest(true);
-		EXPECT_TRUE(Manager.UnloadModule("ManagedModuleNonReloadable"));
-		EXPECT_EQ(1u, Observations.ShutdownCount);
 		EXPECT_TRUE(Observations.bDestroyed);
 	}
 
@@ -318,42 +310,52 @@ namespace Durin::Tests
 		public:
 			auto SupportsDynamicReloading() const -> bool override { return true; }
 			auto CanShutdownModule() const -> bool override { return Safe; }
-			auto ShutdownModule() -> void override { ++ShutdownCount; }
+			auto ShutdownModule() -> void override { EXPECT_TRUE(Safe); }
 			bool Safe = false;
-			int ShutdownCount = 0;
 		};
 		auto& Manager = FModuleManager::Get();
 		auto* Module = static_cast<FSafePointModule*>(FModuleTestHarness::InstallStartedModule("ManagedModuleSafePoint", std::make_unique<FSafePointModule>()));
 		ASSERT_NE(nullptr, Module);
 		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleSafePoint"));
-		EXPECT_EQ(0, Module->ShutdownCount); EXPECT_TRUE(Manager.IsModuleLoaded("ManagedModuleSafePoint"));
+		EXPECT_TRUE(Manager.IsModuleLoaded("ManagedModuleSafePoint"));
 		Module->Safe = true;
-		Manager.ShutdownModule("ManagedModuleSafePoint"); EXPECT_EQ(1, Module->ShutdownCount);
-		Module->Safe = false; // A stopped module never re-runs its safe-point check or shutdown hook.
 		EXPECT_TRUE(Manager.UnloadModule("ManagedModuleSafePoint"));
 	}
 
-	TEST(FModuleManagerLifecycleTests, WrongThreadUnloadDoesNotChangeState)
+	TEST(FModuleManagerLifecycleTests, WorkerCanQueryAfterStartupButCannotUnload)
 	{
-		FManagedModuleObservations Observations;
-		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(
-			"ManagedModuleWrongThread", std::make_unique<FManagedTestModule>(Observations)));
-		bool bWrongThreadResult = true;
-		std::thread Worker([&]() {
-			bWrongThreadResult = FModuleManager::Get().UnloadModule("ManagedModuleWrongThread");
+		struct FWorkerQueryModule final : IModuleInterface
+		{
+			auto SupportsDynamicReloading() const -> bool override { return true; }
+			auto StartupModule() -> void override
+			{
+				const auto Name = FModuleStartup::GetModuleName();
+				EXPECT_EQ(this, FModuleManager::Get().GetModule(Name));
+				EXPECT_EQ(this, FModuleManager::Get().LoadModule(Name));
+				std::thread Worker([&] { EXPECT_EQ(nullptr, FModuleManager::Get().GetModule(Name)); });
+				Worker.join();
+			}
+		};
+		const FName Name("ManagedModuleWrongThread");
+		auto& Manager = FModuleManager::Get();
+		auto* Module = FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FWorkerQueryModule>());
+		ASSERT_NE(nullptr, Module);
+		std::thread Worker([&] {
+			EXPECT_EQ(Module, Manager.GetModule(Name));
+			EXPECT_FALSE(Manager.UnloadModule(Name));
 		});
 		Worker.join();
-		EXPECT_FALSE(bWrongThreadResult);
-		EXPECT_EQ(0u, Observations.ShutdownCount);
-		EXPECT_TRUE(FModuleManager::Get().UnloadModule("ManagedModuleWrongThread"));
+		EXPECT_EQ(Module, Manager.GetModule(Name));
+		EXPECT_TRUE(Manager.UnloadModule(Name));
 	}
 
-	TEST(FModuleManagerLifecycleTests, ExitUsesReverseStartupCompletionAndSkipsAlreadyStoppedModules)
+	TEST(FModuleManagerLifecycleTests, ExitDestroysModulesInReverseStartupCompletionOrder)
 	{
 		class FOrderedModule final : public IModuleInterface
 		{
 		public:
 			FOrderedModule(int InId, std::vector<int>& InOrder) : Id(InId), Order(InOrder) {}
+			~FOrderedModule() override { EXPECT_TRUE(!Order.empty() && Order.back() == Id); }
 			auto StartupModule() -> void override
 			{
 				if (Id == 1)
@@ -372,21 +374,13 @@ namespace Durin::Tests
 		FModuleTestHarness::InstallStartedModule("ExitOrderFirst", std::make_unique<FOrderedModule>(1, Order));
 		FModuleTestHarness::InstallStartedModule("ExitOrderSecond", std::make_unique<FOrderedModule>(2, Order));
 		FModuleTestHarness::InstallStartedModule("ExitOrderThird", std::make_unique<FOrderedModule>(3, Order));
-		FModuleTestHarness::InstallStartedModule("ExitOrderDeferred", std::make_unique<FOrderedModule>(4, Order));
-		Manager.ShutdownModule("ExitOrderSecond");
-		const std::array Deferred{FName("ExitOrderDeferred")};
-		Manager.ShutdownModulesAtExit(Deferred);
-		EXPECT_EQ((std::vector<int>{2, 3, 1, 0}), Order);
-		EXPECT_TRUE(Manager.IsModuleLoaded("ExitOrderDeferred"));
-		Manager.ShutdownModulesAtExit();
-		EXPECT_EQ((std::vector<int>{2, 3, 1, 0, 4}), Order);
-		for (const auto Name : {"ExitOrderFirst", "ExitOrderSecond", "ExitOrderThird", "ExitOrderDeferred", "ExitOrderNested"})
+		Manager.UnloadModulesAtShutdown();
+		EXPECT_EQ((std::vector<int>{3, 2, 1, 0}), Order);
+		for (const auto Name : {"ExitOrderFirst", "ExitOrderSecond", "ExitOrderThird", "ExitOrderNested"})
 		{
 			const auto Info = Manager.FindModule(Name);
-			EXPECT_NE(nullptr, Info->Module);
-			EXPECT_EQ(EModuleState::StoppedMapped, Info->State.load());
-			Info->Module.reset();
-			Info->State = EModuleState::Unloaded;
+			ASSERT_NE(nullptr, Info);
+			EXPECT_EQ(nullptr, Info->Module);
 		}
 	}
 }

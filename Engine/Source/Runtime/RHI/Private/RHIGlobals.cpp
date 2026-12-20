@@ -12,7 +12,7 @@ namespace Durin
 {
 	static std::unique_ptr<FRHIThread> RHIThreadOwner;
 	static std::atomic<bool> GRHIInitialized{false};
-	static const char* GOwnedBackendModuleName = nullptr;
+	static std::optional<ERHIBackend> GActiveBackend;
 	static FRHIReleaseResourcesDelegate RHIReleaseResourcesDelegate;
 	static std::atomic<bool> GSampleGPUTiming{!DURIN_BUILD_SHIPPING};
 
@@ -52,7 +52,7 @@ namespace Durin
 			auto* Module = FModuleManager::LoadModule<IDynamicRHIModule>(ModuleName);
 			if (!Module)
 				ExitOnStartupFailure("RHI", std::format("Failed to load {}.", ModuleName).c_str());
-			GOwnedBackendModuleName = ModuleName;
+			GActiveBackend = Backend;
 			return Module->CreateRHI();
 		}
 
@@ -145,10 +145,9 @@ namespace Durin
 
 	auto GetActiveRHIBackend() -> std::optional<ERHIBackend>
 	{
-		if (!GDynamicRHI || !GDynamicRHI->RHIGetCapabilities() || !GOwnedBackendModuleName)
+		if (!GDynamicRHI || !GDynamicRHI->RHIGetCapabilities())
 			return std::nullopt;
-		return std::string_view(GOwnedBackendModuleName) == "MetalRHI"
-			? ERHIBackend::Metal : ERHIBackend::Vulkan;
+		return GActiveBackend;
 	}
 
 	auto RHIInit(ERHIInitializationMode Mode) -> void
@@ -201,11 +200,6 @@ namespace Durin
 		GDynamicRHI->Shutdown();
 		delete GDynamicRHI;
 		GDynamicRHI = nullptr;
-		if (const char* ModuleName =
-			std::exchange(GOwnedBackendModuleName, nullptr))
-		{
-			checkf(FModuleManager::Get().UnloadModule(ModuleName),
-				"The selected RHI module must unload after its backend and RHI thread are destroyed.");
-		}
+		GActiveBackend.reset();
 	}
 }

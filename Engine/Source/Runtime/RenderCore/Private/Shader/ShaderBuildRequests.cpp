@@ -5,14 +5,11 @@ namespace Durin
 	auto IShaderBuildModule::Get() -> IShaderBuildModule*
 	{
 #if DURIN_WITH_EDITOR
-		const auto Info = FModuleManager::Get().FindModule("ShaderBuild");
-		if (Info && Info->State.load() == EModuleState::Active)
-			return static_cast<IShaderBuildModule*>(Info->Module.get());
-#endif
+		return static_cast<IShaderBuildModule*>(FModuleManager::Get().GetModule("ShaderBuild"));
+#else
 		return nullptr;
+#endif
 	}
-
-
 
 	auto BuildShaderSourceDependencyManifest(
 		std::string_view VirtualShaderPath,

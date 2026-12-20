@@ -33,7 +33,7 @@ int main(int Argc, char** Argv)
 	if (Mode == "browser" || Mode == "disabled")
 	{
 		if (Modules.LoadModule("PluginFixtureConsumer")) return 19;
-		Modules.ShutdownModulesAtExit();
+		Modules.UnloadModulesAtShutdown();
 		return 0;
 	}
 	std::string MountError;
@@ -50,7 +50,7 @@ int main(int Argc, char** Argv)
 	};
 	if (!Load(ELoadingPhase::Providers))
 	{
-		Modules.ShutdownModulesAtExit();
+		Modules.UnloadModulesAtShutdown();
 		return 8;
 	}
 	if (!Modules.IsModuleLoaded("PluginFixtureRuntime") || Modules.IsModuleLoaded("PluginFixtureConsumer")) return 10;
@@ -71,7 +71,7 @@ int main(int Argc, char** Argv)
 #else
 	if (Modules.LoadModule("PluginFixtureEditor")) return 17;
 #endif
-	Modules.ShutdownModulesAtExit();
+	Modules.UnloadModulesAtShutdown();
 	if (Modules.IsModuleLoaded("PluginFixtureRuntime") || Modules.LoadModule("PluginFixtureRuntime")) return 18;
 	return 0;
 }

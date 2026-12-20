@@ -5,7 +5,6 @@
 #include "Misc/CoreDelegates.h"
 #include "PythonEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
-#include "DObject/ObjectLifecycle.h"
 
 namespace Durin
 {
@@ -69,7 +68,7 @@ namespace Durin
 	FCoreDelegates::OnPreExit.AddRaw(this, &FDurinMCPModule::StopServer);
 	}
 	auto FDurinMCPModule::CanShutdownModule() const -> bool
-	{ return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
+	{ return FEditorSubsystemRegistration::CanShutdownProvider(); }
 	auto FDurinMCPModule::ShutdownModule() -> void
 	{
 	FCoreDelegates::OnPreExit.RemoveAll(this);

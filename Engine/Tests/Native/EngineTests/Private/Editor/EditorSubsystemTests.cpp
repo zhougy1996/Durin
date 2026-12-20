@@ -562,7 +562,7 @@ namespace
 			if (DuringStartup) DuringStartup();
 		}
 		auto CanShutdownModule() const -> bool override
-		{ return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
+		{ return FEditorSubsystemRegistration::CanShutdownProvider(); }
 		auto ShutdownModule() -> void override
 		{
 			if (GEditor) GEditor->RemoveEditorSubsystems(Provider);
@@ -583,17 +583,12 @@ namespace
 		ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
 		TStrongObjectPtr<FDynamicEditorA> Object(Host->GetEditorSubsystem<FDynamicEditorA>());
 
-		bool bUnloadRequested = false;
-		{
-			bUnloadRequested = true;
-			EXPECT_EQ(0, *Stopped);
-			EXPECT_EQ(EModuleState::Active, FModuleManager::Get().FindModule(Name)->State.load());
-		}
-		ASSERT_TRUE(bUnloadRequested);
+		EXPECT_EQ(0, *Stopped);
+		EXPECT_TRUE(FModuleManager::Get().IsModuleLoaded(Name));
 		// The owner unloads only after provider callbacks have returned.
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule(Name));
 		EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>()); EXPECT_EQ(1, *Stopped);
-		EXPECT_EQ(EModuleState::Unloaded, FModuleManager::Get().FindModule(Name)->State.load());
+		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded(Name));
 		// Fixture object code is resident in this test executable; reflected DLLs do not opt into unload.
 		Object.Reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(1, *Stopped);

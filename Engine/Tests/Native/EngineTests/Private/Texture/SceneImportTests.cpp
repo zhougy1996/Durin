@@ -82,7 +82,7 @@ namespace
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 			{
 				Durin::Testing::FScopedRenderingThread Queue;
-				Durin::FModuleManager::Get().ShutdownModule("Renderer");
+				Durin::FModuleManager::Get().UnloadModule("Renderer", true);
 			}
 			Durin::ShutdownAssetCompilingManager();
 			Tasks.reset();
@@ -2149,7 +2149,7 @@ static auto CheckSceneImportProviderShutdown() -> void
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	TickHost.Tick(); // Queue source capture through the owning editor lane before the provider safe point.
 	ASSERT_FALSE(Task->IsAsyncImportComplete());
-	FModuleManager::Get().ShutdownModule("AssetForgeBuiltins");
+	ASSERT_TRUE(FModuleManager::Get().UnloadModule("AssetForgeBuiltins", true));
 	EXPECT_TRUE(Task->IsAsyncImportComplete()); EXPECT_TRUE(Task->GetObjects().empty());
 	const std::array<std::string, 1> Files{Fixture.Source};
 	EXPECT_TRUE(IAssetTools::Get().ImportAssets(Files, Fixture.DestinationDirectory.ToString(), nullptr, false, nullptr, false, true).empty());

@@ -39,11 +39,10 @@ namespace Durin
 	auto ITextureCompressorModule::Get() -> ITextureCompressorModule*
 	{
 #if DURIN_WITH_EDITOR
-		const auto Info = FModuleManager::Get().FindModule("TextureCompressor");
-		if (Info && Info->State.load() == EModuleState::Active)
-			return static_cast<ITextureCompressorModule*>(Info->Module.get());
-#endif
+		return static_cast<ITextureCompressorModule*>(FModuleManager::Get().GetModule("TextureCompressor"));
+#else
 		return nullptr;
+#endif
 	}
 }
 

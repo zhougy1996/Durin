@@ -71,7 +71,7 @@ namespace Durin
 			First, CookRoot / ShaderCookedLibraryRelativePath));
 		EXPECT_FALSE(FModuleManager::Get().UnloadModule("ShaderBuild"));
 		EXPECT_NE(IShaderBuildModule::Get(), nullptr);
-		FModuleManager::Get().ShutdownModule("ShaderBuild");
+		ASSERT_TRUE(FModuleManager::Get().UnloadModule("ShaderBuild", true));
 		EXPECT_EQ(IShaderBuildModule::Get(), nullptr);
 		ASSERT_TRUE((Error = InitializeShaderData(FShaderDataConfiguration::Cooked(
 				std::filesystem::absolute(CookRoot).lexically_normal(),

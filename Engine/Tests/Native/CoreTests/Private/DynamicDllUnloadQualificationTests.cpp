@@ -149,7 +149,7 @@ namespace Durin::Tests
 			const FModuleManager::FModuleInfoPtr& ModuleInfo) -> void
 		{
 			ASSERT_NE(ModuleInfo, nullptr);
-			EXPECT_EQ(EModuleState::Unloaded, ModuleInfo->State.load());
+			EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded(ModuleInfo->ModuleName));
 			EXPECT_EQ(nullptr, ModuleInfo->Module);
 			EXPECT_EQ(ModuleInfo->Handle, nullptr);
 #ifdef _WIN32

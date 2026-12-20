@@ -17,22 +17,43 @@ namespace Durin
 	{
 		constexpr std::string_view GDefaultRuntimeVariant = "DurinEditor";
 
-		auto ReleaseModule(FModuleInfo& Info) -> bool
+		auto ReleaseModule(FModuleInfo& Info, bool bIsShutdown, bool bAllowUnloadCode = true) -> bool
 		{
-			// Reject reentrant loads while destructors or DLL detach callbacks run.
-			Info.State = EModuleState::ShuttingDown;
-			Info.Module.reset();
-			if (Info.Handle && !Info.bProcessResident)
+			// Keep the instance and code intact if cleanup throws.
+			Info.bIsReady = false;
+			Info.bWasUnloadedAtShutdown = bIsShutdown;
+			if (Info.Module)
+			{
+				Info.Module->ShutdownModule();
+				Info.Module.reset();
+			}
+			if (Info.bWasUnloadedAtShutdown)
+			{
+				// The OS reclaims the library at process exit.
+				Info.Handle = nullptr;
+				return true;
+			}
+			if (Info.Handle && bAllowUnloadCode)
 			{
 				const auto Released = FPlatformLibrary::Unload(Info.Handle);
-				if (Released) Info.Handle = nullptr;
-				else DURIN_ERROR("Library unload failed: {}", Released.error().ToString());
+				if (!Released)
+				{
+					DURIN_ERROR("Library unload failed: {}", Released.error().ToString());
+					return false;
+				}
 			}
-			Info.State = Info.Handle ? EModuleState::StoppedMapped : EModuleState::Unloaded;
-			return !Info.Handle;
+			Info.Handle = nullptr;
+			return true;
 		}
 
 		thread_local const FName* GCurrentStartupModule = nullptr;
+
+		auto GetAvailableModule(const FModuleInfo& Info) -> IModuleInterface*
+		{
+			if (Info.bIsReady || (GCurrentStartupModule && *GCurrentStartupModule == Info.ModuleName))
+				return Info.Module.get();
+			return nullptr;
+		}
 
 		constexpr auto GetConfiguredRuntimeVariant() -> std::string_view
 		{
@@ -64,7 +85,7 @@ namespace Durin
 			// Nested modules finish first and must outlive the calling module.
 			static uint32 NextLoadOrder = 0;
 			Info.LoadOrder = NextLoadOrder++;
-			Info.State = EModuleState::Active;
+			Info.bIsReady = true;
 		}
 	}
 
@@ -102,7 +123,7 @@ namespace Durin
 		if (bAdmissionFrozen) return false;
 		std::unordered_set<FName> Allowed(OrdinaryModules.begin(), OrdinaryModules.end());
 		for (const auto& [Name, Info] : Modules)
-			if (Info->State.load() == EModuleState::Active && !Allowed.contains(Name)) return false;
+			if (Info->bIsReady && !Allowed.contains(Name)) return false;
 		std::unordered_map<FName, std::string> ExactPaths;
 		for (const auto& [Name, Path] : ProcessModules)
 			if (Allowed.contains(Name) || !std::filesystem::path(Path).is_absolute()
@@ -122,22 +143,26 @@ namespace Durin
 		auto Info = std::make_shared<FModuleInfo>();
 		Info->ModuleName = Name;
 		Info->FileName = AbsolutePath;
-		Info->bProcessResident = true;
-		if (const auto It = Modules.find(Name); It != Modules.end()
-			&& It->second->State.load() != EModuleState::Registered) return false;
-		Modules[Name] = std::move(Info);
+		if (!Modules.emplace(Name, std::move(Info)).second) return false;
 		AdmittedModules.insert(Name);
 		return true;
 	}
 
 	auto FModuleManager::AddModule(const FName& InModuleName, const std::string& FileName) -> void
 	{
+		FindOrAddModule(InModuleName, &FileName);
+	}
+
+	auto FModuleManager::FindOrAddModule(const FName& Name, const std::string* FileName) -> FModuleInfoPtr
+	{
 		std::lock_guard Lock(ModuleMapMutex);
-		if ((bAdmissionFrozen && !AdmittedModules.contains(InModuleName)) || Modules.contains(InModuleName)) return;
-		auto ModuleInfo = std::make_shared<FModuleInfo>();
-		ModuleInfo->ModuleName = InModuleName;
-		ModuleInfo->FileName = FileName;
-		Modules.emplace(InModuleName, std::move(ModuleInfo));
+		if (bAdmissionFrozen && !AdmittedModules.contains(Name)) return nullptr;
+		if (const auto It = Modules.find(Name); It != Modules.end()) return It->second;
+		auto Info = std::make_shared<FModuleInfo>();
+		Info->ModuleName = Name;
+		Info->FileName = FileName ? *FileName : GetDurinModuleFileName(Name);
+		Modules.emplace(Name, Info);
+		return Info;
 	}
 
 	auto FModuleManager::FindModule(const FName& InModuleName) -> FModuleInfoPtr
@@ -150,7 +175,7 @@ namespace Durin
 	auto FModuleManager::IsModuleLoaded(const FName& InModuleName) -> bool
 	{
 		const auto ModuleInfo = FindModule(InModuleName);
-		return ModuleInfo && ModuleInfo->Module && ModuleInfo->State.load() == EModuleState::Active;
+		return ModuleInfo && ModuleInfo->bIsReady;
 	}
 
 	auto FModuleManager::LoadModuleChecked(const FName& InModuleName) -> IModuleInterface&
@@ -163,9 +188,7 @@ namespace Durin
 	auto FModuleManager::GetModule(const FName& InModuleName) -> IModuleInterface*
 	{
 		const auto ModuleInfo = FindModule(InModuleName);
-		if (ModuleInfo && ModuleInfo->State.load() == EModuleState::Active) return ModuleInfo->Module.get();
-		DURIN_ERROR(STR("Module {} is not active when trying to get it."), InModuleName.ToString());
-		return nullptr;
+		return ModuleInfo ? GetAvailableModule(*ModuleInfo) : nullptr;
 	}
 
 	auto FModuleManager::LoadModule(const FName& InModuleName) -> IModuleInterface*
@@ -176,32 +199,16 @@ namespace Durin
 			return nullptr;
 		}
 
-		{
-			std::lock_guard Lock(ModuleMapMutex);
-			if (bAdmissionFrozen && !AdmittedModules.contains(InModuleName))
-			{
-				DURIN_ERROR("Module {} is outside the admitted startup set or phase.", InModuleName.ToString());
-				return nullptr;
-			}
-		}
-
-		auto ModuleInfo = FindModule(InModuleName);
+		const auto ModuleInfo = FindOrAddModule(InModuleName);
 		if (!ModuleInfo)
 		{
-			AddModule(InModuleName, GetDurinModuleFileName(InModuleName));
-			ModuleInfo = FindModule(InModuleName);
-		}
-
-		const EModuleState ExistingState = ModuleInfo->State.load();
-		if (ExistingState == EModuleState::Active) return ModuleInfo->Module.get();
-		if (ExistingState != EModuleState::Registered && ExistingState != EModuleState::Unloaded)
-		{
-			DURIN_ERROR(STR("Module {} cannot load from lifecycle state {}."),
-				InModuleName.ToString(), static_cast<uint32>(ExistingState));
+			DURIN_ERROR("Module {} is outside the admitted startup set or phase.", InModuleName.ToString());
 			return nullptr;
 		}
 
-		ModuleInfo->State = EModuleState::Loading;
+		if (ModuleInfo->Module) return GetAvailableModule(*ModuleInfo);
+		if (ModuleInfo->bWasUnloadedAtShutdown || ModuleInfo->Handle) return nullptr;
+
 		DURIN_TRACE(STR("Try load: {}"), ModuleInfo->FileName);
 		const auto RequestedPath = std::filesystem::path(std::u8string(ModuleInfo->FileName.begin(), ModuleInfo->FileName.end()));
 		const std::string_view ExecutablePath = FPlatformProcess::ExecutablePath();
@@ -219,7 +226,6 @@ namespace Durin
             catch (const std::exception&) {}
             if (!Declared)
             {
-                ModuleInfo->State=EModuleState::Unloaded;
                 DURIN_ERROR("Module {} is outside the verified deployment closure.",InModuleName.ToString());
                 return nullptr;
             }
@@ -246,16 +252,17 @@ namespace Durin
 		}
 		if (!Loaded)
 		{
-			ModuleInfo->State = EModuleState::Unloaded;
 			DURIN_ERROR("Failed to load module \"{}\" from \"{}\": {}.",
 				InModuleName.ToString(), ModuleInfo->FileName, Loaded.error().ToString());
 			return nullptr;
 		}
 		ModuleInfo->Handle = *Loaded;
+		// Process modules may register native types before the factory runs.
+		const bool bProcessModule = FrozenProcessModules.contains(InModuleName);
 		const auto Symbol = FPlatformLibrary::FindSymbol(ModuleInfo->Handle, "InitializeModule");
 		if (!Symbol || !*Symbol)
 		{
-			ReleaseModule(*ModuleInfo);
+			ReleaseModule(*ModuleInfo, bProcessModule);
 			DURIN_ERROR("Failed to get module interface: {}.",
 				Symbol ? "Null InitializeModule export" : Symbol.error().ToString());
 			return nullptr;
@@ -270,7 +277,7 @@ namespace Durin
 		if (!ModuleInfo->Module)
 		{
 			// Leave the catch block before unloading code that owns the exception.
-			ReleaseModule(*ModuleInfo);
+			ReleaseModule(*ModuleInfo, bProcessModule);
 			return nullptr;
 		}
 
@@ -289,13 +296,8 @@ namespace Durin
 			// Destroy the startup exception before any code library can be released.
 			// A partially started module owns its rollback as well. If cleanup throws,
 			// leave the instance and code mapped and propagate the contract failure.
-			ModuleInfo->State = EModuleState::ShuttingDown;
-			ModuleInfo->Module->ShutdownModule();
-			ModuleInfo->State = EModuleState::StoppedMapped;
-			// Failed startup is not permission to unload process-resident code (for
-			// example, reflected types registered before StartupModule was entered).
-			if (!ModuleInfo->bProcessResident && ModuleInfo->Module->SupportsDynamicReloading())
-				ReleaseModule(*ModuleInfo);
+			const bool bKeepMapped = bProcessModule || !ModuleInfo->Module->SupportsDynamicReloading();
+			ReleaseModule(*ModuleInfo, bKeepMapped);
 			DURIN_ERROR(STR("Module {} startup callback failed."), InModuleName.ToString());
 			return nullptr;
 		}
@@ -303,30 +305,7 @@ namespace Durin
 		return ModuleInfo->Module.get();
 	}
 
-	auto FModuleManager::ShutdownModule(const FName& InModuleName) -> void
-	{
-		requiref(IsControlThread(), "Module shutdown must run on the module-control thread.");
-		requiref(!IsModularFeatureDispatching(), "Module shutdown requires a safe point outside feature dispatch.");
-		const auto Info = FindModule(InModuleName);
-		if (!Info || !Info->Module || Info->State.load() == EModuleState::StoppedMapped) return;
-		requiref(Info->State.load() == EModuleState::Active,
-			"Module {} cannot shut down recursively or after failed cleanup.", InModuleName.ToString());
-		requiref(Info->Module->CanShutdownModule(), "Module {} shutdown requires its owning subsystem's safe point.", InModuleName.ToString());
-		Info->State = EModuleState::ShuttingDown;
-		try
-		{
-			Info->Module->ShutdownModule();
-		}
-		catch (...)
-		{
-			DURIN_ERROR(STR("Module {} shutdown failed; cleanup cannot continue."), InModuleName.ToString());
-			throw;
-		}
-		Info->State = EModuleState::StoppedMapped;
-		DURIN_DEBUG(STR("Module shut down: {}"), InModuleName.ToString());
-	}
-
-	auto FModuleManager::UnloadModule(const FName& InModuleName) -> bool
+	auto FModuleManager::UnloadModule(const FName& InModuleName, bool bIsShutdown, bool bAllowUnloadCode) -> bool
 	{
 		if (!IsControlThread())
 		{
@@ -339,17 +318,14 @@ namespace Durin
 			return false;
 		}
 		const auto Info = FindModule(InModuleName);
-		if (!Info || !Info->Module) return false;
-		const auto State = Info->State.load();
-		if ((State != EModuleState::Active && State != EModuleState::StoppedMapped)
-			|| Info->bProcessResident || !Info->Module->SupportsDynamicReloading()
-			|| (State == EModuleState::Active && !Info->Module->CanShutdownModule()))
+		if (!Info || !Info->bIsReady) return false;
+		if ((!bIsShutdown && (FrozenProcessModules.contains(InModuleName) || !Info->Module->SupportsDynamicReloading()))
+			|| !Info->Module->CanShutdownModule())
 		{
-			DURIN_ERROR(STR("Module {} does not permit runtime unload in its current state."), InModuleName.ToString());
+			DURIN_ERROR(STR("Module {} does not permit unload at this point."), InModuleName.ToString());
 			return false;
 		}
-		ShutdownModule(InModuleName);
-		if (!ReleaseModule(*Info)) return false;
+		if (!ReleaseModule(*Info, bIsShutdown, bAllowUnloadCode)) return false;
 		DURIN_DEBUG(STR("Module unloaded: {}"), InModuleName.ToString());
 		return true;
 	}
@@ -365,24 +341,26 @@ namespace Durin
 		ProcessLoadedObjectsCallback = std::move(Callback);
 	}
 
-	auto FModuleManager::ShutdownModulesAtExit(
-		std::span<const FName> DeferredModules) -> void
+	auto FModuleManager::UnloadModulesAtShutdown() -> void
 	{
 		require(IsControlThread());
+		require(!IsModularFeatureDispatching());
 		std::vector<FModuleInfoPtr> ModulesToStop;
 		{
 			std::lock_guard Lock(ModuleMapMutex);
 			ModulesToStop.reserve(Modules.size());
-			for (const auto& ModuleInfo : Modules | std::views::values) ModulesToStop.push_back(ModuleInfo);
+			for (const auto& Info : Modules | std::views::values)
+				if (Info->bIsReady) ModulesToStop.push_back(Info);
 		}
 		std::ranges::sort(ModulesToStop, [](const FModuleInfoPtr& A, const FModuleInfoPtr& B) {
 			return A->LoadOrder > B->LoadOrder;
 		});
 		for (const auto& ModuleInfo : ModulesToStop)
 		{
-			if (std::ranges::contains(DeferredModules, ModuleInfo->ModuleName)) continue;
-			if (ModuleInfo->State.load() != EModuleState::Active) continue;
-			ShutdownModule(ModuleInfo->ModuleName);
+			if (!ModuleInfo->bIsReady) continue;
+			requiref(ModuleInfo->Module->CanShutdownModule(),
+				"Module {} shutdown requires its owning subsystem's safe point.", ModuleInfo->ModuleName.ToString());
+			ReleaseModule(*ModuleInfo, true);
 		}
 	}
 }

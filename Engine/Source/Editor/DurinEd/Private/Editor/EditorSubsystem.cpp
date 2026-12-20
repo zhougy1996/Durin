@@ -1,11 +1,19 @@
 #include "Editor/EditorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "DObject/Class.h"
+#include "DObject/ObjectLifecycle.h"
 
 namespace Durin
 {
 	DEditorSubsystem::DEditorSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
 	auto DEditorSubsystem::GetEditor() const -> DEditorEngine* { return Cast<DEditorEngine>(GetOuter()); }
+
+	auto FEditorSubsystemRegistration::CanShutdownProvider() -> bool
+	{
+		return !IsGarbageCollecting()
+			&& (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating()));
+	}
+
 	FEditorSubsystemCollection::FEditorSubsystemCollection(DEditorEngine& Host) : FDynamicSubsystemCollection(Host, DEditorSubsystem::StaticClass()) {}
 	FEditorSubsystemCollection::~FEditorSubsystemCollection() = default;
 	auto FEditorSubsystemCollection::Initialize() -> void

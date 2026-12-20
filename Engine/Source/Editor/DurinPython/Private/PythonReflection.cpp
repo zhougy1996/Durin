@@ -36,7 +36,7 @@ namespace Durin::PythonReflection::Private
         // CoreDObject is a linked process-lifetime foundation with no IModuleInterface.
         if (Module == "CoreDObject") return true;
         const auto Info = FModuleManager::Get().FindModule(FName(Module));
-        return Info && Info->State == EModuleState::Active && Info->Module && !Info->Module->SupportsDynamicReloading();
+        return Info && Info->bIsReady && Info->Module && !Info->Module->SupportsDynamicReloading();
     }
     auto IsExcluded(DType* Type) -> bool
     {

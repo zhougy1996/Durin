@@ -26,6 +26,7 @@ namespace Durin
 	public:
 		explicit FEditorSubsystemRegistration(FSubsystemDescriptor Descriptor)
 			: FSubsystemRegistration(DEditorSubsystem::StaticClass(), std::move(Descriptor)) {}
+		static DURINED_API auto CanShutdownProvider() -> bool;
 	};
 
 	// Dynamic scope adapter selects registrations and adds them at editor safe points.

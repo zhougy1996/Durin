@@ -78,7 +78,7 @@ namespace
 			FAssetEnvironment::TearDown();
 			// Worlds are retired by the cases. Release module-owned registrations
 			// while their registries are alive, before process-static destruction.
-			Durin::FModuleManager::Get().ShutdownModulesAtExit();
+			Durin::FModuleManager::Get().UnloadModulesAtShutdown();
 		}
 	};
 

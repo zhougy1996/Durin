@@ -162,9 +162,6 @@ namespace Durin::VulkanRHI
 	class FVulkanDynamicRHIModule : public IDynamicRHIModule
 	{
 	public:
-		// The ordinary module shutdown retains the DLL. RHIExit releases the backend
-		// and joins its threads before physically unloading this module.
-		auto SupportsDynamicReloading() const -> bool override { return true; }
 		auto CreateRHI() -> FDynamicRHI* override
 		{
 			GVulkanRHI = new FVulkanDynamicRHI();

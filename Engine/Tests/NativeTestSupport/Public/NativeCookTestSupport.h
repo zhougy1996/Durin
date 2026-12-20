@@ -93,20 +93,20 @@ namespace Durin::Testing
 			auto& Manager = Durin::FModuleManager::Get();
 			Manager.AddModule("ShaderBuild", "<cook-shader-fixture>");
 			Info = Manager.FindModule("ShaderBuild");
-			OriginalState = Info->State.load();
+			bWasReady = Info->bIsReady;
 			Original = std::move(Info->Module);
 			Info->Module = std::make_unique<FCookShaderStub>();
-			Info->State = Durin::EModuleState::Active;
+			Info->bIsReady = true;
 		}
 		~FScopedCookShaderModule()
 		{
 			Info->Module = std::move(Original);
-			Info->State = OriginalState;
+			Info->bIsReady = bWasReady;
 		}
 		auto Get() -> FCookShaderStub& { return static_cast<FCookShaderStub&>(*Info->Module); }
 	private:
 		Durin::FModuleManager::FModuleInfoPtr Info;
-		Durin::EModuleState OriginalState;
+		bool bWasReady;
 		std::unique_ptr<Durin::IModuleInterface> Original;
 	};
 }

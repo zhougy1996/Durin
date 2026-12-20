@@ -25,7 +25,7 @@ namespace Durin::Tests
 		{
 			ShutdownAssetCompilingManager();
 			FAssetEnvironment::TearDown();
-			FModuleManager::Get().ShutdownModule("ShaderBuild");
+			FModuleManager::Get().UnloadModule("ShaderBuild", true);
 			Tasks.reset();
 		}
 

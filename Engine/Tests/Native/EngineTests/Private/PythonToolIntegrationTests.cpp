@@ -113,8 +113,7 @@ namespace
 
     TEST_F(FPythonToolIntegrationTests, DefersInactiveReflectionDependenciesUntilModuleActivation)
     {
-        const auto Engine = FModuleManager::Get().FindModule("Engine");
-        if (!Engine || Engine->State != EModuleState::Active)
+        if (!FModuleManager::Get().IsModuleLoaded("Engine"))
         {
             const auto Before = Wait(Submit(R"(
 import durin

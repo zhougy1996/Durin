@@ -18,7 +18,7 @@ namespace Durin::Testing
 		auto TearDown() -> void override
 		{
 			if (FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
-				FModuleManager::Get().ShutdownModule("DerivedDataCache");
+				FModuleManager::Get().UnloadModule("DerivedDataCache", true);
 		}
 	};
 }
