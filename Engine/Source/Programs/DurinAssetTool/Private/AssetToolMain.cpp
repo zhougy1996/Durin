@@ -93,7 +93,6 @@ namespace
 		MaterialRust,
 		MaterialTemplate,
 		Cook,
-        StageInfo,
 	};
 
 	enum class EOutputFormat : uint8
@@ -142,7 +141,6 @@ namespace
 		case EOperation::MaterialRust: return "material-rust";
 		case EOperation::MaterialTemplate: return "material-template";
 		case EOperation::Cook: return "cook";
-        case EOperation::StageInfo: return "stage-info";
 		}
 		return "check";
 	}
@@ -252,7 +250,7 @@ namespace
 		const uint32 Allowed = Options.Operation == EOperation::MaterialTemplate
 			? Storage | OptionBit(EOption::Apply) | OptionBit(EOption::Scope)
 			: (Options.Operation == EOperation::MaterialFunctions || Options.Operation == EOperation::MaterialFoundation || Options.Operation == EOperation::MaterialRust) ? Storage | OptionBit(EOption::Apply) : Options.Operation == EOperation::Resave ? Resave : Options.Operation == EOperation::Check ? Check :
-															  Options.Operation == EOperation::Cook ? Cook : Options.Operation == EOperation::StageInfo ? Check | OptionBit(EOption::Output) : Storage;
+			Options.Operation == EOperation::Cook ? Cook : Storage;
 		const uint32 Unexpected = Options.SpecifiedOptions & ~Allowed;
 		constexpr EOption OrderedOptions[] = {
 			EOption::Json, EOption::All, EOption::Apply, EOption::Scope,
@@ -372,8 +370,6 @@ namespace
 			OutOptions.Operation = EOperation::MaterialRust;
 		else if (Command == "material-template")
 			OutOptions.Operation = EOperation::MaterialTemplate;
-		else if (Command == "stage-info")
-            OutOptions.Operation = EOperation::StageInfo;
 		else if (Command == "cook")
 			OutOptions.Operation = EOperation::Cook;
 		else
@@ -1053,44 +1049,6 @@ namespace
 		if (Result.Status == ECookRunStatus::Cancelled) return 130;
 		return Result.Status == ECookRunStatus::Succeeded ? 0 : 1;
 	}
-    auto RunStageInfo(const FOptions& Options) -> int
-    {
-        using namespace Durin;
-        try
-        {
-            const auto Base=std::filesystem::canonical(Options.OutputRoot);
-            const auto Bytes=FFileHelper::LoadFileToArray(Base/"CookManifest.bin");
-            FCookManifest Manifest;
-            if (!Bytes || !DecodeCookManifest(*Bytes,Manifest) || Manifest.TargetProfile!=ECookTargetProfile::Game)
-                throw std::runtime_error("Invalid Game Cook manifest");
-            FJsonDocument Report; auto Root=Report.GetMutableRoot(); Root.EnsureObject();
-            Root.SetChildValue("Platform",GetTargetPlatformName(Manifest.TargetPlatform));
-            auto Files=Root.AddArray("Files"); bool HasSnapshot=false;
-            for (const auto& Entry:Manifest.Entries)
-            {
-                const auto File=std::filesystem::canonical(Base/std::filesystem::u8path(Entry.RelativePath));
-                const auto Relative=File.lexically_relative(Base);
-                if (Relative.empty() || *Relative.begin()=="..") throw std::runtime_error("Cook output escapes its root");
-                const auto Data=FFileHelper::LoadFileToArray(File);
-                if (!Data || Data->size()!=Entry.FileSize || FXxHash128::HashBuffer(*Data)!=FXxHash128{Entry.HashLow,Entry.HashHigh})
-                    throw std::runtime_error("Missing or corrupt Cook output: "+Entry.RelativePath);
-                auto Item=Files.AppendObject(); Item.SetChildValue("Path",Entry.RelativePath);
-                Item.SetChildValue("Sha256",PluginFileSha256(File));
-                if (Entry.Kind==ECookManifestEntryKind::PluginSnapshot)
-                {
-                    if (Entry.RelativePath=="RuntimeCook.json") continue;
-                    if (HasSnapshot || Entry.RelativePath!="ExportEvidence.json") throw std::runtime_error("Unsupported Cook snapshot; recook");
-                    HasSnapshot=true;
-                    Root.SetChildValue("Snapshot",std::string(reinterpret_cast<const char*>(Data->data()),Data->size()));
-                }
-            }
-            if (!HasSnapshot) throw std::runtime_error("Cook plugin snapshot is missing; recook with the current tool");
-            Root.SetChildValue("CookManifestSha256",PluginFileSha256(Base/"CookManifest.bin"));
-            std::cout<<Report.ToString()<<'\n'; return 0;
-        }
-        catch (const std::exception& Error) { std::cerr<<"Stage preflight failed: "<<Error.what()<<'\n'; return 1; }
-    }
-
 } // namespace
 
 int main(int ArgC, char** ArgV)
@@ -1109,8 +1067,6 @@ int main(int ArgC, char** ArgV)
 		PrintUsage();
 		return 0;
 	}
-
-    if (Options.Operation==EOperation::StageInfo) return RunStageInfo(Options);
 
 	Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
 	Durin::GIsGameThreadIdInitialized = true;
