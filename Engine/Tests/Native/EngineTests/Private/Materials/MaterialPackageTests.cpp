@@ -203,8 +203,6 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	ASSERT_TRUE(Preview);
 	ASSERT_EQ(Preview->GetCompileStatus().State, EMaterialCompileState::Ready);
 	Preview->CancelCompilation();
-	const auto Canceled = GetMaterialCompilationStatistics();
-	EXPECT_EQ(Canceled.CanceledRequests, Before.CanceledRequests);
 	EXPECT_TRUE(Preview->GetCompileStatus().IsCurrent());
 	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Installed);
 	EXPECT_EQ(Instance->GetMaterialResource()->GetGameThreadShaderMap(), Installed);

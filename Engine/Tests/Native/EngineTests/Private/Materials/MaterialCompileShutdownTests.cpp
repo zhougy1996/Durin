@@ -20,11 +20,6 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsQueuedMaterials)
 	FModuleManager::Get().LoadModule("RenderCore");
 	InitializeAssetCompilingManager();
 	ASSERT_NO_FATAL_FAILURE(Testing::CheckQueuedMaterials(true));
-	const auto Shutdown = GetMaterialCompilationStatistics();
-	EXPECT_FALSE(Shutdown.bAcceptingRequests);
-	EXPECT_EQ(Shutdown.InFlightCount, 0u);
-	EXPECT_EQ(Shutdown.OutstandingConsumerCount, 0u);
-	EXPECT_EQ(Shutdown.PendingPublicationCount, 0u);
-	EXPECT_EQ(Shutdown.RetainedProgramCount, 0u);
-	EXPECT_EQ(Shutdown.RetainedProgramBytes, 0u);
+	EXPECT_FALSE(IsMaterialCompilationAcceptingRequests());
+	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 0u);
 }

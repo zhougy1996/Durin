@@ -62,7 +62,6 @@ namespace Durin
 		{
 			std::lock_guard Lock(Mutex);
 			Entries.insert_or_assign(NormalizedPath, NewEntry);
-			++ContentReadCount;
 		}
 
 		return FFileFingerprint{NormalizedPath, NewEntry.LastWriteTime, NewEntry.FileSize, NewEntry.ContentHash};
@@ -115,16 +114,9 @@ namespace Durin
 		return EFileFingerprintReuseStatus::Current;
 	}
 
-	auto FFileFingerprintCache::GetContentReadCount() const -> uint64
-	{
-		std::lock_guard Lock(Mutex);
-		return ContentReadCount;
-	}
-
 	auto FFileFingerprintCache::Clear() -> void
 	{
 		std::lock_guard Lock(Mutex);
 		Entries.clear();
-		ContentReadCount = 0;
 	}
 } // namespace Durin

@@ -21,9 +21,7 @@ namespace Durin
 	class FShaderBuilder
 	{
 	public:
-		// Optional compile hook for isolated concurrency tests.
-		explicit FShaderBuilder(std::function<void(std::string_view)> InBeforeGeneratedCompile = {});
-
+		FShaderBuilder();
 		explicit FShaderBuilder(std::shared_ptr<FShaderBuildService> InBuildService);
 
 		~FShaderBuilder();
@@ -49,8 +47,6 @@ namespace Durin
 		auto CompileMounted(std::string_view VirtualShaderPath, const FShaderCompileOptions& CompileOptions,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
 			-> FShaderBuildHandle;
-
-		auto GetStats() const -> FShaderBuildStats;
 
 		auto GetOrCompileGenerated(const FGeneratedShaderCompileRequest& Request)
 			-> FShaderCompilerOutput;
@@ -122,11 +118,5 @@ namespace Durin
 		std::shared_ptr<const FShaderSourceChangeBatch> LastSourceChanges;
 		uint64 SourceTreeSnapshotBytes = 0;
 		std::unordered_map<FXxHash128, FCachedSourceTree> SourceTreeFingerprintCache;
-		std::atomic_uint64_t DependencyResolutions = 0;
-		std::atomic_uint64_t ManifestHits = 0;
-		std::atomic_uint64_t MemoryHits = 0;
-		std::atomic_uint64_t DdcHits = 0;
-		std::atomic_uint64_t Compilations = 0;
-		std::atomic_uint64_t SourceTreeFingerprintHits = 0;
 	};
 }

@@ -2,21 +2,8 @@
 #include "MaterialTranslation.h"
 #include "Materials/MaterialShaderMap.h"
 #if DURIN_WITH_EDITOR
-#include "CoreGlobals.h"
-#include "Threading/RunnableThread.h"
-
 namespace Durin::MaterialBuildPrivate
 {
-	namespace
-	{
-		std::atomic_uint64_t Producers{}, ProducerMicroseconds{}, GameThreadProducers{};
-	}
-
-	auto GetTranslationStats() -> FTranslationStats
-	{
-		return {Producers.load(), ProducerMicroseconds.load(), GameThreadProducers.load()};
-	}
-
 	auto TranslateMaterialInput(const MIR::FCompilerInput& Input, FMaterialShaderMapLayoutPtr Selection,
 		FXxHash128 InputIdentity) -> FMaterialTranslatedProgram
 	{
@@ -31,12 +18,6 @@ namespace Durin::MaterialBuildPrivate
 	auto TranslateValidatedMaterialGraph(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		FMaterialShaderMapLayoutPtr Selection, FXxHash128 InputIdentity, FMaterialShaderMapId AdmittedId, const FMaterialShaderMap* Reusable) -> FMaterialTranslatedProgram
 	{
-		const auto Begin = std::chrono::steady_clock::now();
-		if (!Reusable)
-		{
-			++Producers;
-			if (GIsGameThreadIdInitialized && IsInGameThread()) ++GameThreadProducers;
-		}
 		FMaterialTranslatedProgram Product;
 		Product.Selection = std::move(Selection);
 		Product.Dependencies = Environment.Dependencies;
@@ -78,8 +59,6 @@ namespace Durin::MaterialBuildPrivate
 			if (Source == Sources.end()) continue;
 			SetDiagnosticOrigin(Diagnostic, *Source);
 		}
-		if (!Reusable)
-			ProducerMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count());
 		return Product;
 	}
 }

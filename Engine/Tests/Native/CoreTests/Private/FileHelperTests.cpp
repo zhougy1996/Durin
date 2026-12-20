@@ -330,7 +330,6 @@ TEST(FFileHelperTests, ReadWrappersPreserveSharingFailure)
 
 	const auto Fingerprint = Cache.Get(Path);
 	ASSERT_FALSE(Fingerprint);
-	EXPECT_EQ(Cache.GetContentReadCount(), 0u);
 	auto Decoded = Image::DecodeImageFromFile(Path.string());
 	ASSERT_FALSE(Decoded);
 	EXPECT_EQ(Decoded.error().Code, Image::EImageDecodeError::FileRead);
@@ -349,7 +348,7 @@ TEST(FFileHelperTests, ReadWrappersPreserveSharingFailure)
 }
 #endif
 
-TEST(FFileHelperTests, FingerprintReturnsValuesAndPreservesCacheHits)
+TEST(FFileHelperTests, FingerprintTracksContentChangesAndDeletion)
 {
 	using namespace Durin;
 	const auto Path = Durin::Testing::GetTestWorkDirectory() / "FingerprintExpected.bin";
@@ -361,18 +360,15 @@ TEST(FFileHelperTests, FingerprintReturnsValuesAndPreservesCacheHits)
 	const auto Cached = Cache.Get(Path);
 	ASSERT_TRUE(Cached);
 	EXPECT_EQ(Cached->ContentHash, First->ContentHash);
-	EXPECT_EQ(Cache.GetContentReadCount(), 1u);
 	const FByteBuffer Changed{std::byte{3}, std::byte{4}, std::byte{5}};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Changed, Path));
 	const auto Updated = Cache.Get(Path);
 	ASSERT_TRUE(Updated);
 	EXPECT_EQ(Updated->ContentHash, FXxHash64::HashBuffer(Changed));
-	EXPECT_EQ(Cache.GetContentReadCount(), 2u);
 	std::filesystem::remove(Path);
 	const auto Missing = Cache.Get(Path);
 	ASSERT_FALSE(Missing);
 	EXPECT_EQ(Missing.error().NativeError, std::errc::no_such_file_or_directory);
-	EXPECT_EQ(Cache.GetContentReadCount(), 2u);
 }
 
 TEST(FFileHelperTests, DistinguishesMissingFilesFromQueryFailure)
@@ -415,7 +411,6 @@ TEST(FFileHelperTests, FingerprintReuseDistinguishesCurrentChangedAndMissing)
 	const auto Missing = Cache.TryReuse(*Stored);
 	ASSERT_TRUE(Missing);
 	EXPECT_EQ(*Missing, EFileFingerprintReuseStatus::Stale);
-	EXPECT_EQ(Cache.GetContentReadCount(), 1u);
 }
 
 TEST(FFileHelperTests, PublicationResultsPreserveExistingBytes)

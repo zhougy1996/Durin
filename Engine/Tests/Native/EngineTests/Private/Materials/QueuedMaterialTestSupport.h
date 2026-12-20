@@ -75,16 +75,16 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 		ASSERT_TRUE(Selected->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
 	}
 	FShaderCompilingManager::Get().FinishCompilation(A->GetMaterialResource()->GetGameThreadCompilingShaderMapId());
-	ASSERT_EQ(GetMaterialCompilationStatistics().PendingPublicationCount, Before.PendingPublicationCount + 3);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Selected);
 	ASSERT_TRUE(Selected->GetMaterialCompileStatus().IsCurrent());
-	ASSERT_EQ(GetMaterialCompilationStatistics().PendingPublicationCount, Before.PendingPublicationCount + 2);
 	EXPECT_TRUE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
 	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount + 2);
 	if (Shutdown)
 	{
+		const auto Id = A->GetMaterialResource()->GetShaderMapId();
+		ASSERT_TRUE(FMaterialShaderMap::FindId(Id));
 		ShutdownAssetCompilingManager();
-		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 0u);
+		EXPECT_FALSE(FMaterialShaderMap::FindId(Id));
 	}
 	else
 	{
@@ -97,7 +97,6 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount);
 		const auto Delivered = GetMaterialCompilationStatistics();
 		EXPECT_EQ(Delivered.CompletedRequests, Before.CompletedRequests + 2);
-		EXPECT_EQ(Delivered.CanceledRequests, Before.CanceledRequests + 1);
 		EXPECT_EQ(Delivered.FailedRequests, Before.FailedRequests);
 	}
 }

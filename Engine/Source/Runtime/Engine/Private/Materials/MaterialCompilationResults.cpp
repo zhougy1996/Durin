@@ -39,13 +39,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FShaderCompilingManager::RecordResidentHit() -> void
-	{
-		std::lock_guard Lock(MaterialMutex);
-		++MaterialStatistics.RetainedHits;
-	}
-
-	auto FShaderCompilingManager::RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource, bool bCountCancellation) -> uint64
+	auto FShaderCompilingManager::RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource) -> uint64
 	{
 		CheckMaterialCompileGameThread();
 		if (!Resource->HasPendingPreparation()) return 0;
@@ -65,9 +59,8 @@ namespace Durin
 				if (Producer->bFinalized) std::erase(ShaderMapsToUpdate, Id);
 				Orphan = Producer;
 			}
-			check(OutstandingMaterialConsumers > 0);
-			--OutstandingMaterialConsumers;
-			if (bCountCancellation) ++MaterialStatistics.CanceledRequests;
+			check(MaterialStatistics.OutstandingConsumerCount > 0);
+			--MaterialStatistics.OutstandingConsumerCount;
 		}
 		if (Orphan)
 		{
@@ -78,7 +71,6 @@ namespace Durin
 		if (!Resource->bForCooking) MaterialReload::Track(Resource);
 		return OrphanId;
 	}
-
 
 	auto FShaderCompilingManager::ProcessMaterialResults(uint32 MaximumCompletions,
 		std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
@@ -129,15 +121,17 @@ namespace Durin
 			catch (...) {
 				std::scoped_lock Lock(MaterialMutex);
 				++MaterialStatistics.FailedRequests;
-				check(OutstandingMaterialConsumers > 0); --OutstandingMaterialConsumers;
+				check(MaterialStatistics.OutstandingConsumerCount > 0);
+				--MaterialStatistics.OutstandingConsumerCount;
 				throw;
 			}
 			// Count only at delivery. Cancellation can still withdraw a queued result.
 			std::scoped_lock Lock(MaterialMutex);
 			if (Installed) ++MaterialStatistics.CompletedRequests;
 			else if (Target->Outcome == EMaterialCompileState::Failed) ++MaterialStatistics.FailedRequests;
-			else ++MaterialStatistics.CanceledRequests;
-			check(OutstandingMaterialConsumers > 0); --OutstandingMaterialConsumers; ++Consumed;
+			check(MaterialStatistics.OutstandingConsumerCount > 0);
+			--MaterialStatistics.OutstandingConsumerCount;
+			++Consumed;
 		}
 #endif
 	}
@@ -145,18 +139,6 @@ namespace Durin
 	auto FShaderCompilingManager::GetMaterialStatistics() const -> FMaterialCompilationStatistics
 	{
 		std::scoped_lock Lock(MaterialMutex);
-		FMaterialCompilationStatistics Result = MaterialStatistics;
-		Result.bAcceptingRequests = IsAcceptingMaterialRequests();
-#if DURIN_WITH_EDITOR
-		for (const auto& [Id, Map] : CompilingShaderMaps)
-		{
-			if (Map->bFinalized) Result.PendingPublicationCount += static_cast<uint32>(Map->CompilingMaterialDependencies.size());
-			else if (!Map->CompilingMaterialDependencies.empty()) ++Result.InFlightCount;
-		}
-#endif
-		Result.OutstandingConsumerCount = OutstandingMaterialConsumers;
-		const auto Cache = FMaterialShaderMap::GetCacheStats();
-		Result.RetainedProgramCount = Cache.first; Result.RetainedProgramBytes = Cache.second;
-		return Result;
+		return MaterialStatistics;
 	}
 }

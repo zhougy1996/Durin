@@ -316,7 +316,6 @@ namespace Durin
 		}
 		if (!ManifestStore.Save(ManifestPath, Refreshed)) return {};
 		OutMetaData = std::move(Refreshed);
-		ManifestHits.fetch_add(1, std::memory_order_relaxed);
 		return std::move(*Artifacts);
 	}
 
@@ -415,10 +414,7 @@ namespace Durin
 				if (const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value); Found != SourceTreeFingerprintCache.end())
 				{
 					if (Found->second.Validation == ESourceTreeValidation::Current)
-					{
-						SourceTreeFingerprintHits.fetch_add(1, std::memory_order_relaxed);
 						return Found->second.Source;
-					}
 					Previous = Found->second;
 				}
 			}
@@ -724,12 +720,10 @@ namespace Durin
 			std::vector<std::string> Paths;
 			if (Current)
 			{
-				ManifestHits.fetch_add(1);
 				for (const auto& Dependency : Meta.Dependencies) Paths.push_back(Dependency.NormalizedPath);
 			}
 			else
 			{
-				DependencyResolutions.fetch_add(1);
 				if (auto Result = DependencyResolver.ResolveSource(Request.VirtualPath.substr(1), Hint, Request.Source, Options, Paths); !Result) return std::unexpected(Result.error());
 				if (auto Result = ShaderCompileUtilities::BuildShaderMetaData(Paths, FileFingerprintCache, Meta); !Result) return std::unexpected(Result.error());
 			}
@@ -795,13 +789,10 @@ namespace Durin
 					"Failed to validate shader dependency manifest for {}: {}",
 					VirtualShaderPath, std::string(ReuseResult.Error));
 			}
-			if (bManifestCurrent)
-				ManifestHits.fetch_add(1, std::memory_order_relaxed);
 		}
 		if (bManifestCurrent) return {};
 
 		std::vector<std::string> DependencyPaths;
-		DependencyResolutions.fetch_add(1, std::memory_order_relaxed);
 		if (auto Result = DependencyResolver.Resolve(SourceFilePath, EffectiveOptions, DependencyPaths); !Result)
 		{
 			return Result;

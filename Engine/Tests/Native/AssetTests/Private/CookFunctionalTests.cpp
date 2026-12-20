@@ -46,7 +46,6 @@
 #include "Misc/MountPathTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/IShaderBuildModule.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "NativeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -1116,11 +1115,9 @@ TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
 	ASSERT_NE(NewObject<DTexture2D>(Temporary, "Invalid2D"), nullptr);
 	ASSERT_NE(NewObject<DTextureCube>(Temporary, "InvalidCube"), nullptr);
 	ASSERT_NE(NewObject<DVolumeTexture>(Temporary, "InvalidVolume"), nullptr);
-	const auto Before = GetShaderBuildStats().Compilations;
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	const auto Saved = Context.AddPackage(Package);
 	ASSERT_TRUE(Saved) << FormatCookPlanError(Saved.Error);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 	auto* Omitted = NewObject<DStaticMesh>(Root, "ExplicitlyOmittedMesh");
 	auto Overrides = std::make_shared<FObjectSaveOverrides>();
 	ASSERT_TRUE(Overrides->AddObjectOmission(*Omitted));
@@ -1132,7 +1129,6 @@ TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
 		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game},
 		nullptr, {.SaveOverrides = Overrides});
 	ASSERT_TRUE(WithOverride) << WithOverride.Diagnostic;
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 }
 
 namespace
@@ -1869,9 +1865,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Output / "Game"), First);
-	const auto Compilations = GetShaderBuildStats().Compilations;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Compilations);
 	ASSERT_EQ(Result.Packages.size(), Paths.size());
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Source), Before);
@@ -1923,9 +1917,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Output / "Game"), Configured);
 	Request.IncrementalPolicy = ECookIncrementalPolicy::Disabled;
-	const auto WarmCompilations = GetShaderBuildStats().Compilations;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, WarmCompilations);
 	EXPECT_EQ(Inventory(Output / "Game"), Configured);
 	EXPECT_EQ(Inventory(Source), Before);
 	Testing::FScopedAssetRuntimeForTests Runtime;

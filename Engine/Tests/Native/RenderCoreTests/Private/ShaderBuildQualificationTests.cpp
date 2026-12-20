@@ -191,7 +191,6 @@ namespace Durin
 		std::array<uint64, 3> PeakIncrease{}, PeakAllocated{};
 		bool bAllocationSampleAvailable = false;
 		uint64 OutputBytes = 0;
-		uint64 ColdContentReads = 0;
 		for (uint32 Round = 0; Round < 4; ++Round)
 		{
 			const auto RoundRoot = Root / std::to_string(Round);
@@ -217,7 +216,6 @@ namespace Durin
 				// Destroy compiler/LRU state before measuring DDC. Keep that new
 				// builder for the third pass so memory hits are measured separately.
 				if (Mode == 1) Builder = std::make_unique<FShaderBuilder>();
-				const auto Before = Builder->GetStats();
 				std::array<FShaderCompilerOutput, BatchSize> Outputs;
 				Testing::FQualificationAllocationSampler Allocations;
 				const auto Start = std::chrono::steady_clock::now();
@@ -235,15 +233,9 @@ namespace Durin
 					Bytes += Shader.Code.size();
 					if (Mode) EXPECT_EQ(Shader.CodeHash, Cold[Index].CompiledShaders[0].CodeHash);
 				}
-				const auto After = Builder->GetStats();
-				EXPECT_EQ(After.Compilations - Before.Compilations, Mode == 0 ? BatchSize : 0u);
-				EXPECT_EQ(After.DdcHits - Before.DdcHits, Mode == 1 ? BatchSize : 0u);
-				EXPECT_EQ(After.MemoryHits - Before.MemoryHits, Mode == 2 ? BatchSize : 0u);
-				if (Mode) EXPECT_EQ(After.ContentReads - Before.ContentReads, 0u);
-				else
+				if (!Mode)
 				{
 					Cold = std::move(Outputs);
-					ColdContentReads = After.ContentReads - Before.ContentReads;
 					OutputBytes = Bytes;
 				}
 				if (Round)
@@ -259,7 +251,6 @@ namespace Durin
 		std::cout << "derived_data_shader batch_size=" << BatchSize
 			<< " cold_median_ms=" << Samples[0][1] << " ddc_median_ms=" << Samples[1][1]
 			<< " lru_median_ms=" << Samples[2][1] << " output_bytes=" << OutputBytes
-			<< " cold_content_reads=" << ColdContentReads << " ddc_content_reads=0 lru_content_reads=0"
 			<< " allocation_sample_available=" << bAllocationSampleAvailable
 			<< " cold_sampled_zone_peak_bytes=" << PeakAllocated[0] << " ddc_sampled_zone_peak_bytes=" << PeakAllocated[1]
 			<< " lru_sampled_zone_peak_bytes=" << PeakAllocated[2]

@@ -95,7 +95,7 @@ namespace Durin
 		CheckGameThread();
 		if (!HasPendingPreparation()) return;
 		Outcome = EMaterialCompileState::Canceled;
-		FShaderCompilingManager::Get().RemoveCompilingDependency(shared_from_this(), true);
+		FShaderCompilingManager::Get().RemoveCompilingDependency(shared_from_this());
 		if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
 	}
 

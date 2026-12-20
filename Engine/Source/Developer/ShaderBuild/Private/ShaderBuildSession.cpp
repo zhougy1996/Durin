@@ -4,7 +4,7 @@
 #include "CacheDispatchPrivate.h"
 #include "ShaderBuildSession.h"
 #include "SlangModuleCache.h"
-#include "ShaderBuildTestSupport.h"
+#include "DerivedDataBuildExecution.h"
 #include "Shader/ShaderCompiledOutput.h"
 #include "MetalLibraryBuild.h"
 #include "ShaderBuildVersion.h"
@@ -17,34 +17,15 @@
 
 namespace Durin
 {
-	namespace ShaderBuildPrivate
+	namespace
 	{
 		struct FShaderCompilerState
 		{
 			FSlangShaderCompiler Compiler;
-			std::unique_ptr<FSlangModuleCache> MaterialModules = std::make_unique<FSlangModuleCache>();
+			FSlangModuleCache MaterialModules;
 			const std::string Environment = Compiler.GetEnvironmentIdentity();
 			const uint64 BuildVersion = ShaderBuildPrivate::BuildVersion(Environment);
-			std::function<void(std::string_view)> BeforeGeneratedCompile;
-			std::atomic_uint64_t ProducerMicroseconds = 0;
 		};
-
-		auto MakeShaderCompilerState(std::function<void(std::string_view)> BeforeGeneratedCompile)
-			-> std::shared_ptr<FShaderCompilerState>
-		{
-			auto Compiler = std::make_shared<FShaderCompilerState>();
-			Compiler->BeforeGeneratedCompile = std::move(BeforeGeneratedCompile);
-			return Compiler;
-		}
-
-		auto ResetShaderCompilerForTests(FShaderCompilerState& Compiler, EModuleCacheReset Modules) -> void
-		{
-			if (Modules == EModuleCacheReset::Disable)
-				Compiler.MaterialModules.reset();
-			else if (Modules == EModuleCacheReset::Clear || !Compiler.MaterialModules)
-				Compiler.MaterialModules = std::make_unique<FSlangModuleCache>();
-			Compiler.ProducerMicroseconds = 0;
-		}
 	}
 
 	auto GetShaderBuildDescriptor() -> DerivedData::FBuildFunctionDescriptor
@@ -53,7 +34,6 @@ namespace Durin
 			"Shader.Output", ShaderCompileOutputSchemaVersion, DerivedData::FCacheBucket::FromString("Shader")};
 	}
 	using namespace DerivedData;
-	using ShaderBuildPrivate::FShaderCompilerState;
 	namespace
 	{
 		auto Indexed(std::string_view Prefix, uint64 Index, std::string_view Suffix = {}) -> std::string
@@ -260,13 +240,10 @@ namespace Durin
 					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerOutput::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
 				Options->Value.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Options->Roots));
 				if (Context.IsCanceled()) return;
-				const auto ProducerBegin = std::chrono::steady_clock::now();
 				auto Product = Options->Generated
-					? Compiler->Compiler.CompileSource(Options->Value.VirtualShaderPath.substr(1), Options->Value.VirtualShaderPath, Generated, Options->Value, Compiler->BeforeGeneratedCompile,
-						Options->Value.VirtualShaderPath.starts_with("/Generated/MaterialStages/") ? Compiler->MaterialModules.get() : nullptr)
+					? Compiler->Compiler.CompileSource(Options->Value.VirtualShaderPath.substr(1), Options->Value.VirtualShaderPath, Generated, Options->Value,
+						Options->Value.VirtualShaderPath.starts_with("/Generated/MaterialStages/") ? &Compiler->MaterialModules : nullptr)
 					: Compiler->Compiler.Compile(Options->Value.VirtualShaderPath, Options->Value);
-				Compiler->ProducerMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
-					std::chrono::steady_clock::now() - ProducerBegin).count(), std::memory_order_relaxed);
 				ShaderSharedOutput::Write(Context, Options->Value, Product);
 			}
 		private: std::shared_ptr<FShaderCompilerState> Compiler;
@@ -352,62 +329,25 @@ namespace Durin
 
 	struct FShaderBuildService::FState
 	{
-		struct FObservedCache final : ICacheBackend
-		{
-			std::shared_ptr<ICacheBackend> Backend;
-			mutable std::atomic_uint64_t Microseconds = 0;
-			auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
-			{
-				const auto Begin = std::chrono::steady_clock::now();
-				auto Result = Backend->Get(Request);
-				Microseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
-					std::chrono::steady_clock::now() - Begin).count(), std::memory_order_relaxed);
-				return Result;
-			}
-			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
-			{
-				const auto Begin = std::chrono::steady_clock::now();
-				auto Result = Backend->Put(Request);
-				Microseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
-					std::chrono::steady_clock::now() - Begin).count(), std::memory_order_relaxed);
-				return Result;
-			}
-		};
-		const std::shared_ptr<FShaderCompilerState> Compiler;
-		const std::shared_ptr<FObservedCache> Cache = std::make_shared<FObservedCache>();
+		const std::shared_ptr<FShaderCompilerState> Compiler = std::make_shared<FShaderCompilerState>();
 		std::shared_ptr<IBuild> Build;
 		std::mutex Mutex;
-		FState(std::shared_ptr<FShaderCompilerState> InCompiler, DerivedData::Private::FBuildBackendOptions Options)
-			: Compiler(std::move(InCompiler))
+		explicit FState(std::shared_ptr<ICacheBackend> Backend)
 		{
-			require(Compiler);
-			Cache->Backend = Options.Cache ? std::move(Options.Cache) : std::shared_ptr<ICacheBackend>(&GetCacheBackend(), [](ICacheBackend*) {});
-			Options.Cache = Cache;
 			FBuildRequestLimits Limits;
 			Limits.Input.MaximumTotalBytes = ShaderCaptureLimits::MaximumSessionInputBytes;
 			Limits.Input.MaximumValues = uint32(ShaderCaptureLimits::MaximumFiles + 2);
 			Limits.Output.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes;
-			if (Options.BuildLimits) {
-				Limits = *Options.BuildLimits;
-				Limits.Input.MaximumTotalBytes = std::min(Limits.Input.MaximumTotalBytes, ShaderCaptureLimits::MaximumSessionInputBytes);
-				Limits.Input.MaximumValues = std::min(Limits.Input.MaximumValues, uint32(ShaderCaptureLimits::MaximumFiles + 2));
-				Limits.Output.MaximumTotalBytes = std::min(Limits.Output.MaximumTotalBytes, ShaderCompiledOutput::MaximumValueBytes);
-			}
-			Options.BuildLimits = Limits;
-			Build = Durin::DerivedData::Private::CreateBuildForBackend(std::move(Options));
+			Build = Durin::DerivedData::Private::CreateBuildForBackend({.BuildLimits = Limits, .Cache = std::move(Backend)});
 			require(Build->Register(std::make_shared<FFunction>(Compiler)));
 			require(Build->Register(CreateMetalLibraryBuildFunction()));
 		}
 	};
-	FShaderBuildService::FShaderBuildService(std::function<void(std::string_view)> Hook, DerivedData::Private::FBuildBackendOptions Options)
-		: FShaderBuildService(ShaderBuildPrivate::MakeShaderCompilerState(std::move(Hook)), std::move(Options)) {}
-	FShaderBuildService::FShaderBuildService(std::shared_ptr<FShaderCompilerState> Compiler, DerivedData::Private::FBuildBackendOptions Options)
-		: State(std::make_unique<FState>(std::move(Compiler), std::move(Options))) {}
+	FShaderBuildService::FShaderBuildService(std::shared_ptr<ICacheBackend> Cache)
+		: State(std::make_unique<FState>(std::move(Cache))) {}
 	FShaderBuildService::~FShaderBuildService() { Close(); }
 	auto FShaderBuildService::GetBuildVersion() const -> uint64 { return State->Compiler->BuildVersion; }
 	auto FShaderBuildService::GetCompilerEnvironmentIdentity() const -> const std::string& { return State->Compiler->Environment; }
-	auto FShaderBuildService::GetProducerMicroseconds() const -> uint64 { return State->Compiler->ProducerMicroseconds.load(); }
-	auto FShaderBuildService::GetCacheMicroseconds() const -> uint64 { return State->Cache->Microseconds.load(); }
 	auto FShaderBuildService::Submit(FShaderSessionRequest Request, IRequestOwner& Owner, FBuildCompletionCallback Completion, FBuildPolicy Policy)
 		-> void
 	{

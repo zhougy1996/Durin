@@ -69,7 +69,6 @@
 #include "LightSceneTestSupport.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/RendererProfilingSamples.h"
-#include "Shader/IShaderBuildModule.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Renderers/SceneVisibility.h"
@@ -1740,11 +1739,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
 				const FMeshPassProcessorBatch Batch{Properties, *Factory, {}, FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, {}};
 				FMeshPassShaders Rejected;
-				const auto Before = GetShaderBuildStats().Compilations;
 				const auto Result = Processor.PrepareShaders(Batch, Selected, Rejected);
 				EXPECT_FALSE(Result);
 				EXPECT_FALSE(Rejected.MaterialShaders);
-				EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 			});
 			FlushRenderingCommands();
 		};

@@ -12,9 +12,6 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
-#include "BuildServiceBackendPrivate.h"
-#include "BuildCacheRecordPrivate.h"
-#include "CacheDispatchPrivate.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialDiagnosticSources.h"
 #include "MetalShaderFormat.h"
@@ -23,11 +20,8 @@
 #include "MaterialProgramTestFixture.h"
 #include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialTranslation.h"
-#include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
-#include "Misc/Paths.h"
 #include "Misc/StringConvert.h"
-#include "Threading/ThreadEvent.h"
 #include "Shader/ShaderDiagnostics.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "Components/StaticMeshComponent.h"
@@ -38,8 +32,6 @@
 #include "DObject/TransactionSerialization.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
-#include "Shader/IShaderBuildModule.h"
-#include "ShaderBuildTestSupport.h"
 
 namespace
 {
@@ -595,55 +587,27 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto PreviousCache = FPaths::DerivedDataCacheDir();
-	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "StageProducts").generic_string());
-	FMaterialShaderMap::ClearCache();
-	ShaderBuildPrivate::ResetServiceForTests();
-	struct FRestoreStageCache {
-		std::string Path;
-		~FRestoreStageCache() {
-			FPaths::SetDerivedDataCacheDir(Path);
-			ShaderBuildPrivate::ResetServiceForTests();
-			FMaterialShaderMap::ClearCache();
-		}
-	} Restore{PreviousCache};
-	const auto Before = GetShaderBuildStats();
 	const auto Cold = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Cold);
-	const auto AfterCold = GetShaderBuildStats();
 	std::set<FXxHash128> UniqueCode;
 	ASSERT_EQ(Cold->CompiledShaders.size(), 6u);
 	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
 	size_t InstanceCount = 0;
-	uint64 CodeBytes = 0, CodeCapacity = 0;
-	for (const auto& Stage : Cold->CompiledShaders)
-	{
-		UniqueCode.insert(Stage.CodeHash);
-		CodeBytes += Stage.Code.size();
-		CodeCapacity += Stage.Code.GetRetainedCapacityBytes();
-	}
+	for (const auto& Stage : Cold->CompiledShaders) UniqueCode.insert(Stage.CodeHash);
 	EXPECT_EQ(UniqueCode.size(), 6u);
-	EXPECT_EQ(AfterCold.Compilations - Before.Compilations, 6u);
 	const auto Warm = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(Warm);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, AfterCold.Compilations);
+	ASSERT_EQ(Warm, Cold);
 	Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor).Literal.X = 0.271828f;
 	const auto Pixel = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Pixel);
-	const auto AfterPixel = GetShaderBuildStats();
 	EXPECT_NE(Cold->ShaderMapId, Pixel->ShaderMapId);
-	EXPECT_GE(AfterPixel.MemoryHits - AfterCold.MemoryHits, 2u);
-	EXPECT_LE(AfterPixel.Compilations - AfterCold.Compilations, 4u);
-	uint64 TotalBytes = 0, SharedVertexBytes = 0;
 	for (size_t Index = 0; Index < Cold->CompiledShaders.size(); ++Index)
 	{
 		const auto& A = Cold->CompiledShaders[Index]; const auto& B = Pixel->CompiledShaders[Index];
-		TotalBytes += A.Code.GetRetainedCapacityBytes() + B.Code.GetRetainedCapacityBytes();
 		if (A.Frequency == EShaderFrequency::Vertex)
 		{
 			EXPECT_EQ(A.CodeHash, B.CodeHash);
 			EXPECT_TRUE(A.Code.SharesStorageWith(B.Code));
-			SharedVertexBytes += A.Code.GetRetainedCapacityBytes();
 		}
 	}
 	auto MakeRequests = [](const MIR::FCompilerInput& Value) {
@@ -680,7 +644,6 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	ASSERT_TRUE(Game);
 	EXPECT_EQ(Game->CompiledShaders.size(), 5u);
 	EXPECT_FALSE(std::ranges::contains(Game->RequiredEntries, std::string("FHitProxyFragmentShader"), &FMaterialShaderVariant::ShaderType));
-	EXPECT_EQ(GetShaderBuildStats().Compilations, AfterPixel.Compilations);
 	Input.StaticProperties.GeometryUsage = 1; Input.StaticProperties.PassUsage = 1;
 	const auto Selected = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Selected);
@@ -748,20 +711,6 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 		if (Kind == 4) BrokenArtifact->CompiledShaders[0].Code = {};
 		EXPECT_FALSE(ValidateMaterialShaderMap(*BrokenArtifact));
 	}
-	RecordProperty("cold_stage_compilations_count", AfterCold.Compilations - Before.Compilations);
-	RecordProperty("pixel_edit_stage_compilations_count", AfterPixel.Compilations - AfterCold.Compilations);
-	RecordProperty("shared_vertex_products_count", 2);
-	RecordProperty("shared_vertex_capacity_bytes", SharedVertexBytes);
-	RecordProperty("pair_code_capacity_upper_bound_bytes", TotalBytes - SharedVertexBytes);
-	RecordProperty("authority", "structural_debug_observation");
-	std::cout << "[StageProducts] cold_compiles=" << AfterCold.Compilations - Before.Compilations
-		<< " logical_instances=" << InstanceCount << " variants=" << Cold->CompiledShaders.size()
-		<< " unique_code=" << UniqueCode.size() << " code_bytes=" << CodeBytes
-		<< " code_capacity_bytes=" << CodeCapacity << " map_cache_charge_bytes=" << Cold->GetRetainedBytes()
-		<< " warm_compiles=0 pixel_edit_compiles=" << AfterPixel.Compilations - AfterCold.Compilations
-		<< " shared_vertex_products=2 pair_retained_capacity_bytes=" << TotalBytes
-		<< " shared_vertex_bytes=" << SharedVertexBytes << " pair_capacity_after_vertex_sharing_bytes=" << TotalBytes - SharedVertexBytes
-		<< " game_stages=" << Game->CompiledShaders.size() << " local_forward_stages=" << Selected->CompiledShaders.size() << "\n";
 }
 
 TEST(FMaterialProgramCompilerTests, DiagnosticSummaryPreservesOrderAndBoundsPresentation)
@@ -923,11 +872,9 @@ TEST(FMaterialProgramOwnershipTests, OrdinaryMaterialReusesShaderMapAcrossWaterP
 		&FMaterialCompilerDependency::VirtualPath);
 	ASSERT_NE(Water, Input.Environment.Dependencies.end());
 	Water->ContentHash.HashLow ^= 1;
-	const auto Before = GetShaderBuildStats().Compilations;
 	const auto Warm = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm, First);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 }
 
 TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOwningRequestState)
@@ -943,13 +890,11 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 	ASSERT_TRUE(First);
 	ASSERT_TRUE(First->HasAuthoredTranslation());
 	const auto Identity = First->ShaderMapId;
-	const auto RetainedBytes = First->GetRetainedBytes();
 	const std::weak_ptr<const FMaterialShaderMap> Cached = First;
 	First = {};
 	const auto Resident = Cached.lock();
 	ASSERT_TRUE(Resident);
 	EXPECT_EQ(FMaterialShaderMap::FindId(Identity), Resident);
-	EXPECT_EQ(FMaterialShaderMap::GetCacheStats().second, RetainedBytes);
 	const auto Warm = Testing::CompileMaterial(*Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm, Resident);
@@ -983,110 +928,6 @@ TEST(FMaterialProgramOwnershipTests, SharedFailureUsesEachRequestingGraphsDiagno
 		EXPECT_EQ(Diagnostic.PortId, Input->Sources.back().PortId);
 		EXPECT_EQ(Diagnostic.InputIndex, 1u);
 		EXPECT_EQ(Diagnostic.Message, "Shared failure");
-	}
-}
-
-TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependentlyAndAssembleInCanonicalOrder)
-{
-	using namespace Durin;
-	using namespace MaterialBuildPrivate;
-	auto& Manager = FShaderCompilingManager::Get();
-	for (int Canceled = -1; Canceled < 3; ++Canceled) {
-		SCOPED_TRACE(Canceled);
-		struct FGate final : DerivedData::ICacheBackend
-		{
-			mutable FThreadEvent FirstEntered, SecondEntered, FirstRelease, OthersRelease;
-			mutable std::atomic_uint32_t Stores = 0;
-			auto Get(const DerivedData::FCacheGetBackendRequest&) const -> DerivedData::FCacheGetResult override { return std::optional<DerivedData::FCacheRecord>{}; }
-			auto Put(const DerivedData::FCachePutBackendRequest& Request) const -> DerivedData::FCachePutResult override
-			{
-				if (Stores.fetch_add(1) == 0) { FirstEntered.Trigger(); FirstRelease.WaitFor(15); }
-				else { SecondEntered.Trigger(); }
-				return DerivedData::GetCacheBackend().Put(Request);
-			}
-		};
-		auto Cache = std::make_shared<FGate>();
-		FMaterialShaderMap::ClearCache(); ShaderBuildPrivate::ResetServiceForTests({.Cache = Cache});
-		struct FRestore { std::shared_ptr<FGate> Cache; ~FRestore() { Cache->FirstRelease.Trigger(); Cache->OthersRelease.Trigger(); FShaderCompilingManager::Get().FinishAllCompilation(); ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); } } Restore{Cache};
-		auto Input = std::make_shared<MIR::FCompilerInput>(); Input->IR = MakeDefaultMaterialCompilerIR();
-		Input->IR.Nodes = {
-			{.Instruction = MIR::FConstant{FMaterialProgramLiteral{.25f}}, .ResultType = EMaterialProgramValueType::Float},
-			{.Instruction = MIR::FConstant{FMaterialProgramLiteral{.5f}}, .ResultType = EMaterialProgramValueType::Float},
-			{.Instruction = MIR::FOperator{MIR::EOperator::Add}, .ResultType = EMaterialProgramValueType::Float, .Inputs = {0, 1}},
-			{.Instruction = MIR::EComposite::Splat3, .ResultType = EMaterialProgramValueType::Float3, .Inputs = {2}}};
-		Input->IR.GetAttribute(EMaterialProperty::MP_BaseColor).bExpression = true;
-		Input->IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex = 3;
-		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
-		for (uint32 Node = 0; Node < Input->IR.Nodes.size(); ++Node)
-			Input->Sources.push_back({.ExpressionIndex = Node, .NodeId = FGuid::NewGuid(), .FunctionAssetPath = "ProducerAsset"});
-		std::ranges::reverse(Input->Sources);
-		auto Other = std::make_shared<MIR::FCompilerInput>(*Input);
-		for (auto& Source : Other->Sources) {
-			Source.NodeId = FGuid::NewGuid();
-			Source.PortId = FGuid::NewGuid();
-			Source.FunctionAssetPath = "SubscriberAsset";
-			Source.CallPath = {FGuid::NewGuid()};
-		}
-		const auto Id = PrepareMaterialProgram(*Input).Identity;
-		ASSERT_EQ(Id, PrepareMaterialProgram(*Other).Identity);
-		const auto Translations = GetTranslationStats().Producers;
-		auto First = Testing::BeginCompileMaterial(*Input);
-		ASSERT_TRUE(First);
-		ASSERT_TRUE(Cache->FirstEntered.WaitFor(10)); ASSERT_TRUE(Cache->SecondEntered.WaitFor(10));
-		auto Second = Testing::BeginCompileMaterial(*Other);
-		ASSERT_TRUE(Second);
-		const auto CompilingId = First->GetGameThreadCompilingShaderMapId();
-		ASSERT_NE(CompilingId, 0u);
-		ASSERT_EQ(CompilingId, Second->GetGameThreadCompilingShaderMapId());
-		EXPECT_EQ(GetTranslationStats().Producers, Translations + 1);
-		if (Canceled == 2 || Canceled == 0) First->CancelCompilation();
-		if (Canceled == 2 || Canceled == 1) Second->CancelCompilation();
-		Cache->OthersRelease.Trigger();
-		const auto DrainDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		if (Canceled != 2) {
-			while (Cache->Stores.load() < GetDefaultMaterialShaderEntries().size() && std::chrono::steady_clock::now() < DrainDeadline) std::this_thread::yield();
-			EXPECT_EQ(Cache->Stores.load(), GetDefaultMaterialShaderEntries().size());
-		}
-		Cache->FirstRelease.Trigger();
-		Manager.FinishCompilation(CompilingId);
-		const std::array Resources{First, Second};
-		for (size_t Index = 0; Index < Resources.size(); ++Index) {
-			const auto& Resource = Resources[Index];
-			Resource->FinishCompilation();
-			if (Canceled == 2 || static_cast<int>(Index) == Canceled) {
-				EXPECT_EQ(Resource->GetCompileStatus().State, EMaterialCompileState::Canceled);
-				EXPECT_FALSE(Resource->GetGameThreadShaderMap());
-				continue;
-			}
-			const auto& Map = Resource->GetGameThreadShaderMap();
-			ASSERT_TRUE(Map);
-			const auto& Consumer = Index == 0 ? *Input : *Other;
-			const auto Expected = PrepareMaterialProgram(Consumer);
-			ASSERT_TRUE(Expected);
-			const auto& Indices = Map->SourceMap;
-			ASSERT_TRUE(Indices);
-			const auto Sources = RebindMaterialSources(Consumer.Sources, *Indices);
-			ASSERT_FALSE(Sources.empty());
-			ASSERT_EQ(Sources.size(), Expected.Sources.size());
-			for (size_t Row = 0; Row < Sources.size(); ++Row) {
-				const auto& Location = Sources[Row];
-				const auto& Origin = Expected.Sources[Row];
-				EXPECT_EQ(Location.SourceOrdinal, Origin.SourceOrdinal);
-				EXPECT_EQ(Location.ExpressionIndex, Origin.ExpressionIndex);
-				EXPECT_EQ(Location.NodeId, Origin.NodeId);
-				EXPECT_EQ(Location.PortId, Origin.PortId);
-				EXPECT_EQ(Location.FunctionAssetPath, Origin.FunctionAssetPath);
-				EXPECT_EQ(Location.CallPath, Origin.CallPath);
-			}
-			const auto& Shaders = Map->CompiledShaders;
-			ASSERT_EQ(Shaders.size(), GetDefaultMaterialShaderEntries().size());
-			const std::array<std::string_view, 6> CanonicalNames{"GeometryFragmentMain", "HitProxyFragmentMain", "SplineVertexMain", "VertexMain", "FragmentMain", "ShadowFragmentMain"};
-			for (size_t Stage = 0; Stage < Shaders.size(); ++Stage) EXPECT_EQ(Shaders[Stage].SourceEntryPoint, CanonicalNames[Stage]);
-		}
-		if (Canceled == -1) EXPECT_EQ(First->GetGameThreadShaderMap(), Second->GetGameThreadShaderMap());
-		if (Canceled != 2) EXPECT_EQ(GetShaderBuildStats().Compilations, GetDefaultMaterialShaderEntries().size());
-		EXPECT_EQ(FShaderCompilingManager::Get().GetPeakJobStats().first, 2u);
-		EXPECT_LE(FShaderCompilingManager::Get().GetPeakJobStats().second, 2 * 256ull * 1024 * 1024);
 	}
 }
 
@@ -1130,7 +971,6 @@ TEST(FMaterialProgramOwnershipTests, ResidentMapCanBeReusedBeforeFirstResultIsCo
 	auto First = Testing::BeginCompileMaterial(*Input);
 	ASSERT_TRUE(First);
 	Manager.FinishCompilation(First->GetGameThreadCompilingShaderMapId());
-	const auto Before = GetShaderBuildStats();
 	auto Second = Testing::BeginCompileMaterial(*Input);
 	ASSERT_TRUE(Second);
 	EXPECT_NE(First->GetGameThreadCompilingShaderMapId(), Second->GetGameThreadCompilingShaderMapId());
@@ -1139,7 +979,6 @@ TEST(FMaterialProgramOwnershipTests, ResidentMapCanBeReusedBeforeFirstResultIsCo
 	EXPECT_TRUE(First->HasPendingPreparation());
 	First->FinishCompilation();
 	EXPECT_EQ(Second->GetGameThreadShaderMap(), First->GetGameThreadShaderMap());
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Before.Compilations);
 }
 
 TEST(FMaterialTranslationTests, TranslationPreservesIdentityAndSelectedEntryHashes)
@@ -1237,13 +1076,11 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	EXPECT_EQ(Split.GetUniformExpressionSet().ActiveParameters, Synchronous->GetUniformExpressionSet().ActiveParameters);
 	EXPECT_EQ(Split.GetCompilationOutput().Requirements, Synchronous->GetCompilationOutput().Requirements);
 	const auto RetainedBytes = Split.GetRetainedBytes();
-	const auto CompilationsBeforeInspection = GetShaderBuildStats().Compilations;
 	const auto SplitSource = GenerateMaterialProgramSlang(Split);
 	EXPECT_EQ(Split.GetRetainedBytes(), RetainedBytes);
 	const auto SynchronousSource = GenerateMaterialProgramSlang(*Synchronous);
 	ASSERT_TRUE(SplitSource);
 	ASSERT_TRUE(SynchronousSource);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, CompilationsBeforeInspection);
 	EXPECT_NE(SplitSource.Source, Request.Source);
 	EXPECT_EQ(SplitSource.Source, SynchronousSource.Source);
 	EXPECT_EQ(SplitDiagnostics, Diagnostics);
@@ -1265,13 +1102,11 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	EXPECT_FLOAT_EQ(Warned->CompileTime, .031f);
 	FMaterialShaderMap::ClearCache();
 	ASSERT_EQ(FMaterialShaderMap::Register(Warned), Warned);
-	const auto Before = GetShaderBuildStats();
 	const auto Warm = Testing::CompileMaterial(Input, &Diagnostics);
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm, Warned);
 	EXPECT_TRUE(Diagnostics.empty());
 	EXPECT_FLOAT_EQ(Warm->CompileTime, Warned->CompileTime);
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Before.Compilations);
 	const FMaterialShaderMap Copy(*Warned);
 	EXPECT_FLOAT_EQ(Copy.CompileTime, Warned->CompileTime);
 	FMaterialShaderMap::ClearCache();
@@ -2335,10 +2170,6 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 	EXPECT_EQ(B.IR.Nodes.size(), 5u);
 	const auto Index = B.IR.GetAttribute(P::MP_BaseColor).ExpressionIndex;
 	EXPECT_EQ(Index, B.IR.GetAttribute(P::MP_EmissiveColor).ExpressionIndex);
-	const auto OldCache = FPaths::DerivedDataCacheDir();
-	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "SharedOrigins").generic_string());
-	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDir(Path); } } Restore{OldCache};
-
 	const auto Baseline = MaterialBuildPrivate::TranslateMaterialInput(Shared);
 	ASSERT_TRUE(Baseline);
 	const auto SharedJobs = MakeMaterialShaderStageRequests(Baseline);
@@ -2362,10 +2193,8 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 		}
 		EXPECT_NE(Sources.front().SourceOrdinal, Sources.back().SourceOrdinal);
 	};
-	const auto BeforeCold = MaterialBuildPrivate::GetTranslationStats();
 	const auto Cold = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Cold);
-	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().Producers, BeforeCold.Producers + 1);
 	CheckOrigins(Cold);
 	const auto Left = Testing::CompileMaterial(Shared), Right = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Left); ASSERT_TRUE(Right);

@@ -36,12 +36,6 @@ namespace Durin
 		return std::unexpected(std::string("ShaderBuild module is unavailable."));
 	}
 
-	auto GetShaderBuildStats() -> FShaderBuildStats
-	{
-		if (auto* Module = IShaderBuildModule::Get()) return Module->GetStats();
-		return {};
-	}
-
 	auto GetShaderCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled) -> FShaderCompletion
 	{
 		if (auto* Module = IShaderBuildModule::Get()) return Module->GetCookInputIdentity(OutIdentity, IsCancelled);

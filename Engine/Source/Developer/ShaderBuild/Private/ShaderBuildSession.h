@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "BuildServiceBackendPrivate.h"
 #include "CacheDispatchPrivate.h"
 #include "ShaderBuildAPI.h"
 #include "DerivedDataBuildSession.h"
@@ -10,15 +9,6 @@
 
 namespace Durin
 {
-	namespace ShaderBuildPrivate
-	{
-		enum class EModuleCacheReset;
-		struct FShaderCompilerState;
-		auto MakeShaderCompilerState(std::function<void(std::string_view)> BeforeGeneratedCompile = {})
-			-> std::shared_ptr<FShaderCompilerState>;
-		// Call after draining builds that borrow this state.
-		auto ResetShaderCompilerForTests(FShaderCompilerState& Compiler, EModuleCacheReset Modules) -> void;
-	}
 	inline constexpr uint32 ShaderCompileBuildFunctionVersion = 6;
 	inline constexpr uint32 ShaderCompileConstantsSchemaVersion = 4;
 	inline constexpr uint32 ShaderCompileOutputSchemaVersion = 9;
@@ -53,17 +43,14 @@ namespace Durin
 		-> std::expected<std::shared_ptr<const FShaderSessionRecipe>, std::string>;
 	SHADERBUILD_API auto MakeShaderSessionRequest(std::shared_ptr<const FShaderSessionRecipe> Recipe)
 		-> std::expected<FShaderSessionRequest, std::string>;
-	// Adapts shader requests to DDC sessions with a supplied compiler state.
+	// Adapts shader requests to DDC sessions with a service-local compiler.
 	class SHADERBUILD_API FShaderBuildService
 	{
 	public:
-		explicit FShaderBuildService(std::function<void(std::string_view)> BeforeGeneratedCompile = {}, DerivedData::Private::FBuildBackendOptions Options = {});
-		FShaderBuildService(std::shared_ptr<ShaderBuildPrivate::FShaderCompilerState> Compiler, DerivedData::Private::FBuildBackendOptions Options);
+		explicit FShaderBuildService(std::shared_ptr<DerivedData::ICacheBackend> Cache = {});
 		~FShaderBuildService();
 		auto GetBuildVersion() const -> uint64;
 		auto GetCompilerEnvironmentIdentity() const -> const std::string&;
-		auto GetProducerMicroseconds() const -> uint64;
-		auto GetCacheMicroseconds() const -> uint64;
 		auto Execute(FShaderSessionRequest Request, DerivedData::FBuildPolicy Policy = {})
 			-> DerivedData::FBuildCompleteParams;
 		auto Submit(FShaderSessionRequest Request, DerivedData::IRequestOwner& Owner, DerivedData::FBuildCompletionCallback Completion, DerivedData::FBuildPolicy Policy = {}) -> void;

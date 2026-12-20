@@ -153,7 +153,6 @@ namespace Durin
 		FinishShaderJobs();
 		{
 			std::lock_guard Lock(MaterialMutex);
-			MaterialStatistics.CanceledRequests += OutstandingMaterialConsumers;
 #if DURIN_WITH_EDITOR
 			for (auto& [Id, Compilation] : CompilingShaderMaps)
 			{
@@ -168,7 +167,7 @@ namespace Durin
 			}
 #endif
 			ShaderMapsToUpdate.clear();
-			OutstandingMaterialConsumers = 0;
+			MaterialStatistics.OutstandingConsumerCount = 0;
 		}
 		CleanupFinishedShaderMaps();
 		FMaterialShaderMap::ClearCache();

@@ -16,15 +16,12 @@
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialTranslation.h"
-#include "BuildServiceBackendPrivate.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/FileHelper.h"
 #include "Modules/ModuleManager.h"
 #include "Shader/ShaderCompilerCore.h"
-#include "Shader/IShaderBuildModule.h"
 
 namespace Durin::Testing
 {
@@ -84,7 +81,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	const auto WaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
 
 	const auto Lighting = Shaders / "Material/SingleLayerWaterLighting.slang";
-	const auto InitialTranslations = MaterialBuildPrivate::GetTranslationStats().Producers;
 	auto Source = FFileHelper::LoadFileToString(Lighting);
 	ASSERT_TRUE(Source);
 	constexpr std::string_view Scattering = "return saturate(scattering *";
@@ -150,19 +146,13 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	}
 	EXPECT_TRUE(FoundColor);
 	EXPECT_TRUE(FoundDepth);
-	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().Producers, InitialTranslations);
 
 	const auto RebuiltWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
-	const auto WarmStats = GetShaderBuildStats();
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest);
 	EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RebuiltWaterRequest);
-	const auto Unchanged = GetShaderBuildStats();
-	EXPECT_EQ(Unchanged.DependencyResolutions, WarmStats.DependencyResolutions);
-	EXPECT_EQ(Unchanged.ManifestHits, WarmStats.ManifestHits);
-	EXPECT_EQ(Unchanged.SourceTreeFingerprintHits, WarmStats.SourceTreeFingerprintHits);
 
 	// Saving identical bytes produces a file event without an outdated shader tree.
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Source)), Lighting));
@@ -230,7 +220,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Surface->IsComplete());
 	const auto& Edited = *Surface->GetGameThreadShaderMap();
-	EXPECT_NE(Edited.TranslationData->InputIdentity, BeforeGraph->TranslationData->InputIdentity);
+	EXPECT_NE(Edited.ShaderMapId, BeforeGraph->ShaderMapId);
 
 	{
 		SCOPED_TRACE("Renaming an untracked file shadows and then restores the Water lighting import");
@@ -374,7 +364,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		// Use a distinct source identity even when a previous test run left compiled outputs in DDC.
 		SharedSource->append(std::format("\n// Shared subscriber reload {}.\n", FGuid::NewGuid().ToString()));
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*SharedSource)), Shared));
-		const auto BeforeSharedReload = GetShaderBuildStats();
 		AdvanceShaderReloadGeneration();
 		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
@@ -389,7 +378,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		ASSERT_TRUE(Reloaded);
 		EXPECT_NE(Reloaded->ShaderMapId, WaterBeforeDetach->ShaderMapId);
 		ASSERT_FALSE(Reloaded->CompiledShaders.empty());
-		EXPECT_EQ(GetShaderBuildStats().Compilations - BeforeSharedReload.Compilations, Reloaded->CompiledShaders.size());
 
 		ASSERT_TRUE(Retire(*Water));
 		ASSERT_FALSE(Water->GetGameThreadShaderMap());

@@ -71,18 +71,10 @@ namespace Durin
 	// Fixed aggregate counters retain no per-request history.
 	struct FMaterialCompilationStatistics
 	{
-		bool bAcceptingRequests = false;
 		uint64 AcceptedRequests = 0;
 		uint64 CompletedRequests = 0;
 		uint64 FailedRequests = 0;
-		uint64 CanceledRequests = 0;
-		uint64 RetainedHits = 0;
-		uint64 SingleFlightConsumers = 0;
-		uint32 InFlightCount = 0;
 		uint32 OutstandingConsumerCount = 0;
-		uint32 PendingPublicationCount = 0;
-		uint32 RetainedProgramCount = 0;
-		uint64 RetainedProgramBytes = 0;
 	};
 
 	// Detached facts derived from one owner's currently accepted program. This is

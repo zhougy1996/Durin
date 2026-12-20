@@ -41,7 +41,6 @@ namespace Durin
 		// Reuses a persisted content hash when size and modification time still match.
 		CORE_API auto TryReuse(const FFileFingerprint& StoredFingerprint)
 			-> FFileFingerprintReuseResult;
-		CORE_API auto GetContentReadCount() const -> uint64;
 		CORE_API auto Clear() -> void;
 
 		DURIN_NONCOPYABLE(FFileFingerprintCache);
@@ -56,8 +55,7 @@ namespace Durin
 
 		auto NormalizePath(const std::filesystem::path& InPath) const -> std::string;
 
-		mutable std::mutex Mutex;
+		std::mutex Mutex;
 		std::unordered_map<std::string, FEntry> Entries;
-		uint64 ContentReadCount = 0;
 	};
 } // namespace Durin

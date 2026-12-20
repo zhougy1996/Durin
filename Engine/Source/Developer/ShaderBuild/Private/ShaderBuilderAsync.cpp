@@ -180,11 +180,7 @@ namespace Durin
 			if (!Subscriber->Request->bForceRecompile)
 			{
 				auto Retained = Builder->OutputCache.Find(Prepared->OutputKey, std::min(ShaderCompiledOutput::MaximumValueBytes, Subscriber->Request->MaximumOutputBytes));
-				if (Retained)
-				{
-					Builder->MemoryHits.fetch_add(1);
-					return Subscriber->Finish(std::move(*Retained));
-				}
+				if (Retained) return Subscriber->Finish(std::move(*Retained));
 			}
 			std::shared_ptr<FFlight> Flight;
 			std::unique_ptr<DerivedData::FRequestBarrier> AdmissionBarrier;
@@ -265,9 +261,8 @@ namespace Durin
 			{
 				auto Request = MakeShaderSessionRequest(Flight->Recipe);
 				if (!Request) return Complete(Flight, FShaderCompilerOutput::Failure(Request.error()));
-				Request->ValidateOutput = [Self = shared_from_this(), Flight](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
+				Request->ValidateOutput = [Flight](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
 					if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes})) return {};
-					Self->Builder->DdcHits.fetch_add(1);
 					auto Product = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Output);
 					if (!Product) return "Invalid cached shader product.";
 					Flight->CachedProduct.emplace(std::move(Product));
@@ -279,7 +274,6 @@ namespace Durin
 						try
 						{
 							FShaderCompilerOutput Output;
-							if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::BuildLocal)) Self->Builder->Compilations.fetch_add(1);
 							if (Completion.Status == EStatus::Canceled) Output = CanceledShader();
 							else if (Completion.Status == EStatus::Ok)
 							{

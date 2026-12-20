@@ -13,9 +13,6 @@ namespace Durin
 			return FShaderCompilerOutput::Failure("Shader output exceeds its retained byte limit.");
 		return Found->second.Output;
 	}
-	auto FShaderOutputCache::Count() const -> size_t
-	{ std::lock_guard Lock(Mutex); return Entries.size(); }
-
 	auto FShaderOutputCache::Store(FXxHash128 Key, const FShaderCompilerOutput& Output, const DerivedData::FBuildOutput& Product) -> void
 	{
 		uint64 Bytes = sizeof(FEntry) + 2 * sizeof(Key) + Output.CompiledShaders.capacity() * sizeof(FShaderCode);

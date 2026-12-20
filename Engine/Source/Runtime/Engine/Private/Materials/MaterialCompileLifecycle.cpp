@@ -88,7 +88,6 @@ namespace Durin
 		}
 		CollectionBindings = Bound.empty() ? nullptr : std::make_shared<const std::vector<FMaterialParameterCollectionLayout>>(std::move(Bound));
 		Outcome = EMaterialCompileState::Ready;
-		if (CacheInfo.bRetainedHit) FShaderCompilingManager::Get().RecordResidentHit();
 		if (bForCooking) return true;
 
 		// Batched proxy publication may run after callers observe the new map.

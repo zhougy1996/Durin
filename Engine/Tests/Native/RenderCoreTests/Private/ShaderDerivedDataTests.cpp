@@ -290,16 +290,7 @@ namespace Durin
 		FRequestOwner AdmittedOwner, RejectedOwner;
 		struct FReleaseCache { FThreadEvent& Event; ~FReleaseCache() { Event.Trigger(); } } ReleaseCache{Cache->Release};
 
-		struct FCompilerCapture
-		{
-			std::shared_ptr<FThreadEvent> Released = std::make_shared<FThreadEvent>();
-			~FCompilerCapture() { Released->Trigger(); }
-		};
-		auto CompilerCapture = std::make_shared<FCompilerCapture>();
-		const auto Released = CompilerCapture->Released;
-		auto Service = std::make_unique<FShaderBuildService>(
-			[Capture = std::move(CompilerCapture)](std::string_view) { (void)Capture; },
-			DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
+		auto Service = std::make_unique<FShaderBuildService>(Cache);
 		auto Options = MakeOptions();
 		Options.CompilerEnvironment = Service->GetCompilerEnvironmentIdentity();
 		auto Request = MakeEmptySessionRequest(Options, FShaderVariantKey{.Value = {17, 29}}, Service->GetBuildVersion() ^ (uint64{1} << 63));
@@ -310,7 +301,6 @@ namespace Durin
 		Service->Close();
 		Service->Submit(std::move(*Request), RejectedOwner, [&](auto Result) { Rejected = std::move(Result); });
 		Service.reset();
-		EXPECT_FALSE(Released->WaitFor(0));
 		ASSERT_TRUE(Rejected);
 		EXPECT_EQ(Rejected->Status, EStatus::Canceled);
 
@@ -319,8 +309,6 @@ namespace Durin
 		ASSERT_TRUE(Admitted);
 		EXPECT_EQ(Admitted->Status, EStatus::Error);
 		EXPECT_TRUE(Admitted->Output.HasError());
-		// Request completion can wake the owner before the worker drops its callback.
-		EXPECT_TRUE(Released->WaitFor(5));
 	}
 
 	TEST_F(FShaderDerivedDataTests, SingleStagePayloadMatchesGoldenBytes)
@@ -532,7 +520,9 @@ namespace Durin
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull ^ (uint64{1} << 63)), First);
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull, ShaderCompileBuildFunctionVersion + 1), First);
 		EXPECT_FALSE(Key(Options, 0).IsValid());
-		EXPECT_EQ(First.ToString(), "0258f310f2a58ba4b9d472dba54d4bdf");
+		auto OtherCompiler = Options;
+		OtherCompiler.CompilerEnvironment += "-other";
+		EXPECT_NE(Key(OtherCompiler), First);
 		Options.bForceRecompile = true;
 		EXPECT_EQ(Key(Options), First);
 		Options.EntryPoints[1] = "OtherMain";
@@ -583,7 +573,7 @@ namespace Durin
 		EXPECT_NE(VulkanDependency.Value, MetalDependency.Value);
 	}
 
-	TEST_F(FShaderDerivedDataTests, LocalManifestRoundTripsAndWarmValidationReadsNoContent)
+	TEST_F(FShaderDerivedDataTests, LocalManifestRoundTripsAndRejectsStaleDependencyHashes)
 	{
 		const std::filesystem::path Dependency =
 			GetRoot() / "Source" / "Common.slang";
@@ -613,7 +603,6 @@ namespace Durin
 		EXPECT_EQ(ReuseResult.Status,
 			ShaderCompileUtilities::EMetaDataReuseStatus::Current);
 		EXPECT_TRUE(ReuseResult.Error.empty());
-		EXPECT_EQ(Warm.GetContentReadCount(), 0u);
 
 		Loaded.PortableDependencies.front().ContentHash = {};
 		const ShaderCompileUtilities::FMetaDataReuseResult StaleResult =

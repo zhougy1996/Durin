@@ -206,7 +206,6 @@ namespace Durin
 		ENGINE_API static auto Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap, bool Replace = false)
 			-> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API static auto ClearCache() -> void;
-		ENGINE_API static auto GetCacheStats() -> std::pair<uint32, uint64>;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
 		// Finalize generated stages on an unpublished map, without touching the device.
 		ENGINE_API auto FinalizeContent(const FMaterialShaderMapLayout* Layout = nullptr) -> FShaderOperationResult;

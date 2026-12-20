@@ -43,8 +43,7 @@ namespace Durin
 		CompilingMaterialDependencies.push_back(std::move(Material));
 		auto& Manager = FShaderCompilingManager::Get();
 		++Manager.MaterialStatistics.AcceptedRequests;
-		++Manager.OutstandingMaterialConsumers;
-		if (CompilingMaterialDependencies.size() > 1) ++Manager.MaterialStatistics.SingleFlightConsumers;
+		++Manager.MaterialStatistics.OutstandingConsumerCount;
 	}
 
 	auto FShaderCompilingManager::LaunchTask(std::shared_ptr<FMaterialShaderMap> Compilation, std::function<void()> Work) -> void

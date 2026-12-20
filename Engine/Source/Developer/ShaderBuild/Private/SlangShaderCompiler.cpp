@@ -758,10 +758,9 @@ namespace Durin
 	FShaderCompilerOutput FSlangShaderCompiler::CompileSource(
 		std::string_view ModuleName, std::string_view SourcePathHint,
 		std::string_view Source, const FShaderCompileOptions& Options,
-		const std::function<void(std::string_view)>& OnSessionAcquired, FSlangModuleCache* ModuleCache)
+		FSlangModuleCache* ModuleCache)
 	{
 		auto GlobalSession = GlobalSessions.Acquire();
-		if (OnSessionAcquired) OnSessionAcquired(Options.VirtualShaderPath);
 		const auto SearchPath = std::filesystem::path(SourcePathHint).parent_path().generic_string();
 		const std::string Name(ModuleName), Path(SourcePathHint), Text(Source);
 		const auto ModuleKey = ModuleCache ? FSlangModuleCache::MakeKey(Options, SearchPath, Source) : std::nullopt;

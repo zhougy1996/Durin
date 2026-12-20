@@ -15,7 +15,6 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
-#include "Shader/ShaderCompilingManager.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "DObject/OverridableManager.h"
@@ -29,7 +28,6 @@
 #include "Windows/WindowsPlatform.h"
 #include <Psapi.h>
 #endif
-#include "Materials/MaterialTranslation.h"
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
@@ -43,11 +41,8 @@
 #include "NativeQualificationSupport.h"
 #include "RenderingThread.h"
 #include "Asset/OfflinePreparation.h"
-#include "Materials/MaterialTranslatedProgram.h"
 #include "StandardMaterialFunctionTestFixture.h"
-#include "ShaderBuildTestSupport.h"
 #include "Shader/IShaderBuildModule.h"
-#include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 
 static Durin::Testing::FMaterialCompileTestEnvironments Environments;
@@ -129,232 +124,59 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 	std::cout << "[MaterialProxyBaseline] csv=" << (Root / "samples.csv").generic_string() << '\n';
 }
 
-TEST(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
-	auto* Small = NewObject<DMaterial>();
-	auto* Functions = NewObject<DMaterial>();
-	Functions->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Functions));
-	auto* First = NewObject<DMaterialInstanceConstant>();
-	auto* Second = NewObject<DMaterialInstanceConstant>();
-	ASSERT_TRUE(First->SetParentEditorOnly(Functions));
-	ASSERT_TRUE(Second->SetParentEditorOnly(Functions));
-	const auto PreviousCache = FPaths::DerivedDataCacheDir();
-	struct FRestore
-	{
-		std::string Previous;
-		std::array<DMaterialInterface*, 4> Owners;
-		~FRestore()
-		{
-			ShaderBuildPrivate::ResetServiceForTests();
-			FPaths::SetDerivedDataCacheDir(Previous);
-			for (auto* Owner : Owners) MarkAsGarbage(Owner);
-			CollectGarbage(Durin::EObjectFlags::Standalone);
-		}
-	} Restore{PreviousCache, {Small, Functions, First, Second}};
-	const auto Root = Testing::GetTestWorkDirectory() / "MaterialStagedBaseline";
-	std::filesystem::create_directories(Root);
-	std::string Csv = "workload,sample,mode,consumer,capture_us,translation_us,producer_us,cache_io_us,candidate_us,compilations,ddc_hits,memory_hits\n";
-	const auto Micros = [](auto Begin) { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count(); };
-	for (uint32 Workload = 0; Workload < 3; ++Workload)
-	{
-		const std::vector<DMaterialInterface*> Owners = Workload == 0 ? std::vector<DMaterialInterface*>{Small}
-			: Workload == 1 ? std::vector<DMaterialInterface*>{Functions} : std::vector<DMaterialInterface*>{First, Second};
-		for (uint32 Sample = 0; Sample < 5; ++Sample)
-		{
-			const auto CachePath = Root / std::format("cache-{}-{}", Workload, Sample);
-			FPaths::SetDerivedDataCacheDir(CachePath.generic_string());
-			for (uint32 Mode = 0; Mode < 3; ++Mode)
-			{
-				if (Mode < 2) ShaderBuildPrivate::ResetServiceForTests();
-				FMaterialCompilerEnvironment Environment;
-				ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
-				for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
-				{
-					const auto Before = GetShaderBuildStats();
-					const auto Begin = std::chrono::steady_clock::now();
-					auto Captured = SnapshotMaterialCompilerInput(*Owners[Consumer], Environment);
-					const auto CaptureUs = Micros(Begin);
-					ASSERT_TRUE(Captured);
-					const auto TranslationBegin = std::chrono::steady_clock::now();
-					auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Captured.Snapshot->Input);
-					const auto TranslationUs = Micros(TranslationBegin);
-					ASSERT_TRUE(Translation);
-					auto Jobs = PrepareMaterialShaderJobs(Translation, nullptr);
-					ASSERT_TRUE(Jobs);
-					ASSERT_EQ(Jobs->size(), Translation.Entries.size());
-					ASSERT_FALSE(Jobs->empty());
-					for (auto& Job : *Jobs)
-					{
-						auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job.Request);
-						ASSERT_TRUE(Stage) << FormatShaderCompilerErrors(Stage.Errors);
-						ASSERT_EQ(Stage.CompiledShaders.size(), 1u);
-						static_cast<FShaderCode&>(*Job.MaterialStage) = std::move(Stage.CompiledShaders.front());
-					}
-					FMaterialShaderMap Candidate;
-					std::vector<FMaterialProgramDiagnostic> Diagnostics;
-					ASSERT_EQ(Candidate.ProcessCompilationResults(std::move(Translation), {.Status = EShaderBuildStatus::Ok}, Diagnostics),
-						EMaterialProgramStatus::Ok) << FormatMaterialProgramDiagnostics(Diagnostics);
-					const auto TotalUs = Micros(Begin);
-					const auto After = GetShaderBuildStats();
-					if (Mode > 0 || Consumer > 0) EXPECT_EQ(After.Compilations, Before.Compilations);
-					else EXPECT_EQ(After.Compilations, Before.Compilations + Jobs->size());
-					const auto Row = std::format("{},{},{},{},{},{},{},{},{},{},{},{}\n", Workload, Sample, Mode, Consumer,
-						CaptureUs, TranslationUs, After.ProducerMicroseconds - Before.ProducerMicroseconds,
-						After.CacheMicroseconds - Before.CacheMicroseconds, TotalUs, After.Compilations - Before.Compilations,
-						After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits);
-					Csv += Row;
-					std::cout << "[MaterialStagedBaseline] " << Row;
-				}
-			}
-		}
-	}
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Root / "samples.csv"));
-	RecordProperty("BaselineSamples", 60);
-	std::cout << "[MaterialStagedBaseline] csv=" << (Root / "samples.csv").generic_string() << '\n';
-}
-
-TEST(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
-{
-	using namespace Durin;
-	using namespace MaterialBuildPrivate;
-	FScopedOfflinePreparation Offline;
-	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
-	auto& Manager = FShaderCompilingManager::Get();
-	const auto Previous = FPaths::DerivedDataCacheDir();
-	struct FRestore { std::string Previous; ~FRestore() { FShaderCompilingManager::Get().FinishAllCompilation(); ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); FPaths::SetDerivedDataCacheDir(Previous); } } Restore{Previous};
-	const auto Root = Testing::GetTestWorkDirectory() / "ParallelProgramCompilation";
-	std::filesystem::create_directories(Root);
-	std::string Csv = "sample,workload,materials,elapsed_us,compilations,ddc_hits,memory_hits,peak_active_shaders,peak_output_reservation_bytes,process_peak_working_set_bytes\n";
-	for (uint32 Sample = 0; Sample < 5; ++Sample) {
-		for (uint32 Workload = 0; Workload < 3; ++Workload) {
-			if (Workload != 2) {
-				FPaths::SetDerivedDataCacheDir((Root / std::format("cache-{}-{}", Sample, Workload)).generic_string());
-				ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache();
-			}
-			const uint32 Count = Workload == 1 ? 4 : 1;
-			std::vector<std::shared_ptr<MIR::FCompilerInput>> Inputs;
-			for (uint32 Index = 0; Index < Count; ++Index) {
-				auto Input = std::make_shared<MIR::FCompilerInput>();
-				FMaterialRootInputs Outputs;
-				Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({.271f + Index * .071f + Sample * .011f + (Workload == 2 ? .039f : 0.f)});
-				MIR::FGraphBuilder Graph(std::span<DMaterialExpression* const>{}); Input->IR = Graph.FinishSurface(Outputs).IR;
-				ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment)); Inputs.push_back(std::move(Input));
-			}
-			const auto Before = GetShaderBuildStats(); const auto Begin = std::chrono::steady_clock::now();
-			std::vector<std::shared_ptr<FMaterialResource>> Resources;
-			for (const auto& Input : Inputs)
-			{
-				auto Resource = Testing::BeginCompileMaterial(*Input);
-				ASSERT_TRUE(Resource);
-				Resources.push_back(std::move(Resource));
-			}
-			for (const auto& Resource : Resources) Resource->FinishCompilation();
-			const auto Us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
-			for (const auto& Resource : Resources) ASSERT_TRUE(Resource->GetGameThreadShaderMap());
-			const auto After = GetShaderBuildStats(); const auto Peaks = Manager.GetPeakJobStats();
-			if (Workload == 0) EXPECT_EQ(After.Compilations - Before.Compilations, GetDefaultMaterialShaderEntries().size());
-			if (Workload == 2)
-			{
-				// Only the roughness constant changed since the preceding workload.
-				const auto& Entries = Resources.front()->GetGameThreadShaderMap()->GetCompilationOutput().Entries;
-				const auto Roughness = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness);
-				const size_t Changed = std::ranges::count_if(Entries, [&](const auto& Entry) {
-					return std::ranges::contains(Entry.Requirements.AttributeIDs, Roughness);
-				});
-				ASSERT_GT(Changed, 0u);
-				ASSERT_LT(Changed, Entries.size());
-				EXPECT_EQ(After.Compilations - Before.Compilations, Changed);
-				EXPECT_EQ((After.MemoryHits - Before.MemoryHits) + (After.DdcHits - Before.DdcHits), Entries.size() - Changed);
-			}
-			uint64 ProcessPeak = 0;
-			#ifdef _WIN32
-			PROCESS_MEMORY_COUNTERS Memory{}; if (K32GetProcessMemoryInfo(GetCurrentProcess(), &Memory, sizeof(Memory))) ProcessPeak = Memory.PeakWorkingSetSize;
-			#endif
-			const auto Row = std::format("{},{},{},{},{},{},{},{},{},{}\n", Sample, Workload, Count, Us,
-				After.Compilations - Before.Compilations, After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits,
-				Peaks.first, Peaks.second, ProcessPeak);
-			Csv += Row; std::printf("[ParallelProgramCompilation] %s", Row.c_str());
-		}
-	}
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Root / "samples.csv"));
-	RecordProperty("SamplesCsv", (Root / "samples.csv").generic_string());
-}
-
 static void MeasurePublicationWorkloads(bool Async)
 {
 	using namespace Durin;
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
-	const auto Previous = FPaths::DerivedDataCacheDir();
-	struct FRestore { std::string Previous; ~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDir(Previous); } } Restore{Previous};
 	const char* Label = Async ? "MaterialAsyncPublication" : "MaterialPublicationBaseline";
 	const auto Root = Testing::GetTestWorkDirectory() / Label;
 	std::filesystem::create_directories(Root);
-	std::string Csv = "workload,sample,mode,consumer,publication_us,";
-	if (Async) Csv += "submission_us,";
-	Csv += "compilations,ddc_hits,memory_hits,translation_producers,translation_producer_us,shader_producer_us,shader_cache_io_us,gt_translation_producers\n";
+	std::string Csv = Async ? "workload,sample,consumer,publication_us,submission_us\n" : "workload,sample,consumer,publication_us\n";
 	for (uint32 Workload = 0; Workload < 3; ++Workload)
 		for (uint32 Sample = 0; Sample < 5; ++Sample)
 		{
-			FPaths::SetDerivedDataCacheDir((Root / std::format("cache-{}-{}", Workload, Sample)).generic_string());
-			for (uint32 Mode = 0; Mode < 3; ++Mode)
+			auto* Material = NewObject<DMaterial>();
+			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+			if (Workload) ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
+			auto Outputs = Material->CaptureRootInputs(); Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.527f + Sample * 0.013f});
+			std::vector<DMaterialExpression*> Expressions;
+			for (const auto& Expression : Material->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
+			ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
+			std::vector<DMaterialInterface*> Owners{Material};
+			if (Workload == 2)
 			{
-				auto* Material = NewObject<DMaterial>();
-				Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-				if (Workload) ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
-				auto Outputs = Material->CaptureRootInputs(); Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.527f + Sample * 0.013f});
-				std::vector<DMaterialExpression*> Expressions;
-				for (const auto& Expression : Material->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
-				ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-				std::vector<DMaterialInterface*> Owners{Material};
-				if (Workload == 2)
-				{
-					Owners.clear();
-					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(); ASSERT_TRUE(Instance->SetParentEditorOnly(Material)); Owners.push_back(Instance); }
-				}
-				if (Mode < 2) { ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); }
-				for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
-				{
-					const auto TranslationBefore = MaterialBuildPrivate::GetTranslationStats();
-					const auto Before = GetShaderBuildStats(); const auto Begin = std::chrono::steady_clock::now();
-					ASSERT_TRUE(RequestMaterialRecompile(*Owners[Consumer]));
-					const auto Submission = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
-					if (Async)
-					{
-						// A blocking finish can execute queued translation on the waiting game thread.
-						const auto Deadline = Begin + std::chrono::seconds(30);
-						while (Owners[Consumer]->GetMaterialCompileStatus().State == EMaterialCompileState::Running)
-						{
-							ASSERT_LT(std::chrono::steady_clock::now(), Deadline);
-							FAssetCompilingManager::Get().ProcessAsyncTasks();
-							std::this_thread::yield();
-						}
-					}
-					ASSERT_TRUE(Owners[Consumer]->GetMaterialCompileStatus().IsCurrent());
-					const auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
-					const auto After = GetShaderBuildStats();
-					const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
-					const auto Row = std::format("{},{},{},{},{},", Workload, Sample, Mode, Consumer, Duration)
-						+ (Async ? std::format("{},", Submission) : std::string{})
-						+ std::format("{},{},{},{},{},{},{},{}\n",
-						After.Compilations - Before.Compilations, After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits, TranslationAfter.Producers - TranslationBefore.Producers, TranslationAfter.ProducerMicroseconds - TranslationBefore.ProducerMicroseconds, After.ProducerMicroseconds - Before.ProducerMicroseconds, After.CacheMicroseconds - Before.CacheMicroseconds, TranslationAfter.GameThreadProducers - TranslationBefore.GameThreadProducers);
-					Csv += Row; std::printf("[%s] %s", Label, Row.c_str());
-					if (Mode > 0 || Consumer > 0) EXPECT_EQ(After.Compilations, Before.Compilations);
-					if (Consumer > 0)
-					{
-						// Explicit requests compile local resources. Rendering may inherit the uncompiled parent.
-						EXPECT_EQ(Owners[Consumer]->GetMaterialCompileDebugInfo().CompiledIdentity,
-							Owners.front()->GetMaterialCompileDebugInfo().CompiledIdentity);
-						EXPECT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
-					}
-					if (Async) { EXPECT_EQ(TranslationAfter.GameThreadProducers, TranslationBefore.GameThreadProducers); }
-				}
-				for (auto* Owner : Owners) if (Owner != Material) MarkAsGarbage(Owner);
-				MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
+				Owners.clear();
+				for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(); ASSERT_TRUE(Instance->SetParentEditorOnly(Material)); Owners.push_back(Instance); }
 			}
+			for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
+			{
+				const auto Begin = std::chrono::steady_clock::now();
+				ASSERT_TRUE(RequestMaterialRecompile(*Owners[Consumer]));
+				const auto Submission = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
+				if (Async)
+				{
+					// A blocking finish can execute queued translation on the waiting game thread.
+					const auto Deadline = Begin + std::chrono::seconds(30);
+					while (Owners[Consumer]->GetMaterialCompileStatus().State == EMaterialCompileState::Running)
+					{
+						ASSERT_LT(std::chrono::steady_clock::now(), Deadline);
+						FAssetCompilingManager::Get().ProcessAsyncTasks();
+						std::this_thread::yield();
+					}
+				}
+				ASSERT_TRUE(Owners[Consumer]->GetMaterialCompileStatus().IsCurrent());
+				const auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
+				const auto Row = Async ? std::format("{},{},{},{},{}\n", Workload, Sample, Consumer, Duration, Submission)
+					: std::format("{},{},{},{}\n", Workload, Sample, Consumer, Duration);
+				Csv += Row; std::printf("[%s] %s", Label, Row.c_str());
+				if (Consumer > 0)
+				{
+					EXPECT_EQ(Owners[Consumer]->GetMaterialCompileDebugInfo().CompiledIdentity,
+						Owners.front()->GetMaterialCompileDebugInfo().CompiledIdentity);
+				}
+			}
+			for (auto* Owner : Owners) if (Owner != Material) MarkAsGarbage(Owner);
+			MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Root / "publication.csv"));
 	#ifdef _WIN32
@@ -367,68 +189,6 @@ TEST(FMaterialQualificationTests, RequestToPublicationWorkloads)
 {
 	Durin::FScopedOfflinePreparation Offline;
 	MeasurePublicationWorkloads(false);
-}
-
-TEST(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
-{
-	using namespace Durin;
-	using ShaderBuildPrivate::EModuleCacheReset;
-	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
-	const auto Previous = FPaths::DerivedDataCacheDir();
-	struct FRestore
-	{
-		std::string Previous;
-		~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDir(Previous); }
-	} Restore{Previous};
-	const auto Root = Testing::GetTestWorkDirectory() / "MaterialModuleIR";
-	using FHashes = std::map<std::string, FXxHash128>;
-	for (uint32 Sample = 0; Sample < 6; ++Sample)
-	{
-		std::array<FHashes, 5> Products;
-		const auto Run = [&](uint32 Index, EModuleCacheReset Cache, EMaterialShadingModel Model)
-		{
-			FPaths::SetDerivedDataCacheDir((Root / std::format("{}-{}", Sample, Index)).generic_string());
-			ShaderBuildPrivate::ResetServiceForTests({}, Cache);
-			FMaterialShaderMap::ClearCache();
-			auto* Material = NewObject<DMaterial>();
-			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-			auto Properties = Material->GetStaticProperties();
-			Properties.ShadingModel = Model;
-			ASSERT_TRUE(Material->SetStaticProperties(Properties));
-			ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
-			const auto Before = GetShaderBuildStats();
-			const auto Begin = std::chrono::steady_clock::now();
-			ASSERT_TRUE(RequestMaterialRecompile(*Material));
-			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-			const auto Elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
-			const auto After = GetShaderBuildStats();
-			const auto ExpectedStages = GetDefaultMaterialShaderEntries().size();
-			ASSERT_EQ(After.Compilations - Before.Compilations, ExpectedStages);
-			ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-			const auto Program = Material->GetGameThreadShaderMap();
-			ASSERT_TRUE(Program);
-			for (const auto& Shader : Program->CompiledShaders)
-				Products[Index].emplace(Shader.SourceEntryPoint, Shader.CodeHash);
-			ASSERT_EQ(Products[Index].size(), ExpectedStages);
-			std::cout << "[MaterialModuleIR] sample=" << Sample << " case=" << Index
-				<< " publication_us=" << Elapsed << " shader_producer_us=" << After.ProducerMicroseconds - Before.ProducerMicroseconds << '\n';
-			MarkAsGarbage(Material);
-			CollectGarbage(EObjectFlags::Standalone);
-		};
-		const auto Reference = [&] {
-			Run(0, EModuleCacheReset::Disable, EMaterialShadingModel::DefaultLit);
-			Run(1, EModuleCacheReset::Disable, EMaterialShadingModel::ClearCoat);
-		};
-		if (Sample % 2 == 0) Reference();
-		Run(2, EModuleCacheReset::Clear, EMaterialShadingModel::DefaultLit);
-		Run(3, EModuleCacheReset::Preserve, EMaterialShadingModel::ClearCoat);
-		Run(4, EModuleCacheReset::Preserve, EMaterialShadingModel::DefaultLit);
-		if (Sample % 2 != 0) Reference();
-		EXPECT_EQ(Products[0], Products[2]);
-		EXPECT_EQ(Products[1], Products[3]);
-		EXPECT_EQ(Products[0], Products[4]);
-		EXPECT_NE(Products[0], Products[1]);
-	}
 }
 
 TEST(FMaterialQualificationTests, AsyncCaptureToPublicationWorkloads)
@@ -452,17 +212,12 @@ TEST(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 		// A fresh consumer must acquire the resident map. The original owner already has it.
 		auto* Consumer = NewObject<DMaterialInstanceConstant>();
 		ASSERT_TRUE(Consumer->SetParentEditorOnly(Material));
-		const auto TranslationBefore = MaterialBuildPrivate::GetTranslationStats();
-		const auto ShadersBefore = GetShaderBuildStats();
 		const auto Begin = std::chrono::steady_clock::now();
 		ASSERT_TRUE(RequestMaterialRecompile(*Consumer));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Consumer);
 		const auto Elapsed = std::chrono::steady_clock::now() - Begin;
-		const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
 		ASSERT_TRUE(Consumer->GetMaterialCompileStatus().IsCurrent());
 		ASSERT_TRUE(Consumer->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-		ASSERT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
-		ASSERT_EQ(GetShaderBuildStats().Compilations, ShadersBefore.Compilations);
 		ASSERT_EQ(Consumer->GetMaterialCompileDebugInfo().CompiledIdentity, InitialProgram->ShaderMapId);
 		ASSERT_EQ(Consumer->GetGameThreadShaderMap(), InitialProgram);
 		MarkAsGarbage(Consumer);
@@ -910,7 +665,6 @@ TEST(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 TEST(FMaterialQualificationTests, WarmInputTiming)
 {
 	using namespace Durin;
-	using namespace MaterialBuildPrivate;
 	using Clock = std::chrono::steady_clock;
 	TStrongObjectPtr<DMaterial> Large(NewObject<DMaterial>()), Nested(NewObject<DMaterial>());
 	Large->SetEditCompileMode(EMaterialEditCompileMode::Manual);

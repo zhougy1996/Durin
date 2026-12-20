@@ -19,21 +19,6 @@ namespace Durin
 		uint32 OutputSchema = 0;
 	};
 
-	// Reports live-build cache reuse and actual compiler work.
-	struct FShaderBuildStats
-	{
-		uint64 DependencyResolutions = 0;
-		uint64 ManifestHits = 0;
-		uint64 MemoryHits = 0;
-		uint64 DdcHits = 0;
-		uint64 Compilations = 0;
-		uint64 ContentReads = 0;
-		uint64 OutputEntries = 0;
-		uint64 SourceTreeFingerprintHits = 0;
-		uint64 ProducerMicroseconds = 0;
-		uint64 CacheMicroseconds = 0;
-	};
-
 	struct FShaderSourceChangeBatch
 	{
 		std::vector<std::string> Paths;
@@ -101,7 +86,6 @@ namespace Durin
 		}
 		// Hashes stable mounted sources and compiler settings without retaining file bytes.
 		virtual auto GetCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
-		virtual auto GetStats() const -> FShaderBuildStats = 0;
 		virtual auto BuildCookedLibrary(
 			EShaderTargetPlatform TargetPlatform,
 			EShaderTargetProfile TargetProfile,
@@ -120,7 +104,6 @@ namespace Durin
 		std::string& OutIdentity,
 		const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
 
-	RENDERCORE_API auto GetShaderBuildStats() -> FShaderBuildStats;
 	RENDERCORE_API auto BuildCookedShaderLibrary(
 		EShaderTargetPlatform TargetPlatform,
 		EShaderTargetProfile TargetProfile,

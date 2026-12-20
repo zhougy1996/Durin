@@ -29,7 +29,6 @@ namespace Durin
 		auto CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerOutput;
 		auto FinishCompilation(const FShaderBuildHandle& Handle) -> EShaderBuildWaitResult;
 		auto CancelAllCompilation() -> void;
-		auto GetPeakJobStats() const -> std::pair<uint64, uint64>;
 
 #if DURIN_WITH_EDITOR
 		// Detached cook resources report submission errors and completion through their compile status.
@@ -60,7 +59,6 @@ namespace Durin
 		auto GetNumRemainingShaderJobs() const -> uint64;
 		mutable std::mutex JobMutex;
 		std::vector<std::weak_ptr<FJobGroup>> Groups;
-		std::atomic_uint64_t PeakActiveJobs = 0, PeakOutputBytes = 0;
 		std::atomic_bool Accepting = true;
 		mutable std::mutex MaterialMutex;
 #if DURIN_WITH_EDITOR
@@ -70,16 +68,14 @@ namespace Durin
 		std::unordered_map<FMaterialShaderMapId, uint64> CompilingPrograms;
 #endif
 		std::deque<uint64> ShaderMapsToUpdate;
-		uint32 OutstandingMaterialConsumers = 0;
 		FMaterialCompilationStatistics MaterialStatistics;
 		auto IsAcceptingMaterialRequests() const -> bool;
 		auto GetMaterialStatistics() const -> FMaterialCompilationStatistics;
 		auto ProcessMaterialResults(uint32 MaximumCompletions,
 			std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
 			const FMaterial* Resource = nullptr, FObjectCacheContext* Context = nullptr) -> void;
-		auto RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource, bool bCountCancellation = false) -> uint64;
+		auto RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource) -> uint64;
 		auto GetPendingShaderMapId(uint64 CompilingId) const -> FMaterialShaderMapId;
-		auto RecordResidentHit() -> void;
 		auto FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void;
 		auto CancelIfUnused(const std::shared_ptr<FMaterialShaderMap>& Compilation) -> void;
 		auto CleanupFinishedShaderMaps() -> void;

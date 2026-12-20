@@ -14,9 +14,6 @@ namespace Durin
 	namespace
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderGroupCallbacks;
-		auto RaisePeak(std::atomic_uint64_t& Peak, uint64 Value) -> void
-		{ auto Previous = Peak.load(); while (Previous < Value && !Peak.compare_exchange_weak(Previous, Value)) {} }
-
 	}
 	#if DURIN_WITH_EDITOR
 	class FShaderJobsRequest final : public DerivedData::IRequest
@@ -44,7 +41,7 @@ namespace Durin
 		std::optional<FShaderCompileOptions> MountedOptions;
 		FShaderBuildRequestOptions Options;
 		FShaderBuildCompletion Completion;
-		uint64 MaximumBytes = 0, Retained = 0, Reserved = 0;
+		uint64 MaximumBytes = 0, Retained = 0;
 		bool bMaterialCompilation = false;
 		size_t Next = 0, Active = 0;
 		bool Dispatching = false, Delivering = false, Completed = false, Published = false;
@@ -96,11 +93,10 @@ namespace Durin
 				if (Done) return EShaderBuildWaitResult::Completed;
 			}
 		}
-		auto FinishJob(size_t Index, uint64 Allowance, FShaderCompilerOutput Output) -> void
+		auto FinishJob(size_t Index, FShaderCompilerOutput Output) -> void
 		{
 			{
 				std::lock_guard Lock(Mutex);
-				Reserved -= Allowance;
 				if (Output) {
 					const auto Bytes = Output.GetRetainedSize();
 					if (Bytes > MaximumBytes - Retained) Output = FShaderCompilerOutput::Failure(std::format("Shader job group exceeds retained-output byte limit: maximum {}, actual {}.", MaximumBytes, Retained + Bytes));
@@ -150,8 +146,6 @@ namespace Durin
 						if (Canceled || Failed || Active == 2 || Next == Outputs.size()) { Dispatching = false; return; }
 						Index = Next++; ++Active;
 						Allowance = MountedPath.empty() ? std::min(Jobs[Index].Request.MaximumOutputBytes, MaximumBytes - Retained) : MaximumBytes;
-						Reserved += Allowance;
-						RaisePeak(Manager->PeakActiveJobs, Active); RaisePeak(Manager->PeakOutputBytes, Retained + Reserved);
 						RequestOptions = Options;
 					}
 				}
@@ -169,7 +163,7 @@ namespace Durin
 				RequestOptions.IsCancelled = [Weak = weak_from_this(), Observer] {
 					const auto Group = Weak.lock(); return !Group || Group->Canceled || (Observer && Observer());
 				};
-				auto Complete = [Self = shared_from_this(), Index, Allowance](FShaderCompilerOutput Output) { Self->FinishJob(Index, Allowance, std::move(Output)); };
+				auto Complete = [Self = shared_from_this(), Index](FShaderCompilerOutput Output) { Self->FinishJob(Index, std::move(Output)); };
 				auto Submitted = [&] {
 					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, *MountedOptions, std::move(RequestOptions), std::move(Complete));
 					Jobs[Index].Request.MaximumOutputBytes = Allowance;
@@ -284,8 +278,6 @@ namespace Durin
 		for (const auto& Group : Pending) Group->RequestCancel();
 		CancelMaterialCompilation();
 	}
-	auto FShaderCompilingManager::GetPeakJobStats() const -> std::pair<uint64, uint64>
-	{ return {PeakActiveJobs.load(), PeakOutputBytes.load()}; }
 
 	FShaderCompilingManager::FShaderCompilingManager() = default;
 	FShaderCompilingManager::~FShaderCompilingManager() = default;

@@ -48,7 +48,7 @@ namespace Durin
 			EXPECT_EQ(!Cache.Find(*Key).empty(), ExpectedHit);
 			const auto Reference = Compiler.CompileSource("Test", Options.VirtualShaderPath, Root, Options);
 			ASSERT_TRUE(Reference) << FormatShaderCompilerErrors(Reference.Errors);
-			const auto Actual = Compiler.CompileSource("Test", Options.VirtualShaderPath, Root, Options, {}, &Cache);
+			const auto Actual = Compiler.CompileSource("Test", Options.VirtualShaderPath, Root, Options, &Cache);
 			ASSERT_TRUE(Actual) << FormatShaderCompilerErrors(Actual.Errors);
 			ASSERT_EQ(Actual.CompiledShaders.size(), 1u);
 			const auto& Shader = Actual.CompiledShaders.front();
@@ -73,7 +73,7 @@ namespace Durin
 		Verify(false, true);
 		Files.erase("/Lib/Value.inl");
 		Options.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(Files, std::vector<std::string>{"/Lib"});
-		const auto Missing = Compiler.CompileSource("Test", Options.VirtualShaderPath, Root, Options, {}, &Cache);
+		const auto Missing = Compiler.CompileSource("Test", Options.VirtualShaderPath, Root, Options, &Cache);
 		EXPECT_FALSE(Missing);
 		EXPECT_FALSE(Missing.Errors.empty());
 	}

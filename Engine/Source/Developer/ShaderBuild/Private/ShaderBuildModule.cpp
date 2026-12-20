@@ -1,8 +1,5 @@
-#include "BuildServiceBackendPrivate.h"
-#include "CacheDispatchPrivate.h"
 #include "ShaderBuildSession.h"
 #include "MetalLibraryBuild.h"
-#include "ShaderBuildTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderData.h"
@@ -16,18 +13,9 @@
 namespace Durin
 {
 
-	class FShaderBuildModule;
-	static FShaderBuildModule* ActiveModule = nullptr;
 	class FShaderBuildModule final : public IShaderBuildModule
 	{
 	public:
-		auto ResetService(DerivedData::Private::FBuildBackendOptions Options, ShaderBuildPrivate::EModuleCacheReset Modules) -> void
-		{
-			AdvanceShaderReloadGeneration();
-			StopBuilds();
-			ShaderBuildPrivate::ResetShaderCompilerForTests(*Compiler, Modules);
-			StartBuilds(std::move(Options));
-		}
 		auto CompileMounted(std::string_view Path, const FShaderCompileOptions& CompileOptions,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
 			-> FShaderBuildHandle override
@@ -112,11 +100,6 @@ namespace Durin
 		auto GetCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled) -> FShaderCompletion override
 		{ return BuildCookShaderInputIdentity(*Builder, OutIdentity, IsCancelled); }
 
-		auto GetStats() const -> FShaderBuildStats override
-		{
-			return Builder->GetStats();
-		}
-
 		auto BuildCookedLibrary(
 			EShaderTargetPlatform TargetPlatform,
 			EShaderTargetProfile TargetProfile,
@@ -132,11 +115,9 @@ namespace Durin
 		// Resident until normal editor/tool shutdown; dynamic reloading is unsupported.
 		auto StartupModule() -> void override
 		{
-			ActiveModule = this;
 			FShaderPaths::InitDefaultMountPoints();
 			SourceChanges = std::make_unique<FShaderSourceChanges>();
-			Compiler = ShaderBuildPrivate::MakeShaderCompilerState();
-			StartBuilds();
+			Builder = std::make_unique<FShaderBuilder>();
 			const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
 			requiref(Backend.has_value(), "Invalid RHI backend for ShaderBuild startup");
 			const auto TargetPlatform = *Backend == ERHIBackend::Metal
@@ -149,47 +130,20 @@ namespace Durin
 
 		auto ShutdownModule() -> void override
 		{
-			ActiveModule = nullptr;
-			StopBuilds();
-			Compiler.reset();
-			ShutdownShaderData();
-		}
-	private:
-		auto StartBuilds(DerivedData::Private::FBuildBackendOptions Options = {}) -> void
-		{
-			BuildService = std::make_shared<FShaderBuildService>(Compiler, std::move(Options));
-			Builder = std::make_unique<FShaderBuilder>(BuildService);
-		}
-		auto StopBuilds() -> void
-		{
 			if (Warmup.valid())
 			{
 				Warmup.wait();
 				Warmup = {};
 			}
-			if (Builder) Builder->Close();
-			if (BuildService) BuildService->Close();
 			Builder.reset();
-			BuildService.reset();
+			ShutdownShaderData();
 		}
-		std::shared_ptr<ShaderBuildPrivate::FShaderCompilerState> Compiler;
-		std::shared_ptr<FShaderBuildService> BuildService;
+	private:
 		std::unique_ptr<FShaderSourceChanges> SourceChanges;
 		std::unique_ptr<FShaderBuilder> Builder;
 		std::mutex WarmupMutex;
 		std::optional<FShaderCompileOptions> WarmupOptions;
 		std::shared_future<void> Warmup;
 	};
-	namespace ShaderBuildPrivate
-	{
-		auto ResetServiceForTests(DerivedData::Private::FBuildBackendOptions Options) -> void
-		{ ResetServiceForTests(std::move(Options), EModuleCacheReset::Clear); }
-		auto ResetServiceForTests(DerivedData::Private::FBuildBackendOptions Options, ShaderBuildPrivate::EModuleCacheReset Modules) -> void
-		{
-			require(ActiveModule);
-			ActiveModule->ResetService(std::move(Options), Modules);
-		}
-	}
-
 	IMPLEMENT_MODULE(FShaderBuildModule, ShaderBuild)
 }

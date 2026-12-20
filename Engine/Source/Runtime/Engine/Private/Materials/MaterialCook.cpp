@@ -50,7 +50,7 @@ namespace Durin
 			{
 				auto& Manager = FShaderCompilingManager::Get();
 				for (const auto& Resource : Resources)
-					if (const auto Id = Manager.RemoveCompilingDependency(Resource, true)) Draining.push_back(Id);
+					if (const auto Id = Manager.RemoveCompilingDependency(Resource)) Draining.push_back(Id);
 			}
 		};
 		auto Work = std::make_shared<FMaterialCookWork>();
