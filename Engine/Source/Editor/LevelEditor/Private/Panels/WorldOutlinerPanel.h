@@ -36,7 +36,6 @@ namespace Durin::LevelEditor
 		auto RebuildHierarchyCache(DLevel* Level) -> void;
 		auto RebuildFilterCache(std::string_view Filter) -> void;
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
-		auto DuplicateSelectedActors(FLevelEditorContext& Context) -> void;
 		auto SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void;
 		auto ShowAllActors(FLevelEditorContext& Context) -> void;
 		auto AreAllActorsHidden(const std::vector<TObjectPtr<AActor>>& Actors) const -> bool;

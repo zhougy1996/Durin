@@ -347,7 +347,7 @@ The Level Editor supplies the StaticMesh factory.
 ## Actor Structure Commands
 
 DurinEd's `DEditorActorSubsystem` owns editor Actor addition, batch deletion,
-duplication, renaming and attachment/detachment. Outliner commands and Select-mode
+duplication, copy/paste, renaming and attachment/detachment. Outliner commands and Select-mode
 shortcuts resolve this boundary through their document's editor host;
 StaticMesh asset placement prepares its mesh and final transform before first
 registration. Actor structural edits use one application history entry per
@@ -362,15 +362,24 @@ the previous component registration state. Terminal runtime destruction remains
 separate: reversible editor removal does not route `OnActorDestroyed`, EndPlay,
 or garbage marking. Inactive graphs become collectible when history releases them.
 
-Actor duplication remaps the selection together. After validation the editor
-prepares labels and attachment transforms, then runs the deferred PostLoad
-list supplied by CoreDObject. Only created copies participate. A retired
-candidate loses its remaining callbacks. Publication registers the surviving Actors in selection order. The final
-attachment pass resolves each source parent Actor name among published copies first,
-then in the destination Level. It attaches the child's current root to the parent's
-root with world space preserved. Unresolved parents and non-root components that
-crossed an Actor boundary stay detached in world space. Attachments within a copied
-Actor retain their component identities. The batch uses one Undo entry.
+The Outliner and Select mode use the host's Actor clipboard. Copy stores
+authored values and immutable override snapshots for the current Level
+without creating history. Editing the originals does not change a later
+paste. Duplicate imports a local export and leaves that clipboard intact. Paste can run with
+no selection. Each successful import selects its admitted Actors in the UI
+and records one edit. Selection remains transient and drops absent Actors
+when the workspace synchronizes after Undo.
+
+Import allocates Actors before resolving references. It matches constructor
+children by owner, name and class, restores instance membership and overrides,
+and runs construction once before registration. The source may be collected.
+Required external Actors must still belong to the Level and shared assets must
+resolve by path with the expected class. A hard link into another Actor's
+subobject rejects export. Cross-Actor attachments are separate. After admission
+the child's root attaches to the copied parent or the live unselected parent
+while preserving world space. Missing parents and external non-root links
+leave the copied component detached. Internal links retain relative transforms.
+
 Rename retains identity and exact before/after names; initial name
 allocation includes inactive history-owned siblings. No-op renames create no entry.
 Replay restores camera selection from the Level snapshot and restores the historical object name, assigning a unique name to a live occupant when needed. Scene components load their recorded parent references first. After all records load, each component establishes its attachment using the normal attachment rules. If the parent cannot accept the attachment, the component stays detached and replay completes.
@@ -381,8 +390,8 @@ rejected initial commands retire without reserving names for later edits.
 
 `Select` is always available. It owns Actor picking, Ctrl toggling, component
 visualization selection, and Actor transform targets.
-It also routes Actor duplicate/delete shortcuts through the structure command
-boundary; domain modes retain authority over their own structural shortcuts.
+It routes Actor copy, paste, duplicate and delete shortcuts through the
+structure command boundary. Domain modes retain their own shortcuts.
 
 `Spline` is available only when the selected component is an editable
 `DSplineComponent`. It seeds the first point when entered without a point

@@ -4,6 +4,8 @@
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Transactions/Transactor.h"
 #include "Editor/EditorTransactionTestSupport.h"
+#include "DObject/Archive.h"
+#include "DObject/OverridableManager.h"
 #include "Actors/StaticMeshActor.h"
 #include "Actors/CameraActor.h"
 #include "Actors/SplineMeshActor.h"
@@ -12,7 +14,6 @@
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "StaticMesh/StaticMesh.h"
-#include "Asset/AssetImportData.h"
 #include "Materials/Material.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
@@ -31,6 +32,7 @@
 #include "Rendering/LightSceneProxy.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"
+#include "Templates/GuardValue.h"
 #include "Transactions/Transaction.h"
 #include <gtest/gtest.h>
 
@@ -45,13 +47,27 @@ namespace Durin
 	public:
 		explicit FStructuralTestLight(const FObjectInitializer& Initializer = FObjectInitializer::Get()) : Super(Initializer)
 		{ ++ConstructionCount; SetRelativeLocation({3.0, 0.0, 0.0}); }
+		TWeakObjectPtr<DObject> Peer;
+		inline static bool RejectRead = false;
+		auto Serialize(FArchive& Ar) -> void override
+		{
+			Super::Serialize(Ar);
+			if (Ar.GetPurpose() != EArchivePurpose::EditableCopy) return;
+			auto* Value = Peer.Get();
+			SerializeArchiveObjectReference(Ar, Value);
+			if (Ar.IsLoading())
+			{
+				if (RejectRead) Ar.SetError("Rejected test component");
+				Peer = Value;
+			}
+		}
 		auto OnComponentCreated() -> void override { Super::OnComponentCreated(); ++Created; CreatedLocation = GetWorldLocation(); if (CreationProbe) CreationProbe(*this); }
 		auto OnComponentDestroyed() -> void override { Super::OnComponentDestroyed(); ++Destroyed; }
 		auto OnRegister() -> void override { Super::OnRegister(); ++Registered; if (RegisterProbe) RegisterProbe(*this); }
 		auto OnUnregister() -> void override { Super::OnUnregister(); ++Unregistered; if (UnregisterProbe) UnregisterProbe(*this); }
 		auto InitializeComponent() -> void override { Super::InitializeComponent(); ++Initialized; }
 		auto UninitializeComponent() -> void override { Super::UninitializeComponent(); ++Uninitialized; }
-		auto PostLoad() -> void override { Super::PostLoad(); ++PostLoadCount; if (PostLoadProbe) PostLoadProbe(*this); }
+		auto PostLoad() -> void override { Super::PostLoad(); if (PostLoadProbe) PostLoadProbe(*this); }
 		auto Modify(bool bAlwaysMarkDirty = true) -> bool override
 		{
 			const bool bRecorded = Super::Modify(bAlwaysMarkDirty);
@@ -66,7 +82,6 @@ namespace Durin
 		std::function<void()> BeforeAttachmentRestore;
 		std::function<void()> AfterModify;
 		inline static uint32 ConstructionCount = 0;
-		inline static uint32 PostLoadCount = 0;
 		inline static std::function<void(FStructuralTestLight&)> PostLoadProbe;
 		inline static std::function<void(FStructuralTestLight&)> CreationProbe;
 		inline static std::function<void(FStructuralTestLight&)> RegisterProbe;
@@ -338,95 +353,140 @@ TEST(FActorMutationTests, MixedBatchDeletionRestoresActorOrderPrimaryCameraAndRe
 	EXPECT_EQ(Level->GetPrimaryCameraActor(), Second);
 }
 
-TEST(FActorMutationTests, DuplicationRemapsSelectedHierarchyOwnedComponentsAndSplineCache)
+TEST(FActorMutationTests, ImportReplaysNativeCyclesAndRebuildsSplineAfterSourceCollection)
 {
 	FComponentFixture F;
 	auto* Level = F.World->GetCurrentLevel();
-	auto* Source = Level->SpawnActor<ASplineMeshActor>("Spline");
-	FSplinePoint Start, End;
-	End.Position = {100.0, 0.0, 0.0};
-	Source->GetSplineComponent()->SetSplinePoints({Start, End});
-	ASSERT_TRUE(Source->AttachToActor(F.Actor, EAttachmentTransformRule::KeepRelative));
-	Source->GetRootComponent()->SetRelativeLocation({7.0, 0.0, 0.0});
-	auto* Light = Source->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Light");
-	Source->SetActorHiddenInGame(true);
-	std::array<AActor*, 2> Targets{F.Actor, Source};
-	const auto Result = F.Editor.GetActorEditor()->DuplicateActors(*Level, Targets, {false});
-	ASSERT_FALSE(Result.empty());
+	auto* Child = Level->SpawnActor<ASplineMeshActor>("Spline");
+	auto* Parent = F.Actor;
+	const auto Directory = Testing::CreateTestFixtureDirectory("ActorImport");
+	Testing::RegisterMountPointForTests("/ActorImport/", Directory.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ActorImport/Mesh", Path));
+	auto* Package = CreatePackage(Path);
+	TStrongObjectPtr<DStaticMesh> Mesh(DStaticMesh::CreateDebugTriangle(Package));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(Package, "SharedMaterial"));
+	auto* Surface = Cast<AStaticMeshActor>(Parent)->GetStaticMeshComponent();
+	Surface->SetStaticMesh(Mesh.Get());
+	ASSERT_TRUE(Surface->SetMaterial(Material.Get()));
+	Child->SetPathMesh(Mesh.Get());
+	Parent->GetRootComponent()->SetWorldLocation({11, 0, 0});
+	ASSERT_TRUE(Child->AttachToActor(Parent, EAttachmentTransformRule::KeepRelative));
+	Child->GetRootComponent()->SetRelativeLocation({7, 0, 0});
+	ASSERT_TRUE(Child->GetSplineComponent()->SetSplinePoints({FSplinePoint({0, 0, 0}), FSplinePoint({27, 0, 0})}));
+	auto* Light = Cast<FStructuralTestLight>(Child->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Light"));
+	auto* Other = Cast<FStructuralTestLight>(Parent->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Other"));
+	ASSERT_TRUE(Light && Other);
+	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Child,
+		{FAuthoredOverridePathToken::Field(AActor::StaticClass()->GetQualifiedName(), FName("bHidden"))}));
+	Child->SetActorHiddenInGame(true);
+	Light->Peer = Parent;
+	Other->Peer = Child;
+	const auto Guid = Child->GetActorGuid();
+	TWeakObjectPtr<AActor> Original(Child);
+	AActor* Selection[] = {Child, Parent};
+	auto* Editor = F.Editor.GetActorEditor();
+	ASSERT_TRUE(Editor->CopyActors(*Level, Selection, {false}));
+	FOverridableManager::ResetOverriddenProperties(*Child);
+	EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+	ASSERT_TRUE(Level->DestroyActor(Child));
+	ASSERT_TRUE(Level->DestroyActor(Parent));
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Original.Get());
+
+	auto Result = Editor->PasteActors(*Level, {false});
 	ASSERT_EQ(Result.size(), 2u);
-	auto* ParentCopy = Result[0].Get();
-	auto* Copy = static_cast<ASplineMeshActor*>(Result[1].Get());
-	const FGuid CopyGuid = Copy->GetActorGuid();
+	auto* Spline = Cast<ASplineMeshActor>(Result[0].Get());
+	ASSERT_TRUE(Spline);
+	const auto CopyGuid = Spline->GetActorGuid();
 	EXPECT_TRUE(CopyGuid.IsValid());
-	EXPECT_NE(CopyGuid, Source->GetActorGuid());
-	EXPECT_NE(ParentCopy->GetActorGuid(), F.Actor->GetActorGuid());
-	EXPECT_NE(Copy->GetSplineComponent(), Source->GetSplineComponent());
-	EXPECT_EQ(Copy->GetAttachParentActor(), ParentCopy);
-	EXPECT_EQ(Copy->GetActorTransform().Translation, Source->GetActorTransform().Translation);
-	EXPECT_NEAR(Copy->GetSplineComponent()->GetLocalSplineLength(), 100.0, 1.e-6);
-	EXPECT_TRUE(Copy->IsHidden());
-	auto* LightCopy = static_cast<FStructuralTestLight*>(Copy->GetInstanceComponents().front().Get());
-	EXPECT_NE(LightCopy, Light);
-	EXPECT_EQ(LightCopy->GetOwner(), Copy);
-	EXPECT_EQ(LightCopy->Registered, 1u);
+	EXPECT_NE(CopyGuid, Guid);
+	EXPECT_TRUE(Spline->IsHidden());
+	EXPECT_EQ(Spline->GetAttachParentActor(), Result[1].Get());
+	EXPECT_EQ(Spline->GetActorTransform().Translation, FVector3(18, 0, 0));
+	EXPECT_EQ(Spline->GetSplineComponent()->GetLocalSplineLength(), 27);
+	EXPECT_EQ(Spline->GetConstructionGeneration(), 1u);
+	EXPECT_EQ(Spline->GetPathMesh(), Mesh.Get());
+	EXPECT_EQ(Cast<AStaticMeshActor>(Result[1].Get())->GetStaticMeshComponent()->GetMaterial(), Material.Get());
+	EXPECT_TRUE(FOverridableManager::HasOverriddenProperties(*Spline));
+	EXPECT_EQ(std::ranges::count_if(Spline->GetComponents(), [](const auto& Component) {
+		return Component->GetCreationMethod() == EComponentCreationMethod::Generated;
+	}), 1);
+	for (size_t Index = 0; Index < Result.size(); ++Index)
+	{
+		auto* Actor = Result[Index].Get();
+		ASSERT_EQ(Actor->GetInstanceComponents().size(), 1u);
+		auto* Component = Cast<FStructuralTestLight>(Actor->GetInstanceComponents().front().Get());
+		ASSERT_TRUE(Component);
+		EXPECT_EQ(Component->Peer.Get(), Result[1 - Index].Get());
+		EXPECT_EQ(Component->GetOwner(), Actor);
+		EXPECT_EQ(Component->GetAttachParent(), Actor->GetRootComponent());
+		EXPECT_TRUE(Component->IsRegistered());
+	}
 	ASSERT_TRUE(F.Transactions->Undo());
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	EXPECT_FALSE(Level->ContainsActor(Spline));
+	CollectGarbage(EObjectFlags::Standalone);
 	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_EQ(Level->FindActorByName(Copy->GetFName()), Copy);
-	EXPECT_EQ(Copy->GetActorGuid(), CopyGuid);
-	EXPECT_EQ(Copy->GetAttachParentActor(), ParentCopy);
-	EXPECT_TRUE(F.Scene.Lights.contains(LightCopy));
+	EXPECT_EQ(Spline->GetAttachParentActor(), Result[1].Get());
+	EXPECT_TRUE(Spline->GetRootComponent()->IsRegistered());
+	EXPECT_EQ(Spline->GetActorGuid(), CopyGuid);
+	EXPECT_EQ(Level->FindActorByName(Spline->GetFName()), Spline);
+	EXPECT_TRUE(F.Scene.Lights.contains(Cast<FStructuralTestLight>(Spline->GetInstanceComponents().front().Get())));
 }
 
-TEST(FActorMutationTests, DuplicatePostLoadObservesRemappedForwardReferenceOnce)
+TEST(FActorMutationTests, ImportSeparatesBoundaryParentsFromRequiredReferences)
 {
 	FComponentFixture F;
 	auto* Level = F.World->GetCurrentLevel();
-	auto* Source = Level->SpawnActor<AStaticMeshActor>("MeshUser");
-	auto* Provider = Level->SpawnActor<AActor>("MeshOwner");
-	auto* Mesh = NewObject<DStaticMesh>(Provider, "SharedMesh");
-	ASSERT_TRUE(Mesh);
-	FMeshDescription Geometry;
-	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
-	auto& Section = Geometry.Sections.emplace_back();
-	Section.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
-	Section.Indices = {0, 1, 2};
-	Section.SourceMaterialIndex = 0;
-	FStaticMeshSource Authored;
-	ASSERT_TRUE(Authored.Initialize(std::move(Geometry)));
-	auto* Import = NewObject<DAssetImportData>(Mesh, "SourceData");
-	const auto Initialized = Mesh->SetImportedSource(std::move(Authored), {{.Name = "Default", .SourceName = "Default"}}, *Import);
-	ASSERT_TRUE(Initialized) << Initialized.error();
-	Source->GetStaticMeshComponent()->SetStaticMesh(Mesh);
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(Source->GetStaticMeshComponent()->SetMaterial(Material.Get()));
-	ASSERT_TRUE(Source->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Observer"));
-	int Calls = 0;
-	TObjectPtr<DStaticMesh> ObservedMesh;
-	struct FResetProbe { ~FResetProbe() { FStructuralTestLight::PostLoadProbe = {}; } } Reset;
-	FStructuralTestLight::PostLoadProbe = [&](FStructuralTestLight& Component) {
-		auto* Copy = Cast<AStaticMeshActor>(Component.GetOuter());
-		ASSERT_TRUE(Copy && Copy != Source);
-		++Calls;
-		ObservedMesh = Copy->GetStaticMeshComponent()->GetStaticMesh();
-		ASSERT_TRUE(ObservedMesh);
-		EXPECT_NE(ObservedMesh.Get(), Mesh);
-		EXPECT_EQ(Copy->GetStaticMeshComponent()->GetMaterial(), Material.Get());
-	};
-	AActor* Sources[] = {Source, Provider};
-	const auto Copies = F.Editor.GetActorEditor()->DuplicateActors(*Level, Sources, {false});
-	FStructuralTestLight::PostLoadProbe = {};
-	ASSERT_EQ(Copies.size(), 2u);
-	ASSERT_EQ(Calls, 1);
-	ASSERT_TRUE(ObservedMesh);
-	EXPECT_EQ(ObservedMesh->GetOuter(), Copies.back().Get());
-	auto* MeshCopy = static_cast<AStaticMeshActor*>(Copies.front().Get())->GetStaticMeshComponent();
-	EXPECT_EQ(MeshCopy->GetStaticMesh(), ObservedMesh.Get());
-	EXPECT_EQ(Source->GetStaticMeshComponent()->GetStaticMesh(), Mesh);
-	ASSERT_TRUE(F.Transactions->Undo());
-	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_EQ(MeshCopy->GetStaticMesh(), ObservedMesh.Get());
-	EXPECT_EQ(MeshCopy->GetMaterial(), Material.Get());
+	auto* Editor = F.Editor.GetActorEditor();
+	auto* Child = Level->SpawnActor<AStaticMeshActor>("Child");
+	F.Actor->GetRootComponent()->SetWorldLocation({5, 0, 0});
+	auto* External = Cast<DSceneComponent>(Child->AddInstanceComponent(DSceneComponent::StaticClass(), "Boundary"));
+	ASSERT_TRUE(External->AttachToComponent(F.Actor->GetRootComponent(), EAttachmentTransformRule::KeepWorld));
+	ASSERT_TRUE(Child->AttachToActor(F.Actor, EAttachmentTransformRule::KeepWorld));
+	Child->GetRootComponent()->SetWorldLocation({9, 0, 0});
+	AActor* Selection[] = {F.Actor, Child};
+	auto Result = Editor->DuplicateActors(*Level, Selection, {false});
+	ASSERT_EQ(Result.size(), 2u);
+	EXPECT_EQ(Result[1]->GetAttachParentActor(), Result[0].Get());
+	EXPECT_NE(Result[1]->GetActorLabel(), Child->GetActorLabel());
+	auto* Detached = Cast<DSceneComponent>(Result[1]->GetInstanceComponents().front().Get());
+	EXPECT_FALSE(Detached->GetAttachParent());
+	EXPECT_EQ(Detached->GetWorldLocation(), FVector3(0));
+	ASSERT_TRUE(Editor->CopyActors(*Level, std::span(Selection).last(1), {false}));
+	Result = Editor->PasteActors(*Level, {false});
+	ASSERT_EQ(Result.size(), 1u);
+	EXPECT_EQ(Result.front()->GetAttachParentActor(), F.Actor);
+	ASSERT_TRUE(Level->DestroyActor(F.Actor));
+	Result = Editor->PasteActors(*Level, {false});
+	ASSERT_EQ(Result.size(), 1u);
+	EXPECT_FALSE(Result.front()->GetAttachParentActor());
+	EXPECT_EQ(Result.front()->GetActorTransform().Translation, FVector3(9, 0, 0));
+}
+
+TEST(FActorMutationTests, ImportRejectsForeignInnersAndDiscardsFailedCandidates)
+{
+	FComponentFixture F;
+	auto* Level = F.World->GetCurrentLevel();
+	auto* Light = Cast<FStructuralTestLight>(F.Actor->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Light"));
+	auto* Other = Level->SpawnActor<AStaticMeshActor>("Other");
+	AActor* Selection[] = {Other, F.Actor};
+	Light->Peer = Other->GetRootComponent();
+	auto* Editor = F.Editor.GetActorEditor();
+	EXPECT_FALSE(Editor->CopyActors(*Level, Selection, {false}));
+	Light->Peer = Other;
+	ASSERT_TRUE(Editor->CopyActors(*Level, std::span(Selection).last(1), {false}));
+	ASSERT_TRUE(Level->DestroyActor(Other));
+	EXPECT_TRUE(Editor->PasteActors(*Level, {false}).empty());
+	Light->Peer = nullptr;
+	const auto Before = Level->GetActors();
+	const auto Name = Level->MakeUniqueActorName(F.Actor->GetFName());
+	const auto History = F.Transactions->GetUndoContext().TransactionId;
+	const TGuardValue Reject(FStructuralTestLight::RejectRead, true);
+	EXPECT_TRUE(Editor->DuplicateActors(*Level, std::span(Selection).last(1), {false}).empty());
+	EXPECT_EQ(Level->GetActors(), Before);
+	EXPECT_EQ(Level->MakeUniqueActorName(F.Actor->GetFName()), Name);
+	EXPECT_EQ(F.Transactions->GetUndoContext().TransactionId, History);
 }
 
 TEST(FActorMutationTests, DuplicationKeepsInternalChildrenAndDetachesNonRootExternalChildrenInWorldSpace)
@@ -764,17 +824,21 @@ TEST(FActorMutationTests, BusyHistoryRejectsActorEditingBeforePreparation)
 	auto* Source = F.Actor->AddInstanceComponent(FStructuralTestLight::StaticClass(), "BusyProbe");
 	ASSERT_NE(Source, nullptr);
 	const auto Constructions = FStructuralTestLight::ConstructionCount;
-	const auto PostLoads = FStructuralTestLight::PostLoadCount;
 	AActor* Actors[] = {F.Actor};
 	const auto Count = Level->GetActors().size();
+	EXPECT_TRUE(Editor->PasteActors(*Level, {false}).empty());
+	EXPECT_FALSE(Editor->CopyActors(*Level, Actors, {true}));
+	ASSERT_TRUE(Editor->CopyActors(*Level, Actors, {false}));
+	EXPECT_TRUE(Editor->PasteActors(*Level, {true}).empty());
 	FTransBufferTestAccess::SetHistoryBusy(*F.Transactions, true);
+	EXPECT_FALSE(Editor->CopyActors(*Level, Actors, {false}));
+	EXPECT_TRUE(Editor->PasteActors(*Level, {false}).empty());
 	EXPECT_TRUE(Editor->CanEditActor(*F.Actor, {false}));
 	EXPECT_FALSE(Editor->CanEditActor(*F.Actor, {true}));
 	EXPECT_EQ(Editor->AddComponent(*F.Actor, FStructuralTestLight::StaticClass(), nullptr, {false}), nullptr);
 	EXPECT_EQ(Editor->DuplicateComponent(*F.Actor, Source, {false}), nullptr);
 	EXPECT_TRUE(Editor->DuplicateActors(*Level, Actors, {false}).empty());
 	EXPECT_EQ(FStructuralTestLight::ConstructionCount, Constructions);
-	EXPECT_EQ(FStructuralTestLight::PostLoadCount, PostLoads);
 	EXPECT_EQ(F.Transactions->GetQueueLength(), 0u);
 	bool bConfigured = false;
 	const auto Result = Editor->SpawnActor(*Level, ACameraActor::StaticClass(), "Rejected", {},
@@ -785,7 +849,6 @@ TEST(FActorMutationTests, BusyHistoryRejectsActorEditingBeforePreparation)
 	FTransBufferTestAccess::SetHistoryBusy(*F.Transactions.Get(), false);
 	ASSERT_EQ(Editor->DuplicateActors(*Level, Actors, {false}).size(), 1u);
 	EXPECT_GT(FStructuralTestLight::ConstructionCount, Constructions);
-	EXPECT_GT(FStructuralTestLight::PostLoadCount, PostLoads);
 }
 
 TEST(FComponentMutationTests, AdditionUndoRedoBalancesLifecycleAndSceneMembership)
@@ -1523,88 +1586,11 @@ TEST(FActorMutationTests, WrongThreadCannotEnterActorOrComponentPreparation)
 	EXPECT_FALSE(F.Transactions->CanUndo());
 }
 
-TEST(FActorMutationTests, DuplicationDoesNotPublishBoundaryAttachmentsDuringDerivedStatePreparation)
-{
-	FComponentFixture F;
-	auto* Level = F.World->GetCurrentLevel();
-	auto* Source = Level->SpawnActor<AStaticMeshActor>("BoundarySource");
-	ASSERT_TRUE(Source->AttachToActor(F.Actor, EAttachmentTransformRule::KeepRelative));
-	ASSERT_NE(Source->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Observer"), nullptr);
-	const auto ChildCount = F.Actor->GetRootComponent()->GetAttachChildren().size();
-	struct FResetProbe { ~FResetProbe() { FStructuralTestLight::PostLoadProbe = {}; FStructuralTestLight::RegisterProbe = {}; } } Reset;
-	int Observed = 0;
-	FStructuralTestLight::PostLoadProbe = [&](FStructuralTestLight&) {
-		++Observed;
-		EXPECT_EQ(F.Actor->GetRootComponent()->GetAttachChildren().size(), ChildCount);
-	};
-	int Registrations = 0;
-	FStructuralTestLight::RegisterProbe = [&](FStructuralTestLight& Component) {
-		++Registrations;
-		EXPECT_EQ(Component.GetOwner()->GetAttachParentActor(), nullptr);
-		EXPECT_TRUE(Level->ContainsActor(Component.GetOwner()));
-	};
-	AActor* Target = Source;
-	const auto Copied = F.Editor.GetActorEditor()->DuplicateActors(*Level, {&Target, 1}, {false});
-	FStructuralTestLight::RegisterProbe = {};
-	ASSERT_FALSE(Copied.empty());
-	EXPECT_EQ(Registrations, 1);
-	EXPECT_EQ(Observed, 1);
-	EXPECT_EQ(F.Actor->GetRootComponent()->GetAttachChildren().size(), ChildCount + 1);
-	EXPECT_EQ(Copied.front()->GetAttachParentActor(), F.Actor);
-	ASSERT_TRUE(F.Transactions->Undo());
-	EXPECT_EQ(F.Actor->GetRootComponent()->GetAttachChildren().size(), ChildCount);
-	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_EQ(Copied.front()->GetAttachParentActor(), F.Actor);
-}
-
-TEST(FActorMutationTests, DuplicateReturnsPublishedPrefixAndOneUndoRestoresTheLevel)
-{
-	FComponentFixture F;
-	auto* Level = F.World->GetCurrentLevel();
-	auto* First = Level->SpawnActor<AStaticMeshActor>("BatchFirst");
-	auto* Second = Level->SpawnActor<AStaticMeshActor>("BatchSecond");
-	ASSERT_TRUE(First->AttachToActor(F.Actor, EAttachmentTransformRule::KeepRelative));
-	ASSERT_TRUE(First->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Probe"));
-	const auto Before = Level->GetActors().size();
-	bool RejectedSecond = false;
-	struct FResetProbe { ~FResetProbe() { FStructuralTestLight::RegisterProbe = {}; } } Reset;
-	FStructuralTestLight::RegisterProbe = [&](FStructuralTestLight& Component) {
-		EXPECT_TRUE(Level->ContainsActor(Component.GetOwner()));
-		EXPECT_EQ(Component.GetOwner()->GetAttachParentActor(), nullptr);
-		for (auto* Inner : GDObjectArray.GetObjectsWithOuter(Level, EObjectQueryScope::LiveOnly))
-			if (auto* Candidate = Cast<AActor>(Inner); Candidate && !Level->ContainsActor(Candidate))
-			{
-				MarkObjectHierarchyAsGarbage(Candidate);
-				RejectedSecond = true;
-			}
-	};
-	AActor* Sources[] = {First, Second};
-	const auto Copies = F.Editor.GetActorEditor()->DuplicateActors(*Level, Sources, {false});
-	FStructuralTestLight::RegisterProbe = {};
-	ASSERT_TRUE(RejectedSecond);
-	ASSERT_EQ(Copies.size(), 1u);
-	EXPECT_NE(Copies.front().Get(), First);
-	EXPECT_EQ(Copies.front()->GetAttachParentActor(), F.Actor);
-	EXPECT_EQ(Level->GetActors().size(), Before + 1);
-	EXPECT_TRUE(Level->ContainsActor(Copies.front().Get()));
-	ASSERT_TRUE(F.Transactions->Undo());
-	EXPECT_EQ(Level->GetActors().size(), Before);
-	EXPECT_FALSE(Level->ContainsActor(Copies.front().Get()));
-	EXPECT_TRUE(Level->ContainsActor(First));
-	EXPECT_TRUE(Level->ContainsActor(Second));
-	EXPECT_FALSE(F.Transactions->CanUndo());
-	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_TRUE(Level->ContainsActor(Copies.front().Get()));
-	EXPECT_EQ(Level->GetActors().size(), Before + 1);
-}
-
-TEST(FActorMutationTests, ParentCopyRetiredDuringPreparationStillAllowsChildDuplication)
+TEST(FActorMutationTests, RuntimeDuplicationStopsWhenAComponentRetiresItsRoot)
 {
 	FComponentFixture F;
 	auto* Level = F.World->GetCurrentLevel();
 	auto* Parent = Level->SpawnActor<AStaticMeshActor>("SourceParent");
-	auto* Child = Level->SpawnActor<AStaticMeshActor>("SourceChild");
-	ASSERT_TRUE(Child->AttachToActor(Parent));
 	ASSERT_TRUE(Parent->AddInstanceComponent(FStructuralTestLight::StaticClass(), "RetireCopy"));
 	ASSERT_TRUE(Parent->AddInstanceComponent(FStructuralTestLight::StaticClass(), "SkippedAfterRetirement"));
 	struct FResetProbe { ~FResetProbe() { FStructuralTestLight::PostLoadProbe = {}; } } Reset;
@@ -1618,79 +1604,6 @@ TEST(FActorMutationTests, ParentCopyRetiredDuringPreparationStillAllowsChildDupl
 	ASSERT_FALSE(Immediate);
 	EXPECT_EQ(Immediate.error().Code, EObjectGraphError::InvalidRoot);
 	ASSERT_EQ(Calls, 1);
-	Calls = 0;
-	AActor* Sources[] = {Child, Parent};
-	const auto Copies = F.Editor.GetActorEditor()->DuplicateActors(*Level, Sources, {false});
-	FStructuralTestLight::PostLoadProbe = {};
-	ASSERT_EQ(Calls, 1);
-	ASSERT_EQ(Copies.size(), 1u);
-	EXPECT_EQ(Copies.front()->GetAttachParentActor(), Parent);
-	ASSERT_TRUE(F.Transactions->Undo());
-	EXPECT_FALSE(Level->ContainsActor(Copies.front().Get()));
-	EXPECT_FALSE(F.Transactions->CanUndo());
-	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_EQ(Copies.front()->GetAttachParentActor(), Parent);
-}
-
-TEST(FActorMutationTests, ChildFirstDuplicationResolvesPublishedParentAfterRegistration)
-{
-	enum class EParent { Copied, CopiedWithoutMount, Existing, Missing };
-	for (auto Scenario : {EParent::Copied, EParent::CopiedWithoutMount, EParent::Existing, EParent::Missing})
-	{
-		SCOPED_TRACE(static_cast<int>(Scenario));
-		const bool bRejectParent = Scenario == EParent::Existing || Scenario == EParent::Missing;
-		FComponentFixture F;
-		auto* Level = F.World->GetCurrentLevel();
-		auto* Parent = Level->SpawnActor<AStaticMeshActor>("Parent");
-		auto* Child = Level->SpawnActor<AStaticMeshActor>("Child");
-		auto* Driver = Level->SpawnActor<AStaticMeshActor>("Driver");
-		auto* Mount = Cast<DSceneComponent>(Parent->AddInstanceComponent(DSceneComponent::StaticClass(), "Mount"));
-		ASSERT_TRUE(Mount);
-		Mount->SetWorldLocation({12, 20, 30});
-		ASSERT_TRUE(Child->GetRootComponent()->AttachToComponent(Mount, EAttachmentTransformRule::KeepRelative));
-		const auto ChildWorld = Child->GetRootComponent()->GetWorldLocation();
-		ASSERT_TRUE(Child->AddInstanceComponent(FStructuralTestLight::StaticClass(), "ChildProbe"));
-		ASSERT_TRUE(Driver->AddInstanceComponent(FStructuralTestLight::StaticClass(), "DriverProbe"));
-		int ChildRegistrations = 0;
-		struct FResetProbe { ~FResetProbe() { FStructuralTestLight::RegisterProbe = {}; } } Reset;
-		FStructuralTestLight::RegisterProbe = [&](FStructuralTestLight& Probe) {
-			if (Probe.GetFName() == FName("ChildProbe"))
-			{
-				++ChildRegistrations;
-				EXPECT_EQ(Probe.GetOwner()->GetAttachParentActor(), nullptr);
-				EXPECT_EQ(Probe.GetOwner()->GetRootComponent()->GetWorldLocation(), ChildWorld);
-			}
-			else
-			{
-				if (Scenario == EParent::Missing) Parent->Rename("RenamedParent");
-				for (auto* Inner : GDObjectArray.GetObjectsWithOuter(Level, EObjectQueryScope::LiveOnly))
-				{
-					auto* Candidate = Cast<AActor>(Inner);
-					if (!Candidate || Level->ContainsActor(Candidate)) continue;
-					if (bRejectParent) MarkObjectHierarchyAsGarbage(Candidate);
-					else if (Scenario == EParent::CopiedWithoutMount)
-						for (const auto& Component : Candidate->GetComponentsSnapshot())
-							if (Component->GetFName() == Mount->GetFName()) Component->DestroyComponent();
-				}
-			}
-		};
-		AActor* Sources[] = {Child, Driver, Parent};
-		const auto Copies = F.Editor.GetActorEditor()->DuplicateActors(*Level, Sources, {false});
-		FStructuralTestLight::RegisterProbe = {};
-		ASSERT_EQ(Copies.size(), bRejectParent ? 2u : 3u);
-		EXPECT_EQ(ChildRegistrations, 1);
-		auto* ExpectedParent = Scenario == EParent::Missing ? nullptr : bRejectParent ? Parent : Copies.back().Get();
-		auto CheckAttachment = [&] {
-			EXPECT_EQ(Copies.front()->GetAttachParentActor(), ExpectedParent);
-			EXPECT_EQ(Copies.front()->GetRootComponent()->GetWorldLocation(), ChildWorld);
-			EXPECT_EQ(Copies.front()->GetRootComponent()->GetAttachParent(), ExpectedParent ? ExpectedParent->GetRootComponent() : nullptr);
-		};
-		CheckAttachment();
-		ASSERT_TRUE(F.Transactions->Undo());
-		for (const auto& Copy : Copies) EXPECT_FALSE(Level->ContainsActor(Copy.Get()));
-		ASSERT_TRUE(F.Transactions->Redo());
-		CheckAttachment();
-	}
 }
 
 TEST(FActorMutationTests, UnavailableServiceAndBusyHistoryRejectBeforePreparation)

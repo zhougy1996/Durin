@@ -6,12 +6,9 @@
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
-#include "DObject/Archive.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
-#include "DObject/ObjectGroupDuplication.h"
-#include "DObject/WeakObjectPtr.h"
 #include "DObject/Package.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -154,108 +151,6 @@ namespace Durin
 				if (!CanEditActorLevel(&Level)) return false;
 			}
 			return true;
-
-		});
-	}
-	auto DEditorActorSubsystem::DuplicateActors(DLevel& Level, std::span<AActor* const> Actors, const FActorEditContext& Context) -> std::vector<TObjectPtr<AActor>>
-	{
-		return RunActorEdit(Context, &Level, nullptr, [&]() -> std::vector<TObjectPtr<AActor>>
-		{
-			if (Actors.empty()) return {};
-			FScopedTransaction Scope("Actor", "Duplicate actors", &Level);
-			if (!Scope.IsOutstanding() || !CanEditActorLevel(&Level)) return {};
-			std::unordered_set<AActor*> Unique;
-			for (AActor* Actor : Actors)
-				if (!IsValid(Actor) || !Level.ContainsActor(Actor) || Actor->IsBeingDestroyed() || Actor->HasBegunPlay() || !Unique.insert(Actor).second) return {};
-			std::vector<TStrongObjectPtr<AActor>> Prepared;
-			std::unordered_map<AActor*, FName> ParentNames;
-			std::unordered_map<FName, TWeakObjectPtr<AActor>> CopiesBySourceName;
-			auto DiscardUnpublished = [&]() -> std::vector<TObjectPtr<AActor>> {
-				for (const auto& Actor : Prepared)
-					if (Actor && !Level.ContainsActor(Actor.Get())) MarkObjectHierarchyAsGarbage(Actor.Get());
-				return {};
-			};
-			{
-				std::unordered_map<DObject*, DObject*> Duplicates;
-				std::vector<std::string> Labels;
-				FDuplicatePostLoad PendingPostLoad;
-				std::vector<DObject*> Roots(Actors.begin(), Actors.end());
-				const auto Result = DuplicateObjectGroup({.SourceObject = Roots.front(), .DestOuter = &Level,
-					.DestName = Level.MakeUniqueActorName(Roots.front()->GetFName()), .bSkipPostLoad = true,
-					.CreatedObjects = &Duplicates, .ApplyFlags = EObjectFlags::Transient}, std::span(Roots).subspan(1), &PendingPostLoad);
-				if (!Result) return {};
-				for (AActor* Source : Actors)
-				{
-					auto* SourceParent = Source->GetAttachParentActor();
-					const FName ParentName = SourceParent ? SourceParent->GetFName() : NAME_None;
-					auto* Copy = static_cast<AActor*>(Duplicates.at(Source));
-					Labels.push_back(Level.MakeUniqueActorLabel(Source->GetActorLabel(), nullptr, Labels));
-					Copy->SetInitialActorLabel(Labels.back());
-					Prepared.emplace_back(Copy);
-					if (!ParentName.IsNone()) ParentNames.emplace(Copy, ParentName);
-					CopiesBySourceName.emplace(Source->GetFName(), Copy);
-				}
-
-				for (const auto& [Source, Copy] : Duplicates)
-				{
-					if (!IsValid(Copy)) continue;
-					if (auto* Scene = Cast<DSceneComponent>(Copy))
-					{
-						auto* SourceScene = static_cast<DSceneComponent*>(Source);
-						auto* Parent = SourceScene->GetAttachParent();
-						if (Parent && Parent->GetOwner() != SourceScene->GetOwner())
-						{
-							if (Scene->GetAttachParent()) Scene->DetachFromComponent(EDetachmentTransformRule::KeepWorld);
-							Scene->SetWorldTransform(SourceScene->GetWorldTransform());
-						}
-						else if (auto It = Duplicates.find(Parent); It != Duplicates.end())
-							verify(Scene->AttachToComponent(static_cast<DSceneComponent*>(It->second), EAttachmentTransformRule::KeepRelative));
-						else { if (Scene->GetAttachParent()) Scene->DetachFromComponent(EDetachmentTransformRule::KeepRelative); Scene->UpdateComponentToWorld(); }
-					}
-				}
-				PendingPostLoad.Run();
-			}
-			std::erase_if(Prepared, [](const auto& Actor) { return !IsValid(Actor.Get()); });
-			if (Prepared.empty()) return {};
-			if (auto Revalidated = ValidateEditTarget(Context, &Level, nullptr); !Revalidated)
-				return DiscardUnpublished();
-			Level.SetFlags(EObjectFlags::Transactional);
-			Level.Modify(false);
-			std::erase_if(Prepared, [&](const auto& Entry) {
-				auto* Actor = Entry.Get();
-				if (!Actor) return true;
-				Actor->SetTransient(false);
-				if (CanEditActorLevel(&Level) && Level.AddActor(Actor)) return false;
-				if (Entry.IsValid() && !Level.ContainsActor(Actor)) MarkObjectHierarchyAsGarbage(Actor);
-				return true;
-			});
-
-			for (const auto& Entry : Prepared)
-			{
-				auto* Child = Entry.Get();
-				if (!Child) continue;
-				if (!CanEditActorLevel(&Level)) break;
-				auto Link = ParentNames.find(Child);
-				if (Link == ParentNames.end() || !CanEditActorOwner(Child)) continue;
-				TWeakObjectPtr<DSceneComponent> Root = Child->GetRootComponent();
-				auto* Component = Root.Get();
-				if (!Component) continue;
-				Component->SetFlags(EObjectFlags::Transactional);
-				Component->Modify(false);
-				if (!CanEditActorLevel(&Level)) break;
-				if (!CanEditActorOwner(Entry.Get()) || Root.Get() != Component || Child->GetRootComponent() != Component) continue;
-				const auto It = CopiesBySourceName.find(Link->second);
-				auto* ParentActor = It != CopiesBySourceName.end() ? It->second.Get() : nullptr;
-				if (!IsValid(ParentActor) || !Level.ContainsActor(ParentActor))
-					ParentActor = Level.FindActorByName(Link->second);
-				if (!CanEditActorOwner(ParentActor)) continue;
-				auto* Parent = ParentActor->GetRootComponent();
-				if (IsValid(Parent)) Component->AttachToComponent(Parent, EAttachmentTransformRule::KeepWorld);
-			}
-			std::vector<TObjectPtr<AActor>> Result;
-			for (const auto& Entry : Prepared)
-				if (auto* Actor = Entry.Get(); Actor && Level.ContainsActor(Actor)) Result.emplace_back(Actor);
-			return Result;
 
 		});
 	}

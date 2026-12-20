@@ -1992,32 +1992,8 @@ namespace Durin
 		return Message;
 	}
 
-	auto FDuplicatePostLoad::Dispatch(bool bAtomic) -> bool
-	{
-		// Constructors can register a component before another actor is even discovered.
-		// Complete all children at each depth before any of their owners.
-		for (const auto& Layer : ByDepth | std::views::reverse)
-			for (const auto& [Root, Object] : Layer)
-			{
-				if (Root.ResolveObjectPtr())
-				{
-					if (auto* Copy = Object.ResolveObjectPtr()) Copy->PostLoad();
-				}
-				if (Root.ResolveObjectPtr()) continue;
-				if (bAtomic) return false;
-				if (Object == Root) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Root));
-			}
-		return true;
-	}
-
-	auto FDuplicatePostLoad::Run() -> void
-	{
-		auto Pending = std::exchange(*this, {});
-		Pending.Dispatch(false);
-	}
-
-	auto DuplicateObjectGroup(const FObjectDuplicationParameters& Parameters,
-		std::span<DObject* const> AdditionalRoots, FDuplicatePostLoad* Deferred) -> std::expected<DObject*, FObjectGraphError>
+	static auto DuplicateRoots(const FObjectDuplicationParameters& Parameters,
+		std::span<DObject* const> AdditionalRoots) -> std::expected<DObject*, FObjectGraphError>
 	{
 		auto* RootObject = const_cast<DObject*>(Parameters.SourceObject);
 		if (!RootObject)
@@ -2040,6 +2016,8 @@ namespace Durin
 			size_t RootIndex;
 			size_t Depth;
 			size_t End = 0;
+			FObjectKey Identity;
+			FDuplicateEntry* Next = nullptr;
 		};
 
 		class FDuplicateWriter final : public FObjectMemoryWriter
@@ -2085,7 +2063,7 @@ namespace Durin
 				if (bRoot) Roots.emplace_back(Copy);
 				const auto Id = Entries.size() + 1;
 				Ids.insert_or_assign(Source, Id);
-				Entries.push_back({Source, Copy, RootIndex, Depth});
+				Entries.push_back({Source, Copy, RootIndex, Depth, 0, FObjectKey(Copy)});
 
 				// Only visit children the destination constructor actually created.
 				for (auto* Default : GDObjectArray.GetObjectsWithOuter(Copy, EObjectQueryScope::LiveOnly))
@@ -2254,23 +2232,37 @@ namespace Durin
 					.OverrideCause = LedgerDiagnostic});
 		}
 
-		FDuplicatePostLoad Pending;
-		if (Deferred) Pending.KeepAlive.reserve(Entries.size());
+		size_t Layers = 0;
 		for (const auto& Entry : Entries)
 		{
 			if (const auto Validated = Entry.Copy->ValidateLoadedObjectGraph({}); !Validated)
 				return ObjectGraphFailure({.Code = EObjectGraphError::Validation, .ObjectName = Entry.Source->GetObjectPath(),
 					.Cause = Validated.error()});
-			if (Parameters.bSkipPostLoad && !Deferred) continue;
-
-			if (Pending.ByDepth.size() <= Entry.Depth) Pending.ByDepth.resize(Entry.Depth + 1);
-			const FObjectKey Key(Entry.Copy);
-			Pending.ByDepth[Entry.Depth].push_back({RootKeys[Entry.RootIndex], Key});
-			if (Deferred) Pending.KeepAlive.emplace_back(Key);
+			Layers = std::max(Layers, Entry.Depth + 1);
 		}
-		if (Deferred) *Deferred = std::move(Pending);
-		else if (!Pending.Dispatch(true) || std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); }))
-			return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Duplicate root retired during PostLoad."});
+
+		// Constructor children can precede later roots. Visit the original entries deepest first.
+		auto Retired = [] { return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot,
+			.Message = "Duplicate root retired during PostLoad."}); };
+		if (!Parameters.bSkipPostLoad)
+		{
+			// Entries are stable after discovery. Prepend backwards to keep discovery order within a depth.
+			std::vector<FDuplicateEntry*> First(Layers);
+			for (size_t I = Entries.size(); I > 0; --I)
+			{
+				auto& Entry = Entries[I - 1];
+				Entry.Next = std::exchange(First[Entry.Depth], &Entry);
+			}
+			while (Layers)
+				for (auto* Entry = First[--Layers]; Entry; Entry = Entry->Next)
+				{
+					const auto& Root = RootKeys[Entry->RootIndex];
+					if (!Root.ResolveObjectPtr()) return Retired();
+					if (auto* Object = Entry->Identity.ResolveObjectPtr()) Object->PostLoad();
+					if (!Root.ResolveObjectPtr()) return Retired();
+				}
+		}
+		if (std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); })) return Retired();
 		if (Parameters.CreatedObjects)
 		{
 			Parameters.CreatedObjects->reserve(Parameters.CreatedObjects->size() + Entries.size());
@@ -2283,7 +2275,7 @@ namespace Durin
 
 	auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>
 	{
-		return DuplicateObjectGroup(Parameters, {});
+		return DuplicateRoots(Parameters, {});
 	}
 
 	auto DuplicateObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
@@ -2291,7 +2283,7 @@ namespace Durin
 	{
 		Copies.clear();
 		if (Roots.empty()) return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
-		return DuplicateObjectGroup({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies, .DuplicateMode = Mode}, Roots.subspan(1));
+		return DuplicateRoots({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies, .DuplicateMode = Mode}, Roots.subspan(1));
 	}
 
 	auto DuplicateObject(const DObject* SourceObject, DObject* NewOuter,

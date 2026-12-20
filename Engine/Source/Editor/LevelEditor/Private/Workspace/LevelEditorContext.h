@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Input/InputCoreTypes.h"
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
 #include "Tools/EditorScriptCall.h"
@@ -20,6 +21,8 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	auto EditActorSelection(EKey Key, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool;
+
 	// Tracks the displayed world, level, and shared selection for the workspace.
 	struct FLevelEditorContext
 	{

@@ -53,7 +53,6 @@ namespace
         auto TearDown() -> void override
         {
             AReflectionLifecycleActor::ConstructCallback = {};
-            AReflectionLifecycleActor::LoadCallback = {};
             Runtime.Stop();
             if (Host) { Host->PreExit(); MarkObjectHierarchyAsGarbage(Host.Get()); Host.Reset(); }
             First.reset(); Second.reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -457,7 +456,7 @@ actors.SpawnActor(actors.GetEditorLevel(), durin.types.Durin.PythonFixtures.ARef
         EXPECT_EQ(EditLevel->FindActorByName("ClosedHost"), nullptr);
         EXPECT_EQ(EditLevel->GetActors().size(), 2u);
     }
-    TEST_F(PythonReflectionTests, ActorDuplicationRechecksPolicyAfterPostLoad)
+    TEST_F(PythonReflectionTests, ActorDuplicationRechecksPolicyAfterConstruction)
     {
         PrepareActorScene();
         auto* Source = EditLevel->SpawnActor<AReflectionLifecycleActor>("Lifecycle"); ASSERT_NE(Source, nullptr);
@@ -465,7 +464,7 @@ actors.SpawnActor(actors.GetEditorLevel(), durin.types.Durin.PythonFixtures.ARef
         FEditorScriptTargetPolicyRegistration Policy(*Host, *EditLevel, [&] {
             return Writable ? EEditorScriptTargetAccess::Writable : EEditorScriptTargetAccess::ReadOnly;
         });
-        AReflectionLifecycleActor::LoadCallback = [&](AReflectionLifecycleActor&) { Writable = false; };
+        AReflectionLifecycleActor::ConstructCallback = [&](AReflectionLifecycleActor&) { Writable = false; };
         ActorPass(R"(
 source = actors.GetAllLevelActors(level)[-1]
 result = actors.DuplicateActors(level, [source])
@@ -474,7 +473,7 @@ assert len(actors.GetAllLevelActors(level)) == 3
 )");
         EXPECT_TRUE(EditLevel->ContainsActor(Source)); EXPECT_FALSE(Host->GetTransactor()->CanUndo());
         Writable = true;
-        AReflectionLifecycleActor::LoadCallback = [](AReflectionLifecycleActor& Actor) { MarkObjectHierarchyAsGarbage(&Actor); };
+        AReflectionLifecycleActor::ConstructCallback = [](AReflectionLifecycleActor& Actor) { MarkObjectHierarchyAsGarbage(&Actor); };
         ActorPass(R"(
 source = actors.GetAllLevelActors(level)[-1]
 assert not actors.DuplicateActors(level, [source])

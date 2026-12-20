@@ -462,17 +462,16 @@ pointing to them. PostLoad rebuilds live ownership. Transient generated
 components still follow Actor construction.
 
 Duplication validates all copies after replay and ledger restoration, before
-any PostLoad. It records Outer depth at construction. Both immediate and
-deferred dispatch process deeper copies first, so components finish before
-Actors and Actors before the Level, even across interleaved branches.
-Each dispatch checks the root and object generation before making a call.
-An immediate root failure retires the group and prevents publication.
+any PostLoad. After discovery stops growing the entry array, the operation
+links those entries by Outer depth. It visits each entry once in descending
+depth and preserves discovery order within a depth. Components finish
+before Actors and Actors before the Level even when discovery interleaves
+branches. It checks the root and object generation
+before each call. Root retirement fails the group before publication.
+`bSkipPostLoad` suppresses callbacks while preserving validation.
+`DuplicateObjectGroup` exposes only atomic sibling duplication. Editor Actor
+commands use [in-memory import](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 
-`bSkipPostLoad` suppresses automatic callbacks without skipping validation.
-Passing an `FDuplicatePostLoad` output to `DuplicateObjectGroup` keeps the
-validated copies alive for deferred dispatch. `Run()` consumes that work
-once. Retiring one root skips its remaining callbacks and leaves other
-roots eligible. The editor uses this interval to prepare attachments.
 `StaticDuplicateObjectEx` merges actual source-to-copy pairs into
 `CreatedObjects` on success. Existing entries do not seed discovery or
 receive callbacks. Failure leaves this output untouched.

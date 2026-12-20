@@ -4,7 +4,7 @@ Summary: Define per-editor native services, reflected PIE controls, Actor/Compon
 
 Modules: ContentBrowserData, ContentBrowserAssetDataSource, ContentBrowserFileDataSource, DurinEd, LevelEditor, MainFrame, DurinPython, DurinMCP, Engine
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-21
 
 ## Host Contract
 
@@ -236,7 +236,7 @@ ModuleManager does not implement that object/type teardown protocol.
 ## Actor Editing
 
 `DEditorActorSubsystem` in `Actors/EditorActorSubsystem.h` provides general Actor
-spawn/delete/duplicate/rename/attach/detach and owned Component structural edits.
+spawn/delete/duplicate/copy/paste/rename/attach/detach and owned Component structural edits.
 Resolve it through the admitting host's `GetEditorSubsystem<DEditorActorSubsystem>()`.
 Each call identifies its Level or owning Actor and supplies `FActorEditContext`
 with an explicit read-only policy. The service resolves its owning active editor;
@@ -251,8 +251,10 @@ innermost recording scope and commit with the outer transaction, retaining its
 description; with no outer scope they submit an independent history entry.
 History replay, finalization, cleanup, and destruction block reentrant editing. Detached, foreign, template or unsupported
 participants fail before preparation. Creation returns the Actor/Component pointer
-or null; Actor duplication returns the new Actors in input order or an empty
-array. Other edits return bool, with attachment and detachment reporting whether any root changed. Other successful no-ops return true. Public
+or null. Duplicate and Paste return admitted Actors in input order or an empty
+array. Copy replaces the host's in-memory Actor clipboard on success without
+recording history. See [Actor structure commands](../LevelEditing/ViewportEditing.md#actor-structure-commands).
+Other edits return bool, with attachment and detachment reporting whether any root changed. Other successful no-ops return true. Public
 operations carry no error strings, status enum or history result. The transactor reports history failures.
 Same-name rename, same-label assignment and same-parent reparent produce no history entry. Empty or
 duplicate batch participants are rejected; valid batches submit once.

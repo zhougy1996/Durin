@@ -95,9 +95,6 @@ namespace Durin::PythonFixtures
         explicit AReflectionLifecycleActor(const FObjectInitializer& Initializer) : Super(Initializer)
         { SetFlags(EObjectFlags::Transactional); SetRootComponent(CreateDefaultComponent<DSceneComponent>("Root")); }
         inline static std::function<void(AReflectionLifecycleActor&)> ConstructCallback;
-        inline static std::function<void(AReflectionLifecycleActor&)> LoadCallback;
-        auto PostLoad() -> void override
-        { Super::PostLoad(); if (const auto Callback = LoadCallback) Callback(*this); }
     protected:
         auto OnConstruction(const FTransform& Transform) -> void override
         { if (const auto Callback = ConstructCallback) Callback(*this); Super::OnConstruction(Transform); }

@@ -6,7 +6,7 @@
 #include "LevelEditorTransformTargets.h"
 #include "ILevelEditor.h"
 #include "ComponentElementSelection.h"
-#include "Actors/EditorActorSubsystem.h"
+#include "Workspace/LevelEditorContext.h"
 #include "Engine/Actor.h"
 #include "LevelEditorSelectionSet.h"
 #include "LevelEditorCustomizations.h"
@@ -85,29 +85,20 @@ namespace Durin::LevelEditor
 			Host.GetMutableElementSelection()->Clear();
 			return true;
 		}
-		const bool bDuplicate = Input.bCtrl && std::ranges::contains(Input.PressedKeys, EKey::D);
-		if (!Host.IsReadOnly() && !Gizmo.IsDragging() && Host.GetLevel() && !Selection->GetSelectedActors().empty()
-			&& (bDuplicate || std::ranges::contains(Input.PressedKeys, EKey::Delete)))
+		if (!Input.bWantTextInput && !Host.IsReadOnly() && !Gizmo.IsDragging() && Host.GetLevel())
 		{
-			std::vector<AActor*> Actors;
-			for (const auto& Actor : Selection->GetSelectedActors()) Actors.push_back(Actor.Get());
-			auto* Editor = Host.GetActorEditor();
-			if (!Editor) Host.ReportEditError("Actor editing service is unavailable.");
-			else if (bDuplicate)
+			const auto Shortcut = std::ranges::find_if(Input.PressedKeys, [&](EKey Key) {
+				if (Input.bCtrl && Key == EKey::V) return true;
+				return !Selection->GetSelectedActors().empty()
+					&& (Key == EKey::Delete || (Input.bCtrl && (Key == EKey::C || Key == EKey::D)));
+			});
+			if (Shortcut != Input.PressedKeys.end())
 			{
-				const auto Copies = Editor->DuplicateActors(*Host.GetLevel(), Actors, {Host.IsReadOnly()});
-				if (Copies.empty()) Host.ReportEditError("Actor duplication failed.");
-				else
-				{
-					Actors.clear();
-					for (const auto& Actor : Copies) Actors.push_back(Actor.Get());
-					Selection->SetSelectedActors(Actors);
-				}
+				if (!EditActorSelection(*Shortcut, Host.GetActorEditor(), *Host.GetLevel(), *Selection))
+					Host.ReportEditError("Actor edit failed.");
+				Input.PressedKeys.erase(Shortcut);
+				return true;
 			}
-			else if (Editor->DestroyActors(*Host.GetLevel(), Actors, {Host.IsReadOnly()})) Selection->SetSelectedActors({});
-			else Host.ReportEditError("Actor deletion failed.");
-			std::erase(Input.PressedKeys, bDuplicate ? EKey::D : EKey::Delete);
-			return true;
 		}
 		// An actor pivot can overlap its first control point. Give that initial pick
 		// (and Ctrl multi-selection) priority over starting a gizmo drag.

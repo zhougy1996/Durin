@@ -237,7 +237,7 @@ TEST(FViewportPickingContractTests, SwitchingLevelsStopsInvalidationsFromTheOldL
 	EXPECT_EQ(State->Invalidations, 3u);
 }
 
-TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHistory)
+TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLocal)
 {
 	FPickingFixture Fixture;
 	auto* Transactions = Fixture.Editor.GetTransactions();
@@ -245,16 +245,25 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Context.EditorHost = Fixture.Editor.GetEditor();
 	Context.SynchronizeWorld(Fixture.World);
-	Context.GetMutableSelectionSet().SelectActor(Fixture.Actor);
+	auto* Source = Fixture.Level->SpawnActor<Durin::ACameraActor>("Source");
+	Context.GetMutableSelectionSet().SelectActor(Source);
 	Durin::LevelEditor::FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.bCtrl = true;
+	Input.PressedKeys = {Durin::EKey::C};
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
+	EXPECT_EQ(Context.GetPrimarySelectedActor(), Source);
+	EXPECT_FALSE(Transactions->CanUndo());
+	Source->SetActorHiddenInGame(true);
+	auto* Other = Fixture.Level->SpawnActor<Durin::AActor>("Other");
+	Context.GetMutableSelectionSet().SelectActor(Other);
 	Input.PressedKeys = {Durin::EKey::D};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	auto* Copy = Context.GetPrimarySelectedActor();
 	ASSERT_NE(Copy, nullptr);
-	EXPECT_NE(Copy, Fixture.Actor);
+	EXPECT_NE(Copy, Other);
+	EXPECT_FALSE(Copy->GetRootComponent());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Fixture.Level->ContainsActor(Copy));
@@ -267,6 +276,27 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	EXPECT_TRUE(Context.GetSelectedActors().empty());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
+	Context.GetMutableSelectionSet().ClearSelection();
+	Input.PressedKeys = {Durin::EKey::V};
+	Input.bWantTextInput = true;
+	Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions);
+	EXPECT_TRUE(Context.GetSelectedActors().empty());
+	Input.bWantTextInput = false;
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
+	auto* Pasted = Durin::Cast<Durin::ACameraActor>(Context.GetPrimarySelectedActor());
+	ASSERT_TRUE(Pasted);
+	EXPECT_FALSE(Pasted->IsHidden());
+	Input.PressedKeys = {Durin::EKey::V};
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
+	auto* Second = Context.GetPrimarySelectedActor();
+	ASSERT_TRUE(Second);
+	EXPECT_NE(Second->GetActorGuid(), Pasted->GetActorGuid());
+	ASSERT_TRUE(Transactions->Undo());
+	Context.SynchronizeWorld(Fixture.World);
+	EXPECT_TRUE(Context.GetSelectedActors().empty());
+	EXPECT_TRUE(Fixture.Level->ContainsActor(Pasted));
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_TRUE(Fixture.Level->ContainsActor(Second));
 	Manager.DeactivateAllModes(&ModeHost);
 }
 

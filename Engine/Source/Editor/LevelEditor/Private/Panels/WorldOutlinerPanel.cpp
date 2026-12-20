@@ -178,15 +178,10 @@ namespace Durin::LevelEditor
 		return HierarchyModel.IsNodeVisible(NodeIndex);
 	}
 
-	auto FWorldOutlinerPanel::DuplicateSelectedActors(FLevelEditorContext& Context) -> void
+	static auto EditSelection(FLevelEditorContext& Context, EKey Key) -> void
 	{
-		std::vector<AActor*> Actors;
-		for (const auto& Actor : Context.GetSelectedActors()) Actors.push_back(Actor.Get());
-		const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DuplicateActors(*Context.GetLevel(), Actors, {Context.IsReadOnly()}) : std::vector<TObjectPtr<AActor>>{});
-		if (Result.empty()) { Context.SetError("Actor duplication failed."); return; }
-		Actors.clear();
-		for (const auto& Actor : Result) Actors.push_back(Actor.Get());
-		Context.GetMutableSelectionSet().SetSelectedActors(Actors);
+		if (!EditActorSelection(Key, Context.GetActorEditor(), *Context.GetLevel(), Context.GetMutableSelectionSet()))
+			Context.SetError("Actor edit failed.");
 	}
 
 	auto FWorldOutlinerPanel::SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void
@@ -293,7 +288,9 @@ namespace Durin::LevelEditor
 				}
 			}
 			if (ImGui::MenuItem("Rename", "F2")) BeginActorRename(Actor);
-			if (ImGui::MenuItem("Duplicate", "Ctrl+D")) DuplicateSelectedActors(Context);
+			if (ImGui::MenuItem("Copy", "Ctrl+C")) EditSelection(Context, EKey::C);
+			if (ImGui::MenuItem("Paste", "Ctrl+V")) EditSelection(Context, EKey::V);
+			if (ImGui::MenuItem("Duplicate", "Ctrl+D")) EditSelection(Context, EKey::D);
 			if (ImGui::MenuItem("Create Folder from Selection"))
 			{
 				const AActor* Root = Actor;
@@ -498,6 +495,7 @@ namespace Durin::LevelEditor
 				ImGui::EndMenu();
 			}
 			if (ImGui::MenuItem("Show All Actors", "Ctrl+H")) ShowAllActors(Context);
+			if (ImGui::MenuItem("Paste", "Ctrl+V")) EditSelection(Context, EKey::V);
 			if (ImGui::MenuItem("New Folder")) CreateFolder(Context, {}, false);
 			ImGui::Separator();
 			if (ImGui::MenuItem("Rename", "F2")) BeginLevelRename(LevelName);
@@ -552,8 +550,15 @@ namespace Durin::LevelEditor
 			else if (const FGuid FolderId = RowSelection.GetSelectedFolder(); FolderId.IsValid())
 				DeleteFolder(Context, FolderId);
 		}
-		if (!Context.IsReadOnly() && !Context.GetSelectedActors().empty() && bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
-			DuplicateSelectedActors(Context);
+		if (!Context.IsReadOnly() && bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl)
+		{
+			if (ImGui::IsKeyPressed(ImGuiKey_V, false)) EditSelection(Context, EKey::V);
+			else if (!Context.GetSelectedActors().empty())
+			{
+				if (ImGui::IsKeyPressed(ImGuiKey_C, false)) EditSelection(Context, EKey::C);
+				if (ImGui::IsKeyPressed(ImGuiKey_D, false)) EditSelection(Context, EKey::D);
+			}
+		}
 	}
 
 	auto FWorldOutlinerPanel::DrawRenameDialog(FLevelEditorContext& Context, std::string_view LevelName) -> void

@@ -11,6 +11,28 @@
 
 namespace Durin::LevelEditor
 {
+	auto EditActorSelection(EKey Key, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool
+	{
+		if (!Editor) return false;
+		std::vector<AActor*> Actors;
+		if (Key != EKey::V)
+			for (const auto& Actor : Selection.GetSelectedActors()) Actors.push_back(Actor.Get());
+		if (Key == EKey::C) return Editor->CopyActors(Level, Actors, {false});
+		if (Key == EKey::Delete)
+		{
+			if (!Editor->DestroyActors(Level, Actors, {false})) return false;
+			Selection.ClearSelection();
+			return true;
+		}
+		if (Key != EKey::V && Key != EKey::D) return false;
+		const auto Copies = Key == EKey::V ? Editor->PasteActors(Level, {false}) : Editor->DuplicateActors(Level, Actors, {false});
+		if (Copies.empty()) return false;
+		Actors.clear();
+		for (const auto& Actor : Copies) Actors.push_back(Actor.Get());
+		Selection.SetSelectedActors(Actors);
+		return true;
+	}
+
 	auto FLevelEditorContext::GetActorEditor() const -> DEditorActorSubsystem*
 	{
 		return EditorHost ? EditorHost->GetEditorSubsystem<DEditorActorSubsystem>() : nullptr;

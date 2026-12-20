@@ -5010,12 +5010,12 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 
 		Duplicates.emplace(External, External);
-		const auto Deferred = Durin::StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = NewOuter,
-			.DestName = Durin::FName("DeferredCopy"), .bSkipPostLoad = true, .CreatedObjects = &Duplicates});
-		ASSERT_TRUE(Deferred);
+		const auto Skipped = Durin::StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = NewOuter,
+			.DestName = Durin::FName("SkippedCopy"), .bSkipPostLoad = true, .CreatedObjects = &Duplicates});
+		ASSERT_TRUE(Skipped);
 		EXPECT_EQ(Duplicates.at(External), External);
-		EXPECT_EQ(Duplicates.at(Source), *Deferred);
-		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(*Deferred)->PostLoadCallCount, 0);
+		EXPECT_EQ(Duplicates.at(Source), *Skipped);
+		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(*Skipped)->PostLoadCallCount, 0);
 		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->PostLoadCallCount, 0);
 
 		Durin::MarkAsGarbage(Source);
@@ -5082,7 +5082,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		MarkObjectHierarchyAsGarbage(Destination);
 	}
 
-	TEST(FCoreDObjectReflectionTests, DeferredPostLoadCompletesDeeperCopiesOnceAcrossSiblingRoots)
+	TEST(FCoreDObjectReflectionTests, DuplicateGroupCompletesDeeperCopiesOnceAcrossInterleavedSiblings)
 	{
 		using namespace Durin;
 		using FOwner = DLifecycleReferenceOwnerForTest;
@@ -5095,21 +5095,18 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		First->ObjectPtrReference = Leaf;
 		Second->ObjectPtrReference = Peer;
 		auto* Destination = NewObject<DObject>();
-		std::unordered_map<DObject*, DObject*> Copies{{Source, Source}};
-		FDuplicatePostLoad Pending;
-		DObject* Siblings[] = {Second};
-		const auto Result = DuplicateObjectGroup({.SourceObject = First, .DestOuter = Destination,
-			.bSkipPostLoad = true, .CreatedObjects = &Copies}, Siblings, &Pending);
+		std::unordered_map<DObject*, DObject*> Copies;
+		DObject* Roots[] = {First, Second};
+		const auto Result = DuplicateObjectGroup(Roots, *Destination, Copies);
 		ASSERT_TRUE(Result) << ToString(Result.error());
 		auto Copy = [&](FOwner* Object) { return static_cast<FOwner*>(Copies.at(Object)); };
-		EXPECT_EQ(Copy(Leaf)->PostLoadCallCount, 0);
-		Pending.Run();
-		Pending.Run();
 		for (auto* Object : {First, Second, Parent, Leaf, Peer})
 			EXPECT_EQ(Copy(Object)->PostLoadCallCount, 1);
-		EXPECT_LT(Copy(Leaf)->PostLoadOrder, Copy(Peer)->PostLoadOrder);
-		EXPECT_LT(Copy(Parent)->PostLoadOrder, Copy(First)->PostLoadOrder);
-		EXPECT_LT(Copy(Peer)->PostLoadOrder, Copy(Second)->PostLoadOrder);
+		// Discovery is First, Second, Parent, Leaf, Peer. Keep discovery order within each depth.
+		EXPECT_LT(Copy(Leaf)->PostLoadOrder, Copy(Parent)->PostLoadOrder);
+		EXPECT_LT(Copy(Parent)->PostLoadOrder, Copy(Peer)->PostLoadOrder);
+		EXPECT_LT(Copy(Peer)->PostLoadOrder, Copy(First)->PostLoadOrder);
+		EXPECT_LT(Copy(First)->PostLoadOrder, Copy(Second)->PostLoadOrder);
 		MarkObjectHierarchyAsGarbage(Source);
 		MarkObjectHierarchyAsGarbage(Destination);
 	}

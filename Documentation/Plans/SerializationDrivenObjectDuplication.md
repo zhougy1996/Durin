@@ -9,8 +9,10 @@ Completed:
 
 ## Current Status
 
-Stage 3 complete. Stage 4 is next. CoreDObject schedules both immediate
-and deferred PostLoad. The editor no longer walks the source hierarchy.
+Stage 3 complete. Stage 4 is next. The subsequent
+[editor Actor import work](EditorActorImportExport.md#stage-3-results)
+supersedes the deferred dispatch described in Stage 3. CoreDObject now
+completes runtime copies immediately. Actor commands use editor import.
 Stage 0 measurements at
 `b5684d8a0` remain the comparison baseline.
 This independent plan revisits

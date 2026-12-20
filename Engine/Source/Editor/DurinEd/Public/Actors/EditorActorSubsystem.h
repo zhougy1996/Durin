@@ -81,6 +81,9 @@ namespace Durin
 		// Checks the host's edit policy for an existing level actor.
 		DURINED_API auto CanEditActor(AActor& Actor, const FActorEditContext& Context) const -> std::expected<void, std::string>;
 		DURINED_API auto DestroyActors(DLevel& Level, std::span<AActor* const> Actors, const FActorEditContext& Context) -> bool;
+		DURINED_API auto Deinitialize() noexcept -> void override;
+		DURINED_API auto CopyActors(DLevel& Level, std::span<AActor* const> Actors, const FActorEditContext& Context) -> bool;
+		DURINED_API auto PasteActors(DLevel& Level, const FActorEditContext& Context) -> std::vector<TObjectPtr<AActor>>;
 		DURINED_API auto DuplicateActors(DLevel& Level, std::span<AActor* const> Actors, const FActorEditContext& Context) -> std::vector<TObjectPtr<AActor>>;
 		DURINED_API auto RenameActor(DLevel& Level, AActor* Actor, FName Name, const FActorEditContext& Context,
 			ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested) -> bool;
@@ -119,6 +122,8 @@ namespace Durin
 		template<typename F>
 		auto RunActorEdit(const FActorEditContext& Context, DLevel* Level, AActor* Owner, F Operation,
 			std::string* OutError = nullptr) -> std::invoke_result_t<F>;
+		struct FActorCopy;
+		std::shared_ptr<const FActorCopy> Clipboard;
 		bool bEditing = false;
 	};
 }

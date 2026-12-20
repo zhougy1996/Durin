@@ -258,12 +258,14 @@ A world starts without an active level. Actor operations safely return empty or 
 
 Scene persistence stores the actor list, primary camera, component relative transforms, attachment parents, and camera projection settings. Attachment children and world transforms are derived. After package fields are applied, `DLevel::PostLoad` validates ownership and attachment cycles, rebuilds child lists, and recalculates world transforms before the package load is published.
 
-During [duplication](../ObjectSystem/Serialization.md#duplication-and-graph-validation),
+During [runtime duplication](../ObjectSystem/Serialization.md#duplication-and-graph-validation),
 component PostLoad finishes before Actor construction. A spline mutation
 during this interval defers rebuilding to the Actor. Normal and instancing
 copies run construction once. PIE may reuse static construction. The
 duplicated Level restores attachment children and world transforms without
 running Actor construction a second time.
+[Editor Actor commands](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands)
+instead reconstruct authored state through the editor import path.
 
 The Level Editor exposes New, Open, and Save using virtual asset paths and the
 Asset Registry. Dirty package switches require Save, Discard, or Cancel.

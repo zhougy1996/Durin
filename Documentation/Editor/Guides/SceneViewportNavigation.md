@@ -69,6 +69,15 @@ Entering Play In Editor or another read-only state exits a contextual mode and
 cancels an active edit. Returning to editing uses Select mode until another mode
 is explicitly activated.
 
+## Copying Actors
+
+In Select mode, focus the Scene Viewport or the World Outliner. Use `Ctrl+C`
+to copy selected Actors and `Ctrl+V` to paste them into the same level at
+their original positions. You can paste repeatedly, even after deleting
+the originals. `Ctrl+D` duplicates the selection without replacing the
+copied Actors. The Actor clipboard lasts for the editor session and is
+separate from the system clipboard.
+
 ## Transform Gizmo
 
 Selecting one or more Actors displays a native 3D transform gizmo at the selection pivot. The pivot is the average world position of the selected Actor root components.
