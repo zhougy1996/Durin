@@ -1884,7 +1884,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FMaterialStaticProperties Properties;
 			Properties.BlendMode = BlendMode;
 			Properties.bTwoSided = true;
-			Durin::Testing::QueueMaterialTestState(*WallMaterial, {.StaticProperties = Properties, .ShaderMap = Program});
+			Durin::Testing::QueueTestShaderMap(*WallMaterial, Program, Properties);
 			FlushRenderingCommands();
 		};
 		CheckInPlaceChange("in-place material publication removes depth coverage", [&] {

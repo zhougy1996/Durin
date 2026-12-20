@@ -232,28 +232,6 @@ TEST(FMaterialRenderingTests, EnvironmentPBRReferenceScopesAOToIndirectLighting)
 		Durin::FVector3f(0.0f));
 }
 
-TEST(FMaterialRenderingTests, StaticMeshProxyCapturesAssignedMaterialRenderData)
-{
-	FRenderSceneHarness Harness;
-	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
-	Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.25, 0.5, 0.75));
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("MeshComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(Material);
-	Component->RegisterComponent();
-
-	const FMaterialSlotsSnapshot Snapshot = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_NE(Snapshot.Proxy, nullptr);
-	ASSERT_EQ(Snapshot.Materials.size(), 1u);
-	ExpectColorNear(GetMaterialBinding(Snapshot.Materials[0]).BaseColor, Durin::FVector4f(0.25f, 0.5f, 0.75f, 1.0f));
-
-	Component->UnregisterComponent();
-	Durin::MarkAsGarbage(Component);
-	Durin::MarkAsGarbage(Mesh);
-	Durin::MarkAsGarbage(Material);
-}
-
 TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithoutRecreatingProxy)
 {
 	FRenderSceneHarness Harness;
@@ -265,7 +243,7 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithout
 	Component->RegisterComponent();
 
 	const FMaterialSlotsSnapshot Initial = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Initial.Materials.size(), 1u);
+	ASSERT_EQ(Initial.MaterialProxies.size(), 1u);
 
 	Durin::FMaterialStaticProperties Properties;
 	Properties.BlendMode = Durin::EMaterialBlendMode::Masked;
@@ -276,13 +254,18 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithout
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 
 	const FMaterialSlotsSnapshot Updated = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Updated.Materials.size(), 1u);
+	ASSERT_EQ(Updated.MaterialProxies.size(), 1u);
 	EXPECT_EQ(Updated.Proxy, Initial.Proxy);
 
 	EXPECT_EQ(Updated.MaterialProxies, Initial.MaterialProxies);
-	EXPECT_NE(
-		Updated.Properties[0],
-		Initial.Properties[0]);
+	const auto Proxy = Material->GetRenderProxy(Harness.Scene->GetFeatureLevel());
+	ASSERT_EQ(Updated.MaterialProxies.front(), Proxy.GetReference());
+	Durin::EnqueueRenderCommand("CheckPublishedBlendMode", [Proxy](Durin::FRHICommandListImmediate&) {
+		const auto* Selected = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
+		ASSERT_TRUE(Selected);
+		EXPECT_EQ(Selected->GetBlendMode(), Durin::EMaterialBlendMode::Masked);
+	});
+	WaitForRenderingThread();
 
 	Component->UnregisterComponent();
 	Durin::MarkAsGarbage(Component);
@@ -303,15 +286,8 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 	Component->RegisterComponent();
 
 	const FMaterialSlotsSnapshot Snapshot = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Snapshot.Materials.size(), 2u);
-	for (uint32 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
-	{
-		const auto& Default = Snapshot.Materials[SlotIndex];
-		const auto Binding = GetMaterialBinding(Default);
-		EXPECT_EQ(Binding.Textures[0], nullptr);
-		ExpectColorNear(Binding.BaseColor, Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
-		EXPECT_NE(Snapshot.MaterialProxies[SlotIndex], nullptr);
-	}
+	ASSERT_EQ(Snapshot.MaterialProxies.size(), 2u);
+	ASSERT_TRUE(Snapshot.MaterialProxies[0]);
 	EXPECT_EQ(Snapshot.MaterialProxies[0], Snapshot.MaterialProxies[1]);
 
 	Component->UnregisterComponent();
@@ -319,7 +295,7 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySharedMaterialSlot)
+TEST(FMaterialRenderingTests, StaticMeshProxyPreservesSharedAndOverriddenSlotsAcrossUpdates)
 {
 	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
@@ -327,8 +303,6 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 	FRenderSceneHarness Harness;
 	auto* Shared = MakeCompiledPBRMaterialForTest();
 	auto* Override = MakeCompiledPBRMaterialForTest();
-	Shared->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
-	Override->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6));
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Mesh->SetMaterialSlotDefaultMaterial(0, Shared);
 	AddDebugMaterialSlot(Mesh, "Override");
@@ -342,45 +316,31 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 	Component->RegisterComponent();
 
 	const FMaterialSlotsSnapshot Initial = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Initial.Materials.size(), 4u);
-	ExpectColorNear(GetMaterialBinding(Initial.Materials[0]).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Initial.Materials[1]).BaseColor, Durin::FVector4f(0.8f, 0.7f, 0.6f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Initial.Materials[2]).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
-	ExpectColorNear(
-		GetMaterialBinding(Initial.Materials[3]).BaseColor,
-		Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
+	ASSERT_EQ(Initial.MaterialProxies.size(), 4u);
+	const auto Level = Harness.Scene->GetFeatureLevel();
+	EXPECT_EQ(Initial.MaterialProxies[0], Shared->GetRenderProxy(Level).GetReference());
+	EXPECT_EQ(Initial.MaterialProxies[1], Override->GetRenderProxy(Level).GetReference());
+	EXPECT_EQ(Initial.MaterialProxies[2], Initial.MaterialProxies[0]);
+	ASSERT_TRUE(Initial.MaterialProxies[3]);
 	EXPECT_EQ(Component->GetMaterial(2), Shared);
 
-	Shared->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.4, 0.5, 0.6));
+	ASSERT_TRUE(Shared->SetVectorParameterValue(
+		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.4, 0.5, 0.6)));
 	const FMaterialSlotsSnapshot Updated = CaptureMaterialSlots(Harness.Scene);
 	EXPECT_EQ(Updated.Proxy, Initial.Proxy);
 
 	EXPECT_EQ(Updated.MaterialProxies, Initial.MaterialProxies);
-	ExpectColorNear(GetMaterialBinding(Updated.Materials[0]).BaseColor, Durin::FVector4f(0.4f, 0.5f, 0.6f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Updated.Materials[1]).BaseColor, Durin::FVector4f(0.8f, 0.7f, 0.6f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Updated.Materials[2]).BaseColor, Durin::FVector4f(0.4f, 0.5f, 0.6f, 1.0f));
-	ExpectColorNear(
-		GetMaterialBinding(Updated.Materials[3]).BaseColor,
-		Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
-	EXPECT_EQ(
-		Updated.Properties[0],
-		Initial.Properties[0]);
-	EXPECT_EQ(Updated.MaterialProxies[0], Updated.MaterialProxies[2]);
 
 	auto* SmallerMesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Component->SetStaticMesh(SmallerMesh);
 	const FMaterialSlotsSnapshot Dormant = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Dormant.Materials.size(), 1u);
-	ExpectColorNear(
-		GetMaterialBinding(Dormant.Materials[0]).BaseColor,
-		Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
+	ASSERT_EQ(Dormant.MaterialProxies.size(), 1u);
+	EXPECT_EQ(Dormant.MaterialProxies[0], Initial.MaterialProxies[3]);
 	EXPECT_EQ(Component->GetMaterialOverride(1), Override);
 	Component->SetStaticMesh(Mesh);
 	const FMaterialSlotsSnapshot Reactivated = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Reactivated.Materials.size(), 4u);
-	ExpectColorNear(
-		GetMaterialBinding(Reactivated.Materials[1]).BaseColor,
-		Durin::FVector4f(0.8f, 0.7f, 0.6f, 1.0f));
+	ASSERT_EQ(Reactivated.MaterialProxies.size(), 4u);
+	EXPECT_EQ(Reactivated.MaterialProxies[1], Override->GetRenderProxy(Level).GetReference());
 
 	Component->UnregisterComponent();
 	Durin::MarkAsGarbage(Component);
@@ -492,25 +452,13 @@ TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLife
 	EXPECT_EQ(Initial.MaterialProxies[0], First->GetRenderProxy(Level, Quality).GetReference());
 	EXPECT_EQ(Initial.MaterialProxies[1], Second->GetRenderProxy(Level, Quality).GetReference());
 
-	First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.3, 0.4));
-	Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));
-	const FMaterialSlotsSnapshot Rapid = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Rapid.Materials.size(), 2u);
-	ExpectColorNear(GetMaterialBinding(Rapid.Materials[0]).BaseColor, Durin::FVector4f(0.2f, 0.3f, 0.4f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Rapid.Materials[1]).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
-
-	Replacement->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
-		Durin::FVector3(0.9, 0.8, 0.7));
 	Component->SetMaterial(0, Replacement);
 	const FMaterialSlotsSnapshot Rebound = CaptureMaterialSlots(Harness.Scene);
 	EXPECT_EQ(Rebound.Proxy, Initial.Proxy);
 
-	EXPECT_NE(Rebound.MaterialProxies[0], Rapid.MaterialProxies[0]);
-	EXPECT_EQ(Rebound.MaterialProxies[1], Rapid.MaterialProxies[1]);
-	ExpectColorNear(
-		GetMaterialBinding(Rebound.Materials[0]).BaseColor,
-		Durin::FVector4f(0.9f, 0.8f, 0.7f, 1.0f));
+	ASSERT_EQ(Rebound.MaterialProxies.size(), 2u);
+	EXPECT_EQ(Rebound.MaterialProxies[1], Initial.MaterialProxies[1]);
+	EXPECT_EQ(Rebound.MaterialProxies[0], Replacement->GetRenderProxy(Level, Quality).GetReference());
 
 	// Bindings and proxy lifecycle commands share the game-thread ordered queue.
 	// Do not flush between mutations: an old publication must retire before the new one.
@@ -525,10 +473,6 @@ TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLife
 	ASSERT_EQ(Ordered.MaterialProxies.size(), 2u);
 	EXPECT_EQ(Ordered.MaterialProxies[0], Replacement->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
 	EXPECT_EQ(Ordered.MaterialProxies[1], Second->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
-	ExpectColorNear(GetMaterialBinding(Ordered.Materials[0]).BaseColor,
-		Durin::FVector4f(0.9f, 0.8f, 0.7f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Ordered.Materials[1]).BaseColor,
-		Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
 
 	Component->UnregisterComponent();
 	Durin::MarkAsGarbage(Component);

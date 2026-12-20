@@ -7,7 +7,6 @@
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
 #include "TargetPlatform.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"

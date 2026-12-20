@@ -942,8 +942,6 @@ TEST_F(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnly
         auto Description = std::make_shared<FMeshDrawDescription>();
         DrawLists.MeshPreparation.Store(PreparationKey, Description);
         ASSERT_EQ(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material.get(), Description->MaterialRenderProxy.GetReference()), Description);
-        Durin::Testing::FMaterialTestState Publication;
-        Publication.StaticProperties = FMaterialStaticProperties{};
         auto Program = std::make_shared<FMaterialShaderMap>();
         auto& Expressions = Program->CompilationOutput.UniformExpressionSet;
         const FMaterialFieldKey Amount(std::string_view("Amount"));
@@ -951,9 +949,8 @@ TEST_F(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnly
         const auto Layout = CompileMaterialLayout(Expressions.ActiveParameters);
         ASSERT_TRUE(Layout);
         Expressions.Layout = Layout.Layout;
-        Publication.ShaderMap = Program;
         const auto Revision = Scene->GetHitProxyRevision_RenderThread();
-        Durin::Testing::ApplyMaterialTestState(*A, Publication);
+        Durin::Testing::InstallTestShaderMap_RenderThread(*A, Program);
         EXPECT_GT(Scene->GetHitProxyRevision_RenderThread(), Revision);
         EXPECT_FALSE(DrawLists.GetCommand(FirstInfo)); EXPECT_TRUE(DrawLists.GetCommand(OtherInfo));
         EXPECT_EQ(DrawLists.Num(), 1u);
@@ -962,15 +959,14 @@ TEST_F(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnly
         Key = DrawSource.Key(*Primitives[0]);
         const auto RebuiltInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
         ASSERT_TRUE(RebuiltInfo);
-        Publication.Parameters.push_back({Amount, 0.5f});
-        Durin::Testing::ApplyMaterialTestState(*A, std::move(Publication));
+        A->UpdateParameter_RenderThread(0, 0.5f);
         EXPECT_TRUE(DrawLists.GetCommand(RebuiltInfo)); EXPECT_TRUE(DrawLists.GetCommand(OtherInfo));
         A->InvalidateUniformExpressionCache_RenderThread();
         EXPECT_EQ(DrawLists.FindCachedCommand(Key, *Primitives[0]), RebuiltInfo);
         auto Replacement = std::make_shared<FMaterialShaderMap>();
         Replacement->CompilationOutput.UniformExpressionSet.Layout = CompileMaterialLayout({}).Layout;
         ASSERT_NE(Replacement->GetUniformExpressionSet().Layout.Identity, Expressions.Layout.Identity);
-        Durin::Testing::ApplyMaterialTestState(*A, {.ShaderMap = Replacement});
+        Durin::Testing::InstallTestShaderMap_RenderThread(*A, Replacement);
         EXPECT_FALSE(DrawLists.GetCommand(RebuiltInfo));
         EXPECT_FALSE(DrawLists.FindCachedCommand(Key, *Primitives[0]));
         EXPECT_EQ(DrawLists.FindCachedCommand(OtherKey, *Primitives[1]), OtherInfo);

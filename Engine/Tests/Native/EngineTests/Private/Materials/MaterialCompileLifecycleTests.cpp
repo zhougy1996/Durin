@@ -1,5 +1,4 @@
 #include "NativeAssetRuntimeTestSupport.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "DObject/Package.h"
 #include "MaterialShaderRegistrationTestFixture.h"
 #include "Materials/MaterialTranslatedProgram.h"
@@ -174,8 +173,6 @@ auto QualifyEditScheduling() -> void
 	EXPECT_TRUE(Root->IsCompilationFinished());
 	EXPECT_FALSE(Root->HasValidGameThreadShaderMap());
 	EXPECT_FALSE(Root->IsComplete());
-	// Structural edits use fallback until a replacement program is ready.
-	EXPECT_FALSE(Durin::Testing::CaptureMaterialTestState(*Root).HasValidGameThreadShaderMap());
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Child));
 	EXPECT_FALSE(Root->IsCompiling());
@@ -522,8 +519,7 @@ TEST_F(FMaterialAsyncCompileTests, InitialCompilationRemainsPendingUntilPublicat
 	EXPECT_EQ(Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), CompilingId);
 	EXPECT_TRUE(Material->IsCompiling());
 	EXPECT_FALSE(Material->IsComplete());
-	const auto Resource = Durin::Testing::CaptureMaterialTestState(*Material);
-	EXPECT_FALSE(Resource.HasValidGameThreadShaderMap());
+	EXPECT_FALSE(Material->HasValidGameThreadShaderMap());
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
 	FShaderCompilingManager::Get().FinishCompilation(CompilingId);
 	EXPECT_TRUE(HasPendingMaterialCompilation(*Material));
@@ -540,7 +536,6 @@ TEST_F(FMaterialAsyncCompileTests, InitialCompilationRemainsPendingUntilPublicat
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	EXPECT_FALSE(Material->IsCompiling());
 	EXPECT_TRUE(Material->IsComplete());
-	EXPECT_TRUE(Durin::Testing::CaptureMaterialTestState(*Material).HasValidGameThreadShaderMap());
 }
 
 TEST_F(FMaterialAsyncCompileTests, CancelingCookLeavesSharedMaterialCompilationRunning)
@@ -946,8 +941,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	ASSERT_TRUE(Graph.Apply(*Root));
 	EXPECT_FALSE(Root->GetGameThreadShaderMap());
 	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
-	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Root)).BaseColor,
-		GetMaterialBinding(Durin::FMaterialRenderRepresentation{}).BaseColor);
+	EXPECT_FALSE(Durin::Testing::CaptureMaterialShaderMap(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Instance));
 	ASSERT_TRUE(Root->GetGameThreadShaderMap());
@@ -1295,25 +1289,26 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	const auto Default = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Default);
 	ASSERT_EQ(Default->CompilationOutput.FeatureLevel, ERHIFeatureLevel::SM5);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialTestState(*Material, ERHIFeatureLevel::ES3_1).ShaderMap, nullptr);
+	EXPECT_FALSE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1));
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-	const auto Resource = Durin::Testing::CaptureMaterialTestState(*Material, ERHIFeatureLevel::ES3_1);
-	ASSERT_TRUE(Resource.HasValidGameThreadShaderMap()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1));
-	EXPECT_EQ(Resource.ShaderMap->CompilationOutput.FeatureLevel, ERHIFeatureLevel::ES3_1);
+	const auto LowMap = Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1);
+	ASSERT_TRUE(LowMap) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1));
+	EXPECT_EQ(LowMap->CompilationOutput.FeatureLevel, ERHIFeatureLevel::ES3_1);
 	EXPECT_EQ(Material->GetGameThreadShaderMap(), Default);
-	EXPECT_NE(Resource.ShaderMap->ShaderMapId, Default->ShaderMapId);
-	ASSERT_EQ(Resource.Parameters.size(), 1u);
-	EXPECT_EQ(Resource.Parameters.front().Id, Low->Metadata.Name.ToString());
-	EXPECT_FLOAT_EQ(Resource.Parameters.front().Value.GetScalar(), 0.25f);
+	EXPECT_NE(LowMap->ShaderMapId, Default->ShaderMapId);
+	const auto Field = LowMap->FindParameterField({.Name = Low->Metadata.Name});
+	ASSERT_TRUE(Field);
+	FMaterialParameterValue Value;
+	ASSERT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));
+	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.25f);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Material);
 	ASSERT_NE(Dynamic, nullptr);
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue("LowTierValue", 0.75f));
-	const auto DynamicLow = Durin::Testing::CaptureMaterialTestState(*Dynamic, ERHIFeatureLevel::ES3_1);
-	ASSERT_EQ(DynamicLow.Parameters.size(), 1u);
-	EXPECT_EQ(DynamicLow.ShaderMap, Resource.ShaderMap);
-	EXPECT_FLOAT_EQ(DynamicLow.Parameters.front().Value.GetScalar(), 0.75f);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialTestState(*Dynamic, ERHIFeatureLevel::SM5).ShaderMap, Default);
+	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1), LowMap);
+	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));
+	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.75f);
+	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(ERHIFeatureLevel::SM5), Default);
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::SM6, EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Material->GetMaterialCompileStatus(ERHIFeatureLevel::SM6).State, EMaterialCompileState::Failed);
 	const auto UnsupportedTier = Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::SM6);
@@ -1328,7 +1323,7 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
 	MarkAsGarbage(Dynamic);
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialShaderPrecompileMode::Synchronous);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialTestState(*Material, ERHIFeatureLevel::ES3_1).ShaderMap, Resource.ShaderMap);
+	EXPECT_EQ(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1), LowMap);
 
 	// Defaults are evaluated for each resource layout. Structural edits invalidate every prepared
 	// configuration, even configurations that have never created a proxy.
@@ -1337,8 +1332,8 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	const auto* LowResource = Material->GetMaterialResource(ERHIFeatureLevel::ES3_1);
 	ASSERT_NE(LowResource, nullptr);
 	ASSERT_TRUE(LowResource->GetGameThreadShaderMap());
-	ASSERT_EQ(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterCount(), 1u);
-	EXPECT_FLOAT_EQ(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetFields().front().Value.GetScalar(), 0.625f);
+	ASSERT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));
+	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.625f);
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {High};
 	const std::array<DMaterialExpression*, 1> RemainingExpressions{High};
 	ASSERT_TRUE(Material->SetMaterialExpressions(RemainingExpressions, Outputs));

@@ -86,9 +86,9 @@ namespace Durin
 			auto InstanceMaterial = MakeRefCount<FMaterialRenderProxy>();
 			EnqueueRenderCommand("InstallCookedSceneResources", [&](FRHICommandListImmediate& Commands) {
 				ASSERT_TRUE(Geometry->InitResources(Commands));
-				Durin::Testing::ApplyMaterialTestState(*Material, {.StaticProperties = Properties, .ShaderMap = Program});
-				Durin::Testing::ApplyMaterialTestState(*MaskedMaterial, {.StaticProperties = MaskedProperties, .ShaderMap = MaskedProgram});
-				Durin::Testing::ApplyMaterialTestState(*InstanceMaterial, {.StaticProperties = InstanceProperties, .ShaderMap = InstanceProgram});
+				Durin::Testing::InstallTestShaderMap_RenderThread(*Material, Program, Properties);
+				Durin::Testing::InstallTestShaderMap_RenderThread(*MaskedMaterial, MaskedProgram, MaskedProperties);
+				Durin::Testing::InstallTestShaderMap_RenderThread(*InstanceMaterial, InstanceProgram, InstanceProperties);
 			});
 			FlushRenderingCommands();
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*static_cast<FScene*>(Scene.get()), FPrimitiveComponentId(40001),

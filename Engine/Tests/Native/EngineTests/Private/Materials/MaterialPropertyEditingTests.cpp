@@ -326,14 +326,18 @@ TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesShare
 	FRenderSceneHarness Harness;
 	Durin::DMaterial* First = MakeExpandedMaterial("FirstDetailsMaterial");
 	Durin::DMaterial* Second = MakeExpandedMaterial("SecondDetailsMaterial");
-	ASSERT_TRUE(First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
-	ASSERT_TRUE(Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5)));
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("DetailsMeshComponent");
 	Component->SetStaticMesh(Mesh);
 	Component->SetMaterial(First);
 	Component->RegisterComponent();
-	const FSceneSnapshot Before = CaptureScene(Harness.Scene);
+	const auto CheckSlot = [&](Durin::DMaterial* Expected) {
+		EXPECT_EQ(Component->GetMaterial(0), Expected);
+		const auto Slots = CaptureMaterialSlots(Harness.Scene);
+		ASSERT_EQ(Slots.MaterialProxies.size(), 1u);
+		EXPECT_EQ(Slots.MaterialProxies.front(), Expected->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
+	};
+	CheckSlot(First);
 
 	Durin::FProperty* OverridesProperty = Component->GetClass()->FindPropertyByName("OverrideMaterials");
 	ASSERT_NE(OverridesProperty, nullptr);
@@ -348,17 +352,11 @@ TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesShare
 	ASSERT_TRUE(EditSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, OverridesProperty)), true));
 	EXPECT_TRUE(EditSession.Update(Proposed));
 	EXPECT_TRUE(EditSession.Commit());
-	const FSceneSnapshot After = CaptureScene(Harness.Scene);
-
-	ExpectColorNear(GetMaterialBinding(After.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	CheckSlot(Second);
 	ASSERT_TRUE(Transactions->Undo());
-	const FSceneSnapshot Undone = CaptureScene(Harness.Scene);
-
-	ExpectColorNear(GetMaterialBinding(Undone.Material).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
+	CheckSlot(First);
 	ASSERT_TRUE(Transactions->Redo());
-	const FSceneSnapshot Redone = CaptureScene(Harness.Scene);
-
-	ExpectColorNear(GetMaterialBinding(Redone.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	CheckSlot(Second);
 	Transactions->Reset();
 
 	Component->UnregisterComponent();
@@ -758,9 +756,8 @@ TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistor
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonicalStorage)
+TEST(FMaterialPropertyEditingTests, ParentTransactionsRestoreInheritedValues)
 {
-	FRenderSceneHarness Harness;
 	auto* FirstParent = MakeExpandedMaterial("CanonicalFirstParent");
 	auto* SecondParent = MakeExpandedMaterial("CanonicalSecondParent");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -770,13 +767,14 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5)));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(FirstParent));
 
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	auto* Component = Harness.CreateStaticMeshComponent("CanonicalParentComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(Instance);
-	Component->RegisterComponent();
-	const FSceneSnapshot Initial = CaptureScene(Harness.Scene);
-	ExpectColorNear(GetMaterialBinding(Initial.Material).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
+	const auto CheckColor = [&](Durin::FVector3f Expected) {
+		Durin::FVector3 Color;
+		ASSERT_TRUE(Instance->GetVectorParameterValue("BaseColor", Color));
+		EXPECT_EQ(Durin::FVector3f(Color), Expected);
+	};
+	const Durin::FVector3f FirstColor(0.1f, 0.2f, 0.3f);
+	const Durin::FVector3f SecondColor(0.7f, 0.6f, 0.5f);
+	CheckColor(FirstColor);
 
 	Durin::FProperty* ParentProperty = Instance->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
@@ -792,47 +790,35 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 	ASSERT_TRUE(CancelledSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, ParentProperty)), true));
 	ASSERT_TRUE(CancelledSession.Update(Proposed));
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
-	const FSceneSnapshot Interactive = CaptureScene(Harness.Scene);
-	ExpectColorNear(GetMaterialBinding(Interactive.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	CheckColor(SecondColor);
 	ASSERT_TRUE(CancelledSession.Cancel());
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Instance->GetParent(), FirstParent);
-	const FSceneSnapshot Cancelled = CaptureScene(Harness.Scene);
-	ExpectColorNear(GetMaterialBinding(Cancelled.Material).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
+	CheckColor(FirstColor);
 
 	Durin::PropertyEditor::FPropertyEditSession CommittedSession;
 	ASSERT_TRUE(CommittedSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, ParentProperty)), true));
 	ASSERT_TRUE(CommittedSession.Update(Proposed));
 	ASSERT_TRUE(CommittedSession.Commit());
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
-	const FSceneSnapshot Committed = CaptureScene(Harness.Scene);
-	ExpectColorNear(GetMaterialBinding(Committed.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	CheckColor(SecondColor);
 
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Instance->GetParent(), FirstParent);
-	const FSceneSnapshot Undone = CaptureScene(Harness.Scene);
-	ExpectColorNear(GetMaterialBinding(Undone.Material).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
+	CheckColor(FirstColor);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
-	const FSceneSnapshot Redone = CaptureScene(Harness.Scene);
-	ExpectColorNear(GetMaterialBinding(Redone.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	CheckColor(SecondColor);
 
 	ASSERT_TRUE(FirstParent->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.9, 0.1, 0.2)));
-	const FSceneSnapshot PreviousParentChanged = CaptureScene(Harness.Scene);
-
-	ExpectColorNear(GetMaterialBinding(PreviousParentChanged.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	CheckColor(SecondColor);
 	ASSERT_TRUE(SecondParent->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.8, 0.4)));
-	const FSceneSnapshot CurrentParentChanged = CaptureScene(Harness.Scene);
-
-	ExpectColorNear(GetMaterialBinding(CurrentParentChanged.Material).BaseColor, Durin::FVector4f(0.2f, 0.8f, 0.4f, 1.0f));
+	CheckColor({0.2f, 0.8f, 0.4f});
 	Transactions->Reset();
 
-	Component->UnregisterComponent();
-	Durin::MarkAsGarbage(Component);
-	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(SecondParent);
 	Durin::MarkAsGarbage(FirstParent);

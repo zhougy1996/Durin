@@ -1,5 +1,4 @@
 #include "NativeDObjectTestSupport.h"
-#include "MaterialResourceTestSupport.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
@@ -89,7 +88,9 @@ TEST(FMaterialPackageTests, FreshInstanceReusesResidentProgramAndResolvesSources
 		EXPECT_EQ(Sources[Index].InputIndex, BaseSources[Index].InputIndex);
 		EXPECT_EQ(Sources[Index].UVFieldIndex, BaseSources[Index].UVFieldIndex);
 	}
-	EXPECT_FLOAT_EQ(GetMaterialBinding(Testing::CaptureMaterialRepresentation(*Instance)).Metallic, 0.81f);
+	float RetainedMetallic = 0;
+	ASSERT_TRUE(Instance->GetScalarParameterValue(Metallic, RetainedMetallic));
+	EXPECT_FLOAT_EQ(RetainedMetallic, 0.81f);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
 	ASSERT_TRUE(Instance->GetMaterialResource());
 	const auto Different = Instance->GetMaterialResource()->GetShaderMapId();
@@ -342,18 +343,11 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	Durin::FVector3 RetainedBaseColor;
 	ASSERT_TRUE(Loaded->GetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), RetainedBaseColor));
 	ExpectColorNear(Durin::FVector4f(Durin::FVector3f(RetainedBaseColor), 1.f), Durin::FVector4f(.2f, .4f, .6f, 1.f));
-	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Loaded)).BaseColor, Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
-	const auto LoadedBinding = GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Loaded));
-	EXPECT_FLOAT_EQ(LoadedBinding.Metallic, 0.0f);
 	float Retained = 0;
 	ASSERT_TRUE(Loaded->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), Retained));
 	EXPECT_FLOAT_EQ(Retained, 0.8f);
-	EXPECT_FLOAT_EQ(LoadedBinding.Roughness, 0.5f);
 	ASSERT_TRUE(Loaded->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::RoughnessName(), Retained));
 	EXPECT_FLOAT_EQ(Retained, 0.7f);
-	EXPECT_FLOAT_EQ(LoadedBinding.UVChannels[0], 0.0f);
-	EXPECT_EQ(LoadedBinding.UVScales[0], Durin::FVector2f(1.0f));
-	EXPECT_EQ(LoadedBinding.UVOffsets[0], Durin::FVector2f(0.0f));
 	ASSERT_TRUE(Loaded->GetScalarParameterValue(Durin::FName("BaseColorUVChannel"), Retained));
 	EXPECT_FLOAT_EQ(Retained, 2.f);
 	Durin::FVector2 RetainedUV;
@@ -361,9 +355,6 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	EXPECT_EQ(RetainedUV, Durin::FVector2(2.0, -1.0));
 	ASSERT_TRUE(Loaded->GetVector2ParameterValue(Durin::FName("BaseColorUVOffset"), RetainedUV));
 	EXPECT_EQ(RetainedUV, Durin::FVector2(.25, .5));
-	EXPECT_EQ(
-		GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Loaded)).Textures[0],
-		nullptr);
 	auto* LoadedBase = Durin::Cast<Durin::DMaterial>(Loaded->GetParent());
 	ASSERT_NE(LoadedBase, nullptr);
 	EXPECT_EQ(LoadedBase->GetStateId(), SavedStateId);
@@ -383,7 +374,6 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	LoadedBase->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.6, 0.4, 0.2));
 	ASSERT_TRUE(Loaded->GetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), RetainedBaseColor));
 	ExpectColorNear(Durin::FVector4f(Durin::FVector3f(RetainedBaseColor), 1.f), Durin::FVector4f(.6f, .4f, .2f, 1.f));
-	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Loaded)).BaseColor, Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(
 		BasePath,

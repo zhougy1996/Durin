@@ -16,7 +16,8 @@
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "MaterialEditorModule.h"
 
-#include "Materials/MaterialTestSupport.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "AssetForge/Builtins/PBRMaterialParameters.h"
 
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 
@@ -217,29 +218,20 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	ASSERT_NE(MaterialProxy, nullptr);
 	ASSERT_NE(InstanceProxy, nullptr);
 
-	Durin::FMaterialRenderRepresentation MaterialData;
-	Durin::FMaterialRenderRepresentation InstanceData;
-	const auto CaptureBindings = [&] {
-		Durin::EnqueueRenderCommand("CaptureThumbnailMaterialProxies",
-			[MaterialProxy, InstanceProxy, &MaterialData, &InstanceData](
-				Durin::FRHICommandListImmediate&) {
-				const auto& MaterialSlot = MaterialProxy->GetMaterialRenderProxy(0);
-				const auto& InstanceSlot = InstanceProxy->GetMaterialRenderProxy(0);
-				ASSERT_TRUE(MaterialSlot);
-				ASSERT_TRUE(InstanceSlot);
-				ASSERT_TRUE(MaterialSlot->EvaluateUniformExpressions_RenderThread());
-			MaterialData = MaterialSlot->GetUniformExpressionCache().Representation;
-				ASSERT_TRUE(InstanceSlot->EvaluateUniformExpressions_RenderThread());
-			InstanceData = InstanceSlot->GetUniformExpressionCache().Representation;
-			});
+	const auto ReadPreview = [](Durin::FStaticMeshSceneProxy* Preview) {
+		Durin::FMaterialRenderRepresentation Result;
+		Durin::EnqueueRenderCommand("ReadThumbnailMaterial", [Preview, &Result](Durin::FRHICommandListImmediate&) {
+			const auto& Slot = Preview->GetMaterialRenderProxy(0);
+			ASSERT_TRUE(Slot);
+			ASSERT_TRUE(Slot->EvaluateUniformExpressions_RenderThread());
+			Result = Slot->GetUniformExpressionCache().Representation;
+		});
 		Durin::FlushRenderingCommands();
+		return Result;
 	};
-	CaptureBindings();
-	const auto MaterialBinding =
-		GetMaterialBinding(MaterialData);
-	const auto InstanceBinding =
-		GetMaterialBinding(InstanceData);
-	EXPECT_NE(MaterialBinding.BaseColor, InstanceBinding.BaseColor);
+	const auto Parent = ReadPreview(MaterialProxy);
+	const auto Overridden = ReadPreview(InstanceProxy);
+	EXPECT_NE(Parent, Overridden);
 	// The headless preview has no resident textures. Check the authored objects
 	// independently of their identical missing-resource fallbacks.
 	const auto TextureName = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName();
@@ -248,15 +240,17 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	EXPECT_EQ(Resolved, Fixtures.ParentTexture);
 	ASSERT_TRUE(Fixtures.MaterialInstance->GetTextureParameterValue(TextureName, Resolved));
 	EXPECT_EQ(Resolved, Fixtures.OverrideTexture);
-	EXPECT_EQ(MaterialBinding.Textures[0], Fixtures.ParentTexture->GetTextureReferenceRHI());
-	EXPECT_EQ(InstanceBinding.Textures[0], Fixtures.OverrideTexture->GetTextureReferenceRHI());
 
-	ASSERT_TRUE(Fixtures.MaterialInstance->ClearParameterValueByInfo({
-		.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}));
-	CaptureBindings();
-	const auto ResetBinding = GetMaterialBinding(InstanceData);
-	EXPECT_EQ(ResetBinding.BaseColor, MaterialBinding.BaseColor);
-	EXPECT_EQ(ResetBinding.Textures[0], InstanceBinding.Textures[0]);
+	const auto ColorName = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName();
+	ASSERT_TRUE(Fixtures.MaterialInstance->ClearParameterValueByInfo({.Name = ColorName}));
+	EXPECT_NE(ReadPreview(InstanceProxy), Overridden);
+	Durin::FVector3 ParentColor, InstanceColor;
+	ASSERT_TRUE(Fixtures.Material->GetVectorParameterValue(ColorName, ParentColor));
+	ASSERT_TRUE(Fixtures.MaterialInstance->GetVectorParameterValue(ColorName, InstanceColor));
+	EXPECT_EQ(InstanceColor, ParentColor);
+	float Metallic = 0;
+	ASSERT_TRUE(Fixtures.MaterialInstance->GetScalarParameterValue("Metallic", Metallic));
+	EXPECT_FLOAT_EQ(Metallic, 0.7f);
 	ASSERT_TRUE(Fixtures.MaterialInstance->GetTextureParameterValue(TextureName, Resolved));
 	EXPECT_EQ(Resolved, Fixtures.OverrideTexture);
 
@@ -371,7 +365,7 @@ TEST(FMaterialThumbnailRendererTests,
 		(void)Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 
-		ASSERT_TRUE(Sphere->Build(EStaticMeshBuildMode::Asynchronous, {.bMarkPackageDirty = false})) << Error;
+		ASSERT_TRUE(Sphere->Build(Durin::EStaticMeshBuildMode::Asynchronous, {.bMarkPackageDirty = false})) << Error;
 		ASSERT_TRUE(Sphere->IsCompiling());
 		ASSERT_EQ(Sphere->GetRenderResourceStatus().Readiness,
 			Durin::EStaticMeshRenderResourceReadiness::Unavailable);

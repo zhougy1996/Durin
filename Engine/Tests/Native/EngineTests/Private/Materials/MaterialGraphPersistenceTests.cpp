@@ -1324,6 +1324,16 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		EXPECT_EQ(Program->CompilationOutput.Domain,Configurations[Index].Domain);
 		const auto OriginalRevision=Material->GetMaterialContentRevision();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
+		const auto CheckParameter = [&](const DMaterialInterface& Owner, const FGuid& Id, const FMaterialParameterValue& Expected) {
+			const auto Field = Program->FindParameterField({.Name = Material->FindParameterDefinition(Id)->Name});
+			ASSERT_EQ(Field.has_value(), Id == ColorId || Index < 2);
+			if (!Field) return;
+			FMaterialParameterValue Actual;
+			ASSERT_TRUE(Owner.GetMaterialRenderParameters().GetParameterValue(*Field, Actual));
+			ASSERT_EQ(Actual.GetType(), Expected.GetType());
+			if (Id == WeightId) EXPECT_FLOAT_EQ(Actual.GetScalar(), Expected.GetScalar());
+			else ExpectColorNear(FVector4f(Actual.GetVector4()), FVector4f(Expected.GetVector4()));
+		};
 		for (const auto Id : {WeightId,ColorId})
 		{
 			const auto Original=Material->FindParameterDefinition(Id)->Value;
@@ -1337,15 +1347,8 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			if (Id == WeightId) { ASSERT_TRUE(Edit.Update(Value.GetScalar())); }
 			else { ASSERT_TRUE(Edit.Update(Value.GetVector4())); }
 			ASSERT_TRUE(Edit.Commit());
-			const auto Updated=Testing::CaptureMaterialRepresentation(*Material);
-			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Material),Program);
-			const auto Field=std::ranges::find(Updated.GetLayout().Fields,Material->FindParameterDefinition(Id)->Name.ToString(),&FMaterialRenderField::ParameterId);
-			EXPECT_EQ(Field!=Updated.GetLayout().Fields.end(),Id==ColorId || Index<2);
-			if (Field!=Updated.GetLayout().Fields.end())
-			{
-				float Actual=0; std::memcpy(&Actual,Updated.GetUniformPayload().data()+Field->Offset,sizeof(float));
-				EXPECT_FLOAT_EQ(Actual,Id==WeightId ? Value.GetScalar() : float(Value.GetVector4().x));
-			}
+			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Material), Program);
+			CheckParameter(*Material, Id, Value);
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->FindParameterDefinition(Id)->Value,Original);
 			ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(Material->FindParameterDefinition(Id)->Value,Value);
 			ASSERT_TRUE(Material->GetGameThreadShaderMap()); EXPECT_EQ(Material->GetGameThreadShaderMap(),Program);
@@ -1354,22 +1357,17 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		{
 			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material)); ASSERT_TRUE(Instance);
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Instance);
-			const auto BeforeInstance=Testing::CaptureMaterialShaderMap(*Instance); ASSERT_TRUE(BeforeInstance);
-			if (Index<2) ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = "LayerWeight"},FMaterialParameterValue::MakeScalar(.875f)));
-			else EXPECT_FALSE(Instance->SetParameterValueByInfo({.Name = "LayerWeight"},FMaterialParameterValue::MakeScalar(.875f)));
-			ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = "Emission"},FMaterialParameterValue::MakeVector4({.8,.2,.1,1})));
-			const auto Updated=Testing::CaptureMaterialRepresentation(*Instance);
-			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Instance),BeforeInstance);
-			for (const auto& Field:Updated.GetLayout().Fields)
-				if (Field.ParameterId == std::string("LayerWeight") || Field.ParameterId == std::string("Emission")) { float Value; std::memcpy(&Value,Updated.GetUniformPayload().data()+Field.Offset,sizeof(Value)); EXPECT_FLOAT_EQ(Value,Field.ParameterId == std::string("LayerWeight") ? .875f : .8f); }
-			if (Index<2) ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "LayerWeight"}));
+			const auto Weight = FMaterialParameterValue::MakeScalar(.875f);
+			const auto Emission = FMaterialParameterValue::MakeVector4({.8, .2, .1, 1});
+			ASSERT_EQ(Instance->SetParameterValueByInfo({.Name = "LayerWeight"}, Weight).has_value(), Index < 2);
+			ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = "Emission"}, Emission));
+			ASSERT_EQ(Testing::CaptureMaterialShaderMap(*Instance), Program);
+			CheckParameter(*Instance, WeightId, Weight);
+			CheckParameter(*Instance, ColorId, Emission);
+			if (Index < 2) ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "LayerWeight"}));
 			ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "Emission"}));
-			const auto Cleared=Testing::CaptureMaterialRepresentation(*Instance);
-			const auto Base = Testing::CaptureMaterialRepresentation(*Material);
-			EXPECT_EQ(Cleared.GetLayout().Identity, Base.GetLayout().Identity);
-			EXPECT_TRUE(std::ranges::equal(Cleared.GetUniformPayload(), Base.GetUniformPayload()));
-			EXPECT_TRUE(std::ranges::equal(Cleared.GetResources(), Base.GetResources()));
-
+			for (const auto Id : {WeightId, ColorId})
+				CheckParameter(*Instance, Id, Material->FindParameterDefinition(Id)->Value);
 			MarkAsGarbage(Instance.Get());
 		}
 		Transactions->Reset();

@@ -13,7 +13,7 @@
 
 #include "AssetRegistry/Catalog.h"
 #include "DObject/DObjectGlobals.h"
-#include "Materials/MaterialTestSupport.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Texture/TextureFactoryTestSupport.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
 
@@ -164,17 +164,15 @@ namespace Durin
 				dynamic_cast<FStaticMeshSceneProxy*>(Proxy.get());
 			ASSERT_NE(StaticMeshProxy, nullptr);
 			EXPECT_NE(StaticMeshProxy->GetRenderData(), nullptr);
-			FRHITextureReferenceRef BoundTexture;
 			EnqueueRenderCommand("CaptureMixedV4Texture",
-				[StaticMeshProxy, &BoundTexture](FRHICommandListImmediate&) {
+				[StaticMeshProxy](FRHICommandListImmediate&) {
 					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderProxy(0);
 					ASSERT_TRUE(SlotProxy);
 					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread());
-			const auto Binding = GetMaterialBinding(SlotProxy->GetUniformExpressionCache().Representation);
-					BoundTexture = Binding.Textures[0];
+					for (const auto& Resource : SlotProxy->GetUniformExpressionCache().Representation.GetResources())
+						EXPECT_FALSE(Resource.Reference);
 				});
 			FlushRenderingCommands();
-			EXPECT_FALSE(BoundTexture);
 			EXPECT_FALSE(Texture->GetTextureReferenceRHI());
 			Proxy.reset();
 			MarkObjectHierarchyAsGarbage(Actor);

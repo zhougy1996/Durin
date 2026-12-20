@@ -216,8 +216,9 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		CubeReference.BeginInit_GameThread();
 		std::array<FTextureRHIRef, 2> Textures;
 		const auto MaterialProxy = Material->GetRenderProxy();
-		const FMaterialFieldKey TextureParameterKey(Sample->Metadata.Name.ToString());
-		const FMaterialFieldKey BrightnessParameterKey(Brightness->Metadata.Name.ToString());
+		const auto TextureField = Material->GetGameThreadShaderMap()->FindParameterField({.Name = Sample->Metadata.Name});
+		ASSERT_TRUE(TextureField);
+		const auto TextureIndex = *TextureField;
 		TStrongObjectPtr<DMaterialInstanceDynamic> Bright(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Bright);
 		const auto BrightProxy = Bright->GetRenderProxy();
@@ -243,7 +244,6 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 			EXPECT_FALSE(Local.GetTexture().TextureReference);
 			ASSERT_TRUE(Bright->ClearParameterValueByInfo(Info));
 		}
-		uint32 TextureIndex = 0, BrightnessIndex = 0;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			const std::array<std::array<uint8, 4>, 2> Colors{{{255, 0, 0, 255}, {0, 255, 0, 255}}};
 			for (size_t Index = 0; Index < Textures.size(); ++Index)
@@ -260,12 +260,6 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 			}
 			Reference.SetReferencedTexture_RenderThread(Textures[0]);
 			ASSERT_TRUE(MaterialProxy->EvaluateUniformExpressions_RenderThread());
-			const auto& CurrentData = MaterialProxy->GetUniformExpressionCache();
-			const auto& Fields = CurrentData.Representation.GetLayout().Fields;
-			TextureIndex = static_cast<uint32>(std::ranges::find(Fields, TextureParameterKey, &FMaterialRenderField::ParameterId) - Fields.begin());
-			BrightnessIndex = static_cast<uint32>(std::ranges::find(Fields, BrightnessParameterKey, &FMaterialRenderField::ParameterId) - Fields.begin());
-			ASSERT_LT(TextureIndex, Fields.size());
-			ASSERT_LT(BrightnessIndex, Fields.size());
 			FMaterialTextureValue Texture;
 			Texture.TextureReference = Reference.GetTextureReferenceRHI();
 			MaterialProxy->UpdateParameter_RenderThread(TextureIndex, Texture);
@@ -304,15 +298,23 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 
 		const auto WarmPSOs = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
 		static FViewRenderTelemetry Telemetry;
+		const auto Draw = [&](FRHICommandListImmediate& Commands, FByteBuffer& Output) {
+			const auto Target = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("EarlyCommandOutput", 192, 108, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+			SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
+			FGeometryQualificationFrame FrameScope(Commands);
+			const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&*Owner, View), Target).Result;
+			SetViewRenderTelemetrySink(nullptr);
+			ASSERT_EQ(Result, ERenderViewResult::Success);
+			ReadGeometryTexture(Commands, Target, Output);
+		};
 		for (size_t Frame = 0; Frame < Pixels.size(); ++Frame)
 		{
 			if (Frame == 5)
 			{
-				EnqueueRenderCommand("ChangeBrightness", [&](FRHICommandListImmediate&) {
-					MaterialProxy->UpdateParameter_RenderThread(BrightnessIndex, 0.5f);
-					MaterialProxy->UpdateParameter_RenderThread(BrightnessIndex, 0.25f);
-				});
-				FlushRenderingCommands();
+				ASSERT_TRUE(Bright->SetScalarParameterValue(Brightness->Metadata.Name, 1.0f));
+				ASSERT_TRUE(Material->SetScalarParameterValue(Brightness->Metadata.Name, 0.25f));
 				Publish(MaterialProxy);
 			}
 			if (Frame == 6) { Transform = Math::ScaleMatrix(FVector3(0.5)); Owner->UpdatePrimitiveTransform(FPrimitiveComponentId(410), Transform); }
@@ -348,15 +350,7 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 					MaterialProxy->InvalidateUniformExpressionCache_RenderThread();
 				}
 				View.MaterialTimeSeconds = Frame;
-				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
-					FRHITextureCreateDesc::Create2D("EarlyCommandOutput", 192, 108, EPixelFormat::SRGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
-				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
-				FGeometryQualificationFrame FrameScope(Commands);
-				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&*Owner, View), Target).Result;
-				SetViewRenderTelemetrySink(nullptr);
-				ASSERT_EQ(Result, ERenderViewResult::Success);
-				ReadGeometryTexture(Commands, Target, Pixels[Frame]);
+				Draw(Commands, Pixels[Frame]);
 				if (Frame == 11)
 				{
 					CubeReference.ResetToFallback_RenderThread();
@@ -401,19 +395,29 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		}
 		Transform = FMatrix(1.0);
 		Publish(BrightProxy);
-		FByteBuffer Mixed;
 		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Owner, View,
 			FRHITextureCreateDesc::Create2D("MixedMaterialPublications", 192, 108, EPixelFormat::SRGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
-			{}, [&](FRHICommandListImmediate& Commands, FRHITexture* Target) { ReadGeometryTexture(Commands, Target, Mixed); }),
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)),
 			ERenderViewResult::Success);
-		ASSERT_EQ(Mixed.size(), Pixels[4].size());
 		auto Expected = Pixels[5];
 		for (size_t Row = 0; Row < 108; ++Row)
 			std::copy_n(Pixels[4].begin() + Row * 192 * 4, 96 * 4, Expected.begin() + Row * 192 * 4);
 		EXPECT_NE(Expected, Pixels[4]);
 		EXPECT_NE(Expected, Pixels[5]);
-		EXPECT_TRUE(Mixed == Expected);
+		// Each draw must see the override in effect when queued, even without a flush between edits.
+		FByteBuffer BeforeClear, Inherited, Restored;
+		EnqueueRenderCommand("DrawBeforeClear", [&](FRHICommandListImmediate& Commands) { Draw(Commands, BeforeClear); });
+		const auto Cleared = Bright->ClearParameterValueByInfo({.Name = Brightness->Metadata.Name});
+		EnqueueRenderCommand("DrawInherited", [&](FRHICommandListImmediate& Commands) { Draw(Commands, Inherited); });
+		const auto Reapplied = Bright->SetScalarParameterValue(Brightness->Metadata.Name, 1.0f);
+		BrightProxy->InvalidateUniformExpressionCache_GameThread();
+		EnqueueRenderCommand("DrawRestored", [&](FRHICommandListImmediate& Commands) { Draw(Commands, Restored); });
+		FlushRenderingCommands();
+		ASSERT_TRUE(Cleared);
+		ASSERT_TRUE(Reapplied);
+		EXPECT_TRUE(BeforeClear == Expected);
+		EXPECT_TRUE(Inherited == Pixels[5]);
+		EXPECT_TRUE(Restored == Expected);
 		Owner.Reset();
 		Reference.BeginRelease_GameThread();
 		CubeReference.BeginRelease_GameThread();
@@ -1905,7 +1909,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				const auto* Resolved = MaterialProxy->GetMaterialNoFallback(MaterialProxy->GetFeatureLevel());
 				// Exercise proxy retirement and a second invalidation arriving during the drain.
 				auto Pending = MakeRefCount<FMaterialRenderProxy>();
-				Durin::Testing::ApplyMaterialTestState(*Pending, {.bIsCompiling = true});
+				Durin::Testing::InstallTestShaderMap_RenderThread(*Pending, nullptr, {}, true);
 				EXPECT_FALSE(Pending->EvaluateUniformExpressions_RenderThread());
 				auto Deleted = MakeRefCount<FMaterialRenderProxy>();
 				auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
@@ -3393,6 +3397,18 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
 		EXPECT_EQ(Mixed.Telemetry.GBuffer.GBufferAttachmentBytes, 96u * 96u * 16u);
 		for (uint32 Y=0;Y<96;++Y) for(uint32 X=0;X<48;++X) for(uint32 C=0;C<4;++C)
             EXPECT_EQ(Half(DefaultOnly.HDR,(Y*96+X)*4+C),Half(Mixed.HDR,(Y*96+X)*4+C));
+        // Only the right section uses the instance. Clearing its override must restore the original frame.
+        ASSERT_TRUE(Instances[0]->SetScalarParameterValue("Metallic", 1.0f));
+        FObservation MetallicOverride;
+        Render(Materials[2]->GetRenderProxy(), Instances[0]->GetRenderProxy(), MetallicOverride);
+        ASSERT_EQ(MetallicOverride.HDR.size(), Mixed.HDR.size());
+        EXPECT_TRUE(MetallicOverride.HDR != Mixed.HDR);
+        for (uint32 Y = 0; Y < 96; ++Y)
+            EXPECT_EQ(std::memcmp(Mixed.HDR.data() + Y * 96 * 8, MetallicOverride.HDR.data() + Y * 96 * 8, 48 * 8), 0);
+        ASSERT_TRUE(Instances[0]->ClearParameterValueByInfo({.Name = "Metallic"}));
+        FObservation Restored;
+        Render(Materials[2]->GetRenderProxy(), Instances[0]->GetRenderProxy(), Restored);
+        EXPECT_TRUE(Restored.HDR == Mixed.HDR);
         std::string Numerical="environment,metallic,specular,path,channel,expected,actual,error\n";
         if(const auto* Directory=std::getenv("DURIN_MATERIAL_SPECULAR_EVIDENCE_DIR")) {
             ASSERT_TRUE(FFileHelper::SaveArrayToFile(DefaultOnly.HDR,std::filesystem::path(Directory)/"default-only.rgba16f"));
@@ -3874,7 +3890,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 				if (bPending)
 				{
 					Proxy->Materials[1] = MakeRefCount<FMaterialRenderProxy>();
-					Durin::Testing::ApplyMaterialTestState(*Proxy->Materials[1], {.bIsCompiling = true});
+					Durin::Testing::InstallTestShaderMap_RenderThread(*Proxy->Materials[1], nullptr, {}, true);
 				}
 				ASSERT_TRUE(Proxy->PublishGeometry());
 				ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, CoatId, std::move(Proxy),
@@ -4322,7 +4338,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 				Viewport.SetPostProcessMaterial(SlotOwner.Get(), SlotOwner->GetRenderProxy());
 				Slot = Viewport.GetViewSettings().PostProcess.Material;
 			}
-			Durin::Testing::QueueMaterialTestState(*Slot, {.ShaderMap = std::move(Program), .bIsCompiling = Pending});
+			Durin::Testing::QueueTestShaderMap(*Slot, std::move(Program), {}, Pending);
 			FlushRenderingCommands();
 		};
 		struct FCapture { FByteBuffer HDR,Input,Final; FRDGCapture Graph; };

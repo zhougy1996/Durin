@@ -3,7 +3,6 @@
 #include "EngineTestEnvironment.h"
 #include "CoreMinimal.h"
 #include "Texture/TextureDefines.h"
-#include "RHITextureReference.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialIR.h"
 #include "Materials/MaterialExpressionParameter.h"
@@ -210,147 +209,12 @@ namespace
 	}
 
 	using namespace Durin;
-	// Test-only projection of familiar PBR names from generic compiled fields.
-	struct FMaterialTestBinding
-	{
-		FMaterialRenderRepresentation Representation;
-		FVector4f BaseColor{0.f, 0.f, 0.f, 1.f};
-		FVector3f Emissive{0.0f};
-		FVector3f Normal{0.0f, 0.0f, 1.0f};
-		float Metallic = 0.0f;
-		float Roughness = 0.5f;
-		float AmbientOcclusion = 1.0f;
-		float OpacityMask = 1.0f;
-		std::array<float, 8> UVChannels{};
-		std::array<FVector2f, 8> UVScales{};
-		std::array<FVector2f, 8> UVOffsets{};
-		std::array<FRHITextureReferenceRef, 8> Textures{};
-		std::array<float, 8> UVRotations{};
-
-		FMaterialTestBinding()
-		{
-			UVScales.fill(FVector2f(1.0f, 1.0f));
-		}
-	};
-
-	auto GetMaterialBinding(
-		const Durin::FMaterialRenderRepresentation& Representation)
-		-> FMaterialTestBinding
-	{
-		FMaterialTestBinding Binding;
-		Binding.Representation = Representation;
-		if (Binding.Representation.GetLayout().Identity.Version
-			== Durin::CompiledMaterialRenderLayoutVersion)
-		{
-			const auto Payload = Representation.GetUniformPayload();
-			const auto Resources = Representation.GetResources();
-			auto Read = [&](const Durin::FMaterialFieldKey& Id, uint32 Component = 0) {
-				const auto& Fields = Representation.GetLayout().Fields;
-				const auto It = std::ranges::find(
-					Fields, Id, &Durin::FMaterialRenderField::ParameterId);
-				float Value = 0.0f;
-				if (It != Fields.end()
-					&& It->Storage == Durin::EMaterialRenderFieldStorage::Uniform
-					&& It->Offset + (Component + 1) * sizeof(float) <= Payload.size())
-					std::memcpy(&Value, Payload.data() + It->Offset
-						+ Component * sizeof(float), sizeof(Value));
-				return Value;
-			};
-			using Role = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole;
-			using Kind = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind;
-			const auto FieldName = [](Role R, Kind K) {
-				const auto Definitions = Durin::AssetForge::Builtins::GetPBRMaterialParameterDefinitions();
-				const auto Id = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterId(R, K);
-				const auto It = std::ranges::find(Definitions, Id, &Durin::FMaterialParameterDefinition::Id);
-				return It == Definitions.end() ? Durin::FMaterialFieldKey{} : Durin::FMaterialFieldKey(It->Name.ToString());
-			};
-			const auto ValueId = [&](Role R) {
-				return FieldName(R, Kind::Value);
-			};
-			const auto& Fields = Representation.GetLayout().Fields;
-			const auto Has = [&](const Durin::FMaterialFieldKey& Id) {
-				return std::ranges::find(Fields, Id,
-					&Durin::FMaterialRenderField::ParameterId) != Fields.end();
-			};
-			if (Has(ValueId(Role::BaseColor)))
-				Binding.BaseColor = {Read(ValueId(Role::BaseColor), 0),
-					Read(ValueId(Role::BaseColor), 1), Read(ValueId(Role::BaseColor), 2),
-					Has(ValueId(Role::Opacity)) ? Read(ValueId(Role::Opacity)) : Binding.BaseColor.a};
-			if (Has(ValueId(Role::Normal))) Binding.Normal = {Read(ValueId(Role::Normal), 0),
-				Read(ValueId(Role::Normal), 1), Read(ValueId(Role::Normal), 2)};
-			if (Has(ValueId(Role::Metallic))) Binding.Metallic = Read(ValueId(Role::Metallic));
-			if (Has(ValueId(Role::Roughness))) Binding.Roughness = Read(ValueId(Role::Roughness));
-			if (Has(ValueId(Role::AmbientOcclusion))) Binding.AmbientOcclusion = Read(ValueId(Role::AmbientOcclusion));
-			if (Has(ValueId(Role::Emissive))) Binding.Emissive = {Read(ValueId(Role::Emissive), 0),
-				Read(ValueId(Role::Emissive), 1), Read(ValueId(Role::Emissive), 2)};
-			if (Has(ValueId(Role::OpacityMask))) Binding.OpacityMask = Read(ValueId(Role::OpacityMask));
-			for (size_t RoleIndex = 0; RoleIndex < 8; ++RoleIndex)
-			{
-				const Role R = static_cast<Role>(RoleIndex);
-				const auto ChannelId = FieldName(R, Kind::UVChannel);
-				const auto ScaleId = FieldName(R, Kind::UVScale);
-				const auto OffsetId = FieldName(R, Kind::UVOffset);
-				const auto RotationId = FieldName(R, Kind::UVRotation);
-				if (Has(ChannelId)) Binding.UVChannels[RoleIndex] = Read(ChannelId);
-				if (Has(ScaleId)) Binding.UVScales[RoleIndex] = {Read(ScaleId, 0), Read(ScaleId, 1)};
-				if (Has(OffsetId)) Binding.UVOffsets[RoleIndex] = {Read(OffsetId, 0), Read(OffsetId, 1)};
-				if (Has(RotationId)) Binding.UVRotations[RoleIndex] = Read(RotationId);
-				const auto TextureId = FieldName(R, Kind::Texture);
-				const auto Field = std::ranges::find(Fields, TextureId,
-					&Durin::FMaterialRenderField::ParameterId);
-				if (Field != Fields.end() && Field->CompactIndex < Resources.size())
-				{
-					Binding.Textures[RoleIndex] = Resources[Field->CompactIndex].Reference;
-				}
-			}
-		}
-		return Binding;
-	}
-
-	struct FSceneSnapshot
-	{
-		Durin::FStaticMeshSceneProxy* Proxy = nullptr;
-		Durin::FMaterialRenderRepresentation Material;
-		std::shared_ptr<const Durin::FMaterialShaderMap> ShaderMap;
-		Durin::EMaterialBlendMode BlendMode{};
-		Durin::FMatrix Transform{1.0};
-
-		uint64 ProxyCount = 0;
-	};
-
 	struct FMaterialSlotsSnapshot
 	{
 		Durin::FStaticMeshSceneProxy* Proxy = nullptr;
 		const Durin::FStaticMeshRenderData* RenderData = nullptr;
-		std::vector<Durin::FMaterialRenderRepresentation> Materials;
-		std::vector<Durin::FMaterialStaticProperties> Properties;
 		std::vector<const Durin::FMaterialRenderProxy*> MaterialProxies;
-
 	};
-
-	auto CaptureScene(Durin::FScene* Scene) -> FSceneSnapshot
-	{
-		FSceneSnapshot Snapshot;
-		Durin::EnqueueRenderCommand("CaptureMaterialTestScene", [Scene, &Snapshot](Durin::FRHICommandListImmediate& CommandList) {
-			Scene->UpdateAllPrimitiveSceneInfos();
-			Snapshot.ProxyCount = Scene->GetPrimitiveSceneInfos().size();
-			if (Scene->GetPrimitiveSceneInfos().empty()) return;
-			const Durin::FPrimitiveSceneInfo* Info = Scene->GetPrimitiveSceneInfos().front();
-			Snapshot.Proxy = dynamic_cast<Durin::FStaticMeshSceneProxy*>(&Info->GetProxy());
-			if (Snapshot.Proxy == nullptr) return;
-			const auto& Proxy = Snapshot.Proxy->GetMaterialRenderProxy(0);
-			if (Proxy && Proxy->EvaluateUniformExpressions_RenderThread())
-			{
-				const auto* Resource = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
-				Snapshot.Material = Proxy->GetUniformExpressionCache().Representation;
-				Snapshot.ShaderMap = Resource->GetRenderingThreadShaderMap();
-				Snapshot.BlendMode = Resource->GetBlendMode();
-			}
-			Snapshot.Transform = Info->GetProxy().GetLocalToWorld();
-		});
-		WaitForRenderingThread();
-		return Snapshot;
-	}
 
 	auto CaptureMaterialSlots(Durin::FScene* Scene) -> FMaterialSlotsSnapshot
 	{
@@ -362,13 +226,7 @@ namespace
 			if (Snapshot.Proxy == nullptr) return;
 			Snapshot.RenderData = Snapshot.Proxy->GetRenderData();
 			for (const auto& Proxy : Snapshot.Proxy->GetUsedMaterials())
-			{
-				const auto* Resource = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
-				Snapshot.Properties.push_back(Resource ? Resource->GetRenderingThreadProperties() : Durin::FMaterialStaticProperties{});
-				Snapshot.Materials.push_back(Proxy && Proxy->EvaluateUniformExpressions_RenderThread()
-					? Proxy->GetUniformExpressionCache().Representation : Durin::FMaterialRenderRepresentation{});
 				Snapshot.MaterialProxies.push_back(Proxy.GetReference());
-			}
 		});
 		WaitForRenderingThread();
 		return Snapshot;

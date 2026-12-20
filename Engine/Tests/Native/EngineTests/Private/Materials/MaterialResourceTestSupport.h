@@ -9,9 +9,8 @@ namespace Durin::Testing
 {
 	// The caller keeps the render queue alive across publication and inspection.
 	template<class Read>
-	auto ReadMaterialProxy(const DMaterialInterface& Material, Read Inspect)
+	auto ReadMaterialProxy(const FMaterialRenderProxyRef& Proxy, Read Inspect)
 	{
-		const auto Proxy = Material.GetRenderProxy();
 		decltype(Inspect(*Proxy)) Result{};
 		EnqueueRenderCommand("CapturePublishedMaterialResource", [Proxy, &Result, Inspect](FRHICommandListImmediate&) {
 			if (Proxy) Result = Inspect(*Proxy);
@@ -19,19 +18,23 @@ namespace Durin::Testing
 		FlushRenderingCommands();
 		return Result;
 	}
-	inline auto CaptureMaterialRepresentation(const DMaterialInterface& Material) -> FMaterialRenderRepresentation
+
+	template<class Read>
+	auto ReadMaterialProxy(const DMaterialInterface& Material, Read Inspect)
 	{
-		return ReadMaterialProxy(Material, [](const FMaterialRenderProxy& Proxy) {
-			return Proxy.EvaluateUniformExpressions_RenderThread()
-				? Proxy.GetUniformExpressionCache().Representation : FMaterialRenderRepresentation{};
+		return ReadMaterialProxy(Material.GetRenderProxy(), Inspect);
+	}
+
+	inline auto CaptureMaterialShaderMap(const FMaterialRenderProxyRef& Target) -> std::shared_ptr<const FMaterialShaderMap>
+	{
+		return ReadMaterialProxy(Target, [](const FMaterialRenderProxy& Proxy) {
+			const auto* Resource = Proxy.GetMaterialNoFallback(Proxy.GetFeatureLevel());
+			return Resource ? Resource->GetRenderingThreadShaderMap() : nullptr;
 		});
 	}
 
 	inline auto CaptureMaterialShaderMap(const DMaterialInterface& Material) -> std::shared_ptr<const FMaterialShaderMap>
 	{
-		return ReadMaterialProxy(Material, [](const FMaterialRenderProxy& Proxy) {
-			const auto* Resource = Proxy.GetMaterialNoFallback(Proxy.GetFeatureLevel());
-			return Resource ? Resource->GetRenderingThreadShaderMap() : nullptr;
-		});
+		return CaptureMaterialShaderMap(Material.GetRenderProxy());
 	}
 }

@@ -92,10 +92,6 @@ namespace Durin
 		ENGINE_API auto GetParameterValue(uint32 FieldIndex, FMaterialParameterValue& OutValue) const -> bool;
 		auto GetParameterCount() const -> size_t { return Fields.size(); }
 		auto operator==(const FMaterialInstanceParameterSet&) const -> bool = default;
-		template<typename TVisitor> auto VisitParameters(TVisitor&& Visitor) const -> void
-		{
-			for (const auto& Field : Fields) Visitor(Field.FieldIndex, Field.Value);
-		}
 	private:
 		friend class FMaterialRenderProxy;
 		auto FindField(uint32 FieldIndex) const -> std::vector<FEntry>::const_iterator;

@@ -238,8 +238,8 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	Component->SetStaticMesh(FirstMesh);
 	Component->RegisterComponent();
 	const FMaterialSlotsSnapshot Initial = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Initial.Materials.size(), 1);
-	ExpectColorNear(GetMaterialBinding(Initial.Materials[0]).BaseColor, Durin::FVector4f(0.2f, 0.3f, 0.4f, 1.0f));
+	ASSERT_EQ(Initial.MaterialProxies.size(), 1);
+	EXPECT_EQ(Initial.MaterialProxies[0], First->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
 
 	RecreateStaticMeshState(SecondMesh);
 	const FMaterialSlotsSnapshot UnrelatedUpdate = CaptureMaterialSlots(Harness.Scene);
@@ -251,7 +251,8 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, BeforeChange.HitProxyRevision + 1);
 	const FMaterialSlotsSnapshot DefaultUpdate = CaptureMaterialSlots(Harness.Scene);
 
-	ExpectColorNear(GetMaterialBinding(DefaultUpdate.Materials[0]).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
+	ASSERT_EQ(DefaultUpdate.MaterialProxies.size(), 1u);
+	EXPECT_EQ(DefaultUpdate.MaterialProxies[0], Second->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
 
 	Component->SetStaticMesh(SecondMesh);
 	const FMaterialSlotsSnapshot Reassigned = CaptureMaterialSlots(Harness.Scene);

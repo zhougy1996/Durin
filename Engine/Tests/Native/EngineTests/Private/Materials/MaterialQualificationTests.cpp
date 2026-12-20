@@ -8,7 +8,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionSwitch.h"
@@ -72,18 +71,16 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 	for (const uint32 Count : {8u, 32u, 128u})
 	{
 		auto Program = std::make_shared<FMaterialShaderMap>();
-		Durin::Testing::FMaterialTestState Layer;
+		FMaterialInstanceParameterSet Parameters;
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
 			const FGuid Id{Index + 1, 0, 0, 1};
 			Program->CompilationOutput.UniformExpressionSet.ActiveParameters.push_back({Id, EMaterialParameterType::Scalar});
-			Layer.Parameters.push_back({Id, static_cast<float>(Index)});
+			Parameters.SetParameter(Index, static_cast<float>(Index));
 		}
 		const auto Layout = CompileMaterialLayout(Program->CompilationOutput.UniformExpressionSet.ActiveParameters);
 		ASSERT_TRUE(Layout);
 		Program->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
-		Layer.ShaderMap = Program;
-		Layer.StaticProperties = FMaterialStaticProperties{};
 		std::array<FMaterialRenderProxyRef, 32> Proxies;
 		for (auto& Proxy : Proxies) Proxy = new FMaterialRenderProxy;
 		EnqueueRenderCommand("MaterialProxyBaseline", [&](FRHICommandListImmediate&) {
@@ -93,11 +90,13 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 				std::vector<int64> Samples;
 				for (int32 Sample = -30; Sample < 120; ++Sample)
 				{
-					Layer.Parameters[0].Value = static_cast<float>(++Version);
+					Parameters.SetParameter(0, static_cast<float>(++Version));
 					const auto Begin = std::chrono::steady_clock::now();
 					for (auto& Proxy : Proxies)
 					{
-						Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
+						auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+						Resource->SetRenderingThreadShaderMap(Program, {}, false);
+						Proxy->SetMaterial_RenderThread(std::move(Resource), Parameters);
 						EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 					}
 					const auto Resolved = std::chrono::steady_clock::now();

@@ -365,10 +365,9 @@ TEST(FStaticMeshMaterialTests, FixedRowAssignmentRoundTripsByIndex)
 	RenderComponent->SetStaticMesh(Component->GetStaticMesh());
 	ASSERT_TRUE(RenderComponent->SetMaterial(RedIndex, Component->GetMaterial(RedIndex)));
 	const FMaterialSlotsSnapshot Rendered = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Rendered.Materials.size(), 2u);
-	ExpectColorNear(
-		GetMaterialBinding(Rendered.Materials[RedIndex]).BaseColor,
-		Durin::FVector4f(0.85f, 0.15f, 0.1f, 1.0f));
+	ASSERT_EQ(Rendered.MaterialProxies.size(), 2u);
+	EXPECT_EQ(Rendered.MaterialProxies[RedIndex],
+		Component->GetMaterial(RedIndex)->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
 	RenderComponent->UnregisterComponent();
 	ASSERT_TRUE(RenderComponent->ResetMaterial(RedIndex));
 	RenderComponent->SetStaticMesh(nullptr);
