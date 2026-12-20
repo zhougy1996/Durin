@@ -1,0 +1,28 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "DObject/Object.h"
+
+namespace Durin::Private
+{
+	inline auto BeginObjectDestroy(DObject* Object) -> void
+	{
+		Object->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
+		Object->BeginDestroy();
+	}
+
+	// The caller schedules retries. Never poll resources after FinishDestroy releases them.
+	inline auto TryFinishObjectDestroy(DObject* Object) -> bool
+	{
+		if (!Object->IsReadyForFinishDestroy()) return false;
+		Object->FinishDestroy();
+		Object->SetInternalFlags(EObjectInternalFlags::FinishDestroyed);
+		return true;
+	}
+
+	inline auto FreeObjectStorage(void* Storage, size_t Alignment) -> void
+	{
+		if (Alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) ::operator delete(Storage, std::align_val_t(Alignment));
+		else ::operator delete(Storage);
+	}
+}

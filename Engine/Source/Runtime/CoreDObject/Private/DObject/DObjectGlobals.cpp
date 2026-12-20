@@ -16,6 +16,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "GCReferenceSchema.h"
+#include "ObjectDestruction.h"
 
 namespace Durin
 {
@@ -845,6 +846,12 @@ namespace Durin
 		return Candidate;
 	}
 
+	static auto MarkFailedConstructionHierarchy(DObject* Root) -> void
+	{
+		if (Root->IsTemplateObject()) Private::MarkTemplateObjectHierarchyAsGarbage(Root);
+		else MarkObjectHierarchyAsGarbage(Root);
+	}
+
 	auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*
 	{
 		require(Params.Class);
@@ -857,7 +864,7 @@ namespace Durin
 		const FName Name = Params.Name.IsNone() ? MakeUniqueObjectName(Params.Outer, Params.Class) : Params.Name;
 		DObject* Obj = nullptr;
 		std::optional<uint32> ReusedSlot;
-		size_t AllocationAlignment = Params.Class->GetMinAlignment();
+		const size_t AllocationAlignment = Params.Class->GetMinAlignment();
 		EObjectInternalFlags PreservedFlags = EObjectInternalFlags::None;
 		struct FOverwriteScope
 		{
@@ -887,17 +894,11 @@ namespace Durin
 			Overwrite.Active.push_back({Params.Outer, Params.Name, Obj});
 			Overwrite.bEntered = true;
 			PreservedFlags = Obj->GetInternalFlags() & EObjectInternalFlags::RootSet;
-			const size_t OldAlignment = Obj->GetClass()->GetMinAlignment();
-			Obj->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
-			Obj->BeginDestroy();
-			while (!Obj->IsReadyForFinishDestroy()) std::this_thread::yield();
-			Obj->FinishDestroy();
-			Obj->SetInternalFlags(EObjectInternalFlags::FinishDestroyed);
-			if (auto* DirectPackage = Cast<DPackage>(Params.Outer)) DirectPackage->UnregisterTopLevelAsset(Obj);
-			ReusedSlot = GDObjectArray.DetachFromSlot(Obj);
-			auto& Slot = GDObjectArray.Slots[*ReusedSlot];
-			if (!Slot.OriginalAllocationAlignment) Slot.OriginalAllocationAlignment = OldAlignment;
-			AllocationAlignment = Slot.OriginalAllocationAlignment;
+			Private::BeginObjectDestroy(Obj);
+			while (!Private::TryFinishObjectDestroy(Obj)) std::this_thread::yield();
+			if (auto* Package = Cast<DPackage>(Obj->GetOuter()); Package && !Obj->IsGarbage())
+				Package->UnregisterTopLevelAsset(Obj);
+			ReusedSlot = GDObjectArray.DetachForOverwrite(Obj);
 			Obj->~DObject();
 		}
 		else
@@ -922,15 +923,10 @@ namespace Durin
 			{
 				const auto Children = It->second;
 				for (DObject* Child : Children) GDObjectArray.ReparentObject(Child, nullptr);
-				for (DObject* Child : Children)
-				{
-					if (Child->IsTemplateObject()) Private::MarkTemplateObjectHierarchyAsGarbage(Child);
-					else MarkObjectHierarchyAsGarbage(Child);
-				}
+				for (DObject* Child : Children) MarkFailedConstructionHierarchy(Child);
 			}
-			if (ReusedSlot) GDObjectArray.ReleaseSlot(*ReusedSlot);
-			if (AllocationAlignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) ::operator delete(Obj, std::align_val_t(AllocationAlignment));
-			else ::operator delete(Obj);
+			const size_t Alignment = ReusedSlot ? GDObjectArray.ReleaseSlot(*ReusedSlot) : AllocationAlignment;
+			Private::FreeObjectStorage(Obj, Alignment);
 			throw;
 		}
 
@@ -945,8 +941,7 @@ namespace Durin
 		{
 			// Construction succeeded: preserve the object's lifetime for normal
 			// virtual destruction, unlike a throwing native constructor above.
-			if (Obj->IsTemplateObject()) Private::MarkTemplateObjectHierarchyAsGarbage(Obj);
-			else MarkObjectHierarchyAsGarbage(Obj);
+			MarkFailedConstructionHierarchy(Obj);
 			throw;
 		}
 

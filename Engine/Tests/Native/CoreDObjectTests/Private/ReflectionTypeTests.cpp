@@ -606,6 +606,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 	public:
 		inline static uint64 BeginDestroyCount = 0;
+		inline static uint64 ReadinessCount = 0;
 		inline static uint64 FinishDestroyCount = 0;
 		inline static uint64 DestructorCount = 0;
 		bool bReadyForFinishDestroy = true;
@@ -647,6 +648,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		auto IsReadyForFinishDestroy() -> bool override
 		{
+			EXPECT_FALSE(HasAnyInternalFlags(Durin::EObjectInternalFlags::FinishDestroyed));
+			++ReadinessCount;
 			if (ReadinessPollsRemaining > 0) { --ReadinessPollsRemaining; return false; }
 			if (!ShutdownDestroyScheduler) return bReadyForFinishDestroy;
 			if (!ShutdownDestroyScheduler->bFenceComplete)
@@ -670,6 +673,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		static auto ResetLifecycleCounts() -> void
 		{
 			BeginDestroyCount = 0;
+			ReadinessCount = 0;
 			FinishDestroyCount = 0;
 			DestructorCount = 0;
 		}
@@ -3854,6 +3858,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_TRUE(Rebuilt->HasAnyInternalFlags(EObjectInternalFlags::RootSet));
 		EXPECT_EQ(ChildKey.ResolveObjectPtr(), Child);
 		EXPECT_EQ(Child->GetOuter(), Rebuilt);
+		EXPECT_EQ(Package->FindTopLevelAsset("Resource"), Rebuilt);
+		EXPECT_EQ(Package->GetTopLevelAssets().size(), 1u);
+		EXPECT_EQ(DLifecycleTestObject::ReadinessCount, 3u);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
@@ -4055,11 +4062,20 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 	TEST(FCoreDObjectReflectionTests, GarbageCollectionWaitsForFinishReadinessWithoutRepeatingCallbacks)
 	{
+		EnsurePackageTestMount();
+		Durin::FPackagePath Path;
+		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CoreTests/DeferredPurge", Path));
+		Durin::TStrongObjectPtr<Durin::DPackage> Package(Durin::CreatePackage(Path));
+		ASSERT_TRUE(Package);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		DLifecycleTestObject::ResetLifecycleCounts();
-		auto* Object = Durin::NewObject<DLifecycleTestObject>();
+		auto* Object = Durin::NewObject<DLifecycleTestObject>(Package.Get(), "Deferred");
+		const Durin::FObjectKey Key(Object);
+		ASSERT_EQ(Package->FindTopLevelAsset("Deferred"), Object);
 		Object->bReadyForFinishDestroy = false;
 		Durin::MarkAsGarbage(Object);
+		EXPECT_EQ(Package->FindTopLevelAsset("Deferred"), nullptr);
+		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
 		EXPECT_TRUE(ObjectArrayContains(Object));
@@ -4079,6 +4095,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Object->bReadyForFinishDestroy = true;
 		Durin::IncrementalPurgeGarbage();
 		EXPECT_FALSE(ObjectArrayContains(Object));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), nullptr);
+		EXPECT_TRUE(Package->GetTopLevelAssets().empty());
+		EXPECT_TRUE(Durin::GDObjectArray.IsObjectNameAvailable(Package.Get(), "Deferred"));
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().CandidateObjectCount, 1u);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().SweptObjectCount, 1u);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 0u);
@@ -7236,6 +7255,7 @@ TEST(FCoreDObjectReflectionTests, FullCollectionFinishesDelayedCandidatesBeforeR
 	MarkAsGarbage(Object);
 	CollectGarbage(EObjectFlags::NoFlags, true);
 	EXPECT_FALSE(IsIncrementalPurgePending());
+	EXPECT_EQ(DLifecycleTestObject::ReadinessCount, 4u);
 	EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 	EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 	EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);

@@ -133,18 +133,31 @@ resource-memory budgets belong to the Engine preparation layer.
 
 ## Object Initialization
 
-`StaticConstructObject` calls virtual `DObject::PostInitProperties` once after the
-complete native constructor and identity/Outer registration, before returning the
-object to its creator or loading graph values. Loaded and duplicated objects also
+`StaticConstructObject` passes fresh or reused storage to the class constructor
+once. The derived constructor can read its class, name, Outer, purpose and
+initial flags. It can create children using the live parent as Outer. Each
+child can complete registration first. The parent itself has no array entry,
+class or name lookup, resolvable key or weak pointer until construction succeeds.
+This keeps incomplete objects out of queries and package notifications.
+See [reflection registration](ReflectionSystem.md#runtime-type-data) for metadata.
+
+After native construction, overwrite restores the prior root flag. Array
+insertion publishes the identity to indexes subject to query scope. Eligible
+top-level assets then join the package export list. The runtime calls virtual
+`DObject::PostInitProperties` once before returning the object to its creator
+or loading graph values. Loaded and duplicated objects also
 receive this hook at allocation; `PostLoad` remains the later graph-completion
 notification. The default hook does nothing. The hook may request GC, but must not execute collection or reenter a host safe
 point. Construction and its failure cleanup finish before the host services GC.
 
-If a native constructor throws, no most-derived object lifetime remains and the
-allocator releases its raw storage. If `PostInitProperties` throws, construction
-has succeeded: mark the registered object hierarchy as garbage and rethrow, then
-let normal GC perform virtual destruction. These failure paths must not share raw
-allocation cleanup. This hook does not register render/physics state or begin play.
+If the native constructor throws, unwind has ended the object lifetime.
+Detach registered children by address before retiring their graphs. Release
+any reserved slot, retire its serial and free raw storage once using its
+original alignment. If `PostInitProperties` throws, mark the registered
+hierarchy as garbage and rethrow. Ordinary handles stop resolving while
+garbage. Compatible same-name reconstruction before physical removal can
+restore resolution with the same serial. After slot release the old handles
+stay invalid. This hook does not register render/physics state or begin play.
 
 ## Lifecycle API
 
@@ -314,7 +327,19 @@ Every selected object is first marked as garbage. GC then advances it through th
 3. Call `FinishDestroy()` exactly once after readiness is reported.
 4. Invoke the private GC-only `DestroyObject()` finalizer.
 
-The private finalizer asserts that Begin, readiness, and Finish have already completed. It does not discover candidates, recurse into children, or synthesize missing callbacks. It removes the object from the Outer and registry indices, invalidates its slot generation, invokes the dynamic destructor, and releases the allocation synchronously. After it returns, no raw access to the object is valid.
+Garbage marking removes visible package exports. The finalizer checks the
+Begin and Finish flags. It never polls readiness again after Finish may have
+released the resources used by that query. The object array detaches the
+indexes and releases the slot before native destruction. A fresh allocation
+uses virtual deletion. Overwritten storage uses virtual destruction followed
+by deallocation with the original alignment, even after repeated replacement
+by a base class.
+
+Named overwrite uses the same Begin and Finish transitions but waits for
+readiness synchronously. It removes any still-live export, detaches the
+indexes and destroys the old object while reserving its slot, serial and
+storage. Children keep their Outer address across successful reconstruction.
+Incremental GC retains its [bounded retry policy](#pending-destruction).
 
 The Outer index is used only to order independently selected candidates so children are physically removed before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
 

@@ -13,6 +13,7 @@
 #include "Misc/Time.h"
 #include "Threading/RunnableThread.h"
 #include "GCReferenceSchema.h"
+#include "ObjectDestruction.h"
 
 namespace Durin
 {
@@ -138,7 +139,6 @@ namespace Durin
 			check(Object);
 			check(GDObjectArray.Contains(Object));
 			check(Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
-			check(Object->IsReadyForFinishDestroy());
 			check(Object->HasAnyInternalFlags(EObjectInternalFlags::FinishDestroyed));
 
 			// A forcibly garbage Outer may still have a reachable child. Removing the
@@ -150,8 +150,6 @@ namespace Durin
 					? Child->GetFName() : MakeUniqueObjectName(Destination, Child->GetClass());
 				require(Child->LowLevelRename(Name, Destination));
 			}
-			if (auto* Package = Cast<DPackage>(Object->GetOuter()); Package && Package->IsAssetPackage())
-				Package->UnregisterTopLevelAsset(Object);
 			GDObjectArray.DeleteObject(Object);
 		}
 
@@ -465,12 +463,7 @@ namespace Durin
 				{
 					DObject* Object = GPendingPurge.front();
 					GPendingPurge.pop_front();
-					if (Object->IsReadyForFinishDestroy())
-					{
-						Object->FinishDestroy();
-						Object->SetInternalFlags(EObjectInternalFlags::FinishDestroyed);
-						GPendingDelete.push_back(Object);
-					}
+					if (Private::TryFinishObjectDestroy(Object)) GPendingDelete.push_back(Object);
 					else GPendingPurge.push_back(Object);
 					bDidWork = true;
 				}
@@ -571,8 +564,7 @@ namespace Durin
 		{
 			DObject* Object = *It;
 			if (Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
-			Object->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
-			Object->BeginDestroy();
+			Private::BeginObjectDestroy(Object);
 		}
 
 		GPendingPurge.assign(DestroyOrder.begin(), DestroyOrder.end());

@@ -10,6 +10,7 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
 #include "FunctionReflectionTestTypes.h"
+#include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 
 #include <gtest/gtest.h>
@@ -183,6 +184,43 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitFailureKeepsIdentityUntilPhy
 	}
 }
 
+TEST(FCoreDObjectReflectionRegressionTests, FailedAssetRetryReleasesTheRetainedNameAndSlot)
+{
+	using EFailure = DPostInitProbe::EFailure;
+	const std::array Mounts{FMountPoint{
+		.VirtualRoot = "/Retry/", .Owner = EMountOwner::Test, .Root = std::filesystem::current_path()}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Retry/Assets", Path));
+	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+	ASSERT_TRUE(Package);
+	const FName Name("Resource");
+	auto Create = [&] { return NewObject<DPostInitProbe>(Package.Get(), Name); };
+	const FObjectKey Original(Create());
+	ASSERT_EQ(Package->FindTopLevelAsset(Name), Original.ResolveObjectPtr());
+
+	DPostInitProbe::NextFailure = EFailure::PostInit;
+	EXPECT_THROW(Create(), EFailure);
+	EXPECT_TRUE(Package->GetTopLevelAssets().empty());
+	EXPECT_FALSE(GDObjectArray.IsObjectNameAvailable(Package.Get(), Name));
+	EXPECT_EQ(Original.ResolveObjectPtr(), nullptr);
+	ASSERT_NE(GDObjectArray.Resolve(Original), nullptr);
+
+	DPostInitProbe::NextFailure = EFailure::Native;
+	EXPECT_THROW(Create(), EFailure);
+	EXPECT_TRUE(Package->GetTopLevelAssets().empty());
+	EXPECT_TRUE(GDObjectArray.IsObjectNameAvailable(Package.Get(), Name));
+	EXPECT_EQ(GDObjectArray.Resolve(Original), nullptr);
+	auto* Retry = Create();
+	EXPECT_EQ(GDObjectArray.Resolve(Original), nullptr);
+	EXPECT_EQ(Package->FindTopLevelAsset(Name), Retry);
+	EXPECT_EQ(Package->GetTopLevelAssets().size(), 1u);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_TRUE(Package->GetTopLevelAssets().empty());
+	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Package.Get(), EObjectQueryScope::IncludeUnpublished, true).empty());
+}
+
 TEST(FCoreDObjectReflectionRegressionTests, FieldClassInheritanceIncludesEveryAncestor)
 {
 	const auto* Numeric = FNumericProperty::StaticClass();
@@ -269,6 +307,14 @@ TEST(FCoreDObjectReflectionRegressionTests, OverAlignedStorageSurvivesRepeatedBa
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	EXPECT_EQ(DAlignedAllocationTarget::Deallocated, Deallocated);
+
+	// A fresh occupant of the released slot must use its virtual deleting destructor.
+	auto* Fresh = NewObject<DAlignedAllocationTarget>(Outer.Get(), "Aligned");
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
+	MarkAsGarbage(Fresh);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed + 2);
+	EXPECT_EQ(DAlignedAllocationTarget::Deallocated, Deallocated + 1);
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocationAndVirtualDeletion)

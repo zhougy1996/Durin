@@ -3,6 +3,7 @@
 #include "DObject/Class.h"
 #include "DObject/Object.h"
 #include "DObject/Package.h"
+#include "ObjectDestruction.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -99,30 +100,36 @@ namespace Durin
 		return SlotIndex;
 	}
 
-	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> void
+	auto FDObjectArray::DetachForOverwrite(DObject* Object) -> uint32
+	{
+		const uint32 Index = DetachFromSlot(Object);
+		// Repeated replacement by a base class must retain the first allocation's alignment.
+		auto& Alignment = Slots[Index].OriginalAllocationAlignment;
+		if (!Alignment) Alignment = Object->GetClass()->GetMinAlignment();
+		return Index;
+	}
+
+	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> size_t
 	{
 		auto& Slot = Slots[SlotIndex];
-		Slot.OriginalAllocationAlignment = 0;
+		check(!Slot.Object);
 		++Slot.ObjectSerialNumber;
 		if (Slot.ObjectSerialNumber == 0) Slot.ObjectSerialNumber = 1;
 		FreeSlots.push_back(SlotIndex);
+		return std::exchange(Slot.OriginalAllocationAlignment, 0);
 	}
 
 	auto FDObjectArray::DeleteObject(DObject* Object) -> void
 	{
 		check(!OuterToObjects.contains(Object));
-		const auto Index = DetachFromSlot(Object);
-		const size_t Alignment = Slots[Index].OriginalAllocationAlignment;
-		ReleaseSlot(Index);
+		const size_t Alignment = ReleaseSlot(DetachFromSlot(Object));
 		if (!Alignment)
 		{
 			delete Object;
 			return;
 		}
-		// An overwrite can replace an over-aligned subclass with its base.
 		Object->~DObject();
-		if (Alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) ::operator delete(Object, std::align_val_t(Alignment));
-		else ::operator delete(Object);
+		Private::FreeObjectStorage(Object, Alignment);
 	}
 
 	auto FDObjectArray::Contains(const DObject* Object) const -> bool

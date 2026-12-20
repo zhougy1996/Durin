@@ -87,7 +87,8 @@ namespace Durin
 		std::vector<FReconstruction> Reconstructing;
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
-		auto ReleaseSlot(uint32 Index) -> void;
+		auto DetachForOverwrite(DObject* Object) -> uint32;
+		auto ReleaseSlot(uint32 Index) -> size_t;
 		auto RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
 			uint32 FObjectSlot::* Index, FObjectSlot& Slot) -> void;
 		std::vector<FObjectSlot> Slots;

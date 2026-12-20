@@ -9,10 +9,12 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 2 complete. Stage 3 is next. [Stage 1](#stage-1-results)
+Stages 0 through 3 complete. Stage 4 is next. [Stage 1](#stage-1-results)
 eliminated the six surviving allocations. [Stage 2](#stage-2-results)
 kept the existing hierarchy and separated identity initialization from
 registration without changing class layout, registration timing or slot reuse.
+[Stage 3](#stage-3-results) retained post-construction registration and
+consolidated destruction transitions and storage release.
 This work can ship independently of [World and PIE](WorldSceneAndPIELifecycle.md).
 Use PIE for integration and leave scene retirement to its owner.
 
@@ -137,21 +139,21 @@ Requires Stage 1 and its passing lifetime tests.
 
 Requires Stage 2. Default to publication after successful native construction.
 
-- [ ] Compare the Stage 0 visibility matrix with UE. If no consumer needs
+- [x] Compare the Stage 0 visibility matrix with UE. If no consumer needs
   earlier lookup, retain the existing order, document why and close this
   decision without adding a second registration path.
-- [ ] Only move registration earlier for a demonstrated constructor use
+- [x] Only move registration earlier for a demonstrated constructor use
   that removes more special handling than it creates. First prove safe
   access during partial construction, nested creation, recursive same-name
   rejection, exception rollback and GC exclusion. Keep package callbacks
   and virtual calls away from incomplete objects. Reject a design requiring
   a shadow registry, duplicate publication or widespread readiness checks.
-- [ ] Audit slot detach, reuse and release alongside ordinary GC. Remove
+- [x] Audit slot detach, reuse and release alongside ordinary GC. Remove
   duplicate cleanup only when the same owner has the same live state.
   Preserve asynchronous readiness, existing safe points and the ordering
   of `BeginDestroy`, `FinishDestroy` and native destruction. Do not add
   blocking waits to normal GC.
-- [ ] Exit with one documented registration boundary per supported path,
+- [x] Exit with one documented registration boundary per supported path,
   tested rollback and no stale lookup entries, orphaned exports, double
   removal or resolution through a serial retired by slot release.
 
@@ -416,3 +418,35 @@ base would move fields without eliminating any initialization on either path.
   literal package suffixes, function lookup and reflected root layout.
   Existing coverage passed for deferred names, CDOs, default subobjects,
   rename, reparenting, export admission and over-aligned virtual deletion.
+
+## Stage 3 results
+
+Retain [registration after native construction](../Runtime/ObjectSystem/GarbageCollection.md#object-initialization)
+and the [metadata boundaries](../Runtime/ObjectSystem/ReflectionSystem.md#runtime-type-data).
+UE 5.8 allocates an index and hashes the object in `UObjectBase::AddObject`
+before invoking the class constructor. The Stage 0 callers only need local
+identity and nested creation. Earlier lookup would expose unfinished objects
+and require rollback of their own indexes on native exceptions. No caller
+justified that change.
+
+UE's overwrite waits for readiness, while its GC retries deferred objects
+and releases indices before native destruction. Durin now shares the Begin
+and ready-to-Finish transitions while keeping the two scheduling policies
+separate. [GC](../Runtime/ObjectSystem/GarbageCollection.md#sweep-and-destruction)
+no longer polls after Finish or removes exports a second time at deletion.
+The array owns original alignment across overwrites and clears it on slot
+release. Failed construction and final deletion of overwritten storage share
+raw deallocation. Ordinary virtual deletion and live post-init rollback stay
+distinct.
+
+On `9989ccbf0` plus the Stage 3 diff, `Win64-Debug-DurinEditor` passed
+`CoreObjectTests`, `CoreObjectReplacementTests`, `CoreTransactionContractTests`,
+`PackageLinkerContractTests`, `PackagePersistenceTests`, `WorldTests`,
+`AssetCompilingManagerTests`, `TextureTests`, `EditorHostToolTests`,
+`SandboxGameplayTests` and `RoadGraphContractTests` together. Coverage includes
+bounded retries, exact readiness counts, export removal and virtual deletion
+after slot recycling. The final test-only addition exercised post-init failure,
+native retry failure and successful reuse in one asset package. The full
+`CoreObjectTests` target passed again. Logs are in `Build/Construction3/tests.log`
+and `Build/Construction3/core.log`. Stage 4 still owns final matched workload
+measurements, the full Editor build and Game validation.

@@ -4,7 +4,7 @@ Summary: Define runtime type identity, registration, class defaults, enum metada
 
 Modules: CoreDObject
 
-Last reviewed: 2026-10-21
+Last reviewed: 2026-12-20
 
 ## Overview
 
@@ -36,6 +36,14 @@ provide general archetype chains. Serialization compatibility uses the explicit
 alias and deprecated-field contracts rather than an automatic schema migration.
 
 ## Runtime Type Data
+
+`DObject` is the native and reflected root with no reflected superclass.
+Generated class constructors forward the resolved `FObjectInitializer` for
+[managed construction](GarbageCollection.md#object-initialization).
+Flag-only static metadata acquires its class and name in `DeferredRegister`
+before array insertion. C++ package attachment can follow through indexed
+reparenting. `DFunction` metadata receives its owner and name at construction
+and registers after its parameter fields have been built.
 
 `DurinCodeGen::ConstructDClass(...)` consumes `FClassParams` with the class
 resolver, qualified and short names, presentation and default-object names,
@@ -118,7 +126,7 @@ class-mismatched nodes, and provides graph-relative hard-reference identity.
 Object fields use only this most-derived class-default graph as their baseline.
 
 `EObjectConstructionPurpose` distinguishes runtime, asset-load, duplication,
-class-default, and default-subobject construction. Constructors use it to retain
+class-default, default-subobject and generated construction. Constructors use it to retain
 authored values while skipping runtime publication or activation. Broad object
 queries must explicitly choose `EObjectQueryScope::LiveOnly` or
 `IncludeTemplates`; asset, world, editor, and loaded-instance queries use the
