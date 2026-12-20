@@ -22,7 +22,7 @@ namespace Durin
 		COREDOBJECT_API explicit FObjectKey(const DObject* Object);
 		auto IsNull() const -> bool { return ObjectIndex == std::numeric_limits<uint32>::max(); }
 		COREDOBJECT_API auto ResolveObjectPtr() const -> DObject*;
-		// In-memory transaction snapshots only; never a persistent identity format.
+		// Process-local snapshots and duplication only. Never persist a key.
 		COREDOBJECT_API auto SerializeForSnapshot(FArchive& Archive) -> void;
 		auto GetHash() const noexcept -> size_t
 		{

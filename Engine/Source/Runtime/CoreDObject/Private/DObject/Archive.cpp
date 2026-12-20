@@ -12,6 +12,7 @@
 #include "DObject/DefaultDeltaPlan.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectGraphReplacement.h"
+#include "DObject/SoftObjectPtr.h"
 #include "DObject/TransactionObjectReference.h"
 #include "GCReferenceSchema.h"
 
@@ -1991,17 +1992,38 @@ namespace Durin
 		return Message;
 	}
 
-	static auto DuplicateRoots(const FObjectDuplicationParameters& Parameters, std::span<DObject* const> AdditionalRoots) -> std::expected<DObject*, FObjectGraphError>
+	auto FDuplicatePostLoad::Dispatch(bool bAtomic) -> bool
+	{
+		// Constructors can register a component before another actor is even discovered.
+		// Complete all children at each depth before any of their owners.
+		for (const auto& Layer : ByDepth | std::views::reverse)
+			for (const auto& [Root, Object] : Layer)
+			{
+				if (Root.ResolveObjectPtr())
+				{
+					if (auto* Copy = Object.ResolveObjectPtr()) Copy->PostLoad();
+				}
+				if (Root.ResolveObjectPtr()) continue;
+				if (bAtomic) return false;
+				if (Object == Root) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Root));
+			}
+		return true;
+	}
+
+	auto FDuplicatePostLoad::Run() -> void
+	{
+		auto Pending = std::exchange(*this, {});
+		Pending.Dispatch(false);
+	}
+
+	auto DuplicateObjectGroup(const FObjectDuplicationParameters& Parameters,
+		std::span<DObject* const> AdditionalRoots, FDuplicatePostLoad* Deferred) -> std::expected<DObject*, FObjectGraphError>
 	{
 		auto* RootObject = const_cast<DObject*>(Parameters.SourceObject);
 		if (!RootObject)
-		{
 			return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
-		}
 		if (RootObject->IsTemplateObject())
-		{
 			return ObjectGraphFailure({.Code = EObjectGraphError::TemplateRoot, .ObjectName = RootObject->GetObjectPath()});
-		}
 
 		if (!Parameters.DestOuter && (RootObject->GetClass() != DPackage::StaticClass() || Parameters.DestName.IsNone()))
 			return ObjectGraphFailure({.Code = EObjectGraphError::OuterIdentity, .ObjectName = RootObject->GetObjectPath()});
@@ -2011,269 +2033,257 @@ namespace Durin
 			&& GDObjectArray.IsObjectNameAvailable(Parameters.DestOuter, RootObject->GetFName()))
 			RootName = RootObject->GetFName();
 
-		// One-based stream IDs index the same parent-first order used for construction and replay.
 		struct FDuplicateEntry
 		{
 			DObject* Source;
-			size_t OuterId; // Zero starts a root tree.
-			DObject* Copy = nullptr;
+			DObject* Copy;
+			size_t RootIndex;
+			size_t Depth;
+			size_t End = 0;
 		};
-		std::vector<FDuplicateEntry> Entries;
-		std::unordered_map<DObject*, uint64> SourceIds;
-		auto GatherInnerTree = [&](auto&& Self, DObject* Object, size_t OuterId) -> void {
-			const size_t Id = Entries.size() + 1;
-			if (!SourceIds.emplace(Object, Id).second) return;
-			Entries.push_back({Object, OuterId});
-			for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly))
-				if (!Inner->HasAnyObjectFlags(EObjectFlags::Transient)) Self(Self, Inner, Id);
-		};
-		GatherInnerTree(GatherInnerTree, RootObject, 0);
-		for (auto* Sibling : AdditionalRoots)
-		{
-			if (!Sibling || Sibling->GetOuter() != RootObject->GetOuter() || Sibling->IsTemplateObject()
-				|| Sibling->HasAnyObjectFlags(EObjectFlags::Transient) || SourceIds.contains(Sibling))
-				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
-			GatherInnerTree(GatherInnerTree, Sibling, 0);
-		}
-
-		std::unordered_set<DObject*> ClaimedConstructedInners;
-		std::vector<FObjectKey> RootKeys;
-		RootKeys.reserve(1 + AdditionalRoots.size());
-		auto DiscardDuplicates = [&]() {
-			for (const auto& Key : RootKeys) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Key));
-		};
-		for (auto& [Source, OuterId, Duplicate] : Entries)
-		{
-			const bool IsRoot = OuterId == 0;
-			DObject* DuplicateOuter = IsRoot ? Parameters.DestOuter : Entries[OuterId - 1].Copy;
-			if (!IsRoot && Source->GetOuter() != Entries[OuterId - 1].Source)
-			{
-				DiscardDuplicates();
-				return ObjectGraphFailure({.Code = EObjectGraphError::OuterIdentity, .ObjectName = Source->GetObjectPath()});
-			}
-
-			if (!IsRoot)
-			{
-				// Reuse matching components created by the actor constructor.
-				auto* Existing = GDObjectArray.FindObjectWithOuter(DuplicateOuter, Source->GetFName(), EObjectQueryScope::LiveOnly);
-				if (Existing && Existing->GetClass() == Source->GetClass() && ClaimedConstructedInners.insert(Existing).second)
-					Duplicate = Existing;
-			}
-
-			if (!Duplicate)
-			{
-				DClass* Class = Source->GetClass();
-				if (!Class || !Class->ClassConstructor)
-				{
-					DiscardDuplicates();
-					return ObjectGraphFailure({.Code = EObjectGraphError::MissingClass, .ObjectName = Source->GetObjectPath()});
-				}
-				FStaticConstructObjectParameters Params;
-				Params.Class = Class;
-				Params.Outer = DuplicateOuter;
-				Params.Name = Source == RootObject ? RootName : Source->GetFName();
-				Params.Size = Class->GetStructureSize();
-				if (Source == RootObject) Params.Flags = Parameters.ApplyFlags;
-				Params.Purpose = EObjectConstructionPurpose::Duplication;
-				Duplicate = StaticConstructObject(Params);
-				if (!Duplicate)
-				{
-					DiscardDuplicates();
-					return ObjectGraphFailure({.Code = EObjectGraphError::Construction, .ObjectName = Source->GetObjectPath()});
-				}
-				DObjectForceRegistration(Duplicate);
-			}
-			if (IsRoot) RootKeys.emplace_back(Duplicate);
-		}
-
-		std::vector<DObject*> ExternalReferences;
 
 		class FDuplicateWriter final : public FObjectMemoryWriter
 		{
 		public:
-			FDuplicateWriter(FByteBuffer& Bytes,
-				const std::unordered_map<DObject*, uint64>& InSourceIds,
-				std::vector<DObject*>& InExternalReferences, EDuplicateMode Mode)
-				: FObjectMemoryWriter(Bytes, EArchivePurpose::Duplicate)
-				, Ids(InSourceIds)
-				, Externals(InExternalReferences)
+			FDuplicateWriter(FByteBuffer& Bytes, const FObjectDuplicationParameters& InParams)
+				: FObjectMemoryWriter(Bytes, EArchivePurpose::Duplicate), Params(InParams)
 			{
-				SetDuplicateMode(Mode);
+				SetDuplicateMode(Params.DuplicateMode);
 				EnableCapabilities(EArchiveCapability::ObjectReferences);
 			}
 
-			auto SerializeObjectReference(DObject*& Object) -> void override
+			~FDuplicateWriter() override
 			{
-				if (!Object)
-				{
-					uint8 Kind = static_cast<uint8>(EArchiveObjectReferenceKind::Null);
-					*this << Kind;
-					return;
-				}
-				if (const auto It = Ids.find(Object); It != Ids.end())
-				{
-					uint8 Kind = static_cast<uint8>(EArchiveObjectReferenceKind::Internal);
-					uint64 Id = It->second;
-					*this << Kind << Id;
-					return;
-				}
-				uint8 Kind = static_cast<uint8>(EArchiveObjectReferenceKind::External);
-				Externals.push_back(Object);
-				uint64 Id = Externals.size();
-				*this << Kind << Id;
+				for (const auto& Key : Roots) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Key));
 			}
-			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
+
+			const FObjectDuplicationParameters& Params;
+			std::vector<FDuplicateEntry> Entries;
+			std::vector<FObjectKey> Roots;
+			std::unordered_map<DObject*, size_t> Ids;
+			FObjectGraphError Error;
+
+			auto Add(DObject* Source, DObject* Outer, FName Name, size_t RootIndex, size_t Depth, DObject* Copy = nullptr) -> size_t
 			{
-				const auto It = Ids.find(Value.Get());
-				uint64 Id = It == Ids.end() ? 0 : It->second;
-				*this << Id;
+				const bool bRoot = Depth == 0;
+				if (!Copy)
+				{
+					auto* Class = Source->GetClass();
+					if (!Class || !Class->ClassConstructor)
+						return Reject(Source, EObjectGraphError::MissingClass);
+					FStaticConstructObjectParameters Construction;
+					Construction.Class = Class;
+					Construction.Outer = Outer;
+					Construction.Name = Name;
+					Construction.Size = Class->GetStructureSize();
+					if (bRoot) Construction.Flags = Params.ApplyFlags;
+					Construction.Purpose = EObjectConstructionPurpose::Duplication;
+					Copy = StaticConstructObject(Construction);
+					if (!Copy) return Reject(Source, EObjectGraphError::Construction);
+					DObjectForceRegistration(Copy);
+				}
+				if (bRoot) Roots.emplace_back(Copy);
+				const auto Id = Entries.size() + 1;
+				Ids.insert_or_assign(Source, Id);
+				Entries.push_back({Source, Copy, RootIndex, Depth});
+
+				// Only visit children the destination constructor actually created.
+				for (auto* Default : GDObjectArray.GetObjectsWithOuter(Copy, EObjectQueryScope::LiveOnly))
+				{
+					auto* Child = GDObjectArray.FindObjectWithOuter(Source, Default->GetFName(), EObjectQueryScope::LiveOnly);
+					if (!Child || Child->HasAnyObjectFlags(EObjectFlags::Transient)) continue;
+					if (Child->GetClass() != Default->GetClass())
+						return Reject(Child, EObjectGraphError::Construction);
+					if (!Add(Child, Copy, Child->GetFName(), RootIndex, Depth + 1, Default)) return 0;
+				}
+				return Id;
 			}
+
+			auto SerializeObjectReference(DObject*& Object) -> void override { Write(Object, false); }
+			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override { Write(Value.Get(), true); }
+
 		private:
-			const std::unordered_map<DObject*, uint64>& Ids;
-			std::vector<DObject*>& Externals;
+			auto Reject(DObject* Object, EObjectGraphError Code) -> size_t
+			{
+				Error = {.Code = Code, .ObjectName = Object->GetObjectPath()};
+				Fail(EArchiveFailureCode::InvalidObjectReference, "Cannot construct duplicate.");
+				return 0;
+			}
+
+			auto Discover(DObject* Object, bool& bForeignWorld) -> size_t
+			{
+				if (!Object) return 0;
+				if (const auto It = Ids.find(Object); It != Ids.end()) return It->second;
+				const auto Parent = Discover(Object->GetOuter(), bForeignWorld);
+				if (!Parent)
+				{
+					if (GetDuplicateMode() == EDuplicateMode::PIE && Object->IsMapAsset())
+					{
+						// Cell instances can share generated assets owned by their PIE host.
+						const auto* Package = Object->GetPackage();
+						bForeignWorld = !Package || !Package->IsPlayInEditor()
+							|| !Params.DestOuter || Package != Params.DestOuter->GetPackage();
+					}
+					return 0;
+				}
+				// Constructing a missing Outer can also register this child.
+				if (const auto It = Ids.find(Object); It != Ids.end()) return It->second;
+				return Add(Object, Entries[Parent - 1].Copy, Object->GetFName(),
+					Entries[Parent - 1].RootIndex, Entries[Parent - 1].Depth + 1);
+			}
+
+			auto Write(DObject* Object, bool bWeak) -> void
+			{
+				if (IsError()) return;
+				bool bForeignWorld = false;
+				Discover(Object, bForeignWorld);
+				if (bForeignWorld)
+				{
+					if (!bWeak) return Fail(EArchiveFailureCode::InvalidObjectReference,
+						"Hard reference escapes the PIE graph to " + Object->GetObjectPath());
+					Object = nullptr;
+				}
+				// Like UE's source pointer, this identity is local to the in-memory copy.
+				FObjectKey(Object).SerializeForSnapshot(*this);
+			}
 		};
 
 		class FDuplicateReader final : public FObjectMemoryReader
 		{
 		public:
-			FDuplicateReader(const FByteBuffer& Bytes,
-				const std::vector<FDuplicateEntry>& InEntries,
-				const std::vector<DObject*>& InExternalReferences, EDuplicateMode Mode)
-				: FObjectMemoryReader(Bytes, EArchivePurpose::Duplicate)
-				, Entries(InEntries)
-				, Externals(InExternalReferences)
+			FDuplicateReader(const FByteBuffer& Bytes, const FDuplicateWriter& InWriter)
+				: FObjectMemoryReader(Bytes, EArchivePurpose::Duplicate), Writer(InWriter)
 			{
-				SetDuplicateMode(Mode);
+				SetDuplicateMode(Writer.GetDuplicateMode());
 				EnableCapabilities(EArchiveCapability::ObjectReferences);
 			}
+
+			uint64 End = 0;
+			auto GetRemainingPayloadBytes() const -> uint64 override { return End - Tell(); }
+
 			auto SerializeObjectReference(DObject*& Object) -> void override
 			{
-				uint8 Kind = 0;
-				*this << Kind;
+				FObjectKey Key;
+				Key.SerializeForSnapshot(*this);
 				if (IsError()) return;
-				if (Kind == static_cast<uint8>(EArchiveObjectReferenceKind::Null))
-				{
-					Object = nullptr;
-					return;
-				}
-				uint64 Id = 0;
-				*this << Id;
-				if (IsError()) return;
-				if (Kind == static_cast<uint8>(EArchiveObjectReferenceKind::Internal)
-					&& Id > 0 && Id <= Entries.size())
-				{
-					Object = Entries[static_cast<size_t>(Id - 1)].Copy;
-					return;
-				}
-				if (Kind == static_cast<uint8>(EArchiveObjectReferenceKind::External)
-					&& Id > 0 && Id <= Externals.size())
-				{
-					Object = Externals[static_cast<size_t>(Id - 1)];
-					return;
-				}
-				Fail(EArchiveFailureCode::InvalidObjectReference,
-					"Duplicate stream contains an invalid reference token.");
+				Object = Key.ResolveObjectPtr();
+				if (!Object && !Key.IsNull())
+					return Fail(EArchiveFailureCode::InvalidObjectReference, "Invalid duplicate source identity.");
+				if (auto* Copy = FindCopy(Object)) Object = Copy;
 			}
-			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
+			auto SerializeSoftObjectValue(FSoftObjectPath& Path) -> void override
 			{
-				uint64 Id = 0;
-				*this << Id;
-				if (IsError()) return;
-				if (Id > Entries.size())
+				FObjectMemoryReader::SerializeSoftObjectValue(Path);
+				if (IsError() || !Path.IsValid()) return;
+				if (auto* Copy = FindCopy(FSoftObjectPtr(Path).Get()))
 				{
-					Fail(EArchiveFailureCode::InvalidObjectReference, "Duplicate stream contains an invalid weak reference token.");
-					return;
+					FSoftObjectPtr Target;
+					if (Target.TrySetObject(Copy)) Path = Target.ToSoftObjectPath();
 				}
-				Value.SetObject(Id == 0 ? nullptr : Entries[static_cast<size_t>(Id - 1)].Copy);
 			}
 		private:
-			const std::vector<FDuplicateEntry>& Entries;
-			const std::vector<DObject*>& Externals;
+			auto FindCopy(DObject* Source) const -> DObject*
+			{
+				if (!Source) return nullptr;
+				const auto It = Writer.Ids.find(Source);
+				return It == Writer.Ids.end() ? nullptr : Writer.Entries[It->second - 1].Copy;
+			}
+			const FDuplicateWriter& Writer;
 		};
 
-		// Each payload is consumed before the next write. Keep capacity local to this duplication.
 		FByteBuffer Bytes;
-		for (const auto& [Source, OuterId, Copy] : Entries)
+		FDuplicateWriter Writer(Bytes, Parameters);
+		auto& Entries = Writer.Entries;
+		auto& RootKeys = Writer.Roots;
+		RootKeys.reserve(1 + AdditionalRoots.size());
+		Writer.Ids.emplace(RootObject, 0);
+		for (auto* Sibling : AdditionalRoots)
 		{
-			Bytes.clear();
-			ExternalReferences.clear();
-			FDuplicateWriter Writer(Bytes, SourceIds, ExternalReferences, Parameters.DuplicateMode);
+			if (!Sibling || Sibling->GetOuter() != RootObject->GetOuter() || Sibling->IsTemplateObject()
+				|| Sibling->HasAnyObjectFlags(EObjectFlags::Transient) || !Writer.Ids.emplace(Sibling, 0).second)
+				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
+		}
+
+		for (size_t I = 0; I <= AdditionalRoots.size(); ++I)
+		{
+			auto* Source = I ? AdditionalRoots[I - 1] : RootObject;
+			FName Name = I ? Source->GetFName() : RootName;
+			if (I && Source->GetOuter() == Parameters.DestOuter)
+				Name = MakeUniqueObjectName(Parameters.DestOuter, Source->GetClass(), Name);
+			if (!Name.IsNone() && Parameters.DestOuter && GDObjectArray.FindObjectWithOuter(Parameters.DestOuter, Name, EObjectQueryScope::LiveOnly))
+				return ObjectGraphFailure({.Code = EObjectGraphError::Construction, .ObjectName = Source->GetObjectPath()});
+			if (!Writer.Add(Source, Parameters.DestOuter, Name, I, 0))
+				return ObjectGraphFailure(std::move(Writer.Error));
+		}
+
+		// Entries is also the queue. Serialization may grow it and invalidate references.
+		for (size_t I = 0; I < Entries.size(); ++I)
+		{
+			auto* Source = Entries[I].Source;
 			{
-				auto ObjectScope = Writer.EnterObject(*Source);
+				auto Scope = Writer.EnterObject(*Source);
 				Source->Serialize(Writer);
 			}
 			if (Writer.IsError())
 			{
-				DiscardDuplicates();
+				if (Writer.Error.Code != EObjectGraphError::None) return ObjectGraphFailure(std::move(Writer.Error));
 				return ObjectGraphFailure({.Code = EObjectGraphError::PropertyWrite, .ObjectName = Source->GetObjectPath()}, &Writer);
 			}
-			FDuplicateReader Reader(Bytes, Entries, ExternalReferences, Parameters.DuplicateMode);
+			Entries[I].End = Bytes.size();
+		}
+
+		FDuplicateReader Reader(Bytes, Writer);
+		for (const auto& Entry : Entries)
+		{
+			const auto Start = Reader.Tell();
+			Reader.End = Entry.End;
 			{
-				auto ObjectScope = Reader.EnterObject(*Copy);
-				Copy->Serialize(Reader);
+				auto Scope = Reader.EnterObject(*Entry.Copy);
+				Entry.Copy->Serialize(Reader);
 			}
 			if (Reader.IsError() || Reader.GetRemainingPayloadBytes() != 0)
-			{
-				DiscardDuplicates();
-				return ObjectGraphFailure({.Code = EObjectGraphError::PropertyRead, .ObjectName = Source->GetObjectPath(),
-					.ActualBytes = Bytes.size(), .RemainingBytes = Reader.GetRemainingPayloadBytes()}, &Reader);
-			}
+				return ObjectGraphFailure({.Code = EObjectGraphError::PropertyRead, .ObjectName = Entry.Source->GetObjectPath(),
+					.ActualBytes = Entry.End - Start, .RemainingBytes = Reader.GetRemainingPayloadBytes()}, &Reader);
 		}
 
-		for (const auto& [Source, OuterId, Copy] : Entries)
+		for (const auto& Entry : Entries)
 		{
 			FAuthoredOverrideDiagnostic LedgerDiagnostic;
-			if (!FOverridableManager::CopyOverriddenProperties(*Copy, *Source, &LedgerDiagnostic, Parameters.DuplicateMode))
-			{
-				DiscardDuplicates();
-				return ObjectGraphFailure({.Code = EObjectGraphError::AuthoredOverrides, .ObjectName = Source->GetObjectPath(),
+			if (!FOverridableManager::CopyOverriddenProperties(*Entry.Copy, *Entry.Source, &LedgerDiagnostic, Parameters.DuplicateMode))
+				return ObjectGraphFailure({.Code = EObjectGraphError::AuthoredOverrides, .ObjectName = Entry.Source->GetObjectPath(),
 					.OverrideCause = LedgerDiagnostic});
-			}
 		}
 
-		for (const auto& [Source, OuterId, Copy] : Entries)
+		FDuplicatePostLoad Pending;
+		if (Deferred) Pending.KeepAlive.reserve(Entries.size());
+		for (const auto& Entry : Entries)
 		{
-			if (const auto Validated = Copy->ValidateLoadedObjectGraph({}); !Validated)
-			{
-				DiscardDuplicates();
-				return ObjectGraphFailure({.Code = EObjectGraphError::Validation, .ObjectName = Source->GetObjectPath(),
+			if (const auto Validated = Entry.Copy->ValidateLoadedObjectGraph({}); !Validated)
+				return ObjectGraphFailure({.Code = EObjectGraphError::Validation, .ObjectName = Entry.Source->GetObjectPath(),
 					.Cause = Validated.error()});
-			}
+			if (Parameters.bSkipPostLoad && !Deferred) continue;
+
+			if (Pending.ByDepth.size() <= Entry.Depth) Pending.ByDepth.resize(Entry.Depth + 1);
+			const FObjectKey Key(Entry.Copy);
+			Pending.ByDepth[Entry.Depth].push_back({RootKeys[Entry.RootIndex], Key});
+			if (Deferred) Pending.KeepAlive.emplace_back(Key);
 		}
-		if (!Parameters.bSkipPostLoad)
-		{
-			// Each root's inner tree is contiguous in Entries. Validate the active
-			// root before dispatch in case another root's callback retired it.
-			size_t ActiveRoot = RootKeys.size() - 1;
-			for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
-			{
-				const auto& Key = RootKeys[ActiveRoot];
-				if (Key.ResolveObjectPtr()) It->Copy->PostLoad();
-				if (!Key.ResolveObjectPtr())
-				{
-					DiscardDuplicates();
-					return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Duplicate root retired during PostLoad."});
-				}
-				if (ActiveRoot && It->OuterId == 0) --ActiveRoot;
-			}
-			if (std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); }))
-			{
-				DiscardDuplicates();
-				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Sibling root retired during PostLoad."});
-			}
-		}
+		if (Deferred) *Deferred = std::move(Pending);
+		else if (!Pending.Dispatch(true) || std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); }))
+			return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Duplicate root retired during PostLoad."});
 		if (Parameters.CreatedObjects)
 		{
 			Parameters.CreatedObjects->reserve(Parameters.CreatedObjects->size() + Entries.size());
 			for (const auto& Entry : Entries)
 				Parameters.CreatedObjects->insert_or_assign(Entry.Source, Entry.Copy);
 		}
+		RootKeys.clear(); // Transfer ownership only after successful publication.
 		return Entries.front().Copy;
 	}
 
 	auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>
 	{
-		return DuplicateRoots(Parameters, {});
+		return DuplicateObjectGroup(Parameters, {});
 	}
 
 	auto DuplicateObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
@@ -2281,7 +2291,7 @@ namespace Durin
 	{
 		Copies.clear();
 		if (Roots.empty()) return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
-		return DuplicateRoots({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies, .DuplicateMode = Mode}, Roots.subspan(1));
+		return DuplicateObjectGroup({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies, .DuplicateMode = Mode}, Roots.subspan(1));
 	}
 
 	auto DuplicateObject(const DObject* SourceObject, DObject* NewOuter,

@@ -1145,9 +1145,13 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			Durin::FName Label;
 		};
 
+		inline static int ConstructionCount = 0;
+		bool bOmitNativeReference = false;
+
 		explicit DLifecycleReferenceOwnerForTest(const Durin::FObjectInitializer& ObjectInitializer = Durin::FObjectInitializer::Get())
 			: DObject(ObjectInitializer)
 		{
+			++ConstructionCount;
 		}
 
 		static void __DefaultConstructor(const Durin::FObjectInitializer& X)
@@ -1485,6 +1489,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					for (int32& Value : NativeValues) Ar << Value;
 				}
 			}
+			if (!bOmitNativeReference)
 			{
 				auto Field = Durin::EnterArchiveField(Ar, {DeclaringType, Durin::FName("SerializedNativeReference"),
 					Durin::FArchiveLogicalTypeDescriptor::Object(Durin::DObject::StaticClass()->GetQualifiedName())});
@@ -1498,6 +1503,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		auto PostLoad() -> void override
 		{
 			++PostLoadCallCount;
+			PostLoadOrder = ++NextPostLoadOrder;
 		}
 
 		int32 Value = 0;
@@ -1526,6 +1532,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DObject* SerializedNativeReference = nullptr;
 		std::vector<Durin::EArchivePurpose> SerializePurposes;
 		Durin::EDuplicateMode LastDuplicateMode = Durin::EDuplicateMode::Normal;
+		inline static uint64 NextPostLoadOrder = 0;
+		uint64 PostLoadOrder = 0;
 		int32 PostLoadCallCount = 0;
 	};
 
@@ -2710,6 +2718,30 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
 	}
 
+	TEST(FCoreDObjectReflectionTests, DuplicateReusesSameNamedDefaultsUnderEachMappedParent)
+	{
+		using namespace Durin;
+		auto* Root = NewObject<DLifecycleReferenceOwnerForTest>();
+		auto* First = NewObject<DDefaultGraphOwnerForTest>(Root, "First");
+		auto* Second = NewObject<DDefaultGraphOwnerForTest>(Root, "Second");
+		Root->ObjectPtrReferences = {First, Second};
+
+		const auto Before = DLifecycleTestObject::DestructorCount;
+		std::unordered_map<DObject*, DObject*> Copies;
+		const auto Copy = DuplicateObject(Root, GetTransientPackage(), FName("NestedDefaults"), &Copies);
+		ASSERT_TRUE(Copy.has_value()) << ToString(Copy.error());
+		EXPECT_EQ(DLifecycleTestObject::DestructorCount, Before);
+		for (auto* Parent : {First, Second})
+		{
+			auto* Child = Copies.at(Parent->Child.Get());
+			EXPECT_EQ(Child->GetOuter(), Copies.at(Parent));
+			EXPECT_EQ(Child, static_cast<DDefaultGraphOwnerForTest*>(Copies.at(Parent))->Child.Get());
+		}
+		MarkObjectHierarchyAsGarbage(*Copy);
+		MarkObjectHierarchyAsGarbage(Root);
+		CollectGarbage(EObjectFlags::Standalone);
+	}
+
 	TEST(FCoreDObjectReflectionTests, DefaultObjectGraphPairsStableSubobjectsAndResolvesClassBaselines)
 	{
 		Durin::DClass* Class = DDefaultGraphOwnerForTest::StaticClass();
@@ -2771,6 +2803,11 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			Instance, Durin::FName("StableChild"));
 		EXPECT_FALSE(Graph.Build(DefaultObject, Instance, &GraphDiagnostic));
 		EXPECT_EQ(GraphDiagnostic.Reason, Durin::EDefaultObjectGraphFailureReason::ClassMismatch);
+		Instance->Child = WrongClassChild;
+		const auto Failed = Durin::DuplicateObject(Instance, Durin::GetTransientPackage(), Durin::FName("WrongClassCopy"));
+		ASSERT_FALSE(Failed.has_value());
+		EXPECT_EQ(Failed.error().Code, Durin::EObjectGraphError::Construction);
+		Instance->Child = OriginalChild;
 		ASSERT_TRUE(WrongClassChild->Rename("RetiredWrongClassChild"));
 		Durin::MarkAsGarbage(WrongClassChild);
 		OriginalChild->SetOuterPrivate(Instance);
@@ -4948,16 +4985,16 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Duplicate->ObjectPtrReferences[1].Get(), External);
 		EXPECT_EQ(Duplicate->SerializedNativeReference, DuplicateInner);
 		EXPECT_EQ(Duplicate->WeakReference.Get(), DuplicateInner);
-		EXPECT_EQ(Duplicate->WeakExternal.Get(), nullptr);
+		EXPECT_EQ(Duplicate->WeakExternal.Get(), External);
 		ASSERT_EQ(Duplicate->WeakReferences.size(), 2u);
 		EXPECT_EQ(Duplicate->WeakReferences[0].Get(), DuplicateInner);
-		EXPECT_EQ(Duplicate->WeakReferences[1].Get(), nullptr);
+		EXPECT_EQ(Duplicate->WeakReferences[1].Get(), External);
 		EXPECT_EQ(Duplicate->WeakMap.at("Internal").Get(), DuplicateInner);
-		EXPECT_EQ(Duplicate->WeakMap.at("External").Get(), nullptr);
+		EXPECT_EQ(Duplicate->WeakMap.at("External").Get(), External);
 		EXPECT_EQ(Duplicate->WeakNested.Reference.Get(), DuplicateInner);
 		ASSERT_EQ(Duplicate->WeakNestedArray.size(), 2u);
 		EXPECT_EQ(Duplicate->WeakNestedArray[0].Reference.Get(), DuplicateInner);
-		EXPECT_EQ(Duplicate->WeakNestedArray[1].Reference.Get(), nullptr);
+		EXPECT_EQ(Duplicate->WeakNestedArray[1].Reference.Get(), External);
 		EXPECT_EQ(DuplicateInner->SerializedNativeReference, External);
 		EXPECT_EQ(Duplicate->PostLoadCallCount, 1);
 		EXPECT_EQ(DuplicateInner->PostLoadCallCount, 1);
@@ -4984,6 +5021,97 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::MarkAsGarbage(Source);
 		Durin::MarkAsGarbage(External);
 		Durin::MarkAsGarbage(NewOuter);
+	}
+
+	TEST(FCoreDObjectReflectionTests, DuplicateDiscoversWeakTargetsButNotScratchOrSoftOnlyChildren)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/DuplicateSoft", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Root = NewObject<DLifecycleReferenceOwnerForTest>(Package, "Original");
+		auto* Child = NewObject<DLifecycleReferenceOwnerForTest>(Root, "WeakOnly");
+		auto* Scratch = NewObject<DLifecycleReferenceOwnerForTest>(Root, "Scratch");
+		auto* Expired = NewObject<DObject>(Root, "Expired");
+		Root->WeakReferences = {Child, Expired};
+		MarkAsGarbage(Expired);
+		FSoftObjectPtr Soft;
+		ASSERT_TRUE(Soft.TrySetObject(Child));
+		Root->NativeSoftReference = Soft.ToSoftObjectPath();
+		ASSERT_TRUE(Soft.TrySetObject(Scratch));
+		Child->NativeSoftReference = Soft.ToSoftObjectPath();
+		const int Before = DLifecycleReferenceOwnerForTest::ConstructionCount;
+		std::unordered_map<DObject*, DObject*> Copies;
+		auto Copy = DuplicateObject(Root, Package, "Copy", &Copies);
+		ASSERT_TRUE(Copy) << ToString(Copy.error());
+		EXPECT_EQ(DLifecycleReferenceOwnerForTest::ConstructionCount - Before, 2);
+		EXPECT_EQ(Copies.size(), 2u);
+		EXPECT_FALSE(Copies.contains(Scratch));
+		EXPECT_TRUE(Scratch->SerializePurposes.empty());
+		EXPECT_EQ(Scratch->PostLoadCallCount, 0);
+		auto* Leaf = Cast<DLifecycleReferenceOwnerForTest>(Copies.at(Child));
+		ASSERT_TRUE(Leaf);
+		ASSERT_EQ((*Copy)->WeakReferences.size(), 2u);
+		EXPECT_EQ((*Copy)->WeakReferences[0].Get(), Leaf);
+		EXPECT_EQ((*Copy)->WeakReferences[1].Get(), nullptr);
+		EXPECT_EQ(FSoftObjectPtr((*Copy)->NativeSoftReference).Get(), Leaf);
+		EXPECT_EQ(Leaf->NativeSoftReference, Child->NativeSoftReference);
+		EXPECT_EQ(Leaf->PostLoadCallCount, 1);
+		MarkObjectHierarchyAsGarbage(Package);
+	}
+
+	TEST(FCoreDObjectReflectionTests, DuplicateCannotReadIntoNextObjectOrPublishFailedCopies)
+	{
+		using namespace Durin;
+		auto* Root = NewObject<DLifecycleReferenceOwnerForTest>();
+		auto* Child = NewObject<DLifecycleReferenceOwnerForTest>(Root, "Child");
+		Root->ObjectPtrReference = Child;
+		Root->bOmitNativeReference = true;
+		auto* Destination = NewObject<DObject>();
+		std::unordered_map<DObject*, DObject*> Copies{{Root, Destination}};
+		auto Result = StaticDuplicateObjectEx({.SourceObject = Root, .DestOuter = Destination,
+			.DestName = "Incomplete", .CreatedObjects = &Copies});
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.error().Code, EObjectGraphError::PropertyRead);
+		EXPECT_EQ(Result.error().ArchiveCode, EArchiveFailureCode::TruncatedPayload);
+		EXPECT_EQ(Copies.size(), 1u);
+		EXPECT_EQ(Copies.at(Root), Destination);
+		EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Destination, EObjectQueryScope::LiveOnly).empty());
+		MarkObjectHierarchyAsGarbage(Root);
+		MarkObjectHierarchyAsGarbage(Destination);
+	}
+
+	TEST(FCoreDObjectReflectionTests, DeferredPostLoadCompletesDeeperCopiesOnceAcrossSiblingRoots)
+	{
+		using namespace Durin;
+		using FOwner = DLifecycleReferenceOwnerForTest;
+		auto* Source = NewObject<DObject>();
+		auto* First = NewObject<FOwner>(Source, "First");
+		auto* Second = NewObject<FOwner>(Source, "Second");
+		auto* Parent = NewObject<FOwner>(First, "Parent");
+		auto* Leaf = NewObject<FOwner>(Parent, "Leaf");
+		auto* Peer = NewObject<FOwner>(Second, "Peer");
+		First->ObjectPtrReference = Leaf;
+		Second->ObjectPtrReference = Peer;
+		auto* Destination = NewObject<DObject>();
+		std::unordered_map<DObject*, DObject*> Copies{{Source, Source}};
+		FDuplicatePostLoad Pending;
+		DObject* Siblings[] = {Second};
+		const auto Result = DuplicateObjectGroup({.SourceObject = First, .DestOuter = Destination,
+			.bSkipPostLoad = true, .CreatedObjects = &Copies}, Siblings, &Pending);
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		auto Copy = [&](FOwner* Object) { return static_cast<FOwner*>(Copies.at(Object)); };
+		EXPECT_EQ(Copy(Leaf)->PostLoadCallCount, 0);
+		Pending.Run();
+		Pending.Run();
+		for (auto* Object : {First, Second, Parent, Leaf, Peer})
+			EXPECT_EQ(Copy(Object)->PostLoadCallCount, 1);
+		EXPECT_LT(Copy(Leaf)->PostLoadOrder, Copy(Peer)->PostLoadOrder);
+		EXPECT_LT(Copy(Parent)->PostLoadOrder, Copy(First)->PostLoadOrder);
+		EXPECT_LT(Copy(Peer)->PostLoadOrder, Copy(Second)->PostLoadOrder);
+		MarkObjectHierarchyAsGarbage(Source);
+		MarkObjectHierarchyAsGarbage(Destination);
 	}
 
 	TEST(FCoreDObjectReflectionTests, DuplicateGroupRemapsSiblingCyclesAcrossReflectedAndNativeFields)

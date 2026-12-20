@@ -106,7 +106,6 @@ namespace Durin
 			}
 
 			if (TemplateChildren.empty()) continue;
-			const auto InstanceChildren = GDObjectArray.GetObjectsWithOuter(Pair.Instance, Scope);
 			std::vector<FPendingPair> Children;
 			Children.reserve(TemplateChildren.size());
 			for (const DObject* TemplateChild : TemplateChildren)
@@ -115,25 +114,9 @@ namespace Durin
 				std::string ChildPath;
 				if (!AppendPath(Pair.Path, Identity, ChildPath))
 					return Fail(EDefaultObjectGraphFailureReason::PathLimit, Pair.Path);
-				const DObject* Match = nullptr;
-				bool bFoundNameWithDifferentClass = false;
-				for (const DObject* InstanceChild : InstanceChildren)
-				{
-					if (!InstanceChild || InstanceChild->GetOuter() != Pair.Instance)
-						return Fail(EDefaultObjectGraphFailureReason::InvalidOuter, Pair.Path);
-					if (InstanceChild->IsTemplateObject()) continue;
-					const FDefaultObjectIdentity InstanceIdentity = GetIdentity(InstanceChild);
-					if (InstanceIdentity.ObjectName != Identity.ObjectName) continue;
-					if (InstanceIdentity.ClassName != Identity.ClassName) bFoundNameWithDifferentClass = true;
-					else if (Match) return Fail(EDefaultObjectGraphFailureReason::DuplicateInstanceIdentity, ChildPath);
-					else Match = InstanceChild;
-				}
-				if (!Match)
-					return Fail(
-						bFoundNameWithDifferentClass
-							? EDefaultObjectGraphFailureReason::ClassMismatch
-							: EDefaultObjectGraphFailureReason::MissingInstanceNode,
-						ChildPath);
+				const auto* Match = GDObjectArray.FindObjectWithOuter(Pair.Instance, TemplateChild->GetFName(), Scope);
+				if (!Match || Match->IsTemplateObject())
+					return Fail(EDefaultObjectGraphFailureReason::MissingInstanceNode, ChildPath);
 				if (TemplateChild->GetClass() != Match->GetClass())
 					return Fail(EDefaultObjectGraphFailureReason::ClassMismatch, ChildPath);
 				Children.push_back({TemplateChild, Match, std::move(ChildPath)});

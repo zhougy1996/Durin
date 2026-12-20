@@ -899,24 +899,20 @@ TEST(FComponentMutationTests, DuplicationRebuildsSplineCacheAndPreservesDetached
 	Source->SetSplinePoints({Start, End});
 	ASSERT_TRUE(Source->DetachFromComponent());
 	Source->SetWorldLocation({7.0, 0.0, 0.0});
-	auto* Payload = NewObject<DObject>(Source, "Payload");
+	NewObject<DObject>(Source, "Payload");
 	const auto Result = F.Editor.GetActorEditor()->DuplicateComponent(*F.Actor, Source, {false});
 	ASSERT_TRUE(Result);
 	auto* Copy = static_cast<DSplineComponent*>(Result);
 	EXPECT_NE(Copy, Source);
 	EXPECT_NE(Copy->GetFName(), Source->GetFName());
 	const auto Inners = GDObjectArray.GetObjectsWithOuter(Copy, EObjectQueryScope::LiveOnly);
-	ASSERT_EQ(Inners.size(), 1u);
-	EXPECT_NE(Inners.front(), Payload);
-	EXPECT_EQ(Inners.front()->GetOuter(), Copy);
-	TWeakObjectPtr<DObject> CopiedPayload(Inners.front());
+	EXPECT_TRUE(Inners.empty());
 	EXPECT_EQ(Copy->GetAttachParent(), nullptr);
 	EXPECT_EQ(Copy->GetWorldLocation(), Source->GetWorldLocation());
 	EXPECT_NEAR(Copy->GetLocalSplineLength(), Source->GetLocalSplineLength(), 1.e-6);
 	ASSERT_TRUE(F.Transactions->Undo());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_FALSE(CopiedPayload.IsValid());
 	EXPECT_EQ(Copy->GetAttachParent(), nullptr);
 	EXPECT_EQ(Copy->GetWorldLocation(), Source->GetWorldLocation());
 	EXPECT_NEAR(Copy->GetLocalSplineLength(), 100.0, 1.e-6);
@@ -1610,6 +1606,7 @@ TEST(FActorMutationTests, ParentCopyRetiredDuringPreparationStillAllowsChildDupl
 	auto* Child = Level->SpawnActor<AStaticMeshActor>("SourceChild");
 	ASSERT_TRUE(Child->AttachToActor(Parent));
 	ASSERT_TRUE(Parent->AddInstanceComponent(FStructuralTestLight::StaticClass(), "RetireCopy"));
+	ASSERT_TRUE(Parent->AddInstanceComponent(FStructuralTestLight::StaticClass(), "SkippedAfterRetirement"));
 	struct FResetProbe { ~FResetProbe() { FStructuralTestLight::PostLoadProbe = {}; } } Reset;
 	int Calls = 0;
 	FStructuralTestLight::PostLoadProbe = [&](FStructuralTestLight& Component) {

@@ -257,7 +257,6 @@ namespace Durin
 		bool bPlayStopRequested = false;
 		EPlayState PlayState = EPlayState::Stopped;
 		EPlayDestination PlayDestination = EPlayDestination::EmbeddedViewport;
-		std::unordered_map<DObject*, DObject*> EditorToPlayObjects;
 		std::vector<std::pair<FObjectKey, FObjectKey>> PlayToEditorObjects;
 		std::shared_ptr<FSceneViewport> PreviousSceneViewport;
 		std::unique_ptr<FViewportClient> PlayWindowViewportClient;

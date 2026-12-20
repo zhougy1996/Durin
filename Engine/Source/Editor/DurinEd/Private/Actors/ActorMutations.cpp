@@ -9,8 +9,8 @@
 #include "DObject/Archive.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
-#include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/ObjectGroupDuplication.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/Package.h"
 #include "Engine/Actor.h"
@@ -19,18 +19,6 @@
 
 namespace Durin
 {
-	// Keep the same child-before-Outer PostLoad order as DuplicateObject. Capture the
-	// created graph before callbacks can rebuild components or collect an Outer-only child.
-	static auto GatherDuplicatePostLoad(DObject* Source, const std::unordered_map<DObject*, DObject*>& Graph,
-		std::vector<TStrongObjectPtr<DObject>>& Copies) -> void
-	{
-		auto It = Graph.find(Source);
-		if (It == Graph.end()) return;
-		Copies.emplace_back(It->second);
-		for (auto* Inner : GDObjectArray.GetObjectsWithOuter(Source, EObjectQueryScope::LiveOnly))
-			GatherDuplicatePostLoad(Inner, Graph, Copies);
-	}
-
 	static auto PrepareActor(DLevel& Level, DClass* Class, FName Name, const FTransform& Transform,
 		auto&& ConfigureAndValidate,
 		ESpawnActorNameMode NameMode, const std::string& Label) -> std::expected<TStrongObjectPtr<AActor>, std::string>
@@ -190,35 +178,27 @@ namespace Durin
 			{
 				std::unordered_map<DObject*, DObject*> Duplicates;
 				std::vector<std::string> Labels;
-				std::vector<std::vector<TStrongObjectPtr<DObject>>> PendingPostLoad;
+				FDuplicatePostLoad PendingPostLoad;
+				std::vector<DObject*> Roots(Actors.begin(), Actors.end());
+				const auto Result = DuplicateObjectGroup({.SourceObject = Roots.front(), .DestOuter = &Level,
+					.DestName = Level.MakeUniqueActorName(Roots.front()->GetFName()), .bSkipPostLoad = true,
+					.CreatedObjects = &Duplicates, .ApplyFlags = EObjectFlags::Transient}, std::span(Roots).subspan(1), &PendingPostLoad);
+				if (!Result) return {};
 				for (AActor* Source : Actors)
 				{
-					std::unordered_map<DObject*, DObject*> Graph;
-					if (!IsValid(Source)) return DiscardUnpublished();
 					auto* SourceParent = Source->GetAttachParentActor();
 					const FName ParentName = SourceParent ? SourceParent->GetFName() : NAME_None;
-					auto Result = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = &Level,
-						.DestName = Level.MakeUniqueActorName(Source->GetFName()), .bSkipPostLoad = true,
-						.CreatedObjects = &Graph, .ApplyFlags = EObjectFlags::Transient});
-					if (!Result) continue;
-					auto* Copy = static_cast<AActor*>(*Result);
-					GatherDuplicatePostLoad(Source, Graph, PendingPostLoad.emplace_back());
+					auto* Copy = static_cast<AActor*>(Duplicates.at(Source));
 					Labels.push_back(Level.MakeUniqueActorLabel(Source->GetActorLabel(), nullptr, Labels));
 					Copy->SetInitialActorLabel(Labels.back());
 					Prepared.emplace_back(Copy);
 					if (!ParentName.IsNone()) ParentNames.emplace(Copy, ParentName);
 					CopiesBySourceName.emplace(Source->GetFName(), Copy);
-					Duplicates.insert(Graph.begin(), Graph.end());
 				}
 
-				if (Prepared.empty()) return {};
-
-				// Reconnect references between selected graphs as well as within each Outer tree.
 				for (const auto& [Source, Copy] : Duplicates)
 				{
 					if (!IsValid(Copy)) continue;
-					if (const auto Result = CopyEditableObjectProperties(Copy, Copy, Duplicates); !Result)
-						return DiscardUnpublished();
 					if (auto* Scene = Cast<DSceneComponent>(Copy))
 					{
 						auto* SourceScene = static_cast<DSceneComponent*>(Source);
@@ -233,16 +213,7 @@ namespace Durin
 						else { if (Scene->GetAttachParent()) Scene->DetachFromComponent(EDetachmentTransformRule::KeepRelative); Scene->UpdateComponentToWorld(); }
 					}
 				}
-				for (const auto& Graph : PendingPostLoad)
-				{
-					const auto& Root = Graph.front();
-					for (const auto& Object : Graph | std::views::reverse)
-					{
-						if (!Root.IsValid()) break;
-						if (IsValid(Object.Get())) Object->PostLoad();
-					}
-					if (!Root.IsValid()) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Root.GetKey()));
-				}
+				PendingPostLoad.Run();
 			}
 			std::erase_if(Prepared, [](const auto& Actor) { return !IsValid(Actor.Get()); });
 			if (Prepared.empty()) return {};

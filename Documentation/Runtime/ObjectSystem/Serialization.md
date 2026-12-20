@@ -437,30 +437,46 @@ reason/path, or the complete graph-validation cause. The optional source-to-copy
 map is cleared on entry and published only after success. Material graph command
 and program errors retain an owned duplication cause; pending asset-operation
 and Play error adapters format explicitly. Duplication uses purpose-specific
-save and load Archives internally over the same virtual entry. Each invocation
-reuses byte and external-reference storage across objects. Each object starts
-with empty contents and fresh archives. The reader must consume that object's
-payload exactly before reuse.
+save and load Archives internally over the same virtual entry. A duplication operation registers all
+explicit sibling roots before writing. It pairs constructor-created defaults
+by name and exact class under the mapped parent. A live name collision at an
+explicit destination or a class conflict fails before publication.
 
-Duplication gathers each root and its non-transient inner tree in parent-first
-order. Group roots must be distinct siblings. One source lookup assigns
-one-based IDs into that order. The same entries identify the parent and copy
-for construction and resolve checked internal tokens during replay. If a
-child's Outer changes before its construction, the copy fails with
-`OuterIdentity`. External tokens are checked one-based indices per occurrence
-within that payload. Hard references inside the duplicated Outer tree remap
-to their duplicate, external hard references remain shared, and constructor-created
-inners may be reused. Weak references remap only when their targets are already
-duplicated for structural or hard-reference reasons; a weak-only external target
-becomes null. After all values and authored ledgers are copied, graph-validation
-hooks run before any duplicate PostLoad notification. If a PostLoad callback retires
-the duplicate root, duplication stops before the next callback and reports an invalid
-root. Failure retires the incomplete duplicate graph. `StaticDuplicateObjectEx` can defer
-`PostLoad` with `bSkipPostLoad`. `CreatedObjects` collects successful mappings so the caller
-can fix references and dispatch PostLoad once in child-before-Outer order.
-Unlike the clearing wrappers, `StaticDuplicateObjectEx` merges into an existing
-output map on success and leaves it untouched on failure. Delaying PostLoad
-does not skip validation.
+One writer appends to one buffer. Each hard or live weak reference can add
+a source and missing Outers up to an already mapped parent. Each entry is
+written once. An unrelated inner has no lifecycle work just because of its
+Outer. The reader uses the final mapping to redirect source identities.
+Both archives use process-local `FObjectKey` values for this operation only.
+Each entry records its end offset. The reader must consume exactly that range
+and cannot read into the next entry.
+
+External objects remain shared and expired weak references become null.
+PIE clears weak references into a foreign World and rejects hard escapes
+to it. Cell instances may share resources in their own PIE package.
+A soft path never triggers discovery or loading. A resolved path changes
+only when its target has a copy with a representable asset path.
+
+For PIE, Actors serialize temporary references to non-transient owned
+components before reflected fields, including components without a field
+pointing to them. PostLoad rebuilds live ownership. Transient generated
+components still follow Actor construction.
+
+Duplication validates all copies after replay and ledger restoration, before
+any PostLoad. It records Outer depth at construction. Both immediate and
+deferred dispatch process deeper copies first, so components finish before
+Actors and Actors before the Level, even across interleaved branches.
+Each dispatch checks the root and object generation before making a call.
+An immediate root failure retires the group and prevents publication.
+
+`bSkipPostLoad` suppresses automatic callbacks without skipping validation.
+Passing an `FDuplicatePostLoad` output to `DuplicateObjectGroup` keeps the
+validated copies alive for deferred dispatch. `Run()` consumes that work
+once. Retiring one root skips its remaining callbacks and leaves other
+roots eligible. The editor uses this interval to prepare attachments.
+`StaticDuplicateObjectEx` merges actual source-to-copy pairs into
+`CreatedObjects` on success. Existing entries do not seed discovery or
+receive callbacks. Failure leaves this output untouched.
+
 `FProperty` value construction/copy and `FReflectedValueStorage` operations return
 `std::expected<void, FPropertyValueError>`. Errors own property and Struct names, the requested array
 index and dimension, layout facts, and the failed operation. Missing inputs,

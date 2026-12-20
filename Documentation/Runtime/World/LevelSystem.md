@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
 A package can contain at most one top-level `DWorld`. Authored maps use
 `.dmap` and can share a package with auxiliary assets. `ResolveLevelPackage`
@@ -257,6 +257,13 @@ precede component registration and detachment notifications follow unregistratio
 A world starts without an active level. Actor operations safely return empty or fail until a level is activated. The editor supports this empty state: scene panels remain available, while level-dependent editing actions are disabled.
 
 Scene persistence stores the actor list, primary camera, component relative transforms, attachment parents, and camera projection settings. Attachment children and world transforms are derived. After package fields are applied, `DLevel::PostLoad` validates ownership and attachment cycles, rebuilds child lists, and recalculates world transforms before the package load is published.
+
+During [duplication](../ObjectSystem/Serialization.md#duplication-and-graph-validation),
+component PostLoad finishes before Actor construction. A spline mutation
+during this interval defers rebuilding to the Actor. Normal and instancing
+copies run construction once. PIE may reuse static construction. The
+duplicated Level restores attachment children and world transforms without
+running Actor construction a second time.
 
 The Level Editor exposes New, Open, and Save using virtual asset paths and the
 Asset Registry. Dirty package switches require Save, Discard, or Cancel.

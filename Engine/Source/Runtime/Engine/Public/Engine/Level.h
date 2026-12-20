@@ -125,7 +125,7 @@ namespace Durin
 		mutable uint64 MembershipProbes = 0;
 #endif
 		std::optional<FTransform> InstanceTransform;
-		bool bPendingPIEPostLoad = false;
+		bool bPendingDuplicatePostLoad = false;
 		bool bStreamingInstance = false;
 		std::optional<std::vector<FObjectKey>> PreUndoActors;
 		FTickRegistry TickRegistry;

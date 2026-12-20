@@ -4,7 +4,7 @@ Summary: Define runtime type identity, registration, class defaults, enum metada
 
 Modules: CoreDObject
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
 ## Overview
 
@@ -121,8 +121,9 @@ registration. `DClass` records a stable ready/unavailable/failed/released state
 and reason; callers never lazily construct a default through a const read. The
 default and a live instance form a bounded graph by Outer-relative
 `(class, name)` identity. `FDefaultObjectGraphMap` pairs the root and every
-required default subobject, rejects missing, extra, duplicate, mis-parented, or
-class-mismatched nodes, and provides graph-relative hard-reference identity.
+required default subobject by name under its mapped parent and checks exact
+class. Missing or mismatched defaults fail. Extra live children are allowed
+and remain outside the graph used to compare hard references.
 Object fields use only this most-derived class-default graph as their baseline.
 
 `EObjectConstructionPurpose` distinguishes runtime, asset-load, duplication,

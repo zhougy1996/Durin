@@ -1,3 +1,5 @@
+#include "Components/SceneComponent.h"
+#include "DObject/Archive.h"
 #include "DObject/DObjectArray.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "Asset/Load.h"
@@ -26,6 +28,14 @@ namespace
 		{
 			Root = CreateDefaultComponent<Durin::DSceneComponent>("Root");
 			SetRootComponent(Root);
+		}
+
+		Durin::FWeakObjectPtr WeakTarget;
+		auto Serialize(Durin::FArchive& Ar) -> void override
+		{
+			AActor::Serialize(Ar);
+			if (Ar.GetPurpose() == Durin::EArchivePurpose::Duplicate)
+				Durin::SerializeArchiveWeakObjectReference(Ar, WeakTarget);
 		}
 
 		std::vector<std::pair<Durin::FActorGeneratedComponentKey, Durin::DClass*>> Desired;
@@ -102,6 +112,67 @@ namespace
 	}
 }
 
+TEST(FWorldActorTests, PIELeavesUnselectedWorldTargetsUnboundAndRejectsHardEscapes)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto Class = MakeNativeConstructionTestClass();
+	auto* Actor = static_cast<FNativeConstructionTestActor*>(World->SpawnActor(Class.get(), "Selected"));
+	auto* Other = World->SpawnActor<AStaticMeshActor>("Outside");
+	ASSERT_TRUE(Actor && Other);
+	Actor->WeakTarget.SetObject(Other->GetRootComponent());
+	auto* Destination = World->GetCurrentLevel();
+	const auto Copy = StaticDuplicateObjectEx({.SourceObject = Actor, .DestOuter = Destination,
+		.DuplicateMode = EDuplicateMode::PIE});
+	ASSERT_TRUE(Copy) << ToString(Copy.error());
+	EXPECT_FALSE(static_cast<FNativeConstructionTestActor*>(*Copy)->WeakTarget.Get());
+	ASSERT_TRUE(Actor->AttachToActor(Other));
+	const auto Failed = StaticDuplicateObjectEx({.SourceObject = Actor, .DestOuter = Destination,
+		.DestName = "Attached", .DuplicateMode = EDuplicateMode::PIE});
+	ASSERT_FALSE(Failed);
+	EXPECT_EQ(Failed.error().ArchiveCode, EArchiveFailureCode::InvalidObjectReference);
+	EXPECT_TRUE(IsValid(*Copy));
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldActorTests, PIEVisitsUnreferencedNativeComponentsButSkipsGeneratedComponents)
+{
+	using namespace Durin;
+	// Inspect the explicit PIE edges independently of other serialized references.
+	struct FComponentWriter final : FObjectMemoryWriter
+	{
+		explicit FComponentWriter(FByteBuffer& Bytes) : FObjectMemoryWriter(Bytes, EArchivePurpose::Duplicate)
+		{
+			SetDuplicateMode(EDuplicateMode::PIE);
+			EnableCapabilities(EArchiveCapability::ObjectReferences);
+		}
+		auto SerializeObjectReference(DObject*& Value) -> void override { References.push_back(Value); }
+		std::vector<DObject*> References;
+	};
+
+	auto* World = CreateWorld();
+	auto Class = MakeNativeConstructionTestClass();
+	auto* Actor = static_cast<FNativeConstructionTestActor*>(World->SpawnActor(Class.get(), "Constructed"));
+	ASSERT_NE(Actor, nullptr);
+	Actor->Desired = {{MakeGeneratedKey(1), DSceneComponent::StaticClass()}};
+	ASSERT_TRUE(Actor->RerunConstructionScripts());
+	ASSERT_EQ(Actor->Acquired.size(), 1u);
+	auto* Loose = NewObject<DSceneComponent>(Actor, "Loose");
+	ASSERT_TRUE(Actor->OwnsComponent(Loose));
+	FByteBuffer Bytes;
+	FComponentWriter Writer(Bytes);
+	{
+		auto Scope = Writer.EnterObject(*Actor);
+		Actor->Serialize(Writer);
+	}
+	ASSERT_FALSE(Writer.IsError());
+	EXPECT_EQ(std::ranges::count(Writer.References, Loose), 1);
+	EXPECT_EQ(std::ranges::count(Writer.References, Actor->Acquired.front()), 0);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FWorldActorTests, PIELevelReusesStaticActorConstructionAndRebuildsSplineOnce)
 {
 	using namespace Durin;
@@ -111,6 +182,8 @@ TEST(FWorldActorTests, PIELevelReusesStaticActorConstructionAndRebuildsSplineOnc
 	auto* Child = World->SpawnActor<ACameraActor>("Child");
 	auto* Spline = World->SpawnActor<ASplineMeshActor>("Spline");
 	ASSERT_TRUE(Parent && Child && Spline);
+	auto* Loose = NewObject<DSceneComponent>(Parent, "Loose");
+	Loose->SetRelativeLocation({5., 6., 7.});
 	ASSERT_TRUE(Child->AttachToActor(Parent));
 	ASSERT_TRUE(Parent->SetActorLocation({12., 4., 3.}));
 	std::unordered_map<DObject*, DObject*> Copies;
@@ -129,10 +202,41 @@ TEST(FWorldActorTests, PIELevelReusesStaticActorConstructionAndRebuildsSplineOnc
 	EXPECT_EQ(PlaySpline->GetConstructionGeneration(), 1u);
 	EXPECT_EQ(PlayParent->GetRootComponent(), Copies.at(Parent->GetRootComponent()));
 	EXPECT_TRUE(PlayParent->OwnsComponent(PlayParent->GetRootComponent()));
+	auto* PlayLoose = Cast<DSceneComponent>(Copies.at(Loose));
+	ASSERT_NE(PlayLoose, nullptr);
+	EXPECT_NE(PlayLoose, Loose);
+	EXPECT_TRUE(PlayParent->OwnsComponent(PlayLoose));
+	EXPECT_EQ(PlayLoose->GetRelativeLocation(), Loose->GetRelativeLocation());
+	EXPECT_EQ(PlayParent->GetComponents().size(), Parent->GetComponents().size());
 	EXPECT_EQ(PlayChild->GetRootComponent()->GetAttachParent(), PlayParent->GetRootComponent());
 	EXPECT_EQ(std::ranges::count_if(PlayParent->GetRootComponent()->GetAttachChildren(),
 		[&](const auto& Component) { return Component.Get() == PlayChild->GetRootComponent(); }), 1);
 	ExpectVectorNear(PlayChild->GetActorTransform().Translation, Child->GetActorTransform().Translation);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldActorTests, LevelDuplicationRunsActorConstructionOnceAfterComponents)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Mesh = World->SpawnActor<AStaticMeshActor>("Mesh");
+	auto* Spline = World->SpawnActor<ASplineMeshActor>("Spline");
+	ASSERT_TRUE(Mesh && Spline);
+	ASSERT_TRUE(Spline->AttachToActor(Mesh));
+	for (const auto Mode : {EDuplicateMode::Normal, EDuplicateMode::Instancing})
+	{
+		std::unordered_map<DObject*, DObject*> Copies;
+		const auto Result = StaticDuplicateObjectEx({.SourceObject = World->GetCurrentLevel(), .DestOuter = World,
+			.CreatedObjects = &Copies, .DuplicateMode = Mode});
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		auto* MeshCopy = Cast<AStaticMeshActor>(Copies.at(Mesh));
+		auto* SplineCopy = Cast<ASplineMeshActor>(Copies.at(Spline));
+		ASSERT_TRUE(MeshCopy && SplineCopy);
+		EXPECT_EQ(MeshCopy->GetConstructionGeneration(), 1u);
+		EXPECT_EQ(SplineCopy->GetConstructionGeneration(), 1u);
+		EXPECT_EQ(SplineCopy->GetAttachParentActor(), MeshCopy);
+	}
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }

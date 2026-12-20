@@ -9,6 +9,7 @@
 #include "Collision/CollisionTypes.h"
 #include "Components/SceneComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "DObject/Archive.h"
 #include "DObject/Class.h"
 #include "Serialization/Archive.h"
 #include "DObject/DObjectArray.h"
@@ -646,10 +647,23 @@ namespace Durin
 
 	auto AActor::Serialize(FArchive& Ar) -> void
 	{
+		if (Ar.GetPurpose() == EArchivePurpose::Duplicate && Ar.GetDuplicateMode() == EDuplicateMode::PIE)
+		{
+			// Visit even unreferenced components for PIE. PostLoad rebuilds live ownership.
+			std::vector<DObject*> Components;
+			if (Ar.IsSaving())
+			{
+				Components.reserve(OwnedComponents.size());
+				for (const auto& Component : OwnedComponents)
+					if (Component && !Component->HasAnyObjectFlags(EObjectFlags::Transient))
+						Components.push_back(Component.Get());
+			}
+			SerializeBoundedSequence(Ar, Components, Ar.GetRemainingPayloadBytes(), SerializeArchiveObjectReference);
+		}
 		Super::Serialize(Ar);
 		if (Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::Duplicate)
 		{
-			bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+			PendingDuplicateMode = Ar.GetDuplicateMode();
 #if DURIN_WITH_EDITORONLY_DATA
 			if (Ar.GetDuplicateMode() == EDuplicateMode::Normal && !IsTemplateObject()) ActorGuid = FGuid::NewGuid();
 #endif
@@ -662,7 +676,7 @@ namespace Durin
 		Super::PostLoad();
 		if (ActorLabel.empty()) ActorLabel = GetName();
 		ResetOwnedComponents();
-		if (std::exchange(bPendingPIEPostLoad, false) && !RequiresConstructionOnPIEDuplicate()
+		if (std::exchange(PendingDuplicateMode, std::nullopt) == EDuplicateMode::PIE && !RequiresConstructionOnPIEDuplicate()
 			&& std::ranges::none_of(OwnedComponents, [](const auto& Component) {
 				return Component->GetCreationMethod() == EComponentCreationMethod::Generated;
 			})) return;

@@ -812,14 +812,13 @@ namespace Durin
 		auto* PlayPackage = NewObject<DPackage>(nullptr, MakeUniqueObjectName(nullptr, DPackage::StaticClass(), "/Temp/PIE/PlaySession"), EObjectFlags::Transient);
 		TStrongObjectPtr<DPackage> PackageGuard(PlayPackage);
 		PlayPackage->SetPlayInEditor(true);
-		EditorToPlayObjects.clear();
+		std::unordered_map<DObject*, DObject*> EditorToPlayObjects;
 		const auto Copy = StaticDuplicateObjectEx({.SourceObject = EditorWorld.Get(), .DestOuter = PlayPackage,
 			.DestName = FName("PlayWorld"), .CreatedObjects = &EditorToPlayObjects, .DuplicateMode = EDuplicateMode::PIE});
 		if (!Copy)
 		{
 			if (OutError) *OutError = ToString(Copy.error());
 			MarkObjectHierarchyAsGarbage(PlayPackage);
-			EditorToPlayObjects.clear();
 			bPlayStopRequested = false;
 			PlayState = EPlayState::Stopped;
 			return false;
@@ -839,7 +838,6 @@ namespace Durin
 					return;
 				}
 				World->CleanupWorld();
-				Editor.EditorToPlayObjects.clear();
 				Editor.bPlayStopRequested = false;
 				Editor.PlayState = EPlayState::Stopped;
 				Editor.RetirePlayWorld(World);
@@ -993,7 +991,6 @@ namespace Durin
 		}
 		PlayWorld = nullptr;
 		SetWorld(bShutdownRequested ? nullptr : EditorWorld.Get());
-		EditorToPlayObjects.clear();
 		PlayToEditorObjects.clear();
 		if (WorldToDestroy) RetirePlayWorld(WorldToDestroy);
 		bPlayHistoryCleanupPending = true;

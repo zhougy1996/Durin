@@ -455,7 +455,7 @@ namespace Durin
 	{
 		Super::Serialize(Ar);
 		if (!Ar.IsLoading()) return;
-		if (Ar.GetPurpose() == EArchivePurpose::Duplicate) bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+		bPendingDuplicatePostLoad = Ar.GetPurpose() == EArchivePurpose::Duplicate;
 #if DURIN_WITH_EDITORONLY_DATA
 		bFillMissingActorGuidsOnLoad = Ar.GetPurpose() == EArchivePurpose::AuthoredPackage;
 #endif
@@ -534,8 +534,8 @@ namespace Durin
 				}
 			}
 		}
-		// During PIE duplication each Actor already completed its own post-load construction policy.
-		if (!std::exchange(bPendingPIEPostLoad, false))
+		// Duplicated actors have already completed construction in their own PostLoad.
+		if (!std::exchange(bPendingDuplicatePostLoad, false))
 		{
 			for (const TObjectPtr<AActor>& Actor : Actors)
 			{

@@ -17,6 +17,7 @@
 
 namespace Durin
 {
+	enum class EDuplicateMode : uint8;
 	class DActorComponent;
 	class DLevel;
 	class FScopedSuspendRerunConstructionScripts;
@@ -241,7 +242,7 @@ namespace Durin
 		// Native construction notification. Recreated components are immediately actor-owned.
 		// Override when construction creates native state that object duplication cannot copy.
 		virtual auto RequiresConstructionOnPIEDuplicate() const -> bool { return false; }
-		auto IsPendingPIEPostLoad() const -> bool { return bPendingPIEPostLoad; }
+		auto IsPendingDuplicatePostLoad() const -> bool { return PendingDuplicateMode.has_value(); }
 		ENGINE_API virtual auto OnConstruction(const FTransform& Transform) -> void;
 
 		template<typename T>
@@ -277,7 +278,7 @@ namespace Durin
 		EActorPlayState PlayState = EActorPlayState::NotBegun;
 		EActorDestructionState DestructionState = EActorDestructionState::Alive;
 		std::optional<EEndPlayReason> PendingEndPlayReason;
-		bool bPendingPIEPostLoad = false;
+		std::optional<EDuplicateMode> PendingDuplicateMode;
 		uint64 NativeConstructionGeneration = 0;
 		bool bNativeConstructionRunning = false;
 		bool bRunningConstructionScript = false;
