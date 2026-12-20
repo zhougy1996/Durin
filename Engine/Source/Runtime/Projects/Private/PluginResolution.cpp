@@ -440,11 +440,7 @@ namespace Durin
 					const auto Root = ProjectFile.parent_path() / "Plugins";
 					Discover(Root, Root);
 				}
-                if (bDiscoveryOnly)
-                {
-                    for (const auto& [Key, Module] : Modules) if (Module.Owner.empty()) Result.OrdinaryModules.push_back(Module.Name);
-                    return std::move(Result);
-                }
+				if (bDiscoveryOnly) return {};
                 std::set<std::string> Required;
                 for (const auto& Project : Projects) if (Project.Path == ProjectFile && !Request.bProjectBrowser)
                 {

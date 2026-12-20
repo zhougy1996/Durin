@@ -47,7 +47,7 @@ namespace Durin
                     bProjectModulesAvailable = false;
             }
 			int CompletedPhase = -1;
-			std::vector<FAdmittedPluginBinary> PluginBinaries;
+			std::vector<FResolvedPluginModule> PluginModules;
             std::vector<std::string> PluginDiagnostics;
 		public:
 			auto GetLastError() const -> const std::string& override { return LastError; }
@@ -140,7 +140,7 @@ namespace Durin
                     for (size_t I=0;I<Inactive.Num();++I)
                         PluginDiagnostics.push_back("Plugin "+Inactive.GetView(I).GetView("Id").GetString()+" remains inactive: "+Inactive.GetView(I).GetView("Reason").GetString());
                 }
-				PluginBinaries = std::move(Binaries);
+				for (auto& Binary : Binaries) PluginModules.push_back(std::move(Binary.Module));
 				bPluginAdmissionFrozen = true;
 				LastError.clear();
 				return true;
@@ -162,17 +162,14 @@ namespace Durin
                         for (const auto& Diagnostic:PluginDiagnostics) DURIN_WARN("{}",Diagnostic);
                         for (const auto& Diagnostic:StartupDiagnostics) DURIN_WARN("{}",Diagnostic);
                     }
-				for (const auto& Binary : PluginBinaries)
+				for (const auto& Module : PluginModules)
 				{
-					if (Binary.Module.Phase != Phases[Index] || FailedPlugins.contains(StringUtils::FoldAscii(Binary.Module.Owner))) continue;
+					if (Module.Phase != Phases[Index] || FailedPlugins.contains(StringUtils::FoldAscii(Module.Owner))) continue;
 					if (IsCanceled && IsCanceled()) return FailStartup("Plugin startup canceled");
-					const auto Utf8 = Binary.Path.generic_u8string();
-					const std::string Path(reinterpret_cast<const char*>(Utf8.data()), Utf8.size());
-					if (!FModuleManager::Get().AdmitProcessModule(FName(Binary.Module.Name), Path)
-						|| !FModuleManager::Get().LoadModule(FName(Binary.Module.Name)))
+					if (!FModuleManager::Get().LoadProcessModule(FName(Module.Name)))
                     {
-                        if (!bAllowPluginFailures) return FailStartup("Plugin module could not start: " + Binary.Module.Owner + "/" + Binary.Module.Name);
-                        DisablePlugin(Binary.Module.Owner, "module " + Binary.Module.Name + " failed");
+                        if (!bAllowPluginFailures) return FailStartup("Plugin module could not start: " + Module.Owner + "/" + Module.Name);
+                        DisablePlugin(Module.Owner, "module " + Module.Name + " failed");
                     }
 				}
 				if (Phase == ELoadingPhase::Providers && Context && bProjectModulesAvailable)

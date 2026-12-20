@@ -154,6 +154,14 @@ namespace Durin
 		std::vector<FAdmittedPluginBinary>& OutBinaries, FPluginResources& OutResources, std::string& OutReason,
         bool bAllowUnavailablePlugins, std::vector<std::string>& OutDiagnostics) -> bool
 	{
+		const auto UseOrdinaryModulesOnly = [&]
+		{
+			OutSelection = {};
+			for (const auto* Name : GOrdinaryModuleNames) OutSelection.OrdinaryModules.emplace_back(Name);
+			OutBinaries.clear();
+			OutResources = {};
+			OutReason.clear();
+		};
 		try
 		{
 #if !DURIN_WITH_EDITOR
@@ -167,12 +175,6 @@ namespace Durin
                 return true;
             }
 #endif
-			FPluginResolveRequest Request;
-			Request.EngineRoot = FPaths::EngineDir();
-			Request.bProjectBrowser = ProjectFile.empty();
-			Request.ProjectFile = ProjectFile.empty() ? Request.EngineRoot / "Engine.dproject" : std::filesystem::path(ProjectFile);
-			Request.Platform = DURIN_BUILD_PLATFORM_STRING;
-			Request.RuntimeVariant = DURIN_RUNTIME_VARIANT;
 			const auto WorkspaceRoot = std::filesystem::path(FPaths::RootDir());
 			// Browser is independent of plugin metadata. Existing no-plugin staged
 			// Games also retain startup without source workspace descriptors.
@@ -186,13 +188,14 @@ namespace Durin
                     if (!Overrides) throw std::runtime_error(Overrides.error());
                     if (!Descriptor.PluginDependencies.empty() || std::ranges::any_of(*Overrides, [](const auto& Entry) { return Entry.second; })) throw std::runtime_error("Source plugin admission requires workspace descriptors; staged plugin deployment is not available");
 				}
-				FPluginResolution Empty;
-				for (const auto* Name : GOrdinaryModuleNames) Empty.OrdinaryModules.emplace_back(Name);
-				OutSelection = std::move(Empty);
-				OutBinaries.clear();
-				OutReason.clear();
+				UseOrdinaryModulesOnly();
 				return true;
 			}
+			FPluginResolveRequest Request;
+			Request.EngineRoot = FPaths::EngineDir();
+			Request.ProjectFile = std::filesystem::path(ProjectFile);
+			Request.Platform = DURIN_BUILD_PLATFORM_STRING;
+			Request.RuntimeVariant = DURIN_RUNTIME_VARIANT;
 			FJsonDocument Workspace;
 			const auto WorkspaceFile = WorkspaceRoot / "Durin.dworkspace";
 			if (!Workspace.LoadFromFile(WorkspaceFile)) throw std::runtime_error("Cannot read workspace: " + WorkspaceFile.generic_string());
@@ -203,7 +206,7 @@ namespace Durin
 				if (!Projects.GetView(I).IsString()) throw std::runtime_error("Invalid workspace project path");
 				Request.ProjectFiles.push_back(WorkspaceRoot / Projects.GetView(I).GetString());
 			}
-            if (bAllowUnavailablePlugins && !ProjectFile.empty())
+            if (bAllowUnavailablePlugins)
             {
                 FProjectDescriptor Project;
                 if (!Project.Load(ProjectFile, OutReason)) throw std::runtime_error(OutReason);
@@ -217,7 +220,7 @@ namespace Durin
 			auto Selected = ResolvePlugins(Request);
 			if (!Selected) { OutReason = Selected.error(); return false; }
 			std::vector<FAdmittedPluginBinary> Binaries;
-			if (!ProjectFile.empty() && !Selected->Plugins.empty())
+			if (!Selected->Plugins.empty())
 			{
 				FJsonDocument Project;
 				if (!Project.LoadFromFile(Request.ProjectFile)) throw std::runtime_error("Cannot read project");
@@ -228,8 +231,6 @@ namespace Durin
 				const auto Inventory = std::filesystem::path(DURIN_PLUGIN_BUILD_ROOT) / Name / DURIN_BUILD_TYPE_STRING / "PluginBuild.json";
 				if (!AdmitPluginBuild(*Selected, Identity, Inventory, Binaries, OutReason)) return false;
 			}
-			// Browser never starts project plugins, including engine-project overrides.
-			if (ProjectFile.empty()) { Selected->Plugins.clear(); Selected->Modules.clear(); }
             if (!ResolvePluginResources(*Selected,OutResources,OutReason)) return false;
 			OutSelection = std::move(*Selected);
 			OutBinaries = std::move(Binaries);
@@ -241,9 +242,7 @@ namespace Durin
             if (bAllowUnavailablePlugins)
             {
                 OutDiagnostics.push_back(std::string("Plugin startup failed; plugins were skipped: ") + Error.what());
-                OutSelection = {};
-                for (const auto* Name : GOrdinaryModuleNames) OutSelection.OrdinaryModules.emplace_back(Name);
-                OutBinaries.clear(); OutResources = {}; OutReason.clear();
+                UseOrdinaryModulesOnly();
                 return true;
             }
 			OutReason = std::string(Error.what()) + "; configure/build required before restart";

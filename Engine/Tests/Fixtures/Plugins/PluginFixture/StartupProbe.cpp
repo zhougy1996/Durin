@@ -27,7 +27,7 @@ int main(int Argc, char** Argv)
 		return Mode == "reject" ? 0 : 4;
 	}
 	if (Mode == "reject") return 5;
-	if (Modules.AdmitProcessModule("UnselectedPlugin", std::filesystem::absolute("Unselected.dll").generic_string())) return 23;
+	if (Modules.LoadProcessModule("UnselectedPlugin")) return 23;
 	if (Modules.LoadModule("PluginFixtureEditor") || Modules.LoadModule("PluginFixtureRuntime")) return 6;
 	if (Projects.LoadProjectFile(Argv[1])) return 7; // requires restart even in Browser
 	if (Mode == "browser" || Mode == "disabled")

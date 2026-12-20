@@ -74,7 +74,8 @@ namespace Durin
 		// One process-wide admission boundary; ordinary modules retain normal lookup.
 		CORE_API auto FreezeModuleLoading(std::span<const FName> OrdinaryModules,
 			std::span<const std::pair<FName, std::string>> ProcessModules) -> bool;
-		CORE_API auto AdmitProcessModule(const FName& Name, const std::string& AbsolutePath) -> bool;
+		// Projects starts each selected plugin at its loading phase using the frozen path.
+		CORE_API auto LoadProcessModule(const FName& Name) -> IModuleInterface*;
 		CORE_API auto AddModule(const FName& InModuleName, const std::string& FileName) -> void;
 		CORE_API auto FindModule(const FName& InModuleName) -> FModuleInfoPtr;
 		CORE_API auto LoadModule(const FName& InModuleName) -> IModuleInterface*;
@@ -95,10 +96,11 @@ namespace Durin
 		auto IsControlThread() const -> bool;
 		auto FindOrAddModule(const FName& Name, const std::string* FileName = nullptr) -> FModuleInfoPtr;
 
+		auto IsProcessModule(const FName& Name) const -> bool;
+
 		std::mutex ModuleMapMutex;
-		bool bAdmissionFrozen = false;
-		std::unordered_set<FName> AdmittedModules;
-		std::unordered_map<FName, std::string> FrozenProcessModules;
+		// Before freeze lookup is unrestricted. Empty paths use ordinary module lookup.
+		std::optional<std::unordered_map<FName, std::string>> ModulePaths;
 		uint32 ControlThreadId = 0;
 		bool bCanProcessNewlyLoadedObjects = false;
 		std::function<void()> ProcessLoadedObjectsCallback;

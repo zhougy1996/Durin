@@ -120,32 +120,36 @@ namespace Durin
 	{
 		if (!IsControlThread()) return false;
 		std::lock_guard Lock(ModuleMapMutex);
-		if (bAdmissionFrozen) return false;
-		std::unordered_set<FName> Allowed(OrdinaryModules.begin(), OrdinaryModules.end());
+		if (ModulePaths) return false;
+		std::unordered_map<FName, std::string> Paths;
+		for (const auto& Name : OrdinaryModules) Paths.try_emplace(Name);
 		for (const auto& [Name, Info] : Modules)
-			if (Info->bIsReady && !Allowed.contains(Name)) return false;
-		std::unordered_map<FName, std::string> ExactPaths;
+			if (Info->bIsReady && !Paths.contains(Name)) return false;
 		for (const auto& [Name, Path] : ProcessModules)
-			if (Allowed.contains(Name) || !std::filesystem::path(Path).is_absolute()
-				|| !ExactPaths.emplace(Name, Path).second) return false;
-		FrozenProcessModules = std::move(ExactPaths);
-		AdmittedModules = std::move(Allowed);
-		bAdmissionFrozen = true;
+			if (Modules.contains(Name) || !std::filesystem::path(Path).is_absolute()
+				|| !Paths.emplace(Name, Path).second) return false;
+		ModulePaths = std::move(Paths);
 		return true;
 	}
-	auto FModuleManager::AdmitProcessModule(const FName& Name, const std::string& AbsolutePath) -> bool
+
+	auto FModuleManager::IsProcessModule(const FName& Name) const -> bool
 	{
-		if (!IsControlThread() || !std::filesystem::path(AbsolutePath).is_absolute()) return false;
-		std::lock_guard Lock(ModuleMapMutex);
-		if (!bAdmissionFrozen || AdmittedModules.contains(Name)) return false;
-		const auto Frozen = FrozenProcessModules.find(Name);
-		if (Frozen == FrozenProcessModules.end() || Frozen->second != AbsolutePath) return false;
-		auto Info = std::make_shared<FModuleInfo>();
-		Info->ModuleName = Name;
-		Info->FileName = AbsolutePath;
-		if (!Modules.emplace(Name, std::move(Info)).second) return false;
-		AdmittedModules.insert(Name);
-		return true;
+		if (!ModulePaths) return false;
+		const auto It = ModulePaths->find(Name);
+		return It != ModulePaths->end() && !It->second.empty();
+	}
+
+	auto FModuleManager::LoadProcessModule(const FName& Name) -> IModuleInterface*
+	{
+		if (!IsControlThread()) return nullptr;
+		{
+			std::lock_guard Lock(ModuleMapMutex);
+			if (!ModulePaths || Modules.contains(Name)) return nullptr;
+			const auto It = ModulePaths->find(Name);
+			if (It == ModulePaths->end() || It->second.empty()) return nullptr;
+			Modules.emplace(Name, std::make_shared<FModuleInfo>(Name, It->second));
+		}
+		return LoadModule(Name);
 	}
 
 	auto FModuleManager::AddModule(const FName& InModuleName, const std::string& FileName) -> void
@@ -156,11 +160,11 @@ namespace Durin
 	auto FModuleManager::FindOrAddModule(const FName& Name, const std::string* FileName) -> FModuleInfoPtr
 	{
 		std::lock_guard Lock(ModuleMapMutex);
-		if (bAdmissionFrozen && !AdmittedModules.contains(Name)) return nullptr;
+		if (ModulePaths && !ModulePaths->contains(Name)) return nullptr;
 		if (const auto It = Modules.find(Name); It != Modules.end()) return It->second;
-		auto Info = std::make_shared<FModuleInfo>();
-		Info->ModuleName = Name;
-		Info->FileName = FileName ? *FileName : GetDurinModuleFileName(Name);
+		// Only LoadProcessModule can create a plugin record at its startup phase.
+		if (IsProcessModule(Name)) return nullptr;
+		auto Info = std::make_shared<FModuleInfo>(Name, FileName ? *FileName : GetDurinModuleFileName(Name));
 		Modules.emplace(Name, Info);
 		return Info;
 	}
@@ -258,7 +262,7 @@ namespace Durin
 		}
 		ModuleInfo->Handle = *Loaded;
 		// Process modules may register native types before the factory runs.
-		const bool bProcessModule = FrozenProcessModules.contains(InModuleName);
+		const bool bProcessModule = IsProcessModule(InModuleName);
 		const auto Symbol = FPlatformLibrary::FindSymbol(ModuleInfo->Handle, "InitializeModule");
 		if (!Symbol || !*Symbol)
 		{
@@ -319,7 +323,7 @@ namespace Durin
 		}
 		const auto Info = FindModule(InModuleName);
 		if (!Info || !Info->bIsReady) return false;
-		if ((!bIsShutdown && (FrozenProcessModules.contains(InModuleName) || !Info->Module->SupportsDynamicReloading()))
+		if ((!bIsShutdown && (IsProcessModule(InModuleName) || !Info->Module->SupportsDynamicReloading()))
 			|| !Info->Module->CanShutdownModule())
 		{
 			DURIN_ERROR(STR("Module {} does not permit unload at this point."), InModuleName.ToString());

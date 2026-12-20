@@ -248,9 +248,24 @@ namespace Durin::Tests
 		// The same reloadable DLL must stay resident when admitted as a process module.
 		const FName ProcessName("DynamicUnloadFixtureProcess");
 		const std::array ProcessModules{std::pair{ProcessName, RecursiveInfo->FileName}};
-		ASSERT_TRUE(Manager.FreezeModuleLoading({}, ProcessModules));
-		ASSERT_TRUE(Manager.AdmitProcessModule(ProcessName, RecursiveInfo->FileName));
-		ASSERT_NE(nullptr, Manager.LoadModule(ProcessName));
+		const std::array OrdinaryModules{FName("OrdinaryFixture")};
+		const std::array ConflictingModules{ProcessName};
+		EXPECT_FALSE(Manager.FreezeModuleLoading(ConflictingModules, ProcessModules));
+		const std::array PreRegistered{std::pair{RecursiveName, RecursiveInfo->FileName}};
+		EXPECT_FALSE(Manager.FreezeModuleLoading(OrdinaryModules, PreRegistered));
+		ASSERT_TRUE(Manager.FreezeModuleLoading(OrdinaryModules, ProcessModules));
+		// A known DLL outside the frozen list must not be loaded through ordinary lookup.
+		EXPECT_EQ(nullptr, Manager.LoadModule(RecursiveName));
+		EXPECT_EQ(nullptr, Manager.LoadProcessModule(OrdinaryModules.front()));
+		Manager.AddModule(OrdinaryModules.front(), RecursiveInfo->FileName);
+		ASSERT_NE(nullptr, Manager.LoadModule(OrdinaryModules.front()));
+		EXPECT_TRUE(Manager.UnloadModule(OrdinaryModules.front()));
+
+		Manager.AddModule(ProcessName, RecursiveInfo->FileName);
+		EXPECT_EQ(nullptr, Manager.LoadModule(ProcessName));
+		EXPECT_EQ(nullptr, Manager.LoadProcessModule("UnselectedPlugin"));
+		ASSERT_NE(nullptr, Manager.LoadProcessModule(ProcessName));
+		EXPECT_EQ(Manager.LoadModule(ProcessName), Manager.GetModule(ProcessName));
 		EXPECT_FALSE(Manager.UnloadModule(ProcessName));
 		EXPECT_TRUE(Manager.IsModuleLoaded(ProcessName));
 		EXPECT_TRUE(Manager.UnloadModule(ProcessName, true));
