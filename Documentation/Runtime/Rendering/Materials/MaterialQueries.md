@@ -4,7 +4,7 @@ Summary: Define loaded material and component queries, batch cache ownership, re
 
 Modules: Engine, CoreDObject, MaterialEditor
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-21
 
 ## Identity and authority
 
@@ -84,10 +84,7 @@ do not guarantee iteration order.
   Components with non-slot bindings such as water tiles report them directly.
 
 Start a fresh batch after changing mesh references, material bindings,
-registration, or scene proxy membership. Per-context `ScannedObjectCount`
-counts the candidates returned for each index build. A static mesh component
-can contribute to both mesh and primitive counts. Material-only diagnostics
-continue to measure inheritance discovery independently.
+registration, or scene proxy membership.
 
 ## Lifetime and mutation boundaries
 
@@ -130,24 +127,16 @@ This differs from UE's documented
 which assumes no creation or dependency mutation during the scope. Durin has no
 implicit thread-local cache and does not queue synchronous editor mutations.
 
-## Diagnostics and validation
+## Validation
 
-Per-context diagnostics and `GetMaterialLoadedQueryDiagnostics()` expose query,
-snapshot, inspected-material and result counts. `SnapshotCount` counts contexts
-that begin discovery; `ScannedMaterialCount` counts distinct material nodes
-inspected within each context. The retained `ScannedObjectCount` and
-`ParentTableBuildCount` fields stay zero for indexed inheritance queries. Separate
-public edits remain separate batches; their discovery cost follows the affected
-subtree rather than unrelated live objects.
+Function and parameter collection dependency queries filter live
+`DMaterialInterface` instances, including derived types, by the dependency
+predicate.
 
-Function and parameter collection dependency queries take a snapshot of live
-`DMaterialInterface` instances, including derived types. Both scan counters
-include the material candidates in that snapshot, even when the dependency
-predicate rejects them.
-
-`FMaterialDependencyTests` checks equivalence against an independent parent-walk
-oracle, cycles, long chains, overlapping roots, reentrant edits and GC requests.
-`FMaterialQualificationTests.ObjectQueryCacheCandidateCost` records diagnostic
-CPU cold/warm timings with controlled materials and unrelated objects. Run it
-through `DevTool` in qualification mode; it has no machine-dependent latency
-threshold. It remains outside routine correctness selections.
+`FMaterialDependencyTests` checks the exact members and object-key order
+specified by each fixture. Coverage includes overlapping roots, cycles, long
+chains, parent edits, undo, reentrant edits and retirement before collection.
+`FMaterialQualificationTests.ObjectQueryCacheCandidateCost` measures CPU time
+for fresh and reused contexts as the number of unrelated live objects grows.
+It checks the returned family against the fixture and imposes no latency
+threshold. Run it separately through `DevTool` in qualification mode.

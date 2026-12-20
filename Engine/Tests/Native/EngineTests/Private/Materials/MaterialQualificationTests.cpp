@@ -578,11 +578,12 @@ TEST(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 	for (uint32 I = 1; I < 32; ++I)
 	{
 		auto* Child = NewObject<DMaterialInstanceConstant>(Durin::GetTransientPackage(), FName(std::format("MeasuredQuery{}", I).c_str()));
-		auto* Parent = static_cast<FObjectProperty*>(Child->GetClass()->FindPropertyByName("Parent"));
-		Parent->SetObjectPropertyValue(Child, Materials.back());
-		Child->RefreshReloadedAssetBindings();
+		ASSERT_TRUE(Child->SetParentEditorOnly(Materials.back()));
 		Materials.push_back(Child);
 	}
+	std::vector<FObjectKey> Expected;
+	for (auto* Material : Materials) Expected.emplace_back(Material);
+	std::ranges::sort(Expected);
 	std::vector<DObject*> Unrelated;
 	using FClock = std::chrono::steady_clock;
 	const auto Micros = [](auto Start) {
@@ -591,47 +592,26 @@ TEST(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 	for (const uint32 Count : {0u, 2000u, 20000u})
 	{
 		while (Unrelated.size() < Count) Unrelated.push_back(NewObject<DObject>());
-		std::vector<double> LegacyTimes, ColdTimes, WarmTimes;
-		uint64 ScannedObjects = 0, ScannedMaterials = 0;
-		// One warm-up and sixteen recorded samples. Diagnostic CPU measurements,
-		// deliberately without a machine-dependent latency pass/fail threshold.
+		std::vector<double> ColdTimes, WarmTimes;
+		// Discard the first sample before measuring fresh and reused contexts.
 		for (int32 Sample = -1; Sample < 16; ++Sample)
 		{
-			auto Start = FClock::now();
-			std::vector<FObjectKey> Expected;
-			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-				if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material) && Material->IsDependent(Base))
-					Expected.emplace_back(Material);
-			std::ranges::sort(Expected);
-			const double Legacy = Micros(Start);
-			Start = FClock::now();
+			const auto Start = FClock::now();
 			FObjectCacheContext Context;
-			std::vector<FObjectKey> Actual;
-			for (auto* Material : Context.GetMaterialsAffectedByMaterial(Base)) Actual.emplace_back(Material);
-			const double Cold = Micros(Start);
-			EXPECT_EQ(Actual, Expected);
-			EXPECT_EQ(Actual.size(), Materials.size());
-			Start = FClock::now();
-			uint64 Consumed = 0;
-			for (uint32 Query = 0; Query < 8; ++Query)
-				for (auto* Material : Context.GetMaterialsAffectedByMaterial(Base))
-					Consumed += Material != nullptr;
-			const double Warm = Micros(Start) / 8;
-			EXPECT_EQ(Consumed, 8 * Materials.size());
-			const auto& Stats = Context.GetDiagnostics();
-			EXPECT_EQ(Stats.SnapshotCount, 1u);
-			EXPECT_EQ(Stats.ParentTableBuildCount, 0u);
-			EXPECT_EQ(Stats.QueryCount, 9u);
-			ScannedObjects = Stats.ScannedObjectCount;
-			ScannedMaterials = Stats.ScannedMaterialCount;
-			if (Sample >= 0) { LegacyTimes.push_back(Legacy); ColdTimes.push_back(Cold); WarmTimes.push_back(Warm); }
+			const auto Measure = [&](auto Begin, std::vector<double>& Times) {
+				std::vector<FObjectKey> Actual;
+				for (auto* Material : Context.GetMaterialsAffectedByMaterial(Base)) Actual.emplace_back(Material);
+				const auto Elapsed = Micros(Begin);
+				EXPECT_EQ(Actual, Expected);
+				if (Sample >= 0) Times.push_back(Elapsed);
+			};
+			Measure(Start, ColdTimes);
+			Measure(FClock::now(), WarmTimes);
 		}
-		std::ranges::sort(LegacyTimes);
 		std::ranges::sort(ColdTimes);
 		std::ranges::sort(WarmTimes);
 		std::cout << "OBJECT_CACHE_MEASUREMENT unrelated=" << Count
-			<< " candidates=" << ScannedObjects << " materials=" << ScannedMaterials
-			<< " legacy_median_us=" << LegacyTimes[8] << " cold_median_us=" << ColdTimes[8]
+			<< " cold_median_us=" << ColdTimes[8]
 			<< " warm_median_us=" << WarmTimes[8] << " cold_p95_us=" << ColdTimes[15] << '\n';
 	}
 	for (auto* Object : Unrelated) MarkAsGarbage(Object);

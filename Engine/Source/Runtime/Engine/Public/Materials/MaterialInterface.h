@@ -72,25 +72,6 @@ namespace Durin
 	[[nodiscard]] ENGINE_API auto ResolveMaterialProperties(const DMaterialInterface& Material,
 		FResolvedMaterialProperties& OutProperties) -> std::expected<void, std::string>;
 
-	enum class EMaterialLoadedQueryOperation : uint8
-	{
-		None,
-		DirectChildren,
-		Dependents,
-		TextureUsers,
-	};
-
-	struct FMaterialLoadedQueryDiagnostics
-	{
-		EMaterialLoadedQueryOperation LastOperation = EMaterialLoadedQueryOperation::None;
-		uint64 QueryCount = 0;
-		uint64 SnapshotCount = 0;
-		uint64 ParentTableBuildCount = 0;
-		uint64 ScannedObjectCount = 0;
-		uint64 ScannedMaterialCount = 0;
-		uint64 LastResultCount = 0;
-	};
-
 	// Current loaded authored family only. Dynamic instances are deliberately
 	// excluded, and the query never loads a package.
 	struct FLoadedMaterialFamilyStatistics
@@ -103,9 +84,6 @@ namespace Durin
 		uint64 FailedOwnerCount = 0;
 	};
 
-	ENGINE_API auto GetMaterialLoadedQueryDiagnostics()
-		-> FMaterialLoadedQueryDiagnostics;
-	ENGINE_API auto ResetMaterialLoadedQueryDiagnostics() -> void;
 	ENGINE_API auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
 		-> FMaterialProgramStatistics;
 	ENGINE_API auto GetLoadedMaterialFamilyStatistics(const DMaterialInterface& Material)

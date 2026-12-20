@@ -15,7 +15,6 @@
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialUpdateContext.h"
-#include "MaterialLoadedQueryDiagnostics.h"
 #include "MaterialDependencyIndex.h"
 
 #include "Asset/Asset.h"
@@ -69,8 +68,6 @@ namespace Durin
 			return true;
 		}
 
-		FMaterialLoadedQueryDiagnostics GMaterialLoadedQueryDiagnostics;
-
 		auto CheckMaterialQueryThread() -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
@@ -79,20 +76,11 @@ namespace Durin
 		const FMaterialStaticProperties GDefaultMaterialStaticProperties;
 
 		template <typename Predicate>
-		auto QueryLoadedMaterialHandles(
-			EMaterialLoadedQueryOperation Operation,
-			Predicate&& PredicateFn
-		) -> std::vector<FObjectKey>
+		auto QueryLoadedMaterialHandles(Predicate&& PredicateFn) -> std::vector<FObjectKey>
 		{
 			CheckMaterialQueryThread();
 			std::vector<FObjectKey> Result;
-			const auto Materials = GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly);
-			++GMaterialLoadedQueryDiagnostics.QueryCount;
-			++GMaterialLoadedQueryDiagnostics.SnapshotCount;
-			GMaterialLoadedQueryDiagnostics.LastOperation = Operation;
-			GMaterialLoadedQueryDiagnostics.ScannedObjectCount += Materials.size();
-			GMaterialLoadedQueryDiagnostics.ScannedMaterialCount += Materials.size();
-			for (auto* Material : Materials)
+			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
 				if (!PredicateFn(Material)) continue;
 				const FObjectKey Handle = FObjectKey(Material);
@@ -101,14 +89,8 @@ namespace Durin
 			std::ranges::sort(Result, [](FObjectKey Left, FObjectKey Right) {
 				return Left < Right;
 			});
-			GMaterialLoadedQueryDiagnostics.LastResultCount = Result.size();
 			return Result;
 		}
-	}
-
-	auto Private::GetMutableMaterialLoadedQueryDiagnostics() -> FMaterialLoadedQueryDiagnostics&
-	{
-		return GMaterialLoadedQueryDiagnostics;
 	}
 
 	auto GetMaterialFunctionChangedEvent() -> FMaterialFunctionChangedEvent&
@@ -142,7 +124,7 @@ namespace Durin
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 #if DURIN_WITH_EDITORONLY_DATA
 		FObjectCacheContext Context;
-		const auto Owners = QueryLoadedMaterialHandles(EMaterialLoadedQueryOperation::Dependents,
+		const auto Owners = QueryLoadedMaterialHandles(
 			[&](const DMaterialInterface* Material) {
 				std::unordered_set<const DMaterialFunctionInterface*> Visited;
 				const auto Depends = [&](auto&& Self, const DMaterialFunctionInterface* Candidate) -> bool {
@@ -202,7 +184,6 @@ namespace Durin
 		if (!bSchemaChanged || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		FObjectCacheContext Context;
 		const auto Owners = QueryLoadedMaterialHandles(
-			EMaterialLoadedQueryOperation::Dependents,
 			[&](const DMaterialInterface* Material) {
 				return std::ranges::any_of(Material->CompilationState.Resources, [&](const auto& Resource) {
 					const auto& Program = Resource->GetGameThreadShaderMap();
@@ -266,18 +247,6 @@ namespace Durin
 		Result.ShaderProperties = CanonicalizeMaterialShaderProperties(Result.Properties);
 		OutProperties = Result;
 		return {};
-	}
-
-	auto GetMaterialLoadedQueryDiagnostics() -> FMaterialLoadedQueryDiagnostics
-	{
-		CheckMaterialQueryThread();
-		return GMaterialLoadedQueryDiagnostics;
-	}
-
-	auto ResetMaterialLoadedQueryDiagnostics() -> void
-	{
-		CheckMaterialQueryThread();
-		GMaterialLoadedQueryDiagnostics = {};
 	}
 
 	auto GetMaterialProgramStatistics(const DMaterialInterface& Material)

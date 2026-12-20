@@ -8,7 +8,6 @@
 #include "MaterialDependencyIndex.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/MaterialLoadedQueryDiagnostics.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -90,8 +89,6 @@ namespace Durin
 
 	struct FObjectCacheContext::FState
 	{
-		FMaterialLoadedQueryDiagnostics Diagnostics;
-		bool bBuilt = false;
 		std::unique_ptr<FComponentSnapshot> Components;
 		bool bDiscoveryOpen = true;
 		std::optional<std::unordered_map<const DTexture*, std::vector<DMaterialInterface*>>> TextureUsers;
@@ -104,24 +101,10 @@ namespace Durin
 			requiref(bDiscoveryOpen, "Object cache discovery cannot resume after external notifications.");
 		}
 
-		auto Build() -> void
-		{
-			if (bBuilt) return;
-			bBuilt = true;
-			for (auto* Counts : {&Diagnostics, &Private::GetMutableMaterialLoadedQueryDiagnostics()})
-				++Counts->SnapshotCount;
-		}
 		auto GetComponents() -> FComponentSnapshot&
 		{
 			if (!Components) Components = std::make_unique<FComponentSnapshot>();
 			return *Components;
-		}
-		template<typename T>
-		auto Candidates()
-		{
-			auto Objects = GDObjectArray.GetObjectsOfClass<T>(EObjectQueryScope::LiveOnly);
-			Diagnostics.ScannedObjectCount += Objects.size();
-			return Objects;
 		}
 		auto Capture(FObjectKey Key) -> const std::vector<FObjectKey>&
 		{
@@ -133,8 +116,6 @@ namespace Durin
 			auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr());
 			if (Material)
 			{
-				for (auto* Counts : {&Diagnostics, &Private::GetMutableMaterialLoadedQueryDiagnostics()})
-					++Counts->ScannedMaterialCount;
 				const auto* Package = Material->GetPackage();
 				if (IsValid(Material) && !Material->IsTemplateObject() && (!Package || !Package->IsGraphPrivate()))
 					Admitted.emplace(Key);
@@ -142,16 +123,9 @@ namespace Durin
 			return It->second;
 		}
 
-		auto Result(std::vector<DMaterialInterface*> Objects, EMaterialLoadedQueryOperation Operation)
-			-> TObjectCacheIterator<DMaterialInterface>
+		static auto SortedMaterials(std::vector<DMaterialInterface*> Objects) -> TObjectCacheIterator<DMaterialInterface>
 		{
 			std::ranges::sort(Objects, {}, [](auto* Object) { return FObjectKey(Object); });
-			for (auto* Counts : {&Diagnostics, &Private::GetMutableMaterialLoadedQueryDiagnostics()})
-			{
-				++Counts->QueryCount;
-				Counts->LastOperation = Operation;
-				Counts->LastResultCount = Objects.size();
-			}
 			return TObjectCacheIterator<DMaterialInterface>(std::move(Objects));
 		}
 	};
@@ -159,7 +133,6 @@ namespace Durin
 	FObjectCacheContext::FObjectCacheContext() : State(std::make_unique<FState>())
 	{ if (GIsGameThreadIdInitialized) CheckGameThread(); }
 	FObjectCacheContext::~FObjectCacheContext() = default;
-	auto FObjectCacheContext::GetDiagnostics() const -> const FMaterialLoadedQueryDiagnostics& { return State->Diagnostics; }
 	auto FObjectCacheContext::EndDiscovery() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); State->bDiscoveryOpen = false; }
 
 	auto FObjectCacheContext::GetStaticMeshComponents(const DStaticMesh* Mesh)
@@ -171,7 +144,7 @@ namespace Durin
 		if (!Snapshot.ComponentsByMesh)
 		{
 			auto& Index = Snapshot.ComponentsByMesh.emplace();
-			for (auto* Component : State->Candidates<DStaticMeshComponent>())
+			for (auto* Component : GDObjectArray.GetObjectsOfClass<DStaticMeshComponent>(EObjectQueryScope::LiveOnly))
 			{
 				if (auto* Source = Component->GetStaticMesh()) Index[Source].push_back(Component);
 			}
@@ -189,7 +162,7 @@ namespace Durin
 		if (!Snapshot.CollisionDependents)
 		{
 			auto& Index = Snapshot.CollisionDependents.emplace();
-			for (auto* Mesh : State->Candidates<DStaticMesh>())
+			for (auto* Mesh : GDObjectArray.GetObjectsOfClass<DStaticMesh>(EObjectQueryScope::LiveOnly))
 			{
 				if (auto* Proxy = Mesh->GetComplexCollisionMesh(); Proxy && Proxy != Mesh)
 					Index[Proxy].push_back(Mesh);
@@ -210,7 +183,7 @@ namespace Durin
 		{
 			auto& Index = Snapshot.PrimitivesByMaterial.emplace();
 			std::vector<DMaterialInterface*> Materials;
-			for (auto* Component : State->Candidates<DPrimitiveComponent>())
+			for (auto* Component : GDObjectArray.GetObjectsOfClass<DPrimitiveComponent>(EObjectQueryScope::LiveOnly))
 			{
 				if (!IsValid(Component) || !Component->IsRegistered()) continue;
 				if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()) continue;
@@ -236,12 +209,11 @@ namespace Durin
 		State->CheckDiscovery();
 		if (!IsValid(Texture) || (Texture->GetPackage() && Texture->GetPackage()->IsGraphPrivate()))
 			return TObjectCacheIterator<DMaterialInterface>({});
-		State->Build();
 		if (!State->TextureUsers)
 		{
 			auto& Users = State->TextureUsers.emplace();
 			std::vector<DTexture*> Used;
-			for (auto* Material : State->Candidates<DMaterialInterface>())
+			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
 				if (!IsValid(Material) || Material->IsTemplateObject()) continue;
 				if (const auto* Package = Material->GetPackage(); Package && Package->IsGraphPrivate()) continue;
@@ -249,7 +221,7 @@ namespace Durin
 				for (auto* Asset : Used) Users[Asset].push_back(Material);
 			}
 		}
-		return State->Result((*State->TextureUsers)[Texture], EMaterialLoadedQueryOperation::TextureUsers);
+		return FState::SortedMaterials((*State->TextureUsers)[Texture]);
 	}
 
 	auto FObjectCacheContext::GetDirectMaterialChildren(const DMaterialInterface* Parent)
@@ -257,7 +229,6 @@ namespace Durin
 	{
 		State->CheckDiscovery();
 		if (!IsValid(Parent)) return TObjectCacheIterator<DMaterialInterface>({});
-		State->Build();
 		std::vector<DMaterialInterface*> Result;
 		for (const auto Key : State->Capture(FObjectKey(Parent)))
 		{
@@ -266,7 +237,7 @@ namespace Durin
 				if (auto* Child = Cast<DMaterialInstance>(Key.ResolveObjectPtr()); IsValid(Child)) Result.push_back(Child);
 		}
 
-		return State->Result(std::move(Result), EMaterialLoadedQueryOperation::DirectChildren);
+		return FState::SortedMaterials(std::move(Result));
 	}
 
 	auto FObjectCacheContext::GetMaterialsAffectedByMaterial(const DMaterialInterface* Material)
@@ -283,7 +254,6 @@ namespace Durin
 		std::vector<FObjectKey> Pending;
 		for (auto* Material : Materials) if (Material) Pending.emplace_back(Material);
 		if (Pending.empty()) return TObjectCacheIterator<DMaterialInterface>({});
-		State->Build();
 		std::unordered_set<FObjectKey> Visited;
 		std::vector<DMaterialInterface*> Result;
 		while (!Pending.empty())
@@ -296,6 +266,6 @@ namespace Durin
 				if (auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr()); IsValid(Material)) Result.push_back(Material);
 			Pending.insert(Pending.end(), Children.begin(), Children.end());
 		}
-		return State->Result(std::move(Result), EMaterialLoadedQueryOperation::Dependents);
+		return FState::SortedMaterials(std::move(Result));
 	}
 }

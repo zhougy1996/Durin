@@ -14,7 +14,6 @@ namespace Durin
 	class DStaticMesh;
 	class DStaticMeshComponent;
 	class FMaterialUpdateContext;
-	struct FMaterialLoadedQueryDiagnostics;
 
 	// Owns result storage, but does not retain the objects. Consume before GC.
 	// Results and pointers must not escape that synchronous scope or enter callbacks
@@ -66,7 +65,6 @@ namespace Durin
 			-> TObjectCacheIterator<DMaterialInterface>;
 		ENGINE_API auto GetMaterialsAffectedByMaterial(const DMaterialInterface* Material)
 			-> TObjectCacheIterator<DMaterialInterface>;
-		ENGINE_API auto GetDiagnostics() const -> const FMaterialLoadedQueryDiagnostics&;
 		// Seal discovery before external notifications. Prepared results remain valid
 		// until scope exit; any new discovery must use a fresh context.
 		ENGINE_API auto EndDiscovery() -> void;

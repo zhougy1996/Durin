@@ -5,16 +5,19 @@
 
 namespace
 {
-	auto LegacyDependents(const Durin::DMaterialInterface* Root) -> std::vector<Durin::FObjectKey>
+	auto MaterialKeys(const auto& Materials) -> std::vector<Durin::FObjectKey>
 	{
 		std::vector<Durin::FObjectKey> Result;
-		for (auto* Object : Durin::GDObjectArray.GetAll(Durin::EObjectQueryScope::LiveOnly))
-			if (auto* Material = Durin::Cast<Durin::DMaterialInterface>(Object);
-				Durin::IsValid(Material) && Material->IsDependent(Root)) Result.emplace_back(Material);
-		std::ranges::sort(Result);
+		for (auto* Material : Materials) Result.emplace_back(Material);
 		return Result;
 	}
 
+	auto ExpectedKeys(const std::vector<Durin::DMaterialInterface*>& Materials) -> std::vector<Durin::FObjectKey>
+	{
+		auto Result = MaterialKeys(Materials);
+		std::ranges::sort(Result);
+		return Result;
+	}
 }
 
 TEST(FMaterialDependencyTests, ScopedResultsSurviveLaterQueriesAndFilterRetiredMaterials)
@@ -24,39 +27,28 @@ TEST(FMaterialDependencyTests, ScopedResultsSurviveLaterQueriesAndFilterRetiredM
 	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Child));
-	const auto Expected = LegacyDependents(Base);
+	const auto Family = ExpectedKeys({Base, Child, Leaf});
 	{
 		Durin::FObjectCacheContext Context;
 		const auto First = Context.GetMaterialsAffectedByMaterial(Base);
-		std::vector<Durin::FObjectKey> Actual;
-		for (auto* Object : First) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, Expected);
+		EXPECT_EQ(MaterialKeys(First), Family);
 		Durin::DMaterialInterface* Roots[] = {Base, Child, Leaf, Base, nullptr};
-		Actual.clear();
-		for (auto* Object : Context.GetMaterialsAffectedByMaterials(Roots)) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, Expected);
-		Actual.clear();
-		for (auto* Object : Context.GetDirectMaterialChildren(Base)) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, Durin::GetLoadedDirectMaterialChildren(Base));
-		EXPECT_EQ(Context.GetDiagnostics().ParentTableBuildCount, 0u);
-		Actual.clear();
-		for (auto* Object : First) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, Expected); // Later queries cannot replace owned result storage.
+		EXPECT_EQ(MaterialKeys(Context.GetMaterialsAffectedByMaterials(Roots)), Family);
+		EXPECT_EQ(MaterialKeys(Context.GetDirectMaterialChildren(Base)), ExpectedKeys({Child}));
+		EXPECT_EQ(MaterialKeys(First), Family); // Later queries cannot replace owned result storage.
 		Context.EndDiscovery();
 		Durin::MarkAsGarbage(Leaf);
 		Durin::RequestGarbageCollection();
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
 		EXPECT_TRUE(Durin::GDObjectArray.Contains(Leaf));
-		Actual.clear();
-		for (auto* Object : First) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual.size(), 2u); // Logical retirement is filtered before the host collects.
+		EXPECT_EQ(MaterialKeys(First), ExpectedKeys({Base, Child}));
 	}
 	Durin::MarkAsGarbage(Child);
 	Durin::MarkAsGarbage(Base);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackParentEdits)
+TEST(FMaterialDependencyTests, DependentsFollowParentEditsUndoAndRetirement)
 {
 	using namespace Durin;
 	auto* Base = NewObject<DMaterial>();
@@ -67,42 +59,25 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 	auto* Leaf = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Child));
-	std::vector<DObject*> Unrelated;
-	for (uint32 I = 0; I < 512; ++I) Unrelated.push_back(NewObject<DObject>());
-	for (uint32 I = 0; I < 32; ++I)
-	{
-		auto* Instance = NewObject<DMaterialInstanceConstant>();
-		ASSERT_TRUE(Instance->SetParentEditorOnly(Other));
-		Unrelated.push_back(Instance);
-	}
-	for (auto* Object : Unrelated) AddToRoot(Object);
-	{
-		FObjectCacheContext Context;
-		std::vector<FObjectKey> Actual;
-		for (auto* Material : Context.GetMaterialsAffectedByMaterial(Base)) Actual.emplace_back(Material);
-		EXPECT_EQ(Actual, LegacyDependents(Base));
-		EXPECT_EQ(Actual.size(), 3u);
-		EXPECT_EQ(Context.GetDiagnostics().ScannedObjectCount, 0u);
-		EXPECT_EQ(Context.GetDiagnostics().ParentTableBuildCount, 0u);
-		EXPECT_EQ(Context.GetDiagnostics().ScannedMaterialCount, 3u);
-	}
+	const auto CheckFamilies = [&](DMaterial* Current, DMaterial* OtherRoot) {
+		EXPECT_EQ(GetLoadedMaterialDependents(Current), ExpectedKeys({Current, Child, Leaf}));
+		EXPECT_EQ(GetLoadedMaterialDependents(OtherRoot), ExpectedKeys({OtherRoot}));
+	};
+	CheckFamilies(Base, Other);
 	ASSERT_TRUE(Child->SetParentEditorOnly(Other));
-	EXPECT_EQ(GetLoadedMaterialDependents(Base), LegacyDependents(Base));
-	EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
+	CheckFamilies(Other, Base);
 	// Reflected edits (including history replay) refresh the edge before publication.
 	auto* Property = static_cast<FObjectProperty*>(Child->GetClass()->FindPropertyByName("Parent"));
 	Property->SetObjectPropertyValue(Child, Base);
 	Child->PostEditChangeProperty({.MemberProperty = Property});
-	EXPECT_EQ(GetLoadedMaterialDependents(Base), LegacyDependents(Base));
-	EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
-	for (auto* RestoredParent : {Other, Base})
+	CheckFamilies(Base, Other);
+	for (auto [RestoredParent, PreviousParent] : {std::pair{Other, Base}, std::pair{Base, Other}})
 	{
 		Child->PreEditUndo();
 		Property->SetObjectPropertyValue(Child, RestoredParent);
 		Child->PostEditChangeProperty({.MemberProperty = Property, .Origin = EPropertyChangeOrigin::Undo});
 		Child->PostEditUndo();
-		EXPECT_EQ(GetLoadedMaterialDependents(Base), LegacyDependents(Base));
-		EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
+		CheckFamilies(RestoredParent, PreviousParent);
 	}
 	const FObjectKey RetiredChild(Child);
 	MarkAsGarbage(Leaf);
@@ -117,7 +92,6 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 	EXPECT_EQ(Children.front(), FObjectKey(Replacement));
 	EXPECT_NE(Children.front(), RetiredChild);
 	MarkAsGarbage(Replacement);
-	for (auto* Object : Unrelated) { RemoveFromRoot(Object); MarkAsGarbage(Object); }
 	RemoveFromRoot(Other);
 	RemoveFromRoot(Base);
 	MarkAsGarbage(Other);
@@ -125,7 +99,7 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialDependencyTests, ScopedQueriesPreserveExcludedAncestorsAndCorruptCycles)
+TEST(FMaterialDependencyTests, RetiredIntermediateStillConnectsLiveDescendants)
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	auto* Middle = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -133,22 +107,7 @@ TEST(FMaterialDependencyTests, ScopedQueriesPreserveExcludedAncestorsAndCorruptC
 	ASSERT_TRUE(Middle->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Middle));
 	Durin::MarkAsGarbage(Middle);
-	{
-		Durin::FObjectCacheContext Context;
-		std::vector<Durin::FObjectKey> Actual;
-		for (auto* Object : Context.GetMaterialsAffectedByMaterial(Base)) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, LegacyDependents(Base));
-		EXPECT_TRUE(std::ranges::contains(Actual, Durin::FObjectKey(Leaf)));
-	}
-	auto* Parent = static_cast<Durin::FObjectProperty*>(Leaf->GetClass()->FindPropertyByName("Parent"));
-	Parent->SetObjectPropertyValue(Middle, Leaf);
-	Middle->RefreshReloadedAssetBindings();
-	{
-		Durin::FObjectCacheContext Context;
-		std::vector<Durin::FObjectKey> Actual;
-		for (auto* Object : Context.GetMaterialsAffectedByMaterial(Leaf)) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, LegacyDependents(Leaf));
-	}
+	EXPECT_EQ(Durin::GetLoadedMaterialDependents(Base), ExpectedKeys({Base, Leaf}));
 	Durin::MarkAsGarbage(Leaf);
 	Durin::MarkAsGarbage(Base);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -188,8 +147,11 @@ TEST(FMaterialDependencyTests, CorruptParentCycleTerminatesDependencyQueries)
 	Durin::FProperty* ParentProperty = First->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
 	auto* ObjectParentProperty = static_cast<Durin::FObjectProperty*>(ParentProperty);
-	ObjectParentProperty->SetObjectPropertyValue(First, Second);
+	ASSERT_TRUE(First->SetParentEditorOnly(Second));
+	// Simulate a malformed asset that bypassed the parent setter.
 	ObjectParentProperty->SetObjectPropertyValue(Second, First);
+	Second->RefreshReloadedAssetBindings();
+	EXPECT_EQ(Durin::GetLoadedMaterialDependents(First), ExpectedKeys({First, Second}));
 
 	EXPECT_TRUE(First->IsDependent(First));
 	EXPECT_TRUE(First->IsDependent(Second));
@@ -224,19 +186,8 @@ TEST(FMaterialDependencyTests, LoadedQueriesSeparateDirectChildrenFromTransitive
 	ASSERT_TRUE(Second->SetParentEditorOnly(First));
 	ASSERT_TRUE(Other->SetParentEditorOnly(Unrelated));
 
-	const std::vector<Durin::FObjectKey> Direct = Durin::GetLoadedDirectMaterialChildren(Base);
-	ASSERT_EQ(Direct.size(), 1);
-	EXPECT_EQ(Direct.front(), Durin::FObjectKey(First));
-	EXPECT_FALSE(std::ranges::contains(Direct, Durin::FObjectKey(Base)));
-	EXPECT_FALSE(std::ranges::contains(Direct, Durin::FObjectKey(Second)));
-
-	const std::vector<Durin::FObjectKey> Dependents = Durin::GetLoadedMaterialDependents(Base);
-	EXPECT_EQ(Dependents.size(), 3);
-	EXPECT_TRUE(std::ranges::contains(Dependents, Durin::FObjectKey(Base)));
-	EXPECT_TRUE(std::ranges::contains(Dependents, Durin::FObjectKey(First)));
-	EXPECT_TRUE(std::ranges::contains(Dependents, Durin::FObjectKey(Second)));
-	EXPECT_FALSE(std::ranges::contains(Dependents, Durin::FObjectKey(Other)));
-	EXPECT_TRUE(std::ranges::is_sorted(Dependents));
+	EXPECT_EQ(Durin::GetLoadedDirectMaterialChildren(Base), ExpectedKeys({First}));
+	EXPECT_EQ(Durin::GetLoadedMaterialDependents(Base), ExpectedKeys({Base, First, Second}));
 
 	EXPECT_TRUE(Durin::GetLoadedDirectMaterialChildren(nullptr).empty());
 	EXPECT_TRUE(Durin::GetLoadedMaterialDependents(nullptr).empty());
@@ -333,10 +284,7 @@ TEST(FMaterialDependencyTests, LoadedQueriesFilterGarbageAndReturnGenerationSafe
 	const Durin::FObjectKey GarbageHandle = Durin::FObjectKey(Garbage);
 	Durin::MarkAsGarbage(Garbage);
 
-	const std::vector<Durin::FObjectKey> Direct = Durin::GetLoadedDirectMaterialChildren(Base);
-	ASSERT_EQ(Direct.size(), 1);
-	EXPECT_EQ(Direct.front(), Durin::FObjectKey(Live));
-	EXPECT_FALSE(std::ranges::contains(Direct, GarbageHandle));
+	EXPECT_EQ(Durin::GetLoadedDirectMaterialChildren(Base), ExpectedKeys({Live}));
 
 	Durin::AddToRoot(Base);
 	Durin::AddToRoot(Live);
@@ -424,13 +372,7 @@ TEST(FMaterialDependencyTests, DependencyCacheDoesNotApplyPropertyResolutionDept
 		Child->RefreshReloadedAssetBindings();
 		Chain.push_back(Child);
 	}
-	{
-		Durin::FObjectCacheContext Context;
-		std::vector<Durin::FObjectKey> Actual;
-		for (auto* Object : Context.GetMaterialsAffectedByMaterial(Base)) Actual.emplace_back(Object);
-		EXPECT_EQ(Actual, LegacyDependents(Base));
-		EXPECT_EQ(Actual.size(), Chain.size());
-	}
+	EXPECT_EQ(Durin::GetLoadedMaterialDependents(Base), ExpectedKeys(Chain));
 	for (auto* Object : Chain) Durin::MarkAsGarbage(Object);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
