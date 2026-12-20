@@ -1,3 +1,4 @@
+#include "Modules/ModuleManager.h"
 #include "DynamicUnloadFixtureContract.h"
 #include "Tasks/TaskScheduler.h"
 
@@ -16,14 +17,6 @@ namespace Durin::Tests
 {
 	namespace
 	{
-#ifdef _WIN32
-		constexpr std::string_view FixtureFileName =
-			DURIN_RUNTIME_VARIANT "-DynamicUnloadFixture.dll";
-#else
-		constexpr std::string_view FixtureFileName =
-			"lib" DURIN_RUNTIME_VARIANT "-DynamicUnloadFixture.dylib";
-#endif
-
 		class FFailureHost final : public IDynamicUnloadHostFeature
 		{
 		public:
@@ -85,41 +78,6 @@ namespace Durin::Tests
 			std::unordered_set<uint64> AsyncReleases;
 		};
 
-		class FTaskSystemGuard
-		{
-		public:
-			FTaskSystemGuard()
-			{
-				ShutdownTaskScheduler();
-				if (!GIsGameThreadIdInitialized)
-				{
-					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-					GIsGameThreadIdInitialized = true;
-				}
-			}
-			~FTaskSystemGuard()
-			{
-				ShutdownTaskSystem();
-			}
-		};
-
-		auto LoadFixture(FName LogicalName) -> FModuleManager::FModuleInfoPtr
-		{
-			auto& Manager = FModuleManager::Get();
-			Manager.AddModule(LogicalName, std::string(FixtureFileName));
-			if (!Manager.LoadModule(LogicalName)) return nullptr;
-			return Manager.FindModule(LogicalName);
-		}
-
-		auto InvokeSerial() -> std::optional<uint64>
-		{
-			const auto Result = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
-					[](IDynamicUnloadFixtureFeature& Fixture) {
-						return Fixture.GetInstanceSerial();
-					});
-			return Result;
-		}
-
 		template<typename F>
 		auto InvokeFixture(F&& Callable)
 		{
@@ -159,109 +117,115 @@ namespace Durin::Tests
 		}
 	}
 
-	TEST(FDynamicDllUnloadFailureQualificationTests,
-		LiveTasksAndUnsafeUnloadRequestsKeepTheImageMapped)
+	// Each irreversible shutdown or failed cleanup needs a fresh process.
+	class FDynamicDllUnloadFailureQualificationTests : public ::testing::Test
 	{
-		FTaskSystemGuard TaskGuard;
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+	protected:
 		FFailureHost Host;
+		FModularFeatureRegistration HostRegistration;
+		FModuleManager& Manager = FModuleManager::Get();
+		const FName Name{"DynamicUnloadFixture"};
+		FModuleManager::FModuleInfoPtr Info;
+		uint64 Serial = 0;
 
-		auto HostRegistration =
-			Durin::RegisterModularFeature<IDynamicUnloadHostFeature>(Host);
-		ASSERT_TRUE(HostRegistration.IsValid());
-		auto& Manager = FModuleManager::Get();
+		auto SetUp() -> void override
+		{
+			ShutdownTaskScheduler();
+			if (!GIsGameThreadIdInitialized)
+			{
+				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+				GIsGameThreadIdInitialized = true;
+			}
+			ASSERT_TRUE(InitializeTaskScheduler(2));
+			ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+			HostRegistration = Durin::RegisterModularFeature<IDynamicUnloadHostFeature>(Host);
+			ASSERT_TRUE(HostRegistration.IsValid());
+			ASSERT_NE(Manager.LoadModule(Name), nullptr);
+			Info = Manager.FindModule(Name);
+			ASSERT_NE(Info, nullptr);
+			const auto Instance = InvokeFixture([](auto& Fixture) { return Fixture.GetInstanceSerial(); });
+			ASSERT_TRUE(Instance);
+			Serial = *Instance;
+		}
 
-		// Check shutdown before any other fixture retains a reference to this image.
-		const FName ExitName("DynamicUnloadFixtureExit");
-		const auto ExitInfo = LoadFixture(ExitName);
-		ASSERT_NE(ExitInfo, nullptr);
-		const auto ExitSerial = InvokeSerial();
-		ASSERT_TRUE(ExitSerial.has_value());
-		ASSERT_TRUE(Manager.UnloadModule(ExitName, true));
-		EXPECT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::ModuleDestroyed, *ExitSerial));
-		EXPECT_EQ(nullptr, ExitInfo->Module);
-		EXPECT_EQ(nullptr, ExitInfo->Handle);
-		EXPECT_TRUE(IsMapped(ExitInfo));
-		EXPECT_EQ(nullptr, Manager.LoadModule(ExitName));
+		auto TearDown() -> void override
+		{
+			Host.ReleaseAsync(Serial);
+			ShutdownTaskSystem();
+		}
+	};
 
-		const FName WorkerName("DynamicUnloadFixtureWorkerTimeout");
-		const auto WorkerInfo = LoadFixture(WorkerName);
-		ASSERT_NE(WorkerInfo, nullptr);
-		const auto WorkerSerial = InvokeSerial();
-		ASSERT_TRUE(WorkerSerial.has_value());
+	TEST_F(FDynamicDllUnloadFailureQualificationTests, ShutdownDestroysInstanceAndRetainsImage)
+	{
+		ASSERT_TRUE(Manager.UnloadModule(Name, true));
+		EXPECT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::ModuleDestroyed, Serial));
+		EXPECT_EQ(nullptr, Info->Module);
+		EXPECT_EQ(nullptr, Info->Handle);
+		EXPECT_TRUE(IsMapped(Info));
+		EXPECT_EQ(nullptr, Manager.LoadModule(Name));
+	}
+
+	TEST_F(FDynamicDllUnloadFailureQualificationTests, ActiveWorkerPreventsRelease)
+	{
 		const auto WorkerStarted = InvokeFixture(
 			[](IDynamicUnloadFixtureFeature& Fixture) {
 				return Fixture.StartBlockingWorkerForFailure();
 			});
 		ASSERT_EQ(true, WorkerStarted);
 		ASSERT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::BlockingWorkerEntered, *WorkerSerial));
-		EXPECT_THROW(Manager.UnloadModule(WorkerName), std::runtime_error);
-		ExpectIncompleteAndMapped(WorkerInfo);
-		Host.ReleaseAsync(*WorkerSerial);
+			EDynamicUnloadFixtureEvent::BlockingWorkerEntered, Serial));
+		EXPECT_THROW(Manager.UnloadModule(Name), std::runtime_error);
+		ExpectIncompleteAndMapped(Info);
+	}
 
-		const FName ResultName("DynamicUnloadFixtureRetainedResult");
-		const auto ResultInfo = LoadFixture(ResultName);
-		ASSERT_NE(ResultInfo, nullptr);
-		const auto ResultSerial = InvokeSerial();
-		ASSERT_TRUE(ResultSerial.has_value());
+	TEST_F(FDynamicDllUnloadFailureQualificationTests, RetainedResultPreventsRelease)
+	{
 		const auto ResultStarted = InvokeFixture(
 			[](IDynamicUnloadFixtureFeature& Fixture) {
 				return Fixture.StartRetainedResultForFailure();
 			});
 		ASSERT_EQ(true, ResultStarted);
 		ASSERT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::RetainedResultReady, *ResultSerial));
-		EXPECT_THROW(Manager.UnloadModule(ResultName), std::runtime_error);
-		ExpectIncompleteAndMapped(ResultInfo);
+			EDynamicUnloadFixtureEvent::RetainedResultReady, Serial));
+		EXPECT_THROW(Manager.UnloadModule(Name), std::runtime_error);
+		ExpectIncompleteAndMapped(Info);
+	}
 
-		const FName WrongThreadName("DynamicUnloadFixtureWrongThread");
-		const auto WrongThreadInfo = LoadFixture(WrongThreadName);
-		ASSERT_NE(WrongThreadInfo, nullptr);
+	TEST_F(FDynamicDllUnloadFailureQualificationTests, UnsafeRequestsLeaveModuleReadyForSafeUnload)
+	{
 		bool bWrongThreadUnload = true;
 		std::thread WrongThread([&] {
-			bWrongThreadUnload = Manager.UnloadModule(WrongThreadName);
+			bWrongThreadUnload = Manager.UnloadModule(Name);
 		});
 		WrongThread.join();
 		EXPECT_FALSE(bWrongThreadUnload);
-		EXPECT_TRUE(Manager.IsModuleLoaded(WrongThreadName));
-		EXPECT_TRUE(IsMapped(WrongThreadInfo));
-		EXPECT_TRUE(Manager.UnloadModule(WrongThreadName));
+		EXPECT_TRUE(Manager.IsModuleLoaded(Name));
+		EXPECT_TRUE(IsMapped(Info));
 
-		const FName RecursiveName("DynamicUnloadFixtureRecursive");
-		const auto RecursiveInfo = LoadFixture(RecursiveName);
-		ASSERT_NE(RecursiveInfo, nullptr);
-		const auto RecursiveSerial = InvokeSerial();
-		ASSERT_TRUE(RecursiveSerial.has_value());
 		const auto Recursive = InvokeFixture(
 			[](IDynamicUnloadFixtureFeature& Fixture) {
 				return Fixture.RequestRecursiveUnloadForFailure();
 			});
 		EXPECT_EQ(false, Recursive);
-		EXPECT_TRUE(Manager.IsModuleLoaded(RecursiveName));
-		EXPECT_TRUE(IsMapped(RecursiveInfo));
+		EXPECT_TRUE(Manager.IsModuleLoaded(Name));
+		EXPECT_TRUE(IsMapped(Info));
+		EXPECT_FALSE(Host.HasEvent(EDynamicUnloadFixtureEvent::Shutdown, Serial));
 		EXPECT_FALSE(Host.HasEvent(
-			EDynamicUnloadFixtureEvent::ModuleDestroyed, *RecursiveSerial));
-		EXPECT_TRUE(Manager.UnloadModule(RecursiveName));
+			EDynamicUnloadFixtureEvent::ModuleDestroyed, Serial));
+		ASSERT_TRUE(Manager.UnloadModule(Name));
+		EXPECT_FALSE(IsMapped(Info));
 
 		// The same reloadable DLL must stay resident when admitted as a process module.
 		const FName ProcessName("DynamicUnloadFixtureProcess");
-		const std::array ProcessModules{std::pair{ProcessName, RecursiveInfo->FileName}};
-		const std::array OrdinaryModules{FName("OrdinaryFixture")};
-		const std::array ConflictingModules{ProcessName};
-		EXPECT_FALSE(Manager.FreezeModuleLoading(ConflictingModules, ProcessModules));
-		const std::array PreRegistered{std::pair{RecursiveName, RecursiveInfo->FileName}};
-		EXPECT_FALSE(Manager.FreezeModuleLoading(OrdinaryModules, PreRegistered));
-		ASSERT_TRUE(Manager.FreezeModuleLoading(OrdinaryModules, ProcessModules));
-		// A known DLL outside the frozen list must not be loaded through ordinary lookup.
-		EXPECT_EQ(nullptr, Manager.LoadModule(RecursiveName));
-		EXPECT_EQ(nullptr, Manager.LoadProcessModule(OrdinaryModules.front()));
-		Manager.AddModule(OrdinaryModules.front(), RecursiveInfo->FileName);
-		ASSERT_NE(nullptr, Manager.LoadModule(OrdinaryModules.front()));
-		EXPECT_TRUE(Manager.UnloadModule(OrdinaryModules.front()));
-
-		Manager.AddModule(ProcessName, RecursiveInfo->FileName);
+		const std::filesystem::path FixturePath(std::u8string(Info->FileName.begin(), Info->FileName.end()));
+		const std::array ConflictingModules{std::pair{FName("Core"), FixturePath}};
+		EXPECT_FALSE(Manager.RegisterPluginPaths(ConflictingModules));
+		const std::array PreRegistered{std::pair{Name, FixturePath}};
+		EXPECT_FALSE(Manager.RegisterPluginPaths(PreRegistered));
+		const std::array ProcessModules{std::pair{ProcessName, FixturePath}};
+		ASSERT_TRUE(Manager.RegisterPluginPaths(ProcessModules));
+		EXPECT_FALSE(Manager.RegisterPluginPaths(ProcessModules));
+		EXPECT_EQ(nullptr, Manager.LoadProcessModule("Core"));
 		EXPECT_EQ(nullptr, Manager.LoadModule(ProcessName));
 		EXPECT_EQ(nullptr, Manager.LoadProcessModule("UnselectedPlugin"));
 		ASSERT_NE(nullptr, Manager.LoadProcessModule(ProcessName));
@@ -270,8 +234,5 @@ namespace Durin::Tests
 		EXPECT_TRUE(Manager.IsModuleLoaded(ProcessName));
 		EXPECT_TRUE(Manager.UnloadModule(ProcessName, true));
 		EXPECT_EQ(nullptr, Manager.LoadModule(ProcessName));
-
-		// Failed modules remain mapped, but their released workers must finish while Host is alive.
-		ShutdownTaskSystem();
 	}
 }

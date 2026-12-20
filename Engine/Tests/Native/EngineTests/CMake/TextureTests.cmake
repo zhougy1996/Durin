@@ -31,6 +31,7 @@ durin_add_native_test(TextureCompressionQualificationTests
 )
 
 durin_add_native_test(DerivedDataTextureQualificationTests
+	MODULE_FIXTURES TextureCompressor
 	KIND qualification
 	DOMAINS texture derived-data
 	MODULES engine texture-compressor

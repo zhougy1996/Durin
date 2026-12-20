@@ -1,11 +1,13 @@
 add_library(NativeTestSupport STATIC
 	Private/NativeTestSupport.cpp
+	Private/ModuleTestSupport.cpp
 )
 
 durin_target_apply_common_definitions(NativeTestSupport NativeTestSupport)
 
 target_include_directories(NativeTestSupport
 	PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Public"
+	PRIVATE "${DURIN_PROJECT_SOURCE_DIR}/Runtime/Core/Private"
 )
 
 target_link_libraries(NativeTestSupport

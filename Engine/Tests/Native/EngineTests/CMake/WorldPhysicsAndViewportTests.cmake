@@ -29,6 +29,7 @@ set(_durin_world_test_sources
 	Private/World/NativeGameplayCoreTests.cpp
 )
 durin_add_native_test(WorldTests
+	MODULE_FIXTURES WorldSubsystemFixtureProvider ${_water_fixture}
 	EDITOR_ONLY
 	DOMAINS world
 	MODULES engine durin-ed level-editor renderer

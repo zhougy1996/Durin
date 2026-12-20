@@ -1,9 +1,6 @@
 #pragma once
 
-#include "Misc/CoreStd.h"
-#include "Misc/CoreTypes.h"
-
-#include "Modules/ModuleManager.h"
+#include "CoreMinimal.h"
 
 namespace Durin
 {
@@ -11,17 +8,17 @@ namespace Durin
 	class FModuleTestHarness final
 	{
 	public:
-		CORE_API explicit FModuleTestHarness(FName ModuleName);
-		CORE_API ~FModuleTestHarness();
+		explicit FModuleTestHarness(FName ModuleName);
+		~FModuleTestHarness();
 
 		FModuleTestHarness(const FModuleTestHarness&) = delete;
 		auto operator=(const FModuleTestHarness&) -> FModuleTestHarness& = delete;
 
 		// Starts exactly one module and requires Shutdown before harness destruction.
-		CORE_API auto Start(IModuleInterface& Module) -> void;
-		CORE_API auto Shutdown() -> void;
+		auto Start(IModuleInterface& Module) -> void;
+		auto Shutdown() -> void;
 
-		CORE_API static auto InstallStartedModule(
+		static auto InstallStartedModule(
 			FName ModuleName,
 			std::unique_ptr<IModuleInterface> Module
 		) -> IModuleInterface*;

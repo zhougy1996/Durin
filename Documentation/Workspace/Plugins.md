@@ -247,17 +247,17 @@ architecture/toolchain come from its compiled CMake configuration. The candidate
 inventory never supplies the expected identity. Startup selection remains a
 separate canonical artifact describing process policy.
 
-Core freezes ordinary workspace module names and exact selected plugin paths
-once per process. A selected plugin becomes loadable only when Projects admits
-its phase; unknown, disabled, and not-yet-admitted names cannot use fallback DLL
-lookup or override registration. Native dependencies come from the verified
+Projects submits the selected plugin paths once during startup. Core rejects
+relative plugin paths, duplicate names and collisions with [built module filenames](../Development/Build/BuildSystem.md#module-output-naming)
+or existing module records. Projects starts each plugin at its loading phase. Unknown, disabled, and pending plugin names
+cannot use fallback DLL lookup or override registration. Native dependencies come from the verified
 inventory closure. Plugin records retain native code for process lifetime,
 including factory/startup failures after native loading. Runtime unload is
 rejected even if a plugin opts into dynamic reload. Existing module shutdown
 calls run in reverse startup completion order after host consumers retire;
 partial StartupModule failures call the module's own cleanup once.
 
-Browser admission uses the build-generated ordinary module list and starts no
+Browser admission uses the same built module filenames and starts no
 project plugins. Opening a project uses the existing unsaved-work/relaunch path;
 LoadProjectFile and ClearCurrentProject cannot replace a frozen admission.
 New staged Games use deployment-root `Runtime.json` v2 instead of this

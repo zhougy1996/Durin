@@ -34,7 +34,13 @@ the producer. Windows DLL-directory registration does not provide equivalent
 macOS search behavior. Packaging must supply correct install names/rpaths;
 the platform layer does not rewrite them or mutate loader environment variables.
 
-`FModuleManager::AddModule` accepts UTF-8 filenames. The manager resolves relative module filenames beside the executable,
+The module manager uses the [built module filenames](../../Development/Build/BuildSystem.md#module-output-naming)
+in standalone tools and project hosts. Projects registers verified absolute
+plugin paths once during startup. At construction the manager reads the optional
+`DurinModulePaths` data export from the main executable only. The build emits
+it for [native test fixtures](../../Development/Build/NativeTestAuthoring.md#add-a-test-target).
+Entries name a file beside the executable or an in-memory module with no
+filename. They cannot override built filenames. The manager resolves relative module filenames beside the executable,
 then in the active project's runtime binary directory. Absolute registrations
 load only their specified path. No initial ambient name search is performed.
 Windows executable-path discovery grows its buffer instead of truncating at

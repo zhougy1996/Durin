@@ -32,8 +32,6 @@ namespace Durin
 	struct FPluginResolution
 	{
 		std::vector<std::string> Plugins;
-		// Ordinary workspace module names allowed by the process loading boundary.
-		std::vector<std::string> OrdinaryModules;
 		std::vector<FResolvedPluginModule> Modules;
 		// Canonical UTF-8 JSON with sorted object keys; excludes absolute paths.
 		std::string ManifestJson;

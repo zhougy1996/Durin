@@ -491,10 +491,7 @@ namespace Durin
 				EditorOnly = Reachable("DurinEditor");
 				for (const auto& Key : Reachable("DurinGame")) EditorOnly.erase(Key);
 				for (const auto& [Key, Module] : Modules)
-				{
-					if (Module.Owner.empty()) Result.OrdinaryModules.push_back(Module.Name);
-					else if (Eligible(Module)) Active.insert(Key);
-				}
+					if (!Module.Owner.empty() && Eligible(Module)) Active.insert(Key);
 				std::function<void(const std::string&)> EnableModule = [&](const std::string& Key) {
 					if (!Modules.contains(Key) || !EnabledModules.insert(Key).second) return;
 					for (const auto& Dep : Edges(Modules.at(Key), false)) EnableModule(Dep);

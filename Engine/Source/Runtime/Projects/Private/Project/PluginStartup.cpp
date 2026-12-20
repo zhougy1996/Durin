@@ -12,7 +12,6 @@
 #include "Misc/Version.h"
 #include "Misc/FileHelper.h"
 #include "ProjectDescriptor.h"
-#include "OrdinaryModules.gen.h"
 #if defined(_WIN32)
 #include <bcrypt.h>
 #elif defined(__APPLE__)
@@ -154,10 +153,9 @@ namespace Durin
 		std::vector<FAdmittedPluginBinary>& OutBinaries, FPluginResources& OutResources, std::string& OutReason,
         bool bAllowUnavailablePlugins, std::vector<std::string>& OutDiagnostics) -> bool
 	{
-		const auto UseOrdinaryModulesOnly = [&]
+		const auto SkipPlugins = [&]
 		{
 			OutSelection = {};
-			for (const auto* Name : GOrdinaryModuleNames) OutSelection.OrdinaryModules.emplace_back(Name);
 			OutBinaries.clear();
 			OutResources = {};
 			OutReason.clear();
@@ -170,9 +168,7 @@ namespace Durin
             {
                 FPluginBuildIdentity Host{std::string(GetEngineVersionString())+":"+HostCoreHash(),DURIN_BUILD_PLATFORM_STRING,
                     "x64",DURIN_BUILD_TYPE_STRING,DURIN_RUNTIME_VARIANT,DURIN_PLUGIN_TOOLCHAIN};
-                if (!ReadPluginRuntimeInventory(Runtime->Manifest,ProjectFile,Host,OutSelection,OutBinaries,OutResources,OutReason)) return false;
-                for (const auto* Name:GOrdinaryModuleNames) OutSelection.OrdinaryModules.emplace_back(Name);
-                return true;
+                return ReadPluginRuntimeInventory(Runtime->Manifest,ProjectFile,Host,OutSelection,OutBinaries,OutResources,OutReason);
             }
 #endif
 			const auto WorkspaceRoot = std::filesystem::path(FPaths::RootDir());
@@ -188,7 +184,7 @@ namespace Durin
                     if (!Overrides) throw std::runtime_error(Overrides.error());
                     if (!Descriptor.PluginDependencies.empty() || std::ranges::any_of(*Overrides, [](const auto& Entry) { return Entry.second; })) throw std::runtime_error("Source plugin admission requires workspace descriptors; staged plugin deployment is not available");
 				}
-				UseOrdinaryModulesOnly();
+				SkipPlugins();
 				return true;
 			}
 			FPluginResolveRequest Request;
@@ -242,7 +238,7 @@ namespace Durin
             if (bAllowUnavailablePlugins)
             {
                 OutDiagnostics.push_back(std::string("Plugin startup failed; plugins were skipped: ") + Error.what());
-                UseOrdinaryModulesOnly();
+                SkipPlugins();
                 return true;
             }
 			OutReason = std::string(Error.what()) + "; configure/build required before restart";

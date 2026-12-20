@@ -291,6 +291,13 @@ a CMake link edge. Registration rejects targets already in the link closure.
 Publish external runtime files on the dependency via `DURIN_RUNTIME_DEPLOY_FILES`.
 Use `DATA_FILES` for test inputs.
 
+List target-local module names in `MODULE_FIXTURES`. CMake uses the output
+filename of a matching binary target and reserves an in-memory record for a
+name without a target. Declare deployment separately through `LIBRARIES` or
+`RUNTIME_ONLY_TARGETS`. CMake links the generated read-only `DurinModulePaths`
+table into that executable. Use characterization cases for irreversible
+module shutdown so each process can use the same module name.
+
 The declaration links `NativeTestSupport`, compiles the shared harness entry point,
 and provides `DURIN_TEST_DATA_DIR`. Use the declaration for GoogleTest
 discovery so execution and resource policies apply.

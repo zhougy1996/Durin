@@ -203,6 +203,7 @@ if(WIN32 AND TARGET Water)
 endif()
 
 durin_add_native_test(ThumbnailVulkanTests
+	${_water_fixture}
 	${_durin_vulkan_test_options}
 	DOMAINS material thumbnail
 	MODULES

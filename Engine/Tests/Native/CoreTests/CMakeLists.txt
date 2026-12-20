@@ -148,10 +148,11 @@ durin_add_native_test(CoreFileSystemTests
 )
 
 durin_add_native_test(CoreConcurrencyTests
+	MODULE_FIXTURES ManagedModuleNonReloadable ManagedModuleVisibility
+		ExitOrderFirst ExitOrderSecond ExitOrderThird ExitOrderNested
 	DOMAINS core
 	MODULES core
 	SOURCES
-		Private/ModuleAsyncShutdownTests.cpp
 		Private/AtomicSharedPtrTests.cpp
 		Private/DelegateTests.cpp
 		Private/ModularFeatureTests.cpp
@@ -209,16 +210,18 @@ if(WIN32 OR APPLE)
 		SOURCES Private/DynamicDllUnloadQualificationTests.cpp
 		INCLUDE_DIRECTORIES "${_durin_dynamic_unload_fixture_dir}"
 		LIBRARIES Core
+		MODULE_FIXTURES DynamicUnloadFixture
 		RUNTIME_ONLY_TARGETS DynamicUnloadFixture
 	)
 
 	durin_add_native_test(DynamicDllUnloadFailureQualificationTests
-		KIND qualification
+		KIND characterization
 		DOMAINS core
 		MODULES core
 		SOURCES Private/DynamicDllUnloadFailureQualificationTests.cpp
 		INCLUDE_DIRECTORIES "${_durin_dynamic_unload_fixture_dir}"
 		LIBRARIES Core
+		MODULE_FIXTURES DynamicUnloadFixture
 		RUNTIME_ONLY_TARGETS DynamicUnloadFixture
 	)
 else()

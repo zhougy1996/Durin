@@ -1,6 +1,7 @@
 #include "Modules/ModuleManager.h"
 
 #include "CoreGlobals.h"
+#include "HAL/ExecutableExports.h"
 #include "HAL/PlatformLTS.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformLibrary.h"
@@ -8,6 +9,7 @@
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/StringHelper.h"
+#include "Modules/ModulePaths.gen.h"
 #include "Modules/ModuleStartupScope.h"
 #include "Templates/GuardValue.h"
 
@@ -63,12 +65,6 @@ namespace Durin
 			return GDefaultRuntimeVariant;
 #endif
 		}
-
-		auto GetDurinModuleFileName(const FName& InModuleName) -> std::string
-		{
-			return std::string(FPlatformMisc::FLibraryPrefix) + std::string(GetConfiguredRuntimeVariant())
-				+ "-" + InModuleName.ToString() + FPlatformMisc::FLibraryExtension;
-		}
 	}
 
 	namespace Detail
@@ -92,6 +88,19 @@ namespace Durin
 	FModuleManager::FModuleManager()
 		: ControlThreadId(FPlatformLTS::GetCurrentThreadId())
 	{
+		for (const auto& [Name, File] : GModulePaths) ModulePaths.emplace(Name, File);
+
+		using FEntry = const char* const[2];
+		auto Entry = static_cast<const FEntry*>(Detail::FindExecutableSymbol("DurinModulePaths"));
+		for (; Entry && (*Entry)[0]; ++Entry)
+		{
+			const auto& [Name, File] = *Entry;
+			const FName ModuleName(Name);
+			const auto Built = ModulePaths.find(ModuleName);
+			require(std::filesystem::path(File).filename() == File && (Built == ModulePaths.end() || Built->second == File));
+			const bool bInserted = Modules.emplace(ModuleName, std::make_shared<FModuleInfo>(ModuleName, File)).second;
+			require(bInserted);
+		}
 	}
 
 	auto FModuleManager::Get() -> FModuleManager&
@@ -115,28 +124,22 @@ namespace Durin
 		return FPlatformLTS::GetCurrentThreadId() == ExpectedThread;
 	}
 
-	auto FModuleManager::FreezeModuleLoading(std::span<const FName> OrdinaryModules,
-		std::span<const std::pair<FName, std::string>> ProcessModules) -> bool
+	auto FModuleManager::RegisterPluginPaths(std::span<const std::pair<FName, std::filesystem::path>> ProcessModules) -> bool
 	{
 		if (!IsControlThread()) return false;
 		std::lock_guard Lock(ModuleMapMutex);
-		if (ModulePaths) return false;
-		std::unordered_map<FName, std::string> Paths;
-		for (const auto& Name : OrdinaryModules) Paths.try_emplace(Name);
-		for (const auto& [Name, Info] : Modules)
-			if (Info->bIsReady && !Paths.contains(Name)) return false;
+		std::unordered_map<FName, std::filesystem::path> Plugins;
 		for (const auto& [Name, Path] : ProcessModules)
-			if (Modules.contains(Name) || !std::filesystem::path(Path).is_absolute()
-				|| !Paths.emplace(Name, Path).second) return false;
-		ModulePaths = std::move(Paths);
+			if (Modules.contains(Name) || ModulePaths.contains(Name) || !Path.is_absolute()
+				|| !Plugins.emplace(Name, Path).second) return false;
+		ModulePaths.merge(Plugins);
 		return true;
 	}
 
 	auto FModuleManager::IsProcessModule(const FName& Name) const -> bool
 	{
-		if (!ModulePaths) return false;
-		const auto It = ModulePaths->find(Name);
-		return It != ModulePaths->end() && !It->second.empty();
+		const auto It = ModulePaths.find(Name);
+		return It != ModulePaths.end() && It->second.is_absolute();
 	}
 
 	auto FModuleManager::LoadProcessModule(const FName& Name) -> IModuleInterface*
@@ -144,27 +147,23 @@ namespace Durin
 		if (!IsControlThread()) return nullptr;
 		{
 			std::lock_guard Lock(ModuleMapMutex);
-			if (!ModulePaths || Modules.contains(Name)) return nullptr;
-			const auto It = ModulePaths->find(Name);
-			if (It == ModulePaths->end() || It->second.empty()) return nullptr;
-			Modules.emplace(Name, std::make_shared<FModuleInfo>(Name, It->second));
+			if (Modules.contains(Name)) return nullptr;
+			const auto It = ModulePaths.find(Name);
+			if (It == ModulePaths.end() || !It->second.is_absolute()) return nullptr;
+			const auto Utf8 = It->second.generic_u8string();
+			Modules.emplace(Name, std::make_shared<FModuleInfo>(Name,
+				std::string(reinterpret_cast<const char*>(Utf8.data()), Utf8.size())));
 		}
 		return LoadModule(Name);
 	}
 
-	auto FModuleManager::AddModule(const FName& InModuleName, const std::string& FileName) -> void
-	{
-		FindOrAddModule(InModuleName, &FileName);
-	}
-
-	auto FModuleManager::FindOrAddModule(const FName& Name, const std::string* FileName) -> FModuleInfoPtr
+	auto FModuleManager::FindOrAddModule(const FName& Name) -> FModuleInfoPtr
 	{
 		std::lock_guard Lock(ModuleMapMutex);
-		if (ModulePaths && !ModulePaths->contains(Name)) return nullptr;
 		if (const auto It = Modules.find(Name); It != Modules.end()) return It->second;
-		// Only LoadProcessModule can create a plugin record at its startup phase.
-		if (IsProcessModule(Name)) return nullptr;
-		auto Info = std::make_shared<FModuleInfo>(Name, FileName ? *FileName : GetDurinModuleFileName(Name));
+		const auto Path = ModulePaths.find(Name);
+		if (Path == ModulePaths.end() || Path->second.is_absolute()) return nullptr;
+		auto Info = std::make_shared<FModuleInfo>(Name, Path->second.string());
 		Modules.emplace(Name, Info);
 		return Info;
 	}
@@ -211,7 +210,7 @@ namespace Durin
 		}
 
 		if (ModuleInfo->Module) return GetAvailableModule(*ModuleInfo);
-		if (ModuleInfo->bWasUnloadedAtShutdown || ModuleInfo->Handle) return nullptr;
+		if (ModuleInfo->bWasUnloadedAtShutdown || ModuleInfo->Handle || ModuleInfo->FileName.empty()) return nullptr;
 
 		DURIN_TRACE(STR("Try load: {}"), ModuleInfo->FileName);
 		const auto RequestedPath = std::filesystem::path(std::u8string(ModuleInfo->FileName.begin(), ModuleInfo->FileName.end()));

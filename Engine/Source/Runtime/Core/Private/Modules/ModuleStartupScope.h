@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreAPI.h"
 #include "Misc/Name.h"
 
 namespace Durin
@@ -10,6 +11,6 @@ namespace Durin
 
 namespace Durin::Detail
 {
-	auto StartModule(const FName& ModuleName, IModuleInterface& Module) -> void;
-	auto StartModule(FModuleInfo& Info) -> void;
+	CORE_API auto StartModule(const FName& ModuleName, IModuleInterface& Module) -> void;
+	CORE_API auto StartModule(FModuleInfo& Info) -> void;
 }

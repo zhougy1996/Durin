@@ -1,3 +1,4 @@
+#include "Modules/ModuleManager.h"
 #include "DynamicUnloadFixtureContract.h"
 
 #include "CoreGlobals.h"
@@ -261,6 +262,9 @@ namespace Durin::Tests
 				});
 		ASSERT_EQ(true, Started);
 
+		// Completion can precede the worker's last release of a DLL-defined task node.
+		// Join the workers while the image is still mapped.
+		ShutdownTaskSystem();
 		const bool SecondUnload =
 			Manager.UnloadModule(FName(FixtureModuleName));
 		ASSERT_TRUE(SecondUnload);

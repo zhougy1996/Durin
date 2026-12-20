@@ -17,6 +17,10 @@ if(APPLE)
 	set(_durin_vulkan_test_options KIND qualification)
 endif()
 
+if(TARGET Water)
+	set(_water_fixture MODULE_FIXTURES Water)
+endif()
+
 # Keep domain fragments in registration order. Each target remains declared once,
 # and registration stays after its complete metadata and dependency setup.
 include("${CMAKE_CURRENT_LIST_DIR}/CMake/AssetAndMaterialTests.cmake")

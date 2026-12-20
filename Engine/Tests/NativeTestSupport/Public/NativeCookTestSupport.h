@@ -90,9 +90,8 @@ namespace Durin::Testing
 	public:
 		FScopedCookShaderModule()
 		{
-			auto& Manager = Durin::FModuleManager::Get();
-			Manager.AddModule("ShaderBuild", "<cook-shader-fixture>");
-			Info = Manager.FindModule("ShaderBuild");
+			Info = Durin::FModuleManager::Get().FindModule("ShaderBuild");
+			require(Info != nullptr);
 			bWasReady = Info->bIsReady;
 			Original = std::move(Info->Module);
 			Info->Module = std::make_unique<FCookShaderStub>();

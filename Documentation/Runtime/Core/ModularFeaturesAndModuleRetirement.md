@@ -238,8 +238,8 @@ worker-thread registry access. Each reload must produce a fixture instance with
 a higher serial. Thirty-two additional serialized cycles verify that
 earlier instances publish no later events and images are physically unmapped.
 
-Failure qualification first verifies that shutdown destroys the instance,
-leaves the DLL mapped and rejects reload. It then exercises irreversible failures.
+Failure cases use separate processes so each starts with an unmapped DLL.
+Shutdown destroys the instance, leaves the DLL mapped and rejects reload.
 Active workers and retained typed results leave images mapped and block further
 lookup, reload and unload. Wrong-thread and reentrant feature-call unload
 requests leave the module ready for a later safe-point unload.

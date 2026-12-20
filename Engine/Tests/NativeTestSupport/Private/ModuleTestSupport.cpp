@@ -34,9 +34,7 @@ namespace Durin
 		std::unique_ptr<IModuleInterface> Module) -> IModuleInterface*
 	{
 		if (!Module) return nullptr;
-		auto& Manager = FModuleManager::Get();
-		Manager.AddModule(ModuleName, "<core-test-module>");
-		auto ModuleInfo = Manager.FindModule(ModuleName);
+		auto ModuleInfo = FModuleManager::Get().FindModule(ModuleName);
 		if (!ModuleInfo || ModuleInfo->Module || ModuleInfo->Handle || ModuleInfo->bWasUnloadedAtShutdown) return nullptr;
 		ModuleInfo->Module = std::move(Module);
 		Detail::StartModule(*ModuleInfo);

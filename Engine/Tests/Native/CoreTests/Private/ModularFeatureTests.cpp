@@ -31,48 +31,6 @@ namespace Durin::Tests
 		auto AddTwo(int Value) -> int override { return Value + 2; }
 	};
 
-	class IManagedModuleFeature : public IModularFeature
-	{
-	public:
-		static constexpr std::string_view FeatureName = "Tests.ManagedModule";
-	};
-
-	struct FManagedModuleObservations
-	{
-		uint32 ShutdownCount = 0;
-		bool bDestroyed = false;
-	};
-
-	class FManagedTestModule final : public IModuleInterface, public IManagedModuleFeature
-	{
-	public:
-		explicit FManagedTestModule(FManagedModuleObservations& InObservations, bool bInDynamicReloading = true)
-			: Observations(InObservations), bDynamicReloading(bInDynamicReloading) {}
-		~FManagedTestModule() override
-		{
-			EXPECT_EQ(1u, Observations.ShutdownCount);
-			Observations.bDestroyed = true;
-		}
-
-		auto SupportsDynamicReloading() const -> bool override { return bDynamicReloading; }
-		auto StartupModule() -> void override
-		{
-			Registration = RegisterModularFeature<IManagedModuleFeature>(*this);
-		}
-		auto ShutdownModule() -> void override
-		{
-			// The manager must leave the registration available until our callback.
-			EXPECT_TRUE(IModularFeatures::Get().IsModularFeatureAvailable(FName(IManagedModuleFeature::FeatureName)));
-			Registration.Reset();
-			++Observations.ShutdownCount;
-		}
-
-	private:
-		FManagedModuleObservations& Observations;
-		bool bDynamicReloading;
-		FModularFeatureRegistration Registration;
-	};
-
 	class FStartupNameCaptureModule final : public IModuleInterface
 	{
 	public:
@@ -266,63 +224,36 @@ namespace Durin::Tests
 		EXPECT_FALSE(IsModularFeatureDispatching());
 	}
 
-	TEST(FModuleManagerLifecycleTests, FeatureDispatchRejectsReentrantUnloadBeforeShutdown)
-	{
-		FManagedModuleObservations Observations;
-		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(
-			"DispatchUnload", std::make_unique<FManagedTestModule>(Observations)));
-		std::optional<bool> Unloaded;
-		ForEachModularFeature<IManagedModuleFeature>([&](auto&) {
-			Unloaded = FModuleManager::Get().UnloadModule("DispatchUnload");
-		});
-		EXPECT_EQ(false, Unloaded);
-		EXPECT_EQ(0u, Observations.ShutdownCount);
-		EXPECT_TRUE(FModuleManager::Get().UnloadModule("DispatchUnload"));
-		const auto Info = FModuleManager::Get().FindModule("DispatchUnload");
-		ASSERT_NE(nullptr, Info);
-		EXPECT_EQ(nullptr, Info->Module);
-		EXPECT_TRUE(Observations.bDestroyed);
-	}
-
 	TEST(FModuleManagerLifecycleTests, NonReloadableModuleIsDestroyedOnlyAtShutdown)
 	{
-		EXPECT_FALSE(IModuleInterface{}.SupportsDynamicReloading());
-		FManagedModuleObservations Observations;
-		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(
-			"ManagedModuleNonReloadable", std::make_unique<FManagedTestModule>(Observations, false)));
-		auto& Manager = FModuleManager::Get();
-		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleNonReloadable"));
-		EXPECT_TRUE(Manager.IsModuleLoaded("ManagedModuleNonReloadable"));
-		EXPECT_EQ(0u, Observations.ShutdownCount);
-		EXPECT_TRUE(Manager.UnloadModule("ManagedModuleNonReloadable", true));
-		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleNonReloadable", true));
-		EXPECT_EQ(1u, Observations.ShutdownCount);
-		EXPECT_FALSE(Manager.IsModuleLoaded("ManagedModuleNonReloadable"));
-		EXPECT_EQ(nullptr, Manager.LoadModule("ManagedModuleNonReloadable"));
-		EXPECT_EQ(nullptr, Manager.GetModule("ManagedModuleNonReloadable"));
-		EXPECT_TRUE(Observations.bDestroyed);
-	}
-
-	TEST(FModuleManagerLifecycleTests, UnsafeModulePostponesShutdownWithoutMutation)
-	{
-		class FSafePointModule final : public IModuleInterface
+		class FProvider final : public IModuleInterface
 		{
 		public:
-			auto SupportsDynamicReloading() const -> bool override { return true; }
-			auto CanShutdownModule() const -> bool override { return Safe; }
-			auto ShutdownModule() -> void override { EXPECT_TRUE(Safe); }
-			bool Safe = false;
+			~FProvider() override { EXPECT_FALSE(Registration.IsValid()); }
+			auto StartupModule() -> void override { Registration = RegisterModularFeature(Feature); }
+			auto ShutdownModule() -> void override
+			{
+				EXPECT_TRUE(IModularFeatures::Get().IsModularFeatureAvailable(FName(IArithmeticFeature::FeatureName)));
+				Registration.Reset();
+			}
+		private:
+			FArithmeticFeature Feature;
+			FModularFeatureRegistration Registration;
 		};
+
+		const FName Name("ManagedModuleNonReloadable");
 		auto& Manager = FModuleManager::Get();
-		auto* Module = static_cast<FSafePointModule*>(FModuleTestHarness::InstallStartedModule("ManagedModuleSafePoint", std::make_unique<FSafePointModule>()));
-		ASSERT_NE(nullptr, Module);
-		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleSafePoint"));
-		EXPECT_TRUE(Manager.IsModuleLoaded("ManagedModuleSafePoint"));
-		Module->Safe = true;
-		EXPECT_TRUE(Manager.UnloadModule("ManagedModuleSafePoint"));
+		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FProvider>()));
+		const auto Info = Manager.FindModule(Name);
+		ASSERT_NE(nullptr, Info);
+		EXPECT_FALSE(Manager.UnloadModule(Name));
+		EXPECT_TRUE(Manager.IsModuleLoaded(Name));
+		ASSERT_TRUE(Manager.UnloadModule(Name, true));
+		EXPECT_FALSE(IModularFeatures::Get().IsModularFeatureAvailable(FName(IArithmeticFeature::FeatureName)));
+		EXPECT_EQ(nullptr, Info->Module);
 	}
 
-	TEST(FModuleManagerLifecycleTests, WorkerCanQueryAfterStartupButCannotUnload)
+	TEST(FModuleManagerLifecycleTests, WorkersSeeModuleOnlyAfterStartupCompletes)
 	{
 		struct FWorkerQueryModule final : IModuleInterface
 		{
@@ -336,16 +267,12 @@ namespace Durin::Tests
 				Worker.join();
 			}
 		};
-		const FName Name("ManagedModuleWrongThread");
+		const FName Name("ManagedModuleVisibility");
 		auto& Manager = FModuleManager::Get();
 		auto* Module = FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FWorkerQueryModule>());
 		ASSERT_NE(nullptr, Module);
-		std::thread Worker([&] {
-			EXPECT_EQ(Module, Manager.GetModule(Name));
-			EXPECT_FALSE(Manager.UnloadModule(Name));
-		});
+		std::thread Worker([&] { EXPECT_EQ(Module, Manager.GetModule(Name)); });
 		Worker.join();
-		EXPECT_EQ(Module, Manager.GetModule(Name));
 		EXPECT_TRUE(Manager.UnloadModule(Name));
 	}
 

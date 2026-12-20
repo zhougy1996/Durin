@@ -10,11 +10,13 @@ durin_add_native_test(AssetRuntimeLifecycleTests
 set(_durin_asset_package_modules engine)
 set(_durin_asset_package_libraries)
 if(DURIN_WITH_EDITOR)
+	set(_durin_asset_package_fixtures MODULE_FIXTURES ShaderBuild)
 	list(APPEND _durin_asset_package_modules asset-maintenance asset-tools durin-ed)
 	list(APPEND _durin_asset_package_libraries AssetMaintenance AssetTools DurinEd)
 endif()
 
 durin_add_native_test(AssetPackageTests
+	${_durin_asset_package_fixtures}
 	DOMAINS asset-package
 	MODULES ${_durin_asset_package_modules}
 	LIBRARIES Core CoreDObject Engine ${_durin_asset_package_libraries}

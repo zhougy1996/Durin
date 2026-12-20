@@ -106,16 +106,10 @@ namespace Durin
                 auto Additional = Descriptor ? Descriptor->Mounts : std::vector<FMountPoint>{};
                 Additional.insert(Additional.end(), Resources.ContentMounts.begin(), Resources.ContentMounts.end());
                 if (Active && (!GetRuntimePathContext() || !GetRuntimePathContext()->bStaged) && !FMountPaths::ValidateMountDefinitions(BuildProjectMountDefinitions(Active->ProjectFile, Additional), &LastError)) return false;
-				std::vector<FName> Ordinary;
-				for (const auto& Name : Selection.OrdinaryModules) Ordinary.emplace_back(Name);
-				std::vector<std::pair<FName, std::string>> ProcessModules;
-				for (const auto& Binary : Binaries)
-				{
-					const auto Utf8 = Binary.Path.generic_u8string();
-					ProcessModules.emplace_back(FName(Binary.Module.Name),
-						std::string(reinterpret_cast<const char*>(Utf8.data()), Utf8.size()));
-				}
-				if (!FModuleManager::Get().FreezeModuleLoading(Ordinary, ProcessModules)) return Fail("Cannot freeze module admission; restart required");
+				std::vector<std::pair<FName, std::filesystem::path>> ProcessModules;
+				for (auto& Binary : Binaries)
+					ProcessModules.emplace_back(FName(Binary.Module.Name), std::move(Binary.Path));
+				if (!FModuleManager::Get().RegisterPluginPaths(ProcessModules)) return Fail("Cannot register selected plugin paths");
                 if (Active) FMountPaths::SetProjectMountDefinitions(std::move(Additional));
                 ActivePluginResources = std::move(Resources);
                 ActivePluginIds = Selection.Plugins;

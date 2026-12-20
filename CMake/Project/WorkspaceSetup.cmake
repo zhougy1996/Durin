@@ -31,6 +31,12 @@ function(add_durin_workspace)
 		file(RELATIVE_PATH _project_binary_dir "${CMAKE_SOURCE_DIR}" "${_project_root}")
 		add_subdirectory("${_project_root}" "${_project_binary_dir}")
 	endforeach()
+	# Resolve target file names after every workspace project has registered its modules.
+	get_property(_module_paths GLOBAL PROPERTY DURIN_MODULE_PATHS)
+	get_target_property(_core_dir Core BINARY_DIR)
+	file(GENERATE OUTPUT "${_core_dir}/Generated/Modules/ModulePaths.gen.h"
+		CONTENT "#pragma once\nnamespace Durin { inline constexpr const char* GModulePaths[][2] = {\n${_module_paths}}; }\n")
+
     # Configuration-independent Cook schema/provider source contract. It excludes
     # authored content and project settings; those remain ordinary Cook inputs.
     set(_cook_inputs ${DURIN_DHT_TOOL_INPUTS})

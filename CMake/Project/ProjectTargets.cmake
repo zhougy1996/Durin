@@ -131,6 +131,10 @@ function(add_durin_module module_name)
 	endif()
 
 	add_library(${module_name} ${_durin_module_link_type})
+	if(_durin_module_link_type STREQUAL "SHARED" AND NOT module_plugin_owner)
+		set_property(GLOBAL APPEND_STRING PROPERTY DURIN_MODULE_PATHS
+			"	{\"${module_name}\", \"$<TARGET_FILE_NAME:${module_name}>\"},\n")
+	endif()
 	set_target_properties(${module_name} PROPERTIES DURIN_PLUGIN_OWNER "${module_plugin_owner}"
         DURIN_DEPLOY_OWNER "${DURIN_PROJECT_NAME}"
         DURIN_DYNAMIC_DEPENDENCIES "${module_dynamic_dependencies}"

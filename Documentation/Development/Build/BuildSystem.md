@@ -257,7 +257,11 @@ Shared module naming is part of the runtime contract. Current outputs follow
 - `DurinEditor-MeshBuilder.dll`
 - `DurinGame-Core.dll`
 
-The runtime module loader expects that naming convention.
+CMake generates `Modules/ModulePaths.gen.h` from the ordinary shared library
+targets of the configured runtime variant. Each entry pairs the module name
+with CMake's `TARGET_FILE_NAME`. Core embeds the table so binaries can move
+between build and deployment directories. Plugin paths come from
+[plugin startup selection](../../Workspace/Plugins.md).
 Developer recipe modules are emitted only for selected authoring targets;
 their absence from the `DurinGame` target and deployment closure is enforced
 during configuration.

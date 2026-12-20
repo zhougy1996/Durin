@@ -207,6 +207,7 @@ if(WIN32)
 	)
 	if(TARGET Water)
 		durin_add_native_test(WaterZoneVulkanTests
+			${_water_fixture}
 			DOMAINS water renderer
 			MODULES water engine renderer vulkan-rhi
 			BACKENDS vulkan
@@ -229,6 +230,7 @@ endif()
 
 if(WIN32 AND NOT DURIN_WITH_EDITOR AND TARGET Water)
 	durin_add_native_test(CookedWaterBodiesDemoVulkanTests
+		${_water_fixture}
 		KIND qualification
 		DOMAINS water renderer material-cook
 		MODULES water engine renderer vulkan-rhi

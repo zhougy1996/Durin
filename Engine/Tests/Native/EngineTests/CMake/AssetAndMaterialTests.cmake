@@ -93,6 +93,8 @@ durin_add_native_test(EditorObjectTests
 )
 
 durin_add_native_test(EditorOperationTests
+	MODULE_FIXTURES DynamicEditorShutdownTest EditorModuleDuringHostRetirement
+		EditorModuleDuringHistoryOperation EditorExplicitAddStartupTest WorkspaceStartupProviderTest
 	DOMAINS editor-operation tools
 	MODULES asset-tools durin-ed mona
 	PRIVATE_SOURCE_OWNER DurinEd
@@ -238,6 +240,7 @@ durin_add_native_test(ContentBrowserWorkflowTests
 )
 
 durin_add_native_test(ProjectAssetReferencesTests
+	MODULE_FIXTURES ShaderBuild
 	DOMAINS asset-reference
 	MODULES durin-ed asset-tools
 	SOURCES Private/Editor/ProjectAssetReferencesTests.cpp Private/Editor/ProjectGameSettingsTests.cpp
@@ -467,6 +470,7 @@ durin_add_native_test(MaterialEditorInteractionTests
 )
 
 durin_add_native_test(MaterialEditingPersistenceTests
+	${_water_fixture}
 	DOMAINS material material-editing material-editing-persistence
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
 	PRIVATE_SOURCE_OWNER MaterialEditor
@@ -610,6 +614,7 @@ durin_add_native_test(MaterialCompileLifecycleTests
 )
 
 durin_add_native_test(MaterialShaderReloadTests
+	${_water_fixture}
 	DOMAINS material material-compilation
 	MODULES engine renderer shader-build
 	SOURCES Private/Materials/MaterialShaderReloadTests.cpp
@@ -636,6 +641,7 @@ durin_add_native_test(MaterialCompileShutdownTests
 )
 
 durin_add_native_test(MaterialCookTests
+	${_water_fixture}
 	DOMAINS material material-cook
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
 	TIMEOUT 300

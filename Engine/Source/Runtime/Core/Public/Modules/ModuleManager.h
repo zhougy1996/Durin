@@ -55,7 +55,6 @@ namespace Durin
 	{
 	public:
 		using FModuleInfoPtr = std::shared_ptr<FModuleInfo>;
-		using FModuleMap = std::unordered_map<FName, FModuleInfoPtr>;
 
 		CORE_API static auto Get() -> FModuleManager&;
 
@@ -71,12 +70,10 @@ namespace Durin
 			return static_cast<TModuleInterface&>(Get().LoadModuleChecked(InModuleName));
 		}
 
-		// One process-wide admission boundary; ordinary modules retain normal lookup.
-		CORE_API auto FreezeModuleLoading(std::span<const FName> OrdinaryModules,
-			std::span<const std::pair<FName, std::string>> ProcessModules) -> bool;
-		// Projects starts each selected plugin at its loading phase using the frozen path.
+		// Projects registers selected plugin paths during startup.
+		CORE_API auto RegisterPluginPaths(std::span<const std::pair<FName, std::filesystem::path>> ProcessModules) -> bool;
+		// Projects starts each selected plugin at its loading phase using its registered path.
 		CORE_API auto LoadProcessModule(const FName& Name) -> IModuleInterface*;
-		CORE_API auto AddModule(const FName& InModuleName, const std::string& FileName) -> void;
 		CORE_API auto FindModule(const FName& InModuleName) -> FModuleInfoPtr;
 		CORE_API auto LoadModule(const FName& InModuleName) -> IModuleInterface*;
 		CORE_API auto LoadModuleChecked(const FName& InModuleName) -> IModuleInterface&;
@@ -94,19 +91,17 @@ namespace Durin
 	private:
 		FModuleManager();
 		auto IsControlThread() const -> bool;
-		auto FindOrAddModule(const FName& Name, const std::string* FileName = nullptr) -> FModuleInfoPtr;
-
+		auto FindOrAddModule(const FName& Name) -> FModuleInfoPtr;
 		auto IsProcessModule(const FName& Name) const -> bool;
 
-		std::mutex ModuleMapMutex;
-		// Before freeze lookup is unrestricted. Empty paths use ordinary module lookup.
-		std::optional<std::unordered_map<FName, std::string>> ModulePaths;
 		uint32 ControlThreadId = 0;
 		bool bCanProcessNewlyLoadedObjects = false;
 		std::function<void()> ProcessLoadedObjectsCallback;
-		// Keep the map last so module instances are destroyed before the mutex and
-		// callbacks they may consult during process-exit teardown.
-		FModuleMap Modules;
+		std::mutex ModuleMapMutex;
+		// Built modules use relative filenames and selected plugins use absolute paths.
+		std::unordered_map<FName, std::filesystem::path> ModulePaths;
+		// Destroy module instances before the lock and callbacks they may use on exit.
+		std::unordered_map<FName, FModuleInfoPtr> Modules;
 	};
 }
 
