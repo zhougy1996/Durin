@@ -226,23 +226,23 @@ process-resident feature interfaces, POD lifecycle events, host-assigned fixture
 instance serials, and `GetModuleHandleW`.
 The host never retains a function pointer into the fixture after unload.
 
-Successful qualification also registers a fixture-owned console callback and
-checks that explicit shutdown removes it and destroys its capture before the
-module instance is destroyed and its DLL unmapped.
-
-Successful qualification proves a synchronous main-thread call returns before
-safe-point unload, a module-owned Worker chain and destructor-sensitive capture
-drain before module destruction, and the native image is absent after unload.
-Worker observations use explicitly obtained process-resident callbacks, not
-worker-thread registry access. Each reload must produce a fixture instance with
-a higher serial. Thirty-two additional serialized cycles verify that
-earlier instances publish no later events and images are physically unmapped.
+The host reads the instance serial through a feature visitor, executes the
+fixture's console command and joins workers while the image is mapped.
+Shutdown removes the command and destroys its capture and the DLL-defined task
+result before destroying the module instance. After physical unload, one
+reload must produce a higher serial and a working command for the new instance.
+The old instance must publish no further events.
 
 Failure cases use separate processes so each starts with an unmapped DLL.
-Shutdown destroys the instance, leaves the DLL mapped and rejects reload.
-Active workers and retained typed results leave images mapped and block further
-lookup, reload and unload. Wrong-thread and reentrant feature-call unload
-requests leave the module ready for a later safe-point unload.
+A fixture that throws during shutdown with an active worker stays mapped
+and blocks further lookup, reload and unload. Unload during feature dispatch
+must fail, then succeed after the visitor returns. The same image loaded as a
+plugin rejects runtime unload. Shutdown destroys the plugin instance, leaves
+the image mapped and rejects reload.
+
+Module manager tests verify that workers can query a started module but cannot
+unload it, and that non-reloadable modules shut down in reverse startup
+completion order.
 Unit death tests enforce wrong-thread registry access and mutation
 during dispatch. Feature callbacks never overlap module unload.
 

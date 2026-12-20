@@ -7,48 +7,21 @@ namespace Durin
 {
 	namespace
 	{
-		auto InvokeHost(auto&& Callable) -> bool
-		{
-			return Tests::VisitOnlyUnloadFeature<Tests::IDynamicUnloadHostFeature>(
-				std::forward<decltype(Callable)>(Callable));
-		}
-
 		auto RecordHostEvent(
 			Tests::EDynamicUnloadFixtureEvent Phase,
 			uint64 InstanceSerial) -> void
 		{
-			(void)InvokeHost([&](Tests::IDynamicUnloadHostFeature& Host) {
+			(void)Tests::VisitOnlyUnloadFeature<Tests::IDynamicUnloadHostFeature>([&](auto& Host) {
 				Host.Record({Phase, InstanceSerial});
 			});
 		}
 
-		struct FConsoleCaptureProbe
+		struct FDestructionProbe
 		{
-			explicit FConsoleCaptureProbe(uint64 InSerial) : InstanceSerial(InSerial) {}
-			~FConsoleCaptureProbe()
-			{
-				RecordHostEvent(Tests::EDynamicUnloadFixtureEvent::ConsoleCaptureDestroyed,
-					InstanceSerial);
-			}
-			uint64 InstanceSerial;
-		};
-
-		struct FAsyncCaptureProbe
-		{
-			FAsyncCaptureProbe(uint64 InInstanceSerial, std::function<void(Tests::FDynamicUnloadFixtureEvent)> InRecord,
-				Tests::EDynamicUnloadFixtureEvent InEvent = Tests::EDynamicUnloadFixtureEvent::AsyncCaptureDestroyed)
-				: InstanceSerial(InInstanceSerial), Record(std::move(InRecord)), Event(InEvent)
-			{
-			}
-
-			~FAsyncCaptureProbe()
-			{
-				Record({Event, InstanceSerial});
-			}
-
-			uint64 InstanceSerial = 0;
-			std::function<void(Tests::FDynamicUnloadFixtureEvent)> Record;
 			Tests::EDynamicUnloadFixtureEvent Event;
+			uint64 InstanceSerial;
+
+			~FDestructionProbe() { RecordHostEvent(Event, InstanceSerial); }
 		};
 	}
 
@@ -66,7 +39,6 @@ namespace Durin
 
 		auto StartupModule() -> void override
 		{
-			ModuleName = FModuleStartup::GetModuleName();
 			const auto Serial = Tests::VisitOnlyUnloadFeature<Tests::IDynamicUnloadHostFeature>(
 					[](Tests::IDynamicUnloadHostFeature& Host) {
 						return Host.AllocateInstanceSerial();
@@ -74,7 +46,6 @@ namespace Durin
 			if (!Serial) throw std::runtime_error(
 				"Dynamic unload fixture requires its process-resident host feature.");
 			InstanceSerial = *Serial;
-			require(InvokeHost([this](auto& Host) { WorkerCallbacks = Host.GetWorkerCallbacks(); }));
 			FeatureRegistration =
 				RegisterModularFeature<Tests::IDynamicUnloadFixtureFeature>(*this);
 
@@ -83,7 +54,8 @@ namespace Durin
 					"Dynamic unload fixture failed to create its owned boundaries.");
 			ConsoleCommand = FConsoleCommandRegistry::Get().RegisterCommand({
 				std::format("fixture.{}", InstanceSerial), "Fixture lifetime probe", "",
-				[Probe = std::make_shared<FConsoleCaptureProbe>(InstanceSerial)](auto) {
+				[Probe = std::make_shared<FDestructionProbe>(
+					Tests::EDynamicUnloadFixtureEvent::ConsoleCaptureDestroyed, InstanceSerial)](auto) {
 					return FConsoleCommandResult::Success(std::to_string(Probe->InstanceSerial));
 				}});
 			require(ConsoleCommand != 0);
@@ -102,13 +74,9 @@ namespace Durin
 				InstanceSerial);
 			FConsoleCommandRegistry::Get().UnregisterCommand(ConsoleCommand);
 			ConsoleCommand = 0;
-			if (RetainedResult.IsValid() || (BlockingWorker.IsValid() && !BlockingWorker.IsCompleted()))
-				throw std::runtime_error("Fixture asynchronous cleanup failed");
-			if (Worker.IsValid()) require(Worker.Wait());
-			if (Publisher.IsValid()) require(Publisher.Wait());
-			Publisher = {};
+			if (Worker.IsValid() && !Worker.IsCompleted())
+				throw std::runtime_error("Fixture worker is still active");
 			Worker = {};
-			BlockingWorker = {};
 		}
 
 		auto GetInstanceSerial() const -> uint64 override
@@ -116,101 +84,21 @@ namespace Durin
 			return InstanceSerial;
 		}
 
-		auto RunSynchronousCall() -> void override
+		auto StartWorker(std::function<void()> Work) -> bool override
 		{
-			RecordHostEvent(
-				Tests::EDynamicUnloadFixtureEvent::SynchronousEntered,
-				InstanceSerial);
-			RecordHostEvent(
-				Tests::EDynamicUnloadFixtureEvent::SynchronousExited,
-				InstanceSerial);
-		}
-
-		auto LaunchErasedResult(Tasks::FTask Nested) -> Tasks::FTask override
-		{
-			struct alignas(256) FResult
-			{
-				uint64 Serial;
-				std::function<void(Tests::FDynamicUnloadFixtureEvent)> Record;
-				~FResult() { Record({Tests::EDynamicUnloadFixtureEvent::InlineResultDestroyed, Serial}); }
-				FResult(uint64 InSerial, const std::function<void(Tests::FDynamicUnloadFixtureEvent)>& InRecord)
-					: Serial(InSerial), Record(InRecord)
-				{
-					require(reinterpret_cast<uintptr_t>(this) % alignof(FResult) == 0);
-				}
-				FResult(const FResult&) = delete;
-			};
-			auto Capture = std::make_unique<FAsyncCaptureProbe>(InstanceSerial, WorkerCallbacks.Record,
-				Tests::EDynamicUnloadFixtureEvent::InlineBodyDestroyed);
-			return Tasks::Launch("DynamicUnloadFixture.Result", [Capture = std::move(Capture), Nested = std::move(Nested)] {
-				if (Nested.IsValid()) Tasks::AddNested(Nested);
-				return FResult(Capture->InstanceSerial, Capture->Record);
-			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		}
-
-		auto StartDrainedAsyncChain() -> bool override
-		{
-			if (Worker.IsValid() || Publisher.IsValid()) return false;
-			auto Capture = std::make_shared<FAsyncCaptureProbe>(InstanceSerial, WorkerCallbacks.Record);
-			Worker = Tasks::Launch(
-				"DynamicUnloadFixture.Worker",
-				[Capture, Callbacks = WorkerCallbacks, Serial = InstanceSerial] {
-					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncWorkerCompleted, Serial});
-					return Serial;
-				});
-			if (!Worker.IsValid()) return false;
-
-			Publisher = Durin::Tasks::FTask(Tasks::Launch("DynamicUnloadFixture.Publish",
-				[Capture, Callbacks = WorkerCallbacks, Serial = InstanceSerial, Outcome = Worker] {
-					if (Outcome.IsValid() && Outcome.IsCompleted()
-						&& Outcome.GetResult() == Serial)
-					{
-						Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncPublished, Serial});
-					}
-				}, Worker));
-			return Publisher.IsValid();
-		}
-
-		auto StartRetainedResultForFailure() -> bool override
-		{
-			if (RetainedResult.IsValid()) return false;
-			RetainedResult = Tasks::Launch(
-				"DynamicUnloadFixture.RetainedResult",
-				[Callbacks = WorkerCallbacks, Serial = InstanceSerial] {
-					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::RetainedResultReady, Serial});
-					return Serial;
-				});
-			return RetainedResult.IsValid();
-		}
-
-		auto StartBlockingWorkerForFailure() -> bool override
-		{
-			if (BlockingWorker.IsValid()) return false;
-			BlockingWorker = Durin::Tasks::FTask(Tasks::Launch(
-				"DynamicUnloadFixture.BlockingWorker",
-				[Callbacks = WorkerCallbacks, Serial = InstanceSerial] {
-					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::BlockingWorkerEntered, Serial});
-					Callbacks.WaitForAsyncRelease(Serial);
-				}));
-			return BlockingWorker.IsValid();
-		}
-
-		auto RequestRecursiveUnloadForFailure() -> bool override
-		{
-			return FModuleManager::Get().UnloadModule(ModuleName);
+			if (Worker.IsValid()) return false;
+			Worker = Tasks::Launch("DynamicUnloadFixture.Worker", [Work = std::move(Work), Serial = InstanceSerial] {
+				Work();
+				return FDestructionProbe{Tests::EDynamicUnloadFixtureEvent::WorkerResultDestroyed, Serial};
+			});
+			return Worker.IsValid();
 		}
 
 	private:
-		Tests::FDynamicUnloadWorkerCallbacks WorkerCallbacks;
 		uint64 InstanceSerial = 0;
 		FConsoleCommandHandle ConsoleCommand = 0;
-		FName ModuleName;
 		FModularFeatureRegistration FeatureRegistration;
-
-		Tasks::TTask<uint64> Worker;
-		Tasks::FTask Publisher;
-		Tasks::TTask<uint64> RetainedResult;
-		Tasks::FTask BlockingWorker;
+		Tasks::FTask Worker;
 	};
 
 	IMPLEMENT_MODULE(FDynamicUnloadFixtureModule, DynamicUnloadFixture)

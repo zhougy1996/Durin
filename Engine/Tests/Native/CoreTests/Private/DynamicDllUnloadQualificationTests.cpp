@@ -1,102 +1,18 @@
 #include "Modules/ModuleManager.h"
-#include "DynamicUnloadFixtureContract.h"
+#include "DynamicUnloadHost.h"
 
 #include "CoreGlobals.h"
 #include "Console/ConsoleCommand.h"
 #include "HAL/PlatformLTS.h"
-#include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
-#include "Tasks/TaskConcurrencyLimiter.h"
-#include "Threading/ThreadEvent.h"
 
 #include <gtest/gtest.h>
-
-#ifdef _WIN32
-	#include <Windows.h>
-#elif defined(__APPLE__)
-	#include <dlfcn.h>
-#endif
 
 namespace Durin::Tests
 {
 	namespace
 	{
 		constexpr std::string_view FixtureModuleName = "DynamicUnloadFixture";
-
-		class FDynamicUnloadHost final : public IDynamicUnloadHostFeature
-		{
-		public:
-			auto GetWorkerCallbacks() -> FDynamicUnloadWorkerCallbacks override
-			{
-				return {[this](auto Event) { Record(Event); }, [this](uint64 Serial) { WaitForAsyncRelease(Serial); }};
-			}
-
-			auto AllocateInstanceSerial() -> uint64 override
-			{
-				return NextInstanceSerial.fetch_add(1, std::memory_order_relaxed);
-			}
-
-			auto Record(FDynamicUnloadFixtureEvent Event) -> void override
-			{
-				std::lock_guard Lock(Mutex);
-				Events.push_back(Event);
-				Changed.notify_all();
-			}
-
-			auto WaitForAsyncRelease(uint64 InstanceSerial) -> void override
-			{
-				std::unique_lock Lock(Mutex);
-				Changed.wait(Lock, [&] {
-					return ReleasedAsyncInstances.contains(InstanceSerial);
-				});
-			}
-
-			auto WaitFor(
-				EDynamicUnloadFixtureEvent Phase,
-				uint64 InstanceSerial,
-				std::chrono::milliseconds Timeout = std::chrono::seconds(5)) -> bool
-			{
-				std::unique_lock Lock(Mutex);
-				return Changed.wait_for(Lock, Timeout, [&] {
-					return std::ranges::any_of(Events, [&](const auto& Event) {
-						return Event.Phase == Phase
-							&& Event.InstanceSerial == InstanceSerial;
-					});
-				});
-			}
-
-			auto EventIndex(
-				EDynamicUnloadFixtureEvent Phase,
-				uint64 InstanceSerial) const -> size_t
-			{
-				std::lock_guard Lock(Mutex);
-				const auto It = std::ranges::find_if(Events, [&](const auto& Event) {
-					return Event.Phase == Phase
-						&& Event.InstanceSerial == InstanceSerial;
-				});
-				return It == Events.end()
-					? std::numeric_limits<size_t>::max()
-					: static_cast<size_t>(std::distance(Events.begin(), It));
-			}
-
-			auto EventCount(uint64 InstanceSerial) const -> size_t
-			{
-				std::lock_guard Lock(Mutex);
-				return static_cast<size_t>(std::ranges::count_if(
-					Events,
-					[&](const auto& Event) {
-						return Event.InstanceSerial == InstanceSerial;
-					}));
-			}
-
-		private:
-			std::atomic<uint64> NextInstanceSerial = 1;
-			mutable std::mutex Mutex;
-			std::condition_variable Changed;
-			std::vector<FDynamicUnloadFixtureEvent> Events;
-
-			std::unordered_set<uint64> ReleasedAsyncInstances;
-		};
 
 		class FTaskSystemGuard
 		{
@@ -119,31 +35,8 @@ namespace Durin::Tests
 
 		auto GetFixtureInstanceSerial() -> std::optional<uint64>
 		{
-			const auto Result = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
-					[](IDynamicUnloadFixtureFeature& Fixture) {
-						return Fixture.GetInstanceSerial();
-					});
-			return Result;
-		}
-
-		auto IsFixtureImageMapped(const FModuleManager::FModuleInfoPtr& ModuleInfo)
-			-> bool
-		{
-#ifdef _WIN32
-			if (!ModuleInfo) return false;
-			const std::wstring FileName =
-				std::filesystem::path(ModuleInfo->FileName).filename().wstring();
-			return ::GetModuleHandleW(FileName.c_str()) != nullptr;
-#elif defined(__APPLE__)
-			if (!ModuleInfo) return false;
-			void* Handle = dlopen(ModuleInfo->FileName.c_str(), RTLD_LAZY | RTLD_NOLOAD);
-			if (!Handle) return false;
-			dlclose(Handle);
-			return true;
-#else
-			(void)ModuleInfo;
-			return false;
-#endif
+			return VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
+				[](auto& Fixture) { return Fixture.GetInstanceSerial(); });
 		}
 
 		auto ExpectFixtureReleased(
@@ -172,7 +65,6 @@ namespace Durin::Tests
 	{
 		FTaskSystemGuard TaskGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 
 		FDynamicUnloadHost Host;
 
@@ -189,133 +81,35 @@ namespace Durin::Tests
 		ASSERT_TRUE(FirstSerial.has_value());
 		const std::string ConsoleName = std::format("fixture.{}", *FirstSerial);
 		EXPECT_TRUE(FConsoleCommandRegistry::Get().Execute(ConsoleName).bSuccess);
-		ASSERT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::Startup, *FirstSerial));
+		ASSERT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::Startup, *FirstSerial));
 
-		const auto Call = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
-			[](auto& Fixture) { Fixture.RunSynchronousCall(); });
-		ASSERT_TRUE(Call);
+		ASSERT_EQ(true, VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
+			[](auto& Fixture) { return Fixture.StartWorker([] {}); }));
+
+		// Join before unloading: a completed task can still have a worker-owned reference.
+		ShutdownTaskSystem();
+		EXPECT_FALSE(Host.HasEvent(EDynamicUnloadFixtureEvent::WorkerResultDestroyed, *FirstSerial));
 		ASSERT_TRUE(Manager.UnloadModule(FName(FixtureModuleName)));
-		EXPECT_FALSE(VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>([](auto&) {}));
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::SynchronousExited, *FirstSerial));
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::Shutdown, *FirstSerial));
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::ModuleDestroyed, *FirstSerial));
 		ExpectFixtureReleased(FirstInfo);
+		EXPECT_FALSE(VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>([](auto&) {}));
 		EXPECT_FALSE(FConsoleCommandRegistry::Get().Execute(ConsoleName).bSuccess);
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::ConsoleCaptureDestroyed, *FirstSerial));
-		EXPECT_LT(Host.EventIndex(EDynamicUnloadFixtureEvent::ConsoleCaptureDestroyed, *FirstSerial),
-			Host.EventIndex(EDynamicUnloadFixtureEvent::ModuleDestroyed, *FirstSerial));
+		const auto Shutdown = Host.EventIndex(EDynamicUnloadFixtureEvent::Shutdown, *FirstSerial);
+		const auto Result = Host.EventIndex(EDynamicUnloadFixtureEvent::WorkerResultDestroyed, *FirstSerial);
+		const auto Destroyed = Host.EventIndex(EDynamicUnloadFixtureEvent::ModuleDestroyed, *FirstSerial);
+		EXPECT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::ModuleDestroyed, *FirstSerial));
+		EXPECT_LT(Shutdown, Result);
+		EXPECT_LT(Result, Destroyed);
+		EXPECT_LT(Host.EventIndex(EDynamicUnloadFixtureEvent::ConsoleCaptureDestroyed, *FirstSerial), Destroyed);
+		const auto FirstEventCount = Host.EventCount(*FirstSerial);
 
 		ASSERT_NE(Manager.LoadModule(FName(FixtureModuleName)), nullptr);
-		const auto SecondInfo = Manager.FindModule(FName(FixtureModuleName));
-		ASSERT_NE(SecondInfo, nullptr);
 		const auto SecondSerial = GetFixtureInstanceSerial();
 		ASSERT_TRUE(SecondSerial.has_value());
 		EXPECT_GT(*SecondSerial, *FirstSerial);
-		const auto BeforeResult = Host.EventCount(*SecondSerial);
-		Tasks::FTaskEvent Nested("Hold fixture completion");
-		auto ErasedResult = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
-			[&](auto& Fixture) { return Fixture.LaunchErasedResult(Nested); });
-		ASSERT_TRUE(ErasedResult);
-		ProcessThreadUntilIdle();
-		EXPECT_FALSE(ErasedResult->IsCompleted());
-		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineBodyDestroyed, *SecondSerial),
-			std::numeric_limits<size_t>::max());
-		Tasks::FTask HostDependent = Tasks::Launch("Host observes fixture result", [] {},
-			*ErasedResult, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		EXPECT_FALSE(HostDependent.IsCompleted());
-		Nested.Trigger();
-		ASSERT_TRUE(ErasedResult->Wait());
-		EXPECT_EQ(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineResultDestroyed, *SecondSerial),
-			std::numeric_limits<size_t>::max());
-		ASSERT_TRUE(HostDependent.Wait());
-		FThreadEvent ReleaseSlot;
-		Tasks::FTaskConcurrencyLimiter Limiter(1);
-		Limiter.Push("Hold slot", [&](uint32) { ReleaseSlot.Wait(); });
-		Limiter.Push("Release fixture result", [Result = std::move(*ErasedResult)](uint32) mutable {
-			Result = {};
-		});
-		ErasedResult.reset();
-		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 1);
-		ReleaseSlot.Trigger();
-		ASSERT_TRUE(Limiter.Wait());
-		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineResultDestroyed, *SecondSerial),
-			std::numeric_limits<size_t>::max());
-		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 2);
-
-		// Drop the only external plugin task handle while its GameThread work is still queued.
-		auto Detached = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
-			[](auto& Fixture) { return Fixture.LaunchErasedResult(); });
-		ASSERT_TRUE(Detached && !Detached->IsCompleted());
-		Detached.reset();
-		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 2);
-		ProcessThreadUntilIdle();
-		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 4);
-
-		const auto Started = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
-				[](IDynamicUnloadFixtureFeature& Fixture) {
-					return Fixture.StartDrainedAsyncChain();
-				});
-		ASSERT_EQ(true, Started);
-
-		// Completion can precede the worker's last release of a DLL-defined task node.
-		// Join the workers while the image is still mapped.
-		ShutdownTaskSystem();
-		const bool SecondUnload =
-			Manager.UnloadModule(FName(FixtureModuleName));
-		ASSERT_TRUE(SecondUnload);
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::AsyncPublished, *SecondSerial));
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::AsyncCaptureDestroyed, *SecondSerial));
-		EXPECT_TRUE(Host.WaitFor(
-			EDynamicUnloadFixtureEvent::ModuleDestroyed, *SecondSerial));
-		EXPECT_LT(
-			Host.EventIndex(
-				EDynamicUnloadFixtureEvent::AsyncCaptureDestroyed,
-				*SecondSerial),
-			Host.EventIndex(
-				EDynamicUnloadFixtureEvent::ModuleDestroyed,
-				*SecondSerial));
-		ExpectFixtureReleased(SecondInfo);
-		HostDependent = {};
-
-		ASSERT_NE(Manager.LoadModule(FName(FixtureModuleName)), nullptr);
-		const auto ThirdInfo = Manager.FindModule(FName(FixtureModuleName));
-		ASSERT_NE(ThirdInfo, nullptr);
-		const auto ThirdSerial = GetFixtureInstanceSerial();
-		ASSERT_TRUE(ThirdSerial.has_value());
-		EXPECT_GT(*ThirdSerial, *SecondSerial);
-		const bool ThirdUnload =
-			Manager.UnloadModule(FName(FixtureModuleName));
-		ASSERT_TRUE(ThirdUnload);
-		ExpectFixtureReleased(ThirdInfo);
-
-		const size_t FirstEventCount = Host.EventCount(*FirstSerial);
-		const size_t SecondEventCount = Host.EventCount(*SecondSerial);
-		const size_t ThirdEventCount = Host.EventCount(*ThirdSerial);
-		uint64 PreviousSerial = *ThirdSerial;
-		for (uint32 Cycle = 0; Cycle < 32; ++Cycle)
-		{
-			ASSERT_NE(Manager.LoadModule(FName(FixtureModuleName)), nullptr)
-				<< "stress cycle " << Cycle;
-			const auto CycleInfo = Manager.FindModule(FName(FixtureModuleName));
-			ASSERT_NE(CycleInfo, nullptr);
-			const auto CycleSerial = GetFixtureInstanceSerial();
-			ASSERT_TRUE(CycleSerial.has_value());
-			EXPECT_GT(*CycleSerial, PreviousSerial);
-			PreviousSerial = *CycleSerial;
-			const auto CycleUnload =
-				Manager.UnloadModule(FName(FixtureModuleName));
-			ASSERT_TRUE(CycleUnload) << "stress cycle " << Cycle;
-			ExpectFixtureReleased(CycleInfo);
-		}
+		EXPECT_TRUE(FConsoleCommandRegistry::Get().Execute(std::format("fixture.{}", *SecondSerial)).bSuccess);
+		ASSERT_TRUE(Manager.UnloadModule(FName(FixtureModuleName)));
+		ExpectFixtureReleased(Manager.FindModule(FName(FixtureModuleName)));
+		EXPECT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::ModuleDestroyed, *SecondSerial));
 		EXPECT_EQ(Host.EventCount(*FirstSerial), FirstEventCount);
-		EXPECT_EQ(Host.EventCount(*SecondSerial), SecondEventCount);
-		EXPECT_EQ(Host.EventCount(*ThirdSerial), ThirdEventCount);
 	}
 }

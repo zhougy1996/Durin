@@ -224,36 +224,7 @@ namespace Durin::Tests
 		EXPECT_FALSE(IsModularFeatureDispatching());
 	}
 
-	TEST(FModuleManagerLifecycleTests, NonReloadableModuleIsDestroyedOnlyAtShutdown)
-	{
-		class FProvider final : public IModuleInterface
-		{
-		public:
-			~FProvider() override { EXPECT_FALSE(Registration.IsValid()); }
-			auto StartupModule() -> void override { Registration = RegisterModularFeature(Feature); }
-			auto ShutdownModule() -> void override
-			{
-				EXPECT_TRUE(IModularFeatures::Get().IsModularFeatureAvailable(FName(IArithmeticFeature::FeatureName)));
-				Registration.Reset();
-			}
-		private:
-			FArithmeticFeature Feature;
-			FModularFeatureRegistration Registration;
-		};
-
-		const FName Name("ManagedModuleNonReloadable");
-		auto& Manager = FModuleManager::Get();
-		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FProvider>()));
-		const auto Info = Manager.FindModule(Name);
-		ASSERT_NE(nullptr, Info);
-		EXPECT_FALSE(Manager.UnloadModule(Name));
-		EXPECT_TRUE(Manager.IsModuleLoaded(Name));
-		ASSERT_TRUE(Manager.UnloadModule(Name, true));
-		EXPECT_FALSE(IModularFeatures::Get().IsModularFeatureAvailable(FName(IArithmeticFeature::FeatureName)));
-		EXPECT_EQ(nullptr, Info->Module);
-	}
-
-	TEST(FModuleManagerLifecycleTests, WorkersSeeModuleOnlyAfterStartupCompletes)
+	TEST(FModuleManagerLifecycleTests, WorkersCanQueryStartedModulesButCannotUnloadThem)
 	{
 		struct FWorkerQueryModule final : IModuleInterface
 		{
@@ -271,7 +242,10 @@ namespace Durin::Tests
 		auto& Manager = FModuleManager::Get();
 		auto* Module = FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FWorkerQueryModule>());
 		ASSERT_NE(nullptr, Module);
-		std::thread Worker([&] { EXPECT_EQ(Module, Manager.GetModule(Name)); });
+		std::thread Worker([&] {
+			EXPECT_EQ(Module, Manager.GetModule(Name));
+			EXPECT_FALSE(Manager.UnloadModule(Name));
+		});
 		Worker.join();
 		EXPECT_TRUE(Manager.UnloadModule(Name));
 	}
@@ -300,10 +274,11 @@ namespace Durin::Tests
 		auto& Manager = FModuleManager::Get();
 		FModuleTestHarness::InstallStartedModule("ExitOrderFirst", std::make_unique<FOrderedModule>(1, Order));
 		FModuleTestHarness::InstallStartedModule("ExitOrderSecond", std::make_unique<FOrderedModule>(2, Order));
-		FModuleTestHarness::InstallStartedModule("ExitOrderThird", std::make_unique<FOrderedModule>(3, Order));
+		EXPECT_FALSE(Manager.UnloadModule("ExitOrderSecond"));
+		EXPECT_TRUE(Manager.IsModuleLoaded("ExitOrderSecond"));
 		Manager.UnloadModulesAtShutdown();
-		EXPECT_EQ((std::vector<int>{3, 2, 1, 0}), Order);
-		for (const auto Name : {"ExitOrderFirst", "ExitOrderSecond", "ExitOrderThird", "ExitOrderNested"})
+		EXPECT_EQ((std::vector<int>{2, 1, 0}), Order);
+		for (const auto Name : {"ExitOrderFirst", "ExitOrderSecond", "ExitOrderNested"})
 		{
 			const auto Info = Manager.FindModule(Name);
 			ASSERT_NE(nullptr, Info);

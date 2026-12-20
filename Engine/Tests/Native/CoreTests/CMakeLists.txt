@@ -148,8 +148,7 @@ durin_add_native_test(CoreFileSystemTests
 )
 
 durin_add_native_test(CoreConcurrencyTests
-	MODULE_FIXTURES ManagedModuleNonReloadable ManagedModuleVisibility
-		ExitOrderFirst ExitOrderSecond ExitOrderThird ExitOrderNested
+	MODULE_FIXTURES ManagedModuleVisibility ExitOrderFirst ExitOrderSecond ExitOrderNested
 	DOMAINS core
 	MODULES core
 	SOURCES

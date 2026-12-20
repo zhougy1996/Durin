@@ -1,22 +1,13 @@
 #pragma once
 
 #include "Modules/ModuleManager.h"
-#include "Tasks/Task.h"
 
 namespace Durin::Tests
 {
 	enum class EDynamicUnloadFixtureEvent : uint8
 	{
 		Startup,
-		SynchronousEntered,
-		SynchronousExited,
-		AsyncWorkerCompleted,
-		AsyncPublished,
-		AsyncCaptureDestroyed,
-		InlineResultDestroyed,
-		InlineBodyDestroyed,
-		BlockingWorkerEntered,
-		RetainedResultReady,
+		WorkerResultDestroyed,
 		Shutdown,
 		ConsoleCaptureDestroyed,
 		ModuleDestroyed,
@@ -28,13 +19,6 @@ namespace Durin::Tests
 		uint64 InstanceSerial = 0;
 	};
 
-	// Process-resident callbacks obtained on GameThread; the fixture owns worker drain.
-	struct FDynamicUnloadWorkerCallbacks
-	{
-		std::function<void(FDynamicUnloadFixtureEvent)> Record;
-		std::function<void(uint64)> WaitForAsyncRelease;
-	};
-
 	class IDynamicUnloadHostFeature : public IModularFeature
 	{
 	public:
@@ -42,8 +26,6 @@ namespace Durin::Tests
 
 		virtual auto AllocateInstanceSerial() -> uint64 = 0;
 		virtual auto Record(FDynamicUnloadFixtureEvent Event) -> void = 0;
-		virtual auto GetWorkerCallbacks() -> FDynamicUnloadWorkerCallbacks = 0;
-		virtual auto WaitForAsyncRelease(uint64 InstanceSerial) -> void = 0;
 	};
 
 	class IDynamicUnloadFixtureFeature : public IModularFeature
@@ -52,12 +34,7 @@ namespace Durin::Tests
 		static constexpr std::string_view FeatureName = "Tests.DynamicUnloadFixture";
 
 		virtual auto GetInstanceSerial() const -> uint64 = 0;
-		virtual auto RunSynchronousCall() -> void = 0;
-		virtual auto LaunchErasedResult(Tasks::FTask Nested = {}) -> Tasks::FTask = 0;
-		virtual auto StartDrainedAsyncChain() -> bool = 0;
-		virtual auto StartRetainedResultForFailure() -> bool = 0;
-		virtual auto StartBlockingWorkerForFailure() -> bool = 0;
-		virtual auto RequestRecursiveUnloadForFailure() -> bool = 0;
+		virtual auto StartWorker(std::function<void()> Work) -> bool = 0;
 	};
 
 	template<typename T, typename F>
