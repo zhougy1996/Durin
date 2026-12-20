@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include <gtest/gtest.h>
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -368,7 +369,7 @@ TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOver
 	ASSERT_TRUE(FPackagePath::TryCreate("/ReloadMaterialSlots/Shared", Path));
 	DMaterial* Shared = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Shared));
-	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Shared));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Shared));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Shared));
 	ASSERT_TRUE(SavePackage(Shared->GetPackage()));
 	auto* Mesh = DStaticMesh::CreateDebugTriangle();

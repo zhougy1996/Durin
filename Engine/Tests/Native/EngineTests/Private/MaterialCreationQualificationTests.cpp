@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -8,7 +9,6 @@
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/ExplicitMaterialProgramTestFixture.h"
 #include "NativeTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "DObject/DObjectGlobals.h"
@@ -161,7 +161,7 @@ namespace Durin
 			Life.Material = NewObject<DMaterial>(Durin::GetTransientPackage(), std::format("MeasuredMaterial{}", Round));
 			ASSERT_NE(Life.Material, nullptr);
 			FMaterialProgramValidationResult Validation;
-			ASSERT_TRUE((Validation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Life.Material)));
+			ASSERT_TRUE((Validation = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Life.Material)));
 			ASSERT_TRUE(Life.Material->SetStaticProperties({.BlendMode=EMaterialBlendMode::Opaque,
 				.ShadingModel=EMaterialShadingModel::Unlit, .bTwoSided=true}));
 			ASSERT_TRUE(Life.Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), SurfaceColor));

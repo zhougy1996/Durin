@@ -11,7 +11,7 @@
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "Materials/StandardMaterialFunctionTestFixture.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "Asset/AssetCompilingManager.h"
@@ -165,7 +165,7 @@ namespace
 		if (!Durin::IsValid(Root))
 		{
 			Root = Durin::NewObject<Durin::DMaterial>();
-			if (!Root || !Durin::Testing::SetStandardMaterialExpressionsForTest(*Root))
+			if (!Root || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root))
 			{
 				ADD_FAILURE() << "Failed to create the shared variant graph.";
 				return {};

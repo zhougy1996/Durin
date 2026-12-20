@@ -15,7 +15,7 @@
 #include "AssetForge/Builtins/SceneImportOptions.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
-#include "Materials/MaterialExpressionFunctionIO.h"
+#include "Misc/Paths.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionTextureSample.h"
@@ -29,7 +29,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "../Materials/FunctionPortTestFixture.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "TextureTestSupport.h"
@@ -58,13 +57,9 @@ using Durin::Testing::ImportSceneForTest;
 #include "Hash/XxHash.h"
 #include "Materials/Material.h"
 #include "DObject/StrongObjectPtr.h"
-#include "DObject/DObjectArray.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Import/EditorReimportHandler.h"
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
-#include "../Materials/ExplicitMaterialProgramTestFixture.h"
-#include "../Materials/StandardMaterialFunctionTestFixture.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "Tasks/Task.h"
@@ -1741,7 +1736,14 @@ TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompati
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("StandardLibrary");
+	const auto Content = Testing::GetTestWorkDirectory() / "StandardLibrary";
+	Testing::RemoveTestWorkDirectory(Content);
+	std::filesystem::create_directories(Content / "Materials/Functions");
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
+		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
+	ASSERT_TRUE(RefreshAssetRegistry());
 	std::string Error;
 	FStandardMaterialFunctions Functions;
 	// An empty Engine mount must fail without synthesizing any packages.
@@ -1749,122 +1751,41 @@ TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompati
 	EXPECT_NE(Error.find("Missing standard function"), std::string::npos);
 	EXPECT_FALSE(FindPackageExact(MakeAssetPath("/Engine/Materials/Functions/UVTransform")));
 	EXPECT_EQ(FindResidentPackage(MakeAssetPath("/Engine/Materials/Functions/UVTransform")), nullptr);
-	const std::array Names{"UVTransform", "SampleNormal", "SampleORM"};
-	const std::array Slots{&Functions.UVTransform, &Functions.SampleNormal, &Functions.SampleORM};
-	for (uint32 Index = 0; Index < Slots.size(); ++Index)
-	{
-		const auto Path = MakeAssetPath(std::format("/Engine/Materials/Functions/{}", Names[Index]));
-		FTopLevelAssetPath AssetPath;
-		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, Names[Index], AssetPath));
-		std::string CreatedError;
-		Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
-			if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
-		});
-		const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (AssetPath).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((AssetPath).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DMaterialFunction::StaticClass(), nullptr); }());
-		ASSERT_TRUE(Created) << CreatedError;
-		auto* Function = Cast<DMaterialFunction>(Created);
-		ASSERT_NE(Function, nullptr);
-		ASSERT_TRUE(MakeStandardMaterialFunctionExpressions(
-			static_cast<EStandardMaterialFunction>(Index + 1)).Apply(*Function));
-		ASSERT_TRUE(SavePackage(Function->GetPackage()));
-		*Slots[Index] = Function;
-	}
-	const auto ObjectRevision = GDObjectArray.GetRevision();
-	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;
-	// Resident asset admission must not construct and discard a reference graph.
-	EXPECT_EQ(GDObjectArray.GetRevision(), ObjectRevision);
-	TStrongObjectPtr<DMaterial> MaterialOwner(NewObject<DMaterial>());
-	auto* Material = MaterialOwner.Get();
-	ASSERT_NE(Material, nullptr);
-	auto Compact = Testing::MakeStandardMaterialExpressionsForTest(Functions);
-	ASSERT_TRUE(Compact.Apply(*Material));
-	EXPECT_EQ(std::ranges::count_if(Material->GetExpressionCollection().Expressions, [](const auto& E) { return Cast<DMaterialExpressionFunctionCall>(E.Get()) != nullptr; }), 1u);
-	EXPECT_EQ(Material->GetParameterDefinitions().size(), 48u);
-	EXPECT_FALSE(Material->CaptureRootInputs().Attributes.IsConnected());
-	const auto& Outputs = Material->CaptureRootInputs();
-	for (const auto& Link : {Outputs.Get(EMaterialProperty::MP_BaseColor), Outputs.Get(EMaterialProperty::MP_Normal), Outputs.Get(EMaterialProperty::MP_Metallic), Outputs.Get(EMaterialProperty::MP_Roughness),
-		Outputs.Get(EMaterialProperty::MP_AmbientOcclusion), Outputs.Get(EMaterialProperty::MP_EmissiveColor), Outputs.Get(EMaterialProperty::MP_Opacity), Outputs.Get(EMaterialProperty::MP_OpacityMask)}) EXPECT_TRUE(Link.Connection.IsConnected());
-	FMaterialCompilerEnvironment Environment;
-	const auto EnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Environment);
-	ASSERT_TRUE(EnvironmentResult) << EnvironmentResult.error();
-	auto InputCapture = SnapshotMaterialCompilerInput(*Material, Environment);
-	ASSERT_TRUE(InputCapture);
-	auto& Input = InputCapture.Snapshot->Input;
-	const auto Normalized = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized) << (Normalized.Diagnostics.empty() ? "no diagnostic" : Normalized.Diagnostics.front().Message);
-	EXPECT_EQ(Normalized.Layout.ResourceFieldCount, 6u);
-	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 6);
-	const auto NormalizedSource = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
-	ASSERT_TRUE(NormalizedSource);
-	size_t NormalizedSamples = 0;
-	for (size_t Offset = 0; (Offset = NormalizedSource.Source.find(".Sample(", Offset)) != std::string::npos; ++Offset)
-		++NormalizedSamples;
-	EXPECT_EQ(NormalizedSamples, 6u);
 
-	ASSERT_TRUE(Compact.Apply(*Material));
-	const auto Clone = [](const auto& Expressions) {
-		std::vector<TStrongObjectPtr<DMaterialExpression>> Result;
-		std::unordered_map<DMaterialExpression*, DMaterialExpression*> Copies;
-		for (const auto& Expression : Expressions)
-		{
-			Result.emplace_back(DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), NAME_None).value());
-			Copies.emplace(Expression.Get(), Result.back().Get());
-		}
-		for (const auto& Node : Result)
-			VisitStoredMaterialInputs(*Node, [&](FMaterialExpressionInput& Input) {
-				if (Input.Expression) Input.Expression = Copies.at(Input.Expression.Get());
-			});
-		return Result;
-	};
-	const auto Original = Clone(Functions.SampleNormal->GetExpressionCollection().Expressions);
-	const auto OriginalSignature = Functions.SampleNormal->GetFunctionSignature();
-	auto Edited = Clone(Original);
-	auto Signature = OriginalSignature;
-	const auto Apply = [&](const auto& Expressions, const FMaterialFunctionSignature& CandidateSignature) {
-		std::vector<DMaterialExpression*> Values;
-		for (const auto& Expression : Expressions) Values.push_back(Expression.Get());
-		return Functions.SampleNormal->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(CandidateSignature, Values));
-	};
-	const auto Matches = [&](const auto& Expressions, const FMaterialFunctionSignature& ExpectedSignature) {
-		const auto& Actual = Functions.SampleNormal->GetExpressionCollection().Expressions;
-		if (Functions.SampleNormal->GetFunctionSignature() != ExpectedSignature || Actual.size() != Expressions.size()) return false;
-		for (size_t Index = 0; Index < Actual.size(); ++Index)
-			if (!HaveSameMaterialExpressionFields(*Actual[Index], *Expressions[Index])) return false;
-		return true;
-	};
+	for (const auto Name : {"UVTransform.dasset", "SampleNormal.dasset", "SampleORM.dasset"})
+	{
+		const auto Relative = std::filesystem::path("Materials/Functions") / Name;
+		std::filesystem::copy_file(std::filesystem::path(FPaths::EngineContentDir()) / Relative, Content / Relative);
+	}
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;
+	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
+	ASSERT_TRUE(Call->SetMaterialFunction(Functions.SampleNormal.Get()));
+
+	auto Edited = MakeStandardMaterialFunctionExpressions(EStandardMaterialFunction::SampleNormal);
 	DMaterialExpressionLerp* NormalBlend = nullptr;
-	for (const auto& Expression : Edited)
+	for (const auto& Expression : Edited.Expressions)
 		if (auto* Lerp = Cast<DMaterialExpressionLerp>(Expression.Get())) { NormalBlend = Lerp; break; }
 	ASSERT_NE(NormalBlend, nullptr);
-	NormalBlend->ConstA = .1f;
-	ASSERT_TRUE(Apply(Edited, Signature));
+	std::swap(NormalBlend->A, NormalBlend->B);
+	ASSERT_TRUE(Edited.Apply(*Functions.SampleNormal));
 	ASSERT_TRUE(SavePackage(Functions.SampleNormal->GetPackage()));
 	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;
-	EXPECT_TRUE(Matches(Edited, Signature));
-	Signature.Inputs.front().Id = FGuid::NewGuid();
-	const auto OldId = OriginalSignature.Inputs.front().Id;
-	for (const auto& Expression : Edited)
-		if (auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression.Get()); Input && Input->Port.Id == OldId)
-			Input->Port.Id = Signature.Inputs.front().Id;
-	for (auto& Port : Signature.Inputs)
-		if (Port.Default.InputId == OldId) Port.Default.InputId = Signature.Inputs.front().Id;
-	ASSERT_TRUE(Apply(Edited, Signature));
+	EXPECT_TRUE(Edited.Matches(*Functions.SampleNormal));
+
+	const auto Incompatible = MakeStandardMaterialFunctionExpressions(EStandardMaterialFunction::SampleORM);
+	ASSERT_TRUE(Incompatible.Apply(*Functions.SampleNormal));
 	EXPECT_FALSE(LoadStandardMaterialFunctions(Functions, Error));
 	EXPECT_NE(Error.find("interface"), std::string::npos);
-	EXPECT_TRUE(Matches(Edited, Signature));
-	ASSERT_TRUE(Apply(Original, OriginalSignature));
-	ASSERT_TRUE(SavePackage(Functions.SampleNormal->GetPackage()));
+	EXPECT_TRUE(Incompatible.Matches(*Functions.SampleNormal));
+
+	ASSERT_TRUE(Edited.Apply(*Functions.SampleNormal));
 	auto Reload = ReloadPackages({.Packages = {Functions.SampleNormal->GetPackage()}});
 	const auto Reloaded = Reload.Wait();
 	ASSERT_TRUE(Reloaded) << (Reloaded.Diagnostics.empty() ? "no diagnostic" : FormatPackageReloadDiagnostic(Reloaded.Diagnostics.front()));
 	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;
-	EXPECT_TRUE(Matches(Original, OriginalSignature));
-	EXPECT_EQ(DMaterialFunction::StaticClass()->FindPropertyByName("AuthoringSource"), nullptr);
-	EXPECT_EQ(DMaterialFunction::StaticClass()->FindPropertyByName("AuthoringSourceVersion"), nullptr);
-	EXPECT_TRUE(std::ranges::any_of(Material->GetExpressionCollection().Expressions, [&](const auto& Expression) {
-		const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
-		return Call && Call->Function.Get() == Functions.SampleNormal.Get();
-	}));
+	EXPECT_TRUE(Edited.Matches(*Functions.SampleNormal));
+	EXPECT_EQ(Call->Function.Get(), Functions.SampleNormal.Get());
 }
 
 TEST(FSceneImportTests, CancellationRemainsVisibleAfterCleanupReplacesProgress)

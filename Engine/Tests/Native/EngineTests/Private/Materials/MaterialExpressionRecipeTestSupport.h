@@ -45,7 +45,6 @@ namespace Durin::Testing
 		FMaterialRootInputs Outputs;
 		FMaterialGraphPresentation Presentation;
 		uint32 NextId = 0;
-		std::unordered_map<FGuid, EMaterialProgramValueType> Types;
 		auto Apply(DMaterial& Material) const -> FMaterialProgramValidationResult
 		{
 			std::vector<DMaterialExpression*> Values;
@@ -355,13 +354,11 @@ namespace Durin::Testing
 				if (Index < Inputs.size()) Input = Inputs[Index];
 				++Index;
 			});
-			Types.emplace(Expression->Id, Type);
 			Expressions.emplace_back(Expression);
 			if (MIR::Matches(Opcode, MIR::EParameter::Parameter) && (Type == EMaterialProgramValueType::Float2 || Type == EMaterialProgramValueType::Float3))
 			{
 				auto* Mask = NewObject<DMaterialExpressionComponentMask>();
 				Mask->Id = MakeCanonicalNodeId(NextId++); Mask->Input = {Expression, 5}; Mask->SelectFirstComponents(Type);
-				Types[Expression->Id] = EMaterialProgramValueType::Float4; Types.emplace(Mask->Id, Type);
 				Expressions.emplace_back(Mask); return *Mask;
 			}
 			return *Expression;

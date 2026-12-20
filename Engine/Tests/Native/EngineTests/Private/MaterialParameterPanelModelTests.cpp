@@ -1,3 +1,5 @@
+#include "Materials/MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "DObject/Class.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "Texture/Texture.h"
@@ -13,9 +15,7 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
-#include "Materials/FunctionPortTestFixture.h"
 #include "Materials/TypedMaterialGraphTestFixture.h"
-#include "Materials/ExplicitMaterialProgramTestFixture.h"
 #include "Materials/MaterialTestSupport.h"
 #include "MaterialGraphOperations.h"
 #include "DObject/ObjectLifecycle.h"
@@ -64,7 +64,7 @@ namespace
 	auto MakeExpandedBase(const char* Name) -> Durin::DMaterial*
 	{
 		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
-		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
+		if (!Material || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Material)) return nullptr;
 		return Material;
 	}
 }
@@ -697,7 +697,7 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 	Model.Refresh();
 	ASSERT_EQ(Model.GetEntries().size(), 1u);
 	EXPECT_TRUE(Model.GetEntries().front().bOrphan);
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base));
 	Model.Refresh();
 	EXPECT_FALSE(FindEntry(Model, Id)->bOrphan);
 	ASSERT_TRUE(Parent->SetParentEditorOnly(OtherBase));
@@ -820,35 +820,38 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto A = FGuid::NewGuid(), B = FGuid::NewGuid();
 	const auto X = FGuid::NewGuid(), Y = FGuid::NewGuid();
-	FMaterialFunctionSignature Signature;
-	Signature.Inputs = {{.Id = A, .Type = EMaterialProgramValueType::Float, .Name = "A", .bRequired = true},
-		{.Id = B, .Type = EMaterialProgramValueType::Float, .Name = "B", .bRequired = true}};
-	Signature.Outputs = {{.Id = X, .Type = EMaterialProgramValueType::Float, .Name = "X"},
-		{.Id = Y, .Type = EMaterialProgramValueType::Float, .Name = "Y"}};
-	auto InputA = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>(); InputA->Port.Id = A;
-	auto InputB = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>(); InputB->Port.Id = B;
-	auto OutputX = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>(); OutputX->Port.Id = X;
-	auto OutputY = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>(); OutputY->Port.Id = Y;
+	auto InputA = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
+	InputA->Port = {.Id = A, .Type = EMaterialProgramValueType::Float, .Name = "A", .bRequired = true};
+	auto InputB = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
+	InputB->Port = {.Id = B, .Type = EMaterialProgramValueType::Float, .Name = "B", .bRequired = true};
+	auto OutputX = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	OutputX->Port = {.Id = X, .Type = EMaterialProgramValueType::Float, .Name = "X"};
+	auto OutputY = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	OutputY->Port = {.Id = Y, .Type = EMaterialProgramValueType::Float, .Name = "Y"};
 	OutputX->Source = {InputA.Get()}; OutputY->Source = {InputB.Get()};
 	const std::array<DMaterialExpression*, 4> Body{InputA.Get(), InputB.Get(), OutputX.Get(), OutputY.Get()};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Body)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	auto Nested = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
-	Nested->Function = Function.Get();
-	Nested->FunctionInputs = {{A, EMaterialProgramValueType::Float, {InputA.Get()}},
-		{B, EMaterialProgramValueType::Float, {InputB.Get()}}};
-	Nested->FunctionOutputs = {{X, EMaterialProgramValueType::Float}, {Y, EMaterialProgramValueType::Float}};
+	const auto Connect = [A, B](DMaterialExpressionFunctionCall& Call, DMaterialFunction& Target,
+		DMaterialExpression* First, DMaterialExpression* Second) {
+		ASSERT_TRUE(Call.SetMaterialFunction(&Target));
+		const auto FirstSlot = Call.FindInputBindingIndex(A);
+		const auto SecondSlot = Call.FindInputBindingIndex(B);
+		ASSERT_GE(FirstSlot, 0);
+		ASSERT_GE(SecondSlot, 0);
+		Call.FunctionInputs[FirstSlot].Input = {First};
+		Call.FunctionInputs[SecondSlot].Input = {Second};
+	};
+	ASSERT_NO_FATAL_FAILURE(Connect(*Nested, *Function, InputA.Get(), InputB.Get()));
 	OutputX->Source = {Nested.Get(), 0, X}; OutputY->Source = {Nested.Get(), 0, Y};
 	const std::array<DMaterialExpression*, 5> WrapperBody{InputA.Get(), InputB.Get(), OutputX.Get(), OutputY.Get(), Nested.Get()};
-	ASSERT_TRUE(Wrapper->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, WrapperBody)));
+	ASSERT_TRUE(Wrapper->SetFunctionExpressions(WrapperBody));
 	auto ParameterA = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	ParameterA->Metadata.Id = FGuid::NewGuid(); ParameterA->Metadata.Name = "ParameterA";
 	auto ParameterB = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	ParameterB->Metadata.Id = FGuid::NewGuid(); ParameterB->Metadata.Name = "ParameterB";
 	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
-	Call->Function = Wrapper.Get();
-	Call->FunctionInputs = {{A, EMaterialProgramValueType::Float, {ParameterA.Get()}},
-		{B, EMaterialProgramValueType::Float, {ParameterB.Get()}}};
-	Call->FunctionOutputs = Nested->FunctionOutputs;
+	ASSERT_NO_FATAL_FAILURE(Connect(*Call, *Wrapper, ParameterA.Get(), ParameterB.Get()));
 	const std::array<DMaterialExpression*, 3> Expressions{ParameterA.Get(), ParameterB.Get(), Call.Get()};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get(), 0, X};
@@ -875,7 +878,7 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	const auto RootRevision = Base->GetMaterialProgramRevision();
 	const auto WrapperRevision = Wrapper->GetFunctionRevision();
 	OutputX->Source = {InputB.Get()}; OutputY->Source = {InputA.Get()};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Body)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	EXPECT_EQ(RootRevision, Base->GetMaterialProgramRevision());
 	EXPECT_EQ(WrapperRevision, Wrapper->GetFunctionRevision());
 	const auto Changed = Instance->GetParameterReachability();
@@ -892,20 +895,18 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	EXPECT_NE(FindEntry(Model, ParameterB->Metadata.Id), nullptr);
 
 	// Removing a used output disconnects the wrapper. Recreating the port requires an explicit reconnection.
-	auto BrokenSignature = Signature;
-	BrokenSignature.Outputs[0].Id = FGuid::NewGuid();
-	OutputX->Port.Id = BrokenSignature.Outputs[0].Id;
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(BrokenSignature, Body)));
+	OutputX->Port.Id = FGuid::NewGuid();
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	const auto Failed = Instance->GetParameterReachability();
 	EXPECT_FALSE(Failed->Validation);
 	EXPECT_TRUE(Failed->ParameterNames.empty());
 	EXPECT_FALSE(Failed->Validation.Diagnostics.empty());
 	OutputX->Port.Id = X;
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Body)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	EXPECT_FALSE(Instance->GetParameterReachability()->Validation);
 	OutputX->Source = {Nested.Get(), 0, X};
 	OutputY->Source = {Nested.Get(), 0, Y};
-	ASSERT_TRUE(Wrapper->SetFunctionExpressions(Testing::WithFunctionPorts(Signature, WrapperBody)));
+	ASSERT_TRUE(Wrapper->SetFunctionExpressions(WrapperBody));
 	const auto Recovered = Instance->GetParameterReachability();
 	ASSERT_TRUE(Recovered->Validation);
 	EXPECT_TRUE(Recovered->ParameterNames.contains(ParameterB->Metadata.Name));

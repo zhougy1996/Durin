@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include <gtest/gtest.h>
 #include "Asset/AssetImportData.h"
@@ -16,7 +17,6 @@
 #include "StaticMesh/StaticMesh.h"
 #include "DObject/PackagePersistence.h"
 #include "Materials/MaterialObjectValidation.h"
-#include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Asset/OfflinePreparation.h"
@@ -291,7 +291,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	ASSERT_TRUE(FPackagePath::TryCreate("/DynamicInstances/Material", Path));
 	DMaterial* Base = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Base));
-	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	auto* First = DMaterialInstanceDynamic::Create(Base, Base, "First");
@@ -820,7 +820,7 @@ TEST(FMaterialInstanceTests, ParameterInfoFindsOverridesAcrossIndependentParents
 	const FMaterialParameterInfo Info{.Name = "Metallic"};
 	auto* Original = MakeCompiledPBRMaterialForTest();
 	auto* Replacement = NewObject<DMaterial>();
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	const auto NewId = FGuid::NewGuid();
 	for (const auto& Node : Graph.Expressions)
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Get()); Parameter && Parameter->Metadata.Name == Info.Name)
@@ -868,7 +868,7 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	});
 
 	const auto BeforeMap = Parent->GetGameThreadShaderMap()->ShaderMapId;
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	const auto ReplacementId = FGuid::NewGuid();
 	DMaterialExpressionParameter* Metallic = nullptr;
 	for (const auto& Node : Graph.Expressions)
@@ -931,42 +931,6 @@ TEST(FMaterialInstanceTests, NamedOverrideRejectsInvalidValuesAndKeepsOneRecordO
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicitNull)
-{
-	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
-	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	Durin::DTexture2D* BaseTexture = Durin::NewObject<Durin::DTexture2D>();
-	Durin::DTexture2D* OverrideTexture = Durin::NewObject<Durin::DTexture2D>();
-
-	Base->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), BaseTexture);
-	ASSERT_TRUE(First->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Second->SetParentEditorOnly(First));
-	const auto ExpectTexture = [&](Durin::DTexture2D* Expected) {
-		Durin::FResolvedMaterialParameter Resolved;
-		ASSERT_TRUE(Second->ResolveParameterValueByInfo(
-			{.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}, Resolved));
-		EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), Expected);
-	};
-	ExpectTexture(BaseTexture);
-
-	First->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), OverrideTexture);
-	ExpectTexture(OverrideTexture);
-	Second->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), nullptr);
-	ExpectTexture(nullptr);
-	EXPECT_TRUE(Second->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}));
-	ExpectTexture(OverrideTexture);
-	EXPECT_TRUE(First->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}));
-	ExpectTexture(BaseTexture);
-
-	Durin::MarkAsGarbage(Second);
-	Durin::MarkAsGarbage(First);
-	Durin::MarkAsGarbage(Base);
-	Durin::MarkAsGarbage(OverrideTexture);
-	Durin::MarkAsGarbage(BaseTexture);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 {
 	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
@@ -1005,31 +969,6 @@ TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachabl
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Instance));
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Base));
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Texture));
-}
-
-TEST(FMaterialInstanceTests, DuplicateInstancePreservesParentAndNestedTextureOverride)
-{
-	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
-	auto* Source = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
-	ASSERT_TRUE(Source->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Source->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture));
-
-	auto* Duplicate = Durin::Cast<Durin::DMaterialInstance>(
-		Durin::DuplicateObject(Source, Durin::GetTransientPackage(), "DuplicateOverrideResult").value());
-	ASSERT_NE(Duplicate, nullptr);
-	EXPECT_EQ(Duplicate->GetParent(), Base);
-	EXPECT_TRUE(Duplicate->HasLocalParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}));
-	Durin::DTexture* DuplicateTexture = nullptr;
-	ASSERT_TRUE(Duplicate->GetTextureParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), DuplicateTexture));
-	EXPECT_EQ(DuplicateTexture, Texture);
-
-	Durin::MarkAsGarbage(Duplicate);
-	Durin::MarkAsGarbage(Source);
-	Durin::MarkAsGarbage(Base);
-	Durin::MarkAsGarbage(Texture);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent)

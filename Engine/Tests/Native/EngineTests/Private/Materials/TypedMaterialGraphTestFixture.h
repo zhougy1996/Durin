@@ -33,14 +33,6 @@ namespace Durin::Testing
 		return nullptr;
 	}
 
-	inline auto CaptureGraphView(MaterialEditor::DMaterialGraph& Graph) -> MaterialEditor::FMaterialGraphView
-	{
-		MaterialEditor::FMaterialGraphView View{.Outputs = Graph.GetOutputs(), .bFunction = Graph.GetSchema().HasFunctionPorts()};
-		View.Nodes.reserve(Graph.GetNodes().size());
-		for (const auto& Node : Graph.GetNodes()) View.Nodes.push_back(Node->GetView());
-		return View;
-	}
-
 	template<class TTerminal>
 	auto FindFunctionTerminal(MaterialEditor::DMaterialGraph& Graph, const FGuid& PortId) -> MaterialEditor::DMaterialGraphNode*
 	{

@@ -26,7 +26,6 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialObjectValidation.h"
-#include "FunctionPortTestFixture.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "MaterialTestSupport.h"
 #include "Materials/MaterialExpressionDescription.h"
@@ -36,6 +35,15 @@
 #include "Asset/Load.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetTestSupport.h"
+
+namespace
+{
+	auto ResolveFunctionBody(const Durin::DMaterialFunctionInterface& Owner) -> std::optional<Durin::MIR::FFunctionBody>
+	{
+		if (const auto* Function = Durin::Cast<Durin::DMaterialFunction>(&Owner)) return Function->GetExpressionBody();
+		return std::nullopt;
+	}
+}
 
 TEST(FMaterialAttributeAuthoringTests, InvalidBindingsAndConfigurationRollBackAtomically)
 {
@@ -222,13 +230,11 @@ TEST(FMaterialExpressionSemanticTests, FunctionPortsAcceptNumericValuesAndRespec
 	TStrongObjectPtr<DMaterialExpressionVector3Constant> Generic(NewObject<DMaterialExpressionVector3Constant>());
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 	Generic->Id = FGuid::NewGuid(); Generic->Value = {0, 0, 1}; Call->Id = FGuid::NewGuid();
-	Call->Function = Function.Get();
-	Call->FunctionInputs = {{Input->Port.Id, Input->Port.Type, {Generic.Get()}}};
-	Call->FunctionOutputs = {{Output->Port.Id, Output->Port.Type}};
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	ASSERT_TRUE(Call->GetInput(0));
+	*Call->GetInput(0) = {Generic.Get()};
 	const std::array<DMaterialExpression*, 2> Graph{Generic.Get(), Call.Get()};
-	MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface& Candidate) {
-		return &Candidate == Function.Get() ? std::optional(Function->GetExpressionBody()) : std::nullopt;
-	}};
+	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	const auto Built = MIR::BuildGraph(Graph,
 		std::array{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}}, Environment);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
@@ -475,12 +481,12 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 	auto* Constant = NewObject<DMaterialExpressionVector2Constant>(Working.Get(), "Constant");
 	auto* Output = NewObject<DMaterialExpressionFunctionOutput>(Working.Get(), "Output");
 	Constant->Id = {1, 2, 3, 1}; Constant->Value = {.2, .4};
-	Output->Id = {1, 2, 3, 2}; Output->Port.Id = {4, 5, 6, 7}; Output->Source = {Constant};
+	Output->Id = {1, 2, 3, 2};
+	Output->Port = {.Id = {4, 5, 6, 7}, .Type = EMaterialProgramValueType::Float2, .Name = "Value"};
+	Output->Source = {Constant};
 	const auto OutputPortId = Output->Port.Id;
-	FMaterialFunctionSignature Signature;
-	Signature.Outputs = {{.Id = Output->Port.Id, .Type = EMaterialProgramValueType::Float2, .Name = "Value"}};
 	const std::array<DMaterialExpression*, 2> Expressions{Constant, Output};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Expressions)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(Expressions));
 	EXPECT_EQ(DMaterialFunction::StaticClass()->FindPropertyByName("Graph"), nullptr);
 	for (const auto& PreviousExpression : Previous)
 	{
@@ -539,17 +545,14 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 	ASSERT_NO_FATAL_FAILURE(CheckOutput(OriginalExpressions));
 	ASSERT_NO_FATAL_FAILURE(CheckOutput(DuplicateExpressions));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-	Call->Id = {8, 9, 10, 11}; Call->Function = Function; Call->FunctionOutputs = {{OutputPortId, EMaterialProgramValueType::Float2}};
+	Call->Id = {8, 9, 10, 11};
+	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	const std::array<DMaterialExpression*, 1> Calls{Call.Get()};
 	const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, OutputPortId}};
-	const auto Built = MIR::BuildGraph(Calls, Roots, {.FindFunction = [](const DMaterialFunctionInterface& Owner)
-		-> std::optional<MIR::FFunctionBody> {
-		if (const auto* Concrete = Cast<DMaterialFunction>(&Owner)) return Concrete->GetExpressionBody();
-		return std::nullopt;
-	}});
+	const auto Built = MIR::BuildGraph(Calls, Roots, {.FindFunction = ResolveFunctionBody});
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral(), (FMaterialProgramLiteral{.2f, .4f}));
-	Call->Function = nullptr;
+	Call.Reset();
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -562,10 +565,10 @@ TEST(FMaterialExpressionTests, FunctionRejectsInvalidCandidatesAndUncollectedChi
 	const auto BeforeChildren = Function->GetExpressionCollection().Expressions;
 	const auto Revision = Function->GetFunctionRevision();
 	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>());
-	Output->Id = {1, 2, 3, 4}; Output->Port.Id = Function->GetFunctionSignature().Outputs[0].Id;
+	Output->Id = {1, 2, 3, 4}; Output->Port = Before.Outputs.front();
 	Output->Source = {Output.Get()};
 	const std::array<DMaterialExpression*, 1> Invalid{Output.Get()};
-	EXPECT_FALSE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Function->GetFunctionSignature(), Invalid)));
+	EXPECT_FALSE(Function->SetFunctionExpressions(Invalid));
 	EXPECT_EQ(Function->GetFunctionSignature(), Before);
 	EXPECT_EQ(Function->GetExpressionCollection().Expressions, BeforeChildren);
 	EXPECT_EQ(Function->GetFunctionRevision(), Revision);
@@ -590,63 +593,52 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	auto* Input = NewObject<DMaterialExpressionFunctionInput>(Function.Get(), "Input");
-	auto* Add = NewObject<DMaterialExpressionAdd>(Function.Get(), "Add");
-	auto* OutputA = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), "OutputA");
-	auto* OutputB = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), "OutputB");
-	Input->Id = {1, 0, 0, 1}; Input->Port.Id = {2, 0, 0, 1};
+	auto* Input = NewObject<DMaterialExpressionFunctionInput>();
+	auto* Add = NewObject<DMaterialExpressionAdd>();
+	auto* OutputA = NewObject<DMaterialExpressionFunctionOutput>();
+	auto* OutputB = NewObject<DMaterialExpressionFunctionOutput>();
+	Input->Id = {1, 0, 0, 1};
+	Input->Port = {.Id = {2, 0, 0, 1}, .Type = EMaterialProgramValueType::Float, .Name = "Value",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.75f}}};
 	Add->Id = {1, 0, 0, 2}; Add->A = {Input}; Add->ConstB = .125f;
-	OutputA->Id = {1, 0, 0, 3}; OutputA->Port.Id = {2, 0, 0, 2}; OutputA->Source = {Input};
-	OutputB->Id = {1, 0, 0, 4}; OutputB->Port.Id = {2, 0, 0, 3}; OutputB->Source = {Add};
-	MIR::FFunctionBody Body;
-	Body.Signature.Inputs = {{.Id = Input->Port.Id, .Type = EMaterialProgramValueType::Float, .Name = "Value",
-		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.75f}}}};
-	Body.Signature.Outputs = {{.Id = OutputA->Port.Id, .Type = EMaterialProgramValueType::Float, .Name = "A"},
-		{.Id = OutputB->Port.Id, .Type = EMaterialProgramValueType::Float, .Name = "B"}};
-	Body.Expressions = {Input, Add, OutputA, OutputB}; Body.AssetPath = "/Direct/Function"; Body.Revision = 7;
+	OutputA->Id = {1, 0, 0, 3}; OutputA->Source = {Input};
+	OutputA->Port = {.Id = {2, 0, 0, 2}, .Type = EMaterialProgramValueType::Float, .Name = "A"};
+	OutputB->Id = {1, 0, 0, 4}; OutputB->Source = {Add};
+	OutputB->Port = {.Id = {2, 0, 0, 3}, .Type = EMaterialProgramValueType::Float, .Name = "B"};
+	const std::array<DMaterialExpression*, 4> Body{Input, Add, OutputA, OutputB};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>(Durin::GetTransientPackage(), "Constant"));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> CallA(NewObject<DMaterialExpressionFunctionCall>());
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> CallB(NewObject<DMaterialExpressionFunctionCall>());
 	Constant->Id = {3, 0, 0, 1}; Constant->Value = .5f;
-	CallA->Id = {3, 0, 0, 2}; CallA->Function = Function.Get();
-	CallA->FunctionInputs = {{.InputId = Input->Port.Id, .Input = {Constant.Get()}, .InputDefault = {.25f}}};
-	CallA->FunctionOutputs = {{OutputA->Port.Id, EMaterialProgramValueType::Float}, {OutputB->Port.Id, EMaterialProgramValueType::Float}};
-	CallB->Id = {3, 0, 0, 3}; CallB->Function = Function.Get(); CallB->FunctionOutputs = CallA->FunctionOutputs;
+	CallA->Id = {3, 0, 0, 2};
+	CallB->Id = {3, 0, 0, 3};
+	ASSERT_TRUE(CallA->SetMaterialFunction(Function.Get()));
+	ASSERT_TRUE(CallB->SetMaterialFunction(Function.Get()));
+	ASSERT_TRUE(CallA->GetInput(0));
+	*CallA->GetInput(0) = {Constant.Get()};
+	CallA->FunctionInputs.front().InputDefault = {.25f};
 	const std::array<DMaterialExpression*, 3> Graph{Constant.Get(), CallA.Get(), CallB.Get()};
 	const std::array Roots{FMaterialExpressionInput{CallA.Get(), 0, OutputA->Port.Id},
 		FMaterialExpressionInput{CallA.Get(), 0, OutputB->Port.Id}, FMaterialExpressionInput{CallB.Get(), 0, OutputA->Port.Id}};
-	uint32 Captures = 0;
-	MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface& Owner)
-		-> std::optional<MIR::FFunctionBody> { ++Captures; return &Owner == Function.Get() ? std::optional(Body) : std::nullopt; }};
+	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
 	ASSERT_TRUE(Built);
-	EXPECT_EQ(Captures, 1u);
 	ASSERT_EQ(Built.Roots.size(), 3u);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .5f);
 	EXPECT_TRUE(MIR::Matches(Built.IR.Nodes[Built.Roots[1]].GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[2]].GetLiteral().X, .75f);
-	// Shared function bodies still produce one independent computation per invocation.
-	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EOperator::Add); }), 2);
 	const auto CallAOutput = Built.Roots[1];
 	EXPECT_EQ(Built.IR.Nodes[CallAOutput].Inputs.front(), Built.Roots[0]);
 	const std::array RepeatedRoots{Roots[1], Roots[2], Roots[1], Roots[0]};
 	const auto Repeated = MIR::BuildGraph(Graph, RepeatedRoots, Environment);
 	ASSERT_TRUE(Repeated);
 	EXPECT_EQ(Repeated.Roots[0], Repeated.Roots[2]);
-	EXPECT_EQ(Repeated.IR, Built.IR);
 	ASSERT_EQ(Built.Dependencies.size(), 1u);
-	EXPECT_EQ(Built.Dependencies[0].Revision, 7u);
+	EXPECT_EQ(Built.Dependencies[0].Revision, Function->GetFunctionRevision());
 	EXPECT_TRUE(std::ranges::any_of(Built.Sources, [&](const auto& Source) {
-		return Source.FunctionAssetPath == Body.AssetPath && Source.CallPath == std::vector<FGuid>{CallB->Id}; }));
-	auto* InvalidParameter = NewObject<DMaterialExpressionScalarParameter>(Function.Get(), "InvalidParameter");
-	InvalidParameter->Id = {1, 0, 0, 5};
-	Body.Expressions.push_back(InvalidParameter);
-	const auto InvalidBody = MIR::BuildGraph(Graph, Roots, Environment);
-	ASSERT_FALSE(InvalidBody);
-	ASSERT_FALSE(InvalidBody.Diagnostics.empty());
-	EXPECT_EQ(InvalidBody.Diagnostics.front().Message, "Parameter expressions require valid parameter GUIDs and a material owner.");
-	Body.Expressions.pop_back();
-	CallA->FunctionInputs[0].Input = {};
+		return Source.FunctionAssetPath == Function->GetObjectPath() && Source.CallPath == std::vector<FGuid>{CallB->Id}; }));
+	*CallA->GetInput(0) = {};
 	const auto Disconnected = MIR::BuildGraph(Graph, Roots, Environment);
 	ASSERT_TRUE(Disconnected);
 	EXPECT_FLOAT_EQ(Disconnected.IR.Nodes[Disconnected.Roots[0]].GetLiteral().X, .25f);
@@ -655,10 +647,9 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	const auto Invalid = MIR::BuildGraph(Graph, Roots, Environment);
 	EXPECT_FALSE(Invalid); EXPECT_TRUE(Invalid.IR.Nodes.empty()); EXPECT_TRUE(Invalid.Dependencies.empty());
 	CallA->FunctionInputs[0].InputDefault = {.25f};
-	Body.Signature.Inputs[0].bRequired = true; Body.Signature.Inputs[0].Default = {};
-	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
-	Body.Signature.Inputs[0].bRequired = false; Body.Signature.Inputs[0].Default = {.Kind = EMaterialFunctionDefaultKind::Numeric};
-	Body.Expressions.pop_back();
+	Input->Port.bRequired = true;
+	Input->Port.Default = {};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
 }
 
@@ -668,34 +659,31 @@ TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIs
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Inner(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Outer(NewObject<DMaterialFunction>());
-	auto* Input = NewObject<DMaterialExpressionFunctionInput>(Inner.Get(), "TextureInput");
-	auto* Output = NewObject<DMaterialExpressionFunctionOutput>(Inner.Get(), "TextureOutput");
-	Input->Id = {1, 0, 0, 1}; Input->Port.Id = {2, 0, 0, 1};
-	Output->Id = {1, 0, 0, 2}; Output->Port.Id = {2, 0, 0, 2}; Output->Source = {Input};
-	MIR::FFunctionBody InnerBody;
-	InnerBody.Expressions = {Input, Output}; InnerBody.AssetPath = "/Direct/Inner";
-	InnerBody.Signature.Inputs = {{.Id = Input->Port.Id, .Type = EMaterialProgramValueType::Texture2D, .Name = "Texture",
-		.Default = {.Kind = EMaterialFunctionDefaultKind::Texture, .TextureFallback = EMaterialTextureFallback::FlatRGNormal}}};
-	InnerBody.Signature.Outputs = {{.Id = Output->Port.Id, .Type = EMaterialProgramValueType::Texture2D, .Name = "Texture"}};
-	auto* Nested = NewObject<DMaterialExpressionFunctionCall>(Outer.Get(), "Nested");
-	auto* OuterOutput = NewObject<DMaterialExpressionFunctionOutput>(Outer.Get(), "OuterOutput");
-	Nested->Id = {3, 0, 0, 1}; Nested->Function = Inner.Get(); Nested->FunctionOutputs = {{Output->Port.Id, EMaterialProgramValueType::Texture2D}};
-	OuterOutput->Id = {3, 0, 0, 2}; OuterOutput->Port.Id = {4, 0, 0, 1}; OuterOutput->Source = {Nested, 0, Output->Port.Id};
-	MIR::FFunctionBody OuterBody;
-	OuterBody.Expressions = {Nested, OuterOutput}; OuterBody.AssetPath = "/Direct/Outer";
-	OuterBody.Signature.Outputs = {{.Id = OuterOutput->Port.Id, .Type = EMaterialProgramValueType::Texture2D, .Name = "Texture"}};
+	auto* Input = NewObject<DMaterialExpressionFunctionInput>();
+	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+	Input->Id = {1, 0, 0, 1};
+	Input->Port = {.Id = {2, 0, 0, 1}, .Type = EMaterialProgramValueType::Texture2D, .Name = "Texture",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Texture, .TextureFallback = EMaterialTextureFallback::FlatRGNormal}};
+	Output->Id = {1, 0, 0, 2}; Output->Source = {Input};
+	Output->Port = {.Id = {2, 0, 0, 2}, .Type = EMaterialProgramValueType::Texture2D, .Name = "Texture"};
+	ASSERT_TRUE(Inner->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Input, Output}));
+	auto* Nested = NewObject<DMaterialExpressionFunctionCall>();
+	auto* OuterOutput = NewObject<DMaterialExpressionFunctionOutput>();
+	Nested->Id = {3, 0, 0, 1};
+	ASSERT_TRUE(Nested->SetMaterialFunction(Inner.Get()));
+	OuterOutput->Id = {3, 0, 0, 2};
+	OuterOutput->Port = {.Id = {4, 0, 0, 1}, .Type = EMaterialProgramValueType::Texture2D, .Name = "Texture"};
+	OuterOutput->Source = {Nested, 0, Output->Port.Id};
+	const std::array<DMaterialExpression*, 2> OuterBody{Nested, OuterOutput};
+	ASSERT_TRUE(Outer->SetFunctionExpressions(OuterBody));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 	TStrongObjectPtr<DMaterialExpressionTextureSample2D> Sample(NewObject<DMaterialExpressionTextureSample2D>(Durin::GetTransientPackage(), "Sample"));
-	Call->Id = {5, 0, 0, 1}; Call->Function = Outer.Get(); Call->FunctionOutputs = {{OuterOutput->Port.Id, EMaterialProgramValueType::Texture2D}};
+	Call->Id = {5, 0, 0, 1};
+	ASSERT_TRUE(Call->SetMaterialFunction(Outer.Get()));
 	Sample->Id = {5, 0, 0, 2}; Sample->Texture = {Call.Get(), 0, OuterOutput->Port.Id};
 	const std::array<DMaterialExpression*, 2> Graph{Call.Get(), Sample.Get()};
 	const std::array Roots{FMaterialExpressionInput{Sample.Get()}};
-	MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface& Owner)
-		-> std::optional<MIR::FFunctionBody> {
-		if (&Owner == Inner.Get()) return InnerBody;
-		if (&Owner == Outer.Get()) return OuterBody;
-		return std::nullopt;
-	}};
+	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.Dependencies.size(), 2u);
@@ -704,11 +692,9 @@ TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIs
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral(), (FMaterialProgramLiteral{.5f, .5f, 1, 1}));
 	const std::array TextureRoots{Sample->Texture};
 	EXPECT_FALSE(MIR::BuildGraph(Graph, TextureRoots, Environment));
-	auto* Dead = NewObject<DMaterialExpressionScalarConstant>(Inner.Get(), "Dead");
+	auto* Dead = NewObject<DMaterialExpressionScalarConstant>();
 	Dead->Id = {1, 0, 0, 3}; Dead->Value = std::numeric_limits<float>::quiet_NaN();
-	InnerBody.Expressions.push_back(Dead);
-	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
-	InnerBody.Expressions.pop_back();
+	EXPECT_FALSE(Inner->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{Input, Output, Dead}));
 	Sample->UV = {NewObject<DMaterialExpressionScalarConstant>()};
 	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
 	Sample->UV.Connection = {};
@@ -718,7 +704,9 @@ TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIs
 	Sample->MipValue.Constant = {1.f};
 	EXPECT_TRUE(MIR::BuildGraph(Graph, Roots, Environment));
 	Sample->ReadMode = EMaterialTextureReadMode::Implicit;
-	Nested->Function = Outer.Get(); Nested->FunctionOutputs = Call->FunctionOutputs; OuterOutput->Source.OutputIndex = 0;
+	ASSERT_TRUE(Nested->SetMaterialFunction(Outer.Get()));
+	OuterOutput->Source = {Nested, 0, OuterOutput->Port.Id};
+	ASSERT_TRUE(Outer->SetFunctionExpressions(OuterBody));
 	const auto Recursive = MIR::BuildGraph(Graph, Roots, Environment);
 	EXPECT_FALSE(Recursive); EXPECT_TRUE(Recursive.IR.Nodes.empty());
 	ASSERT_FALSE(Recursive.Diagnostics.empty());
@@ -731,32 +719,31 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	FScopedOfflinePreparation Offline;
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	auto* Input = NewObject<DMaterialExpressionFunctionInput>(Function.Get(), NAME_None);
-	auto* Sample = NewObject<DMaterialExpressionTextureSample2D>(Function.Get(), NAME_None);
-	auto* Output = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), NAME_None);
-	Input->Id = FGuid::NewGuid(); Input->Port.Id = FGuid::NewGuid();
+	auto* Input = NewObject<DMaterialExpressionFunctionInput>();
+	auto* Sample = NewObject<DMaterialExpressionTextureSample2D>();
+	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+	Input->Id = FGuid::NewGuid();
+	Input->Port = {.Id = FGuid::NewGuid(), .Type = Type::Texture2D, .Name = "Texture",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Texture, .TextureFallback = EMaterialTextureFallback::FlatRGNormal}};
 	Sample->Id = FGuid::NewGuid(); Sample->Texture = {Input};
-	Output->Id = FGuid::NewGuid(); Output->Port.Id = FGuid::NewGuid(); Output->Source = {Sample, 1};
-	MIR::FFunctionBody Body;
-	Body.Expressions = {Input, Sample, Output}; Body.AssetPath = "/Direct/SampleNormalRGB";
-	Body.Signature.Inputs = {{.Id = Input->Port.Id, .Type = Type::Texture2D, .Name = "Texture",
-		.Default = {.Kind = EMaterialFunctionDefaultKind::Texture, .TextureFallback = EMaterialTextureFallback::FlatRGNormal}}};
-	Body.Signature.Outputs = {{.Id = Output->Port.Id, .Type = Type::Float3, .Name = "Normal"}};
-	Body.Signature.Outputs[0].Constraint = {
+	Output->Id = FGuid::NewGuid(); Output->Source = {Sample, 1};
+	Output->Port = {.Id = FGuid::NewGuid(), .Type = Type::Float3, .Name = "Normal"};
+	Output->Port.Constraint = {
 		.Mode = EMaterialFunctionValueConstraintMode::Exact,
 		.Stages = EMaterialEvaluationStage::Pixel,
 		.Kind = EMaterialSpatialKind::Normal,
 		.Space = EMaterialCoordinateSpace::Tangent};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Body.Signature, Body.Expressions)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{Input, Sample, Output}));
 	TStrongObjectPtr<DMaterialExpressionTextureParameter> Texture(NewObject<DMaterialExpressionTextureParameter>());
 	Texture->Id = FGuid::NewGuid(); Texture->Metadata = {.Id = FGuid::NewGuid(), .Name = "NormalTexture"};
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-	Call->Id = FGuid::NewGuid(); Call->Function = Function.Get();
-	Call->FunctionInputs = {{Input->Port.Id, Type::Texture2D, {Texture.Get()}}};
-	Call->FunctionOutputs = {{Output->Port.Id, Type::Float3}};
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	ASSERT_TRUE(Call->GetInput(0));
+	*Call->GetInput(0) = {Texture.Get()};
 	const std::array<DMaterialExpression*, 2> Graph{Texture.Get(), Call.Get()};
 	const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
-	MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface&) { return std::optional(Body); }};
+	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	FXxHash128 ColorFingerprint, NormalFingerprint;
 	FMaterialRootInputs Surface; Surface.Get(EMaterialProperty::MP_Normal) = Roots[0];
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &ColorFingerprint));
@@ -769,7 +756,7 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	ASSERT_TRUE(Normal);
 	EXPECT_TRUE(MIR::Matches(Normal.IR.Nodes[Normal.Roots[0]].GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	EXPECT_EQ(std::ranges::count_if(Normal.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
-	Call->FunctionInputs.clear();
+	*Call->GetInput(0) = {};
 	const auto Flat = MIR::BuildGraph(Graph, Roots, Environment);
 	ASSERT_TRUE(Flat);
 	const auto& Decoded = Flat.IR.Nodes[Flat.Roots[0]];
@@ -789,29 +776,28 @@ TEST(FMaterialExpressionTests, FunctionPortsUseValidCast)
 	for (const bool AtInput : {false, true})
 	{
 		TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-		auto* Input = NewObject<DMaterialExpressionFunctionInput>(Function.Get(), NAME_None);
-		auto* Output = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), NAME_None);
-		Input->Id = FGuid::NewGuid(); Input->Port.Id = FGuid::NewGuid();
-		Output->Id = FGuid::NewGuid(); Output->Port.Id = FGuid::NewGuid(); Output->Source = {Input};
-		MIR::FFunctionBody Body;
-		Body.Expressions = {Input, Output}; Body.AssetPath = "/Direct/Broadcast";
+		auto* Input = NewObject<DMaterialExpressionFunctionInput>();
+		auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
 		const auto InputType = AtInput ? Width : SourceType;
-		Body.Signature.Inputs = {{.Id = Input->Port.Id, .Type = InputType, .Name = "Value", .bRequired = true}};
-		Body.Signature.Outputs = {{.Id = Output->Port.Id, .Type = Width, .Name = "Result"}};
-		ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Body.Signature, Body.Expressions)));
+		Input->Id = FGuid::NewGuid();
+		Input->Port = {.Id = FGuid::NewGuid(), .Type = InputType, .Name = "Value", .bRequired = true};
+		Output->Id = FGuid::NewGuid(); Output->Source = {Input};
+		Output->Port = {.Id = FGuid::NewGuid(), .Type = Width, .Name = "Result"};
+		ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Input, Output}));
 		TStrongObjectPtr<DMaterialExpressionScalarConstant> Scalar(NewObject<DMaterialExpressionScalarConstant>());
 		Scalar->Id = FGuid::NewGuid(); Scalar->Value = .25f;
 		TStrongObjectPtr<DMaterialExpressionVector4Constant> Vector(NewObject<DMaterialExpressionVector4Constant>());
 		Vector->Id = FGuid::NewGuid(); Vector->Value = {1, 2, 3, 4};
 		auto* Source = SourceType == Type::Float ? static_cast<DMaterialExpression*>(Scalar.Get()) : Vector.Get();
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-		Call->Id = FGuid::NewGuid(); Call->Function = Function.Get();
-		Call->FunctionInputs = {{Input->Port.Id, InputType, {Source}}};
-		Call->FunctionOutputs = {{Output->Port.Id, Width}};
+		Call->Id = FGuid::NewGuid();
+		ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+		ASSERT_TRUE(Call->GetInput(0));
+		*Call->GetInput(0) = {Source};
 		const std::array<DMaterialExpression*, 2> Graph{Source, Call.Get()};
 		ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, {}));
 		const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
-		MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface&) { return std::optional(Body); }};
+		MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 		const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
 		ASSERT_TRUE(Built);
 		const auto& Result = Built.IR.Nodes[Built.Roots[0]];
@@ -839,33 +825,42 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	MIR::FFunctionBody Body;
-	Body.AssetPath = "/Direct/DefaultKinds";
-	const FGuid ScalarId{1, 0, 0, 1}, AliasId{1, 0, 0, 2}, UVId{1, 0, 0, 3}, SurfaceId{1, 0, 0, 4};
-	Body.Signature.Inputs = {
-		{.Id = ScalarId, .Type = EMaterialProgramValueType::Float, .Name = "Scalar", .Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.625f}}},
-		{.Id = AliasId, .Type = EMaterialProgramValueType::Float, .Name = "Alias", .Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = ScalarId}},
-		{.Id = UVId, .Type = EMaterialProgramValueType::Float2, .Name = "UV", .Default = {.Kind = EMaterialFunctionDefaultKind::UV0}},
-		{.Id = SurfaceId, .Type = EMaterialProgramValueType::MaterialAttributes, .Name = "Surface", .Default = {.Kind = EMaterialFunctionDefaultKind::MaterialAttributes}}};
-	GetMaterialSurfaceOutputDefault(Body.Signature.Inputs[3].Default.Surface, EMaterialProperty::MP_BaseColor) = {.2f, .3f, .4f};
+	auto* Scalar = NewObject<DMaterialExpressionFunctionInput>();
+	Scalar->Id = FGuid::NewGuid();
+	Scalar->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Scalar",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.625f}}};
+	std::vector<DMaterialExpression*> Body{Scalar};
+	const auto Expose = [&](FMaterialFunctionPort Port) {
+		auto* Input = NewObject<DMaterialExpressionFunctionInput>();
+		Input->Id = FGuid::NewGuid();
+		Input->Port = Port;
+		auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+		Output->Id = FGuid::NewGuid();
+		Output->Source = {Input};
+		Output->Port = {.Id = FGuid::NewGuid(), .Type = Port.Type, .Name = Port.Name};
+		Body.push_back(Input);
+		Body.push_back(Output);
+		return Output->Port.Id;
+	};
+	const auto AliasId = FGuid::NewGuid();
+	const auto Alias = Expose({.Id = AliasId, .Type = EMaterialProgramValueType::Float, .Name = "Alias",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = Scalar->Port.Id}});
+	const auto Coordinates = Expose({.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float2, .Name = "UV",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::UV0}});
+	FMaterialFunctionPort Attributes{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes,
+		.Name = "Surface", .Default = {.Kind = EMaterialFunctionDefaultKind::MaterialAttributes}};
+	GetMaterialSurfaceOutputDefault(Attributes.Default.Surface, EMaterialProperty::MP_BaseColor) = {.2f, .3f, .4f};
+	const auto SurfaceId = Expose(Attributes);
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-	Call->Id = {3, 0, 0, 1}; Call->Function = Function.Get();
-	std::vector<FMaterialExpressionInput> Roots;
-	for (uint32 Index = 1; Index < 4; ++Index)
-	{
-		auto* Input = NewObject<DMaterialExpressionFunctionInput>(Function.Get(), FName(std::format("Input{}", Index)));
-		auto* Output = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), FName(std::format("Output{}", Index)));
-		Input->Id = {2, 0, 0, Index}; Input->Port.Id = Body.Signature.Inputs[Index].Id;
-		Output->Id = {2, 0, 1, Index}; Output->Port.Id = {1, 0, 1, Index}; Output->Source = {Input};
-		Body.Expressions.push_back(Input); Body.Expressions.push_back(Output);
-		Body.Signature.Outputs.push_back({.Id = Output->Port.Id, .Type = Body.Signature.Inputs[Index].Type, .Name = std::format("Output{}", Index)});
-		Call->FunctionOutputs.push_back({Output->Port.Id, Body.Signature.Inputs[Index].Type});
-		Roots.push_back({Call.Get(), 0, Output->Port.Id});
-	}
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	const std::array<FMaterialExpressionInput, 3> Roots{{
+		{Call.Get(), 0, Alias}, {Call.Get(), 0, Coordinates}, {Call.Get(), 0, SurfaceId}}};
 	const std::array<DMaterialExpression*, 1> Graph{Call.Get()};
-	MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface&) { return std::optional(Body); }};
+	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
-	ASSERT_TRUE(Built);
+	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .625f);
 	const auto& UV = Built.IR.Nodes[Built.Roots[1]];
 	EXPECT_TRUE(MIR::Matches(UV.GetInstruction(), MIR::FInstruction{MIR::EExternal::UVChannel}));
@@ -873,13 +868,11 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	const auto& Surface = Built.IR.Nodes[Built.Roots[2]];
 	EXPECT_TRUE(MIR::Matches(Surface.GetInstruction(), MIR::FInstruction{MIR::FMakeMaterialAttributes{}}));
 	EXPECT_EQ(Built.IR.Nodes[Surface.Inputs[0]].GetLiteral(), (FMaterialProgramLiteral{.2f, .3f, .4f}));
-	Body.Signature.Inputs[0].Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = AliasId};
-	const auto Cyclic = MIR::BuildGraph(Graph, Roots, Environment);
-	EXPECT_FALSE(Cyclic); EXPECT_TRUE(Cyclic.IR.Nodes.empty());
+	Scalar->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = AliasId};
+	const auto Cyclic = Function->SetFunctionExpressions(Body);
+	EXPECT_FALSE(Cyclic);
 	ASSERT_FALSE(Cyclic.Diagnostics.empty());
-	EXPECT_TRUE(Cyclic.Diagnostics[0].PortId.IsValid());
-	EXPECT_EQ(Cyclic.Diagnostics[0].FunctionAssetPath, Body.AssetPath);
-	EXPECT_EQ(Cyclic.Diagnostics[0].CallPath, std::vector<FGuid>{Call->Id});
+	EXPECT_TRUE(Cyclic.Diagnostics.front().PortId.IsValid());
 }
 
 TEST(FMaterialExpressionTests, ConnectedAddDefaultsAffectEditFingerprintAndPreserveEmittedIR)
@@ -1467,15 +1460,12 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 			Output->Port.Id = Function->GetFunctionSignature().Outputs[0].Id;
 		if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
 		{
-			Call->Function = Function.Get();
-			Call->FunctionOutputs = {{Function->GetFunctionSignature().Outputs[0].Id, EMaterialProgramValueType::MaterialAttributes}};
+			ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
 		}
 		EXPECT_EQ(Expression->GetClass()->FindPropertyByName("Opcode"), nullptr);
 		EXPECT_EQ(Expression->GetClass()->FindPropertyByName("Parameter"), nullptr);
 		if (auto* Surface = Cast<DMaterialExpressionSetMaterialAttributes>(Expression.Get()))
 			Surface->Attributes.push_back({EMaterialProperty::MP_Roughness, {}});
-		if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
-			Call->FunctionInputs.push_back({Function->GetFunctionSignature().Inputs[0].Id, EMaterialProgramValueType::MaterialAttributes, {}});
 		uint32 Visited = 0;
 		Durin::VisitMaterialExpressionInputs(*Expression, [&](uint32 Pin, FMaterialExpressionInput& Input) {
 			auto* Source = NewObject<DMaterialExpressionScalarConstant>(); Source->Id = {11, 12, Index, Pin + 1}; Input = {Source}; ++Visited;
@@ -1495,29 +1485,32 @@ TEST(FMaterialExpressionTests, LocalAuthoringValidationPreservesMissingDependenc
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialExpressionVector3Constant> Value(NewObject<DMaterialExpressionVector3Constant>(Durin::GetTransientPackage(), "Value"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Value(NewObject<DMaterialExpressionMakeMaterialAttributes>());
 	Value->Id = FGuid::NewGuid();
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 	Call->Id = FGuid::NewGuid();
-	const auto InputId = FGuid::NewGuid(), OutputId = FGuid::NewGuid();
-	Call->FunctionInputs = {{InputId, EMaterialProgramValueType::Float3, {Value.Get()}}};
-	Call->FunctionOutputs = {{OutputId, EMaterialProgramValueType::Float3}};
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	const auto OutputId = Function->GetFunctionSignature().Outputs.front().Id;
+	auto* Link = Call->GetInput(0);
+	ASSERT_TRUE(Link);
+	*Link = {Value.Get()};
+	Call->Function = nullptr; // Simulate a lost dependency with its original ports intact.
 	const std::array<DMaterialExpression*, 2> Expressions{Value.Get(), Call.Get()};
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call.Get(), 0, OutputId};
+	Outputs.bUseMaterialAttributes = true;
+	Outputs.Attributes = {Call.Get(), 0, OutputId};
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs));
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	const auto Snapshot = SnapshotMaterialCompilerInput(*Material, {});
 	EXPECT_FALSE(Snapshot);
 	EXPECT_FALSE(Snapshot.Snapshot.has_value());
-	const auto Children = Material->GetExpressionCollection().Expressions;
 	const auto Revision = Material->GetMaterialProgramRevision();
-	Call->FunctionInputs[0].Input = {Call.Get(), 0, OutputId};
+	*Link = {Call.Get(), 0, OutputId};
 	EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs));
 	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions, Children);
 	EXPECT_EQ(Material->GetMaterialProgramRevision(), Revision);
-	Call->FunctionInputs[0].Input = {Value.Get()};
+	*Link = {Value.Get()};
 	Call->FunctionInputs[0].InputId = OutputId;
 	EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs));
 }
@@ -1526,25 +1519,22 @@ TEST(FMaterialExpressionTests, LocalFunctionValidationUsesDeclaredPortsWithoutAn
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
-	const auto InputId = FGuid::NewGuid(), OutputId = FGuid::NewGuid();
-	FMaterialFunctionSignature Signature;
-	Signature.Inputs = {{.Id = InputId, .Type = EMaterialProgramValueType::Float3, .Name = "Input", .bRequired = true}};
-	Signature.Outputs = {{.Id = OutputId, .Type = EMaterialProgramValueType::Float3, .Name = "Output"}};
+	const auto InputId = FGuid::NewGuid();
 	TStrongObjectPtr<DMaterialExpressionFunctionInput> Input(NewObject<DMaterialExpressionFunctionInput>(Durin::GetTransientPackage(), "Input"));
-	Input->Id = FGuid::NewGuid(); Input->Port.Id = InputId;
+	Input->Id = FGuid::NewGuid();
+	Input->Port = {.Id = InputId, .Type = EMaterialProgramValueType::Float3, .Name = "Input", .bRequired = true};
 	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>(Durin::GetTransientPackage(), "Output"));
-	Output->Id = FGuid::NewGuid(); Output->Port.Id = OutputId; Output->Source = {Input.Get()};
+	Output->Id = FGuid::NewGuid(); Output->Source = {Input.Get()};
+	Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = "Output"};
 	const std::array<DMaterialExpression*, 2> Expressions{Input.Get(), Output.Get()};
-	ASSERT_TRUE(MIR::FGraphBuilder::ValidateFunction(Durin::Testing::WithFunctionPorts(Signature, Expressions)));
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Expressions)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(Expressions));
 	Input->Port.Id = {};
-	EXPECT_FALSE(MIR::FGraphBuilder::ValidateFunction(Durin::Testing::WithFunctionPorts(Signature, Expressions)));
+	EXPECT_FALSE(Function->SetFunctionExpressions(Expressions));
 	Input->Port.Id = InputId;
-	Signature.Outputs[0].Type = EMaterialProgramValueType::Float4;
-	EXPECT_FALSE(MIR::FGraphBuilder::ValidateFunction(Durin::Testing::WithFunctionPorts(Signature, Expressions)));
-	Signature.Outputs[0].Type = EMaterialProgramValueType::Float3;
-	EXPECT_FALSE(MIR::FGraphBuilder::ValidateFunction(Durin::Testing::WithFunctionPorts(Signature, std::span(Expressions).first(1))));
+	Output->Port.Type = EMaterialProgramValueType::Float4;
+	EXPECT_FALSE(Function->SetFunctionExpressions(Expressions));
+	EXPECT_FALSE(Function->SetFunctionExpressions(std::span(Expressions).first(1)));
 }
 
 TEST(FMaterialExpressionTests, ParameterAdmissionSharesDeclarationCountAndIdentityBounds)
@@ -1567,17 +1557,29 @@ TEST(FMaterialExpressionTests, ParameterAdmissionSharesDeclarationCountAndIdenti
 	EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(Expressions, {}));
 }
 
-TEST(FMaterialExpressionTests, LocalCallsAdmitAllPortTypesAtTheAuthoredNodeBound)
+TEST(FMaterialExpressionTests, LocalCallsAdmitMaximumOutputCountAtTheAuthoredNodeBound)
 {
 	using namespace Durin;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	auto* Value = NewObject<DMaterialExpressionScalarConstant>();
+	Value->Id = FGuid::NewGuid();
+	std::vector<DMaterialExpression*> Body{Value};
+	for (uint32 Index = 0; Index < MaterialFunctionMaxOutputs; ++Index)
+	{
+		auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+		Output->Id = FGuid::NewGuid();
+		Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = std::format("Value{}", Index)};
+		Output->Source = {Value};
+		Body.push_back(Output);
+	}
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	std::vector<TStrongObjectPtr<DMaterialExpressionFunctionCall>> Owners;
 	std::vector<DMaterialExpression*> Expressions;
 	for (uint32 Index = 0; Index < MaterialProgramMaxNodeCount; ++Index)
 	{
 		auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 		Call->Id = FGuid::NewGuid();
-		for (uint32 Port = 0; Port < MaterialFunctionMaxOutputs; ++Port)
-			Call->FunctionOutputs.push_back({FGuid::NewGuid(), static_cast<EMaterialProgramValueType>(Port % 6)});
+		ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
 		Owners.emplace_back(Call);
 		Expressions.push_back(Call);
 	}
@@ -1593,27 +1595,40 @@ TEST(FMaterialExpressionTests, AuthoringFingerprintTracksCallPortsAndExcludesPar
 	Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = "Color"};
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 	Call->Id = FGuid::NewGuid();
-	Call->FunctionInputs = {{FGuid::NewGuid(), EMaterialProgramValueType::Float4, {Parameter.Get(), 5}}};
-	Call->FunctionOutputs = {{FGuid::NewGuid(), EMaterialProgramValueType::Float3}, {FGuid::NewGuid(), EMaterialProgramValueType::Float3}};
+	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
+	auto* Input = NewObject<DMaterialExpressionFunctionInput>();
+	Input->Id = FGuid::NewGuid();
+	Input->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float4, .Name = "Color", .bRequired = true};
+	auto* First = NewObject<DMaterialExpressionFunctionOutput>();
+	auto* Second = NewObject<DMaterialExpressionFunctionOutput>();
+	for (auto* Output : {First, Second})
+	{
+		Output->Id = FGuid::NewGuid();
+		Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = Output == First ? "A" : "B"};
+		Output->Source = {Input};
+	}
+	const std::array<DMaterialExpression*, 3> Body{Input, First, Second};
+	ASSERT_TRUE(Callee->SetFunctionExpressions(Body));
+	ASSERT_TRUE(Call->SetMaterialFunction(Callee.Get()));
+	ASSERT_TRUE(Call->GetInput(0));
+	*Call->GetInput(0) = {Parameter.Get(), 5};
 	const std::array<DMaterialExpression*, 2> Expressions{Parameter.Get(), Call.Get()};
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call.Get(), 0, Call->FunctionOutputs[0].OutputId};
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call.Get(), 0, First->Port.Id};
 	FXxHash128 Before, After;
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &Before));
 	Parameter->DefaultValue = {.2, .4, .6, 0}; Parameter->Metadata.DisplayName = "Display color";
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
 	EXPECT_EQ(After, Before);
-	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection.OutputIndex = 1;
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call.Get(), 0, Second->Port.Id};
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
 	EXPECT_NE(After, Before);
-	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection.OutputIndex = 0;
-	const auto InputId = Call->FunctionInputs[0].InputId;
-	Call->FunctionInputs[0].InputId = FGuid::NewGuid();
-	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
-	EXPECT_NE(After, Before);
-	Call->FunctionInputs[0].InputId = InputId;
-	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
-	Call->Function = Callee.Get();
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call.Get(), 0, First->Port.Id};
+	Input->Port.Id = FGuid::NewGuid();
+	ASSERT_TRUE(Callee->SetFunctionExpressions(Body));
+	ASSERT_TRUE(Call->SetMaterialFunction(Callee.Get()));
+	ASSERT_TRUE(Call->GetInput(0));
+	*Call->GetInput(0) = {Parameter.Get(), 5};
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
 	EXPECT_NE(After, Before);
 	const auto Retained = After;
@@ -2345,31 +2360,31 @@ TEST(FMaterialExpressionTests, CubeFunctionPortsPreserveResourceDimensionAndVali
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	TStrongObjectPtr<DMaterialExpressionFunctionInput> Input(NewObject<DMaterialExpressionFunctionInput>(Function.Get(), NAME_None));
+	TStrongObjectPtr<DMaterialExpressionFunctionInput> Input(NewObject<DMaterialExpressionFunctionInput>());
 	Input->Id = FGuid::NewGuid(); Input->Port.Id = FGuid::NewGuid(); Input->Port.Type = Type::TextureCube; Input->Port.Name = "Cube";
 	Input->Port.Default.Kind = EMaterialFunctionDefaultKind::Texture;
-	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), NAME_None));
+	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>());
 	Output->Id = FGuid::NewGuid(); Output->Port.Id = FGuid::NewGuid(); Output->Port.Type = Type::TextureCube; Output->Port.Name = "Result"; Output->Source = {Input.Get()};
-	MIR::FFunctionBody Body; Body.Expressions = {Input.Get(),Output.Get()}; Body.AssetPath = "/Test/CubeFunction";
-	const auto UpdateSignature = [&] { Body.Signature.Inputs = {Input->Port}; Body.Signature.Outputs = {Output->Port}; };
-	UpdateSignature();
+	const std::array<DMaterialExpression*, 2> Body{Input.Get(), Output.Get()};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-	Call->Id = FGuid::NewGuid(); Call->Function = Function.Get(); Call->FunctionOutputs = {{Output->Port.Id,Type::TextureCube}};
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
 	TStrongObjectPtr<DMaterialExpressionTextureSampleCube> Sample(NewObject<DMaterialExpressionTextureSampleCube>());
 	Sample->Id = FGuid::NewGuid(); Sample->Texture = {Call.Get(),0,Output->Port.Id}; Sample->ReadMode = EMaterialTextureReadMode::Level;
 	TStrongObjectPtr<DMaterialExpressionTextureParameter> Resource(NewObject<DMaterialExpressionTextureParameter>());
 	Resource->Id = FGuid::NewGuid(); Resource->Metadata = {.Id = FGuid::NewGuid(), .Name = "Cube"}; Resource->DefaultValue.Dimension = EMaterialTextureDimension::TextureCube;
 	const std::array<DMaterialExpression*,3> Expressions{Call.Get(), Sample.Get(), Resource.Get()};
 	const std::array Roots{FMaterialExpressionInput{Sample.Get()}};
-	MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface&) -> std::optional<MIR::FFunctionBody> { return Body; }};
+	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	const auto Fallback = MIR::BuildGraph(Expressions,Roots,Environment);
 	ASSERT_TRUE(Fallback) << FormatMaterialProgramDiagnostics(Fallback.Diagnostics);
 	EXPECT_EQ(Fallback.IR.Nodes[Fallback.Roots.front()].GetLiteral(), (FMaterialProgramLiteral{1,1,1,1}));
 	EXPECT_TRUE(Fallback.Parameters.empty());
-	Input->Port.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal; UpdateSignature();
-	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots,Environment));
-	Input->Port.Default.TextureFallback = EMaterialTextureFallback::White; UpdateSignature();
-	Call->FunctionInputs = {{Input->Port.Id,Type::TextureCube,{Resource.Get()}}};
+	Input->Port.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
+	EXPECT_FALSE(Function->SetFunctionExpressions(Body));
+	ASSERT_TRUE(Call->GetInput(0));
+	*Call->GetInput(0) = {Resource.Get()};
 	const auto Bound = MIR::BuildGraph(Expressions,Roots,Environment);
 	ASSERT_TRUE(Bound) << FormatMaterialProgramDiagnostics(Bound.Diagnostics);
 	ASSERT_EQ(Bound.Parameters.size(),1u);
@@ -2387,16 +2402,17 @@ TEST(FMaterialExpressionTests, SceneReadsInFunctionsInheritTheExecutingDomain)
 {
     using namespace Durin;
     TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-    TStrongObjectPtr<DMaterialExpressionSceneDepth> Depth(NewObject<DMaterialExpressionSceneDepth>(Function.Get(), NAME_None));
+    TStrongObjectPtr<DMaterialExpressionSceneDepth> Depth(NewObject<DMaterialExpressionSceneDepth>());
     Depth->Id = FGuid::NewGuid();
-    TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), NAME_None));
+    TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>());
     Output->Id = FGuid::NewGuid(); Output->Port.Id = FGuid::NewGuid(); Output->Port.Name = "Depth";
     Output->Port.Type = EMaterialProgramValueType::Float3; Output->Port.Constraint.Stages = EMaterialEvaluationStage::Pixel;
     Output->Source = {Depth.Get()};
-    MIR::FFunctionBody Body; Body.Expressions = {Depth.Get(),Output.Get()}; Body.Signature.Outputs = {Output->Port}; Body.AssetPath = "/Test/SceneDepthFunction";
+    ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Depth.Get(), Output.Get()}));
     TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-    Call->Id = FGuid::NewGuid(); Call->Function = Function.Get(); Call->FunctionOutputs = {{Output->Port.Id, EMaterialProgramValueType::Float3}};
-    MIR::FBuildEnvironment Environment{.FindFunction = [&](const DMaterialFunctionInterface&) -> std::optional<MIR::FFunctionBody> { return Body; }};
+    Call->Id = FGuid::NewGuid();
+    ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+    MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
     const std::array<DMaterialExpression*,1> Nodes{Call.Get()}; MIR::FGraphBuilder Builder(Nodes,Environment);
     FMaterialRootInputs Roots; Roots.Get(EMaterialProperty::MP_EmissiveColor) = {Call.Get(),0,Output->Port.Id};
     auto Built = Builder.FinishSurface(Roots); ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);

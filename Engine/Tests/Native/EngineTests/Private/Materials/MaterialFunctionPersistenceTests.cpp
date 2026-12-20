@@ -9,7 +9,6 @@
 #include "Editor/AssetEditorTestHost.h"
 #include "Misc/FileHelper.h"
 #include "Toolkits/AssetEditorToolkit.h"
-#include "FunctionPortTestFixture.h"
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
@@ -139,19 +138,11 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Leaf = Source.Get();
-	auto Body = CaptureFunctionExpressions(*Session.Function());
 	const FGuid ValueId = FGuid::NewGuid();
-	auto Value = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>(ValueId);
-	auto Set = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>(FGuid::NewGuid());
-	Set->Surface = {Body.Expressions.front().Get()};
-	Set->Attributes = {{EMaterialProperty::MP_Metallic, {Value.Get()}}};
-	Cast<DMaterialExpressionFunctionOutput>(Body.Expressions[1].Get())->Source = {Set.Get()};
-	Body.Expressions.emplace_back(Value.Get());
-	Body.Expressions.emplace_back(Set.Get());
-	ASSERT_TRUE(Body.Apply(*Session.Function()));
+	ASSERT_TRUE(SetMetallicOverride(*Session.Function(), ValueId, 0.f));
 	ASSERT_TRUE(Session.Publish(Error)) << Error;
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
-	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Wrapper, *Leaf));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(PublishRootFunction(*Base, *Wrapper, FGuid::NewGuid()));
@@ -360,7 +351,7 @@ TEST_F(FMaterialFunctionDocumentTests, OpeningWorkingCopyPreservesMissingNestedC
 	auto* CopiedCall = Cast<DMaterialExpressionFunctionCall>(CopiedNode->GetMaterialExpression());
 	ASSERT_TRUE(CopiedCall);
 	EXPECT_TRUE(CopiedCall->FunctionInputs.empty());
-	EXPECT_EQ(CopiedCall->FunctionOutputs, OriginalCall->FunctionOutputs);
+	EXPECT_GE(CopiedCall->FindOutputBindingIndex(Callee->GetFunctionSignature().Outputs.front().Id), 0);
 	EXPECT_EQ(CopiedCall->GetOuter(), Session.Function());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 }

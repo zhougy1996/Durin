@@ -180,14 +180,6 @@ namespace Durin::MaterialEditor
 
 	};
 
-	// Is a detached deterministic snapshot used by widgets, tests, and automation.
-	struct FMaterialGraphView
-	{
-		std::vector<FMaterialGraphNodeView> Nodes;
-		FMaterialAttributeValues Outputs;
-		bool bFunction = false;
-	};
-
 	struct FMaterialGraphClipboardNode
 	{
 		TStrongObjectPtr<DMaterialExpression> Expression;

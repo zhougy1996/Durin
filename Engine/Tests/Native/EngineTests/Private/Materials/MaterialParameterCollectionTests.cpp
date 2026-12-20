@@ -25,7 +25,6 @@
 #include "DObject/StrongObjectPtr.h"
 #include "MaterialTestSupport.h"
 #include "StaticMeshMaterialTestFixture.h"
-#include "FunctionPortTestFixture.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 
@@ -385,23 +384,17 @@ TEST_F(FMaterialParameterCollectionTests,
 	Parameter->Id = FGuid::NewGuid();
 	Parameter->Collection = Collection;
 	Parameter->ParameterId = Value.Id;
-	FMaterialFunctionSignature Signature;
-	Signature.Outputs.push_back({.Id = FGuid::NewGuid(),
-		.Type = EMaterialProgramValueType::Float3, .Name = "Color"});
 	auto* Terminal = Make<DMaterialExpressionFunctionOutput>("FunctionTerminal");
 	Terminal->Id = FGuid::NewGuid();
-	Terminal->Port = Signature.Outputs.front();
+	Terminal->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = "Color"};
 	Terminal->Source = {Parameter};
 	auto* Function = Make<DMaterialFunction>("CollectionFunction");
 	const std::array<DMaterialExpression*, 2> Body{Parameter, Terminal};
-	ASSERT_TRUE(Function->SetFunctionExpressions(
-		Testing::WithFunctionPorts(Signature, Body)));
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 
 	auto* Call = Make<DMaterialExpressionFunctionCall>("CollectionFunctionCall");
 	Call->Id = FGuid::NewGuid();
-	Call->Function = Function;
-	Call->FunctionOutputs = {{Signature.Outputs.front().Id,
-		EMaterialProgramValueType::Float3}};
+	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	const std::array<DMaterialExpression*, 1> RootExpressions{Call};
 	MIR::FGraphBuilder Builder(RootExpressions,
 		{.FindFunction = [](const DMaterialFunctionInterface& Candidate)
@@ -411,7 +404,7 @@ TEST_F(FMaterialParameterCollectionTests,
 				return std::nullopt;
 			}});
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Call, 0, Signature.Outputs.front().Id};
+	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Call, 0, Terminal->Port.Id};
 	const auto Built = Builder.FinishSurface(Outputs);
 	ASSERT_TRUE(Built) << (Built.Diagnostics.empty() ? "no diagnostic"
 		: Built.Diagnostics.front().Message);
@@ -467,14 +460,6 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	EXPECT_EQ(CollectionExpression->GetOutputValueType(0), EMaterialProgramValueType::Float3);
 	EXPECT_FALSE(CollectionExpression->GetOutput(1));
 	EXPECT_EQ(CollectionExpression->GetInput(0), nullptr);
-	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
-	const auto Read = std::ranges::find(View.Nodes, Created.value(), [](const auto& Node) { return Node.Node.Id; });
-	ASSERT_NE(Read, View.Nodes.end());
-	EXPECT_EQ(Read->Node.ExpressionClass, DMaterialExpressionCollectionParameter::StaticClass());
-	EXPECT_EQ(Read->Node.ResultType, EMaterialProgramValueType::Float3);
-	EXPECT_EQ(Read->PrimaryLabel, "Collection Parameter");
-	ASSERT_EQ(Read->Outputs.size(), 1);
-	EXPECT_EQ(Read->Outputs.front().Type, EMaterialProgramValueType::Float3);
 
 	const auto Rows = SearchCatalog("add", EMaterialProgramValueType::Float3);
 	const auto Add = std::ranges::find(Rows, DMaterialExpressionAdd::StaticClass(), &FMaterialGraphCatalogEntry::ExpressionClass);

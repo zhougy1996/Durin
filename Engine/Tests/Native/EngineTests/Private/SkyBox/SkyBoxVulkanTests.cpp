@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "EngineTestEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
@@ -19,7 +20,6 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "../Materials/ExplicitMaterialProgramTestFixture.h"
 #include "SkyMeshTestSupport.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Actors/SkyLightActor.h"
@@ -151,7 +151,7 @@ namespace
 	{
 		OcclusionMesh = Durin::DStaticMesh::CreateDebugTriangle();
 		OcclusionMaterial = Durin::NewObject<Durin::DMaterial>();
-		const auto OcclusionMaterialValidation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*OcclusionMaterial);
+		const auto OcclusionMaterialValidation = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*OcclusionMaterial);
 		ASSERT_TRUE(OcclusionMaterialValidation);
 		Durin::FMaterialStaticProperties OcclusionProperties;
 		OcclusionProperties.bTwoSided = true;

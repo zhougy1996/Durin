@@ -1,4 +1,5 @@
-#include "ExplicitMaterialProgramTestFixture.h"
+#include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
 #include "Materials/ObjectCacheContext.h"
@@ -240,7 +241,7 @@ TEST(FMaterialDependencyTests, ParameterNotificationsFollowCompleteDependentPubl
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base));
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));

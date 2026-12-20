@@ -1,3 +1,5 @@
+#include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "MaterialTestSupport.h"
 #include "Math/Color.h"
 
@@ -130,7 +132,7 @@ TEST(FMeshComponentMaterialTests, DefaultInstanceIsIsolatedUntilExplicitlyShared
 TEST(FMeshComponentMaterialTests, InactiveParameterPreservesDefaultBinding)
 {
 	using namespace Durin;
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	auto* Base = NewObject<DMaterial>();
 	ASSERT_TRUE(Graph.Apply(*Base));

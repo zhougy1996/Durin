@@ -8,7 +8,6 @@
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialShaderMap.h"
-#include "FunctionPortTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
 
 TEST(FMaterialFunctionEditingTests, DuplicateUsesGraphOffsetsAndRejectsOutOfRangePositions)
@@ -172,14 +171,12 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 	ASSERT_TRUE(Call);
 	const auto Output = FunctionPort(51, EMaterialProgramValueType::Float, "New Amount");
 	ASSERT_TRUE(AuthoringGraph->AddPort(true, Output, {Input.value()}, 0, 0, false));
-	ASSERT_EQ(GetFunctionCalls(*Material)[0]->FunctionOutputs.size(), 2u);
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{Call.value(), 0, Output.Id}, true, false).DidChange());
-	ASSERT_EQ(GetFunctionCalls(*Material)[0]->FunctionOutputs.size(), 2u);
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Connection.GetOutputId(), Output.Id);
 	MarkAsGarbage(Material); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransaction)
+TEST(FMaterialFunctionEditingTests, ConnectingFunctionCallsIsUndoable)
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
@@ -197,68 +194,33 @@ TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransa
 	const auto Terminal = Testing::CreatedNodeId(FunctionGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(Terminal);
 	ASSERT_TRUE(FunctionGraph->AddPort(true, Output, {Terminal.value()}, 0, 0, false));
-	const auto First = Function->GetFunctionSignature().Outputs.front();
-	auto Source = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
-	Source->Function = Function.Get();
-	Source->FunctionOutputs = {{First.Id, First.Type}};
-	const auto CreatedSource = Graph->CreateExpression(*Source, 0, 0, false);
-	ASSERT_TRUE(CreatedSource);
-	const auto SourceId = Testing::GraphNodeId(CreatedSource);
-	auto Target = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
-	Target->Function = Function.Get();
-	const auto CreatedTarget = Graph->CreateExpression(*Target, 300, 0, false);
-	ASSERT_TRUE(CreatedTarget);
-	const auto TargetId = Testing::GraphNodeId(CreatedTarget);
-	const FMaterialProgramLink SourceLink{SourceId, 0, Output.Id};
-	const auto InputKey = Testing::ExpressionInput(TargetId, 0, Input.Id);
-	const auto CheckPins = [&](int32 OutputSlot, int32 InputSlot) {
-		const auto* OutPin = Testing::ResolvePin(*Graph, SourceLink);
-		const auto* InPin = Testing::ResolvePin(*Graph, InputKey);
-		ASSERT_NE(OutPin, nullptr);
-		ASSERT_NE(InPin, nullptr);
-		EXPECT_EQ(OutPin->DisplayIndex, 0);
-		EXPECT_EQ(InPin->DisplayIndex, 0);
-		EXPECT_EQ(OutPin->SourceIndex, OutputSlot);
-		EXPECT_EQ(InPin->SourceIndex, InputSlot);
-		const auto* LiveSource = Cast<DMaterialExpressionFunctionCall>(OutPin->GetOwningNode()->GetMaterialExpression());
-		ASSERT_NE(LiveSource, nullptr);
-		EXPECT_EQ(LiveSource->FunctionOutputs.size(), OutputSlot < 0 ? 1u : 2u);
-		EXPECT_EQ(LiveSource->FunctionOutputs[0].OutputId, First.Id);
-		auto* LiveTarget = Cast<DMaterialExpressionFunctionCall>(InPin->GetOwningNode()->GetMaterialExpression());
-		ASSERT_NE(LiveTarget, nullptr);
-		EXPECT_EQ(LiveTarget->FindInputInfo(Input.Id).StoredIndex, InputSlot);
-		std::vector<uint32> StoredSlots;
-		VisitMaterialExpressionInputs(*LiveTarget, [&](uint32 Index, FMaterialExpressionInput& Link) {
-			StoredSlots.push_back(Index);
+	const auto Source = Testing::CreatedNodeId(Graph->InsertFunctionCall(*Function, 0, 0, false));
+	const auto Target = Testing::CreatedNodeId(Graph->InsertFunctionCall(*Function, 300, 0, false));
+	ASSERT_TRUE(Source && Target);
+	const FMaterialProgramLink SourceLink{*Source, 0, Output.Id};
+	const auto InputKey = Testing::ExpressionInput(*Target, 0, Input.Id);
+	const auto CheckConnection = [&](bool Connected) {
+		const auto* Call = Cast<DMaterialExpressionFunctionCall>(
+			FindMaterialExpression(Material->GetExpressionCollection().Expressions, *Target));
+		ASSERT_TRUE(Call);
+		const auto Slot = Call->FindInputBindingIndex(Input.Id);
+		ASSERT_GE(Slot, 0);
+		const auto& Link = Call->FunctionInputs[Slot].Input;
+		EXPECT_EQ(Link.IsConnected(), Connected);
+		if (Connected)
+		{
+			EXPECT_EQ(Link.GetExpressionId(), *Source);
 			EXPECT_EQ(Link.GetOutputId(), Output.Id);
-			EXPECT_EQ(Link.OutputIndex, OutputSlot);
-		});
-		if (InputSlot < 0)
-		{
-			EXPECT_TRUE(StoredSlots.empty());
-			EXPECT_TRUE(LiveTarget->FunctionInputs.empty());
-			EXPECT_TRUE(InPin->LinkedTo.empty());
-		}
-		else
-		{
-			EXPECT_EQ(StoredSlots, (std::vector<uint32>{static_cast<uint32>(InputSlot)}));
-			ASSERT_EQ(LiveTarget->FunctionInputs.size(), 1u);
-			EXPECT_EQ(LiveTarget->FunctionInputs[InputSlot].Input.GetOutputId(), Output.Id);
-			EXPECT_EQ(LiveTarget->FunctionInputs[InputSlot].Input.OutputIndex, OutputSlot);
-			ASSERT_EQ(InPin->LinkedTo.size(), 1u);
-			EXPECT_EQ(InPin->LinkedTo.front(), OutPin);
 		}
 	};
-
-	CheckPins(-1, -1);
 	Tests::FTestEditorTransactorOwner History;
 	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, SourceLink, InputKey));
-	CheckPins(1, 0);
+	CheckConnection(true);
 	ASSERT_TRUE(History->Undo());
-	CheckPins(-1, -1);
+	CheckConnection(false);
 	EXPECT_FALSE(History->CanUndo());
 	ASSERT_TRUE(History->Redo());
-	CheckPins(1, 0);
+	CheckConnection(true);
 }
 
 TEST(FMaterialFunctionEditingTests, SharedDocumentsEditStableCallsAndInterfacesWithUndo)

@@ -1,11 +1,13 @@
-#include "NativeAssetRenameTestSupport.h"
-#include "Materials/MaterialIR.h"
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "NativeAssetRenameTestSupport.h"
+#include "Materials/MaterialIR.h"
+
 
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "ExplicitMaterialProgramTestFixture.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialTestSupport.h"
@@ -24,7 +26,7 @@ namespace
 {
 	auto SetExpandedProgram(Durin::DMaterial& Material) -> bool
 	{
-		return static_cast<bool>(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(Material));
+		return static_cast<bool>(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(Material));
 	}
 
 	// Slot binding and ownership migration need only color and opacity parameters.

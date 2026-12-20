@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "ExplicitMaterialProgramTestFixture.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "Misc/MountPathTestSupport.h"
 #include "MaterialTestSupport.h"

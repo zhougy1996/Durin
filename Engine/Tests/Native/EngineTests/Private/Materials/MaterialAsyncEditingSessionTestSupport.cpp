@@ -50,7 +50,8 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	const TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	const auto& Output = Callee->GetFunctionSignature().Outputs.front();
 	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>({41, 1, 1, 1});
-	Call->FunctionOutputs = {{Output.Id, Output.Type}};
+	ASSERT_TRUE(Call->SetMaterialFunction(Callee.Get()));
+	Call->Function = nullptr; // Keep the saved port while simulating a missing asset.
 	const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
 	auto Invalid = Original;
 	Invalid.bUseMaterialAttributes = true;

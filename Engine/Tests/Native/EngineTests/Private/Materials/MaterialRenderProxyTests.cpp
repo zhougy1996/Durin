@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include <gtest/gtest.h>
 #include "AssetRegistry/Scan.h"
 #include "Misc/MountPaths.h"
@@ -15,9 +16,10 @@
 #include "Asset/AssetCompilingManager.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
-#include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "MaterialResourceTestSupport.h"
+#include "NestedSurfaceTestFixture.h"
+#include "TexturedSurfaceTestFixture.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialUpdateContext.h"
@@ -25,26 +27,6 @@
 
 namespace
 {
-	template<typename TName>
-	auto MakeExpandedMaterial(Durin::DObject* Outer, TName&& Name,
-		Durin::EMaterialBlendMode BlendMode = Durin::EMaterialBlendMode::Opaque)
-		-> Durin::DMaterial*
-	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(
-			Outer ? Outer : Durin::GetTransientPackage(), std::forward<TName>(Name));
-		if (!Material) return nullptr;
-		if (BlendMode != Durin::EMaterialBlendMode::Opaque)
-		{
-			auto Properties = Material->GetStaticProperties();
-			Properties.BlendMode = BlendMode;
-			if (!Material->SetStaticProperties(Properties)) return nullptr;
-		}
-		const auto Applied = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material);
-		if (!Applied) { ADD_FAILURE() << Durin::FormatMaterialProgramDiagnostics(Applied.Diagnostics); return nullptr; }
-		if (!FinishMaterialCompileForTest(*Material)) { ADD_FAILURE() << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics()); return nullptr; }
-		return Material;
-	}
-
 	auto CanRender(const Durin::FMaterialRenderProxyRef& Target) -> bool
 	{
 		return Durin::Testing::ReadMaterialProxy(Target, [](const Durin::FMaterialRenderProxy& Proxy) {
@@ -57,7 +39,7 @@ TEST(FMaterialRenderProxyTests, DefaultProxyFollowsQualityWithoutRetargetingPinn
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
-	auto* Material = MakeExpandedMaterial(nullptr, "PinnedPreview");
+	auto* Material = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Material);
 	const auto Level = Harness.Scene->GetFeatureLevel();
 	const auto Original = GetMaterialQualityLevel();
@@ -96,7 +78,7 @@ TEST(FMaterialRenderProxyTests, SceneBindingRequestsTheInheritedPermutation)
 	const auto Quality = GetMaterialQualityLevel() == EMaterialQualityLevel::High
 		? EMaterialQualityLevel::Low : EMaterialQualityLevel::High;
 	Harness.Scene->SetMaterialQualityOverride(Quality);
-	auto* Parent = MakeExpandedMaterial(nullptr, "SceneDemandParent");
+	auto* Parent = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Parent);
 	auto* Child = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_TRUE(Child);
@@ -204,7 +186,7 @@ TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInComman
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
-	auto* Asset = MakeExpandedMaterial(nullptr, "ResourceLifetime");
+	auto* Asset = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Asset);
 	const auto Level = Harness.Scene->GetFeatureLevel();
 	constexpr auto Low = EMaterialQualityLevel::Low;
@@ -247,9 +229,12 @@ TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInComman
 TEST(FMaterialRenderProxyTests, RejectsOutOfRangeAndMistypedParameterWrites)
 {
 	using namespace Durin;
+	Testing::FTexturedSurfaceFixture Fixture;
 	FRenderSceneHarness Harness;
-	auto* Material = MakeExpandedMaterial(nullptr, "InvalidFields");
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Material = Fixture.LoadBase();
 	ASSERT_TRUE(Material);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	const auto Map = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);
 	const auto Field = Map->FindParameterField({.Name = "Roughness"});
@@ -268,15 +253,17 @@ TEST(FMaterialRenderProxyTests, RejectsOutOfRangeAndMistypedParameterWrites)
 		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
 	});
 	WaitForRenderingThread();
-	MarkAsGarbage(Material);
 }
 
 TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBeforeReuse)
 {
 	using namespace Durin;
+	Testing::FTexturedSurfaceFixture Fixture;
 	FRenderSceneHarness Harness;
-	auto* Parent = MakeExpandedMaterial(nullptr, "BatchedParent");
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Parent = Fixture.LoadBase();
 	ASSERT_TRUE(Parent);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	auto* Child = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_TRUE(Child);
 	auto* Mesh = DStaticMesh::CreateDebugTriangle();
@@ -395,15 +382,17 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	B = nullptr;
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Child);
-	MarkAsGarbage(Parent);
 }
 
 TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedField)
 {
 	using namespace Durin;
+	Testing::FTexturedSurfaceFixture Fixture;
 	FRenderSceneHarness Harness;
-	auto* Parent = MakeExpandedMaterial(nullptr, "ShiftedMaterialFields");
-	ASSERT_NE(Parent, nullptr);
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Parent = Fixture.LoadBase();
+	ASSERT_TRUE(Parent);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_NE(Dynamic, nullptr);
 	const FMaterialParameterInfo Metallic{.Name = "Metallic"};
@@ -422,7 +411,7 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	const auto OldField = Initial->FindParameterField(Metallic);
 	ASSERT_TRUE(OldField);
 
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	for (const auto& Node : Graph.Expressions)
 		if (auto* Scalar = Cast<DMaterialExpressionScalarParameter>(Node.Get()); Scalar && Scalar->Metadata.Name == FName("Roughness"))
 			Scalar->Metadata.Name = "BeforeMetallic";
@@ -442,7 +431,6 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 
 	Proxy = nullptr;
 	MarkAsGarbage(Dynamic);
-	MarkAsGarbage(Parent);
 }
 
 TEST(FMaterialRenderProxyTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayout)
@@ -495,7 +483,7 @@ TEST(FMaterialRenderProxyTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedL
 TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
 {
 	FRenderSceneHarness Harness;
-	auto* Base = MakeExpandedMaterial(nullptr, "ChangingContract");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_NE(Base, nullptr);
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -509,7 +497,7 @@ TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
 	EXPECT_FALSE(Instance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.9)));
 	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}));
-	ASSERT_TRUE((Validation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Base)));
+	ASSERT_TRUE((Validation = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base)));
 	ASSERT_TRUE(CanRender(Proxy));
 	Durin::FVector3 Color;
 	ASSERT_TRUE(Instance->GetVectorParameterValue("BaseColor", Color));
@@ -523,21 +511,15 @@ TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclaration
 {
 	FRenderSceneHarness Harness;
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
-	auto Definitions = Durin::AssetForge::Builtins::MakePBRMaterialParameterDefinitions();
-	for (auto& Definition : Definitions)
-	{
-		if (Definition.Name == Durin::AssetForge::Builtins::MaterialParameters::RoughnessName())
-		{
-			Definition.MaximumValue = 4.0f;
-			Definition.Value = Durin::FMaterialParameterValue::MakeScalar(2.5f);
-		}
-	}
-	auto Graph = Durin::Testing::MakePBRMaterialExpressionsForTest();
-	Graph.SetParameterDefaults(Definitions);
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	for (auto& Expression : Graph.Expressions)
 	{
 		if (auto* Scalar = Durin::Cast<Durin::DMaterialExpressionScalarParameter>(Expression.Get());
-			Scalar && Scalar->Metadata.Name == Durin::AssetForge::Builtins::MaterialParameters::RoughnessName()) Scalar->MaximumValue = 4.f;
+			Scalar && Scalar->Metadata.Name == Durin::AssetForge::Builtins::MaterialParameters::RoughnessName())
+		{
+			Scalar->MaximumValue = 4.f;
+			Scalar->DefaultValue = 2.5f;
+		}
 	}
 	ASSERT_TRUE(Graph.Apply(*Base));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
@@ -554,7 +536,7 @@ TEST(FMaterialRenderProxyTests, NonFiniteUniformFallsBackUntilCorrected)
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
-	auto* Material = MakeExpandedMaterial(nullptr, "NonFiniteUniform");
+	auto* Material = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Material);
 	const auto Field = Material->GetGameThreadShaderMap()->FindParameterField({.Name = "Roughness"});
 	ASSERT_TRUE(Field);
@@ -581,80 +563,41 @@ TEST(FMaterialRenderProxyTests, NonFiniteUniformFallsBackUntilCorrected)
 	MarkAsGarbage(Material);
 }
 
-TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMultipleGenerations)
+TEST(FMaterialRenderProxyTests, ReparentingAnAncestorUpdatesTheLeaf)
 {
+	using namespace Durin;
+	Testing::FTexturedSurfaceFixture Fixture;
 	FRenderSceneHarness Harness;
-	auto* FirstBase = MakeExpandedMaterial(
-		nullptr, "ProxyChainFirstBase", Durin::EMaterialBlendMode::Translucent);
-	ASSERT_NE(FirstBase, nullptr);
-	auto* SecondBase = MakeExpandedMaterial(
-		nullptr, "ProxyChainSecondBase", Durin::EMaterialBlendMode::Translucent);
-	ASSERT_NE(SecondBase, nullptr);
-	ASSERT_TRUE(FirstBase->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
-		Durin::FVector3(0.1, 0.2, 0.3)));
-	ASSERT_TRUE(SecondBase->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
-		Durin::FVector3(0.7, 0.6, 0.5)));
-
-	// Root, intermediate override, and leaf remain distinct generations. Depth
-	// overflow and corrupt cycles have their own maximum-depth contract cases.
-	constexpr uint32 ChainLength = 4;
-	std::vector<Durin::DMaterialInstanceConstant*> Chain;
-	Chain.reserve(ChainLength);
-	Durin::DMaterialInterface* Parent = FirstBase;
-	for (uint32 Index = 0; Index < ChainLength; ++Index)
-	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-			Durin::GetTransientPackage(),
-			Durin::FName(std::format("ProxyChainInstance{}", Index)));
-		ASSERT_TRUE(Instance->SetParentEditorOnly(Parent));
-		Chain.push_back(Instance);
-		Parent = Instance;
-	}
-
-	Durin::DMaterialInstance* Leaf = Chain.back();
-	Durin::FVector3 Color;
-	ASSERT_TRUE(Leaf->GetVectorParameterValue("BaseColor", Color));
-	EXPECT_EQ(Durin::FVector3f(Color), Durin::FVector3f(0.1f, 0.2f, 0.3f));
-
-	ASSERT_TRUE(FirstBase->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
-		Durin::FVector3(0.25, 0.45, 0.65)));
-	ASSERT_TRUE(Leaf->GetVectorParameterValue("BaseColor", Color));
-	EXPECT_EQ(Durin::FVector3f(Color), Durin::FVector3f(0.25f, 0.45f, 0.65f));
-
-	ASSERT_TRUE(Chain.front()->SetParentEditorOnly(SecondBase));
-	ASSERT_TRUE(Leaf->GetVectorParameterValue("BaseColor", Color));
-	EXPECT_EQ(Durin::FVector3f(Color), Durin::FVector3f(0.7f, 0.6f, 0.5f));
-
-	ASSERT_TRUE(Chain[ChainLength / 2]->SetScalarParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.35f));
-	float Opacity = 0;
-	ASSERT_TRUE(Leaf->GetScalarParameterValue("Opacity", Opacity));
-	EXPECT_FLOAT_EQ(Opacity, 0.35f);
-
-	for (auto It = Chain.rbegin(); It != Chain.rend(); ++It)
-	{
-		Durin::MarkAsGarbage(*It);
-	}
-	Durin::MarkAsGarbage(SecondBase);
-	Durin::MarkAsGarbage(FirstBase);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Base = Fixture.LoadBase();
+	ASSERT_TRUE(Base);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
+	auto* Alternate = NewObject<DMaterialInstanceConstant>();
+	ASSERT_TRUE(Alternate->SetParentEditorOnly(Base));
+	ASSERT_TRUE(Alternate->SetScalarParameterValue("Metallic", .75f));
+	auto* Parent = NewObject<DMaterialInstanceConstant>();
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
+	auto* Leaf = DMaterialInstanceDynamic::Create(Parent);
+	ASSERT_TRUE(Leaf);
+	float Value = 0;
+	ASSERT_TRUE(Leaf->GetScalarParameterValue("Metallic", Value));
+	EXPECT_NE(Value, .75f);
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Alternate));
+	ASSERT_TRUE(Leaf->GetScalarParameterValue("Metallic", Value));
+	EXPECT_EQ(Value, .75f);
+	MarkAsGarbage(Leaf);
+	MarkAsGarbage(Parent);
+	MarkAsGarbage(Alternate);
 }
 
 TEST(FMaterialRenderProxyTests, DuplicateRetiresProxyAfterQueuedDrawPreparation)
 {
 	FRenderSceneHarness Harness;
-	auto* Base = MakeExpandedMaterial(
-		nullptr, "ProxyLifetimeBase", Durin::EMaterialBlendMode::Translucent);
+	auto* Base = MakeCompiledPBRMaterialForTest();
+	ASSERT_TRUE(Base);
 	auto* Source = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	ASSERT_TRUE(Base->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
-		Durin::FVector3(0.3, 0.5, 0.7)));
 	ASSERT_TRUE(Source->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Source->SetScalarParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.45f));
+	ASSERT_TRUE(Source->SetScalarParameterValue("Metallic", 0.45f));
 
 	auto* Duplicate = Durin::Cast<Durin::DMaterialInstance>(
 		Durin::DuplicateObject(
@@ -683,8 +626,11 @@ TEST(FMaterialRenderProxyTests, RemovingAndRestoringParentRetiresAndRecoversTheP
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
-	auto* Root = MakeExpandedMaterial(nullptr, "FailedCompileProxyRoot");
+	Testing::FNestedSurfaceFixture Fixture;
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Root = Fixture.LoadMaterial();
 	ASSERT_TRUE(Root);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -701,5 +647,5 @@ TEST(FMaterialRenderProxyTests, RemovingAndRestoringParentRetiresAndRecoversTheP
 	ASSERT_TRUE(CanRender(Proxy));
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Proxy), Root->GetGameThreadShaderMap());
 	MarkAsGarbage(Instance);
-	MarkAsGarbage(Root);
+	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 }

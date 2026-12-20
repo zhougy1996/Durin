@@ -1,10 +1,12 @@
-#include "FunctionPortTestFixture.h"
-#include "DObject/Package.h"
 #pragma once
+
+#include "SurfaceFunctionTestSupport.h"
+#include "DObject/Package.h"
 
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -12,12 +14,9 @@
 
 #include "TypedMaterialGraphTestFixture.h"
 #include "MaterialTestSupport.h"
-#include "ExplicitMaterialProgramTestFixture.h"
-#include "StandardMaterialFunctionTestFixture.h"
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialExpressionBuild.h"
 #include "Asset/References.h"
 #include "Asset/OfflinePreparation.h"
 #include "Asset/Cook.h"
@@ -40,34 +39,22 @@ namespace
 		return Calls;
 	}
 
-	struct FFunctionTestExpressions
+	auto SetMetallicOverride(Durin::DMaterialFunction& Function, Durin::FGuid ValueId, float Metallic)
+		-> Durin::FMaterialProgramValidationResult
 	{
-		Durin::FMaterialFunctionSignature Signature;
-		std::vector<Durin::TStrongObjectPtr<Durin::DMaterialExpression>> Expressions;
-		auto Pointers() const -> std::vector<Durin::DMaterialExpression*>
-		{
-			std::vector<Durin::DMaterialExpression*> Result;
-			for (const auto& Expression : Expressions) Result.push_back(Expression.Get());
-			return Result;
-		}
-		auto Validate() const -> Durin::FMaterialProgramValidationResult
-		{ return Durin::MIR::FGraphBuilder::ValidateFunction(Durin::Testing::WithFunctionPorts(Signature, Pointers())); }
-		auto Apply(Durin::DMaterialFunction& Function) const -> Durin::FMaterialProgramValidationResult
-		{ return Function.SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Pointers())); }
-	};
-	auto CaptureFunctionExpressions(const Durin::DMaterialFunction& Function) -> FFunctionTestExpressions
-	{
-		FFunctionTestExpressions Graph;
-		Graph.Signature = Function.GetFunctionSignature();
-		for (const auto& Expression : Function.GetExpressionCollection().Expressions)
-			Graph.Expressions.emplace_back(Durin::DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), Durin::NAME_None).value());
-		for (auto& Node : Graph.Expressions)
-			Durin::VisitStoredMaterialInputs(*Node, [&](Durin::FMaterialExpressionInput& Input) {
-				if (!Input.Expression) return;
-				const auto It = std::ranges::find_if(Graph.Expressions, [&](const auto& E) { return E->Id == Input.GetExpressionId(); });
-				if (It != Graph.Expressions.end()) Input.Expression = It->Get();
-			});
-		return Graph;
+		using namespace Durin;
+		auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
+		Input->Port = Function.GetFunctionSignature().Inputs.front();
+		auto Value = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>(ValueId);
+		Value->Value = Metallic;
+		auto Set = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>();
+		Set->Surface = {Input.Get()};
+		Set->Attributes = {{EMaterialProperty::MP_Metallic, {Value.Get()}}};
+		auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+		Output->Port = Function.GetFunctionSignature().Outputs.front();
+		Output->Source = {Set.Get()};
+		return Function.SetFunctionExpressions(std::array<DMaterialExpression*, 4>{
+			Input.Get(), Value.Get(), Set.Get(), Output.Get()});
 	}
 
 	auto PublishRootFunction(Durin::DMaterial& Material, Durin::DMaterialFunction& Function,
@@ -75,64 +62,17 @@ namespace
 	{
 		auto Call = Durin::Testing::MakeGraphExpression<Durin::DMaterialExpressionFunctionCall>(CallId);
 		const auto& Output = Function.GetFunctionSignature().Outputs[0];
-		Call->Function = &Function;
-		Call->FunctionOutputs = {{Output.Id, Output.Type}};
+		if (!Call->SetMaterialFunction(&Function))
+			return {.Diagnostics = {{.Message = "Cannot bind root function."}}};
 		const std::array<Durin::DMaterialExpression*, 1> Expressions{Call.Get()};
 		Durin::FMaterialRootInputs Outputs;
 		Outputs.Attributes = {Call.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
 		return Material.SetMaterialExpressions(Expressions, Outputs);
 	}
 
-	auto BuildTypedExpressions(std::span<Durin::DMaterialExpression* const> Expressions,
-		const Durin::FMaterialRootInputs& Outputs) -> Durin::MIR::FBuildResult
-	{
-		Durin::MIR::FBuildEnvironment Environment;
-		Environment.FindFunction = [](const Durin::DMaterialFunctionInterface& Function)
-			-> std::optional<Durin::MIR::FFunctionBody> {
-			if (const auto* Owner = Durin::Cast<Durin::DMaterialFunction>(&Function))
-				return Owner->GetExpressionBody();
-			return std::nullopt;
-		};
-		Durin::MIR::FGraphBuilder Context(Expressions, std::move(Environment));
-		return Context.FinishSurface(Outputs);
-	}
-
-	auto PrepareTypedExpressions(std::span<Durin::DMaterialExpression* const> Expressions,
-		const Durin::FMaterialRootInputs& Outputs) -> Durin::FMaterialProgramPreparationResult
-	{
-		auto Built = BuildTypedExpressions(Expressions, Outputs);
-		if (!Built) return {.Diagnostics = std::move(Built.Diagnostics)};
-		Durin::MIR::FCompilerInput Input;
-		Input.IR = std::move(Built.IR);
-		Input.Parameters = std::move(Built.Parameters);
-		Input.Sources = std::move(Built.Sources);
-		Input.Environment.CompilerIdentity = "TypedFunctionExpressionTest";
-		return Durin::PrepareMaterialProgram(Input);
-	}
-}
-
-namespace
-{
 	auto FunctionPort(uint32 Id, Durin::EMaterialProgramValueType Type, std::string Name)
 		-> Durin::FMaterialFunctionPort
 	{
 		return {.Id = {0xa04759c1, 1, 2, Id}, .Type = Type, .Name = std::move(Name)};
-	}
-
-	auto AddFunctionCall(Durin::DMaterialFunction& Caller, Durin::DMaterialFunctionInterface& Callee) -> void
-	{
-		using namespace Durin;
-		auto Expressions = CaptureFunctionExpressions(Caller).Expressions;
-		const FGuid CallId{0x538d091e, 1, 2, static_cast<uint32>(Expressions.size() + 1)};
-		const auto& Output = Callee.GetFunctionSignature().Outputs[0];
-		auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>(CallId);
-		Call->Function = &Callee; Call->FunctionOutputs = {{Output.Id, Output.Type}};
-		auto* Terminal = Cast<DMaterialExpressionFunctionOutput>(Expressions[1].Get());
-		ASSERT_NE(Terminal, nullptr);
-		Terminal->Source = {Call.Get(), 0, Output.Id};
-		Expressions.emplace_back(Call.Get());
-		std::vector<DMaterialExpression*> Values;
-		for (const auto& Expression : Expressions) Values.push_back(Expression.Get());
-		ASSERT_TRUE(Caller.SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Caller.GetFunctionSignature(), Values)));
 	}
 }

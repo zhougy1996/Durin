@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetBuildEnvironment.h"
@@ -35,7 +36,6 @@
 
 #include "StaticMeshTestAccess.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "Materials/ExplicitMaterialProgramTestFixture.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
@@ -499,7 +499,7 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	DMaterial* Material = nullptr;
 	const auto Path = Package("M_UnsavedThumbnail");
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+	auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_TRUE(Recipe.Apply(*Material));
 	const auto Color = AssetForge::Builtins::MaterialParameters::BaseColorName();
 	ASSERT_TRUE(Material->SetVectorParameterValue(Color, FVector3(1, 0.01, 0.01)));
@@ -656,7 +656,7 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	DMaterial* Green = nullptr;
 	auto MakeMaterial = [&](const char* Name, FVector3 Color, DMaterial*& Material) {
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package(Name), Material));
-		auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+		auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 		ASSERT_TRUE(Recipe.Apply(*Material));
 		ASSERT_TRUE(Material->SetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), Color));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
@@ -790,7 +790,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	}));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_MaterialPublication"), Material));
-	auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+	auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_TRUE(Recipe.Apply(*Material));
 	ASSERT_TRUE(Material->SetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(1, 0.01, 0.01)));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
@@ -1133,7 +1133,7 @@ TEST_F(FThumbnailVulkanTests, MaterialSavePublishesStudioLightingWithoutAdvancin
 	using namespace Durin;
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_StudioSave"), Material));
-	auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+	auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_TRUE(Recipe.Apply(*Material));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
@@ -1317,7 +1317,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		StaticMeshAssetMaterial
 	));
 	ASSERT_NE(StaticMeshAssetMaterial, nullptr);
-	auto Recipe = Durin::Testing::MakePBRMaterialExpressionsForTest();
+	auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	// Exercise environment inputs through shader compilation, vertex linkage and thumbnail rendering.
 	Durin::TStrongObjectPtr<Durin::DMaterialExpressionWorldPosition> Position(Durin::NewObject<Durin::DMaterialExpressionWorldPosition>());
 	Durin::TStrongObjectPtr<Durin::DMaterialExpressionTime> Time(Durin::NewObject<Durin::DMaterialExpressionTime>());

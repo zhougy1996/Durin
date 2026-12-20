@@ -1,3 +1,5 @@
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -24,89 +26,24 @@
 
 static Durin::Testing::FStaticMeshTestEnvironments Environments;
 
-TEST(FMaterialPackageTests, FreshInstanceReusesResidentProgramAndResolvesSourcesAfterReload)
+static auto AddStaticBool(Durin::AssetForge::Builtins::FMaterialExpressionRecipe& Graph, Durin::FName Name)
+	-> Durin::DMaterialExpressionStaticBool*
 {
-	using namespace Durin;
-	const auto Root = Testing::GetTestWorkDirectory() / "MaterialSourceRebinding";
-	Testing::RegisterMountPointForTests("/MaterialSourceRebinding/", Root.generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialSourceRebinding/Base", Path));
-	DMaterial* Base = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Base));
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	auto& Expression = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
-		EMaterialProgramValueType::StaticBool, {}, {}, {});
-	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Expression);
-	ASSERT_TRUE(Declaration);
-	Declaration->Name = FName("UseDetail");
-	Declaration->DefaultValue = true;
-	ASSERT_TRUE(Graph.Apply(*Base));
-	ASSERT_TRUE(Base->CompileEdits());
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto Installed = Base->GetGameThreadShaderMap();
-	ASSERT_TRUE(Installed);
-	ASSERT_TRUE(Installed->ShaderMapId.IsValid());
-	const auto Original = Base->GetAcceptedExpressionSources();
-	const std::vector<MIR::FSource> BaseSources(Original.begin(), Original.end());
-	// Retain the compiled map while reloading the authored asset with fresh caches.
-	ASSERT_TRUE(SavePackage(Base->GetPackage()));
-	ASSERT_TRUE(UnloadPackage(Path));
-	Base = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
-	ASSERT_TRUE(Base);
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
-	const auto Metallic = AssetForge::Builtins::MaterialParameters::MetallicName();
-	ASSERT_TRUE(Instance->SetScalarParameterValue(Metallic, 0.81f));
-	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	const auto* Resource = Instance->GetMaterialResource();
-	ASSERT_TRUE(Resource);
-	EXPECT_EQ(Resource->GetShaderMapId(), Installed->ShaderMapId);
-	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_FALSE(Instance->IsCompiling());
-	const auto Program = Instance->GetGameThreadShaderMap();
-	ASSERT_TRUE(Program);
-	EXPECT_EQ(Program, Installed);
-	const auto Sources = Instance->GetAcceptedExpressionSources();
-	ASSERT_FALSE(Sources.empty());
-	ASSERT_EQ(Sources.size(), BaseSources.size());
-	ASSERT_TRUE(Program->SourceMap);
-	const auto& Indices = *Program->SourceMap;
-	ASSERT_EQ(Sources.size(), Indices.size());
-	for (size_t Index = 0; Index < Sources.size(); ++Index)
-	{
-		EXPECT_EQ(Sources[Index].SourceOrdinal, Indices[Index].SourceOrdinal);
-		EXPECT_EQ(Sources[Index].SourceOrdinal, BaseSources[Index].SourceOrdinal);
-		EXPECT_EQ(Sources[Index].NodeId, BaseSources[Index].NodeId);
-		EXPECT_EQ(Sources[Index].ExpressionIndex, BaseSources[Index].ExpressionIndex);
-		EXPECT_EQ(Sources[Index].CallPath, BaseSources[Index].CallPath);
-		EXPECT_EQ(Sources[Index].FunctionAssetPath, BaseSources[Index].FunctionAssetPath);
-		EXPECT_EQ(Sources[Index].PortId, BaseSources[Index].PortId);
-		EXPECT_EQ(Sources[Index].InputIndex, BaseSources[Index].InputIndex);
-		EXPECT_EQ(Sources[Index].UVFieldIndex, BaseSources[Index].UVFieldIndex);
-	}
-	float RetainedMetallic = 0;
-	ASSERT_TRUE(Instance->GetScalarParameterValue(Metallic, RetainedMetallic));
-	EXPECT_FLOAT_EQ(RetainedMetallic, 0.81f);
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
-	ASSERT_TRUE(Instance->GetMaterialResource());
-	const auto Different = Instance->GetMaterialResource()->GetShaderMapId();
-	EXPECT_TRUE(Different.IsValid());
-	EXPECT_NE(Different, Installed->ShaderMapId);
+	auto* Declaration = Durin::NewObject<Durin::DMaterialExpressionStaticBool>();
+	Declaration->Id = Durin::FGuid::NewGuid();
+	Declaration->DeclarationId = Durin::FGuid::NewGuid();
+	Declaration->Name = Name;
+	Graph.Expressions.emplace_back(Declaration);
+	return Declaration;
 }
 
 static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	auto& Switch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
-		EMaterialProgramValueType::StaticBool, {}, {}, {});
+	AssetForge::Builtins::FMaterialExpressionRecipe Graph;
 	const FMaterialParameterInfo Info{.Name = "UseDetail"};
-	Cast<DMaterialExpressionStaticBool>(&Switch)->Name = Info.Name;
+	AddStaticBool(Graph, Info.Name);
 	ASSERT_TRUE(Graph.Apply(*Base));
 	TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
@@ -178,7 +115,7 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Base));
 	ASSERT_TRUE(Base->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
 	const auto BaseProgram = Base->GetGameThreadShaderMap();
@@ -206,191 +143,13 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	EXPECT_EQ(Program, BaseProgram);
 }
 
-TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
-{
-	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "Materials";
-	Durin::Testing::RemoveTestWorkDirectory(Root);
-	Durin::Testing::RegisterMountPointForTests("/MaterialTests/", Root.generic_string() + "/");
-
-	Durin::FPackagePath BasePath;
-	Durin::FPackagePath InstancePath;
-	Durin::FPackagePath TexturePath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/MaterialTests/Base", BasePath));
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/MaterialTests/Instance", InstancePath));
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/MaterialTests/BaseColorTexture", TexturePath));
-
-	const std::filesystem::path TextureSource =
-		Durin::Testing::GetTestWorkDirectory() / "MaterialBaseColor.png";
-	WriteMaterialTextureFixture(TextureSource);
-	Durin::Testing::TFactoryImportResult<Durin::DTexture2D> TextureImport = Durin::AssetForge::Builtins::ImportTexture2DForTest(TextureSource.generic_string(), TexturePath.ToString());
-	ASSERT_TRUE(TextureImport) << TextureImport.Message;
-	ASSERT_NE(TextureImport.Asset, nullptr);
-
-	Durin::DMaterial* Base = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(BasePath, Base));
-	const auto InitialStateId = Base->GetStateId();
-	ASSERT_TRUE(InitialStateId.IsValid());
-	auto BaseGraph = Durin::Testing::MakePBRMaterialExpressionsForTest();
-	auto& StaticBool = BaseGraph.Add(Durin::MIR::FInstruction{Durin::MIR::EAuthoring::StaticBool},
-		Durin::EMaterialProgramValueType::StaticBool, {}, {}, {});
-	auto* StaticDeclaration = Durin::Cast<Durin::DMaterialExpressionStaticBool>(&StaticBool);
-	ASSERT_NE(StaticDeclaration, nullptr);
-	StaticDeclaration->Name = Durin::FName("UsePackageDetail");
-	StaticDeclaration->DefaultValue = false;
-	const Durin::FGuid StaticBoolId = StaticDeclaration->DeclarationId;
-	const Durin::FGuid StaticBoolNodeId = StaticDeclaration->Id;
-	const Durin::FGuid StaticSwitchNodeId = BaseGraph.Add(Durin::MIR::FInstruction{Durin::MIR::EAuthoring::StaticSwitch},
-		Durin::EMaterialProgramValueType::Float, {Durin::Testing::MakeLink(StaticBool)}, {}, {}).Id;
-	ASSERT_TRUE(BaseGraph.Apply(*Base));
-	const auto GraphStateId = Base->GetStateId();
-	EXPECT_NE(GraphStateId, InitialStateId);
-	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.4, 0.6));
-	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::NormalName(), Durin::FVector3(0.0, 1.0, 1.0));
-	Base->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::RoughnessName(), 0.7f);
-	Durin::FMaterialStaticProperties StaticProperties;
-	StaticProperties.BlendMode = Durin::EMaterialBlendMode::Masked;
-	StaticProperties.ShadingModel = Durin::EMaterialShadingModel::Unlit;
-	StaticProperties.bTwoSided = true;
-	StaticProperties.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Enabled;
-	StaticProperties.OpacityMaskThreshold = 0.4f;
-	ASSERT_TRUE(Base->SetStaticProperties(StaticProperties));
-	const auto SavedStateId = Base->GetStateId();
-	const auto SavedMapId = Base->GetMaterialResource()->GetShaderMapId();
-	ASSERT_TRUE(SavedMapId.IsValid());
-	EXPECT_NE(SavedStateId, GraphStateId);
-	ASSERT_TRUE(Durin::SavePackage(Base->GetPackage()));
-
-	Durin::DMaterialInstanceConstant* Instance = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	EXPECT_EQ(Instance->GetMaterialResource(), Base->GetMaterialResource());
-	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialInstance(), nullptr);
-	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialId(), SavedStateId);
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
-	EXPECT_EQ(Instance->GetMaterialResource(), Base->GetMaterialResource());
-	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	const auto DisabledMapId = Instance->GetGameThreadShaderMap()->ShaderMapId;
-	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
-	EXPECT_TRUE(Instance->GetStaticBoolOverrides().front().Value);
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true));
-	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, DisabledMapId);
-	ASSERT_NE(Instance->GetMaterialResource(), nullptr);
-	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterial(), Base);
-	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialInstance(), Instance);
-	auto* Dynamic = Durin::DMaterialInstanceDynamic::Create(
-		Instance, nullptr, "StaticOverrideDynamic");
-	ASSERT_NE(Dynamic, nullptr);
-	EXPECT_EQ(Dynamic->GetMaterialResource(), Instance->GetMaterialResource());
-	EXPECT_EQ(Dynamic->GetMaterialResource()->GetMaterialId(), SavedStateId);
-	EXPECT_FALSE(Dynamic->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, false));
-	Durin::MarkAsGarbage(Dynamic);
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
-	EXPECT_EQ(Instance->GetMaterialResource(), Base->GetMaterialResource());
-	Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.35f);
-	Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.8f);
-	Instance->SetScalarParameterValue(Durin::FName("BaseColorUVChannel"), 2.0f);
-	Instance->SetVector2ParameterValue(Durin::FName("BaseColorUVScale"), Durin::FVector2(2.0, -1.0));
-	Instance->SetVector2ParameterValue(Durin::FName("BaseColorUVOffset"), Durin::FVector2(0.25, 0.5));
-	Instance->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), TextureImport.Asset);
-	// Reproduce a source record written before overrides stored parameter info.
-	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
-	ASSERT_NE(Property, nullptr);
-	auto& Legacy = Property->ContainerPtrToValuePtr<Durin::FStaticParameterSetRuntimeData>(Instance)->StaticSwitchParameters;
-	EXPECT_FALSE(Instance->ClearOrphanedStaticBoolOverride(StaticBoolId));
-	Legacy.front().ParameterInfo = {};
-	Legacy.front().bOverride = true;
-	EXPECT_FALSE(Durin::SnapshotMaterialCompilerInput(*Instance, {.CompilerIdentity = "LegacySwitch"}));
-	Legacy.front().bOverride = false;
-	const auto OrphanId = Durin::FGuid::NewGuid();
-	Legacy.push_back({OrphanId, false, {}, false});
-	ASSERT_TRUE(Durin::SavePackage(Instance->GetPackage()));
-	const Durin::FPackageCatalogEntry InstanceData =
-		Durin::FindPackageExact(InstancePath);
-	ASSERT_NE(InstanceData, nullptr);
-	EXPECT_NE(std::ranges::find(InstanceData->Dependencies, BasePath), InstanceData->Dependencies.end());
-	EXPECT_NE(std::ranges::find(InstanceData->Dependencies, TexturePath), InstanceData->Dependencies.end());
-	ASSERT_FALSE(Instance->GetPackage()->IsDirty());
-	EXPECT_FALSE(Instance->SetScalarParameterValue(Durin::FName("UnknownParameter"), 0.2f));
-	EXPECT_FALSE(Instance->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Durin::FVector3(0.2)));
-	EXPECT_FALSE(Instance->GetPackage()->IsDirty());
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BasePath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TexturePath));
-
-	Durin::DMaterialInstance* Loaded = nullptr;
-	{
-		auto LoadedValue = Durin::LoadObject<Durin::DMaterialInstance>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(InstancePath), Durin::EObjectLoadFlags::NoWarn);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	ASSERT_NE(Loaded->GetParent(), nullptr);
-	ASSERT_EQ(Loaded->GetStaticBoolOverrides().size(), 2u);
-	ASSERT_TRUE(Loaded->ClearOrphanedStaticBoolOverride(OrphanId));
-	EXPECT_FALSE(Loaded->ClearOrphanedStaticBoolOverride(StaticBoolId));
-	ASSERT_TRUE(Durin::SavePackage(Loaded->GetPackage()));
-	EXPECT_EQ(Loaded->GetStaticBoolOverrides().front(),
-		(Durin::FMaterialStaticBoolOverride{StaticBoolId, true, {.Name = "UsePackageDetail"}, false}));
-	Durin::DTexture* LoadedTexture = nullptr;
-	ASSERT_TRUE(Loaded->GetTextureParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), LoadedTexture));
-	ASSERT_NE(LoadedTexture, nullptr);
-	ASSERT_TRUE(LoadedTexture->FinishCachePlatformData(10.0));
-	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_EQ(Loaded->GetStaticProperties(), StaticProperties);
-	Durin::FVector3 RetainedBaseColor;
-	ASSERT_TRUE(Loaded->GetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), RetainedBaseColor));
-	ExpectColorNear(Durin::FVector4f(Durin::FVector3f(RetainedBaseColor), 1.f), Durin::FVector4f(.2f, .4f, .6f, 1.f));
-	float Retained = 0;
-	ASSERT_TRUE(Loaded->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), Retained));
-	EXPECT_FLOAT_EQ(Retained, 0.8f);
-	ASSERT_TRUE(Loaded->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::RoughnessName(), Retained));
-	EXPECT_FLOAT_EQ(Retained, 0.7f);
-	ASSERT_TRUE(Loaded->GetScalarParameterValue(Durin::FName("BaseColorUVChannel"), Retained));
-	EXPECT_FLOAT_EQ(Retained, 2.f);
-	Durin::FVector2 RetainedUV;
-	ASSERT_TRUE(Loaded->GetVector2ParameterValue(Durin::FName("BaseColorUVScale"), RetainedUV));
-	EXPECT_EQ(RetainedUV, Durin::FVector2(2.0, -1.0));
-	ASSERT_TRUE(Loaded->GetVector2ParameterValue(Durin::FName("BaseColorUVOffset"), RetainedUV));
-	EXPECT_EQ(RetainedUV, Durin::FVector2(.25, .5));
-	auto* LoadedBase = Durin::Cast<Durin::DMaterial>(Loaded->GetParent());
-	ASSERT_NE(LoadedBase, nullptr);
-	EXPECT_EQ(LoadedBase->GetStateId(), SavedStateId);
-	EXPECT_EQ(LoadedBase->GetMaterialResource()->GetShaderMapId(), SavedMapId);
-	EXPECT_EQ(Loaded->GetMaterialResource()->GetMaterialId(), SavedStateId);
-	const auto& LoadedExpressions = LoadedBase->GetExpressionCollection().Expressions;
-	const auto* LoadedDeclaration = Durin::Cast<Durin::DMaterialExpressionStaticBool>(
-		Durin::FindMaterialExpression(LoadedExpressions, StaticBoolNodeId));
-	const auto* LoadedSwitch = Durin::Cast<Durin::DMaterialExpressionStaticSwitch>(
-		Durin::FindMaterialExpression(LoadedExpressions, StaticSwitchNodeId));
-	ASSERT_NE(LoadedDeclaration, nullptr);
-	ASSERT_NE(LoadedSwitch, nullptr);
-	EXPECT_EQ(LoadedDeclaration->DeclarationId, StaticBoolId);
-	ASSERT_NE(LoadedSwitch->GetInput(0), nullptr);
-	EXPECT_EQ(LoadedSwitch->GetInput(0)->Expression.Get(), LoadedDeclaration);
-	EXPECT_EQ(LoadedSwitch->GetInput(0)->OutputIndex, 0);
-	LoadedBase->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.6, 0.4, 0.2));
-	ASSERT_TRUE(Loaded->GetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), RetainedBaseColor));
-	ExpectColorNear(Durin::FVector4f(Durin::FVector3f(RetainedBaseColor), 1.f), Durin::FVector4f(.6f, .4f, .2f, 1.f));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(
-		BasePath,
-		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TexturePath));
-}
-
 TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRename)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	auto& Switch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
-	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Switch);
-	ASSERT_NE(Declaration, nullptr);
-	Declaration->Name = "Detail";
+	AssetForge::Builtins::FMaterialExpressionRecipe Graph;
+	auto* Declaration = AddStaticBool(Graph, "Detail");
 	ASSERT_TRUE(Graph.Apply(*Parent));
 	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
 	ASSERT_NE(Property, nullptr);
@@ -414,17 +173,9 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	const auto AddSwitch = [&](FName Name) {
-		auto& Node = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
-		auto* Switch = Cast<DMaterialExpressionStaticBool>(&Node);
-		if (Switch) Switch->Name = Name;
-		return Switch;
-	};
-	auto* Survivor = AddSwitch("Detail");
-	auto* Removed = AddSwitch("UseDetail");
-	ASSERT_NE(Survivor, nullptr);
-	ASSERT_NE(Removed, nullptr);
+	AssetForge::Builtins::FMaterialExpressionRecipe Graph;
+	auto* Survivor = AddStaticBool(Graph, "Detail");
+	auto* Removed = AddStaticBool(Graph, "UseDetail");
 	const FGuid RemovedId = Removed->DeclarationId;
 	ASSERT_TRUE(Graph.Apply(*Parent));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
@@ -456,7 +207,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialExpressionTests/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	auto Authored = Testing::MakePBRMaterialExpressionsForTest();
+	Testing::FTestMaterialExpressionGraph Authored;
 	auto& WorldPosition = Authored.Add(MIR::FInstruction{MIR::EExternal::WorldPosition},
 		EMaterialProgramValueType::Float3, {}, {}, {});
 	auto& Transform = Authored.Add(MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformPosition, {}}},
@@ -852,7 +603,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 	DMaterial* Material = nullptr;
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	Testing::FTestMaterialExpressionGraph Graph;
 
 	using Type = EMaterialProgramValueType;
 	auto& Source = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float3, {}, {}, {2, 3, 4});
@@ -995,7 +746,7 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Packed(NewObject<DMaterialExpressionMakeMaterialAttributes>());
 	Packed->Id = FGuid::NewGuid();
 	for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())

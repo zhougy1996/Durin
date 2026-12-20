@@ -1,11 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
-#include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "Materials/MaterialFunction.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -44,7 +45,7 @@ namespace
 
 	auto MakeSyntheticMaterialCompilerInput() -> Durin::MIR::FCompilerInput
 	{
-		auto Recipe = Durin::Testing::MakePBRMaterialExpressionsForTest();
+		auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 		std::vector<Durin::DMaterialExpression*> Expressions;
 		for (const auto& Expression : Recipe.Expressions) Expressions.push_back(Expression.Get());
 		Durin::MIR::FGraphBuilder Context(Expressions);
@@ -96,7 +97,7 @@ namespace
 	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*
 	{
 		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
-		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
+		if (!Material || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Material)) return nullptr;
 		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
 		return Material;
 	}

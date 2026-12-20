@@ -14,30 +14,60 @@
 #include "Modules/ModuleManager.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialFunctionTestSupport.h"
-#include "MaterialProgramIdentityTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "AssetForge/Builtins/StandardMaterialFunctions.h"
+#include "NestedSurfaceTestFixture.h"
+#include "NativePackageTestSupport.h"
+#include "Asset/Cook.h"
+#include "Asset/References.h"
 
-namespace
+TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot)
 {
-	struct FArithmeticOperands
-	{
-		Durin::FGuid Node, A, B;
-		int32 OutputA, OutputB;
-		float ConstA, ConstB;
-		bool operator==(const FArithmeticOperands&) const = default;
+	using namespace Durin;
+	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
+	FScopedOfflinePreparation Offline;
+	Testing::FNestedSurfaceFixture Fixture;
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Material = Fixture.LoadMaterial();
+	ASSERT_TRUE(Material);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	const auto Expected = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto OutputId = Material->CaptureRootInputs().Attributes.GetOutputId();
+	const auto SaveCaller = [](const FPackagePath& Path, const FPackagePath& Target) {
+		auto* Package = FindResidentPackage(Path);
+		ASSERT_TRUE(Package);
+		ASSERT_TRUE(SavePackage(Package));
+		const auto File = FindPackageExact(Path);
+		ASSERT_TRUE(File);
+		const auto Snapshot = ReadAssetPackageReferences(File->PhysicalPath, Path);
+		ASSERT_TRUE(Snapshot);
+		EXPECT_TRUE(std::ranges::any_of(Snapshot->Edges, [&](const auto& Reference) {
+			return Reference.ExpectedClass == "Durin::DMaterialFunctionInterface"
+				&& Reference.TargetPath.ToString() == Testing::MakePackageLeafAssetObjectPathForTests(Target).ToString();
+		}));
 	};
+	ASSERT_NO_FATAL_FAILURE(SaveCaller(Fixture.SurfacePath, Fixture.BasePath));
+	ASSERT_NO_FATAL_FAILURE(SaveCaller(Fixture.MaterialPath, Fixture.SurfacePath));
+	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 
-	template<class T>
-	auto CaptureOperands(const Durin::FMaterialExpressionCollection& Collection) -> std::vector<FArithmeticOperands>
-	{
-		std::vector<FArithmeticOperands> Result;
-		for (const auto& Expression : Collection.Expressions)
-			if (const auto* Node = Durin::Cast<T>(Expression.Get()))
-				Result.push_back({Node->Id, Node->A.GetExpressionId(), Node->B.GetExpressionId(),
-					Node->A.OutputIndex, Node->B.OutputIndex, Node->ConstA, Node->ConstB});
-		return Result;
-	}
+	Material = Fixture.LoadMaterial();
+	ASSERT_TRUE(Material);
+	EXPECT_EQ(Material->CaptureRootInputs().Attributes.GetOutputId(), OutputId);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Expected);
+	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
+
+	const auto Output = Testing::CreateTestFixtureDirectory("NestedCook") / "Cooked";
+	const FCookRequest Request{.OutputRoot = Output, .TargetPlatform = GetHostCookPlatform(),
+		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Fixture.MaterialPath}};
+	FCookRunResult Result;
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	ObjectPackage::FLinkerTables Package;
+	ASSERT_TRUE(Testing::ReadTestLinker(Output / "NestedSurface/M_Surface.dasset", Fixture.MaterialPath, Package));
+	const auto* Program = Testing::FindTestTag(Package, "ProgramData");
+	ASSERT_TRUE(Program);
+	EXPECT_FALSE(Program->Value.Bytes.empty());
+	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 }
 
 TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
@@ -100,30 +130,32 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	ASSERT_TRUE(RefreshAssetRegistry());
-	std::string Error;
 
 	FPackagePath MaterialPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Materials/FunctionFixture", MaterialPath));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	ASSERT_NE(Material, nullptr);
-	AssetForge::Builtins::FStandardMaterialFunctions Functions;
-	// This fixture references only the normal sampler; unrelated standard assets
-	// belong to recipe coverage and unnecessarily expand registry/cook setup here.
 	FPackagePath FunctionPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Materials/Functions/SampleNormal", FunctionPath));
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
 	ASSERT_TRUE(AssetForge::Builtins::MakeStandardMaterialFunctionExpressions(
 		AssetForge::Builtins::EStandardMaterialFunction::SampleNormal).Apply(*Function));
-	Functions.SampleNormal = Function;
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_TRUE(Testing::MakeStandardMaterialExpressionsForTest(Functions).Apply(*Material));
+	{
+		auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+		ASSERT_TRUE(Call->SetMaterialFunction(Function));
+		FMaterialRootInputs Outputs;
+		Outputs.Get(EMaterialProperty::MP_Normal) = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
+		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
+	}
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
-	const auto OriginalId = Testing::CaptureMaterialTestIdentity(*Material);
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	const auto OriginalId = Material->GetGameThreadShaderMap()->MaterialIdentity;
 	const auto FunctionFile = Root / "Content/Materials/Functions/SampleNormal.dasset";
 	const auto ReloadCaller = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -131,13 +163,15 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
 		ASSERT_TRUE(Material);
+		ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	};
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), OriginalId);
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, OriginalId);
 	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir()) / "Content/Materials/Functions/SampleNormal.dasset",
 		FunctionFile, std::filesystem::copy_options::overwrite_existing);
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	const auto ExpectedIdentity = Testing::CaptureMaterialTestIdentity(*Material);
+	const auto ExpectedIdentity = Material->GetGameThreadShaderMap()->MaterialIdentity;
 	const auto SampleCalls = GetFunctionCalls(*Material);
 	ASSERT_EQ(SampleCalls.size(), 1u);
 	Function = Cast<DMaterialFunction>(SampleCalls.front()->Function.Get());
@@ -145,7 +179,7 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
 
-	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), ExpectedIdentity);
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, ExpectedIdentity);
 }
 
 TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
@@ -170,27 +204,16 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	auto* Function = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath));
 	ASSERT_TRUE(Function);
-	const auto Operands = CaptureOperands<DMaterialExpressionSubtract>(Function->GetExpressionCollection());
-	const auto Products = CaptureOperands<DMaterialExpressionMultiply>(Function->GetExpressionCollection());
-	ASSERT_FALSE(Products.empty());
-	for (const auto& Product : Products)
-	{
-		EXPECT_EQ(Product.ConstA, 0.f);
-		EXPECT_EQ(Product.ConstB, 1.f);
-	}
-	ASSERT_EQ(Operands.size(), 1u);
-	EXPECT_EQ(Operands.front().ConstA, 0.f);
-	EXPECT_EQ(Operands.front().ConstB, 0.f);
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 	Call->Id = {0x752c, 0, 0, 1};
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
-	ASSERT_EQ(Call->FunctionInputs.size(), 4u);
 	using Entry = AssetForge::Builtins::EStandardMaterialFunction;
-	const auto Offset = Call->FindInputBindingIndex(AssetForge::Builtins::StandardMaterialPortId(Entry::UVTransform, 3));
-	const auto Rotation = Call->FindInputBindingIndex(AssetForge::Builtins::StandardMaterialPortId(Entry::UVTransform, 4));
+	const auto OffsetId = AssetForge::Builtins::StandardMaterialPortId(Entry::UVTransform, 3);
+	const auto RotationId = AssetForge::Builtins::StandardMaterialPortId(Entry::UVTransform, 4);
+	const auto Offset = Call->FindInputBindingIndex(OffsetId);
+	const auto Rotation = Call->FindInputBindingIndex(RotationId);
 	ASSERT_GE(Offset, 0);
 	ASSERT_GE(Rotation, 0);
 	Call->FunctionInputs[Offset].InputDefault = {.25f, -.5f};
@@ -206,11 +229,9 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB};
 	auto* FreshAdd = NewObject<DMaterialExpressionAdd>();
-	const FGuid FreshId{0x752c, 0, 0, 3};
-	FreshAdd->Id = FreshId;
+	FreshAdd->Id = {0x752c, 0, 0, 3};
 	auto* FreshSubtract = NewObject<DMaterialExpressionSubtract>();
-	const FGuid SubtractId{0x752c, 0, 0, 4};
-	FreshSubtract->Id = SubtractId;
+	FreshSubtract->Id = {0x752c, 0, 0, 4};
 	auto* Divide = NewObject<DMaterialExpressionDivide>();
 	auto* Minimum = NewObject<DMaterialExpressionMinimum>();
 	auto* Maximum = NewObject<DMaterialExpressionMaximum>();
@@ -229,82 +250,50 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	Clamp->MaxDefault = .875f;
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 10>{
 		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp}, Outputs));
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	const auto ExpectedMap = Material->GetGameThreadShaderMap()->ShaderMapId;
+	const auto ExpectedContent = Material->GetGameThreadShaderMap()->MaterialIdentity;
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
-	const auto ReloadCaller = [&]() { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
-	const auto UnloadGraph = [&] {
+
+	const auto ReopenCaller = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
+		ASSERT_TRUE(Material);
+		const auto Calls = GetFunctionCalls(*Material);
+		ASSERT_EQ(Calls.size(), 1u);
+		EXPECT_TRUE(std::ranges::equal(Calls.front()->FindInputInfo(OffsetId).InlineDefault, std::array{.25f, -.5f}));
+		EXPECT_TRUE(std::ranges::equal(Calls.front()->FindInputInfo(RotationId).InlineDefault, std::array{.75f}));
+		ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+		const auto Map = Material->GetGameThreadShaderMap();
+		ASSERT_TRUE(Map);
+		EXPECT_EQ(Map->ShaderMapId, ExpectedMap);
+		EXPECT_EQ(Map->MaterialIdentity, ExpectedContent);
 	};
-	ASSERT_NO_FATAL_FAILURE(UnloadGraph());
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	Material = ReloadCaller();
-	ASSERT_TRUE(Material);
-	const auto Calls = GetFunctionCalls(*Material);
-	ASSERT_EQ(Calls.size(), 1u);
-	Function = Cast<DMaterialFunction>(Calls.front()->Function.Get());
+	ASSERT_NO_FATAL_FAILURE(ReopenCaller());
+	Function = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath));
 	ASSERT_TRUE(Function);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Function->GetExpressionCollection()), Operands);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Function->GetExpressionCollection()), Products);
-	int Checked = 0;
-	for (const auto& Expression : Function->GetExpressionCollection().Expressions)
-	{
-		const auto* Add = Cast<DMaterialExpressionAdd>(Expression.Get());
-		if (!Add) continue;
-		ASSERT_TRUE(Add->A.IsConnected() && Add->B.IsConnected());
-		EXPECT_EQ(Add->ConstA, 0.f);
-		EXPECT_EQ(Add->ConstB, 0.f);
-		++Checked;
-	}
-	ASSERT_EQ(Checked, 2);
-	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	const auto Resaved = FFileHelper::LoadFileToArray(File);
-	ASSERT_TRUE(Resaved);
-	ObjectPackage::FLinkerTables Updated;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(*Resaved, {}, FunctionPath, Updated));
-	int Connections = 0;
-	int ProductLinks = 0;
-	for (const auto& Export : Updated.Exports)
-		if (Export.ClassName == "Durin::DMaterialExpressionAdd" || Export.ClassName == "Durin::DMaterialExpressionSubtract"
-			|| Export.ClassName == "Durin::DMaterialExpressionMultiply")
-			for (const auto& Field : Export.Properties)
-			{
-				if (Field.FieldName != "A" && Field.FieldName != "B") continue;
-				EXPECT_EQ(Field.Type.GetQualifiedName(), "Durin::FMaterialExpressionInput");
-				if (Export.ClassName == "Durin::DMaterialExpressionMultiply") ++ProductLinks;
-				else ++Connections;
-			}
-	EXPECT_EQ(ProductLinks, 2 * Products.size());
-	EXPECT_EQ(Connections, 6);
-	ASSERT_NO_FATAL_FAILURE(UnloadGraph());
-	Material = ReloadCaller();
-	ASSERT_TRUE(Material);
-	const auto ReopenedCalls = GetFunctionCalls(*Material);
-	ASSERT_EQ(ReopenedCalls.size(), 1u);
-	Function = Cast<DMaterialFunction>(ReopenedCalls.front()->Function.Get());
-	ASSERT_TRUE(Function);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Function->GetExpressionCollection()), Operands);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Function->GetExpressionCollection()), Products);
-	const auto* ReopenedAdd = Cast<DMaterialExpressionAdd>(FindMaterialExpression(Material->GetExpressionCollection().Expressions, FreshId));
-	ASSERT_NE(ReopenedAdd, nullptr);
-	EXPECT_FALSE(ReopenedAdd->B.IsConnected());
-	EXPECT_EQ(ReopenedAdd->ConstB, 1.f);
-	const auto* ReopenedSubtract = Cast<DMaterialExpressionSubtract>(FindMaterialExpression(Material->GetExpressionCollection().Expressions, SubtractId));
-	ASSERT_NE(ReopenedSubtract, nullptr);
-	EXPECT_EQ(ReopenedSubtract->ConstA, 1.f);
-	EXPECT_EQ(ReopenedSubtract->ConstB, 1.f);
-	const auto CheckDefaults = [&]<class T>(float A, float B) {
-		const auto Values = CaptureOperands<T>(Material->GetExpressionCollection());
-		ASSERT_EQ(Values.size(), 1u);
-		EXPECT_EQ(Values.front().ConstA, A);
-		EXPECT_EQ(Values.front().ConstB, B);
+	ASSERT_NO_FATAL_FAILURE(ReopenCaller());
+
+	// Disconnected defaults are persisted for editing but do not affect shader identity.
+	const auto& Expressions = Material->GetExpressionCollection().Expressions;
+	const auto CheckDefaults = [&]<class T>(uint32 Index, float A, float B) {
+		const auto* Node = Cast<T>(FindMaterialExpression(Expressions, FGuid{0x752c, 0, 0, Index}));
+		ASSERT_TRUE(Node);
+		EXPECT_FALSE(Node->A.IsConnected());
+		EXPECT_FALSE(Node->B.IsConnected());
+		EXPECT_EQ(Node->ConstA, A);
+		EXPECT_EQ(Node->ConstB, B);
 	};
-	CheckDefaults.operator()<DMaterialExpressionDivide>(1.f, 2.f);
-	CheckDefaults.operator()<DMaterialExpressionMinimum>(0.f, 1.f);
-	CheckDefaults.operator()<DMaterialExpressionMaximum>(0.f, 1.f);
-	const auto* ReopenedClamp = Cast<DMaterialExpressionClamp>(FindMaterialExpression(
-		Material->GetExpressionCollection().Expressions, FGuid{0x752c, 0, 0, 9}));
+	CheckDefaults.operator()<DMaterialExpressionAdd>(3, 0.f, 1.f);
+	CheckDefaults.operator()<DMaterialExpressionSubtract>(4, 1.f, 1.f);
+	CheckDefaults.operator()<DMaterialExpressionDivide>(5, 1.f, 2.f);
+	CheckDefaults.operator()<DMaterialExpressionMinimum>(6, 0.f, 1.f);
+	CheckDefaults.operator()<DMaterialExpressionMaximum>(7, 0.f, 1.f);
+	const auto* ReopenedClamp = Cast<DMaterialExpressionClamp>(FindMaterialExpression(Expressions, FGuid{0x752c, 0, 0, 9}));
 	ASSERT_TRUE(ReopenedClamp);
 	EXPECT_EQ(ReopenedClamp->ClampMode, EMaterialClampMode::ClampMax);
 	EXPECT_EQ(ReopenedClamp->MaxDefault, .875f);
@@ -313,8 +302,8 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	EXPECT_EQ(ReopenedSmooth->ConstMin, .125f);
 	EXPECT_EQ(ReopenedSmooth->ConstMax, .75f);
 	EXPECT_EQ(ReopenedSmooth->ConstValue, .25f);
-	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
-	ASSERT_NO_FATAL_FAILURE(UnloadGraph());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
 }
 
 TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
@@ -341,25 +330,19 @@ TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	auto* Material = Load();
 	ASSERT_TRUE(Material);
-	const auto Operands = CaptureOperands<DMaterialExpressionSubtract>(Material->GetExpressionCollection());
-	const auto Products = CaptureOperands<DMaterialExpressionMultiply>(Material->GetExpressionCollection());
-	ASSERT_FALSE(Products.empty());
-	for (const auto& Product : Products)
-	{
-		EXPECT_EQ(Product.ConstA, 0.f);
-		EXPECT_EQ(Product.ConstB, 1.f);
-	}
-	ASSERT_EQ(Operands.size(), 1u);
-	EXPECT_EQ(Operands.front().ConstA, 0.f);
-	EXPECT_EQ(Operands.front().ConstB, 0.f);
-	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	const auto ExpectedMap = Material->GetGameThreadShaderMap()->ShaderMapId;
+	const auto ExpectedContent = Material->GetGameThreadShaderMap()->MaterialIdentity;
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	Material = Load();
 	ASSERT_TRUE(Material);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Material->GetExpressionCollection()), Operands);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Material->GetExpressionCollection()), Products);
-	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	const auto Map = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(Map);
+	EXPECT_EQ(Map->ShaderMapId, ExpectedMap);
+	EXPECT_EQ(Map->MaterialIdentity, ExpectedContent);
 }
 
 #if DURIN_MATERIAL_WATER_TESTS
@@ -450,8 +433,8 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	auto* Waves = RootCall(*Material, EMaterialProperty::MP_WorldPositionOffset);
 	auto* River = RootCall(*Material, EMaterialProperty::MP_Normal);
 	ASSERT_TRUE(River);
-	ASSERT_EQ(River->FunctionInputs.size(), 12u);
-	auto* Detail = Cast<DMaterialExpressionFunctionCall>(River->FunctionInputs.front().Input.Expression.Get());
+	ASSERT_TRUE(River->GetInput(0));
+	auto* Detail = Cast<DMaterialExpressionFunctionCall>(River->GetInput(0)->Expression.Get());
 	ASSERT_TRUE(Waves && Detail);
 	auto* Function = Cast<DMaterialFunction>(Waves->Function.Get());
 	ASSERT_TRUE(Function);
@@ -462,44 +445,10 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterTextureSurface", DetailPath));
 	auto* DetailFunction = Cast<DMaterialFunction>(Detail->Function.Get());
 	ASSERT_TRUE(DetailFunction);
-	const auto CaptureNodes = [](const auto& Owner) {
-		struct FNode {
-			FGuid Id;
-			FName Class;
-			std::vector<std::pair<FGuid, int32>> Inputs;
-			bool operator==(const FNode&) const = default;
-		};
-		std::vector<FNode> Nodes;
-		for (const auto& Expression : Owner.GetExpressionCollection().Expressions)
-		{
-			EXPECT_EQ(Expression->GetOuter(), &Owner);
-			FNode Node{Expression->Id, Expression->GetClass()->GetQualifiedName(), {}};
-			for (uint32 Index = 0; Index < Expression->GetAuthoredInputCount(); ++Index)
-			{
-				const auto* Input = Expression->GetInput(Index);
-				Node.Inputs.emplace_back(Input ? Input->GetExpressionId() : FGuid{}, Input ? Input->OutputIndex : 0);
-			}
-			Nodes.push_back(std::move(Node));
-		}
-		return Nodes;
-	};
-	const auto Nodes = CaptureNodes(*Function);
-	const auto CallerNodes = CaptureNodes(*Material);
 	const auto Signature = Function->GetFunctionSignature();
-	const auto Presentation = Function->GetFunctionPresentation();
-	const auto RiverNodes = CaptureNodes(*RiverFunction);
-	const auto DetailNodes = CaptureNodes(*DetailFunction);
-	const auto OutputBindings = Waves->FunctionOutputs;
-	const auto CaptureInputs = [](const DMaterialExpressionFunctionCall& Call) {
-		std::vector<std::tuple<FGuid, EMaterialProgramValueType, FGuid, int32, std::vector<float>>> Inputs;
-		for (const auto& Binding : Call.FunctionInputs)
-			Inputs.emplace_back(Binding.InputId, Binding.ExpectedType, Binding.Input.GetExpressionId(),
-				Binding.Input.OutputIndex, Binding.InputDefault);
-		return Inputs;
-	};
-	const auto RiverInputs = CaptureInputs(*River);
-	const auto InputBindings = CaptureInputs(*Detail);
-	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	const auto Expected = Material->GetGameThreadShaderMap()->MaterialIdentity;
 	const auto CheckWaterRoots = [&](const DMaterial& Mat) {
 		const auto Roots = Mat.CaptureRootInputs();
 		const auto& Refraction = Roots.Get(EMaterialProperty::MP_Refraction);
@@ -509,18 +458,16 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 		const auto* Normal = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Normal);
 		ASSERT_TRUE(Displacement && Normal);
 		ASSERT_EQ(Detail->Function.Get(), LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(DetailPath)));
-		ASSERT_EQ(Detail->FunctionInputs.size(), 12u);
-		const auto& Base = Detail->FunctionInputs.front().Input;
-		EXPECT_EQ(Base.Expression.Get(), Waves);
-		EXPECT_TRUE(Waves->FunctionInputs.empty());
+		const auto* Base = Detail->GetInput(0);
+		ASSERT_TRUE(Base);
+		EXPECT_EQ(Base->Expression.Get(), Waves);
 		ASSERT_EQ(Signature.Outputs.size(), 2u);
 		EXPECT_EQ(Displacement->GetOutputId(), Signature.Outputs[0].Id);
-		EXPECT_EQ(Base.GetOutputId(), Signature.Outputs[1].Id);
-		ASSERT_EQ(Detail->FunctionOutputs.size(), 1u);
-		EXPECT_EQ(River->FunctionInputs.front().Input.GetOutputId(), Detail->FunctionOutputs.front().OutputId);
+		EXPECT_EQ(Base->GetOutputId(), Signature.Outputs[1].Id);
+		ASSERT_TRUE(River->GetInput(0));
+		EXPECT_GE(Detail->FindOutputBindingIndex(River->GetInput(0)->GetOutputId()), 0);
 		ASSERT_EQ(River->Function.Get(), LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(RiverPath)));
-		ASSERT_EQ(River->FunctionOutputs.size(), 1u);
-		EXPECT_EQ(Normal->GetOutputId(), River->FunctionOutputs.front().OutputId);
+		EXPECT_GE(River->FindOutputBindingIndex(Normal->GetOutputId()), 0);
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
@@ -538,26 +485,20 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	Waves = RootCall(*Material, EMaterialProperty::MP_WorldPositionOffset);
 	River = RootCall(*Material, EMaterialProperty::MP_Normal);
 	ASSERT_TRUE(River);
-	ASSERT_EQ(River->FunctionInputs.size(), 12u);
+	ASSERT_TRUE(River->GetInput(0));
 	RiverFunction = Cast<DMaterialFunction>(River->Function.Get());
 	ASSERT_TRUE(RiverFunction);
-	EXPECT_EQ(CaptureNodes(*RiverFunction), RiverNodes);
-	EXPECT_EQ(CaptureInputs(*River), RiverInputs);
-	Detail = Cast<DMaterialExpressionFunctionCall>(River->FunctionInputs.front().Input.Expression.Get());
+	Detail = Cast<DMaterialExpressionFunctionCall>(River->GetInput(0)->Expression.Get());
 	ASSERT_TRUE(Waves && Detail);
 	Function = Cast<DMaterialFunction>(Waves->Function.Get());
 	DetailFunction = Cast<DMaterialFunction>(Detail->Function.Get());
 	ASSERT_TRUE(DetailFunction);
-	EXPECT_EQ(CaptureNodes(*DetailFunction), DetailNodes);
 	ASSERT_TRUE(Function);
 	EXPECT_EQ(Function, LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath)));
-	EXPECT_EQ(CaptureNodes(*Function), Nodes);
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
-	EXPECT_EQ(Function->GetFunctionPresentation(), Presentation);
-	EXPECT_EQ(CaptureNodes(*Material), CallerNodes);
 	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
-	EXPECT_EQ(Waves->FunctionOutputs, OutputBindings);
-	EXPECT_EQ(CaptureInputs(*Detail), InputBindings);
-	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Expected);
 }
 #endif

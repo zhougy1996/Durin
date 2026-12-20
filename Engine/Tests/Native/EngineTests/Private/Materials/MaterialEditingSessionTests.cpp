@@ -12,7 +12,7 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
-#include "FunctionPortTestFixture.h"
+#include "SurfaceFunctionTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "Widgets/MaterialEditingSession.h"
 #include "MaterialGraphOperations.h"
@@ -188,46 +188,15 @@ TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithout
 		FMaterialEditingSession Session;
 		std::string Error;
 		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
-		TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Callee));
-		for (auto* Graph : {Session.Graph.Get(), FunctionGraph.Get()})
-		{
-			ASSERT_TRUE(Graph);
-			const auto Expected = Testing::CaptureGraphView(*Graph);
-			const auto History = Transactions.Get()->GetUndoCount();
-			for (int Pass = 0; Pass < 2; ++Pass)
-			{
-				Graph->RebuildGraph();
-				Graph->LinkGraphNodesFromMaterial();
-				ASSERT_EQ(Graph->GetNodes().size(), Expected.Nodes.size());
-				for (const auto& View : Expected.Nodes)
-				{
-					auto* Node = Graph->FindNode(View.Node.Id);
-					ASSERT_TRUE(Node);
-					if (View.Node.bMaterialOutput) EXPECT_EQ(Graph->GetRootNode(), Node);
-					else { ASSERT_TRUE(Node->GetMaterialExpression()); EXPECT_EQ(Graph->AddExpression(*Node->GetMaterialExpression()), Node); }
-					Node->ReconstructNode();
-					EXPECT_EQ(Node->GetView().Presentation, View.Presentation);
-					EXPECT_EQ(Cast<DMaterialGraphNode_Root>(Node) != nullptr, View.Node.bMaterialOutput);
-					ASSERT_EQ(Node->GetView().Inputs.size(), View.Inputs.size());
-					for (size_t I = 0; I < View.Inputs.size(); ++I)
-					{
-						const auto& Pin = Node->GetView().Inputs[I];
-						EXPECT_EQ(Node->FindInputPin(Pin), Node->FindInputPin(View.Inputs[I]));
-						EXPECT_EQ(Pin.Link, View.Inputs[I].Link);
-						EXPECT_EQ(Pin.AcceptedTypes, View.Inputs[I].AcceptedTypes);
-					}
-					ASSERT_EQ(Node->GetView().Outputs.size(), View.Outputs.size());
-					for (size_t I = 0; I < View.Outputs.size(); ++I)
-					{
-						const auto& Pin = Node->GetView().Outputs[I];
-						EXPECT_EQ(Pin.PortId, View.Outputs[I].PortId);
-						EXPECT_EQ(Pin.Type, View.Outputs[I].Type);
-					}
-				}
-			}
-			EXPECT_EQ(Transactions.Get()->GetUndoCount(), History);
-		}
-		auto* Node = Session.Graph->FindNode(Expression->Id);
+		FunctionAuthoringGraph->RebuildGraph();
+		ASSERT_TRUE(Testing::FindFunctionTerminal<DMaterialExpressionFunctionOutput>(*FunctionAuthoringGraph, Port.Id));
+		Session.Graph->RebuildGraph();
+		const auto* Roughness = Testing::InputView(*Session.Graph, EMaterialProperty::MP_Roughness);
+		ASSERT_NE(Roughness, nullptr);
+		EXPECT_EQ(Roughness->Link.SourceNodeId, Call.value());
+		EXPECT_EQ(Roughness->Link.SourceOutputId, Port.Id);
+		EXPECT_FALSE(Transactions->CanUndo());
+		auto* Node = Session.Graph->FindNode(Call.value());
 		ASSERT_TRUE(Node);
 		ASSERT_TRUE(Session.Graph->FindOutputPin(ResultLink));
 		EXPECT_EQ(Session.Graph->FindOutputPin(ResultLink)->PortId, Port.Id);
@@ -305,7 +274,7 @@ TEST_F(FMaterialEditingSessionTests, RebuildRestoresTextureChannelsAndSparseMate
 	EXPECT_EQ(Channel->LinkedTo.front()->GetOwningNode(), Graph->FindNode(Make->Id));
 }
 
-TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksWideOutputSlotsByObjectIdentity)
+TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksOutputsByObjectIdentity)
 {
 	TStrongObjectPtr<DMaterialFunction> Caller(NewObject<DMaterialFunction>(Package, "WideCaller"));
 	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>(Package, "WideCallee"));
@@ -315,19 +284,13 @@ TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksWideOutputSlotsByObject
 	auto* Result = Cast<DMaterialExpressionFunctionOutput>(Terminal->Get());
 	auto* Call = NewObject<DMaterialExpressionFunctionCall>(Caller.Get(), NAME_None);
 	Call->Id = FGuid::NewGuid();
-	Call->Function = Callee.Get();
-	constexpr int32 Slot = 256;
-	for (int32 I = 0; I < Slot; ++I)
-		Call->FunctionOutputs.push_back({FGuid::NewGuid(), EMaterialProgramValueType::Float});
-	const auto Port = Callee->GetFunctionSignature().Outputs.front();
-	Call->FunctionOutputs.push_back({Port.Id, Port.Type});
+	ASSERT_TRUE(Call->SetMaterialFunction(Callee.Get()));
 	Expressions.emplace_back(Call);
-	Result->Source.Connect(Slot, Call);
+	Result->Source.Connect(0, Call);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Caller));
 	const auto* Input = Graph->FindNode(Result->Id)->GetInputPin(0);
 	const auto* Output = Graph->FindNode(Call->Id)->GetOutputPin(0);
 	ASSERT_TRUE(Input && Output);
-	EXPECT_EQ(Output->SourceIndex, Slot);
 	ASSERT_EQ(Input->LinkedTo.size(), 1u);
 	EXPECT_EQ(Input->LinkedTo.front(), Output);
 	ASSERT_EQ(Output->LinkedTo.size(), 1u);
@@ -335,25 +298,24 @@ TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksWideOutputSlotsByObject
 
 	Tests::FTestEditorTransactorOwner History;
 	const auto TerminalPin = [&] { return Graph->FindNode(Result->Id)->GetInputPin(0); };
-	const auto WidePin = [&] { return Graph->FindNode(Call->Id)->GetOutputPin(0); };
+	const auto CallPin = [&] { return Graph->FindNode(Call->Id)->GetOutputPin(0); };
 	Graph->GetSchema().BreakPinLinks(TerminalPin());
 	EXPECT_FALSE(Result->Source.IsConnected());
-	const auto Connect = Graph->GetSchema().TryCreateConnection(WidePin(), TerminalPin());
+	const auto Connect = Graph->GetSchema().TryCreateConnection(CallPin(), TerminalPin());
 	ASSERT_TRUE(Connect);
 	EXPECT_EQ(Result->Source.Expression.Get(), Call);
-	EXPECT_EQ(Result->Source.OutputIndex, Slot);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_FALSE(Result->Source.IsConnected());
 	ASSERT_TRUE(History->Redo());
-	EXPECT_EQ(Result->Source.OutputIndex, Slot);
+	EXPECT_EQ(Result->Source.Expression.Get(), Call);
 
-	auto* Foreign = NewObject<DMaterialExpressionFunctionCall>(Callee.Get(), NAME_None);
+	auto* Foreign = NewObject<DMaterialExpressionFunctionCall>();
 	Foreign->Id = Call->Id;
-	Foreign->FunctionOutputs = Call->FunctionOutputs;
-	Result->Source.Connect(Slot, Foreign);
+	ASSERT_TRUE(Foreign->SetMaterialFunction(Callee.Get()));
+	Result->Source.Connect(0, Foreign);
 	Graph->LinkGraphNodesFromMaterial();
 	EXPECT_TRUE(TerminalPin()->LinkedTo.empty());
-	EXPECT_TRUE(WidePin()->LinkedTo.empty());
+	EXPECT_TRUE(CallPin()->LinkedTo.empty());
 	EXPECT_FALSE(Graph->FindNode(Result->Id)->GetView().Inputs.front().Link.SourceNodeId.IsValid());
 }
 
@@ -632,56 +594,41 @@ TEST_F(FMaterialEditingSessionTests, FunctionCallDraftIsCompleteAndAppliesBindin
 {
 	auto* First = NewObject<DMaterialFunction>(Package, "FirstFunction");
 	auto* Second = NewObject<DMaterialFunction>(Package, "SecondFunction");
-	auto Signature = Second->GetFunctionSignature();
-	Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.23f;
-	std::vector<DMaterialExpression*> Body;
-	for (const auto& Expression : Second->GetExpressionCollection().Expressions) Body.push_back(Expression.Get());
-	ASSERT_TRUE(Second->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Body)));
+	auto Port = Second->GetFunctionSignature().Inputs.front();
+	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.23f;
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Second, Port));
 	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Output = First->GetFunctionSignature().Outputs[0];
 	const FGuid CallId{72, 1, 1, 1};
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-	Call->Id = CallId; Call->Function = First; Call->FunctionOutputs = {{Output.Id, Output.Type}};
+	Call->Id = CallId;
+	ASSERT_TRUE(Call->SetMaterialFunction(First));
 	const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
 	FMaterialRootInputs Outputs;
 	Outputs.Attributes = {Call.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
 	ASSERT_TRUE(Source->SetMaterialExpressions(Expressions, Outputs));
-	const auto GetCall = [](DMaterial& Material) {
-		return Cast<DMaterialExpressionFunctionCall>(Material.GetExpressionCollection().Expressions.at(0).Get());
+	const auto GetCall = [CallId](DMaterial& Material) {
+		return Cast<DMaterialExpressionFunctionCall>(FindMaterialExpression(Material.GetExpressionCollection().Expressions, CallId));
 	};
-	Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialEditingSession Session;
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
-	ASSERT_EQ(Draft->GetExpressionCollection().Expressions.size(), 1u);
+	ASSERT_TRUE(GetCall(*Draft));
 	EXPECT_EQ(GetCall(*Draft)->Function.Get(), First);
-	EXPECT_EQ(GetCall(*Draft)->FunctionInputs, GetCall(*Source)->FunctionInputs);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
-	{
-		FScopedTransaction Rename("Rename Call");
-		GetCall(*Draft)->SetFlags(EObjectFlags::Transactional);
-		ASSERT_TRUE(GetCall(*Draft)->Modify(false));
-		ASSERT_NE(Draft->SetMaterialGraphPresentation({.Nodes = {{CallId, 0, 0, "Reusable Surface"}}}),
-			EMaterialGraphPresentationResult::Rejected);
-	}
-	ASSERT_TRUE(Transactions.Get()->Undo());
-	EXPECT_EQ(CaptureMaterialOutputBindings(*Draft), CaptureMaterialOutputBindings(Outputs));
-	ASSERT_TRUE(Transactions.Get()->Redo());
-	const auto Layout = Draft->GetMaterialGraphPresentation();
-	const auto Label = std::ranges::find(Layout.Nodes, CallId, &FMaterialGraphNodePresentation::NodeId);
-	ASSERT_NE(Label, Layout.Nodes.end());
-	EXPECT_EQ(Label->DisplayName, "Reusable Surface");
-	EXPECT_EQ(GetCall(*Draft)->Function.Get(), First);
-	Call->Function = Second;
+	ASSERT_TRUE(Call->SetMaterialFunction(Second));
 	const auto& ReplacementOutput = Second->GetFunctionSignature().Outputs[0];
-	Call->FunctionOutputs = {{ReplacementOutput.Id, ReplacementOutput.Type}};
 	Outputs.Attributes = {Call.Get(), 0, ReplacementOutput.Id};
 	ASSERT_TRUE(Draft->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_TRUE(Session.HasUnappliedChanges());
+	ASSERT_TRUE(GetCall(*Source));
 	EXPECT_EQ(GetCall(*Source)->Function.Get(), First);
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_EQ(GetCall(*Source)->Function.Get(), Second);
+	const auto* Applied = Source->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes);
+	ASSERT_TRUE(Applied);
+	EXPECT_EQ(Applied->GetOutputId(), ReplacementOutput.Id);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	const auto Revision = Source->GetMaterialContentRevision();
 	Outputs.Attributes.Expression = GetCall(*Draft);

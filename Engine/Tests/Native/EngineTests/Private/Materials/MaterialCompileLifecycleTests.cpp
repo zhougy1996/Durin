@@ -1,3 +1,5 @@
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "DObject/Package.h"
 #include "MaterialShaderRegistrationTestFixture.h"
@@ -17,8 +19,7 @@
 #include "ShaderBuild/ShaderPaths.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "FunctionPortTestFixture.h"
-#include "ExplicitMaterialProgramTestFixture.h"
+#include "SurfaceFunctionTestSupport.h"
 #include "QueuedMaterialTestSupport.h"
 #include "MaterialTestSupport.h"
 
@@ -706,7 +707,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 	} Scope;
 	auto* Root = Durin::NewObject<Durin::DMaterial>();
 	Scope.Objects.push_back(Root);
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root));
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
 	ASSERT_TRUE(Root->GetMaterialCompileStatus().IsCurrent());
 	Durin::FMaterialCompilerEnvironment Environment;
@@ -899,10 +900,12 @@ TEST_F(FMaterialAsyncCompileTests, FailedCompilationRetiresOutputAndCanRecover)
 
 	auto* Call = MakeObject<DMaterialExpressionFunctionCall>("UnresolvedCall");
 	Call->Id = FGuid::NewGuid();
-	const auto OutputId = FGuid::NewGuid();
-	Call->FunctionOutputs = {{OutputId, EMaterialProgramValueType::Float}};
+	auto* Function = MakeObject<DMaterialFunction>("MissingDependency");
+	ASSERT_TRUE(Call->SetMaterialFunction(Function));
+	Call->Function = nullptr;
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call, 0, OutputId};
+	Outputs.bUseMaterialAttributes = true;
+	Outputs.Attributes = {Call, 0, Function->GetFunctionSignature().Outputs.front().Id};
 	const std::array<DMaterialExpression*, 1> Expressions{Call};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
@@ -921,7 +924,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 {
 	// The previous parameter layout must not remain visible while its replacement compiles.
 	auto* Root = MakeObject<Durin::DMaterial>("RetainedDeclarationRoot");
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_NE(Root, nullptr);
 	ASSERT_NE(Root->GetGameThreadShaderMap(), nullptr);
@@ -985,7 +988,7 @@ auto QualifyInstanceCompilationStates() -> void
 	} Scope;
 	auto* Root = Durin::NewObject<Durin::DMaterial>();
 	Scope.Objects.push_back(Root);
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Grandchild = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -1097,27 +1100,15 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 	auto* First = NewObject<DMaterial>();
 	auto* Second = NewObject<DMaterial>();
 	Fixture.Objects = {First, Second, Wrapper, Leaf};
-	const auto LeafOutput = Leaf->GetFunctionSignature().Outputs[0];
-	std::vector<TStrongObjectPtr<DMaterialExpression>> Body;
-	for (const auto& Expression : Wrapper->GetExpressionCollection().Expressions)
-		Body.emplace_back(DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), NAME_None).value());
-	const FGuid NestedCall{71, 2, 3, 1};
-	TStrongObjectPtr<DMaterialExpressionFunctionCall> Nested(NewObject<DMaterialExpressionFunctionCall>());
-	Nested->Id = NestedCall; Nested->Function = Leaf; Nested->FunctionOutputs = {{LeafOutput.Id, LeafOutput.Type}};
-	for (const auto& Expression : Body)
-		if (auto* Terminal = Cast<DMaterialExpressionFunctionOutput>(Expression.Get()))
-			Terminal->Source = {Nested.Get(), 0, LeafOutput.Id};
-	std::vector<DMaterialExpression*> BodyValues;
-	for (const auto& Expression : Body) BodyValues.push_back(Expression.Get());
-	BodyValues.push_back(Nested.Get());
-	ASSERT_TRUE(Wrapper->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Wrapper->GetFunctionSignature(), BodyValues)));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
 	for (auto* Material : {First, Second})
 	{
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		const FGuid Call{71, 2, 3, Material == First ? 2u : 3u};
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Expression(NewObject<DMaterialExpressionFunctionCall>());
-		Expression->Id = Call; Expression->Function = Wrapper; Expression->FunctionOutputs = {{Output.Id, Output.Type}};
+		Expression->Id = Call;
+		ASSERT_TRUE(Expression->SetMaterialFunction(Wrapper));
 		const std::array<DMaterialExpression*, 1> Expressions{Expression.Get()};
 		FMaterialRootInputs Outputs;
 		Outputs.Attributes = {Expression.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
@@ -1137,18 +1128,13 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 	ASSERT_TRUE(Accepted);
 	ASSERT_TRUE(SecondAccepted);
 	EXPECT_NE(Accepted->ShaderMapId, SecondAccepted->ShaderMapId);
-	auto LeafSignature = Leaf->GetFunctionSignature();
-	const auto ApplyLeafSignature = [&] {
-		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : Leaf->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
-		return Leaf->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(LeafSignature, Expressions));
-	};
-	LeafSignature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.381f;
-	ASSERT_TRUE(ApplyLeafSignature());
+	auto Port = Leaf->GetFunctionSignature().Inputs.front();
+	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.381f;
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(Second->CompileEdits());
-	LeafSignature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.482f;
-	ASSERT_TRUE(ApplyLeafSignature());
+	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.482f;
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
 	EXPECT_FALSE(First->GetGameThreadShaderMap());
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	for (auto* Material : {First, Second})
@@ -1170,7 +1156,7 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_EQ(GetMaterialProgramStatistics(*AbsentOwner).State,
 		EMaterialProgramStatisticsState::Absent);
 	auto* Root = NewObject<DMaterial>();
-	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
+	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_TRUE(Root->GetGameThreadShaderMap());
 	const auto Program = Root->GetGameThreadShaderMap();

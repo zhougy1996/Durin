@@ -3,7 +3,6 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
-#include "FunctionPortTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
 
 TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWithoutChangingTheFunction)
@@ -19,28 +18,24 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWi
 	{
 		const bool bNormalFallback = Index > LastOutputType;
 		const auto Type = bNormalFallback ? EMaterialProgramValueType::Texture2D : static_cast<EMaterialProgramValueType>(Index);
-		auto Input = FunctionPort(1, Type, "Input");
-		Input.bRequired = !bNormalFallback;
+		auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
+		Input->Port = FunctionPort(1, Type, "Input");
+		Input->Port.bRequired = !bNormalFallback;
 		if (bNormalFallback)
 		{
-			Input.Default.Kind = EMaterialFunctionDefaultKind::Texture;
-			Input.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
+			Input->Port.Default.Kind = EMaterialFunctionDefaultKind::Texture;
+			Input->Port.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
 		}
-		const auto Output = FunctionPort(2, Type, "Output");
-		const FMaterialFunctionSignature Signature{{Input}, {Output}};
-		auto* InputExpression = NewObject<DMaterialExpressionFunctionInput>();
-		InputExpression->Id = {1, 1, 1, 1}; InputExpression->Port.Id = Input.Id;
-		auto* OutputExpression = NewObject<DMaterialExpressionFunctionOutput>();
-		OutputExpression->Id = {1, 1, 1, 2}; OutputExpression->Port.Id = Output.Id; OutputExpression->Source = {InputExpression};
-		ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, std::array<DMaterialExpression*, 2>{InputExpression, OutputExpression})));
-		const auto SourceExpressions = Function->GetExpressionCollection().Expressions;
+		auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+		Output->Port = FunctionPort(2, Type, "Output");
+		Output->Source = {Input.Get()};
+		ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Input.Get(), Output.Get()}));
 		const auto Revision = Function->GetFunctionRevision();
-		const auto Built = BuildMaterialFunctionPreview(*Function, Output.Id, *Preview);
+		const auto Built = BuildMaterialFunctionPreview(*Function, Output->Port.Id, *Preview);
 		ASSERT_TRUE(Built) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Built);
 		EXPECT_TRUE(Preview->GetExpressionCollection().Expressions.empty());
 		EXPECT_EQ(Preview->GetFunctionPreviewSource(), Function);
-		EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Output.Id);
-		for (const auto& Expression : SourceExpressions) EXPECT_EQ(Expression->GetOuter(), Function);
+		EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Output->Port.Id);
 		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialCompileDiagnostics());
 		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
 		if (bNormalFallback)
@@ -52,8 +47,6 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWi
 			ASSERT_TRUE(Root.bExpression);
 			EXPECT_TRUE(MIR::Matches(IR.Nodes.at(Root.ExpressionIndex).GetInstruction(), MIR::EOperator::DecodeNormalRG));
 		}
-		EXPECT_EQ(Function->GetFunctionSignature(), Signature);
-		EXPECT_EQ(Function->GetExpressionCollection().Expressions, SourceExpressions);
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
 	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();

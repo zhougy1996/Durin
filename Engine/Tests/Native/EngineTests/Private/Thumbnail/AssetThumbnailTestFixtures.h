@@ -1,12 +1,13 @@
+#pragma once
+
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "StaticMeshTestAccess.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "../Materials/ExplicitMaterialProgramTestFixture.h"
 #include "../Materials/MaterialShaderInventoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
-#pragma once
 
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
@@ -439,7 +440,7 @@ namespace Durin::Tests
 
 		auto Created = CreatePackageLeafAssetForTesting(MaterialPath, OutFixtures.Material);
 		if (!Created) return Fail(Created.Message);
-		if (!Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*OutFixtures.Material))
+		if (!Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*OutFixtures.Material))
 			return Fail("Could not assign the expanded material fixture program.");
 		if (!OutFixtures.Material->SetVectorParameterValue(
 				Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(0.35, 0.55, 0.75))

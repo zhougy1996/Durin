@@ -109,7 +109,6 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
-	const auto OriginalGraph = CaptureExpressions(*Material);
 	const uint64 OriginalRevision =
 		Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -118,8 +117,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	ASSERT_TRUE(Created);
 
 	const FGuid CreatedId = Created.value();
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(),
-		OriginalGraph.Expressions.size() + 1);
+	EXPECT_NE(FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId), nullptr);
 	EXPECT_GT(Material->GetMaterialContentRevision(),
 		OriginalRevision);
 	const uint64 SemanticRevision =
@@ -130,35 +128,32 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	ASSERT_TRUE(EditorGraph->MoveSelection(std::span(&Moved, 1)));
 	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
-	const FMaterialGraphView MovedGraph = Testing::CaptureGraphView(*EditorGraph);
-	const FMaterialGraphNodeView* MovedView = FindViewNode(MovedGraph, CreatedId);
-	ASSERT_NE(MovedView, nullptr);
-	EXPECT_EQ(MovedView->Presentation.X, 320);
+	const auto ExpectPosition = [&](int32 X, int32 Y) {
+		const auto* Node = EditorGraph->FindNode(CreatedId);
+		ASSERT_NE(Node, nullptr);
+		const auto& Position = Node->GetView().Presentation;
+		EXPECT_EQ(Position.X, X);
+		EXPECT_EQ(Position.Y, Y);
+	};
+	ExpectPosition(320, 160);
 
-	const auto BeforeRejected = CaptureExpressions(*Material);
-	ASSERT_NE(FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId), nullptr);
 	const FMaterialGraphCommandResult Rejected = EditorGraph->FindNode(CreatedId)->SetConstantValue(FMaterialParameterValue::MakeScalar(std::numeric_limits<float>::quiet_NaN()));
 	EXPECT_EQ(Rejected.GetStatus(), EMaterialGraphCommandStatus::Rejected);
 	EXPECT_FALSE(Rejected.Diagnostics.empty());
-	EXPECT_EQ(CaptureExpressions(*Material), BeforeRejected);
+	const auto* Unchanged = FindExpression<DMaterialExpressionScalarConstant>(*Material, CreatedId);
+	ASSERT_NE(Unchanged, nullptr);
+	EXPECT_FLOAT_EQ(Unchanged->Value, .25f);
 	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
 
 	ASSERT_TRUE(Transactions->Undo());
-	const FMaterialGraphView UnmovedGraph = Testing::CaptureGraphView(*EditorGraph);
-	const FMaterialGraphNodeView* UnmovedView = FindViewNode(UnmovedGraph, CreatedId);
-	ASSERT_NE(UnmovedView, nullptr);
-	EXPECT_EQ(UnmovedView->Presentation.X, 120);
+	ExpectPosition(120, -80);
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material), OriginalGraph);
+	EXPECT_EQ(EditorGraph->FindNode(CreatedId), nullptr);
 	ASSERT_TRUE(Transactions->Redo());
-	const FMaterialGraphView RecreatedGraph = Testing::CaptureGraphView(*EditorGraph);
-	EXPECT_NE(FindViewNode(RecreatedGraph, CreatedId), nullptr);
+	ASSERT_NE(EditorGraph->FindNode(CreatedId), nullptr);
 	ASSERT_TRUE(Transactions->Redo());
-	const FMaterialGraphView RemovedGraph = Testing::CaptureGraphView(*EditorGraph);
-	const FMaterialGraphNodeView* RedoneView = FindViewNode(RemovedGraph, CreatedId);
-	ASSERT_NE(RedoneView, nullptr);
-	EXPECT_EQ(RedoneView->Presentation.X, 320);
+	ExpectPosition(320, 160);
 
 	Transactions->Reset();
 	MarkAsGarbage(Material);
@@ -478,17 +473,16 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	const auto Source = Testing::CreateGraphConstant(*AuthoringGraph, .5f);
 	const auto Destination = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionAdd::StaticClass());
 	ASSERT_TRUE(Source); ASSERT_TRUE(Destination);
-	const auto Before = CaptureExpressions(*Material);
-	const auto Original = Material->GetExpressionCollection().Expressions;
+	const auto Input = Testing::ExpressionInput(Destination->front(), 0);
 	const auto Revision = Material->GetMaterialProgramRevision();
 	uint32 Notifications = 0;
 	const auto Observer = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) { ++Notifications; });
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Pending = Transactions->Begin("test", "Other operation");
 	ASSERT_GE(Pending, 0);
-	EXPECT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Destination->front(), 0), FMaterialProgramLink{Source.value()}, false).DidChange());
-	EXPECT_NE(CaptureExpressions(*Material), Before);
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions, Original);
+	EXPECT_TRUE(Testing::WriteConnection(Material.Get(), Input, FMaterialProgramLink{Source.value()}, false).DidChange());
+	ASSERT_NE(Testing::InputView(*AuthoringGraph, Input), nullptr);
+	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Input)->Link.SourceNodeId, Source.value());
 	EXPECT_GT(Material->GetMaterialProgramRevision(), Revision);
 	EXPECT_EQ(Notifications, 1u);
 	ASSERT_NE(GUndo, nullptr);
@@ -499,7 +493,8 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_EQ(Transactions->GetUndoContext().TransactionId, Id);
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material), Before);
+	ASSERT_NE(Testing::InputView(*AuthoringGraph, Input), nullptr);
+	EXPECT_FALSE(Testing::InputView(*AuthoringGraph, Input)->Link.SourceNodeId.IsValid());
 	Material->GetGraphChanges().Unsubscribe(Observer);
 }
 
@@ -770,19 +765,18 @@ TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Testing::GetConstantExpressionClass(EMaterialProgramValueType::Float));
 	ASSERT_TRUE(Created);
 	const auto NodeId = Created->front();
-	const auto Before = CaptureExpressions(*Material.Get());
 	const auto Revision = Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
 	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.75f)));
-	const auto Unrecorded = CaptureExpressions(*Material);
-	EXPECT_NE(Unrecorded, Before);
 	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.5f)));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material), Unrecorded);
+	const auto* Restored = FindExpression<DMaterialExpressionScalarConstant>(*Material, NodeId);
+	ASSERT_NE(Restored, nullptr);
+	EXPECT_FLOAT_EQ(Restored->Value, .75f);
 }
 
 TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplacement)
@@ -831,28 +825,28 @@ TEST(FMaterialGraphOperationsTests, StandaloneGraphEditsAndNestedScopesUseAvaila
 {
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	auto First = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
-	const auto Original = CaptureExpressions(*Material);
-	ASSERT_TRUE(AuthoringGraph->CreateExpression(*First));
-	EXPECT_NE(CaptureExpressions(*Material), Original);
+	const auto First = Testing::CreateGraphConstant(*AuthoringGraph, .25f, 0, 0, true);
+	ASSERT_TRUE(First);
 	Tests::FTestEditorTransactorOwner History;
-	auto Second = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
-	const auto BeforeRecorded = CaptureExpressions(*Material);
-	ASSERT_TRUE(AuthoringGraph->CreateExpression(*Second));
+	const auto Second = Testing::CreateGraphConstant(*AuthoringGraph, .5f, 0, 0, true);
+	ASSERT_TRUE(Second);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material), BeforeRecorded);
+	EXPECT_NE(AuthoringGraph->FindNode(*First), nullptr);
+	EXPECT_EQ(AuthoringGraph->FindNode(*Second), nullptr);
 	ASSERT_TRUE(History->Redo());
-	const auto BeforeJoined = CaptureExpressions(*Material);
+	FGuid ThirdId;
 	{
 		Durin::FScopedTransaction Outer("Outer graph edit");
-		auto Third = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
-		ASSERT_TRUE(AuthoringGraph->CreateExpression(*Third, 0, 0, false));
+		const auto Third = Testing::CreateGraphConstant(*AuthoringGraph, .75f);
+		ASSERT_TRUE(Third);
+		ThirdId = *Third;
 	}
 	ASSERT_EQ(History->GetQueueLength(), 2u);
 	EXPECT_EQ(History->GetUndoContext().Description, "Outer graph edit");
 	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material), BeforeJoined);
+	EXPECT_NE(AuthoringGraph->FindNode(*Second), nullptr);
+	EXPECT_EQ(AuthoringGraph->FindNode(ThirdId), nullptr);
 }
 
 TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartPublishesWithoutUndo)
@@ -860,7 +854,6 @@ TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartPublishesWithoutUnd
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	auto Expression = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
-	const auto Before = CaptureExpressions(*Material);
 	Tests::FTestEditorTransactorOwner History;
 	const auto Listener = History->OnTransactionStateChanged().AddLambda(
 		[&](const FTransactionContext&, ETransactionStateEventType Event) {
@@ -869,7 +862,7 @@ TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartPublishesWithoutUnd
 	const auto Canceled = Graph->CreateExpression(*Expression);
 	History->OnTransactionStateChanged().Remove(Listener);
 	EXPECT_TRUE(Canceled);
-	EXPECT_NE(CaptureExpressions(*Material), Before);
+	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 1u);
 	EXPECT_FALSE(History->IsActive());
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 }

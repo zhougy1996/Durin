@@ -22,7 +22,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Editor/EditorTransactionTestSupport.h"
-#include "Materials/FunctionPortTestFixture.h"
+#include "Materials/SurfaceFunctionTestSupport.h"
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
 #include "Asset/Asset.h"
@@ -58,48 +58,6 @@ namespace Durin::Testing
 
 namespace
 {
-
-
-	auto CaptureFunctionExpressions(const Durin::DMaterialFunction& Function)
-		-> std::vector<Durin::TStrongObjectPtr<Durin::DMaterialExpression>>
-	{
-		std::vector<Durin::TStrongObjectPtr<Durin::DMaterialExpression>> Result;
-		for (const auto& Expression : Function.GetExpressionCollection().Expressions)
-			Result.emplace_back(Durin::DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), Durin::NAME_None).value());
-		for (const auto& Node : Result)
-			Durin::VisitStoredMaterialInputs(*Node, [&](Durin::FMaterialExpressionInput& Input) {
-				if (!Input.Expression) return;
-				const auto Source = std::ranges::find_if(Result, [&](const auto& E) { return E->Id == Input.GetExpressionId(); });
-				if (Source != Result.end()) Input.Expression = Source->Get();
-			});
-		return Result;
-	}
-	auto PublishFunctionExpressions(Durin::DMaterialFunction& Function,
-		const std::vector<Durin::TStrongObjectPtr<Durin::DMaterialExpression>>& Expressions,
-		const Durin::FMaterialFunctionSignature& Signature) -> Durin::FMaterialProgramValidationResult
-	{
-		std::vector<Durin::DMaterialExpression*> Values;
-		for (const auto& Expression : Expressions) Values.push_back(Expression.Get());
-		return Function.SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, Values));
-	}
-	auto ConnectFunction(Durin::DMaterialFunction& Caller, Durin::DMaterialFunction& Callee, Durin::FGuid Id)
-		-> Durin::FMaterialProgramValidationResult
-	{
-		using namespace Durin;
-		auto Body = CaptureFunctionExpressions(Caller);
-		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-		const auto& Output = Callee.GetFunctionSignature().Outputs[0];
-		Call->Id = Id;
-		Call->Function = &Callee;
-		// Initialize the port bindings even when constructing a deliberately cyclic fixture.
-		Call->UpdateFromFunctionResource(false);
-		for (const auto& Expression : Body)
-			if (auto* Terminal = Cast<DMaterialExpressionFunctionOutput>(Expression.Get()))
-				Terminal->Source = {Call.Get(), 0, Output.Id};
-		Body.emplace_back(Call.Get());
-		return PublishFunctionExpressions(Caller, Body, Caller.GetFunctionSignature());
-	}
-
 	class FAssetPackageReloadTests : public Durin::Testing::TTaskTest<2>
 	{
 	protected:
@@ -305,7 +263,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	const auto Name = Function->GetFName();
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
 	const FGuid InnerCall{61, 1, 1, 1}, RootCall{61, 1, 1, 2};
-	ASSERT_TRUE(ConnectFunction(*Wrapper, *Function, InnerCall));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Function, InnerCall));
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
@@ -324,9 +282,9 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	const auto SavedIdentity = Material->GetGameThreadShaderMap()->ShaderMapId;
 	const auto SavedFunctionState = Function->GetStateId();
 	const auto SavedWrapperState = Wrapper->GetStateId();
-	auto Signature = Function->GetFunctionSignature();
-	Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.15f;
-	ASSERT_TRUE(PublishFunctionExpressions(*Function, CaptureFunctionExpressions(*Function), Signature));
+	auto Input = Function->GetFunctionSignature().Inputs.front();
+	Input.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.15f;
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Input));
 	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
 	ASSERT_TRUE(Material->CompileEdits());
 	const auto Accepted = Material->GetGameThreadShaderMap();
@@ -398,18 +356,17 @@ TEST_F(FAssetPackageReloadTests, InvalidSavedFunctionClosureCannotReplaceValidLi
 	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/InvalidFunction", Path));
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
-	const auto Valid = CaptureFunctionExpressions(*Function);
 	const auto Signature = Function->GetFunctionSignature();
-	ASSERT_TRUE(ConnectFunction(*Function, *Function, {62, 1, 1, 1}));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Function, Function));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_TRUE(PublishFunctionExpressions(*Function, Valid, Signature));
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Signature.Inputs.front()));
+	const auto LiveState = Function->GetStateId();
 	const auto Handle = FObjectKey(Function);
 	auto Operation = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Operation.Wait();
 	EXPECT_EQ(Result.Status, EPackageReloadStatus::Failed);
 	EXPECT_EQ(Result.Failure, EPackageReloadFailure::ResourcePreparationFailed);
 	ASSERT_EQ(Result.Diagnostics.size(), 1u);
-	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::PrepareRuntimeProducts);
 	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::PrepareRuntimeProducts);
 	EXPECT_EQ(Result.Diagnostics[0].ObjectPath, Function->GetObjectPath());
 	const auto* Details = dynamic_cast<const FMaterialPackageReloadDiagnosticDetails*>(Result.Diagnostics[0].Details.get());
@@ -418,13 +375,8 @@ TEST_F(FAssetPackageReloadTests, InvalidSavedFunctionClosureCannotReplaceValidLi
 	EXPECT_FALSE(Details->Diagnostics[0].Message.empty());
 	EXPECT_EQ(ResolveObjectKey(Handle), Function);
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
-	const auto& Actual = Function->GetExpressionCollection().Expressions;
-	ASSERT_EQ(Actual.size(), Valid.size());
-	for (size_t Index = 0; Index < Actual.size(); ++Index)
-	{
-		ASSERT_EQ(Actual[Index]->GetClass(), Valid[Index]->GetClass());
-		EXPECT_TRUE(HaveSameMaterialExpressionFields(*Actual[Index], *Valid[Index]));
-	}
+	EXPECT_EQ(Function->GetStateId(), LiveState);
+	EXPECT_TRUE(Function->GetFunctionDependencies().empty());
 	EXPECT_TRUE(Function->GetPackage()->IsDirty());
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path));

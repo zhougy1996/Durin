@@ -1,7 +1,9 @@
 #pragma once
 
-#include "EngineTestEnvironment.h"
 #include "CoreMinimal.h"
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "EngineTestEnvironment.h"
 #include "Texture/TextureDefines.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialIR.h"
@@ -9,7 +11,6 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "ExplicitMaterialProgramTestFixture.h"
 
 #include "StaticMeshTestAccess.h"
 
@@ -73,7 +74,7 @@ namespace
 	auto MakeCompiledPBRMaterialForTest() -> Durin::DMaterial*
 	{
 		auto* Material = Durin::NewObject<Durin::DMaterial>();
-		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
+		if (!Material || !Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Material)) return nullptr;
 		return FinishMaterialCompileForTest(*Material) ? Material : nullptr;
 	}
 

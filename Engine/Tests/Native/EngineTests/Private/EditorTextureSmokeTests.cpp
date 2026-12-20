@@ -5,7 +5,6 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "Materials/ExplicitMaterialProgramTestFixture.h"
 #include "Asset/Load.h"
 #include <gtest/gtest.h>
 

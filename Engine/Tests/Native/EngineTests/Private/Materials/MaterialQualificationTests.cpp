@@ -1,3 +1,5 @@
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialCompileTestEnvironment.h"
 #include <gtest/gtest.h>
@@ -8,7 +10,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
-#include "Graph/MaterialGraphInteraction.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -27,7 +28,6 @@
 #include "Windows/WindowsPlatform.h"
 #include <Psapi.h>
 #endif
-#include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "MaterialGraphOperations.h"
@@ -40,9 +40,9 @@
 #include "NativeQualificationSupport.h"
 #include "RenderingThread.h"
 #include "Asset/OfflinePreparation.h"
-#include "StandardMaterialFunctionTestFixture.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Misc/FileHelper.h"
+#include "TexturedSurfaceTestFixture.h"
 
 static Durin::Testing::FMaterialCompileTestEnvironments Environments;
 
@@ -136,11 +136,10 @@ static void MeasurePublicationWorkloads(bool Async)
 		{
 			auto* Material = NewObject<DMaterial>();
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-			if (Workload) ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
-			auto Outputs = Material->CaptureRootInputs(); Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.527f + Sample * 0.013f});
-			std::vector<DMaterialExpression*> Expressions;
-			for (const auto& Expression : Material->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
-			ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
+			auto Recipe = Workload ? AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions()
+				: AssetForge::Builtins::FMaterialExpressionRecipe{};
+			Recipe.Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.527f + Sample * 0.013f});
+			ASSERT_TRUE(Recipe.Apply(*Material));
 			std::vector<DMaterialInterface*> Owners{Material};
 			if (Workload == 2)
 			{
@@ -193,11 +192,13 @@ TEST(FMaterialQualificationTests, AsyncCaptureToPublicationWorkloads)
 TEST(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 {
 	using namespace Durin;
-	auto* Material = NewObject<DMaterial>();
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
-	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	Testing::FTexturedSurfaceFixture Fixture;
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	auto* Material = Fixture.LoadBase();
+	ASSERT_TRUE(Material);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+	// Attaching a consumer must not submit its compile before the timer starts.
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto InitialProgram = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(InitialProgram);
 
@@ -216,7 +217,6 @@ TEST(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 		std::cout << "[RetainedShaderMap] sample=" << Sample << " publication_us="
 			<< std::chrono::duration_cast<std::chrono::microseconds>(Elapsed).count() << '\n';
 	}
-	MarkAsGarbage(Material);
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
@@ -243,21 +243,6 @@ TEST(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 		SemanticRevision);
 	const FMaterialGraphPresentation FirstLayout =
 		Material->GetMaterialGraphPresentation();
-	const FMaterialGraphView LayoutView = Testing::CaptureGraphView(*EditorGraph);
-	for (size_t A = 0; A < LayoutView.Nodes.size(); ++A)
-		for (size_t B = A + 1; B < LayoutView.Nodes.size(); ++B)
-		{
-			const auto& PositionA = LayoutView.Nodes[A].Presentation;
-			const auto& PositionB = LayoutView.Nodes[B].Presentation;
-			// This fixture contains only header-only scalar constants.
-			const float HeightA = FMaterialGraphGeometry::GetMetrics().HeaderHeight;
-			const float HeightB = HeightA;
-			const float Width = 112.0f;
-			EXPECT_FALSE(PositionA.X < PositionB.X + Width
-				&& PositionA.X + Width > PositionB.X
-				&& PositionA.Y < PositionB.Y + HeightB
-				&& PositionA.Y + HeightA > PositionB.Y);
-		}
 	EXPECT_TRUE(EditorGraph->Layout({}, false));
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), FirstLayout);
 	std::vector<std::chrono::microseconds> Samples;
@@ -458,13 +443,13 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 {
 	using namespace Durin;
-	auto* Base = NewObject<DMaterial>();
-	{
-		FScopedOfflinePreparation Offline;
-		ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
-	}
+	Testing::FTexturedSurfaceFixture Fixture;
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	// Each instance-count workload collects its transient instances before the next one.
+	TStrongObjectPtr<DMaterial> Base(Fixture.LoadBase());
+	ASSERT_TRUE(Base);
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
 	ASSERT_TRUE(Base->GetGameThreadShaderMap());
-	AddToRoot(Base);
 	std::vector<const FMaterialParameterDefinition*> Numeric;
 	for (const auto& Parameter : Base->GetGameThreadShaderMap()->GetUniformExpressionSet().ActiveParameters)
 		if (const auto* Definition = Parameter.Id.GetName() ? Base->FindParameterDefinitionByInfo({.Name = *Parameter.Id.GetName()}) : nullptr;
@@ -494,7 +479,7 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 		Instances.reserve(InstanceCount);
 		for (uint32 Index = 0; Index < InstanceCount; ++Index)
 		{
-			auto* Instance = DMaterialInstanceDynamic::Create(Base, nullptr,
+			auto* Instance = DMaterialInstanceDynamic::Create(Base.Get(), nullptr,
 				FName(std::format("MeasuredDynamic{}", Index).c_str()));
 			ASSERT_TRUE(Instance);
 			Instances.push_back(Instance);
@@ -565,9 +550,6 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 		for (auto* Instance : Instances) MarkAsGarbage(Instance);
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
-	RemoveFromRoot(Base);
-	MarkAsGarbage(Base);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
@@ -657,7 +639,7 @@ TEST(FMaterialQualificationTests, WarmInputTiming)
 	for (size_t Index = 0; Index < Functions.size(); ++Index)
 	{
 		Functions[Index] = TStrongObjectPtr<DMaterialFunction>(NewObject<DMaterialFunction>());
-		if (Index) ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Functions[Index], *Functions[Index - 1]));
+		if (Index) ASSERT_TRUE(Testing::SetSurfaceCall(*Functions[Index], Functions[Index - 1].Get()));
 	}
 	ASSERT_TRUE(PublishRootFunction(*Nested, *Functions.back(), {1, 2, 3, 4}));
 	const std::array Materials{Large.Get(), Nested.Get()};

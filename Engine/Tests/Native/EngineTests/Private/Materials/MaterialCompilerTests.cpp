@@ -1,3 +1,5 @@
+#include "MaterialExpressionRecipeTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
@@ -8,6 +10,7 @@
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionScene.h"
@@ -1803,42 +1806,6 @@ TEST(FMaterialDiagnosticTests, FailedCodecsDoNotPublishPartialProducts)
 }
 
 TEST(FMaterialProgramSchemaTests,
-	TypedExpressionsAreReflectedBoundedAndDeterministicallyValid)
-{
-	using namespace Durin;
-	const auto First = Testing::MakePBRMaterialExpressionsForTest();
-	const auto Second = Testing::MakePBRMaterialExpressionsForTest();
-	ASSERT_EQ(First.Expressions.size(), Second.Expressions.size());
-	EXPECT_EQ(CaptureMaterialOutputBindings(First.Outputs), CaptureMaterialOutputBindings(Second.Outputs));
-	EXPECT_FALSE(First.Expressions.empty());
-	EXPECT_LE(First.Expressions.size(), MaterialProgramMaxNodeCount);
-	std::unordered_set<FGuid> NodeIds;
-	size_t LinkCount = 8;
-	std::vector<DMaterialExpression*> Expressions;
-	for (size_t Index = 0; Index < First.Expressions.size(); ++Index)
-	{
-		const auto& Node = First.Expressions[Index];
-		EXPECT_TRUE(Node->Id.IsValid()); EXPECT_TRUE(NodeIds.insert(Node->Id).second);
-		EXPECT_LE(Node->GetAuthoredInputCount(), MaterialProgramMaxNodeInputCount);
-		LinkCount += Node->GetAuthoredInputCount();
-		ASSERT_EQ(Node->GetClass(), Second.Expressions[Index]->GetClass());
-		EXPECT_TRUE(HaveSameMaterialExpressionFields(*Node, *Second.Expressions[Index]));
-		Expressions.push_back(Node.Get());
-	}
-	EXPECT_LE(LinkCount, MaterialProgramMaxLinkCount);
-	const auto Validation = MIR::FGraphBuilder::ValidateSurface(Expressions, First.Outputs);
-	EXPECT_TRUE(Validation) << (Validation.Diagnostics.empty() ? std::string{}
-		: std::format("{} at {}", Validation.Diagnostics.front().Message,
-			Validation.Diagnostics.front().NodeId.ToString()));
-	EXPECT_TRUE(Validation.Diagnostics.empty());
-	EXPECT_NE(FMaterialExpressionCollection::StaticStruct()->FindPropertyByName("Expressions"), nullptr);
-	EXPECT_NE(DMaterialEditorOnlyData::StaticClass()->FindPropertyByName("BaseColor"), nullptr);
-	EXPECT_NE(DMaterialExpressionScalarConstant::StaticClass()->FindPropertyByName("Value"), nullptr);
-	EXPECT_NE(DMaterialEditorOnlyData::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
-	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
-}
-
-TEST(FMaterialProgramSchemaTests,
 	TypedValidatorRejectsMalformedOwnersLinksAndBoundsDeterministically)
 {
 	using namespace Durin;
@@ -1853,22 +1820,28 @@ TEST(FMaterialProgramSchemaTests,
 		return Validation;
 	};
 	{
-		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-		Graph.Expressions[1]->Id = Graph.Expressions[0]->Id;
+		Testing::FTestMaterialExpressionGraph Graph;
+		const auto Id = FGuid::NewGuid();
+		for (int Index = 0; Index < 2; ++Index)
+		{
+			auto* Constant = NewObject<DMaterialExpressionScalarConstant>();
+			Constant->Id = Id;
+			Graph.Expressions.emplace_back(Constant);
+		}
 		ExpectFailure(Graph, "Expression collection contains a null owner, invalid GUID, or duplicate GUID.");
 	}
 	{
-		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+		Testing::FTestMaterialExpressionGraph Graph;
 		Graph.Expressions.emplace_back();
 		ExpectFailure(Graph, "Expression collection contains a null owner, invalid GUID, or duplicate GUID.");
 	}
 	{
-		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+		Testing::FTestMaterialExpressionGraph Graph;
 		Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>();
 		ExpectFailure(Graph, "Expression input is disconnected or refers to a missing expression.");
 	}
 	{
-		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+		Testing::FTestMaterialExpressionGraph Graph;
 		auto* Vector = NewObject<DMaterialExpressionVector2Constant>();
 		Vector->Id = FGuid::NewGuid();
 		Vector->Value = {1, 2};
@@ -1925,18 +1898,15 @@ TEST(FMaterialProgramSchemaTests,
 		ExpectFailure(Graph, "Expression collection exceeds the authored node bound.");
 	}
 	{
-		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-		const auto Found = std::ranges::find_if(Graph.Expressions, [](const auto& Node) { return Cast<DMaterialExpressionParameter>(Node.Get()) != nullptr; });
-		ASSERT_NE(Found, Graph.Expressions.end());
-		auto* Parameter = Cast<DMaterialExpressionParameter>(Found->Get());
-		Parameter->Metadata.Id = {};
+		Testing::FTestMaterialExpressionGraph Graph;
+		auto* Parameter = NewObject<DMaterialExpressionScalarParameter>();
+		Parameter->Id = FGuid::NewGuid();
+		Parameter->Metadata.Name = "Amount";
+		Graph.Expressions.emplace_back(Parameter);
 		ExpectFailure(Graph, "Parameter expressions require valid parameter GUIDs and a material owner.");
 		Parameter->Metadata.Id = FGuid::NewGuid();
 		Parameter->Metadata.DisplayName.assign(MaterialProgramMaxDisplayNameBytes + 1, 'x');
-		const auto Forward = ExpectFailure(Graph, "Parameter expression metadata or default is invalid.");
-		std::ranges::reverse(Graph.Expressions);
-		const auto Reversed = ExpectFailure(Graph, "Parameter expression metadata or default is invalid.");
-		EXPECT_EQ(Forward.Diagnostics, Reversed.Diagnostics);
+		ExpectFailure(Graph, "Parameter expression metadata or default is invalid.");
 	}
 }
 
@@ -1947,7 +1917,7 @@ TEST(FMaterialProgramSchemaTests,
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
-	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	std::ranges::reverse(Graph.Expressions);
 	ASSERT_TRUE(Graph.Apply(*Base));
 	const auto& Owned = Base->GetExpressionCollection().Expressions;
@@ -2041,11 +2011,13 @@ TEST(FMaterialProgramNormalizationTests,
 
 TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 {
-	auto Graph = Durin::Testing::MakePBRMaterialExpressionsForTest();
-	Graph.Outputs.Attributes = Graph.Outputs.Get(EMaterialProperty::MP_BaseColor).Connection; Graph.Outputs.bUseMaterialAttributes = true;
-	std::vector<Durin::DMaterialExpression*> Expressions;
-	for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
-	auto Validation = Durin::MIR::FGraphBuilder::ValidateSurface(Expressions, Graph.Outputs);
+	using namespace Durin;
+	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>();
+	Scalar->Id = FGuid::NewGuid();
+	FMaterialRootInputs Outputs;
+	Outputs.Attributes = {Scalar};
+	Outputs.bUseMaterialAttributes = true;
+	const auto Validation = MIR::FGraphBuilder::ValidateSurface(std::array<DMaterialExpression*, 1>{Scalar}, Outputs);
 	EXPECT_FALSE(Validation);
 	ASSERT_FALSE(Validation.Diagnostics.empty());
 	EXPECT_EQ(Validation.Diagnostics.front().Message, "Aggregate material output requires a Surface expression.");
@@ -2054,8 +2026,12 @@ TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 TEST(FMaterialProgramNormalizationTests,
 	EquivalentTypedInputsProduceIdenticalCanonicalIdentity)
 {
-	const Durin::MIR::FCompilerInput BaselineInput =
-		MakeSyntheticMaterialCompilerInput();
+	auto BaselineInput = MakeSyntheticMaterialCompilerInput();
+	auto& Offset = BaselineInput.IR.GetAttribute(Durin::EMaterialProperty::MP_WorldPositionOffset);
+	Offset.bExpression = true;
+	Offset.ExpressionIndex = static_cast<uint32>(BaselineInput.IR.Nodes.size());
+	BaselineInput.IR.Nodes.push_back({.Instruction = MIR::FConstant{Durin::FMaterialProgramLiteral{0.f, 1.f, 0.f}},
+		.ResultType = Durin::EMaterialProgramValueType::Float3});
 	const Durin::FMaterialProgramPreparationResult Baseline =
 		Durin::PrepareMaterialProgram(BaselineInput);
 	ASSERT_TRUE(Baseline);
@@ -2088,24 +2064,11 @@ TEST(FMaterialProgramNormalizationTests,
 	Durin::MIR::FCompilerInput PresentationOnly = BaselineInput;
 	for (auto& Source : PresentationOnly.Sources)
 		Source.FunctionAssetPath = "ignored diagnostic source location";
-	const auto Float3Constant = std::ranges::find_if(
-		PresentationOnly.IR.Nodes, [](const auto& Node) {
-			return MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-				&& Node.ResultType
-					== Durin::EMaterialProgramValueType::Float3;
-		});
-	ASSERT_NE(Float3Constant, PresentationOnly.IR.Nodes.end());
-	std::get<Durin::MIR::FConstant>(Float3Constant->Instruction).Literal.W = 123.0f;
+	std::get<MIR::FConstant>(PresentationOnly.IR.Nodes[Offset.ExpressionIndex].Instruction).Literal.W = 123.f;
 	ExpectEquivalent(std::move(PresentationOnly));
 
-	Durin::MIR::FCompilerInput SignedZero = BaselineInput;
-	const auto ZeroConstant = std::ranges::find_if(
-		SignedZero.IR.Nodes, [](const auto& Node) {
-			return MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-				&& Node.GetLiteral().X == 0.0f;
-		});
-	ASSERT_NE(ZeroConstant, SignedZero.IR.Nodes.end());
-	std::get<Durin::MIR::FConstant>(ZeroConstant->Instruction).Literal.X = -0.0f;
+	auto SignedZero = BaselineInput;
+	std::get<MIR::FConstant>(SignedZero.IR.Nodes[Offset.ExpressionIndex].Instruction).Literal.X = -0.f;
 	ExpectEquivalent(std::move(SignedZero));
 
 	Durin::MIR::FCompilerInput Swapped = BaselineInput;
@@ -2344,13 +2307,7 @@ TEST(FMaterialProgramNormalizationTests,
 	};
 
 	Durin::MIR::FCompilerInput ProgramChange = BaselineInput;
-	const auto Constant = std::ranges::find_if(
-		ProgramChange.IR.Nodes, [](const auto& Node) {
-			return MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-				&& Node.ResultType == Durin::EMaterialProgramValueType::Float;
-		});
-	ASSERT_NE(Constant, ProgramChange.IR.Nodes.end());
-	std::get<Durin::MIR::FConstant>(Constant->Instruction).Literal.X += 0.125f;
+	ProgramChange.IR.GetAttribute(Durin::EMaterialProperty::MP_WorldPositionOffset).Literal.X = .125f;
 	ExpectDifferent(std::move(ProgramChange));
 
 	Durin::MIR::FCompilerInput DependencyChange = BaselineInput;

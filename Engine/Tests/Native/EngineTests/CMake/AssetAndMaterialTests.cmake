@@ -343,7 +343,7 @@ durin_add_native_test(MaterialFunctionTests
 		StaticMeshEditor
 		TextureEditor
 		MeshBuilder
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
@@ -509,7 +509,7 @@ durin_add_native_test(MaterialEditingPersistenceTests
 		TextureEditor
 		MeshBuilder
 		$<TARGET_NAME_IF_EXISTS:Water>
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	EDITOR_ONLY
 )
@@ -556,7 +556,7 @@ durin_add_native_test(MaterialRuntimeTests
 		StaticMeshEditor
 		TextureEditor
 		MeshBuilder
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
@@ -671,7 +671,7 @@ durin_add_native_test(MaterialCookTests
 		$<TARGET_NAME_IF_EXISTS:Water>
 	RUNTIME_ONLY_TARGETS TextureCompressor
 	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
@@ -703,7 +703,9 @@ durin_add_native_test(MaterialPackageTests
 	DOMAINS material material-package
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
 	TIMEOUT 300
-	SOURCES Private/Materials/MaterialPackageTests.cpp
+	SOURCES
+		Private/Materials/MaterialPackageTests.cpp
+		Private/Materials/TexturedSurfaceTests.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}
@@ -731,7 +733,7 @@ durin_add_native_test(MaterialPackageTests
 		TextureEditor
 		MeshBuilder
 		TextureCompressor
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
@@ -770,6 +772,7 @@ durin_add_native_test(MaterialQualificationTests
 		StaticMeshEditor
 		TextureEditor
 		MeshBuilder
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
