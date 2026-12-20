@@ -254,7 +254,7 @@ is:
 
 ## Related Code
 
-- [`ObjectHandle.h`](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectHandle.h)
+- `Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectHandle.h` (removed after the direct pointer migration)
 - [`ObjectLifecycle.h`](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectLifecycle.h)
 - [`Archive.h`](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/Archive.h)
 - [`Archive.cpp`](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp)

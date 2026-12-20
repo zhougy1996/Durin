@@ -4,7 +4,6 @@
 #include "Delegates/Delegate.h"
 
 #include "CoreDObjectAPI.h"
-#include "DObject/ObjectHandle.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/PropertyDiagnostic.h"

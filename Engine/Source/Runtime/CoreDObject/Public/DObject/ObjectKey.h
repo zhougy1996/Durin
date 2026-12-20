@@ -35,7 +35,6 @@ namespace Durin
 		uint32 ObjectSerialNumber = 0;
 		friend class FDObjectArray;
 		friend class FWeakObjectPtr;
-		friend class FObjectPtr;
 	};
 
 	static_assert(sizeof(FObjectKey) == sizeof(uint64));

@@ -850,7 +850,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	EXPECT_EQ(GDObjectArray.Resolve(Key), Mesh);
 	EXPECT_FALSE(Mesh->IsReadyForFinishDestroy());
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
-	TObjectPtr<DObject> Fresh = NewObject<DObject>();
+	const Durin::FObjectKey FreshKey(NewObject<DObject>());
 	IncrementalPurgeGarbage(true, 0.0);
 	EXPECT_EQ(GDObjectArray.Resolve(Key), Mesh);
 	{ std::lock_guard Lock(Gate->Mutex); Gate->Open = true; }
@@ -860,5 +860,5 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	EXPECT_FALSE(IsIncrementalPurgePending());
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial);
-	EXPECT_NE(Fresh.Get(), nullptr);
+	EXPECT_NE(Durin::GDObjectArray.Resolve(FreshKey), nullptr);
 }

@@ -4,7 +4,7 @@ Summary: Define runtime-neutral transaction capture, custom changes, exact objec
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-11-29
+Last reviewed: 2026-12-20
 
 ## Core Boundary
 
@@ -176,6 +176,12 @@ Field comparison resolves local indices to object identities across the two capt
 `FDiffableObject::TryGetAllocatedSize` accounts its actual retained identity,
 payload, reference table, serialization context and tagged-range capacity.
 The enclosing record accounts for its annotation.
+
+During GC the undo buffer disables elimination while enumerating its
+records. A history reference can retain a garbage allocation for replay
+even when ordinary writable properties pointing to it are cleared. Replay
+preserves the garbage flag. Eviction ends that retention. See
+[GC traversal](GarbageCollection.md#pointer-and-handle-semantics).
 
 GC, package-dependency inspection and ordinary instance replacement share the history owner's
 `AddReferencedObjects` traversal. The replacement collector writes non-null

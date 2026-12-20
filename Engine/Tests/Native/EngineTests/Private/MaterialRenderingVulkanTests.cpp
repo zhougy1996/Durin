@@ -2460,13 +2460,23 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		});
 		FlushRenderingCommands();
 
-		// A retained proxy may be asked to evaluate after its texture has been collected.
+		// Keep the asset alive behind the command fence while replacing a live override.
 		auto* Retired = A.Get();
+		const auto BeforeRetirement = GetMaterialRenderProxyCounters().UniformCacheInvalidationCount;
+		auto Gate = std::make_shared<std::atomic<bool>>(false);
+		EnqueueRenderCommand("BlockTextureRetirement", [Gate](FRHICommandListImmediate&) {
+			Gate->wait(false);
+		});
+		EXPECT_TRUE(Inherited->SetTextureParameterValue("First", Other.Get()));
 		A.Reset();
 		MarkAsGarbage(Retired);
-		CollectGarbage(EObjectFlags::Standalone);
-		EnqueueRenderCommand("EvaluateAfterTextureGC", [LateProxy](FRHICommandListImmediate&) {
-			LateProxy->InvalidateUniformExpressionCache_RenderThread();
+		CollectGarbage(EObjectFlags::Standalone, false);
+		EXPECT_TRUE(IsIncrementalPurgePending());
+		EXPECT_FALSE(Retired->IsReadyForFinishDestroy());
+		Gate->store(true);
+		Gate->notify_all();
+		EnqueueRenderCommand("CheckTextureRebinding", [LateProxy, BeforeRetirement](FRHICommandListImmediate&) {
+			EXPECT_GT(GetMaterialRenderProxyCounters().UniformCacheInvalidationCount, BeforeRetirement);
 			ASSERT_TRUE(LateProxy->EvaluateUniformExpressions_RenderThread());
 			const auto Bindings = LateProxy->GetUniformExpressionCache().Representation.GetResources();
 			EXPECT_EQ(std::ranges::count_if(Bindings, [](const auto& Binding) {
@@ -2474,6 +2484,8 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			}), 1);
 		});
 		FlushRenderingCommands();
+		IncrementalPurgeGarbage(false);
+		EXPECT_FALSE(IsIncrementalPurgePending());
 	}
 	CollectGarbage(EObjectFlags::Standalone);
 	FlushRenderingCommands();

@@ -59,6 +59,9 @@ namespace Durin
 	// Reset only on GameThread after relevant publication commands are drained.
 	ENGINE_API auto ResetMaterialRenderProxyCounters() -> void;
 
+	// Ends owner publication and texture access even if a draw retains the proxy.
+	ENGINE_API void ReleaseMaterialRenderProxy_GameThread(FMaterialRenderProxyRef Proxy);
+
 	// Owns render-thread material state behind one stable counted identity.
 	class FMaterialRenderProxy final : public FRenderResource
 	{
@@ -110,6 +113,10 @@ namespace Durin
 
 	private:
 		friend class FMaterialUpdateContext;
+		friend class DTexture;
+		friend void ReleaseMaterialRenderProxy_GameThread(FMaterialRenderProxyRef);
+		static void ReleaseTexture_RenderThread(const DTexture* Texture);
+		bool bOwnerReleased = false;
 		~FMaterialRenderProxy() override = default;
 		void RequestUniformExpressions() const;
 		void Retire_RenderThread();
@@ -134,10 +141,4 @@ namespace Durin
 		bool bDrawListsAlreadyUpdated = false;
 
 	};
-
-	// Transfers a game-thread owner reference into the accepted render stream.
-	// If admission is already closed, ordinary counted release happens locally.
-	ENGINE_API auto ReleaseMaterialRenderProxy_GameThread(
-		FMaterialRenderProxyRef Proxy
-		) -> void;
 }

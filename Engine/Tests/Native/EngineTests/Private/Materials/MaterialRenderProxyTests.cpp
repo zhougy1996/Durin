@@ -165,6 +165,7 @@ TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInComman
 		Retained = Resource;
 		Resource.reset();
 		EnqueueRenderCommand("CheckDetachedMaterialResource", [Retained, Proxy, Map](FRHICommandListImmediate&) {
+			EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
 			const auto Live = Retained.lock();
 			ASSERT_TRUE(Live);
 			EXPECT_EQ(Live->GetRenderingThreadShaderMap(), Map);
@@ -965,7 +966,7 @@ TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMulti
 		std::move(LeafProxy));
 }
 
-TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplication)
+TEST(FMaterialRenderProxyTests, DuplicateRetiresProxyWithoutInvalidatingSubmittedState)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(
@@ -986,8 +987,8 @@ TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplicati
 		Duplicate->GetRenderProxy();
 	const FMaterialProxySnapshot BeforeDestruction =
 		CaptureMaterialProxy(DuplicateProxy);
-	ExpectRepresentationMatches(
-		BeforeDestruction.Representation, Durin::Testing::CaptureMaterialRepresentation(*Duplicate));
+	const auto Expected = Durin::Testing::CaptureMaterialRepresentation(*Duplicate);
+	ASSERT_TRUE(BeforeDestruction.bHasMaterial);
 
 	Durin::MarkAsGarbage(Duplicate);
 	Durin::MarkAsGarbage(Source);
@@ -999,9 +1000,9 @@ TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplicati
 
 	const FMaterialProxySnapshot AfterDestruction =
 		CaptureMaterialProxy(DuplicateProxy);
-	ExpectRepresentationMatches(
-		AfterDestruction.Representation,
-		BeforeDestruction.Representation);
+	EXPECT_FALSE(AfterDestruction.bHasMaterial);
+	EXPECT_EQ(AfterDestruction.ResolutionCount, BeforeDestruction.ResolutionCount);
+	ExpectRepresentationMatches(BeforeDestruction.Representation, Expected);
 	EXPECT_EQ(
 		AfterDestruction.PublicationCount,
 		BeforeDestruction.PublicationCount);

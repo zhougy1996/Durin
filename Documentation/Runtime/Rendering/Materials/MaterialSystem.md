@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -516,14 +516,20 @@ to deduplicate affected interfaces. Each initialized proxy invalidates its
 Uniform cache after resource initialization. Changing the asset itself,
 including package reload, also refreshes parameter bindings.
 
-Material parameters keep the reflected texture handle or an external RHI
-reference. The proxy's copy does not root the asset. During Uniform
-evaluation the render thread resolves the handle under the
-[object slot lock](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
-and reads the asset's render-thread resource and stable RHI reference.
-A detached handle or released resource yields an empty binding for typed
-fallback. Only counted RHI references to the texture and sampler survive
-in the evaluated binding.
+Material parameters carry a borrowed [hard pointer](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
+or an external RHI reference. Uniform evaluation reads the current resource
+and stable texture reference directly on the render thread. An empty
+parameter or unavailable resource selects the typed fallback. Evaluated
+bindings retain only counted RHI references to the texture and sampler.
+
+Parameter publication registers proxies as render resources before their
+first draw. Texture destruction clears matching parameters on initialized
+and deferred proxies and invalidates their caches before the release fence.
+Material destruction closes publication, cancels deferred evaluation and
+drops borrowed parameters in render command order. A retained proxy cannot
+evaluate again after owner release. Already submitted draws retain their
+resources independently.
+
 The deferred update waits for recording readers and preserves compatible
 logical buffers and retained draw commands. The material field still
 selects the sampler used for drawing.

@@ -1,3 +1,4 @@
+#include "DObject/DObjectArray.h"
 #include "NativeTestEnvironments.h"
 #include "NativeObjectEnvironment.h"
 #include "DObject/Class.h"
@@ -58,20 +59,20 @@ TEST(FEngineGarbageCollectionTests, ConditionalEntryExecutesAutomaticPressurePol
 		.PendingKillThreshold = 1, .ObjectGrowthThreshold = 0}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
-	TObjectPtr<DObject> Garbage = NewObject<DObject>();
-	MarkAsGarbage(Garbage.Get());
-	EXPECT_NE(Garbage.Get(), nullptr);
+	const Durin::FObjectKey GarbageKey(NewObject<DObject>());
+	MarkAsGarbage(Durin::GDObjectArray.Resolve(GarbageKey));
+	EXPECT_NE(Durin::GDObjectArray.Resolve(GarbageKey), nullptr);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_EQ(Garbage.Get(), nullptr);
-	TObjectPtr<DObject> Next = NewObject<DObject>();
-	MarkAsGarbage(Next.Get());
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(GarbageKey), nullptr);
+	const Durin::FObjectKey NextKey(NewObject<DObject>());
+	MarkAsGarbage(Durin::GDObjectArray.Resolve(NextKey));
 	Host->ConditionalCollectGarbage();
-	EXPECT_NE(Next.Get(), nullptr); // Pressure cannot consume the same frame twice.
+	EXPECT_NE(Durin::GDObjectArray.Resolve(NextKey), nullptr); // Pressure cannot consume the same frame twice.
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_EQ(Next.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(NextKey), nullptr);
 	Host->PreExit();
 }
 
@@ -210,11 +211,11 @@ TEST(FEngineGarbageCollectionTests, DisabledPolicyStillAdvancesPendingDestructio
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	auto* Pending = NewObject<DPendingPurgeTestObject>();
 	Pending->bReady = false;
-	TObjectPtr<DObject> Handle = Pending;
+	const Durin::FObjectKey Identity(Pending);
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
 	EXPECT_TRUE(IsIncrementalPurgePending());
-	TObjectPtr<DObject> Fresh = NewObject<DObject>();
+	const Durin::FObjectKey FreshKey(NewObject<DObject>());
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
 	EXPECT_TRUE(IsIncrementalPurgePending());
@@ -222,14 +223,14 @@ TEST(FEngineGarbageCollectionTests, DisabledPolicyStillAdvancesPendingDestructio
 	Host->ForceGarbageCollection();
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_EQ(Handle.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(Identity), nullptr);
 	EXPECT_FALSE(IsIncrementalPurgePending());
-	EXPECT_NE(Fresh.Get(), nullptr);
+	EXPECT_NE(Durin::GDObjectArray.Resolve(FreshKey), nullptr);
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial);
 	EXPECT_TRUE(IsGarbageCollectionRequested());
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_EQ(Fresh.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(FreshKey), nullptr);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	Host->PreExit();
 }
@@ -241,17 +242,17 @@ TEST(FEngineGarbageCollectionTests, EngineSelectsEditorAndRuntimeKeepFlags)
 	const bool WasEditor = GIsEditor;
 	struct FRestore { bool Editor; ~FRestore() { GIsEditor = Editor; } } Restore{WasEditor};
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
-	TObjectPtr<DObject> Standalone = NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Standalone);
+	const Durin::FObjectKey StandaloneKey(NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Standalone));
 	GIsEditor = true;
 	Host->ForceGarbageCollection(true);
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_NE(Standalone.Get(), nullptr);
+	EXPECT_NE(Durin::GDObjectArray.Resolve(StandaloneKey), nullptr);
 	GIsEditor = false;
 	Host->ForceGarbageCollection(true);
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_EQ(Standalone.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(StandaloneKey), nullptr);
 	Host->PreExit();
 }
 
@@ -264,13 +265,13 @@ TEST(FEngineGarbageCollectionTests, FullRequestDrainsPendingAndCollectsNewGarbag
 	Pending->bReady = false;
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
-	TObjectPtr<DObject> Fresh = NewObject<DObject>();
+	const Durin::FObjectKey FreshKey(NewObject<DObject>());
 	Pending->bReady = true;
 	Host->ForceGarbageCollection(true);
 	Host->ForceGarbageCollection(false);
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	EXPECT_EQ(Fresh.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(FreshKey), nullptr);
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial + 1);
 	EXPECT_FALSE(IsIncrementalPurgePending());
 	EXPECT_FALSE(IsGarbageCollectionRequested());
@@ -285,7 +286,7 @@ TEST(FEngineGarbageCollectionTests, EnginePolicyObservesExplicitCollectionsAndRe
 		.PendingKillThreshold = 0, .ObjectGrowthThreshold = 0}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
 	TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
-	TObjectPtr<DObject> Handle = Owner.Get();
+	const Durin::FObjectKey Identity(Owner.Get());
 	for (int Index = 0; Index < 4; ++Index)
 	{
 		CollectGarbage(EObjectFlags::Standalone);
@@ -298,8 +299,8 @@ TEST(FEngineGarbageCollectionTests, EnginePolicyObservesExplicitCollectionsAndRe
 	const double LastCollectionTime = GetLastGarbageCollectionStats().CollectionTime;
 	EXPECT_EQ(Private::EvaluateGarbageCollection(LastCollectionTime + 599.0), Private::EGarbageCollectionTrigger::None);
 	EXPECT_EQ(Private::EvaluateGarbageCollection(LastCollectionTime + 600.0), Private::EGarbageCollectionTrigger::Interval);
-	EXPECT_NE(Handle.Get(), nullptr);
+	EXPECT_NE(Durin::GDObjectArray.Resolve(Identity), nullptr);
 	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_EQ(Handle.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(Identity), nullptr);
 	EXPECT_DOUBLE_EQ(Private::GetCurrentAutomaticGarbageCollectionIntervalSeconds(), 60.0);
 }

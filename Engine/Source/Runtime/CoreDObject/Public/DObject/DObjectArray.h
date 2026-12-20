@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "CoreDObjectAPI.h"
-#include "DObject/ObjectHandle.h"
 #include "DObject/ObjectKey.h"
 #include "Misc/Name.h"
 
@@ -21,17 +20,12 @@ namespace Durin
 		IncludeUnpublished,
 	};
 
-	// Owns object handles and dense iteration state with non-owning Outer and class indexes.
+	// Owns object slots and dense iteration state with non-owning Outer and class indexes.
 	class FDObjectArray
 	{
 	public:
-		// Keep handle slots and resolved addresses stable during short off-thread reads.
-		// Object fields still require their own thread ownership. Never wait for work under this lock.
-		[[nodiscard]] COREDOBJECT_API static auto LockObjectHandles() -> std::unique_lock<std::mutex>;
 		auto DeleteObject(DObject* Object) -> void;
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
-		COREDOBJECT_API auto MakeHandle(const DObject* Object) const -> FObjectHandle;
-		COREDOBJECT_API auto Resolve(FObjectHandle Handle) const -> DObject*;
 		COREDOBJECT_API auto MakeKey(const DObject* Object) const -> FObjectKey;
 		COREDOBJECT_API auto Resolve(FObjectKey Key) const -> DObject*;
 

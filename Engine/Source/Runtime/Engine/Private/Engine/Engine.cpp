@@ -187,6 +187,7 @@ namespace Durin
 		EngineSubsystems.AddReferencedObjects(Collector);
 		DObject* Manager = AssetManager.Get();
 		Collector.AddReferencedObject(Manager);
+		if (Manager != AssetManager.Get()) AssetManager = Cast<DAssetManager>(Manager);
 	}
 
 	auto DEngine::Init(const FEngineInitContext&) -> bool

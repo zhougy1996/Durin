@@ -320,7 +320,7 @@ namespace Durin
 
 		auto operator==(const FMaterialTextureValue& Other) const -> bool
 		{
-			return Texture.GetKey() == Other.Texture.GetKey() && SamplerState == Other.SamplerState
+			return Texture.Get() == Other.Texture.Get() && SamplerState == Other.SamplerState
 				&& TextureFallback == Other.TextureFallback && Dimension == Other.Dimension
 				&& TextureReference == Other.TextureReference;
 		}

@@ -10,12 +10,6 @@ namespace Durin
 {
 	FDObjectArray GDObjectArray;
 
-	auto FDObjectArray::LockObjectHandles() -> std::unique_lock<std::mutex>
-	{
-		static std::mutex Mutex;
-		return std::unique_lock(Mutex);
-	}
-
 	FObjectKey::FObjectKey(const DObject* Object)
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
@@ -52,7 +46,6 @@ namespace Durin
 	{
 		check(ObjToAdd);
 		check(!Contains(ObjToAdd));
-		const auto Lock = LockObjectHandles();
 
 		uint32 SlotIndex;
 		if (ExistingSlot) SlotIndex = *ExistingSlot;
@@ -100,7 +93,6 @@ namespace Durin
 			--GarbageObjectCount;
 		}
 
-		const auto Lock = LockObjectHandles();
 		ObjectToSlot.erase(It);
 		Slot.Object = nullptr;
 		++Revision;
@@ -109,7 +101,6 @@ namespace Durin
 
 	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> void
 	{
-		const auto Lock = LockObjectHandles();
 		auto& Slot = Slots[SlotIndex];
 		Slot.OriginalAllocationAlignment = 0;
 		++Slot.ObjectSerialNumber;
@@ -137,22 +128,6 @@ namespace Durin
 	auto FDObjectArray::Contains(const DObject* Object) const -> bool
 	{
 		return Object != nullptr && ObjectToSlot.contains(Object);
-	}
-
-	auto FDObjectArray::MakeHandle(const DObject* Object) const -> FObjectHandle
-	{
-		if (!Object) return nullptr;
-		auto It = ObjectToSlot.find(Object);
-		if (It == ObjectToSlot.end()) return nullptr;
-		const uint32 SlotIndex = It->second;
-		return FObjectHandle(SlotIndex, Slots[SlotIndex].ObjectSerialNumber);
-	}
-
-	auto FDObjectArray::Resolve(FObjectHandle Handle) const -> DObject*
-	{
-		if (IsObjectHandleNull(Handle) || Handle.ObjectIndex >= Slots.size()) return nullptr;
-		const FObjectSlot& Slot = Slots[Handle.ObjectIndex];
-		return Slot.Object && Slot.ObjectSerialNumber == Handle.ObjectSerialNumber ? Slot.Object : nullptr;
 	}
 
 	namespace
@@ -326,15 +301,5 @@ namespace Durin
 	{
 		++GarbageObjectCount;
 		++Revision;
-	}
-
-	auto MakeObjectHandle(DObject* Object) -> FObjectHandle
-	{
-		return GDObjectArray.MakeHandle(Object);
-	}
-
-	auto ResolveObjectHandle(FObjectHandle Handle) -> DObject*
-	{
-		return GDObjectArray.Resolve(Handle);
 	}
 }

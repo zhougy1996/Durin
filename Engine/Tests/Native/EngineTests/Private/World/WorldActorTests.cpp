@@ -1,3 +1,4 @@
+#include "DObject/DObjectArray.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "Asset/Load.h"
 #include "Misc/MountPathTestSupport.h"
@@ -665,17 +666,17 @@ TEST(FWorldTests, SpawnsActorsAndComponentsFromRuntimeClasses)
 	EXPECT_EQ(First->AddInstanceComponent(Durin::ACameraActor::StaticClass(), "InvalidComponent"), nullptr);
 	EXPECT_FALSE(First->DestroyInstanceComponent(static_cast<Durin::ACameraActor*>(First)->GetCameraComponent()));
 
-	Durin::TObjectPtr<Durin::DActorComponent> InstancePtr = Instance;
+	const Durin::FObjectKey InstanceKey(Instance);
 	EXPECT_TRUE(First->DestroyInstanceComponent(Instance));
-	EXPECT_EQ(InstancePtr.Get(), Instance);
-	EXPECT_FALSE(InstancePtr.IsValid());
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(InstanceKey), Instance);
+	EXPECT_EQ(InstanceKey.ResolveObjectPtr(), nullptr);
 	EXPECT_FALSE(Durin::IsValid(Instance));
 	EXPECT_TRUE(Instance->IsPendingKill());
 	EXPECT_FALSE(Instance->IsRegistered());
 	EXPECT_FALSE(First->IsInstanceComponent(Instance));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(InstancePtr.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(InstanceKey), nullptr);
 }
 
 TEST(FWorldTests, RuntimeClassConstructionRejectsInvalidClassMetadata)

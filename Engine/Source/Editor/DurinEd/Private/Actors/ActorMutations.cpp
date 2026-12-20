@@ -11,6 +11,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/WeakObjectPtr.h"
 #include "DObject/Package.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -180,7 +181,7 @@ namespace Durin
 				if (!IsValid(Actor) || !Level.ContainsActor(Actor) || Actor->IsBeingDestroyed() || Actor->HasBegunPlay() || !Unique.insert(Actor).second) return {};
 			std::vector<TStrongObjectPtr<AActor>> Prepared;
 			std::unordered_map<AActor*, FName> ParentNames;
-			std::unordered_map<FName, TObjectPtr<AActor>> CopiesBySourceName;
+			std::unordered_map<FName, TWeakObjectPtr<AActor>> CopiesBySourceName;
 			auto DiscardUnpublished = [&]() -> std::vector<TObjectPtr<AActor>> {
 				for (const auto& Actor : Prepared)
 					if (Actor && !Level.ContainsActor(Actor.Get())) MarkObjectHierarchyAsGarbage(Actor.Get());
@@ -234,13 +235,13 @@ namespace Durin
 				}
 				for (const auto& Graph : PendingPostLoad)
 				{
-					const FObjectPtr Root(Graph.front().Get());
+					const auto& Root = Graph.front();
 					for (const auto& Object : Graph | std::views::reverse)
 					{
 						if (!Root.IsValid()) break;
 						if (IsValid(Object.Get())) Object->PostLoad();
 					}
-					if (!Root.IsValid()) MarkObjectHierarchyAsGarbage(Root.Get());
+					if (!Root.IsValid()) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Root.GetKey()));
 				}
 			}
 			std::erase_if(Prepared, [](const auto& Actor) { return !IsValid(Actor.Get()); });
@@ -249,37 +250,41 @@ namespace Durin
 				return DiscardUnpublished();
 			Level.SetFlags(EObjectFlags::Transactional);
 			Level.Modify(false);
-			std::vector<TObjectPtr<AActor>> Published;
-			for (AActor* Actor : Prepared)
-			{
-				if (IsValid(Actor)) Actor->SetTransient(false);
-				if (CanEditActorLevel(&Level) && Level.AddActor(Actor))
-					Published.emplace_back(Actor);
-				else if (IsValid(Actor) && !Level.ContainsActor(Actor))
-					MarkObjectHierarchyAsGarbage(Actor);
-			}
+			std::erase_if(Prepared, [&](const auto& Entry) {
+				auto* Actor = Entry.Get();
+				if (!Actor) return true;
+				Actor->SetTransient(false);
+				if (CanEditActorLevel(&Level) && Level.AddActor(Actor)) return false;
+				if (Entry.IsValid() && !Level.ContainsActor(Actor)) MarkObjectHierarchyAsGarbage(Actor);
+				return true;
+			});
 
-			for (AActor* Child : Published)
+			for (const auto& Entry : Prepared)
 			{
+				auto* Child = Entry.Get();
+				if (!Child) continue;
 				if (!CanEditActorLevel(&Level)) break;
 				auto Link = ParentNames.find(Child);
 				if (Link == ParentNames.end() || !CanEditActorOwner(Child)) continue;
-				TObjectPtr<DSceneComponent> Root = Child->GetRootComponent();
-				if (!Root.IsValid()) continue;
-				Root->SetFlags(EObjectFlags::Transactional);
-				Root->Modify(false);
+				TWeakObjectPtr<DSceneComponent> Root = Child->GetRootComponent();
+				auto* Component = Root.Get();
+				if (!Component) continue;
+				Component->SetFlags(EObjectFlags::Transactional);
+				Component->Modify(false);
 				if (!CanEditActorLevel(&Level)) break;
-				if (!CanEditActorOwner(Child) || !Root.IsValid() || Child->GetRootComponent() != Root.Get()) continue;
+				if (!CanEditActorOwner(Entry.Get()) || Root.Get() != Component || Child->GetRootComponent() != Component) continue;
 				const auto It = CopiesBySourceName.find(Link->second);
 				auto* ParentActor = It != CopiesBySourceName.end() ? It->second.Get() : nullptr;
 				if (!IsValid(ParentActor) || !Level.ContainsActor(ParentActor))
 					ParentActor = Level.FindActorByName(Link->second);
 				if (!CanEditActorOwner(ParentActor)) continue;
 				auto* Parent = ParentActor->GetRootComponent();
-				if (IsValid(Parent)) Root->AttachToComponent(Parent, EAttachmentTransformRule::KeepWorld);
+				if (IsValid(Parent)) Component->AttachToComponent(Parent, EAttachmentTransformRule::KeepWorld);
 			}
-			std::erase_if(Published, [&](const auto& Actor) { return !Actor.IsValid() || !Level.ContainsActor(Actor.Get()); });
-			return Published;
+			std::vector<TObjectPtr<AActor>> Result;
+			for (const auto& Entry : Prepared)
+				if (auto* Actor = Entry.Get(); Actor && Level.ContainsActor(Actor)) Result.emplace_back(Actor);
+			return Result;
 
 		});
 	}

@@ -593,6 +593,7 @@ namespace Durin
 		{
 			DObject* Collection = State.Collection.Get();
 			Collector.AddReferencedObject(Collection);
+			if (Collection != State.Collection.Get()) State.Collection = Cast<DMaterialParameterCollection>(Collection);
 		}
 	}
 

@@ -1,6 +1,6 @@
 #include "EngineTestEnvironment.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "DObject/ObjectHandle.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
@@ -200,7 +200,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 	auto* Previous = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Previous->SetStaticMesh(Mesh);
 	Previous->RegisterComponent();
-	const auto OldHandle = Durin::MakeObjectHandle(Previous);
+	const Durin::FObjectKey OldKey(Previous);
 	FPrimitiveSnapshot BeforeRestore;
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(Mesh);
@@ -209,9 +209,8 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 		auto* Replacement = Durin::Cast<Durin::DStaticMeshComponent>(Owner->AddInstanceComponent(
 			Durin::DStaticMeshComponent::StaticClass(), "Replacement"));
 		ASSERT_NE(Replacement, nullptr);
-		const auto NewHandle = Durin::MakeObjectHandle(Replacement);
-		EXPECT_EQ(NewHandle.ObjectIndex, OldHandle.ObjectIndex);
-		EXPECT_NE(NewHandle.ObjectSerialNumber, OldHandle.ObjectSerialNumber);
+		EXPECT_EQ(OldKey.ResolveObjectPtr(), nullptr);
+		EXPECT_NE(Durin::FObjectKey(Replacement), OldKey);
 		Replacement->SetStaticMesh(Mesh);
 		BeforeRestore = CapturePrimitives(Harness.Scene);
 		ASSERT_EQ(BeforeRestore.Count, 1u);

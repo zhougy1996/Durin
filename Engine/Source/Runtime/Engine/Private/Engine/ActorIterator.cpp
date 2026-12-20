@@ -1,6 +1,7 @@
 #include "Engine/ActorIterator.h"
 
 #include "CoreGlobals.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
@@ -15,16 +16,16 @@ namespace Durin
 			, Filter(InFilter)
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
-			if (!World) return;
-			const auto& Levels = World->GetLevels();
+			if (!World.IsValid()) return;
+			const auto& Levels = InWorld->GetLevels();
 			for (size_t L = 0; L < Levels.size(); ++L)
 			{
 				auto* Level = Levels[L].Get();
-				if (Filter.bRequireCurrentLevel && Level != World->GetCurrentLevel()) continue;
+				if (Filter.bRequireCurrentLevel && Level != InWorld->GetCurrentLevel()) continue;
 				const auto& Actors = Level->GetActors();
 				for (size_t I = 0; I < Actors.size(); ++I)
 					if (Actors[I] && !Actors[I]->IsPendingKill() && !Actors[I]->IsBeingDestroyed())
-						Candidates.push_back({Actors[I], L, I});
+						Candidates.push_back({Actors[I].Get(), L, I});
 			}
 		}
 
@@ -34,7 +35,7 @@ namespace Durin
 			if (!CapturedWorld || CandidateIndex >= Candidates.size()) return false;
 			const auto& Candidate = Candidates[CandidateIndex];
 			auto* Actor = Candidate.Actor.Get();
-			if (!Actor || Actor->IsBeingDestroyed() || Actor->IsPendingKill() || (Filter.ActorClass && !Actor->IsA(Filter.ActorClass))) return false;
+			if (!Actor || Actor->IsBeingDestroyed() || (Filter.ActorClass && !Actor->IsA(Filter.ActorClass))) return false;
 			auto* Level = Actor->GetLevel();
 			if (!Level || Level->GetWorld() != CapturedWorld || (Filter.bRequireCurrentLevel && Level != CapturedWorld->GetCurrentLevel())) return false;
 			// Most traversals leave membership unchanged. Validate the captured slots
@@ -46,10 +47,10 @@ namespace Durin
 			return CapturedWorld->ContainsActor(Actor);
 		}
 
-		TObjectPtr<DWorld> World;
+		TWeakObjectPtr<DWorld> World;
 		struct FCandidate
 		{
-			TObjectPtr<AActor> Actor;
+			TWeakObjectPtr<AActor> Actor;
 			size_t LevelIndex;
 			size_t ActorIndex;
 		};

@@ -7,7 +7,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Object.h"
-#include "DObject/ObjectPtr.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/OverridableManager.h"
 #include "DObject/DefaultDeltaPlan.h"
 #include "DObject/ObjectLifecycle.h"
@@ -2067,9 +2067,9 @@ namespace Durin
 		std::unordered_map<DObject*, DObject*> Duplicates;
 		std::unordered_set<DObject*> ClaimedConstructedInners;
 		DObject* DuplicateRoot = nullptr;
-		std::vector<FObjectPtr> RootHandles;
+		std::vector<FObjectKey> RootKeys;
 		auto DiscardDuplicates = [&]() {
-			for (const auto& Handle : RootHandles) MarkObjectHierarchyAsGarbage(Handle.Get());
+			for (const auto& Key : RootKeys) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Key));
 		};
 		for (DObject* Source : Sources)
 		{
@@ -2114,7 +2114,7 @@ namespace Durin
 				DObjectForceRegistration(Duplicate);
 			}
 			Duplicates.emplace(Source, Duplicate);
-			if (IsRoot) RootHandles.emplace_back(Duplicate);
+			if (IsRoot) RootKeys.emplace_back(Duplicate);
 			if (Source == RootObject) DuplicateRoot = Duplicate;
 		}
 
@@ -2286,19 +2286,19 @@ namespace Durin
 		{
 			// Each root's inner tree is contiguous in Sources. Validate the active
 			// root before dispatch in case another root's callback retired it.
-			size_t ActiveRoot = RootHandles.size() - 1;
+			size_t ActiveRoot = RootKeys.size() - 1;
 			for (auto It = Sources.rbegin(); It != Sources.rend(); ++It)
 			{
-				const auto& Handle = RootHandles[ActiveRoot];
-				if (Handle.IsValid()) Duplicates[*It]->PostLoad();
-				if (!Handle.IsValid())
+				const auto& Key = RootKeys[ActiveRoot];
+				if (Key.ResolveObjectPtr()) Duplicates[*It]->PostLoad();
+				if (!Key.ResolveObjectPtr())
 				{
 					DiscardDuplicates();
 					return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Duplicate root retired during PostLoad."});
 				}
 				if (ActiveRoot && Roots.contains(*It)) --ActiveRoot;
 			}
-			if (std::ranges::any_of(RootHandles, [](const auto& Root) { return !Root.IsValid(); }))
+			if (std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); }))
 			{
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Sibling root retired during PostLoad."});

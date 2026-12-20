@@ -2,7 +2,6 @@
 #include "RHITextureReference.h"
 #include "RenderResource.h"
 #include "Texture/Texture.h"
-#include "DObject/DObjectArray.h"
 #include "Threading/RunnableThread.h"
 #include "Hash/XxHash.h"
 
@@ -241,13 +240,11 @@ namespace Durin
 				|| Field.CompactIndex >= Input.Resources.size()) return RejectField(Id);
 			auto& Binding = Input.Resources[Field.CompactIndex];
 			Binding = {Texture.TextureReference, {}};
-			if (const auto Key = Texture.Texture.GetKey(); !Key.IsNull())
+			if (const auto* Asset = Texture.Texture.Get())
 			{
 				CheckRenderingThread();
-				const auto Lock = FDObjectArray::LockObjectHandles();
-				if (const auto* Asset = Cast<DTexture>(GDObjectArray.Resolve(Key)))
-					if (const auto* Resource = Asset->GetResource())
-						Binding = {Asset->GetTextureReferenceRHI(), Resource->GetSamplerStateRHI()};
+				if (const auto* Resource = Asset->GetResource())
+					Binding = {Asset->GetTextureReferenceRHI(), Resource->GetSamplerStateRHI()};
 			}
 			Input.Samplers[Field.CompactIndex] = Texture.SamplerState;
 			Input.TextureFallbacks[Field.CompactIndex] = Texture.TextureFallback;

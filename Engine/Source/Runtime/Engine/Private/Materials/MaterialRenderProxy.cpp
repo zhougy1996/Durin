@@ -22,7 +22,7 @@ namespace Durin
 
 	void FMaterialRenderProxy::RequestUniformExpressions() const
 	{
-		if (bUniformsRequested) return;
+		if (bOwnerReleased || bUniformsRequested) return;
 		bUniformsRequested = true;
 		DeferredUniformExpressions.insert(const_cast<FMaterialRenderProxy*>(this));
 	}
@@ -46,6 +46,30 @@ namespace Durin
 			auto& Cache = Proxy->UniformExpressionCache;
 			if (!Cache.IsUpToDate(Material->GetRenderingThreadShaderMap().get())) Publish(*Material, Cache);
 		}
+	}
+
+	void FMaterialRenderProxy::ReleaseTexture_RenderThread(const DTexture* Texture)
+	{
+		CheckRenderingThread();
+		// Parameter publication registers even proxies that have never drawn.
+		// RHI shutdown moves released resources back to the deferred queue.
+		auto Clear = [Texture](FMaterialRenderProxy& Proxy) {
+			for (const auto& Field : Proxy.ParameterValues.GetFields())
+			{
+				if (Field.Value.GetType() != EMaterialParameterType::Texture
+					|| Field.Value.GetTexture().Texture.Get() != Texture) continue;
+				auto Value = Field.Value;
+				Value.GetTexture().Texture.Reset();
+				Proxy.ParameterValues.SetParameter(Field.FieldIndex, Value);
+				Proxy.InvalidateUniformExpressionCache_RenderThread();
+				Proxy.InvalidateOcclusionHistory_RenderThread();
+			}
+		};
+		VisitInitializedRenderResources([&](FRenderResource& Resource) {
+			if (auto* Proxy = dynamic_cast<FMaterialRenderProxy*>(&Resource)) Clear(*Proxy);
+		});
+		for (auto* Proxy : DeferredUniformExpressions)
+			if (!Proxy->IsInitialized()) Clear(*Proxy);
 	}
 
 	auto FMaterialRenderProxy::ReleaseRHIForAllResources() -> void
@@ -304,6 +328,7 @@ namespace Durin
 
 	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material) -> void
 	{
+		if (bOwnerReleased) return;
 		RecordUpdate_RenderThread();
 		const bool PolicyChanged = bDrawListsAlreadyUpdated || bool(MaterialResource) != bool(Material)
 			|| (Material && (MaterialResource->GetEffectiveProperties() != Material->GetEffectiveProperties()
@@ -337,6 +362,7 @@ namespace Durin
 	}
 	auto FMaterialRenderProxy::InitParameters_RenderThread(FMaterialInstanceParameterSet Parameters) -> void
 	{
+		if (bOwnerReleased) return;
 		RecordUpdate_RenderThread();
 		if (ParameterValues == Parameters) return;
 		const auto* Map = GetShaderMap_RenderThread();
@@ -344,6 +370,7 @@ namespace Durin
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		// Retire the previous texture bindings even if this proxy is never drawn again.
 		InvalidateUniformExpressionCache_RenderThread(false);
+		if (!IsInitialized() && Parameters.GetParameterCount()) InitResource(FRHICommandListImmediate::Get());
 		ParameterValues = std::move(Parameters);
 		InvalidateOcclusionHistory_RenderThread();
 		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
@@ -358,6 +385,7 @@ namespace Durin
 	}
 	auto FMaterialRenderProxy::UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void
 	{
+		if (bOwnerReleased) return;
 		RecordUpdate_RenderThread();
 		const auto* Map = GetShaderMap_RenderThread();
 		if (!Map || FieldIndex >= Map->GetUniformExpressionSet().Layout.Fields.size())
@@ -372,6 +400,7 @@ namespace Durin
 		const bool bCheckDepth = !bPreserveOcclusion && !SceneReferences.empty() && Map && !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		InvalidateUniformExpressionCache_RenderThread(false);
+		if (!IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 		ParameterValues.SetParameter(FieldIndex, Value);
 		if (!bPreserveOcclusion) InvalidateOcclusionHistory_RenderThread();
 		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
@@ -479,6 +508,7 @@ namespace Durin
 	auto FMaterialRenderProxy::EvaluateUniformExpressions_RenderThread() const -> bool
 	{
 		CheckRenderingThread();
+		if (bOwnerReleased) return false;
 		RequestUniformExpressions();
 		const auto* Map = GetShaderMap_RenderThread();
 		if (!Map) return false;
@@ -529,6 +559,11 @@ namespace Durin
 		if (!IsRenderingThreadRunning()) return;
 		EnqueueRenderCommandDeferred("ReleaseMaterialRenderProxy",
 			[Proxy = std::move(Proxy)](FRHICommandListImmediate&) mutable {
+				Proxy->bOwnerReleased = true;
+				DeferredUniformExpressions.erase(Proxy.GetReference());
+				Proxy->bUniformsRequested = false;
+				Proxy->ParameterValues = {};
+				if (Proxy->IsInitialized()) Proxy->ReleaseResource();
 				Proxy = {};
 			});
 	}

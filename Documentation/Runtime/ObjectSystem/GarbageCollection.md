@@ -4,7 +4,7 @@ Summary: Define managed-object reachability, collection, rooting, and destructio
 
 Modules: CoreDObject, Engine, Launch
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `DObject` instances. Collection runs on the game thread and does not scan the native stack. Object hierarchy and object lifetime are related in one direction only: a reachable child keeps its Outer chain alive, while a reachable Outer does not keep its children alive.
 
@@ -12,7 +12,7 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 
 `GDObjectArray` is the runtime object registry. It contains:
 
-- stable index-and-generation slots used by object handles
+- index-and-generation identities for weak pointers and keys. Slot addresses may move on growth
 - a dense array of live objects used for traversal
 - a non-owning `Outer -> Direct Children` query index
 - a non-owning index of instances by exact reflected class
@@ -60,8 +60,7 @@ Both the Outer and class indexes borrow membership and create no GC roots.
 `EObjectQueryScope::IncludeUnpublished` is reserved for lifecycle and controlled
 replacement traversal. It includes templates and private package graphs in the
 same object array. Ordinary `LiveOnly` and `IncludeTemplates` queries exclude
-private graphs. Exact handles continue to resolve their original generations;
-visibility never redirects a handle. The array revision changes on registration,
+private graphs. Visibility changes never redirect an object key to another generation. The array revision changes on registration,
 removal, reparenting, and garbage marking so prepared operations can reject stale
 membership.
 
@@ -170,7 +169,7 @@ The public lifecycle operations are:
   Engine callbacks use `DEngine::ForceGarbageCollection()`.
 - `DObject::BeginDestroy()`, `IsReadyForFinishDestroy()`, and `FinishDestroy()` define the GC-controlled destruction phases.
 
-`MarkAsGarbage()` only sets the garbage state and updates the garbage count. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and its generation handle continues to resolve until physical removal. Physical removal invalidates the slot generation so an old handle cannot resolve to a later object that reuses the slot.
+`MarkAsGarbage()` only sets the garbage state and updates the garbage count. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until physical removal. Physical removal invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
 
 There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. Ordinary Package unload is different: it temporarily clears the Package's `Standalone` residency and lets reachability decide whether the graph can be collected, restoring residency when a live strong reference prevents unload.
 
@@ -221,7 +220,9 @@ The collector does not follow:
 - `TSoftObjectPtr`
 - arbitrary pointers on the native stack
 
-A local or otherwise unreflected `TObjectPtr` is a handle, not an automatically discovered root. It keeps an object alive only when it is stored in a reflected reachable field or explicitly reported to the reference collector.
+An untraced `TObjectPtr` borrows the allocation. It neither roots the object
+nor clears itself after purge. End the borrow before deletion. Use a weak
+pointer for delayed access or an independent strong owner for retention.
 
 `TStrongObjectPtr` is the native-owner counterpart. Construction from a live
 object or exact `FObjectKey` registers a collector root before the caller
@@ -286,11 +287,19 @@ For each newly reached object, the marker:
 
 The marker never queries direct children. Both ordinary reference graphs and deep Outer chains are therefore processed without recursive calls or native stack growth.
 
-Ordinary root and reference traversal excludes objects marked as garbage. The undo buffer uses `AllowEliminatingReferences(false)` while reporting its history references. Such an edge keeps the reported allocation reachable for this collection while ordinary object lookup still sees it as garbage.
+Ordinary roots exclude garbage. The collector clears each eliminable edge
+to an explicitly marked object during traversal. Reflected accessors and
+native collectors must write changes back to the owning slot. For a struct
+map key containing an eliminated reference, remove the entry after traversal
+so the remaining keys keep valid hashes. A protected history edge retains
+the target without preserving unrelated ordinary edges, regardless of
+traversal order. See [Transactions](Transactions.md#coredobject-boundary).
 
 ## Sweep And Destruction
 
-Sweep selects every non-permanent object that was not marked reachable, plus garbage objects without a non-eliminable edge. It does not inspect reachable children to rescue an Outer; reachable children already marked their Outer chains during the mark phase.
+Sweep selects unreachable non-permanent objects. A reachable child retains
+its ordinary Outer chain. A forcibly marked Outer can still be removed
+and its surviving children detached.
 
 Every selected object is first marked as garbage. GC then advances it through these phases:
 
@@ -299,15 +308,16 @@ Every selected object is first marked as garbage. GC then advances it through th
 3. Call `FinishDestroy()` exactly once after readiness is reported.
 4. Invoke the private GC-only `DestroyObject()` finalizer.
 
-The private finalizer asserts that Begin, readiness, and Finish have already completed. It does not discover candidates, recurse into children, or synthesize missing callbacks. It removes the object from the Outer and registry indices, invalidates its handle generation, invokes the dynamic destructor, and releases the allocation synchronously. After it returns, no raw access to the object is valid.
+The private finalizer asserts that Begin, readiness, and Finish have already completed. It does not discover candidates, recurse into children, or synthesize missing callbacks. It removes the object from the Outer and registry indices, invalidates its slot generation, invokes the dynamic destructor, and releases the allocation synchronously. After it returns, no raw access to the object is valid.
 
 The Outer index is used only to order independently selected candidates so children are physically removed before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
 
 ## Pointer And Handle Semantics
 
-`FObjectPtr`/`TObjectPtr` retain their object-pointer representation and assignment
-hook (currently no-op). `FWeakObjectPtr`/`TWeakObjectPtr` instead store object-key identity,
-independently of `FObjectHandle` encoding. `FObjectKey`/`TObjectKey<T>` are
+`FObjectPtr` stores a direct local `DObject*`. Reading `TObjectPtr<T>`
+requires no registry lookup, lock or generation check. Only use `IsValid()`
+while the allocation is live. `FWeakObjectPtr` and `TWeakObjectPtr` store
+object-key identity. `FObjectKey`/`TObjectKey<T>` are
 non-owning eight-byte process-local identity values for comparison, ordering and
 hashing. Capture from a pointer and explicit `ResolveObjectPtr()` run on the game
 thread; resolution rejects pending destruction. Null and stale identities remain
@@ -338,12 +348,9 @@ serializes or snapshots only its authored path identity; its weak cache and
 cache epoch are runtime-only. Its observable states are `Null`, `Pending`,
 `Valid`, and `Stale`, and `Get()` never initiates lookup or loading.
 
-The render thread may resolve a copied material texture handle under
-`FDObjectArray::LockObjectHandles()`. The lock excludes slot growth,
-detachment and generation changes until the reader copies the RHI handles.
-It grants no access to mutable game-thread fields. Never retain the resolved
-pointer beyond the lock or wait for commands while holding it. The texture
-release fence independently protects queued commands that capture the asset.
+Render commands may borrow textures only under the ordered retirement
+rules in [Material System](../Rendering/Materials/MaterialSystem.md).
+The object array provides no cross-thread lifetime protection.
 
 ## Automatic Collection
 
@@ -415,11 +422,9 @@ drains object destruction, then a second scan collects newly retired objects.
 Module-default release remains a nonblocking
 readiness operation that can return false for a later retry.
 
-The collector remains single-entry and game-thread-only. There is no incremental
-reachability or concurrent GC. `ConditionallyMarkAsReachable` is currently a no-op
-handle hook, not a functional write barrier; synchronous reachability does not
-require one. A future incremental mark implementation must establish mutation
-barriers and phase contracts before changing this guarantee.
+The collector remains single-entry and game-thread-only. Marking runs
+synchronously without an assignment barrier. Incremental purge only
+advances destruction after reachability has been determined.
 
 ## Safe-Point And Lifetime Contract
 
@@ -486,10 +491,10 @@ Lifecycle and GC changes must cover:
 - hierarchy-wide logical invalidation and explicit reparent escape
 - package unload, World retirement, PIE stop, and engine exit using hierarchy requests
 - delayed finish readiness across purge passes without repeated callbacks
-- handle and Outer-index visibility between `MarkAsGarbage()` and physical removal
+- registry and Outer-index visibility between `MarkAsGarbage()` and physical removal
 - automatic GC physically removing an already marked hierarchy
 - deep Outer chains without recursive stack growth
-- stable handle invalidation after removal and slot reuse
+- key invalidation after removal and slot reuse
 
 CoreObjectTests validates collector execution and pending destruction independently.
 EngineGarbageCollectionTests exercises the Engine Force/Conditional entries,

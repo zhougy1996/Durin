@@ -1664,7 +1664,11 @@ TEST(FTransBufferTests, SnapshotOfRetainedGarbageReplaysWithoutResurrectingIt)
 		Live->Value = 22;
 		Durin::GUndo->StoreUndo(Durin::NewObject<Durin::DObject>(), std::make_unique<FTestCustomChange>(Value, 0, 1));
 	}
+	Live->Hard = Missing;
 	Missing->MarkAsGarbage();
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(GDObjectArray.Contains(Missing));
+	EXPECT_EQ(Live->Hard.Get(), nullptr);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_TRUE(Missing->IsGarbage());
 	EXPECT_EQ(Missing->Value, 0);

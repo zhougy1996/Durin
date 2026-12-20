@@ -3,42 +3,26 @@
 #include "CoreMinimal.h"
 
 #include "DObject/Object.h"
-#include "DObject/ObjectHandle.h"
 #include "DObject/ObjectKey.h"
 
 namespace Durin
 {
-	COREDOBJECT_API auto ConditionallyMarkAsReachable(DObject* Object) -> void;
-
-	// Stores a garbage-collection-aware handle. Assignment does not mark reachability;
-	// the current collector scans synchronously and has no incremental write barrier.
+	// GC traces enumerated storage. Other copies borrow the object's lifetime.
 	class FObjectPtr
 	{
 	public:
 		FObjectPtr() = default;
 		FObjectPtr(std::nullptr_t) {}
-		explicit FObjectPtr(DObject* InObject) { SetObject(InObject); }
+		explicit FObjectPtr(DObject* InObject) : Object(InObject) {}
 
-		auto Get() const -> DObject* { return ResolveObjectHandle(Handle); }
-		auto SetObject(DObject* InObject) -> void
-		{
-			Handle = MakeObjectHandle(InObject);
-			ConditionallyMarkAsReachable(InObject);
-		}
-
-		auto GetKey() const -> FObjectKey
-		{
-			FObjectKey Key;
-			Key.ObjectIndex = Handle.ObjectIndex;
-			Key.ObjectSerialNumber = Handle.ObjectSerialNumber;
-			return Key;
-		}
-		auto IsValid() const -> bool { DObject* Object = Get(); return Object && !Object->IsPendingKill(); }
-		auto Reset() -> void { SetObject(nullptr); }
-		explicit operator bool() const { return Get() != nullptr; }
+		auto Get() const -> DObject* { return Object; }
+		auto SetObject(DObject* InObject) -> void { Object = InObject; }
+		auto IsValid() const -> bool { return Object && !Object->IsPendingKill(); }
+		auto Reset() -> void { Object = nullptr; }
+		explicit operator bool() const { return Object != nullptr; }
 
 	private:
-		FObjectHandle Handle = nullptr;
+		DObject* Object = nullptr;
 	};
 
 	// Provides typed access over FObjectPtr while supporting forward-declared DObject types.
@@ -52,7 +36,6 @@ namespace Durin
 
 		auto Get() const -> T* { return FromDObject(ObjectPtr.Get()); }
 		auto Reset() -> void { ObjectPtr.Reset(); }
-		auto GetKey() const -> FObjectKey { return ObjectPtr.GetKey(); }
 		auto IsValid() const -> bool { return ObjectPtr.IsValid(); }
 
 		auto operator=(std::nullptr_t) -> TObjectPtr&

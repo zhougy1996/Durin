@@ -4,7 +4,7 @@ Summary: Define texture assets, derived platform data, cooking, GPU upload, mate
 
 Modules: Engine, TextureEditor, RenderCore, RHI
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Durin's Texture2D pipeline has explicit authored-source, derived platform,
 cooked-runtime, render-resource, editor, and material boundaries.
@@ -473,7 +473,11 @@ requiring a GPU resource; no wait pumps unrelated GameThread callbacks.
 entry points reject closed textures, including teardown
 begun by a completion callback during request retirement. Completion queries do
 not report success from retained CPU data after teardown. Each release command owns the previous
-resource through render-thread deletion. The asset embeds its texture
+resource through render-thread deletion. Before final release, texture
+destruction queues removal of borrowed parameters from live material
+proxies. The fence also covers that work when no RHI texture reference
+was initialized. See [Material System](../../Rendering/Materials/MaterialSystem.md).
+The asset embeds its texture
 reference. Final release orders reference teardown after resource release
 and starts a render fence. `IsReadyForFinishDestroy()` defers physical
 deletion until that fence completes. Incremental GC can move on to other

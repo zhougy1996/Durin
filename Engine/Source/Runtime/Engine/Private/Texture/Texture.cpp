@@ -1,6 +1,7 @@
 #include "Texture/Texture.h"
 #include "Texture/VolumeTexture.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/ObjectCacheContext.h"
 #include "DObject/Class.h"
 #include "Asset/Cook.h"
@@ -254,6 +255,13 @@ namespace Durin
 		if (CookedLoad) { CookedLoad->Cancel(); CookedLoad.reset(); }
 		CookedPublication = {};
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
+		if (IsRenderingThreadRunning())
+		{
+			EnqueueRenderCommandDeferred("ReleaseMaterialTexture", [this](FRHICommandListImmediate&) {
+				FMaterialRenderProxy::ReleaseTexture_RenderThread(this);
+			});
+			if (!bTextureReferenceInitialized) ResourceFence.BeginFence();
+		}
 		BeginFinalReleaseResource();
 		Super::BeginDestroy();
 	}

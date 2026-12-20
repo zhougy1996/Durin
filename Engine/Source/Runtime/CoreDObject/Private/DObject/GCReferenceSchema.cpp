@@ -64,17 +64,43 @@ namespace Durin::Private
 			return true;
 		}
 
+		// A const map key cannot be cleared in place. Drop entries whose identity
+		// was eliminated after traversal, without creating duplicate null keys.
+		struct FKeyCollector final : FReferenceCollector
+		{
+			explicit FKeyCollector(FReferenceCollector& In) : Collector(In) {}
+			void AddReferencedObject(DObject*& Object) override
+			{
+				auto* Reference = Object;
+				Collector.AddReferencedObject(Reference);
+				bChanged |= Reference != Object;
+			}
+			FReferenceCollector& Collector;
+			bool bChanged = false;
+		};
+
 		struct FMapReferenceVisitContext
 		{
 			const FGCReferenceOperation& Operation;
 			FReferenceCollector& Collector;
+			std::vector<FReflectedValueStorage> RemovedKeys;
 		};
 
 		auto VisitMapReference(void* RawContext, const void* Key, const void* Value) -> bool
 		{
 			auto& Context = *static_cast<FMapReferenceVisitContext*>(RawContext);
 			if (Context.Operation.Key)
-				VisitOperation(*Context.Operation.Key, const_cast<void*>(Key), Context.Collector);
+			{
+				FKeyCollector Keys(Context.Collector);
+				VisitOperation(*Context.Operation.Key, const_cast<void*>(Key), Keys);
+				if (Keys.bChanged)
+				{
+					auto* Property = Context.Operation.Key->Property;
+					auto Copied = Context.RemovedKeys.emplace_back().CopyConstruct(Property, Property->GetValuePtr(Key));
+					require(Copied.has_value());
+					return true;
+				}
+			}
 			if (Context.Operation.Value)
 				VisitOperation(*Context.Operation.Value, const_cast<void*>(Value), Context.Collector);
 			return true;
@@ -161,7 +187,10 @@ namespace Durin::Private
 			{
 				auto* ObjectProperty = static_cast<FObjectProperty*>(Operation.Property);
 				DObject* ReferencedObject = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
+				auto* Original = ReferencedObject;
 				Collector.AddReferencedObject(ReferencedObject);
+				if (ReferencedObject != Original)
+					ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
 				break;
 			}
 			case EGCReferenceOperation::Struct:
@@ -184,11 +213,16 @@ namespace Durin::Private
 			case EGCReferenceOperation::Map:
 			{
 				auto* MapProperty = static_cast<FMapProperty*>(Operation.Property);
-				FMapReferenceVisitContext Context{Operation, Collector};
+				FMapReferenceVisitContext Context{Operation, Collector, {}};
 				const EContainerOpResult Result = MapProperty->VisitEntries(
 					Container, &VisitMapReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
 					"Reference-bearing reflected map traversal failed.");
+				for (const auto& Key : Context.RemovedKeys)
+				{
+					const auto Removed = MapProperty->RemoveChecked(Container, Key.GetValue(), ArrayIndex);
+					require(Removed == EContainerOpResult::Success);
+				}
 				break;
 			}
 			}

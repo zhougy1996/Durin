@@ -1,4 +1,5 @@
 #include "NativeCookFixture.h"
+#include "DObject/DObjectArray.h"
 #include "EngineTestEnvironment.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
@@ -148,7 +149,7 @@ namespace
 	};
 } // namespace
 
-TEST(FWorldTests, DestroyAllActorsInvalidatesObjectPointers)
+TEST(FWorldTests, DestroyAllActorsMarksActorsBeforePhysicalRemoval)
 {
 	Durin::DWorld* World = CreateWorld();
 	Durin::TObjectPtr<Durin::AActor> Camera = World->SpawnActor<Durin::ACameraActor>("Camera");
@@ -156,6 +157,8 @@ TEST(FWorldTests, DestroyAllActorsInvalidatesObjectPointers)
 	Durin::TObjectPtr<Durin::DActorComponent> CameraComponent = Camera->FindComponentByClass<Durin::DCameraComponent>();
 	Durin::TObjectPtr<Durin::DActorComponent> MeshComponent = Mesh->FindComponentByClass<Durin::DStaticMeshComponent>();
 
+	const Durin::FObjectKey CameraKey(Camera.Get()), MeshKey(Mesh.Get());
+	const Durin::FObjectKey CameraComponentKey(CameraComponent.Get()), MeshComponentKey(MeshComponent.Get());
 	World->GetPersistentLevel()->DestroyAllActors();
 
 	EXPECT_TRUE(World->GetActors().empty());
@@ -168,26 +171,26 @@ TEST(FWorldTests, DestroyAllActorsInvalidatesObjectPointers)
 
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Camera.Get(), nullptr);
-	EXPECT_EQ(Mesh.Get(), nullptr);
-	EXPECT_EQ(CameraComponent.Get(), nullptr);
-	EXPECT_EQ(MeshComponent.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(CameraKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(MeshKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(CameraComponentKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(MeshComponentKey), nullptr);
 }
 
 TEST(FWorldTests, DestroyingWorldCascadesToActorsAndComponents)
 {
 	Durin::DWorld* World = CreateWorld();
 	Durin::ACameraActor* Camera = World->SpawnActor<Durin::ACameraActor>("Camera");
-	Durin::TObjectPtr<Durin::DWorld> WorldPtr = World;
-	Durin::TObjectPtr<Durin::AActor> ActorPtr = Camera;
-	Durin::TObjectPtr<Durin::DActorComponent> ComponentPtr = Camera->GetCameraComponent();
+	const Durin::FObjectKey WorldKey(World);
+	const Durin::FObjectKey ActorKey(Camera);
+	const Durin::FObjectKey ComponentKey(Camera->GetCameraComponent());
 
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-	EXPECT_EQ(WorldPtr.Get(), nullptr);
-	EXPECT_EQ(ActorPtr.Get(), nullptr);
-	EXPECT_EQ(ComponentPtr.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(WorldKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(ActorKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(ComponentKey), nullptr);
 }
 
 TEST(FWorldTests, DetachingRenderSceneUnregistersPendingKillComponents)
@@ -626,33 +629,33 @@ TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(Engine, "MainWorld");
 	EXPECT_TRUE(World->InitWorld());
-	Durin::TObjectPtr<Durin::DEngine> EnginePtr = Engine;
-	Durin::TObjectPtr<Durin::DWorld> WorldPtr = World;
+	const Durin::FObjectKey EngineKey(Engine);
+	const Durin::FObjectKey WorldKey(World);
 
 	EXPECT_EQ(Engine->GetClass(), Durin::DEngine::StaticClass());
 	EXPECT_EQ(World->GetClass(), Durin::DWorld::StaticClass());
 	EXPECT_EQ(World->GetOuter(), Engine);
 
 	Durin::MarkObjectHierarchyAsGarbage(Engine);
-	EXPECT_FALSE(EnginePtr.IsValid());
-	EXPECT_FALSE(WorldPtr.IsValid());
+	EXPECT_EQ(EngineKey.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(WorldKey.ResolveObjectPtr(), nullptr);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(EnginePtr.Get(), nullptr);
-	EXPECT_EQ(WorldPtr.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(EngineKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(WorldKey), nullptr);
 }
 
 TEST(FEngineObjectTests, RootedEngineSurvivesGarbageCollection)
 {
 	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
-	Durin::TObjectPtr<Durin::DEngine> EnginePtr = Engine;
+	const Durin::FObjectKey EngineKey(Engine);
 
 	Durin::AddToRoot(Engine);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(EnginePtr.Get(), Engine);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(EngineKey), Engine);
 
 	Durin::RemoveFromRoot(Engine);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(EnginePtr.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(EngineKey), nullptr);
 }
 
 TEST(FEngineObjectTests, GameEngineHasConcreteRuntimeClass)

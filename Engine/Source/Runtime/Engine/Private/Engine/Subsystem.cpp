@@ -150,6 +150,7 @@ namespace Durin
 		{
 			DObject* Object = Entry.Object.Get();
 			Collector.AddReferencedObject(Object);
+			if (Object != Entry.Object.Get()) Entry.Object = Cast<DSubsystem>(Object);
 		}
 	}
 

@@ -683,6 +683,7 @@ namespace Durin
 
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
+		bAcceptingMaterialProxyPublications = false;
 		ReleaseCompilationResources();
 		for (auto& [Key, Entry] : ConfiguredRenderProxies)
 			ReleaseMaterialRenderProxy_GameThread(std::move(Entry.Proxy));
@@ -712,7 +713,6 @@ namespace Durin
 		for (const auto& Weak : Notifications)
 			if (auto* Owner = Cast<DMaterialInterface>(Weak.Get())) Owner->ParameterChanges.Broadcast();
 		Private::RemoveMaterialDependency(*this);
-		bAcceptingMaterialProxyPublications = false;
 		ReleaseMaterialRenderProxy_GameThread(
 			std::move(MaterialRenderProxy));
 		Super::BeginDestroy();

@@ -2,7 +2,7 @@
 
 Summary: Give texture resources ownership of sampler selection and recache affected material Uniforms when proxy textures are replaced.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Status: Active
 Completed:
@@ -14,14 +14,10 @@ cooked publication and texture edits refresh affected material Uniforms
 through the existing deferred queue. Texture-only reload captures users
 before rewriting references and republishes the changed parameters.
 
-Like UE 5.8, DTexture owns its texture reference and separate game and
-render thread resource pointers. Texture.cpp queues resource release before
-the final render fence. GC checks readiness before deleting the asset.
-Uniform evaluation uses the retained texture handle to read GetResource()
-and the RHI reference. Durin's handle table uses movable storage, so a
-short object slot lock protects resolution through copying both RHI
-references. No render proxy roots the asset. Stage 4 switches the sampler
-source used for drawing.
+The object pointer migration is complete. Uniform evaluation reads the
+current texture resource directly. Owner release cancels deferred work and
+texture teardown clears live proxy bindings before the release fence.
+Stage 4 switches the sampler source used for drawing.
 See [Texture System](../Runtime/Assets/Families/TextureSystem.md),
 [Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
 [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).

@@ -1,3 +1,4 @@
+#include "DObject/DObjectArray.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Tasks/Task.h"
 #include "DObject/Package.h"
@@ -1041,7 +1042,7 @@ TEST_F(FWorldSubsystemTests, TickRequestsCollectionAndRejectsRecursiveWorldOpera
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	TObjectPtr<DObject> Garbage = NewObject<DObject>();
+	const Durin::FObjectKey GarbageKey(NewObject<DObject>());
 	int Ticks = 0;
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA&, std::string_view Event) {
 		if (Event != "Tick") return;
@@ -1050,17 +1051,17 @@ TEST_F(FWorldSubsystemTests, TickRequestsCollectionAndRejectsRecursiveWorldOpera
 		World->EndPlay();
 		World->BeginPlay({});
 		EXPECT_TRUE(World->HasBegunPlay());
-		MarkAsGarbage(Garbage.Get());
+		MarkAsGarbage(Durin::GDObjectArray.Resolve(GarbageKey));
 		RequestGarbageCollection();
 		EXPECT_TRUE(IsGarbageCollectionRequested());
-		EXPECT_NE(Garbage.Get(), nullptr);
+		EXPECT_NE(Durin::GDObjectArray.Resolve(GarbageKey), nullptr);
 	};
 	World->Tick({});
 	EXPECT_EQ(Ticks, 1);
 	EXPECT_FALSE(World->HasBegunPlay());
 
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Garbage.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(GarbageKey), nullptr);
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	FSubsystemProbeA::Callback = {};

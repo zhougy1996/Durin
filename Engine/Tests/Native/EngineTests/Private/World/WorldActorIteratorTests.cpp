@@ -84,6 +84,10 @@ TEST(FActorIteratorTests, DestroyedCurrentAndNextCandidatesAreNotRepublished)
 
 	EXPECT_TRUE(World->DestroyActor(First));
 	EXPECT_TRUE(World->DestroyActor(Second));
+	Durin::AddToRoot(World);
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::RemoveFromRoot(World);
+	ASSERT_NE(World->SpawnActor(Durin::AActor::StaticClass(), "Replacement"), nullptr);
 	++It;
 
 	ASSERT_NE(It, Actors.end());

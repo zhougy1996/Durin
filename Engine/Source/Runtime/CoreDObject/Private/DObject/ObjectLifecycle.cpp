@@ -158,17 +158,16 @@ namespace Durin
 		{
 		public:
 			auto AllowEliminatingReferences(bool bAllow) -> void override { bAllowElimination = bAllow; }
-			auto AddReferencedObject(DObject*& Object) -> void override { Enqueue(Object); }
-			auto Enqueue(DObject* Object) -> void
+			auto AddReferencedObject(DObject*& Object) -> void override
 			{
 				if (!Object) return;
-				if (!bAllowElimination) NonEliminable.insert(Object);
-				Pending.push_back(Object);
+				if (bAllowElimination && Object->IsGarbage()) Object = nullptr;
+				else Pending.push_back(Object);
 			}
 
-			auto CanEliminate(DObject* Object) const -> bool
+			auto Enqueue(DObject* Object) -> void
 			{
-				return Object->IsGarbage() && !NonEliminable.contains(Object);
+				if (Object && !Object->IsGarbage()) Pending.push_back(Object);
 			}
 
 			auto Drain() -> uint64
@@ -178,7 +177,7 @@ namespace Durin
 				{
 					DObject* Object = Pending.back();
 					Pending.pop_back();
-					if (!GDObjectArray.Contains(Object) || CanEliminate(Object)
+					if (!GDObjectArray.Contains(Object)
 						|| Object->HasAnyInternalFlags(EObjectInternalFlags::Reachable)) continue;
 
 					Object->SetInternalFlags(EObjectInternalFlags::Reachable);
@@ -192,7 +191,6 @@ namespace Durin
 			}
 
 		private:
-			std::unordered_set<DObject*> NonEliminable;
 			bool bAllowElimination = true;
 			std::vector<DObject*> Pending;
 		};
@@ -405,12 +403,6 @@ namespace Durin
 		});
 	}
 
-	COREDOBJECT_API auto ConditionallyMarkAsReachable(DObject* Object) -> void
-	{
-		// Reachability is synchronous. This handle hook is not a write barrier.
-		(void)Object;
-	}
-
 	auto ForEachObjectReference(DObject* Object, FReferenceCollector& Collector) -> void
 	{
 		if (!Object || !Object->GetClass()) return;
@@ -536,7 +528,7 @@ namespace Durin
 		std::vector<DObject*> SweepCandidates;
 		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
 		{
-			if (!IsPermanentObject(Object) && (Marker.CanEliminate(Object) || !Object->HasAnyInternalFlags(EObjectInternalFlags::Reachable)))
+			if (!IsPermanentObject(Object) && !Object->HasAnyInternalFlags(EObjectInternalFlags::Reachable))
 			{
 				SweepCandidates.push_back(Object);
 			}

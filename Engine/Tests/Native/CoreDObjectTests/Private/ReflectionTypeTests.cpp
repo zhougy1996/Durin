@@ -4130,15 +4130,15 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, GarbageObjectIsCollectedEvenWhenRooted)
 	{
 		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
-		Durin::TObjectPtr<Durin::DObject> ObjectPtr = Object;
+		const Durin::FObjectKey ObjectKey(Object);
 		Durin::AddToRoot(Object);
 		Durin::MarkAsGarbage(Object);
 
-		EXPECT_EQ(ObjectPtr.Get(), Object);
-		EXPECT_FALSE(ObjectPtr.IsValid());
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
+		EXPECT_EQ(ObjectKey.ResolveObjectPtr(), nullptr);
 		EXPECT_FALSE(Durin::IsValid(Object));
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(ObjectPtr.Get(), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, OnlyTObjectPtrPropertiesKeepReferencedObjectsReachable)
@@ -4282,17 +4282,17 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, CollectionRequestsWaitForExplicitSafePoint)
 	{
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		Durin::TObjectPtr<Durin::DObject> Object = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey ObjectKey(Durin::NewObject<Durin::DObject>());
 		auto Callback = [&] {
-			Durin::MarkAsGarbage(Object.Get());
+			Durin::MarkAsGarbage(Durin::GDObjectArray.Resolve(ObjectKey));
 			Durin::RequestGarbageCollection();
-			EXPECT_NE(Object.Get(), nullptr);
+			EXPECT_NE(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 		};
 		Callback();
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
-		EXPECT_NE(Object.Get(), nullptr);
+		EXPECT_NE(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 		EXPECT_TRUE(Durin::TryCollectGarbage(Durin::EObjectFlags::NoFlags));
-		EXPECT_EQ(Object.Get(), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 		EXPECT_FALSE(Durin::IsGarbageCollectionRequested());
 	}
 
@@ -4317,7 +4317,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
-		Durin::TObjectPtr<Durin::DObject> ReferencedObjectPtr = ReferencedObject;
+		const Durin::FObjectKey ReferencedObjectKey(ReferencedObject);
 		Owner->ObjectPtrReference = ReferencedObject;
 		Durin::AddToRoot(Owner);
 
@@ -4328,9 +4328,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		}
 
 		Owner->ObjectPtrReference = nullptr;
-		EXPECT_NE(ReferencedObjectPtr.Get(), nullptr);
+		EXPECT_NE(Durin::GDObjectArray.Resolve(ReferencedObjectKey), nullptr);
 		EXPECT_TRUE(Durin::TryCollectGarbage(Durin::EObjectFlags::Standalone));
-		EXPECT_EQ(ReferencedObjectPtr.Get(), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ReferencedObjectKey), nullptr);
 
 		Durin::RemoveFromRoot(Owner);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -4405,6 +4405,27 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		Durin::RemoveFromRoot(Owner);
 		Durin::MarkAsGarbage(Owner);
+	}
+
+	TEST(FCoreDObjectReflectionTests, ForcedCollectionClearsWritableReferencesBeforePurge)
+	{
+		using namespace Durin;
+		auto* Owner = NewObject<DGCReferenceSchemaDerivedForTest>();
+		auto* Native = NewObject<DLifecycleReferenceOwnerForTest>();
+		auto* Target = NewObject<DObject>();
+		AddToRoot(Owner);
+		AddToRoot(Native);
+		Owner->Nested.Leaf.Reference = Target;
+		Owner->ArrayMap.emplace("Target", std::vector<TObjectPtr<DObject>>{Target});
+		Native->NativeReference = Target;
+		MarkAsGarbage(Target);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(Owner->Nested.Leaf.Reference.Get(), nullptr);
+		EXPECT_EQ(Owner->ArrayMap.at("Target")[0].Get(), nullptr);
+		EXPECT_EQ(Native->NativeReference, nullptr);
+		RemoveFromRoot(Native);
+		RemoveFromRoot(Owner);
+		CollectGarbage(EObjectFlags::Standalone);
 	}
 
 	TEST(FCoreDObjectReflectionTests, CompiledReferenceSchemaTraversesInheritanceStructsArraysAndMaps)
@@ -4921,39 +4942,14 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		ObjectPtr = ReferencedObject;
 		EXPECT_TRUE(ObjectPtr);
 		EXPECT_EQ(ObjectPtr.Get(), ReferencedObject);
-		EXPECT_FALSE(Durin::IsObjectKeyNull(ObjectPtr.GetKey()));
-		EXPECT_EQ(Durin::ResolveObjectKey(ObjectPtr.GetKey()), ReferencedObject);
 		EXPECT_EQ(static_cast<Durin::DObject*>(ObjectPtr), ReferencedObject);
-
-		Durin::MarkAsGarbage(ReferencedObject);
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectPtr);
-		EXPECT_EQ(ObjectPtr.Get(), nullptr);
-		EXPECT_EQ(Durin::ResolveObjectKey(ObjectPtr.GetKey()), nullptr);
-
+		const Durin::FObjectKey Key(ObjectPtr.Get());
 		ObjectPtr.Reset();
 		EXPECT_FALSE(ObjectPtr);
 		EXPECT_EQ(ObjectPtr.Get(), nullptr);
-		EXPECT_TRUE(Durin::IsObjectKeyNull(ObjectPtr.GetKey()));
-	}
-
-	TEST(FCoreDObjectReflectionTests, ObjectPtrUsesObjectSerialNumberHandleInAllBuilds)
-	{
-		EXPECT_EQ(sizeof(Durin::FObjectKey), sizeof(Durin::DObject*));
-		EXPECT_EQ(sizeof(Durin::FObjectPtr), sizeof(Durin::DObject*));
-		EXPECT_EQ(sizeof(Durin::TObjectPtr<Durin::DObject>), sizeof(Durin::DObject*));
-
-		Durin::DObject* Object = nullptr;
-		Durin::FObjectKey NullHandle = Durin::FObjectKey(Object);
-		EXPECT_TRUE(Durin::IsObjectKeyNull(NullHandle));
-		EXPECT_EQ(Durin::ResolveObjectKey(NullHandle), nullptr);
-
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
-		Durin::FObjectKey ObjectHandle = Durin::FObjectKey(ReferencedObject);
-		EXPECT_FALSE(Durin::IsObjectKeyNull(ObjectHandle));
-		EXPECT_EQ(Durin::ResolveObjectKey(ObjectHandle), ReferencedObject);
-
-		Durin::MarkAsGarbage(ReferencedObject);
+		EXPECT_EQ(Key.ResolveObjectPtr(), ReferencedObject);
+		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, ObjectKeysRetainIdentityWithoutRetainingObjects)
@@ -5569,23 +5565,6 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		);
 	}
 #endif
-
-	TEST(FCoreDObjectReflectionTests, ReusedObjectSlotInvalidatesOldHandleObjectSerialNumber)
-	{
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		Durin::DObject* First = Durin::NewObject<Durin::DObject>();
-		const Durin::FObjectHandle FirstHandle = Durin::MakeObjectHandle(First);
-		Durin::MarkAsGarbage(First);
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-
-		Durin::DObject* Second = Durin::NewObject<Durin::DObject>();
-		const Durin::FObjectHandle SecondHandle = Durin::MakeObjectHandle(Second);
-		EXPECT_EQ(FirstHandle.ObjectIndex, SecondHandle.ObjectIndex);
-		EXPECT_NE(FirstHandle.ObjectSerialNumber, SecondHandle.ObjectSerialNumber);
-		EXPECT_EQ(Durin::ResolveObjectHandle(FirstHandle), nullptr);
-		EXPECT_EQ(Durin::ResolveObjectHandle(SecondHandle), Second);
-		Durin::MarkAsGarbage(Second);
-	}
 
 	TEST(FCoreDObjectReflectionTests, ObjectAndGarbageCountsTrackLiveObjectsWithoutCompaction)
 	{
@@ -7196,18 +7175,18 @@ TEST(FCoreDObjectReflectionTests, RequestsDoNotChangeExecutionKeepFlags)
 {
 	using namespace Durin;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	TObjectPtr<DObject> Public = NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Public);
-	TObjectPtr<DObject> Standalone = NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Standalone);
+	const Durin::FObjectKey PublicKey(NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Public));
+	const Durin::FObjectKey StandaloneKey(NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Standalone));
 	RequestGarbageCollection();
 	RequestGarbageCollection(true);
 	RequestGarbageCollection();
 	EXPECT_TRUE(TryCollectGarbage(EObjectFlags::NoFlags));
-	EXPECT_EQ(Public.Get(), nullptr);
-	EXPECT_EQ(Standalone.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(PublicKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(StandaloneKey), nullptr);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	EXPECT_TRUE(TryCollectGarbage(EObjectFlags::NoFlags));
-	EXPECT_EQ(Public.Get(), nullptr);
-	EXPECT_EQ(Standalone.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(PublicKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(StandaloneKey), nullptr);
 }
 
 TEST(FCoreDObjectReflectionTests, FullPurgeWaitsForReadinessAndPurgeDoesNotScanNewObjects)
@@ -7220,19 +7199,19 @@ TEST(FCoreDObjectReflectionTests, FullPurgeWaitsForReadinessAndPurgeDoesNotScanN
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
 	const auto Frame = GetLastGarbageCollectionStats().CollectionFrame;
-	TObjectPtr<DObject> Fresh = NewObject<DObject>();
+	const Durin::FObjectKey FreshKey(NewObject<DObject>());
 	RequestGarbageCollection(true);
 	RequestGarbageCollection(false);
 	Deferred->bReadyForFinishDestroy = true;
 	Deferred->ReadinessPollsRemaining = 3;
 	IncrementalPurgeGarbage(false);
 	EXPECT_FALSE(IsIncrementalPurgePending());
-	EXPECT_NE(Fresh.Get(), nullptr);
+	EXPECT_NE(Durin::GDObjectArray.Resolve(FreshKey), nullptr);
 	EXPECT_TRUE(IsGarbageCollectionRequested());
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial);
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionFrame, Frame);
 	CollectGarbage(EObjectFlags::NoFlags);
-	EXPECT_EQ(Fresh.Get(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(FreshKey), nullptr);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 }
 

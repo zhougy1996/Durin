@@ -623,7 +623,7 @@ namespace Durin
 	auto DStaticMesh::PreEditUndo() -> void
 	{
 		Super::PreEditUndo();
-		PreUndoCollisionSource.emplace(ComplexCollisionMesh.GetKey(), LODForCollision);
+		PreUndoCollisionSource.emplace(FObjectKey(ComplexCollisionMesh.Get()), LODForCollision);
 	}
 #endif
 
@@ -636,7 +636,7 @@ namespace Durin
 			|| Event.MemberProperty->NamePrivate == FName("LODForCollision"));
 		if (!Event.MemberProperty && PreUndoCollisionSource)
 		{
-			bCollisionChanged = *PreUndoCollisionSource != std::pair{ComplexCollisionMesh.GetKey(), LODForCollision};
+			bCollisionChanged = *PreUndoCollisionSource != std::pair{FObjectKey(ComplexCollisionMesh.Get()), LODForCollision};
 			PreUndoCollisionSource.reset();
 		}
 		if (bCollisionChanged)

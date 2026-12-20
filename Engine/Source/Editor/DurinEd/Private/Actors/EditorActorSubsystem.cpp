@@ -8,6 +8,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/WeakObjectPtr.h"
 #include "EditorSupportDelegates.h"
 #include "Misc/StringHelper.h"
 #include "Tools/EditorScriptCall.h"
@@ -137,7 +138,7 @@ namespace Durin
 			Edit Apply) -> bool
 		{
 			// Notifications may retire a later actor before its turn.
-			std::vector<TObjectPtr<AActor>> Targets(Actors.begin(), Actors.end());
+			std::vector<TWeakObjectPtr<AActor>> Targets(Actors.begin(), Actors.end());
 			bool Changed = false;
 			for (const auto& Target : Targets)
 			{
@@ -146,7 +147,7 @@ namespace Durin
 				auto* Root = Actor->GetRootComponent();
 				if (!IsValid(Root) || !Apply(*Root)) continue;
 				Changed = true;
-				if (Target) Target->MarkPackageDirty();
+				if (auto* Survivor = Target.Get()) Survivor->MarkPackageDirty();
 			}
 			return Changed;
 		}
@@ -189,7 +190,7 @@ namespace Durin
 		for (auto* Actor : Actors)
 			if (WouldCreateCycle(*Actor, *Parent)) return false;
 
-		TObjectPtr<AActor> Destination(Parent);
+		TWeakObjectPtr<AActor> Destination(Parent);
 		std::vector<AActor*> Attached;
 		const bool bChanged = SubmitAttachment(Level, Actors, [&](DSceneComponent& Root) {
 			auto* Target = Destination.Get();
@@ -210,7 +211,7 @@ namespace Durin
 			Attached.push_back(Root.GetOwner());
 			return true;
 		});
-		if (bChanged && !Level.GetActorFolders().empty() && Destination && Level.ContainsActor(Destination.Get()))
+		if (bChanged && !Level.GetActorFolders().empty() && Destination.IsValid() && Level.ContainsActor(Destination.Get()))
 		{
 			const AActor* Top = Destination.Get();
 			while (const AActor* Ancestor = Top->GetAttachParentActor())
@@ -253,7 +254,7 @@ namespace Durin
 		FGuid FolderId, std::optional<EDetachmentTransformRule> DetachmentRule) -> bool
 	{
 		const std::unordered_set<AActor*> Selected(Actors.begin(), Actors.end());
-		std::vector<TObjectPtr<AActor>> DetachRoots;
+		std::vector<TWeakObjectPtr<AActor>> DetachRoots;
 		bool bChanged = false;
 		for (const auto& Entry : Level.GetActors())
 		{
@@ -263,12 +264,13 @@ namespace Durin
 			const bool bSelected = Selected.contains(Actor);
 			if (bSelectedAncestor || bSelected) bChanged |= SetActorFolderId(*Actor, FolderId);
 			if (DetachmentRule && !bSelectedAncestor && bSelected && Actor->GetAttachParentActor())
-				DetachRoots.push_back(Entry);
+				DetachRoots.emplace_back(Actor);
 		}
 		for (const auto& Entry : DetachRoots)
 		{
-			if (!Entry || Entry->IsBeingDestroyed() || !Level.ContainsActor(Entry.Get())) continue;
-			if (auto* Root = Entry->GetRootComponent(); Root && Root->GetAttachParent())
+			auto* Actor = Entry.Get();
+			if (!Actor || Actor->IsBeingDestroyed() || !Level.ContainsActor(Actor)) continue;
+			if (auto* Root = Actor->GetRootComponent(); Root && Root->GetAttachParent())
 			{
 				RecordFolderEdit(*Root);
 				bChanged |= Root->DetachFromComponent(*DetachmentRule);

@@ -315,7 +315,7 @@ namespace Durin
 	auto DMaterialInstance::PreEditUndo() -> void
 	{
 		Super::PreEditUndo();
-		if (!IsDynamicInstance()) PreUndoConfiguration.emplace(Parent.GetKey(), PropertyOverrides);
+		if (!IsDynamicInstance()) PreUndoConfiguration.emplace(FObjectKey(Parent.Get()), PropertyOverrides);
 	}
 
 	auto DMaterialInstance::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
@@ -325,7 +325,7 @@ namespace Durin
 		bool bOverridesChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("PropertyOverrides");
 		if (!Event.MemberProperty && PreUndoConfiguration)
 		{
-			bParentChanged = Parent.GetKey() != PreUndoConfiguration->first;
+			bParentChanged = FObjectKey(Parent.Get()) != PreUndoConfiguration->first;
 			bOverridesChanged = PropertyOverrides != PreUndoConfiguration->second;
 			PreUndoConfiguration.reset();
 		}
