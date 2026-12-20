@@ -20,7 +20,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		{
 			FPackagePath Source, Target;
 			std::filesystem::path SourceFile, TargetFile;
-			std::vector<std::pair<FTopLevelAssetPath, FTopLevelAssetPath>> Assets;
+			FTopLevelAssetPath SourceAsset, TargetAsset;
 		};
 		std::vector<FEntry> Entries;
 		std::vector<std::filesystem::path> Folders;
@@ -59,7 +59,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				if (Folder ? !FPaths::IsLexicalDescendantPath(Physical, Source, true) : Asset.AssetPath != Selected) continue;
 				if (!Folder && !Same(Physical, Source)) return Rejected(Inputs, "The source no longer matches its captured identity.");
 				Found = true;
-				if (std::ranges::any_of(Entries, [&](const auto& Entry) { return Entry.Assets.front().first == Asset.AssetPath; })) continue;
+				if (std::ranges::any_of(Entries, [&](const auto& Entry) { return Entry.SourceAsset == Asset.AssetPath; })) continue;
 				if (Asset.IsRedirector()) return Rejected(Inputs, "Fix Up redirectors before transferring their folder.");
 				const std::string Name = NewName && !Folder ? *NewName : std::string(Asset.AssetPath.GetAssetName());
 				const auto TargetDirectory = Folder ? (TargetRoot / Physical.lexically_relative(Source)).parent_path() : std::filesystem::path(Destination);
@@ -72,7 +72,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				FPackagePath TargetPath;
 				FTopLevelAssetPath TargetAsset;
 				if (!FPackagePath::TryCreate(Virtual, TargetPath) || !FTopLevelAssetPath::TryCreate(TargetPath, Name, TargetAsset)) return Rejected(Inputs, "The target object identity is invalid.");
-				Entries.push_back({Path, TargetPath, Physical, Target, {{Asset.AssetPath, TargetAsset}}});
+				Entries.push_back({Path, TargetPath, Physical, Target, Asset.AssetPath, TargetAsset});
 			}
 			if (!Found) return Rejected(Inputs, "The selected asset is no longer available.");
 		}
@@ -81,7 +81,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			if (!Admitted(Inputs, Error)) return false;
 			for (const auto& Entry : Entries)
 			{
-				if (!FindAssetExact(Entry.Assets.front().first) || !SafePath(Entry.SourceFile, false, Error) || !SafePath(Entry.TargetFile, true, Error)) return false;
+				if (!FindAssetExact(Entry.SourceAsset) || !SafePath(Entry.SourceFile, false, Error) || !SafePath(Entry.TargetFile, true, Error)) return false;
 				std::error_code Ec;
 				if (std::filesystem::is_directory(Entry.TargetFile, Ec)) { if (Error) *Error = "A directory occupies a package destination."; return false; }
 				Ec.clear();
@@ -99,6 +99,8 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		bool Success = false;
 		bool Stopped = false;
 		FContentChangeBatch Changes;
+		std::vector<FAssetRenameData> Renames;
+		std::vector<FStrongObjectPtr> Owners;
 		for (const auto& Entry : Entries)
 		{
 			std::string Error;
@@ -123,32 +125,11 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			if (!Admitted(Inputs, &Error)) { ReportDiagnostic(Inputs, ELogLevel::Error, Error); Stopped = true; break; }
 			if (Move)
 			{
-				std::vector<FAssetRenameData> Renames;
-				std::vector<FStrongObjectPtr> Owners;
-				for (const auto& [Source, Target] : Entry.Assets)
-				{
-					auto* Object = LoadObject(Source, nullptr);
-					if (!Object) continue;
-					Owners.emplace_back(Object);
-					Renames.emplace_back(FSoftObjectPath(Source), FSoftObjectPath(Target));
-				}
-				if (!Admitted(Inputs, &Error)) { ReportDiagnostic(Inputs, ELogLevel::Error, Error); break; }
-				auto& FallbackFeedback = FFeedbackContext::Get();
-				bool ReportedFailure = false;
-				FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
-					ReportedFailure |= Level >= ELogLevel::Error;
-					if (!Inputs.empty() && Inputs.front().Policy->ReportDiagnostic) Inputs.front().Policy->ReportDiagnostic(Level, Message);
-					else FallbackFeedback.Serialize(Level, Message);
-				});
-				FScopedFeedbackContext Scope(Feedback);
-				const auto Handle = OnAssetRenamed().AddLambda([&](const FAssetData& Asset, const FSoftObjectPath& Old) {
-					if (Old.GetAssetPath() != Entry.Assets.front().first) return;
-					Success = true;
-					Changes.Changes.push_back({EContentChangeKind::Renamed, Entry.SourceFile.generic_string(), Entry.TargetFile.generic_string(), Old.ToString(), Asset.AssetPath.ToString()});
-				});
-				const bool Renamed = IAssetTools::Get().RenameAssets(Renames);
-				if ((!Renamed || ReportedFailure) && Success) Changes.bFullRefresh = true;
-				OnAssetRenamed().Remove(Handle);
+				auto* Object = LoadObject(Entry.SourceAsset, nullptr);
+				if (!Object) continue;
+				Owners.emplace_back(Object);
+				Renames.emplace_back(FSoftObjectPath(Entry.SourceAsset), FSoftObjectPath(Entry.TargetAsset));
+				Renames.back().Asset = TWeakObjectPtr<DObject>(Object);
 			}
 			else
 			{
@@ -159,10 +140,9 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 					if (!Inputs.empty() && Inputs.front().Policy->ReportDiagnostic) Inputs.front().Policy->ReportDiagnostic(Level, Message);
 					else FallbackFeedback.Serialize(Level, Message);
 				});
-				const auto& [SourceAsset, TargetAsset] = Entry.Assets.front();
 				FScopedFeedbackContext FeedbackScope(Feedback);
 				std::optional<UnifiedError::FError> LoadError;
-				auto* Source = LoadObject(SourceAsset, nullptr, nullptr, &LoadError);
+				auto* Source = LoadObject(Entry.SourceAsset, nullptr, nullptr, &LoadError);
 				if (!Source) { Feedback.Error(LoadError ? LoadError->ToString() : "The copy source is unavailable."); continue; }
 				const TStrongObjectPtr<DObject> SourceOwner(Source);
 				if (!Admitted(Inputs, &Error)) { Feedback.Error(Error); Stopped = true; break; }
@@ -174,6 +154,30 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Changes.Changes.push_back({EContentChangeKind::Added, {}, Entry.TargetFile.generic_string(), {}, Copy->GetObjectPath()});
 			}
 			if (Stopped) break;
+		}
+		if (!Stopped && !Renames.empty())
+		{
+			if (!Admitted(Inputs, &Error)) { ReportDiagnostic(Inputs, ELogLevel::Error, Error); Stopped = true; }
+			else
+			{
+				auto& FallbackFeedback = FFeedbackContext::Get();
+				bool ReportedFailure = false;
+				FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
+					ReportedFailure |= Level >= ELogLevel::Error;
+					if (!Inputs.empty() && Inputs.front().Policy->ReportDiagnostic) Inputs.front().Policy->ReportDiagnostic(Level, Message);
+					else FallbackFeedback.Serialize(Level, Message);
+				});
+				FScopedFeedbackContext Scope(Feedback);
+				const auto Handle = OnAssetRenamed().AddLambda([&](const FAssetData& Asset, const FSoftObjectPath& Old) {
+					const auto Entry = std::ranges::find(Entries, Old.GetAssetPath(), &FEntry::SourceAsset);
+					if (Entry == Entries.end()) return;
+					Success = true;
+					Changes.Changes.push_back({EContentChangeKind::Renamed, Entry->SourceFile.generic_string(), Entry->TargetFile.generic_string(), Old.ToString(), Asset.AssetPath.ToString()});
+				});
+				const bool Renamed = IAssetTools::Get().RenameAssets(Renames);
+				if ((!Renamed || ReportedFailure) && Success) Changes.bFullRefresh = true;
+				OnAssetRenamed().Remove(Handle);
+			}
 		}
 		for (const auto& Folder : Folders)
 		{

@@ -99,7 +99,8 @@ namespace Durin
 			FSoftObjectPath Head, After;
 			if (Text.size() < Prefix.size() || (Text.size() > Prefix.size() && Text[Prefix.size()] != ':' && Text[Prefix.size()] != '.')
 				|| !FSoftObjectPath::TryCreate(Text.substr(0, Prefix.size()), Head) || Head != Mapping.OldObjectPath) return {};
-			if (!FSoftObjectPath::TryCreate(Mapping.NewObjectPath.ToString() + Text.substr(Prefix.size()), After)) return {};
+			const auto Replacement = Mapping.NewObjectPath.ToString() + Text.substr(Prefix.size());
+			if (Replacement == Text || !FSoftObjectPath::TryCreate(Replacement, After)) return {};
 			return After;
 		}
 
@@ -191,55 +192,49 @@ namespace Durin
 		};
 	}
 
-	static auto SaveRenamed(DObject* Asset) -> bool
+	static auto LoadReferencingPackages(std::span<const FAssetRenameData> Mappings, const FAssetRegistrySnapshot& Snapshot,
+		std::vector<FStrongObjectPtr>& Owners) -> std::vector<std::vector<DPackage*>>
 	{
-		auto* Package = Asset->GetPackage();
-		FSavePackageResult Result;
-		if (Package->IsDirty() || Package->IsNewlyCreated())
-			Result = SavePackageDetailed(Package);
-		if (!Result)
+		std::vector<std::vector<DPackage*>> Candidates(Mappings.size());
+		std::unordered_map<FPackagePath, std::vector<size_t>> Requests;
+		std::vector<FPackagePath> Order;
+		for (size_t Index = 0; Index < Mappings.size(); ++Index)
 		{
-			FFeedbackContext::Get().Error(Package->GetPackagePath() + ": " + Result.Error->ToString());
-			if (!IsPackageSaveCommitted(Result)) return false;
-		}
-		bool Success = Result.Succeeded() && !IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity());
-		// A retry of an already committed identity also retries its unsaved aliases.
-		std::vector<FStrongObjectPtr> Owners;
-		std::vector<DPackage*> Aliases;
-		for (auto* Alias : GDObjectArray.GetObjectsOfClass<DAssetRedirector>(EObjectQueryScope::LiveOnly))
-			if (Alias->GetDestinationObject() == Asset
-				&& Alias->GetPackage() != Package && Alias->GetPackage()->IsDirty()
-				&& !std::ranges::contains(Aliases, Alias->GetPackage()))
-			{ Aliases.push_back(Alias->GetPackage()); KeepPackage(Alias->GetPackage(), Owners); }
-		if (!DEditorLoadingAndSavingUtils::SavePackages(Aliases, false)) Success = false;
-		return Success;
-	}
-
-	static auto LoadReferencingPackages(std::span<const FAssetRenameData> Mappings, const FAssetReferenceIndex& References,
-		std::vector<DPackage*>& Packages, std::vector<FStrongObjectPtr>& Owners) -> bool
-	{
-		bool Loaded = true;
-		std::unordered_set<FPackagePath> Seen;
-		for (const auto& Mapping : Mappings)
-			for (const auto& Edge : References.FindReferencers(Mapping.OldObjectPath.GetPackagePath()))
+			const auto& Mapping = Mappings[Index];
+			for (const auto& Edge : Snapshot.References.FindReferencers(Mapping.OldObjectPath.GetPackagePath()))
 			{
 				if (Edge.Kind == EAssetReferenceKind::Redirect) continue;
-				// A source may have both hard and soft edges to the same package.
 				if (Mapping.bOnlyFixSoftReferences && Edge.Kind != EAssetReferenceKind::SoftObject) continue;
-				if (!Seen.insert(Edge.SourcePackage).second) continue;
-				if (auto* Package = LoadPackage(Edge.SourcePackage))
-				{
-					Packages.push_back(Package);
-					KeepPackage(Package, Owners);
-				}
-				else
-				{
-					Loaded = false;
-					FFeedbackContext::Get().Warning(std::format("Could not load {} while repairing references to {}.",
-						Edge.SourcePackage.ToString(), Mapping.OldObjectPath.ToString()));
-				}
+				auto& Items = Requests[Edge.SourcePackage];
+				if (Items.empty()) Order.push_back(Edge.SourcePackage);
+				if (Items.empty() || Items.back() != Index) Items.push_back(Index);
 			}
-		return Loaded;
+		}
+		for (const auto& Path : Order)
+		{
+			const auto& Items = Requests.at(Path);
+			// Only defer an unopened map when every request can leave a redirector.
+			const auto* Source = Snapshot.Catalog.FindExact(Path);
+			if (Source && Source->ContainsMap() && !IsPackageLoading(Path) && !FindResidentPackage(Path)
+				&& std::ranges::all_of(Items, [&](size_t Index) {
+					const auto& Mapping = Mappings[Index];
+					return Mapping.Asset.Get() && !Mapping.bOnlyFixSoftReferences && Mapping.OldObjectPath != Mapping.NewObjectPath;
+				})) continue;
+			auto* Package = LoadPackage(Path);
+			if (Package) KeepPackage(Package, Owners);
+			else FFeedbackContext::Get().Warning(std::format("Could not load {} while repairing references to {}.",
+				Path.ToString(), Mappings[Items.front()].OldObjectPath.ToString()));
+			for (auto Index : Items) Candidates[Index].push_back(Package);
+		}
+		return Candidates;
+	}
+
+	static auto CollectDirtyPackages(std::vector<FStrongObjectPtr>& Owners) -> std::vector<DPackage*>
+	{
+		auto Dirty = FEditorFileUtils::GetDirtyPackages(true, true);
+		std::erase_if(Dirty, [](auto* Package) { return Package->IsPlayInEditor() || !Package->IsFullyLoaded(); });
+		for (auto* Package : Dirty) KeepPackage(Package, Owners);
+		return Dirty;
 	}
 
 	static auto ReferencerRepairPaths(std::span<const FAssetRenameData> Mappings) -> std::string
@@ -254,18 +249,21 @@ namespace Durin
 	}
 
 	static auto RepairReferences(std::span<const FAssetRenameData> Mappings, const FAssetRegistrySnapshot& Snapshot,
-		std::vector<DPackage*>& ToSave, std::vector<FStrongObjectPtr>& Owners) -> bool
+		std::span<const std::vector<DPackage*>> Candidates, std::span<DPackage* const> Dirty,
+		std::vector<DPackage*>& ToSave) -> bool
 	{
-		const bool SoftOnly = std::ranges::all_of(Mappings, &FAssetRenameData::bOnlyFixSoftReferences);
-		std::unordered_set<DPackage*> Indexed(ToSave.begin(), ToSave.end());
-		for (auto* Package : FEditorFileUtils::GetDirtyPackages(true, true))
-			if (!Package->IsPlayInEditor() && Package->IsFullyLoaded() && !Indexed.contains(Package))
-			{
-				ToSave.push_back(Package);
-				KeepPackage(Package, Owners);
-			}
-
 		bool Ready = true;
+		const bool SoftOnly = std::ranges::all_of(Mappings, &FAssetRenameData::bOnlyFixSoftReferences);
+		std::unordered_set<DPackage*> Indexed;
+		for (const auto& Packages : Candidates)
+			for (auto* Package : Packages)
+			{
+				if (!Package) Ready = false;
+				else if (Indexed.insert(Package).second) ToSave.push_back(Package);
+			}
+		for (auto* Package : Dirty)
+			if (!Indexed.contains(Package)) ToSave.push_back(Package);
+
 		std::erase_if(ToSave, [&](DPackage* Package) {
 			FRedirectArchive Archive(Package, Mappings);
 			for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::LiveOnly))
@@ -292,6 +290,23 @@ namespace Durin
 			if (!Archive.bMatched)
 			{
 				if (SoftOnly || !Indexed.contains(Package)) return true;
+				// A package edge can refer only to a sibling. Dirty or migrated values may
+				// differ from disk even when the archive found nothing to replace.
+				const auto* Source = Snapshot.Catalog.FindExact(Package->GetPackagePathIdentity());
+				if (Source && !Package->IsDirty() && !Package->IsCanonicalResaveRecommended())
+				{
+					bool OnlySiblings = false;
+					for (const auto& Mapping : Mappings)
+					{
+						const auto& Path = Mapping.OldObjectPath.GetPackagePath();
+						const bool Hard = std::ranges::contains(Source->Dependencies, Path);
+						if (!Hard && !std::ranges::contains(Source->SoftDependencies, Path)) continue;
+						const auto* Target = Snapshot.Catalog.FindExact(Path);
+						OnlySiblings = !Hard && Target && Target->TopLevelAssets.size() > 1;
+						if (!OnlySiblings) break;
+					}
+					if (OnlySiblings) return true;
+				}
 				if (CanEdit(Package)) return false;
 			}
 			if (Archive.bMatched || std::ranges::any_of(Mappings, [&](const auto& Mapping) {
@@ -321,149 +336,61 @@ namespace Durin
 		return Result == FEditorFileUtils::PR_Success;
 	}
 
-	static auto PerformAssetRename(FAssetRenameData& Data, std::vector<FStrongObjectPtr>& RequestOwners,
-		FAssetRegistrySnapshot& Snapshot, std::vector<FAssetRenameData>& Completed) -> bool
+	static auto SaveRenamed(std::span<DObject* const> Assets, std::vector<DPackage*> Referencers = {},
+		std::span<const FAssetRenameData> Mappings = {}) -> bool
 	{
-		DObject* Object = Data.Asset.Get();
-		if (!Data.NewObjectPath.IsValid())
+		std::unordered_set<DPackage*> Saved, Uncommitted;
+		bool Success = true;
+		for (auto* Asset : Assets)
 		{
-			std::string Directory = Data.NewPackagePath;
-			if (!Directory.ends_with('/')) Directory += '/';
-			if (!FSoftObjectPath::TryCreate(Directory + Data.NewName + "." + Data.NewName, Data.NewObjectPath)) return Reject("The new asset identity is invalid.");
-		}
-		if (!Data.OldObjectPath.IsValid()) return Reject("Rename requires a live object or an explicit old object path.");
-		if (Data.NewPackagePath.empty()) { const auto Text = Data.NewObjectPath.GetPackagePath().ToString(); Data.NewPackagePath = Text.substr(0, Text.find_last_of('/')); }
-		if (Data.NewName.empty()) Data.NewName = Data.NewObjectPath.GetAssetPath().GetAssetName();
-		if (Snapshot.Revision != GetAssetCatalogRevision()) Snapshot = CaptureAssetRegistrySnapshot();
-		if (!Snapshot.References.IsComplete()) return Reject("Rename requires complete reference indexing.");
-		const auto OldPackagePath = Data.OldObjectPath.GetPackagePath();
-		const auto NewPackagePath = Data.NewObjectPath.GetPackagePath();
-		const bool CaseOnly = Data.OldObjectPath == Data.NewObjectPath;
-		DPackage* SourcePackage = Object ? Object->GetPackage() : nullptr;
-		DPackage* DestinationPackage = nullptr;
-		FAssetDestinationValidation SourceDestination, Destination;
-		std::optional<FXxHash128> SourceFingerprint;
-		if (!Data.bOnlyFixSoftReferences)
-		{
-			if (!Data.OldObjectPath.IsTopLevelAsset() || !Data.NewObjectPath.IsTopLevelAsset())
-				return Reject("Physical rename requires top-level assets.");
-			if (!Object)
+			auto* Package = Asset->GetPackage();
+			if (!Saved.insert(Package).second) continue;
+			if (Package->IsDirty() || Package->IsNewlyCreated())
 			{
-				std::optional<UnifiedError::FError> Error;
-				Object = LoadObject(Data.OldObjectPath, nullptr, nullptr, &Error);
-				if (!Object) return Reject(Error ? Error->ToString() : "The rename source is unavailable.");
-				RequestOwners.emplace_back(Object);
-				Data.Asset = TWeakObjectPtr<DObject>(Object);
-				SourcePackage = Object->GetPackage();
+				const auto Result = SavePackageDetailed(Package);
+				if (!Result)
+				{
+					FFeedbackContext::Get().Error(Package->GetPackagePath() + ": " + Result.Error->ToString());
+					if (!IsPackageSaveCommitted(Result)) Uncommitted.insert(Package);
+					Success = false;
+				}
 			}
-			if (!SourcePackage || Cast<DAssetRedirector>(Object)) return Reject("Rename requires a packaged asset.");
-			if (Object->GetObjectPath() == Data.NewObjectPath.ToString())
-			{
-				SaveRenamed(Object);
-				return true;
-			}
-			if (Object->GetObjectPath() != Data.OldObjectPath.ToString()) return Reject("The rename source identity changed.");
-			if (SourcePackage->FindTopLevelAsset(Object->GetFName()) != Object) return Reject("Rename requires a registered top-level object.");
-
-			SourceDestination = InspectAssetDestination(OldPackagePath.GetView());
-			Destination = InspectAssetDestination(NewPackagePath.GetView());
-			if (!SourceDestination.bMountedDestination || !SourceDestination.bContentWritable
-				|| !Destination.bMountedDestination || !Destination.bContentWritable)
-				return Reject("Rename requires writable mounted source and destination packages.");
-			if (!SourcePackage->IsNewlyCreated())
-			{
-				const auto Fingerprint = FFileHelper::HashFileXx128(SourceDestination.PhysicalPath);
-				if (!Fingerprint) return Reject(Fingerprint.error().GetMessage());
-				const auto Base = SourcePackage->GetDiskImageDigest();
-				if (Base != FXxHash128{} && Base != *Fingerprint) return Reject("The saved source changed outside the loaded package; reload it before renaming.");
-				SourceFingerprint = *Fingerprint;
-			}
-			std::error_code Error;
-			if (NewPackagePath != OldPackagePath && (FindResidentPackage(NewPackagePath) || FindPackageExact(NewPackagePath)
-				|| std::filesystem::exists(Destination.PhysicalPath, Error) || Error))
-				return Reject("The rename destination package is occupied.");
-		}
-		if (SourcePackage && (Object->IsTemplateObject() || Object->HasAnyObjectFlags(EObjectFlags::Transient)
-			|| SourcePackage->IsGraphPrivate() || SourcePackage->IsPlayInEditor()
-			|| !SourcePackage->IsFullyLoaded() || IsPackageLoading(OldPackagePath)))
-			return Reject("Rename requires a published fully loaded source.");
-		const bool bWasDirty = SourcePackage && SourcePackage->IsDirty();
-		std::vector<FStrongObjectPtr> Owners;
-		if (SourcePackage) KeepPackage(SourcePackage, Owners);
-		const std::span<const FAssetRenameData> Mappings{&Data, 1};
-		// Load while the old identity still resolves. Hard pointers survive the move.
-		std::vector<DPackage*> ToSave;
-		bool Ready = LoadReferencingPackages(Mappings, Snapshot.References, ToSave, Owners);
-		if (SourcePackage && (Object->GetPackage() != SourcePackage || SourcePackage->IsDirty() != bWasDirty)) return Reject("The source changed while rename was preparing.");
-		if (Data.bOnlyFixSoftReferences)
-		{
-			Ready &= RepairReferences(Mappings, Snapshot, ToSave, Owners);
-			if (Ready) Completed.push_back(Data);
-			SaveReferencingPackages(ToSave, Mappings);
-			return Ready;
+			if (IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity())) Success = false;
 		}
 
-		FProjectReferences Settings;
-		if (auto Read = Settings.Read(); !Read) return Reject(Read.error().ToString());
-		const bool ProjectReference = Settings.DefaultData == Data.OldObjectPath
-			|| Settings.DefaultLevel == OldPackagePath || Settings.StartupMap == OldPackagePath;
-		const bool CreateRedirector = !CaseOnly && (!SourcePackage->IsNewlyCreated()
-			|| !Snapshot.References.FindReferencers(OldPackagePath).empty() || ProjectReference);
+		// An old package may hold several aliases. Never publish it before all their targets exist.
+		if (!Assets.empty())
 		{
-			if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Reject(Guard.error().ToString());
-			const auto CurrentSource = InspectAssetDestination(OldPackagePath.GetView()), CurrentTarget = InspectAssetDestination(NewPackagePath.GetView());
-			if (!CurrentSource.bContentWritable || !CurrentTarget.bContentWritable || CurrentSource.PhysicalPath != SourceDestination.PhysicalPath || CurrentTarget.PhysicalPath != Destination.PhysicalPath)
-				return Reject("A source or destination mount changed while rename was preparing.");
-			if (SourceFingerprint)
+			std::vector<FStrongObjectPtr> Owners;
+			std::vector<DPackage*> Aliases;
+			std::unordered_set<DObject*> Targets(Assets.begin(), Assets.end());
+			for (auto* Alias : GDObjectArray.GetObjectsOfClass<DAssetRedirector>(EObjectQueryScope::LiveOnly))
 			{
-				const auto Current = FFileHelper::HashFileXx128(SourceDestination.PhysicalPath);
-				if (!Current) return Reject(Current.error().GetMessage());
-				if (*Current != *SourceFingerprint) return Reject("The source file changed while rename was preparing.");
+				auto* Package = Alias->GetPackage();
+				if (!Targets.contains(Alias->GetDestinationObject()) || !Package->IsDirty() || !Saved.insert(Package).second) continue;
+				if (std::ranges::any_of(Package->GetTopLevelAssets(), [&](auto* Export) {
+					auto* Redirector = Cast<DAssetRedirector>(Export);
+					auto* Destination = Redirector ? Redirector->GetDestinationObject() : nullptr;
+					if (!Destination) return false;
+					auto* Target = Destination->GetPackage();
+					// A retry may select only the sibling whose destination already saved.
+					return Target && Target != Package && (Uncommitted.contains(Target) || !Target->HasDiskExport(Destination));
+				}))
+				{
+					FFeedbackContext::Get().Warning(Package->GetPackagePath() + ": Deferred redirectors until their destinations are saved.");
+					Success = false;
+					continue;
+				}
+				Aliases.push_back(Package);
+				KeepPackage(Package, Owners);
 			}
+			if (!DEditorLoadingAndSavingUtils::SavePackages(Aliases, false)) Success = false;
 		}
-		if (CaseOnly || (!CreateRedirector && SourcePackage->GetTopLevelAssets().size() == 1))
-		{
-			if (SourcePackage->GetTopLevelAssets().size() != 1 && OldPackagePath.ToString() != NewPackagePath.ToString()) return Reject("A package spelling change cannot silently rename sibling assets.");
-			if (!SourcePackage->RelocateAssetPackage(NewPackagePath)) return Reject("The package identity could not be updated.");
-			DestinationPackage = SourcePackage;
-		}
-		else if (NewPackagePath == OldPackagePath) DestinationPackage = SourcePackage;
-		else if (!FindPackage(NewPackagePath.GetView())) DestinationPackage = CreatePackage(NewPackagePath);
-		else return Reject("The rename destination package is occupied.");
-		if (!DestinationPackage) return Reject("The destination package could not be created.");
-		KeepPackage(DestinationPackage, Owners);
-		const auto PreviousName = Object->GetFName();
-		if (!Object->Rename(FName(Data.NewObjectPath.GetAssetPath().GetAssetName()), DestinationPackage)) return Reject("The object identity could not be updated.");
-		Object->SetFlags(EObjectFlags::Public | EObjectFlags::Standalone);
-		Ready &= RepairReferences(Mappings, Snapshot, ToSave, Owners);
-		// A new, unsaved asset may have only live referencers. Decide after the single repair pass.
-		if (CreateRedirector || (!CaseOnly && (!ToSave.empty() || !Ready)))
-		{
-			auto* AliasPackage = SourcePackage->GetPackagePathIdentity() == OldPackagePath ? SourcePackage : CreatePackage(OldPackagePath);
-			if (!AliasPackage) return Reject("The old identity package could not be created.");
-			auto* Alias = NewObject<DAssetRedirector>(AliasPackage, PreviousName, EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional);
-			if (!Alias) return Reject("The old identity redirector could not be created.");
-			Alias->SetDestinationObject(Object);
-			Owners.emplace_back(Alias);
-		}
-		PublishAssetRenamed(*Object, Data.OldObjectPath);
-		Completed.push_back(Data);
-
-		// Identity is committed. Persistence failures are reported separately and can be retried.
-		if (!SaveRenamed(Object)) return true;
-		std::erase_if(ToSave, [&](auto* Package) { return Package == SourcePackage || Package == Object->GetPackage(); });
-		if (SaveReferencingPackages(ToSave, Mappings) && Ready && CreateRedirector && ProjectReference)
-		{
-			const bool WholePackage = std::ranges::all_of(SourcePackage->GetTopLevelAssets(), [&](auto* Export) {
-				auto* Redirector = Cast<DAssetRedirector>(Export);
-				return Redirector && Redirector->GetDestinationObject() && Redirector->GetDestinationObject()->GetPackage() == Object->GetPackage();
-			});
-			const auto Failure = WholePackage
-				? Settings.Fixup(std::span{&OldPackagePath, 1})
-				: Settings.Fixup({}, Data.OldObjectPath.GetAssetPath());
-			if (Failure) Reject(Failure->ToString());
-		}
-		return true;
+		// Repaired paths point directly at the destinations, independent of old alias writes.
+		if (!Uncommitted.empty()) return false;
+		std::erase_if(Referencers, [&](auto* Package) { return Saved.contains(Package); });
+		if (!Referencers.empty()) Success &= SaveReferencingPackages(Referencers, Mappings);
+		return Success;
 	}
 
 	auto AssetToolsPrivate::FAssetRenameManager::RenameAssets(std::span<const FAssetRenameData> Input) -> bool
@@ -471,7 +398,6 @@ namespace Durin
 		check(IsInGameThread());
 		if (bRenaming || bFixing) return Reject("An asset identity operation is already running.");
 		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Reject(Guard.error().ToString());
-		auto Snapshot = CaptureAssetRegistrySnapshot();
 		TGuardValue Guard(bRenaming, true);
 		std::vector<FAssetRenameData> Items(Input.begin(), Input.end());
 		std::vector<FStrongObjectPtr> Owners;
@@ -483,7 +409,206 @@ namespace Durin
 		}
 		bool Success = true;
 		std::vector<FAssetRenameData> Completed;
-		for (auto& Item : Items) Success &= PerformAssetRename(Item, Owners, Snapshot, Completed);
+		std::vector<DObject*> Destinations;
+		std::vector<DPackage*> Referencers;
+		std::unordered_set<DPackage*> Queued;
+		std::optional<FProjectReferences> Settings;
+		std::vector<FPackagePath> ProjectPackages;
+		FTopLevelAssetPath SelectedData;
+		std::unordered_map<std::string, std::filesystem::path> MountedPaths;
+		std::unordered_map<DPackage*, FXxHash128> Fingerprints;
+		std::unordered_map<DPackage*, bool> WasDirty;
+		std::vector<FAssetRenameData> Prepared;
+		Prepared.reserve(Items.size());
+		auto Prepare = [&](FAssetRenameData& Data) -> bool
+		{
+			DObject* Object = Data.Asset.Get();
+			if (!Data.NewObjectPath.IsValid())
+			{
+				std::string Directory = Data.NewPackagePath;
+				if (!Directory.ends_with('/')) Directory += '/';
+				if (!FSoftObjectPath::TryCreate(Directory + Data.NewName + "." + Data.NewName, Data.NewObjectPath)) return Reject("The new asset identity is invalid.");
+			}
+			if (!Data.OldObjectPath.IsValid()) return Reject("Rename requires a live object or an explicit old object path.");
+			if (Data.NewPackagePath.empty()) { const auto Text = Data.NewObjectPath.GetPackagePath().ToString(); Data.NewPackagePath = Text.substr(0, Text.find_last_of('/')); }
+			if (Data.NewName.empty()) Data.NewName = Data.NewObjectPath.GetAssetPath().GetAssetName();
+			const auto OldPackagePath = Data.OldObjectPath.GetPackagePath();
+			const auto NewPackagePath = Data.NewObjectPath.GetPackagePath();
+			DPackage* SourcePackage = Object ? Object->GetPackage() : nullptr;
+			if (!Data.bOnlyFixSoftReferences)
+			{
+				if (!Data.OldObjectPath.IsTopLevelAsset() || !Data.NewObjectPath.IsTopLevelAsset())
+					return Reject("Physical rename requires top-level assets.");
+				if (!Object)
+				{
+					std::optional<UnifiedError::FError> Error;
+					Object = LoadObject(Data.OldObjectPath, nullptr, nullptr, &Error);
+					if (!Object) return Reject(Error ? Error->ToString() : "The rename source is unavailable.");
+					Owners.emplace_back(Object);
+					Data.Asset = TWeakObjectPtr<DObject>(Object);
+					SourcePackage = Object->GetPackage();
+				}
+				if (!SourcePackage || Cast<DAssetRedirector>(Object)) return Reject("Rename requires a packaged asset.");
+				if (Object->GetObjectPath() == Data.NewObjectPath.ToString())
+				{
+					Destinations.push_back(Object);
+					return true;
+				}
+				if (Object->GetObjectPath() != Data.OldObjectPath.ToString()) return Reject("The rename source identity changed.");
+				if (SourcePackage->FindTopLevelAsset(Object->GetFName()) != Object) return Reject("Rename requires a registered top-level object.");
+
+				const auto SourceDestination = InspectAssetDestination(OldPackagePath.GetView());
+				const auto Destination = InspectAssetDestination(NewPackagePath.GetView());
+				if (!SourceDestination.bMountedDestination || !SourceDestination.bContentWritable
+					|| !Destination.bMountedDestination || !Destination.bContentWritable)
+					return Reject("Rename requires writable mounted source and destination packages.");
+				MountedPaths.try_emplace(OldPackagePath.ToString(), SourceDestination.PhysicalPath);
+				MountedPaths.try_emplace(NewPackagePath.ToString(), Destination.PhysicalPath);
+				if (!SourcePackage->IsNewlyCreated() && !Fingerprints.contains(SourcePackage))
+				{
+					const auto Fingerprint = FFileHelper::HashFileXx128(SourceDestination.PhysicalPath);
+					if (!Fingerprint) return Reject(Fingerprint.error().GetMessage());
+					const auto Base = SourcePackage->GetDiskImageDigest();
+					if (Base != FXxHash128{} && Base != *Fingerprint) return Reject("The saved source changed outside the loaded package; reload it before renaming.");
+					Fingerprints.emplace(SourcePackage, *Fingerprint);
+				}
+				std::error_code Error;
+				if (NewPackagePath != OldPackagePath && (FindResidentPackage(NewPackagePath) || FindPackageExact(NewPackagePath)
+					|| std::filesystem::exists(Destination.PhysicalPath, Error) || Error))
+					return Reject("The rename destination package is occupied.");
+			}
+			if (SourcePackage && (Object->IsTemplateObject() || Object->HasAnyObjectFlags(EObjectFlags::Transient)
+				|| SourcePackage->IsGraphPrivate() || SourcePackage->IsPlayInEditor()
+				|| !SourcePackage->IsFullyLoaded() || IsPackageLoading(OldPackagePath)))
+				return Reject("Rename requires a published fully loaded source.");
+			if (SourcePackage && WasDirty.emplace(SourcePackage, SourcePackage->IsDirty()).second)
+				KeepPackage(SourcePackage, Owners);
+			Prepared.push_back(std::move(Data));
+			return true;
+		};
+		for (auto& Item : Items) Success &= Prepare(Item);
+
+		// Load the union while every old identity still resolves. Keep the index stable for this pass.
+		const auto Snapshot = CaptureAssetRegistrySnapshot();
+		if (!Snapshot.References.IsComplete()) return Reject("Rename requires complete reference indexing.");
+		const auto Candidates = LoadReferencingPackages(Prepared, Snapshot, Owners);
+		auto Dirty = Prepared.empty() ? std::vector<DPackage*>{} : CollectDirtyPackages(Owners);
+		std::erase_if(WasDirty, [](const auto& Entry) { return Entry.first->IsDirty() != Entry.second; });
+
+		auto PerformAssetRename = [&](size_t Index) -> bool
+		{
+			auto& Data = Prepared[Index];
+			auto* Object = Data.Asset.Get();
+			if (Object && !WasDirty.contains(Object->GetPackage())) return Reject("The source changed while rename was preparing.");
+			std::vector<DPackage*> ToSave;
+			auto Repair = [&] {
+				const bool Ready = RepairReferences(std::span{&Data, 1}, Snapshot, std::span{&Candidates[Index], 1}, Dirty, ToSave);
+				for (auto* Package : ToSave)
+				{
+					if (Queued.insert(Package).second) Referencers.push_back(Package);
+					// A later mapping can match a path written by this repair.
+					if (Package->IsDirty() && !std::ranges::contains(Dirty, Package)) Dirty.push_back(Package);
+				}
+				return Ready;
+			};
+			if (Data.bOnlyFixSoftReferences)
+			{
+				const bool Ready = Repair();
+				if (Ready) Completed.push_back(Data);
+				return Ready;
+			}
+
+			if (!Object || Object->GetObjectPath() != Data.OldObjectPath.ToString()) return Reject("The rename source identity changed.");
+			auto* SourcePackage = Object->GetPackage();
+			const auto OldPackagePath = Data.OldObjectPath.GetPackagePath();
+			const auto NewPackagePath = Data.NewObjectPath.GetPackagePath();
+			const bool CaseOnly = Data.OldObjectPath == Data.NewObjectPath;
+			DPackage* DestinationPackage = nullptr;
+			if (!Settings)
+			{
+				Settings.emplace();
+				if (auto Read = Settings->Read(); !Read)
+				{
+					Settings.reset();
+					return Reject(Read.error().ToString());
+				}
+			}
+			const bool ProjectReference = Settings->DefaultData == Data.OldObjectPath
+				|| Settings->DefaultLevel == OldPackagePath || Settings->StartupMap == OldPackagePath;
+			const bool CreateRedirector = !CaseOnly && (!SourcePackage->IsNewlyCreated()
+				|| !Snapshot.References.FindReferencers(OldPackagePath).empty() || ProjectReference);
+			{
+				if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Reject(Guard.error().ToString());
+				const auto CurrentSource = InspectAssetDestination(OldPackagePath.GetView()), CurrentTarget = InspectAssetDestination(NewPackagePath.GetView());
+				if (!CurrentSource.bContentWritable || !CurrentTarget.bContentWritable || CurrentSource.PhysicalPath != MountedPaths.at(OldPackagePath.ToString())
+					|| CurrentTarget.PhysicalPath != MountedPaths.at(NewPackagePath.ToString()))
+					return Reject("A source or destination mount changed while rename was preparing.");
+				std::error_code Error;
+				if (NewPackagePath != OldPackagePath && (CurrentTarget.bRegistryAssetExists
+					|| std::filesystem::exists(CurrentTarget.PhysicalPath, Error) || Error))
+					return Reject("The rename destination package is occupied.");
+				if (const auto It = Fingerprints.find(SourcePackage); It != Fingerprints.end())
+				{
+					const auto Current = FFileHelper::HashFileXx128(CurrentSource.PhysicalPath);
+					if (!Current) return Reject(Current.error().GetMessage());
+					if (*Current != It->second) return Reject("The source file changed while rename was preparing.");
+				}
+			}
+			if (CaseOnly || (!CreateRedirector && SourcePackage->GetTopLevelAssets().size() == 1))
+			{
+				if (SourcePackage->GetTopLevelAssets().size() != 1 && OldPackagePath.ToString() != NewPackagePath.ToString()) return Reject("A package spelling change cannot silently rename sibling assets.");
+				if (!SourcePackage->RelocateAssetPackage(NewPackagePath)) return Reject("The package identity could not be updated.");
+				DestinationPackage = SourcePackage;
+			}
+			else if (NewPackagePath == OldPackagePath) DestinationPackage = SourcePackage;
+			else if (!FindPackage(NewPackagePath.GetView()))
+			{
+				DestinationPackage = CreatePackage(NewPackagePath);
+				if (DestinationPackage) DestinationPackage->MarkAsNewlyCreated();
+			}
+			else return Reject("The rename destination package is occupied.");
+			if (!DestinationPackage) return Reject("The destination package could not be created.");
+			KeepPackage(DestinationPackage, Owners);
+			const auto PreviousName = Object->GetFName();
+			if (!Object->Rename(FName(Data.NewObjectPath.GetAssetPath().GetAssetName()), DestinationPackage)) return Reject("The object identity could not be updated.");
+			Object->SetFlags(EObjectFlags::Public | EObjectFlags::Standalone);
+			// The index still names the old package if a later item is referenced by this asset.
+			const auto* Source = Snapshot.Catalog.FindExact(OldPackagePath);
+			if ((!Source || !Source->SoftDependencies.empty() || std::ranges::contains(Dirty, SourcePackage))
+				&& !std::ranges::contains(Dirty, DestinationPackage)) Dirty.push_back(DestinationPackage);
+			const bool Ready = Repair();
+			// A new, unsaved asset may have only live referencers. Decide after the single repair pass.
+			if (CreateRedirector || (!CaseOnly && (!ToSave.empty() || !Ready)))
+			{
+				auto* AliasPackage = SourcePackage->GetPackagePathIdentity() == OldPackagePath ? SourcePackage : CreatePackage(OldPackagePath);
+				if (!AliasPackage) return Reject("The old identity package could not be created.");
+				auto* Alias = NewObject<DAssetRedirector>(AliasPackage, PreviousName, EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional);
+				if (!Alias) return Reject("The old identity redirector could not be created.");
+				Alias->SetDestinationObject(Object);
+				Owners.emplace_back(Alias);
+			}
+			PublishAssetRenamed(*Object, Data.OldObjectPath);
+			Completed.push_back(Data);
+
+			Destinations.push_back(Object);
+			if (Ready && CreateRedirector && ProjectReference)
+			{
+				if (Settings->DefaultData == Data.OldObjectPath) SelectedData = Data.OldObjectPath.GetAssetPath();
+				if (Settings->DefaultLevel == OldPackagePath || Settings->StartupMap == OldPackagePath)
+				{
+					if (std::ranges::all_of(SourcePackage->GetTopLevelAssets(), [&](auto* Export) {
+						auto* Redirector = Cast<DAssetRedirector>(Export);
+						return Redirector && Redirector->GetDestinationObject() && Redirector->GetDestinationObject()->GetPackage() == Object->GetPackage();
+					})) ProjectPackages.push_back(OldPackagePath);
+				}
+			}
+			return true;
+		};
+		for (size_t Index = 0; Index < Prepared.size(); ++Index) Success &= PerformAssetRename(Index);
+
+		// Live identities are committed. Persistence failures can be retried without replaying events.
+		if (SaveRenamed(Destinations, std::move(Referencers), Completed) && (!ProjectPackages.empty() || SelectedData.IsValid()))
+			if (auto Failure = Settings->Fixup(ProjectPackages, SelectedData)) Reject(Failure->ToString());
 		if (!Completed.empty()) PostRename.Broadcast(Completed);
 		return Success;
 	}
@@ -548,7 +673,7 @@ namespace Durin
 			if (!FSoftObjectPath::TryCreate(Alias->GetObjectPath(), Old)) { Reject("Invalid redirector path."); return; }
 			for (auto* Export : Package->GetTopLevelAssets())
 				if (std::ranges::none_of(Selection, [&](const auto& Selected) { return Selected.Get() == Export; })) SiblingOwners.emplace_back(Export);
-			if (!SaveRenamed(Destination)) return;
+			if (!SaveRenamed(std::span{&Destination, 1})) return;
 			const auto Resolved = ResolveAssetObjectPathForOperation(Old);
 			if (!Resolved || !Resolved.FinalPath.IsTopLevelAsset() || Resolved.FinalPath == Old)
 			{ Reject("Cannot resolve redirector " + Old.ToString()); return; }
@@ -590,9 +715,9 @@ namespace Durin
 		{
 			std::vector<FStrongObjectPtr> Owners;
 			std::vector<DPackage*> ToSave;
-			bool Ready = LoadReferencingPackages(Repairs, Snapshot.References, ToSave, Owners);
+			const auto Candidates = LoadReferencingPackages(Repairs, Snapshot, Owners);
 			if (auto Read = Settings.Read(); !Read) { Reject(Read.error().ToString()); return; }
-			Ready &= RepairReferences(Repairs, Snapshot, ToSave, Owners);
+			const bool Ready = RepairReferences(Repairs, Snapshot, Candidates, CollectDirtyPackages(Owners), ToSave);
 			if (!SaveReferencingPackages(ToSave, Repairs) || !Ready) return;
 			// Publication clears each saved fence. A catalog callback can fence a package again.
 			for (const auto& Path : CaptureAssetRegistryProjectionFences())

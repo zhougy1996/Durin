@@ -1297,6 +1297,45 @@ TEST(DAssetRenameTests, ExplicitObjectIdentityAndCaseOnlyChangesPreserveLiveOwne
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Object->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
+TEST(DAssetRenameTests, BatchPersistsSharedReferencerOnceAfterBothMoves)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* First = IAssetTools::Get().CreateAsset("RenameBatchFirst", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	auto* Second = IAssetTools::Get().CreateAsset("BatchSecond", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	auto* Ref = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset("BatchOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_TRUE(First && Second && Ref);
+	FSoftObjectPath Old, Owner;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Second->GetObjectPath(), Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Ref->GetObjectPath(), Owner));
+	Ref->Hard = First;
+	Ref->Soft = Old;
+	ASSERT_TRUE(SavePackage(First->GetPackage()));
+	ASSERT_TRUE(SavePackage(Second->GetPackage()));
+	ASSERT_TRUE(SavePackage(Ref->GetPackage()));
+	const std::array Renames{
+		FAssetRenameData{TWeakObjectPtr<DObject>(First), "/AssetToolsTests", "BatchFirstMoved"},
+		FAssetRenameData{TWeakObjectPtr<DObject>(Second), "/AssetToolsTests", "BatchSecondMoved"}};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Ref->GetPackage());
+	Testing::FScopedPackageNotificationCount FirstAlias(OnPackageSaved(), First->GetPackage());
+	const auto Handle = OnAssetRenamed().AddLambda([&](const FAssetData&, const FSoftObjectPath&) {
+		EXPECT_EQ(FirstAlias.Count, 0);
+		EXPECT_EQ(Saved.Count, 0);
+	});
+	const bool Renamed = IAssetTools::Get().RenameAssets(Renames);
+	OnAssetRenamed().Remove(Handle);
+	ASSERT_TRUE(Renamed);
+	EXPECT_EQ(FirstAlias.Count, 1);
+	EXPECT_EQ(Saved.Count, 1);
+	const auto NewPath = Second->GetObjectPath();
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Owner.GetPackagePath()));
+	auto* Reloaded = LoadObject<DAssetRenameReferencesForTest>(Owner);
+	ASSERT_NE(Reloaded, nullptr);
+	ASSERT_NE(Reloaded->Hard.Get(), nullptr);
+	EXPECT_EQ(Reloaded->Hard.Get()->GetName(), "BatchFirstMoved");
+	EXPECT_EQ(Reloaded->Soft.ToSoftObjectPath().ToString(), NewPath);
+}
+
 TEST(DAssetRenameTests, DestinationFailureDoesNotPreventLaterItemsAndRetryDoesNotRepeatIdentityEvents)
 {
 	using namespace Durin;
@@ -1383,6 +1422,244 @@ TEST(DAssetRenameTests, DirtyLoadedHardAndSoftReferencersRetainValuesAndSubobjec
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Alias, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ChildOwner.Reset();
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Object->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(DAssetRenameTests, FailedAliasSaveDoesNotBlockReferencesToCommittedDestination)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Target = IAssetTools::Get().CreateAsset("BlockedAlias", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	auto* Ref = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
+		"BlockedAliasOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_TRUE(Target && Ref);
+	auto* Source = Target->GetPackage();
+	FSoftObjectPath Old, Owner;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Ref->GetObjectPath(), Owner));
+	Ref->Soft = Old;
+	ASSERT_TRUE(SavePackage(Source));
+	ASSERT_TRUE(SavePackage(Ref->GetPackage()));
+	const FAssetRenameData Move{TWeakObjectPtr<DObject>(Target), "/AssetToolsTests", "CommittedAliasTarget"};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Ref->GetPackage());
+	{
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/BlockedAlias.dasset");
+		ASSERT_TRUE(Access);
+		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Move, 1}));
+		EXPECT_TRUE(Source->IsDirty());
+		EXPECT_FALSE(Target->GetPackage()->IsDirty());
+		EXPECT_EQ(Saved.Count, 1);
+	}
+	const auto New = Target->GetObjectPath();
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Move, 1}));
+	ASSERT_FALSE(Source->IsDirty());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Owner.GetPackagePath()));
+	auto* Reloaded = LoadObject<DAssetRenameReferencesForTest>(Owner);
+	ASSERT_NE(Reloaded, nullptr);
+	EXPECT_EQ(Reloaded->Soft.ToSoftObjectPath().ToString(), New);
+}
+
+TEST(DAssetRenameTests, LaterSoftRepairSeesPathsWrittenByEarlierItem)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Ref = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
+		"ChainedRepairOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_NE(Ref, nullptr);
+	FSoftObjectPath Old, Intermediate, Final;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/ChainStart.ChainStart", Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/ChainMiddle.ChainMiddle", Intermediate));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/ChainEnd.ChainEnd", Final));
+	Ref->Soft = Old;
+	ASSERT_TRUE(SavePackage(Ref->GetPackage()));
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Ref->GetPackage());
+	const std::array Batch{FAssetRenameData{Old, Intermediate, true}, FAssetRenameData{Intermediate, Final, true}};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(Batch));
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath(), Final);
+	EXPECT_EQ(Saved.Count, 1);
+}
+
+TEST(DAssetRenameTests, EarlierMoveRemainsAReferencerAtItsNewLocation)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Target = IAssetTools::Get().CreateAsset("LaterTarget", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	auto* Ref = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
+		"EarlierOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_TRUE(Target && Ref);
+	FSoftObjectPath Old;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Old));
+	Ref->Soft = Old;
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	ASSERT_TRUE(SavePackage(Ref->GetPackage()));
+	const std::array Batch{
+		FAssetRenameData{TWeakObjectPtr<DObject>(Ref), "/AssetToolsTests", "EarlierOwnerMoved"},
+		FAssetRenameData{TWeakObjectPtr<DObject>(Target), "/AssetToolsTests", "LaterTargetMoved"}};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(Batch));
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath().ToString(), Target->GetObjectPath());
+	EXPECT_FALSE(Ref->GetPackage()->IsDirty());
+}
+
+TEST(DAssetRenameTests, MixedBatchLoadsSharedMapBeforeFirstMoveAndRepairsBothPaths)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Target = IAssetTools::Get().CreateAsset("SharedMapTarget", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	ASSERT_NE(Target, nullptr);
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	FSoftObjectPath Old, New, Former;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/NewMapTarget.NewMapTarget", New));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/FormerMapTarget.FormerMapTarget", Former));
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/BatchRepairMap", Path));
+	DAssetRenameReferencesForTest* First = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, First));
+	auto* Package = First->GetPackage();
+	ASSERT_NE(NewObject<DWorld>(Package, "World", EObjectFlags::Public), nullptr);
+	auto* Second = NewObject<DAssetRenameReferencesForTest>(Package, "Other", EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_NE(Second, nullptr);
+	First->Soft = Old;
+	Second->Soft = Former;
+	ASSERT_TRUE(SavePackage(Package));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const std::array Batch{FAssetRenameData{Old, New}, FAssetRenameData{Former, New, true}};
+	bool LoadedAtMove = false;
+	const auto Handle = OnAssetRenamed().AddLambda([&](const FAssetData&, const FSoftObjectPath&) {
+		LoadedAtMove = FindResidentPackage(Path) != nullptr;
+	});
+	const bool Moved = IAssetTools::Get().RenameAssets(Batch);
+	OnAssetRenamed().Remove(Handle);
+	ASSERT_TRUE(Moved);
+	EXPECT_TRUE(LoadedAtMove);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	First = LoadObject<DAssetRenameReferencesForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(First, nullptr);
+	Second = Cast<DAssetRenameReferencesForTest>(First->GetPackage()->FindTopLevelAsset(FName("Other")));
+	ASSERT_NE(Second, nullptr);
+	EXPECT_EQ(First->Soft.ToSoftObjectPath(), New);
+	EXPECT_EQ(Second->Soft.ToSoftObjectPath(), New);
+}
+
+TEST(DAssetRenameTests, RenameDefersUnloadedMapUntilFixupAndRepairsOtherPackages)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Target = IAssetTools::Get().CreateAsset("MapMesh", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	ASSERT_NE(Target, nullptr);
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	FSoftObjectPath Old, New;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/MovedMapMesh.MovedMapMesh", New));
+
+	FPackagePath MapPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/DeferredMap", MapPath));
+	DWorld* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MapPath, World));
+	auto* Ref = NewObject<DAssetRenameReferencesForTest>(World->GetPackage(), "Refs", EObjectFlags::Public);
+	ASSERT_NE(Ref, nullptr);
+	Ref->Hard = Target;
+	Ref->Soft = Old;
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	const auto File = FindPackageExact(MapPath)->PhysicalPath;
+	const auto Before = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(Before);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MapPath));
+
+	auto* Other = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
+		"OtherMapMeshOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_NE(Other, nullptr);
+	Other->Soft = Old;
+	ASSERT_TRUE(SavePackage(Other->GetPackage()));
+	const FAssetRenameData Rename{Old, New};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+	EXPECT_EQ(FindResidentPackage(MapPath), nullptr);
+	const auto After = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(After);
+	EXPECT_EQ(*After, *Before);
+	EXPECT_EQ(Other->Soft.ToSoftObjectPath(), New);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Other->GetPackage()->GetPackagePathIdentity()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Old.GetPackagePath()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(New.GetPackagePath()));
+
+	auto* Map = LoadPackage(MapPath);
+	ASSERT_NE(Map, nullptr);
+	Ref = Cast<DAssetRenameReferencesForTest>(Map->FindTopLevelAsset(FName("Refs")));
+	ASSERT_NE(Ref, nullptr);
+	ASSERT_NE(Ref->Hard.Get(), nullptr);
+	EXPECT_EQ(Ref->Hard->GetObjectPath(), New.ToString());
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath(), Old);
+	EXPECT_EQ(Ref->Soft.LoadSynchronous(), Ref->Hard.Get());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MapPath));
+
+	auto* OldPackage = LoadPackage(Old.GetPackagePath());
+	ASSERT_NE(OldPackage, nullptr);
+	auto* Alias = Cast<DAssetRedirector>(OldPackage->FindTopLevelAsset(Old.GetAssetPath().GetAssetName()));
+	ASSERT_NE(Alias, nullptr);
+	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
+	EXPECT_FALSE(FindPackageExact(Old.GetPackagePath()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MapPath));
+	Map = LoadPackage(MapPath);
+	ASSERT_NE(Map, nullptr);
+	Ref = Cast<DAssetRenameReferencesForTest>(Map->FindTopLevelAsset(FName("Refs")));
+	ASSERT_NE(Ref, nullptr);
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath(), New);
+	ASSERT_NE(Ref->Hard.Get(), nullptr);
+	EXPECT_EQ(Ref->Hard->GetObjectPath(), New.ToString());
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(MapPath));
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(New.GetPackagePath()));
+}
+
+TEST(DAssetRenameTests, SoftOnlyAndCaseOnlyLoadMapsAndRenamePreservesDirtyMapEdits)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Target = IAssetTools::Get().CreateAsset("MapTarget", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	ASSERT_NE(Target, nullptr);
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	FSoftObjectPath Old, Original, Recased;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/FormerTarget.FormerTarget", Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Original));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/MapTarget.maptarget", Recased));
+
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/EditedMap", Path));
+	DAssetRenameReferencesForTest* Ref = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Ref));
+	ASSERT_NE(NewObject<DWorld>(Ref->GetPackage(), "World", EObjectFlags::Public), nullptr);
+	Ref->Soft = Old;
+	ASSERT_TRUE(SavePackage(Ref->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+
+	const auto RefPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	const FAssetRenameData Repair{Old, Original, true};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Repair, 1}));
+	ASSERT_NE(FindResidentPackage(Path), nullptr);
+	Ref = LoadObject<DAssetRenameReferencesForTest>(RefPath);
+	ASSERT_NE(Ref, nullptr);
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath(), Original);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+
+	const FAssetRenameData CaseRename{Original, Recased};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&CaseRename, 1}));
+	ASSERT_NE(FindResidentPackage(Path), nullptr);
+	Ref = LoadObject<DAssetRenameReferencesForTest>(RefPath);
+	ASSERT_NE(Ref, nullptr);
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath().ToString(), Recased.ToString());
+
+	Ref->Value = 42;
+	Ref->MarkPackageDirty();
+	FSoftObjectPath New;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/FinalTarget.FinalTarget", New));
+	const FAssetRenameData Rename{Recased, New};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Ref = LoadObject<DAssetRenameReferencesForTest>(RefPath);
+	ASSERT_NE(Ref, nullptr);
+	EXPECT_EQ(Ref->Soft.ToSoftObjectPath(), New);
+	EXPECT_EQ(Ref->Value, 42);
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path));
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Original.GetPackagePath()));
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(New.GetPackagePath()));
 }
 
 TEST(DAssetRenameTests, SoftOnlySubobjectRepairDoesNotMoveTheAsset)
@@ -1664,6 +1941,34 @@ TEST(DAssetRenameTests, DiagnosticReentryRejectsWithoutRecursiveFeedbackOrMutati
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Target->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
+TEST(DAssetRenameTests, SharedAliasPackageWaitsForBothDestinationsAcrossRetries)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* First = IAssetTools::Get().CreateAsset("RetryPair", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	ASSERT_NE(First, nullptr);
+	auto* Package = First->GetPackage();
+	auto* Second = NewObject<DMaterial>(Package, FName("Other"), EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_NE(Second, nullptr);
+	ASSERT_TRUE(SavePackage(Package));
+	const std::array Renames{FAssetRenameData{TWeakObjectPtr<DObject>(First), "/AssetToolsTests", "RetryPairFirst"},
+		FAssetRenameData{TWeakObjectPtr<DObject>(Second), "/AssetToolsTests", "RetryPairSecond"}};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
+	{
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/RetryPairSecond.dasset");
+		ASSERT_TRUE(Access);
+		EXPECT_TRUE(IAssetTools::Get().RenameAssets(Renames));
+		EXPECT_FALSE(First->GetPackage()->IsDirty());
+		EXPECT_TRUE(Second->GetPackage()->IsDirty());
+		EXPECT_EQ(Saved.Count, 0);
+		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Renames[0], 1}));
+		EXPECT_EQ(Saved.Count, 0);
+	}
+	EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Renames[1], 1}));
+	EXPECT_EQ(Saved.Count, 1);
+	EXPECT_FALSE(Package->IsDirty());
+}
+
 TEST(DAssetRenameTests, AliasOnlyPackagesWithDifferentTargetsFixSelectedExportsIndependently)
 {
 	using namespace Durin;
@@ -1675,7 +1980,9 @@ TEST(DAssetRenameTests, AliasOnlyPackagesWithDifferentTargetsFixSelectedExportsI
 	ASSERT_NE(Second, nullptr); ASSERT_TRUE(SavePackage(Package));
 	const std::array Renames{FAssetRenameData{TWeakObjectPtr<DObject>(First), "/AssetToolsTests", "AliasPairFirst"},
 		FAssetRenameData{TWeakObjectPtr<DObject>(Second), "/AssetToolsTests", "AliasPairSecond"}};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
 	ASSERT_TRUE(IAssetTools::Get().RenameAssets(Renames));
+	EXPECT_EQ(Saved.Count, 1);
 	auto* FirstAlias = Cast<DAssetRedirector>(Package->FindTopLevelAsset(FName("RenameAliasPair")));
 	auto* SecondAlias = Cast<DAssetRedirector>(Package->FindTopLevelAsset(FName("Second")));
 	ASSERT_TRUE(FirstAlias && SecondAlias);
@@ -1686,6 +1993,88 @@ TEST(DAssetRenameTests, AliasOnlyPackagesWithDifferentTargetsFixSelectedExportsI
 	EXPECT_FALSE(FindPackageExact(Old));
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(First->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Second->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(DAssetRenameTests, MixedTargetSkipsCleanSiblingOnlySavesDuringRenameAndFixup)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Target = IAssetTools::Get().CreateAsset("MixedSaveTarget", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	ASSERT_NE(Target, nullptr);
+	auto* Package = Target->GetPackage();
+	auto* Sibling = NewObject<DMaterial>(Package, "Sibling", EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_NE(Sibling, nullptr);
+	ASSERT_TRUE(SavePackage(Package));
+	FSoftObjectPath Old, Stable;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Sibling->GetObjectPath(), Stable));
+
+	auto* Class = DAssetRenameReferencesForTest::StaticClass();
+	auto* Clean = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset("SiblingOnly", "/AssetToolsTests", Class, nullptr));
+	auto* Mixed = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset("SiblingAndHard", "/AssetToolsTests", Class, nullptr));
+	auto* Dirty = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset("EditedSibling", "/AssetToolsTests", Class, nullptr));
+	ASSERT_TRUE(Clean && Mixed && Dirty);
+	Clean->Soft = Stable;
+	Mixed->Hard = Target;
+	Mixed->Soft = Stable;
+	Dirty->Soft = Old;
+	ASSERT_TRUE(SavePackage(Clean->GetPackage()));
+	ASSERT_TRUE(SavePackage(Mixed->GetPackage()));
+	ASSERT_TRUE(SavePackage(Dirty->GetPackage()));
+	Dirty->Soft = Stable;
+	Dirty->MarkPackageDirty();
+	Testing::FScopedPackageNotificationCount CleanSaves(OnPackageSaved(), Clean->GetPackage());
+	Testing::FScopedPackageNotificationCount MixedSaves(OnPackageSaved(), Mixed->GetPackage());
+	Testing::FScopedPackageNotificationCount EditedSaves(OnPackageSaved(), Dirty->GetPackage());
+	const FAssetRenameData Rename{TWeakObjectPtr<DObject>(Target), "/AssetToolsTests", "MixedSaveMoved"};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+	EXPECT_EQ(CleanSaves.Count, 0);
+	EXPECT_EQ(MixedSaves.Count, 1);
+	EXPECT_EQ(EditedSaves.Count, 1);
+	EXPECT_FALSE(Dirty->GetPackage()->IsDirty());
+
+	auto* Alias = Cast<DAssetRedirector>(Package->FindTopLevelAsset(Old.GetAssetPath().GetAssetName()));
+	ASSERT_NE(Alias, nullptr);
+	Dirty->GetPackage()->SetCanonicalResaveRecommended(true);
+	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
+	EXPECT_FALSE(Package->FindTopLevelAsset(Old.GetAssetPath().GetAssetName()));
+	EXPECT_EQ(CleanSaves.Count, 0);
+	EXPECT_EQ(MixedSaves.Count, 1);
+	EXPECT_EQ(EditedSaves.Count, 2);
+	EXPECT_EQ(Clean->Soft.ToSoftObjectPath(), Stable);
+	const auto MixedPath = Mixed->GetPackage()->GetPackagePathIdentity();
+	const auto EditedPath = Dirty->GetPackage()->GetPackagePathIdentity();
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Clean->GetPackage()->GetPackagePathIdentity()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MixedPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(EditedPath));
+	Mixed = LoadObject<DAssetRenameReferencesForTest>(Testing::MakePackageLeafAssetObjectPathForTests(MixedPath));
+	Dirty = LoadObject<DAssetRenameReferencesForTest>(Testing::MakePackageLeafAssetObjectPathForTests(EditedPath));
+	ASSERT_TRUE(Mixed && Dirty);
+	EXPECT_EQ(Mixed->Hard.Get(), Target);
+	EXPECT_EQ(Dirty->Soft.ToSoftObjectPath(), Stable);
+}
+
+TEST(DAssetRenameTests, SoftOnlySkipsIdenticalTextButPersistsCaseChanges)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Owner = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
+		"SamePathOwner", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
+	ASSERT_NE(Owner, nullptr);
+	FSoftObjectPath Old, Recased;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/SoftItem.SoftItem", Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/SoftItem.softitem", Recased));
+	Owner->Soft = Old;
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	Testing::FScopedPackageNotificationCount Saves(OnPackageSaved(), Owner->GetPackage());
+	const FAssetRenameData Same{Old, Old, true};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Same, 1}));
+	EXPECT_EQ(Saves.Count, 0);
+	const FAssetRenameData Change{Old, Recased, true};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Change, 1}));
+	EXPECT_EQ(Saves.Count, 1);
+	EXPECT_EQ(Owner->Soft.ToSoftObjectPath().ToString(), Recased.ToString());
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Owner->GetPackage()->GetPackagePathIdentity()));
 }
 
 TEST(DAssetRenameTests, MixedPackageAliasSurvivesReadOnlyPersistentSoftReferencers)

@@ -99,15 +99,32 @@ Occupied targets reject before identity mutation. Preparation callbacks cannot
 silently replace an edited source; the source revision, mounted destinations and saved source fingerprint are
 revalidated before identity mutation.
 
-Disk referencers load while the old identity still resolves. Hard pointers remain
+A physical rename skips direct loads of nonresident map packages identified by
+the registry. Their saved paths resolve through the old redirector until Fix Up.
+Resident maps and other referencers still participate, and loading their hard
+dependencies may bring a map into memory indirectly. Case-only changes,
+soft-only repairs and explicit Fix Up still load matching maps.
+
+Rename collects candidates across prepared items and loads each package once
+while all old identities still resolve. If any matching request requires a map,
+all matching items use the loaded map. Load failures affect only the requests
+that selected that package. Hard pointers remain
 valid across the move, soft references update exact object identities and suffixes,
 and affected writable referencers save with their current authored values.
 Soft-only repair loads indexed soft referencers. Filter before deduplicating
 sources so a hard edge cannot hide a soft edge from the same package.
-All modes also check fully loaded dirty maps and content packages.
+Rename collects fully loaded dirty maps and content packages once after loading.
+Newly repaired packages and moved owners with potential soft references also
+participate in later repairs without another global dirty package scan.
 Visit each candidate once per repair pass. Unindexed clean packages are skipped. Saved sources retain aliases so unavailable/read-only
-referencers remain resolvable. Rename saves the new destination before old aliases;
-a save failure leaves the live new identity and authored values available for retry.
+referencers remain resolvable. The Content Browser submits selected moves together.
+Rename commits live identities and repairs references per item, then saves each
+distinct destination, old redirector package and remaining referencer once per
+batch, in that order. A shared old package waits for all its new destinations.
+An uncommitted destination defers remaining referencer saves. Once destinations
+commit, ordinary referencers can save their direct paths even if an old redirector
+write or post-commit cleanup fails. Live identities and authored values remain
+available for retry. Eligible project references update together after successful saves.
 An already applied identity does not produce another rename event on retry.
 Rename retains the requested objects until the post-rename notification.
 It appends committed changes to the notification list as they happen.
@@ -117,6 +134,10 @@ soft path edits and ordinary referencer saves.
 Check writability and the loaded file digest on the first matching reference
 per package. Dirty candidates with no match skip file checks unless the index
 requires a resave, for example after resolving a hard import on load.
+An unmatched clean referencer skips the file check and save when its relevant
+dependencies are exclusively soft links to multi-asset packages and no
+canonical resave is recommended. Compare the replacement path spelling to
+the stored text so identical paths stay untouched and case changes persist.
 Known unwritable referencers keep their authored soft paths and Dirty state. Feedback identifies
 both the referencer and the old object path. A failed write after a live repair remains retryable.
 Rename and Fix Up query the current registry snapshot with `FindReferencers`.

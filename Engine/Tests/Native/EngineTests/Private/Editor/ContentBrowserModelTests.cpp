@@ -1700,6 +1700,31 @@ TEST_F(FContentBrowserModelTests, AllowsOrdinaryMutationsInWritableAutoScanMount
 	EXPECT_TRUE(std::filesystem::is_directory(Root / "Content/RenamedFolder"));
 }
 
+TEST_F(FContentBrowserModelTests, BulkAssetMoveSubmitsOneRenameBatch)
+{
+	std::vector<FContentBrowserItem> Items;
+	for (const auto* Name : {"MoveFirst", "MoveSecond"})
+	{
+		FPackagePath Source;
+		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/ContentBrowserTests/A/") + Name, Source));
+		DMaterial* Material = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
+		ASSERT_TRUE(SavePackage(Material->GetPackage()));
+		Items.push_back({.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Material->GetObjectPath(), .PackagePath = Source});
+	}
+	FProviderTransferFixture Service;
+	Observe(Service);
+	int Batches = 0;
+	const auto Handle = IAssetTools::Get().OnAssetPostRename().AddLambda([&](std::span<const FAssetRenameData> Batch) {
+		++Batches;
+		EXPECT_EQ(Batch.size(), 2u);
+	});
+	const bool Moved = Service.BulkMoveItems(Items, (Root / "Content/B").generic_string());
+	IAssetTools::Get().OnAssetPostRename().Remove(Handle);
+	EXPECT_TRUE(Moved) << OperationError;
+	EXPECT_EQ(Batches, 1);
+}
+
 TEST_F(FContentBrowserModelTests, AssetAndMixedMovesShareRenameIdentityAndNotifications)
 {
 	FPackagePath Source;
