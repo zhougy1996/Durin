@@ -53,11 +53,11 @@ namespace
 		Durin::LevelEditor::FLevelEditorViewportClient Client;
 		Durin::FSceneView View;
 
-		FPickingFixture()
+		explicit FPickingFixture(Durin::DObject* MeshOuter = nullptr)
 		{
 			World = Editor.GetWorld();
 			Level = World->GetCurrentLevel();
-			Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(Level);
+			Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(MeshOuter ? MeshOuter : Level);
 			Actor = Level->SpawnActor<Durin::AStaticMeshActor>("Target");
 			expect_ne(Actor, nullptr);
 			Actor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
@@ -92,6 +92,41 @@ TEST(FViewportPickingContractTests, RejectsOutsideViewAndPreservesExactPrimitive
 	EXPECT_EQ(Pick.Hit->Actor.Get(), Fixture.Actor);
 	EXPECT_EQ(Pick.Hit->Component.Get(), Fixture.Actor->GetStaticMeshComponent());
 	EXPECT_EQ(Pick.Hit->PrimitiveId, Fixture.Actor->GetStaticMeshComponent()->GetPrimitiveComponentId());
+}
+
+TEST(FViewportPickingContractTests, SwitchingPlayLevelsInvalidatesHitsAndKeepsEditorPrimitiveIdentity)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	FPickingFixture Fixture(GetTransientPackage());
+	auto* Host = Fixture.Editor.GetEditor();
+	auto State = std::make_shared<FFakePickingState>();
+	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	const auto EditorId = Fixture.Actor->GetStaticMeshComponent()->GetPrimitiveComponentId();
+	auto Pick = [&](DLevel* Level) {
+		return Fixture.Client.PickViewport(Level, Fixture.View, {400.0f, 300.0f});
+	};
+	ASSERT_TRUE(Pick(Fixture.Level).Hit);
+	const auto Before = State->Invalidations;
+	std::string Error;
+	ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Fixture.Level, .GameMode = nullptr}, &Error)) << Error;
+	auto* PlayLevel = Host->GetPlayWorld()->GetCurrentLevel();
+	auto* PlayOnly = PlayLevel->SpawnActor<AStaticMeshActor>("PlayOnly");
+	ASSERT_NE(PlayOnly, nullptr);
+	PlayOnly->GetStaticMeshComponent()->SetStaticMesh(Fixture.Actor->GetStaticMeshComponent()->GetStaticMesh());
+	auto PlayHit = Pick(PlayLevel);
+	ASSERT_TRUE(PlayHit.Hit);
+	EXPECT_NE(PlayHit.Hit->PrimitiveId, EditorId);
+	EXPECT_GT(State->Invalidations, Before);
+	const auto During = State->Invalidations;
+	Host->RequestStopPlaySession();
+	Host->Tick(0.01f, false);
+	auto EditorHit = Pick(Fixture.Level);
+	ASSERT_TRUE(EditorHit.Hit);
+	EXPECT_GT(State->Invalidations, During);
+	EXPECT_EQ(EditorHit.Hit->PrimitiveId, EditorId);
+	EXPECT_EQ(EditorHit.Hit->Actor.Get(), Fixture.Actor);
+	EXPECT_EQ(State->Requests.back().Primitives.size(), 1u);
 }
 
 TEST(FViewportPickingContractTests, SelectabilityBelongsToEachMeshComponent)

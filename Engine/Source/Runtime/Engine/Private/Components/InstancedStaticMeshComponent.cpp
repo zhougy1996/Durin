@@ -1,4 +1,5 @@
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/World.h"
 #include "InstanceUniformShaderParameters.h"
 #include "Rendering/InstanceSceneDataBuffers.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
@@ -98,7 +99,7 @@ namespace Durin
 		auto* Scene = GetRenderScene();
 		auto& Manager = InstanceDataManager;
 		if (!Scene || !IsRegistered() || Manager.bFullUpdate) return;
-		if (Manager.DirtyRows.empty()) Scene->PendingInstanceUpdates.insert(this);
+		if (Manager.DirtyRows.empty()) Scene->GetWorld()->PendingInstanceUpdates.insert(this);
 		// A removal may shift indices. Pending indices then only clear bits in the original bitmap.
 		if (!Row) Manager.bFullUpdate = true;
 		else if (!Manager.RowDirty[*Row])
@@ -110,7 +111,7 @@ namespace Durin
 
 	auto DInstancedStaticMeshComponent::CancelInstanceUpdates() -> void
 	{
-		if (auto* Scene = GetRenderScene()) Scene->PendingInstanceUpdates.erase(this);
+		if (auto* Scene = GetRenderScene()) Scene->GetWorld()->PendingInstanceUpdates.erase(this);
 		InstanceDataManager.ResetChanges();
 	}
 

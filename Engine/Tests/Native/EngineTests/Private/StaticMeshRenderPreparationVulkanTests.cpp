@@ -1,4 +1,3 @@
-#include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
 #include "Materials/MaterialUniformTestSupport.h"
 #include "AssetForgeBuiltinsEnvironment.h"
@@ -4420,8 +4419,8 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	const auto& Last = Instances.back();
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
 	EXPECT_EQ(Proxy->GetInstanceSceneDataBuffers()->GetInstances().back().CustomData.Values[31], 0.f);
-	FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
-	ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 	struct FWorldCleanup
 	{
@@ -4440,11 +4439,11 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		uint64 HitRevision;
 		uint64 Occlusion;
 	};
-	const auto CheckPublished = [&](float Expected) {
+	const auto CheckInstances = [&](FScene* Target, DInstancedStaticMeshComponent* Component, float Expected) {
 		FInstanceSnapshot State{};
-		EnqueueRenderCommand("CheckPublishedInstances", [&, Id = ISM->GetPrimitiveComponentId()](FRHICommandListImmediate&) {
-			Scene->UpdateAllPrimitiveSceneInfos();
-			const auto& Infos = Scene->GetPrimitiveSceneInfos();
+		EnqueueRenderCommand("CheckPublishedInstances", [&, Id = Component->GetPrimitiveComponentId()](FRHICommandListImmediate&) {
+			Target->UpdateAllPrimitiveSceneInfos();
+			const auto& Infos = Target->GetPrimitiveSceneInfos();
 			const auto Found = std::ranges::find(Infos, Id, &FPrimitiveSceneInfo::GetId);
 			ASSERT_NE(Found, Infos.end());
 			const auto Data = (*Found)->GetProxy().GetInstanceSceneDataBuffers();
@@ -4452,12 +4451,13 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 			ASSERT_EQ(Data->GetInstances().size(), Instances.size());
 			EXPECT_EQ(Data->GetInstances().back().Id.Id, Last.Id);
 			EXPECT_EQ(Data->GetInstances().back().CustomData.Values[31], Expected);
-			State = {Scene->GPUScene->GetStatistics(), (*Found)->InstanceSceneDataOffset,
-				Scene->GetHitProxyRevision_RenderThread(), Scene->GetOcclusionRevision_RenderThread()};
+			State = {Target->GPUScene->GetStatistics(), (*Found)->InstanceSceneDataOffset,
+				Target->GetHitProxyRevision_RenderThread(), Target->GetOcclusionRevision_RenderThread()};
 		});
 		FlushRenderingCommands();
 		return State;
 	};
+	const auto CheckPublished = [&](float Expected) { return CheckInstances(Scene, ISM, Expected); };
 	const auto InitialRevision = CheckPublished(7.f).HitRevision;
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
 	EXPECT_EQ(CheckPublished(7.f).HitRevision, InitialRevision);
@@ -4465,8 +4465,22 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	// Synchronizing already queued work leaves unpublished component changes alone.
 	FlushRenderingCommands();
 	CheckPublished(7.f);
-	Scene->SendAllEndOfFrameUpdates();
+	World->SendAllEndOfFrameUpdates();
 	CheckPublished(0.f);
+
+	TStrongObjectPtr<DWorld> OtherWorld(NewObject<DWorld>());
+	ASSERT_TRUE(OtherWorld->InitWorld({.Renderer = &Renderer}));
+	FWorldCleanup OtherCleanup{OtherWorld.Get()};
+	auto* OtherScene = static_cast<FScene*>(OtherWorld->GetRenderScene());
+	auto* OtherLevel = OtherWorld->InitializePersistentLevel();
+	ASSERT_TRUE(OtherWorld->ActivatePersistentLevel());
+	auto* OtherActor = OtherLevel->SpawnActor<AActor>();
+	auto* OtherISM = Cast<DInstancedStaticMeshComponent>(OtherActor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass()));
+	ASSERT_TRUE(OtherISM && OtherISM->IsRegistered());
+	ASSERT_TRUE(OtherISM->SetRenderInstances(Instances));
+	OtherISM->SetStaticMesh(Mesh);
+	CheckInstances(OtherScene, OtherISM, 0.f);
+
 	FByteBuffer DirectPixels;
 	for (const auto& [Name, GPU, ExpectedVisible] : {std::tuple{"AllVisible", false, 64u},
 		std::tuple{"AllVisible", true, 64u}, std::tuple{"AllCulled", true, 0u}})
@@ -4513,10 +4527,14 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		{
 			const auto Before = CheckPublished(0.f);
 			ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{9.f}));
-			// Exercise automatic publication before the direct render-thread capture below.
+			ASSERT_TRUE(OtherISM->SetInstanceCustomData(Last.Id, 31, std::array{5.f}));
+			// Rendering this family must leave the other World's change pending.
 			Renderer.BeginRenderingViewFamily(FSceneViewFamily(&*Scene, View));
 			ASSERT_EQ(Draw(), ERenderViewResult::Success);
 			const auto After = CheckPublished(9.f);
+			CheckInstances(OtherScene, OtherISM, 0.f);
+			OtherScene->UpdateSkyLighting();
+			CheckInstances(OtherScene, OtherISM, 5.f);
 			EXPECT_GT(After.HitRevision, Before.HitRevision);
 			EXPECT_EQ(After.Occlusion, Before.Occlusion);
 			EXPECT_EQ(After.Offset, Before.Offset);

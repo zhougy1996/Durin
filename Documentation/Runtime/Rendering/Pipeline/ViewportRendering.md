@@ -96,6 +96,11 @@ retain their texture without continuously rendering a full scene. Window-backed
 Game output and explicit candidate operations have their own submission owners.
 
 Viewport submission captures the receipt and scene generation together before queueing rendering.
+Switching directly between editor and play Worlds preserves the map generation.
+Default views reset temporal history and get a fresh receipt. The submitted
+receipt owns both completion and failure, so a late result cannot change the
+new view's presentation state. An explicit preview keeps its own scene and
+receipt across this switch.
 Successful scene output records that generation in a neutral
 `FViewportOutputReceipt`. UI submission snapshots observers without retaining an
 Engine/World, and records only textures consumed by actual unclipped draw commands.

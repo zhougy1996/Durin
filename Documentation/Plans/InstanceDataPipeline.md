@@ -23,15 +23,11 @@ for submitted work without publishing components. Durin follows the same
 ordering at view family, sky lighting and picking submission. Direct callers
 publish before enqueuing a proxy read. No RenderCore hook or global scan.
 
-Durin places the game-thread set on the scene. During
-[PIE startup](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp)
-the play world initializes with the main scene and activates its level before
-the editor world suspends its own. A unique reverse world pointer would be
-ambiguous during this overlap and on failed startup. Revisit world ownership
-when PIE uses a separate scene or an exclusive handoff. The current
-[scene switch](../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp)
-unregisters components before rebinding them. Cancellation and fresh proxy
-construction cover scene changes without keeping old component data alive.
+The original measurements below used a scene-owned set. With independent
+[editor and PIE scenes](WorldSceneAndPIELifecycle.md), each World now owns
+the set. Game-thread readers use the [target scene's World](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication)
+to publish. Cancellation and fresh proxy construction still cover detach
+and registration.
 
 ### Stage 4 measurements
 
@@ -445,7 +441,7 @@ Requires Stage 2. Deliver the P1 fix independently of frame scheduling.
 ### Stage 4: Defer instance publication until render consumption
 
 Requires Stage 3. Follow UE's separation of component publication and render
-thread synchronization. Reuse the scene shared by the game-thread readers.
+thread synchronization. Identify the target World through the reader's scene.
 
 - [x] Coalesce changed rows per component, gather final values once and let
   structural edits supersede pending patches. Cancel on unregister or rebuild.

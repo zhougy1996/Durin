@@ -37,6 +37,9 @@
 #include "Engine/WorldSubsystem.h"
 #include "Engine/Actor.h"
 #include "Actors/CameraActor.h"
+#include "Actors/StaticMeshActor.h"
+#include "Components/ShapeComponent.h"
+#include "Components/CameraComponent.h"
 #include "Actors/GameMode.h"
 #include "Actors/PlayerStart.h"
 #include "Actors/EditorActorSubsystem.h"
@@ -209,9 +212,12 @@ namespace
 	class FReloadTestScene final : public FSceneInterface
 	{
 	public:
-		auto UpdateSkyLighting() -> void override {}
-		auto AddPrimitive(DPrimitiveComponent* Primitive) -> void override {}
-		auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void override {}
+		int SkyUpdates = 0;
+		int Adds = 0;
+		int Removes = 0;
+		auto UpdateSkyLighting() -> void override { ++SkyUpdates; }
+		auto AddPrimitive(DPrimitiveComponent*) -> void override { ++Adds; }
+		auto RemovePrimitive(DPrimitiveComponent*) -> void override { ++Removes; }
 		auto AddLight(DLightComponent* Light) -> void override {}
 		auto RemoveLight(DLightComponent* Light) -> void override {}
 		auto AddSkyLight(DSkyLightComponent* SkyLight) -> void override {}
@@ -432,6 +438,68 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
 	}
 
+	TEST_F(FLevelMapLifecycleTests, PlayOnlyTicksDisplayedEditorViewsAndKeepsEditorQueriesLive)
+	{
+		auto* Box = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Collision"));
+		ASSERT_NE(Box, nullptr);
+		ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::BlockAll));
+		auto Trace = [&] {
+			FHitResult Hit;
+			return World->LineTraceSingleByChannel(Hit, FVector3(-100., 0., 0.), FVector3(100., 0., 0.), ECollisionChannel::Visibility);
+		};
+		ASSERT_TRUE(Trace());
+		auto* Scene = static_cast<FReloadTestScene*>(World->GetRenderScene());
+		const auto Adds = Scene->Adds, Removes = Scene->Removes;
+		const auto Sky = Scene->SkyUpdates;
+		const auto Main = Host->GetMainSceneViewport();
+		ASSERT_TRUE(Main);
+		const auto Generation = Host->GetSceneGeneration();
+		const auto EditorReceipt = Main->GetOutputReceipt();
+		const auto Explicit = FSceneViewport::CreateOffscreen(nullptr, Scene);
+		const auto ExplicitReceipt = Explicit->GetOutputReceipt();
+		Host->RegisterAuxiliarySceneViewport(Explicit);
+		Main->ConsumeHistoryReset();
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}));
+		EXPECT_TRUE(Main->ConsumeHistoryReset());
+		EXPECT_EQ(Main->GetSceneGeneration(), Generation);
+		const auto PlayReceipt = Main->GetOutputReceipt();
+		EXPECT_NE(EditorReceipt, PlayReceipt);
+		EXPECT_EQ(Explicit->GetOutputReceipt(), ExplicitReceipt);
+		auto* Play = Host->GetPlayWorld();
+		auto* PlayScene = static_cast<FReloadTestScene*>(Play->GetRenderScene());
+		const auto PlayAdds = PlayScene->Adds;
+		ASSERT_NE(Play->SpawnActor<AStaticMeshActor>("PlayOnlyMesh"), nullptr);
+		EXPECT_GT(PlayScene->Adds, PlayAdds);
+		EXPECT_TRUE(Box->IsRegistered());
+		EXPECT_TRUE(Trace());
+		Host->Tick(0.01f, false);
+		EXPECT_EQ(Scene->SkyUpdates, Sky);
+		EXPECT_EQ(PlayScene->SkyUpdates, 1);
+		Host->SetPlaySessionPaused(true);
+		Explicit->OnDisplaySubmitted();
+		ASSERT_TRUE(Explicit->ConsumeDisplayRequest());
+		Host->Tick(0.01f, false);
+		EXPECT_EQ(Scene->SkyUpdates, Sky + 1);
+		EXPECT_FALSE(Explicit->ConsumeDisplayRequest());
+		Host->StepPlaySession();
+		Host->Tick(0.01f, false);
+		EXPECT_EQ(Scene->SkyUpdates, Sky + 1);
+		EXPECT_EQ(PlayScene->SkyUpdates, 3);
+		Host->RequestStopPlaySession();
+		Host->Tick(0.01f, false);
+		EXPECT_EQ(Host->GetWorld(), World);
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation);
+		EXPECT_NE(Main->GetOutputReceipt(), PlayReceipt);
+		EXPECT_TRUE(Main->ConsumeHistoryReset());
+		EXPECT_EQ(Explicit->GetOutputReceipt(), ExplicitReceipt);
+		Host->UnregisterAuxiliarySceneViewport(Explicit.get());
+		EXPECT_EQ(Scene->Adds, Adds);
+		EXPECT_EQ(Scene->Removes, Removes);
+		EXPECT_TRUE(Trace());
+		Host->Tick(0.01f, false);
+		EXPECT_EQ(Scene->SkyUpdates, Sky + 2);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, StopBeforePublicationBelongsOnlyToTheStartingSession)
 	{
 		const FPlayRequest Request{.SourceLevel = Level, .GameMode = nullptr};
@@ -540,7 +608,7 @@ namespace
 			++Hidden;
 			Host->RequestStopPlaySession();
 			EXPECT_EQ(Host->GetWorld(), Play);
-			EXPECT_FALSE(World->IsPersistentLevelActive());
+			EXPECT_TRUE(World->IsPersistentLevelActive());
 		});
 		Placement->SetShouldBeVisible(false);
 		Host->Tick(0.01f, false);
@@ -694,7 +762,7 @@ namespace
 		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("Placed")->GetActorLabel(), "Saved on close");
 	}
 
-	TEST_F(FLevelMapLifecycleTests, PlayRestoresTheEditingPlacementAndIsolatesStreamedActors)
+	TEST_F(FLevelMapLifecycleTests, PlayPreservesTheEditingPlacementAndIsolatesStreamedActors)
 	{
 		FPackagePath ChildPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/PlayChild", ChildPath));
@@ -729,8 +797,15 @@ namespace
 		ASSERT_NE(Authored, nullptr);
 		const FPlayRequest Request{.SourceLevel = EditingLevel};
 
-		auto ExpectRestored = [&] {
-			EXPECT_EQ(Host->GetWorld(), World);
+		auto Transitions = std::make_shared<int>(0);
+		for (auto* Entry : {First, Second, Other})
+		{
+			Entry->OnLevelShown.AddLambda([Transitions] { ++*Transitions; });
+			Entry->OnLevelHidden.AddLambda([Transitions] { ++*Transitions; });
+		}
+		auto ExpectPreserved = [&] {
+			EXPECT_EQ(*Transitions, 0);
+			EXPECT_TRUE(Authored->GetCameraComponent()->IsRegistered());
 			EXPECT_EQ(World->GetCurrentLevel(), EditingLevel);
 			EXPECT_FALSE(First->IsLevelVisible());
 			EXPECT_TRUE(Other->IsLevelVisible());
@@ -744,15 +819,21 @@ namespace
 		};
 		ASSERT_FALSE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, AActor::StaticClass(), &Error));
 		EXPECT_NE(Error.find("GameMode"), std::string::npos) << Error;
-		ExpectRestored();
+		EXPECT_EQ(Host->GetWorld(), World);
+		ExpectPreserved();
 		// A valid mode with no player start fails after publication.
 		ASSERT_FALSE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, AGameMode::StaticClass(), &Error));
 		EXPECT_NE(Error.find("BeginPlay"), std::string::npos) << Error;
-		ExpectRestored();
+		EXPECT_EQ(Host->GetWorld(), World);
+		ExpectPreserved();
 		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, nullptr, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_NE(Play, nullptr);
 		ASSERT_EQ(Play->GetStreamingLevels().size(), 3u);
+		ExpectPreserved();
+		EXPECT_FALSE(Host->MakeLevelCurrent(Other, Error));
+		EXPECT_FALSE(Host->GetCapabilities().bEditWorld);
+		EXPECT_FALSE(Host->CanReplayTransactions());
 		auto* Runtime = Play->GetStreamingLevels()[1].Get();
 		EXPECT_TRUE(Play->HasBegunPlay());
 		EXPECT_EQ(Runtime->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
@@ -774,7 +855,8 @@ namespace
 		ASSERT_NE(Instance->SpawnActor<AActor>("PlayOnly"), nullptr);
 		Host->RequestStopPlaySession();
 		Host->Tick(0.0f, false);
-		ExpectRestored();
+		EXPECT_EQ(Host->GetWorld(), World);
+		ExpectPreserved();
 		EXPECT_EQ(EditingLevel->FindActorByName("PlayOnly"), nullptr);
 		ASSERT_TRUE(Toolkit->SaveCurrent());
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;

@@ -16,7 +16,6 @@ namespace Durin
 	class FWaterSceneData;
 	class DWorld;
 	class DLightComponent;
-	class DInstancedStaticMeshComponent;
 	class IRendererModule;
 	class DPrimitiveComponent;
 	class DSkyLightComponent;
@@ -79,8 +78,6 @@ namespace Durin
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;
 		virtual auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void = 0;
-		// Game thread. Publish before queuing readers. FlushRenderingCommands only waits for submitted work.
-		ENGINE_API auto SendAllEndOfFrameUpdates() -> void;
 		virtual auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void = 0;
 		virtual auto RemoveMaterialParameterCollection(FGuid CollectionId) -> void = 0;
 		// Immediate GameThread snapshot, ordered with proxy add/remove; not replayable async work.
@@ -93,9 +90,6 @@ namespace Durin
 	private:
 		friend class DWorld;
 		DWorld* OwningWorld = nullptr;
-		friend class DInstancedStaticMeshComponent;
-		// Registration owns membership. Components cancel before detaching from this scene.
-		std::unordered_set<DInstancedStaticMeshComponent*> PendingInstanceUpdates;
 		std::weak_ptr<const FWaterSceneData> WaterData;
 		const ERHIFeatureLevel FeatureLevel;
 		std::optional<EMaterialQualityLevel> MaterialQualityOverride;

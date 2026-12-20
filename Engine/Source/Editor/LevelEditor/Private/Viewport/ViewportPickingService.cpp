@@ -93,7 +93,7 @@ namespace Durin::LevelEditor
 			{
 				auto* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
 				if (!Renderer || (Request.bSceneGeometry && !Scene)) return {};
-				if (Scene) Scene->SendAllEndOfFrameUpdates();
+				if (auto* World = Scene ? Scene->GetWorld() : nullptr) World->SendAllEndOfFrameUpdates();
 				Request.Cache = Cache;
 				const bool bInvalidate = std::exchange(bInvalidateCache, false);
 				std::shared_ptr<const FHitProxyMap> Map;

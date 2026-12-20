@@ -73,15 +73,19 @@ namespace Durin
 		ENGINE_API auto ConsumeHistoryReset() const -> bool;
 
 		auto SetSceneGeneration(uint64 Generation) -> void
-		{ SceneGeneration = Generation; OutputReceipt = std::make_shared<FViewportOutputReceipt>(); FailedSceneGeneration = 0; }
+		{ SceneGeneration = Generation; OutputReceipt = std::make_shared<FViewportOutputReceipt>(); }
 		auto GetSceneGeneration() const -> uint64 { return SceneGeneration; }
 		auto GetOutputReceipt() const -> std::shared_ptr<FViewportOutputReceipt> override { return OutputReceipt; }
 		auto OnDisplaySubmitted() -> void override { bDisplayRequested = true; }
-		auto ConsumeDisplayRequest() -> bool { return std::exchange(bDisplayRequested, false); }
+		auto ConsumeDisplayRequest() -> bool
+		{
+			bWasDisplayed = std::exchange(bDisplayRequested, false);
+			return bWasDisplayed;
+		}
+		auto WasDisplayed() const -> bool { return bWasDisplayed; }
 		// Read-only application-thread query for the current scene generation.
 		// Window output uses its own window; offscreen output requires its composition window.
 		ENGINE_API auto QueryPresentation(uint64 Generation, const MWindow* CompositionWindow = nullptr) const -> EScenePresentationState;
-		ENGINE_API auto PublishRenderOutcome_RenderThread(uint64 Generation, ERenderViewResult Result) -> void;
 
 		ENGINE_API auto PrepareDisplay(const FVector2f& DesiredSize) -> void override;
 		ENGINE_API auto GetDisplayTexture() const -> const FTextureRHIRef& override;
@@ -129,8 +133,8 @@ namespace Durin
 
 		uint64 SceneGeneration = 0;
 		std::shared_ptr<FViewportOutputReceipt> OutputReceipt = std::make_shared<FViewportOutputReceipt>();
-		std::atomic<uint64> FailedSceneGeneration = 0;
 		bool bDisplayRequested = false;
+		bool bWasDisplayed = false;
 		EOutputPolicy OutputPolicy = EOutputPolicy::Window;
 		std::weak_ptr<MWindow> Window;
 		FVector2f OffscreenExtent = {640.0f, 360.0f};

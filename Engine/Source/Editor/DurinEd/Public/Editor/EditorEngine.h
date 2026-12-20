@@ -202,7 +202,7 @@ namespace Durin
 		using DEngine::IsPreparingMapChange;
 		bool bLoadingEditorMap = false;
 		auto TeardownPlaySession() -> void;
-		auto RestoreEditorLevelsAfterPlay() -> void;
+
 		auto RetirePlayWorld(DWorld* World) -> void;
 		auto ReleaseRetiredPlaySessions(bool bReleaseAll = false) -> void;
 		auto SuspendPlayMouseCapture() -> void;
@@ -235,7 +235,7 @@ namespace Durin
 		// Authoritative world being edited; retained for the editor engine lifetime.
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> EditorWorld;
-		// Retain source edits even while PIE temporarily detaches the editor root.
+		// Keep unsaved source Worlds alive across changes of editing target.
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DWorld>> EditedSublevelWorlds;
 
@@ -243,17 +243,13 @@ namespace Durin
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> PlayWorld;
 
-		struct FEditorPlacementBeforePlay
+		// Keep the play graph reachable through history cleanup and render retirement.
+		struct FRetiredPlayWorld
 		{
-			TWeakObjectPtr<DLevelStreaming> Placement;
-			bool bCurrent;
+			DObject* World;
+			std::unique_ptr<FRenderCommandFence> Fence;
 		};
-		std::vector<FEditorPlacementBeforePlay> EditorPlacementsBeforePlay;
-
-		// Stopped PIE worlds remain alive until the render thread has consumed their
-		// scene-removal commands. This keeps Stop responsive without weakening proxy lifetime.
-		DPROPERTY(Transient)
-		std::vector<TObjectPtr<DWorld>> RetiredPlayWorlds;
+		std::vector<FRetiredPlayWorld> RetiredPlayWorlds;
 
 		bool bPlayUndoBarrier = false;
 		bool bPlayHistoryCleanupPending = false;
@@ -269,7 +265,6 @@ namespace Durin
 		std::shared_ptr<MWindow> PlayWindow;
 		std::weak_ptr<FGenericWindow> CapturedMouseWindow;
 		EMouseCaptureState MouseCaptureState = EMouseCaptureState::Released;
-		std::vector<std::unique_ptr<FRenderCommandFence>> RetiredPlayFences;
 		std::vector<uint64> ConsoleCommandHandles;
 		IMainFrameModule* MainFrameModule = nullptr;
 		std::weak_ptr<MWindow> StartupWindow;

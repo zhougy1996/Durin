@@ -1,4 +1,3 @@
-#include "WorldSceneTestRenderer.h"
 #include "NativeRenderingEnvironment.h"
 #include "CoreMinimal.h"
 #include "Tasks/TaskScheduler.h"
@@ -62,11 +61,11 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/WaterBodiesDemo.WaterBodiesDemo", LevelPath));
 	TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(LevelPath));
 	ASSERT_TRUE(World);
-	FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
+
 	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
 		World->CleanupWorld(); FlushRenderingCommands();
 	});
-	ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(Level && World->ActivatePersistentLevel());

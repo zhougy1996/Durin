@@ -2,7 +2,7 @@
 
 Summary: Define non-owning Tickable registration, World and Engine dispatch, and callback lifetime.
 Modules: Engine
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
 ## Registration And Ownership
 
@@ -38,8 +38,14 @@ DWorld calls TickObjects for itself after Actor/Component groups and timers,
 inside its existing World operation boundary. GameEngine calls the same dispatcher
 for a null World after its World ticks with LEVELTICK_All and bIsPaused=false.
 EditorEngine dispatches null-World objects only when it dispatched a World, using
-LEVELTICK_All if a game World was dispatched, otherwise ViewportsOnly. Editor's suspended EditorWorld is ticked
-before the active World and the null-World phase. A standalone World tick never
+LEVELTICK_All if a game World was dispatched, otherwise ViewportsOnly. During PIE,
+the active World receives game input, pause, simulation and single step.
+A separate play window alone does not tick the editor World. UI drawing
+follows Tick, so the previous redraw's display requests determine whether
+an explicit editor-scene viewport needs a ViewportsOnly update. Multiple
+such views still cause only one editor World dispatch before the play
+World. Hidden editor services, including sky updates, resume on the next
+eligible tick. A standalone World tick never
 dispatches null-World objects.
 
 GetTickableGameObjectWorld must equal the dispatched World, including nullptr.

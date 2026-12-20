@@ -73,15 +73,15 @@ After startup, a required placement responds to normal hide and unload requests.
 `DWorld::PrepareStartupLevels()` advances the same streaming entries on a
 stopped World with an active root. Game travel advances requests across frames.
 A successful false result means more work remains. PIE uses synchronous loads
-and drains those entries before suspending the editor World. Missing sources,
+and drains those entries before selecting the play World. Missing sources,
 withdrawn visibility and activation failures reject preparation. Successful
 readiness includes scene membership and component registration.
 
 PIE publishes the play World before gameplay. The editor processes ordinary
 [stop requests](../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#session-state)
 after World updates, including requests made during startup.
-A failed start tears down the
-session and restores the editor root and saved mounts. Game travel retires
+A failed start tears down the play duplicate. The editor root, mounted
+placements and current editing level stay registered throughout. Game travel retires
 the previous World before requesting the map. The destination is current
 while its required levels prepare. Failure after retirement leaves no Game World. See
 [Runtime Lifecycle](../Application/RuntimeLifecycle.md) for cancellation and
@@ -383,14 +383,15 @@ A foreign engine Outer, another live host, a closing World or a closing
 host prevents selection. Rejection leaves the current World and scene
 unchanged. Selecting null clears the current selection even at shutdown.
 Switching away preserves the context until World cleanup, including while
-the editor World is suspended for play. Cleanup removes the context after
+the play World is active. Cleanup removes the context after
 service deinitialization. A failed initialization unwinds before propagating
 an exception. The World releases its scene during cleanup.
 
 Each rendered World owns one scene. The editor and PIE Worlds have
-distinct scenes even while the editor level is suspended. Selection changes
+distinct scenes and keep their own registered levels. Selection changes
 the result of `DEngine::GetMainScene()` without moving components between
-scenes. Map publication also advances the viewport generation.
+scenes. A viewport with an explicit scene keeps that target across selection
+changes. Map publication also advances the viewport generation.
 
 `DEditorEngine::GetEditorWorldContext()` requires an initialized editor World;
 `GetPIEWorldContext()` returns null outside PIE. Context roles do not change the

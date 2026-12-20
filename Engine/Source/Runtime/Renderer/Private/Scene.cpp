@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Engine/World.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -90,7 +91,7 @@ namespace Durin
     auto FScene::UpdateSkyLighting() -> void
     {
         require(IsInGameThread());
-        SendAllEndOfFrameUpdates();
+        if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
         if (Renderer && LifecycleState.load() == ELifecycleState::Active)
             EnqueueRenderCommand("UpdateSkyLighting", [this](FRHICommandListImmediate& Commands) {
                 GetRendererResources().PendingSkyScenes.insert(this);

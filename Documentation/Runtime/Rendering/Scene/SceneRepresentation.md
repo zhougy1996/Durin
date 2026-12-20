@@ -15,6 +15,13 @@ seam are Renderer-private.
 
 ## Ownership Model
 
+A [rendered World](../../World/WorldSubsystems.md) owns its scene handle.
+Cleanup clears the reverse link and calls `Release()` once on the game
+thread. The active count falls when release is queued. The render thread
+clears scene resources and proxies before the handle's queued deletion runs.
+A render fence after deletion covers those commands. GPU retirement also
+requires backend completion and deferred resource processing.
+
 | Family | Detached proxy | Renderer scene entry |
 | --- | --- | --- |
 | Primitive | `FPrimitiveSceneProxy`, specialized by `FStaticMeshSceneProxy` and `FSplineMeshSceneProxy` | `FPrimitiveSceneInfo` in one authoritative generic primitive list |
@@ -49,16 +56,17 @@ borrowing the source StaticMesh render data under the same retirement fence. Mat
 
 ## Deferred instance publication
 
-Registered ISM components mark their scene on the game thread. The scene
-retains a non-owning set of dirty components until publication. Unregistering
-cancels membership before the scene pointer changes. Proxy creation consumes
-current authored rows and cancels pending changes. Components without a scene
-only update their authored data.
+Each World keeps one non-owning set of dirty ISM components on the game
+thread. The first change schedules the registered component. Unregistering
+cancels membership before detaching. Proxy creation consumes current authored
+rows and cancels pending changes. Components without a scene only update
+their authored data.
 
-On the game thread, call `FSceneInterface::SendAllEndOfFrameUpdates()` before
-queuing a reader that requires the latest instance state. View family submission,
-sky lighting updates and editor picking already do this. Direct render-thread
-captures and proxy inspections must publish on the game thread first.
+Before queuing a reader, resolve the target scene's `GetWorld()` on the game
+thread and call `DWorld::SendAllEndOfFrameUpdates()` if it has an owner.
+This works independently of the editor's active World. View family submission,
+sky lighting and picking already do this. Direct render-thread captures and
+proxy inspections must publish on the game thread first.
 Publication queues [owned changes](../Materials/MaterialCustomData.md#stable-staticmesh-instances)
 and returns without waiting. A later edit belongs to the next publication,
 even within the same frame.

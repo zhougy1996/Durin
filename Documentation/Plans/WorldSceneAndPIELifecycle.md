@@ -4,18 +4,21 @@ Summary: Give each rendered World its own scene so Play In Editor can switch vie
 
 Last reviewed: 2026-12-20
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-20
 
 ## Current Status
 
-Stages 0 and 1 are complete. Stage 2 is next. Each rendered World owns its
-scene, including the play duplicate. Editor suspension and restoration still
-run until the tick and edit policies change together in Stage 2. The separate
-CoreDObject allocation finding remains open.
-
-See the [Stage 0 findings](#stage-0-findings) for the removal boundary,
-caller inventory, tick decision and comparison workloads.
+Stages 0–4 are complete. Each rendered World owns its scene and publishes
+its own deferred instance changes. PIE leaves editor levels registered.
+The [final comparison](#stage-4-verify-retirement-and-close-the-migration)
+covers `35a11c210` plus Stage 4, MSVC Win64 Debug Editor, embedded child
+and partition sessions, the test renderer and Vulkan proxy replay.
+After GC all 40 cycles returned to one editor scene and no play Worlds.
+Vulkan stop medians fell while start and rollback medians rose. See
+`Build/PIE4/` for local profiles and validation logs. Three known viewport
+failures and the [object construction issue](DObjectBaseAndConstruction.md)
+remain independent of scene retirement.
 
 ## Stage 0 findings
 
@@ -368,62 +371,211 @@ Metal execution requires a Mac.
 
 Requires Stage 1. This stage removes the suspension and restoration machinery.
 
-- [ ] Apply the [Stage 0 tick policy](#tick-policy). Preserve the existing stop-at-idle
+- [x] Apply the [Stage 0 tick policy](#tick-policy). Preserve the existing stop-at-idle
   boundary and run gameplay, player input, simulation and stepping only in
   the play World. Keep the editor locked against unintended mutations.
   Verify Keep Simulation Changes still targets the original editor objects.
-- [ ] Replace editor deactivation and remounting with a switch of World,
+- [x] Replace editor deactivation and remounting with a switch of World,
   camera, input and viewport routing. Delete the placement snapshot, restoration
   loop and suspension-specific rollback branches. Retain play duplication,
   partition preparation, object mappings, history cleanup and retirement fences.
   Keep window close and shutdown safe at every startup boundary.
-- [ ] Compare live renderer memory with both views on representative maps.
+- [x] Compare live renderer memory with both views on representative maps.
   Verify frame retirement, water, material collections and editor collision
   queries independently of the CoreDObject heap finding.
-- [ ] Verify embedded and new-window play, pause, step, repeated start/stop,
+- [x] Verify embedded and new-window play, pause, step, repeated start/stop,
   cancellation, window failure, failed BeginPlay and stop inside a streaming
   callback. Check default and explicit viewports, hit maps, pending presentation
   receipts and temporal history. Preserve the map-operation generation contract.
   Reject late results from the previous view without inventing an extra
   generation counter if the existing viewport mechanism suffices.
-- [ ] Update [editor lifecycle tests](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp)
+- [x] Update [editor lifecycle tests](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp)
   that currently expect an inactive editor level. Assert stable editor scene,
   proxy and placement identities, current level and unsaved edits, with zero
   play-induced editor unregister/register or hide/show pairs. Verify a play-only
   primitive never appears in editor drawing, picking, lighting or GPUScene.
 
+**Stage 2 results (2026-12-20).** The editor root, placement membership,
+component registration and query bodies survive PIE. No suspension snapshot
+or remount runs, including on failed startup. See [play isolation](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#world-isolation),
+[dispatch](../Runtime/Engine/TickableObjects.md#dispatch-and-mutation) and
+[viewport ownership](../Runtime/Rendering/Pipeline/ViewportRendering.md#ownership).
+The host still pumps global PSO completions. A hidden editor scene receives
+no extra World Tick. An explicit editor view opts in through the preceding
+redraw's display demand. The map generation stays fixed across PIE, while
+each default view gets a new output receipt on the direct World switch.
+
+**Comparison.** Replayed the [Stage 0 workloads](#stage-0-measurements)
+using the same two Vulkan proxy monitors on the starting tree `5fe986c9f`
+and the Stage 2 sources. The monitors follow actual add and remove calls,
+including editor removals. These samples measure GPUScene storage and
+retirement. Full view rendering and picking were checked separately.
+Debug Editor, MSVC, one warmup and five measured embedded sessions each.
+Median [min–max] in ms, with host Tick included in stop.
+
+| Map and revision | Start | Stop | Failed start |
+| --- | ---: | ---: | ---: |
+| Child, Stage 1 | 69.800 [67.228–72.770] | 7.160 [6.332–9.122] | 78.112 [66.887–88.335] |
+| Child, Stage 2 | 74.707 [57.090–78.813] | 5.338 [3.868–5.580] | 76.002 [68.119–81.672] |
+| Partition, Stage 1 | 85.440 [81.360–90.730] | 3.751 [2.365–5.395] | 89.458 [78.046–97.585] |
+| Partition, Stage 2 | 104.836 [89.777–108.599] | 3.284 [1.922–3.734] | 100.926 [68.769–121.350] |
+
+- Child and partition editor unregister/register pairs fell from 80 and 64
+  per cycle to zero. The child hide/show pair also disappeared. All failed
+  starts kept editor membership intact. Live editor/play primitive counts
+  were 80/96 and 64/32. Play GPUScene capacity added 102 and 25.5 KiB,
+  respectively, matching Stage 0's dual-scene estimate. After release and
+  GC both workloads returned to the original live RHI bytes, zero pending
+  retirements and zero live PIE Worlds. Debug normal-block heap deltas were
+  +491,800 and +527,808 bytes. Keep that separate construction issue open.
+- Stop medians fell. Start medians rose 7% and 23%, and failed partition
+  startup also slowed. Earlier Stage 2 startup medians were 42.582 and
+  49.187 ms. The sequential runs show substantial variation. No end-to-end
+  speedup is established. Repeat interleaved samples under controlled load
+  and profile duplication and partition preparation in Stage 4.
+- Local ignored `Build/PIE2/ref/` and `Build/PIE2/measured/` contain
+  `probe.cpp`, `twoChild.csv`, `twoCells.csv`, `child.log` and `cells.log`.
+  Earlier exploratory samples are in the parent directory. Use the Stage 0
+  GPU fixture dependencies and filter `FLevelMapLifecycleTests.StageTwoPIE`,
+  setting `PIE0_PARTITION=1` for the second run. Temporary instrumentation
+  and build changes were restored.
+
+**Validation.** Windows Debug Editor full build. World, EditorHostTool,
+LevelMutation, EditorOperation, EditorShell, MonaViewport, SandboxGameplay,
+MeshPSOPrecacheVulkan, WaterZoneVulkan, SkyBoxVulkanIntegration and
+RoadViewportQualification test targets passed. The RoadWeaver plane and
+sphere tests render a green play road in front of a red editor road in
+separate Worlds and pick the editor road. The native window test uses a
+test RHI for failure and close. The complete ViewportTests run passed
+174/177. The same three [known viewport cases](InstanceDataPipeline.md#stage-4-validation)
+failed on the starting sources. See `ref/view.log`, `final.log` and
+`focused.log` for the baseline, combined and targeted selections.
+
 ### Stage 3: Publish deferred component changes through the owning World
 
 Requires Stage 2. Reuse the [ISM change set](InstanceDataPipeline.md).
 
-- [ ] Move the existing pending ISM set and `SendAllEndOfFrameUpdates` to
+- [x] Move the existing pending ISM set and `SendAllEndOfFrameUpdates` to
   `DWorld`. Resolve the owning World from the target scene before view family,
   sky capture, picking and explicit proxy reads. Skip worldless scenes. Remove
   scene-owned component membership and obsolete friendship. Keep exactly one
   queue and no global scan. Leave unrelated component policies unchanged.
-- [ ] Test two dirty Worlds, render only one, then publish the other. Verify
+- [x] Test two dirty Worlds, render only one, then publish the other. Verify
   correct scene isolation, cancellation on teardown and one owning change set
   per dirty component. Preserve 100 writes to one ID as one patch and 100
   distinct writes as one batch. A render wait alone still publishes nothing.
-- [ ] Exit when the renderer holds no deferred component pointers and all
+- [x] Exit when the renderer holds no deferred component pointers and all
   consumption paths use the targeted World, including an inactive editor
   viewport or a preview while another World is selected.
+
+Stage 3 evidence (Win64 Debug, 2026-12-20)
+
+- View families, sky lighting and picking resolve the target scene's owner on
+  the game thread. Standalone scenes skip publication. No active World lookup,
+  per-frame scan or render wait is needed. See the [publication contract](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication).
+- `FInstancedLevelTests` edits the same ID in two registered Worlds. A view
+  family publishes 9 in the first proxy while the second still reads 0.
+  Sky lighting then publishes 5 in the second. A wait alone still leaves
+  the previous proxy value intact.
+- `WorldTests` checks one patch for 100 writes to one ID, one batch for 100
+  distinct IDs, structural replacement and cleanup cancellation. Teardown
+  checks that unregistering components emptied the World set.
+- Passed `build all` and the combined `WorldTests`, `RendererSceneContractTests`,
+  `StaticMeshRenderPreparationVulkanTests`, `EditorHostToolTests`,
+  `SkyBoxVulkanIntegrationTests`, `RoadViewportQualificationTests`,
+  `SandboxGameplayTests` and `GPUSceneVulkanTests` run. The separate
+  `ViewportTests` run covered `FViewportPickingContractTests.*` and
+  `FSceneViewportResourceTests.MainOffscreenRedrawUsesTheWidgetsTargetOncePerVisibleFrame`.
 
 ### Stage 4: Verify retirement and close the migration
 
 Requires Stage 3.
 
-- [ ] Repeat Stage 0 workloads. Report timing distributions, memory increase
+- [x] Repeat Stage 0 workloads. Report timing distributions, memory increase
   while both scenes are live, and scene count after fences and GC. Repeated
   sessions must return to baseline without stale proxies, retained worlds,
   pending scene work or a new blocking render flush. Document any regression.
-- [ ] Remove remaining transitional ownership APIs and stale test helpers.
+- [x] Remove remaining transitional ownership APIs and stale test helpers.
   Preserve the renderer's single-use release checks and deferred destruction.
   Update [PIE architecture](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md),
   [level lifecycle](../Runtime/World/LevelSystem.md), [World subsystems](../Runtime/World/WorldSubsystems.md)
   and [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md).
-- [ ] Close only after the acceptance matrix passes and the status records
+- [x] Close only after the acceptance matrix passes and the status records
   revision, preset, backend, workload, results, local evidence and limitations.
+
+**Stage 4 measurements (2026-12-20).** MSVC `Win64-Debug-DurinEditor`,
+`35a11c210` plus this stage. Reused the [Stage 0 workloads](#stage-0-measurements)
+and the Stage 2 split proxy replay. Each map/backend pair ran in two fresh
+processes with reversed map order, one warmup and five measured cycles per
+process. Each cycle includes embedded start, stop with a host tick, then a
+separate failed BeginPlay and rollback. Drain and GC are outside those calls.
+Times are medians [min–max] in ms across ten cycles per row.
+
+| Configuration | Start | Stop | Failed start |
+| --- | ---: | ---: | ---: |
+| Child, test renderer | 38.017 [36.891–41.136] | 1.760 [1.440–2.701] | 39.631 [30.052–47.344] |
+| Partition, test renderer | 46.252 [41.837–52.828] | 0.939 [0.764–1.520] | 47.074 [42.535–48.098] |
+| Child, Vulkan proxy replay | 38.140 [33.121–47.011] | 2.142 [1.429–2.849] | 42.039 [33.662–50.547] |
+| Partition, Vulkan proxy replay | 50.059 [42.273–58.490] | 0.896 [0.687–2.006] | 47.644 [43.690–60.336] |
+
+Against the original Stage 0 shared-scene Vulkan rows, median stop fell
+16% and 45%. Start rose 38% and 48%, and failed start rose 45% and 36%.
+Test-renderer stops also rose 13% and 8%. Neither configuration touched
+editor registration or visibility during any cycle. On Vulkan, duplication
+took 24.149 and 24.159 ms. Startup levels took 12.967 ms on the child map
+and partition preparation took 23.098 ms on the partition map. These nested
+medians identify the major costs. They cannot attribute a regression to
+scene ownership. The original revision ran separately, machine load varied,
+and only the final map order was interleaved. No overall speedup is claimed.
+
+| Vulkan replay | Child | Partition |
+| --- | ---: | ---: |
+| Editor / play proxy count | 80 / 96 | 64 / 32 |
+| Additional GPUScene capacity / CPU mirror, bytes | 104,448 / 115,056 | 26,112 / 34,272 |
+| Live RHI bytes before → playing → released | 8,493,568 → 8,598,016 → 8,493,568 | 8,441,344 → 8,467,456 → 8,441,344 |
+| Median Debug CRT normal heap delta at start / after GC, bytes | +597,263 / +98,280 | +463,563 / +105,240 |
+
+Both workloads returned from two scenes to one. After frame-end GPU
+processing, another host tick and GC, every sample had zero pending RHI
+retirements, no play proxies or live PIE Worlds, and the original editor
+proxy and live object counts (554 and 516 objects). The extra GPU capacity
+matches the Stage 0 estimate. The per-cycle CRT growth matches the
+[separate construction finding](#memory-and-retirement) and remains tracked
+in the [object construction plan](DObjectBaseAndConstruction.md). These
+measurements exclude full view targets, real geometry and lighting. They
+cannot establish peak VRAM or headroom for larger maps.
+
+Local ignored `Build/PIE4/` contains the `timed*` fixture, CMake and editor
+sources, CSVs and `report.py`. Runs 1–2 precede retirement cleanup. Runs
+3–4 cover the final code. Run `FLevelMapLifecycleTests.StageFourPIE` with
+`PIE4_RUN` set to the run number, `PIE0_PARTITION=1` only for partition,
+and `PIE4_CPU=1` only for the test renderer. Temporary profiling code and
+build changes were removed before validation.
+
+**Cleanup.** A single record pairs each GC reference with its render fence.
+Stop and rollback use the same nonblocking path. Only shutdown waits.
+Viewport submission resolves its target once. Rendered test Worlds now use
+renderer creation directly. Only stack-owned mocks need the single-scene
+test factory. The renderer still checks single release and ordered deletion.
+
+**Validation.** Win64 Debug Editor `build all` and 13 native targets passed
+(`Build/PIE4/all.log` and `suite.log`). World and editor tests covered travel,
+rollback and undo barriers. Renderer scene contracts covered release ordering
+with a blocked render thread. Thumbnail and ThumbnailVulkan covered previews.
+RoadViewportQualification covered two Vulkan Worlds with distinct road
+geometry and editor picking. SandboxGameplay, StaticMeshRenderPreparationVulkan,
+GPUSceneVulkan, MaterialRenderingVulkan, SkyBoxVulkanIntegration,
+DirectionalShadowBaselineVulkan and WaterZoneVulkan covered consumers.
+
+The full ViewportTests result was 175/178 (`view.log`). The same two resource
+count failures and projection mismatch were reproduced on the starting
+sources in `Build/PIE2/ref/view.log`. See the [known cases](InstanceDataPipeline.md#stage-4-validation).
+No new failures. The new embedded stop test blocks render execution, runs
+GC while the World is still needed, then drains, ticks and collects it.
+The focused picking, embedded stop, offscreen redraw and new-window
+failure/close cases passed (`focused.log`, test RHI). The
+`Win64-Debug-DurinGame` CookedWaterBodiesDemoVulkanTests target passed
+with the Stage 1 Sandbox Cook (`game.log`).
 
 ## Acceptance matrix
 

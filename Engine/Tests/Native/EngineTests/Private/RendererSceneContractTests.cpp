@@ -1,4 +1,3 @@
-#include "WorldSceneTestRenderer.h"
 #include "RenderingThreadTest.h"
 #include "Backend/RHICreation.h"
 #include "Materials/MaterialInterface.h"
@@ -2518,7 +2517,7 @@ TEST(FStoppedRenderQueueTests, ComponentPublicationRequiresCommandAdmission)
 {
 	ASSERT_FALSE(Durin::IsRenderingThreadRunning());
 	EXPECT_DEATH_IF_SUPPORTED({
-		Durin::FWorldSceneTestRenderer Factory(Durin::FSceneInterfaceTestAccess::CreateScene());
+		Durin::FRendererModule Factory;
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld({.Renderer = &Factory}));
 		auto* Level = World->InitializePersistentLevel();

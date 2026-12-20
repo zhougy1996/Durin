@@ -1,4 +1,3 @@
-#include "WorldSceneTestRenderer.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -2557,8 +2556,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// Ground quad plus a floating occluder: the exact contact-detachment
 	// scenario where necessary bias leaves a detached shadow the screen-space
 	// supplement should refill.
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
+	auto* SkyWorld = Durin::NewObject<Durin::DWorld>();
+	Durin::AddToRoot(SkyWorld);
+	ASSERT_TRUE(SkyWorld->InitWorld({.Renderer = &Renderer}));
+	auto& Scene = *static_cast<Durin::FScene*>(SkyWorld->GetRenderScene());
 	// Runtime components also register in this scene and receive IDs starting at one.
 	constexpr Durin::FPrimitiveComponentId GroundId{10001}, OccluderId{10002}, WallId{10003};
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
@@ -3721,10 +3722,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// bound to forward and deferred consumers, with no direct light contribution.
 	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, DirectionalToken);
 	SetFixtureMaterial(Opaque);
-	auto* SkyWorld = Durin::NewObject<Durin::DWorld>();
-	Durin::AddToRoot(SkyWorld);
-	Durin::FWorldSceneTestRenderer Factory(SceneOwner.TakeScene());
-	ASSERT_TRUE(SkyWorld->InitWorld({.Renderer = &Factory}));
 	ASSERT_TRUE(SkyWorld->ActivatePersistentLevel());
 	Durin::Testing::FSkyMeshFixture Sky;
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");

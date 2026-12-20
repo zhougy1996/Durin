@@ -65,8 +65,8 @@ namespace Durin
 			if (bCapture) Viewport->PublishRenderGraphCapture_RenderThread(std::move(Result.GraphCapture), bSuccess, std::move(Result.InstanceCulling));
 			if (bHasTarget)
 			{
-				Viewport->PublishRenderOutcome_RenderThread(Generation, Result.Result);
-				Receipt->RecordProduced(bSuccess ? Generation : 0);
+				Receipt->RecordProduced(bSuccess ? Generation : 0,
+					!bSuccess && Result.Result != ERenderViewResult::RendererResourcesPending);
 			}
 		};
 		if (Family.RenderTarget)
@@ -97,7 +97,7 @@ namespace Durin
 	auto FSceneViewport::QueryPresentation(uint64 Generation, const MWindow* CompositionWindow) const -> EScenePresentationState
 	{
 		if (!Generation || Generation != SceneGeneration) return EScenePresentationState::Pending;
-		if (FailedSceneGeneration.load() == Generation) return EScenePresentationState::Failed;
+		if (OutputReceipt->HasFailed()) return EScenePresentationState::Failed;
 		const auto OwnedWindow = Window.lock();
 		const auto* PresentingWindow = IsWindowBacked() ? OwnedWindow.get() : CompositionWindow;
 		if (!PresentingWindow || !Mona::FMonaApplication::IsInitialized()) return EScenePresentationState::Pending;
@@ -106,10 +106,6 @@ namespace Durin
 			? EScenePresentationState::Presented : EScenePresentationState::Pending;
 	}
 
-	auto FSceneViewport::PublishRenderOutcome_RenderThread(uint64 Generation, ERenderViewResult Result) -> void
-	{
-		FailedSceneGeneration = Result != ERenderViewResult::Success && Result != ERenderViewResult::RendererResourcesPending ? Generation : 0;
-	}
 	auto FSceneViewport::CreateWindowBacked(
 		FViewportClient* InViewportClient,
 		const std::shared_ptr<MWindow>& InWindow) -> std::shared_ptr<FSceneViewport>

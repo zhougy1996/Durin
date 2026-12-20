@@ -7,7 +7,9 @@
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Editor/EditorActorSubsystemTestSupport.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/WeakObjectPtr.h"
 #include "MonaTestFixtures.h"
 #include "Widgets/MViewport.h"
 #include "Viewport/LevelEditorViewportClient.h"
@@ -64,7 +66,12 @@ namespace Durin
 			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
 			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
 			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
-			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
+			bool bAllowWindow = false;
+			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override
+			{
+				if (bAllowWindow) return MakeRefCount<FPresentationTestViewport>();
+				return {};
+			}
 			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override
 			{
 				++ResizeCount;
@@ -171,6 +178,82 @@ namespace Durin
 		};
 	}
 
+	TEST_F(FSceneViewportResourceTests, StopKeepsPlayWorldReachableUntilRenderFenceCompletes)
+	{
+		Tests::FActorEditorFixture Fixture;
+		auto* Editor = Fixture.GetEditor();
+		auto* EditorWorld = Fixture.GetWorld();
+		const FPlayRequest Request{.SourceLevel = EditorWorld->GetPersistentLevel(), .GameMode = nullptr};
+		ASSERT_TRUE(Editor->StartPlaySession(Request));
+		TWeakObjectPtr<DWorld> Play(Editor->GetPlayWorld());
+		ASSERT_TRUE(Play.Get());
+
+		std::promise<void> Release;
+		ENQUEUE_RENDER_COMMAND(HoldPlayFrame)([Ready = Release.get_future().share()](FRHICommandListImmediate&) {
+			EXPECT_EQ(Ready.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+		});
+		Editor->RequestStopPlaySession();
+		Editor->Tick(0.f, false);
+		EXPECT_EQ(Editor->GetWorld(), EditorWorld);
+		EXPECT_FALSE(Editor->IsPlaying());
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_NE(Play.Get(), nullptr);
+
+		Release.set_value();
+		FlushRenderingCommands();
+		Editor->Tick(0.f, false);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(Play.Get(), nullptr);
+	}
+
+	TEST_F(FSceneViewportResourceTests, PlayWindowFailureAndCloseLeaveEditorRegistered)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		if (!InitializeApplicationCore()) GTEST_SKIP() << "A desktop is required for a native PIE window";
+		struct FRestoreApplication
+		{
+			std::shared_ptr<FGenericApplication> Previous = GApp;
+			bool bPreviousExit = GIsRequestingExit;
+			~FRestoreApplication()
+			{
+				Mona::FMonaApplication::Shutdown();
+				GApp = std::move(Previous);
+				GIsRequestingExit = bPreviousExit;
+				ShutdownApplicationCore();
+			}
+		} Restore;
+		Mona::FMonaApplication::Create();
+		auto& Application = Mona::FMonaApplication::Get();
+		Application.InitializeRenderer();
+		Tests::FActorEditorFixture Fixture;
+		auto* Editor = Fixture.GetEditor();
+		auto* World = Fixture.GetWorld();
+		auto Previous = FSceneViewport::CreateOffscreen(nullptr);
+		FEditorEngineTestAccess::SetStartupViewport(*Editor, Previous);
+		const FPlayRequest Request{.SourceLevel = World->GetPersistentLevel(),
+			.Destination = EPlayDestination::NewWindow, .GameMode = nullptr};
+		std::string Error;
+		EXPECT_FALSE(Editor->StartPlaySession(Request, &Error));
+		EXPECT_EQ(Error, "Play viewport creation failed.");
+		EXPECT_EQ(Editor->GetWorld(), World);
+		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
+		EXPECT_TRUE(World->IsPersistentLevelActive());
+		Application.DestroyWindowsImmediately();
+		RHI.bAllowWindow = true;
+		ASSERT_TRUE(Editor->StartPlaySession(Request, &Error)) << Error;
+		ASSERT_TRUE(Editor->IsPlayingInNewWindow());
+		ASSERT_TRUE(Editor->GetMainSceneViewport()->IsWindowBacked());
+		EXPECT_TRUE(World->IsPersistentLevelActive());
+		ASSERT_EQ(Application.GetWindows().size(), 1u);
+		Application.RequestDestroyWindow(Application.GetWindows().front());
+		Application.DestroyWindowsImmediately();
+		Editor->Tick(0.01f, false);
+		EXPECT_FALSE(Editor->IsPlaying());
+		EXPECT_EQ(Editor->GetWorld(), World);
+		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
+		EXPECT_TRUE(World->IsPersistentLevelActive());
+	}
+
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)
 	{
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
@@ -249,24 +332,16 @@ namespace Durin
 	{
 		auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
 		Viewport->SetSceneGeneration(17);
-		ENQUEUE_RENDER_COMMAND(FailSceneForPresentation)([Viewport](FRHICommandListImmediate&) {
-			Viewport->PublishRenderOutcome_RenderThread(17, ERenderViewResult::RendererResourcesUnavailable);
-		});
-		FlushRenderingCommands();
+		auto OldReceipt = Viewport->GetOutputReceipt();
+		OldReceipt->RecordProduced(0, true);
 		EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Failed);
 		EXPECT_EQ(Viewport->QueryPresentation(0), EScenePresentationState::Pending);
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 		Viewport->SetSceneGeneration(18);
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
-		ENQUEUE_RENDER_COMMAND(LateOldSceneFailure)([Viewport](FRHICommandListImmediate&) {
-			Viewport->PublishRenderOutcome_RenderThread(17, ERenderViewResult::RendererResourcesUnavailable);
-		});
-		FlushRenderingCommands();
+		OldReceipt->RecordProduced(0, true);
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
-		ENQUEUE_RENDER_COMMAND(WaitForSceneResources)([Viewport](FRHICommandListImmediate&) {
-			Viewport->PublishRenderOutcome_RenderThread(18, ERenderViewResult::RendererResourcesPending);
-		});
-		FlushRenderingCommands();
+		Viewport->GetOutputReceipt()->RecordProduced(0);
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 	}
 

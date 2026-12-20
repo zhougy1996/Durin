@@ -1,4 +1,3 @@
-#include "WorldSceneTestRenderer.h"
 #include "EngineTestEnvironment.h"
 #include "Client/ViewportClient.h"
 #include "NativeDerivedDataCacheEnvironment.h"
@@ -3325,9 +3324,9 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
         std::array<TStrongObjectPtr<DMaterialInstance>,2> Instances{
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))};
-        FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
+
         TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
-        ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+        ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
         auto* Scene = static_cast<FScene*>(World->GetRenderScene());
         struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->DeactivatePersistentLevel(); World->CleanupWorld(); } } WorldCleanup{World.Get()};
         ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -3740,9 +3739,9 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))
 		};
-		FWorldSceneTestRenderer SceneFactory(FSceneInterfaceTestAccess::CreateScene());
+
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(), "SpecularWorld"));
-		ASSERT_TRUE(World->InitWorld({.Renderer = &SceneFactory}));
+		ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 		auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 		struct FWorldCleanup
 		{

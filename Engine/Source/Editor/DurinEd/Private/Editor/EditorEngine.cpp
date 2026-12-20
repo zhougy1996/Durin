@@ -138,6 +138,7 @@ namespace Durin
 	{
 		Super::AddReferencedObjects(Collector);
 		EditorSubsystems.AddReferencedObjects(Collector);
+		for (auto& Retired : RetiredPlayWorlds) Collector.AddReferencedObject(Retired.World);
 	}
 
 	auto DEditorEngine::InitializeEditorSubsystems() -> void
@@ -633,10 +634,18 @@ namespace Durin
 		}
 		bool bAWorldTicked = false;
 		ELevelTick TickType = LEVELTICK_ViewportsOnly;
-		if (EditorWorld && EditorWorld.Get() != GetWorld())
+		// UI demand is known after Tick. Only an explicit editor view can still
+		// consume this scene while default views follow the play World.
+		if (EditorWorld && EditorWorld.Get() != GetWorld() && EditorWorld->GetRenderScene())
 		{
-			EditorWorld->Tick({.DeltaSeconds = DeltaSeconds});
-			bAWorldTicked = true;
+			const auto DisplaysEditor = [Scene = EditorWorld->GetRenderScene()](const auto& Viewport) {
+				return Viewport && Viewport->GetRenderScene() == Scene && Viewport->WasDisplayed();
+			};
+			if (DisplaysEditor(MainSceneViewport) || std::ranges::any_of(AuxiliarySceneViewports, DisplaysEditor))
+			{
+				EditorWorld->Tick({.DeltaSeconds = DeltaSeconds});
+				bAWorldTicked = true;
+			}
 		}
 		if (bShutdownRequested) return;
 		if (auto* World = GetWorld())
@@ -783,7 +792,7 @@ namespace Durin
 			return false;
 		}
 		auto* Root = EditorWorld ? EditorWorld->GetPersistentLevel() : nullptr;
-		if (!Root || !EditorWorld->IsPersistentLevelActive() || !SourceLevel
+		if (!Root || !EditorWorld->IsOperationIdle() || !EditorWorld->IsPersistentLevelActive() || !SourceLevel
 			|| (SourceLevel != Root && SourceLevel != EditorWorld->GetCurrentLevel()))
 		{
 			if (OutError) *OutError = "The current editor level is not available for Play.";
@@ -882,23 +891,10 @@ namespace Durin
 			return false;
 		}
 
-		EditorPlacementsBeforePlay.clear();
-		for (const auto& Entry : EditorWorld->GetStreamingLevels())
-			if (Entry && Entry->IsLevelVisible())
-				EditorPlacementsBeforePlay.push_back({Entry.Get(), Entry->GetLoadedLevel() == EditorWorld->GetCurrentLevel()});
 		PlayWorld = NewPlayWorld;
 		PlayDestination = Request.Destination;
 		PlayToEditorObjects.clear();
 		for (const auto& [EditorObject, PlayObject] : EditorToPlayObjects) PlayToEditorObjects.emplace_back(FObjectKey(PlayObject), FObjectKey(EditorObject));
-		if (!EditorWorld->DeactivatePersistentLevel())
-		{
-			PlayWorld = nullptr;
-			EditorPlacementsBeforePlay.clear();
-			EditorToPlayObjects.clear();
-			PlayToEditorObjects.clear();
-			if (OutError) *OutError = "Could not suspend the editor World.";
-			return false;
-		}
 		SetWorld(NewPlayWorld);
 		NewPlayWorld->SetPhysicsSimulationEnabled(Request.bSimulatePhysics);
 		AActor* ViewTargetOverride = nullptr;
@@ -918,6 +914,11 @@ namespace Durin
 		if (Request.Destination == EPlayDestination::NewWindow)
 		{
 			PreviousSceneViewport = GetMainSceneViewport();
+			if (!Mona::FMonaApplication::IsInitialized() || !Mona::FMonaApplication::Get().GetRenderer())
+			{
+				if (OutError) *OutError = "Play window requires a UI renderer.";
+				return false;
+			}
 			InitializePlayWindowViewportClient(
 				PreviousSceneViewport ? PreviousSceneViewport->GetViewportClient() : nullptr);
 			PlayWindow = std::make_shared<MWindow>();
@@ -933,6 +934,7 @@ namespace Durin
 			Application.AddWindow(PlayWindow, true);
 			PlayWindowViewport = FSceneViewport::CreateWindowBacked(
 				PlayWindowViewportClient.get(), PlayWindow);
+			PlayWindowViewport->SetSceneGeneration(GetSceneGeneration());
 			SetMainSceneViewport(PlayWindowViewport);
 			SetGameInputWindow(PlayWindow->GetNativeWindow());
 		}
@@ -963,34 +965,6 @@ namespace Durin
 		if (IsPlaying() && PlayState != EPlayState::Stopping) bPlayStopRequested = true;
 	}
 
-	auto DEditorEngine::RestoreEditorLevelsAfterPlay() -> void
-	{
-		auto Placements = std::exchange(EditorPlacementsBeforePlay, {});
-		auto* World = EditorWorld.Get();
-		SetWorld(World);
-		if (!World || bShutdownRequested || World->IsShutdownRequested() || !World->ActivatePersistentLevel()) return;
-		for (const auto& Saved : Placements)
-		{
-			auto* Entry = Saved.Placement.Get();
-			if (!Entry) continue;
-			// EditedSublevelWorlds retains the original source, including unsaved edits.
-			auto* Source = Entry->GetWorldAsset().Get();
-			try
-			{
-				if (Source && World->MountEditorLevel(*Entry, *Source))
-				{
-					if (Saved.bCurrent) World->SetCurrentLevel(Entry->GetLoadedLevel());
-					continue;
-				}
-				DURIN_WARN("Could not restore editor placement {} after Play.", Entry->GetObjectPath());
-			}
-			catch (const std::exception& Error)
-			{
-				DURIN_WARN("Could not restore editor placement {} after Play: {}", Entry->GetObjectPath(), Error.what());
-			}
-		}
-	}
-
 	auto DEditorEngine::TeardownPlaySession() -> void
 	{
 		if (PlayState == EPlayState::Stopped) return;
@@ -1004,7 +978,6 @@ namespace Durin
 			WorldToDestroy->EndPlay(EEndPlayReason::EndPlayInEditor);
 			WorldToDestroy->CleanupWorld();
 		}
-		SetWorld(nullptr);
 		if (PlayDestination == EPlayDestination::NewWindow)
 		{
 			SetMainSceneViewport(PreviousSceneViewport);
@@ -1019,20 +992,19 @@ namespace Durin
 			PreviousSceneViewport.reset();
 		}
 		PlayWorld = nullptr;
+		SetWorld(bShutdownRequested ? nullptr : EditorWorld.Get());
 		EditorToPlayObjects.clear();
 		PlayToEditorObjects.clear();
 		if (WorldToDestroy) RetirePlayWorld(WorldToDestroy);
 		bPlayHistoryCleanupPending = true;
 		PlayDestination = EPlayDestination::EmbeddedViewport;
 		ReleaseRetiredPlaySessions();
-		if (!bShutdownRequested) RestoreEditorLevelsAfterPlay();
 		PlayState = EPlayState::Stopped;
 	}
 
 	auto DEditorEngine::RetirePlayWorld(DWorld* World) -> void
 	{
-		RetiredPlayWorlds.emplace_back(World);
-		auto& Fence = RetiredPlayFences.emplace_back();
+		auto& Fence = RetiredPlayWorlds.emplace_back(World, nullptr).Fence;
 		if (GRenderingThread)
 		{
 			Fence = std::make_unique<FRenderCommandFence>();
@@ -1054,19 +1026,16 @@ namespace Durin
 			bPlayUndoBarrier = false;
 			bPlayHistoryCleanupPending = false;
 		}
-		check(RetiredPlayWorlds.size() == RetiredPlayFences.size());
-		for (size_t Index = RetiredPlayFences.size(); Index-- > 0;)
-		{
-			FRenderCommandFence* Fence = RetiredPlayFences[Index].get();
-			if (Fence && !Fence->IsFenceComplete())
+		std::erase_if(RetiredPlayWorlds, [bReleaseAll](const FRetiredPlayWorld& Retired) {
+			if (Retired.Fence && !Retired.Fence->IsFenceComplete())
 			{
-				if (!bReleaseAll) continue;
-				Fence->Wait();
+				if (!bReleaseAll) return false;
+				Retired.Fence->Wait();
 			}
-			if (DWorld* World = RetiredPlayWorlds[Index].Get()) MarkObjectHierarchyAsGarbage(World->GetPackage() ? static_cast<DObject*>(World->GetPackage()) : World);
-			RetiredPlayFences.erase(RetiredPlayFences.begin() + Index);
-			RetiredPlayWorlds.erase(RetiredPlayWorlds.begin() + Index);
-		}
+			if (auto* World = Retired.World)
+				MarkObjectHierarchyAsGarbage(World->GetPackage() ? static_cast<DObject*>(World->GetPackage()) : World);
+			return true;
+		});
 	}
 
 	auto DEditorEngine::SetPlaySessionPaused(bool bPaused) -> void

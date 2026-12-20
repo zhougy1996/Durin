@@ -13,7 +13,12 @@ namespace Durin
 	class FViewportOutputReceipt
 	{
 	public:
-		auto RecordProduced(uint64 Generation) -> void { Produced.store(Generation, std::memory_order_release); }
+		auto RecordProduced(uint64 Generation, bool bFailed = false) -> void
+		{
+			Failed.store(bFailed, std::memory_order_release);
+			Produced.store(Generation, std::memory_order_release);
+		}
+		auto HasFailed() const -> bool { return Failed.load(std::memory_order_acquire); }
 		auto GetProduced() const -> uint64 { return Produced.load(std::memory_order_acquire); }
 		auto RecordPresented(uint64 Generation, const FViewportRHIRef& Viewport) -> void
 		{
@@ -30,6 +35,7 @@ namespace Durin
 		{ std::lock_guard Lock(Mutex); return {PresentedGeneration, PresentingViewport}; }
 	private:
 		std::atomic<uint64> Produced = 0;
+		std::atomic<bool> Failed = false;
 		mutable std::mutex Mutex;
 		uint64 PresentedGeneration = 0;
 		FViewportRHIRef PresentingViewport;

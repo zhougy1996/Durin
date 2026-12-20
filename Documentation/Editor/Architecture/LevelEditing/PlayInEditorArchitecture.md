@@ -29,30 +29,39 @@ fragments. The play PersistentLevel retains the non-spatial actors. Streaming
 sources activate and evict cell instances through the usual World lifecycle.
 Generated fragments have no editor actor mapping for Keep Simulation Changes.
 
-The editor suspends its World through `DeactivatePersistentLevel()`, detaching
-visible placements and then the persistent level. The editor World keeps its
-own persistent level throughout play. Restoration calls `ActivatePersistentLevel()`
-before remounting placements. A retired play World retains its level until
-the render fence permits release.
-When a selected placement hides, the current Level falls back to the editor
-root before the hidden notification. Restoration mounts the source and
-registers its components before selecting it again. Code observing the shown
-event must wait for the editor selection step before using the placement as
-the current editing target.
 PIE starts from the parent map even when a child is the editing target.
-Stopping PIE or rolling back startup after detachment remounts the previously
-visible editor placements and restores the selected placement. Multiple placements
-of the same source retain their distinct transforms. The editor keeps the source
-objects and their unsaved edits. Gameplay streams independent level instances.
+The editor World keeps its persistent level, visible placements, current
+level, unsaved transforms, registered components, collision bodies and
+render scene. Starting, stopping or failing to start PIE emits no editor
+placement notifications. Gameplay streams separate instances, including
+when two placements reference the same source.
+
+The active World supplies the default viewport scene. Each switch resets
+temporal history and replaces the output receipt without advancing the map
+generation. Late draws and failures belong to the receipt captured at
+submission. A viewport bound explicitly to a scene keeps that binding and
+receipt. Picking follows the level editor context, which changes its target
+and clears selection when the World or current level changes.
+
+Editor tools continue ticking. From startup through teardown,
+`GetCapabilities().bEditWorld` denies ordinary editing. Actor and level
+operations, script access and history replay must respect the session
+boundary even though the editor objects remain registered. Keep Simulation
+Changes uses its existing explicit mapping back to those objects.
+
 After duplication, PIE reads the same Engine-owned project `Game` settings as
 standalone startup, loads the optional native module, and resolves only the
 configured fully qualified `AGameMode`. It then starts the duplicate with an
 explicit World play request. A configured resolution or bootstrap failure
-retires the duplicate and restores the editor world, viewport, input, and
-source/runtime object maps without publishing Playing. The editor can restore editing while a render fence
-protects the retiring graph. Once history cleanup and scene removal finish,
-the editor marks the transient PIE hierarchy as garbage through the Outer index.
-Objects intended to survive the
+retires the duplicate, clears the object mappings and returns viewport and
+input routing to the editor without publishing Playing.
+
+Normal stop and rollback after duplication share the same retirement path.
+Each record keeps its World reachable by GC together with the fence queued
+after scene cleanup. The editor can resume editing immediately. Once history
+cleanup permits collection and that fence has completed, the editor marks
+the transient PIE hierarchy as garbage through the Outer index. Only host
+shutdown waits for unfinished play fences. Objects intended to survive the
 session must be explicitly reparented before retirement.
 
 ## Session State
@@ -65,8 +74,8 @@ A request arriving later waits for the next editor Tick. Hosts without a loop
 must advance the editor to observe completion.
 
 The editor retains the selected play World through `EndPlayInEditor` and
-blocks new sessions through restoration. Startup failure rolls back immediately.
-During shutdown `PreExit()` owns teardown and skips editor level restoration.
+blocks new sessions through teardown. Startup failure rolls back immediately.
+During shutdown `PreExit()` owns teardown and cleans both Worlds without reselecting the editor.
 A request during simulation writeback leaves the active visit intact and
 prevents another visit until the session ends.
 

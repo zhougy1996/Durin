@@ -414,7 +414,13 @@ namespace Durin
 		auto SubmitViewport = [this](const std::shared_ptr<FSceneViewport>& Viewport, bool bMain) {
 			if (!Viewport || !RendererModule) return;
 			// A Game viewport has no scene while loading, or after a failed handoff.
-			if (!Viewport->GetRenderScene() && (!GetMainScene() || (MapChange && MapChange->Phase != EMapChangePhase::Preflight))) return;
+			auto* Scene = Viewport->GetRenderScene();
+			if (!Scene)
+			{
+				if (MapChange && MapChange->Phase != EMapChangePhase::Preflight) return;
+				Scene = GetMainScene();
+				if (!Scene) return;
+			}
 			const bool Window = Viewport->IsWindowBacked();
 			if (Window && !bMain) return;
 			if (!Window && !Viewport->ConsumeDisplayRequest()) return;
@@ -427,7 +433,7 @@ namespace Durin
 			const uint32 Width = Window ? FMath::Max(8, FMath::CeilToInt(Size.x)) : Texture->GetSizeX();
 			const uint32 Height = Window ? FMath::Max(8, FMath::CeilToInt(Size.y)) : Texture->GetSizeY();
 			FSceneViewFamily Family;
-			Family.Scene = Viewport->GetRenderScene() ? Viewport->GetRenderScene() : GetMainScene();
+			Family.Scene = Scene;
 			if (!BuildViewportViews(Viewport.get(), Width, Height, bMain, Family)) return;
 			Family.bPresentOutput = Window;
 			if (bMain && !Window) Family.RenderTarget = Texture;
@@ -542,11 +548,15 @@ namespace Durin
 		if (MainWorld.Get() == InWorld) return true;
 		LastCameraViewSource = nullptr;
 		bHasCameraViewSource = false;
-		if (MainSceneViewport)
-			MainSceneViewport->RequestHistoryReset();
-		for (const std::shared_ptr<FSceneViewport>& Viewport : AuxiliarySceneViewports)
-			if (Viewport)
-				Viewport->RequestHistoryReset();
+		// PIE changes the default view without advancing the map generation.
+		// In-flight draws keep the previous receipt, including their failure state.
+		const auto ResetView = [bSwitching = MainWorld.Get() && InWorld](const auto& Viewport) {
+			if (!Viewport || Viewport->GetRenderScene()) return;
+			if (bSwitching) Viewport->SetSceneGeneration(Viewport->GetSceneGeneration());
+			Viewport->RequestHistoryReset();
+		};
+		ResetView(MainSceneViewport);
+		for (const auto& Viewport : AuxiliarySceneViewports) ResetView(Viewport);
 		MainWorld = InWorld;
 		return true;
 	}

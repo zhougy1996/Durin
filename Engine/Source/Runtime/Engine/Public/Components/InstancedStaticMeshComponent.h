@@ -66,7 +66,7 @@ namespace Durin
 		};
 
 		auto BuildRenderInstances() const -> FStaticMeshRenderInstances;
-		friend class FSceneInterface;
+		friend class DWorld;
 		auto MarkRenderInstancesDirty(std::optional<size_t> Row = {}) -> void;
 		auto CancelInstanceUpdates() -> void;
 		auto SendRenderInstanceData() -> void;

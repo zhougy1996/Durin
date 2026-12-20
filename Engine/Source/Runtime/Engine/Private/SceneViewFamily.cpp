@@ -1,4 +1,5 @@
 #include "IRendererModule.h"
+#include "Engine/World.h"
 #include "SceneViewExtension.h"
 
 #include "Rendering/PrimitiveDrawInterface.h"
@@ -88,7 +89,7 @@ namespace Durin
 		CheckGameThread();
 		checkf(!Family.RenderTarget || !Output.AcquireOutput, "A view family must have a single output source.");
 		FSceneViewExtensions::SetupViewExtensions(Family, Viewport);
-		if (Family.Scene) Family.Scene->SendAllEndOfFrameUpdates();
+		if (auto* World = Family.Scene ? Family.Scene->GetWorld() : nullptr) World->SendAllEndOfFrameUpdates();
 		SealForRenderQueue(Family);
 		ENQUEUE_RENDER_COMMAND(RenderViewFamily)(
 			[this, Family = std::move(Family), Output = std::move(Output)](FRHICommandListImmediate& Commands) {

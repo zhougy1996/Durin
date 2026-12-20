@@ -1206,7 +1206,7 @@ TEST(FNativeGameplayPIETests, TimerStopPreservesTheOwnerBoundary)
 	auto History = Observer->History;
 	Observer->AfterEndPlay = [&] {
 		EXPECT_EQ(Host->GetWorld(), Play);
-		EXPECT_FALSE(Editor->IsPersistentLevelActive());
+		EXPECT_TRUE(Editor->IsPersistentLevelActive());
 		Host->RequestStopPlaySession();
 	};
 	int Stops = 0;
@@ -1219,7 +1219,7 @@ TEST(FNativeGameplayPIETests, TimerStopPreservesTheOwnerBoundary)
 		EXPECT_EQ(Host->GetPlayWorld(), Play);
 		EXPECT_NE(Host->GetPIEWorldContext(), nullptr);
 		EXPECT_TRUE(Play->AreSubsystemsInitialized());
-		EXPECT_FALSE(Editor->IsPersistentLevelActive());
+		EXPECT_TRUE(Editor->IsPersistentLevelActive());
 	});
 	bool bSecondTimerRan = false;
 	Play->GetTimerManager().SetTimerForNextTick([&] {

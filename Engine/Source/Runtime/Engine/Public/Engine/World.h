@@ -25,6 +25,7 @@ namespace Durin
 	class APawn;
 	class AGameMode;
 	class APlayerController;
+	class DInstancedStaticMeshComponent;
 	class FSceneInterface;
 	class IRendererModule;
 	class FGameInputState;
@@ -194,6 +195,8 @@ namespace Durin
 		auto SetPhysicsSimulationEnabled(bool bEnabled) -> void { bPhysicsSimulationEnabled = bEnabled; }
 		auto GetWorldType() const -> EWorldType { return WorldType; }
 		auto GetRenderScene() const -> FSceneInterface* { return RenderScene.get(); }
+		// Game thread. Publish before queuing scene readers. This does not wait for rendering.
+		ENGINE_API auto SendAllEndOfFrameUpdates() -> void;
 		// A world is valid without an active level. Editor and runtime callers must handle nullptr.
 		auto IsPersistentLevelActive() const -> bool { return !Levels.empty() && Levels.front().Get() == PersistentLevel.Get(); }
 		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : (IsPersistentLevelActive() ? GetPersistentLevel() : nullptr); }
@@ -280,6 +283,9 @@ namespace Durin
 		friend class FMapChangeHandler;
 
 		FScenePtr RenderScene;
+		friend class DInstancedStaticMeshComponent;
+		// Non-owning. Components cancel before unregistering or rebuilding their proxy.
+		std::unordered_set<DInstancedStaticMeshComponent*> PendingInstanceUpdates;
 		EWorldType WorldType = EWorldType::Game;
 		EWorldPlayState PlayState = EWorldPlayState::Stopped;
 		bool bPaused = false;

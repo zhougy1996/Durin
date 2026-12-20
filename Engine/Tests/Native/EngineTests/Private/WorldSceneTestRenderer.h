@@ -8,7 +8,6 @@ namespace Durin
 	class FWorldSceneTestRenderer : public IRendererModule
 	{
 	public:
-		explicit FWorldSceneTestRenderer(FScenePtr InScene) : Scene(std::move(InScene)) {}
 		explicit FWorldSceneTestRenderer(FSceneInterface& Mock)
 			: Scene(&Mock, FSceneDeleter([](FSceneInterface*) {})) {}
 

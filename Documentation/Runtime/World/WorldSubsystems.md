@@ -4,7 +4,7 @@ Summary: Define native per-World service registration, ownership, lifecycle, Tic
 
 Modules: Engine, Core, DurinEd
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
 ## Registration And Ownership
 
@@ -101,11 +101,14 @@ finishes normally unless a callback throws, with external admission closed.
 Host shutdown retires registered Worlds during host exit. An unpublished
 World cleans up at the initialization boundary if its host closes. External
 consumers validate World retirement and clear their own endpoints.
-Hosts call `CleanupWorld()` explicitly. After subsystem deinitialization the
-World clears the reverse link, calls `Release()` once and drops its scene
-handle. The renderer queues physical destruction behind pending commands.
+Hosts call `CleanupWorld()` explicitly. Component unregistration cancels
+[pending instance changes](../Rendering/Scene/SceneRepresentation.md#deferred-instance-publication).
+After subsystem deinitialization the World checks that the set is empty,
+clears the reverse link, calls `Release()` once and drops its scene handle.
+The renderer queues physical destruction behind pending commands.
 `DWorld::BeginDestroy` provides fallback cleanup. Selecting another World
 during PIE preserves the editor World's binding.
+
 World subsystem destruction does not shut down its World or wait for World
 finish-destroy readiness; the World owns service cleanup.
 
@@ -189,8 +192,9 @@ and continue after EndPlay. Editor and EditorPreview require
 `DoesSupportWorldType()`. Paused gameplay requires `IsTickableWhenPaused()`
 (default false), unless editor-process opt-in independently admits the object; a gameplay single step admits one normal tick. DeltaSeconds is
 the validated World delta multiplied by TimeScale. Ticking while paused uses
-that delta only for opted-in services. The editor host also ticks its suspended
-EditorWorld while PIE is active. No background timer is created.
+that delta only for opted-in services. During PIE the host ticks the editor World only
+for an explicitly displayed editor view. It resumes regular service ticks on
+return to the editor. See [Tickable objects](../Engine/TickableObjects.md).
 
 Pending EndPlay, World teardown, or host retirement prevents
 entry into a new Tickable phase. A request inside an admitted Tickable batch

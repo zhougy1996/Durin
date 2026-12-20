@@ -9,6 +9,7 @@
 #include "Actors/Pawn.h"
 #include "Actors/PlayerController.h"
 #include "Components/ActorComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "IRendererModule.h"
 #include "Rendering/SceneInterface.h"
@@ -126,6 +127,13 @@ namespace Durin
 		return true;
 	}
 
+	auto DWorld::SendAllEndOfFrameUpdates() -> void
+	{
+		CheckGameThread();
+		for (auto* Component : PendingInstanceUpdates) Component->SendRenderInstanceData();
+		PendingInstanceUpdates.clear();
+	}
+
 	auto DWorld::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		Super::AddReferencedObjects(Collector);
@@ -168,6 +176,7 @@ namespace Durin
 			LevelResidency.reset();
 			PackageWorldResidency.Reset();
 			Subsystems.Deinitialize();
+			check(PendingInstanceUpdates.empty());
 			if (RenderScene)
 			{
 				RenderScene->OwningWorld = nullptr;
