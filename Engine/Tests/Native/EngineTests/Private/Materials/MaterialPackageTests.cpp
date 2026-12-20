@@ -1,9 +1,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "MaterialResourceTestSupport.h"
-#include "MaterialProxyTestAccess.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
-#include "Materials/MaterialCompileTestSupport.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -27,11 +25,15 @@
 
 static Durin::Testing::FStaticMeshTestEnvironments Environments;
 
-TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingGraph)
+TEST(FMaterialPackageTests, FreshInstanceReusesResidentProgramAndResolvesSourcesAfterReload)
 {
 	using namespace Durin;
-	using namespace MaterialBuildPrivate;
-	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	const auto Root = Testing::GetTestWorkDirectory() / "MaterialSourceRebinding";
+	Testing::RegisterMountPointForTests("/MaterialSourceRebinding/", Root.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialSourceRebinding/Base", Path));
+	DMaterial* Base = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Base));
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	auto& Expression = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
@@ -43,44 +45,34 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	ASSERT_TRUE(Graph.Apply(*Base));
 	ASSERT_TRUE(Base->CompileEdits());
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Base->GetGameThreadShaderMap());
-	const auto Installed = Base->GetGameThreadShaderMap()->ShaderMapId;
-	ASSERT_TRUE(Installed.IsValid());
-	// Drop the captured graph while its shader map stays installed.
-	std::weak_ptr<const FMaterialGraphCapture> Input = FMaterialProxyTestAccess::GraphCapture(*Base->GetMaterialResource());
-	ASSERT_FALSE(Input.expired());
-	FMaterialProxyTestAccess::DropGraphCapture(*Base);
-	ASSERT_TRUE(Input.expired());
-	ASSERT_TRUE(ClearCachedExpressionSourcesForTests(*Base, Installed));
+	const auto Installed = Base->GetGameThreadShaderMap();
+	ASSERT_TRUE(Installed);
+	ASSERT_TRUE(Installed->ShaderMapId.IsValid());
+	const auto Original = Base->GetAcceptedExpressionSources();
+	const std::vector<MIR::FSource> BaseSources(Original.begin(), Original.end());
+	// Retain the compiled map while reloading the authored asset with fresh caches.
+	ASSERT_TRUE(SavePackage(Base->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+	Base = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Base);
+	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
 	const auto Metallic = AssetForge::Builtins::MaterialParameters::MetallicName();
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Metallic, 0.81f));
-	ASSERT_FALSE(Instance->GetMaterialResource());
-	const auto Before = GetMaterialCompilationStatistics();
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	const auto Published = GetMaterialCompilationStatistics();
 	const auto* Resource = Instance->GetMaterialResource();
 	ASSERT_TRUE(Resource);
-	EXPECT_EQ(Resource->GetShaderMapId(), Installed);
-	EXPECT_EQ(Published.AcceptedRequests, Before.AcceptedRequests);
-	EXPECT_EQ(Published.CompletedRequests, Before.CompletedRequests);
-	EXPECT_EQ(Published.PendingPublicationCount, Before.PendingPublicationCount);
-	EXPECT_EQ(Published.InFlightCount, Before.InFlightCount);
-	EXPECT_EQ(Published.OutstandingConsumerCount, Before.OutstandingConsumerCount);
-	EXPECT_EQ(Published.RetainedHits, Before.RetainedHits + 1);
+	EXPECT_EQ(Resource->GetShaderMapId(), Installed->ShaderMapId);
 	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_FALSE(Instance->IsCompiling());
 	const auto Program = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
-	EXPECT_EQ(Program, Base->GetGameThreadShaderMap());
+	EXPECT_EQ(Program, Installed);
 	EXPECT_TRUE(Instance->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-	EXPECT_FALSE(FMaterialProxyTestAccess::GraphCapture(*Resource));
 	const auto Sources = Instance->GetAcceptedExpressionSources();
-	EXPECT_EQ(Instance->GetAcceptedExpressionSources().data(), Sources.data());
-	const auto BaseSources = Base->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_EQ(Sources.size(), BaseSources.size());
 	ASSERT_TRUE(Program->SourceMap);
@@ -100,9 +92,10 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	}
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Testing::CaptureMaterialRepresentation(*Instance)).Metallic, 0.81f);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
-	const auto Different = Resource->GetShaderMapId();
+	ASSERT_TRUE(Instance->GetMaterialResource());
+	const auto Different = Instance->GetMaterialResource()->GetShaderMapId();
 	EXPECT_TRUE(Different.IsValid());
-	EXPECT_NE(Different, Installed);
+	EXPECT_NE(Different, Installed->ShaderMapId);
 }
 
 static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)

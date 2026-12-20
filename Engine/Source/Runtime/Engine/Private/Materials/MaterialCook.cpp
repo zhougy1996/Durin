@@ -22,6 +22,17 @@
 namespace Durin
 {
 #if DURIN_WITH_EDITOR
+	auto FShaderCompilingManager::BeginMaterialCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
+		FMaterialShaderMapLayoutPtr Layout) -> std::shared_ptr<FMaterialResource>
+	{
+		const auto& Env = Input.Environment;
+		const auto Backend = IsMetalShaderTarget(Env.Target) ? ERHIBackend::Metal : ERHIBackend::Vulkan;
+		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{Env.FeatureLevel, Env.Quality, Backend});
+		auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input), Env, *Layout);
+		Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Layout), Id);
+		return Resource;
+	}
+
 	auto DMaterialInterface::BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void
 	{
 		const auto Target = Preparation.GetPlatform();
@@ -111,10 +122,9 @@ namespace Durin
 					Work->Cancel();
 					return;
 				}
-				auto& Input = Snapshot.Snapshot->Input;
-				auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input), Input.Environment, *Selection);
-				auto& Resource = Work->Resources.emplace_back(std::make_shared<FMaterialResource>(Configuration));
-				if (!Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Selection), *Built))
+				auto& Resource = Work->Resources.emplace_back(FShaderCompilingManager::BeginMaterialCook(
+					std::move(Snapshot.Snapshot->Input), *Built, std::move(Selection)));
+				if (Resource->GetCompileStatus().State == EMaterialCompileState::Failed)
 				{
 					Preparation.Result = {EObjectCookError::Preparation,
 						FormatMaterialProgramDiagnostics(Resource->GetCompileDiagnostics(), "Material Cook submission failed.")};

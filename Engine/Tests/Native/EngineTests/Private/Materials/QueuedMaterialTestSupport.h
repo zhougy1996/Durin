@@ -1,73 +1,80 @@
-#include "CacheDispatchPrivate.h"
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Asset/AssetCompilingManager.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
-#include "ShaderBuildTestSupport.h"
-#include "Asset/AssetCompilingManager.h"
+#include "Shader/ShaderCompilingManager.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialProgramCompiler.h"
-#include "MaterialProxyTestAccess.h"
-#include "Materials/MaterialCompileTypes.h"
-#include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Threading/ThreadEvent.h"
 
 #include <gtest/gtest.h>
 
 namespace Durin::Testing
 {
+// Keep submissions queued until all consumers have attached. A standard future
+// waits without asking the scheduler for replacement workers.
+class FScopedBusyWorkers
+{
+	std::promise<void> Release;
+
+public:
+	auto Occupy() -> bool
+	{
+		const auto Count = GetTaskSchedulerWorkerCount();
+		auto Released = Release.get_future().share();
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			std::promise<void> Started;
+			auto Ready = Started.get_future();
+			Tasks::Launch("HoldWorker", [Started = std::move(Started), Released]() mutable {
+				Started.set_value();
+				EXPECT_EQ(Released.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+			});
+			if (Ready.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return false;
+		}
+		return Count != 0;
+	}
+
+	~FScopedBusyWorkers() { Release.set_value(); }
+};
+
 inline auto CheckQueuedMaterials(bool Shutdown) -> void
 {
-	using namespace Durin;
-	struct FGateCache final : DerivedData::ICacheBackend
-	{
-		mutable FThreadEvent Entered, Release;
-		auto Get(const DerivedData::FCacheGetBackendRequest&) const -> DerivedData::FCacheGetResult override { return std::optional<DerivedData::FCacheRecord>{}; }
-		auto Put(const DerivedData::FCachePutBackendRequest& Request) const -> DerivedData::FCachePutResult override
-		{
-			Entered.Trigger();
-			Release.WaitFor(10);
-			return DerivedData::GetCacheBackend().Put(Request);
-		}
-	};
 	SCOPED_TRACE(Shutdown ? "shutdown before delivery" : "cancel one follower before delivery");
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	FMaterialShaderMap::ClearCache();
-	auto Cache = std::make_shared<FGateCache>(); ShaderBuildPrivate::ResetServiceForTests({.Cache = Cache});
 	auto* A = NewObject<DMaterial>();
-	auto* B = NewObject<DMaterial>();
-	auto* Selected = NewObject<DMaterial>();
-	for (auto* Material : {A, B, Selected}) Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* B = NewObject<DMaterialInstanceConstant>();
+	auto* Selected = NewObject<DMaterialInstanceConstant>();
 	struct FRestore
 	{
-		std::shared_ptr<FGateCache> Cache;
-		DMaterial* A;
-		DMaterial* B;
-		DMaterial* Selected;
+		std::array<DMaterialInterface*, 3> Materials;
 		~FRestore()
 		{
-			Cache->Release.Trigger();
 			FAssetCompilingManager::Get().FinishAllCompilation();
-			ShaderBuildPrivate::ResetServiceForTests();
-			for (auto* Material : {A, B, Selected}) MarkAsGarbage(Material);
-			CollectGarbage(Durin::EObjectFlags::Standalone);
+			for (auto* Material : Materials) MarkAsGarbage(Material);
+			CollectGarbage(EObjectFlags::Standalone);
 		}
-	} Restore{Cache, A, B, Selected};
-	FMaterialCompilerEnvironment Environment; ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
-	auto Snapshot = SnapshotMaterialCompilerInput(*A, Environment); ASSERT_TRUE(Snapshot);
+	} Restore{{A, B, Selected}};
+	A->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	ASSERT_TRUE(B->SetParentEditorOnly(A));
+	ASSERT_TRUE(Selected->SetParentEditorOnly(A));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	FMaterialShaderMap::ClearCache();
 	const auto Before = GetMaterialCompilationStatistics();
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*A, Snapshot.Snapshot->Input)); ASSERT_TRUE(Cache->Entered.WaitFor(5));
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*B, Snapshot.Snapshot->Input));
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*Selected, Snapshot.Snapshot->Input));
-	ASSERT_TRUE(B->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
-	ASSERT_TRUE(Selected->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
-	Cache->Release.Trigger();
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (GetMaterialCompilationStatistics().PendingPublicationCount < Before.PendingPublicationCount + 3
-		&& std::chrono::steady_clock::now() < Deadline)
-		std::this_thread::yield();
+	{
+		FScopedBusyWorkers Workers;
+		ASSERT_TRUE(Workers.Occupy());
+		ASSERT_TRUE(RequestMaterialRecompile(*A));
+		ASSERT_TRUE(RequestMaterialRecompile(*B));
+		ASSERT_TRUE(RequestMaterialRecompile(*Selected));
+		ASSERT_TRUE(B->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
+		ASSERT_TRUE(Selected->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
+	}
+	FShaderCompilingManager::Get().FinishCompilation(A->GetMaterialResource()->GetGameThreadCompilingShaderMapId());
 	ASSERT_EQ(GetMaterialCompilationStatistics().PendingPublicationCount, Before.PendingPublicationCount + 3);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Selected);
 	ASSERT_TRUE(Selected->GetMaterialCompileStatus().IsCurrent());

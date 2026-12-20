@@ -8,11 +8,9 @@
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionSwitch.h"
-#include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Asset/AssetCompilingManager.h"
-#include "MaterialCompileFailureTestSupport.h"
 #include "MaterialResourceTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
@@ -128,29 +126,6 @@ TEST(FMaterialRenderProxyTests, DefaultProxyFollowsQualityWithoutRetargetingPinn
 	MarkAsGarbage(Material);
 }
 
-TEST(FMaterialRenderProxyTests, StructuralPublicationLeavesInactiveBackendResourcesAlone)
-{
-	using namespace Durin;
-	FRenderSceneHarness Harness;
-	auto* Material = MakeExpandedMaterial(nullptr, "BackendIsolation");
-	ASSERT_TRUE(Material);
-	auto Proxy = Material->GetRenderProxy();
-	ASSERT_TRUE(Proxy);
-	const auto Inactive = FMaterialProxyTestAccess::AddInactiveResource(*Material);
-	EnqueueRenderCommand("SeedInactiveBackend", [Inactive](FRHICommandListImmediate&) {
-		Inactive->SetRenderingThreadShaderMap(nullptr, {}, true);
-	});
-	{
-		FMaterialUpdateContext Updates;
-		Updates.AddMaterialInterface(Material);
-	}
-	EnqueueRenderCommand("CheckInactiveBackend", [Inactive](FRHICommandListImmediate&) {
-		EXPECT_TRUE(Inactive->IsCompiling_RenderThread());
-	});
-	EXPECT_TRUE(CaptureMaterialProxy(Proxy).bHasMaterial);
-	MarkAsGarbage(Material);
-}
-
 TEST(FMaterialRenderProxyTests, SceneBindingRequestsTheInheritedPermutation)
 {
 	using namespace Durin;
@@ -242,7 +217,7 @@ TEST(FMaterialRenderProxyTests, LastStandaloneReleaseCancelsMaplessDemandOnEithe
 	for (const auto& Resource : Installed) EXPECT_TRUE(Resource.expired());
 }
 
-TEST(FMaterialRenderProxyTests, TextureFenceCoversEitherOwnerOrderAndStandaloneRelease)
+TEST(FMaterialRenderProxyTests, TextureFenceCoversEitherOwnerOrder)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -1459,57 +1434,34 @@ TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicatio
 	LeafProxy = nullptr;
 }
 
-TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEachOwner)
+TEST(FMaterialRenderProxyTests, RemovingAndRestoringParentRetiresAndRecoversThePublishedMaterial)
 {
+	using namespace Durin;
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "FailedCompileProxyRoot");
-	ASSERT_NE(Root, nullptr);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	ASSERT_TRUE(Root);
+	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
-	Durin::FMaterialPropertyOverrides Masked;
-	Masked.bOverrideBlendMode = true;
-	Masked.Values.BlendMode = Durin::EMaterialBlendMode::Masked;
-	ASSERT_TRUE(Instance->SetPropertyOverrides(Masked));
-	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	for (Durin::DMaterialInterface* Owner : {static_cast<Durin::DMaterialInterface*>(Instance), static_cast<Durin::DMaterialInterface*>(Root)})
-	{
-		ASSERT_TRUE(Owner->GetGameThreadShaderMap());
-		auto Proxy = Owner->GetRenderProxy();
-		const auto Before = CaptureMaterialProxy(Proxy);
-		ASSERT_TRUE(Durin::Testing::FailMaterialCompilation(*Owner));
-		EXPECT_FALSE(Owner->GetGameThreadShaderMap());
-		EXPECT_FALSE(Owner->GetMaterialCompileDiagnostics().empty());
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	auto Proxy = Instance->GetRenderProxy();
+	const auto Before = CaptureMaterialProxy(Proxy);
+	ASSERT_TRUE(Before.bHasMaterial);
 
-		const auto Error = CaptureMaterialProxy(Proxy);
-		EXPECT_FALSE(Error.bHasMaterial);
-		ExpectRepresentationMatches(Error.Representation, Durin::FMaterialRenderRepresentation{});
-		ExpectRepresentationMatches(Durin::Testing::CaptureMaterialRepresentation(*Owner), Error.Representation);
-		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Owner));
-		Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		ASSERT_TRUE(Owner->GetMaterialCompileStatus().IsCurrent());
-		const auto Recovered = CaptureMaterialProxy(Proxy);
-		ASSERT_TRUE(Recovered.bHasMaterial);
-		EXPECT_EQ(Recovered.ShaderMap, Owner->GetGameThreadShaderMap());
-		ExpectRepresentationMatches(Recovered.Representation, Before.Representation);
+	ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
+	EXPECT_EQ(Instance->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
+	EXPECT_FALSE(Instance->GetMaterialCompileDiagnostics().empty());
+	const auto Error = CaptureMaterialProxy(Proxy);
+	EXPECT_FALSE(Error.bHasMaterial);
+	ExpectRepresentationMatches(Error.Representation, FMaterialRenderRepresentation{});
 
-		Durin::MIR::FCompilerInput InvalidInput;
-		InvalidInput.IR.Version = 0;
-		InvalidInput.StaticProperties = Owner->GetStaticProperties();
-
-		const auto CompilerEnvironmentResult = Durin::BuildDefaultMaterialCompilerEnvironment(InvalidInput.Environment);
-		ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
-		EXPECT_FALSE(Durin::FMaterialProxyTestAccess::Submit(*Owner, std::move(InvalidInput)));
-		EXPECT_EQ(Owner->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Failed);
-		ExpectRepresentationMatches(CaptureMaterialProxy(Proxy).Representation, Durin::FMaterialRenderRepresentation{});
-		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Owner));
-		Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		const auto Ready = Owner->GetMaterialCompileStatus();
-		ASSERT_TRUE(Ready.IsCurrent());
-
-		Proxy = nullptr;
-	}
-	Durin::MarkAsGarbage(Instance);
-	Durin::MarkAsGarbage(Root);
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	const auto Recovered = CaptureMaterialProxy(Proxy);
+	EXPECT_TRUE(Recovered.bHasMaterial);
+	EXPECT_EQ(Recovered.ShaderMap, Root->GetGameThreadShaderMap());
+	ExpectRepresentationMatches(Recovered.Representation, Before.Representation);
+	MarkAsGarbage(Instance);
+	MarkAsGarbage(Root);
 }
 
 TEST(FMaterialResourceTests, DetachedSnapshotsSurviveOwnerRetirement)

@@ -15,5 +15,4 @@ namespace Durin::MaterialReload
 	auto AreCurrent(const FShaderTargetIdentity& Target, std::span<const FMaterialCompilerDependency> Dependencies) -> bool;
 	auto Discover() -> void;
 	auto TakeAffected() -> std::vector<std::weak_ptr<FMaterial>>;
-	ENGINE_API auto IsSourcePathIndexedForTests(std::string_view Path) -> bool;
 }

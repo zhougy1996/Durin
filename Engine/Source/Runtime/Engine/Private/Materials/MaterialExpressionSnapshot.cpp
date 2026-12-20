@@ -3,7 +3,6 @@
 #include "Serialization/BinaryFormat.h"
 #include "MaterialInstructionEncoding.h"
 #include "MaterialExpressionGraphBuilder.h"
-#include "MaterialCompileTestSupport.h"
 #include "MaterialCompileTypes.h"
 #include "MaterialTranslatedProgram.h"
 #include "MaterialInputFingerprint.h"
@@ -650,15 +649,6 @@ namespace Durin
 		}
 #endif
 		return nullptr;
-	}
-
-	auto MaterialBuildPrivate::ClearCachedExpressionSourcesForTests(const DMaterial& Material, FMaterialShaderMapId Id) -> bool
-	{
-#if DURIN_WITH_EDITORONLY_DATA
-		return Material.GetCachedExpressionData()->ExpressionSources.erase(Id) != 0;
-#else
-		return false;
-#endif
 	}
 
 	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, const FMaterialShaderMap& Map)

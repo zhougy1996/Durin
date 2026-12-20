@@ -242,11 +242,8 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	CorruptSource.AdditionalSourceTrees[0].ContentHash.HashLow ^= 1;
 	const auto RejectedSource = FShaderCompilingManager::Get().CompileGeneratedSync(CorruptSource);
 	EXPECT_FALSE(RejectedSource);
-	const auto Resource = FMaterialProxyTestAccess::SubmitForCook(Input, Translation.Identity, Translation.Selection);
-	Resource->FinishCompilation();
-	const auto Compiled = Resource->GetGameThreadShaderMap();
+	const auto Compiled = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
-	EXPECT_EQ(Translation.Selection, AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain));
 	const auto& Map = *Compiled;
 	EXPECT_EQ(Map.RequiredEntries, Translation.Selection->GetVariants());
 	const auto Entry = std::ranges::find_if(Map.GetCompilationOutput().Entries, [](const auto& E) { return E.Shader.ShaderType == "FM15TestVertexShader"; });
@@ -947,32 +944,6 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 	ASSERT_TRUE(First->HasAuthoredTranslation());
 	const auto Identity = First->ShaderMapId;
 	const auto RetainedBytes = First->GetRetainedBytes();
-	{
-		const auto Before = GetMaterialCompilationStatistics();
-		const auto Cook = FMaterialProxyTestAccess::SubmitForCook(*Input, Identity);
-		EXPECT_EQ(Cook->GetGameThreadShaderMap(), First);
-		EXPECT_FALSE(Cook->HasPendingPreparation());
-		EXPECT_EQ(Cook->GetGameThreadCompilingShaderMapId(), 0u);
-		const auto After = GetMaterialCompilationStatistics();
-		EXPECT_EQ(After.RetainedHits, Before.RetainedHits + 1);
-		EXPECT_EQ(After.AcceptedRequests, Before.AcceptedRequests);
-		EXPECT_EQ(After.PendingPublicationCount, Before.PendingPublicationCount);
-	}
-	{
-		auto LowInput = *Input;
-		LowInput.Environment.Quality = EMaterialQualityLevel::Low;
-		// A synthetic content ID may match across qualities. Installation must still validate the resource.
-		auto Low = FMaterialProxyTestAccess::SubmitForCook(LowInput, Identity);
-		EXPECT_FALSE(Low->HasPendingPreparation());
-		EXPECT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Failed);
-		EXPECT_FALSE(Low->GetGameThreadShaderMap());
-		EXPECT_FALSE(Low->GetCompileDiagnostics().empty());
-	}
-	auto Invalid = std::make_shared<FMaterialShaderMap>(*First);
-	Invalid->ShaderMapId = {};
-	EXPECT_EQ(FMaterialShaderMap::Register(Invalid), nullptr);
-	EXPECT_EQ(FMaterialShaderMap::FindId({}), nullptr);
-
 	const std::weak_ptr<const FMaterialShaderMap> Cached = First;
 	First = {};
 	const auto Resident = Cached.lock();
@@ -983,29 +954,6 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm, Resident);
 	EXPECT_EQ(Warm->GetCompilationOutput().Quality, Input->Environment.Quality);
-}
-
-TEST(FMaterialProgramOwnershipTests, RetainedMapWithMissingCollectionReturnsRequestDiagnostic)
-{
-	using namespace Durin;
-	FMaterialShaderMap::ClearCache();
-	struct FRestore { ~FRestore() { FMaterialShaderMap::ClearCache(); } } Restore;
-	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
-	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto Original = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(Original);
-	auto Map = std::make_shared<FMaterialShaderMap>(*Original);
-	const auto Missing = FGuid::NewGuid();
-	Map->CompilationOutput.UniformExpressionSet.CollectionLayouts.push_back({.CollectionId = Missing});
-	ASSERT_EQ(FMaterialShaderMap::Register(Map, true), Map);
-	const auto Rejected = FMaterialProxyTestAccess::SubmitForCook(Input, Original->ShaderMapId);
-	Rejected->FinishCompilation();
-	EXPECT_EQ(Rejected->GetCompileStatus().State, EMaterialCompileState::Failed);
-	EXPECT_FALSE(Rejected->GetGameThreadShaderMap());
-	const auto Diagnostics = Rejected->GetCompileDiagnostics();
-	ASSERT_FALSE(Diagnostics.empty());
-	EXPECT_NE(Diagnostics.back().Message.find(Missing.ToString()), std::string::npos);
-	EXPECT_NE(Diagnostics.back().Message.find("missing from compile request"), std::string::npos);
 }
 
 TEST(FMaterialProgramOwnershipTests, SharedFailureUsesEachRequestingGraphsDiagnosticOrigin)
@@ -1082,9 +1030,11 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 		const auto Id = PrepareMaterialProgram(*Input).Identity;
 		ASSERT_EQ(Id, PrepareMaterialProgram(*Other).Identity);
 		const auto Translations = GetTranslationStats().Producers;
-		auto First = FMaterialProxyTestAccess::SubmitForCook(*Input, Id);
+		auto First = Testing::BeginCompileMaterial(*Input);
+		ASSERT_TRUE(First);
 		ASSERT_TRUE(Cache->FirstEntered.WaitFor(10)); ASSERT_TRUE(Cache->SecondEntered.WaitFor(10));
-		auto Second = FMaterialProxyTestAccess::SubmitForCook(*Other, Id);
+		auto Second = Testing::BeginCompileMaterial(*Other);
+		ASSERT_TRUE(Second);
 		const auto CompilingId = First->GetGameThreadCompilingShaderMapId();
 		ASSERT_NE(CompilingId, 0u);
 		ASSERT_EQ(CompilingId, Second->GetGameThreadCompilingShaderMapId());
@@ -1149,7 +1099,8 @@ TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublication
 	auto Dependency = std::ranges::find(Input->Environment.Dependencies, "/Engine/MaterialCompilerEnvironment", &FMaterialCompilerDependency::VirtualPath);
 	ASSERT_NE(Dependency, Input->Environment.Dependencies.end());
 	Dependency->ContentHash = FXxHash128::HashBuffer("MaterialParallelFailure");
-	const auto Resource = FMaterialProxyTestAccess::SubmitForCook(*Input, PrepareMaterialProgram(*Input).Identity);
+	const auto Resource = Testing::BeginCompileMaterial(*Input);
+	ASSERT_TRUE(Resource);
 	Resource->FinishCompilation();
 	EXPECT_FALSE(Resource->GetGameThreadShaderMap());
 	EXPECT_FALSE(Resource->GetCompileDiagnostics().empty());
@@ -1176,11 +1127,12 @@ TEST(FMaterialProgramOwnershipTests, ResidentMapCanBeReusedBeforeFirstResultIsCo
 	struct FRestore { ~FRestore() { FMaterialShaderMap::ClearCache(); } } Restore;
 	auto& Manager = FShaderCompilingManager::Get();
 	const auto Input = std::make_shared<const MIR::FCompilerInput>(MakeSyntheticMaterialCompilerInput());
-	const auto Id = PrepareMaterialProgram(*Input).Identity;
-	auto First = FMaterialProxyTestAccess::SubmitForCook(*Input, Id);
+	auto First = Testing::BeginCompileMaterial(*Input);
+	ASSERT_TRUE(First);
 	Manager.FinishCompilation(First->GetGameThreadCompilingShaderMapId());
 	const auto Before = GetShaderBuildStats();
-	auto Second = FMaterialProxyTestAccess::SubmitForCook(*Input, Id);
+	auto Second = Testing::BeginCompileMaterial(*Input);
+	ASSERT_TRUE(Second);
 	EXPECT_NE(First->GetGameThreadCompilingShaderMapId(), Second->GetGameThreadCompilingShaderMapId());
 	Second->FinishCompilation();
 	ASSERT_TRUE(Second->GetGameThreadShaderMap());

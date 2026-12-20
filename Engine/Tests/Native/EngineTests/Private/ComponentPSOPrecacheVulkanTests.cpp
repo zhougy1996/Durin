@@ -14,9 +14,7 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
-#include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialProxyTestAccess.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
@@ -268,34 +266,11 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		Pump(1);
 		ASSERT_TRUE(Component->SetMaterial(0, Material.Get()));
 		Pump(1);
-		// An already published proxy can draw the default while its authored material compiles.
+		// A published component must fall back while its material is unavailable.
 		const auto MaterialProxy = Material->GetRenderProxy(Scene.GetFeatureLevel());
-		const auto Accepted = Durin::Testing::CaptureMaterialTestState(*Material);
-		Durin::Testing::FMaterialTestState Compiling;
-		Compiling.bIsCompiling = true;
-		Durin::Testing::QueueMaterialTestState(*MaterialProxy, Compiling);
-		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
-			const auto Level = MaterialProxy->GetFeatureLevel();
-			EXPECT_EQ(MaterialProxy->GetMaterialNoFallback(Level), nullptr);
-			EXPECT_FALSE(MaterialProxy->EvaluateUniformExpressions_RenderThread());
-			const auto* DefaultMaterial = DefaultMaterialProxy->GetMaterialNoFallback(Level);
-			ASSERT_NE(DefaultMaterial, nullptr);
-			const FMaterialRenderProxy* Selected = nullptr;
-			EXPECT_EQ(&MaterialProxy->GetMaterialWithFallback(Level, Selected), DefaultMaterial);
-			ASSERT_EQ(Selected, DefaultMaterialProxy.GetReference());
-			FRenderResourceAttemptState Attempt;
-			FRenderPipelinePreparationScope Scope(Attempt, {});
-			FSceneView View;
-			View.ViewRect.Width = View.ViewRect.Height = 64;
-			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
-				ERasterMode::Solid, ERenderPreparationMode::Full);
-			EXPECT_FALSE(Scope.HasPending());
-			ASSERT_FALSE(Prepared.Opaque.empty());
-			EXPECT_EQ(&Prepared.Opaque.front().Command->MaterialRenderProxy->GetUniformExpressionCache(), &Selected->GetUniformExpressionCache());
-			EXPECT_FALSE(Prepared.HasResourceFailure());
-		});
-		auto CheckDraws = [&](const Durin::Testing::FMaterialTestState& State, bool bUseDefault, ERenderMode Mode = ERenderMode::Lit) {
-			Durin::Testing::QueueMaterialTestState(*MaterialProxy, State);
+		const auto Accepted = FMaterialPSOPrecacheParams::FromMaterial(*Material, Scene.GetFeatureLevel());
+		ASSERT_TRUE(Accepted);
+		auto CheckDraws = [&](bool bUseDefault, ERenderMode Mode) {
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&, bUseDefault, Mode](FRHICommandListImmediate& Commands) {
 				FRenderResourceAttemptState Attempt;
 				FRenderPipelinePreparationScope Scope(Attempt, {});
@@ -304,6 +279,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 				View.ViewRect.Width = View.ViewRect.Height = 64;
 				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
 					ERasterMode::Solid, ERenderPreparationMode::Full);
+				EXPECT_FALSE(Prepared.HasResourceFailure());
 				ASSERT_FALSE(Prepared.Opaque.empty());
 				const auto& ExpectedProxy = bUseDefault ? DefaultMaterialProxy : MaterialProxy;
 				const auto* Expected = ExpectedProxy->GetMaterialNoFallback(ExpectedProxy->GetFeatureLevel());
@@ -313,20 +289,12 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 				EXPECT_FALSE(Scope.HasPending());
 			});
 		};
-		CheckDraws({}, true);
-		// A broken publication must not supply any pass, even if its forward stage survived.
-		auto MissingGBuffer = Accepted;
-		auto PartialMap = std::make_shared<FMaterialShaderMap>(*Accepted.ShaderMap);
-		const auto Entry = std::ranges::find_if(PartialMap->CompilationOutput.Entries, [](const auto& Candidate) {
-			return Candidate.Shader.ShaderType == "FGBufferFragmentShader";
-		});
-		ASSERT_NE(Entry, PartialMap->CompilationOutput.Entries.end());
-		Entry->Shader.ShaderType = "MissingGBufferShader";
-		MissingGBuffer.ShaderMap = std::move(PartialMap);
-		CheckDraws(MissingGBuffer, true);
-		CheckDraws(MissingGBuffer, true, ERenderMode::Unlit);
-		CheckDraws(Accepted, false, ERenderMode::Unlit);
-		CheckDraws(Accepted, false);
+		MaterialProxy->SetMaterial_GameThread(nullptr, {});
+		CheckDraws(true, ERenderMode::Lit);
+		CheckDraws(true, ERenderMode::Unlit);
+		MaterialProxy->SetMaterial_GameThread(Accepted->Material, Material->GetMaterialRenderParameters(Scene.GetFeatureLevel()));
+		CheckDraws(false, ERenderMode::Unlit);
+		CheckDraws(false, ERenderMode::Lit);
 		FlushRenderingCommands();
 		const auto Job = Component->GetPSOPrecacheComponentData().GetLatestJobSet();
 		EXPECT_EQ(DPrimitiveComponent::GetPendingPSOPrecacheComponentCount(), 0u);

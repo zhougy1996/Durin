@@ -3,7 +3,6 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "MaterialTranslatedProgram.h"
-#include "MaterialCompileTestSupport.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
 #endif
@@ -31,13 +30,6 @@
 
 namespace Durin
 {
-	namespace {
-		thread_local std::function<void()> MaterialCompileStartHook;
-	}
-	auto MaterialBuildPrivate::SetMaterialCompileStartHookForTests(std::function<void()> Hook) -> void
-	{
-		MaterialCompileStartHook = std::move(Hook);
-	}
 	namespace
 	{
 		auto CheckMaterialCompileGameThread() -> void
@@ -254,10 +246,8 @@ namespace Durin
 		{
 			DerivedData::FRequestBarrier Submission(*Map->Owner);
 			Track();
-			auto Hook = !bForCooking && !Map->Inline ? MaterialCompileStartHook : nullptr;
 			Manager.LaunchTask(Map, [Map, Previous = GetGameThreadShaderMap(), Environment = std::move(Environment),
-				Selection = PendingShaderMapLayout, Hook = std::move(Hook)] {
-				if (Hook) Hook();
+				Selection = PendingShaderMapLayout] {
 				FMaterialShaderMap::Compile(Map, Environment, Selection, Previous.get());
 			});
 		}

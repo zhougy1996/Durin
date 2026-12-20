@@ -31,6 +31,12 @@ namespace Durin
 		auto CancelAllCompilation() -> void;
 		auto GetPeakJobStats() const -> std::pair<uint64, uint64>;
 
+#if DURIN_WITH_EDITOR
+		// Detached cook resources report submission errors and completion through their compile status.
+		static auto BeginMaterialCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
+			std::shared_ptr<const FMaterialShaderMapLayout> Layout) -> std::shared_ptr<FMaterialResource>;
+#endif
+
 		// Wait for the worker. Consumers keep the result registered until delivery or cancellation.
 		auto FinishCompilation(uint64 CompilingId) -> void;
 		auto IsCompiling(uint64 CompilingId) const -> bool;

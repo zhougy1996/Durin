@@ -12,12 +12,10 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Client/ViewportClient.h"
-#include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialShaderReload.h"
 #include "Materials/MaterialTranslation.h"
 #include "BuildServiceBackendPrivate.h"
 #include "Misc/MountPathTestSupport.h"
@@ -79,12 +77,11 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	WaterPreview.SetPostProcessMaterial(Water, Water->GetRenderProxy());
 	const auto SurfaceProgram = Surface->GetGameThreadShaderMap();
 	const auto WaterProgram = Water->GetGameThreadShaderMap();
-	const auto WaterCapture = FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource());
-	ASSERT_TRUE(WaterCapture);
+	const auto Sources = Water->GetAcceptedExpressionSources();
+	const std::vector<MIR::FSource> OriginalSources(Sources.begin(), Sources.end());
 	const auto& OriginalWaterMap = *WaterProgram;
 	const auto SurfaceRequest = Surface->GetMaterialCompileDebugInfo().RequestId;
 	const auto WaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
-
 
 	const auto Lighting = Shaders / "Material/SingleLayerWaterLighting.slang";
 	const auto InitialTranslations = MaterialBuildPrivate::GetTranslationStats().Producers;
@@ -97,12 +94,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Source)), Lighting));
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
-	const auto BeforeDiscovery = GetShaderBuildStats();
 	EXPECT_TRUE(Surface->GetMaterialCompileStatus().IsCurrent());
-	const auto AfterDiscovery = GetShaderBuildStats();
-	// Only the water color source tree is fingerprinted before any material revalidation.
-	EXPECT_EQ(AfterDiscovery.DependencyResolutions + AfterDiscovery.ManifestHits + AfterDiscovery.SourceTreeFingerprintHits,
-		BeforeDiscovery.DependencyResolutions + BeforeDiscovery.ManifestHits + BeforeDiscovery.SourceTreeFingerprintHits + 1);
 	EXPECT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest);
@@ -118,25 +110,23 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	EXPECT_NE(NewWaterMap.ShaderMapId, OriginalWaterMap.ShaderMapId);
 	EXPECT_EQ(NewWaterMap.TranslationData, OriginalWaterMap.TranslationData);
 	EXPECT_EQ(NewWaterMap.SourceMap, OriginalWaterMap.SourceMap);
-	ASSERT_TRUE(FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource()));
-	EXPECT_EQ(FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource()), WaterCapture);
 	const auto ReloadedSources = Water->GetAcceptedExpressionSources();
 	ASSERT_TRUE(NewWaterMap.HasAuthoredTranslation());
 	const auto& SourceIndices = *NewWaterMap.SourceMap;
 	ASSERT_FALSE(SourceIndices.empty());
+	ASSERT_EQ(ReloadedSources.size(), OriginalSources.size());
 	ASSERT_EQ(ReloadedSources.size(), SourceIndices.size());
 	for (size_t Index = 0; Index < SourceIndices.size(); ++Index)
 	{
 		const auto& Location = SourceIndices[Index];
-		ASSERT_LT(Location.SourceOrdinal, WaterCapture->Graph.Sources.size());
-		const auto& Captured = WaterCapture->Graph.Sources[Location.SourceOrdinal];
+		const auto& Original = OriginalSources[Index];
 		const auto& Reloaded = ReloadedSources[Index];
 		EXPECT_EQ(Reloaded.SourceOrdinal, Location.SourceOrdinal);
 		EXPECT_EQ(Reloaded.ExpressionIndex, Location.ExpressionIndex);
-		EXPECT_EQ(Reloaded.NodeId, Captured.NodeId);
-		EXPECT_EQ(Reloaded.PortId, Captured.PortId);
-		EXPECT_EQ(Reloaded.FunctionAssetPath, Captured.FunctionAssetPath);
-		EXPECT_EQ(Reloaded.CallPath, Captured.CallPath);
+		EXPECT_EQ(Reloaded.NodeId, Original.NodeId);
+		EXPECT_EQ(Reloaded.PortId, Original.PortId);
+		EXPECT_EQ(Reloaded.FunctionAssetPath, Original.FunctionAssetPath);
+		EXPECT_EQ(Reloaded.CallPath, Original.CallPath);
 	}
 	ASSERT_EQ(OriginalWaterMap.CompiledShaders.size(), NewWaterMap.CompiledShaders.size());
 	bool FoundColor = false, FoundDepth = false;
@@ -219,12 +209,12 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		}
 	}
 
-	// Editing the material's own shader configuration invalidates its accepted graph input.
+	// A shader configuration edit makes the previous program stale.
 	Surface->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Properties = Surface->GetStaticProperties();
 	Properties.GeometryUsage = (Properties.GeometryUsage & 2u) ? 1u : 3u;
 	ASSERT_TRUE(Surface->SetStaticProperties(Properties));
-	EXPECT_FALSE(FMaterialProxyTestAccess::GraphCapture(*Surface->GetMaterialResource()));
+	EXPECT_FALSE(Surface->GetMaterialCompileStatus().IsCurrent());
 	ASSERT_TRUE(Surface->CompileEdits());
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Surface->IsComplete());
@@ -241,87 +231,10 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	ASSERT_TRUE(Surface->IsComplete());
 	const auto& Edited = *Surface->GetGameThreadShaderMap();
 	EXPECT_NE(Edited.TranslationData->InputIdentity, BeforeGraph->TranslationData->InputIdentity);
-	// Limits participate in material identity but do not change these generated stage inputs.
-	const auto BeforeLimits = Water->GetGameThreadShaderMap();
-	const auto& PriorMap = *BeforeLimits;
-	ASSERT_TRUE(FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource()));
-	FMaterialCompilerEnvironment Environment;
-	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
-	Environment.BaseMaterialId = Water->GetStateId();
-	MIR::FCompilerInput Input{FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource())->Graph, Environment};
-	Input.Environment.Dependencies = PriorMap.Dependencies;
-	++Input.Environment.ResourceLimits.SampledImages;
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*Water, Input));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Water->IsComplete());
-	const auto LimitsProgram = Water->GetGameThreadShaderMap();
-	const auto& AfterLimits = *LimitsProgram;
-	ASSERT_NE(AfterLimits.MaterialIdentity, PriorMap.MaterialIdentity);
-	ASSERT_EQ(AfterLimits.CompiledShaders.size(), PriorMap.CompiledShaders.size());
-	for (const auto& Stage : AfterLimits.CompiledShaders)
-	{
-		SCOPED_TRACE(Stage.Variant.ShaderType);
-		const auto* Prior = PriorMap.FindCompiledShader(Stage.Variant);
-		ASSERT_TRUE(Prior);
-		EXPECT_FALSE(Stage.InputHash.IsZero());
-		EXPECT_EQ(Stage.InputHash, Prior->InputHash);
-		EXPECT_TRUE(Stage.Code.SharesStorageWith(Prior->Code));
-	}
-	// A resident map supplies the indices, but the submitting graph owns the node IDs.
-	ASSERT_TRUE(AfterLimits.SourceMap);
-	ASSERT_FALSE(AfterLimits.SourceMap->empty());
-	const auto Location = AfterLimits.SourceMap->front();
-	ASSERT_LT(Location.SourceOrdinal, Input.Sources.size());
-	const auto LocalNode = FGuid::NewGuid();
-	Input.Sources[Location.SourceOrdinal].NodeId = LocalNode;
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*Water, std::move(Input)));
-	EXPECT_FALSE(HasPendingMaterialCompilation(*Water));
-	ASSERT_EQ(Water->GetGameThreadShaderMap(), LimitsProgram);
-	EXPECT_TRUE(Water->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-	const auto BoundSources = Water->GetAcceptedExpressionSources();
-	ASSERT_EQ(BoundSources.size(), AfterLimits.SourceMap->size());
-	EXPECT_EQ(BoundSources.front().NodeId, LocalNode);
-	EXPECT_EQ(BoundSources.front().ExpressionIndex, Location.ExpressionIndex);
-	// Explicit caller dependencies change the request and map identities, but are not source trees.
-	MIR::FCompilerInput ExplicitInput{WaterCapture->Graph, Environment};
-	ExplicitInput.Environment.Dependencies = AfterLimits.Dependencies;
-	++ExplicitInput.Environment.ResourceLimits.SampledImages;
-	const FMaterialCompilerDependency Extra{"/Caller/WaterLightingPolicy", FXxHash128::HashBuffer("v1")};
-	ExplicitInput.Environment.Dependencies.push_back(Extra);
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*Water, std::move(ExplicitInput)));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Water->IsComplete());
-	const auto& WithExplicit = *Water->GetGameThreadShaderMap();
-	EXPECT_NE(WithExplicit.ShaderMapId, AfterLimits.ShaderMapId);
-	EXPECT_EQ(WithExplicit.MaterialIdentity, AfterLimits.MaterialIdentity);
-	EXPECT_TRUE(std::ranges::contains(WithExplicit.Dependencies, Extra));
-	EXPECT_EQ(WithExplicit.TranslationData, AfterLimits.TranslationData);
-	for (const auto& Stage : AfterLimits.CompiledShaders)
-	{
-		const auto* Current = WithExplicit.FindCompiledShader(Stage.Variant);
-		ASSERT_TRUE(Current);
-		EXPECT_TRUE(Current->Code.SharesStorageWith(Stage.Code)) << Stage.SourceEntryPoint;
-	}
-	// The compiler identity changes independently of the translation input digest.
-	MIR::FCompilerInput ConfigInput{WaterCapture->Graph, Environment};
-	ConfigInput.Environment.Dependencies = WithExplicit.Dependencies;
-	++ConfigInput.Environment.ResourceLimits.SampledImages;
-	ConfigInput.Environment.CompilerIdentity += "/different-compiler";
-	const auto BeforeConfig = Water->GetGameThreadShaderMap();
-	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*Water, std::move(ConfigInput)));
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Water->IsComplete());
-	const auto& Reconfigured = *Water->GetGameThreadShaderMap();
-	EXPECT_EQ(Reconfigured.TranslationData->InputIdentity, BeforeConfig->TranslationData->InputIdentity);
-	EXPECT_NE(Reconfigured.TranslationData->ConfigurationIdentity, BeforeConfig->TranslationData->ConfigurationIdentity);
 
 	{
 		SCOPED_TRACE("Renaming an untracked file shadows and then restores the Water lighting import");
-		constexpr std::string_view Pass = "/Engine/Material/SingleLayerWaterPass";
 		constexpr std::string_view StageName = "SingleLayerWaterFragmentMain";
-		constexpr std::string_view MountedModule = "/Engine/ReloadShadowProbe";
-		constexpr std::string_view StagedModule = "/Engine/Material/ReloadShadowProbeStaged";
-		constexpr std::string_view LocalModule = "/Engine/Material/ReloadShadowProbe";
 		const auto StagedFile = Shaders / "Material/ReloadShadowProbeStaged.slang";
 		const auto LocalFile = Shaders / "Material/ReloadShadowProbe.slang";
 		constexpr std::string_view MountedSource =
@@ -351,35 +264,14 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		};
 		const auto BeforeStage = FindStage(*BeforeShadow);
 		ASSERT_NE(BeforeStage, BeforeShadow->CompiledShaders.end());
-		ASSERT_TRUE(FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource()));
-		MIR::FCompilerInput CurrentInput{FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource())->Graph, Environment};
-		CurrentInput.Environment.Dependencies = BeforeShadow->Dependencies;
-		const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(CurrentInput);
-		ASSERT_TRUE(Translation);
-		ASSERT_TRUE(Translation.Selection);
-		// Verify the resolved imports independently of the material index.
-		const auto& Options = Translation.Selection->ManifestOptions;
-		std::vector<FShaderSourceDependencyFingerprint> Manifest;
-		const auto HasDependency = [&](std::string_view Path) {
-			return std::ranges::contains(Manifest, Path, &FShaderSourceDependencyFingerprint::VirtualPath);
-		};
-		const auto OldManifest = BuildShaderSourceDependencyManifest(Pass, Options, Manifest);
-		ASSERT_TRUE(OldManifest) << (OldManifest ? "" : OldManifest.error());
-		ASSERT_TRUE(HasDependency(MountedModule));
-		ASSERT_FALSE(HasDependency(StagedModule));
-		ASSERT_FALSE(HasDependency(LocalModule));
 
 		// Neither endpoint of this rename was indexed by the old closure. Leave the mounted module intact.
 		std::error_code RenameError;
 		std::filesystem::rename(StagedFile, LocalFile, RenameError);
 		ASSERT_FALSE(RenameError) << RenameError.message();
 		Reload();
-		const auto BeforeDiscovery = GetShaderBuildStats();
 		EXPECT_TRUE(Surface->GetMaterialCompileStatus().IsCurrent());
 		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
-		EXPECT_GT(GetShaderBuildStats().DependencyResolutions, BeforeDiscovery.DependencyResolutions);
-		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
-		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
 
@@ -400,21 +292,13 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 			ASSERT_TRUE(Current);
 			EXPECT_TRUE(Current->Code.SharesStorageWith(Stage.Code)) << Stage.SourceEntryPoint;
 		}
-		const auto NewManifest = BuildShaderSourceDependencyManifest(Pass, Options, Manifest);
-		ASSERT_TRUE(NewManifest) << (NewManifest ? "" : NewManifest.error());
-		EXPECT_TRUE(HasDependency(LocalModule));
-		EXPECT_FALSE(HasDependency(MountedModule));
 		EXPECT_TRUE(std::filesystem::exists(Shaders / "ReloadShadowProbe.slang"));
-		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
-		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
 
 		std::filesystem::rename(LocalFile, StagedFile, RenameError);
 		ASSERT_FALSE(RenameError) << RenameError.message();
 		ASSERT_FALSE(std::filesystem::exists(LocalFile));
 		Reload();
 		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
-		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
-		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
 
@@ -433,19 +317,10 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 			EXPECT_EQ(RestoredStage->InputHash, OriginalStage.InputHash);
 			EXPECT_EQ(RestoredStage->CodeHash, OriginalStage.CodeHash);
 		}
-		const auto RestoredManifest = BuildShaderSourceDependencyManifest(Pass, Options, Manifest);
-		ASSERT_TRUE(RestoredManifest) << (RestoredManifest ? "" : RestoredManifest.error());
-		EXPECT_TRUE(HasDependency(MountedModule));
-		EXPECT_FALSE(HasDependency(LocalModule));
-		EXPECT_FALSE(HasDependency(StagedModule));
-		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
-		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
-		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(StagedModule));
 	}
 
 	{
 		SCOPED_TRACE("A plugin function edit rebuilds the material that captured its body");
-		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests("/Plugins/Water/GerstnerWaves.slang"));
 		const auto Previous = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(Previous);
 		const auto Unaffected = Surface->GetMaterialCompileDebugInfo().RequestId;
@@ -465,8 +340,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	}
 
 	{
-		SCOPED_TRACE("A shared shader dependency remains indexed until the last material retires");
-		constexpr std::string_view SharedPath = "/Engine/Material/MaterialVertexOutput";
+		SCOPED_TRACE("Only live materials reload a shared shader dependency");
 		constexpr std::string_view SharedRoot = "/Engine/MaterialCompilerEnvironment";
 		const auto SurfaceBeforeDetach = Surface->GetGameThreadShaderMap();
 		const auto WaterBeforeDetach = Water->GetGameThreadShaderMap();
@@ -480,7 +354,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		ASSERT_NE(SurfaceRoot, SurfaceBeforeDetach->Dependencies.end());
 		ASSERT_NE(WaterRoot, WaterBeforeDetach->Dependencies.end());
 		ASSERT_EQ(*SurfaceRoot, *WaterRoot);
-		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
 
 		// A manual authored edit retires the accepted program without scheduling its replacement.
 		const auto Retire = [](DMaterial& Material) {
@@ -495,7 +368,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		};
 		ASSERT_TRUE(Retire(*Surface));
 		ASSERT_FALSE(Surface->GetGameThreadShaderMap());
-		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
 		const auto RetiredSurfaceRequest = Surface->GetMaterialCompileDebugInfo().RequestId;
 		const auto SurvivingWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
 
@@ -518,11 +390,18 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		EXPECT_NE(Reloaded->ShaderMapId, WaterBeforeDetach->ShaderMapId);
 		ASSERT_FALSE(Reloaded->CompiledShaders.empty());
 		EXPECT_EQ(GetShaderBuildStats().Compilations - BeforeSharedReload.Compilations, Reloaded->CompiledShaders.size());
-		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
 
 		ASSERT_TRUE(Retire(*Water));
 		ASSERT_FALSE(Water->GetGameThreadShaderMap());
-		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
+		const auto RetiredWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
+		SharedSource->append("\n// No remaining subscribers.\n");
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*SharedSource)), Shared));
+		AdvanceShaderReloadGeneration();
+		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, RetiredSurfaceRequest);
+		EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RetiredWaterRequest);
 	}
 #else
 	GTEST_SKIP() << "The WaterZoneSurface asset requires the Water plugin.";

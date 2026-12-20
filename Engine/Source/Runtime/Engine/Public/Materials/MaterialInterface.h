@@ -185,7 +185,6 @@ namespace Durin
 			if (HadProgram) ReleasePSOPrecacheData();
 		}
 		friend struct FMaterialResource;
-		friend struct FMaterialProxyTestAccess;
 		friend struct FMaterialPSOPrecacheParams;
 		friend class FShaderCompilingManager;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
@@ -201,9 +200,9 @@ namespace Durin
 		friend class DMaterialInterface;
 		FMaterialStaticProperties EffectiveProperties;
 		auto RefreshEffectiveProperties(bool MapChanged) -> void;
-		ENGINE_API auto BeginRequest(DMaterialInterface& Owner) -> void;
+		auto BeginRequest(DMaterialInterface& Owner) -> void;
 		auto CacheAuthoredShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool;
-		ENGINE_API auto BeginCompileShaderMap(std::shared_ptr<const FMaterialGraphCapture> Capture,
+		auto BeginCompileShaderMap(std::shared_ptr<const FMaterialGraphCapture> Capture,
 			FMaterialCompilerEnvironment Environment, FObjectCacheContext* Context,
 			std::shared_ptr<const FMaterialShaderMapLayout> Layout, FMaterialShaderMapId Id = {}) -> bool;
 #if DURIN_WITH_EDITOR
@@ -432,10 +431,9 @@ namespace Durin
 		ENGINE_API static auto GetRenderingConfiguration() -> FMaterialCompilationConfiguration;
 		auto GetDefaultCompilationResource(bool Create = false) const -> std::shared_ptr<FMaterialResource>
 		{ return GetCompilationResource(GetRenderingConfiguration(), Create); }
-		friend struct FMaterialProxyTestAccess;
 		friend struct FMaterialPSOPrecacheParams;
 		auto GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const -> std::shared_ptr<FMaterialResource>;
-		ENGINE_API auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
+		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
 		friend struct FMaterial;
 		friend struct FMaterialResource;
 		auto BroadcastParameterChanges(const TObjectCacheIterator<DMaterialInterface>& Dependents) -> void;

@@ -257,9 +257,4 @@ namespace Durin::MaterialReload
 		Index().Affected.clear();
 		return Result;
 	}
-
-	auto IsSourcePathIndexedForTests(std::string_view Path) -> bool
-	{
-		return Index().ByFile.contains(std::string(Path));
-	}
 }

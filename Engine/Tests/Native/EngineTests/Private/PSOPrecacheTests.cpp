@@ -1,5 +1,10 @@
-#include "MaterialRenderProxyUpdateTestSupport.h"
-#include "Materials/MaterialProxyTestAccess.h"
+#include "Materials/MaterialInterface.h"
+#if DURIN_WITH_EDITOR
+#include "DObject/DObjectGlobals.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#endif
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
@@ -152,17 +157,23 @@ namespace
 		return {};
 	}
 
-	auto MaterialPSOTestParams() -> Durin::FMaterialPSOPrecacheParams
+	auto StaticMeshFactory() -> const FVertexFactoryType*
 	{
-		using namespace Durin;
 		const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-		require(Factory != nullptr);
-		static const auto Resource = FMaterialProxyTestAccess::MakePSOResource(ERHIFeatureLevel::SM5, std::make_shared<FMaterialShaderMap>());
-		FMaterialPSOPrecacheParams Params;
-		Params.Material = Resource;
-		Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
-		return Params;
+		require(Factory);
+		return &Factory->GetType();
 	}
+}
+
+TEST(FPSOPrecacheTests, MaterialRequestsRequireAnAcceptedProgram)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	FMaterialPSOPrecacheParams Params;
+	Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(StaticMeshFactory());
+	EXPECT_FALSE(Manager.PrecachePSOs(Params, EmptyCollection).IsValid());
+	Params.Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{Params.FeatureLevel});
+	EXPECT_FALSE(Manager.PrecachePSOs(Params, EmptyCollection).IsValid());
 }
 
 TEST(FPSOPrecacheTests, VertexFactoryPrecacheDescriptionsAreCpuOnlyAndOwnExplicitDefaultLayouts)
@@ -261,311 +272,6 @@ TEST(FPSOPrecacheTests, PSOPrecacheDataValidatesSelectedInitializerAndPriority)
     EXPECT_FALSE(Data.IsValid());
 }
 
-TEST(FPSOPrecacheTests, MaterialPSOInitializerValidationAndInvalidationPrecedePublication)
-{
-    using namespace Durin;
-    FMaterialPSORequestManager Invalid;
-    auto Request = Invalid.PrecachePSOs(MaterialPSOTestParams(), [](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items.emplace_back();
-        return {};
-    });
-    EXPECT_EQ(Request.GetDiagnostic(), "Invalid PSO precache initializer or priority.");
-    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
-    EXPECT_FALSE(Request.GetProgress().bRequiredReady);
-
-    FMaterialPSOTestPipelines Pipelines;
-    auto Ready = Pipelines.Request(false);
-    ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    FMaterialPSORequestManager Retiring;
-    Request = Retiring.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Retiring.Invalidate();
-        Items = {Pipelines.Describe(Ready)};
-        return {};
-    });
-    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-    EXPECT_FALSE(Request.GetProgress().bRequiredReady);
-}
-
-TEST(FPSOPrecacheTests, MaterialPSONotificationsAreOwnerDirectedAndReentrant)
-{
-    using namespace Durin;
-    FMaterialPSORequestManager Manager;
-    auto First = Manager.PrecachePSOs(MaterialPSOTestParams(), EmptyCollection);
-    auto Second = Manager.PrecachePSOs(MaterialPSOTestParams(), EmptyCollection);
-    ASSERT_EQ(First.GetValue(), Second.GetValue());
-    uint32 FirstChanges = 0, SecondChanges = 0;
-    auto A = First.Subscribe([&] { ++FirstChanges; (void)Manager.GetPendingRequestCount(); });
-    auto B = Second.Subscribe([&] { ++SecondChanges; (void)Manager.GetPendingRequestCount(); });
-    EXPECT_EQ(FirstChanges, 1u); EXPECT_EQ(SecondChanges, 1u);
-    First.Cancel();
-    EXPECT_EQ(FirstChanges, 2u); EXPECT_EQ(SecondChanges, 1u);
-    EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
-    EXPECT_EQ(Second.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-    First.Cancel();
-    EXPECT_EQ(SecondChanges, 1u);
-    Manager.Invalidate();
-    EXPECT_EQ(SecondChanges, 2u);
-    EXPECT_EQ(Second.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-}
-
-TEST(FPSOPrecacheTests, ComponentPSONotificationsIgnoreReplacedAndDestroyedJobSets)
-{
-    using namespace Durin;
-    FMaterialPSORequestManager Manager;
-    auto First = Manager.PrecachePSOs(MaterialPSOTestParams(), EmptyCollection);
-    auto Params = MaterialPSOTestParams(); Params.PrecachePSOParams.bWireframe = true;
-    auto Second = Manager.PrecachePSOs(Params, EmptyCollection);
-    FPSOPrecacheComponentData Component;
-    uint32 OldChanges = 0, NewChanges = 0, DestroyedChanges = 0;
-    Component.SetMaterialPSOPrecacheData({First}, {}, [&] { ++OldChanges; });
-    FPSOPrecacheComponentData::DispatchOwnerNotifications();
-    const auto OldBefore = OldChanges;
-    std::thread CancelOld([&] { First.Cancel(); }); CancelOld.join();
-    Component.Reset();
-    Component.SetMaterialPSOPrecacheData({Second}, {}, [&] { ++NewChanges; });
-    FPSOPrecacheComponentData::DispatchOwnerNotifications();
-    EXPECT_EQ(OldChanges, OldBefore);
-    EXPECT_EQ(NewChanges, 1u);
-    {
-        FPSOPrecacheComponentData Destroyed;
-        Destroyed.SetMaterialPSOPrecacheData({Second}, {}, [&] { ++DestroyedChanges; });
-        FPSOPrecacheComponentData::DispatchOwnerNotifications();
-        std::thread CancelCurrent([&] { Second.Cancel(); }); CancelCurrent.join();
-    }
-    const auto BeforeDestroyDispatch = DestroyedChanges;
-    FPSOPrecacheComponentData::DispatchOwnerNotifications();
-    EXPECT_EQ(DestroyedChanges, BeforeDestroyDispatch);
-    EXPECT_EQ(NewChanges, 2u);
-}
-
-TEST(FPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellation)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Ready = Pipelines.Request(false);
-	ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-	FMaterialPSORequestManager Manager;
-	uint32 Collections = 0;
-	auto First = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-		++Collections;
-		Items.push_back(Pipelines.Describe(Ready, true));
-		return {};
-	});
-	auto Params = MaterialPSOTestParams();
-	Params.VertexFactoryData.CustomDefaultVertexElements = *Params.VertexFactoryData.GetVertexElements();
-	auto Peer = Manager.PrecachePSOs(Params, EmptyCollection);
-	ASSERT_NE(First.GetValue(), 0u);
-	EXPECT_EQ(First.GetValue(), Peer.GetValue());
-	First.Cancel();
-	EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
-	EXPECT_EQ(Collections, 1u);
-	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-	Manager.Invalidate();
-	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-	EXPECT_NE(Manager.PrecachePSOs(Params, EmptyCollection).GetValue(), Peer.GetValue());
-	Manager.Close();
-	EXPECT_EQ(Manager.PrecachePSOs(Params, EmptyCollection).GetValue(), 0u);
-}
-
-TEST(FPSOPrecacheTests, ComponentPSOSetsWaitOnlyForRequiredWorkAndIgnoreLateBatches)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Ready = Pipelines.Request(false);
-	ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-	auto Required = Pipelines.Request(true);
-	FMaterialPSORequestManager Manager;
-	auto First = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-		Items = {Pipelines.Describe(Ready, false), Pipelines.Describe(Required)};
-		return {};
-	});
-	const auto Waiting = First.GetProgress();
-	EXPECT_EQ(Waiting.Pipelines, 2u);
-	EXPECT_EQ(Waiting.Pending, 1u);
-	EXPECT_EQ(Waiting.State, EMaterialPSOPrecacheState::Pending);
-	Pipelines.Release();
-	ASSERT_EQ(Required->Wait(), ERHIPipelineState::Ready);
-	Manager.Pump();
-	const auto Completed = First.GetProgress();
-	EXPECT_EQ(Completed.Pending, 0u);
-	ASSERT_EQ(Completed.State, EMaterialPSOPrecacheState::Ready);
-	EXPECT_TRUE(Completed.bRequiredReady);
-	FPSOPrecacheComponentData Component, Peer;
-	uint32 OldCallbacks = 0, NewCallbacks = 0;
-	Component.SetMaterialPSOPrecacheData({First}, [&] { ++OldCallbacks; });
-	Peer.SetMaterialPSOPrecacheData({First});
-	const auto OldBatch = Component.GetLatestJobSet();
-	EXPECT_FALSE(Component.IsPSOPrecaching());
-	EXPECT_TRUE(Component.IsReadyForProxyCreation());
-	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Ready);
-	auto Params = MaterialPSOTestParams(); Params.PrecachePSOParams.bWireframe = true;
-	auto New = Manager.PrecachePSOs(Params, [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items = {Pipelines.Describe(Ready, true)};
-        return {}; });
-	Component.SetMaterialPSOPrecacheData({New}, [&] { ++NewCallbacks; });
-	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Ready);
-	EXPECT_EQ(NewCallbacks, 1u);
-	Component.Poll(); EXPECT_EQ(NewCallbacks, 1u);
-	Manager.Pump();
-	EXPECT_FALSE(Component.SetLatestJobSetCompleted(OldBatch));
-	EXPECT_EQ(OldCallbacks, 1u);
-	EXPECT_EQ(Peer.Poll(), EMaterialPSOPrecacheState::Ready);
-	Component.Reset();
-	EXPECT_FALSE(Component.IsReadyForProxyCreation());
-	EXPECT_EQ(Peer.Poll(), EMaterialPSOPrecacheState::Ready);
-	Component.SetMaterialPSOPrecacheData({New}, [&] { Component.Reset(); });
-	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Canceled);
-	auto Ephemeral = std::make_unique<FPSOPrecacheComponentData>();
-	Ephemeral->SetMaterialPSOPrecacheData({New}, [&] { Ephemeral.reset(); });
-	auto* Completing = Ephemeral.get();
-	EXPECT_EQ(Completing->Poll(), EMaterialPSOPrecacheState::Canceled);
-	Manager.Close();
-}
-
-TEST(FPSOPrecacheTests, FailedCollectionDiscardsPartialOutput)
-{
-	using namespace Durin;
-	FMaterialPSORequestManager Manager;
-	const auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [](const auto&, auto& Items) -> FPSOCollectorResult {
-		Items.emplace_back();
-		return std::unexpected("Material shader lookup failed.");
-	});
-	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
-	EXPECT_EQ(Request.GetDiagnostic(), "Material shader lookup failed.");
-	EXPECT_EQ(Request.GetProgress().Pipelines, 0u);
-	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
-}
-
-TEST(FPSOPrecacheTests, MaterialPSOFailuresRemainObservableAndRequestsHaveNoAggregateCountLimit)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-	FMaterialPSORequestManager Manager;
-	auto Failure = Manager.PrecachePSOs(MaterialPSOTestParams(), [](const auto&, auto&) -> FPSOCollectorResult { return std::unexpected("fixture collection failure"); });
-	EXPECT_EQ(Failure.GetProgress().State, EMaterialPSOPrecacheState::Failed);
-	EXPECT_FALSE(Failure.GetProgress().bRequiredReady);
-	EXPECT_EQ(Failure.GetDiagnostic(), "fixture collection failure");
-	FPSOPrecacheComponentData Component;
-	Component.SetMaterialPSOPrecacheData({Failure});
-	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Failed);
-	EXPECT_FALSE(Component.IsReadyForProxyCreation());
-	Manager.Invalidate();
-	std::vector<FMaterialPSOPrecacheRequestID> Requests;
-	uint32 Collections = 0;
-	for (size_t Index = 0; Index < 512; ++Index)
-	{
-		auto Params = MaterialPSOTestParams();
-		FVertexDeclarationElementList Elements{};
-		Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, uint16(16 + Index));
-		Params.VertexFactoryData.CustomDefaultVertexElements = Elements;
-		Requests.push_back(Manager.PrecachePSOs(Params, [&](const auto&, auto& Items) -> FPSOCollectorResult {
-			++Collections;
-			Items = {Pipelines.Describe(Ready, true)};
-			return {};
-		}));
-		ASSERT_NE(Requests.back().GetValue(), 0u);
-	}
-	EXPECT_NE(Manager.PrecachePSOs(MaterialPSOTestParams(), EmptyCollection).GetValue(), 0u);
-	EXPECT_EQ(Collections, 512u);
-	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
-	for (const auto& Request : Requests) EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-	// Retaining all completed observations neither occupies active capacity nor
-	// causes their collectors to run on later frames.
-	Manager.Pump();
-	Requests.clear();
-	Manager.Pump();
-	EXPECT_NE(Manager.PrecachePSOs(MaterialPSOTestParams(), EmptyCollection).GetValue(), 0u);
-	Manager.Close();
-}
-
-TEST(FPSOPrecacheTests, MaterialPSOCompletionReleasesPipelinesAndResourcesButKeepsSharedStatus)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-	std::weak_ptr<FPipelineState> WeakPipeline = Ready;
-
-	FMaterialPSORequestManager Manager;
-	auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items = {Pipelines.Describe(Ready, true)};
-        return {};
-	});
-	Ready.reset();
-	EXPECT_TRUE(WeakPipeline.expired());
-	EXPECT_EQ(Request.GetProgress().Pipelines, 1u);
-	EXPECT_TRUE(Request.GetProgress().bRequiredReady);
-	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
-	const auto Peer = Manager.PrecachePSOs(MaterialPSOTestParams(), EmptyCollection);
-	EXPECT_EQ(Peer.GetValue(), Request.GetValue());
-	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-	Manager.Invalidate();
-	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-}
-
-TEST(FPSOPrecacheTests, AdmissionCollectsOnceWhileNativeCompilationIsPending)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Gated = Pipelines.Request(true);
-	FMaterialPSORequestManager Manager;
-	uint32 Collections = 0;
-	auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        ++Collections;
-        Items = {Pipelines.Describe(Gated, true)};
-        return {};
-	};
-	std::vector<FMaterialPSOPrecacheRequestID> Requests;
-	for (uint32 Index = 0; Index < 24; ++Index)
-	{
-		auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = Index;
-		Requests.push_back(Manager.PrecachePSOs(Params, Collect));
-	}
-	for (uint32 Frame = 0; Frame < 5; ++Frame) Manager.Pump();
-	EXPECT_EQ(Collections, 24u);
-	Pipelines.Release(); ASSERT_EQ(Gated->Wait(), ERHIPipelineState::Ready);
-	for (uint32 Frame = 0; Frame < 4; ++Frame) Manager.Pump();
-	EXPECT_EQ(Collections, 24u);
-	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
-}
-
-TEST(FPSOPrecacheTests, MaterialPSOAcceptsWorkBeyondFormerNativeQueueCapacity)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Gated = Pipelines.Request(true);
-	std::vector<std::shared_ptr<FComputePipelineState>> Occupied;
-	for (uint32 Slot = 0; Slot < 254; ++Slot)
-	{
-		auto Result = Pipelines.TryRequestSlot(Slot); ASSERT_TRUE(Result);
-		Occupied.push_back(Result);
-	}
-	FMaterialPSORequestManager Manager;
-	uint32 Collections = 0;
-	auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        ++Collections;
-        Items = {Pipelines.DescribeSlot(254), Pipelines.DescribeSlot(255)};
-        return {};
-	};
-	auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), Collect);
-	Manager.Pump(); Manager.Pump();
-	EXPECT_EQ(Collections, 1u);
-	EXPECT_EQ(Request.GetProgress().Pipelines, 2u);
-	EXPECT_GE(Request.GetProgress().Pending, 1u);
-	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Pending);
-	Pipelines.Release(); ASSERT_EQ(Gated->Wait(), ERHIPipelineState::Ready);
-	for (auto& Pipeline : Occupied) ASSERT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
-
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (Request.GetProgress().State == EMaterialPSOPrecacheState::Pending && std::chrono::steady_clock::now() < Deadline)
-	{
-		Manager.Pump(); std::this_thread::yield();
-	}
-	EXPECT_EQ(Collections, 1u);
-	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-
-}
-
 TEST(FPSOPrecacheTests, MaterialPSOFailureSurvivesObserverCancellation)
 {
     using namespace Durin;
@@ -575,132 +281,30 @@ TEST(FPSOPrecacheTests, MaterialPSOFailureSurvivesObserverCancellation)
     EXPECT_EQ(Request.GetDiagnostic(), "failed collection");
 }
 
-TEST(FPSOPrecacheTests, ClearingAcceptedProgramReleasesAllSharedRequestsBeforeNotification)
-{
-	using namespace Durin;
-	FMaterialPSORequestManager Manager;
-	auto Params = MaterialPSOTestParams();
-	auto Resource = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, std::make_shared<FMaterialShaderMap>());
-	Params.Material = Resource;
-	auto First = Manager.PrecachePSOs(Params, EmptyCollection);
-	auto Peer = Manager.PrecachePSOs(Params, EmptyCollection);
-	Params.PrecachePSOParams.bWireframe = !Params.PrecachePSOParams.bWireframe;
-	auto Other = Manager.PrecachePSOs(Params, EmptyCollection);
-	ASSERT_NE(Other.GetValue(), First.GetValue());
-	ASSERT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-	uint32 Releases = 0;
-	auto Subscription = Peer.Subscribe([&] {
-		if (Peer.IsCurrent()) return;
-		++Releases;
-		EXPECT_FALSE(First.IsCurrent());
-		EXPECT_FALSE(Other.IsCurrent());
-		EXPECT_FALSE(Manager.PrecachePSOs(Params, EmptyCollection).IsValid());
-	});
-	FMaterialProxyTestAccess::ClearProgram(*Resource);
-	EXPECT_EQ(Releases, 1u);
-	EXPECT_EQ(Other.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-}
-
-TEST(FPSOPrecacheTests, SharedMapResourcesCollectIndependentlyAndReleaseAfterCancellation)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	auto Native = Pipelines.Request(true);
-	FMaterialPSORequestManager Manager;
-	auto Params = MaterialPSOTestParams();
-	auto Map = std::make_shared<FMaterialShaderMap>();
-	auto Resource = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, Map);
-	Params.Material = Resource;
-	uint32 Calls = 0;
-	auto Collect = [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
-		EXPECT_EQ(Input.Material->GetGameThreadShaderMap(), Map);
-		++Calls;
-		Items.push_back(Pipelines.Describe(Native));
-		return {};
-	};
-	const auto First = Manager.PrecachePSOs(Params, Collect);
-	EXPECT_EQ(Manager.PrecachePSOs(Params, Collect).GetValue(), First.GetValue());
-	Params.Material = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, Map);
-	std::weak_ptr<const FMaterial> Retained = Params.Material;
-	const auto Other = Manager.PrecachePSOs(std::move(Params), Collect);
-	ASSERT_NE(Other.GetValue(), First.GetValue());
-	EXPECT_EQ(Calls, 2u);
-	FMaterialProxyTestAccess::ClearProgram(*Resource);
-	Manager.Pump();
-	EXPECT_FALSE(First.IsCurrent());
-	EXPECT_TRUE(Other.IsCurrent());
-	EXPECT_FALSE(Retained.expired());
-	Other.Cancel();
-	Manager.Pump();
-	EXPECT_TRUE(Retained.expired());
-	EXPECT_EQ(Other.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
-	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
-}
-
-TEST(FPSOPrecacheTests, InvalidationDuringCollectionDiscardsTheBatch)
-{
-	using namespace Durin;
-	FMaterialPSORequestManager Manager;
-	const auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
-		std::thread InvalidateRequests([&] { Manager.Invalidate(); });
-		InvalidateRequests.join();
-		EXPECT_TRUE(Input.Material);
-		Items.emplace_back();
-		return {};
-	});
-	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-	EXPECT_EQ(Request.GetProgress().Pipelines, 0u);
-	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
-}
-
 TEST(FPSOPrecacheTests, ShadowPSORequirementsUseTheNormalizedDrawingState)
 {
     using namespace Durin;
     using namespace Durin::RendererPrivate;
-    auto Params = MaterialPSOTestParams();
-    Params.PrecachePSOParams.Participation = {true, false};
-    Params.PrecachePSOParams.bWireframe = true;
+    FPSOPrecacheParams Params;
+    const FMaterialStaticProperties Properties;
+    Params.Participation = {true, false};
+    Params.bWireframe = true;
     FSceneRenderPreparationConfig Config;
     Config.bSupportsWireframe = false;
-    const auto Plan = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth).GetPSOPrecacheVariants(Config, Params.PrecachePSOParams);
+    const auto Plan = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth).GetPSOPrecacheVariants(Config, Params);
     ASSERT_EQ(Plan.size(), 2u);
     for (const auto& Entry : Plan) {
         EXPECT_TRUE(Entry.bRequired);
         EXPECT_FALSE(Entry.Raster.bWireframe);
-        const auto State = MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), Entry.Raster);
+        const auto State = MakeMeshPipelineState(Properties, Entry.Raster);
         const auto Draw = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth,
-            MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), {true, Entry.Raster.bReverseCulling, false}),
-            Params.PrecachePSOParams.Topology);
-        const auto Precache = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth, State, Params.PrecachePSOParams.Topology);
+            MakeMeshPipelineState(Properties, {true, Entry.Raster.bReverseCulling, false}),
+            Params.Topology);
+        const auto Precache = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth, State, Params.Topology);
         EXPECT_EQ(Draw.Rasterizer, Precache.Rasterizer);
         EXPECT_EQ(Draw.Depth, Precache.Depth);
         EXPECT_EQ(Draw.RenderTargets, Precache.RenderTargets);
     }
-}
-
-TEST(FPSOPrecacheTests, OptionalPSOAdmissionFailuresDoNotWithholdRequiredPipelines)
-{
-    using namespace Durin;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Ready = Pipelines.Request(false);
-    ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    FMaterialPSORequestManager Manager;
-    auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        auto Optional = Pipelines.Describe(Ready, false);
-        Optional.SetComputeInitializer({});
-        Items = {Pipelines.Describe(Ready), Optional};
-        return {};
-    });
-    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-    EXPECT_TRUE(Request.GetProgress().bRequiredReady);
-    EXPECT_EQ(Request.GetProgress().Pending, 0u);
-    EXPECT_EQ(Request.GetProgress().Failed, 0u);
-    EXPECT_TRUE(Request.GetDiagnostic().empty());
-    FPSOPrecacheComponentData Component;
-    Component.SetMaterialPSOPrecacheData({Request});
-    EXPECT_TRUE(Component.IsReadyForProxyCreation());
-    Manager.Invalidate();
-    EXPECT_FALSE(Component.IsReadyForProxyCreation());
 }
 
 TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
@@ -721,7 +325,6 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
         auto GetShaderType(uint32 Pass) const -> FShaderType* override
         { return Pass == Unavailable ? nullptr : Base.GetShaderType(Pass); }
     };
-    auto Params = MaterialPSOTestParams();
     const FLimitedFactory NoShadow(*Local, MaterialMeshPassShadow);
     EXPECT_FALSE(NoShadow.Supports(MaterialMeshPassShadow, {}));
     const auto& Shadow = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
@@ -736,112 +339,7 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
     const FLimitedFactory NoGBuffer(*Local, MaterialMeshPassGBuffer);
     EXPECT_FALSE(GBuffer.SupportsVertexFactory(NoGBuffer));
     EXPECT_TRUE(Forward.SupportsVertexFactory(NoGBuffer));
-    EXPECT_FALSE(GBuffer.IsMeshRelevant(Params.Material->GetEffectiveProperties(), Params.PrecachePSOParams.Participation, false));
-}
-
-TEST(FPSOPrecacheTests, MaterialPSORequestsDoNotShareDifferentSceneFeatureLevels)
-{
-    using namespace Durin;
-    FMaterialPSORequestManager Manager;
-    auto High = MaterialPSOTestParams();
-    High.FeatureLevel = ERHIFeatureLevel::SM5;
-    auto Low = High;
-    Low.FeatureLevel = ERHIFeatureLevel::ES3_1;
-    Low.Material = FMaterialProxyTestAccess::MakePSOResource(Low.FeatureLevel, std::make_shared<FMaterialShaderMap>());
-    auto HighRequest = Manager.PrecachePSOs(High, EmptyCollection);
-    auto LowRequest = Manager.PrecachePSOs(Low, EmptyCollection);
-    ASSERT_TRUE(HighRequest.IsValid());
-    ASSERT_TRUE(LowRequest.IsValid());
-    EXPECT_NE(HighRequest.GetValue(), LowRequest.GetValue());
-    EXPECT_EQ(Manager.PrecachePSOs(High, EmptyCollection).GetValue(), HighRequest.GetValue());
-    EXPECT_EQ(Manager.PrecachePSOs(Low, EmptyCollection).GetValue(), LowRequest.GetValue());
-    auto Invalid = High;
-    Invalid.FeatureLevel = static_cast<ERHIFeatureLevel>(255);
-    EXPECT_FALSE(Manager.PrecachePSOs(Invalid, EmptyCollection).IsValid());
-}
-TEST(FPSOPrecacheTests, ComponentPriorityBoostReachesSharedMaterialCollectionAndNativeWork)
-{
-	using namespace Durin;
-	FMaterialPSOTestPipelines Pipelines;
-	FMaterialPSORequestManager Manager;
-	auto Native = Pipelines.Request(true);
-	std::vector<bool> Order;
-	auto Collect = [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
-		Order.push_back(Input.PrecachePSOParams.bWireframe);
-		Items.push_back(Pipelines.Describe(Native, true));
-		return {};
-	};
-	auto Ordinary = Manager.PrecachePSOs(MaterialPSOTestParams(), Collect);
-	auto Params = MaterialPSOTestParams(); Params.PrecachePSOParams.bWireframe = true;
-	auto Urgent = Manager.PrecachePSOs(Params, Collect);
-	auto Peer = Manager.PrecachePSOs(Params, Collect);
-	EXPECT_EQ(Order, (std::vector<bool>{false, true}));
-	FPSOPrecacheComponentData Component;
-	Component.SetMaterialPSOPrecacheData({Urgent});
-	EXPECT_TRUE(Component.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest));
-	Peer.BoostPriority(EPSOPrecachePriority::Low);
-	EXPECT_EQ(Peer.GetPriority(), EPSOPrecachePriority::Highest);
-	Manager.Pump();
-	EXPECT_EQ(Native->GetPriority(), EPSOPrecachePriority::Highest);
-	EXPECT_FALSE(Component.IsReadyForProxyCreation());
-	Pipelines.Release(); EXPECT_EQ(Native->Wait(), ERHIPipelineState::Ready);
-	Manager.Pump();
-	EXPECT_TRUE(Component.IsReadyForProxyCreation());
-	EXPECT_FALSE(Component.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest));
-}
-
-TEST(FPSOPrecacheTests, PreparationConfigVersionInvalidatesReadyCoverageBeforeResourceRetirement)
-{
-	using namespace Durin;
-	FMaterialPSORequestManager Manager;
-	Manager.SetPreparationConfigVersion(1);
-	auto Params = MaterialPSOTestParams();
-	Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
-	Params.PreparationConfig.Version = 1;
-	auto Old = Manager.PrecachePSOs(Params, [](const auto&, auto&) -> FPSOCollectorResult {
-		return {};
-	});
-	ASSERT_TRUE(Old.GetProgress().bRequiredReady);
-	EXPECT_EQ(Old.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-	Manager.SetPreparationConfigVersion(2);
-	EXPECT_FALSE(Old.IsCurrent());
-	EXPECT_FALSE(Old.GetProgress().bRequiredReady);
-	EXPECT_EQ(Old.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-	EXPECT_FALSE(Manager.PrecachePSOs(Params, EmptyCollection).IsValid());
-	Params.PreparationConfig.Version = 2;
-	Params.PreparationConfig.Settings.bHybrid = false;
-	auto Current = Manager.PrecachePSOs(Params, [](const auto& Snapshot, auto&) -> FPSOCollectorResult {
-		EXPECT_EQ(Snapshot.PreparationConfig.Version, 2u);
-		EXPECT_FALSE(Snapshot.PreparationConfig.Settings.bHybrid);
-		return {};
-	});
-	ASSERT_TRUE(Current.IsValid());
-	EXPECT_NE(Current.GetValue(), Old.GetValue());
-	Manager.InvalidateOutdatedPreparationConfigs();
-	EXPECT_TRUE(Current.IsCurrent());
-	EXPECT_TRUE(Current.GetProgress().bRequiredReady);
-}
-
-TEST(FPSOPrecacheTests, PreparationConfigSnapshotParticipatesInSharingAndPreservesFailureDiagnostics)
-{
-	using namespace Durin;
-	FMaterialPSORequestManager Manager;
-	Manager.SetPreparationConfigVersion(1);
-	auto Params = MaterialPSOTestParams();
-	Params.PreparationConfig.Version = 1;
-	Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
-	auto Fail = [](const auto&, auto&) -> FPSOCollectorResult { return std::unexpected("Fixture collection failure"); };
-	auto First = Manager.PrecachePSOs(Params, Fail);
-	Params.PreparationConfig.bSupportsWireframe = false;
-	auto Second = Manager.PrecachePSOs(Params, Fail);
-	EXPECT_NE(First.GetValue(), Second.GetValue());
-	ASSERT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Failed);
-	Manager.SetPreparationConfigVersion(2);
-	Manager.InvalidateOutdatedPreparationConfigs();
-	EXPECT_FALSE(First.IsCurrent());
-	EXPECT_FALSE(First.GetProgress().bRequiredReady);
-	EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Failed);
-	EXPECT_EQ(First.GetDiagnostic(), "Fixture collection failure");
+    EXPECT_FALSE(GBuffer.IsMeshRelevant(FMaterialStaticProperties{}, FPrimitiveRenderParticipation{}, false));
 }
 
 namespace
@@ -933,51 +431,6 @@ TEST(FPSOPrecacheTests, CollectorFactoriesCreateIndependentInstancesAcrossThread
     }
 }
 
-TEST(FPSOPrecacheTests, OptionalCompilationDoesNotBlockNewUrgentRequiredCollection)
-{
-    using namespace Durin;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    auto Optional = Pipelines.Request(true);
-    FMaterialPSORequestManager Manager;
-    auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items = {Pipelines.Describe(Ready), Pipelines.Describe(Optional, false)};
-        return {};
-    };
-    std::vector<FMaterialPSOPrecacheRequestID> Requests;
-    for (uint32 Index = 0; Index < 8; ++Index) {
-        auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = Index;
-        Requests.push_back(Manager.PrecachePSOs(Params, Collect));
-    }
-    Manager.Pump();
-    EXPECT_EQ(Optional->GetState(), ERHIPipelineState::Pending);
-    for (const auto& Request : Requests) EXPECT_TRUE(Request.GetProgress().bRequiredReady);
-    auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = 99;
-    Params.Priority = EPSOPrecachePriority::Highest;
-    auto Urgent = Manager.PrecachePSOs(Params, Collect);
-    Manager.Pump();
-    EXPECT_TRUE(Urgent.GetProgress().bRequiredReady);
-    EXPECT_EQ(Urgent.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-}
-
-TEST(FPSOPrecacheTests, LargeOptionalCoverageAndComponentSetsDoNotRejectRequiredWork)
-{
-    using namespace Durin;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    FMaterialPSORequestManager Manager;
-    auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items.push_back(Pipelines.Describe(Ready));
-        for (uint32 Index = 0; Index < 128; ++Index) Items.push_back(Pipelines.Describe(Ready, false));
-        return {};
-    });
-    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-    EXPECT_EQ(Request.GetProgress().Pipelines, 129u);
-    FPSOPrecacheComponentData Component;
-    Component.SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequestID>(512, Request));
-    EXPECT_TRUE(Component.IsReadyForProxyCreation());
-}
-
 #if PSO_PRECACHING_VALIDATE
 TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithProvenance)
 {
@@ -988,7 +441,7 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
     auto Data = Pipelines.Describe(Ready);
     Data.PSOCollectorIndex = 3;
-    Data.VertexFactoryType = MaterialPSOTestParams().VertexFactoryData.VertexFactoryType;
+    Data.VertexFactoryType = StaticMeshFactory();
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Untracked);
     SetEnabled(true);
     EXPECT_EQ(Check(Data.GetComputeInitializer(), -1).Result, EResult::Untracked);
@@ -1023,121 +476,6 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Missed);
 }
 
-TEST(FPSOPrecacheTests, MaterialSubmissionPublishesValidationBeforeReleasingNativeObservations)
-{
-    using namespace Durin;
-    using namespace PSOPrecacheValidation;
-    SetEnabled(true);
-    struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    FMaterialPSORequestManager Manager;
-    auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        auto Data = Pipelines.Describe(Ready); Data.PSOCollectorIndex = 9;
-        Items.push_back(Data);
-        return {};
-    });
-    ASSERT_TRUE(Request.GetProgress().bRequiredReady);
-    EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 9).Result, EResult::Hit);
-}
-#endif
-
-TEST(FPSOPrecacheTests, ReentrantAdmissionSharesWorkAndConfigChangesDiscardCollection)
-{
-    using namespace Durin;
-    FMaterialPSORequestManager Manager;
-    Manager.SetPreparationConfigVersion(1);
-    auto Params = MaterialPSOTestParams();
-    Params.PreparationConfig.Version = 1;
-    Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
-    FMaterialPSOPrecacheRequestID Peer;
-    FMaterialPSOPrecacheSubscription Subscription;
-    uint32 Notifications = 0;
-    auto First = Manager.PrecachePSOs(Params, [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
-        Peer = Manager.PrecachePSOs(Input, EmptyCollection);
-        EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Pending);
-        Subscription = Peer.Subscribe([&] { ++Notifications; });
-        Manager.SetPreparationConfigVersion(2);
-        Items.emplace_back();
-        return {};
-    });
-    EXPECT_EQ(First.GetValue(), Peer.GetValue());
-    EXPECT_EQ(Notifications, 2u);
-    EXPECT_FALSE(Peer.IsCurrent());
-    EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-    EXPECT_EQ(First.GetProgress().Pipelines, 0u);
-}
-
-#if PSO_PRECACHING_VALIDATE
-TEST(FPSOPrecacheTests, RejectedBatchWithdrawsValidationForRequiredAndOptionalPSOs)
-{
-    using namespace Durin; using namespace PSOPrecacheValidation;
-    SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    Pipelines.Close();
-    FMaterialPSORequestManager Manager;
-    auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items.push_back(Pipelines.Describe(Ready));
-        for (uint32 Index = 0; Index < 8; ++Index) { auto Data = Pipelines.DescribeSlot(Index); Data.bRequired = false; Items.push_back(Data); }
-        return {};
-    });
-    EXPECT_EQ(Request.GetProgress().Pipelines, 9u);
-    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
-    Request = {};
-    Manager.Pump();
-    EXPECT_EQ(Check(Pipelines.DescribeSlot(7).GetComputeInitializer(), 4).Result, EResult::Failed);
-}
-
-TEST(FPSOPrecacheTests, NativeCompletionAndCancellationAreVisibleWithoutAnotherMaterialPump)
-{
-    using namespace Durin; using namespace PSOPrecacheValidation;
-    SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Native = Pipelines.Request(true);
-    const auto Data = Pipelines.Describe(Native);
-    FMaterialPSORequestManager Manager;
-    auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items = {Data};
-        return {};
-    });
-    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::TooLate);
-    Pipelines.Release(); ASSERT_EQ(Native->Wait(), ERHIPipelineState::Ready);
-    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
-    Request = {}; Native.reset(); Manager.Pump();
-    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
-    // Outcome observation retains readiness independently of the native object.
-    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
-    auto A = Track(Pipelines.Describe(Ready)), B = Track(Pipelines.Describe(Ready));
-    Withdraw(A);
-    EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 2).Result, EResult::TooLate);
-    Observe(B, Ready->GetStateObservation());
-    EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 2).Result, EResult::Hit);
-}
-
-TEST(FPSOPrecacheTests, AbandonedMaterialRequestStillObservesSharedCompilationOutcome)
-{
-    using namespace Durin; using namespace PSOPrecacheValidation;
-    SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Native = Pipelines.Request(true);
-    const auto Data = Pipelines.Describe(Native);
-    const auto Outcome = Native->GetStateObservation();
-    FMaterialPSORequestManager Manager;
-    auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto&, auto& Items) -> FPSOCollectorResult {
-        Items = {Data};
-        return {};
-    });
-    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::TooLate);
-    Request = {}; Native.reset(); Manager.Pump();
-    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::TooLate);
-    Pipelines.Release();
-    const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (Outcome.GetState() == ERHIPipelineState::Pending
-        && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-    EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
-    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
-}
 #endif
 
 TEST(FPSOPrecacheTests, InitializerCopiesRetainNativeInputsWithoutACollectorOwner)
@@ -1160,30 +498,6 @@ TEST(FPSOPrecacheTests, InitializerCopiesRetainNativeInputsWithoutACollectorOwne
     auto Copy = Data;
     Data = {}; RHIFlushDeferredResources(); EXPECT_EQ(Destroyed.load(), 0u);
     Copy = {}; RHIFlushDeferredResources(); EXPECT_EQ(Destroyed.load(), 1u);
-}
-
-TEST(FPSOPrecacheTests, PumpForwardsBoostToRequiredNativeWork)
-{
-    using namespace Durin;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Required = Pipelines.Request(true);
-    bool CheckPromotion = false, Prepared = false;
-    FMaterialPSORequestManager Manager;
-    auto Collect = [&](const auto& P, auto& Items) -> FPSOCollectorResult {
-        if (CheckPromotion) { EXPECT_EQ(Required->GetPriority(), EPSOPrecachePriority::Highest); Prepared = true; }
-        Items.push_back(Pipelines.Describe(Required, P.PreparationConfig.Version < 1));
-        return {};
-    };
-    auto Params = MaterialPSOTestParams();
-    auto Request = Manager.PrecachePSOs(Params, Collect);
-    Manager.Pump();
-    ASSERT_EQ(Required->GetPriority(), EPSOPrecachePriority::Medium);
-    Request.BoostPriority(EPSOPrecachePriority::Highest);
-    Params.PreparationConfig.Version = 2;
-    CheckPromotion = true; Manager.Pump();
-    auto Other = Manager.PrecachePSOs(Params, Collect);
-    EXPECT_TRUE(Prepared);
-    EXPECT_TRUE(Other.GetProgress().bRequiredReady);
 }
 
 TEST(FPSOPrecacheTests, InitializerSettersCaptureAndReplaceOwnershipBeforeLocalOwnersDisappear)
@@ -1252,3 +566,714 @@ TEST(FPSOPrecacheTests, ValidationCompactsRepeatedSuccessfulCanceledAndConcurren
     EXPECT_EQ(Stats.Identities, 1u); EXPECT_EQ(Stats.RetainedAttempts, 0u); EXPECT_EQ(Stats.Hit, 1u);
     Clear(); EXPECT_EQ(GetStatistics().Identities, 0u);
 }
+
+// These cases compile authored materials. Game exercises accepted programs in MaterialCookGameDrawTests.
+#if DURIN_WITH_EDITOR
+namespace
+{
+	class FMaterialPSOPrecacheTests : public testing::Test
+	{
+	protected:
+		TStrongObjectPtr<DMaterial> Material{NewObject<DMaterial>()};
+		FMaterialPSOPrecacheParams BaseParams;
+
+		auto SetUp() -> void override
+		{
+			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+			Material->CacheResourceShadersForRendering(BaseParams.FeatureLevel, EMaterialShaderPrecompileMode::Synchronous);
+			auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, BaseParams.FeatureLevel);
+			ASSERT_TRUE(Params);
+			BaseParams = std::move(*Params);
+			BaseParams.VertexFactoryData = FPSOPrecacheVertexFactoryData(StaticMeshFactory());
+		}
+	};
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSOInitializerValidationAndInvalidationPrecedePublication)
+{
+    using namespace Durin;
+    FMaterialPSORequestManager Invalid;
+    auto Request = Invalid.PrecachePSOs(BaseParams, [](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items.emplace_back();
+        return {};
+    });
+    EXPECT_EQ(Request.GetDiagnostic(), "Invalid PSO precache initializer or priority.");
+    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
+    EXPECT_FALSE(Request.GetProgress().bRequiredReady);
+
+    FMaterialPSOTestPipelines Pipelines;
+    auto Ready = Pipelines.Request(false);
+    ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    FMaterialPSORequestManager Retiring;
+    Request = Retiring.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Retiring.Invalidate();
+        Items = {Pipelines.Describe(Ready)};
+        return {};
+    });
+    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    EXPECT_FALSE(Request.GetProgress().bRequiredReady);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSONotificationsAreOwnerDirectedAndReentrant)
+{
+    using namespace Durin;
+    FMaterialPSORequestManager Manager;
+    auto First = Manager.PrecachePSOs(BaseParams, EmptyCollection);
+    auto Second = Manager.PrecachePSOs(BaseParams, EmptyCollection);
+    ASSERT_EQ(First.GetValue(), Second.GetValue());
+    uint32 FirstChanges = 0, SecondChanges = 0;
+    auto A = First.Subscribe([&] { ++FirstChanges; (void)Manager.GetPendingRequestCount(); });
+    auto B = Second.Subscribe([&] { ++SecondChanges; (void)Manager.GetPendingRequestCount(); });
+    EXPECT_EQ(FirstChanges, 1u); EXPECT_EQ(SecondChanges, 1u);
+    First.Cancel();
+    EXPECT_EQ(FirstChanges, 2u); EXPECT_EQ(SecondChanges, 1u);
+    EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
+    EXPECT_EQ(Second.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+    First.Cancel();
+    EXPECT_EQ(SecondChanges, 1u);
+    Manager.Invalidate();
+    EXPECT_EQ(SecondChanges, 2u);
+    EXPECT_EQ(Second.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, ComponentPSONotificationsIgnoreReplacedAndDestroyedJobSets)
+{
+    using namespace Durin;
+    FMaterialPSORequestManager Manager;
+    auto First = Manager.PrecachePSOs(BaseParams, EmptyCollection);
+    auto Params = BaseParams; Params.PrecachePSOParams.bWireframe = true;
+    auto Second = Manager.PrecachePSOs(Params, EmptyCollection);
+    FPSOPrecacheComponentData Component;
+    uint32 OldChanges = 0, NewChanges = 0, DestroyedChanges = 0;
+    Component.SetMaterialPSOPrecacheData({First}, {}, [&] { ++OldChanges; });
+    FPSOPrecacheComponentData::DispatchOwnerNotifications();
+    const auto OldBefore = OldChanges;
+    std::thread CancelOld([&] { First.Cancel(); }); CancelOld.join();
+    Component.Reset();
+    Component.SetMaterialPSOPrecacheData({Second}, {}, [&] { ++NewChanges; });
+    FPSOPrecacheComponentData::DispatchOwnerNotifications();
+    EXPECT_EQ(OldChanges, OldBefore);
+    EXPECT_EQ(NewChanges, 1u);
+    {
+        FPSOPrecacheComponentData Destroyed;
+        Destroyed.SetMaterialPSOPrecacheData({Second}, {}, [&] { ++DestroyedChanges; });
+        FPSOPrecacheComponentData::DispatchOwnerNotifications();
+        std::thread CancelCurrent([&] { Second.Cancel(); }); CancelCurrent.join();
+    }
+    const auto BeforeDestroyDispatch = DestroyedChanges;
+    FPSOPrecacheComponentData::DispatchOwnerNotifications();
+    EXPECT_EQ(DestroyedChanges, BeforeDestroyDispatch);
+    EXPECT_EQ(NewChanges, 2u);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellation)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	auto Ready = Pipelines.Request(false);
+	ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+	FMaterialPSORequestManager Manager;
+	uint32 Collections = 0;
+	auto First = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+		++Collections;
+		Items.push_back(Pipelines.Describe(Ready, true));
+		return {};
+	});
+	auto Params = BaseParams;
+	Params.VertexFactoryData.CustomDefaultVertexElements = *Params.VertexFactoryData.GetVertexElements();
+	auto Peer = Manager.PrecachePSOs(Params, EmptyCollection);
+	ASSERT_NE(First.GetValue(), 0u);
+	EXPECT_EQ(First.GetValue(), Peer.GetValue());
+	First.Cancel();
+	EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
+	EXPECT_EQ(Collections, 1u);
+	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+	Manager.Invalidate();
+	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+	EXPECT_NE(Manager.PrecachePSOs(Params, EmptyCollection).GetValue(), Peer.GetValue());
+	Manager.Close();
+	EXPECT_EQ(Manager.PrecachePSOs(Params, EmptyCollection).GetValue(), 0u);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, ComponentPSOSetsWaitOnlyForRequiredWorkAndIgnoreLateBatches)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	auto Ready = Pipelines.Request(false);
+	ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+	auto Required = Pipelines.Request(true);
+	FMaterialPSORequestManager Manager;
+	auto First = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+		Items = {Pipelines.Describe(Ready, false), Pipelines.Describe(Required)};
+		return {};
+	});
+	const auto Waiting = First.GetProgress();
+	EXPECT_EQ(Waiting.Pipelines, 2u);
+	EXPECT_EQ(Waiting.Pending, 1u);
+	EXPECT_EQ(Waiting.State, EMaterialPSOPrecacheState::Pending);
+	Pipelines.Release();
+	ASSERT_EQ(Required->Wait(), ERHIPipelineState::Ready);
+	Manager.Pump();
+	const auto Completed = First.GetProgress();
+	EXPECT_EQ(Completed.Pending, 0u);
+	ASSERT_EQ(Completed.State, EMaterialPSOPrecacheState::Ready);
+	EXPECT_TRUE(Completed.bRequiredReady);
+	FPSOPrecacheComponentData Component, Peer;
+	uint32 OldCallbacks = 0, NewCallbacks = 0;
+	Component.SetMaterialPSOPrecacheData({First}, [&] { ++OldCallbacks; });
+	Peer.SetMaterialPSOPrecacheData({First});
+	const auto OldBatch = Component.GetLatestJobSet();
+	EXPECT_FALSE(Component.IsPSOPrecaching());
+	EXPECT_TRUE(Component.IsReadyForProxyCreation());
+	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Ready);
+	auto Params = BaseParams; Params.PrecachePSOParams.bWireframe = true;
+	auto New = Manager.PrecachePSOs(Params, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items = {Pipelines.Describe(Ready, true)};
+        return {}; });
+	Component.SetMaterialPSOPrecacheData({New}, [&] { ++NewCallbacks; });
+	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Ready);
+	EXPECT_EQ(NewCallbacks, 1u);
+	Component.Poll(); EXPECT_EQ(NewCallbacks, 1u);
+	Manager.Pump();
+	EXPECT_FALSE(Component.SetLatestJobSetCompleted(OldBatch));
+	EXPECT_EQ(OldCallbacks, 1u);
+	EXPECT_EQ(Peer.Poll(), EMaterialPSOPrecacheState::Ready);
+	Component.Reset();
+	EXPECT_FALSE(Component.IsReadyForProxyCreation());
+	EXPECT_EQ(Peer.Poll(), EMaterialPSOPrecacheState::Ready);
+	Component.SetMaterialPSOPrecacheData({New}, [&] { Component.Reset(); });
+	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Canceled);
+	auto Ephemeral = std::make_unique<FPSOPrecacheComponentData>();
+	Ephemeral->SetMaterialPSOPrecacheData({New}, [&] { Ephemeral.reset(); });
+	auto* Completing = Ephemeral.get();
+	EXPECT_EQ(Completing->Poll(), EMaterialPSOPrecacheState::Canceled);
+	Manager.Close();
+}
+
+TEST_F(FMaterialPSOPrecacheTests, FailedCollectionDiscardsPartialOutput)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	const auto Request = Manager.PrecachePSOs(BaseParams, [](const auto&, auto& Items) -> FPSOCollectorResult {
+		Items.emplace_back();
+		return std::unexpected("Material shader lookup failed.");
+	});
+	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
+	EXPECT_EQ(Request.GetDiagnostic(), "Material shader lookup failed.");
+	EXPECT_EQ(Request.GetProgress().Pipelines, 0u);
+	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSOFailuresRemainObservableAndRequestsHaveNoAggregateCountLimit)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+	FMaterialPSORequestManager Manager;
+	auto Failure = Manager.PrecachePSOs(BaseParams, [](const auto&, auto&) -> FPSOCollectorResult { return std::unexpected("fixture collection failure"); });
+	EXPECT_EQ(Failure.GetProgress().State, EMaterialPSOPrecacheState::Failed);
+	EXPECT_FALSE(Failure.GetProgress().bRequiredReady);
+	EXPECT_EQ(Failure.GetDiagnostic(), "fixture collection failure");
+	FPSOPrecacheComponentData Component;
+	Component.SetMaterialPSOPrecacheData({Failure});
+	EXPECT_EQ(Component.Poll(), EMaterialPSOPrecacheState::Failed);
+	EXPECT_FALSE(Component.IsReadyForProxyCreation());
+	Manager.Invalidate();
+	std::vector<FMaterialPSOPrecacheRequestID> Requests;
+	uint32 Collections = 0;
+	for (size_t Index = 0; Index < 512; ++Index)
+	{
+		auto Params = BaseParams;
+		FVertexDeclarationElementList Elements{};
+		Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, uint16(16 + Index));
+		Params.VertexFactoryData.CustomDefaultVertexElements = Elements;
+		Requests.push_back(Manager.PrecachePSOs(Params, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+			++Collections;
+			Items = {Pipelines.Describe(Ready, true)};
+			return {};
+		}));
+		ASSERT_NE(Requests.back().GetValue(), 0u);
+	}
+	EXPECT_NE(Manager.PrecachePSOs(BaseParams, EmptyCollection).GetValue(), 0u);
+	EXPECT_EQ(Collections, 512u);
+	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
+	for (const auto& Request : Requests) EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+	// Retaining all completed observations neither occupies active capacity nor
+	// causes their collectors to run on later frames.
+	Manager.Pump();
+	Requests.clear();
+	Manager.Pump();
+	EXPECT_NE(Manager.PrecachePSOs(BaseParams, EmptyCollection).GetValue(), 0u);
+	Manager.Close();
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSOCompletionReleasesPipelinesAndResourcesButKeepsSharedStatus)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+	std::weak_ptr<FPipelineState> WeakPipeline = Ready;
+
+	FMaterialPSORequestManager Manager;
+	auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items = {Pipelines.Describe(Ready, true)};
+        return {};
+	});
+	Ready.reset();
+	EXPECT_TRUE(WeakPipeline.expired());
+	EXPECT_EQ(Request.GetProgress().Pipelines, 1u);
+	EXPECT_TRUE(Request.GetProgress().bRequiredReady);
+	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
+	const auto Peer = Manager.PrecachePSOs(BaseParams, EmptyCollection);
+	EXPECT_EQ(Peer.GetValue(), Request.GetValue());
+	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+	Manager.Invalidate();
+	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, AdmissionCollectsOnceWhileNativeCompilationIsPending)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	auto Gated = Pipelines.Request(true);
+	FMaterialPSORequestManager Manager;
+	uint32 Collections = 0;
+	auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        ++Collections;
+        Items = {Pipelines.Describe(Gated, true)};
+        return {};
+	};
+	std::vector<FMaterialPSOPrecacheRequestID> Requests;
+	for (uint32 Index = 0; Index < 24; ++Index)
+	{
+		auto Params = BaseParams; Params.PreparationConfig.Version = Index;
+		Requests.push_back(Manager.PrecachePSOs(Params, Collect));
+	}
+	for (uint32 Frame = 0; Frame < 5; ++Frame) Manager.Pump();
+	EXPECT_EQ(Collections, 24u);
+	Pipelines.Release(); ASSERT_EQ(Gated->Wait(), ERHIPipelineState::Ready);
+	for (uint32 Frame = 0; Frame < 4; ++Frame) Manager.Pump();
+	EXPECT_EQ(Collections, 24u);
+	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSOAcceptsWorkBeyondFormerNativeQueueCapacity)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	auto Gated = Pipelines.Request(true);
+	std::vector<std::shared_ptr<FComputePipelineState>> Occupied;
+	for (uint32 Slot = 0; Slot < 254; ++Slot)
+	{
+		auto Result = Pipelines.TryRequestSlot(Slot); ASSERT_TRUE(Result);
+		Occupied.push_back(Result);
+	}
+	FMaterialPSORequestManager Manager;
+	uint32 Collections = 0;
+	auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        ++Collections;
+        Items = {Pipelines.DescribeSlot(254), Pipelines.DescribeSlot(255)};
+        return {};
+	};
+	auto Request = Manager.PrecachePSOs(BaseParams, Collect);
+	Manager.Pump(); Manager.Pump();
+	EXPECT_EQ(Collections, 1u);
+	EXPECT_EQ(Request.GetProgress().Pipelines, 2u);
+	EXPECT_GE(Request.GetProgress().Pending, 1u);
+	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Pending);
+	Pipelines.Release(); ASSERT_EQ(Gated->Wait(), ERHIPipelineState::Ready);
+	for (auto& Pipeline : Occupied) ASSERT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
+
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (Request.GetProgress().State == EMaterialPSOPrecacheState::Pending && std::chrono::steady_clock::now() < Deadline)
+	{
+		Manager.Pump(); std::this_thread::yield();
+	}
+	EXPECT_EQ(Collections, 1u);
+	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialEditRetiresAllSharedRequestsBeforeNotification)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	auto Params = BaseParams;
+	auto First = Manager.PrecachePSOs(Params, EmptyCollection);
+	auto Peer = Manager.PrecachePSOs(Params, EmptyCollection);
+	Params.PrecachePSOParams.bWireframe = !Params.PrecachePSOParams.bWireframe;
+	auto Other = Manager.PrecachePSOs(Params, EmptyCollection);
+	ASSERT_NE(Other.GetValue(), First.GetValue());
+	ASSERT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+	uint32 Releases = 0;
+	auto Subscription = Peer.Subscribe([&] {
+		if (Peer.IsCurrent()) return;
+		++Releases;
+		EXPECT_FALSE(First.IsCurrent());
+		EXPECT_FALSE(Other.IsCurrent());
+		EXPECT_FALSE(Manager.PrecachePSOs(Params, EmptyCollection).IsValid());
+	});
+	auto Properties = Material->GetStaticProperties();
+	Properties.bTwoSided = !Properties.bTwoSided;
+	ASSERT_TRUE(Material->SetStaticProperties(Properties));
+	EXPECT_EQ(Releases, 1u);
+	EXPECT_EQ(Other.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, RemovingDepthOverrideRetiresOnlyTheChildRequest)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());
+	FMaterialPropertyOverrides Depth;
+	Depth.bOverrideDepthWritePolicy = true;
+	Depth.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+	ASSERT_TRUE(Child->SetParentAndPropertyOverrides(Material.Get(), Depth));
+	auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Child, BaseParams.FeatureLevel);
+	ASSERT_TRUE(Params);
+	Params->VertexFactoryData = BaseParams.VertexFactoryData;
+	ASSERT_EQ(Params->Material->GetGameThreadShaderMap(), BaseParams.Material->GetGameThreadShaderMap());
+
+	FMaterialPSORequestManager Manager;
+	const auto Parent = Manager.PrecachePSOs(BaseParams, EmptyCollection);
+	const auto Override = Manager.PrecachePSOs(*Params, EmptyCollection);
+	ASSERT_TRUE(Parent.IsValid() && Override.IsValid());
+	EXPECT_NE(Parent.GetValue(), Override.GetValue());
+	ASSERT_TRUE(Child->SetPropertyOverrides({}));
+	EXPECT_FALSE(Override.IsCurrent());
+	EXPECT_TRUE(Parent.IsCurrent());
+}
+
+TEST_F(FMaterialPSOPrecacheTests, InvalidationDuringCollectionDiscardsTheBatch)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	const auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
+		std::thread InvalidateRequests([&] { Manager.Invalidate(); });
+		InvalidateRequests.join();
+		EXPECT_TRUE(Input.Material);
+		Items.emplace_back();
+		return {};
+	});
+	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+	EXPECT_EQ(Request.GetProgress().Pipelines, 0u);
+	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, OptionalPSOAdmissionFailuresDoNotWithholdRequiredPipelines)
+{
+    using namespace Durin;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Ready = Pipelines.Request(false);
+    ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    FMaterialPSORequestManager Manager;
+    auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        auto Optional = Pipelines.Describe(Ready, false);
+        Optional.SetComputeInitializer({});
+        Items = {Pipelines.Describe(Ready), Optional};
+        return {};
+    });
+    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+    EXPECT_TRUE(Request.GetProgress().bRequiredReady);
+    EXPECT_EQ(Request.GetProgress().Pending, 0u);
+    EXPECT_EQ(Request.GetProgress().Failed, 0u);
+    EXPECT_TRUE(Request.GetDiagnostic().empty());
+    FPSOPrecacheComponentData Component;
+    Component.SetMaterialPSOPrecacheData({Request});
+    EXPECT_TRUE(Component.IsReadyForProxyCreation());
+    Manager.Invalidate();
+    EXPECT_FALSE(Component.IsReadyForProxyCreation());
+}
+
+TEST_F(FMaterialPSOPrecacheTests, MaterialPSORequestsDoNotShareDifferentSceneFeatureLevels)
+{
+    using namespace Durin;
+    FMaterialPSORequestManager Manager;
+    const auto& High = BaseParams;
+    constexpr auto Level = ERHIFeatureLevel::ES3_1;
+    Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+    auto Low = FMaterialPSOPrecacheParams::FromMaterial(*Material, Level);
+    ASSERT_TRUE(Low);
+    Low->VertexFactoryData = High.VertexFactoryData;
+    auto HighRequest = Manager.PrecachePSOs(High, EmptyCollection);
+    auto LowRequest = Manager.PrecachePSOs(*Low, EmptyCollection);
+    ASSERT_TRUE(HighRequest.IsValid());
+    ASSERT_TRUE(LowRequest.IsValid());
+    EXPECT_NE(HighRequest.GetValue(), LowRequest.GetValue());
+    EXPECT_EQ(Manager.PrecachePSOs(High, EmptyCollection).GetValue(), HighRequest.GetValue());
+    EXPECT_EQ(Manager.PrecachePSOs(*Low, EmptyCollection).GetValue(), LowRequest.GetValue());
+    auto Invalid = High;
+    Invalid.FeatureLevel = static_cast<ERHIFeatureLevel>(255);
+    EXPECT_FALSE(Manager.PrecachePSOs(Invalid, EmptyCollection).IsValid());
+}
+TEST_F(FMaterialPSOPrecacheTests, ComponentPriorityBoostReachesSharedMaterialCollectionAndNativeWork)
+{
+	using namespace Durin;
+	FMaterialPSOTestPipelines Pipelines;
+	FMaterialPSORequestManager Manager;
+	auto Native = Pipelines.Request(true);
+	std::vector<bool> Order;
+	auto Collect = [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
+		Order.push_back(Input.PrecachePSOParams.bWireframe);
+		Items.push_back(Pipelines.Describe(Native, true));
+		return {};
+	};
+	auto Ordinary = Manager.PrecachePSOs(BaseParams, Collect);
+	auto Params = BaseParams; Params.PrecachePSOParams.bWireframe = true;
+	auto Urgent = Manager.PrecachePSOs(Params, Collect);
+	auto Peer = Manager.PrecachePSOs(Params, Collect);
+	EXPECT_EQ(Order, (std::vector<bool>{false, true}));
+	FPSOPrecacheComponentData Component;
+	Component.SetMaterialPSOPrecacheData({Urgent});
+	EXPECT_TRUE(Component.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest));
+	Peer.BoostPriority(EPSOPrecachePriority::Low);
+	EXPECT_EQ(Peer.GetPriority(), EPSOPrecachePriority::Highest);
+	Manager.Pump();
+	EXPECT_EQ(Native->GetPriority(), EPSOPrecachePriority::Highest);
+	EXPECT_FALSE(Component.IsReadyForProxyCreation());
+	Pipelines.Release(); EXPECT_EQ(Native->Wait(), ERHIPipelineState::Ready);
+	Manager.Pump();
+	EXPECT_TRUE(Component.IsReadyForProxyCreation());
+	EXPECT_FALSE(Component.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest));
+}
+
+TEST_F(FMaterialPSOPrecacheTests, PreparationConfigVersionInvalidatesReadyCoverageBeforeResourceRetirement)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	Manager.SetPreparationConfigVersion(1);
+	auto Params = BaseParams;
+	Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
+	Params.PreparationConfig.Version = 1;
+	auto Old = Manager.PrecachePSOs(Params, [](const auto&, auto&) -> FPSOCollectorResult {
+		return {};
+	});
+	ASSERT_TRUE(Old.GetProgress().bRequiredReady);
+	EXPECT_EQ(Old.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+	Manager.SetPreparationConfigVersion(2);
+	EXPECT_FALSE(Old.IsCurrent());
+	EXPECT_FALSE(Old.GetProgress().bRequiredReady);
+	EXPECT_EQ(Old.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+	EXPECT_FALSE(Manager.PrecachePSOs(Params, EmptyCollection).IsValid());
+	Params.PreparationConfig.Version = 2;
+	Params.PreparationConfig.Settings.bHybrid = false;
+	auto Current = Manager.PrecachePSOs(Params, [](const auto& Snapshot, auto&) -> FPSOCollectorResult {
+		EXPECT_EQ(Snapshot.PreparationConfig.Version, 2u);
+		EXPECT_FALSE(Snapshot.PreparationConfig.Settings.bHybrid);
+		return {};
+	});
+	ASSERT_TRUE(Current.IsValid());
+	EXPECT_NE(Current.GetValue(), Old.GetValue());
+	Manager.InvalidateOutdatedPreparationConfigs();
+	EXPECT_TRUE(Current.IsCurrent());
+	EXPECT_TRUE(Current.GetProgress().bRequiredReady);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, PreparationConfigSnapshotParticipatesInSharingAndPreservesFailureDiagnostics)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	Manager.SetPreparationConfigVersion(1);
+	auto Params = BaseParams;
+	Params.PreparationConfig.Version = 1;
+	Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
+	auto Fail = [](const auto&, auto&) -> FPSOCollectorResult { return std::unexpected("Fixture collection failure"); };
+	auto First = Manager.PrecachePSOs(Params, Fail);
+	Params.PreparationConfig.bSupportsWireframe = false;
+	auto Second = Manager.PrecachePSOs(Params, Fail);
+	EXPECT_NE(First.GetValue(), Second.GetValue());
+	ASSERT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Failed);
+	Manager.SetPreparationConfigVersion(2);
+	Manager.InvalidateOutdatedPreparationConfigs();
+	EXPECT_FALSE(First.IsCurrent());
+	EXPECT_FALSE(First.GetProgress().bRequiredReady);
+	EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Failed);
+	EXPECT_EQ(First.GetDiagnostic(), "Fixture collection failure");
+}
+
+TEST_F(FMaterialPSOPrecacheTests, OptionalCompilationDoesNotBlockNewUrgentRequiredCollection)
+{
+    using namespace Durin;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    auto Optional = Pipelines.Request(true);
+    FMaterialPSORequestManager Manager;
+    auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items = {Pipelines.Describe(Ready), Pipelines.Describe(Optional, false)};
+        return {};
+    };
+    std::vector<FMaterialPSOPrecacheRequestID> Requests;
+    for (uint32 Index = 0; Index < 8; ++Index) {
+        auto Params = BaseParams; Params.PreparationConfig.Version = Index;
+        Requests.push_back(Manager.PrecachePSOs(Params, Collect));
+    }
+    Manager.Pump();
+    EXPECT_EQ(Optional->GetState(), ERHIPipelineState::Pending);
+    for (const auto& Request : Requests) EXPECT_TRUE(Request.GetProgress().bRequiredReady);
+    auto Params = BaseParams; Params.PreparationConfig.Version = 99;
+    Params.Priority = EPSOPrecachePriority::Highest;
+    auto Urgent = Manager.PrecachePSOs(Params, Collect);
+    Manager.Pump();
+    EXPECT_TRUE(Urgent.GetProgress().bRequiredReady);
+    EXPECT_EQ(Urgent.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, LargeOptionalCoverageAndComponentSetsDoNotRejectRequiredWork)
+{
+    using namespace Durin;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    FMaterialPSORequestManager Manager;
+    auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items.push_back(Pipelines.Describe(Ready));
+        for (uint32 Index = 0; Index < 128; ++Index) Items.push_back(Pipelines.Describe(Ready, false));
+        return {};
+    });
+    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+    EXPECT_EQ(Request.GetProgress().Pipelines, 129u);
+    FPSOPrecacheComponentData Component;
+    Component.SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequestID>(512, Request));
+    EXPECT_TRUE(Component.IsReadyForProxyCreation());
+}
+
+#if PSO_PRECACHING_VALIDATE
+TEST_F(FMaterialPSOPrecacheTests, MaterialSubmissionPublishesValidationBeforeReleasingNativeObservations)
+{
+    using namespace Durin;
+    using namespace PSOPrecacheValidation;
+    SetEnabled(true);
+    struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    FMaterialPSORequestManager Manager;
+    auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        auto Data = Pipelines.Describe(Ready); Data.PSOCollectorIndex = 9;
+        Items.push_back(Data);
+        return {};
+    });
+    ASSERT_TRUE(Request.GetProgress().bRequiredReady);
+    EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 9).Result, EResult::Hit);
+}
+#endif
+
+TEST_F(FMaterialPSOPrecacheTests, ReentrantAdmissionSharesWorkAndConfigChangesDiscardCollection)
+{
+    using namespace Durin;
+    FMaterialPSORequestManager Manager;
+    Manager.SetPreparationConfigVersion(1);
+    auto Params = BaseParams;
+    Params.PreparationConfig.Version = 1;
+    Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
+    FMaterialPSOPrecacheRequestID Peer;
+    FMaterialPSOPrecacheSubscription Subscription;
+    uint32 Notifications = 0;
+    auto First = Manager.PrecachePSOs(Params, [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
+        Peer = Manager.PrecachePSOs(Input, EmptyCollection);
+        EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Pending);
+        Subscription = Peer.Subscribe([&] { ++Notifications; });
+        Manager.SetPreparationConfigVersion(2);
+        Items.emplace_back();
+        return {};
+    });
+    EXPECT_EQ(First.GetValue(), Peer.GetValue());
+    EXPECT_EQ(Notifications, 2u);
+    EXPECT_FALSE(Peer.IsCurrent());
+    EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    EXPECT_EQ(First.GetProgress().Pipelines, 0u);
+}
+
+#if PSO_PRECACHING_VALIDATE
+TEST_F(FMaterialPSOPrecacheTests, RejectedBatchWithdrawsValidationForRequiredAndOptionalPSOs)
+{
+    using namespace Durin; using namespace PSOPrecacheValidation;
+    SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    Pipelines.Close();
+    FMaterialPSORequestManager Manager;
+    auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items.push_back(Pipelines.Describe(Ready));
+        for (uint32 Index = 0; Index < 8; ++Index) { auto Data = Pipelines.DescribeSlot(Index); Data.bRequired = false; Items.push_back(Data); }
+        return {};
+    });
+    EXPECT_EQ(Request.GetProgress().Pipelines, 9u);
+    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
+    Request = {};
+    Manager.Pump();
+    EXPECT_EQ(Check(Pipelines.DescribeSlot(7).GetComputeInitializer(), 4).Result, EResult::Failed);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, NativeCompletionAndCancellationAreVisibleWithoutAnotherMaterialPump)
+{
+    using namespace Durin; using namespace PSOPrecacheValidation;
+    SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Native = Pipelines.Request(true);
+    const auto Data = Pipelines.Describe(Native);
+    FMaterialPSORequestManager Manager;
+    auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items = {Data};
+        return {};
+    });
+    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::TooLate);
+    Pipelines.Release(); ASSERT_EQ(Native->Wait(), ERHIPipelineState::Ready);
+    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
+    Request = {}; Native.reset(); Manager.Pump();
+    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
+    // Outcome observation retains readiness independently of the native object.
+    auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
+    auto A = Track(Pipelines.Describe(Ready)), B = Track(Pipelines.Describe(Ready));
+    Withdraw(A);
+    EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 2).Result, EResult::TooLate);
+    Observe(B, Ready->GetStateObservation());
+    EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 2).Result, EResult::Hit);
+}
+
+TEST_F(FMaterialPSOPrecacheTests, AbandonedMaterialRequestStillObservesSharedCompilationOutcome)
+{
+    using namespace Durin; using namespace PSOPrecacheValidation;
+    SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Native = Pipelines.Request(true);
+    const auto Data = Pipelines.Describe(Native);
+    const auto Outcome = Native->GetStateObservation();
+    FMaterialPSORequestManager Manager;
+    auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        Items = {Data};
+        return {};
+    });
+    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::TooLate);
+    Request = {}; Native.reset(); Manager.Pump();
+    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::TooLate);
+    Pipelines.Release();
+    const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (Outcome.GetState() == ERHIPipelineState::Pending
+        && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
+    EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
+    EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
+}
+#endif
+
+TEST_F(FMaterialPSOPrecacheTests, PumpForwardsBoostToRequiredNativeWork)
+{
+    using namespace Durin;
+    FMaterialPSOTestPipelines Pipelines;
+    auto Required = Pipelines.Request(true);
+    bool CheckPromotion = false, Prepared = false;
+    FMaterialPSORequestManager Manager;
+    auto Collect = [&](const auto& P, auto& Items) -> FPSOCollectorResult {
+        if (CheckPromotion) { EXPECT_EQ(Required->GetPriority(), EPSOPrecachePriority::Highest); Prepared = true; }
+        Items.push_back(Pipelines.Describe(Required, P.PreparationConfig.Version < 1));
+        return {};
+    };
+    auto Params = BaseParams;
+    auto Request = Manager.PrecachePSOs(Params, Collect);
+    Manager.Pump();
+    ASSERT_EQ(Required->GetPriority(), EPSOPrecachePriority::Medium);
+    Request.BoostPriority(EPSOPrecachePriority::Highest);
+    Params.PreparationConfig.Version = 2;
+    CheckPromotion = true; Manager.Pump();
+    auto Other = Manager.PrecachePSOs(Params, Collect);
+    EXPECT_TRUE(Prepared);
+    EXPECT_TRUE(Other.GetProgress().bRequiredReady);
+}
+#endif

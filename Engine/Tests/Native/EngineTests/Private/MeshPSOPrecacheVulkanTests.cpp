@@ -2,7 +2,6 @@
 #include "VulkanRenderingTest.h"
 #include "RHIGlobals.h"
 #include "Materials/MaterialInstance.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Shader/MaterialShader.h"
 #include "PSOPrecache.h"
 #include "CoreMinimal.h"
@@ -30,7 +29,6 @@
 #include "RendererModule.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Shader/ShaderCompilerCore.h"
-#include "Materials/MaterialProxyTestAccess.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshRendererShared.h"
@@ -266,8 +264,6 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
     FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
     auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, Config.FeatureLevel);
     ASSERT_TRUE(Params);
-    // A complete accepted program needs neither a proxy nor an installed RT map.
-    Params->Material = FMaterialProxyTestAccess::MakePSOResource(Config.FeatureLevel, Params->Material->GetGameThreadShaderMap());
     const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
     ASSERT_TRUE(Factory);
     Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());

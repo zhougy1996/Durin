@@ -1,6 +1,5 @@
 #include "NativeDObjectTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
-#include "MaterialProxyTestAccess.h"
 #include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCatalog.h"

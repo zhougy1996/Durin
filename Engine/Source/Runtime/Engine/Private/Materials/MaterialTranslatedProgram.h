@@ -87,7 +87,7 @@ namespace Durin
 
 	struct FMaterialGraphCapture
 	{
-		ENGINE_API FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, const FMaterialCompilerEnvironment& Environment,
+		FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, const FMaterialCompilerEnvironment& Environment,
 			const FMaterialShaderMapLayout& Layout, std::weak_ptr<const FMaterialCachedExpressionData> Summary = {});
 		auto MatchesExpressionData(const DMaterialInterface& Material) const -> bool;
 

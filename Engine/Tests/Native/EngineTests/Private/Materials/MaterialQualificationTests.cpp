@@ -247,7 +247,11 @@ TEST(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 			const auto Before = GetShaderBuildStats(); const auto Begin = std::chrono::steady_clock::now();
 			std::vector<std::shared_ptr<FMaterialResource>> Resources;
 			for (const auto& Input : Inputs)
-				Resources.push_back(FMaterialProxyTestAccess::SubmitForCook(*Input, PrepareMaterialProgram(*Input).Identity));
+			{
+				auto Resource = Testing::BeginCompileMaterial(*Input);
+				ASSERT_TRUE(Resource);
+				Resources.push_back(std::move(Resource));
+			}
 			for (const auto& Resource : Resources) Resource->FinishCompilation();
 			const auto Us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 			for (const auto& Resource : Resources) ASSERT_TRUE(Resource->GetGameThreadShaderMap());
