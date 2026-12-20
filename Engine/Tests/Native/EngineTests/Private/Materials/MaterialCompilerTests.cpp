@@ -32,6 +32,12 @@
 #include "NativeTestEnvironmentVariable.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "DObject/Class.h"
+#include "DObject/Package.h"
+#include "DObject/Property.h"
+#include "DObject/TransactionSerialization.h"
+#include "Misc/MountPathTestSupport.h"
+#include "NativeTestSupport.h"
 #include "Shader/IShaderBuildModule.h"
 #include "ShaderBuildTestSupport.h"
 
@@ -406,19 +412,19 @@ TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 	EXPECT_EQ(Component->GetCustomPrimitiveData(), Before);
 	std::array<FStaticMeshRenderInstance, 2> Instances{{{.Id = 11}, {.Id = 22}}};
 	ASSERT_TRUE(Component->SetRenderInstances(Instances));
-	const auto Original = Component->GetRenderInstances();
+	const auto Original = Component->ExportRenderInstances();
 	ASSERT_TRUE(Component->SetInstanceCustomData(22, 3, Values));
-	EXPECT_EQ((*Original)[1].CustomData.Values[3], 0.f);
-	EXPECT_EQ((*Component->GetRenderInstances())[1].CustomData.Values[3], 1.f);
+	EXPECT_EQ(Original[1].CustomData.Values[3], 0.f);
+	EXPECT_EQ(Component->ExportRenderInstances()[1].CustomData.Values[3], 1.f);
 	Instances[0].Id = 22;
-	const auto Accepted = Component->GetRenderInstances();
+	const auto Accepted = Component->ExportRenderInstances();
 	EXPECT_FALSE(Component->SetRenderInstances(Instances));
-	EXPECT_EQ(Component->GetRenderInstances(), Accepted);
-	Instances = {(*Accepted)[1], (*Accepted)[0]};
+	EXPECT_EQ(Component->ExportRenderInstances(), Accepted);
+	Instances = {Accepted[1], Accepted[0]};
 	ASSERT_TRUE(Component->SetRenderInstances(Instances));
 	ASSERT_TRUE(Component->RemoveRenderInstance(11));
-	EXPECT_EQ(Component->GetRenderInstances()->front().Id, 22u);
-	EXPECT_EQ(Component->GetRenderInstances()->front().CustomData.Values[3], 1.f);
+	EXPECT_EQ(Component->ExportRenderInstances().front().Id, 22u);
+	EXPECT_EQ(Component->ExportRenderInstances().front().CustomData.Values[3], 1.f);
 	EXPECT_FALSE(Component->SetInstanceCustomData(11, 0, Values));
 	Instances[0].LocalToPrimitive = FMatrix(0.0);
 	EXPECT_FALSE(Component->SetRenderInstances(Instances));
@@ -426,10 +432,80 @@ TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 	Instances[0].LocalToPrimitive[0][3] = 1.0;
 	EXPECT_FALSE(Component->SetRenderInstances(Instances));
 	ASSERT_TRUE(Component->SetRenderInstances({}));
-	EXPECT_TRUE(Component->GetRenderInstances()->empty());
+	EXPECT_TRUE(Component->ExportRenderInstances().empty());
 	Component->ClearRenderInstances();
-	ASSERT_TRUE(Component->GetRenderInstances());
-	EXPECT_TRUE(Component->GetRenderInstances()->empty());
+	EXPECT_TRUE(Component->ExportRenderInstances().empty());
+}
+
+TEST(FMaterialCustomDataTests, AuthoredRowsSurviveRemovalAndTransactionRestore)
+{
+	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Directory = Testing::CreateTestFixtureDirectory("InstanceAuthoring");
+	Testing::RegisterMountPointForTests("/InstanceAuthoring/", Directory.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/InstanceAuthoring/Rows", Path));
+	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+	ASSERT_TRUE(Package);
+	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>(Package.Get()));
+	std::array<FStaticMeshRenderInstance, 3> Rows{{{.Id = 90}, {.Id = 2}, {.Id = 75}}};
+	Rows[2].LocalToPrimitive[3] = FVector4(1, 2, 3, 1);
+	Rows[2].CustomData.Values[31] = 5.f;
+	ASSERT_TRUE(Component->SetRenderInstances(Rows));
+	const auto Saved = CaptureSerializedObject(*Component);
+	ASSERT_TRUE(Saved) << Saved.error();
+	Package->ClearDirty();
+	EXPECT_TRUE(Component->SetInstanceCustomData(75, 31, std::array{5.f}));
+	EXPECT_TRUE(Component->SetRenderInstances(Rows));
+	EXPECT_FALSE(Component->SetInstanceCustomData(75, 31, std::array{2.f, 3.f}));
+	EXPECT_FALSE(Component->SetInstanceCustomData(75, 0, std::array{2.f, std::numeric_limits<float>::infinity()}));
+	EXPECT_FALSE(Component->RemoveRenderInstance(17));
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
+
+	ASSERT_TRUE(Component->RemoveRenderInstance(2));
+	ASSERT_TRUE(Component->SetInstanceCustomData(75, 31, std::array{0.f}));
+	EXPECT_TRUE(Package->IsDirty());
+	auto Edited = Component->ExportRenderInstances();
+	ASSERT_EQ(Edited.size(), 2u);
+	EXPECT_EQ(Edited[0], Rows[0]);
+	EXPECT_EQ(Edited[1].Id, 75u);
+	EXPECT_EQ(Edited[1].CustomData, FPrimitiveCustomData{});
+
+	Package->ClearDirty();
+	ASSERT_NO_THROW(LoadSerializedObject(*Component, *Saved));
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
+	ASSERT_TRUE(Component->SetInstanceCustomData(2, 3, std::array{7.f}));
+	EXPECT_TRUE(Package->IsDirty());
+	Rows[1].CustomData.Values[3] = 7.f;
+	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
+}
+
+TEST(FMaterialCustomDataTests, InvalidInstanceArchivesPreserveRowsAndStableIds)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>());
+	const std::array<FStaticMeshRenderInstance, 2> Rows{{{.Id = 4}, {.Id = 9}}};
+	ASSERT_TRUE(Component->SetRenderInstances(Rows));
+	// Construct malformed archives through reflection without relaxing the public setter.
+	const auto* Property = Component->GetClass()->FindPropertyByName("PerInstanceData");
+	ASSERT_TRUE(Property);
+	auto& Stored = *Property->ContainerPtrToValuePtr<std::vector<FInstancedStaticMeshInstance>>(Component.Get());
+	Stored.back().Id = 4;
+	const auto Duplicate = CaptureSerializedObject(*Component);
+	ASSERT_TRUE(Duplicate);
+	Stored.back().Id = 9;
+	Stored.back().CustomData.resize(PrimitiveCustomDataFloatCount + 1);
+	const auto Oversize = CaptureSerializedObject(*Component);
+	ASSERT_TRUE(Oversize);
+	Stored.back().CustomData.clear();
+
+	EXPECT_THROW(LoadSerializedObject(*Component, *Duplicate), std::runtime_error);
+	EXPECT_THROW(LoadSerializedObject(*Component, *Oversize), std::runtime_error);
+	EXPECT_TRUE(std::ranges::equal(Component->ExportRenderInstances(), Rows));
+	ASSERT_TRUE(Component->SetInstanceCustomData(9, 0, std::array{3.f}));
+	EXPECT_EQ(Component->ExportRenderInstances().back().CustomData.Values[0], 3.f);
 }
 
 TEST(FMaterialCustomDataTests, TypedCrossSlotReadsCompileWithoutMaterialParameters)

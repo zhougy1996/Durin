@@ -127,8 +127,7 @@ namespace Durin
 				std::unique_ptr<FStaticMeshSceneProxy> Proxy;
 				if (Id == 1)
 				{
-					auto Initial = std::make_shared<const std::vector<FStaticMeshRenderInstance>>(
-						std::vector{FStaticMeshRenderInstance{.Id = 10}});
+					auto Initial = FStaticMeshRenderInstances::TryCreate(std::array{FStaticMeshRenderInstance{.Id = 10}}).value();
 					Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(
 						&RenderData, std::vector<FMaterialRenderProxyRef>{}, std::move(Initial));
 				}
@@ -250,11 +249,13 @@ namespace Durin
 			Scene->UpdatePrimitiveCustomData(FPrimitiveComponentId{1}, Custom);
 			Run(true); Run(false);
 			Add(2); Add(3); Run(true); Run(false);
-			auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
-			Instances->push_back({10, Math::TranslationMatrix(FVector3(7.0, 0.0, 0.0)), Custom});
-			Instances->push_back({20, FMatrix(1.0), {}});
-			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+			std::vector<FStaticMeshRenderInstance> Instances;
+			Instances.push_back({10, Math::TranslationMatrix(FVector3(7.0, 0.0, 0.0)), Custom});
+			Instances.push_back({20, FMatrix(1.0), {}});
+			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 			Run(true); Run(false);
+			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, std::vector{FInstanceCustomDataUpdate{{20}, Custom}});
+			Run(true, true); Run(true); Run(false);
             FGPUSceneDynamicAllocation Dynamic;
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) {
                 Dynamic = Scene->GPUScene->AllocateDynamicPrimitiveRange(4);

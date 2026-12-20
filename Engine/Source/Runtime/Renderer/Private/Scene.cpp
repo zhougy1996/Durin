@@ -89,6 +89,7 @@ namespace Durin
     auto FScene::UpdateSkyLighting() -> void
     {
         require(IsInGameThread());
+        SendAllEndOfFrameUpdates();
         if (Renderer && LifecycleState.load() == ELifecycleState::Active)
             EnqueueRenderCommand("UpdateSkyLighting", [this](FRHICommandListImmediate& Commands) {
                 GetRendererResources().PendingSkyScenes.insert(this);
@@ -957,24 +958,34 @@ namespace Durin
 		});
 	}
 
-	auto FScene::UpdateInstancedStaticMeshInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void
+	auto FScene::UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void
 	{
 		require(IsInGameThread());
-		RequireActive("UpdateInstancedStaticMeshInstances");
-		if (Instances && !ValidateStaticMeshRenderInstances(*Instances)) return;
-		EnqueueRenderCommand("UpdateInstancedStaticMeshInstances", [this, Id, Instances = std::move(Instances)](FRHICommandListImmediate&) {
+		RequireActive("UpdatePrimitiveInstances");
+		EnqueueRenderCommand("UpdatePrimitiveInstances", [this, Id, Changes = std::move(Changes)](FRHICommandListImmediate&) mutable {
 			const auto Found = PrimitiveInfosById.find(Id);
 			if (Found == PrimitiveInfosById.end()) return;
 			auto& Primitive = *Found->second;
 			auto* Proxy = dynamic_cast<FInstancedStaticMeshSceneProxy*>(&Primitive.GetProxy());
-			if (!Proxy || !Proxy->UpdateInstances_RenderThread(Instances)) return;
+			if (!Proxy) return;
+			if (const auto* Updates = std::get_if<std::vector<FInstanceCustomDataUpdate>>(&Changes))
+			{
+				bool Changed = false;
+				for (const auto& Update : *Updates)
+				{
+					if (!Proxy->UpdateCustomData_RenderThread(Update)) continue;
+					GPUScene->QueueInstancePayload(Primitive, Update.Id);
+					Changed = true;
+				}
+				if (Changed) ++HitProxyRevision; // Masked materials may read instance channels during picking.
+				return;
+			}
+			Proxy->UpdateInstances_RenderThread(std::get<FStaticMeshRenderInstances>(std::move(Changes)));
 
 			++HitProxyRevision;
 			++OcclusionRevision;
-			InvalidateMeshPreparation();
+			// ISM collects dynamic batches. Instance changes leave static draw descriptions intact.
 			Primitive.RefreshBounds();
-			if (Primitive.IsIndexValid()) Primitive.AddStaticMeshes();
-			Primitive.RequestStaticMeshUpdate();
 			Primitive.RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
 		});
 	}

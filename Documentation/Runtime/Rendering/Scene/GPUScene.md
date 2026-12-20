@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-20
 
 ## Scope and Ownership
 
@@ -34,11 +34,23 @@ slot reuse. It carries no public generation and is not a permanent object ID.
 thread. Existing internal generation-bearing handles protect retained selections
 and update requests; they do not change the public index representation.
 
-`FInstanceSceneDataBuffers` is immutable once published through a const shared
-owner. StaticMesh proxies derive it from the validated full instance snapshot.
-Null means one identity instance; non-null empty means zero instances. Shared
-numeric/source values live in RenderCore without Engine-object dependencies.
-Component APIs retain the existing uint32 IDs and complete snapshots.
+The proxy owns [instance scene buffers](../../../../Engine/Source/Runtime/Engine/Public/Rendering/InstanceSceneDataBuffers.h).
+`GetInstanceSceneDataBuffers()` lends a const pointer for synchronous use under
+the proxy's lifetime and thread rules. Null selects one implicit instance.
+A present buffer with zero rows selects none. Never retain a pointer, span
+or row reference across replacement or proxy destruction. Prepared batches
+copy channel values and retain their own shared immutable runs.
+
+The [ISM component](../Materials/MaterialCustomData.md#stable-staticmesh-instances)
+submits either a move-only `FStaticMeshRenderInstances` replacement or a
+batch of `FInstanceCustomDataUpdate` rows at
+[publication](SceneRepresentation.md#deferred-instance-publication). External ISM callers use `TryCreate` to
+validate and copy replacement rows before submission. Scene resolves the
+live proxy on execution. A missing or wrong-type
+target discards the update. Independent producers use
+`FInstanceSceneDataBuffers::TryCreate` to copy rows with their own bounds,
+check the count, nonzero unique IDs and finite channels, and establish order.
+Packing still checks composed transforms and shader representation.
 
 ## Values and Packing
 
@@ -70,8 +82,10 @@ reserved zeros: 288 bytes per record. Separate payloads hold 32 Instance custom
 floats (128 bytes). Payload offsets use float4 elements; instance offsets use
 records. Packing types own explicit word/stride constants, not C++ semantic layout.
 
-Renderer sorts source instances by stable ID. Reordering snapshots produces
-no uploads; changed channels patch their own payload. Component transforms can
+The render owner sorts one index array by stable ID per replacement. GPUScene
+reads rows through `GetByRelativeId` in that order and records IDs alongside
+packing for later range lookup. Reordering alone preserves offsets and causes
+no uploads. Changed channels patch their own payload. Component transforms can
 dirty all composed instances. Split origins, normal/inverse semantics, aggregate
 component LOD and conservative authored WPO bounds remain unchanged.
 
@@ -79,15 +93,22 @@ component LOD and conservative authored WPO bounds remain unchanged.
 
 `UpdateAllPrimitiveSceneInfos` applies membership and transform changes to
 GPUScene before view collection. Custom data, instance and spline updates also
-feed the existing dirty queue. Requests coalesce before mirror refresh. Removal wins
-over pending source work. SceneInfo validates its generation-checked source
-reference before calling `AddPrimitiveToUpdate(FPersistentPrimitiveIndex, DirtyState)`.
-The deduplicated `PrimitivesToUpdate` queue stamps each entry's generation;
-removal/reuse cannot apply a queued request to another primitive. `FScene::UpdateAllPrimitiveSceneInfos`
-calls `UpdateCPUData` to refresh persistent CPU mirrors and instance ID lookup
-from the queue before any collector reads them. Later edits in the same frame
-require another scene update before collection. Recording an upload requires
-an empty primitive update queue.
+feed the existing dirty queue. Each entry carries a generation-checked primitive
+handle. Removal and slot reuse invalidate earlier work. Primitive dirty flags
+coalesce. A custom instance entry adds only the stable instance ID to the
+handle. The queued entry holds no physical offset or borrowed row.
+
+`UpdateCPUData` drains the queue before collection, after the previous upload
+has completed or been abandoned. For an isolated channel edit, `FindInstanceId`
+resolves the current offset and `Store` compares the latest proxy bank with
+the payload mirror. Each component publication carries a changed ID at most
+once. Multiple publications before one GPUScene update may revisit an ID.
+Dirty membership records the destination once. An addition or pending full refresh
+gathers current rows and supersedes individual entries. Primitive-only channel
+updates leave instance entries active. Later edits in the same frame require
+another scene update before collection. Recording an upload requires an empty
+primitive update queue.
+
 Packed Primitive/Instance/payload dirty membership uses sparse index lists.
 Upload sorts only those indices to coalesce adjacent patches, and successful
 commit clears only their membership. IsDirty is a constant-time queue check.
@@ -548,11 +569,11 @@ the completed decision without retrying resource creation.
 
 The ISM component creates an `FInstancedStaticMeshSceneProxy` that inherits
 mesh resources, materials and LOD selection from `FStaticMeshSceneProxy`.
-The ISM proxy owns the instance snapshot, aggregate bounds and winding runs.
-Scene instance updates target that proxy, and GPUScene reads its snapshot
-through the primitive scene proxy interface. An empty ISM snapshot supplies
-zero instances. GPUScene supplies the implicit single instance for an
-ordinary static mesh.
+Creation and replacement move the same row allocation into the ISM proxy.
+It computes aggregate bounds during rebuild, traverses rows in authored order
+for individual draws and derives winding runs from the stable-ID index.
+If a transform cannot supply a finite shader normal matrix, grouping falls
+back to individual draws while retaining all bounds.
 
 The deferred receiver can collect an opaque indexed ISM LOD as one mesh batch
 per winding when dynamic instancing is enabled. Its sections

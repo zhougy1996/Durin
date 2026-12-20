@@ -1595,7 +1595,7 @@ namespace Durin
 			auto InstallGroups = [&](uint32 VisiblePerGroup, bool TwoGroups) {
 				for (uint32 Group = 0; Group < (TwoGroups ? 2u : 1u); ++Group)
 				{
-					auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
+					std::vector<FStaticMeshRenderInstance> Instances;
 					for (uint32 Index = 0; Index < 64; ++Index)
 					{
 						// Straddle the frustum even in the zero-visible layout so CPU
@@ -1605,11 +1605,11 @@ namespace Durin
 							: (Index % 2 ? 1000000.0 : -1000000.0);
 						const FVector3 Position{bBoundary ? 100.0 : 100.0 + Index * 3 + Group * 5,
 							Y, bBoundary ? 2510.0 : 2510.0 + (Index / 8) * 2};
-						Instances->push_back({.Id = Index + 1, .LocalToPrimitive = Math::TranslationMatrix(Position)});
+						Instances.push_back({.Id = Index + 1, .LocalToPrimitive = Math::TranslationMatrix(Position)});
 					}
 					EXPECT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Group == 0 ? 10001 : 10003),
 						std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{
-							(Group == 0 ? LitMaterial : MaskedMaterial)->GetRenderProxy()}, Instances), Math::TranslationMatrix(WorldShift)));
+							(Group == 0 ? LitMaterial : MaskedMaterial)->GetRenderProxy()}, FStaticMeshRenderInstances::TryCreate(Instances).value()), Math::TranslationMatrix(WorldShift)));
 				}
 				FlushRenderingCommands();
 			};

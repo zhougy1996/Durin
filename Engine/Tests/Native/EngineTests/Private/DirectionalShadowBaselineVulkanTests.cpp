@@ -1902,18 +1902,18 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		SetWallLODReady(true);
 
 		auto WallInstances = [](bool bCoverCenter) {
-			auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
-			Instances->push_back({1, MakeTransform({.Translation = {-1.0, 0, 0}, .Scale = {0.2, 1, 1}})});
-			Instances->push_back({2, MakeTransform({.Translation = {1.0, 0, 0}, .Scale = {0.2, 1, 1}})});
-			if (bCoverCenter) Instances->push_back({3, MakeTransform({.Scale = {0.4, 1, 1}})});
-			return Instances;
+			std::vector<FStaticMeshRenderInstance> Instances;
+			Instances.push_back({1, MakeTransform({.Translation = {-1.0, 0, 0}, .Scale = {0.2, 1, 1}})});
+			Instances.push_back({2, MakeTransform({.Translation = {1.0, 0, 0}, .Scale = {0.2, 1, 1}})});
+			if (bCoverCenter) Instances.push_back({3, MakeTransform({.Scale = {0.4, 1, 1}})});
+			return FStaticMeshRenderInstances::TryCreate(Instances).value();
 		};
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(1),
 			std::make_unique<FInstancedStaticMeshSceneProxy>(Wall.get(), WallBindings(), WallInstances(true)),
 			MakeTransform({.Translation = {0, 0.45, 0.7}, .Scale = {0.9, 0.40, 1}}));
 		FlushRenderingCommands();
 		CheckInPlaceChange("instance publication removes depth within the same bounds", [&] {
-			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1), WallInstances(false));
+			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId(1), WallInstances(false));
 			FlushRenderingCommands();
 		});
 		Place(1, {0, 0.45, 0.7}, {0.9, 0.40, 1});
@@ -2033,14 +2033,14 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FlushRenderingCommands();
 		// A hidden instance primitive and a visible group large enough for GPU compaction.
 		auto PlaceInstances = [&](uint32 Id, uint32 Count, FVector3 Origin, double Spacing) {
-			auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
+			std::vector<FStaticMeshRenderInstance> Instances;
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				const FVector3 Offset(Spacing * (Index % 8), Spacing * (Index / 8), 0);
-				Instances->push_back({Index + 1, MakeTransform({.Translation = Offset, .Scale = {0.02, 0.02, 1}})});
+				Instances.push_back({Index + 1, MakeTransform({.Translation = Offset, .Scale = {0.02, 0.02, 1}})});
 			}
 			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
-				std::make_unique<FInstancedStaticMeshSceneProxy>(Quad.get(), std::vector{Opaque}, Instances), Math::TranslationMatrix(Origin));
+				std::make_unique<FInstancedStaticMeshSceneProxy>(Quad.get(), std::vector{Opaque}, FStaticMeshRenderInstances::TryCreate(Instances).value()), Math::TranslationMatrix(Origin));
 		};
 		PlaceInstances(2, 2, {0, 0.45, 0.35}, 0.04);
 		PlaceInstances(4, 64, {0, -0.65, 0.5}, 0.06);
@@ -2069,10 +2069,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			}
 		Options.bEnableGPUCulling = false;
 		CheckChange("one exposed instance keeps the primitive", [&] {
-			auto Layout = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
+			std::vector<FStaticMeshRenderInstance> Layout;
 			for (double Y : {0.0, -0.9})
-				Layout->push_back({uint32(Layout->size() + 1), MakeTransform({.Translation = {0, Y, 0}, .Scale = {0.02, 0.02, 1}})});
-			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(2), Layout);
+				Layout.push_back({uint32(Layout.size() + 1), MakeTransform({.Translation = {0, Y, 0}, .Scale = {0.02, 0.02, 1}})});
+			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId(2), FStaticMeshRenderInstances::TryCreate(Layout).value());
 			FlushRenderingCommands();
 		});
 		CheckVisiblePlateau();

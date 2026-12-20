@@ -4,11 +4,11 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
-component-level `FSceneInterface::Add*`/`Remove*` operations; rendering never
+component-level `FSceneInterface::Add*`/`Remove*` operations; the render thread never
 retains or reads the originating component, actor, reflected asset, or other
 game-thread object. The concrete `FScene` declaration and its proxy-mutation
 seam are Renderer-private.
@@ -47,12 +47,33 @@ bounded by the component render-state and asset-release fence protocol.
 SplineMesh retains copied normalized deformation values and bounds while
 borrowing the source StaticMesh render data under the same retirement fence. Material proxies retain counted references.
 
+## Deferred instance publication
+
+Registered ISM components mark their scene on the game thread. The scene
+retains a non-owning set of dirty components until publication. Unregistering
+cancels membership before the scene pointer changes. Proxy creation consumes
+current authored rows and cancels pending changes. Components without a scene
+only update their authored data.
+
+On the game thread, call `FSceneInterface::SendAllEndOfFrameUpdates()` before
+queuing a reader that requires the latest instance state. View family submission,
+sky lighting updates and editor picking already do this. Direct render-thread
+captures and proxy inspections must publish on the game thread first.
+Publication queues [owned changes](../Materials/MaterialCustomData.md#stable-staticmesh-instances)
+and returns without waiting. A later edit belongs to the next publication,
+even within the same frame.
+
+`FlushRenderingCommands()` waits for submitted work. It neither publishes
+component edits nor changes the order of previously queued reads. To inspect
+a proxy synchronously, publish, enqueue the read, then wait. GPU upload still
+occurs at the next GPUScene update.
+
 ## Proxy and SceneInfo Responsibilities
 
 SceneInfo also registers persistent Primitive/Instance allocations with its
 scene-owned GPUScene. Storage, source snapshots, dirty updates and GPU-safe slot
 retirement follow [Persistent GPU scene storage](GPUScene.md). Built-in Local/Spline mesh shaders read these records through validated scene
-IDs. Transform, bounds, custom-data and instance-snapshot mutations request
+IDs. Transform, bounds, custom-data and published instance changes request
 ordered updates even when offscreen. Removing membership retires ranges behind
 the terminal completion of every using graph; CPU handle generations alone do
 not authorize reuse of IDs already recorded on the GPU.

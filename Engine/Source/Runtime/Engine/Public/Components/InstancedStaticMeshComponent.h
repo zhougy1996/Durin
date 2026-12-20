@@ -7,6 +7,9 @@
 
 namespace Durin
 {
+	struct FPrimitiveInstanceId;
+	class FStaticMeshRenderInstances;
+
 	DSTRUCT()
 	struct FInstancedStaticMeshInstance
 	{
@@ -37,16 +40,38 @@ namespace Durin
 		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;
 		ENGINE_API auto RemoveRenderInstance(uint32 InstanceId) -> bool;
 		ENGINE_API auto ClearRenderInstances() -> void;
-		auto GetRenderInstances() const -> FStaticMeshRenderInstances { return RenderInstances; }
+		ENGINE_API auto ExportRenderInstances() const -> std::vector<FStaticMeshRenderInstance>;
+		ENGINE_API auto OnUnregister() -> void override;
 
 	protected:
 		ENGINE_API auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
 			std::vector<TRefCountPtr<FMaterialRenderProxy>> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy> override;
 
 	private:
-		auto PublishRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
+		class FPrimitiveInstanceDataManager
+		{
+		public:
+			auto Rebuild(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
+			auto FindIndex(FPrimitiveInstanceId Id) const -> std::optional<size_t>;
+			auto RemoveAt(size_t Index, std::vector<FInstancedStaticMeshInstance>& Rows) -> void;
 
-		FStaticMeshRenderInstances RenderInstances;
+			// Structural edits supersede patches, so indices stay valid until publication.
+			auto ResetChanges() -> void;
+			std::vector<size_t> DirtyRows;
+			std::vector<bool> RowDirty;
+			bool bFullUpdate = false;
+
+		private:
+			std::unordered_map<uint32, size_t> IdToIndex;
+		};
+
+		auto BuildRenderInstances() const -> FStaticMeshRenderInstances;
+		friend class FSceneInterface;
+		auto MarkRenderInstancesDirty(std::optional<size_t> Row = {}) -> void;
+		auto CancelInstanceUpdates() -> void;
+		auto SendRenderInstanceData() -> void;
+
+		FPrimitiveInstanceDataManager InstanceDataManager;
 		DPROPERTY()
 		std::vector<FInstancedStaticMeshInstance> PerInstanceData;
 	};

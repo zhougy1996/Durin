@@ -6,7 +6,7 @@
 #include "RHIFeatureLevel.h"
 #include "Misc/Guid.h"
 #include "Rendering/PrimitiveComponentId.h"
-#include "Rendering/InstancedStaticMeshRenderData.h"
+#include "Rendering/InstanceSceneDataBuffers.h"
 #include "Rendering/PrimitiveCustomData.h"
 
 namespace Durin
@@ -15,6 +15,7 @@ namespace Durin
 	class FMaterialRenderProxy;
 	class FWaterSceneData;
 	class DLightComponent;
+	class DInstancedStaticMeshComponent;
 	class IRendererModule;
 	class DPrimitiveComponent;
 	class DSkyLightComponent;
@@ -75,7 +76,9 @@ namespace Durin
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;
 		virtual auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void = 0;
-		virtual auto UpdateInstancedStaticMeshInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void = 0;
+		// Game thread. Publish before queuing readers. FlushRenderingCommands only waits for submitted work.
+		ENGINE_API auto SendAllEndOfFrameUpdates() -> void;
+		virtual auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void = 0;
 		virtual auto RemoveMaterialParameterCollection(FGuid CollectionId) -> void = 0;
 		// Immediate GameThread snapshot, ordered with proxy add/remove; not replayable async work.
 		virtual auto UpdateSplineMeshDynamicData(
@@ -85,6 +88,9 @@ namespace Durin
 		auto SetWaterData_RenderThread(const std::shared_ptr<FWaterSceneData>& Data) -> void { WaterData = Data; }
 		auto GetWaterData_RenderThread() const -> std::shared_ptr<const FWaterSceneData> { return WaterData.lock(); }
 	private:
+		friend class DInstancedStaticMeshComponent;
+		// Registration owns membership. Components cancel before detaching from this scene.
+		std::unordered_set<DInstancedStaticMeshComponent*> PendingInstanceUpdates;
 		std::weak_ptr<const FWaterSceneData> WaterData;
 		const ERHIFeatureLevel FeatureLevel;
 		std::optional<EMaterialQualityLevel> MaterialQualityOverride;

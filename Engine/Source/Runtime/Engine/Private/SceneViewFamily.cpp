@@ -2,6 +2,7 @@
 #include "SceneViewExtension.h"
 
 #include "Rendering/PrimitiveDrawInterface.h"
+#include "Rendering/SceneInterface.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Threading/RunnableThread.h"
@@ -87,6 +88,7 @@ namespace Durin
 		CheckGameThread();
 		checkf(!Family.RenderTarget || !Output.AcquireOutput, "A view family must have a single output source.");
 		FSceneViewExtensions::SetupViewExtensions(Family, Viewport);
+		if (Family.Scene) Family.Scene->SendAllEndOfFrameUpdates();
 		SealForRenderQueue(Family);
 		ENQUEUE_RENDER_COMMAND(RenderViewFamily)(
 			[this, Family = std::move(Family), Output = std::move(Output)](FRHICommandListImmediate& Commands) {

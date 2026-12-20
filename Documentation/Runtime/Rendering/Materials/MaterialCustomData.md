@@ -3,7 +3,7 @@
 Summary: Runtime numeric channels vary shared materials per primitive and stable StaticMesh instance without publishing new material owners.
 Modules: Engine, RenderCore, Renderer, MaterialEditor
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-20
 
 ## Numeric contract
 
@@ -25,35 +25,57 @@ Runtime values live outside material parameter declarations, render proxies and
 shader identities. Changing a node's index or type changes material code;
 changing an object's values does not compile or publish a material. The node
 types use the reflected graph catalog and authored package persistence.
-Component and instance values are transient.
+ISM channel values persist with the authored rows described below. Render
+packets and tracking state are transient.
 
 ## Stable StaticMesh instances
 
-`DInstancedStaticMeshComponent::SetRenderInstances` copies an immutable snapshot of at most
+`DInstancedStaticMeshComponent::SetRenderInstances` accepts at most
 4096 `FStaticMeshRenderInstance` records. Each record has a unique nonzero uint32
 `Id`, an invertible finite affine `LocalToPrimitive` transform, and 32 custom
 float channels. Invalid records reject the whole snapshot. The instance
 transform composes after the component transform in local-to-world evaluation.
 
-`SetInstanceCustomData(Id, First, Values)` and `RemoveRenderInstance(Id)` address
-the stable ID, not the current vector index. Reordering a replacement snapshot
-preserves data association and render-cache identity. `ClearRenderInstances()`
-publishes an empty snapshot, so the ISM emits zero instances. An ordinary static
-mesh has one implicit instance with zeroed instance channels. Instance updates
-copy the bounded snapshot before publishing it to the scene.
+The component owns the authored rows in reflected `PerInstanceData`. Each row
+stores four matrix columns and a custom float vector with omitted trailing
+zeros. Load and transaction restore validate rows and rebuild the ID lookup.
+Failed validation preserves the previous rows and lookup. `ExportRenderInstances()`
+returns an independent vector in authored order with zero-filled channels.
 
-An ISM scene proxy retains the snapshot and exposes aggregate transformed local
-bounds. Ordered scene updates refresh those bounds. Batch collection can group
+`SetInstanceCustomData(Id, First, Values)` and `RemoveRenderInstance(Id)` use
+stable IDs. A channel edit validates and updates one row. Identical values
+succeed without dirtying the package or publishing. Removal preserves order
+and repairs shifted indices. Proxy creation and structural edits use full
+replacements. `ClearRenderInstances()` schedules an empty replacement. An ordinary
+static mesh has one implicit instance with zeroed instance channels.
+
+Component reads and saves see edits immediately. Until the next
+[publication](../Scene/SceneRepresentation.md#deferred-instance-publication),
+the manager tracks touched authored indices once with a bit per row and a
+sparse list. A structural edit supersedes the list and includes subsequent
+writes in the replacement. Each dirty component sends one owning
+`FInstanceUpdateChangeSet` through `UpdatePrimitiveInstances`. A patch carries
+the stable ID and final bank of 32 floats for each touched row. The proxy
+finds each row using its stable-ID order.
+Unknown IDs, invalid values and unchanged banks leave scene state untouched.
+Individual draws copy the latest bank at collection. Grouped draws read the
+patched GPUScene payload. Prepared work retains the values it captured.
+Masked picking depends on instance channels, so a change advances the hit
+proxy revision. Mesh bounds and winding depend on geometry and transforms.
+Stable occluders exclude masked materials and vertex displacement, so a
+channel edit preserves the occlusion revision.
+
+An ISM scene proxy takes ownership of the published rows and computes aggregate
+transformed local bounds on replacement. Batch collection can group
 compatible instances into GPUScene runs. Selected asset LOD, geometry records and materials
 remain shared. LOD selection currently belongs to the aggregate component, not
-to independent per-instance distance selection. Instanced physics bodies,
-asset serialization and an instance-painting editor are outside this API.
+to independent per-instance distance selection. ISM collects dynamic batches
+and retains cached geometry and material descriptions across instance edits.
+Instanced physics bodies and an instance-painting editor are outside this API.
 
-StaticMesh proxies additionally publish immutable `FInstanceSceneDataBuffers` to
-scene-owned storage. Renderer diffs snapshots by stable ID and patches changed
-scene records/payloads; this does not change the component snapshot API or the
-current shader transport below. Shared numeric/source values are declared in
-RenderCore. See [GPUScene storage](../Scene/GPUScene.md).
+GPUScene reads the proxy's rows synchronously in stable-ID order and patches
+changed records and payloads. See [GPUScene storage](../Scene/GPUScene.md)
+for the borrowing and publication rules.
 
 Custom primitive data also reaches SplineMesh through the ordinary mesh
 collection context. Other mesh providers must copy the context's custom
@@ -66,8 +88,9 @@ Preparation copies both channel banks into immutable per-batch facts. The
 primitive-state cache comparison includes both banks; changed values rebuild
 dependent uniform/binding packets while prepared older frames retain their
 previous storage. Geometry descriptions, shader maps and material parameters
-remain shareable. Removal, replacement and data publication obey the same scene
-command queue ordering as transform and material updates.
+remain shareable. Once published, instance updates obey scene
+command queue order. Setter order alone does not place them ahead of an
+independently submitted transform or material update.
 
 `MaterialPrimitiveUniform` remains a 512-byte semantic adapter: a 256-byte
 transform/origin prefix followed by 128 Primitive and 128 Instance bytes.

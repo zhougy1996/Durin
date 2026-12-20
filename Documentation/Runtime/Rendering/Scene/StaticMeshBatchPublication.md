@@ -65,8 +65,8 @@ preserves the requested material's raster state.
 Both static and dynamic batches use the collector admission and renderer
 capability checks.
 
-Persistent instance source snapshots are published independently through
-`FInstanceSceneDataBuffers`; they are not copied into geometry capability tables.
+The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
+Geometry capability tables remain independent of those rows.
 Providers declare `EPrimitiveIdMode` and stable source instance identity during
 collection. Renderer resolves validated GPU ranges after scene updates and carries
 them on visible commands; see [GPUScene submission](GPUScene.md).

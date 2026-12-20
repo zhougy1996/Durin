@@ -95,7 +95,7 @@ namespace Durin
 		auto RefreshBounds() -> void
 		{
 			LocalBounds = Proxy->GetLocalBounds();
-			SetTransform(Proxy->GetLocalToWorld());
+			UpdateWorldBounds();
 		}
 		RENDERER_API auto UpdateMaterialBinding(
 			const FMaterialRenderProxyBindingUpdate& Update) -> bool;

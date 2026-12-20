@@ -16,7 +16,7 @@ namespace Durin
 	struct FMaterialRenderProxyBindingUpdate;
 	struct FMeshCollectionContext;
 	class FStaticPrimitiveDrawInterface;
-	struct FInstanceSceneDataBuffers;
+	class FInstanceSceneDataBuffers;
 	class FMeshBatchCollector;
 	// Stores renderer-owned state detached from the game-thread primitive component.
 	enum class EPrimitiveSceneProxyKind : uint8
@@ -52,7 +52,8 @@ namespace Durin
 		// Instance payload for a primitive using the ordinary single-instance draw path.
 		virtual auto GetDefaultInstanceCustomData() const -> FPrimitiveCustomData { return {}; }
 		// Null describes the ordinary single instance; an empty snapshot draws none.
-		virtual auto GetInstanceSceneDataBuffers() const -> std::shared_ptr<const FInstanceSceneDataBuffers> { return {}; }
+		// Borrow during synchronous collection only. Null selects one implicit instance.
+		virtual auto GetInstanceSceneDataBuffers() const -> const FInstanceSceneDataBuffers* { return nullptr; }
 		// Optional value snapshot for threshold-based LOD preparation. Capture and
 		// collection belong to one render command, without intervening scene mutation.
 		virtual auto CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot> { return {}; }

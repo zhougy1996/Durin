@@ -1,5 +1,5 @@
 #include "GPUScene.h"
-#include "Rendering/InstancedStaticMeshRenderData.h"
+#include "Rendering/InstanceSceneDataBuffers.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "SceneInfo.h"
 #include "Rendering/PrimitiveSceneProxy.h"
@@ -69,6 +69,15 @@ namespace Durin
 			uint64 Generation = 0;
 			uint8 DirtyState = 0;
 			std::vector<uint32> InstanceIds;
+			auto WillRefreshInstances() const -> bool
+			{
+				return DirtyState && DirtyState != static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData);
+			}
+		};
+		struct FQueuedUpdate
+		{
+			FGPUScenePrimitiveHandle Handle;
+			FPrimitiveInstanceId PayloadId{}; // Zero selects the primitive's accumulated dirty flags.
 		};
 		struct FFreeRange
 		{
@@ -79,7 +88,7 @@ namespace Durin
 		std::vector<FInstanceSceneShaderData> Instances;
 		std::vector<FPrimitiveCustomData> Payload;
 		FDirtyRecords PrimitiveDirty, InstanceDirty, PayloadDirty;
-		std::vector<FGPUScenePrimitiveHandle> PrimitivesToUpdate;
+		std::vector<FQueuedUpdate> PrimitivesToUpdate;
 		std::vector<FFreeRange> FreePrimitives, FreeInstances;
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
@@ -149,18 +158,10 @@ namespace Durin
 				Store(Primitives, PrimitiveDirty, PrimitiveIndex, Primitive.value_or(FPrimitiveSceneShaderData{}));
 			};
 			if (Dirty == static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData)) { RefreshPrimitive(); return; }
-			const auto Source = Info.GetProxy().GetInstanceSceneDataBuffers();
-			std::vector<FInstanceSceneDataBuffers::FInstance> Default;
-			if (!Source) Default.push_back({{}, FMatrix(1.0), Info.GetLocalBounds(), Info.GetProxy().GetDefaultInstanceCustomData()});
-			auto Sorted = Source ? Source->Instances : std::move(Default);
-			std::ranges::sort(Sorted, {}, [](const auto& Item) { return Item.Id.Id; });
-			if (Source && (Sorted.size() > MaximumStaticMeshRenderInstances
-				|| std::ranges::any_of(Sorted, [](const auto& Item) { return !Item.Id.IsValid() || !Item.CustomData.IsValid(); })
-				|| std::ranges::adjacent_find(Sorted, {}, [](const auto& Item) { return Item.Id.Id; }) != Sorted.end())) Sorted.clear();
-			const uint32 Count = static_cast<uint32>(Sorted.size());
+			const auto* Source = Info.GetProxy().GetInstanceSceneDataBuffers();
+			const uint32 Count = Source ? static_cast<uint32>(Source->GetInstances().size()) : 1u;
 			auto& SourceIds = Entries[PrimitiveIndex].InstanceIds;
-			SourceIds.clear();
-			for (const auto& Item : Sorted) SourceIds.push_back(Item.Id.Id);
+			SourceIds.resize(Count);
 			if (Count != Info.NumInstanceSceneDataEntries)
 			{
 				FreeInstanceRange(Info);
@@ -180,20 +181,25 @@ namespace Durin
 			RefreshPrimitive();
 			for (uint32 RelativeId = 0; RelativeId < Count; ++RelativeId)
 			{
-				const auto& Item = Sorted[RelativeId];
 				const uint32 Index = Info.InstanceSceneDataOffset + RelativeId;
 				const uint32 PayloadOffset = Index * (PrimitiveCustomDataFloatCount / 4);
 				FInstanceSceneShaderData Packed;
 				if (Source)
 				{
+					const auto& Item = Source->GetByRelativeId(RelativeId);
+					SourceIds[RelativeId] = Item.Id.Id;
+					Store(Payload, PayloadDirty, Index, Item.CustomData);
 					const auto Transform = Info.GetProxy().GetLocalToWorld() * Item.LocalToPrimitive;
 					Packed.Build(PrimitiveIndex, RelativeId, PayloadOffset, Item.Id,
 						Transform, TransformPrimitiveBounds(Item.LocalBounds, Transform));
 				}
 				else
+				{
+					SourceIds[RelativeId] = 0;
+					Store(Payload, PayloadDirty, Index, Info.GetProxy().GetDefaultInstanceCustomData());
 					Packed = FInstanceSceneShaderData::FromPrimitive(Primitives[PrimitiveIndex], PrimitiveIndex, PayloadOffset);
+				}
 				Store(Instances, InstanceDirty, Index, Packed);
-				Store(Payload, PayloadDirty, Index, Item.CustomData);
 			}
 		}
 	};
@@ -288,7 +294,7 @@ namespace Durin
 		auto& Entry = State->Entries[Index];
 		Entry.Info = &Info; ++Entry.Generation; Entry.DirtyState = static_cast<uint8>(EGPUSceneDirtyState::Added);
 		Info.GPUSceneHandle = {{Index}, Entry.Generation};
-		State->PrimitivesToUpdate.push_back(Info.GPUSceneHandle);
+		State->PrimitivesToUpdate.push_back({Info.GPUSceneHandle});
 		++State->Revision;
 	}
 
@@ -301,11 +307,21 @@ namespace Durin
 		if (!Entry.Info || (static_cast<uint8>(Dirty) & static_cast<uint8>(EGPUSceneDirtyState::Removed))) return false;
 		if (Dirty != EGPUSceneDirtyState::None)
 		{
-			if (!Entry.DirtyState) State->PrimitivesToUpdate.push_back({PrimitiveIndex, Entry.Generation});
+			if (!Entry.DirtyState) State->PrimitivesToUpdate.push_back({{PrimitiveIndex, Entry.Generation}});
 			Entry.DirtyState |= static_cast<uint8>(Dirty);
 			++State->Revision;
 		}
 		return true;
+	}
+
+	auto FGPUScene::QueueInstancePayload(const FPrimitiveSceneInfo& Info, FPrimitiveInstanceId Id) -> void
+	{
+		CheckRenderingThread();
+		// An unpublished primitive will gather the current proxy rows when added.
+		if (FindPrimitiveByHandle(Info.GPUSceneHandle) != &Info) return;
+		if (State->Entries[Info.GetPersistentIndex().Index].WillRefreshInstances()) return;
+		State->PrimitivesToUpdate.push_back({Info.GPUSceneHandle, Id});
+		++State->Revision;
 	}
 
 	auto FGPUScene::RemovePrimitive(FPrimitiveSceneInfo& Info) -> void
@@ -329,14 +345,24 @@ namespace Durin
 		CheckRenderingThread();
 		if (State->PrimitivesToUpdate.empty()) return;
 		State->RequireNoPendingUpdate();
-		for (size_t Index = 0; Index < State->PrimitivesToUpdate.size(); ++Index)
+		for (const auto& [Handle, PayloadId] : State->PrimitivesToUpdate)
 		{
-			const auto Handle = State->PrimitivesToUpdate[Index];
 			++State->Statistics.CPUPrimitiveUpdateVisits;
+			auto* Info = FindPrimitiveByHandle(Handle);
+			if (!Info) continue;
 			auto& Entry = State->Entries[Handle.PersistentPrimitiveIndex.Index];
-			if (!Entry.Info || Entry.Generation != Handle.Generation || !Entry.DirtyState) continue;
-			const auto Dirty = std::exchange(Entry.DirtyState, uint8(0));
-			State->Refresh(*Entry.Info, Dirty);
+			if (!PayloadId.IsValid())
+			{
+				State->Refresh(*Info, std::exchange(Entry.DirtyState, uint8(0)));
+				continue;
+			}
+			// A later replacement supersedes earlier patches. Resolve offsets only after admission.
+			if (Entry.WillRefreshInstances()) continue;
+			const auto Offset = FindInstanceId(Handle.PersistentPrimitiveIndex, PayloadId);
+			const auto* Source = Info->GetProxy().GetInstanceSceneDataBuffers();
+			require(Offset && Source);
+			const auto& Row = Source->GetByRelativeId(*Offset - Info->InstanceSceneDataOffset);
+			FState::Store(State->Payload, State->PayloadDirty, *Offset, Row.CustomData);
 		}
 		State->PrimitivesToUpdate.clear();
 	}
@@ -464,7 +490,7 @@ namespace Durin
         Result.MirrorCapacityBytes = State->Primitives.capacity() * sizeof(FPrimitiveSceneShaderData)
             + State->Instances.capacity() * sizeof(FInstanceSceneShaderData) + State->Payload.capacity() * sizeof(FPrimitiveCustomData);
         for (const auto& Buffer : GetResourceBuffers()) if (Buffer) Result.CapacityBytes += Buffer->GetSize();
-		Result.UpdateQueueCapacityBytes = State->PrimitivesToUpdate.capacity() * sizeof(FGPUScenePrimitiveHandle);
+		Result.UpdateQueueCapacityBytes = State->PrimitivesToUpdate.capacity() * sizeof(FState::FQueuedUpdate);
 		for (const auto* Dirty : {&State->PrimitiveDirty, &State->InstanceDirty, &State->PayloadDirty})
 			Result.UpdateQueueCapacityBytes += Dirty->Indices.capacity() * sizeof(uint32) + (Dirty->Membership.capacity() + 7) / 8;
         return Result;

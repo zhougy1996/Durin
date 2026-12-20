@@ -12,19 +12,6 @@ namespace Durin
 		auto operator==(const FPrimitiveInstanceId&) const -> bool = default;
 	};
 
-	struct FInstanceSceneDataBuffers
-	{
-		struct FInstance
-		{
-			FPrimitiveInstanceId Id;
-			FMatrix LocalToPrimitive{1.0};
-			FBox LocalBounds;
-			FPrimitiveCustomData CustomData;
-		};
-		// Published via shared_ptr<const ...>; null means one default instance.
-		std::vector<FInstance> Instances;
-	};
-
 	struct FInstanceSceneShaderData
 	{
 		static constexpr uint32 DataStrideInFloat4s = 18;

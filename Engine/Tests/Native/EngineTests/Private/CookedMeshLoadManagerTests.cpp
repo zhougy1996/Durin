@@ -122,7 +122,7 @@ namespace
 		auto UpdateMaterialParameterCollection(std::shared_ptr<const FMaterialParameterCollectionSnapshot>) -> void override {}
 		auto RemoveMaterialParameterCollection(FGuid) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId, FPrimitiveCustomData) -> void override {}
-		auto UpdateInstancedStaticMeshInstances(FPrimitiveComponentId, FStaticMeshRenderInstances) -> void override {}
+		auto UpdatePrimitiveInstances(FPrimitiveComponentId, FInstanceUpdateChangeSet) -> void override {}
 		auto UpdateSplineMeshDynamicData(FPrimitiveComponentId, FSplineMeshRenderDynamicData) -> void override {}
 		DStaticMesh* ObservedMesh = nullptr;
 		uint32 Publications = 0;

@@ -11,6 +11,7 @@
 #include "WorldLevelTestAccess.h"
 #include "MapChangeTestAccess.h"
 #include "Logging/LogMacros.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/ShapeComponent.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "ComponentPSOPrecacheTestSupport.h"
@@ -61,7 +62,11 @@ namespace
 		int* Destructions;
 		auto Release() -> void override {}
 		auto UpdatePrimitiveCustomData(Durin::FPrimitiveComponentId, Durin::FPrimitiveCustomData) -> void override {}
-		auto UpdateInstancedStaticMeshInstances(Durin::FPrimitiveComponentId, Durin::FStaticMeshRenderInstances) -> void override {}
+		std::vector<Durin::FInstanceUpdateChangeSet> InstanceUpdates;
+		auto UpdatePrimitiveInstances(Durin::FPrimitiveComponentId, Durin::FInstanceUpdateChangeSet Changes) -> void override
+		{
+			InstanceUpdates.push_back(std::move(Changes));
+		}
 		auto AddPrimitive(Durin::DPrimitiveComponent*) -> void override {}
 		auto RemovePrimitive(Durin::DPrimitiveComponent*) -> void override
 		{
@@ -588,6 +593,62 @@ TEST(FWorldTests, ReflectedActorVisibilitySynchronizesInteractiveCancelAndHistor
 	World->SetRenderScene(nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnSceneDetach)
+{
+	using namespace Durin;
+	FWorldSceneLifecycleTestScene Scene;
+	auto* World = CreateWorld();
+	World->SetRenderScene(&Scene);
+	auto* Actor = World->SpawnActor<AStaticMeshActor>("InstanceOwner");
+	auto* ISM = Cast<DInstancedStaticMeshComponent>(
+		Actor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass(), "Instances"));
+	ASSERT_TRUE(ISM && ISM->IsRegistered());
+	std::vector<FStaticMeshRenderInstance> Rows(100);
+	for (uint32 i = 0; i < Rows.size(); ++i) Rows[i].Id = i + 1;
+	ASSERT_TRUE(ISM->SetRenderInstances(Rows));
+	Scene.SendAllEndOfFrameUpdates();
+	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
+	Scene.InstanceUpdates.clear();
+
+	using FUpdates = std::vector<FInstanceCustomDataUpdate>;
+	for (uint32 i = 1; i <= 100; ++i)
+		ASSERT_TRUE(ISM->SetInstanceCustomData(100, 0, std::array{float(i)}));
+	EXPECT_EQ(ISM->ExportRenderInstances().back().CustomData.Values[0], 100.f);
+	EXPECT_TRUE(Scene.InstanceUpdates.empty());
+	Scene.SendAllEndOfFrameUpdates();
+	Scene.SendAllEndOfFrameUpdates();
+	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
+	const auto& Single = std::get<FUpdates>(Scene.InstanceUpdates.front());
+	ASSERT_EQ(Single.size(), 1u);
+	EXPECT_EQ(Single.front().Id.Id, 100u);
+	EXPECT_EQ(Single.front().Data.Values[0], 100.f);
+	Scene.InstanceUpdates.clear();
+
+	for (const auto& Row : Rows)
+		ASSERT_TRUE(ISM->SetInstanceCustomData(Row.Id, 1, std::array{float(Row.Id)}));
+	Scene.SendAllEndOfFrameUpdates();
+	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
+	const auto& Batch = std::get<FUpdates>(Scene.InstanceUpdates.front());
+	ASSERT_EQ(Batch.size(), Rows.size());
+	for (const auto& Update : Batch) EXPECT_EQ(Update.Data.Values[1], float(Update.Id.Id));
+	Scene.InstanceUpdates.clear();
+
+	ASSERT_TRUE(ISM->SetInstanceCustomData(100, 0, std::array{2.f}));
+	ASSERT_TRUE(ISM->RemoveRenderInstance(100));
+	ASSERT_TRUE(ISM->SetInstanceCustomData(99, 0, std::array{3.f}));
+	Scene.SendAllEndOfFrameUpdates();
+	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
+	EXPECT_TRUE(std::holds_alternative<FStaticMeshRenderInstances>(Scene.InstanceUpdates.front()));
+	Scene.InstanceUpdates.clear();
+
+	ASSERT_TRUE(ISM->SetInstanceCustomData(99, 0, std::array{4.f}));
+	World->SetRenderScene(nullptr);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+	Scene.SendAllEndOfFrameUpdates();
+	EXPECT_TRUE(Scene.InstanceUpdates.empty());
 }
 
 TEST(FWorldTests, ComponentIdsRemainStableAcrossRenderStateAndRegistrationChanges)

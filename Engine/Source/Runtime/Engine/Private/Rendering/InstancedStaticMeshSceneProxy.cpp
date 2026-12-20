@@ -9,68 +9,103 @@
 
 namespace Durin
 {
+	auto FStaticMeshRenderInstances::TryCreate(std::span<const FStaticMeshRenderInstance> Instances)
+		-> std::optional<FStaticMeshRenderInstances>
+	{
+		if (!BuildStaticMeshInstanceIndex(Instances)) return {};
+		FStaticMeshRenderInstances Result;
+		Result.Rows.reserve(Instances.size());
+		for (const auto& Row : Instances)
+			Result.Rows.push_back({{Row.Id}, Row.LocalToPrimitive, {}, Row.CustomData});
+		return Result;
+	}
+
+	auto FInstanceSceneDataBuffers::BuildOrder() -> void
+	{
+		Order.resize(Rows.size());
+		std::iota(Order.begin(), Order.end(), 0u);
+		std::ranges::sort(Order, {}, [&](uint32 Index) { return Rows[Index].Id.Id; });
+	}
+
+	auto FInstanceSceneDataBuffers::TryCreate(std::span<const FInstanceSceneData> Instances)
+		-> std::optional<FInstanceSceneDataBuffers>
+	{
+		if (Instances.size() > MaximumStaticMeshRenderInstances) return {};
+		FInstanceSceneDataBuffers Result;
+		Result.Rows.assign(Instances.begin(), Instances.end());
+		Result.BuildOrder();
+		uint32 Previous = 0;
+		for (uint32 Index : Result.Order)
+		{
+			const auto& Row = Result.Rows[Index];
+			if (Row.Id.Id == Previous || !Row.CustomData.IsValid()) return {};
+			Previous = Row.Id.Id;
+		}
+		return Result;
+	}
+
 	FInstancedStaticMeshSceneProxy::FInstancedStaticMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderProxyRef> InMaterialProxies,
 		FStaticMeshRenderInstances InInstances)
 		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialProxies))
 	{
-		requiref(SetRenderInstances(std::move(InInstances)), "ISM proxy requires valid render instances.");
+		SetRenderInstances(std::move(InInstances));
 	}
 
-	auto FInstancedStaticMeshSceneProxy::UpdateInstances_RenderThread(FStaticMeshRenderInstances InInstances) -> bool
+	auto FInstancedStaticMeshSceneProxy::UpdateInstances_RenderThread(FStaticMeshRenderInstances InInstances) -> void
 	{
 		CheckRenderingThread();
-		return SetRenderInstances(std::move(InInstances));
+		SetRenderInstances(std::move(InInstances));
 	}
 
-	auto FInstancedStaticMeshSceneProxy::SetRenderInstances(FStaticMeshRenderInstances InInstances) -> bool
+	auto FInstancedStaticMeshSceneProxy::UpdateCustomData_RenderThread(const FInstanceCustomDataUpdate& Update) -> bool
 	{
-		if (InInstances && !ValidateStaticMeshRenderInstances(*InInstances)) return false;
-		Instances = InInstances ? std::move(InInstances) : std::make_shared<const std::vector<FStaticMeshRenderInstance>>();
+		CheckRenderingThread();
+		const auto& Order = InstanceSceneData.Order;
+		auto& Rows = InstanceSceneData.Rows;
+		const auto Found = std::ranges::lower_bound(Order, Update.Id.Id, {}, [&](uint32 Index) { return Rows[Index].Id.Id; });
+		if (Found == Order.end() || Rows[*Found].Id != Update.Id || !Update.Data.IsValid()) return false;
+		auto& Data = Rows[*Found].CustomData;
+		if (Data == Update.Data) return false;
+		Data = Update.Data;
+		return true;
+	}
+
+	auto FInstancedStaticMeshSceneProxy::SetRenderInstances(FStaticMeshRenderInstances InInstances) -> void
+	{
+		InstanceSceneData.Rows = std::move(InInstances.Rows);
+		InstanceSceneData.BuildOrder();
 		const auto* RenderData = GetRenderData();
+		LocalBounds = {};
+		for (auto& Row : InstanceSceneData.Rows)
+		{
+			Row.LocalBounds = RenderData ? RenderData->LocalBounds : FBox{};
+			const auto Box = TransformPrimitiveBounds(Row.LocalBounds, Row.LocalToPrimitive);
+			if (Box.bIsValid)
+			{
+				LocalBounds.AddPoint(Box.Min);
+				LocalBounds.AddPoint(Box.Max);
+			}
+		}
+
 		InstanceGroups = {};
-		auto Snapshot = std::make_shared<FInstanceSceneDataBuffers>();
-		Snapshot->Instances.reserve(Instances->size());
-		for (const auto& Instance : *Instances)
-			Snapshot->Instances.push_back({{Instance.Id}, Instance.LocalToPrimitive,
-				RenderData ? RenderData->LocalBounds : FBox{}, Instance.CustomData});
-		InstanceSceneData = std::move(Snapshot);
-
-		std::vector<size_t> Indices;
-		Indices.reserve(Instances->size());
-		for (size_t Index = 0; Index < Instances->size(); ++Index) Indices.push_back(Index);
-		std::ranges::sort(Indices, {}, [&](size_t Index) { return (*Instances)[Index].Id; });
-
 		std::array<FMeshInstanceRuns, 2> Groups;
 		std::optional<bool> PreviousReversed;
-		for (size_t Index : Indices)
+		for (uint32 Index : InstanceSceneData.Order)
 		{
-			const auto& Instance = (*Instances)[Index];
-			if (!FPrimitiveSceneTransform(Instance.LocalToPrimitive).bValid) return true;
-			const bool bReversed = Math::LinearDeterminant(Instance.LocalToPrimitive) < 0.0;
+			const auto& Instance = InstanceSceneData.Rows[Index];
+			const FPrimitiveSceneTransform Transform(Instance.LocalToPrimitive);
+			if (!Transform.bValid) return;
+			const bool bReversed = Transform.Determinant < 0.0;
 			auto& Group = Groups[bReversed];
 			if (Group.Runs.empty()) InstanceGroups[bReversed].Representative = Index;
-			if (PreviousReversed != bReversed) Group.Runs.push_back({{Instance.Id}, 0});
+			if (PreviousReversed != bReversed) Group.Runs.push_back({Instance.Id, 0});
 			++Group.Runs.back().NumInstances;
 			++Group.NumInstances;
 			PreviousReversed = bReversed;
 		}
 		for (size_t Index = 0; Index < Groups.size(); ++Index)
 			if (Groups[Index].NumInstances) InstanceGroups[Index].Runs = std::make_shared<const FMeshInstanceRuns>(std::move(Groups[Index]));
-		return true;
-	}
-
-	auto FInstancedStaticMeshSceneProxy::GetLocalBounds() const -> FBox
-	{
-		const auto* RenderData = GetRenderData();
-		if (!RenderData) return {};
-		FBox Bounds;
-		for (const auto& Instance : *Instances)
-		{
-			const auto Transformed = TransformPrimitiveBounds(RenderData->LocalBounds, Instance.LocalToPrimitive);
-			if (Transformed.bIsValid) { Bounds.AddPoint(Transformed.Min); Bounds.AddPoint(Transformed.Max); }
-		}
-		return Bounds;
 	}
 
 	auto FInstancedStaticMeshSceneProxy::DrawStaticElements(FStaticPrimitiveDrawInterface*) const -> void
@@ -107,10 +142,10 @@ namespace Durin
 				for (const auto& Group : InstanceGroups)
 				{
 					if (!Group.Runs) continue;
-					const auto& Instance = (*Instances)[Group.Representative];
+					const auto& Instance = InstanceSceneData.Rows[Group.Representative];
 					auto GroupContext = Context;
-					GroupContext.BatchId = Instance.Id;
-					GroupContext.InstanceSceneDataId = {Instance.Id};
+					GroupContext.BatchId = Instance.Id.Id;
+					GroupContext.InstanceSceneDataId = Instance.Id;
 					GroupContext.LocalToWorld = Context.LocalToWorld * Instance.LocalToPrimitive;
 					GroupContext.InstanceRuns = Group.Runs;
 					CollectStaticMeshAssetBatches(*this, RenderData, GroupContext, Collector);
@@ -118,11 +153,11 @@ namespace Durin
 				return;
 			}
 		}
-		for (const auto& Instance : *Instances)
+		for (const auto& Instance : InstanceSceneData.Rows)
 		{
 			auto InstanceContext = Context;
-			InstanceContext.BatchId = Instance.Id;
-			InstanceContext.InstanceSceneDataId = {Instance.Id};
+			InstanceContext.BatchId = Instance.Id.Id;
+			InstanceContext.InstanceSceneDataId = Instance.Id;
 			InstanceContext.CustomInstanceData = Instance.CustomData;
 			InstanceContext.LocalToWorld = Context.LocalToWorld * Instance.LocalToPrimitive;
 			InstanceContext.WorldBounds = TransformPrimitiveBounds(RenderData->LocalBounds, InstanceContext.LocalToWorld);

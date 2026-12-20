@@ -15,21 +15,22 @@ namespace Durin
 		FPrimitiveCustomData CustomData;
 		auto operator==(const FStaticMeshRenderInstance&) const -> bool = default;
 	};
-	using FStaticMeshRenderInstances = std::shared_ptr<const std::vector<FStaticMeshRenderInstance>>;
 
-	inline auto ValidateStaticMeshRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool
+	inline auto BuildStaticMeshInstanceIndex(std::span<const FStaticMeshRenderInstance> Instances)
+		-> std::optional<std::unordered_map<uint32, size_t>>
 	{
-		if (Instances.size() > MaximumStaticMeshRenderInstances) return false;
-		std::unordered_set<uint32> Ids;
+		if (Instances.size() > MaximumStaticMeshRenderInstances) return {};
+		std::unordered_map<uint32, size_t> Index;
+		Index.reserve(Instances.size());
 		for (const auto& Instance : Instances)
 		{
 			FMatrix Inverse;
 			const auto& Transform = Instance.LocalToPrimitive;
-			if (Instance.Id == 0 || !Ids.insert(Instance.Id).second || !Instance.CustomData.IsValid()
+			if (Instance.Id == 0 || !Index.emplace(Instance.Id, Index.size()).second || !Instance.CustomData.IsValid()
 				|| !Math::IsFinite(Transform) || !Math::TryInverse(Transform, Inverse)
 				|| Transform[0][3] != 0.0 || Transform[1][3] != 0.0 || Transform[2][3] != 0.0
-				|| Transform[3][3] != 1.0) return false;
+				|| Transform[3][3] != 1.0) return {};
 		}
-		return true;
+		return Index;
 	}
 }

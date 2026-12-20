@@ -242,9 +242,9 @@ namespace
 	class FSnapshotProxy final : public FPrimitiveSceneProxy
 	{
 	public:
-		std::shared_ptr<const FInstanceSceneDataBuffers> Source;
+		std::optional<FInstanceSceneDataBuffers> Source;
 		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-1.0), FVector3(1.0)); }
-		auto GetInstanceSceneDataBuffers() const -> std::shared_ptr<const FInstanceSceneDataBuffers> override { return Source; }
+		auto GetInstanceSceneDataBuffers() const -> const FInstanceSceneDataBuffers* override { return Source ? &*Source : nullptr; }
 	};
 
 	class FGPUSceneTests : public Durin::Testing::FRenderingThreadTest
@@ -277,7 +277,7 @@ namespace
 			GDynamicRHI = Previous;
 			if (auto* Cache = RHI.RHIGetPipelineStateCache()) Cache->Shutdown();
 		}
-		auto Add(uint64 Id, std::shared_ptr<const FInstanceSceneDataBuffers> Source = {}) -> FSnapshotProxy*
+		auto Add(uint64 Id, std::optional<FInstanceSceneDataBuffers> Source = {}) -> FSnapshotProxy*
 		{
 			auto Proxy = std::make_unique<FSnapshotProxy>();
 			Proxy->Source = std::move(Source);
@@ -345,11 +345,12 @@ namespace
 			FlushRenderingCommands();
 			return Result;
 		}
-		static auto Sources(std::initializer_list<uint32> Ids) -> std::shared_ptr<FInstanceSceneDataBuffers>
+		static auto Sources(std::initializer_list<uint32> Ids, FPrimitiveCustomData Last = {}) -> FInstanceSceneDataBuffers
 		{
-			auto Source = std::make_shared<FInstanceSceneDataBuffers>();
-			for (const auto Id : Ids) Source->Instances.push_back({{Id}, Math::TranslationMatrix(FVector3(Id, 0.0, 0.0)), FBox(FVector3(-1.0), FVector3(1.0)), {}});
-			return Source;
+			std::vector<FInstanceSceneData> Source;
+			for (const auto Id : Ids) Source.push_back({{Id}, Math::TranslationMatrix(FVector3(Id, 0.0, 0.0)), FBox(FVector3(-1.0), FVector3(1.0)), {}});
+			if (!Source.empty()) Source.back().CustomData = Last;
+			return FInstanceSceneDataBuffers::TryCreate(Source).value();
 		}
 	};
 
@@ -471,8 +472,9 @@ namespace
 		FGPUSceneStatistics Before;
 		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) { Before = (*Scene)->GPUScene->GetStatistics(); });
 		FlushRenderingCommands();
-		auto Changed = Sources({10, 20}); Changed->Instances[1].CustomData.Values[3] = 42.f;
-		Target->Source = Changed;
+		FPrimitiveCustomData Changed;
+		Changed.Values[3] = 42.f;
+		Target->Source = Sources({10, 20}, Changed);
 		for (uint32 Index = 0; Index < 16; ++Index) Dirty(EGPUSceneDirtyState::InstanceData);
 		const auto Patch = Run();
 		EXPECT_EQ(Patch.UploadBytes, sizeof(FPrimitiveCustomData));
@@ -1981,10 +1983,10 @@ namespace
 	TEST_F(FGPUSceneTests, InstanceCullingViewsOwnIndependentGraphsAndSurviveCancellationAndAllocationFailure)
     {
         using namespace RendererPrivate;
-        auto Source = std::make_shared<FInstanceSceneDataBuffers>();
+        std::vector<FInstanceSceneData> Source;
         for (uint32 Index = 0; Index < 128; ++Index)
-            Source->Instances.push_back({{Index + 1}, FMatrix(1.0), FBox(FVector3(-1.0), FVector3(1.0)), {}});
-        Add(1, Source); Run();
+            Source.push_back({{Index + 1}, FMatrix(1.0), FBox(FVector3(-1.0), FVector3(1.0)), {}});
+        Add(1, FInstanceSceneDataBuffers::TryCreate(Source).value()); Run();
             class FDeclaration final : public FRHIVertexDeclaration {
                 FVertexDeclarationElementList Elements;
                 auto GetElements() const -> const FVertexDeclarationElementList& override { return Elements; }
@@ -2119,9 +2121,9 @@ namespace
 		Proxy->Source = Sources({30, 10, 20});
 		Dirty(EGPUSceneDirtyState::InstanceData);
 		EXPECT_EQ(Run().UploadBytes, 0u);
-		auto Changed = Sources({30, 10, 20});
-		Changed->Instances[2].CustomData.Values[11] = 42.f;
-		Proxy->Source = Changed;
+		FPrimitiveCustomData Changed;
+		Changed.Values[11] = 42.f;
+		Proxy->Source = Sources({30, 10, 20}, Changed);
 		Dirty(EGPUSceneDirtyState::InstanceData);
 		const auto Result = Run();
 		EXPECT_EQ(Result.UploadBytes, sizeof(FPrimitiveCustomData));
@@ -2131,6 +2133,36 @@ namespace
 		EXPECT_EQ(Run().UploadBytes, 0u);
 	}
 
+	TEST_F(FGPUSceneTests, FullInstanceInputsRejectInvalidRowsAndOwnTheirStorage)
+	{
+		std::array<FStaticMeshRenderInstance, 2> Rows{{{.Id = 7}, {.Id = 7}}};
+		EXPECT_FALSE(FStaticMeshRenderInstances::TryCreate(Rows));
+		Rows[1].Id = 0;
+		EXPECT_FALSE(FStaticMeshRenderInstances::TryCreate(Rows));
+		Rows[1].Id = 3;
+		Rows[1].LocalToPrimitive = FMatrix(0.0);
+		EXPECT_FALSE(FStaticMeshRenderInstances::TryCreate(Rows));
+		Rows[1].LocalToPrimitive = FMatrix(1.0);
+		Rows[1].CustomData.Values[2] = 42.f;
+		auto Packet = FStaticMeshRenderInstances::TryCreate(Rows);
+		ASSERT_TRUE(Packet);
+		Rows[1] = Rows[0];
+		FInstancedStaticMeshSceneProxy Proxy(nullptr, {}, std::move(*Packet));
+		const auto* Source = Proxy.GetInstanceSceneDataBuffers();
+		ASSERT_EQ(Source->GetInstances().size(), 2u);
+		EXPECT_EQ(Source->GetInstances().front().Id.Id, 7u);
+		EXPECT_EQ(Source->GetByRelativeId(0).Id.Id, 3u);
+		EXPECT_EQ(Source->GetByRelativeId(0).CustomData.Values[2], 42.f);
+
+		std::array<FInstanceSceneData, 2> Independent{{{.Id = {2}}, {.Id = {2}}}};
+		EXPECT_FALSE(FInstanceSceneDataBuffers::TryCreate(Independent));
+		Independent[0].Id = {};
+		EXPECT_FALSE(FInstanceSceneDataBuffers::TryCreate(Independent));
+		Independent[0].Id = {1};
+		Independent[0].CustomData.Values[0] = std::numeric_limits<float>::infinity();
+		EXPECT_FALSE(FInstanceSceneDataBuffers::TryCreate(Independent));
+	}
+
 	TEST_F(FGPUSceneTests, InstancedProxyUpdatesPreserveTypedAndEmptySnapshots)
 	{
 		auto RenderData = std::make_unique<FStaticMeshRenderData>();
@@ -2138,26 +2170,109 @@ namespace
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, FPrimitiveComponentId{1},
 			std::make_unique<FStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0));
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
-		auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
-		Instances->push_back({20, Math::TranslationMatrix(FVector3(2.0, 0.0, 0.0)), {}});
-		Instances->push_back({10, FMatrix(1.0), {}});
-		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+		std::vector<FStaticMeshRenderInstance> Instances;
+		Instances.push_back({20, Math::TranslationMatrix(FVector3(2.0, 0.0, 0.0)), {}});
+		Instances.push_back({10, FMatrix(1.0), {}});
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 		EXPECT_EQ(Run().UploadBytes, 0u);
 		EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
 
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(**Scene, FPrimitiveComponentId{1},
-			std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxyRef>{}, nullptr), FMatrix(1.0));
+			std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxyRef>{}, FStaticMeshRenderInstances{}), FMatrix(1.0));
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
-		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
-		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, std::make_shared<const std::vector<FStaticMeshRenderInstance>>());
+		const auto Offset = Info().InstanceSceneDataOffset;
+		EXPECT_EQ(Info().GetLocalBounds().Max.x, 3.0);
+		std::ranges::reverse(Instances);
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
+		EXPECT_EQ(Run().UploadBytes, 0u);
+		EXPECT_EQ(Info().InstanceSceneDataOffset, Offset);
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances{});
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
-		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+		EXPECT_FALSE(Info().GetLocalBounds().bIsValid);
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
-		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, {});
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, {});
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
 		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, FPrimitiveComponentId{1});
+		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
+		Run();
+		EXPECT_TRUE((*Scene)->GetPrimitiveSceneInfos().empty());
+	}
+
+	TEST_F(FGPUSceneTests, CustomRowsFollowStableIdsAcrossReplacementAndSceneReuse)
+	{
+		FStaticMeshRenderData Mesh;
+		Mesh.LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
+		const FPrimitiveComponentId Id{1};
+		std::array<FStaticMeshRenderInstance, 2> Rows{{{.Id = 90}, {.Id = 3}}};
+		auto AddProxy = [&] {
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, Id,
+				std::make_unique<FInstancedStaticMeshSceneProxy>(&Mesh, std::vector<FMaterialRenderProxyRef>{},
+					FStaticMeshRenderInstances::TryCreate(Rows).value()), FMatrix(1.0));
+		};
+		auto Edit = [&](uint32 Key, float Value) {
+			FInstanceCustomDataUpdate Update{{Key}};
+			Update.Data.Values[5] = Value;
+			(*Scene)->UpdatePrimitiveInstances(Id, std::vector{Update});
+		};
+		auto Read = [&](uint32 Relative) {
+			return (*Scene)->GPUScene->GetInstancePayloadData()[Info().InstanceSceneDataOffset + Relative].Values[5];
+		};
+		AddProxy();
+		Edit(90, 1.f);
+		Run();
+		EXPECT_EQ(Read(1), 1.f);
+		const auto Offset = Info().InstanceSceneDataOffset;
+		Edit(90, 1.f);
+		Edit(77, 7.f);
+		Edit(3, std::numeric_limits<float>::infinity());
+		EXPECT_EQ(Run().UploadBytes, 0u);
+		Edit(90, 2.f);
+		Edit(90, 3.f);
+		const auto Result = Run();
+		EXPECT_EQ(Result.UploadBytes, sizeof(FPrimitiveCustomData));
+		EXPECT_EQ(Result.UploadRanges, 1u);
+		EXPECT_EQ(Info().InstanceSceneDataOffset, Offset);
+		EXPECT_EQ(Read(0), 0.f);
+		EXPECT_EQ(Read(1), 3.f);
+		EXPECT_EQ(Run().UploadBytes, 0u);
+
+		Edit(90, 4.f);
+		Rows[1].Id = 120;
+		(*Scene)->UpdatePrimitiveInstances(Id, FStaticMeshRenderInstances::TryCreate(Rows).value());
+		Edit(120, 5.f);
+		Run();
+		EXPECT_EQ(Read(0), 0.f);
+		EXPECT_EQ(Read(1), 5.f);
+		Edit(120, 6.f);
+		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, Id);
+		Edit(120, 7.f);
+		AddProxy();
+		Run();
+		EXPECT_EQ(Read(1), 0.f);
+
+		Edit(90, 8.f);
+		EnqueueRenderCommand("RejectInstanceUpload", [&](FRHICommandListImmediate&) {
+			(*Scene)->UpdateAllPrimitiveSceneInfos();
+			FRDGBuilder Graph;
+			auto Pending = (*Scene)->GPUScene->Update(Graph);
+			EXPECT_EQ(Pending.UploadBytes, sizeof(FPrimitiveCustomData));
+			FRDGBudget Budget;
+			Budget.MaxPasses = 0;
+			Graph.Configure({.Budget = Budget});
+			EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
+			EXPECT_FALSE((*Scene)->GPUScene->CompleteUpdate(Graph, Pending));
+		});
 		FlushRenderingCommands();
+		Edit(120, 9.f);
+		EXPECT_EQ(Run().UploadBytes, 2 * sizeof(FPrimitiveCustomData));
+		EXPECT_EQ(Read(0), 8.f);
+		EXPECT_EQ(Read(1), 9.f);
+		EXPECT_EQ(Run().UploadBytes, 0u);
+		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, Id);
+		Run();
 	}
 
 	TEST_F(FGPUSceneTests, SceneUpdateCoalescesTransformsAndSkipsUnpublishedPrimitives)

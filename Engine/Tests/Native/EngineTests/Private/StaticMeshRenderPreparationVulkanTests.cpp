@@ -88,6 +88,7 @@
 #include "Asset/AssetCook.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "InstanceUniformShaderParameters.h"
 #include "Actors/CameraActor.h"
 #include "Components/CameraComponent.h"
 #include "Components/SplineMeshComponent.h"
@@ -4402,26 +4403,28 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	struct FMeshCleanup { DStaticMesh* Mesh; ~FMeshCleanup() { Mesh->ReleaseResources(); FlushRenderingCommands(); } } MeshCleanup{Mesh};
 	auto Proxy = ISM->CreateSceneProxy();
 	ASSERT_NE(dynamic_cast<FInstancedStaticMeshSceneProxy*>(Proxy.get()), nullptr);
-	const auto Instances = ISM->GetRenderInstances();
-	ASSERT_TRUE(Instances);
-	ASSERT_EQ(Instances->size(), 64u);
+	const auto Instances = ISM->ExportRenderInstances();
+	ASSERT_EQ(Instances.size(), 64u);
 	const auto MeshBounds = Mesh->GetLOD0LocalBounds();
 	ASSERT_TRUE(MeshBounds);
 	FBox ExpectedBounds;
-	for (uint32 I = 0; I < Instances->size(); ++I)
+	for (uint32 I = 0; I < Instances.size(); ++I)
 	{
 		SCOPED_TRACE(I);
 		FStaticMeshRenderInstance Expected{.Id = I + 1};
 		Expected.LocalToPrimitive = Math::ScaleMatrix(FVector3(0.4 / Mesh->GetNormalizedSize()));
 		Expected.LocalToPrimitive[3] = FVector4(0, (I % 2 ? -7.0 : 7.0) + 0.6 * ((I / 2) % 4), 0.6 * (I / 8) - 2.1, 1);
 		Expected.CustomData.Values[0] = float(I + 1) / 64;
-		EXPECT_EQ((*Instances)[I], Expected);
+		EXPECT_EQ(Instances[I], Expected);
 		const auto Bounds = TransformPrimitiveBounds(*MeshBounds, Expected.LocalToPrimitive);
 		ExpectedBounds.AddPoint(Bounds.Min);
 		ExpectedBounds.AddPoint(Bounds.Max);
 	}
 	EXPECT_EQ(Proxy->GetLocalBounds().Min, ExpectedBounds.Min);
 	EXPECT_EQ(Proxy->GetLocalBounds().Max, ExpectedBounds.Max);
+	const auto& Last = Instances.back();
+	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
+	EXPECT_EQ(Proxy->GetInstanceSceneDataBuffers()->GetInstances().back().CustomData.Values[31], 0.f);
 	FSceneTestOwner Scene;
 	World->InitWorld();
 	World->SetRenderScene(&*Scene);
@@ -4436,7 +4439,40 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		}
 	} WorldCleanup{World};
 	ASSERT_TRUE(World->ActivatePersistentLevel());
+	struct FInstanceSnapshot
+	{
+		FGPUSceneStatistics Stats;
+		uint32 Offset;
+		uint64 HitRevision;
+		uint64 Occlusion;
+	};
+	const auto CheckPublished = [&](float Expected) {
+		FInstanceSnapshot State{};
+		EnqueueRenderCommand("CheckPublishedInstances", [&, Id = ISM->GetPrimitiveComponentId()](FRHICommandListImmediate&) {
+			Scene->UpdateAllPrimitiveSceneInfos();
+			const auto& Infos = Scene->GetPrimitiveSceneInfos();
+			const auto Found = std::ranges::find(Infos, Id, &FPrimitiveSceneInfo::GetId);
+			ASSERT_NE(Found, Infos.end());
+			const auto Data = (*Found)->GetProxy().GetInstanceSceneDataBuffers();
+			ASSERT_TRUE(Data);
+			ASSERT_EQ(Data->GetInstances().size(), Instances.size());
+			EXPECT_EQ(Data->GetInstances().back().Id.Id, Last.Id);
+			EXPECT_EQ(Data->GetInstances().back().CustomData.Values[31], Expected);
+			State = {Scene->GPUScene->GetStatistics(), (*Found)->InstanceSceneDataOffset,
+				Scene->GetHitProxyRevision_RenderThread(), Scene->GetOcclusionRevision_RenderThread()};
+		});
+		FlushRenderingCommands();
+		return State;
+	};
+	const auto InitialRevision = CheckPublished(7.f).HitRevision;
+	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
+	EXPECT_EQ(CheckPublished(7.f).HitRevision, InitialRevision);
+	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{0.f}));
+	// Synchronizing already queued work leaves unpublished component changes alone.
 	FlushRenderingCommands();
+	CheckPublished(7.f);
+	Scene->SendAllEndOfFrameUpdates();
+	CheckPublished(0.f);
 	FByteBuffer DirectPixels;
 	for (const auto& [Name, GPU, ExpectedVisible] : {std::tuple{"AllVisible", false, 64u},
 		std::tuple{"AllVisible", true, 64u}, std::tuple{"AllCulled", true, 0u}})
@@ -4455,13 +4491,15 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		Options.bEnableGPUCulling = GPU;
 		FInstanceCullingCapture Capture;
 		FByteBuffer Pixels;
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View,
-			FRHITextureCreateDesc::Create2D("InstancedLevel", 320, 180, EPixelFormat::SRGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
-			{}, [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
-				ReadGeometryTexture(Commands, Target, Pixels);
-			}, {.Options = Options, .CullingCapture = &Capture});
-		ASSERT_EQ(Result, ERenderViewResult::Success);
+		auto Draw = [&] {
+			return RenderPreparedGeometryView(Renderer, *Scene, View,
+				FRHITextureCreateDesc::Create2D("InstancedLevel", 320, 180, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
+				{}, [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
+					ReadGeometryTexture(Commands, Target, Pixels);
+				}, {.Options = Options, .CullingCapture = &Capture});
+		};
+		ASSERT_EQ(Draw(), ERenderViewResult::Success);
 		EXPECT_EQ(Capture.LocalDirectDraws, 0u);
 		EXPECT_EQ(Capture.IndirectDraws, 1u);
 		ASSERT_EQ(Pixels.size(), 320u * 180u * 4u);
@@ -4477,5 +4515,29 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		EXPECT_EQ(Counts->Candidates, 64u);
 		EXPECT_EQ(Counts->Visible, ExpectedVisible);
 		EXPECT_EQ(Counts->Culled, 64u - ExpectedVisible);
+		if (ExpectedVisible)
+		{
+			const auto Before = CheckPublished(0.f);
+			ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{9.f}));
+			// Exercise automatic publication before the direct render-thread capture below.
+			Renderer.BeginRenderingViewFamily(FSceneViewFamily(&*Scene, View));
+			ASSERT_EQ(Draw(), ERenderViewResult::Success);
+			const auto After = CheckPublished(9.f);
+			EXPECT_GT(After.HitRevision, Before.HitRevision);
+			EXPECT_EQ(After.Occlusion, Before.Occlusion);
+			EXPECT_EQ(After.Offset, Before.Offset);
+			EXPECT_EQ(After.Stats.UploadBytes - Before.Stats.UploadBytes, sizeof(FPrimitiveCustomData));
+			EXPECT_EQ(After.Stats.UploadRanges - Before.Stats.UploadRanges, 1u);
+			ASSERT_EQ(Draw(), ERenderViewResult::Success);
+			EXPECT_EQ(CheckPublished(9.f).Stats.UploadBytes, After.Stats.UploadBytes);
+		}
 	}
+	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{10.f}));
+	Scene->UpdateSkyLighting();
+	CheckPublished(10.f);
+	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{12.f}));
+	ISM->UnregisterComponent();
+	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{11.f}));
+	ISM->RegisterComponent();
+	CheckPublished(11.f);
 }

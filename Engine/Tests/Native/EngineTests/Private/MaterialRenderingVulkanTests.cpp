@@ -613,7 +613,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Dynamics.back()->GetRenderProxy()}), Instance.LocalToPrimitive);
 		}
 		auto Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
-			std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+			FStaticMeshRenderInstances::TryCreate(Instances).value());
 		ASSERT_TRUE(Proxy->SetCustomPrimitiveData(PrimitiveData));
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1000), std::move(Proxy), FMatrix(1.0));
 		for (auto* Scene : {Instanced.Get(), Dynamic.Get()})
@@ -1038,8 +1038,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					Instance.Id = static_cast<uint32>(Layout.size()) + 1;
 					Layout.push_back(Instance);
 				}
-				Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000),
-					std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Layout)));
+				Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000),
+					FStaticMeshRenderInstances::TryCreate(Layout).value());
 				FObservation Reference;
 				{
 					FScopedMeshDrawRecordingPolicy Serial("serial");
@@ -1120,7 +1120,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			auto Layout = Instances;
 			if (Count < Layout.size()) Layout.resize(Count);
 			else { auto Extra = Layout.back(); Extra.Id = 1001; Extra.LocalToPrimitive[3].x = 0.0; Layout.push_back(Extra); }
-			Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Layout));
+			Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Layout).value());
 			FObservation D, CPU, Policy;
 			bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
 			bDynamicInstancing = true; Render(Instanced.Get(), false, ERenderMode::Lit, CPU);
@@ -1137,7 +1137,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingResourcesUnavailableViews, 0u);
 			}
 		}
-		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
 		// Independently created source descriptions with equal effective state
 		// share GPU admission instead of partitioning by wrapper identity.
 		{
@@ -1170,7 +1170,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			{
 				FSceneTestOwner CustomScene;
 				auto Proxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
-					std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::vector{FStaticMeshRenderInstance{.Id = 1}}));
+					FStaticMeshRenderInstances::TryCreate(std::vector{FStaticMeshRenderInstance{.Id = 1}}).value());
 				Proxy->bDynamicSceneData = true;
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*CustomScene, FPrimitiveComponentId(1003), std::move(Proxy), FMatrix(1.0));
 				EnqueueRenderCommand("CheckCustomMeshCollection", [&](FRHICommandListImmediate& Commands) {
@@ -1193,7 +1193,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				Transform[3] = FVector4(-.7 + .4 * Index, .96, .2, 1.0);
 			}
 			auto Extra = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
-				std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Small));
+				FStaticMeshRenderInstances::TryCreate(Small).value());
 			ASSERT_TRUE(Extra->SetCustomPrimitiveData(PrimitiveData));
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1001), std::move(Extra), FMatrix(1.0));
 			FObservation D, CPU, Mixed;
@@ -1222,7 +1222,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             auto DynamicInstances = Instances;
             for (auto& Instance : DynamicInstances) { Instance.LocalToPrimitive[3].x += .1; Instance.LocalToPrimitive[3].z = .1; }
             auto DynamicProxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
-                std::make_shared<const std::vector<FStaticMeshRenderInstance>>(DynamicInstances));
+                FStaticMeshRenderInstances::TryCreate(DynamicInstances).value());
             DynamicProxy->bDynamicSceneData = true;
             ASSERT_TRUE(DynamicProxy->SetCustomPrimitiveData(PrimitiveData));
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1002), std::move(DynamicProxy), FMatrix(1.0));
@@ -1243,7 +1243,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			// Distinct materials force two indirect records. Group two starts at byte 256.
 			auto SecondMaterial = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(),
 				std::vector{Dynamics.front()->GetRenderProxy()},
-				std::make_shared<const std::vector<FStaticMeshRenderInstance>>(DynamicInstances));
+				FStaticMeshRenderInstances::TryCreate(DynamicInstances).value());
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1003), std::move(SecondMaterial), FMatrix(1.0));
 			FObservation TwoDirect, TwoIndirect;
 			bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, TwoDirect);
@@ -1263,8 +1263,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		{
 			auto Layout = Instances;
 			for (size_t I = 0; I < Outside; ++I) Layout[I].LocalToPrimitive[3].x += 4.0;
-			Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000),
-				std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Layout)));
+			Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000),
+				FStaticMeshRenderInstances::TryCreate(Layout).value());
 			for (const bool Enabled : {false, true})
 			{
 				VisibilityMode = Enabled ? EViewVisibilityMode::Normal : EViewVisibilityMode::FrustumCullingDisabled;
@@ -1316,8 +1316,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		}
 		bTimePasses = false;
 		VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000),
-			std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000),
+			FStaticMeshRenderInstances::TryCreate(Instances).value());
         {
             class FConservativeBoundsProxy final : public FInstancedStaticMeshSceneProxy
             {
@@ -1328,7 +1328,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             auto Outside = Instances; for (auto& Instance : Outside) Instance.LocalToPrimitive[3].x += 4.0;
             FSceneTestOwner Zero;
             auto Proxy = std::make_unique<FConservativeBoundsProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
-                std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Outside));
+                FStaticMeshRenderInstances::TryCreate(Outside).value());
             ASSERT_TRUE(Proxy->SetCustomPrimitiveData(PrimitiveData));
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Zero, FPrimitiveComponentId(5000), std::move(Proxy), FMatrix(1.0));
             VisibilityMode = EViewVisibilityMode::Normal;
@@ -1348,7 +1348,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             // instances farther than that tolerance at the 1e12 world origin.
             auto Layout = Instances;
             for (size_t Index = 0; Index < 32; ++Index) Layout[Index].LocalToPrimitive[3].x += 4096.0;
-            Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Layout));
+            Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Layout).value());
             ViewOrigin = FVector3(1099511627776.0, -1099511627776.0, 1099511627776.0);
             Instanced->UpdatePrimitiveTransform(FPrimitiveComponentId(1000), Math::TranslationMatrix(ViewOrigin));
             VisibilityMode = EViewVisibilityMode::Normal;
@@ -1366,7 +1366,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             }
             bAsyncCompute = false; ViewOrigin = FVector3(0.0); VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
             Instanced->UpdatePrimitiveTransform(FPrimitiveComponentId(1000), FMatrix(1.0));
-            Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+            Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
         }
         {
             const char* SampleFile = std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE");
@@ -1396,7 +1396,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 }
             }
             auto OpaqueProxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{Opaque->GetRenderProxy()},
-                std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Layout)));
+                FStaticMeshRenderInstances::TryCreate(Layout).value());
             ASSERT_TRUE(OpaqueProxy->SetCustomPrimitiveData(PrimitiveData));
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1100), std::move(OpaqueProxy), FMatrix(1.0));
             FDirectionalLightSceneData FamilyLight;
@@ -1521,6 +1521,21 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 }
             });
             FlushRenderingCommands();
+            if (!SampleFile)
+            {
+                FObservation BeforePatch, GroupedPatch, IndividualPatch;
+                Render(OpaqueISM.Get(), true, ERenderMode::Lit, BeforePatch, EReadback::ColorOnly);
+                auto Tint = Instances.front().CustomData;
+                ASSERT_TRUE(Tint.Set(3, std::array{0.f, 0.f, 1.f}));
+                OpaqueISM->UpdatePrimitiveInstances(FPrimitiveComponentId(1100),
+                    std::vector{FInstanceCustomDataUpdate{{Instances.front().Id}, Tint}});
+                Render(OpaqueISM.Get(), true, ERenderMode::Lit, GroupedPatch, EReadback::ColorOnly);
+                EXPECT_NE(BeforePatch.Pixels, GroupedPatch.Pixels);
+                bDynamicInstancing = false;
+                Render(OpaqueISM.Get(), false, ERenderMode::Lit, IndividualPatch, EReadback::ColorOnly);
+                bDynamicInstancing = true;
+                EXPECT_EQ(GroupedPatch.Pixels, IndividualPatch.Pixels);
+            }
             {
                 std::vector<FStaticMeshRenderInstance> Mirrored;
                 for (uint32 Index = 0; Index < 10; ++Index)
@@ -1533,8 +1548,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 // Collection must follow stable-ID order in GPUScene even when
                 // the proxy receives the instances out of order.
                 std::ranges::reverse(Mirrored);
-                OpaqueISM->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1100),
-                    std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Mirrored)));
+                OpaqueISM->UpdatePrimitiveInstances(FPrimitiveComponentId(1100),
+                    FStaticMeshRenderInstances::TryCreate(Mirrored).value());
                 // One ordinary draw must use the unculled tail of each view's shared output.
                 FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1101),
                     std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Dynamics.back()->GetRenderProxy()}),
@@ -1652,7 +1667,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     Instance.LocalToPrimitive[3] = FVector4(-.85 + 1.7 * (Index % Side) / (Side - 1), -.85 + 1.7 * (Index / Side) / (Side - 1), .2, 1.0);
                     Layout.push_back(Instance);
                 }
-                Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Layout));
+                Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Layout).value());
                 ShadowCandidate = Work.Cascades ? EDirectionalShadowCandidate::ThreeCascades : EDirectionalShadowCandidate::SingleMap;
                 VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled; bTimePasses = true;
                 for (uint32 Iteration = 0; Iteration < Warmups + Samples; ++Iteration)
@@ -1663,7 +1678,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         const auto UpdateStart = std::chrono::steady_clock::now();
                         Layout[0].LocalToPrimitive[3].z = .2 + .0001 * (Iteration + 1);
                         ASSERT_TRUE(Layout[0].CustomData.Set(3, std::array{.7f + .001f * Iteration, 0.f, 0.f}));
-                        Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Layout));
+                        Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Layout).value());
                         FlushRenderingCommands();
                         UpdateNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now() - UpdateStart).count();
@@ -1712,7 +1727,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 << " samples: " << SampleFile << " warmups=" << Warmups << " samples=" << Samples
                 << " per mode/view; external quiet-lane admission required\n";
             bCaptureOutputs = true; bTimePasses = false; bDynamicInstancing = true; ViewOrigin = FVector3(0.0); ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
-            Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+            Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
         }
 		auto ExpectMissingStage = [&](std::string_view FactoryName, RendererPrivate::EMeshPipelinePass Pass) {
 			using namespace RendererPrivate;
@@ -1771,7 +1786,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		const auto RestoredProgram = Custom->GetGameThreadShaderMap();
 		ASSERT_TRUE(RestoredProgram);
 		std::reverse(Instances.begin(), Instances.end());
-		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
 		FObservation Reordered; Render(Instanced.Get(), true, ERenderMode::Lit, Reordered, EReadback::ColorOnly);
 		EXPECT_EQ(Reordered.Pixels, Grouped.Pixels);
 		ASSERT_TRUE(PrimitiveData.Set(29, std::array{.04f, 0.f, .02f}));
@@ -1780,20 +1795,21 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		EXPECT_NE(Moved.Pixels, Reordered.Pixels);
 		EXPECT_EQ(Moved.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		ASSERT_TRUE(Instances.front().CustomData.Set(31, std::array{0.f}));
-		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000),
+			std::vector{FInstanceCustomDataUpdate{{Instances.front().Id}, Instances.front().CustomData}});
 		FObservation Masked; Render(Instanced.Get(), true, ERenderMode::Lit, Masked);
 		EXPECT_EQ(Masked.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		EXPECT_NE(Masked.GBuffer[4], Moved.GBuffer[4]);
 		EXPECT_NE(Masked.Shadow, Moved.Shadow);
 		Instances.pop_back();
-		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
 		FObservation Changed, Repeated;
 		Render(Instanced.Get(), false, ERenderMode::Lit, Changed, EReadback::ColorOnly);
 		Render(Instanced.Get(), false, ERenderMode::Lit, Repeated, EReadback::ColorOnly);
 		EXPECT_NE(Changed.Pixels, Grouped.Pixels); EXPECT_EQ(Changed.Pixels, Repeated.Pixels);
 		EXPECT_EQ(Changed.Telemetry.GBuffer.GBufferSuccessfulDraws, 63u);
 		EXPECT_EQ(Custom->GetGameThreadShaderMap(), RestoredProgram);
-		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>());
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances{});
 		FObservation Empty; Render(Instanced.Get(), false, ERenderMode::Unlit, Empty);
 		EXPECT_EQ(Empty.Telemetry.StaticMesh.PreparedStaticMeshPrimitives, 0u);
 		Instanced.Reset(); Dynamic.Reset();

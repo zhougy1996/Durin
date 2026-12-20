@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "IRendererModule.h"
+#include "Rendering/SceneInterface.h"
 #include "RenderingThread.h"
 #include "SceneViewProjection.h"
 #include "LevelEditorCustomizations.h"
@@ -92,6 +93,7 @@ namespace Durin::LevelEditor
 			{
 				auto* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
 				if (!Renderer || (Request.bSceneGeometry && !Scene)) return {};
+				if (Scene) Scene->SendAllEndOfFrameUpdates();
 				Request.Cache = Cache;
 				const bool bInvalidate = std::exchange(bInvalidateCache, false);
 				std::shared_ptr<const FHitProxyMap> Map;
