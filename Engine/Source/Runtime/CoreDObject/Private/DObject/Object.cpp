@@ -288,8 +288,8 @@ namespace Durin
 		check(!ClassPrivate && "Class is already set for this class, which is unexpected in DeferredRegister");
 
 		ClassPrivate = InDClassStaticClass;
-
-		AddObject(InName);
+		NamePrivate = FName(InName);
+		AddObject();
 		if (InPackageName && InPackageName[0] != '\0')
 		{
 			constexpr std::string_view CppPrefix = "/Cpp/";
@@ -299,10 +299,9 @@ namespace Durin
 		}
 	}
 
-	auto DObject::AddObject(FName InName, std::optional<uint32> ReusedSlot) -> void
+	auto DObject::AddObject(std::optional<uint32> ReusedSlot) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		NamePrivate = InName;
 		GDObjectArray.Add(this, ReusedSlot);
 		if (auto* Package = Cast<DPackage>(OuterPrivate); Package && Package->IsAssetPackage()
 			&& !IsTemplateObject()

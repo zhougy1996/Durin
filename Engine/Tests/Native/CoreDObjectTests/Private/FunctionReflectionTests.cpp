@@ -1,4 +1,5 @@
 #include "DObject/Class.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/StrongObjectPtr.h"
@@ -168,6 +169,7 @@ TEST(DFunctionReflectionTests, LinkingResolvesLateParentsAndOrdersInheritedFunct
 	ASSERT_TRUE(Middle->AreFunctionsLinked());
 	const auto* Function = Derived->FindFunctionByName("Run");
 	ASSERT_NE(Function, nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Base, "Run"), Function);
 	EXPECT_EQ(Function, Base->FindFunctionByName("Run"));
 	EXPECT_EQ(Derived->FindFunctionByName("Run", false), nullptr);
 	EXPECT_TRUE((Function->GetNumParms() == 0));

@@ -77,9 +77,9 @@ namespace Durin
 	{
 		if (!GetOuter())
 		{
-			NamePrivate = FName(GetName());
-			requiref(FPackagePath::IsValidPackageName(GetName()), "Invalid root package name '{}'.", GetName());
-			requiref(IsRootNameAvailable(GetFName(), this), "Root package name '{}' is occupied.", GetName());
+			const std::string Name = GetName();
+			requiref(FPackagePath::IsValidPackageName(Name), "Invalid root package name '{}'.", Name);
+			requiref(IsRootNameAvailable(FName(Name), this), "Root package name '{}' is occupied.", Name);
 		}
 	}
 

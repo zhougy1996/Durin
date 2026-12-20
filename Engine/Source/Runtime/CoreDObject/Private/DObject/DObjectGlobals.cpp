@@ -905,13 +905,9 @@ namespace Durin
 			Obj = StaticAllocateObject(Params.Size, AllocationAlignment);
 		}
 
-		FObjectInitializer ObjectInitializer;
-		ObjectInitializer.Obj = Obj;
-		ObjectInitializer.Class = Params.Class;
-		ObjectInitializer.Outer = Params.Outer;
-		ObjectInitializer.Name = Name;
-		ObjectInitializer.Flags = Params.Flags;
-		ObjectInitializer.Purpose = Params.Purpose;
+		const FObjectInitializer ObjectInitializer{
+			.Obj = Obj, .Class = Params.Class, .Outer = Params.Outer,
+			.Name = Name, .Flags = Params.Flags, .Purpose = Params.Purpose};
 
 		try
 		{
@@ -938,9 +934,8 @@ namespace Durin
 			throw;
 		}
 
-		Obj->SetOuterPrivate(Params.Outer);
-		Obj->SetInternalFlags(PreservedFlags);
-		Obj->AddObject(Name, ReusedSlot);
+		if (ReusedSlot) Obj->SetInternalFlags(PreservedFlags);
+		Obj->AddObject(ReusedSlot);
 		try
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();

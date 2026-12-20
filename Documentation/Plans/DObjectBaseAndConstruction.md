@@ -9,10 +9,10 @@ Completed:
 
 ## Current Status
 
-Stages 0 and 1 complete. Stage 2 is next. [Stage 1](#stage-1-results)
-eliminated all six surviving allocations identified by the
-[baseline](#stage-0-baseline) without changing the class layout,
-registration timing or slot contract.
+Stages 0 through 2 complete. Stage 3 is next. [Stage 1](#stage-1-results)
+eliminated the six surviving allocations. [Stage 2](#stage-2-results)
+kept the existing hierarchy and separated identity initialization from
+registration without changing class layout, registration timing or slot reuse.
 This work can ship independently of [World and PIE](WorldSceneAndPIELifecycle.md).
 Use PIE for integration and leave scene retirement to its owner.
 
@@ -112,23 +112,23 @@ be measured and reviewed independently of the class layout change.
 
 Requires Stage 1 and its passing lifetime tests.
 
-- [ ] Compare the remaining ordinary and bootstrap work after Stage 1. Record
+- [x] Compare the remaining ordinary and bootstrap work after Stage 1. Record
   the common initialization that extraction would remove. If it would only
   move fields or forward accessors, keep the existing hierarchy and remove
   redundant writes in place. Otherwise extract the minimal base above.
   Initialize identity from the existing initializer before derived constructor code runs. Keep static
   bootstrap and flag-only native construction valid. Verify inherited
   transactional flags and template, transient and generated purposes.
-- [ ] Remove proven duplicate assignments. In particular, test whether
+- [x] Remove proven duplicate assignments. In particular, test whether
   `SetOuterPrivate(Params.Outer)` only repeats the constructor and whether
   `AddObject(Name, ReusedSlot)` can consume the established name. Handle the
   late name assignment in `DeferredRegister` explicitly. Preserve real
   reparenting checks, rename notifications and top-level asset admission.
-- [ ] Verify DHT still treats `DObject` as the root. Inspect generated
+- [x] Verify DHT still treats `DObject` as the root. Inspect generated
   superclass links, class size and alignment, property offsets, placement
   constructor calls and virtual deletion across module boundaries. Measure
   `sizeof` and `alignof` for the root and representative subclasses.
-- [ ] Exit with one identity representation, no additional heap allocation,
+- [x] Exit with one identity representation, no additional heap allocation,
   no duplicate reflected fields and passing construction and reflection
   tests. Account for any layout growth. If extraction only adds forwarding
   layers, record the evidence and revise the design before expanding it.
@@ -315,12 +315,11 @@ with the current World-owned scenes and test renderer. Select
 `FLevelMapLifecycleTests.StageZeroPIE`, unset `PIE0_PARTITION` for
 `child.csv` and set it to 1 for `cells.csv`. Discard iteration -1.
 Five start, stop, failed-start and GC cycles per workload passed.
-Median start/stop/failed/GC times in ms were 76.240/5.937/84.589/12.535
-and 64.528/3.149/74.306/7.419 respectively. Median normal-block growth
+Median normal-block growth
 per cycle was 98,440 and 105,400 bytes. Treat these as whole-workload
 observations. Retake paired measurements if scene or renderer inputs change.
 
-After removing both temporary probes, `CoreObjectTests`,
+After restoring the source files, `CoreObjectTests`,
 `CorePropertyValueSnapshotTests`, `EditorPropertyTests` and
 `EditorHostToolTests` passed together (`tests.log`). New regression cases
 exercise constructor visibility, nested failure, same-name retry and key
@@ -337,9 +336,10 @@ existing owners. Root and vector fixture sizes and alignments were unchanged.
 
 Local `Build/Construction1/` holds the first run and `repeat/` the final
 run after simplifying class checks. Both used the original probes with
-only output paths changed. From `Build/`, `Construction1/verify.py` checks
-probe equality, stack counts, slot counts and all 30 paired timed samples
-per run against Stage 0. See `verify.txt` and both `summary.txt` files.
+only output paths changed. Before the later whole-target runs,
+`Construction1/verify.py` checked probe equality, stack counts, slot counts
+and all 30 paired timed samples per run against Stage 0. See `verify.txt`
+and the evidence correction below.
 
 | 1,000 requests, diagnostic run | Preliminary entries before → after | Final entries | Surviving constructor blocks before → after |
 | --- | --- | --- | --- |
@@ -359,12 +359,60 @@ showed the same increase.
 
 Mounted and partition PIE both passed. Median post-GC growth per cycle fell
 from 98,440 and 105,400 bytes respectively to 1,696 each. The differences
-equal 417 and 447 groups of 232 bytes. Timing varied across runs. For
-10,000 fresh objects the first and final creation medians were 94.228 and
-44.221 ms versus 64.106 at baseline. No stable speedup is claimed.
+equal 417 and 447 groups of 232 bytes. Timing varied across runs.
+No stable speedup is claimed.
 
-After restoring the uninstrumented sources, `CoreObjectTests`,
+After restoring the source files, `CoreObjectTests`,
 `CorePropertyValueSnapshotTests`, `EditorPropertyTests`, `EditorHostToolTests`,
 `SandboxGameplayTests` and `RoadGraphContractTests` passed together
 (`Build/Construction1/tests.log`). Added coverage for recursive overwrite
 rejection and repeated over-aligned derived-to-base reuse through GC.
+
+**Evidence correction from Stage 2.** Restoring saved files preserved older
+timestamps. Some whole-target runs reused instrumented binaries and replaced
+Stage 0's `child.csv` and Stage 1's `repeat/child.csv`, `repeat/batches.csv`
+and associated stacks. The original summaries survive. Do not use those
+replaced samples to reproduce historical timings. Stage 1's first run and
+Stage 0's isolated batches remain intact. Use them for allocation comparisons.
+For future probes, restore the source with a fresh modification time and
+verify test discovery excludes both probe cases before running whole targets.
+
+## Stage 2 results
+
+**Keep DObject as the native and reflected root.** UE 5.8 needs a separate
+`UObjectBase` to install identity and publish a slot before invoking the
+class constructor. Its deferred path also sets a package Outer before
+insertion. Durin's ordinary constructor already consumes all resolved inputs.
+Flag-only `DType` bootstrap learns class and name later, and C++ package
+attachment can require indexed reparenting after insertion. Extracting a
+base would move fields without eliminating any initialization on either path.
+
+- `StaticConstructObject` builds one immutable initializer. The constructor
+  supplies name and Outer before derived code or nested creation. Only
+  overwrite restores retained flags. Registration consumes existing identity
+  for both ordinary objects and directly constructed `DFunction` metadata.
+- `DeferredRegister` assigns class and name before insertion. Root package
+  validation checks the parsed path for collisions without replacing the
+  supplied `FName`. Package publication, rename, reparent and export policy
+  remain separate operations.
+- Inspected 409 Win64 project and plugin constructor macros plus six generated
+  test macros. All pass the initializer. The fixture emits the `DObject`
+  super link, native size and alignment, 32-bit property offsets and placement
+  constructor. No reflected field or inheritance change was required.
+- On `ffeaaf6f0` plus this diff, the Stage 0 isolated probe matched all
+  30 timed allocation deltas from Stage 1. With 176 retained slots, the
+  Stage 1 first run and Stage 2 had identical non-logger allocation counts
+  and size distributions for fresh, overwrite and vector batches. No
+  constructor blocks survived. Root and vector size/alignment stayed at
+  216/8 and 248/8 bytes. See local `Build/Construction2/` files `probe.log`,
+  `batches.csv`, `verify.txt`, `matched.txt`, `construct.txt` and `macros.txt`.
+- `Win64-Debug-DurinEditor` passed all ten targets in `tests.log`:
+  `CoreObjectTests`, `CoreObjectReplacementTests`, `CoreTransactionContractTests`,
+  `CorePropertyValueSnapshotTests`, `PackageLinkerContractTests`,
+  `PackagePersistenceTests`, `EditorPropertyTests`, `EditorHostToolTests`,
+  `SandboxGameplayTests` and `RoadGraphContractTests`. The build recompiled
+  both probe host sources. Test discovery and both executables excluded
+  the temporary cases. New tests cover generated child flags and identity,
+  literal package suffixes, function lookup and reflected root layout.
+  Existing coverage passed for deferred names, CDOs, default subobjects,
+  rename, reparenting, export admission and over-aligned virtual deletion.

@@ -33,6 +33,10 @@ namespace
 			EXPECT_EQ(GetOuter(), Initializer.Outer);
 			EXPECT_EQ(GetFName(), Initializer.Name);
 			EXPECT_EQ(GetConstructionPurpose(), Initializer.Purpose);
+			if (Initializer.Purpose == EObjectConstructionPurpose::Generated)
+				EXPECT_TRUE(HasAnyObjectFlags(EObjectFlags::Transient));
+			if (Initializer.Outer && Initializer.Outer->HasAnyObjectFlags(EObjectFlags::Transactional))
+				EXPECT_TRUE(HasAnyObjectFlags(EObjectFlags::Transactional));
 			EXPECT_TRUE(FObjectKey(this).IsNull());
 			EXPECT_FALSE(GDObjectArray.Contains(this));
 			if (Failure == EFailure::RecursiveOverwrite)
@@ -86,6 +90,34 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 	EXPECT_EQ(Object->ObservedName, FName("PostInitObject")); EXPECT_EQ(Object->ObservedOuter, Outer.Get());
 	EXPECT_EQ(ResolveObjectKey(DPostInitProbe::LastKey), Object.Get());
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Object);
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, RootPackageValidationPreservesTheSuppliedName)
+{
+	// Keep the suffix in the plain name even though reparsing its path would split it.
+	const FName Name("/Temp/LiteralSuffix_7", -1);
+	ASSERT_NE(Name, FName(Name.ToString()));
+	auto* Package = NewObject<DPackage>(nullptr, Name, EObjectFlags::Transient);
+	ASSERT_NE(Package, nullptr);
+	EXPECT_EQ(Package->GetFName(), Name);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, Name), Package);
+	MarkAsGarbage(Package);
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, GeneratedChildKeepsConstructorIdentityThroughRegistration)
+{
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+	Outer->SetFlags(EObjectFlags::Transactional);
+	const FName Name("GeneratedChild", 7);
+	auto* Child = NewObject<DPostInitProbe>(Outer.Get(), Name, EObjectFlags::NoFlags, EObjectConstructionPurpose::Generated);
+	ASSERT_NE(Child, nullptr);
+	EXPECT_EQ(Child->ObservedName, Name);
+	EXPECT_EQ(Child->ObservedOuter, Outer.Get());
+	EXPECT_EQ(Child->GetConstructionPurpose(), EObjectConstructionPurpose::Generated);
+	EXPECT_TRUE(Child->HasAnyObjectFlags(EObjectFlags::Transactional));
+	EXPECT_TRUE(Child->HasAnyObjectFlags(EObjectFlags::Transient));
+	EXPECT_FALSE(Child->IsTemplateObject());
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Outer.Get(), Name), Child);
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, OverwriteReservesNameDuringNativeConstruction)
@@ -170,6 +202,18 @@ TEST(FCoreDObjectReflectionRegressionTests, FieldClassNameRegistryRetainsRegistr
 	ASSERT_TRUE(Types.contains("StringProperty"));
 	EXPECT_EQ(Types.at("NumericProperty"), Numeric);
 	EXPECT_EQ(Types.at("StringProperty"), String);
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, GeneratedClassesKeepTheIntrinsicObjectRootAndNativeLayout)
+{
+	auto* Root = DObject::StaticClass();
+	EXPECT_EQ(Root->GetSuperClass(), nullptr);
+	EXPECT_EQ(Root->GetStructureSize(), sizeof(DObject));
+	EXPECT_EQ(Root->GetMinAlignment(), alignof(DObject));
+	auto* Derived = DLargePropertyTarget::StaticClass();
+	EXPECT_EQ(Derived->GetSuperClass(), Root);
+	EXPECT_EQ(Derived->GetStructureSize(), sizeof(DLargePropertyTarget));
+	EXPECT_EQ(Derived->GetMinAlignment(), alignof(DLargePropertyTarget));
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddressNativeMembersAndRetainReferences)

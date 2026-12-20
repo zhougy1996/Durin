@@ -85,7 +85,7 @@ namespace Durin
 		}
 	}
 
-	auto DFunction::RegisterMetadata() -> void { AddObject(GetFName()); }
+	auto DFunction::RegisterMetadata() -> void { AddObject(); }
 
 	auto DFunction::GetOuterDClass() const -> DClass* { return static_cast<DClass*>(GetOuter()); }
 

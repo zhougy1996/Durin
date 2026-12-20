@@ -236,11 +236,7 @@ namespace Durin
 	private:
 		COREDOBJECT_API static auto GetPrivateStaticClass() -> DClass*;
 
-		/**
-		 * Add a newly created object to the object array
-		 * The name of the object is set here
-		 */
-		COREDOBJECT_API auto AddObject(FName InName, std::optional<uint32> ReusedSlot = {}) -> void;
+		auto AddObject(std::optional<uint32> ReusedSlot = {}) -> void;
 
 		FName NamePrivate;
 
