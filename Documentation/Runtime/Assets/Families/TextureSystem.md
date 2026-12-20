@@ -424,7 +424,11 @@ selects FromTextureAsset so these settings survive package reload and Cook.
 
 During a rebuild the previous resource retains its sampler until replacement.
 Successful 2D and cube uploads collect their effective material users
-for the normal [Uniform update](../../Rendering/Materials/MaterialSystem.md).
+for the normal [Uniform update](../../Rendering/Materials/MaterialSystem.md#renderer-boundary).
+Replacing a resource or sampler on the same asset invalidates evaluated
+bindings in render command order. It leaves the material program installed.
+When package reload replaces the asset object, material owners refresh
+their dependencies and parameter bindings before ending the old borrow.
 Direct updates finish discovery at the end of the call. Compilation queues
 the replacement before the request callback, then refreshes each affected
 material once per batch before notifying asset listeners. A callback may

@@ -87,7 +87,7 @@ namespace Durin
 			EMaterialShaderReloadScope::None, std::memory_order_acq_rel);
 		if (Scope == EMaterialShaderReloadScope::Changed)
 		{
-			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
+			FMaterialUpdateContext Updates;
 			FObjectCacheContext Cache(Updates);
 			for (auto& Weak : MaterialReload::TakeAffected())
 				if (auto Resource = Weak.lock())
@@ -96,7 +96,7 @@ namespace Durin
 		}
 		else if (Scope == EMaterialShaderReloadScope::All)
 		{
-			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
+			FMaterialUpdateContext Updates;
 			FObjectCacheContext Cache(Updates);
 			ClearMaterialShaderMapLayouts();
 			MaterialReload::TakeAffected();

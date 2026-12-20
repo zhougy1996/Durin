@@ -1897,30 +1897,33 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetRenderingThreadProperties(), false);
 				Deleted->SetMaterial_RenderThread(Resource, {});
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
-			const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
+				const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
 				Deleted = nullptr;
 				auto* Cache = &Pending->GetUniformExpressionCache();
 				uint32 Refreshes = 0;
 				auto Drain = [&] {
-					FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Target) {
+					FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, FUniformExpressionCache& Target) {
 						EXPECT_NE(&Target, DeletedCache);
 						if (&Target != Cache) return;
 						++Refreshes;
-						Target.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap());
+						Target.UpdateUniformBuffer(Commands, Map);
 						if (Refreshes == 1) Pending->InvalidateUniformExpressionCache_RenderThread();
 					});
 				};
 				Drain();
 				EXPECT_EQ(Refreshes, 0u);
+				// Installation alone must restore demand after the mapless drain.
 				Pending->SetMaterial_RenderThread(Resource, {});
-				Pending->InvalidateUniformExpressionCache_RenderThread();
 				Drain();
 				ASSERT_EQ(Refreshes, 1u);
 				const auto First = Cache->GetRetainedUniformRange();
 				ASSERT_TRUE(First.Buffer);
+				EXPECT_FALSE(Cache->IsUpToDate(Resource->GetRenderingThreadShaderMap().get()));
+				EXPECT_EQ(Cache->Representation.GetRecordId(), 0u);
 				Drain();
 				Drain();
 				EXPECT_EQ(Refreshes, 2u);
+				EXPECT_TRUE(Cache->IsUpToDate(Resource->GetRenderingThreadShaderMap().get()));
 				EXPECT_EQ(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
 
 				// Program installation while the CPU snapshot is invalid still
@@ -1939,10 +1942,13 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					}, Tasks::Prerequisites(Gate));
 				EXPECT_FALSE(Reader.IsCompleted());
 				Gate.Trigger();
-				Pending->InvalidateUniformExpressionCache_RenderThread(true);
+				Pending->ReleaseResource();
 				EXPECT_TRUE(Reader.IsCompleted());
-				Pending->InvalidateUniformExpressionCache_RenderThread();
+				EXPECT_FALSE(Cache->GetRetainedUniformRange().Buffer);
+				EXPECT_TRUE(First.ResourceOwner);
+				ASSERT_TRUE(Pending->EvaluateUniformExpressions_RenderThread());
 				Drain();
+				EXPECT_TRUE(Pending->IsInitialized());
 				EXPECT_EQ(Refreshes, 4u);
 				EXPECT_NE(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
 				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
@@ -2531,7 +2537,7 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			LateProxy->ReleaseResource();
 			Resource->SetRenderingThreadShaderMap(nullptr, {}, false);
 			EXPECT_FALSE(LateProxy->EvaluateUniformExpressions_RenderThread());
-			FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [](const FMaterial&, FUniformExpressionCache&) {});
+			FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [](const auto&, FUniformExpressionCache&) {});
 			EXPECT_FALSE(LateProxy->IsInitialized());
 		});
 		A.Reset();
@@ -2739,6 +2745,8 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red));
 		EXPECT_EQ(Material->GetGameThreadShaderMap(), Program);
 
+		// The published layout must survive CPU invalidation until the new program arrives.
+		Proxy->InvalidateUniformExpressionCache_GameThread();
 		auto* Gain = NewObject<DMaterialExpressionScalarParameter>(Material.Get());
 		Gain->Id = FGuid::NewGuid();
 		Gain->Metadata = {.Id = FGuid::NewGuid(), .Name = "Gain"};

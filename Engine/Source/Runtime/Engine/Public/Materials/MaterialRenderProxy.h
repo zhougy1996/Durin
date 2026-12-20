@@ -66,7 +66,7 @@ namespace Durin
 		ENGINE_API auto ReleaseRHI() -> void override;
 		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
 		ENGINE_API static void UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
-			const std::function<void(const FMaterial&, FUniformExpressionCache&)>& Publish);
+			const std::function<void(const std::shared_ptr<const FMaterialShaderMap>&, FUniformExpressionCache&)>& Publish);
 		auto GetFriendlyName() const -> std::string override { return "MaterialRenderProxy"; }
 
 		ENGINE_API auto AddRef() const -> uint32;
@@ -79,8 +79,8 @@ namespace Durin
 		ENGINE_API auto SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void;
-		ENGINE_API auto InvalidateUniformExpressionCache_GameThread(bool RecreateUniformBuffer = false) -> void;
-		ENGINE_API auto InvalidateUniformExpressionCache_RenderThread(bool RecreateUniformBuffer = false) -> void;
+		ENGINE_API auto InvalidateUniformExpressionCache_GameThread() -> void;
+		ENGINE_API auto InvalidateUniformExpressionCache_RenderThread() -> void;
 
 		// RenderThread only. Identifies a published opaque material with stable vertex positions. Never resolves a dirty material.
 		ENGINE_API auto HasStableOpaqueDepth_RenderThread() -> bool;
@@ -99,17 +99,18 @@ namespace Durin
 		friend class FMaterialUpdateContext;
 		friend class DMaterialInterface;
 		friend class FViewportClient;
-		auto InstallMaterial(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
+		template<class F> void ReplaceParameters(FMaterialInstanceParameterSet Parameters, F&& Notify);
 		auto UpdateParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void;
 		auto UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
-		template<class F> void ChangeParameters(bool PreserveOcclusion, F&& Write);
-		void InvalidateUniforms(bool RecreateUniformBuffer);
+		template<class F> bool ChangeParameters(bool PreserveOcclusion, F&& Write);
+		auto EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool;
 		void CancelCacheUniformExpressions();
 		void ReleaseOwner();
 		bool bOwnerReleased = false;
 		~FMaterialRenderProxy() override = default;
 		void RequestUniformExpressions() const;
 		void Retire_RenderThread();
+		// Demand survives draining a request without a map. Installation queues it again.
 		mutable bool bUniformsRequested = false;
 
 		// Only attached scenes and persistent viewport slots request shader work.
@@ -122,8 +123,7 @@ namespace Durin
 		FMaterialInstanceParameterSet ParameterValues;
 		auto RecordUpdate_RenderThread() -> void;
 		auto InvalidateStaticDrawLists_RenderThread() -> void;
-		auto InvalidateOcclusionHistory_RenderThread() -> void;
-		auto CanPreserveOcclusionForParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) const -> bool;
+		void NotifyScenes_RenderThread(bool RetireDraws);
 		std::unordered_map<FSceneInterface*, uint32> SceneReferences;
 
 		const std::optional<ERHIFeatureLevel> FeatureLevel;

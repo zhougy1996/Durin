@@ -2,12 +2,12 @@
 #include "RenderingThread.h"
 #include "Client/ViewportClient.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
-#include "Shader/ShaderData.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "RHITextureReference.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
@@ -125,6 +125,29 @@ TEST(FMaterialRenderProxyTests, DefaultProxyFollowsQualityWithoutRetargetingPinn
 	EXPECT_EQ(Material->GetRenderProxy(), Default);
 	EXPECT_EQ(CaptureMaterialProxy(Default).ShaderMap, Initial);
 	Preview.SetPostProcessMaterial(nullptr);
+	MarkAsGarbage(Material);
+}
+
+TEST(FMaterialRenderProxyTests, StructuralPublicationLeavesInactiveBackendResourcesAlone)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Material = MakeExpandedMaterial(nullptr, "BackendIsolation");
+	ASSERT_TRUE(Material);
+	auto Proxy = Material->GetRenderProxy();
+	ASSERT_TRUE(Proxy);
+	const auto Inactive = FMaterialProxyTestAccess::AddInactiveResource(*Material);
+	EnqueueRenderCommand("SeedInactiveBackend", [Inactive](FRHICommandListImmediate&) {
+		Inactive->SetRenderingThreadShaderMap(nullptr, {}, true);
+	});
+	{
+		FMaterialUpdateContext Updates;
+		Updates.AddMaterialInterface(Material);
+	}
+	EnqueueRenderCommand("CheckInactiveBackend", [Inactive](FRHICommandListImmediate&) {
+		EXPECT_TRUE(Inactive->IsCompiling_RenderThread());
+	});
+	EXPECT_TRUE(CaptureMaterialProxy(Proxy).bHasMaterial);
 	MarkAsGarbage(Material);
 }
 
@@ -327,6 +350,10 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsPreserveValuesAfterLayoutReplacemen
 			if (Publisher) EXPECT_EQ(&Published, Publisher);
 			Publisher = &Published;
 			const auto& Actual = Published.Representation;
+			const auto Record = Actual.GetRecordId();
+			Proxy->UpdateParameter_RenderThread(3, Layer.Parameters[3].Value);
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			EXPECT_EQ(Actual.GetRecordId(), Record);
 			EXPECT_EQ(&Actual.GetLayout(), &Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel())->GetRenderingThreadShaderMap()->CompilationOutput.UniformExpressionSet.Layout);
 			float Amount;
 			std::memcpy(&Amount, Actual.GetUniformPayload().data() + Layout.Layout.Fields[0].Offset, sizeof(Amount));
@@ -407,33 +434,81 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 		WaitForRenderingThread();
 		return Result;
 	};
+	// A different resource with identical state keeps the recorded draw and evaluated values.
+	const auto Original = CaptureMaterialProxy(A);
+	ASSERT_TRUE(Original.bHasMaterial);
+	const auto CompatibleRevision = Revision();
+	const auto CompatibleOcclusion = OcclusionRevision;
+	auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+	EnqueueRenderCommand("SwitchEquivalentMaterial", [A, Resource](FRHICommandListImmediate&) {
+		const auto* Current = A->GetMaterialNoFallback(A->GetFeatureLevel());
+		ASSERT_TRUE(Current);
+		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
+		FMaterialProxyTestAccess::RepublishMaterial(*A, Resource);
+		EXPECT_EQ(A->GetMaterialNoFallback(A->GetFeatureLevel()), Resource.get());
+	});
+	EXPECT_EQ(Revision(), CompatibleRevision);
+	EXPECT_EQ(OcclusionRevision, CompatibleOcclusion);
+	EXPECT_EQ(CaptureMaterialProxy(A).Representation.GetRecordId(), Original.Representation.GetRecordId());
+	EnqueueRenderCommand("ClearInstalledMapInPlace", [A, Resource](FRHICommandListImmediate&) {
+		Resource->SetRenderingThreadShaderMap(nullptr, Resource->GetRenderingThreadProperties(), true);
+		FMaterialProxyTestAccess::RepublishMaterial(*A, Resource);
+		EXPECT_FALSE(A->HasStableOpaqueDepth_RenderThread());
+	});
+	EXPECT_EQ(Revision(), CompatibleRevision + 1);
+	EXPECT_EQ(OcclusionRevision, CompatibleOcclusion + 1);
+	EXPECT_FALSE(CaptureMaterialProxy(A).bHasMaterial);
+	// Restore a compatible resource with different values on the child. The
+	// batch below must merge its history invalidation with the parent retirement.
+	auto ChildState = Testing::CaptureMaterialTestState(*Parent);
+	const auto Metallic = std::ranges::find(ChildState.Parameters, FMaterialFieldKey(std::string_view("Metallic")), &Testing::FMaterialTestParameter::Id);
+	ASSERT_NE(Metallic, ChildState.Parameters.end());
+	const float ExpectedMetallic = Metallic->Value.GetScalar();
+	Metallic->Value = FMaterialParameterValue::MakeScalar(0.875f);
+	Testing::QueueMaterialTestState(*B, std::move(ChildState));
+	EXPECT_FLOAT_EQ(GetMaterialBinding(CaptureMaterialProxy(B).Representation).Metallic, 0.875f);
 	const auto Before = Revision();
 	const auto OcclusionBefore = OcclusionRevision;
 	const auto ChildRevision = Child->GetRenderChangeCount();
 	{
-		FMaterialUpdateContext Updates(0);
-		Updates.AddMaterialInstance(Child);
-		Updates.AddMaterial(Parent);
+		FMaterialUpdateContext Updates;
 		Updates.AddMaterialInterface(Child);
-		EXPECT_EQ(Updates.GetUpdatedMaterials().size(), 2u);
-		EXPECT_TRUE(Updates.GetUpdatedMaterials().contains(Parent));
+		Updates.AddMaterialInterface(Parent);
+		Updates.AddMaterialInterface(Child);
 		EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision);
+		EXPECT_TRUE(First->HasSceneProxy());
+		EXPECT_TRUE(Second->HasSceneProxy());
 	}
 	EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision + 1);
 	EXPECT_EQ(Revision(), Before + 1);
 	EXPECT_EQ(OcclusionRevision, OcclusionBefore + 1);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(CaptureMaterialProxy(B).Representation).Metallic, ExpectedMetallic);
 	EXPECT_TRUE(CaptureMaterialProxy(A).bHasMaterial);
-	const auto Backend = GetRuntimeShaderTarget().Backend;
-	{
-		FMaterialUpdateContext Inactive(FMaterialUpdateContext::EOptions::Default,
-			Backend == EShaderRuntimeBackend::Vulkan ? ERHIBackend::Metal : ERHIBackend::Vulkan);
-		Inactive.AddMaterial(Parent);
-		EXPECT_TRUE(First->HasSceneProxy());
-	}
-	EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision + 1);
 	ASSERT_TRUE(Child->SetScalarParameterValue("Metallic", 0.375f));
 	EXPECT_FLOAT_EQ(GetMaterialBinding(CaptureMaterialProxy(B).Representation).Metallic, 0.375f);
 	EXPECT_EQ(Revision(), Before + 1);
+	// An identical Set or missing Clear must not turn a numeric edit into a full rebind.
+	EnqueueRenderCommand("ValidateChildDepth", [B](FRHICommandListImmediate&) {
+		EXPECT_TRUE(B->HasStableOpaqueDepth_RenderThread());
+	});
+	const auto StableRevision = Revision();
+	const auto StableOcclusion = OcclusionRevision;
+	const std::array Mixed{
+		FMaterialDynamicParameterUpdate::ClearByInfo({.Name = "Missing"}),
+		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Metallic"}, FMaterialParameterValue::MakeScalar(0.375f)),
+		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Roughness"}, FMaterialParameterValue::MakeScalar(0.625f))};
+	ASSERT_TRUE(Child->ApplyDynamicParameterUpdates(Mixed));
+	const auto Overridden = CaptureMaterialProxy(B);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(Overridden.Representation).Roughness, 0.625f);
+	EXPECT_EQ(Revision(), StableRevision);
+	EXPECT_EQ(OcclusionRevision, StableOcclusion);
+	ASSERT_TRUE(Parent->SetScalarParameterValue("Metallic", 0.8125f));
+	EXPECT_EQ(CaptureMaterialProxy(B).Representation.GetRecordId(), Overridden.Representation.GetRecordId());
+	ASSERT_TRUE(Child->ClearParameterValueByInfo({.Name = "Metallic"}));
+	const auto Inherited = CaptureMaterialProxy(B);
+	EXPECT_EQ(Inherited.ShaderMap, Overridden.ShaderMap);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(Inherited.Representation).Metallic, 0.8125f);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(Inherited.Representation).Roughness, 0.625f);
 	// The production edit path must include both configured proxies in one update.
 	auto Properties = Parent->GetStaticProperties();
 	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
@@ -441,34 +516,26 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	EXPECT_EQ(Revision(), Before + 2);
 	EXPECT_EQ(CaptureMaterialProxy(A).DepthWritePolicy, Properties.DepthWritePolicy);
 	EXPECT_EQ(CaptureMaterialProxy(B).DepthWritePolicy, Properties.DepthWritePolicy);
-	{
-		FMaterialUpdateContext Updates;
-		EXPECT_FALSE(First->HasSceneProxy());
-		Updates.AddMaterial(Parent);
-	}
-	EXPECT_TRUE(First->HasSceneProxy());
-	EXPECT_TRUE(Second->HasSceneProxy());
-	{
-		FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::ReregisterComponents);
-		EXPECT_FALSE(First->IsRegistered());
-		Updates.AddMaterialInterface(Parent);
-	}
-	EXPECT_TRUE(First->IsRegistered());
-	EXPECT_TRUE(Second->IsRegistered());
 	Second->UnregisterComponent();
 	const auto Detached = Revision();
+	const auto Previous = Child->GetRenderChangeCount();
 	{
-		FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipUpdateStaticDrawLists);
-		Updates.AddMaterialInstance(Child);
-		const auto Previous = Child->GetRenderChangeCount();
+		FMaterialUpdateContext Updates;
+		Updates.AddMaterialInterface(Child);
 		{
-			FMaterialUpdateContext Inner(0);
-			Inner.AddMaterialInstance(Child);
+			FMaterialUpdateContext Inner;
+			Inner.AddMaterialInterface(Child);
 		}
 		EXPECT_EQ(Child->GetRenderChangeCount(), Previous + 1);
-		EXPECT_EQ(Updates.GetUpdatedMaterials().size(), 1u);
 	}
+	EXPECT_EQ(Child->GetRenderChangeCount(), Previous + 2);
 	EXPECT_EQ(Revision(), Detached);
+	Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	Properties.BlendMode = EMaterialBlendMode::Masked;
+	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
+	EXPECT_EQ(Revision(), Detached + 1);
+	EXPECT_FALSE(CaptureMaterialProxy(A).bHasMaterial);
+	EXPECT_FALSE(CaptureMaterialProxy(B).bHasMaterial);
 	First->UnregisterComponent();
 	A = nullptr;
 	B = nullptr;
@@ -521,6 +588,57 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	Proxy = nullptr;
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Parent);
+}
+
+TEST(FMaterialRenderProxyTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayout)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Base = NewObject<DMaterial>();
+	auto* Low = NewObject<DMaterialExpressionScalarParameter>(Base);
+	auto* High = NewObject<DMaterialExpressionScalarParameter>(Base);
+	auto* Switch = NewObject<DMaterialExpressionFeatureLevelSwitch>(Base);
+	Low->Id = FGuid::NewGuid();
+	Low->Metadata = {.Id = FGuid::NewGuid(), .Name = "Mobile"};
+	Low->DefaultValue = 0.25f;
+	High->Id = FGuid::NewGuid();
+	High->Metadata = {.Id = FGuid::NewGuid(), .Name = "Desktop"};
+	High->DefaultValue = 0.5f;
+	Switch->Id = FGuid::NewGuid();
+	Switch->DefaultValue.Connection = {Low};
+	Switch->SM5 = {High};
+	Switch->SM6 = {High};
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Switch};
+	ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{Low, High, Switch}, Outputs));
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
+	Base->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialShaderPrecompileMode::Synchronous);
+	auto* Child = DMaterialInstanceDynamic::Create(Base);
+	ASSERT_TRUE(Child);
+	const auto Mobile = Child->GetRenderProxy(ERHIFeatureLevel::ES3_1);
+	const auto Desktop = Child->GetRenderProxy(ERHIFeatureLevel::SM5);
+	const auto Initial = CaptureMaterialProxy(Desktop);
+	ASSERT_TRUE(Initial.bHasMaterial);
+	ASSERT_TRUE(Child->SetScalarParameterValue("Mobile", 0.75f));
+	EXPECT_EQ(CaptureMaterialProxy(Desktop).Representation.GetRecordId(), Initial.Representation.GetRecordId());
+	const auto Check = [](const FMaterialProxySnapshot& Snapshot, FName Name, float Expected) {
+		ASSERT_TRUE(Snapshot.ShaderMap);
+		const auto Field = Snapshot.ShaderMap->FindParameterField({.Name = Name});
+		ASSERT_TRUE(Field);
+		float Value;
+		std::memcpy(&Value, Snapshot.Representation.GetUniformPayload().data()
+			+ Snapshot.Representation.GetLayout().Fields[*Field].Offset, sizeof(Value));
+		EXPECT_FLOAT_EQ(Value, Expected);
+	};
+	Check(CaptureMaterialProxy(Mobile), "Mobile", 0.75f);
+	const std::array Batch{
+		FMaterialDynamicParameterUpdate::ClearByInfo({.Name = "Mobile"}),
+		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Desktop"}, FMaterialParameterValue::MakeScalar(0.875f))};
+	ASSERT_TRUE(Child->ApplyDynamicParameterUpdates(Batch));
+	Check(CaptureMaterialProxy(Mobile), "Mobile", 0.25f);
+	Check(CaptureMaterialProxy(Desktop), "Desktop", 0.875f);
+	MarkAsGarbage(Child);
+	MarkAsGarbage(Base);
 }
 
 TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)

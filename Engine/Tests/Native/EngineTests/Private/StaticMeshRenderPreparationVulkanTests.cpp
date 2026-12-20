@@ -3979,8 +3979,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 				FResolvedStaticMeshView::FMaterialUniform PassMaterial;
 				auto* Cache = &Proxy->GetUniformExpressionCache();
-				FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Target) {
-					if (&Target == Cache) Target.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap());
+				FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, FUniformExpressionCache& Target) {
+					if (&Target == Cache) Target.UpdateUniformBuffer(Commands, Map);
 				});
 				ASSERT_TRUE(Cache->IsUpToDate(BindingDraw.Command->Material->GetRenderingThreadShaderMap().get()));
 					PassMaterial.Uniform = Cache->GetRetainedUniformRange();

@@ -7,6 +7,7 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
 #endif
+#include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
@@ -62,7 +63,7 @@ namespace Durin
 		CacheInfo.bRetainedHit = false;
 		ClearAcceptedProgram();
 		if (!bForCooking)
-			GetMaterialInterface()->MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
+			GetMaterialInterface()->UpdateMaterialStructure(Context);
 	}
 
 	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface* Owner,
@@ -111,9 +112,7 @@ namespace Durin
 			if (!AcceptedExpressionSources || AcceptedExpressionSources->empty()) AcceptedExpressionSources = Sources;
 		}
 #endif
-		Owner->MarkRenderDataDirty(
-			EMaterialRenderDirtyFlags::ShaderMap
-				| EMaterialRenderDirtyFlags::PipelineState, false, Context);
+		Owner->UpdateMaterialStructure(Context);
 		return true;
 	}
 
@@ -154,7 +153,8 @@ namespace Durin
 			Resource->ClearAcceptedProgram();
 			MaterialReload::Forget(*Resource);
 		}
-		PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
+		if (Context && Context->MaterialUpdates) Context->MaterialUpdates->AddMaterialInterface(this);
+		else InstallMaterialResources();
 		RescheduleMaterialEdit(Context);
 #endif
 	}

@@ -98,6 +98,9 @@ namespace Durin
 			for (const auto& Field : Fields) Visitor(Field.FieldIndex, Field.Value);
 		}
 	private:
+		friend class FMaterialRenderProxy;
+		auto FindField(uint32 FieldIndex) const -> std::vector<FEntry>::const_iterator;
+		void StoreField(std::vector<FEntry>::const_iterator Position, uint32 FieldIndex, FMaterialParameterValue Stored);
 		std::vector<FEntry> Fields;
 	};
 

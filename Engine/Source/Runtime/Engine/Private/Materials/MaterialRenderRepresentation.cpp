@@ -5,6 +5,7 @@
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialParameterValues.h"
 #include "Materials/MaterialShaderMap.h"
+#include "MaterialParameterValidation.h"
 
 namespace Durin
 {
@@ -48,24 +49,10 @@ namespace Durin
 					? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
 			return true;
 		}
-		FVector4 Vector(0);
-		EMaterialRenderValueType Type = EMaterialRenderValueType::Scalar;
-		uint32 Components = 1;
-		switch (Value.GetType()) {
-		case EMaterialParameterType::Scalar: Vector.x = Value.GetScalar(); break;
-		case EMaterialParameterType::Vector2: Type = EMaterialRenderValueType::Vector2; Components = 2; Vector = FVector4(Value.GetVector2(), 0, 0); break;
-		case EMaterialParameterType::Vector: Type = EMaterialRenderValueType::Vector3; Components = 3; Vector = FVector4(Value.GetVector(), 0); break;
-		case EMaterialParameterType::Vector4: Type = EMaterialRenderValueType::Vector4; Components = 4; Vector = Value.GetVector4(); break;
-		default: return false;
-		}
-		if (Field.Storage != EMaterialRenderFieldStorage::Uniform || Field.Type != Type) return false;
-		if (Field.Offset > UniformPayload.size() || Components * sizeof(float) > UniformPayload.size() - Field.Offset) return false;
-		for (uint32 Index = 0; Index < Components; ++Index)
-		{
-			const float Component = static_cast<float>(Vector[Index]);
-			if (!std::isfinite(Component)) return false;
-			std::memcpy(UniformPayload.data() + Field.Offset + Index * sizeof(float), &Component, sizeof(Component));
-		}
+		std::array<float, 4> Packed;
+		const auto Bytes = Private::PackMaterialUniform(Field, Value, Packed) * sizeof(float);
+		if (!Bytes || Field.Offset > UniformPayload.size() || Bytes > UniformPayload.size() - Field.Offset) return false;
+		std::memcpy(UniformPayload.data() + Field.Offset, Packed.data(), Bytes);
 		return true;
 	}
 

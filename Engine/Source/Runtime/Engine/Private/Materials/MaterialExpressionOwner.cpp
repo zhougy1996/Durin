@@ -4,6 +4,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -240,7 +241,8 @@ namespace Durin
 		StaticProperties = Configuration.Properties;
 		if (bConfigurationChanged) PublishedConfiguration = Configuration;
 		std::tie(EditorX, EditorY) = RootPosition;
-		FObjectCacheContext Context;
+		FMaterialUpdateContext Updates;
+		FObjectCacheContext Context(Updates);
 		ObservedExpressionCode = Code;
 		auto Advance = [](uint64& Revision) { Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; };
 		ParameterSchema = std::move(Schema);
@@ -252,9 +254,8 @@ namespace Durin
 			ScheduleMaterialEdit(&Context);
 		}
 		MarkPackageDirty();
-		auto DirtyFlags = bShaderChanged ? EMaterialRenderDirtyFlags::ShaderMap : EMaterialRenderDirtyFlags::DynamicParameters;
-		if (bConfigurationChanged) DirtyFlags |= EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState;
-		MarkRenderDataDirty(DirtyFlags, true, &Context);
+		if (bShaderChanged || bConfigurationChanged) Updates.CommitEdit(Context, *this, true);
+		else RebindMaterialParameters(Context);
 		GraphChanges.Publish(*this);
 		OnObjectPropertyChanged().Broadcast(*this, {});
 		return Result;

@@ -185,7 +185,7 @@ namespace Durin
 			{
 				// Refresh inheriting proxies after every owning parent has invalidated its program.
 				if (Material->ResolveShaderResourceOwner() != Material)
-					Material->PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
+					Material->InstallMaterialResources();
 				Material->ParameterChanges.Broadcast();
 			}
 #endif
@@ -731,7 +731,7 @@ namespace Durin
 				Resource->Outcome = EMaterialCompileState::Failed;
 				Resource->Diagnostics = {{.Message = Error.error()}};
 			}
-			Owner->MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, &Context);
+			Owner->UpdateMaterialStructure(&Context);
 			Notifications.emplace_back(Owner);
 		}
 		Context.EndDiscovery();
@@ -754,9 +754,7 @@ namespace Durin
 		const FName Name = Event.MemberProperty->NamePrivate;
 		if (Name == FName("StaticProperties"))
 		{
-			MarkRenderDataDirty(
-				EMaterialRenderDirtyFlags::ShaderMap
-				| EMaterialRenderDirtyFlags::PipelineState, false, &Context);
+			UpdateMaterialStructure(&Context);
 		}
 	}
 
@@ -809,11 +807,55 @@ namespace Durin
 		return Values;
 	}
 
-	auto DMaterialInterface::PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) -> void
+	void DMaterialInterface::InstallMaterialResources() const
 	{
 		CheckMaterialQueryThread();
-		if (!bAcceptingMaterialProxyPublications) return;
-		PublishCompilationResources(Flags, ChangedParameters);
+		FMaterialUpdateContext Updates;
+		CollectMaterialResources(Updates);
+		Updates.Submit();
+	}
+
+	void DMaterialInterface::InitializeProxy(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key) const
+	{
+		// An entry may first become visible after offline preparation or a quality switch.
+		FMaterialUpdateContext Updates;
+		Updates.AddProxy(*this, *Entry.Proxy, FindMaterialResource(Key));
+		Updates.Submit();
+		Entry.Published = Key;
+	}
+
+	template<class F> void DMaterialInterface::VisitRenderProxies(F&& Visit) const
+	{
+		if (RenderProxies.empty() || !bAcceptingMaterialProxyPublications) return;
+		const auto Active = GetRenderingConfiguration();
+		for (auto& [Pinned, Entry] : RenderProxies)
+		{
+			const auto Key = Pinned.value_or(Active);
+			if (!IsRenderingThreadRunning() || Key.Backend != Active.Backend)
+			{
+				Entry.Published.reset();
+				continue;
+			}
+			Visit(Entry, Key);
+		}
+	}
+
+	void DMaterialInterface::CollectRenderProxies(FMaterialUpdateContext& Updates) const
+	{
+		VisitRenderProxies([&](FRenderProxyEntry& Entry, const auto& Key) {
+			Updates.AddProxy(*this, *Entry.Proxy, FindMaterialResource(Key));
+			Entry.Published = Key;
+		});
+	}
+
+	template<class F> void DMaterialInterface::UpdatePublishedParameters(F&& Write) const
+	{
+		VisitRenderProxies([&](FRenderProxyEntry& Entry, const auto& Key) {
+			if (Entry.Published != Key) return InitializeProxy(Entry, Key);
+			// Installation after a missing map builds the latest complete set.
+			if (const auto Resource = FindMaterialResource(Key); Resource && Resource->ShaderMap)
+				Write(*Entry.Proxy, *Resource);
+		});
 	}
 
 	auto DMaterialInterface::RecacheUniformExpressions() const -> void
@@ -829,44 +871,19 @@ namespace Durin
 	auto DMaterialInterface::RefreshReloadedAssetBindings() -> void
 	{
 		Private::RefreshMaterialDependency(*this);
-		PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::DynamicParameters);
+		RebindProxyParameters();
 		ParameterChanges.Broadcast();
 	}
 
-	auto DMaterialInterface::SubmitMaterialProxyUpdates(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key,
-		EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters, FMaterialUpdateContext* Updates) const -> void
+	void DMaterialInterface::RebindProxyParameters() const
 	{
-		auto& Proxy = *Entry.Proxy;
-		const auto Resource = FindMaterialResource(Key);
-		const bool Initialize = Entry.Published != Key;
-		Entry.Published = Key;
-		if (Updates)
-		{
-			Updates->AddProxy(*this, Proxy, Resource);
-			return;
-		}
-		const bool Structural = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
-			| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState);
-		// First access or a quality switch can follow compilation without render admission.
-		if (Initialize && !Structural && Resource) Resource->PublishShaderMap();
-		if (Initialize || Structural || !Resource || !Resource->ShaderMap)
-		{
-			Proxy.SetMaterial_GameThread(Resource, Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
-			return;
-		}
-		if (!EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)) return;
-		if (ChangedParameters.empty())
-		{
-			Proxy.UpdateParameters_GameThread(BuildMaterialRenderParameters(*Resource));
-			return;
-		}
-		for (const auto& Info : ChangedParameters)
-		{
-			const auto Field = Resource->ShaderMap->FindParameterField(Info);
-			FResolvedMaterialParameter Parameter;
-			if (Field && ResolveParameterValueByInfo(Info, Parameter))
-				Proxy.UpdateParameter_GameThread(*Field, Parameter.Value);
-		}
+		// A changed declaration or reloaded asset can invalidate an accepted program.
+		for (const auto& Resource : CompilationState.Resources)
+			if (Resource->ShaderMap && !Resource->ShaderMap->HasCompatibleParameters(*this))
+				return InstallMaterialResources();
+		UpdatePublishedParameters([&](FMaterialRenderProxy& Proxy, const FMaterialResource& Resource) {
+			Proxy.UpdateParameters_GameThread(BuildMaterialRenderParameters(Resource));
+		});
 	}
 
 	auto DMaterialInterface::NotifyParameterChanges() -> void
@@ -886,56 +903,68 @@ namespace Durin
 				Owner->ParameterChanges.Broadcast();
 	}
 
-	auto DMaterialInterface::MarkRenderDataDirty(EMaterialRenderDirtyFlags DirtyFlags,
-		bool bNotifyParameterChanges, FObjectCacheContext* Context, std::span<const FMaterialParameterInfo> ChangedParameters) -> void
+	void DMaterialInterface::UpdateMaterialStructure(FObjectCacheContext* Context)
 	{
-		if (DirtyFlags == EMaterialRenderDirtyFlags::None) return;
-		const bool Structural = EnumHasAnyFlags(DirtyFlags,
-			EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState | EMaterialRenderDirtyFlags::ParentChain);
-		if (Structural)
+		if (Context && Context->MaterialUpdates)
 		{
-			if (Context && Context->MaterialUpdates && !bNotifyParameterChanges)
-			{
-				Context->MaterialUpdates->AddMaterialInterface(this);
-				return;
-			}
-			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
-			Updates.AddMaterialInterface(this);
-			std::optional<FObjectCacheContext> Local;
-			if (!Context) { Local.emplace(); Context = &*Local; }
-			Updates.Update(*Context, bNotifyParameterChanges ? this : nullptr,
-				EnumHasAnyFlags(DirtyFlags, EMaterialRenderDirtyFlags::ParentChain));
+			Context->MaterialUpdates->AddMaterialInterface(this);
 			return;
 		}
-		auto Publish = [DirtyFlags, ChangedParameters, bNotifyParameterChanges](DMaterialInterface& Owner) {
-			if (bNotifyParameterChanges && ChangedParameters.empty())
-				if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
-			++Owner.RenderChangeCount;
-			if (Owner.RenderChangeCount == 0) ++Owner.RenderChangeCount;
-			Owner.PublishMaterialRenderProxyState(DirtyFlags, ChangedParameters);
+		FMaterialUpdateContext Updates;
+		Updates.AddMaterialInterface(this);
+		std::optional<FObjectCacheContext> Local;
+		if (!Context) Context = &Local.emplace();
+		Updates.Update(*Context, nullptr, false);
+	}
+
+	template<class F> void DMaterialInterface::PublishParameterChanges(FObjectCacheContext& Context, F&& Publish)
+	{
+		const auto Dependents = Context.GetMaterialsAffectedByMaterial(this);
+		Publish(*this);
+		for (auto* Owner : Dependents)
+			if (IsValid(Owner) && Owner != this) Publish(*Owner);
+		Context.EndDiscovery();
+		BroadcastParameterChanges(Dependents);
+	}
+
+	void DMaterialInterface::RebindMaterialParameters(FObjectCacheContext& Context)
+	{
+		PublishParameterChanges(Context, [](DMaterialInterface& Owner) {
+			if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
+			if (!++Owner.RenderChangeCount) ++Owner.RenderChangeCount;
+			Owner.RebindProxyParameters();
+		});
+	}
+
+	void DMaterialInterface::UpdateMaterialParameters(std::span<const FMaterialParameterInfo> Changed)
+	{
+		if (Changed.empty()) return;
+		auto Publish = [Changed](DMaterialInterface& Owner) {
+			if (!++Owner.RenderChangeCount) ++Owner.RenderChangeCount;
+			Owner.UpdatePublishedParameters([&](FMaterialRenderProxy& Proxy, const FMaterialResource& Resource) {
+				for (const auto& Info : Changed)
+				{
+					const auto Field = Resource.ShaderMap->FindParameterField(Info);
+					if (!Field) continue;
+					FResolvedMaterialParameter Parameter;
+					if (!Owner.ResolveParameterValueByInfo(Info, Parameter))
+					{
+						Proxy.UpdateParameters_GameThread(Owner.BuildMaterialRenderParameters(Resource));
+						return;
+					}
+					Proxy.UpdateParameter_GameThread(*Field, Parameter.Value);
+				}
+			});
 		};
-		// Dynamic instances cannot be material parents. Their stable proxy is the
-		// complete dependent boundary, so avoid a loaded-object family query for
-		// every gameplay parameter commit.
+		// Dynamic instances cannot be parents. Avoid object discovery on gameplay writes.
 		if (IsDynamicInstance())
 		{
 			Publish(*this);
-			if (bNotifyParameterChanges) ParameterChanges.Broadcast();
+			ParameterChanges.Broadcast();
 			return;
 		}
-		std::optional<FObjectCacheContext> LocalContext;
-		if (!Context) { LocalContext.emplace(); Context = &*LocalContext; }
-		const auto Dependents = Context->GetMaterialsAffectedByMaterial(this);
-		Publish(*this);
-		for (auto* Owner : Dependents)
-		{
-			if (IsValid(Owner) && Owner != this) Publish(*Owner);
-		}
-		if (bNotifyParameterChanges)
-		{
-			Context->EndDiscovery();
-			BroadcastParameterChanges(Dependents);
-		}
+		FObjectCacheContext Context;
+		PublishParameterChanges(Context, Publish);
 	}
 
 	auto GetLoadedDirectMaterialChildren(const DMaterialInterface* Parent) -> std::vector<FObjectKey>

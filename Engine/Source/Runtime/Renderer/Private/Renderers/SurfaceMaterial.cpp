@@ -1,5 +1,4 @@
 #include "Renderers/SurfaceMaterial.h"
-#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Scene.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -30,7 +29,7 @@ namespace Durin::RendererPrivate
 	{
 	}
 
-	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void
+	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map, FUniformExpressionCache& Cache) -> void
 	{
 		const auto Textures = Cache.Representation.GetResources();
 		std::array<FRHIResource*, 2 * MaterialRenderMaxResourceCount> Resources;
@@ -60,7 +59,7 @@ namespace Durin::RendererPrivate
 			Resources[2 * Index] = Texture;
 			Resources[2 * Index + 1] = Binding.Sampler ? Binding.Sampler.GetReference() : GetFallbackSampler_RenderThread();
 		}
-		Cache.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap(), std::span(Resources).first(2 * Textures.size()));
+		Cache.UpdateUniformBuffer(Commands, Map, std::span(Resources).first(2 * Textures.size()));
 	}
 
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
@@ -209,8 +208,8 @@ namespace Durin::RendererPrivate
 
 	void FSurfaceMaterialResources::UpdateDeferredMaterials(FRHICommandListImmediate& Commands)
 	{
-		FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Cache) {
-			Publish(Commands, Material, Cache);
+		FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const std::shared_ptr<const FMaterialShaderMap>& Map, FUniformExpressionCache& Cache) {
+			Publish(Commands, Map, Cache);
 		});
 	}
 

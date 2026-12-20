@@ -188,7 +188,7 @@ namespace Durin
 			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 
 		private:
-			auto Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void;
+			auto Publish(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map, FUniformExpressionCache& Cache) -> void;
 			FDefaultTextureResources& DefaultTextures;
 		};
 

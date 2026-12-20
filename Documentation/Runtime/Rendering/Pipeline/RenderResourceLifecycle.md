@@ -107,6 +107,11 @@ removes storage from its queue under the queue lock, then destroys it outside th
 lock: source destructors may release child resources and reenter cleanup.
 
 Material proxies own `FUniformExpressionCache` and its real `FUniformBuffer`.
+[Material installation](../Materials/MaterialSystem.md#renderer-boundary)
+retires affected scene commands before replacing an incompatible binding.
+Ordinary invalidation waits for recording readers and preserves the binding.
+Layout compatibility is checked against the last published layout even
+after the CPU record has been discarded.
 Standalone material representations own an expression cache too. Scene owns live
 collection buffers. Renderer surface resources own [shared collection defaults](../Materials/MaterialSystem.md#world-scoped-parameter-collections).
 Primitive scene information owns source cache associations and optional unsupported-factory

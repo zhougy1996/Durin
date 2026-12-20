@@ -66,6 +66,15 @@ namespace Durin
 			return 0;
 		}
 
+		static auto AddInactiveResource(DMaterialInterface& Material) -> std::shared_ptr<FMaterialResource>
+		{
+			auto Key = Material.GetRenderingConfiguration();
+			Key.Backend = Key.Backend == ERHIBackend::Vulkan ? ERHIBackend::Metal : ERHIBackend::Vulkan;
+			auto Resource = std::make_shared<FMaterialResource>(Key);
+			Material.CompilationState.Resources.push_back(Resource);
+			return Resource;
+		}
+
 		static auto LocalResourceCount(const DMaterialInterface& Material) -> size_t
 		{
 			return Material.CompilationState.Resources.size();

@@ -115,7 +115,7 @@ namespace Durin
 				if (Target->bForCooking || IsValid(Material))
 				{
 					if (!Target->bForCooking && !Context)
-						Context = &Objects.emplace(Updates.emplace(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations));
+						Context = &Objects.emplace(Updates.emplace());
 					Installed = Target->ApplyCompilationResult(Material, *Compilation, Context);
 				}
 				else

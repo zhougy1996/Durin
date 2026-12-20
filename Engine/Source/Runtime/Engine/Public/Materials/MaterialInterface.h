@@ -199,7 +199,6 @@ namespace Durin
 		auto PublishShaderMap() -> void;
 		static auto DeferredDelete(FMaterial* Material) -> void;
 		friend class DMaterialInterface;
-		friend class FMaterialUpdateContext;
 		FMaterialStaticProperties EffectiveProperties;
 		auto RefreshEffectiveProperties(bool MapChanged) -> void;
 		ENGINE_API auto BeginRequest(DMaterialInterface& Owner) -> void;
@@ -407,16 +406,20 @@ namespace Durin
 			bool bOnlyIfShaderChanged = false, FObjectCacheContext* Context = nullptr) -> void;
 		FMaterialCompilationState CompilationState;
 
-		ENGINE_API auto PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}) -> void;
+		void InstallMaterialResources() const;
+		void UpdateMaterialStructure(FObjectCacheContext* Context = nullptr);
+		void RebindMaterialParameters(FObjectCacheContext& Context);
+		void UpdateMaterialParameters(std::span<const FMaterialParameterInfo> Changed);
 		ENGINE_API auto NotifyParameterChanges() -> void;
-		// Optional parameter notifications run only after every affected owner's
-		// render state has been updated.
-		ENGINE_API auto MarkRenderDataDirty(EMaterialRenderDirtyFlags DirtyFlags,
-			bool bNotifyParameterChanges = false, FObjectCacheContext* Context = nullptr, std::span<const FMaterialParameterInfo> ChangedParameters = {}) -> void;
 
 	private:
 		auto BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet;
-		auto PublishCompilationResources(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}, FMaterialUpdateContext* Updates = nullptr) const -> void;
+		void CollectMaterialResources(FMaterialUpdateContext& Updates) const;
+		void CollectRenderProxies(FMaterialUpdateContext& Updates) const;
+		template<class F> void PublishParameterChanges(FObjectCacheContext& Context, F&& Publish);
+		template<class F> void VisitRenderProxies(F&& Visit) const;
+		template<class F> void UpdatePublishedParameters(F&& Write) const;
+		void RebindProxyParameters() const;
 		auto ReleaseCompilationResources() -> void;
 #if DURIN_WITH_EDITOR
 		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void;
@@ -463,9 +466,7 @@ namespace Durin
 			FMaterialRenderProxyRef Proxy;
 			std::optional<FMaterialCompilationConfiguration> Published;
 		};
-		auto SubmitMaterialProxyUpdates(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key,
-			EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters = {},
-			FMaterialUpdateContext* Updates = nullptr) const -> void;
+		void InitializeProxy(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key) const;
 		// An unpinned proxy follows the active quality even when a preview pins today's default.
 		mutable std::map<std::optional<FMaterialCompilationConfiguration>, FRenderProxyEntry> RenderProxies;
 		static void RefreshEliminatedReferences(std::span<DObject* const> Owners);

@@ -306,7 +306,7 @@ namespace Durin
 			Entry.Proxy = Pinned ? MakeRefCount<FMaterialRenderProxy>(Pinned->FeatureLevel) : MakeRefCount<FMaterialRenderProxy>();
 		const auto Key = Pinned ? *Pinned : GetRenderingConfiguration();
 		if (IsRenderingThreadRunning() && Entry.Published != Key)
-			SubmitMaterialProxyUpdates(Entry, Key, EMaterialRenderDirtyFlags::None);
+			InitializeProxy(Entry, Key);
 		return Entry.Proxy;
 	}
 
@@ -375,18 +375,16 @@ namespace Durin
 		if (MapChanged) ReleasePSOPrecacheData();
 	}
 
-	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags,
-		std::span<const FMaterialParameterInfo> ChangedParameters, FMaterialUpdateContext* Updates) const -> void
+	void DMaterialInterface::CollectMaterialResources(FMaterialUpdateContext& Updates) const
 	{
 		if (!bAcceptingMaterialProxyPublications) return;
-		const bool Structural = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
-			| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState);
-		const auto* Source = Structural && OverridesPipelineState() ? ResolveShaderResourceOwner() : nullptr;
+		const auto* Source = OverridesPipelineState() ? ResolveShaderResourceOwner() : nullptr;
 		if (Source && Source != this)
 		{
 			for (const auto& Program : Source->CompilationState.Resources)
 				if (Program->ShaderMap) GetCompilationResource(Program->Configuration, true);
 		}
+		const auto Backend = IsRenderingThreadRunning() ? std::optional(GetMaterialShaderBackend()) : std::nullopt;
 		for (const auto& Resource : CompilationState.Resources)
 		{
 			bool MapChanged = false;
@@ -409,33 +407,15 @@ namespace Durin
 					Resource->Outcome = EMaterialCompileState::Ready;
 				}
 			}
-			const bool Incompatible = Resource->ShaderMap && EnumHasAnyFlags(Flags,
-				EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::DynamicParameters)
-				&& !Resource->ShaderMap->HasCompatibleParameters(*this);
-			if (Incompatible)
+			if (Resource->ShaderMap && !Resource->ShaderMap->HasCompatibleParameters(*this))
 			{
 				Resource->ClearAcceptedProgram();
 				Resource->Diagnostics.push_back({.Message = "Material parameters no longer match the compiled shader map."});
 			}
-			if (Structural) Resource->RefreshEffectiveProperties(MapChanged);
-			if ((Structural || Incompatible) && IsRenderingThreadRunning())
-			{
-				if (Updates) Updates->AddResource(Resource);
-				else Resource->PublishShaderMap();
-			}
+			Resource->RefreshEffectiveProperties(MapChanged);
+			if (Backend == Resource->Configuration.Backend) Updates.AddResource(Resource);
 		}
-		if (RenderProxies.empty()) return;
-		const auto Active = GetRenderingConfiguration();
-		for (auto& [Pinned, Entry] : RenderProxies)
-		{
-			const auto Key = Pinned.value_or(Active);
-			if (!IsRenderingThreadRunning() || Key.Backend != Active.Backend)
-			{
-				Entry.Published.reset();
-				continue;
-			}
-			SubmitMaterialProxyUpdates(Entry, Key, Flags, ChangedParameters, Updates);
-		}
+		CollectRenderProxies(Updates);
 	}
 
 	auto DMaterialInterface::ReleaseCompilationResources() -> void

@@ -419,27 +419,50 @@ or failure diagnostics. Missing configurations stay unallocated on lookup.
   determines the logical parameter policy. Renderer consumes compiled contracts
   without traversing authored graphs.
 
-Register edited objects with `FMaterialUpdateContext::AddMaterial`,
-`AddMaterialInstance` or `AddMaterialInterface` on the game thread.
-`GetUpdatedMaterials` exposes the explicit roots. Finish the scope before GC.
+Register structural edits with `FMaterialUpdateContext::AddMaterialInterface`
+on the game thread. Finish the scope before GC. Explicit roots participate
+even when their loading package excludes them from discovery. A structural
+edit collects program invalidation and synchronous results in the same
+scope. Later compilation results publish independently.
 Each context is independent. A single loaded-object query expands the roots
 to affected instances. Parents publish before children. One render command
 retires cached commands in each affected scene, installs each resource's map,
 effective properties and compilation state once, then updates proxy resource
 references and parameter bindings.
-Prepared configurations without proxies participate in map installation.
-Each proxy invalidates its own cached bindings against its previously resolved
-map. Standalone proxy setters retain command order even inside a context.
+Prepared configurations on the active backend participate even without proxies.
+Direct and batched installations compare the incoming map, rendering
+properties and compiling state before changing any shared resource.
+Switching between equivalent resources preserves cached draws when the
+old resource also stays compatible. Republishing the same resource
+retires draws because its map may already have changed in place.
+Scene notifications are combined per batch. Standalone proxy setters
+retain command order even inside a context.
 
-The default scope detaches registered primitive render states, synchronizes
-with rendering and restores those states on exit. `ReregisterComponents`
-uses the component registration lifecycle instead. Use `0` for targeted
-draw-list updates without a flush. Compilation completion and shader reload
-select `SkipRecacheStaticPermutations` because those paths already manage
-shader requests. `SkipUpdateStaticDrawLists` requires detached proxies.
-The optional platform filter uses Durin's active `ERHIBackend`.
+The context only batches publication. It keeps components registered and
+retires affected draw commands in render order without a global flush.
+A real parent change also refreshes component PSO requests for affected
+primitives that already requested precaching. Static switch and property
+edits schedule compilation through the material owner before publication.
+Compile completion and shader reload can submit the resulting state
+without scheduling another permutation.
 
-Value-only edits with stable pass eligibility use the parameter path.
+For a value-only edit, resolve each changed name against each published
+configuration's active fields. Clearing an override writes the inherited
+value. An empty change set does nothing. A dynamic instance has no children
+and skips discovery. Ordinary writes leave compilation resources alone.
+First use and a default configuration switch install the complete current
+state. A missing program picks up intervening edits on installation.
+Declaration repair and asset replacement explicitly rebuild bindings.
+An incompatible declaration invalidates the accepted program.
+
+Sparse writes compare and update the same indexed entry. Once opaque
+depth has been validated, numeric writes that fit the selected uniform
+field preserve occlusion history across successive writes. The indexed
+writer uses the same type and float range checks. Full replacements and
+uncertain coverage invalidate history. A depth eligibility change also
+retires cached draws. Materials with world position offset cannot qualify
+for stable opaque depth.
+
 Scene registration and first use request a uniform expression update.
 The render thread drains the set of dirty proxies before static mesh
 addition and again after view collection for late dynamic and post-process
@@ -511,11 +534,16 @@ A mismatched shader layout or invalid recording scope violates the contract.
 The RHI owns allocation errors. Material and collection updates never queue
 a retry in response to an upload.
 
-Each proxy owns one `FUniformExpressionCache`. Parameter writes
-invalidate its evaluated representation and published map. During selection
-or deferred uniform updates, `EvaluateUniformExpressions_RenderThread`
-validates indexed writes and packs the parameters against the installed map's
-layout. Failure prevents publication and selects fallback during mesh drawing.
+Each proxy owns one `FUniformExpressionCache`. Ordinary invalidation clears
+its evaluated representation and published map. Only program installation
+checks the incoming layout against `PublishedLayout` to decide whether the
+RHI binding can survive. RHI teardown releases it explicitly.
+
+CPU evaluation validates indexed writes against the installed layout and
+can run before a map is complete for drawing. The deferred drain selects
+a complete map once and uses it for evaluation and publication outside
+render passes. A current GPU binding needs no further work.
+Failure prevents publication and selects fallback during mesh drawing.
 An absent map is separate from invalid parameter data. Missing textures use
 the declared white, black or flat-normal values. A resolved texture of the
 wrong dimension uses the declared fallback for the field's texture type.
@@ -547,8 +575,10 @@ Parameter publication and CPU-only evaluation leave the proxy unregistered.
 It registers for device teardown when evaluation retains a texture or
 sampler or when deferred Uniform publication needs the resource.
 Device teardown can release the cache while leaving the owner live.
-A deferred drain with a missing
-map can leave a live proxy outside both the resource list and the queue.
+A drain without a map consumes the queue entry and preserves demand.
+A later installation queues the proxy again. Invalidation during publication
+queues work for the next drain. A live proxy can therefore be outside
+both the resource list and the queue while waiting for its first map.
 
 When GC clears hard references, [marking](../../ObjectSystem/GarbageCollection.md)
 reports changed owners before sweep. Materials follow the existing parent

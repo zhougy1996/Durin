@@ -26,16 +26,27 @@ namespace Durin
 
 	auto FMaterialInstanceParameterSet::SetParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
 	{
-		const auto It = std::ranges::lower_bound(Fields, FieldIndex, {}, &FEntry::FieldIndex);
-		const auto Stored = Value.GetType() == EMaterialParameterType::Vector4
-			? FMaterialParameterValue::MakeVector4(FVector4(FVector4f(Value.GetVector4()))) : Value;
-		if (It != Fields.end() && It->FieldIndex == FieldIndex) It->Value = Stored;
-		else Fields.insert(It, {FieldIndex, Stored});
+		auto Stored = Value;
+		Private::NormalizeMaterialVector(Stored);
+		StoreField(FindField(FieldIndex), FieldIndex, std::move(Stored));
+	}
+
+	auto FMaterialInstanceParameterSet::FindField(uint32 FieldIndex) const -> std::vector<FEntry>::const_iterator
+	{
+		return std::ranges::lower_bound(Fields, FieldIndex, {}, &FEntry::FieldIndex);
+	}
+
+	void FMaterialInstanceParameterSet::StoreField(std::vector<FEntry>::const_iterator Position, uint32 FieldIndex,
+		FMaterialParameterValue Stored)
+	{
+		if (Position != Fields.end() && Position->FieldIndex == FieldIndex)
+			Fields[Position - Fields.cbegin()].Value = std::move(Stored);
+		else Fields.insert(Position, {FieldIndex, std::move(Stored)});
 	}
 
 	auto FMaterialInstanceParameterSet::GetParameterValue(uint32 FieldIndex, FMaterialParameterValue& OutValue) const -> bool
 	{
-		const auto It = std::ranges::lower_bound(Fields, FieldIndex, {}, &FEntry::FieldIndex);
+		const auto It = FindField(FieldIndex);
 		if (It == Fields.end() || It->FieldIndex != FieldIndex) return false;
 		OutValue = It->Value;
 		return true;

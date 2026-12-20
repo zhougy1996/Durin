@@ -6,6 +6,7 @@
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionParameter.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialCustomVersion.h"
@@ -62,7 +63,7 @@ namespace Durin
 #endif
 		if (!IsMaterialCompilationAcceptingRequests())
 			RequestMaterialRecompile(*this);
-		PublishMaterialRenderProxyState();
+		InstallMaterialResources();
 	}
 
 	auto DMaterial::AdvanceAuthoredRevision(FObjectCacheContext* Context) -> void
@@ -206,7 +207,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		PublishedConfiguration = {Domain, StaticProperties};
 #endif
-		FObjectCacheContext Context;
+		FMaterialUpdateContext Updates;
+		FObjectCacheContext Context(Updates);
 		if (bShaderChanged)
 		{
 			StateId = FGuid::NewGuid();
@@ -215,16 +217,11 @@ namespace Durin
 		}
 		if (bConfigurationChanged || bGraphCodeChanged)
 			InvalidateMaterialCompilation(false, !bDomainChanged && !bGraphCodeChanged, &Context);
-		auto Dirty = EMaterialRenderDirtyFlags::None;
-		if (bConfigurationChanged)
-		{
-			MarkPackageDirty();
-			Dirty |= EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState;
-		}
-		if (bGraphChanged)
-			Dirty |= bGraphCodeChanged ? EMaterialRenderDirtyFlags::ShaderMap : EMaterialRenderDirtyFlags::DynamicParameters;
-		if (Dirty != EMaterialRenderDirtyFlags::None)
-			MarkRenderDataDirty(Dirty, bDomainChanged || bGraphChanged, &Context);
+		if (bConfigurationChanged) MarkPackageDirty();
+		if (bConfigurationChanged || bGraphCodeChanged)
+			Updates.CommitEdit(Context, *this, bDomainChanged || bGraphChanged);
+		else if (bGraphChanged)
+			RebindMaterialParameters(Context);
 		Context.EndDiscovery();
 #if DURIN_WITH_EDITORONLY_DATA
 		GraphChanges.Publish(*this);
@@ -333,7 +330,7 @@ namespace Durin
 
 		*Entry = std::move(Definition);
 		MarkPackageDirty();
-		MarkRenderDataDirty(EMaterialRenderDirtyFlags::DynamicParameters, true);
+		UpdateMaterialParameters(std::span(&Info, 1));
 #if DURIN_WITH_EDITORONLY_DATA
 		GraphChanges.Publish(*this);
 		OnObjectPropertyChanged().Broadcast(*this, {});
@@ -516,7 +513,7 @@ namespace Durin
 		AdvanceRevision(MaterialProgramRevision);
 		// The editor submits the first preview after the working graph and compile mode are ready.
 		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
-		PublishMaterialRenderProxyState();
+		InstallMaterialResources();
 		NotifyParameterChanges();
 		GraphChanges.Publish(*this);
 #else
