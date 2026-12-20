@@ -894,21 +894,30 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	CheckTextureFamilyUpdateLifecycle<Durin::DVolumeTexture>();
 	// BeginDestroy can retire the game-thread resource immediately. The asset must
 	// survive the queued upload and final release before GC deletes its storage.
-	auto* Closing = Durin::NewObject<Durin::DTexture2D>();
-	const Durin::FObjectKey Key(Closing);
-	InstallUpdateInput(*Closing, std::byte{0x77});
 	std::latch Entered(1), Resume(1);
 	Durin::EnqueueRenderCommand("BlockTextureDestruction", [&](Durin::FRHICommandListImmediate&) {
 		Entered.count_down(); Resume.wait();
 	});
 	Entered.wait();
+	// Copy the handle while reference initialization is still queued behind the gate.
+	auto* Closing = Durin::NewObject<Durin::DTexture2D>();
+	const Durin::FObjectKey Key(Closing);
+	InstallUpdateInput(*Closing, std::byte{0x77});
+	auto Pending = Closing->GetTextureReferenceRHI();
+	EXPECT_TRUE(Pending);
 	Closing->UpdateResource();
+	EXPECT_EQ(Pending, Closing->GetTextureReferenceRHI());
 	Durin::MarkAsGarbage(Closing);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), Closing);
 	EXPECT_FALSE(Closing->IsReadyForFinishDestroy());
 	Resume.count_down();
+	Durin::EnqueueRenderCommand("CheckRetiredPendingReference", [Pending](Durin::FRHICommandListImmediate&) {
+		ASSERT_TRUE(Pending);
+		EXPECT_TRUE(Pending->IsDefaultTexture());
+	});
 	Durin::FlushRenderingCommands();
+	Pending = nullptr;
 	Durin::IncrementalPurgeGarbage(false);
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), nullptr);
 	Durin::ProcessThreadUntilIdle();

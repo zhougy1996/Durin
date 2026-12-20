@@ -103,6 +103,7 @@ namespace Durin
 		ENGINE_API auto GetResource() -> FTextureResource*;
 		ENGINE_API auto GetResource() const -> const FTextureResource*;
 
+		// Copies the stable handle without waiting. Resolve its target only in ordered render work.
 		ENGINE_API auto GetTextureReferenceRHI() const
 			-> FRHITextureReferenceRef;
 		// GPU initialization only. CPU caching is queried through IsAsyncCacheComplete().
@@ -147,19 +148,21 @@ namespace Durin
 
 	private:
 		friend class FTextureCompilingManager;
-		void UpdateResourceInternal();
-		static void RefreshMaterialSamplers(std::span<const FWeakObjectPtr> Textures);
+		struct FResourceUpdates
+		{
+			std::vector<FWeakObjectPtr> Textures;
+			~FResourceUpdates();
+		};
+		void UpdateResource(FResourceUpdates& Updates);
 		void InitTextureReference();
 		void BeginFinalReleaseResource();
 		friend struct FTextureCookTestAccess;
 
 		FTextureReference TextureReference;
-		bool bTextureReferenceInitialized = false;
 		std::unique_ptr<FTextureResource> RenderResource;
 		FTextureResource* RenderThreadResource = nullptr;
 		bool bFinalReleasePending = false;
 		FRenderCommandFence ResourceFence;
-		mutable FRenderCommandFence TextureReferenceFence;
 
 #if DURIN_WITH_EDITORONLY_DATA
 		DPROPERTY(EditorOnly)

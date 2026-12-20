@@ -3,7 +3,8 @@
 #include "RenderResource.h"
 #include "Texture/Texture.h"
 #include "Threading/RunnableThread.h"
-#include "Hash/XxHash.h"
+#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialShaderMap.h"
 
 namespace Durin
 {
@@ -12,25 +13,62 @@ namespace Durin
 		std::shared_ptr<const FMaterialRenderLayout> Layout;
 		FByteBuffer UniformPayload;
 		std::vector<FMaterialRenderTexture> Resources;
-		std::vector<EMaterialTextureFallback> TextureFallbacks;
 		uint64 RecordId = 0;
-		uint64 ContentHash = 0;
+		auto Write(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool;
 	};
-	namespace
+
+	auto FMaterialRenderRepresentation::FStorage::Write(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool
 	{
-		auto SetValidationFailure(FMaterialRenderValidationDiagnostic& OutDiagnostic,
-			std::string Message) -> bool
+		if (FieldIndex >= Layout->Fields.size()) return false;
+		const auto& Field = Layout->Fields[FieldIndex];
+		if (Value.GetType() == EMaterialParameterType::Texture)
 		{
-			OutDiagnostic.Message = std::move(Message);
-			return false;
+			const auto& Texture = Value.GetTexture();
+			if (!IsValidMaterialSampling(Texture.SamplerSource, Texture.TextureFallback)
+				|| Texture.Dimension > EMaterialTextureDimension::TextureCube
+				|| (Texture.Dimension == EMaterialTextureDimension::TextureCube && Texture.TextureFallback == EMaterialTextureFallback::FlatRGNormal)
+				|| Field.Storage != EMaterialRenderFieldStorage::Resource
+				|| Field.Type != (Texture.Dimension == EMaterialTextureDimension::TextureCube ? EMaterialRenderValueType::TextureCube : EMaterialRenderValueType::Texture2D)
+				|| Field.CompactIndex >= Resources.size()) return false;
+			auto& Binding = Resources[Field.CompactIndex];
+			Binding = {Texture.TextureReference, {}, Texture.Dimension, Texture.TextureFallback};
+			if (const auto* Asset = Texture.Texture.Get())
+			{
+				CheckRenderingThread();
+				if (const auto* Resource = Asset->GetResource())
+				{
+					Binding.Reference = Asset->GetTextureReferenceRHI();
+					if (Texture.SamplerSource == ESamplerSourceMode::FromTextureAsset)
+						Binding.Sampler = Resource->GetSamplerStateRHI();
+				}
+			}
+			// An external reference has no asset sampler. Its implicit source is shared wrap.
+			if (Binding.Reference && !Binding.Sampler)
+				Binding.Sampler = FTextureResource::GetOrCreateSamplerState(Texture.SamplerSource == ESamplerSourceMode::SharedClamp
+					? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
+			return true;
 		}
-
-		auto WriteFloat(FByteBuffer& Bytes, uint32 Offset, float Value) -> void
+		FVector4 Vector(0);
+		EMaterialRenderValueType Type = EMaterialRenderValueType::Scalar;
+		uint32 Components = 1;
+		switch (Value.GetType()) {
+		case EMaterialParameterType::Scalar: Vector.x = Value.GetScalar(); break;
+		case EMaterialParameterType::Vector2: Type = EMaterialRenderValueType::Vector2; Components = 2; Vector = FVector4(Value.GetVector2(), 0, 0); break;
+		case EMaterialParameterType::Vector: Type = EMaterialRenderValueType::Vector3; Components = 3; Vector = FVector4(Value.GetVector(), 0); break;
+		case EMaterialParameterType::Vector4: Type = EMaterialRenderValueType::Vector4; Components = 4; Vector = Value.GetVector4(); break;
+		default: return false;
+		}
+		if (Field.Storage != EMaterialRenderFieldStorage::Uniform || Field.Type != Type) return false;
+		if (Field.Offset > UniformPayload.size() || Components * sizeof(float) > UniformPayload.size() - Field.Offset) return false;
+		for (uint32 Index = 0; Index < Components; ++Index)
 		{
-			std::memcpy(Bytes.data() + Offset, &Value, sizeof(Value));
+			const float Component = static_cast<float>(Vector[Index]);
+			if (!std::isfinite(Component)) return false;
+			std::memcpy(UniformPayload.data() + Field.Offset + Index * sizeof(float), &Component, sizeof(Component));
 		}
-
+		return true;
 	}
+
 	FMaterialRenderRepresentation::FMaterialRenderRepresentation()
 	{
 		// Record zero denotes an unevaluated cache or failed validation, never a publication.
@@ -40,113 +78,36 @@ namespace Durin
 		Storage = Empty;
 	}
 
-	FMaterialRenderRepresentation::FMaterialRenderRepresentation(
-		std::shared_ptr<const FMaterialRenderLayout> InLayout,
-		FByteBuffer InUniformPayload,
-		std::vector<FMaterialRenderTexture> InResources,
-		std::vector<EMaterialTextureFallback> InFallbacks)
+	auto FUniformExpressionSet::Evaluate(std::shared_ptr<const FUniformExpressionSet> Expressions,
+		const FMaterialInstanceParameterSet& Parameters, FMaterialRenderRepresentation& Out) -> bool
 	{
-		static std::atomic<uint64> NextRecordId{1};
-		const uint64 Id = NextRecordId.fetch_add(1, std::memory_order_relaxed);
-		checkf(Id != 0, "Material publication record IDs exhausted.");
-		FXxHash64Builder Hash;
-		Hash.Update(InUniformPayload);
-		Hash.UpdateValue(InLayout->Identity.Version);
-		Hash.UpdateValue(InLayout->Identity.Id);
-		for (const auto& Resource : InResources)
+		if (!Expressions)
 		{
-			Hash.UpdateValue(Resource.Reference.GetReference());
-			Hash.UpdateValue(Resource.Sampler.GetReference());
-		}
-		for (const auto Fallback : InFallbacks) Hash.UpdateValue(Fallback);
-		Storage = std::make_shared<const FStorage>(FStorage{
-			std::move(InLayout), std::move(InUniformPayload), std::move(InResources),
-			std::move(InFallbacks), Id, Hash.Finalize().HashValue});
-	}
-
-	auto FMaterialRenderRepresentation::TryCreate(FMaterialRenderLayout Layout, FMaterialRenderRepresentationInput Input,
-		FMaterialRenderRepresentation& OutRepresentation, FMaterialRenderValidationDiagnostic& OutDiagnostic) -> bool
-	{
-		return TryCreateFromLayout(std::make_shared<const FMaterialRenderLayout>(std::move(Layout)),
-			std::move(Input), OutRepresentation, OutDiagnostic);
-	}
-
-	auto FMaterialRenderRepresentation::TryCreateFromLayout(
-		std::shared_ptr<const FMaterialRenderLayout> Layout,
-		FMaterialRenderRepresentationInput Input,
-		FMaterialRenderRepresentation& OutRepresentation,
-		FMaterialRenderValidationDiagnostic& OutDiagnostic
-	) -> bool
-	{
-		OutRepresentation = FMaterialRenderRepresentation();
-		OutDiagnostic = {};
-		if (!ValidateMaterialRenderLayout(*Layout, OutDiagnostic)) return false;
-		if (Input.UniformPayload.size() != Layout->UniformPayloadSize)
-		{
-			SetValidationFailure(OutDiagnostic, "Material render uniform payload size does not match its layout.");
+			Out = {};
 			return false;
 		}
-		if (Input.Resources.size() != Layout->ResourceFieldCount)
+		const auto& Layout = Expressions->Layout;
+		auto Data = std::make_shared<FMaterialRenderRepresentation::FStorage>();
+		Data->Layout = std::shared_ptr<const FMaterialRenderLayout>(std::move(Expressions), &Layout);
+		Data->UniformPayload.resize(Layout.UniformPayloadSize);
+		Data->Resources.resize(Layout.ResourceFieldCount);
+		// Sparse parameter sets still need the correct fallback for unbound cube slots.
+		if (Parameters.GetParameterCount() < Layout.Fields.size())
+			for (const auto& Field : Layout.Fields)
+				if (Field.Type == EMaterialRenderValueType::TextureCube && Field.CompactIndex < Data->Resources.size())
+					Data->Resources[Field.CompactIndex].Dimension = EMaterialTextureDimension::TextureCube;
+		for (const auto& Field : Parameters.GetFields())
 		{
-			SetValidationFailure(OutDiagnostic, "Material render resource count does not match its layout.");
-			return false;
-		}
-
-		if (Layout->Identity.Version == CompiledMaterialRenderLayoutVersion)
-		{
-			if (Input.TextureFallbacks.size() != Input.Resources.size())
-				return SetValidationFailure(OutDiagnostic, "Material fallback count must match texture resources.");
-			for (const auto Fallback : Input.TextureFallbacks)
-				if (Fallback > EMaterialTextureFallback::FlatRGNormal)
-					return SetValidationFailure(OutDiagnostic, "Invalid material texture fallback.");
-		}
-		std::vector<bool> Covered(Input.UniformPayload.size(), false);
-		for (uint32 FieldIndex = 0; FieldIndex < Layout->Fields.size(); ++FieldIndex)
-		{
-			const FMaterialRenderField& Field = Layout->Fields[FieldIndex];
-			if (Field.Storage == EMaterialRenderFieldStorage::Resource)
+			if (!Data->Write(Field.FieldIndex, Field.Value))
 			{
-				if (Field.Type == EMaterialRenderValueType::TextureCube && Input.TextureFallbacks[Field.CompactIndex] == EMaterialTextureFallback::FlatRGNormal)
-					return SetValidationFailure(OutDiagnostic, "Cube textures cannot use a 2D normal fallback.");
-				continue;
-			}
-			for (uint32 ByteIndex = Field.Offset;
-				ByteIndex < Field.Offset + Field.Size;
-				++ByteIndex)
-			{
-				Covered[ByteIndex] = true;
-			}
-			for (uint32 ValueIndex = 0;
-				ValueIndex < Field.Size / sizeof(float);
-				++ValueIndex)
-			{
-				float Value = 0.0f;
-				std::memcpy(
-					&Value,
-					Input.UniformPayload.data()
-						+ Field.Offset + ValueIndex * sizeof(float),
-					sizeof(Value));
-				if (!std::isfinite(Value))
-				{
-					SetValidationFailure(OutDiagnostic, std::format("Material render uniform payload contains a non-finite value. [index {}]", FieldIndex));
-					return false;
-				}
-			}
-		}
-		for (uint32 ByteIndex = 0; ByteIndex < Input.UniformPayload.size(); ++ByteIndex)
-		{
-			if (!Covered[ByteIndex] && Input.UniformPayload[ByteIndex] != std::byte{0})
-			{
-				SetValidationFailure(OutDiagnostic, "Material render uniform padding must be zero.");
+				Out = {};
 				return false;
 			}
 		}
-
-		OutRepresentation = FMaterialRenderRepresentation(
-			std::move(Layout),
-			std::move(Input.UniformPayload),
-			std::move(Input.Resources),
-			std::move(Input.TextureFallbacks));
+		static std::atomic<uint64> NextRecordId{1};
+		Data->RecordId = NextRecordId.fetch_add(1, std::memory_order_relaxed);
+		check(Data->RecordId != 0);
+		Out.Storage = std::move(Data);
 		return true;
 	}
 
@@ -168,196 +129,6 @@ namespace Durin
 		return Storage->Resources;
 	}
 
-	auto FMaterialRenderRepresentation::GetTextureFallbacks() const -> std::span<const EMaterialTextureFallback>
-	{ return Storage->TextureFallbacks; }
 	auto FMaterialRenderRepresentation::GetRecordId() const -> uint64
 	{ return Storage->RecordId; }
-	auto FMaterialRenderRepresentation::GetContentHash() const -> uint64
-	{ return Storage->ContentHash; }
-
-	FMaterialRenderRepresentationBuilder::FMaterialRenderRepresentationBuilder(
-		const FMaterialRenderRepresentation& Source)
-		: Layout(Source.Storage->Layout)
-	{
-		Input.UniformPayload.assign(
-			Source.GetUniformPayload().begin(),
-			Source.GetUniformPayload().end());
-		Input.Resources.assign(
-			Source.GetResources().begin(),
-			Source.GetResources().end());
-		Input.TextureFallbacks.assign(Source.GetTextureFallbacks().begin(), Source.GetTextureFallbacks().end());
-	}
-
-	FMaterialRenderRepresentationBuilder::FMaterialRenderRepresentationBuilder(const FMaterialRenderLayout& InLayout)
-		: FMaterialRenderRepresentationBuilder(std::make_shared<const FMaterialRenderLayout>(InLayout))
-	{
-	}
-
-	FMaterialRenderRepresentationBuilder::FMaterialRenderRepresentationBuilder(std::shared_ptr<const FMaterialRenderLayout> InLayout)
-		: Layout(std::move(InLayout))
-	{
-		const auto Valid = ValidateCompiledMaterialLayout(*Layout);
-		bInvalid = !Valid;
-		if (bInvalid) return;
-		Input.UniformPayload.resize(Layout->UniformPayloadSize, std::byte{0});
-		Input.Resources.resize(Layout->ResourceFieldCount);
-		Input.TextureFallbacks.resize(Layout->ResourceFieldCount, EMaterialTextureFallback::White);
-	}
-
-	auto FMaterialRenderRepresentationBuilder::SetParameter(const FMaterialFieldKey& Id, const FMaterialParameterValue& Value) -> bool
-	{
-		const auto* Field = FindField(Id);
-		if (!Field) return RejectField(Id);
-		return WriteBoundParameter(static_cast<uint32>(Field - Layout->Fields.data()), Value);
-	}
-
-	auto FMaterialRenderRepresentationBuilder::WriteBoundParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool
-	{
-		if (bInvalid || FieldIndex >= Layout->Fields.size()) return RejectField({});
-		const auto& Field = Layout->Fields[FieldIndex];
-		const auto& Id = Field.ParameterId;
-		if (Value.GetType() == EMaterialParameterType::Texture)
-		{
-			const auto& Texture = Value.GetTexture();
-			if (!IsValidMaterialSampling(Texture.SamplerSource, Texture.TextureFallback)
-				|| Field.Storage != EMaterialRenderFieldStorage::Resource
-				|| Field.Type != (Texture.Dimension == EMaterialTextureDimension::TextureCube ? EMaterialRenderValueType::TextureCube : EMaterialRenderValueType::Texture2D)
-				|| Field.CompactIndex >= Input.Resources.size()) return RejectField(Id);
-			auto& Binding = Input.Resources[Field.CompactIndex];
-			Binding = {Texture.TextureReference, {}};
-			if (const auto* Asset = Texture.Texture.Get())
-			{
-				CheckRenderingThread();
-				if (const auto* Resource = Asset->GetResource())
-				{
-					Binding.Reference = Asset->GetTextureReferenceRHI();
-					if (Texture.SamplerSource == ESamplerSourceMode::FromTextureAsset)
-						Binding.Sampler = Resource->GetSamplerStateRHI();
-				}
-			}
-			// An external reference has no asset sampler. Its implicit source is shared wrap.
-			if (Binding.Reference && !Binding.Sampler)
-				Binding.Sampler = FTextureResource::GetOrCreateSamplerState(Texture.SamplerSource == ESamplerSourceMode::SharedClamp
-					? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
-			Input.TextureFallbacks[Field.CompactIndex] = Texture.TextureFallback;
-			return true;
-		}
-		FVector4 Vector(0);
-		EMaterialRenderValueType Type = EMaterialRenderValueType::Scalar;
-		uint32 Components = 1;
-		switch (Value.GetType()) {
-		case EMaterialParameterType::Scalar: Vector.x = Value.GetScalar(); break;
-		case EMaterialParameterType::Vector2: Type = EMaterialRenderValueType::Vector2; Components = 2; Vector = FVector4(Value.GetVector2(), 0, 0); break;
-		case EMaterialParameterType::Vector: Type = EMaterialRenderValueType::Vector3; Components = 3; Vector = FVector4(Value.GetVector(), 0); break;
-		case EMaterialParameterType::Vector4: Type = EMaterialRenderValueType::Vector4; Components = 4; Vector = Value.GetVector4(); break;
-		default: return RejectField(Id);
-		}
-		if (Field.Storage != EMaterialRenderFieldStorage::Uniform || Field.Type != Type) return RejectField(Id);
-		for (uint32 Index = 0; Index < Components; ++Index) WriteFloat(Input.UniformPayload, Field.Offset + Index * 4, static_cast<float>(Vector[Index]));
-		return true;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::FindField(
-		const FMaterialFieldKey& ParameterId) const -> const FMaterialRenderField*
-	{
-		const auto It = std::ranges::find(
-			Layout->Fields,
-			ParameterId,
-			&FMaterialRenderField::ParameterId);
-		return It == Layout->Fields.end() ? nullptr : &*It;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::RejectField(
-		const FMaterialFieldKey& ParameterId) -> bool
-	{
-		bInvalid = true;
-		InvalidParameterId = ParameterId;
-		return false;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::SetScalar(
-		const FMaterialFieldKey& ParameterId,
-		float Value
-	) -> bool
-	{
-		const FMaterialRenderField* Field = FindField(ParameterId);
-		if (Field == nullptr) return false;
-		if (Field->Storage != EMaterialRenderFieldStorage::Uniform
-			|| Field->Type != EMaterialRenderValueType::Scalar)
-		{
-			return RejectField(ParameterId);
-		}
-
-		WriteFloat(Input.UniformPayload, Field->Offset, Value);
-		return true;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::SetVector(
-		const FMaterialFieldKey& ParameterId,
-		const FVector3& Value
-	) -> bool
-	{
-		const FMaterialRenderField* Field = FindField(ParameterId);
-		if (Field == nullptr) return false;
-		if (Field->Storage != EMaterialRenderFieldStorage::Uniform
-			|| Field->Type != EMaterialRenderValueType::Vector3)
-		{
-			return RejectField(ParameterId);
-		}
-		WriteFloat(Input.UniformPayload, Field->Offset, static_cast<float>(Value.x));
-		WriteFloat(Input.UniformPayload, Field->Offset + 4, static_cast<float>(Value.y));
-		WriteFloat(Input.UniformPayload, Field->Offset + 8, static_cast<float>(Value.z));
-		return true;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::SetVector2(
-		const FMaterialFieldKey& ParameterId,
-		const FVector2& Value
-	) -> bool
-	{
-		const FMaterialRenderField* Field = FindField(ParameterId);
-		if (Field == nullptr) return false;
-		if (Field->Storage != EMaterialRenderFieldStorage::Uniform
-			|| Field->Type != EMaterialRenderValueType::Vector2)
-		{
-			return RejectField(ParameterId);
-		}
-		WriteFloat(Input.UniformPayload, Field->Offset, static_cast<float>(Value.x));
-		WriteFloat(Input.UniformPayload, Field->Offset + 4, static_cast<float>(Value.y));
-		WriteFloat(Input.UniformPayload, Field->Offset + 8, 0.0f);
-		return true;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::SetVector4(const FMaterialFieldKey& ParameterId, const FVector4& Value) -> bool
-	{
-		const auto* Field = FindField(ParameterId);
-		if (!Field) return false;
-		if (Field->Storage != EMaterialRenderFieldStorage::Uniform || Field->Type != EMaterialRenderValueType::Vector4)
-			return RejectField(ParameterId);
-		WriteFloat(Input.UniformPayload, Field->Offset, static_cast<float>(Value.x));
-		WriteFloat(Input.UniformPayload, Field->Offset + 4, static_cast<float>(Value.y));
-		WriteFloat(Input.UniformPayload, Field->Offset + 8, static_cast<float>(Value.z));
-		WriteFloat(Input.UniformPayload, Field->Offset + 12, static_cast<float>(Value.w));
-		return true;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::Build(
-		FMaterialRenderRepresentation& OutRepresentation,
-		FMaterialRenderValidationDiagnostic& OutDiagnostic
-	) -> bool
-	{
-		if (bInvalid)
-		{
-			OutRepresentation = FMaterialRenderRepresentation();
-			OutDiagnostic = {
-				.Message = std::format("{} [parameter {}]", GetMaterialLayoutErrorText(EMaterialLayoutError::InvalidField), InvalidParameterId.ToString()),
-			};
-			return false;
-		}
-		return FMaterialRenderRepresentation::TryCreateFromLayout(
-			Layout, Input,
-			OutRepresentation,
-			OutDiagnostic);
-	}
-
 }

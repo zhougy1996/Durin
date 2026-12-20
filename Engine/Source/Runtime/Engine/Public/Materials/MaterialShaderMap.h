@@ -15,6 +15,8 @@
 namespace Durin
 {
 	class DMaterialInterface;
+	class FMaterialRenderRepresentation;
+	struct FMaterialInstanceParameterSet;
 	class FShaderType;
 	class FShaderMapBase;
 	struct FMaterialShaders;
@@ -107,6 +109,10 @@ namespace Durin
 	// Shared uniform binding contract produced by material translation.
 	struct FUniformExpressionSet
 	{
+		// The evaluated snapshot shares the accepted layout's lifetime with the shader map.
+		ENGINE_API static auto Evaluate(std::shared_ptr<const FUniformExpressionSet> Expressions,
+			const FMaterialInstanceParameterSet& Parameters, FMaterialRenderRepresentation& Out) -> bool;
+
 		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
 		FMaterialRenderLayout Layout;
 		// Schemas only; paths and defaults belong to each requesting material.

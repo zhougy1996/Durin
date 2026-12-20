@@ -41,11 +41,15 @@ has finished. Producers must stop publication, enqueue release, and preserve
 their storage until that cleanup boundary; releasing an RHI reference alone
 does not authorize immediate C++ destruction.
 
-With an active RHI, RenderCore installs a single black 2D texture before
-reference initialization and releases it before the final RHI flush.
-`FTextureReference::InitRHI` creates the counted RHI handle with this target.
-`ReleaseRHI` resets the target and drops the owner's handle. Renderer owns
-the typed material defaults, including the white and black cubes.
+With an active RHI, RenderCore queues creation of a single black 2D
+texture before reference initialization and releases it before the final
+RHI flush. `FTextureReference::Init_GameThread` publishes a counted handle
+without reading that texture. `InitRHI` binds the default target in command
+order, creating the handle there for standalone render resources.
+Consumers can copy an asset handle immediately and resolve its target
+on the render thread after initialization. `ReleaseRHI` resets the target
+and drops the owner's handle. Renderer owns the typed material defaults,
+including the white and black cubes.
 
 Engine strongly retains transient Texture2D and TextureCube defaults for
 the device lifetime. Each default installs immutable platform data before
@@ -153,7 +157,9 @@ next use, preserving the shutdown requirement of an empty registry.
 - Resident 2D and cube material fields retain stable texture references.
   Recording resolves the current allocation. Queue a compatible replacement
   before the next draw using an existing binding. Same-layout
-  resource-table updates preserve cached draw bindings. Layout/Shader changes
+  resource-table updates preserve cached draw bindings. Invalidating the
+  CPU record leaves the published buffer layout available for the next
+  compatibility check. Layout or shader changes
   retire affected primitive slots through their owning Scene before replacement.
   No global invalidation delegate or per-frame subscription participates.
 

@@ -1,7 +1,6 @@
 #include "RHICommandList.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialUpdateContext.h"
-#include "Templates/GuardValue.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialInterface.h"
@@ -73,16 +72,10 @@ namespace Durin
 		{
 			std::atomic<uint64> QueuedPublicationCount = 0;
 			std::atomic<uint64> PublicationCount = 0;
-			std::atomic<uint64> UniformCacheInvalidationCount = 0;
-			std::atomic<uint64> ParameterUpdateCount = 0;
-			std::atomic<uint64> ProgramUpdateCount = 0;
-			std::atomic<uint64> PendingPublicationCount = 0;
 			std::atomic<uint64> CopiedMaterialPayloadBytes = 0;
-			std::atomic<uint64> ResolutionCacheHitCount = 0;
 			std::atomic<uint64> ResolutionCacheMissCount = 0;
 			std::atomic<uint64> BindingUpdateCount = 0;
 			std::atomic<uint64> RepresentationValidationFailureCount = 0;
-			std::atomic<uint64> IndexedParameterWriteCount = 0;
 		};
 
 		FMaterialRenderProxyAtomicCounters GMaterialRenderProxyCounters;
@@ -93,16 +86,10 @@ namespace Durin
 		return {
 			.QueuedPublicationCount = GMaterialRenderProxyCounters.QueuedPublicationCount.load(),
 			.PublicationCount = GMaterialRenderProxyCounters.PublicationCount.load(),
-			.ProgramUpdateCount = GMaterialRenderProxyCounters.ProgramUpdateCount.load(),
-			.ParameterUpdateCount = GMaterialRenderProxyCounters.ParameterUpdateCount.load(),
-			.UniformCacheInvalidationCount = GMaterialRenderProxyCounters.UniformCacheInvalidationCount.load(),
-			.PendingPublicationCount = GMaterialRenderProxyCounters.PendingPublicationCount.load(),
 			.CopiedMaterialPayloadBytes = GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.load(),
-			.ResolutionCacheHitCount = GMaterialRenderProxyCounters.ResolutionCacheHitCount.load(),
 			.ResolutionCacheMissCount = GMaterialRenderProxyCounters.ResolutionCacheMissCount.load(),
 			.BindingUpdateCount = GMaterialRenderProxyCounters.BindingUpdateCount.load(),
 			.RepresentationValidationFailureCount = GMaterialRenderProxyCounters.RepresentationValidationFailureCount.load(),
-			.IndexedParameterWriteCount = GMaterialRenderProxyCounters.IndexedParameterWriteCount.load(),
 		};
 	}
 
@@ -111,16 +98,10 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		GMaterialRenderProxyCounters.QueuedPublicationCount.store(0);
 		GMaterialRenderProxyCounters.PublicationCount.store(0);
-		GMaterialRenderProxyCounters.UniformCacheInvalidationCount.store(0);
-		GMaterialRenderProxyCounters.ParameterUpdateCount.store(0);
-		GMaterialRenderProxyCounters.ProgramUpdateCount.store(0);
-		GMaterialRenderProxyCounters.PendingPublicationCount.store(0);
 		GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.store(0);
-		GMaterialRenderProxyCounters.ResolutionCacheHitCount.store(0);
 		GMaterialRenderProxyCounters.ResolutionCacheMissCount.store(0);
 		GMaterialRenderProxyCounters.BindingUpdateCount.store(0);
 		GMaterialRenderProxyCounters.RepresentationValidationFailureCount.store(0);
-		GMaterialRenderProxyCounters.IndexedParameterWriteCount.store(0);
 	}
 
 	auto FMaterialRenderProxyBindingUpdate::ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool
@@ -145,13 +126,18 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		RequestUniformExpressions();
-		++SceneReferences[&Scene];
+		auto& References = SceneReferences[&Scene];
+		if (++References == 1) ActiveBindings.fetch_add(1, std::memory_order_relaxed);
 	}
 	auto FMaterialRenderProxy::RemoveSceneReference(FSceneInterface& Scene) -> void
 	{
 		CheckRenderingThread();
 		const auto Found = SceneReferences.find(&Scene); require(Found != SceneReferences.end() && Found->second);
-		if (!--Found->second) SceneReferences.erase(Found);
+		if (!--Found->second)
+		{
+			SceneReferences.erase(Found);
+			ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
+		}
 	}
 	auto FMaterialRenderProxy::ReleaseRHI() -> void
 	{
@@ -199,10 +185,8 @@ namespace Durin
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			GMaterialRenderProxyCounters.QueuedPublicationCount.fetch_add(1);
-			GMaterialRenderProxyCounters.PendingPublicationCount.fetch_add(1);
 			GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.fetch_add(Bytes);
 			EnqueueRenderCommand("UpdateMaterialResource", [Proxy = FMaterialRenderProxyRef(&Proxy), Work = std::move(Work)](FRHICommandListImmediate&) mutable {
-				GMaterialRenderProxyCounters.PendingPublicationCount.fetch_sub(1);
 				Work(*Proxy);
 			});
 		}
@@ -213,7 +197,6 @@ namespace Durin
 		uint64 Bytes = 0;
 		for (const auto& [Proxy, Material, Parameters] : Proxies) Bytes += Parameters.GetPayloadBytes();
 		GMaterialRenderProxyCounters.QueuedPublicationCount.fetch_add(Proxies.size());
-		GMaterialRenderProxyCounters.PendingPublicationCount.fetch_add(Proxies.size());
 		GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.fetch_add(Bytes);
 		const bool SkipDrawLists = (Options & EOptions::SkipUpdateStaticDrawLists)
 			&& !(Options & (EOptions::ReregisterComponents | EOptions::RecreateRenderStates));
@@ -227,32 +210,28 @@ namespace Durin
 				for (const auto& [Scene, References] : Proxy->SceneReferences)
 					Scenes[Scene].push_back(Proxy.GetReference());
 			}
-			for (auto& [Scene, Materials] : Scenes) Scene->UpdateStaticDrawListsForMaterials(Materials);
+			for (auto& [Scene, Materials] : Scenes)
+			{
+				Scene->UpdateStaticDrawListsForMaterials(Materials);
+				Scene->InvalidateOcclusionHistory_RenderThread();
+			}
 			for (auto& [Material, State] : Updates)
 				Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Compiling);
 			for (auto& [Proxy, Material, Parameters] : Items)
 			{
 				if (Proxy->bOwnerReleased) continue;
-				Proxy->RecordUpdate_RenderThread();
-				TGuardValue Guard(Proxy->bDrawListsAlreadyUpdated, true);
-				Proxy->SetMaterial_RenderThread(std::move(Material));
-				Proxy->InitParameters_RenderThread(std::move(Parameters));
+				Proxy->InstallMaterial(std::move(Material), std::move(Parameters));
 			}
-			GMaterialRenderProxyCounters.PendingPublicationCount.fetch_sub(Items.size());
 		});
 	}
 
 	auto FMaterialRenderProxy::RecordUpdate_RenderThread() -> void
 	{
 		CheckRenderingThread();
-		// A full snapshot counts as one publication across all of its setters.
-		if (bDrawListsAlreadyUpdated) return;
-		++PublicationCount;
 		GMaterialRenderProxyCounters.PublicationCount.fetch_add(1);
 	}
 	auto FMaterialRenderProxy::InvalidateStaticDrawLists_RenderThread() -> void
 	{
-		if (bDrawListsAlreadyUpdated) return;
 		FMaterialRenderProxy* Material = this;
 		for (const auto& [Scene, References] : SceneReferences) Scene->UpdateStaticDrawListsForMaterials(std::span(&Material, 1));
 	}
@@ -261,114 +240,78 @@ namespace Durin
 		bHasValidatedOpaqueDepth = false;
 		for (const auto& [Scene, References] : SceneReferences) Scene->InvalidateOcclusionHistory_RenderThread();
 	}
-	auto FMaterialRenderProxy::EvaluateParameters_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap& Map)
-		-> std::optional<FMaterialInstanceParameterSet>
-	{
-		FMaterialInstanceParameterSet Values;
-		for (uint32 Index = 0; Index < Map.GetUniformExpressionSet().ActiveParameters.size(); ++Index)
-		{
-			const auto& Parameter = Map.GetUniformExpressionSet().ActiveParameters[Index];
-			const auto* Name = Parameter.Id.GetName();
-			FResolvedMaterialParameter Resolved;
-			if (!Name || !Owner.ResolveParameterValueByInfo({.Name = *Name}, Resolved)
-				|| !Parameter.MatchesValue(Resolved.Value)) return {};
-			Values.SetParameter(Index, Resolved.Value);
-		}
-		return Values;
-	}
-
-	auto FMaterialRenderProxy::UpdateUniformExpressions_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap* Map,
-		std::span<const FMaterialParameterInfo> ChangedParameters) -> void
-	{
-		if (ChangedParameters.empty() || !Map)
-		{
-			auto Values = Map ? EvaluateParameters_GameThread(Owner, *Map) : std::nullopt;
-			InitParameters_GameThread(std::move(Values).value_or(FMaterialInstanceParameterSet{}));
-			return;
-		}
-		for (const auto& Info : ChangedParameters)
-		{
-			const auto Field = Map->FindParameterField(Info);
-			FResolvedMaterialParameter Parameter;
-			if (Field && Owner.ResolveParameterValueByInfo(Info, Parameter))
-				UpdateParameter_GameThread(*Field, Parameter.Value);
-		}
-	}
-
 	auto FMaterialRenderProxy::GetShaderMap_RenderThread() const -> const FMaterialShaderMap*
 	{
 		return MaterialResource ? MaterialResource->GetRenderingThreadShaderMap().get() : nullptr;
 	}
 
-	auto FMaterialRenderProxy::SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material) -> void
+	auto FMaterialRenderProxy::SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material,
+		FMaterialInstanceParameterSet Parameters) -> void
 	{
-		QueueMaterialUpdate(*this, [Material = std::move(Material)](auto& Proxy) mutable {
-			Proxy.SetMaterial_RenderThread(std::move(Material));
-		});
+		const auto Bytes = Parameters.GetPayloadBytes();
+		QueueMaterialUpdate(*this, [Material = std::move(Material), Parameters = std::move(Parameters)](auto& Proxy) mutable {
+			Proxy.SetMaterial_RenderThread(std::move(Material), std::move(Parameters));
+		}, Bytes);
 	}
 
-	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material) -> void
+	// The caller has retired the affected scene commands, individually or as a batch.
+	auto FMaterialRenderProxy::InstallMaterial(std::shared_ptr<const FMaterial> Material,
+		FMaterialInstanceParameterSet Parameters) -> void
+	{
+		RecordUpdate_RenderThread();
+		MaterialResource = std::move(Material);
+		const auto* Map = GetShaderMap_RenderThread();
+		const auto* Layout = Map ? &Map->GetUniformExpressionSet().Layout : nullptr;
+		InvalidateUniforms(UniformExpressionCache.RequiresNewBuffer(Layout));
+		ParameterValues = std::move(Parameters);
+		bHasValidatedOpaqueDepth = false;
+	}
+
+	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material,
+		FMaterialInstanceParameterSet Parameters) -> void
 	{
 		if (bOwnerReleased) return;
-		RecordUpdate_RenderThread();
-		const bool PolicyChanged = bDrawListsAlreadyUpdated || bool(MaterialResource) != bool(Material)
-			|| (Material && (MaterialResource->GetEffectiveProperties() != Material->GetEffectiveProperties()
-				|| MaterialResource->IsCompiling_RenderThread() != Material->IsCompiling_RenderThread()));
-		MaterialResource = std::move(Material);
-		const auto* Program = GetShaderMap_RenderThread();
-		const auto* Layout = Program ? &Program->GetUniformExpressionSet().Layout : nullptr;
-		const auto& Parameters = UniformExpressionCache.Representation;
-		const auto* Previous = Parameters.GetRecordId() ? &Parameters.GetLayout() : nullptr;
-		if (Previous == Layout)
+		// Distinct resources can publish the same program and policy. The same
+		// resource may already have replaced its map in an earlier command.
+		if (Material && MaterialResource && Material != MaterialResource
+			&& Material->GetRenderingThreadShaderMap().get() == GetShaderMap_RenderThread()
+			&& MaterialResource->GetEffectiveProperties() == Material->GetEffectiveProperties()
+			&& MaterialResource->IsCompiling_RenderThread() == Material->IsCompiling_RenderThread())
 		{
-			if (PolicyChanged)
-			{
-				InvalidateStaticDrawLists_RenderThread();
-				InvalidateOcclusionHistory_RenderThread();
-			}
+			MaterialResource = std::move(Material);
+			RecordUpdate_RenderThread();
+			if (ParameterValues != Parameters)
+				ChangeParameters(false, [&] { ParameterValues = std::move(Parameters); });
 			return;
 		}
-		const bool LayoutChanged = !Previous || !Layout || Previous->Identity != Layout->Identity;
-		ParameterValues = {};
-		if (!LayoutChanged) InvalidateStaticDrawLists_RenderThread();
-		InvalidateUniformExpressionCache_RenderThread(LayoutChanged);
+		InvalidateStaticDrawLists_RenderThread();
 		InvalidateOcclusionHistory_RenderThread();
-		GMaterialRenderProxyCounters.ProgramUpdateCount.fetch_add(1);
+		InstallMaterial(std::move(Material), std::move(Parameters));
 	}
-	auto FMaterialRenderProxy::InitParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void
+
+	auto FMaterialRenderProxy::UpdateParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!IsRenderingThreadRunning())
 		{
-			// After shutdown there is no consumer. Keep inputs current for a later restart.
 			if (!bOwnerReleased) ParameterValues = std::move(Parameters);
 			return;
 		}
 		const auto Bytes = Parameters.GetPayloadBytes();
-		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable { Proxy.InitParameters_RenderThread(std::move(Parameters)); }, Bytes);
+		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable {
+			if (Proxy.bOwnerReleased) return;
+			Proxy.RecordUpdate_RenderThread();
+			if (Proxy.ParameterValues != Parameters)
+				Proxy.ChangeParameters(false, [&] { Proxy.ParameterValues = std::move(Parameters); });
+		}, Bytes);
 	}
-	auto FMaterialRenderProxy::InitParameters_RenderThread(FMaterialInstanceParameterSet Parameters) -> void
-	{
-		if (bOwnerReleased) return;
-		RecordUpdate_RenderThread();
-		if (ParameterValues == Parameters) return;
-		const auto* Map = GetShaderMap_RenderThread();
-		const bool bCheckDepth = !SceneReferences.empty() && Map && !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
-		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
-		// Retire the previous texture bindings even if this proxy is never drawn again.
-		InvalidateUniformExpressionCache_RenderThread(false);
-		ParameterValues = std::move(Parameters);
-		InvalidateOcclusionHistory_RenderThread();
-		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
-		GMaterialRenderProxyCounters.ParameterUpdateCount.fetch_add(1);
-	}
+
 	auto FMaterialRenderProxy::UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		QueueMaterialUpdate(*this, [FieldIndex, Value](auto& Proxy) mutable {
-			Proxy.UpdateParameter_RenderThread(FieldIndex, std::move(Value));
+		QueueMaterialUpdate(*this, [FieldIndex, Value](auto& Proxy) {
+			Proxy.UpdateParameter_RenderThread(FieldIndex, Value);
 		}, Value.GetPayloadBytes());
 	}
+
 	auto FMaterialRenderProxy::UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void
 	{
 		if (bOwnerReleased) return;
@@ -382,30 +325,46 @@ namespace Durin
 		FMaterialParameterValue Current;
 		const bool bExisting = ParameterValues.GetParameterValue(FieldIndex, Current);
 		if (bExisting && Current == Value) return;
-		const bool bPreserveOcclusion = CanPreserveOcclusionForParameter(FieldIndex, Value);
-		const bool bCheckDepth = !bPreserveOcclusion && !SceneReferences.empty() && Map && !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
-		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
-		InvalidateUniformExpressionCache_RenderThread(false);
-		ParameterValues.SetParameter(FieldIndex, Value);
-		if (!bPreserveOcclusion) InvalidateOcclusionHistory_RenderThread();
-		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
-		GMaterialRenderProxyCounters.ParameterUpdateCount.fetch_add(1);
+		ChangeParameters(CanPreserveOcclusionForParameter(FieldIndex, Value), [&] {
+			ParameterValues.SetParameter(FieldIndex, Value);
+		});
+	}
+
+	template<class F> void FMaterialRenderProxy::ChangeParameters(bool PreserveOcclusion, F&& Write)
+	{
+		const auto* Map = GetShaderMap_RenderThread();
+		const bool CheckDepth = !PreserveOcclusion && !SceneReferences.empty() && Map
+			&& !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
+		const bool HadStableDepth = CheckDepth && HasStableOpaqueDepth_RenderThread();
+		InvalidateUniforms(false);
+		Write();
+		if (!PreserveOcclusion) InvalidateOcclusionHistory_RenderThread();
+		if (CheckDepth && HasStableOpaqueDepth_RenderThread() != HadStableDepth)
+			InvalidateStaticDrawLists_RenderThread();
 	}
 
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_GameThread(bool RecreateUniformBuffer) -> void
-	{ QueueMaterialUpdate(*this, [RecreateUniformBuffer](auto& Proxy) { if (Proxy.bOwnerReleased) return; Proxy.RecordUpdate_RenderThread(); Proxy.InvalidateUniformExpressionCache_RenderThread(RecreateUniformBuffer); }); }
+	{
+		QueueMaterialUpdate(*this, [RecreateUniformBuffer](auto& Proxy) {
+			if (Proxy.bOwnerReleased) return;
+			Proxy.RecordUpdate_RenderThread();
+			Proxy.InvalidateUniformExpressionCache_RenderThread(RecreateUniformBuffer);
+		});
+	}
+
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_RenderThread(bool RecreateUniformBuffer) -> void
 	{
 		CheckRenderingThread();
+		if (RecreateUniformBuffer) InvalidateStaticDrawLists_RenderThread();
+		InvalidateUniforms(RecreateUniformBuffer);
+	}
+
+	void FMaterialRenderProxy::InvalidateUniforms(bool RecreateUniformBuffer)
+	{
 		FRDGBuilder::WaitForAsyncExecuteTask();
-		if (RecreateUniformBuffer)
-		{
-			InvalidateStaticDrawLists_RenderThread();
-			UniformExpressionCache.ReleaseRHI();
-		}
+		if (RecreateUniformBuffer) UniformExpressionCache.ReleaseRHI();
 		else UniformExpressionCache.InvalidateUniformExpressionCache();
 		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
-		GMaterialRenderProxyCounters.UniformCacheInvalidationCount.fetch_add(1);
 	}
 
 	auto FMaterialRenderProxy::HasStableOpaqueDepth_RenderThread() -> bool
@@ -497,22 +456,11 @@ namespace Durin
 		RequestUniformExpressions();
 		const auto* Map = GetShaderMap_RenderThread();
 		if (!Map) return false;
-		const auto& Layout = Map->GetUniformExpressionSet().Layout;
-		if (&UniformExpressionCache.Representation.GetLayout() == &Layout)
-		{
-			GMaterialRenderProxyCounters.ResolutionCacheHitCount.fetch_add(1);
-			return true;
-		}
-		++ResolutionCount;
+		if (UniformExpressionCache.IsEvaluatedFor(Map->GetUniformExpressionSet().Layout)) return true;
 		GMaterialRenderProxyCounters.ResolutionCacheMissCount.fetch_add(1);
-		FMaterialRenderRepresentationBuilder Builder(
-			std::shared_ptr<const FMaterialRenderLayout>(MaterialResource->GetRenderingThreadShaderMap(), &Layout));
-		bool Valid = true;
-		for (const auto& Field : ParameterValues.GetFields())
-			Valid &= Builder.WriteBoundParameter(Field.FieldIndex, Field.Value);
-		GMaterialRenderProxyCounters.IndexedParameterWriteCount.fetch_add(ParameterValues.GetParameterCount());
-		FMaterialRenderValidationDiagnostic Diagnostic;
-		const bool Built = Valid && Builder.Build(UniformExpressionCache.Representation, Diagnostic);
+		const bool Built = FUniformExpressionSet::Evaluate(
+			{MaterialResource->GetRenderingThreadShaderMap(), &Map->GetUniformExpressionSet()},
+			ParameterValues, UniformExpressionCache.Representation);
 		if (!Built)
 		{
 			RecordMaterialFallbackReason(EMaterialFallbackReason::MaterialDataInvalid);
@@ -523,20 +471,6 @@ namespace Durin
 			[](const auto& Binding) { return Binding.Reference || Binding.Sampler; }))
 			const_cast<FMaterialRenderProxy*>(this)->InitResource(FRHICommandListImmediate::Get());
 		return Built;
-	}
-
-	auto FMaterialRenderProxy::GetPublicationCount_RenderThread() const
-		-> uint64
-	{
-		CheckRenderingThread();
-		return PublicationCount;
-	}
-
-	auto FMaterialRenderProxy::GetResolutionCount_RenderThread() const
-		-> uint64
-	{
-		CheckRenderingThread();
-		return ResolutionCount;
 	}
 
 	void FMaterialRenderProxy::ReleaseOwner_GameThread(FMaterialRenderProxyRef Proxy)

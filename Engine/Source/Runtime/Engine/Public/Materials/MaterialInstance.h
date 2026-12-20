@@ -47,20 +47,6 @@ namespace Durin
 
 	};
 
-	struct FMaterialDynamicParameterCounters
-	{
-		uint64 LogicalMutationCount = 0;
-		uint64 ChangedCommitCount = 0;
-		uint64 NoOpCommitCount = 0;
-		uint64 RejectedCommitCount = 0;
-		uint64 OwnerPublicationCount = 0;
-	};
-
-	ENGINE_API auto GetMaterialDynamicParameterCounters()
-		-> FMaterialDynamicParameterCounters;
-	// GameThread-only reset; callers must first drain any relevant render work.
-	ENGINE_API auto ResetMaterialDynamicParameterCounters() -> void;
-
 	DCLASS()
 	class DMaterialInstanceEditorOnlyData : public DMaterialInterfaceEditorOnlyData
 	{

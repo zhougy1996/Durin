@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MaterialUniformTestSupport.h"
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
 
@@ -32,12 +33,10 @@ namespace
 			FMaterialCompilerParameterDeclaration{FGuid{1,0,0,1}, EMaterialParameterType::Vector},
 			FMaterialCompilerParameterDeclaration{FGuid{2,0,0,1}, EMaterialParameterType::Scalar}};
 		const auto Layout = CompileMaterialLayout(Parameters);
-		FMaterialRenderRepresentationBuilder Builder(Layout.Layout);
-		EXPECT_TRUE(Builder.SetVector(Parameters[0].Id, FVector3(0.5)));
-		EXPECT_TRUE(Builder.SetScalar(Parameters[1].Id, 1.0f));
 		FMaterialRenderRepresentation Result;
-		FMaterialRenderValidationDiagnostic Diagnostic;
-		EXPECT_TRUE(Builder.Build(Result, Diagnostic));
+		EXPECT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Result, {
+			{Parameters[0].Id, FMaterialParameterValue::MakeVector(FVector3(0.5))},
+			{Parameters[1].Id, FMaterialParameterValue::MakeScalar(1.0f)}}));
 		return Result;
 	}
 

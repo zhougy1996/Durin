@@ -348,12 +348,8 @@ namespace Durin
 		const auto Default = Material.GetDefaultCompilationResource(true);
 		// A resident hit can publish proxies inline, so select configurations before submitting.
 		std::vector<std::shared_ptr<FMaterialResource>> Resources{Default};
-		if (Material.ResolveShaderResourceOwner() == &Material)
-		{
-			for (const auto& [Key, Entry] : Material.ConfiguredRenderProxies)
-				if (Key != Default->Configuration && Key.Backend == Default->Configuration.Backend && Entry.Proxy->GetRefCount() > 1)
-					Resources.push_back(Material.GetCompilationResource(Key, true));
-		}
+		for (const auto& Key : Material.GetActiveRenderConfigurations())
+			if (Key != Default->Configuration) Resources.push_back(Material.GetCompilationResource(Key, true));
 
 		bool Accepted = true;
 		for (const auto& Resource : Resources)

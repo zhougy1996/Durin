@@ -749,9 +749,14 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			Instances.push_back(Instance);
 		}
 		FlushRenderingCommands();
+		const auto CountChanges = [&] {
+			uint64 Total = 0;
+			for (const auto* Instance : Instances) Total += Instance->GetRenderChangeCount();
+			return Total;
+		};
 		for (const uint32 ParameterCount : {1u, 4u, 16u})
 		{
-			ResetMaterialDynamicParameterCounters();
+			const auto BeforeIndividual = CountChanges();
 			ResetMaterialRenderProxyCounters();
 			Testing::FQualificationAllocationSampler IndividualAllocationSampler;
 			const auto Individual = Measure([&](uint32 Sample) {
@@ -763,14 +768,12 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			});
 			FlushRenderingCommands();
 			const auto IndividualAllocation = IndividualAllocationSampler.Finish();
-			const auto IndividualCommits = GetMaterialDynamicParameterCounters();
+			const auto IndividualCommits = CountChanges() - BeforeIndividual;
 			const auto IndividualProxy = GetMaterialRenderProxyCounters();
-			EXPECT_EQ(IndividualCommits.ChangedCommitCount,
+			EXPECT_EQ(IndividualCommits,
 				static_cast<uint64>(InstanceCount) * ParameterCount * 4);
-			EXPECT_EQ(IndividualCommits.OwnerPublicationCount,
-				IndividualCommits.ChangedCommitCount);
 
-			ResetMaterialDynamicParameterCounters();
+			const auto BeforeBatch = CountChanges();
 			ResetMaterialRenderProxyCounters();
 			Testing::FQualificationAllocationSampler BatchAllocationSampler;
 			const auto Batched = Measure([&](uint32 Sample) {
@@ -786,12 +789,10 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			});
 			FlushRenderingCommands();
 			const auto BatchAllocation = BatchAllocationSampler.Finish();
-			const auto BatchCommits = GetMaterialDynamicParameterCounters();
+			const auto BatchCommits = CountChanges() - BeforeBatch;
 			const auto BatchProxy = GetMaterialRenderProxyCounters();
-			EXPECT_EQ(BatchCommits.ChangedCommitCount,
+			EXPECT_EQ(BatchCommits,
 				static_cast<uint64>(InstanceCount) * 4);
-			EXPECT_EQ(BatchCommits.OwnerPublicationCount,
-				BatchCommits.ChangedCommitCount);
 			const float FinalSeed = 0.61f;
 			std::vector<FMaterialDynamicParameterUpdate> NoOpUpdates;
 			for (uint32 Parameter = 0; Parameter < ParameterCount; ++Parameter)
@@ -821,8 +822,8 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 				<< " noop_p95_us=" << NoOp.second
 				<< " rejected_median_us=" << Rejected.first
 				<< " rejected_p95_us=" << Rejected.second
-				<< " individual_commits=" << IndividualCommits.ChangedCommitCount
-				<< " batch_commits=" << BatchCommits.ChangedCommitCount
+				<< " individual_commits=" << IndividualCommits
+				<< " batch_commits=" << BatchCommits
 				<< " individual_publications=" << IndividualProxy.QueuedPublicationCount
 				<< " batch_publications=" << BatchProxy.QueuedPublicationCount
 				<< " individual_payload_bytes=" << IndividualProxy.CopiedMaterialPayloadBytes

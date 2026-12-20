@@ -14,23 +14,13 @@ namespace Durin
 	class FMaterialShaderMap;
 	class FRHICommandListImmediate;
 
-	struct FMaterialRenderValidationDiagnostic
-	{
-		std::string Message;
-	};
-
 	struct FMaterialRenderTexture
 	{
 		FRHITextureReferenceRef Reference;
 		TRefCountPtr<FRHISampler> Sampler;
+		EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D;
+		EMaterialTextureFallback Fallback = EMaterialTextureFallback::White;
 		auto operator==(const FMaterialRenderTexture&) const -> bool = default;
-	};
-
-	struct FMaterialRenderRepresentationInput
-	{
-		FByteBuffer UniformPayload;
-		std::vector<FMaterialRenderTexture> Resources;
-		std::vector<EMaterialTextureFallback> TextureFallbacks;
 	};
 
 	// Immutable after construction; no reflected object or raw resource pointer
@@ -42,84 +32,29 @@ namespace Durin
 		FMaterialRenderRepresentation(const FMaterialRenderRepresentation&) = default;
 		auto operator=(const FMaterialRenderRepresentation&) -> FMaterialRenderRepresentation& = default;
 
-		ENGINE_API static auto TryCreate(
-			FMaterialRenderLayout Layout,
-			FMaterialRenderRepresentationInput Input,
-			FMaterialRenderRepresentation& OutRepresentation,
-			FMaterialRenderValidationDiagnostic& OutDiagnostic
-		) -> bool;
-
 		ENGINE_API auto GetLayout() const -> const FMaterialRenderLayout&;
 		ENGINE_API auto GetUniformPayload() const -> FByteView;
 		ENGINE_API auto GetResources() const
 			-> std::span<const FMaterialRenderTexture>;
-		ENGINE_API auto GetTextureFallbacks() const -> std::span<const EMaterialTextureFallback>;
 		ENGINE_API auto GetRecordId() const -> uint64;
-		ENGINE_API auto GetContentHash() const -> uint64;
 
 	private:
-		FMaterialRenderRepresentation(
-			std::shared_ptr<const FMaterialRenderLayout> InLayout,
-			FByteBuffer InUniformPayload,
-			std::vector<FMaterialRenderTexture> InResources,
-			std::vector<EMaterialTextureFallback> InFallbacks);
-
-		friend class FMaterialRenderRepresentationBuilder;
-		static auto TryCreateFromLayout(std::shared_ptr<const FMaterialRenderLayout> Layout,
-			FMaterialRenderRepresentationInput Input, FMaterialRenderRepresentation& OutRepresentation,
-			FMaterialRenderValidationDiagnostic& OutDiagnostic) -> bool;
+		friend struct FUniformExpressionSet;
 		struct FStorage;
 		std::shared_ptr<const FStorage> Storage;
 	};
 
-	// Compiles GUID-addressed Engine values into one layout's compact payload.
-	// GUID lookup is confined to this Engine-side builder; Renderer consumes the
-	// resulting representation through offsets and resource indices.
-	class FMaterialRenderRepresentationBuilder final
-	{
-	public:
-		ENGINE_API explicit FMaterialRenderRepresentationBuilder(
-			const FMaterialRenderRepresentation& Source);
-
-		ENGINE_API explicit FMaterialRenderRepresentationBuilder(const FMaterialRenderLayout& Layout);
-		ENGINE_API auto SetParameter(const FMaterialFieldKey& Id, const FMaterialParameterValue& Value) -> bool;
-
-		ENGINE_API auto SetScalar(const FMaterialFieldKey& ParameterId, float Value) -> bool;
-		ENGINE_API auto SetVector(const FMaterialFieldKey& ParameterId, const FVector3& Value) -> bool;
-		// Vector2 values occupy XY of a 16-byte render slot; authored values remain
-		// two-dimensional.
-		ENGINE_API auto SetVector4(const FMaterialFieldKey& ParameterId, const FVector4& Value) -> bool;
-		ENGINE_API auto SetVector2(const FMaterialFieldKey& ParameterId, const FVector2& Value) -> bool;
-		ENGINE_API auto Build(
-			FMaterialRenderRepresentation& OutRepresentation,
-			FMaterialRenderValidationDiagnostic& OutDiagnostic
-		) -> bool;
-
-	private:
-		friend class FMaterialRenderProxy;
-		explicit FMaterialRenderRepresentationBuilder(std::shared_ptr<const FMaterialRenderLayout> Layout);
-		auto WriteBoundParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool;
-		ENGINE_API auto FindField(const FMaterialFieldKey& ParameterId) const
-			-> const FMaterialRenderField*;
-		ENGINE_API auto RejectField(const FMaterialFieldKey& ParameterId) -> bool;
-
-		std::shared_ptr<const FMaterialRenderLayout> Layout;
-		FMaterialRenderRepresentationInput Input;
-		bool bInvalid = false;
-		FMaterialFieldKey InvalidParameterId;
-	};
-
 	ENGINE_API auto MakeErrorMaterialRenderLayout() -> FMaterialRenderLayout;
-	ENGINE_API auto ValidateMaterialRenderLayout(
-		const FMaterialRenderLayout& Layout,
-		FMaterialRenderValidationDiagnostic& OutDiagnostic
-	) -> bool;
 
 	struct FUniformExpressionCache
 	{
 		FMaterialRenderRepresentation Representation;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
 		auto InvalidateUniformExpressionCache() -> void { CachedShaderMap.reset(); Representation = {}; }
+		auto RequiresNewBuffer(const FMaterialRenderLayout* Layout) const -> bool
+		{
+			return UniformBuffer && UniformBuffer->GetRHI() && (!Layout || Layout->Identity != PublishedLayout);
+		}
 		auto ReleaseRHI() -> void
 		{
 			if (UniformBuffer) UniformBuffer->ReleaseRHI();
@@ -132,11 +67,16 @@ namespace Durin
 			Range.ResourceOwner = UniformBuffer->GetRHI();
 			return Range;
 		}
+		auto IsEvaluatedFor(const FMaterialRenderLayout& Layout) const -> bool
+		{
+			return &Representation.GetLayout() == &Layout;
+		}
 		auto IsUpToDate(const FMaterialShaderMap* Map) const -> bool;
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
-			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {}) -> void;
+			std::span<FRHIResource* const> Resources = {}) -> void;
 	private:
 		std::shared_ptr<const FMaterialShaderMap> CachedShaderMap;
+		FMaterialRenderLayoutIdentity PublishedLayout;
 	};
 	inline auto FUniformExpressionCache::IsUpToDate(const FMaterialShaderMap* Map) const -> bool
 	{

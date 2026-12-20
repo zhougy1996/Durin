@@ -26,9 +26,7 @@ namespace Durin
 
 		FRHITextureReference()
 			: FRHITexture(ERHIResourceType::TextureReference)
-			, ReferencedTexture(DefaultTexture)
 		{
-			require(ReferencedTexture);
 		}
 
 		RHI_API auto SetReferencedTexture_RenderThread(

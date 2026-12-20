@@ -5,6 +5,7 @@
 #include "Materials/MaterialTranslation.h"
 #include "Materials/MaterialCompileTestSupport.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Client/ViewportClient.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -986,7 +987,8 @@ TEST_F(FMaterialAsyncCompileTests, UnchangedReloadKeepsInstalledMapsCurrentForDe
 	ASSERT_TRUE(WaitForMaterialCompile(*Second));
 	ASSERT_TRUE(Second->GetGameThreadShaderMap());
 	EXPECT_EQ(Second->GetGameThreadShaderMap(), Initial);
-	const FMaterialRenderProxyRef DemandedProxy = First->GetRenderProxy();
+	FViewportClient Preview;
+	Preview.SetPostProcessMaterial(First, First->GetRenderProxy());
 	const auto DemandedGeneration = First->GetMaterialCompileDebugInfo().RequestId;
 	const auto IdleGeneration = Second->GetMaterialCompileDebugInfo().RequestId;
 	AdvanceShaderReloadGeneration();
@@ -1601,18 +1603,31 @@ TEST_F(FMaterialAsyncCompileTests, EditingDoesNotResubmitAnUnreferencedFeatureLe
 	EXPECT_TRUE(Material->GetMaterialCompileStatus(ERHIFeatureLevel::ES3_1).IsCurrent());
 }
 
-TEST_F(FMaterialAsyncCompileTests, EditingPreparesReferencedFeatureLevels)
+TEST_F(FMaterialAsyncCompileTests, EditingPreparesOnlyBoundPreviewConfigurations)
 {
 	using namespace Durin;
 	auto* Material = MakeObject<DMaterial>("ReferencedFeatureResourceOwner");
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 	const auto Proxy = Material->GetRenderProxy(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 	ASSERT_TRUE(Proxy);
+	FViewportClient Preview;
+	Preview.SetPostProcessMaterial(Material, Proxy);
+	FViewportClient OtherPreview = Preview;
+	Preview.SetPostProcessMaterial(nullptr);
 	const auto Request = Material->GetMaterialCompileDebugInfo(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High).RequestId;
 	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.03125f));
 	EXPECT_NE(Material->GetMaterialCompileDebugInfo(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High).RequestId, Request);
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Material->GetMaterialCompileStatus(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High).IsCurrent());
+
+	// A retained view and a counted proxy keep the old draw alive without demanding another compile.
+	const auto Snapshot = OtherPreview.GetViewSettings();
+	OtherPreview = Preview;
+	ASSERT_EQ(Snapshot.PostProcess.Material.get(), Proxy.GetReference());
+	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.0625f));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_FALSE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High));
 }
 
 TEST_F(FMaterialAsyncCompileTests, CanceledFeatureLevelPreparationCanBeExplicitlyResubmitted)

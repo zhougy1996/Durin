@@ -53,6 +53,7 @@
 #include "GeometrySubmissionTestSupport.h"
 #include "QualificationViewPreparation.h"
 #include "Texture/Texture2D.h"
+#include "Texture/Texture2DCompilation.h"
 #include "Texture/TextureCube.h"
 #include "Texture/TextureCubeRenderResource.h"
 #include "Image/Image.h"
@@ -1894,7 +1895,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				auto Deleted = MakeRefCount<FMaterialRenderProxy>();
 				auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetRenderingThreadProperties(), false);
-				Deleted->SetMaterial_RenderThread(Resource);
+				Deleted->SetMaterial_RenderThread(Resource, {});
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
 			const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
 				Deleted = nullptr;
@@ -1911,7 +1912,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				};
 				Drain();
 				EXPECT_EQ(Refreshes, 0u);
-				Pending->SetMaterial_RenderThread(Resource);
+				Pending->SetMaterial_RenderThread(Resource, {});
 				Pending->InvalidateUniformExpressionCache_RenderThread();
 				Drain();
 				ASSERT_EQ(Refreshes, 1u);
@@ -1920,6 +1921,13 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				Drain();
 				Drain();
 				EXPECT_EQ(Refreshes, 2u);
+				EXPECT_EQ(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
+
+				// Program installation while the CPU snapshot is invalid still
+				// compares against the layout of the published Uniform.
+				Pending->InvalidateUniformExpressionCache_RenderThread();
+				Pending->SetMaterial_RenderThread(Resource, {});
+				Drain();
 				EXPECT_EQ(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
 
 				Tasks::FTaskEvent Gate("Material.Record");
@@ -1935,7 +1943,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				EXPECT_TRUE(Reader.IsCompleted());
 				Pending->InvalidateUniformExpressionCache_RenderThread();
 				Drain();
-				EXPECT_EQ(Refreshes, 3u);
+				EXPECT_EQ(Refreshes, 4u);
 				EXPECT_NE(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
 				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
 				{
@@ -2436,19 +2444,24 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			Asset->BeginCachePlatformData();
 			ASSERT_TRUE(Asset->GetResource() && Asset->GetResource()->IsProxy());
 		}
-		std::array<uint64, 3> Before{};
+		uint64 OverrideRecord = 0;
 		EnqueueRenderCommand("BeforeTextureBatch", [&](FRHICommandListImmediate&) {
-			for (size_t I = 0; I < Proxies.size(); ++I) Before[I] = Proxies[I]->GetPublicationCount_RenderThread();
+			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
+			OverrideRecord = Proxies[2]->GetUniformExpressionCache().Representation.GetRecordId();
 		});
 		FlushRenderingCommands();
+		const auto Before = GetMaterialRenderProxyCounters().PublicationCount;
 		const std::array<DObject*, 2> Batch{A.Get(), B.Get()};
 		FAssetCompilingManager::Get().FinishCompilationForObjects(Batch);
 		ASSERT_TRUE(A->HasPlatformData() && B->HasPlatformData());
+		FlushRenderingCommands();
+		// Two textures share the same root and inheriting instance. Each needs one refresh.
+		EXPECT_EQ(GetMaterialRenderProxyCounters().PublicationCount - Before, 2u);
 		TStrongObjectPtr<DMaterialInstanceDynamic> Late(DMaterialInstanceDynamic::Create(Root.Get()));
 		const auto LateProxy = Late->GetRenderProxy();
 		EnqueueRenderCommand("AfterTextureBatch", [&](FRHICommandListImmediate&) {
-			for (size_t I = 0; I < Proxies.size(); ++I)
-				EXPECT_EQ(Proxies[I]->GetPublicationCount_RenderThread(), Before[I] + (I != 2)) << I;
+			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
+			EXPECT_EQ(Proxies[2]->GetUniformExpressionCache().Representation.GetRecordId(), OverrideRecord);
 			for (auto* Proxy : {Proxies[0].GetReference(), Proxies[1].GetReference(), LateProxy.GetReference()})
 			{
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
@@ -2459,6 +2472,44 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			}
 		});
 		FlushRenderingCommands();
+
+		// A failed or canceled rebuild leaves the installed allocation available until retry.
+		const auto Installed = A->GetResource()->GetTextureRHI_GameThread();
+		ASSERT_TRUE(Installed);
+		for (const auto Expected : {ETextureCompilationStatus::Failed, ETextureCompilationStatus::Canceled,
+			ETextureCompilationStatus::Succeeded})
+		{
+			auto Request = A->CreateBuildRequest({});
+			ASSERT_TRUE(Request);
+			if (Expected == ETextureCompilationStatus::Failed)
+				Request->Settings.Usage = static_cast<ETextureUsage>(255);
+			std::optional<ETextureCompilationStatus> Status;
+			ASSERT_TRUE(A->BeginCachePlatformData({.Build = std::move(*Request), .ResultApplication = {.bMarkPackageDirty = false}},
+				[&](FTextureOperationResult Result) {
+					Status = Result.Status;
+					if (Result.Succeeded())
+					{
+						EXPECT_TRUE(A->GetResource());
+						A->ReleaseResource();
+					}
+				}));
+			if (Expected == ETextureCompilationStatus::Canceled)
+				FAssetCompilingManager::Get().MarkCompilationAsCanceled(*A);
+			FAssetCompilingManager::Get().FinishCompilationForObject(*A);
+			FlushRenderingCommands();
+			ASSERT_EQ(Status, Expected);
+			if (Expected != ETextureCompilationStatus::Succeeded)
+			{
+				ASSERT_TRUE(A->GetResource());
+				EXPECT_EQ(A->GetResource()->GetTextureRHI_GameThread(), Installed);
+			}
+		}
+		// A release inside the callback must survive the batch notification.
+		EXPECT_FALSE(A->GetResource());
+		A->UpdateResource();
+		FlushRenderingCommands();
+		ASSERT_TRUE(A->GetResource());
+		EXPECT_NE(A->GetResource()->GetTextureRHI_GameThread(), Installed);
 
 		const auto Surviving = B->GetTextureReferenceRHI();
 		ASSERT_TRUE(Surviving);
@@ -2680,7 +2731,9 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		Asset->ReleaseResource();
 		FlushRenderingCommands();
 		ASSERT_FALSE(Asset->GetResource());
-		// Explicit release ends sampling until a replacement has been published.
+		EnqueueRenderCommand("CheckReleasedSampler", [Reference](FRHICommandListImmediate&) {
+			EXPECT_TRUE(Reference->IsDefaultTexture());
+		});
 		Asset->UpdateResource();
 		ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = "Bands"}, FMaterialParameterValue::MakeTexture(Asset.Get())));
 		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red));

@@ -106,7 +106,7 @@ namespace Durin
 				if (Material->ResolveShaderResourceOwner() == Material && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
 				{
 					Material->GetDefaultCompilationResource(true);
-					for (const auto& [Key, Entry] : Material->ConfiguredRenderProxies)
+					for (const auto& Key : Material->GetActiveRenderConfigurations())
 						Material->GetCompilationResource(Key, true);
 				}
 				const auto Resources = Material->CompilationState.Resources;

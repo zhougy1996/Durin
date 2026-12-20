@@ -83,9 +83,7 @@ namespace Durin
 				}
 			}
 			if (!++Owner->RenderChangeCount) ++Owner->RenderChangeCount;
-			Owner->bMaterialProxyPublicationDirty = true;
 			Owner->PublishCompilationResources(EMaterialRenderDirtyFlags::AllRenderState, {}, this);
-			Owner->SubmitMaterialRenderProxyState(EMaterialRenderDirtyFlags::AllRenderState, {}, this);
 		};
 		for (auto* Root : Roots) Publish(Publish, Root);
 		for (auto* Owner : Dependents) Publish(Publish, Owner);

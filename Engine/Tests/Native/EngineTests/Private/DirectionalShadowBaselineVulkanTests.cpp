@@ -1804,8 +1804,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		{
 			SCOPED_TRACE("opaque numeric uniform writes preserve ready history");
 			ASSERT_TRUE(RequireReadyHistory());
-			WallMaterial->UpdateParameter_GameThread(RoughnessParameter, FMaterialParameterValue::MakeScalar(0.31f));
-			WallMaterial->UpdateParameter_GameThread(RoughnessParameter, FMaterialParameterValue::MakeScalar(0.73f));
+			EnqueueRenderCommand("UpdateWallRoughness", [WallMaterial, RoughnessParameter](FRHICommandListImmediate&) {
+				WallMaterial->UpdateParameter_RenderThread(RoughnessParameter, 0.31f);
+				WallMaterial->UpdateParameter_RenderThread(RoughnessParameter, 0.73f);
+			});
 			WallMaterial->InvalidateUniformExpressionCache_GameThread();
 			FlushRenderingCommands();
 			const auto Pixels = Frame();
@@ -1833,7 +1835,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			CheckFirstFrame();
 		};
 		CheckChange("unknown parameter publication invalidates ready history", [&] {
-			WallMaterial->UpdateParameter_GameThread(std::numeric_limits<uint32>::max(), FMaterialParameterValue::MakeScalar(0.5f));
+			EnqueueRenderCommand("UpdateUnknownWallParameter", [WallMaterial](FRHICommandListImmediate&) {
+				WallMaterial->UpdateParameter_RenderThread(std::numeric_limits<uint32>::max(), 0.5f);
+			});
 			FlushRenderingCommands();
 		});
 		CheckChange("out-of-range uniform publication invalidates ready history", [&] {

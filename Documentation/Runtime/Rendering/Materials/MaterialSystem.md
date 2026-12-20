@@ -266,11 +266,17 @@ replacement. Structural edits that invalidate the installed contract clear
 incompatible resources and detach obsolete requests. An obsolete or canceled
 result cannot replace installed data. A current failure retires only its
 affected layer. A different configuration cannot inherit readiness from the
-previous selection. Changed shader sources refresh pending or referenced
-resources. A full shader reload checks the complete shader map ID, including
-the compiler and permutation environment, even when source hashes match.
-`RequestMaterialRecompile` selects the default configuration and referenced
-configurations on the active backend. All use the same resource cache checks.
+previous selection. Changed shader sources refresh pending or actively
+bound resources. A full reload checks the complete shader map ID of prepared
+resources, including the compiler and permutation environment, even when
+source hashes match.
+
+`RequestMaterialRecompile` selects the default configuration and configurations
+bound by scenes or persistent viewport post-process settings on the active
+backend. An instance that inherits its program contributes demand to the
+program owner. Queued commands and detached view snapshots can retain a
+proxy without requesting compilation. All selected configurations use the
+same resource cache checks.
 The return value covers all selected configurations. Asynchronous failures
 are reported per resource. Proxy publication alone never requests compilation.
 
@@ -391,15 +397,20 @@ or failure diagnostics. Missing configurations stay unallocated on lookup.
   map, even when proxy publication waits for a batch. An instance
   can therefore share its parent's map with a distinct depth policy. Properties
   alone do not indicate readiness. Check the map before admitting a draw.
-- Each material interface owns its render proxies. A configuration-specific proxy
-  can be acquired before shader preparation and retains the selected resource
-  on the render thread. Looking up a proxy allocates no compilation resource.
+- Each material interface creates proxies on demand. The default proxy follows
+  the current configuration on the next lookup or publication. Explicit
+  feature level and quality requests pin a separate proxy for that backend,
+  even when they match the current default. Both use the same publication
+  path and retain the selected resource on the render thread. Looking up a
+  proxy allocates no compilation resource.
   Asset detachment cancels preparation and drops game-thread state. Pending
   commands and retained proxies keep the resource and its last render-thread
   map alive. Final destruction runs on the render thread while it is active.
-- `FMaterialRenderProxy` evaluates the drawing instance's parameters against the accepted
-  layout on the game thread and publishes render-safe values. The snapshot
-  retains counted texture references, sampler state, and fallback policy.
+- The game thread resolves the drawing instance's effective parameters into
+  indexed fields. On the render thread, `FMaterialRenderProxy` evaluates
+  these fields through the installed map's `FUniformExpressionSet`.
+  The resulting immutable record retains the packed bytes, counted texture
+  references, sampler state and fallback policy.
 - Renderer selects a pass and vertex factory, admits the required shader
   set, prepares the pipeline and binds the selected proxy's uniform cache.
   [Mesh draw inputs](../Scene/StaticMeshBatchPublication.md) retain the resource
@@ -500,7 +511,7 @@ A mismatched shader layout or invalid recording scope violates the contract.
 The RHI owns allocation errors. Material and collection updates never queue
 a retry in response to an upload.
 
-Each configured proxy owns one `FUniformExpressionCache`. Parameter writes
+Each proxy owns one `FUniformExpressionCache`. Parameter writes
 invalidate its evaluated representation and published map. During selection
 or deferred uniform updates, `EvaluateUniformExpressions_RenderThread`
 validates indexed writes and packs the parameters against the installed map's
@@ -519,6 +530,12 @@ A full parameter refresh with a valid, unchanged program updates values
 without reinstalling the program. An invalidated representation carries
 no layout evidence. A compatible refresh keeps the logical Uniform buffer
 and retained commands even when it arrives before the next draw.
+
+CPU readers can retain an evaluated record across an update. Its record ID
+identifies that snapshot for sorting and mesh keys. It does not describe
+payload equality or GPU readiness. The material editor reports process-wide
+publications and evaluation misses. Cache reuse depends on the installed
+layout and evaluated data, independently of diagnostic counts.
 
 Material parameters carry a borrowed [hard pointer](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
 or an external RHI reference. Uniform evaluation reads the current resource

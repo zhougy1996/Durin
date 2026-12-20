@@ -247,11 +247,20 @@ namespace Durin
 
 	FTextureReference::~FTextureReference() = default;
 
+	void FTextureReference::Init_GameThread()
+	{
+		check(IsInGameThread());
+		if (TextureReferenceRHI) return;
+		TextureReferenceRHI = new FRHITextureReference();
+		BeginInit_GameThread();
+	}
+
 	void FTextureReference::InitRHI(FRHICommandListBase&)
 	{
 		check(IsInRenderingThread());
-		check(!TextureReferenceRHI);
-		TextureReferenceRHI = new FRHITextureReference();
+		// Standalone render resources may also be initialized directly on the render thread.
+		if (!TextureReferenceRHI) TextureReferenceRHI = new FRHITextureReference();
+		TextureReferenceRHI->SetReferencedTexture_RenderThread({});
 	}
 
 	void FTextureReference::ReleaseRHI()

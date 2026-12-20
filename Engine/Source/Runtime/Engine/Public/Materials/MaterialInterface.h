@@ -448,11 +448,9 @@ namespace Durin
 		DPROPERTY(EditorOnly)
 		TObjectPtr<DAssetImportData> AssetImportData;
 #endif
-		// Retires the failed owner's complete renderable generation and publishes ErrorMaterial.
-
-		auto SubmitMaterialRenderProxyState(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}, FMaterialUpdateContext* Updates = nullptr) const -> void;
+		auto AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const -> FMaterialRenderProxyRef;
+		auto GetActiveRenderConfigurations() const -> std::vector<FMaterialCompilationConfiguration>;
 		auto FindMaterialResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
-		auto SubmitMaterialProxyUpdates(FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters = {}, FMaterialUpdateContext* Updates = nullptr) const -> void;
 
 		FMaterialParameterChangedEvent ParameterChanges;
 		uint64 RenderChangeCount = 1;
@@ -460,16 +458,17 @@ namespace Durin
 		mutable uint64 ParameterReachabilityProgramRevision = 0;
 		mutable std::vector<FMaterialFunctionOwnerStamp> ParameterReachabilityFunctionOwners;
 		mutable std::weak_ptr<const FMaterialShaderMap> ParameterReachabilityProgram;
-		struct FConfiguredRenderProxy
+		struct FRenderProxyEntry
 		{
 			FMaterialRenderProxyRef Proxy;
-			bool bInitialized = false;
+			std::optional<FMaterialCompilationConfiguration> Published;
 		};
-		mutable std::map<FMaterialCompilationConfiguration, FConfiguredRenderProxy> ConfiguredRenderProxies;
-		auto HasReferencedRenderProxy(const FMaterialCompilationConfiguration& Key) const -> bool;
-		mutable FMaterialRenderProxyRef MaterialRenderProxy;
+		auto SubmitMaterialProxyUpdates(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key,
+			EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters = {},
+			FMaterialUpdateContext* Updates = nullptr) const -> void;
+		// An unpinned proxy follows the active quality even when a preview pins today's default.
+		mutable std::map<std::optional<FMaterialCompilationConfiguration>, FRenderProxyEntry> RenderProxies;
 		static void RefreshEliminatedReferences(std::span<DObject* const> Owners);
-		mutable bool bMaterialProxyPublicationDirty = true;
 		bool bAcceptingMaterialProxyPublications = true;
 
 	};

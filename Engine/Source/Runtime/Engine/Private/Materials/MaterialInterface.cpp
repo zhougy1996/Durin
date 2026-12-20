@@ -366,9 +366,6 @@ namespace Durin
 
 	DMaterialInterface::DMaterialInterface(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
-		, MaterialRenderProxy(IsTemplateConstructionPurpose(ObjectInitializer.Purpose)
-			? FMaterialRenderProxyRef{}
-			: MakeRefCount<FMaterialRenderProxy>())
 	{
 		// Install once even in tools that construct materials without starting the Engine module.
 		struct FReferenceEliminationListener
@@ -397,13 +394,12 @@ namespace Durin
 			if (!Owner || !Owner->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
 				|| !Owner->bAcceptingMaterialProxyPublications) continue;
 
-			auto Refresh = [Owner](FMaterialRenderProxy& Proxy, const FMaterialCompilationConfiguration& Config) {
-				const auto Resource = Owner->FindMaterialResource(Config);
-				Proxy.UpdateUniformExpressions_GameThread(*Owner, Resource ? Resource->ShaderMap.get() : nullptr, {});
-			};
-			if (Owner->MaterialRenderProxy) Refresh(*Owner->MaterialRenderProxy, GetRenderingConfiguration());
-			for (const auto& [Config, Entry] : Owner->ConfiguredRenderProxies)
-				if (Entry.Proxy) Refresh(*Entry.Proxy, Config);
+			for (const auto& [Pinned, Entry] : Owner->RenderProxies)
+			{
+				// Unpublished or inactive proxies may still hold values from a previous admission.
+				const auto Resource = Entry.Published ? Owner->FindMaterialResource(*Entry.Published) : nullptr;
+				Entry.Proxy->UpdateParameters_GameThread(Resource ? Owner->BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
+			}
 		}
 	}
 
@@ -683,9 +679,10 @@ namespace Durin
 			}
 		};
 		Gather(GetGameThreadShaderMap().get());
-		for (const auto& [Key, Entry] : ConfiguredRenderProxies)
-			if (Entry.bInitialized && Key.Backend == GetRenderingConfiguration().Backend)
-				if (const auto Resource = FindMaterialResource(Key)) Gather(Resource->ShaderMap.get());
+		const auto Active = GetRenderingConfiguration();
+		for (const auto& [Pinned, Entry] : RenderProxies)
+			if (Entry.Published && Entry.Published->Backend == Active.Backend && *Entry.Published != Active)
+				if (const auto Resource = FindMaterialResource(*Entry.Published)) Gather(Resource->ShaderMap.get());
 	}
 
 	auto DMaterialInterface::IsDependent(const DMaterialInterface* TestDependency) const -> bool
@@ -706,24 +703,15 @@ namespace Durin
 		-> FMaterialRenderProxyRef
 	{
 		CheckMaterialQueryThread();
-		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications) return {};
-		if (bMaterialProxyPublicationDirty)
-		{
-			// A configuration may have compiled before render command admission opened.
-			if (IsRenderingThreadRunning())
-				if (auto Resource = FindMaterialResource(GetRenderingConfiguration())) Resource->PublishShaderMap();
-			SubmitMaterialRenderProxyState();
-		}
-		return MaterialRenderProxy;
+		return AcquireRenderProxy(std::nullopt);
 	}
 
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
 		bAcceptingMaterialProxyPublications = false;
-		FMaterialRenderProxy::ReleaseOwner_GameThread(std::move(MaterialRenderProxy));
-		for (auto& [Key, Entry] : ConfiguredRenderProxies)
+		for (auto& [Pinned, Entry] : RenderProxies)
 			FMaterialRenderProxy::ReleaseOwner_GameThread(std::move(Entry.Proxy));
-		ConfiguredRenderProxies.clear();
+		RenderProxies.clear();
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
 		ReleaseCompilationResources();
 		FObjectCacheContext Context;
@@ -808,27 +796,33 @@ namespace Durin
 	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet
 	{
 		if (!Resource.ShaderMap) return {};
-		return FMaterialRenderProxy::EvaluateParameters_GameThread(*this, *Resource.ShaderMap).value_or(FMaterialInstanceParameterSet{});
+		const auto& Active = Resource.ShaderMap->GetUniformExpressionSet().ActiveParameters;
+		FMaterialInstanceParameterSet Values;
+		for (uint32 Index = 0; Index < Active.size(); ++Index)
+		{
+			const auto* Name = Active[Index].Id.GetName();
+			FResolvedMaterialParameter Resolved;
+			if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved)
+				|| !Active[Index].MatchesValue(Resolved.Value)) return {};
+			Values.SetParameter(Index, Resolved.Value);
+		}
+		return Values;
 	}
 
 	auto DMaterialInterface::PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) -> void
 	{
 		CheckMaterialQueryThread();
 		if (!bAcceptingMaterialProxyPublications) return;
-		const bool NeedsInitialization = bMaterialProxyPublicationDirty;
-		bMaterialProxyPublicationDirty = true;
 		PublishCompilationResources(Flags, ChangedParameters);
-		SubmitMaterialRenderProxyState(NeedsInitialization ? EMaterialRenderDirtyFlags::AllRenderState : Flags, ChangedParameters);
 	}
 
 	auto DMaterialInterface::RecacheUniformExpressions() const -> void
 	{
 		CheckMaterialQueryThread();
 		if (!bAcceptingMaterialProxyPublications || !IsRenderingThreadRunning()) return;
-		if (MaterialRenderProxy && !bMaterialProxyPublicationDirty)
-			MaterialRenderProxy->InvalidateUniformExpressionCache_GameThread();
-		for (const auto& [Key, Entry] : ConfiguredRenderProxies)
-			if (Entry.bInitialized && Key.Backend == GetRenderingConfiguration().Backend)
+		const auto Backend = GetRenderingConfiguration().Backend;
+		for (const auto& [Pinned, Entry] : RenderProxies)
+			if (Entry.Published && Entry.Published->Backend == Backend)
 				Entry.Proxy->InvalidateUniformExpressionCache_GameThread();
 	}
 
@@ -839,39 +833,40 @@ namespace Durin
 		ParameterChanges.Broadcast();
 	}
 
-	auto DMaterialInterface::SubmitMaterialRenderProxyState(
+	auto DMaterialInterface::SubmitMaterialProxyUpdates(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key,
 		EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters, FMaterialUpdateContext* Updates) const -> void
 	{
-		if (!bAcceptingMaterialProxyPublications
-			|| !MaterialRenderProxy)
-		{
-			return;
-		}
-		// A pre-start edit is rebuilt on the next proxy request after render admission opens.
-		if (!IsRenderingThreadRunning()) return;
-
-		SubmitMaterialProxyUpdates(*MaterialRenderProxy, FindMaterialResource(GetRenderingConfiguration()), Flags, ChangedParameters, Updates);
-		bMaterialProxyPublicationDirty = false;
-	}
-
-	auto DMaterialInterface::SubmitMaterialProxyUpdates(FMaterialRenderProxy& Proxy,
-		const std::shared_ptr<FMaterialResource>& Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters,
-		FMaterialUpdateContext* Updates) const -> void
-	{
+		auto& Proxy = *Entry.Proxy;
+		const auto Resource = FindMaterialResource(Key);
+		const bool Initialize = Entry.Published != Key;
+		Entry.Published = Key;
 		if (Updates)
 		{
 			Updates->AddProxy(*this, Proxy, Resource);
 			return;
 		}
-		const bool ProgramChanged = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain);
-		// A full value refresh can follow texture invalidation before the next draw.
-		// Reinstalling the same program then mistakes an empty cache for a new layout.
-		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState)
-			|| !Resource || !Resource->ShaderMap)
-			Proxy.SetMaterial_GameThread(Resource);
-		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters))
-			Proxy.UpdateUniformExpressions_GameThread(*this, Resource ? Resource->ShaderMap.get() : nullptr,
-				ProgramChanged ? std::span<const FMaterialParameterInfo>{} : ChangedParameters);
+		const bool Structural = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
+			| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState);
+		// First access or a quality switch can follow compilation without render admission.
+		if (Initialize && !Structural && Resource) Resource->PublishShaderMap();
+		if (Initialize || Structural || !Resource || !Resource->ShaderMap)
+		{
+			Proxy.SetMaterial_GameThread(Resource, Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
+			return;
+		}
+		if (!EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)) return;
+		if (ChangedParameters.empty())
+		{
+			Proxy.UpdateParameters_GameThread(BuildMaterialRenderParameters(*Resource));
+			return;
+		}
+		for (const auto& Info : ChangedParameters)
+		{
+			const auto Field = Resource->ShaderMap->FindParameterField(Info);
+			FResolvedMaterialParameter Parameter;
+			if (Field && ResolveParameterValueByInfo(Info, Parameter))
+				Proxy.UpdateParameter_GameThread(*Field, Parameter.Value);
+		}
 	}
 
 	auto DMaterialInterface::NotifyParameterChanges() -> void

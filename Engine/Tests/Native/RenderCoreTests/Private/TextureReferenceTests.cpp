@@ -126,9 +126,11 @@ namespace Durin
 		FRHITextureReference::DefaultTexture = Fallback;
 		FTextureReference Reference;
 		EXPECT_FALSE(Reference.GetTextureReferenceRHI());
-		Reference.BeginInit_GameThread();
-		FlushRenderingCommands();
+		Reference.Init_GameThread();
 		const auto& RHI = Reference.GetTextureReferenceRHI();
+		ASSERT_TRUE(RHI);
+		Reference.Init_GameThread();
+		FlushRenderingCommands();
 		const auto InitialCount = RHI->GetRefCount();
 		{
 			auto Sprite = FSimpleElementTexture::FromTextureReference(RHI);

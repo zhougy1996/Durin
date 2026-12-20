@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
 #if DURIN_WITH_EDITOR
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialTranslatedProgram.h"
 #endif
@@ -9,6 +10,11 @@ namespace Durin
 {
 	struct FMaterialProxyTestAccess
 	{
+		static void RepublishMaterial(FMaterialRenderProxy& Proxy, std::shared_ptr<const FMaterial> Resource)
+		{
+			Proxy.SetMaterial_RenderThread(std::move(Resource), Proxy.ParameterValues);
+		}
+
 		static auto MakePSOResource(ERHIFeatureLevel Level, std::shared_ptr<const FMaterialShaderMap> Map)
 			-> std::shared_ptr<FMaterialResource>
 		{

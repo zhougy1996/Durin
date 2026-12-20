@@ -77,7 +77,9 @@ namespace Durin
 		std::unordered_map<FObjectKey, FAssetState, FObjectKeyHash> Assets;
 		std::deque<FObjectKey> CompletedOrder;
 		static constexpr size_t MaximumRetainedAssetDiagnostics = 256;
+		// Only GameThread applies results and drains these lists.
 		std::vector<FWeakObjectPtr> SuccessfullyAppliedTextures;
+		DTexture::FResourceUpdates ResourceUpdates;
 
 		auto RetainCompletedLocked(FObjectKey Owner) -> void
 		{
@@ -172,7 +174,6 @@ namespace Durin
 					return {.Diagnostic = FormatTextureBuildOperationError(Applied.error())};
 				}
 			}
-			Texture->UpdateResourceInternal();
 			return {.Status = ETextureCompilationStatus::Succeeded};
 		};
 		auto Terminal = Finalize();
@@ -188,7 +189,7 @@ namespace Durin
 			DURIN_ERROR("Texture compilation failed for {}: {}", Result.AssetIdentity, Terminal.Diagnostic);
 		if (Terminal.Succeeded())
 		{
-			std::lock_guard Lock(CompilationState->Mutex);
+			Texture->UpdateResource(CompilationState->ResourceUpdates);
 			CompilationState->SuccessfullyAppliedTextures.emplace_back(Texture);
 		}
 		// Publish terminal state before user code can submit another request or shut down.
@@ -198,31 +199,28 @@ namespace Durin
 		}
 	}
 
-	auto FTextureCompilingManager::PumpCompletions(uint32 MaximumCount,
-		std::vector<FWeakObjectPtr>& CompiledAssets,
-		std::optional<std::chrono::steady_clock::time_point> Deadline, uint64 OnlyRequest) -> uint32
+	// Drain before notification so reentrant work belongs to the next batch.
+	void FTextureCompilingManager::PublishCompletions()
 	{
-		const uint32 ProcessedCount = PumpWorkCompletions(MaximumCount, Deadline, OnlyRequest);
-		std::lock_guard Lock(CompilationState->Mutex);
-		CompiledAssets.insert(CompiledAssets.end(), CompilationState->SuccessfullyAppliedTextures.begin(),
-			CompilationState->SuccessfullyAppliedTextures.end());
-		CompilationState->SuccessfullyAppliedTextures.clear();
-		return ProcessedCount;
+		std::vector<FWeakObjectPtr> CompiledAssets;
+		CompiledAssets.swap(CompilationState->SuccessfullyAppliedTextures);
+		{
+			DTexture::FResourceUpdates Updates;
+			Updates.Textures.swap(CompilationState->ResourceUpdates.Textures);
+		}
+		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
 	}
 
 	auto FTextureCompilingManager::ProcessAsyncTasks(
 		const FAssetCompileProcessParams& Params) -> void
 	{
-		std::vector<FWeakObjectPtr> CompiledAssets;
-		PumpCompletions(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), CompiledAssets, Params.Deadline);
-		DTexture::RefreshMaterialSamplers(CompiledAssets);
-		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
+		PumpWorkCompletions(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), Params.Deadline);
+		PublishCompletions();
 	}
 
 	auto FTextureCompilingManager::FinishCompilationForObjects(
 		std::span<DObject* const> Objects) -> void
 	{
-		std::vector<FWeakObjectPtr> CompiledAssets;
 		for (DObject* Object : Objects)
 		{
 			auto* Texture = Cast<DTexture>(Object);
@@ -238,10 +236,9 @@ namespace Durin
 			}
 			if (RequestId == 0) continue;
 			WaitForWork(RequestId, 300.0);
-			PumpCompletions(1, CompiledAssets, {}, RequestId);
+			PumpWorkCompletions(1, {}, RequestId);
 		}
-		DTexture::RefreshMaterialSamplers(CompiledAssets);
-		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
+		PublishCompletions();
 	}
 
 	auto FTextureCompilingManager::MarkCompilationAsCanceled(
@@ -254,16 +251,14 @@ namespace Durin
 	auto FTextureCompilingManager::FinishAllCompilation()
 		-> void
 	{
-		std::vector<FWeakObjectPtr> CompiledAssets;
 		while (GetNumRemainingAssets() != 0
 			|| GetQueuedWorkCount() != 0 || GetRunningWorkCount() != 0)
 		{
-			const uint32 ProcessedCount = PumpCompletions(std::numeric_limits<uint32>::max(), CompiledAssets);
+			const uint32 ProcessedCount = PumpWorkCompletions(std::numeric_limits<uint32>::max());
 			if (ProcessedCount == 0) std::this_thread::yield();
 		}
-		PumpCompletions(std::numeric_limits<uint32>::max(), CompiledAssets);
-		DTexture::RefreshMaterialSamplers(CompiledAssets);
-		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
+		PumpWorkCompletions(std::numeric_limits<uint32>::max());
+		PublishCompletions();
 	}
 
 	auto FTextureCompilingManager::Submit(

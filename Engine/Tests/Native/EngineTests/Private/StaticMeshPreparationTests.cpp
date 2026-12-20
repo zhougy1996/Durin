@@ -1,3 +1,4 @@
+#include "Materials/MaterialUniformTestSupport.h"
 #include "CoreMinimal.h"
 #include "NativeTaskEnvironment.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -93,12 +94,10 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 		FMaterialCompilerParameterDeclaration{Texture, EMaterialParameterType::Texture}};
 	const auto Layout = CompileMaterialLayout(Declarations);
 	ASSERT_TRUE(Layout);
-	FMaterialRenderRepresentationBuilder Builder(Layout.Layout);
-	ASSERT_TRUE(Builder.SetScalar(Scalar, 1.0f));
-	ASSERT_TRUE(Builder.SetParameter(Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::White)));
 	FMaterialRenderRepresentation First;
-	FMaterialRenderValidationDiagnostic Diagnostic;
-	ASSERT_TRUE(Builder.Build(First, Diagnostic));
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, First, {
+		{Scalar, FMaterialParameterValue::MakeScalar(1.0f)},
+		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::White)}}));
 	const FMaterialUniformSortKey FirstSortKey{First};
 	const auto FirstProxy = MakeRefCount<FMaterialRenderProxy>();
 	const auto OtherProxy = MakeRefCount<FMaterialRenderProxy>();
@@ -106,17 +105,19 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 	ASSERT_TRUE(FirstIndex);
 	const auto Copy = FirstProxy;
 	EXPECT_EQ(Groups.ResolveMaterial(Copy.GetReference()), FirstIndex);
-	ASSERT_TRUE(Builder.SetParameter(Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)));
 	FMaterialRenderRepresentation Other;
-	ASSERT_TRUE(Builder.Build(Other, Diagnostic));
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Other, {
+		{Scalar, FMaterialParameterValue::MakeScalar(1.0f)},
+		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)}}));
 	const FMaterialUniformSortKey EqualUniformKey{Other};
 	EXPECT_NE(FirstSortKey.Representation.GetRecordId(), EqualUniformKey.Representation.GetRecordId());
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);
 	const auto OtherIndex = Groups.ResolveMaterial(OtherProxy.GetReference());
 	ASSERT_TRUE(OtherIndex);
 	EXPECT_NE(OtherIndex, FirstIndex);
-	ASSERT_TRUE(Builder.SetScalar(Scalar, 2.0f));
-	ASSERT_TRUE(Builder.Build(Other, Diagnostic));
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Other, {
+		{Scalar, FMaterialParameterValue::MakeScalar(2.0f)},
+		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)}}));
 	const FMaterialUniformSortKey ChangedSortKey{Other};
 	EXPECT_NE(FirstSortKey, ChangedSortKey);
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);

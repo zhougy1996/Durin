@@ -32,24 +32,21 @@ namespace Durin::RendererPrivate
 
 	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void
 	{
-		const auto& Representation = Cache.Representation;
-		const auto Textures = Representation.GetResources();
-		const auto Fallbacks = Representation.GetTextureFallbacks();
-		std::vector<FRHIResource*> Resources(Textures.size() * 2);
-		std::vector<FRHIUniformBufferResource> Members(Resources.size());
-		for (const auto& Field : Representation.GetLayout().Fields)
+		const auto Textures = Cache.Representation.GetResources();
+		std::array<FRHIResource*, 2 * MaterialRenderMaxResourceCount> Resources;
+		require(Textures.size() <= MaterialRenderMaxResourceCount);
+		for (size_t Index = 0; Index < Textures.size(); ++Index)
 		{
-			if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;
-			const auto Index = Field.CompactIndex;
-			const auto& Reference = Textures[Index].Reference;
-			const bool Cube = Field.Type == EMaterialRenderValueType::TextureCube;
+			const auto& Binding = Textures[Index];
+			const auto& Reference = Binding.Reference;
+			const bool Cube = Binding.Dimension == EMaterialTextureDimension::TextureCube;
 			const auto Dimension = Cube ? ETextureDimension::TextureCube : ETextureDimension::Texture2D;
 			auto* Actual = Reference ? Reference->GetReferencedTexture_RenderThread() : nullptr;
 			FRHITexture* Texture = Reference.GetReference();
 			if (!Actual || Reference->IsDefaultTexture() || Actual->GetDimension() != Dimension)
 			{
 				EDefaultTexture Fallback;
-				switch (Fallbacks[Index])
+				switch (Binding.Fallback)
 				{
 				case EMaterialTextureFallback::White: Fallback = EDefaultTexture::White; break;
 				case EMaterialTextureFallback::Black: Fallback = EDefaultTexture::Black; break;
@@ -60,13 +57,10 @@ namespace Durin::RendererPrivate
 				require(Texture);
 			}
 
-			const uint32 Base = Index * 2;
-			Resources[Base] = Texture;
-			Resources[Base + 1] = Textures[Index].Sampler ? Textures[Index].Sampler.GetReference() : GetFallbackSampler_RenderThread();
-			Members[Base] = {ERHIBindingType::Texture};
-			Members[Base + 1] = {ERHIBindingType::Sampler};
+			Resources[2 * Index] = Texture;
+			Resources[2 * Index + 1] = Binding.Sampler ? Binding.Sampler.GetReference() : GetFallbackSampler_RenderThread();
 		}
-		Cache.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap(), Resources, Members);
+		Cache.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap(), std::span(Resources).first(2 * Textures.size()));
 	}
 
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*

@@ -142,7 +142,8 @@ namespace Durin
 			return "FTextureReference";
 		}
 
-		// Valid from InitRHI until ReleaseRHI. Replacing the allocation preserves this handle.
+		// Publish the counted handle immediately. Only ordered render work can read its target.
+		RENDERCORE_API void Init_GameThread();
 		auto GetTextureReferenceRHI() const
 			-> const FRHITextureReferenceRef&
 		{

@@ -6,7 +6,41 @@
 
 namespace Durin
 {
-	FViewportClient::~FViewportClient() = default;
+	FViewportClient::FViewportClient(const FViewportClient& Other)
+		: PostProcessMaterial(Other.PostProcessMaterial)
+	{
+		SetViewSettings(Other.ViewSettings);
+	}
+
+	FViewportClient& FViewportClient::operator=(const FViewportClient& Other)
+	{
+		if (this != &Other)
+		{
+			PostProcessMaterial = Other.PostProcessMaterial;
+			SetViewSettings(Other.ViewSettings);
+		}
+		return *this;
+	}
+
+	FViewportClient::~FViewportClient()
+	{
+		SetViewMaterial(nullptr);
+	}
+
+	void FViewportClient::SetViewMaterial(std::shared_ptr<FMaterialRenderProxy> Proxy)
+	{
+		auto& Current = ViewSettings.PostProcess.Material;
+		if (Current == Proxy) return;
+		if (Current) Current->ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
+		Current = std::move(Proxy);
+		if (Current) Current->ActiveBindings.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	auto FViewportClient::SetViewSettings(const FSceneViewSettings& InSettings) -> void
+	{
+		SetViewMaterial(InSettings.PostProcess.Material);
+		ViewSettings = InSettings;
+	}
 
 	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material) -> void
 	{
@@ -22,8 +56,8 @@ namespace Durin
 			Proxy = Material->GetRenderProxy();
 		}
 		auto* Pointer = Proxy.GetReference();
-		ViewSettings.PostProcess.Material = Proxy ? std::shared_ptr<FMaterialRenderProxy>(Pointer,
-			[Retained = std::move(Proxy)](FMaterialRenderProxy*) mutable { Retained = {}; }) : nullptr;
+		SetViewMaterial(Proxy ? std::shared_ptr<FMaterialRenderProxy>(Pointer,
+			[Retained = std::move(Proxy)](FMaterialRenderProxy*) mutable { Retained = {}; }) : nullptr);
 	}
 
 	auto FViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool

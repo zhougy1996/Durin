@@ -25,17 +25,6 @@ namespace Durin
 {
 	namespace
 	{
-		struct FMaterialDynamicParameterAtomicCounters
-		{
-			std::atomic<uint64> LogicalMutationCount = 0;
-			std::atomic<uint64> ChangedCommitCount = 0;
-			std::atomic<uint64> NoOpCommitCount = 0;
-			std::atomic<uint64> RejectedCommitCount = 0;
-			std::atomic<uint64> OwnerPublicationCount = 0;
-		};
-
-		FMaterialDynamicParameterAtomicCounters GMaterialDynamicParameterCounters;
-
 		auto FindStaticBool(const DMaterialInstance& Instance, const FMaterialParameterInfo& Info, FGuid Id)
 			-> const DMaterialExpressionStaticBool*
 		{
@@ -67,28 +56,6 @@ namespace Durin
 			}
 			return false;
 		}
-	}
-
-	auto GetMaterialDynamicParameterCounters()
-		-> FMaterialDynamicParameterCounters
-	{
-		return {
-			.LogicalMutationCount = GMaterialDynamicParameterCounters.LogicalMutationCount.load(),
-			.ChangedCommitCount = GMaterialDynamicParameterCounters.ChangedCommitCount.load(),
-			.NoOpCommitCount = GMaterialDynamicParameterCounters.NoOpCommitCount.load(),
-			.RejectedCommitCount = GMaterialDynamicParameterCounters.RejectedCommitCount.load(),
-			.OwnerPublicationCount = GMaterialDynamicParameterCounters.OwnerPublicationCount.load(),
-		};
-	}
-
-	auto ResetMaterialDynamicParameterCounters() -> void
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		GMaterialDynamicParameterCounters.LogicalMutationCount.store(0);
-		GMaterialDynamicParameterCounters.ChangedCommitCount.store(0);
-		GMaterialDynamicParameterCounters.NoOpCommitCount.store(0);
-		GMaterialDynamicParameterCounters.RejectedCommitCount.store(0);
-		GMaterialDynamicParameterCounters.OwnerPublicationCount.store(0);
 	}
 
 	DMaterialInstanceEditorOnlyData::DMaterialInstanceEditorOnlyData(const FObjectInitializer& Initializer)
@@ -625,18 +592,12 @@ namespace Durin
 		-> std::expected<void, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		GMaterialDynamicParameterCounters.LogicalMutationCount.fetch_add(Updates.size());
-		const auto Reject = [&](std::string_view Message, uint32 Index,
+		const auto Reject = [](std::string_view Message, uint32 Index,
 			FName Name) -> std::expected<void, std::string>
 		{
-			GMaterialDynamicParameterCounters.RejectedCommitCount.fetch_add(1);
 			return std::unexpected(std::format("{} [parameter {}] [index {}]", Message, Name.ToString(), Index));
 		};
-		if (Updates.empty())
-		{
-			GMaterialDynamicParameterCounters.NoOpCommitCount.fetch_add(1);
-			return {};
-		}
+		if (Updates.empty()) return {};
 		std::array<std::shared_ptr<const FMaterialShaderMap>, SupportedMaterialFeatureLevels.size()> Programs;
 		std::ranges::transform(SupportedMaterialFeatureLevels, Programs.begin(),
 			[this](auto Level) { return GetGameThreadShaderMap(Level); });
@@ -756,16 +717,10 @@ namespace Durin
 				return Reject("Material declaration type is invalid.",
 					Index, Info.Name);
 		}
-		if (!bChanged)
-		{
-			GMaterialDynamicParameterCounters.NoOpCommitCount.fetch_add(1);
-			return {};
-		}
+		if (!bChanged) return {};
 		ScalarParameterValues.swap(CandidateScalars);
 		VectorParameterValues.swap(CandidateVectors);
 		TextureParameterValues.swap(CandidateTextures);
-		GMaterialDynamicParameterCounters.ChangedCommitCount.fetch_add(1);
-		GMaterialDynamicParameterCounters.OwnerPublicationCount.fetch_add(1);
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::DynamicParameters, true, nullptr,
 			bHasClear ? std::span<const FMaterialParameterInfo>{} : std::span<const FMaterialParameterInfo>(ChangedParameters));
 		return {};

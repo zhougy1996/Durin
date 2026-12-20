@@ -1,4 +1,5 @@
 #include "NativeCookFixture.h"
+#include "Materials/MaterialUniformTestSupport.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "EngineTestEnvironment.h"
@@ -21,6 +22,7 @@
 #include "GeometryDepthCaptureTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Materials/MaterialProxyTestAccess.h"
 #include "DObject/Package.h"
 #include "Hash/XxHash.h"
 #include "Threading/ThreadEvent.h"
@@ -826,10 +828,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const std::array Fields{FMaterialCompilerParameterDeclaration{Scalar, EMaterialParameterType::Scalar}};
 			const auto Layout = CompileMaterialLayout(Fields);
 			ASSERT_TRUE(Layout);
-			FMaterialRenderRepresentationBuilder Builder(Layout.Layout);
-			FMaterialRenderValidationDiagnostic Diagnostic;
-			ASSERT_TRUE(Builder.SetScalar(Scalar, 1.0f));
-			ASSERT_TRUE(Builder.Build(Expressions.Representation, Diagnostic));
+			ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Expressions.Representation,
+				{{Scalar, FMaterialParameterValue::MakeScalar(1.0f)}}));
 			auto Map = std::make_shared<FMaterialShaderMap>();
 			Map->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
 			Expressions.UpdateUniformBuffer(CommandList, Map);
@@ -838,8 +838,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_FALSE(Expressions.IsUpToDate(Map.get()));
 			Expressions.UpdateUniformBuffer(CommandList, Map);
 			const auto* Unshared = Expressions.UniformBuffer->GetRHI();
-			ASSERT_TRUE(Builder.SetScalar(Scalar, 0.75f));
-			ASSERT_TRUE(Builder.Build(Expressions.Representation, Diagnostic));
+			ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Expressions.Representation,
+				{{Scalar, FMaterialParameterValue::MakeScalar(0.75f)}}));
 			Expressions.UpdateUniformBuffer(CommandList, Map);
 			EXPECT_EQ(Expressions.UniformBuffer->GetRHI(), Unshared);
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Expressions.Representation.GetUniformPayload()));
@@ -851,8 +851,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto PreviousIndex = FirstCommand.CommandIndex;
 			const auto Before = Publish(OldKey, Forward);
 			ASSERT_TRUE(Before);
-			ASSERT_TRUE(Builder.SetScalar(Scalar, 0.25f));
-			ASSERT_TRUE(Builder.Build(Expressions.Representation, Diagnostic));
+			ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Expressions.Representation,
+				{{Scalar, FMaterialParameterValue::MakeScalar(0.25f)}}));
 			Expressions.UpdateUniformBuffer(CommandList, Map);
 			EXPECT_TRUE(Expressions.IsUpToDate(Map.get()));
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Expressions.Representation.GetUniformPayload()));
@@ -887,10 +887,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto Larger = CompileMaterialLayout(std::array{Fields[0],
 				FMaterialCompilerParameterDeclaration{Vector, EMaterialParameterType::Vector4}});
 			ASSERT_TRUE(Larger);
-			FMaterialRenderRepresentationBuilder Expanded(Larger.Layout);
-			ASSERT_TRUE(Expanded.SetScalar(Scalar, 0.25f));
-			ASSERT_TRUE(Expanded.SetVector4(Vector, FVector4(1, 0, 0, 1)));
-			ASSERT_TRUE(Expanded.Build(Expressions.Representation, Diagnostic));
+			ASSERT_TRUE(Testing::EvaluateTestUniforms(Larger.Layout, Expressions.Representation, {
+				{Scalar, FMaterialParameterValue::MakeScalar(0.25f)},
+				{Vector, FMaterialParameterValue::MakeVector4(FVector4(1, 0, 0, 1))}}));
 			Map = std::make_shared<FMaterialShaderMap>();
 			Map->CompilationOutput.UniformExpressionSet.Layout = Larger.Layout;
 			Expressions.UpdateUniformBuffer(CommandList, Map);
@@ -3059,7 +3058,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 		const auto* Current = Material->GetMaterialNoFallback(Material->GetFeatureLevel());
 		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
-		Material->SetMaterial_RenderThread(std::move(Resource));
+		FMaterialProxyTestAccess::RepublishMaterial(*Material, std::move(Resource));
 	});
 	FlushRenderingCommands();
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);

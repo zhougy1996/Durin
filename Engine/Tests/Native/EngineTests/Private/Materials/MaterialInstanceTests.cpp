@@ -422,7 +422,6 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 	ASSERT_TRUE(Metallic && Roughness && BaseColor);
 	uint64 Notifications = 0;
 	const auto Listener = Dynamic->GetParameterChanges().AddLambda([&] { ++Notifications; });
-	ResetMaterialDynamicParameterCounters();
 	const uint64 Version = Dynamic->GetRenderChangeCount();
 	const std::array Updates{
 		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
@@ -440,12 +439,6 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 	EXPECT_FLOAT_EQ(Scalar, 0.31f);
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(MaterialParameters::RoughnessName(), Scalar));
 	EXPECT_FLOAT_EQ(Scalar, 0.72f);
-	const auto ChangedCounters = GetMaterialDynamicParameterCounters();
-	EXPECT_EQ(ChangedCounters.LogicalMutationCount, 3u);
-	EXPECT_EQ(ChangedCounters.ChangedCommitCount, 1u);
-	EXPECT_EQ(ChangedCounters.OwnerPublicationCount, 1u);
-	EXPECT_EQ(ChangedCounters.NoOpCommitCount, 0u);
-	EXPECT_EQ(ChangedCounters.RejectedCommitCount, 0u);
 
 	const std::array NoOpUpdates{
 		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
@@ -482,11 +475,7 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 		FMaterialDynamicParameterUpdate::ClearByInfo(Metallic->GetParameterInfo())};
 	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ReachableClearNoOp));
 	EXPECT_EQ(Dynamic->GetRenderChangeCount(), BeforeEmpty);
-	const auto FinalCounters = GetMaterialDynamicParameterCounters();
-	EXPECT_EQ(FinalCounters.ChangedCommitCount, 2u);
-	EXPECT_EQ(FinalCounters.NoOpCommitCount, 1u);
-	EXPECT_EQ(FinalCounters.RejectedCommitCount, 2u);
-	EXPECT_EQ(FinalCounters.OwnerPublicationCount, 2u);
+	EXPECT_EQ(Notifications, 2u);
 
 	Dynamic->GetParameterChanges().Remove(Listener);
 	MarkAsGarbage(Dynamic);

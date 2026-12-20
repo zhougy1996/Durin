@@ -392,10 +392,12 @@ canonical base identities.
 
 `DTexture` owns its current `FTextureResource` and a reusable
 `FTextureReference`. A non-template texture constructed on GameThread with
-an active device and render queue starts reference initialization. Assets
-created earlier start it on their first admitted upload. Without rendering,
-CPU assets have no RHI handle. The first GameThread snapshot can wait for
-reference initialization. A separate fence tracks upload readiness.
+an active device and render queue creates its counted handle immediately.
+Assets created earlier do so on their first admitted upload. Without
+rendering, CPU assets have no RHI handle. SkyLight, cloud and preview
+code can copy the handle without waiting. Its presence means render work
+can be queued. Only ordered render work may inspect the target.
+`ResourceFence` tracks upload readiness and final release.
 
 With an active device, an admitted first asynchronous Texture2D or TextureCube
 load creates an asset-owned `FTexture2DResource` or `FTextureCubeResource`.
@@ -421,11 +423,18 @@ magnification filters produce an import error. The imported material
 selects FromTextureAsset so these settings survive package reload and Cook.
 
 During a rebuild the previous resource retains its sampler until replacement.
-Successful 2D and cube resource publication triggers the normal
-[material Uniform update](../../Rendering/Materials/MaterialSystem.md).
+Successful 2D and cube uploads collect their effective material users
+for the normal [Uniform update](../../Rendering/Materials/MaterialSystem.md).
+Direct updates finish discovery at the end of the call. Compilation queues
+the replacement before the request callback, then refreshes each affected
+material once per batch before notifying asset listeners. A callback may
+release its texture. Finishing the batch never queues another upload.
+CPU completion notifications also cover successful builds without a device.
 A failed or canceled build leaves the last published inputs intact.
-A retry publishes through the same resource update. Explicit release ends
-sampling until a replacement is published or the material is rebound.
+A retry publishes through the same resource update. Explicit release returns
+the stable reference to the device default in command order. Material
+draws use the typed fallback until a replacement is published or the
+material is rebound.
 The stable reference alone cannot keep the released allocation available.
 
 Authored compilation and cooked decoding use the same resource path.

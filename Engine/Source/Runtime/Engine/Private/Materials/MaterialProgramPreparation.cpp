@@ -290,30 +290,23 @@ namespace Durin
 		return Resource ? Resource->GetCompileDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
 	}
 
-	auto DMaterialInterface::HasReferencedRenderProxy(const FMaterialCompilationConfiguration& Key) const -> bool
-	{
-		const auto It = ConfiguredRenderProxies.find(Key);
-		return It != ConfiguredRenderProxies.end() && It->second.Proxy->GetRefCount() > 1;
-	}
-
 	auto DMaterialInterface::GetRenderProxy(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialRenderProxyRef
 	{
 		CheckGameThread();
-		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications
-			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		const FMaterialCompilationConfiguration Key{Level, Quality, GetMaterialShaderBackend()};
-		auto& Entry = ConfiguredRenderProxies[Key];
-		if (!Entry.Proxy) Entry.Proxy = MakeRefCount<FMaterialRenderProxy>(Level);
-		if (IsRenderingThreadRunning())
-		{
-			const auto Resource = FindMaterialResource(Key);
-			if (!Entry.bInitialized)
-			{
-				if (Resource) Resource->PublishShaderMap();
-				SubmitMaterialProxyUpdates(*Entry.Proxy, Resource, EMaterialRenderDirtyFlags::AllRenderState);
-				Entry.bInitialized = true;
-			}
-		}
+		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
+		return AcquireRenderProxy(FMaterialCompilationConfiguration{Level, Quality, GetMaterialShaderBackend()});
+	}
+
+	auto DMaterialInterface::AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const
+		-> FMaterialRenderProxyRef
+	{
+		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications) return {};
+		auto& Entry = RenderProxies[Pinned];
+		if (!Entry.Proxy)
+			Entry.Proxy = Pinned ? MakeRefCount<FMaterialRenderProxy>(Pinned->FeatureLevel) : MakeRefCount<FMaterialRenderProxy>();
+		const auto Key = Pinned ? *Pinned : GetRenderingConfiguration();
+		if (IsRenderingThreadRunning() && Entry.Published != Key)
+			SubmitMaterialProxyUpdates(Entry, Key, EMaterialRenderDirtyFlags::None);
 		return Entry.Proxy;
 	}
 
@@ -431,14 +424,17 @@ namespace Durin
 				else Resource->PublishShaderMap();
 			}
 		}
-		for (auto& [Key, Entry] : ConfiguredRenderProxies)
+		if (RenderProxies.empty()) return;
+		const auto Active = GetRenderingConfiguration();
+		for (auto& [Pinned, Entry] : RenderProxies)
 		{
-			if (Key.Backend == GetMaterialShaderBackend() && IsRenderingThreadRunning())
+			const auto Key = Pinned.value_or(Active);
+			if (!IsRenderingThreadRunning() || Key.Backend != Active.Backend)
 			{
-				SubmitMaterialProxyUpdates(*Entry.Proxy, FindMaterialResource(Key),
-					Entry.bInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters, Updates);
-				Entry.bInitialized = true;
+				Entry.Published.reset();
+				continue;
 			}
+			SubmitMaterialProxyUpdates(Entry, Key, Flags, ChangedParameters, Updates);
 		}
 	}
 
@@ -455,16 +451,34 @@ namespace Durin
 		CompilationState.Resources.clear();
 	}
 
+	auto DMaterialInterface::GetActiveRenderConfigurations() const -> std::vector<FMaterialCompilationConfiguration>
+	{
+		std::vector<FMaterialCompilationConfiguration> Result;
+		if (ResolveShaderResourceOwner() != this) return Result;
+		const auto Active = GetRenderingConfiguration();
+		// An instance can bind a parent's program without acquiring a proxy on the parent.
+		FObjectCacheContext Objects;
+		for (auto* Owner : Objects.GetMaterialsAffectedByMaterial(this))
+		{
+			if (Owner->RenderProxies.empty() || Owner->ResolveShaderResourceOwner() != this) continue;
+			for (const auto& [Pinned, Entry] : Owner->RenderProxies)
+			{
+				if (!Entry.Proxy->ActiveBindings.load(std::memory_order_relaxed)) continue;
+				const auto Key = Pinned.value_or(Active);
+				if (Key.Backend == Active.Backend && !std::ranges::contains(Result, Key)) Result.push_back(Key);
+			}
+		}
+		return Result;
+	}
+
 	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource,
 		EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void
 	{
 		if (IsTemplateObject() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		if (Scope == EMaterialShaderReloadScope::Changed)
 		{
-			const bool ProxyDemand = ResolveShaderResourceOwner() == this
-				&& (HasReferencedRenderProxy(Resource->Configuration)
-					|| (Resource->Configuration == GetRenderingConfiguration() && MaterialRenderProxy && MaterialRenderProxy->GetRefCount() > 1));
-			if (!Resource->HasPendingPreparation() && !ProxyDemand) return;
+			if (!Resource->HasPendingPreparation()
+				&& !std::ranges::contains(GetActiveRenderConfigurations(), Resource->Configuration)) return;
 		}
 		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background, &Objects);
 	}

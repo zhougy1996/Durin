@@ -17,6 +17,9 @@ namespace Durin
 	class FViewportClient
 	{
 	public:
+		FViewportClient() = default;
+		ENGINE_API FViewportClient(const FViewportClient& Other);
+		ENGINE_API FViewportClient& operator=(const FViewportClient& Other);
 		ENGINE_API virtual ~FViewportClient();
 		ENGINE_API auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool;
 		ENGINE_API virtual auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool;
@@ -29,9 +32,10 @@ namespace Durin
 		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, TRefCountPtr<FMaterialRenderProxy> Proxy) -> void;
 
 		auto GetViewSettings() const -> const FSceneViewSettings& { return ViewSettings; }
-		auto SetViewSettings(const FSceneViewSettings& InSettings) -> void { ViewSettings = InSettings; }
+		ENGINE_API auto SetViewSettings(const FSceneViewSettings& InSettings) -> void;
 
 	private:
+		void SetViewMaterial(std::shared_ptr<FMaterialRenderProxy> Proxy);
 		FSceneViewSettings ViewSettings;
 		TStrongObjectPtr<DMaterialInterface> PostProcessMaterial;
 	};

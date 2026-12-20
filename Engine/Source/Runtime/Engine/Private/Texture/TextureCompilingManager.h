@@ -113,8 +113,7 @@ namespace Durin
 		auto WaitForWork(uint64 RequestId, double TimeoutSeconds) -> bool;
 		auto StartWorkAdmission() -> FAssetCompilerStartResult;
 		auto ApplyCompletion(FTexture2DCompilationWorkResult&& Result) -> void;
-		auto PumpCompletions(uint32 MaximumCount, std::vector<FWeakObjectPtr>& CompiledAssets,
-			std::optional<std::chrono::steady_clock::time_point> Deadline = {}, uint64 OnlyRequest = 0) -> uint32;
+		void PublishCompletions();
 		auto Cancel(DTexture& Texture) -> bool;
 
 		std::shared_ptr<FQueueState> QueueState;

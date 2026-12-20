@@ -1369,7 +1369,11 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			if (Index<2) ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "LayerWeight"}));
 			ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "Emission"}));
 			const auto Cleared=Testing::CaptureMaterialRepresentation(*Instance);
-			EXPECT_EQ(Cleared.GetContentHash(),Testing::CaptureMaterialRepresentation(*Material).GetContentHash());
+			const auto Base = Testing::CaptureMaterialRepresentation(*Material);
+			EXPECT_EQ(Cleared.GetLayout().Identity, Base.GetLayout().Identity);
+			EXPECT_TRUE(std::ranges::equal(Cleared.GetUniformPayload(), Base.GetUniformPayload()));
+			EXPECT_TRUE(std::ranges::equal(Cleared.GetResources(), Base.GetResources()));
+
 			EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests,InstanceRequests);
 			MarkAsGarbage(Instance.Get());
 		}

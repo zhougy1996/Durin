@@ -11,6 +11,7 @@
 #include "Asset/Load.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Client/ViewportClient.h"
 #include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
@@ -73,8 +74,9 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 		ASSERT_TRUE(Material->IsComplete());
 	}
-	const auto SurfaceProxy = Surface->GetRenderProxy();
-	const auto WaterProxy = Water->GetRenderProxy();
+	FViewportClient SurfacePreview, WaterPreview;
+	SurfacePreview.SetPostProcessMaterial(Surface, Surface->GetRenderProxy());
+	WaterPreview.SetPostProcessMaterial(Water, Water->GetRenderProxy());
 	const auto SurfaceProgram = Surface->GetGameThreadShaderMap();
 	const auto WaterProgram = Water->GetGameThreadShaderMap();
 	const auto WaterCapture = FMaterialProxyTestAccess::GraphCapture(*Water->GetMaterialResource());

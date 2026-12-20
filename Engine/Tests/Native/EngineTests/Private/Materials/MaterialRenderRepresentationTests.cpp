@@ -1,3 +1,4 @@
+#include "MaterialUniformTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "RenderingThread.h"
 #include "MaterialResourceTestSupport.h"
@@ -20,17 +21,14 @@ TEST(FMaterialRenderRepresentationTests, SelectedMaterialOutlivesPublicationAndF
 {
 	using namespace Durin;
 	FMaterialRenderRepresentation Retained;
-	FMaterialRenderValidationDiagnostic Diagnostic;
 	uint32 Offset = 0;
 	{
 		auto Representation = MakeRenderFixture();
 		Offset = std::ranges::find(Representation.GetLayout().Fields,
 			FGuid{2, 0, 0, 1}, &FMaterialRenderField::ParameterId)->Offset;
 		Retained = Representation;
-		FMaterialRenderRepresentationBuilder Invalid(Representation);
-		ASSERT_TRUE(Invalid.SetScalar(FGuid{2, 0, 0, 1}, std::numeric_limits<float>::quiet_NaN()));
-		EXPECT_FALSE(Invalid.Build(Representation, Diagnostic));
-		EXPECT_FALSE(Diagnostic.Message.empty());
+		EXPECT_FALSE(Testing::EvaluateTestUniforms(Retained.GetLayout(), Representation, {
+			{FGuid{2, 0, 0, 1}, FMaterialParameterValue::MakeScalar(std::numeric_limits<float>::quiet_NaN())}}));
 		EXPECT_EQ(Representation.GetRecordId(), FMaterialRenderRepresentation().GetRecordId());
 	}
 	const auto Copy = Retained;
@@ -42,12 +40,14 @@ TEST(FMaterialRenderRepresentationTests, SelectedMaterialOutlivesPublicationAndF
 	EXPECT_FLOAT_EQ(Value, 1.0f);
 }
 
-TEST(FMaterialRenderRepresentationTests, IndependentPublicationsHaveDistinctIdsAndEqualContentHashes)
+TEST(FMaterialRenderRepresentationTests, IndependentEvaluationsHaveDistinctIdsAndEqualContents)
 {
 	const auto First = MakeRenderFixture();
 	const auto Second = MakeRenderFixture();
 	EXPECT_NE(First.GetRecordId(), Second.GetRecordId());
-	EXPECT_EQ(First.GetContentHash(), Second.GetContentHash());
+	EXPECT_EQ(First.GetLayout().Identity, Second.GetLayout().Identity);
+	EXPECT_TRUE(std::ranges::equal(First.GetResources(), Second.GetResources()));
+
 	EXPECT_TRUE(std::ranges::equal(First.GetUniformPayload(), Second.GetUniformPayload()));
 }
 
@@ -55,9 +55,7 @@ TEST(FMaterialRenderRepresentationTests, DefaultLayoutHasStableIdentityAndPackin
 {
 	const Durin::FMaterialRenderLayout Layout =
 		Durin::MakeErrorMaterialRenderLayout();
-	Durin::FMaterialRenderValidationDiagnostic Diagnostic;
-	ASSERT_TRUE(Durin::ValidateMaterialRenderLayout(Layout, Diagnostic));
-	EXPECT_TRUE(Diagnostic.Message.empty());
+	ASSERT_TRUE(Durin::ValidateCompiledMaterialLayout(Layout));
 	EXPECT_EQ(Layout.Identity.Version, Durin::CurrentMaterialRenderLayoutVersion);
 	EXPECT_TRUE(Layout.Identity.Id.IsValid());
 	EXPECT_EQ(Layout.UniformPayloadSize, 16u);
@@ -180,10 +178,10 @@ TEST(FMaterialProgramIdentityTests,
 	const auto LightBinding = GetMaterialBinding(LightData);
 	const auto HeavyBinding = GetMaterialBinding(HeavyData);
 	ASSERT_LT(MaskField->CompactIndex,
-		HeavyBinding.Representation.GetTextureFallbacks().size());
-	EXPECT_EQ(LightBinding.Representation.GetTextureFallbacks()[MaskField->CompactIndex],
+		HeavyBinding.Representation.GetResources().size());
+	EXPECT_EQ(LightBinding.Representation.GetResources()[MaskField->CompactIndex].Fallback,
 		EMaterialTextureFallback::Black);
-	EXPECT_EQ(HeavyBinding.Representation.GetTextureFallbacks()[MaskField->CompactIndex],
+	EXPECT_EQ(HeavyBinding.Representation.GetResources()[MaskField->CompactIndex].Fallback,
 		EMaterialTextureFallback::White);
 	MarkAsGarbage(HeavyRust); MarkAsGarbage(LightRust); MarkAsGarbage(Root);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -251,7 +249,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 				EXPECT_EQ(&Pending->GetMaterialWithFallback(Level, Selected), Ready);
 				ASSERT_EQ(Selected, Proxy);
 				EXPECT_EQ(&Selected->GetUniformExpressionCache(), &Proxy->GetUniformExpressionCache());
-				Pending->SetMaterial_RenderThread(nullptr);
+				Pending->SetMaterial_RenderThread(nullptr, {});
 				EXPECT_EQ(&Pending->GetMaterialWithFallback(Level, Selected), Ready);
 				EXPECT_EQ(Selected, Proxy);
 			}
@@ -312,97 +310,24 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 	Durin::DMaterial::ShutdownDefaultMaterials();
 }
 
-TEST(FMaterialRenderRepresentationTests, ValidPayloadIsAcceptedAsOneCompleteRepresentation)
-{
-	const Durin::FMaterialRenderRepresentation Fallback =
-		MakeRenderFixture();
-	EXPECT_NE(Fallback.GetRecordId(), 0u);
-	Durin::FMaterialRenderRepresentationInput Input;
-	auto Layout = Fallback.GetLayout();
-	Input.UniformPayload.assign(
-		Fallback.GetUniformPayload().begin(), Fallback.GetUniformPayload().end());
-	Input.Resources.assign(Fallback.GetResources().begin(), Fallback.GetResources().end());
-
-	Durin::FMaterialRenderValidationDiagnostic Diagnostic;
-	Durin::FMaterialRenderRepresentation Representation;
-	ASSERT_TRUE(Durin::FMaterialRenderRepresentation::TryCreate(
-		std::move(Layout), std::move(Input), Representation, Diagnostic));
-	EXPECT_TRUE(Diagnostic.Message.empty());
-	EXPECT_NE(Representation.GetRecordId(), 0u);
-	EXPECT_EQ(Representation.GetUniformPayload().size(), 48u);
-}
-
-TEST(FMaterialRenderRepresentationTests, RejectsUnsupportedLayoutAndMalformedPayloads)
-{
-	const auto Fallback = MakeRenderFixture();
-
-	{
-		Durin::FMaterialRenderRepresentationInput Input;
-		auto Layout = Fallback.GetLayout();
-		Layout.Identity.Version = 1;
-		Input.UniformPayload.assign(
-			Fallback.GetUniformPayload().begin(), Fallback.GetUniformPayload().end());
-		Input.Resources.assign(Fallback.GetResources().begin(), Fallback.GetResources().end());
-		Durin::FMaterialRenderValidationDiagnostic Diagnostic;
-		Durin::FMaterialRenderRepresentation Representation;
-		EXPECT_FALSE(Durin::FMaterialRenderRepresentation::TryCreate(
-			std::move(Layout), std::move(Input), Representation, Diagnostic));
-		EXPECT_FALSE(Diagnostic.Message.empty());
-	}
-
-	{
-		Durin::FMaterialRenderRepresentationInput Input;
-		auto Layout = Fallback.GetLayout();
-		Layout.Fields[0].Offset = 4;
-		Input.UniformPayload.assign(
-			Fallback.GetUniformPayload().begin(), Fallback.GetUniformPayload().end());
-		Input.Resources.assign(Fallback.GetResources().begin(), Fallback.GetResources().end());
-		Durin::FMaterialRenderValidationDiagnostic Diagnostic;
-		Durin::FMaterialRenderRepresentation Representation;
-		EXPECT_FALSE(Durin::FMaterialRenderRepresentation::TryCreate(
-			std::move(Layout), std::move(Input), Representation, Diagnostic));
-		EXPECT_FALSE(Diagnostic.Message.empty());
-	}
-
-	{
-		Durin::FMaterialRenderRepresentationInput Input;
-		auto Layout = Fallback.GetLayout();
-		Input.UniformPayload.assign(
-			Fallback.GetUniformPayload().begin(), Fallback.GetUniformPayload().end());
-		const float NaN = std::numeric_limits<float>::quiet_NaN();
-		std::memcpy(Input.UniformPayload.data() + 16, &NaN, sizeof(NaN));
-		Input.Resources.assign(Fallback.GetResources().begin(), Fallback.GetResources().end());
-		Durin::FMaterialRenderValidationDiagnostic Diagnostic;
-		Durin::FMaterialRenderRepresentation Representation;
-		EXPECT_FALSE(Durin::FMaterialRenderRepresentation::TryCreate(
-			std::move(Layout), std::move(Input), Representation, Diagnostic));
-		EXPECT_FALSE(Diagnostic.Message.empty());
-	}
-
-	{
-		Durin::FMaterialRenderRepresentationInput Input;
-		auto Layout = Fallback.GetLayout();
-		Input.UniformPayload.assign(
-			Fallback.GetUniformPayload().begin(), Fallback.GetUniformPayload().end());
-		Input.UniformPayload[28] = std::byte{1};
-		Input.Resources.assign(Fallback.GetResources().begin(), Fallback.GetResources().end());
-		Durin::FMaterialRenderValidationDiagnostic Diagnostic;
-		Durin::FMaterialRenderRepresentation Representation;
-		EXPECT_FALSE(Durin::FMaterialRenderRepresentation::TryCreate(
-			std::move(Layout), std::move(Input), Representation, Diagnostic));
-		EXPECT_FALSE(Diagnostic.Message.empty());
-	}
-}
-
-TEST(FMaterialRenderRepresentationTests, BuilderCompilesValuesIntoCompactSlots)
+TEST(FMaterialRenderRepresentationTests, RejectsMalformedLayoutsAtTheBoundary)
 {
 	using namespace Durin;
-	FMaterialRenderRepresentationBuilder Builder(MakeRenderFixture());
-	ASSERT_TRUE(Builder.SetVector(FGuid{1,0,0,1}, FVector3(0.2, 0.4, 0.6)));
-	ASSERT_TRUE(Builder.SetScalar(FGuid{2,0,0,1}, 0.35f));
+	auto Layout = MakeRenderFixture().GetLayout();
+	Layout.Fields.front().Offset = Layout.UniformPayloadSize;
+	EXPECT_FALSE(ValidateCompiledMaterialLayout(Layout));
+	Layout = MakeRenderFixture().GetLayout();
+	++Layout.Identity.Version;
+	EXPECT_FALSE(ValidateCompiledMaterialLayout(Layout));
+}
+
+TEST(FMaterialRenderRepresentationTests, EvaluatesValuesIntoCompactSlots)
+{
+	using namespace Durin;
 	FMaterialRenderRepresentation Representation;
-	FMaterialRenderValidationDiagnostic Diagnostic;
-	ASSERT_TRUE(Builder.Build(Representation, Diagnostic));
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(MakeRenderFixture().GetLayout(), Representation, {
+		{FGuid{1,0,0,1}, FMaterialParameterValue::MakeVector(FVector3(0.2, 0.4, 0.6))},
+		{FGuid{2,0,0,1}, FMaterialParameterValue::MakeScalar(0.35f)}}));
 	EXPECT_FLOAT_EQ(ReadFloat(Representation.GetUniformPayload(), 16), 0.2f);
 	EXPECT_FLOAT_EQ(ReadFloat(Representation.GetUniformPayload(), 20), 0.4f);
 	EXPECT_FLOAT_EQ(ReadFloat(Representation.GetUniformPayload(), 24), 0.6f);
@@ -492,18 +417,15 @@ TEST(FMaterialRenderRepresentationTests, CompiledLayoutPreservesTypedValuesAndSa
 		{Texture, EMaterialParameterType::Texture}}};
 	const auto Compiled = CompileMaterialLayout(Parameters);
 	ASSERT_TRUE(Compiled);
-	FMaterialRenderRepresentationBuilder Builder(Compiled.Layout);
-	ASSERT_TRUE(Builder.SetVector2(UV, FVector2(2.0, 3.0)));
-	ASSERT_TRUE(Builder.SetVector4(Tint, FVector4(0.1, 0.2, 0.3, 0.4)));
-	constexpr auto Sampling = ESamplerSourceMode::SharedClamp;
-	ASSERT_TRUE(Builder.SetParameter(Texture, FMaterialParameterValue::MakeTexture(nullptr, Sampling, EMaterialTextureFallback::FlatRGNormal)));
 	FMaterialRenderRepresentation Representation;
-	FMaterialRenderValidationDiagnostic Diagnostic;
-	ASSERT_TRUE(Builder.Build(Representation, Diagnostic));
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Compiled.Layout, Representation, {
+		{UV, FMaterialParameterValue::MakeVector2(FVector2(2.0, 3.0))},
+		{Tint, FMaterialParameterValue::MakeVector4(FVector4(0.1, 0.2, 0.3, 0.4))},
+		{Texture, FMaterialParameterValue::MakeTexture(nullptr, ESamplerSourceMode::SharedClamp, EMaterialTextureFallback::FlatRGNormal)}}));
 	EXPECT_EQ(Representation.GetLayout().Identity, Compiled.Layout.Identity);
 	ASSERT_EQ(Representation.GetResources().size(), 1u);
 	EXPECT_FALSE(Representation.GetResources()[0].Sampler);
-	EXPECT_EQ(Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::FlatRGNormal);
+	EXPECT_EQ(Representation.GetResources()[0].Fallback, EMaterialTextureFallback::FlatRGNormal);
 	for (const auto& Field : Compiled.Layout.Fields)
 	{
 		if (Field.ParameterId == UV)
@@ -515,22 +437,22 @@ TEST(FMaterialRenderRepresentationTests, CompiledLayoutPreservesTypedValuesAndSa
 		if (Field.ParameterId == Tint)
 			EXPECT_FLOAT_EQ(ReadFloat(Representation.GetUniformPayload(), Field.Offset + 12), 0.4f);
 	}
-	FMaterialRenderRepresentationInput Input;
-	Input.UniformPayload.assign(Representation.GetUniformPayload().begin(), Representation.GetUniformPayload().end());
-	Input.Resources.assign(Representation.GetResources().begin(), Representation.GetResources().end());
-	Input.TextureFallbacks.assign(Representation.GetTextureFallbacks().begin(), Representation.GetTextureFallbacks().end());
-	Input.UniformPayload[0] = std::byte{1};
-	EXPECT_FALSE(FMaterialRenderRepresentation::TryCreate(Compiled.Layout, Input, Representation, Diagnostic));
-	EXPECT_EQ(Diagnostic.Message, "Material render uniform padding must be zero.");
-	Input.UniformPayload[0] = std::byte{0};
-	Input.TextureFallbacks[0] = static_cast<EMaterialTextureFallback>(255);
-	EXPECT_FALSE(FMaterialRenderRepresentation::TryCreate(Compiled.Layout, Input, Representation, Diagnostic));
-	EXPECT_EQ(Diagnostic.Message, "Invalid material texture fallback.");
+	EXPECT_TRUE(std::ranges::all_of(Representation.GetUniformPayload().first(MaterialUniformHeaderBytes),
+		[](std::byte Byte) { return Byte == std::byte{}; }));
+	EXPECT_FALSE(Testing::EvaluateTestUniforms(Compiled.Layout, Representation, {
+		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, static_cast<EMaterialTextureFallback>(255))}}));
+	EXPECT_FALSE(Testing::EvaluateTestUniforms(Compiled.Layout, Representation, {
+		{Texture, FMaterialParameterValue::MakeTextureCube(nullptr)}}));
+	const auto Cube = CompileMaterialLayout(std::array{FMaterialCompilerParameterDeclaration{
+		Texture, EMaterialParameterType::Texture, EMaterialTextureDimension::TextureCube}});
+	ASSERT_TRUE(Cube);
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Cube.Layout, Representation, {}));
+	ASSERT_EQ(Representation.GetResources().size(), 1u);
+	EXPECT_EQ(Representation.GetResources()[0].Dimension, EMaterialTextureDimension::TextureCube);
+	EXPECT_EQ(Representation.GetResources()[0].Fallback, EMaterialTextureFallback::White);
 	const auto Empty = CompileMaterialLayout({});
 	ASSERT_TRUE(Empty);
-	FMaterialRenderRepresentationBuilder EmptyBuilder(Empty.Layout);
-	ASSERT_TRUE(EmptyBuilder.Build(Representation, Diagnostic));
-	EXPECT_TRUE(Diagnostic.Message.empty());
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Empty.Layout, Representation, {}));
 	EXPECT_TRUE(Representation.GetResources().empty());
 	EXPECT_EQ(Representation.GetUniformPayload().size(), MaterialUniformHeaderBytes);
 }
@@ -570,7 +492,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	FResolvedMaterialParameter Resolved;
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.Value.GetTexture().SamplerSource);
-	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::FlatRGNormal);
+	EXPECT_EQ(Binding.Representation.GetResources()[0].Fallback, EMaterialTextureFallback::FlatRGNormal);
 	auto Value = Definition.Value;
 	Value.GetTexture().SamplerSource = ESamplerSourceMode::SharedWrap;
 	Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
@@ -578,7 +500,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Child));
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
-	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::Black);
+	EXPECT_EQ(Binding.Representation.GetResources()[0].Fallback, EMaterialTextureFallback::Black);
 	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(*Child), ChildAccepted);
 	ASSERT_TRUE(Root->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
 	EXPECT_EQ(Root->GetGameThreadShaderMap(), Accepted);
@@ -587,6 +509,6 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Child));
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
-	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::Black);
+	EXPECT_EQ(Binding.Representation.GetResources()[0].Fallback, EMaterialTextureFallback::Black);
 	MarkAsGarbage(Child); MarkAsGarbage(Root); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

@@ -6,7 +6,7 @@
 namespace Durin
 {
 	auto FUniformExpressionCache::UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
-		std::span<FRHIResource* const> Resources, std::span<const FRHIUniformBufferResource> Members)
+		std::span<FRHIResource* const> Resources)
 		-> void
 	{
 		CheckRenderingThread();
@@ -14,9 +14,21 @@ namespace Durin
 		const auto& Material = Representation;
 		require(Map && Material.GetRecordId());
 		require(Map->GetUniformExpressionSet().Layout.Identity == Material.GetLayout().Identity);
+		// Every accepted layout uses a prefix of the same texture/sampler pairs.
+		static const auto Members = [] {
+			std::array<FRHIUniformBufferResource, 2 * MaterialRenderMaxResourceCount> Pairs{};
+			for (size_t Index = 0; Index < Pairs.size(); Index += 2)
+			{
+				Pairs[Index].Type = ERHIBindingType::Texture;
+				Pairs[Index + 1].Type = ERHIBindingType::Sampler;
+			}
+			return Pairs;
+		}();
+		require(Resources.size() == 2 * Material.GetResources().size() && Resources.size() <= Members.size());
 		// Retained commands share this logical binding. RHI replay owns the ordered physical versions.
 		if (!UniformBuffer) UniformBuffer = FUniformBuffer::Create();
-		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, Members);
+		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, std::span(Members).first(Resources.size()));
+		PublishedLayout = Material.GetLayout().Identity;
 		CachedShaderMap = Map;
 	}
 	auto MakeErrorMaterialRenderLayout() -> FMaterialRenderLayout
@@ -25,19 +37,4 @@ namespace Durin
 		return Layout;
 	}
 
-	auto ValidateMaterialRenderLayout(const FMaterialRenderLayout& Layout,
-		FMaterialRenderValidationDiagnostic& OutDiagnostic) -> bool
-	{
-		OutDiagnostic = {};
-		if (Layout.Identity.Version != CompiledMaterialRenderLayoutVersion)
-		{
-			OutDiagnostic.Message = "Material render layouts require compiled version 5; migrate and recompile older assets.";
-			return false;
-		}
-		const auto Result = ValidateCompiledMaterialLayout(Layout);
-		if (Result) return true;
-		OutDiagnostic.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Result.Error),
-			Result.ParameterId.IsValid() ? std::format(" [parameter {}]", Result.ParameterId.ToString()) : "", Result.FieldIndex);
-		return false;
-	}
 }

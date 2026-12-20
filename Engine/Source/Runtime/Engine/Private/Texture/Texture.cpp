@@ -260,11 +260,10 @@ namespace Durin
 
 	void DTexture::BeginFinalReleaseResource()
 	{
-		if (bTextureReferenceInitialized)
+		if (TextureReference.GetTextureReferenceRHI())
 		{
 			ReleaseResource();
 			TextureReference.BeginRelease_GameThread();
-			bTextureReferenceInitialized = false;
 		}
 		// Even assets without an RHI reference can be borrowed by queued material work.
 		if (IsRenderingThreadRunning()) ResourceFence.BeginFence();
@@ -285,12 +284,10 @@ namespace Durin
 
 	void DTexture::InitTextureReference()
 	{
-		if (!bTextureReferenceInitialized && GDynamicRHI && IsRenderingThreadRunning() && IsInGameThread()
+		if (GDynamicRHI && IsRenderingThreadRunning() && IsInGameThread()
 			&& !IsClassDefaultObject())
 		{
-			TextureReference.BeginInit_GameThread();
-			TextureReferenceFence.BeginFence();
-			bTextureReferenceInitialized = true;
+			TextureReference.Init_GameThread();
 		}
 	}
 
@@ -305,8 +302,7 @@ namespace Durin
 		if (!IsInRenderingThread())
 		{
 			CheckGameThread();
-			if (!bTextureReferenceInitialized || IsPendingKill()) return {};
-			if (!TextureReferenceFence.IsFenceComplete()) TextureReferenceFence.Wait();
+			if (IsPendingKill()) return {};
 		}
 		return TextureReference.GetTextureReferenceRHI();
 	}
@@ -402,7 +398,13 @@ namespace Durin
 	}
 #endif
 
-	void DTexture::RefreshMaterialSamplers(std::span<const FWeakObjectPtr> Textures)
+	void DTexture::UpdateResource()
+	{
+		FResourceUpdates Updates;
+		UpdateResource(Updates);
+	}
+
+	DTexture::FResourceUpdates::~FResourceUpdates()
 	{
 		if (Textures.empty() || !IsRenderingThreadRunning()) return;
 		FObjectCacheContext Context;
@@ -410,7 +412,7 @@ namespace Durin
 		for (const auto& Weak : Textures)
 		{
 			auto* Texture = Cast<DTexture>(Weak.Get());
-			if (!IsValid(Texture) || !Texture->GetResource() || Cast<DVolumeTexture>(Texture)) continue;
+			if (!IsValid(Texture) || !Texture->GetResource()) continue;
 			for (auto* Material : Context.GetMaterialsAffectedByTexture(Texture))
 				Materials.insert(Material);
 		}
@@ -419,23 +421,10 @@ namespace Durin
 			if (IsValid(Material)) Material->RecacheUniformExpressions();
 	}
 
-	auto DTexture::UpdateResource() -> void
-	{
-		UpdateResourceInternal();
-		if (RenderResource) RefreshMaterialSamplers(std::array{FWeakObjectPtr(this)});
-	}
-
-	void DTexture::UpdateResourceInternal()
+	void DTexture::UpdateResource(FResourceUpdates& Updates)
 	{
 		CheckGameThread();
-		if (IsPendingKill())
-		{
-			DURIN_WARN(
-				"Texture render-resource build rejected after object teardown began. (texture: {})",
-				GetObjectPath());
-			return;
-		}
-		ReleaseResource();
+		if (IsPendingKill() || !GDynamicRHI || !IsRenderingThreadRunning()) return;
 		if (!HasPlatformData() && IsAsyncCacheComplete())
 		{
 			DURIN_WARN(
@@ -443,15 +432,12 @@ namespace Durin
 				GetObjectPath());
 			return;
 		}
-		if (!GDynamicRHI || !IsRenderingThreadRunning())
-		{
-			DURIN_WARN("Texture upload requires an RHI and open render-command admission. (texture: {})", GetObjectPath());
-			return;
-		}
 		InitTextureReference();
-		if (!bTextureReferenceInitialized) return;
-		RenderResource = CreateResource(&TextureReference);
-		if (!RenderResource) return;
+		if (!TextureReference.GetTextureReferenceRHI()) return;
+		auto Replacement = CreateResource(&TextureReference);
+		if (!Replacement) return;
+		ReleaseResource();
+		RenderResource = std::move(Replacement);
 #if DURIN_BUILD_DEBUG
 		RenderResource->SetDebugOwner(GetPackage()
 			? FName(GetPackage()->GetPackagePath()) : FName("<transient DTexture>"));
@@ -462,5 +448,6 @@ namespace Durin
 			Resource->PublishTexture_RenderThread();
 		});
 		ResourceFence.BeginFence();
+		if (!Cast<DVolumeTexture>(this)) Updates.Textures.emplace_back(this);
 	}
 }
