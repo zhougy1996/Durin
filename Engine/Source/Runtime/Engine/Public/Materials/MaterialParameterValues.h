@@ -91,7 +91,6 @@ namespace Durin
 		ENGINE_API auto SetParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
 		ENGINE_API auto GetParameterValue(uint32 FieldIndex, FMaterialParameterValue& OutValue) const -> bool;
 		auto GetParameterCount() const -> size_t { return Fields.size(); }
-		ENGINE_API auto GetPayloadBytes() const -> uint64;
 		auto operator==(const FMaterialInstanceParameterSet&) const -> bool = default;
 		template<typename TVisitor> auto VisitParameters(TVisitor&& Visitor) const -> void
 		{

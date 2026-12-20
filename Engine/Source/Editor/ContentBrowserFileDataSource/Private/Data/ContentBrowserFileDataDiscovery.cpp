@@ -23,7 +23,7 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 			const std::string Name = EntryPath.filename().generic_string();
 			const auto VirtualPath = (std::filesystem::path(VirtualDirectory) / EntryPath.lexically_relative(PhysicalDirectory)).lexically_normal().generic_string();
 			std::error_code EntryError;
-			const std::filesystem::file_status Status = QueryEntryStatus(Entry, EntryError);
+			const std::filesystem::file_status Status = Entry.symlink_status(EntryError);
 			if (EntryError)
 			{
 				AddEnumerationDiagnostic(EEnumerationDiagnosticKind::Entry, EntryPath,
@@ -106,21 +106,11 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 		return std::move(Result);
 	}
 
-	auto FContentBrowserFileDataDiscovery::QueryEntryStatus(const std::filesystem::directory_entry& Entry, std::error_code& Error) const
-		-> std::filesystem::file_status
-	{
-		return EntryStatusQuery ? EntryStatusQuery(Entry, Error) : Entry.symlink_status(Error);
-	}
-
 	auto FContentBrowserFileDataDiscovery::AddEnumerationDiagnostic(EEnumerationDiagnosticKind Kind, const std::filesystem::path& Path,
 																	std::string Message) -> void
 	{
 		constexpr size_t MaximumDiagnostics = 8;
-		if (Result.Diagnostics.size() >= MaximumDiagnostics)
-		{
-			++Result.SuppressedDiagnosticCount;
-			return;
-		}
+		if (Result.Diagnostics.size() >= MaximumDiagnostics) return;
 		Result.Diagnostics.push_back({.Kind = Kind, .PhysicalPath = NormalizePath(Path.generic_string()), .Message = std::move(Message)});
 	}
 

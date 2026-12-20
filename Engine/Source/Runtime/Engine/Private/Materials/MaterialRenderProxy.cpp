@@ -71,12 +71,8 @@ namespace Durin
 
 		struct FMaterialRenderProxyAtomicCounters
 		{
-			std::atomic<uint64> QueuedPublicationCount = 0;
 			std::atomic<uint64> PublicationCount = 0;
-			std::atomic<uint64> CopiedMaterialPayloadBytes = 0;
 			std::atomic<uint64> ResolutionCacheMissCount = 0;
-			std::atomic<uint64> BindingUpdateCount = 0;
-			std::atomic<uint64> RepresentationValidationFailureCount = 0;
 		};
 
 		FMaterialRenderProxyAtomicCounters GMaterialRenderProxyCounters;
@@ -85,24 +81,9 @@ namespace Durin
 	auto GetMaterialRenderProxyCounters() -> FMaterialRenderProxyCounters
 	{
 		return {
-			.QueuedPublicationCount = GMaterialRenderProxyCounters.QueuedPublicationCount.load(),
 			.PublicationCount = GMaterialRenderProxyCounters.PublicationCount.load(),
-			.CopiedMaterialPayloadBytes = GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.load(),
 			.ResolutionCacheMissCount = GMaterialRenderProxyCounters.ResolutionCacheMissCount.load(),
-			.BindingUpdateCount = GMaterialRenderProxyCounters.BindingUpdateCount.load(),
-			.RepresentationValidationFailureCount = GMaterialRenderProxyCounters.RepresentationValidationFailureCount.load(),
 		};
-	}
-
-	auto ResetMaterialRenderProxyCounters() -> void
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		GMaterialRenderProxyCounters.QueuedPublicationCount.store(0);
-		GMaterialRenderProxyCounters.PublicationCount.store(0);
-		GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.store(0);
-		GMaterialRenderProxyCounters.ResolutionCacheMissCount.store(0);
-		GMaterialRenderProxyCounters.BindingUpdateCount.store(0);
-		GMaterialRenderProxyCounters.RepresentationValidationFailureCount.store(0);
 	}
 
 	auto FMaterialRenderProxyBindingUpdate::ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool
@@ -119,7 +100,6 @@ namespace Durin
 			if (All.size() != Materials.size()) return false;
 			std::ranges::copy(All, Materials.begin());
 		}
-		GMaterialRenderProxyCounters.BindingUpdateCount.fetch_add(1);
 		return true;
 	}
 
@@ -179,11 +159,9 @@ namespace Durin
 
 	namespace
 	{
-		template<class F> auto QueueMaterialUpdate(FMaterialRenderProxy& Proxy, F Work, uint64 Bytes = 0) -> void
+		template<class F> auto QueueMaterialUpdate(FMaterialRenderProxy& Proxy, F Work) -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
-			GMaterialRenderProxyCounters.QueuedPublicationCount.fetch_add(1);
-			GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.fetch_add(Bytes);
 			EnqueueRenderCommand("UpdateMaterialResource", [Proxy = FMaterialRenderProxyRef(&Proxy), Work = std::move(Work)](FRHICommandListImmediate&) mutable {
 				Work(*Proxy);
 			});
@@ -192,10 +170,6 @@ namespace Durin
 	auto FMaterialUpdateContext::Submit() -> void
 	{
 		if (Proxies.empty() && Resources.empty()) return;
-		uint64 Bytes = 0;
-		for (const auto& [Proxy, Material, Parameters] : Proxies) Bytes += Parameters.GetPayloadBytes();
-		GMaterialRenderProxyCounters.QueuedPublicationCount.fetch_add(Proxies.size());
-		GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.fetch_add(Bytes);
 		EnqueueRenderCommand("UpdateMaterials", [Items = std::move(Proxies), Updates = std::move(Resources)](FRHICommandListImmediate&) mutable {
 			Apply_RenderThread(Items, Updates);
 		});
@@ -286,10 +260,9 @@ namespace Durin
 	auto FMaterialRenderProxy::SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material,
 		FMaterialInstanceParameterSet Parameters) -> void
 	{
-		const auto Bytes = Parameters.GetPayloadBytes();
 		QueueMaterialUpdate(*this, [Material = std::move(Material), Parameters = std::move(Parameters)](auto& Proxy) mutable {
 			Proxy.SetMaterial_RenderThread(std::move(Material), std::move(Parameters));
-		}, Bytes);
+		});
 	}
 
 	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material,
@@ -313,21 +286,20 @@ namespace Durin
 			if (!bOwnerReleased) ParameterValues = std::move(Parameters);
 			return;
 		}
-		const auto Bytes = Parameters.GetPayloadBytes();
 		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable {
 			if (Proxy.bOwnerReleased) return;
 			Proxy.RecordUpdate_RenderThread();
 			Proxy.ReplaceParameters(std::move(Parameters), [&](bool RetireDraws) {
 				Proxy.NotifyScenes_RenderThread(RetireDraws);
 			});
-		}, Bytes);
+		});
 	}
 
 	auto FMaterialRenderProxy::UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
 	{
 		QueueMaterialUpdate(*this, [FieldIndex, Value](auto& Proxy) {
 			Proxy.UpdateParameter_RenderThread(FieldIndex, Value);
-		}, Value.GetPayloadBytes());
+		});
 	}
 
 	auto FMaterialRenderProxy::UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void
@@ -443,7 +415,6 @@ namespace Durin
 		if (!Built)
 		{
 			RecordMaterialFallbackReason(EMaterialFallbackReason::MaterialDataInvalid);
-			GMaterialRenderProxyCounters.RepresentationValidationFailureCount.fetch_add(1);
 		}
 		// CPU-only evaluation (e.g. mesh classification) needs no device teardown.
 		if (Built && !IsInitialized() && std::ranges::any_of(UniformExpressionCache.Representation.GetResources(),

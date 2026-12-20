@@ -18,7 +18,6 @@ namespace Durin::ContentBrowser::Private
 	class FContentBrowserThumbnailReferences
 	{
 	public:
-		// Test/local caches may use the source cache's local task scope.
 		FContentBrowserThumbnailReferences();
 		~FContentBrowserThumbnailReferences();
 
@@ -32,7 +31,6 @@ namespace Durin::ContentBrowser::Private
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;
 		auto ApplyContentChanges(const FContentChangeBatch& Changes) -> void;
-		auto GetAssetReferenceCountForTesting() const -> size_t { return AssetThumbnails.size(); }
 
 	private:
 		std::unique_ptr<FSourceImageThumbnailCache> SourceImages;

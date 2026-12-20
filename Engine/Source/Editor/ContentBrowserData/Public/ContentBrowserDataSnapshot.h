@@ -6,7 +6,6 @@ namespace Durin::ContentBrowser::Private
 {
 	using ContentBrowser::EEnumerationDiagnosticKind;
 	using ContentBrowser::FEnumerationDiagnostic;
-	using ContentBrowser::FEntryStatusQuery;
 	// Value-owned capture; publication never mutates a snapshot held by a reader.
 	template<typename TItem> struct TContentBrowserItemsSnapshot
 	{
@@ -21,7 +20,6 @@ namespace Durin::ContentBrowser::Private
 		};
 		std::vector<FContribution> Contributions;
 		std::vector<FEnumerationDiagnostic> Diagnostics;
-		size_t SuppressedDiagnosticCount = 0;
 	};
 
 	using FContentBrowserItemsCapture = TContentBrowserItemsSnapshot<FContentBrowserItemData>;
@@ -34,7 +32,6 @@ namespace Durin::ContentBrowser::Private
 		std::vector<std::filesystem::path> Children;
 		std::shared_ptr<FContentBrowserItemsCapture> Capture;
 		std::vector<FEnumerationDiagnostic> Diagnostics;
-		size_t SuppressedDiagnosticCount = 0;
 	};
 
 }

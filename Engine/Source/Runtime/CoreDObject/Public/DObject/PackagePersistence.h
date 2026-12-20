@@ -23,7 +23,6 @@ namespace Durin
 		COREDOBJECT_API auto CheckAsyncAdmission(uint64 Bytes = 0) -> FSavePackageResult;
 		COREDOBJECT_API auto PollAsyncSaves() -> void;
 		COREDOBJECT_API auto SetAsyncSaveAdmission(bool bAccepting) -> void;
-		COREDOBJECT_API auto SetAsyncSaveLimitsForTests(uint32 MaxOperations, uint64 MaxBytes) -> void;
 	}
 	// Complete captures all selected values. Delta uses the paired defaults.
 	enum class EPackageSaveMode : uint8 { Delta, Complete };

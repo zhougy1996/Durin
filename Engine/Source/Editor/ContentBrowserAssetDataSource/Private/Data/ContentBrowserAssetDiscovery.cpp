@@ -153,7 +153,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		std::vector<FScope> Scopes;
 		std::vector<FContentBrowserNativeItem> Roots;
 		bool Recursive = false;
-		auto Capture(const Tasks::FCancellationToken& Cancellation, const FEntryStatusQuery&) const -> FContentBrowserDataCapture override
+		auto Capture(const Tasks::FCancellationToken& Cancellation) const -> FContentBrowserDataCapture override
 		{
 			FContentBrowserDataCapture Result;
 			for (const auto& Root : Roots) Result.Items.push_back(MakeNativeItemDescription(Root));

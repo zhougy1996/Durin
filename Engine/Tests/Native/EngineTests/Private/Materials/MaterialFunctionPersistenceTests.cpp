@@ -1,7 +1,6 @@
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
-#include "MaterialProxyTestAccess.h"
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -314,7 +313,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_EQ(Static->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
 		EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId);
 		EXPECT_EQ(Static->GetMaterialCompileDebugInfo().RequestId, StaticId);
-		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inherited), 0u);
 		if (Manual) ASSERT_TRUE(Base->CompileEdits());
 		Manager.FinishAllCompilation();
 		EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId + 1);
@@ -327,7 +325,7 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_EQ(Inherited->GetGameThreadShaderMap(), Replacement);
 		EXPECT_EQ(Proxy, Inherited->GetRenderProxy());
 		EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), Replacement);
-		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inherited), 0u);
+		EXPECT_EQ(Inherited->GetMaterialResource(), Static->GetMaterialResource());
 	}
 	FMaterialPropertyOverrides Opaque;
 	Opaque.bOverrideBlendMode = true;

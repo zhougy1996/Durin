@@ -33,11 +33,10 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 		std::string Directory, VirtualDirectory;
 		std::vector<FContentBrowserNativeItem> Roots;
 		bool Recursive = false;
-		auto Capture(const Tasks::FCancellationToken& Cancellation, const FEntryStatusQuery& Query) const
+		auto Capture(const Tasks::FCancellationToken& Cancellation) const
 			-> FContentBrowserDataCapture override
 		{
 			FContentBrowserFileDataDiscovery Discovery;
-			Discovery.SetEntryStatusQueryForTesting(Query);
 			if (Roots.empty())
 				return Discovery.CaptureItems(Directory, VirtualDirectory, Recursive, Cancellation);
 			FContentBrowserDataCapture Result;
@@ -53,9 +52,6 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 					for (auto& Diagnostic : Data.Diagnostics)
 						if (Result.Diagnostics.size() < 8)
 							Result.Diagnostics.push_back(std::move(Diagnostic));
-						else
-							++Result.SuppressedDiagnosticCount;
-					Result.SuppressedDiagnosticCount += Data.SuppressedDiagnosticCount;
 				}
 			return Result;
 		}

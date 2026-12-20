@@ -293,7 +293,6 @@ namespace Durin
 		FMaterialParameterValue(const FVector3& InValue) : Value(InValue) {}
 		FMaterialParameterValue(const FVector4& InValue) : Value(InValue) {}
 		FMaterialParameterValue(const FMaterialTextureValue& InValue) : Value(InValue) {}
-		ENGINE_API auto GetPayloadBytes() const -> uint64;
 
 		ENGINE_API auto GetType() const -> EMaterialParameterType;
 		auto HasSameType(const FMaterialParameterValue& Other) const -> bool

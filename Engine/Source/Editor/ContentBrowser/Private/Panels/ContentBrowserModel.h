@@ -31,7 +31,6 @@ namespace Durin::ContentBrowser::Private
 
 		using EEnumerationDiagnosticKind = Private::EEnumerationDiagnosticKind;
 		using FEnumerationDiagnostic = Private::FEnumerationDiagnostic;
-		using FEntryStatusQuery = Private::FEntryStatusQuery;
 
 		using FMountSnapshot = ContentStorage::FContentMountPaths::FMountSnapshot;
 		using FMountPath = ContentStorage::FContentMountPaths::FMountPath;
@@ -75,10 +74,6 @@ namespace Durin::ContentBrowser::Private
 		auto IsShowingRedirectors() const -> bool { return Session.Query.bShowRedirectors; }
 		auto GetEnumerationDiagnostics() const
 			-> std::span<const FEnumerationDiagnostic> { return EnumerationDiagnostics; }
-		auto GetSuppressedEnumerationDiagnosticCount() const -> size_t
-		{
-			return SuppressedEnumerationDiagnosticCount;
-		}
 
 		// Retaining this owner keeps children valid across cache invalidation.
 		auto GetDirectorySnapshot(std::string_view PhysicalDirectory) const
@@ -90,12 +85,6 @@ namespace Durin::ContentBrowser::Private
 			-> void;
 		auto FindNearestAvailableDirectory(std::string_view PhysicalPath) const
 			-> std::string;
-
-		// Async capture copies this hook; its captures must be safe on worker threads.
-		auto SetEntryStatusQueryForTesting(FEntryStatusQuery Query) -> void
-		{
-			EntryStatusQuery = std::move(Query);
-		}
 
 	private:
 		auto ApplyItemUpdates(std::span<const FContentBrowserItemDataUpdate> Updates,
@@ -116,7 +105,6 @@ namespace Durin::ContentBrowser::Private
 		std::unordered_set<std::string> RequestedDirectoryChildrenSnapshots;
 		// Per-view query state outlives the model; live source access stays on the owner thread.
 		FContentBrowserDataQuery& DataQuery;
-		FEntryStatusQuery EntryStatusQuery;
 		FDelegateHandle ItemsUpdated, ItemsRefreshed;
 		FContentChangeBatch PendingChanges;
 		std::vector<FContentBrowserItemDataUpdate> PendingItemUpdates;
@@ -147,6 +135,5 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserItemRange AllItems;
 		FContentBrowserItemRange Items;
 		std::vector<FEnumerationDiagnostic> EnumerationDiagnostics;
-		size_t SuppressedEnumerationDiagnosticCount = 0;
 	};
 } // namespace Durin::ContentBrowser::Private

@@ -10,13 +10,6 @@ namespace Durin
 {
 	struct FMaterialProxyTestAccess
 	{
-		static void ReleaseOwner(FMaterialRenderProxy& Proxy) { Proxy.ReleaseOwner(); }
-
-		static void RepublishMaterial(FMaterialRenderProxy& Proxy, std::shared_ptr<const FMaterial> Resource)
-		{
-			Proxy.SetMaterial_RenderThread(std::move(Resource), Proxy.ParameterValues);
-		}
-
 		static auto MakePSOResource(ERHIFeatureLevel Level, std::shared_ptr<const FMaterialShaderMap> Map)
 			-> std::shared_ptr<FMaterialResource>
 		{
@@ -60,14 +53,6 @@ namespace Durin
 			return Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Layout));
 		}
 #endif
-		static auto LocalCompilingShaderMapId(const DMaterialInterface& Material) -> uint64
-		{
-			for (const auto& Resource : Material.CompilationState.Resources)
-				if (Resource->Configuration == Material.GetRenderingConfiguration())
-					return Resource->GetGameThreadCompilingShaderMapId();
-			return 0;
-		}
-
 		static auto AddInactiveResource(DMaterialInterface& Material) -> std::shared_ptr<FMaterialResource>
 		{
 			auto Key = Material.GetRenderingConfiguration();
@@ -75,11 +60,6 @@ namespace Durin
 			auto Resource = std::make_shared<FMaterialResource>(Key);
 			Material.CompilationState.Resources.push_back(Resource);
 			return Resource;
-		}
-
-		static auto LocalResourceCount(const DMaterialInterface& Material) -> size_t
-		{
-			return Material.CompilationState.Resources.size();
 		}
 	};
 }

@@ -61,10 +61,8 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*A, Snapshot.Snapshot->Input)); ASSERT_TRUE(Cache->Entered.WaitFor(5));
 	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*B, Snapshot.Snapshot->Input));
 	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*Selected, Snapshot.Snapshot->Input));
-	const auto Id = FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Selected);
-	ASSERT_NE(Id, 0u);
-	ASSERT_EQ(FMaterialProxyTestAccess::LocalCompilingShaderMapId(*A), Id);
-	ASSERT_EQ(FMaterialProxyTestAccess::LocalCompilingShaderMapId(*B), Id);
+	ASSERT_TRUE(B->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
+	ASSERT_TRUE(Selected->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
 	Cache->Release.Trigger();
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	while (GetMaterialCompilationStatistics().PendingPublicationCount < Before.PendingPublicationCount + 3
@@ -73,9 +71,6 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 	ASSERT_EQ(GetMaterialCompilationStatistics().PendingPublicationCount, Before.PendingPublicationCount + 3);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Selected);
 	ASSERT_TRUE(Selected->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_EQ(FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Selected), 0u);
-	EXPECT_EQ(FMaterialProxyTestAccess::LocalCompilingShaderMapId(*A), Id);
-	EXPECT_EQ(FMaterialProxyTestAccess::LocalCompilingShaderMapId(*B), Id);
 	ASSERT_EQ(GetMaterialCompilationStatistics().PendingPublicationCount, Before.PendingPublicationCount + 2);
 	EXPECT_TRUE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
 	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount + 2);

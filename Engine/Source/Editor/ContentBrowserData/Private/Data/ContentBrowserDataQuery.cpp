@@ -43,7 +43,7 @@ namespace Durin::ContentBrowser::Private
 	{
 		return bAccepting && Service.Get() && Service.Get()->IsActive();
 	}
-	auto FContentBrowserDataQuery::PrepareItemsCapture(std::string Virtual, bool Recursive, FEntryStatusQuery Query,
+	auto FContentBrowserDataQuery::PrepareItemsCapture(std::string Virtual, bool Recursive,
 													   std::shared_ptr<Tasks::FCancellationToken> Cancellation) const -> FItemsCapture
 	{
 		if (!IsAcceptingRequests())
@@ -89,7 +89,7 @@ namespace Durin::ContentBrowser::Private
 			if (OwnsSource(Source.Get())) Jobs.push_back(std::move(Job));
 		}
 		if (!IsAcceptingRequests()) { Cancellation->Cancel(); return {}; }
-		return [Jobs = std::move(Jobs), Query = std::move(Query), Cancellation = std::move(Cancellation), ItemFilter = std::move(ItemFilter)]()
+		return [Jobs = std::move(Jobs), Cancellation = std::move(Cancellation), ItemFilter = std::move(ItemFilter)]()
 		{
 			auto Result = std::make_unique<FContentBrowserItemsCapture>();
 			Result->Cancellation = Cancellation;
@@ -98,7 +98,7 @@ namespace Durin::ContentBrowser::Private
 			{
 				if (Cancellation->IsCanceled())
 					break;
-				auto Data = Job.Filter ? Job.Filter->Capture(*Cancellation, Query) : FContentBrowserDataCapture{.Items = Job.Items};
+				auto Data = Job.Filter ? Job.Filter->Capture(*Cancellation) : FContentBrowserDataCapture{.Items = Job.Items};
 				const auto Begin = Result->Items.size();
 				Result->Items.insert(Result->Items.end(), std::make_move_iterator(Data.Items.begin()),
 									 std::make_move_iterator(Data.Items.end()));
@@ -106,18 +106,15 @@ namespace Durin::ContentBrowser::Private
 				for (auto& Diagnostic : Data.Diagnostics)
 					if (Result->Diagnostics.size() < 8)
 						Result->Diagnostics.push_back(std::move(Diagnostic));
-					else
-						++Result->SuppressedDiagnosticCount;
-				Result->SuppressedDiagnosticCount += Data.SuppressedDiagnosticCount;
 			}
 			return Result;
 		};
 	}
-	auto FContentBrowserDataQuery::PrepareDirectoryCapture(std::string Virtual, FEntryStatusQuery Query,
+	auto FContentBrowserDataQuery::PrepareDirectoryCapture(std::string Virtual,
 														   std::shared_ptr<Tasks::FCancellationToken> Cancellation) const
 		-> FDirectoryCapture
 	{
-		auto Work = PrepareItemsCapture(std::move(Virtual), false, std::move(Query), std::move(Cancellation));
+		auto Work = PrepareItemsCapture(std::move(Virtual), false, std::move(Cancellation));
 		if (!Work)
 			return {};
 		return [Work = std::move(Work)]() mutable
@@ -140,7 +137,6 @@ namespace Durin::ContentBrowser::Private
 		const auto BindingPolicy = Policy;
 		if (Snapshot.Cancellation && Snapshot.Cancellation->IsCanceled()) { Result.bStale = true; return Result; }
 		Result.Diagnostics = std::move(Snapshot.Diagnostics);
-		Result.SuppressedDiagnosticCount = Snapshot.SuppressedDiagnosticCount;
 		FContentBrowserItemMerger Merger(Result.Items);
 		for (const auto& Contribution : Snapshot.Contributions)
 		{
@@ -191,7 +187,6 @@ namespace Durin::ContentBrowser::Private
 		Snapshot.Children.clear();
 		Snapshot.bStale = Data.bStale;
 		Snapshot.Diagnostics = std::move(Data.Diagnostics);
-		Snapshot.SuppressedDiagnosticCount = Data.SuppressedDiagnosticCount;
 		for (const auto& Item : Data.Items)
 			if (Item.IsFolder())
 				{ std::string Physical; Item.GetItemPhysicalPath(Physical); Snapshot.Children.emplace_back(Physical.empty() ? Item.GetVirtualPath() : Physical); }

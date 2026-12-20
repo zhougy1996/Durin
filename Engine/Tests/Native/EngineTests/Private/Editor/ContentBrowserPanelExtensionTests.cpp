@@ -73,8 +73,10 @@ namespace Durin
 			auto P = std::dynamic_pointer_cast<const FPayload>(Item.GetPayload());
 			return P && (!P->Host.CanMutateContent || P->Host.CanMutateContent()) && Item.GetOwnerDataSource() == this;
 		}
+		int Enumerations = 0;
 		auto EnumerateItemsMatchingFilter(const ContentBrowser::FContentBrowserDataCompiledFilter& Filter, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>& Callback) -> void override
 		{
+			++Enumerations;
 			if (Filter.Path == "/" && (!Filter.Filter.Kind || *Filter.Filter.Kind == ContentBrowser::EContentBrowserItemKind::Folder))
 				if (!Callback(std::move(MakeItem(Root, {}, ContentBrowser::EContentBrowserItemFlags::Type_Folder).InternalItems.front()))) return;
 			const auto Current = Paths;
@@ -232,12 +234,13 @@ namespace Durin::ContentBrowser::Private
 		{
 			return Panel.NavigateToPhysical(Directory);
 		}
-		static auto SetSelection(FContentBrowserPanel& Panel, const std::string& Root,
-			std::vector<FContentBrowserItem> Items) -> void
+		static auto SetSelection(FContentBrowserPanel& Panel, std::initializer_list<std::string_view> Paths) -> void
 		{
-			Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::SetSnapshot(Panel.Model, Root, std::move(Items));
 			Panel.SelectionState.Selected.clear();
-			for (const auto& Item : Panel.Model.GetItems()) Panel.SelectionState.Selected.insert(Item.GetItemKey());
+			for (const auto& Item : Panel.Model.GetItems())
+				if (std::ranges::find(Paths, Item.GetVirtualPath()) != Paths.end())
+					Panel.SelectionState.Selected.insert(Item.GetItemKey());
+			ASSERT_EQ(Panel.SelectionState.Selected.size(), Paths.size());
 			Panel.bShowSelectionDetails = true;
 			Panel.ViewMode = EContentBrowserViewMode::Details;
 		}
@@ -276,7 +279,6 @@ namespace Durin::ContentBrowser::Private
 			std::memcpy(Panel.RenameBuffer.data(), Name.data(), std::min(Name.size(), Panel.RenameBuffer.size() - 1));
 			return Panel.CommitRename(Item);
 		}
-		static auto Requests(const FContentBrowserPanel& Panel) -> std::shared_ptr<const void> { return Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::Request(Panel.Model); }
 		static auto Pump(FContentBrowserPanel& Panel) -> void { Panel.Model.PumpPendingSnapshots(); }
 
 		static auto Save(FContentBrowserPanel& Panel, const FContentBrowserItem& Item) -> void { Panel.SaveItem(Item); }
@@ -425,9 +427,9 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
 		FContentBrowserPanel Source({}, {}, Host);
 		FContentBrowserPanel Target({}, {}, Host);
-		FContentBrowserPanelTestAccess::SetSelection(Source, Root.generic_string(), Durin::ContentBrowser::Private::ItemDescriptions({
-			{.Kind = EContentBrowserItemKind::File, .Name = "notes.txt", .PhysicalPath = (Root / "notes.txt").generic_string()},
-			{.Kind = EContentBrowserItemKind::File, .Name = "config.json", .PhysicalPath = (Root / "config.json").generic_string()}}));
+		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Source, Root.generic_string()));
+		FContentBrowserPanelTestAccess::FinishCapture(Source);
+		FContentBrowserPanelTestAccess::SetSelection(Source, {"/BrowserContentClipboard/notes.txt", "/BrowserContentClipboard/config.json"});
 		FContentBrowserPanelTestAccess::Copy(Source);
 		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Source, (Root / "Destination").generic_string()));
 		Source.TickWhenHidden();
@@ -561,11 +563,21 @@ namespace Durin::ContentBrowser::Private
 		int Width, Height;
 		IO.Fonts->GetTexDataAsRGBA32(&Pixels, &Width, &Height);
 
+		const std::array Mounts{FMountPoint{.VirtualRoot = "/PanelTest/", .Owner = EMountOwner::Test,
+			.Root = Root, .bAutoScan = true, .bContentWritable = true}};
+		Testing::FScopedMountRegistryFixture Registry(Mounts);
+		ASSERT_TRUE(Registry.IsValid());
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/PanelTest/Novel", Path));
+		DMaterial* Asset = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+		std::ofstream(Root + "/source.txt") << "source";
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
 		std::string Error;
 		int TypeDetailCalls = 0;
 		auto* Definition = NewObject<FBrowserTestDefinition>();
-		Definition->ClassPath = "PanelTest::DNovelAsset"; Definition->DisplayName = "Novel asset"; Definition->Icon = "*";
+		Definition->ClassPath = "Durin::DMaterial"; Definition->DisplayName = "Novel asset"; Definition->Icon = "*";
 		auto DefinitionRegistration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(DefinitionRegistration);
 		auto Type = RegisterAssetTypeExtras({
@@ -591,10 +603,9 @@ namespace Durin::ContentBrowser::Private
 			.Invoke = [](const auto&) {}}, Error);
 		ASSERT_TRUE(Menu.IsValid()) << Error;
 
-		const FContentBrowserItem Asset = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .Name = "Novel",
-			.VirtualPath = "/PanelTest/Novel", .PhysicalPath = Root + "/Novel.dasset",
-			.AssetClassName = "PanelTest::DNovelAsset"};
-		FContentBrowserPanelTestAccess::SetSelection(Panel, Root, {Asset});
+		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root));
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		FContentBrowserPanelTestAccess::SetSelection(Panel, {"/PanelTest/Novel.Novel"});
 		auto Draw = [&](bool bMenu) {
 			ImGui::NewFrame();
 			ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -614,7 +625,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_NE(Single.find("Single detail rendered"), std::string::npos) << Single;
 		const std::string MenuText = Draw(true);
 		EXPECT_NE(MenuText.find("Custom context rendered"), std::string::npos) << MenuText;
-		FContentBrowserPanelTestAccess::SetSelection(Panel, Root, {Asset, Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::File, .Name = "Source", .PhysicalPath = Root + "/source.txt"}});
+		FContentBrowserPanelTestAccess::SetSelection(Panel, {"/PanelTest/Novel.Novel", "/PanelTest/source.txt"});
 		const int SingleCalls = TypeDetailCalls;
 		const std::string Multiple = Draw(false);
 		EXPECT_NE(Multiple.find("Multiple details rendered"), std::string::npos) << Multiple;
@@ -706,10 +717,10 @@ namespace Durin::ContentBrowser::Private
 												return FReimportAvailability{Actions.bSupportsReimport, Actions.bSupportsReimportFromFile};
 											},
 											.DataSubsystem = BrowserData});
-		FContentBrowserPanelTestAccess::SetSelection(Panel, Root.generic_string(), Durin::ContentBrowser::Private::ItemDescriptions({{
-			.Kind = EContentBrowserItemKind::Asset, .Name = "Asset",
-			.VirtualPath = Data->TopLevelAssets.front().AssetPath.ToString(), .PackagePath = Path,
-			.PhysicalPath = Data->PhysicalPath, .AssetClassName = Data->TopLevelAssets.front().AssetClassName}}));
+		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root.generic_string()));
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		ASSERT_EQ(FContentBrowserPanelTestAccess::Items(Panel).size(), 1u);
+		FContentBrowserPanelTestAccess::SetSelection(Panel, {Data->TopLevelAssets.front().AssetPath.ToString()});
 		for (int Frame = 0; Frame < 3; ++Frame)
 		{
 			ImGui::NewFrame();
@@ -740,13 +751,21 @@ namespace Durin::ContentBrowser::Private
 		unsigned char* Pixels;
 		int Width, Height;
 		IO.Fonts->GetTexDataAsRGBA32(&Pixels, &Width, &Height);
+		for (const auto* Name : {"/BrowserDrag/Asset", "/BrowserDrag/Second"})
+		{
+			FPackagePath Path;
+			ASSERT_TRUE(FPackagePath::TryCreate(Name, Path));
+			DMaterial* Asset = nullptr;
+			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+			ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+		}
+		std::ofstream(Root + "/notes.txt") << "notes";
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
-		const FContentBrowserItem Asset = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .Name = "Asset",
-			.VirtualPath = "/BrowserDrag/Asset.Asset", .PhysicalPath = Root + "/Asset.dasset", .AssetClassName = "Durin::DStaticMesh"};
-		const FContentBrowserItem File = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::File, .Name = "notes.txt", .VirtualPath = "/BrowserDrag/notes.txt",
-			.PhysicalPath = Root + "/notes.txt"};
-		auto Drag = [&](std::vector<FContentBrowserItem> Items, const char* ExpectedType, size_t AssetCount) {
-			FContentBrowserPanelTestAccess::SetSelection(Panel, Root, std::move(Items));
+		ASSERT_TRUE(FContentBrowserPanelTestAccess::Navigate(Panel, Root));
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		ASSERT_EQ(FContentBrowserPanelTestAccess::Items(Panel).size(), 3u);
+		auto Drag = [&](std::initializer_list<std::string_view> Paths, const char* ExpectedType, size_t AssetCount) {
+			FContentBrowserPanelTestAccess::SetSelection(Panel, Paths);
 			IO.MouseDown[0] = true;
 			ImGui::NewFrame();
 			ImGui::Begin("Drag test");
@@ -768,7 +787,7 @@ namespace Durin::ContentBrowser::Private
 					const auto Serial = *static_cast<const uint64*>(Payload->Data);
 					const auto Assets = GetDraggedAssets(Serial);
 					EXPECT_EQ(Assets.size(), AssetCount);
-					for (const auto& Data : Assets) EXPECT_EQ(Data.AssetClassName, "Durin::DStaticMesh");
+					for (const auto& Data : Assets) EXPECT_EQ(Data.AssetClassName, "Durin::DMaterial");
 					EXPECT_TRUE(GetDraggedAssets(Serial + 1).empty());
 				}
 			}
@@ -777,8 +796,9 @@ namespace Durin::ContentBrowser::Private
 			ImGui::ClearDragDrop();
 			ImGui::ClearActiveID();
 		};
-		const FContentBrowserItem Second = FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset,
-			.Name = "Second", .VirtualPath = "/BrowserDrag/Second.Second", .PhysicalPath = Root + "/Second.dasset", .AssetClassName = "Durin::DStaticMesh"};
+		constexpr auto Asset = "/BrowserDrag/Asset.Asset";
+		constexpr auto Second = "/BrowserDrag/Second.Second";
+		constexpr auto File = "/BrowserDrag/notes.txt";
 		Drag({Asset, Second}, ContentItemsDragPayloadType, 2);
 		Drag({Asset, File}, ContentItemsDragPayloadType, 1);
 		Drag({Asset}, ::Durin::AssetDragDropPayloadType, 1);
@@ -849,11 +869,11 @@ namespace Durin::ContentBrowser::Private
 		auto First = FContentBrowserPanelTestAccess::Select(Panel, "/PanelProviders/item.note");
 		auto Second = FContentBrowserPanelTestAccess::Select(Panel, "/PanelProviders/failed.note");
 		FContentBrowserPanelTestAccess::AddSelection(Panel, First.GetItemKey());
-		const auto Requests = FContentBrowserPanelTestAccess::Requests(Panel);
+		const auto Before = Probe->Enumerations;
 		FContentBrowserPanelTestAccess::Resave(Panel, {First, Second});
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		EXPECT_EQ(1, Probe->Saves);
-		EXPECT_EQ(FContentBrowserPanelTestAccess::Requests(Panel), Requests);
+		EXPECT_EQ(Probe->Enumerations, Before);
 		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, "/PanelProviders/failed.note"));
 		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, "/PanelProviders/item.note"));
 		EXPECT_EQ(2u, FContentBrowserPanelTestAccess::Items(Panel).size());
@@ -976,17 +996,16 @@ namespace Durin::ContentBrowser::Private
 			FContentBrowserPanelTestAccess::FinishCapture(First);
 			FContentBrowserPanelTestAccess::FinishCapture(Second);
 		}
-		const auto Before = FContentBrowserPanelTestAccess::Requests(First), OtherBefore = FContentBrowserPanelTestAccess::Requests(Second);
+		const auto Before = Probe->Enumerations;
 		Probe->Paths.push_back("/PanelProviders/Else/new.note");
 		auto Added = Probe->MakeItem(Probe->Paths.back(), Host);
 		Probe->QueueItemDataUpdate(FContentBrowserItemDataUpdate::MakeItemAddedUpdate(Added.InternalItems.front()));
 		BrowserData->Tick(0.0f);
 		FContentBrowserPanelTestAccess::Pump(First);
-		EXPECT_EQ(Before, FContentBrowserPanelTestAccess::Requests(First));
 		FContentBrowserPanelTestAccess::Pump(Second);
-		EXPECT_EQ(OtherBefore, FContentBrowserPanelTestAccess::Requests(Second));
+		FContentBrowserPanelTestAccess::FinishCapture(First);
 		FContentBrowserPanelTestAccess::FinishCapture(Second);
-		EXPECT_EQ(FContentBrowserPanelTestAccess::Requests(Second), OtherBefore);
+		EXPECT_EQ(Probe->Enumerations, Before);
 		EXPECT_FALSE(FContentBrowserPanelTestAccess::Select(Second, "/PanelProviders/Else/new.note").InternalItems.empty());
 	}
 }

@@ -16,6 +16,7 @@
 #include "AssetRegistry/Catalog.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/PackagePersistence.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageWriter.h"
 #include "Misc/Paths.h"
@@ -882,17 +883,33 @@ TEST_F(FTextureImportQueueTests, AsyncCapacityRejectionPreservesBusyIdentityInCo
 {
 	auto* Texture = MakeSaveTexture();
 	ASSERT_NE(Texture, nullptr);
-	struct FRestoreLimits {
-		~FRestoreLimits() { PackageSavePrivate::SetAsyncSaveLimitsForTests(64, 256ull * 1024 * 1024); }
-	} Restore;
-	PackageSavePrivate::SetAsyncSaveLimitsForTests(1, 1);
+	// Fill the shared queue with small file-only saves. The texture is the first rejected asset.
+	std::vector<Tasks::TTask<FSavePackageResult>> Pending;
+	for (int Index = 0; Index < 64; ++Index)
+	{
+		const auto Name = std::format("Pending{}", Index);
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(Destination + Name, Path));
+		auto* Package = CreatePackage(Path);
+		ASSERT_NE(Package, nullptr);
+		ASSERT_NE(NewObject<DObject>(Package, "Entry", EObjectFlags::Public), nullptr);
+		FPackageSaveOptions Options;
+		Options.Destination = Root / (Name + ".dasset");
+		Pending.push_back(FSavePackageContext{Options}.SaveAsync(Package));
+		ASSERT_TRUE(Pending.back().IsValid());
+	}
+	DPackage::WaitForAsyncFileWrites();
 	auto Rejected = SavePackageAsync(Texture->GetPackage());
 	ASSERT_TRUE(Rejected.IsValid());
-	ASSERT_TRUE(Rejected.IsCompleted());
 	ASSERT_TRUE(Rejected.IsCompleted());
 	const auto& Report = Rejected.GetResult();
 	ASSERT_TRUE(Report.Error);
 	EXPECT_TRUE(Report.Error->Is(PackageSaveErrors::Busy));
 	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dasset"));
+
+	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	for (const auto& Save : Pending) EXPECT_TRUE(Save.GetResult());
+	auto Retry = SavePackageAsync(Texture->GetPackage());
+	ASSERT_TRUE(FinishSave(Retry));
 }

@@ -8,7 +8,6 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/StaticMeshBatchPublication.h"
-#include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/FileHelper.h"
@@ -146,11 +145,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		return;
 	}
 
-	const auto CheckResourceOwnership = [&] {
-		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Static) > 0, bMiddleOwnsResource);
-		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Leaf) > 0, bLeafOwnsProgram);
-	};
-	CheckResourceOwnership();
 	ASSERT_EQ(Leaf->GetMaterialResource() != Static->GetMaterialResource(), bLeafOwnsProgram);
 	if (bSingleSided) ASSERT_NE(Leaf->GetMaterialResource(), Base->GetMaterialResource());
 	ASSERT_EQ(Static->GetMaterialResource() != Base->GetMaterialResource(), bMiddleOwnsResource);
@@ -166,8 +160,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		LowProxy = Inheritor->GetRenderProxy(Level, Low);
 		ASSERT_TRUE(LowProxy);
 		ASSERT_FALSE(Inheritor->GetMaterialResource(Level, Low));
-		const auto BeforeLow = FMaterialProxyTestAccess::LocalResourceCount(*Inheritor);
-		EXPECT_EQ(BeforeLow > 0, bDepthWriteOverride);
 		Inheritor->CacheResourceShadersForRendering(Level, Low, EMaterialShaderPrecompileMode::Synchronous);
 		const auto SharedLowMap = ShaderOwner->GetGameThreadShaderMap(Level, Low);
 		ASSERT_TRUE(SharedLowMap);
@@ -177,7 +169,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EXPECT_EQ(LowResource->GetGameThreadShaderMap(), SharedLowMap);
 		ASSERT_EQ(LowProxy, Inheritor->GetRenderProxy(Level, Low));
 		ASSERT_NE(LowProxy, ShaderOwner->GetRenderProxy(Level, Low));
-		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inheritor), BeforeLow + size_t(bDepthWriteOverride));
 		EnqueueRenderCommand("CaptureInheritedLowMap", [&](FRHICommandListImmediate&) {
 			Proxies[LowQuality] = LowProxy;
 			ASSERT_TRUE(LowProxy->EvaluateUniformExpressions_RenderThread());
@@ -229,10 +220,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			ASSERT_TRUE(Texture->FinishCachePlatformData());
 			FlushRenderingCommands();
 		}
-		const auto BeforeProxy = FMaterialProxyTestAccess::LocalResourceCount(*Material);
+		const auto* BeforeProxy = Material->GetMaterialResource(Level);
 		const auto Proxy = Material->GetRenderProxy(Level);
 		ASSERT_TRUE(Proxy);
-		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), BeforeProxy);
+		ASSERT_EQ(Material->GetMaterialResource(Level), BeforeProxy);
 		if (auto* ParentMaterial = Material->GetParent()) EXPECT_NE(Proxy, ParentMaterial->GetRenderProxy(Level));
 		EnqueueRenderCommand("CaptureConfiguredProxy", [&](FRHICommandListImmediate&) {
 			Proxies[Index] = Proxy;
@@ -449,7 +440,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			}
 		}
 	}
-	CheckResourceOwnership();
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 }
 

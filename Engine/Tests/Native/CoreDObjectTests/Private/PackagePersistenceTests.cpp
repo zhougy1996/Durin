@@ -113,7 +113,6 @@ namespace
 		{
 			SetPackageDestinationResolver({});
 			(void)DPackage::DrainAsyncSaves();
-			PackageSavePrivate::SetAsyncSaveLimitsForTests(64, 256ull * 1024 * 1024);
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
 			ShutdownTaskSystem();
 			MarkObjectHierarchyAsGarbage(Package);
@@ -367,39 +366,21 @@ TEST_F(FPackagePersistenceTests, AsyncSaveKeepsBulkUnpublishedWhenMainDestinatio
 	EXPECT_FALSE(std::filesystem::exists(Root / "Package.dbulk"));
 }
 
-TEST_F(FPackagePersistenceTests, AsyncCapacityIncludesPublication)
+TEST_F(FPackagePersistenceTests, DetachedBytesRemainChargedUntilPublication)
 {
-	FSavePackageResult Admission;
-	PackageSavePrivate::SetAsyncSaveLimitsForTests(1, 1);
-	{
-		auto Rejected = FSavePackageContext{Options}.SaveAsync(Package);
-		ASSERT_TRUE(Rejected.IsValid());
-		ASSERT_TRUE(Rejected.IsCompleted());
-		Admission = Rejected.GetResult();
-	}
-	{
-		const auto Failure = Admission;
-		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageSaveErrors::Busy));
-	}
-	PackageSavePrivate::SetAsyncSaveLimitsForTests(1, 256ull * 1024 * 1024);
-	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
-	ASSERT_TRUE(Task.IsValid());
+	constexpr uint64 Limit = 256ull * 1024 * 1024;
+	ASSERT_TRUE(PackageSavePrivate::CheckAsyncAdmission(Limit));
+	const auto Oversized = PackageSavePrivate::CheckAsyncAdmission(Limit + 1);
+	EXPECT_TRUE(Oversized.Error && Oversized.Error->Is(PackageSaveErrors::Busy));
+
+	auto Save = FSavePackageContext{Options}.SaveAsync(Package);
+	ASSERT_TRUE(Save.IsValid());
 	DPackage::WaitForAsyncFileWrites();
-	{
-		auto Rejected = FSavePackageContext{Options}.SaveAsync(Package);
-		ASSERT_TRUE(Rejected.IsValid());
-		ASSERT_TRUE(Rejected.IsCompleted());
-		Admission = Rejected.GetResult();
-	}
-	{
-		const auto Failure = Admission;
-		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageSaveErrors::Busy));
-	}
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_TRUE(Task.GetResult());
-	auto Next = FSavePackageContext{Options}.SaveAsync(Package);
-	ASSERT_TRUE(Next.IsValid());
-	EXPECT_TRUE(FinishSave(Next));
+	EXPECT_TRUE(PackageSavePrivate::CheckAsyncAdmission());
+	const auto Full = PackageSavePrivate::CheckAsyncAdmission(Limit);
+	EXPECT_TRUE(Full.Error && Full.Error->Is(PackageSaveErrors::Busy));
+	ASSERT_TRUE(FinishSave(Save));
+	EXPECT_TRUE(PackageSavePrivate::CheckAsyncAdmission(Limit));
 }
 
 TEST_F(FPackagePersistenceTests, MissingDeferredExecutorRejectsBeforeWriting)

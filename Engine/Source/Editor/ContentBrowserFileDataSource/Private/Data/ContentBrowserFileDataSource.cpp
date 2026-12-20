@@ -218,7 +218,7 @@ namespace Durin
 		const auto Found = Filter.CompiledFilters.find(this);
 		if (!IsActive() || Found == Filter.CompiledFilters.end() || !Found->second) return;
 		auto Policy = std::make_shared<const FContentBrowserOperationContext>();
-		const auto Snapshot = Found->second->Capture({}, {});
+		const auto Snapshot = Found->second->Capture({});
 		for (auto Item : Snapshot.Items)
 		{
 			if (!IsActive()) return;

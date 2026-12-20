@@ -12,18 +12,6 @@
 
 namespace Durin
 {
-	auto FMaterialParameterValue::GetPayloadBytes() const -> uint64
-	{
-		switch (GetType()) {
-		case EMaterialParameterType::Scalar: return sizeof(float);
-		case EMaterialParameterType::Vector2: return sizeof(FVector2);
-		case EMaterialParameterType::Vector: return sizeof(FVector3);
-		case EMaterialParameterType::Vector4: return sizeof(FVector4);
-		case EMaterialParameterType::Texture: return sizeof(FMaterialTextureValue::Texture) + sizeof(FRHITextureReferenceRef) + sizeof(ESamplerSourceMode) + sizeof(EMaterialTextureFallback) + sizeof(EMaterialTextureDimension);
-		}
-		return 0;
-	}
-
 	auto FMaterialInstanceParameterSet::SetParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
 	{
 		auto Stored = Value;
@@ -50,13 +38,6 @@ namespace Durin
 		if (It == Fields.end() || It->FieldIndex != FieldIndex) return false;
 		OutValue = It->Value;
 		return true;
-	}
-
-	auto FMaterialInstanceParameterSet::GetPayloadBytes() const -> uint64
-	{
-		uint64 Bytes = 0;
-		for (const auto& Field : Fields) Bytes += Field.Value.GetPayloadBytes();
-		return Bytes;
 	}
 
 	auto FMaterialPropertyOverrides::ApplyTo(FMaterialStaticProperties& Properties) const -> void

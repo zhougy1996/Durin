@@ -105,8 +105,6 @@ namespace Durin::ContentBrowser::Private
 
 		FSourceImageThumbnailDiskCacheSettings Settings;
 		FThumbnailObjectStore ObjectStore;
-		uint64 SourceDecodes = 0;
-		mutable std::mutex Mutex;
 	};
 
 	FSourceImageThumbnailDiskCache::FSourceImageThumbnailDiskCache(FSourceImageThumbnailDiskCacheSettings Settings)
@@ -157,10 +155,6 @@ namespace Durin::ContentBrowser::Private
 			}
 		}
 
-		{
-			std::lock_guard Lock(Impl->Mutex);
-			++Impl->SourceDecodes;
-		}
 		auto Decoded = DecodeSourceImageThumbnail(PhysicalPath, Impl->Settings.MaximumDimension);
 		if (!Decoded) return std::unexpected(std::move(Decoded.error()));
 		OutThumbnail = std::move(*Decoded);
@@ -171,15 +165,5 @@ namespace Durin::ContentBrowser::Private
 				OutThumbnail.Pixels, OutThumbnail.Width, OutThumbnail.Height, EncodedBytes)) return OutThumbnail;
 		Impl->ObjectStore.Store(Desired.Key, EncodedBytes);
 		return OutThumbnail;
-	}
-
-	auto FSourceImageThumbnailDiskCache::GetStats() const -> FSourceImageThumbnailDiskCacheStats
-	{
-		const FThumbnailObjectStoreStats StoreStats = Impl->ObjectStore.GetStats();
-		std::lock_guard Lock(Impl->Mutex);
-		return {
-			.CacheHits = StoreStats.CacheHits,
-			.SourceDecodes = Impl->SourceDecodes,
-			.Regenerations = StoreStats.Regenerations};
 	}
 } // namespace Durin::ContentBrowser::Private

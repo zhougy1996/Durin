@@ -757,7 +757,6 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 		for (const uint32 ParameterCount : {1u, 4u, 16u})
 		{
 			const auto BeforeIndividual = CountChanges();
-			ResetMaterialRenderProxyCounters();
 			Testing::FQualificationAllocationSampler IndividualAllocationSampler;
 			const auto Individual = Measure([&](uint32 Sample) {
 				const float Seed = (Sample & 1) ? 0.21f : 0.41f;
@@ -769,12 +768,10 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			FlushRenderingCommands();
 			const auto IndividualAllocation = IndividualAllocationSampler.Finish();
 			const auto IndividualCommits = CountChanges() - BeforeIndividual;
-			const auto IndividualProxy = GetMaterialRenderProxyCounters();
 			EXPECT_EQ(IndividualCommits,
 				static_cast<uint64>(InstanceCount) * ParameterCount * 4);
 
 			const auto BeforeBatch = CountChanges();
-			ResetMaterialRenderProxyCounters();
 			Testing::FQualificationAllocationSampler BatchAllocationSampler;
 			const auto Batched = Measure([&](uint32 Sample) {
 				const float Seed = (Sample & 1) ? 0.61f : 0.81f;
@@ -790,7 +787,6 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			FlushRenderingCommands();
 			const auto BatchAllocation = BatchAllocationSampler.Finish();
 			const auto BatchCommits = CountChanges() - BeforeBatch;
-			const auto BatchProxy = GetMaterialRenderProxyCounters();
 			EXPECT_EQ(BatchCommits,
 				static_cast<uint64>(InstanceCount) * 4);
 			const float FinalSeed = 0.61f;
@@ -824,10 +820,6 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 				<< " rejected_p95_us=" << Rejected.second
 				<< " individual_commits=" << IndividualCommits
 				<< " batch_commits=" << BatchCommits
-				<< " individual_publications=" << IndividualProxy.QueuedPublicationCount
-				<< " batch_publications=" << BatchProxy.QueuedPublicationCount
-				<< " individual_payload_bytes=" << IndividualProxy.CopiedMaterialPayloadBytes
-				<< " batch_payload_bytes=" << BatchProxy.CopiedMaterialPayloadBytes
 				<< " individual_peak_allocation_increase="
 				<< IndividualAllocation.GetPeakIncrease()
 				<< " batch_peak_allocation_increase="

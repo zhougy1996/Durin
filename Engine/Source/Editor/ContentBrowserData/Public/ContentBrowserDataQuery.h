@@ -6,7 +6,6 @@ namespace Durin::ContentBrowser::Private
 {
 	class CONTENTBROWSERDATA_API FContentBrowserDataQuery
 	{
-		friend struct FContentBrowserDataQueryFixtureAccess;
 	  public:
 		explicit FContentBrowserDataQuery(TWeakObjectPtr<DContentBrowserDataSubsystem>, FContentBrowserOperationContext = {});
 		~FContentBrowserDataQuery();
@@ -22,9 +21,9 @@ namespace Durin::ContentBrowser::Private
 		auto ProjectDirectory(FContentBrowserDirectorySnapshot, std::string_view) const -> FContentBrowserDirectorySnapshot;
 		using FItemsCapture = TMoveOnlyFunction<std::unique_ptr<FContentBrowserItemsCapture>()>;
 		using FDirectoryCapture = TMoveOnlyFunction<std::unique_ptr<FContentBrowserDirectorySnapshot>()>;
-		auto PrepareItemsCapture(std::string Virtual, bool Recursive, FEntryStatusQuery Query = {},
+		auto PrepareItemsCapture(std::string Virtual, bool Recursive,
 								 std::shared_ptr<Tasks::FCancellationToken> Cancellation = {}) const -> FItemsCapture;
-		auto PrepareDirectoryCapture(std::string Virtual, FEntryStatusQuery Query = {},
+		auto PrepareDirectoryCapture(std::string Virtual,
 									 std::shared_ptr<Tasks::FCancellationToken> Cancellation = {}) const -> FDirectoryCapture;
 
 	  private:

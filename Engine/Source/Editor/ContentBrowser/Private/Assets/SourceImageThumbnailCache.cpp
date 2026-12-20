@@ -87,17 +87,9 @@ namespace Durin::ContentBrowser::Private
 		std::vector<FPendingRequest> PendingRequests;
 		std::vector<FDecodeResult> PendingUploads;
 		std::shared_ptr<FAsyncThumbnailState> AsyncState = std::make_shared<FAsyncThumbnailState>();
-		// Retains identity even when a callable fails before producing a value.
-		struct FDecodeFlight
-		{
-			std::string PhysicalPath;
-			uint64 Serial;
-			Tasks::TTask<FDecodeResult> Task;
-		};
-		std::vector<FDecodeFlight> Tasks;
+		std::vector<Tasks::TTask<FDecodeResult>> Decodes;
 		std::unordered_set<std::string> BypassDiskSources;
 		uint64 FrameNumber = 0;
-		uint32 ActiveDecodeCount = 0;
 		bool bShuttingDown = false;
 
 		auto UnregisterTexture(FEntry& Entry) -> void
@@ -151,13 +143,11 @@ namespace Durin::ContentBrowser::Private
 
 		auto DrainDecodeResults() -> void
 		{
-			for (auto Flight = Tasks.begin(); Flight != Tasks.end();)
+			for (auto Flight = Decodes.begin(); Flight != Decodes.end();)
 			{
-				if (!Flight->Task.IsCompleted()) { ++Flight; continue; }
-				auto Result = std::move(Flight->Task.GetResult());
-				Flight = Tasks.erase(Flight);
-				require(ActiveDecodeCount > 0);
-				--ActiveDecodeCount;
+				if (!Flight->IsCompleted()) { ++Flight; continue; }
+				auto Result = std::move(Flight->GetResult());
+				Flight = Decodes.erase(Flight);
 				auto It = Entries.find(Result.PhysicalPath);
 				if (It == Entries.end() || It->second.Serial != Result.Serial || It->second.State != ESourceImageThumbnailState::Loading)
 					continue;
@@ -216,7 +206,7 @@ namespace Durin::ContentBrowser::Private
 			std::ranges::stable_sort(PendingRequests, [](const FPendingRequest& A, const FPendingRequest& B) { return A.bVisible && !B.bVisible; });
 			for (const FPendingRequest& Request : PendingRequests)
 			{
-				if (ActiveDecodeCount >= MaximumConcurrentDecodes) break;
+				if (Decodes.size() >= MaximumConcurrentDecodes) break;
 				auto It = Entries.find(Request.PhysicalPath);
 				if (It == Entries.end() || It->second.State != ESourceImageThumbnailState::Queued) continue;
 				FEntry& Entry = It->second;
@@ -240,8 +230,7 @@ namespace Durin::ContentBrowser::Private
 					else Result.Error = std::move(Decoded.error());
 					return Result;
 				});
-				++ActiveDecodeCount;
-				Tasks.push_back({PhysicalPath, Serial, std::move(Task)});
+				Decodes.push_back(std::move(Task));
 			}
 			std::erase_if(PendingRequests, [&](const FPendingRequest& Request) {
 				const auto Entry = Entries.find(Request.PhysicalPath);
@@ -420,9 +409,8 @@ namespace Durin::ContentBrowser::Private
 			Impl->AsyncState->UploadedResults.clear();
 		}
 		Impl->AsyncState->Cancellation.Cancel();
-		for (const auto& Flight : Impl->Tasks) (void)Flight.Task.Wait();
-		Impl->Tasks.clear();
-		Impl->ActiveDecodeCount = 0;
+		for (const auto& Task : Impl->Decodes) (void)Task.Wait();
+		Impl->Decodes.clear();
 		if (GRenderingThread) FlushRenderingCommands();
 		Clear();
 		Impl->AsyncState.reset();
@@ -431,11 +419,5 @@ namespace Durin::ContentBrowser::Private
 	auto FSourceImageThumbnailCache::IsShuttingDown() const -> bool
 	{
 		return Impl->bShuttingDown;
-	}
-
-	auto FSourceImageThumbnailCache::GetTrackedTaskCountForTesting() const
-		-> size_t
-	{
-		return Impl->Tasks.size();
 	}
 } // namespace Durin::ContentBrowser::Private

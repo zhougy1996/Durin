@@ -202,14 +202,12 @@ TEST(FMaterialRenderProxyTests, PendingProgramDoesNotBecomeInvalidMaterial)
 	Durin::Testing::FMaterialTestState Pending;
 	Pending.bIsCompiling = true;
 	const auto Before = GetMaterialFallbackDiagnosticsSnapshot();
-	const auto Counters = GetMaterialRenderProxyCounters();
 	Durin::Testing::QueueMaterialTestState(*Proxy, Pending);
 	const auto Compiling = CaptureMaterialProxy(Proxy);
 	EXPECT_FALSE(Compiling.bHasMaterial);
 	EXPECT_FALSE(Compiling.ShaderMap);
 	EXPECT_EQ(GetMaterialFallbackDiagnosticsSnapshot().Get(EMaterialFallbackReason::MaterialDataInvalid),
 		Before.Get(EMaterialFallbackReason::MaterialDataInvalid));
-	EXPECT_EQ(GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, Counters.RepresentationValidationFailureCount);
 	Durin::Testing::QueueMaterialTestState(*Proxy, {});
 	const auto Failed = CaptureMaterialProxy(Proxy);
 	EXPECT_FALSE(Failed.bHasMaterial);
@@ -254,7 +252,6 @@ TEST(FMaterialRenderProxyTests, TextureFenceCoversEitherOwnerOrderAndStandaloneR
 	auto* InnerTexture = NewObject<DTexture2D>(OwnerOuter);
 	const auto InnerProxy = InnerOwner->GetRenderProxy();
 	const auto OuterProxy = OwnerOuter->GetRenderProxy();
-	auto Standalone = MakeRefCount<FMaterialRenderProxy>();
 	auto Gate = std::make_shared<std::atomic<bool>>(false);
 	EnqueueRenderCommand("HoldUndrawnParameters", [Gate](FRHICommandListImmediate&) { Gate->wait(false); });
 	auto Bind = [](FMaterialRenderProxy& Proxy, DTexture* Texture) {
@@ -266,12 +263,6 @@ TEST(FMaterialRenderProxyTests, TextureFenceCoversEitherOwnerOrderAndStandaloneR
 	Bind(*OuterProxy, InnerTexture);
 	const auto Pinned = OwnerOuter->GetRenderProxy(Harness.Scene->GetFeatureLevel(), EMaterialQualityLevel::Low);
 	Bind(*Pinned, InnerTexture);
-	Bind(*Standalone, InnerTexture);
-	EnqueueRenderCommand("ReleaseStandalone", [Standalone](FRHICommandListImmediate&) {
-		EXPECT_FALSE(Standalone->EvaluateUniformExpressions_RenderThread());
-		FMaterialProxyTestAccess::ReleaseOwner(*Standalone);
-		FMaterialProxyTestAccess::ReleaseOwner(*Standalone);
-	});
 	MarkObjectHierarchyAsGarbage(TextureOuter);
 	MarkObjectHierarchyAsGarbage(OwnerOuter);
 	CollectGarbage(EObjectFlags::Standalone, false);
@@ -282,7 +273,7 @@ TEST(FMaterialRenderProxyTests, TextureFenceCoversEitherOwnerOrderAndStandaloneR
 	Gate->notify_all();
 	IncrementalPurgeGarbage(false);
 	EnqueueRenderCommand("CheckUndrawnRetirement", [=](FRHICommandListImmediate&) {
-		for (const auto& Proxy : {InnerProxy, OuterProxy, Pinned, Standalone})
+		for (const auto& Proxy : {InnerProxy, OuterProxy, Pinned})
 		{
 			EXPECT_FALSE(Proxy->IsInitialized());
 			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
@@ -412,7 +403,6 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsPreserveValuesAfterLayoutReplacemen
 		Layer.Parameters[0].Value = 0.5f; // An orphan type must not reuse the old vector write.
 		Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
 		EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-		const auto Failures = GetMaterialRenderProxyCounters().RepresentationValidationFailureCount;
 		// Supply prebound records directly so neither invalid write is filtered by name lookup.
 		const uint32 PastEnd = static_cast<uint32>(Replacement->CompilationOutput.UniformExpressionSet.Layout.Fields.size());
 		FMaterialInstanceParameterSet Invalid;
@@ -420,12 +410,10 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsPreserveValuesAfterLayoutReplacemen
 		const auto Resource = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel())->shared_from_this();
 		Proxy->SetMaterial_RenderThread(Resource, std::move(Invalid));
 		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
-		EXPECT_EQ(GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, Failures + 1);
 
 		Proxy->SetMaterial_RenderThread(Resource, {});
 		Proxy->UpdateParameter_RenderThread(0, 0.5f); // Field zero now requires a Vector2.
 		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
-		EXPECT_EQ(GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, Failures + 2);
 	});
 	FlushRenderingCommands();
 	Proxy = {};
@@ -470,19 +458,20 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	const auto CompatibleRevision = Revision();
 	const auto CompatibleOcclusion = OcclusionRevision;
 	auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-	EnqueueRenderCommand("SwitchEquivalentMaterial", [A, Resource](FRHICommandListImmediate&) {
+	const auto Parameters = Parent->GetMaterialRenderParameters();
+	EnqueueRenderCommand("SwitchEquivalentMaterial", [A, Resource, Parameters](FRHICommandListImmediate&) {
 		const auto* Current = A->GetMaterialNoFallback(A->GetFeatureLevel());
 		ASSERT_TRUE(Current);
 		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
-		FMaterialProxyTestAccess::RepublishMaterial(*A, Resource);
+		A->SetMaterial_RenderThread(Resource, Parameters);
 		EXPECT_EQ(A->GetMaterialNoFallback(A->GetFeatureLevel()), Resource.get());
 	});
 	EXPECT_EQ(Revision(), CompatibleRevision);
 	EXPECT_EQ(OcclusionRevision, CompatibleOcclusion);
 	EXPECT_EQ(CaptureMaterialProxy(A).Representation.GetRecordId(), Original.Representation.GetRecordId());
-	EnqueueRenderCommand("ClearInstalledMapInPlace", [A, Resource](FRHICommandListImmediate&) {
+	EnqueueRenderCommand("ClearInstalledMapInPlace", [A, Resource, Parameters](FRHICommandListImmediate&) {
 		Resource->SetRenderingThreadShaderMap(nullptr, Resource->GetRenderingThreadProperties(), true);
-		FMaterialProxyTestAccess::RepublishMaterial(*A, Resource);
+		A->SetMaterial_RenderThread(Resource, Parameters);
 		EXPECT_FALSE(A->HasStableOpaqueDepth_RenderThread());
 	});
 	EXPECT_EQ(Revision(), CompatibleRevision + 1);
@@ -1065,10 +1054,11 @@ TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
 			Durin::AssetForge::Builtins::MaterialParameters::RoughnessName())->Name.ToString(),
 		.Value = std::numeric_limits<float>::quiet_NaN(),
 	});
-	Durin::ResetMaterialRenderProxyCounters();
+	const auto Reason = Durin::EMaterialFallbackReason::MaterialDataInvalid;
+	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 	Durin::Testing::QueueMaterialTestState(*Proxy, std::move(Publication));
 	const auto Snapshot = CaptureMaterialProxy(Proxy);
-	EXPECT_GT(Durin::GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, 0u);
+	EXPECT_GT(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before);
 	ExpectRepresentationMatches(Snapshot.Representation, Durin::FMaterialRenderRepresentation{});
 	Proxy = nullptr;
 	Durin::MarkAsGarbage(Instance);

@@ -33,8 +33,8 @@ namespace Durin
 		bool bAcceptAsyncSaves = true;
 		bool bDrainingSaves = false;
 		thread_local bool bExecutingSaveWrite = false;
-		uint32 AsyncSaveMaxOperations = 64;
-		uint64 AsyncSaveMaxBytes = 256ull * 1024 * 1024;
+		constexpr uint32 AsyncSaveMaxOperations = 64;
+		constexpr uint64 AsyncSaveMaxBytes = 256ull * 1024 * 1024;
 		auto SnapshotSaves() -> std::vector<FAsyncSaveState>
 		{ std::lock_guard Lock(AsyncSaveMutex); return AsyncSaves; }
 		auto IsCompletingSave() -> bool
@@ -67,13 +67,6 @@ namespace Durin
 		}
 		auto SetAsyncSaveAdmission(bool bAccepting) -> void
 		{ if (GIsGameThreadIdInitialized) check(IsInGameThread()); bAcceptAsyncSaves = bAccepting; }
-		auto SetAsyncSaveLimitsForTests(uint32 MaxOperations, uint64 MaxBytes) -> void
-		{
-			check(IsInGameThread());
-			std::lock_guard Lock(AsyncSaveMutex);
-			check(AsyncSaves.empty());
-			AsyncSaveMaxOperations = MaxOperations; AsyncSaveMaxBytes = MaxBytes;
-		}
 	}
 	auto DPackage::HasAsyncFileWrites() -> bool
 	{

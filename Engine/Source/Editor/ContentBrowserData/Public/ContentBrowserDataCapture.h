@@ -16,13 +16,10 @@ namespace Durin::ContentBrowser
 		std::string PhysicalPath;
 		std::string Message;
 	};
-	// Deterministic native I/O injection; absent in ordinary queries.
-	using FEntryStatusQuery = std::function<std::filesystem::file_status(const std::filesystem::directory_entry&, std::error_code&)>;
 	struct FContentBrowserDataCapture
 	{
 		std::vector<FContentBrowserItemData> Items;
 		std::vector<FEnumerationDiagnostic> Diagnostics;
-		size_t SuppressedDiagnosticCount = 0;
 	};
 	// Prepared on the owner thread. Implementations own immutable values and never
 	// dereference a reflected source while executing on a worker.
@@ -30,6 +27,6 @@ namespace Durin::ContentBrowser
 	{
 	  public:
 		virtual ~IContentBrowserDataCompiledFilter() = default;
-		virtual auto Capture(const Tasks::FCancellationToken&, const FEntryStatusQuery&) const -> FContentBrowserDataCapture = 0;
+		virtual auto Capture(const Tasks::FCancellationToken&) const -> FContentBrowserDataCapture = 0;
 	};
 } // namespace Durin::ContentBrowser

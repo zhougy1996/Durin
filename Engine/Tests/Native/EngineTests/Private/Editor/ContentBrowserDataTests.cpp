@@ -327,7 +327,7 @@ namespace
 		Source->CompileFilter("/ProviderTests/", {}, OriginalFilter);
 		auto* Added = NewObject<DObject>(Package, "Sibling");
 		EXPECT_EQ(OpenDirectory(), (std::vector<std::string>{Existing->GetObjectPath(), Added->GetObjectPath()}));
-		const auto OriginalRows = OriginalFilter.CompiledFilters.at(Source)->Capture({}, {}).Items;
+		const auto OriginalRows = OriginalFilter.CompiledFilters.at(Source)->Capture({}).Items;
 		EXPECT_TRUE(std::ranges::any_of(OriginalRows, [&](const auto& Item) { return Item.GetVirtualPath() == Existing->GetObjectPath(); }));
 		EXPECT_FALSE(std::ranges::any_of(OriginalRows, [&](const auto& Item) { return Item.GetVirtualPath() == Added->GetObjectPath(); }));
 		const auto CreatedPackage = FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path);
@@ -521,7 +521,7 @@ namespace
 			return Filter.CompiledFilters.at(Source);
 		};
 		auto CheckRows = [](const auto& Filter, std::vector<std::string> Expected) {
-			const auto Capture = Filter->Capture({}, {});
+			const auto Capture = Filter->Capture({});
 			std::vector<std::string> Actual;
 			for (const auto& Item : Capture.Items) Actual.push_back(Item.GetVirtualPath());
 			std::ranges::sort(Actual);
@@ -560,7 +560,7 @@ namespace
 		FContentBrowserDataCompiledFilter AfterRemoval;
 		Source->CompileFilter(Directory, {}, AfterRemoval);
 		auto HasChild = [&](const auto& Filter) {
-			const auto Capture = Filter.CompiledFilters.at(Source)->Capture({}, {});
+			const auto Capture = Filter.CompiledFilters.at(Source)->Capture({});
 			return std::ranges::any_of(Capture.Items, [&](const auto& Item) { return Item.GetVirtualPath() == Directory + "/Child"; });
 		};
 		EXPECT_FALSE(HasChild(AfterRemoval));
@@ -599,7 +599,7 @@ namespace
 		const auto OldRecursive = Compile(true);
 		auto Check = [](const auto& Filter, auto Expected) {
 			std::vector<std::string> Actual;
-			for (const auto& Item : Filter->Capture({}, {}).Items) Actual.push_back(Item.GetVirtualPath());
+			for (const auto& Item : Filter->Capture({}).Items) Actual.push_back(Item.GetVirtualPath());
 			std::ranges::sort(Actual);
 			std::ranges::sort(Expected);
 			EXPECT_EQ(Actual, Expected);
@@ -678,7 +678,7 @@ namespace
 		ASSERT_NE(Source, nullptr);
 		FContentBrowserDataCompiledFilter Filter;
 		Source->CompileFilter("/ProviderTests/Bindings", {}, Filter);
-		const auto Items = Filter.CompiledFilters.at(Source)->Capture({}, {}).Items;
+		const auto Items = Filter.CompiledFilters.at(Source)->Capture({}).Items;
 		ASSERT_EQ(Items.size(), 2u);
 		std::vector<FContentBrowserItemData> Bound;
 		Source->EnumerateItemsUnderPath("/ProviderTests/Bindings", {}, [&](FContentBrowserItemData&& Item) {
@@ -1407,7 +1407,7 @@ namespace
 		ASSERT_NE(Source, nullptr);
 		FContentBrowserDataCompiledFilter Filter;
 		Source->CompileFilter(Scope, {.bRecursive = true}, Filter);
-		const auto PhysicalRows = Filter.CompiledFilters.at(Source)->Capture({}, {}).Items;
+		const auto PhysicalRows = Filter.CompiledFilters.at(Source)->Capture({}).Items;
 		ASSERT_TRUE(std::ranges::any_of(PhysicalRows, [&](const auto& Row) { return Row.GetVirtualPath() == Foreign; }));
 		for (bool Recursive : {false, true})
 		{
@@ -1421,6 +1421,37 @@ namespace
 			std::ranges::sort(Expected);
 			std::ranges::sort(Rows);
 			EXPECT_EQ(Rows, Expected);
+		}
+	}
+
+	TEST_F(FContentBrowserDataTests, FileCaptureHonorsCancellationAndToleratesRemovedDirectories)
+	{
+		auto* Source = Data->GetActiveDataSource("File");
+		ASSERT_NE(Source, nullptr);
+		Tasks::FCancellationToken Canceled;
+		Canceled.Cancel();
+		for (bool Recursive : {false, true})
+		{
+			const auto Directory = Root / "Transient";
+			std::filesystem::create_directory(Directory);
+			std::ofstream(Directory / "entry.txt") << "entry";
+			FContentBrowserDataCompiledFilter Filter;
+			Source->CompileFilter("/ProviderTests/Transient", {.bRecursive = Recursive}, Filter);
+			const auto& Capture = Filter.CompiledFilters.at(Source);
+			ASSERT_FALSE(Capture->Capture({}).Items.empty());
+			EXPECT_TRUE(Capture->Capture(Canceled).Items.empty());
+			std::filesystem::remove(Directory / "entry.txt");
+			std::filesystem::remove(Directory);
+			const auto Missing = Capture->Capture({});
+			EXPECT_TRUE(Missing.Items.empty());
+			EXPECT_TRUE(Missing.Diagnostics.empty());
+
+			std::ofstream(Directory) << "no longer a directory";
+			const auto Invalid = Capture->Capture({});
+			EXPECT_TRUE(Invalid.Items.empty());
+			ASSERT_FALSE(Invalid.Diagnostics.empty());
+			EXPECT_EQ(Invalid.Diagnostics.front().Kind, EEnumerationDiagnosticKind::Traversal);
+			std::filesystem::remove(Directory);
 		}
 	}
 
@@ -1442,7 +1473,7 @@ namespace
 		ASSERT_NE(File, nullptr);
 		auto Captured = [&](auto* Source) {
 			std::vector<std::string> Rows;
-			for (const auto& Item : Old.CompiledFilters.at(Source)->Capture({}, {}).Items) Rows.push_back(Item.GetVirtualPath());
+			for (const auto& Item : Old.CompiledFilters.at(Source)->Capture({}).Items) Rows.push_back(Item.GetVirtualPath());
 			return Rows;
 		};
 		auto Live = [&](auto* Source) {

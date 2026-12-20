@@ -19,7 +19,6 @@
 #include "GeometryDepthCaptureTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
-#include "Materials/MaterialProxyTestAccess.h"
 #include "Rendering/StaticMeshBatchPublication.h"
 #include "DObject/Package.h"
 #include "Hash/XxHash.h"
@@ -4320,12 +4319,13 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			FMatrix Transform(1.0); Transform[3][2]=-.25;
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene,FPrimitiveComponentId(8041),std::move(Top),Transform));
 		}); FlushRenderingCommands();
+		TStrongObjectPtr<DMaterial> SlotOwner(NewObject<DMaterial>());
 		std::shared_ptr<FMaterialRenderProxy> Slot;
 		const auto Publish=[&](std::shared_ptr<const FMaterialShaderMap> Program,bool Pending=false) {
 			if (!Slot)
 			{
 				FViewportClient Viewport;
-				Viewport.SetPostProcessMaterial(nullptr, MakeRefCount<FMaterialRenderProxy>());
+				Viewport.SetPostProcessMaterial(SlotOwner.Get(), SlotOwner->GetRenderProxy());
 				Slot = Viewport.GetViewSettings().PostProcess.Material;
 			}
 			Durin::Testing::QueueMaterialTestState(*Slot, {.ShaderMap = std::move(Program), .bIsCompiling = Pending});
@@ -4523,9 +4523,9 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		EXPECT_EQ(DebugWithBloom.Final, DebugWithoutBloom.Final);
 		EXPECT_EQ(std::ranges::find(DebugWithBloom.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name),
 			DebugWithBloom.Graph.Passes.end());
-		EnqueueRenderCommand("RetirePostProcessSlot", [Slot](FRHICommandListImmediate&) {
-			FMaterialProxyTestAccess::ReleaseOwner(*Slot);
-		});
+		SlotOwner.Reset();
+		CollectGarbage(EObjectFlags::Standalone);
+		FlushRenderingCommands();
 		FCapture RetiredBloom;
 		Render(64, 2, false, RetiredBloom, EReadback::FinalOnly, false, true);
 		EXPECT_FALSE(EffectPass(RetiredBloom));

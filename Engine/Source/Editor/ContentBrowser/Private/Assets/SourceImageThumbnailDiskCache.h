@@ -18,14 +18,6 @@ namespace Durin::ContentBrowser::Private
 		uint64 DiskBudgetBytes = 256ull * 1024ull * 1024ull;
 	};
 
-	// Reports current disk-cache occupancy and entry count.
-	struct FSourceImageThumbnailDiskCacheStats
-	{
-		uint64 CacheHits = 0;
-		uint64 SourceDecodes = 0;
-		uint64 Regenerations = 0;
-	};
-
 	// Owns the versioned on-disk cache for decoded source-image thumbnails.
 	class FSourceImageThumbnailDiskCache
 	{
@@ -39,7 +31,6 @@ namespace Durin::ContentBrowser::Private
 		auto LoadOrGenerate(std::string_view PhysicalPath, uintmax_t FileSize,
 			const std::filesystem::file_time_type& LastWriteTime)
 			-> std::expected<FDecodedSourceImageThumbnail, std::string>;
-		auto GetStats() const -> FSourceImageThumbnailDiskCacheStats;
 
 	private:
 		struct FImpl;

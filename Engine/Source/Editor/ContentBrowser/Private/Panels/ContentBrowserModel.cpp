@@ -89,8 +89,6 @@ namespace Durin::ContentBrowser::Private
 		if (EnumerationDiagnostics.size() < 8)
 			EnumerationDiagnostics.push_back({EEnumerationDiagnosticKind::Traversal,
 				Session.CurrentPhysicalPath, std::move(Message)});
-		else
-			++SuppressedEnumerationDiagnosticCount;
 	}
 
 	auto FContentBrowserModel::PumpPendingSnapshots() -> bool
@@ -145,7 +143,7 @@ namespace Durin::ContentBrowser::Private
 			ActiveItemsRequest = Request;
 			Request->State = EItemsRequestState::Capturing;
 			ItemsCancellation = std::make_shared<Tasks::FCancellationToken>();
-			auto Work = DataQuery.PrepareItemsCapture(ActiveItemsRequest->Directory, ActiveItemsRequest->bRecursive, EntryStatusQuery, ItemsCancellation);
+			auto Work = DataQuery.PrepareItemsCapture(ActiveItemsRequest->Directory, ActiveItemsRequest->bRecursive, ItemsCancellation);
 			if (Lifetime.expired()) return bPublished;
 			if (ItemsRequest != Request || ActiveItemsRequest != Request) return bPublished;
 			if (!Work) { CancelPendingSnapshots(); return false; }
@@ -181,7 +179,7 @@ namespace Durin::ContentBrowser::Private
 			bActiveTreePublishable = true;
 			TreeCancellation = std::make_shared<Tasks::FCancellationToken>();
 			const auto Cancellation = TreeCancellation;
-			auto Work = DataQuery.PrepareDirectoryCapture(PhysicalToVirtualDirectory(ActiveTreeDirectory).empty() ? ActiveTreeDirectory : PhysicalToVirtualDirectory(ActiveTreeDirectory), EntryStatusQuery, TreeCancellation);
+			auto Work = DataQuery.PrepareDirectoryCapture(PhysicalToVirtualDirectory(ActiveTreeDirectory).empty() ? ActiveTreeDirectory : PhysicalToVirtualDirectory(ActiveTreeDirectory), TreeCancellation);
 			if (Lifetime.expired()) return bPublished;
 			if (TreeCancellation != Cancellation || Cancellation->IsCanceled()) return bPublished;
 			if (!Work) { CancelPendingSnapshots(); return bPublished; }
@@ -458,7 +456,6 @@ namespace Durin::ContentBrowser::Private
 		ItemsCancellation->Cancel();
 		if (!DataQuery.IsAcceptingRequests()) { CancelPendingSnapshots(); return; }
 		EnumerationDiagnostics.clear();
-		SuppressedEnumerationDiagnosticCount = 0;
 		if (!bPreserveItems)
 		{
 			PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
@@ -484,9 +481,7 @@ namespace Durin::ContentBrowser::Private
 		for (const auto& Diagnostic : Snapshot.Diagnostics)
 		{
 			if (EnumerationDiagnostics.size() < 8) EnumerationDiagnostics.push_back(Diagnostic);
-			else ++SuppressedEnumerationDiagnosticCount;
 		}
-		SuppressedEnumerationDiagnosticCount += Snapshot.SuppressedDiagnosticCount;
 		// The baseline predates these owner-thread events. Replay complete deltas
 		// into local records before publication, including reentrant readers.
 		const auto Filter = Snapshot.Filter;
@@ -717,9 +712,7 @@ namespace Durin::ContentBrowser::Private
 		for (const auto& Diagnostic : Snapshot.Diagnostics)
 		{
 			if (EnumerationDiagnostics.size() < 8) EnumerationDiagnostics.push_back(Diagnostic);
-			else ++SuppressedEnumerationDiagnosticCount;
 		}
-		SuppressedEnumerationDiagnosticCount += Snapshot.SuppressedDiagnosticCount;
 		DirectoryChildrenCache[Physical] =
 			std::make_shared<const FContentBrowserDirectorySnapshot>(std::move(Snapshot));
 	}

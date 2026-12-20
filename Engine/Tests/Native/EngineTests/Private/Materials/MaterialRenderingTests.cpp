@@ -426,10 +426,32 @@ TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOver
 	ASSERT_NE(Other, nullptr);
 	ASSERT_TRUE(Component->SetMaterial(2, Other));
 	Component->RegisterComponent();
+	// Observe this primitive only. One accepted update changing both shared slots
+	// distinguishes a whole-slot refresh from a sequence of individual edits.
+	struct FReloadProxy final : FStaticMeshSceneProxy
+	{
+		using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+		uint32 Updates = 0;
+
+		auto UpdateMaterialBinding_RenderThread(const FMaterialRenderProxyBindingUpdate& Update) -> bool override
+		{
+			++Updates;
+			return FStaticMeshSceneProxy::UpdateMaterialBinding_RenderThread(Update);
+		}
+	};
+	auto Initial = Component->CreateSceneProxy();
+	ASSERT_NE(Initial, nullptr);
+	const auto Slots = Initial->GetUsedMaterials();
+	auto Recording = std::make_unique<FReloadProxy>(Mesh->GetRenderData(),
+		std::vector<FMaterialRenderProxyRef>(Slots.begin(), Slots.end()));
+	auto* Observer = Recording.get();
+	ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Harness.Scene,
+		Component->GetPrimitiveComponentId(), std::move(Recording), FMatrix(1.0f)));
+	Initial.reset();
 	const auto Before = CaptureMaterialSlots(Harness.Scene);
 	ASSERT_EQ(Before.MaterialProxies.size(), 3u);
 	EXPECT_EQ(Before.MaterialProxies[0], Before.MaterialProxies[1]);
-	const auto Updates = GetMaterialRenderProxyCounters().BindingUpdateCount;
+	ASSERT_EQ(Before.Proxy, Observer);
 
 	FPackageReloadRequest Request{.Packages = {Shared->GetPackage()}};
 	ASSERT_TRUE(ReloadPackages(Request).Wait().Succeeded());
@@ -439,8 +461,8 @@ TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOver
 	const auto Expected = Reloaded->GetRenderProxy(Harness.Scene->GetFeatureLevel(), Harness.Scene->GetMaterialQuality());
 	const auto After = CaptureMaterialSlots(Harness.Scene);
 	ASSERT_EQ(After.MaterialProxies.size(), 3u);
-	EXPECT_EQ(After.Proxy, Before.Proxy);
-	EXPECT_EQ(GetMaterialRenderProxyCounters().BindingUpdateCount, Updates + 1);
+	ASSERT_EQ(After.Proxy, Before.Proxy);
+	EXPECT_EQ(Observer->Updates, 1u);
 	EXPECT_NE(Expected.GetReference(), Before.MaterialProxies[0]);
 	EXPECT_EQ(After.MaterialProxies[0], Expected.GetReference());
 	EXPECT_EQ(After.MaterialProxies[1], Expected.GetReference());

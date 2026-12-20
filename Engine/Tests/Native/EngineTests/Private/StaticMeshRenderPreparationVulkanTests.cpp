@@ -23,7 +23,6 @@
 #include "GeometryDepthCaptureTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
-#include "Materials/MaterialProxyTestAccess.h"
 #include "DObject/Package.h"
 #include "Hash/XxHash.h"
 #include "Threading/ThreadEvent.h"
@@ -3060,7 +3059,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 		const auto* Current = Material->GetMaterialNoFallback(Material->GetFeatureLevel());
 		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
-		FMaterialProxyTestAccess::RepublishMaterial(*Material, std::move(Resource));
+		Material->SetMaterial_RenderThread(std::move(Resource), {});
 	});
 	FlushRenderingCommands();
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);

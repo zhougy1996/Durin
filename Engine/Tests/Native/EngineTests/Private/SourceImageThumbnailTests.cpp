@@ -118,12 +118,10 @@ namespace Durin::ContentBrowser::Private
 			.Priority = EAssetThumbnailPriority::Visible});
 		EXPECT_EQ(Cache.Find("/Game/Textures/Pending").State, EAssetThumbnailState::Pending);
 		Cache.EndFrame();
-		ASSERT_EQ(Cache.GetTrackedTaskCountForTesting(), 1u);
 
 		Cache.Shutdown();
 		Cache.Shutdown();
 		EXPECT_TRUE(Cache.IsShuttingDown());
-		EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
 		EXPECT_EQ(
 			Cache.Find("/Game/Textures/Pending").State,
 			EAssetThumbnailState::None);
@@ -140,35 +138,28 @@ namespace Durin::ContentBrowser::Private
 			EAssetThumbnailState::None);
 	}
 
-	TEST(FSourceImageThumbnailTests, CompletedDecodeTasksReleaseTrackedHandles)
+	TEST(FSourceImageThumbnailTests, FailedDecodesFreeCapacityForQueuedRequests)
 	{
 		const std::array<uint8, 4> CorruptPng{0, 1, 2, 3};
-		const std::filesystem::path Path = WriteBinaryFixture(
-			"ReleasedThumbnailTask.png", std::as_bytes(std::span{CorruptPng}));
+		std::vector<std::string> Paths;
+		for (int Index = 0; Index < 12; ++Index)
+			Paths.push_back(WriteBinaryFixture(std::format("Invalid{}.png", Index),
+				std::as_bytes(std::span{CorruptPng})).generic_string());
 
 		FSourceImageThumbnailCache Cache;
-		Cache.BeginFrame();
-		Cache.Request({
-			.Identity = "/Game/Textures/ReleasedThumbnailTask",
-			.PhysicalPath = Path.generic_string(),
-			.FileSize = CorruptPng.size(),
-			.LastWriteTime = std::filesystem::last_write_time(Path),
-			.Priority = EAssetThumbnailPriority::Visible});
-		Cache.EndFrame();
-		ASSERT_EQ(Cache.GetTrackedTaskCountForTesting(), 1u);
-
-		for (uint32 Attempt = 0;
-			Attempt < 1'000 && Cache.GetTrackedTaskCountForTesting() != 0;
-			++Attempt)
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		do
 		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			Cache.BeginFrame();
+			for (const auto& Path : Paths)
+				Cache.Request({.Identity = Path, .PhysicalPath = Path, .Priority = EAssetThumbnailPriority::Visible});
 			Cache.EndFrame();
-		}
-
-		EXPECT_EQ(Cache.Find("/Game/Textures/ReleasedThumbnailTask").State,
-			EAssetThumbnailState::Failed);
-		EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
+			if (std::ranges::all_of(Paths, [&](const auto& Path) {
+				return Cache.Find(Path).State == EAssetThumbnailState::Failed;
+			})) return;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		} while (std::chrono::steady_clock::now() < Deadline);
+		FAIL() << "Queued decodes did not all finish after earlier failures";
 	}
 
 	TEST(FSourceImageThumbnailTests, DecodesTransparentPngAndPreservesAspectRatio)
@@ -257,158 +248,79 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(ThumbnailResult5.error(), "The decoded image is too large.");
 	}
 
-	TEST(FSourceImageThumbnailTests, PersistsResizedPngAndServesWarmInstanceWithoutSourceDecode)
+	TEST(FSourceImageThumbnailTests, WarmHitSkipsDecodeAndRespectsSourceAndSettings)
 	{
 		const auto [CacheRoot, SourceRoot] = PrepareDiskCacheTest("WarmDiskHit");
-		const std::filesystem::path Source = SourceRoot / "Texture.png";
-		{
-			std::ofstream Stream(Source, std::ios::binary);
-			const auto Bytes = TransparentPngBytes();
-			Stream.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
-		}
-		const uintmax_t FileSize = std::filesystem::file_size(Source);
-		const auto LastWriteTime = std::filesystem::last_write_time(Source);
+		const auto Source = SourceRoot / "Texture.png";
+		WriteBinaryFixture(Source.generic_string(), TransparentPngBytes());
+		const auto Size = std::filesystem::file_size(Source);
+		const auto Time = std::filesystem::last_write_time(Source);
 		FSourceImageThumbnailDiskCacheSettings Settings{.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot};
-		FDecodedSourceImageThumbnail First;
+		const auto Load = [&] {
+			return FSourceImageThumbnailDiskCache(Settings).LoadOrGenerate(Source.generic_string(), Size, Time);
+		};
+		const auto First = Load();
+		ASSERT_TRUE(First);
+		ASSERT_TRUE(First->bHasTransparency);
 
-		{
-			FSourceImageThumbnailDiskCache Cache(Settings);
-			auto ThumbnailResult6 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult6);
-			First = std::move(*ThumbnailResult6);
-			EXPECT_EQ(Cache.GetStats().SourceDecodes, 1u);
-		}
-		ASSERT_EQ(CountPngObjects(CacheRoot), 1u);
+		// Only a cache hit can return pixels for this source with the original fingerprint.
+		std::ofstream(Source, std::ios::binary) << std::string(Size, 'X');
+		std::filesystem::last_write_time(Source, Time);
+		ASSERT_EQ(std::filesystem::file_size(Source), Size);
+		ASSERT_EQ(std::filesystem::last_write_time(Source), Time);
+		ASSERT_FALSE(DecodeSourceImageThumbnail(Source.generic_string(), Settings.MaximumDimension));
+		const auto Warm = Load();
+		ASSERT_TRUE(Warm);
+		EXPECT_EQ(Warm->Pixels, First->Pixels);
+		EXPECT_TRUE(Warm->bHasTransparency);
 
-		FDecodedSourceImageThumbnail Warm;
-		FSourceImageThumbnailDiskCache Cache(Settings);
-		auto ThumbnailResult7 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-		ASSERT_TRUE(ThumbnailResult7);
-		Warm = std::move(*ThumbnailResult7);
-		EXPECT_EQ(Cache.GetStats().CacheHits, 1u);
-		EXPECT_EQ(Cache.GetStats().SourceDecodes, 0u);
-		EXPECT_EQ(Warm.Pixels, First.Pixels);
-		EXPECT_TRUE(First.bHasTransparency);
-		EXPECT_TRUE(Warm.bHasTransparency);
+		++Settings.GeneratorVersion;
+		EXPECT_FALSE(Load());
+		--Settings.GeneratorVersion;
+		Settings.MaximumDimension = 128;
+		EXPECT_FALSE(Load());
+		Settings.MaximumDimension = 256;
+		ASSERT_TRUE(Load());
+		std::ofstream(Source, std::ios::binary | std::ios::app).put('X');
+		EXPECT_FALSE(Load());
+		std::filesystem::remove(Source);
+		EXPECT_FALSE(Load());
 	}
 
-	TEST(FSourceImageThumbnailTests, InvalidatesSettingsAndRegeneratesCorruptOrMissingObjects)
+	TEST(FSourceImageThumbnailTests, RepairsUnreadableObjectsAndIndices)
 	{
-		const auto [CacheRoot, SourceRoot] = PrepareDiskCacheTest("DiskInvalidation");
-		const std::filesystem::path Source = SourceRoot / "Texture.png";
-		{
-			std::ofstream Stream(Source, std::ios::binary);
-			const auto Bytes = TransparentPngBytes();
-			Stream.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
-		}
-		const uintmax_t FileSize = std::filesystem::file_size(Source);
-		const auto LastWriteTime = std::filesystem::last_write_time(Source);
-		FDecodedSourceImageThumbnail Thumbnail;
-
-		{
-			FSourceImageThumbnailDiskCache Cache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-			auto ThumbnailResult8 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult8);
-			Thumbnail = std::move(*ThumbnailResult8);
-		}
-		{
-			FSourceImageThumbnailDiskCache Cache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot, .GeneratorVersion = 2});
-			auto ThumbnailResult9 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult9);
-			Thumbnail = std::move(*ThumbnailResult9);
-			EXPECT_EQ(Cache.GetStats().SourceDecodes, 1u);
-		}
-		{
-			FSourceImageThumbnailDiskCache Cache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot, .MaximumDimension = 128});
-			auto ThumbnailResult10 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult10);
-			Thumbnail = std::move(*ThumbnailResult10);
-			EXPECT_EQ(Cache.GetStats().SourceDecodes, 1u);
-		}
-		ASSERT_EQ(CountPngObjects(CacheRoot), 3u);
-
-		size_t CorruptObjectCount = 0;
+		const auto [CacheRoot, SourceRoot] = PrepareDiskCacheTest("DiskRepair");
+		const auto Source = SourceRoot / "Texture.png";
+		const auto Bytes = TransparentPngBytes();
+		WriteBinaryFixture(Source.generic_string(), Bytes);
+		const auto Time = std::filesystem::last_write_time(Source);
+		FSourceImageThumbnailDiskCacheSettings Settings{.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot};
+		const auto Load = [&] {
+			return FSourceImageThumbnailDiskCache(Settings).LoadOrGenerate(Source.generic_string(), Bytes.size(), Time);
+		};
+		const auto First = Load();
+		ASSERT_TRUE(First);
+		const auto CheckRepair = [&] {
+			std::ofstream(Source, std::ios::binary) << std::string(Bytes.size(), 'X');
+			std::filesystem::last_write_time(Source, Time);
+			EXPECT_FALSE(Load());
+			WriteBinaryFixture(Source.generic_string(), Bytes);
+			std::filesystem::last_write_time(Source, Time);
+			const auto Restored = Load();
+			ASSERT_TRUE(Restored);
+			EXPECT_EQ(Restored->Pixels, First->Pixels);
+		};
+		ASSERT_EQ(CountPngObjects(CacheRoot), 1u);
 		for (const auto& Entry : std::filesystem::recursive_directory_iterator(CacheRoot))
-			if (Entry.path().extension() == ".png")
-			{
-				std::ofstream Stream(Entry.path(), std::ios::binary | std::ios::trunc);
-				Stream << "corrupt";
-				++CorruptObjectCount;
-			}
-		ASSERT_GT(CorruptObjectCount, 0u);
-		{
-			FSourceImageThumbnailDiskCache Cache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-			auto ThumbnailResult11 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult11);
-			Thumbnail = std::move(*ThumbnailResult11);
-			EXPECT_EQ(Cache.GetStats().SourceDecodes, 1u);
-			EXPECT_GE(Cache.GetStats().Regenerations, 1u);
-		}
+			if (Entry.path().extension() == ".png") std::ofstream(Entry.path(), std::ios::binary) << "corrupt";
+		CheckRepair();
 		for (const auto& Entry : std::filesystem::recursive_directory_iterator(CacheRoot))
 			if (Entry.path().extension() == ".png") std::filesystem::remove(Entry.path());
-		FSourceImageThumbnailDiskCache MissingObjectCache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-		auto ThumbnailResult12 = MissingObjectCache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-		ASSERT_TRUE(ThumbnailResult12);
-		Thumbnail = std::move(*ThumbnailResult12);
-		EXPECT_EQ(MissingObjectCache.GetStats().SourceDecodes, 1u);
-		EXPECT_GE(MissingObjectCache.GetStats().Regenerations, 1u);
-
-		{
-			std::ofstream Stream(Source, std::ios::binary | std::ios::app);
-			Stream.put('\0');
-		}
-		FSourceImageThumbnailDiskCache ChangedSourceCache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-		auto ThumbnailResult13 = ChangedSourceCache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-		ASSERT_TRUE(ThumbnailResult13);
-		Thumbnail = std::move(*ThumbnailResult13);
-		EXPECT_EQ(ChangedSourceCache.GetStats().SourceDecodes, 1u);
-
-		std::filesystem::remove(Source);
-		FSourceImageThumbnailDiskCache MissingSourceCache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-		auto ThumbnailResult14 = MissingSourceCache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-		ASSERT_FALSE(ThumbnailResult14);
-		EXPECT_EQ(MissingSourceCache.GetStats().CacheHits, 0u);
-	}
-
-	TEST(FSourceImageThumbnailTests, RejectsCorruptAndIncompatibleThumbnailIndices)
-	{
-		const auto [CacheRoot, SourceRoot] = PrepareDiskCacheTest("IndexValidation");
-		const std::filesystem::path Source = SourceRoot / "Texture.png";
-		{
-			std::ofstream Stream(Source, std::ios::binary);
-			const auto Bytes = TransparentPngBytes();
-			Stream.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
-		}
-		const uintmax_t FileSize = std::filesystem::file_size(Source);
-		const auto LastWriteTime = std::filesystem::last_write_time(Source);
-		FDecodedSourceImageThumbnail Thumbnail;
-
-		{
-			FSourceImageThumbnailDiskCache Cache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-			auto ThumbnailResult15 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult15);
-			Thumbnail = std::move(*ThumbnailResult15);
-		}
-		{
-			std::ofstream Stream(CacheRoot / "Index.bin", std::ios::binary | std::ios::trunc);
-			Stream << "invalid index";
-		}
-		{
-			FSourceImageThumbnailDiskCache Cache({.CacheRoot = CacheRoot, .SourceIdentityRoot = SourceRoot});
-			auto ThumbnailResult16 = Cache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-			ASSERT_TRUE(ThumbnailResult16);
-			Thumbnail = std::move(*ThumbnailResult16);
-			EXPECT_EQ(Cache.GetStats().SourceDecodes, 1u);
-		}
-		FSourceImageThumbnailDiskCache IncompatibleCache({
-			.CacheRoot = CacheRoot,
-			.SourceIdentityRoot = SourceRoot,
-			.OutputEncodingVersion = 2,
-		});
-		auto ThumbnailResult17 = IncompatibleCache.LoadOrGenerate(Source.generic_string(), FileSize, LastWriteTime);
-		ASSERT_TRUE(ThumbnailResult17);
-		Thumbnail = std::move(*ThumbnailResult17);
-		EXPECT_EQ(IncompatibleCache.GetStats().SourceDecodes, 1u);
+		CheckRepair();
+		std::ofstream(CacheRoot / "Index.bin", std::ios::binary) << "invalid index";
+		CheckRepair();
+		++Settings.OutputEncodingVersion;
+		CheckRepair();
 	}
 
 	TEST(FSourceImageThumbnailTests, DiskBudgetCleanupStaysInsideThumbnailRoot)

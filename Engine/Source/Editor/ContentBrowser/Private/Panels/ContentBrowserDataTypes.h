@@ -8,7 +8,6 @@ namespace Durin::ContentBrowser::Private
 {
 	using ContentBrowser::EEnumerationDiagnosticKind;
 	using ContentBrowser::FEnumerationDiagnostic;
-	using ContentBrowser::FEntryStatusQuery;
 	// Selects the content category shown without changing directory navigation.
 	enum class EContentBrowserTypeFilter : uint8
 	{

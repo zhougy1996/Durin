@@ -52,6 +52,11 @@ namespace Durin::ContentBrowser::Private
 			}
 			return Item;
 		}
+		auto MakeSnapshot(std::vector<FContentBrowserItem> Items) -> std::shared_ptr<const FContentBrowserItemsSnapshot>
+		{
+			for (auto& Item : Items) Item = BindItemForTesting(std::move(Item));
+			return std::make_shared<const FContentBrowserItemsSnapshot>(FContentBrowserItemsSnapshot{.Items = std::move(Items)});
+		}
 		auto AddSource(DContentBrowserDataSource& Source) -> void
 		{
 			if (std::ranges::none_of(Sources, [&](const auto& Entry) { return Entry.Get() == &Source; }))
@@ -100,8 +105,8 @@ namespace Durin
 		bool UseCompiledCapture = false;
 		std::shared_ptr<std::atomic<int>> CaptureCalls = std::make_shared<std::atomic<int>>(0);
 		std::function<void()> BeforeBind;
-		mutable std::function<void()> BeforeCompile;
-		std::function<void()> BeforeCapture;
+		mutable std::function<void(const ContentBrowser::FContentBrowserDataFilter&)> BeforeCompile;
+		std::function<void(const Tasks::FCancellationToken&)> BeforeCapture;
 		std::function<void(const ContentBrowser::FContentBrowserOperationContext&)> InspectBindingPolicy;
 		mutable int DiskSizeReads = 0;
 		mutable std::function<void()> BeforePhysicalPath;
@@ -110,19 +115,19 @@ namespace Durin
 		  public:
 			std::vector<ContentBrowser::FContentBrowserItemData> Items;
 			std::shared_ptr<std::atomic<int>> Calls;
-			std::function<void()> BeforeCapture;
-			auto Capture(const Tasks::FCancellationToken&, const ContentBrowser::FEntryStatusQuery&) const
+			std::function<void(const Tasks::FCancellationToken&)> BeforeCapture;
+			auto Capture(const Tasks::FCancellationToken& Cancellation) const
 				-> ContentBrowser::FContentBrowserDataCapture override
 			{
 				++*Calls;
-				if (BeforeCapture) BeforeCapture();
+				if (BeforeCapture) BeforeCapture(Cancellation);
 				return {.Items = Items};
 			}
 		};
 		auto CompileFilter(std::string_view Path, const ContentBrowser::FContentBrowserDataFilter& Filter,
 						   ContentBrowser::FContentBrowserDataCompiledFilter& Out) const -> void override
 		{
-			if (auto Callback = std::exchange(BeforeCompile, {})) Callback();
+			if (auto Callback = std::exchange(BeforeCompile, {})) Callback(Filter);
 			Super::CompileFilter(Path, Filter, Out);
 			if (!UseCompiledCapture)
 				return;

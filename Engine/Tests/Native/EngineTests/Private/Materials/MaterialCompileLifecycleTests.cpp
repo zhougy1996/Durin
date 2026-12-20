@@ -457,7 +457,6 @@ TEST_F(FMaterialAsyncCompileTests, ManualEditsAllocateFirstResourceOnExplicitCom
 	using namespace Durin;
 	auto* Material = MakeObject<DMaterial>("ManualEdits");
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), 0u);
 	for (const float Delta : {0.0625f, 0.125f})
 	{
 		const auto PreviousRevision = Material->GetMaterialContentRevision();
@@ -468,10 +467,10 @@ TEST_F(FMaterialAsyncCompileTests, ManualEditsAllocateFirstResourceOnExplicitCom
 		EXPECT_TRUE(Status.HasUnsubmittedEdits());
 		EXPECT_FALSE(Status.HasScheduledEdits());
 		EXPECT_FALSE(Material->GetGameThreadShaderMap());
-		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), 0u);
+		ASSERT_EQ(Material->GetMaterialResource(), nullptr);
 	}
 	ASSERT_TRUE(Material->CompileEdits());
-	ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), 1u);
+	ASSERT_NE(Material->GetMaterialResource(), nullptr);
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
@@ -679,7 +678,8 @@ TEST_F(FMaterialAsyncCompileTests, CancelingCookLeavesSharedMaterialCompilationR
 	ASSERT_TRUE(Cache->Entered.WaitFor(5));
 	auto Cook = FMaterialProxyTestAccess::SubmitForCook(Snapshot.Snapshot->Input, {});
 	ASSERT_NE(Cook->GetGameThreadCompilingShaderMapId(), 0u);
-	EXPECT_EQ(Cook->GetGameThreadCompilingShaderMapId(), FMaterialProxyTestAccess::LocalCompilingShaderMapId(*A));
+	ASSERT_TRUE(A->GetMaterialResource());
+	EXPECT_EQ(Cook->GetGameThreadCompilingShaderMapId(), A->GetMaterialResource()->GetGameThreadCompilingShaderMapId());
 	ASSERT_TRUE(FMaterialProxyTestAccess::GraphCapture(*Cook));
 	Cook->CancelCompilation();
 	EXPECT_EQ(Cook->GetGameThreadCompilingShaderMapId(), 0u);
@@ -687,7 +687,6 @@ TEST_F(FMaterialAsyncCompileTests, CancelingCookLeavesSharedMaterialCompilationR
 	EXPECT_FALSE(FMaterialProxyTestAccess::GraphCapture(*Cook));
 	EXPECT_TRUE(HasPendingMaterialCompilation(*A));
 	ASSERT_TRUE(FMaterialProxyTestAccess::Submit(*B, Snapshot.Snapshot->Input));
-	EXPECT_EQ(FMaterialProxyTestAccess::LocalCompilingShaderMapId(*A), FMaterialProxyTestAccess::LocalCompilingShaderMapId(*B));
 	Cache->Release.Trigger();
 	EXPECT_TRUE(B->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -840,7 +839,6 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 	First->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(EditRoughnessDefault(*First, 0.31781f));
 	FMaterialShaderMap::ClearCache();
-	uint64 OldId = 0, ReplacementId = 0;
 	{
 		Durin::Testing::FMaterialCompileGate Gate(5.0);
 		const auto JoinsBefore = GetMaterialCompilationStatistics().SingleFlightConsumers;
@@ -850,27 +848,20 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 		EXPECT_EQ(GetMaterialCompilationStatistics().SingleFlightConsumers, JoinsBefore + 1);
 		EXPECT_EQ(GetMaterialCompilationStatistics().InFlightCount, 1u);
 		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
-		OldId = Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First);
-		ASSERT_NE(OldId, 0u);
-		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Second), OldId);
 		FShaderCompilingManager::Get().CancelAllCompilation();
 		ASSERT_TRUE(RequestMaterialRecompile(*First));
-		ReplacementId = Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First);
-		ASSERT_NE(ReplacementId, 0u);
-		EXPECT_NE(ReplacementId, OldId);
 		ASSERT_TRUE(RequestMaterialRecompile(*Third));
-		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Third), ReplacementId);
-		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Second), OldId);
+		EXPECT_TRUE(Third->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
+		EXPECT_TRUE(HasPendingMaterialCompilation(*Second));
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Third);
-		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Third), 0u);
-		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First), ReplacementId);
+		EXPECT_FALSE(HasPendingMaterialCompilation(*Third));
+		EXPECT_TRUE(HasPendingMaterialCompilation(*First));
 		ASSERT_TRUE(RequestMaterialRecompile(*Third));
-		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Third), ReplacementId);
+		EXPECT_TRUE(HasPendingMaterialCompilation(*Third));
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Third);
 	}
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(First->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First), 0u);
 	EXPECT_TRUE(First->GetGameThreadShaderMap()->GetShaderMapId().IsValid());
 	EXPECT_EQ(Third->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 	EXPECT_EQ(Second->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);

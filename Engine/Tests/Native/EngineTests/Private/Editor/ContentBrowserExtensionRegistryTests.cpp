@@ -1,7 +1,7 @@
 #include "Engine/World.h"
 #include "PackageTools.h"
 #include "Misc/FeedbackContext.h"
-#include "Editor/ContentBrowserModelFixture.h"
+#include "Panels/ContentBrowserQuery.h"
 #include "Editor/ContentBrowserItemTestSupport.h"
 #include "ContentBrowserItemAttributeHelpers.h"
 #include "Misc/UnifiedError.h"
@@ -128,13 +128,12 @@ namespace Durin::ContentBrowser
 			auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 			ASSERT_TRUE(Registration);
 			FProviderQueryFixture ModelSource;
-			FContentBrowserModel Model(ModelSource);
-			Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::SetSnapshot(Model, "/content", Durin::ContentBrowser::Private::ItemDescriptions({{.Kind = EContentBrowserItemKind::Asset,
+			const auto Snapshot = ModelSource.MakeSnapshot(ItemDescriptions({{.Kind = EContentBrowserItemKind::Asset,
 				.Name = "Typed", .PhysicalPath = "/content/Typed.dasset", .AssetClassName = Definition->ClassPath}}));
-			Model.SetTypeFilter(Filter); EXPECT_EQ(1u, Model.GetItems().size()) << Category;
-			Model.SetCategoryPath({Category}); EXPECT_EQ(1u, Model.GetItems().size()) << Category;
+			EXPECT_EQ(1u, ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = Filter}).size()) << Category;
+			EXPECT_EQ(1u, ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {Category}}).size()) << Category;
 			Registration.Reset();
-			Model.SetTypeFilter(Filter); EXPECT_TRUE(Model.GetItems().empty()) << Category;
+			EXPECT_TRUE(ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = Filter}).empty()) << Category;
 		}
 	}
 
@@ -166,8 +165,7 @@ namespace Durin::ContentBrowser
 		ASSERT_TRUE(Registration);
 		using namespace Private;
 		FProviderQueryFixture ModelSource;
-		FContentBrowserModel Model(ModelSource);
-		Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::SetSnapshot(Model, "/content", Durin::ContentBrowser::Private::ItemDescriptions({
+		const auto Snapshot = ModelSource.MakeSnapshot(ItemDescriptions({
 			{.Kind = EContentBrowserItemKind::Asset, .Name = "Project", .PhysicalPath = "/content/Project.dasset", .AssetClassName = "Project::DCategoryFixture"},
 			{.Kind = EContentBrowserItemKind::Asset, .Name = "Other", .PhysicalPath = "/content/Other.dasset", .AssetClassName = "Project::Other"}}));
 		const auto ObjectRevision = GDObjectArray.GetRevision();
@@ -178,17 +176,17 @@ namespace Durin::ContentBrowser
 		EXPECT_FLOAT_EQ(0.2f, Type->Color[1]);
 		const auto Paths = CaptureAssetCategoryPaths();
 		EXPECT_NE(Paths.end(), std::ranges::find(Paths, std::vector<std::string>{"Project", "Simulation"}));
-		Model.SetCategoryPath({"Project", "Simulation"});
-		ASSERT_EQ(1u, Model.GetItems().size());
-		EXPECT_EQ("Project", Model.GetItems().front().GetItemName());
-		Model.SetCategoryPath({"Project", "Missing"});
-		EXPECT_TRUE(Model.GetItems().empty());
+		auto Items = ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {"Project", "Simulation"}});
+		ASSERT_EQ(1u, Items.size());
+		EXPECT_EQ("Project", Items.front().GetItemName());
+		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {"Project", "Missing"}});
+		EXPECT_TRUE(Items.empty());
 		const auto Revision = GetPresentationRevision();
 		EXPECT_EQ(ObjectRevision, GDObjectArray.GetRevision());
 		Registration.Reset();
 		EXPECT_GT(GetPresentationRevision(), Revision);
-		Model.SetCategoryPath({"Tools"});
-		EXPECT_TRUE(Model.GetItems().empty());
+		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {"Tools"}});
+		EXPECT_TRUE(Items.empty());
 		// The selected package paths do not exist: metadata and filtering never execute a load.
 		EXPECT_FALSE(std::filesystem::exists("/content/Project.dasset"));
 	}
@@ -716,26 +714,25 @@ namespace Durin::ContentBrowser
 		auto Duplicate = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition, &Error);
 		EXPECT_FALSE(Duplicate);
 		FProviderQueryFixture ModelSource;
-		FContentBrowserModel Model(ModelSource);
-		Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::SetSnapshot(Model, "/content", Durin::ContentBrowser::Private::ItemDescriptions({
+		const auto Snapshot = ModelSource.MakeSnapshot(ItemDescriptions({
 			{.Kind = EContentBrowserItemKind::Asset, .Name = "Volume", .VirtualPath = "/Project/Volume",
 				.PhysicalPath = "/content/Volume.dasset", .AssetClassName = "FilterTest::DVolumeTexture"},
 			{.Kind = EContentBrowserItemKind::Asset, .Name = "Unrelated", .VirtualPath = "/Project/Other",
 				.PhysicalPath = "/content/Other.dasset", .AssetClassName = "Plugin::DVolumeTexture"},
 			{.Kind = EContentBrowserItemKind::Asset, .Name = "MaterialNamed", .VirtualPath = "/Project/Named",
 				.PhysicalPath = "/content/Named.dasset", .AssetClassName = "Plugin::DMaterialNamed"}}));
-		Model.SetTypeFilter(EContentBrowserTypeFilter::Textures);
-		ASSERT_EQ(Model.GetItems().size(), 1);
-		EXPECT_EQ(Model.GetItems().front().GetItemName(), "Volume");
-		Model.SetTypeFilter(EContentBrowserTypeFilter::Materials);
-		EXPECT_TRUE(Model.GetItems().empty());
-		Model.SetTypeFilter(EContentBrowserTypeFilter::OtherAssets);
-		EXPECT_EQ(Model.GetItems().size(), 2);
+		auto Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Textures});
+		ASSERT_EQ(Items.size(), 1);
+		EXPECT_EQ(Items.front().GetItemName(), "Volume");
+		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Materials});
+		EXPECT_TRUE(Items.empty());
+		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::OtherAssets});
+		EXPECT_EQ(Items.size(), 2);
 		const uint64 Revision = GetPresentationRevision();
 		Type.Reset();
 		EXPECT_GT(GetPresentationRevision(), Revision);
-		Model.SetTypeFilter(EContentBrowserTypeFilter::Textures);
-		EXPECT_TRUE(Model.GetItems().empty());
+		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Textures});
+		EXPECT_TRUE(Items.empty());
 	}
 
 } // namespace Durin::ContentBrowser

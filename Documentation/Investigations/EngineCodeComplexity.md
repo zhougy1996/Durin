@@ -144,22 +144,6 @@ inputs. Compare rays on both layer boundaries, either side of the threshold,
 and beyond the distance limit across shader variants. Keep each pass's
 resource bindings and history policy separate.
 
-### P2 — Test support repeats production attribute conversion
-
-[Content Browser helpers](../../Engine/Source/Editor/ContentBrowser/Public/ContentBrowserItemAttributeHelpers.h)
-and [fixture helpers](../../Engine/Tests/Native/EngineTests/Private/Editor/ContentBrowserItemTestSupport.h)
-match at lines 6–58. Both implement typed extraction, including converting
-nonnegative signed values to unsigned and defaulting missing values to zero.
-The fixture also selects between direct fields and attribute access at 80–83.
-Changes to [provider semantics](../Editor/Architecture/Assets/ContentBrowserData.md)
-can leave setup code reading a different value from the browser.
-
-**Candidate.** Distinguish fixture convenience from independent expectations.
-Reuse existing accessors where tests only need data. Where conversion itself
-is under test, assert literal expected results for missing, negative and
-wrong-type values. Computing expected values with the implementation under
-test would hide regressions.
-
 ### P2 — Material rendering tests duplicate scene setup
 
 [Collection qualification](../../Engine/Tests/Native/EngineTests/Private/MaterialCollectionRenderQualificationTests.cpp)

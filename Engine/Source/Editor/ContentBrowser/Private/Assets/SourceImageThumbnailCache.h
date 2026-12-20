@@ -20,8 +20,6 @@ namespace Durin::ContentBrowser::Private
 	class FSourceImageThumbnailCache
 	{
 	public:
-		// Test/local caches may be unscoped; production ContentBrowser construction
-		// supplies its module-owned task scope.
 		FSourceImageThumbnailCache();
 		~FSourceImageThumbnailCache();
 
@@ -37,7 +35,6 @@ namespace Durin::ContentBrowser::Private
 		auto Invalidate(std::string_view Identity) -> void;
 		auto Shutdown() -> void;
 		auto IsShuttingDown() const -> bool;
-		auto GetTrackedTaskCountForTesting() const -> size_t;
 
 	private:
 		struct FImpl;

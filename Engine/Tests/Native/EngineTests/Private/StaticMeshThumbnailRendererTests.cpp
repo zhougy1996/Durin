@@ -453,7 +453,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 	MissingInput.VirtualPath = "/ThumbnailFixtures/Meshes/Missing.Missing";
 	const auto Missing = Provider.BindItemForTesting(MissingInput);
 	Cache.Request(Missing, Durin::EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(Cache.GetAssetReferenceCountForTesting(), 0u);
+	EXPECT_EQ(Cache.Find(Missing.GetItemKey()).State, Durin::EAssetThumbnailState::None);
 	{
 		FContentBrowserThumbnailReferences ClosingCache;
 		ClosingCache.BeginFrame();
