@@ -825,18 +825,12 @@ namespace Durin
 		return GDObjectInitialized.load(std::memory_order_acquire);
 	}
 
-	static auto StaticAllocateObject(DClass* Class, DObject* Outer, FName Name, size_t Size) -> DObject*
+	static auto StaticAllocateObject(size_t Size, size_t Alignment) -> DObject*
 	{
-		require(Class);
-		const size_t Alignment = Class->GetMinAlignment();
 		require(Alignment && (Alignment & (Alignment - 1)) == 0);
 		// Match the allocation selected by the native type's virtual deleting destructor.
-		DObject* Obj = static_cast<DObject*>(Alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__
+		return static_cast<DObject*>(Alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__
 			? ::operator new(Size, std::align_val_t(Alignment)) : ::operator new(Size));
-		assert(Obj && "Memory allocation failed");
-		new (Obj) DObject(Class, Outer, Name);
-
-		return Obj;
 	}
 
 	auto MakeUniqueObjectName(const DObject* Outer, const DClass* Class, FName BaseName) -> FName
@@ -853,8 +847,9 @@ namespace Durin
 
 	auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*
 	{
-		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultObject
-			|| (Params.Class && Params.Outer == Params.Class));
+		require(Params.Class);
+		assert(Params.Class->ClassConstructor);
+		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultObject || Params.Outer == Params.Class);
 		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultSubobject
 			|| (Params.Outer && Params.Outer->IsClassDefaultObject()));
 		requiref(Params.Outer || (Params.Class == DPackage::StaticClass() && !Params.Name.IsNone()),
@@ -907,16 +902,12 @@ namespace Durin
 		}
 		else
 		{
-			Obj = StaticAllocateObject(Params.Class, Params.Outer, Name, Params.Size);
+			Obj = StaticAllocateObject(Params.Size, AllocationAlignment);
 		}
-
-		DClass* InClass = Params.Class;
-
-		assert(InClass && InClass->ClassConstructor);
 
 		FObjectInitializer ObjectInitializer;
 		ObjectInitializer.Obj = Obj;
-		ObjectInitializer.Class = InClass;
+		ObjectInitializer.Class = Params.Class;
 		ObjectInitializer.Outer = Params.Outer;
 		ObjectInitializer.Name = Name;
 		ObjectInitializer.Flags = Params.Flags;
@@ -924,7 +915,7 @@ namespace Durin
 
 		try
 		{
-			InClass->ClassConstructor(ObjectInitializer);
+			Params.Class->ClassConstructor(ObjectInitializer);
 		}
 		catch (...)
 		{

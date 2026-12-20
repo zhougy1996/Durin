@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DObject/Class.h"
+#include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
@@ -83,7 +84,7 @@ namespace
 		{}
 
 		explicit DPropertyViewHostTestObject(Durin::DClass* Class, Durin::FName Name)
-			: DObject(Class, nullptr, std::move(Name))
+			: DObject(Durin::FObjectInitializer{.Class = Class, .Name = Name})
 		{
 		}
 

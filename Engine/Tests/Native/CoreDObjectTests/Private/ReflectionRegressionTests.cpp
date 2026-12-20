@@ -22,7 +22,7 @@ namespace
 	class DPostInitProbe final : public DObject
 	{
 	public:
-		enum class EFailure { None, Native, PostInit };
+		enum class EFailure { None, Native, PostInit, RecursiveOverwrite };
 		inline static EFailure NextFailure = EFailure::None;
 		inline static FObjectKey ChildKey;
 		const EFailure Failure = std::exchange(NextFailure, EFailure::None);
@@ -35,7 +35,11 @@ namespace
 			EXPECT_EQ(GetConstructionPurpose(), Initializer.Purpose);
 			EXPECT_TRUE(FObjectKey(this).IsNull());
 			EXPECT_FALSE(GDObjectArray.Contains(this));
-			if (Failure != EFailure::None)
+			if (Failure == EFailure::RecursiveOverwrite)
+			{
+				(void)NewObject<DObject>(GetOuter(), GetFName());
+			}
+			else if (Failure != EFailure::None)
 			{
 				ChildKey = FObjectKey(NewObject<DObject>(this, "Nested"));
 				EXPECT_FALSE(ChildKey.IsNull());
@@ -82,6 +86,16 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 	EXPECT_EQ(Object->ObservedName, FName("PostInitObject")); EXPECT_EQ(Object->ObservedOuter, Outer.Get());
 	EXPECT_EQ(ResolveObjectKey(DPostInitProbe::LastKey), Object.Get());
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Object);
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, OverwriteReservesNameDuringNativeConstruction)
+{
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+	NewObject<DPostInitProbe>(Outer.Get(), "Reserved");
+	EXPECT_DEATH({
+		DPostInitProbe::NextFailure = DPostInitProbe::EFailure::RecursiveOverwrite;
+		(void)NewObject<DPostInitProbe>(Outer.Get(), "Reserved");
+	}, "Recursive construction while overwriting");
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, NativeFailureRetiresReservedIdentityAndNestedChild)
@@ -193,6 +207,24 @@ TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddres
 	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
 	Target.Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, OverAlignedStorageSurvivesRepeatedBaseOverwriteUntilCollection)
+{
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+	const auto Destroyed = DAlignedAllocationTarget::Destroyed;
+	const auto Deallocated = DAlignedAllocationTarget::Deallocated;
+	DObject* Original = NewObject<DAlignedAllocationTarget>(Outer.Get(), "Aligned");
+	const FObjectKey Key(Original);
+	EXPECT_EQ(NewObject<DObject>(Outer.Get(), "Aligned"), Original);
+	auto* Rebuilt = NewObject<DObject>(Outer.Get(), "Aligned");
+	EXPECT_EQ(Rebuilt, Original);
+	EXPECT_EQ(Key.ResolveObjectPtr(), Rebuilt);
+	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed + 1);
+	MarkAsGarbage(Rebuilt);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+	EXPECT_EQ(DAlignedAllocationTarget::Deallocated, Deallocated);
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocationAndVirtualDeletion)

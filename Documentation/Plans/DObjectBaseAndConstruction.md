@@ -9,10 +9,10 @@ Completed:
 
 ## Current Status
 
-Stage 0 complete on `5fe986c9f` with new contract tests and temporary
-diagnostics. Runtime unchanged. Stage 1 is next. The [baseline](#stage-0-baseline)
-attributes six surviving allocations per fresh object to the preliminary
-constructor. Preserve registration timing and the existing slot contract.
+Stages 0 and 1 complete. Stage 2 is next. [Stage 1](#stage-1-results)
+eliminated all six surviving allocations identified by the
+[baseline](#stage-0-baseline) without changing the class layout,
+registration timing or slot contract.
 This work can ship independently of [World and PIE](WorldSceneAndPIELifecycle.md).
 Use PIE for integration and leave scene retirement to its owner.
 
@@ -89,17 +89,17 @@ Follow symbols if the local version differs.
 Requires the Stage 0 lifetime audit, constructor inventory and baseline. Isolate this fix so it can
 be measured and reviewed independently of the class layout change.
 
-- [ ] Reduce `StaticAllocateObject` to correctly sized and aligned storage.
+- [x] Reduce `StaticAllocateObject` to correctly sized and aligned storage.
   Remove the preliminary placement construction, unused parameters and the
   three-argument `DObject` constructor after migrating any genuine callers.
   Use the existing initializer and class constructor for both storage paths.
   Preserve the original allocation alignment when overwriting with a base type.
-- [ ] Preserve the current registration boundary. A throwing constructor
+- [x] Preserve the current registration boundary. A throwing constructor
   leaves raw storage and possibly registered children. Retire those children
   without calling methods on a dead Outer, release any reserved slot and
   free storage once. A post-init exception leaves a constructed registered
   object for ordinary garbage processing. Keep these paths distinct.
-- [ ] Migrate the unregistered fixtures in `ZPropertyValueSnapshotTests.cpp`,
+- [x] Migrate the unregistered fixtures in `ZPropertyValueSnapshotTests.cpp`,
   `ReflectedPropertyViewTests.cpp` and `PropertyViewTestSupport.h` without
   registering them. Run
   `CorePropertyValueSnapshotTests` and `EditorPropertyTests` alongside
@@ -325,3 +325,46 @@ After removing both temporary probes, `CoreObjectTests`,
 `EditorHostToolTests` passed together (`tests.log`). New regression cases
 exercise constructor visibility, nested failure, same-name retry and key
 and weak resolution before and after GC. Broader gates remain in Stage 4.
+
+## Stage 1 results
+
+Tested the Stage 1 diff on `bc7bd713e` using the Stage 0 Windows preset,
+compiler, CRT and workloads. Allocation now takes only size and alignment.
+Fresh and reused storage enter the same class constructor once. Stack
+fixtures use explicit initializers and remain unregistered. Original
+alignment, child rollback and post-init garbage handling stay with their
+existing owners. Root and vector fixture sizes and alignments were unchanged.
+
+Local `Build/Construction1/` holds the first run and `repeat/` the final
+run after simplifying class checks. Both used the original probes with
+only output paths changed. From `Build/`, `Construction1/verify.py` checks
+probe equality, stack counts, slot counts and all 30 paired timed samples
+per run against Stage 0. See `verify.txt` and both `summary.txt` files.
+
+| 1,000 requests, diagnostic run | Preliminary entries before → after | Final entries | Surviving constructor blocks before → after |
+| --- | --- | --- | --- |
+| Fresh | 1,000 → 0 | 1,000 | 6,000 → 0 |
+| Vector | 1,000 → 0 | 1,000 | 6,000 → 0 |
+| Overwrite after seeding | 0 → 0 | 1,000 | 0 → 0 |
+
+The two vector proxies and four Cook cache blocks disappeared from the
+survivor stacks. Each timed batch returned to 176 slots and retained exactly
+6 fewer blocks and 232 fewer bytes per fresh object, including seeds in the
+gross overwrite measurement. Median growth dropped from 232,840 to 840 bytes
+at 1,000 and from 2,320,840 to 840 at 10,000. Remaining warm blocks came
+from GC logging. A separate capture of 10,000-object overwrite iteration 2
+(`logger.inl`, `logger.txt`) traced the extra 256 bytes to the log deque
+growing its map to 512 bytes in `FLogger::FImpl::Enqueue`. Both stages
+showed the same increase.
+
+Mounted and partition PIE both passed. Median post-GC growth per cycle fell
+from 98,440 and 105,400 bytes respectively to 1,696 each. The differences
+equal 417 and 447 groups of 232 bytes. Timing varied across runs. For
+10,000 fresh objects the first and final creation medians were 94.228 and
+44.221 ms versus 64.106 at baseline. No stable speedup is claimed.
+
+After restoring the uninstrumented sources, `CoreObjectTests`,
+`CorePropertyValueSnapshotTests`, `EditorPropertyTests`, `EditorHostToolTests`,
+`SandboxGameplayTests` and `RoadGraphContractTests` passed together
+(`Build/Construction1/tests.log`). Added coverage for recursive overwrite
+rejection and repeated over-aligned derived-to-base reuse through GC.

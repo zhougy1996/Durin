@@ -77,8 +77,6 @@ namespace Durin
 
 		COREDOBJECT_API DObject(const FObjectInitializer& ObjectInitializer);
 
-		COREDOBJECT_API DObject(DClass* InClass, DObject* InOuter, FName InName);
-
 		// Internal use only for statically-created objects, should not be called directly
 		COREDOBJECT_API DObject(EStaticConstructor, EObjectFlags InFlags);
 

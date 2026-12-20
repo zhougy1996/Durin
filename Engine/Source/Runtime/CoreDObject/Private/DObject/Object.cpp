@@ -161,12 +161,6 @@ namespace Durin
 			ObjectFlags |= EObjectFlags::Transactional;
 	}
 
-	DObject::DObject(DClass* InClass, DObject* InOuter, FName InName)
-		: NamePrivate(InName)
-		, OuterPrivate(InOuter)
-		, ClassPrivate(InClass)
-	{
-	}
 	DObject::DObject(EStaticConstructor, EObjectFlags InFlags)
 		: ObjectFlags(InFlags)
 	{

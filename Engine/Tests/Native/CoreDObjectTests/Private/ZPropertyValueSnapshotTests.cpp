@@ -1376,7 +1376,7 @@ TEST(FPropertyValueSnapshotTests, SaveOverrideCopyFailureDoesNotPublishEntry)
 	FNumericProperty Property(FFieldVariant(&Class), "Value", EObjectFlags::NoFlags,
 		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
 	Class.SetChildProperties(&Property);
-	DObject Object(&Class, nullptr, "OverrideOwner");
+	DObject Object(FObjectInitializer{.Class = &Class, .Name = "OverrideOwner"});
 	FObjectSaveOverrides Overrides;
 	const auto Result = Overrides.AddPropertyValue(Object, Property, int32{17});
 	ASSERT_FALSE(Result);
@@ -1405,7 +1405,7 @@ TEST(FPropertyValueSnapshotTests, SaveOverrideSnapshotFailureDoesNotPublishEntry
 		[](void* D, const void* S) { std::construct_at(static_cast<FUnreflectedValue*>(D), *static_cast<const FUnreflectedValue*>(S)); },
 		[](void* D, const void* S) { *static_cast<FUnreflectedValue*>(D) = *static_cast<const FUnreflectedValue*>(S); });
 	Class.SetChildProperties(&Property);
-	DObject Object(&Class, nullptr, "OverrideOwner");
+	DObject Object(FObjectInitializer{.Class = &Class, .Name = "OverrideOwner"});
 	FObjectSaveOverrides Overrides;
 	const auto Result = Overrides.AddPropertyValue(Object, Property, FUnreflectedValue{17});
 	ASSERT_FALSE(Result);
@@ -1423,8 +1423,8 @@ TEST(FPropertyValueSnapshotTests, ObjectCopyValidationOwnsTypeContext)
 			EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
 		DClass DestinationClass(EC_StaticConstructor, "Tests::CopyDestination", sizeof(DObject), alignof(DObject),
 			EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
-		DObject Source(&SourceClass, nullptr, "Source");
-		DObject Destination(&DestinationClass, nullptr, "Destination");
+		DObject Source(FObjectInitializer{.Class = &SourceClass, .Name = "Source"});
+		DObject Destination(FObjectInitializer{.Class = &DestinationClass, .Name = "Destination"});
 		Result = CopyEditableObjectProperties(&Source, &Destination, {});
 		EXPECT_EQ(Result.error().SourcePath, Source.GetObjectPath());
 		EXPECT_EQ(Result.error().DestinationPath, Destination.GetObjectPath());
@@ -1446,7 +1446,8 @@ TEST(FPropertyValueSnapshotTests, DefaultCopyRejectsUnavailablePropertyLifecycle
 	FNumericProperty Property(FFieldVariant(&Class), "Unavailable", EObjectFlags::NoFlags,
 		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
 	Class.SetChildProperties(&Property);
-	DObject Source(&Class, nullptr, "Source"), Destination(&Class, nullptr, "Destination");
+	DObject Source(FObjectInitializer{.Class = &Class, .Name = "Source"});
+	DObject Destination(FObjectInitializer{.Class = &Class, .Name = "Destination"});
 	const auto Result = InitializeObjectFromDefaults(&Source, &Destination, {});
 	EXPECT_EQ(Result.error().Code, EObjectPropertyCopyError::ValueCopy);
 	EXPECT_EQ(Result.error().PropertyName, "Unavailable");
@@ -1457,7 +1458,7 @@ TEST(FPropertyValueSnapshotTests, EditableCopyFailureRollsBackEarlierFields)
 	using namespace Durin;
 	struct FCopyObject : DObject
 	{
-		FCopyObject(DClass* Class, FName Name) : DObject(Class, nullptr, Name) {}
+		FCopyObject(DClass* Class, FName Name) : DObject(FObjectInitializer{.Class = Class, .Name = Name}) {}
 		int32 Value = 0;
 		int32 Opaque = 0;
 	};

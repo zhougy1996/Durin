@@ -13,6 +13,7 @@
 #include "Engine/Level.h"
 #include "Physics/PhysicsScene.h"
 #include "DObject/Class.h"
+#include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
@@ -90,7 +91,7 @@ TEST(FReflectedPropertyViewTests, ArrayIndexEnumFiltersGenericArraysAndFallsBack
 	FNumericProperty Property(FFieldVariant(&TestClass), FName("Values"), EObjectFlags::Transient,
 		EPropertyFlags::Edit, 8, 0, sizeof(float), DurinCodeGen::EPropertyGenFlags::Float, nullptr);
 	TestClass.SetChildProperties(&Property);
-	DObject Object(&TestClass, nullptr, FName("Object"));
+	DObject Object(FObjectInitializer{.Class = &TestClass, .Name = "Object"});
 	const auto CountRows = [&](std::string_view Search = {}) {
 		FDetailLayoutBuilder Layout(Search);
 		Layout.AddDefaultProperties(&Object);
