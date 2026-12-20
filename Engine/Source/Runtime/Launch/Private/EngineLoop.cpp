@@ -113,7 +113,6 @@ namespace Durin
 			DURIN_ERROR("Plugin admission failed: {}", IProjectManager::Get().GetLastError());
 			return false;
 		}
-		// The logger retains early diagnostics until the complete configuration is available.
 		std::string ConfigError;
 		if (!LoadRuntimeAppConfig(ConfigError))
 		{

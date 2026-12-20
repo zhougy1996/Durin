@@ -4,7 +4,7 @@ Summary: Define process log ordering, bounded admission and history, sink durabi
 
 Modules: Core
 
-Last reviewed: 2026-10-07
+Last reviewed: 2026-12-21
 
 `FLogger` owns log ordering, sink delivery, and bounded structured history for
 one process session. Editor presentation is a consumer of this contract and
@@ -14,8 +14,10 @@ does not participate in producer admission or sink completion.
 
 Every accepted record receives one monotonically increasing, nonzero sequence
 before it enters ordered dispatch. Sequence order, not timestamp order, is
-authoritative across concurrent producers. Bootstrap records share the same
-sequence domain and are transferred into normal dispatch without renumbering.
+authoritative across concurrent producers. Each session starts at
+sequence 1. Before initialization, during shutdown and after shutdown,
+new messages go only to standard error. They receive no sequence and are
+never replayed to sinks or history.
 
 The asynchronous producer queue and retained history are independent bounded
 resources. Trace and Debug records may be dropped immediately when the queue is
@@ -47,8 +49,7 @@ Shutdown drains accepted records in sequence, wakes producers waiting for
 capacity or durability, flushes and releases sinks, and then ends the session
 history. Log files are closed before shutdown returns, so callers can remove
 the log directory while the logger object remains alive. Public flush operations
-serialize with initialization and shutdown. Calls
-after shutdown are fallback-only and are not inserted into retained history.
+serialize with initialization and shutdown.
 Process placement of logger initialization and finalization is defined by
 [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 

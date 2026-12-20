@@ -44,12 +44,13 @@ namespace
 		return {std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>()};
 	}
 
-	auto ReadAll(Durin::FLogger& Logger, uint64_t NextSequence = 1, uint32_t BatchSize = 512) -> std::vector<Durin::FLogRecord>
+	auto ReadAll(Durin::FLogger& Logger) -> std::vector<Durin::FLogRecord>
 	{
 		std::vector<Durin::FLogRecord> Records;
+		uint64_t NextSequence = 1;
 		for (;;)
 		{
-			Durin::FLogReadResult Read = Logger.ReadRecords(NextSequence, BatchSize);
+			Durin::FLogReadResult Read = Logger.ReadRecords(NextSequence);
 			if (Read.Records.empty()) break;
 			NextSequence = Read.NextSequence;
 			Records.insert(Records.end(), std::make_move_iterator(Read.Records.begin()), std::make_move_iterator(Read.Records.end()));
@@ -85,23 +86,6 @@ TEST(FLoggerTests, PublishesCrashReadablePathAndAuthoritativeSequences)
 	Snapshot = Durin::ReadProcessCrashContext();
 	EXPECT_EQ(Snapshot.LastDurableLogSequence, Snapshot.LastAcceptedLogSequence);
 	Logger.Shutdown();
-}
-
-TEST(FLoggerTests, RetainsBootstrapAndRuntimeRecordsForLateReaders)
-{
-	Durin::FLogger Logger;
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "Bootstrap", "First startup record");
-	Logger.Log(Durin::ELogLevel::Debug, std::source_location::current(), "Bootstrap", "Second startup record");
-	ASSERT_TRUE(Logger.Initialize(MakeSettings(MakeTestDirectory("HistoryStartup"))));
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Runtime record");
-	Logger.Flush();
-
-	const std::vector<Durin::FLogRecord> Records = ReadAll(Logger);
-	ASSERT_EQ(Records.size(), 3u);
-	EXPECT_EQ(Records[0].Message, "First startup record");
-	EXPECT_EQ(Records[1].Message, "Second startup record");
-	EXPECT_EQ(Records[2].Message, "Runtime record");
-	EXPECT_TRUE(std::ranges::is_sorted(Records, {}, &Durin::FLogRecord::Sequence));
 }
 
 TEST(FLoggerTests, ReadsHistoryInBoundedBatches)
@@ -345,60 +329,22 @@ TEST(FLoggerTests, ReportsDroppedLowPriorityRecordsAfterQueueRecovers)
 	EXPECT_TRUE(std::ranges::is_sorted(Records, {}, &Durin::FLogRecord::Sequence));
 }
 
-TEST(FLoggerTests, ReplaysBootstrapRecordsAndSupportsIdempotentLifecycle)
-{
-	Durin::FLogger Logger;
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "Bootstrap", "Before initialize");
-	const Durin::FLogSettings Settings = MakeSettings(MakeTestDirectory("Bootstrap"));
-	ASSERT_TRUE(Logger.Initialize(Settings));
-	ASSERT_TRUE(Logger.Initialize(Settings));
-	Logger.Flush();
-	const std::vector<Durin::FLogRecord> Records = ReadAll(Logger);
-	ASSERT_EQ(Records.size(), 1u);
-	EXPECT_EQ(Records.front().Module, "Bootstrap");
-	EXPECT_TRUE(Records.front().CategoryOverride.empty());
-	EXPECT_EQ(Records.front().GetCategory(), "Bootstrap");
-	EXPECT_EQ(Records.front().Message, "Before initialize");
-	Logger.Shutdown();
-	Logger.Shutdown();
-	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "Bootstrap", "After shutdown");
-}
-
-TEST(FLoggerTests, ReportsBootstrapOverflowInStructuredHistory)
-{
-	Durin::FLogger Logger;
-	testing::internal::CaptureStderr();
-	for (int Index = 0; Index < 5001; ++Index)
-	{
-		Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "Bootstrap", "Overflow {}", Index);
-	}
-	(void)testing::internal::GetCapturedStderr();
-	Durin::FLogSettings Settings = MakeSettings(MakeTestDirectory("BootstrapOverflow"));
-	Settings.HistoryCapacity = 65536;
-	ASSERT_TRUE(Logger.Initialize(Settings));
-	Logger.Flush();
-
-	const Durin::FLogReadResult Read = Logger.ReadRecords(1, 4096);
-	ASSERT_EQ(Read.EvictedRecordCount, 1u);
-	ASSERT_EQ(Read.Records.size(), 4096u);
-	std::vector<Durin::FLogRecord> Records = Read.Records;
-	const std::vector<Durin::FLogRecord> Remaining = ReadAll(Logger, Read.NextSequence, 4096);
-	Records.insert(Records.end(), Remaining.begin(), Remaining.end());
-	ASSERT_EQ(Records.size(), 5001u);
-	EXPECT_EQ(Records.front().Sequence, 2u);
-	EXPECT_EQ(Records.back().Sequence, 5002u);
-	EXPECT_NE(Records.back().Message.find("Discarded 1 bootstrap log records"), std::string::npos);
-}
-
-TEST(FLoggerTests, ClearsHistoryAndRestartsSequenceAcrossLifecycleSessions)
+TEST(FLoggerTests, OnlyRetainsRecordsFromTheCurrentSession)
 {
 	Durin::FLogger Logger;
 	const Durin::FLogSettings Settings = MakeSettings(MakeTestDirectory("HistoryLifecycle"));
+	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "Before initialize");
 	ASSERT_TRUE(Logger.Initialize(Settings));
 	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "First session");
+	ASSERT_TRUE(Logger.Initialize(Settings));
 	Logger.Flush();
-	ASSERT_EQ(Logger.ReadRecords(1).Records.size(), 1u);
+	const auto First = Logger.ReadRecords(1);
+	ASSERT_EQ(First.Records.size(), 1u);
+	EXPECT_EQ(First.Records.front().Sequence, 1u);
+	EXPECT_EQ(First.Records.front().Message, "First session");
 	Logger.Shutdown();
+	Logger.Shutdown();
+	Logger.Log(Durin::ELogLevel::Info, std::source_location::current(), "LoggerTests", "After shutdown");
 	EXPECT_TRUE(Logger.ReadRecords(1).Records.empty());
 
 	ASSERT_TRUE(Logger.Initialize(Settings));

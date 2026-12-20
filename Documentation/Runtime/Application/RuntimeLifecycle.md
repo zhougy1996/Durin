@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-21
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -495,11 +495,11 @@ isolation and restoration rules in
 
 ## Logging Integration
 
-The logger writes early diagnostics to standard error and buffers them for
-dispatch after `LoggerInit()` reads the merged settings. Failures before logger
-startup have no session log file. The process runner shuts down logging after
-engine exit and any relaunch attempt. Logger shutdown also handles the
-bootstrap state when startup failed before the logging thread started. Record ordering, bounded admission,
+Before `LoggerInit()` reads the merged settings and starts the session,
+diagnostics go only to standard error. They do not appear in the session
+log file or editor history. The process runner shuts down logging after
+engine exit and any relaunch attempt. Shutdown is safe if startup failed
+before logging began. Record ordering, bounded admission,
 structured history, sink durability, and shutdown behavior are defined by
 [Logging](../Core/Logging.md).
 

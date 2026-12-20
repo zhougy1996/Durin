@@ -131,7 +131,7 @@ namespace Durin
 	class FLogger::FImpl
 	{
 	public:
-		enum class EState { Bootstrap, Running, Stopping, Stopped };
+		enum class EState { Stopped, Running, Stopping };
 
 		auto ShouldLog(ELogLevel Level) const -> bool
 		{
@@ -165,19 +165,6 @@ namespace Durin
 		{
 			const bool bReliable = Record.Level >= ELogLevel::Error;
 			std::unique_lock Lock(QueueMutex);
-			if (State == EState::Bootstrap)
-			{
-				Record.Sequence = NextSequence++;
-				PublishProcessCrashLogAccepted(Record.Sequence);
-				WriteFallback(Record);
-				if (BootstrapRecords.size() == DefaultHistoryCapacity)
-				{
-					BootstrapRecords.pop_front();
-					++EvictedBootstrapRecordCount;
-				}
-				BootstrapRecords.push_back(std::move(Record));
-				return;
-			}
 			if (State != EState::Running)
 			{
 				WriteFallback(Record);
@@ -230,7 +217,7 @@ namespace Durin
 				{
 					std::unique_lock Lock(QueueMutex);
 					if (!WorkAvailable.wait_until(Lock, NextFlush, [this] {
-						return !BootstrapRecords.empty() || !Queue.empty() || State == EState::Stopping;
+						return !Queue.empty() || State == EState::Stopping;
 					}))
 					{
 						Lock.unlock();
@@ -238,18 +225,10 @@ namespace Durin
 						NextFlush = std::chrono::steady_clock::now() + std::chrono::milliseconds(Settings.FlushIntervalMilliseconds);
 						continue;
 					}
-					if (BootstrapRecords.empty() && Queue.empty() && State == EState::Stopping) break;
-					if (!BootstrapRecords.empty())
-					{
-						Record = std::move(BootstrapRecords.front());
-						BootstrapRecords.pop_front();
-					}
-					else
-					{
-						Record = std::move(Queue.front());
-						Queue.pop_front();
-						SpaceAvailable.notify_all();
-					}
+					if (Queue.empty()) break;
+					Record = std::move(Queue.front());
+					Queue.pop_front();
+					SpaceAvailable.notify_all();
 				}
 
 				ProcessRecord(Record);
@@ -266,14 +245,6 @@ namespace Durin
 					NextFlush = std::chrono::steady_clock::now() + std::chrono::milliseconds(Settings.FlushIntervalMilliseconds);
 				}
 			}
-			FlushSinks();
-			{
-				std::scoped_lock Lock(QueueMutex);
-				State = EState::Stopped;
-			}
-			Processed.notify_all();
-			Durable.notify_all();
-			SpaceAvailable.notify_all();
 		}
 
 		auto QueueDropSummaryLocked() -> void
@@ -435,14 +406,12 @@ namespace Durin
 		std::condition_variable Processed;
 		std::condition_variable Durable;
 		std::deque<FLogRecord> Queue;
-		std::deque<FLogRecord> BootstrapRecords;
-		uint64 EvictedBootstrapRecordCount = 0;
 		std::array<uint64, 6> Dropped{};
 		uint64 NextSequence = 1;
 		uint64 LastQueuedSequence = 0;
 		uint64 LastProcessedSequence = 0;
 		uint64 LastDurableSequence = 0;
-		EState State = EState::Bootstrap;
+		EState State = EState::Stopped;
 		FLogSettings Settings;
 		std::jthread DispatchThread;
 		std::atomic<uint32> HistoryCapacity = DefaultHistoryCapacity;
@@ -575,37 +544,17 @@ namespace Durin
 
 		{
 			std::scoped_lock Lock(Impl->QueueMutex);
-			if (Impl->State == FImpl::EState::Stopped)
-			{
-				Impl->Queue.clear();
-				Impl->BootstrapRecords.clear();
-				Impl->Dropped.fill(0);
-				Impl->EvictedBootstrapRecordCount = 0;
-				Impl->NextSequence = 1;
-				Impl->LastQueuedSequence = 0;
-				Impl->LastProcessedSequence = 0;
-				Impl->LastDurableSequence = 0;
-				std::scoped_lock HistoryLock(Impl->HistoryMutex);
-				Impl->History.clear();
-			}
+			Impl->Dropped.fill(0);
+			Impl->NextSequence = 1;
+			Impl->LastQueuedSequence = 0;
+			Impl->LastProcessedSequence = 0;
+			Impl->LastDurableSequence = 0;
 			Impl->Settings = std::move(Settings);
 			Impl->HistoryCapacity.store(Impl->Settings.HistoryCapacity, std::memory_order_relaxed);
 			Impl->ConsoleLogger = std::move(ConsoleLogger);
 			Impl->FileLogger = std::move(FileLogger);
 			Impl->ConsoleLevel.store(static_cast<int32>(Impl->Settings.ConsoleLevel), std::memory_order_relaxed);
 			Impl->FileLevel.store(static_cast<int32>(Impl->Settings.FileLevel), std::memory_order_relaxed);
-			if (!Impl->BootstrapRecords.empty()) Impl->LastQueuedSequence = Impl->BootstrapRecords.back().Sequence;
-			if (Impl->EvictedBootstrapRecordCount > 0)
-			{
-				FLogRecord Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core", "Logging",
-					std::format("Discarded {} bootstrap log records because pre-initialization history exceeded {} records.",
-						Impl->EvictedBootstrapRecordCount, DefaultHistoryCapacity));
-				Warning.Sequence = Impl->NextSequence++;
-				PublishProcessCrashLogAccepted(Warning.Sequence);
-				Impl->LastQueuedSequence = Warning.Sequence;
-				Impl->Queue.push_back(std::move(Warning));
-				Impl->EvictedBootstrapRecordCount = 0;
-			}
 			if (!FileFailure.empty())
 			{
 				FLogRecord Warning = Impl->BuildRecord(ELogLevel::Warn, std::source_location::current(), "Core", "Logging",
@@ -648,34 +597,15 @@ namespace Durin
 	auto FLogger::Shutdown() -> void
 	{
 		std::scoped_lock LifecycleLock(Impl->LifecycleMutex);
-		bool bNotifyWorker = false;
 		{
 			std::scoped_lock Lock(Impl->QueueMutex);
-			if (Impl->State == FImpl::EState::Bootstrap)
-			{
-				Impl->State = FImpl::EState::Stopped;
-				Impl->BootstrapRecords.clear();
-				return;
-			}
-			if (Impl->State == FImpl::EState::Stopped)
-			{
-				std::scoped_lock HistoryLock(Impl->HistoryMutex);
-				Impl->History.clear();
-				return;
-			}
-			if (Impl->State == FImpl::EState::Running)
-			{
-				Impl->State = FImpl::EState::Stopping;
-				Impl->QueueDropSummaryLocked();
-				bNotifyWorker = true;
-			}
+			if (Impl->State == FImpl::EState::Stopped) return;
+			Impl->State = FImpl::EState::Stopping;
+			Impl->QueueDropSummaryLocked();
 		}
-		if (bNotifyWorker)
-		{
-			Impl->WorkAvailable.notify_all();
-			Impl->SpaceAvailable.notify_all();
-			Impl->Durable.notify_all();
-		}
+		Impl->WorkAvailable.notify_all();
+		Impl->SpaceAvailable.notify_all();
+		Impl->Durable.notify_all();
 		if (Impl->DispatchThread.joinable()) Impl->DispatchThread.join();
 		Impl->FlushSinks();
 		// Close files before publishing Stopped so callers can remove or move
