@@ -172,10 +172,17 @@ namespace Durin
 			for (const auto& Draw : Bucket)
 			{
 				const auto& Representation = Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation;
-				MaterialHash.UpdateValue(Representation.GetRecordId());
+				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
+				if (Program) MaterialHash.UpdateValue(Program->GetShaderMapId().Digest);
+				MaterialHash.UpdateValue(Representation.GetUniformPayload().size());
+				MaterialHash.Update(Representation.GetUniformPayload());
+				MaterialHash.UpdateValue(Representation.GetResources().size());
 				for (const auto& Binding : Representation.GetResources())
 				{
 					FTextureRHIRef Texture = Binding.Reference ? Binding.Reference->GetReferencedTexture_RenderThread() : nullptr;
+					MaterialHash.UpdateValue(Binding.Dimension);
+					MaterialHash.UpdateValue(Binding.Fallback);
+					MaterialHash.UpdateValue(reinterpret_cast<uintptr_t>(Binding.Sampler.GetReference()));
 					MaterialHash.UpdateValue(reinterpret_cast<uintptr_t>(Texture.GetReference()));
 					if (Texture) TextureLeases.push_back(std::move(Texture));
 				}

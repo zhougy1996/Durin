@@ -304,9 +304,6 @@ namespace
 				}
 			}
 		}
-		// Error color is shader-owned; it has no declared uniform field.
-		if (Representation.GetRecordId() == 0u)
-			Binding.BaseColor = Durin::FVector4f(1.0f, 0.0f, 1.0f, 1.0f);
 		return Binding;
 	}
 

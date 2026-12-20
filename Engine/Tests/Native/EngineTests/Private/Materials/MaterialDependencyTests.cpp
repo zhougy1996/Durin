@@ -97,13 +97,10 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 	EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
 	for (auto* RestoredParent : {Other, Base})
 	{
-		const auto Before = Leaf->GetRenderChangeCount();
 		Child->PreEditUndo();
 		Property->SetObjectPropertyValue(Child, RestoredParent);
 		Child->PostEditChangeProperty({.MemberProperty = Property, .Origin = EPropertyChangeOrigin::Undo});
-		EXPECT_EQ(Leaf->GetRenderChangeCount(), Before);
 		Child->PostEditUndo();
-		EXPECT_GT(Leaf->GetRenderChangeCount(), Before);
 		EXPECT_EQ(GetLoadedMaterialDependents(Base), LegacyDependents(Base));
 		EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
 	}
@@ -252,7 +249,7 @@ TEST(FMaterialDependencyTests, LoadedQueriesSeparateDirectChildrenFromTransitive
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialDependencyTests, InstancePropertyEditPublishesDependentsOnce)
+TEST(FMaterialDependencyTests, ReflectedInstanceEditsPropagateShaderPropertiesToChildren)
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
@@ -260,16 +257,6 @@ TEST(FMaterialDependencyTests, InstancePropertyEditPublishesDependentsOnce)
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Instance));
-
-	auto ExpectSingleNotification = [&](Durin::FProperty* Property) {
-		const auto InstanceVersion = Instance->GetRenderChangeCount();
-		const auto ChildVersion = Child->GetRenderChangeCount();
-		const auto BaseVersion = Base->GetRenderChangeCount();
-		Instance->PostEditChangeProperty({.MemberProperty = Property});
-		EXPECT_EQ(Instance->GetRenderChangeCount(), InstanceVersion + 1);
-		EXPECT_EQ(Child->GetRenderChangeCount(), ChildVersion + 1);
-		EXPECT_EQ(Base->GetRenderChangeCount(), BaseVersion);
-	};
 
 	auto* ParentProperty = Instance->GetClass()->FindPropertyByName("Parent");
 	auto* OverridesProperty = Instance->GetClass()->FindPropertyByName("PropertyOverrides");
@@ -279,17 +266,17 @@ TEST(FMaterialDependencyTests, InstancePropertyEditPublishesDependentsOnce)
 	ASSERT_NE(ScalarProperty, nullptr);
 	const auto Revision = Instance->GetMaterialContentRevision();
 	const auto ChildRevision = Child->GetMaterialContentRevision();
-	ExpectSingleNotification(ParentProperty);
+	Instance->PostEditChangeProperty({.MemberProperty = ParentProperty});
 	EXPECT_GT(Instance->GetMaterialContentRevision(), Revision);
 	EXPECT_GT(Child->GetMaterialContentRevision(), ChildRevision);
 	auto* Overrides = OverridesProperty->ContainerPtrToValuePtr<Durin::FMaterialPropertyOverrides>(Instance);
 	Overrides->bOverrideShadingModel = true;
 	Overrides->Values.ShadingModel = Durin::EMaterialShadingModel::Unlit;
-	ExpectSingleNotification(OverridesProperty);
+	Instance->PostEditChangeProperty({.MemberProperty = OverridesProperty});
 	EXPECT_EQ(Child->GetStaticProperties().ShadingModel, Durin::EMaterialShadingModel::Unlit);
 	const auto DynamicRevision = Instance->GetMaterialContentRevision();
-	ExpectSingleNotification(ScalarProperty);
-	ExpectSingleNotification(nullptr);
+	Instance->PostEditChangeProperty({.MemberProperty = ScalarProperty});
+	Instance->PostEditChangeProperty({.MemberProperty = nullptr});
 	EXPECT_EQ(Instance->GetMaterialContentRevision(), DynamicRevision);
 
 	Durin::MarkAsGarbage(Child);
@@ -307,18 +294,12 @@ TEST(FMaterialDependencyTests, ParameterNotificationsFollowCompleteDependentPubl
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Instance));
-	const auto InstanceVersion = Instance->GetRenderChangeCount();
-	const auto ChildVersion = Child->GetRenderChangeCount();
-	const auto BaseVersion = Base->GetRenderChangeCount();
 	uint32 InstanceNotifications = 0, ChildNotifications = 0, BaseNotifications = 0;
 	const auto Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName();
 	auto CheckPublished = [&] {
 		float Inherited = 0;
 		ASSERT_TRUE(Child->GetScalarParameterValue(Name, Inherited));
 		EXPECT_FLOAT_EQ(Inherited, 0.375f);
-		EXPECT_EQ(Instance->GetRenderChangeCount(), InstanceVersion + 1);
-		EXPECT_EQ(Child->GetRenderChangeCount(), ChildVersion + 1);
-		EXPECT_EQ(Base->GetRenderChangeCount(), BaseVersion);
 	};
 	const auto InstanceHandle = Instance->GetParameterChanges().AddLambda([&] {
 		++InstanceNotifications;
@@ -384,14 +365,11 @@ TEST(FMaterialDependencyTests, ReentrantParentEditUsesFreshBatchAndCompletesSync
 	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Instance));
-	const auto Before = Leaf->GetRenderChangeCount();
 	uint32 LeafNotifications = 0;
 	const auto LeafListener = Leaf->GetParameterChanges().AddLambda([&] { ++LeafNotifications; });
 	const auto Listener = Instance->GetParameterChanges().AddLambda([&] {
-		EXPECT_EQ(Leaf->GetRenderChangeCount(), Before + 1);
 		EXPECT_TRUE(Leaf->SetParentEditorOnly(Other));
 		EXPECT_EQ(Leaf->GetParent(), Other);
-		EXPECT_EQ(Leaf->GetRenderChangeCount(), Before + 2);
 		Durin::RequestGarbageCollection();
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
 		EXPECT_TRUE(Durin::GDObjectArray.Contains(Leaf));

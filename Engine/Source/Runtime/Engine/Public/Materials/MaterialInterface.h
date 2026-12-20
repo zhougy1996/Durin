@@ -389,9 +389,6 @@ namespace Durin
 		auto RecacheUniformExpressions() const -> void;
 		// Includes inherited changes; callbacks should invalidate snapshots, not edit owners.
 		auto GetParameterChanges() -> FMaterialParameterChangedEvent& { return ParameterChanges; }
-		// GameThread observation revision for prepared previews, including inherited
-		// changes. This is not a shader identity or a compilation request lifetime.
-		auto GetRenderChangeCount() const -> uint64 { return RenderChangeCount; }
 		ENGINE_API auto BeginDestroy() -> void override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
@@ -458,7 +455,6 @@ namespace Durin
 		auto FindMaterialResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
 
 		FMaterialParameterChangedEvent ParameterChanges;
-		uint64 RenderChangeCount = 1;
 		mutable std::shared_ptr<const FMaterialParameterReachability> ParameterReachability;
 		mutable uint64 ParameterReachabilityProgramRevision = 0;
 		mutable std::vector<FMaterialFunctionOwnerStamp> ParameterReachabilityFunctionOwners;

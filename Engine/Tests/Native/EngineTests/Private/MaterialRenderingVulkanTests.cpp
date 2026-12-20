@@ -1955,7 +1955,6 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				const auto First = Cache->GetRetainedUniformRange();
 				ASSERT_TRUE(First.Buffer);
 				EXPECT_FALSE(Cache->IsUpToDate(Resource->GetRenderingThreadShaderMap().get()));
-				EXPECT_EQ(Cache->Representation.GetRecordId(), 0u);
 				Drain();
 				Drain();
 				EXPECT_EQ(Refreshes, 2u);
@@ -2439,7 +2438,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 
 }
 
-TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUsersOnce)
+TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUsers)
 {
 	using namespace Durin;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
@@ -2486,24 +2485,23 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			Asset->BeginCachePlatformData();
 			ASSERT_TRUE(Asset->GetResource() && Asset->GetResource()->IsProxy());
 		}
-		uint64 OverrideRecord = 0;
+		FMaterialRenderRepresentation OverrideBindings;
 		EnqueueRenderCommand("BeforeTextureBatch", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
-			OverrideRecord = Proxies[2]->GetUniformExpressionCache().Representation.GetRecordId();
+			OverrideBindings = Proxies[2]->GetUniformExpressionCache().Representation;
+			ASSERT_EQ(OverrideBindings.GetResources().size(), 2u);
 		});
 		FlushRenderingCommands();
-		const auto Before = GetMaterialRenderProxyCounters().PublicationCount;
 		const std::array<DObject*, 2> Batch{A.Get(), B.Get()};
 		FAssetCompilingManager::Get().FinishCompilationForObjects(Batch);
 		ASSERT_TRUE(A->HasPlatformData() && B->HasPlatformData());
 		FlushRenderingCommands();
-		// Two textures share the same root and inheriting instance. Each needs one refresh.
-		EXPECT_EQ(GetMaterialRenderProxyCounters().PublicationCount - Before, 2u);
 		TStrongObjectPtr<DMaterialInstanceDynamic> Late(DMaterialInstanceDynamic::Create(Root.Get()));
 		const auto LateProxy = Late->GetRenderProxy();
 		EnqueueRenderCommand("AfterTextureBatch", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
-			EXPECT_EQ(Proxies[2]->GetUniformExpressionCache().Representation.GetRecordId(), OverrideRecord);
+			EXPECT_TRUE(std::ranges::equal(Proxies[2]->GetUniformExpressionCache().Representation.GetResources(),
+				OverrideBindings.GetResources()));
 			for (auto* Proxy : {Proxies[0].GetReference(), Proxies[1].GetReference(), LateProxy.GetReference()})
 			{
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());

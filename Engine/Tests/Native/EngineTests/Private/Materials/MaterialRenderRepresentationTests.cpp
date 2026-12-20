@@ -1,3 +1,5 @@
+#include "AssetCacheLogTestSupport.h"
+#include "Logging/Logger.h"
 #include "MaterialUniformTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "RenderingThread.h"
@@ -29,7 +31,8 @@ TEST(FMaterialRenderRepresentationTests, SelectedMaterialOutlivesPublicationAndF
 		Retained = Representation;
 		EXPECT_FALSE(Testing::EvaluateTestUniforms(Retained.GetLayout(), Representation, {
 			{FGuid{2, 0, 0, 1}, FMaterialParameterValue::MakeScalar(std::numeric_limits<float>::quiet_NaN())}}));
-		EXPECT_EQ(Representation.GetRecordId(), FMaterialRenderRepresentation().GetRecordId());
+		EXPECT_EQ(Representation.GetLayout(), MakeErrorMaterialRenderLayout());
+		EXPECT_TRUE(Representation.GetResources().empty());
 	}
 	const auto Copy = Retained;
 	float Value = 0;
@@ -38,17 +41,6 @@ TEST(FMaterialRenderRepresentationTests, SelectedMaterialOutlivesPublicationAndF
 	});
 	Reader.join();
 	EXPECT_FLOAT_EQ(Value, 1.0f);
-}
-
-TEST(FMaterialRenderRepresentationTests, IndependentEvaluationsHaveDistinctIdsAndEqualContents)
-{
-	const auto First = MakeRenderFixture();
-	const auto Second = MakeRenderFixture();
-	EXPECT_NE(First.GetRecordId(), Second.GetRecordId());
-	EXPECT_EQ(First.GetLayout().Identity, Second.GetLayout().Identity);
-	EXPECT_TRUE(std::ranges::equal(First.GetResources(), Second.GetResources()));
-
-	EXPECT_TRUE(std::ranges::equal(First.GetUniformPayload(), Second.GetUniformPayload()));
 }
 
 TEST(FMaterialRenderRepresentationTests, DefaultLayoutHasStableIdentityAndPacking)
@@ -64,7 +56,6 @@ TEST(FMaterialRenderRepresentationTests, DefaultLayoutHasStableIdentityAndPackin
 	ASSERT_TRUE(Layout.Fields.empty());
 
 	const Durin::FMaterialRenderRepresentation Error;
-	EXPECT_EQ(Error.GetRecordId(), 0u);
 	EXPECT_EQ(Error.GetLayout(), Durin::MakeErrorMaterialRenderLayout());
 	EXPECT_EQ(Error.GetLayout().Identity.Version, Durin::CompiledMaterialRenderLayoutVersion);
 	EXPECT_TRUE(Error.GetLayout().Fields.empty());
@@ -230,10 +221,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 			EXPECT_FALSE(Direct.IsTwoSided());
 			Durin::FStaticMeshBatchCaptureContext Capture;
 			ASSERT_TRUE(Direct.GetRenderingThreadShaderMap());
-			constexpr auto Reason = Durin::EMaterialFallbackReason::MissingProxy;
-			const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 			EXPECT_EQ(Capture.ResolveMaterial(nullptr), First.GetReference());
-			EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
 			for (const auto Level : Durin::SupportedMaterialFeatureLevels)
 			{
 				if (Level > Durin::FSceneInterface::GetDefaultFeatureLevel()) continue;
@@ -262,7 +250,6 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	EXPECT_FLOAT_EQ(Binding.Roughness, 0.5f);
 	EXPECT_FLOAT_EQ(Binding.AmbientOcclusion, 1.0f);
 	EXPECT_EQ(Binding.Emissive, Durin::FVector3f(0.0f));
-	EXPECT_NE(Resolved.GetRecordId(), 0u);
 
 	Defaults.Reset();
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
@@ -276,7 +263,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	WaitForRenderingThread();
 }
 
-TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
+TEST(FDefaultMaterialTests, MissingEngineContentReportsUnavailableDefaultMaterial)
 {
 	Durin::DMaterial::ShutdownDefaultMaterials();
 	Durin::FPackagePath DefaultPath;
@@ -299,14 +286,14 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
-	constexpr auto Reason = Durin::EMaterialFallbackReason::DefaultAssetUnavailable;
-	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
+	FCacheLogCapture Log("Material");
 	EXPECT_FALSE(Durin::DMaterial::InitDefaultMaterials());
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
-	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
-	const Durin::FMaterialRenderRepresentation Error;
-	const auto Binding = GetMaterialBinding(Error);
-	EXPECT_EQ(Binding.BaseColor, Durin::FVector4f(1.0f, 0.0f, 1.0f, 1.0f));
+	EXPECT_TRUE(std::ranges::any_of(Log.Records(), [](const Durin::FLogRecord& Record) {
+		return Record.Level == Durin::ELogLevel::Error
+			&& Record.Message.contains("DefaultAssetUnavailable")
+			&& Record.Message.contains(Durin::DMaterial::DefaultMaterialObjectPath);
+	}));
 	Durin::DMaterial::ShutdownDefaultMaterials();
 }
 
@@ -358,7 +345,6 @@ TEST(FMaterialRenderRepresentationTests, MaterialSnapshotsResolveThroughTheSelec
 	EXPECT_FLOAT_EQ(Binding.BaseColor.b, 0.35f);
 	EXPECT_FLOAT_EQ(Binding.BaseColor.a, 0.45f);
 	EXPECT_FLOAT_EQ(Binding.Roughness, 0.25f);
-	EXPECT_NE(RenderData.GetRecordId(), 0u);
 	using Role = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole;
 	using Kind = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind;
 	const auto BaseId = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName().ToString();
@@ -401,7 +387,6 @@ TEST(FMaterialRenderRepresentationTests, CompilationPreservesAuthoredInputsAndRe
 	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::RoughnessName(),
 		std::numeric_limits<float>::quiet_NaN()));
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Material)).Roughness, 2.5f);
-	EXPECT_NE(Durin::Testing::CaptureMaterialRepresentation(*Material).GetRecordId(), 0u);
 
 	Durin::MarkAsGarbage(WrongUsageTexture);
 	Durin::MarkAsGarbage(Material);

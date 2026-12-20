@@ -196,14 +196,11 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 
 	Durin::FMaterialStaticProperties Invalid = Properties;
 	Invalid.OpacityMaskThreshold = 1.1f;
-	const uint64 InitialVersion = Base->GetRenderChangeCount();
 	const auto RejectedProperties = Base->SetStaticProperties(Invalid);
 	ASSERT_FALSE(RejectedProperties);
 	EXPECT_EQ(RejectedProperties.error(), Durin::ValidateMaterialStaticProperties(Invalid).error());
 	EXPECT_EQ(Base->GetStaticProperties(), Properties);
-	EXPECT_EQ(Base->GetRenderChangeCount(), InitialVersion);
 	ASSERT_TRUE(Base->SetStaticProperties(Properties));
-	EXPECT_EQ(Base->GetRenderChangeCount(), InitialVersion);
 	EXPECT_FALSE(RejectedProperties.error().empty());
 
 	std::expected<void, std::string> Error;
@@ -586,7 +583,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 	Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
 	};
-	const uint64 BeforeVersion = Material->GetRenderChangeCount();
 	EXPECT_TRUE(PropertyView.SubmitPropertyValueEdit(Context, *Target,
 		[](Durin::FProperty* ValueProperty, void* Container, uint32 ArrayIndex) {
 			*ValueProperty->ContainerPtrToValuePtr<float>(Container, ArrayIndex) = 0.6f;
@@ -595,7 +591,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 		[](Durin::FProperty* ValueProperty, void* Container, uint32 ArrayIndex) {
 			*ValueProperty->ContainerPtrToValuePtr<float>(Container, ArrayIndex) = 0.4f;
 		}, true));
-	EXPECT_GT(Material->GetRenderChangeCount(), BeforeVersion);
 	PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit);
 	EXPECT_TRUE(Error.empty());
 	float Opacity = 0.0f;
@@ -702,12 +697,10 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 	Tests::FTestEditorTransactorOwner Transactions;
 	Durin::PropertyEditor::FPropertyEditSession Session;
 	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Instance, Property)), true));
-	const auto Before = Instance->GetRenderChangeCount();
 	std::string Error;
 	const bool EditResult3 = Session.Update(Proposed, &Error);
 	EXPECT_TRUE(EditResult3) << Error;
 	EXPECT_TRUE(Session.Commit());
-	EXPECT_GT(Instance->GetRenderChangeCount(), Before);
 	EXPECT_EQ(Instance->GetPropertyOverrides(), Overrides);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Instance->GetPropertyOverrides().HasAnyOverride());
@@ -731,17 +724,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 	MarkAsGarbage(Instance);
 	MarkAsGarbage(Base);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialPropertyEditingTests, UnknownAndMismatchedSettersDoNotInvalidateRenderState)
-{
-	Durin::DMaterial* Material = Durin::NewObject<Durin::DMaterial>();
-	const uint64 Version = Material->GetRenderChangeCount();
-	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::FName("UnknownParameter"), 0.25f));
-	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), 0.25f));
-	EXPECT_EQ(Material->GetRenderChangeCount(), Version);
-	Durin::MarkAsGarbage(Material);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistory)

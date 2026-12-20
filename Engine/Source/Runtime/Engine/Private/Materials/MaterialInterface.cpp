@@ -937,7 +937,6 @@ namespace Durin
 	{
 		PublishParameterChanges(Context, [](DMaterialInterface& Owner) {
 			if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
-			if (!++Owner.RenderChangeCount) ++Owner.RenderChangeCount;
 			Owner.RebindProxyParameters();
 		});
 	}
@@ -946,7 +945,6 @@ namespace Durin
 	{
 		if (Changed.empty()) return;
 		auto Publish = [Changed](DMaterialInterface& Owner) {
-			if (!++Owner.RenderChangeCount) ++Owner.RenderChangeCount;
 			Owner.UpdatePublishedParameters([&](FMaterialRenderProxy& Proxy, const FMaterialResource& Resource) {
 				for (const auto& Info : Changed)
 				{

@@ -1660,7 +1660,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	EXPECT_EQ(ChildAccepted, Accepted);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
 	ASSERT_TRUE(Dynamic);
-	EXPECT_NE(Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);
+	EXPECT_TRUE(Dynamic->GetGameThreadShaderMap());
 	ASSERT_FALSE(First->GetAcceptedExpressionSources().empty());
 	ASSERT_FALSE(Second->GetAcceptedExpressionSources().empty());
 	EXPECT_EQ(First->GetAcceptedExpressionSources()[0].CallPath[0], FirstCall);
@@ -1679,7 +1679,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 
 	EXPECT_FALSE(Child->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	EXPECT_FALSE(Child->GetGameThreadShaderMap());
-	EXPECT_EQ(Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);
+	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(Second->CompileEdits());
 	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, Accepted->ShaderMapId);

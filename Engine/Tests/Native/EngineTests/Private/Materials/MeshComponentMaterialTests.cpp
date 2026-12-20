@@ -65,9 +65,9 @@ TEST(FMeshComponentMaterialTests, UpdatesOnlyMatchingMaterialSlots)
 	ASSERT_NE(First, nullptr);
 	ASSERT_NE(Second, nullptr);
 	EXPECT_NE(First, Second);
-	const auto Revision = First->GetRenderChangeCount();
 	Component->SetScalarParameterValueOnMaterials(Roughness, .25f);
-	EXPECT_EQ(First->GetRenderChangeCount(), Revision);
+	EXPECT_EQ(Component->GetMaterial(0), First);
+	EXPECT_EQ(Component->GetMaterial(1), Second);
 	Component->SetVectorParameterValueOnMaterials(Color, FVector3(.25, .5, 2));
 	for (auto* Instance : {First, Second})
 	{

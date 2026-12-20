@@ -102,7 +102,7 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 | Change | Next capture behavior |
 | --- | --- |
 | No input change | Reuse the publication and per-batch material references |
-| Material publication on the same proxy, including inherited changes | Refresh the input owner when the resource, proxy or parameter record changes |
+| Material publication on the same proxy, including inherited changes | Refresh the input owner when the resource, proxy or evaluated parameter values change |
 | Material shader or compilation state changes | Resubmit static meshes before command caching to reevaluate unified shadows |
 | Material slot replacement | Resubmit the primitive’s static meshes with the new proxy |
 | Missing material or out-of-range slot | Select the default proxy and its resource. Reject the section if the default is unavailable |

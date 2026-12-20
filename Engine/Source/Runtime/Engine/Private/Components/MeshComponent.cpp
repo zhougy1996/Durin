@@ -220,11 +220,7 @@ namespace Durin
 	{
 		auto* Material = GetMaterial(SlotIndex);
 		const auto* Scene = GetRenderScene();
-		if (!Material)
-		{
-			RecordMaterialFallbackReason(EMaterialFallbackReason::UnassignedDefault);
-			Material = Durin::DMaterial::GetDefaultMaterial();
-		}
+		if (!Material) Material = Durin::DMaterial::GetDefaultMaterial();
 		if (Material) return Scene ? Material->GetRenderProxy(Scene->GetFeatureLevel(), Scene->GetMaterialQuality())
 			: Material->GetRenderProxy(FSceneInterface::GetDefaultFeatureLevel());
 		return {};

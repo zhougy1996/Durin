@@ -4,7 +4,7 @@ Summary: Define the shared Thumbnail Manager, renderer, asset-thumbnail, pool, p
 
 Modules: DurinEd, ContentBrowser, MainFrame, MaterialEditor, TextureEditor, StaticMeshEditor, LevelEditor
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-20
 
 Asset thumbnails are optional editor-derived data. They never replace authored
 packages or source files, and deleting the thumbnail cache cannot lose project
@@ -202,7 +202,7 @@ StaticMesh draws wait for each assigned default material. Material previews use
 the material assigned to the sphere. Both renderers wait for a current compiled
 program and initialized texture parameters before configuring their preview component.
 A failed dependency ends the draw with its diagnostic. Validation checks the
-accepted program, render revision, static properties and texture allocations
+accepted program, resolved render parameters, static properties and texture allocations
 again before accepting pixels. Geometry residency and package-edit
 identities keep their separate existing checks.
 

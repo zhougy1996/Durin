@@ -829,19 +829,19 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const std::array Fields{FMaterialCompilerParameterDeclaration{Scalar, EMaterialParameterType::Scalar}};
 			const auto Layout = CompileMaterialLayout(Fields);
 			ASSERT_TRUE(Layout);
-			ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Expressions.Representation,
-				{{Scalar, FMaterialParameterValue::MakeScalar(1.0f)}}));
 			auto Map = std::make_shared<FMaterialShaderMap>();
 			Map->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
-			Expressions.UpdateUniformBuffer(CommandList, Map);
+			const auto PublishValues = [&](std::initializer_list<std::pair<FMaterialFieldKey, FMaterialParameterValue>> Values) {
+				ASSERT_TRUE(Testing::EvaluateTestUniforms({Map, &Map->GetUniformExpressionSet()}, Expressions.Representation, Values));
+				Expressions.UpdateUniformBuffer(CommandList, Map);
+			};
+			PublishValues({{Scalar, FMaterialParameterValue::MakeScalar(1.0f)}});
 			EXPECT_TRUE(Expressions.IsUpToDate(Map.get()));
 			Map = std::make_shared<FMaterialShaderMap>(*Map);
 			EXPECT_FALSE(Expressions.IsUpToDate(Map.get()));
-			Expressions.UpdateUniformBuffer(CommandList, Map);
+			PublishValues({{Scalar, FMaterialParameterValue::MakeScalar(1.0f)}});
 			const auto* Unshared = Expressions.UniformBuffer->GetRHI();
-			ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Expressions.Representation,
-				{{Scalar, FMaterialParameterValue::MakeScalar(0.75f)}}));
-			Expressions.UpdateUniformBuffer(CommandList, Map);
+			PublishValues({{Scalar, FMaterialParameterValue::MakeScalar(0.75f)}});
 			EXPECT_EQ(Expressions.UniformBuffer->GetRHI(), Unshared);
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Expressions.Representation.GetUniformPayload()));
 
@@ -852,9 +852,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto PreviousIndex = FirstCommand.CommandIndex;
 			const auto Before = Publish(OldKey, Forward);
 			ASSERT_TRUE(Before);
-			ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Expressions.Representation,
-				{{Scalar, FMaterialParameterValue::MakeScalar(0.25f)}}));
-			Expressions.UpdateUniformBuffer(CommandList, Map);
+			PublishValues({{Scalar, FMaterialParameterValue::MakeScalar(0.25f)}});
 			EXPECT_TRUE(Expressions.IsUpToDate(Map.get()));
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Expressions.Representation.GetUniformPayload()));
 			const auto Retained = Expressions.GetRetainedUniformRange();
@@ -888,12 +886,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto Larger = CompileMaterialLayout(std::array{Fields[0],
 				FMaterialCompilerParameterDeclaration{Vector, EMaterialParameterType::Vector4}});
 			ASSERT_TRUE(Larger);
-			ASSERT_TRUE(Testing::EvaluateTestUniforms(Larger.Layout, Expressions.Representation, {
-				{Scalar, FMaterialParameterValue::MakeScalar(0.25f)},
-				{Vector, FMaterialParameterValue::MakeVector4(FVector4(1, 0, 0, 1))}}));
 			Map = std::make_shared<FMaterialShaderMap>();
 			Map->CompilationOutput.UniformExpressionSet.Layout = Larger.Layout;
-			Expressions.UpdateUniformBuffer(CommandList, Map);
+			PublishValues({{Scalar, FMaterialParameterValue::MakeScalar(0.25f)},
+				{Vector, FMaterialParameterValue::MakeVector4(FVector4(1, 0, 0, 1))}});
 			const auto ExpandedRange = Expressions.GetRetainedUniformRange();
 			ASSERT_TRUE(ExpandedRange.Buffer);
 			ASSERT_NE(ExpandedRange.Buffer, NewRange.Buffer);

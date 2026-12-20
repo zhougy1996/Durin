@@ -125,7 +125,8 @@ namespace Durin
 	{
 		const auto It = Entries.find(Key);
 		if (It == Entries.end() || It->second.Value->Material.get() != Material
-			|| It->second.Value->MaterialRenderProxy.GetReference() != Proxy) return {};
+			|| It->second.Value->MaterialRenderProxy.GetReference() != Proxy
+			|| (Proxy && It->second.Value->SortKey.MaterialUniform.Representation != Proxy->GetUniformExpressionCache().Representation)) return {};
 		It->second.LastAccessFrame = Frame;
 		return It->second.Value;
 	}
@@ -766,7 +767,7 @@ namespace Durin
 					const uint64 DrawPolicy = Policy | (uint64(Raster.bTwoSided) << 28) | (uint64(Raster.DepthWritePolicy) << 29);
 					const FMeshDrawDescriptionCache::FKey Key{
 						Batch.GeometryRecord ? Batch.GeometryRecord->GetRecordId() : 0,
-						SectionIndex, Proxy->GetUniformExpressionCache().Representation.GetRecordId(), DrawPolicy, reinterpret_cast<uint64>(Proxy)};
+						SectionIndex, DrawPolicy, reinterpret_cast<uint64>(Proxy)};
 					if (Batch.GeometryRecord && Cache.Commands)
 						Item.Command = Cache.Commands->Find(Key, Selected, Proxy);
 					if (Item.Command) Item.bTemplateReused = true;

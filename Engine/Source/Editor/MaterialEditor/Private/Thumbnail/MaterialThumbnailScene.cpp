@@ -120,7 +120,6 @@ namespace Durin::MaterialEditor
 		const bool bSphereReady = SphereStatus.Readiness
 			== EStaticMeshRenderResourceReadiness::Ready;
 		if (!bSphereReady) return false;
-		const auto PreparedMaterialSnapshot = **Resource;
 		const auto PreparedSphereResourceRevision = Sphere->GetRenderResourceStatus().Revision;
 		if (!IsAvailable()) return std::unexpected(GetDiagnostic());
 		auto* Actor = GetPreviewActor();
@@ -138,7 +137,7 @@ namespace Durin::MaterialEditor
 		Component->ClearMaterialOverrides();
 		if (!Prepared || !*Prepared) return Prepared;
 		Context.SetValidation([Material = TWeakObjectPtr<DMaterialInterface>(&Material),
-			Sphere = TWeakObjectPtr<DStaticMesh>(Sphere), PreparedMaterialSnapshot,
+			Sphere = TWeakObjectPtr<DStaticMesh>(Sphere), PreparedMaterialSnapshot = std::move(**Resource),
 			PreparedSphereResourceRevision] {
 			if (!Material.IsValid() || !Sphere.IsValid()) return false;
 			auto Current = QueryMaterialThumbnailReadiness(*Material.Get());

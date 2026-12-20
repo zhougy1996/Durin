@@ -241,7 +241,7 @@ namespace Durin
 	class FMeshDrawDescriptionCache
 	{
 	public:
-		using FKey = std::array<uint64, 5>;
+		using FKey = std::array<uint64, 4>;
 		static constexpr size_t MaxEntries = 8192;
 		static constexpr size_t MaxBytes = 8 * 1024 * 1024;
 		static constexpr uint64 MaxIdleFrames = 120;

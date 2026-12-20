@@ -7,11 +7,10 @@
 
 namespace Durin::Testing
 {
-	inline auto EvaluateTestUniforms(const FMaterialRenderLayout& Layout, FMaterialRenderRepresentation& Out,
+	inline auto EvaluateTestUniforms(std::shared_ptr<const FUniformExpressionSet> Expressions, FMaterialRenderRepresentation& Out,
 		std::initializer_list<std::pair<FMaterialFieldKey, FMaterialParameterValue>> Values) -> bool
 	{
-		auto Expressions = std::make_shared<FUniformExpressionSet>();
-		Expressions->Layout = Layout;
+		const auto& Layout = Expressions->Layout;
 		FMaterialInstanceParameterSet Parameters;
 		for (const auto& [Key, Value] : Values)
 		{
@@ -20,5 +19,13 @@ namespace Durin::Testing
 			Parameters.SetParameter(static_cast<uint32>(Field - Layout.Fields.begin()), Value);
 		}
 		return FUniformExpressionSet::Evaluate(std::move(Expressions), Parameters, Out);
+	}
+
+	inline auto EvaluateTestUniforms(const FMaterialRenderLayout& Layout, FMaterialRenderRepresentation& Out,
+		std::initializer_list<std::pair<FMaterialFieldKey, FMaterialParameterValue>> Values) -> bool
+	{
+		auto Expressions = std::make_shared<FUniformExpressionSet>();
+		Expressions->Layout = Layout;
+		return EvaluateTestUniforms(std::move(Expressions), Out, Values);
 	}
 }

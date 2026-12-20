@@ -36,7 +36,7 @@ namespace Durin
 		ENGINE_API auto GetUniformPayload() const -> FByteView;
 		ENGINE_API auto GetResources() const
 			-> std::span<const FMaterialRenderTexture>;
-		ENGINE_API auto GetRecordId() const -> uint64;
+		ENGINE_API auto operator==(const FMaterialRenderRepresentation& Other) const -> bool;
 
 	private:
 		friend struct FUniformExpressionSet;
@@ -83,30 +83,4 @@ namespace Durin
 		return CachedShaderMap && CachedShaderMap.get() == Map
 			&& UniformBuffer && UniformBuffer->GetRHI();
 	}
-
-	enum class EMaterialFallbackReason : uint8
-	{
-		UnassignedDefault,
-		DefaultAssetUnavailable,
-		MaterialDataInvalid,
-		UnsupportedLayout,
-		MissingProxy,
-		Count,
-	};
-
-	struct FMaterialFallbackDiagnosticsSnapshot
-	{
-		std::array<uint64, static_cast<size_t>(EMaterialFallbackReason::Count)>
-			Counts{};
-
-		auto Get(EMaterialFallbackReason Reason) const -> uint64
-		{
-			return Counts[static_cast<size_t>(Reason)];
-		}
-	};
-
-	ENGINE_API auto RecordMaterialFallbackReason(
-		EMaterialFallbackReason Reason) -> void;
-	ENGINE_API auto GetMaterialFallbackDiagnosticsSnapshot()
-		-> FMaterialFallbackDiagnosticsSnapshot;
 }

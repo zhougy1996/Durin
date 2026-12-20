@@ -110,7 +110,6 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 		{Scalar, FMaterialParameterValue::MakeScalar(1.0f)},
 		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)}}));
 	const FMaterialUniformSortKey EqualUniformKey{Other};
-	EXPECT_NE(FirstSortKey.Representation.GetRecordId(), EqualUniformKey.Representation.GetRecordId());
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);
 	const auto OtherIndex = Groups.ResolveMaterial(OtherProxy.GetReference());
 	ASSERT_TRUE(OtherIndex);

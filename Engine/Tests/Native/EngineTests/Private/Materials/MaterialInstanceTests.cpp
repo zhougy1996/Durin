@@ -205,7 +205,6 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 	for (auto* Instance : std::array<DMaterialInstance*, 2>{Authored, Dynamic})
 	{
 		ASSERT_TRUE(Instance->SetParameterValueByInfo(ScalarId, FMaterialParameterValue::MakeScalar(.25f)));
-		const auto Version = Instance->GetRenderChangeCount();
 		uint64 Notifications = 0;
 		const auto Listener = Instance->GetParameterChanges().AddLambda([&] { ++Notifications; });
 		for (const auto Value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
@@ -221,7 +220,6 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 		ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(ScalarId, Stored));
 		EXPECT_FLOAT_EQ(Stored.GetScalar(), .25f);
 		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(VectorId));
-		EXPECT_EQ(Instance->GetRenderChangeCount(), Version);
 		EXPECT_EQ(Notifications, 0u);
 		Instance->GetParameterChanges().Remove(Listener);
 		MarkAsGarbage(Instance);
@@ -245,7 +243,6 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
 	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(), nullptr);
 	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Id));
-	const auto Version = Dynamic->GetRenderChangeCount();
 	uint64 Notifications = 0;
 	const auto Listener = Dynamic->GetParameterChanges().AddLambda([&] { ++Notifications; });
 	const std::array Rejected{
@@ -254,15 +251,12 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	};
 	EXPECT_FALSE(Dynamic->ApplyDynamicParameterUpdates(Rejected));
 	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(Id));
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), Version);
 	EXPECT_EQ(Notifications, 0u);
 	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(Id));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(Id));
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), Version + 1);
 	EXPECT_EQ(Notifications, 1u);
 	const std::array NoOp{FMaterialDynamicParameterUpdate::ClearByInfo({.Name = FName("Missing")})};
 	EXPECT_TRUE(Dynamic->ApplyDynamicParameterUpdates(NoOp));
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), Version + 1);
 	EXPECT_EQ(Notifications, 1u);
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
 	float Value = 0;
@@ -376,10 +370,9 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Asset->SetPropertyOverrides(Overrides));
 	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
-	EXPECT_EQ(Durin::Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);
 	const auto Pending = CaptureScene(Harness.Scene);
 	EXPECT_EQ(Pending.Proxy, Initial.Proxy);
-	EXPECT_EQ(Pending.Material.GetRecordId(), 0u);
+	EXPECT_FALSE(Pending.ShaderMap);
 	ASSERT_TRUE(RequestMaterialRecompile(*Asset));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Asset));
 	const auto Accepted = CaptureScene(Harness.Scene);
@@ -392,7 +385,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	// A broken asset chain invalidates the dynamic child rather than retaining stale code.
 	ASSERT_TRUE(Asset->SetParentEditorOnly(nullptr));
 	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
-	EXPECT_EQ(CaptureScene(Harness.Scene).Material.GetRecordId(), 0u);
+	EXPECT_FALSE(CaptureScene(Harness.Scene).ShaderMap);
 	EXPECT_FALSE(Dynamic->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.5f));
 	Component->UnregisterComponent();
 	MarkAsGarbage(Component);
@@ -416,7 +409,6 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 	ASSERT_TRUE(Metallic && Roughness && BaseColor);
 	uint64 Notifications = 0;
 	const auto Listener = Dynamic->GetParameterChanges().AddLambda([&] { ++Notifications; });
-	const uint64 Version = Dynamic->GetRenderChangeCount();
 	const std::array Updates{
 		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
 			FMaterialParameterValue::MakeScalar(0.31f)),
@@ -426,7 +418,6 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 			FMaterialParameterValue::MakeVector4({0.2, 0.4, 0.6, 1.0})),
 	};
 	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(Updates));
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), Version + 1);
 	EXPECT_EQ(Notifications, 1u);
 	float Scalar = 0;
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(MaterialParameters::MetallicName(), Scalar));
@@ -440,10 +431,8 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 		FMaterialDynamicParameterUpdate::SetByInfo({.Name = FName("Missing")},
 			FMaterialParameterValue::MakeScalar(0.5f)),
 	};
-	const uint64 BeforeNoOpVersion = Dynamic->GetRenderChangeCount();
 	const auto NoOp = Dynamic->ApplyDynamicParameterUpdates(NoOpUpdates);
 	ASSERT_FALSE(NoOp);
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), BeforeNoOpVersion);
 	EXPECT_EQ(Notifications, 1u);
 
 	const std::array DuplicateUpdates{
@@ -455,20 +444,16 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 	ASSERT_FALSE(Duplicate);
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(MaterialParameters::MetallicName(), Scalar));
 	EXPECT_FLOAT_EQ(Scalar, 0.31f);
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), BeforeNoOpVersion);
 
 	const std::array ClearUpdates{
 		FMaterialDynamicParameterUpdate::ClearByInfo(Metallic->GetParameterInfo()),
 		FMaterialDynamicParameterUpdate::ClearByInfo(Roughness->GetParameterInfo()),
 	};
 	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ClearUpdates));
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), BeforeNoOpVersion + 1);
 	EXPECT_EQ(Notifications, 2u);
-	const uint64 BeforeEmpty = Dynamic->GetRenderChangeCount();
 	const std::array ReachableClearNoOp{
 		FMaterialDynamicParameterUpdate::ClearByInfo(Metallic->GetParameterInfo())};
 	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ReachableClearNoOp));
-	EXPECT_EQ(Dynamic->GetRenderChangeCount(), BeforeEmpty);
 	EXPECT_EQ(Notifications, 2u);
 
 	Dynamic->GetParameterChanges().Remove(Listener);
@@ -512,21 +497,13 @@ TEST(FMaterialInstanceTests, BoundMaterialAndParentChangesUpdateProxyInPlace)
 	Component->RegisterComponent();
 	const FSceneSnapshot Initial = CaptureScene(Harness.Scene);
 
-	const uint64 VersionBefore = Base->GetRenderChangeCount();
 	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.4, 0.6));
 	const FSceneSnapshot ParentChanged = CaptureScene(Harness.Scene);
 	EXPECT_EQ(ParentChanged.Proxy, Initial.Proxy);
-	EXPECT_GT(Base->GetRenderChangeCount(), VersionBefore);
 
 	ExpectColorNear(GetMaterialBinding(ParentChanged.Material).BaseColor, Durin::FVector4f(0.2f, 0.4f, 0.6f, 1.0f));
 
-	const uint64 NoOpVersion = Base->GetRenderChangeCount();
-	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.4, 0.6));
-	EXPECT_EQ(Base->GetRenderChangeCount(), NoOpVersion);
 	Instance->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6));
-	const uint64 InstanceNoOpVersion = Instance->GetRenderChangeCount();
-	EXPECT_TRUE(Instance->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6)));
-	EXPECT_EQ(Instance->GetRenderChangeCount(), InstanceNoOpVersion);
 	Instance->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()});
 	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.9, 0.1, 0.3));
 	const FSceneSnapshot Final = CaptureScene(Harness.Scene);
@@ -559,17 +536,15 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 	PipelineOnly.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, PipelineOnly}));
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentProgram);
-	EXPECT_NE(Durin::Testing::CaptureMaterialRepresentation(*Instance).GetRecordId(), 0u);
-	EXPECT_NE(CaptureScene(Harness.Scene).Material.GetRecordId(), 0u);
+	EXPECT_EQ(CaptureScene(Harness.Scene).ShaderMap, ParentProgram);
 
 	auto Incompatible = PipelineOnly;
 	Incompatible.BlendMode = Durin::EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, Incompatible}));
 	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
 	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, ParentProgram->ShaderMapId);
-	EXPECT_NE(Durin::Testing::CaptureMaterialRepresentation(*Instance).GetRecordId(), 0u);
 	const auto Scene = CaptureScene(Harness.Scene);
-	EXPECT_NE(Scene.Material.GetRecordId(), 0u);
+	EXPECT_EQ(Scene.ShaderMap, Instance->GetGameThreadShaderMap());
 	EXPECT_EQ(Scene.BlendMode, Durin::EMaterialBlendMode::Masked);
 
 	Durin::MarkAsGarbage(Instance);
@@ -819,7 +794,6 @@ TEST(FMaterialInstanceTests, RenderLayerResolvesMixedOverridesAndRefreshesEachBu
 	const auto CheckLayer = [&](float Opacity, const FVector3& Color) {
 		const auto Data = Durin::Testing::CaptureMaterialRepresentation(*Child);
 		const auto Map = Child->GetGameThreadShaderMap(); ASSERT_TRUE(Map);
-		ASSERT_NE(Data.GetRecordId(), 0u);
 		ExpectColorNear(GetMaterialBinding(Data).BaseColor,
 			FVector4f(static_cast<float>(Color.x), static_cast<float>(Color.y), static_cast<float>(Color.z), Opacity));
 		EXPECT_EQ(std::ranges::find(Map->CompilationOutput.UniformExpressionSet.ActiveParameters, Stale.ParameterId,
@@ -884,7 +858,6 @@ TEST(FMaterialInstanceTests, ParentRemovalPreservesOrphansAndExcludesThemFromRen
 	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}));
 	Durin::FResolvedMaterialParameter Resolved;
 	EXPECT_FALSE(Instance->ResolveParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}, Resolved));
-	EXPECT_EQ(Durin::Testing::CaptureMaterialRepresentation(*Instance).GetRecordId(), 0u);
 
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	EXPECT_FALSE(Instance->IsParameterValueOrphanByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}));
@@ -983,13 +956,12 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, NamedOverrideRejectsUnknownAndPreservesVersionOnNoOp)
+TEST(FMaterialInstanceTests, NamedOverrideRejectsInvalidValuesAndKeepsOneRecordOnRepeat)
 {
 	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const Durin::FMaterialParameterInfo Unknown{.Name = "UnknownParameter"};
-	const uint64 InitialVersion = Instance->GetRenderChangeCount();
 	const auto MissingName = Instance->SetScalarParameterValue("UnknownParameter", .5f);
 	EXPECT_FALSE(MissingName);
 	const auto WrongNameType = Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), .5f);
@@ -1000,17 +972,14 @@ TEST(FMaterialInstanceTests, NamedOverrideRejectsUnknownAndPreservesVersionOnNoO
 	const auto WrongType = Instance->SetParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()},
 		Durin::FMaterialParameterValue::MakeScalar(0.5f));
 	EXPECT_FALSE(WrongType);
-	EXPECT_EQ(Instance->GetRenderChangeCount(), InitialVersion);
 	EXPECT_TRUE(Instance->GetLocalParameterValueCount() == 0);
 
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()},
 		Durin::FMaterialParameterValue::MakeScalar(0.5f)));
-	const uint64 OverriddenVersion = Instance->GetRenderChangeCount();
 	Durin::FMaterialParameterValue SameActiveValue = Durin::FMaterialParameterValue::MakeScalar(0.5f);
 	EXPECT_EQ(SameActiveValue.GetType(), Durin::EMaterialParameterType::Scalar);
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()},
 		SameActiveValue));
-	EXPECT_EQ(Instance->GetRenderChangeCount(), OverriddenVersion);
 	EXPECT_EQ(Instance->GetLocalParameterValueCount(), 1u);
 
 	Durin::MarkAsGarbage(Instance);

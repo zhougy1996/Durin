@@ -2,6 +2,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialRenderTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
@@ -416,11 +417,13 @@ namespace Durin
 		CheckRenderingThread();
 		const auto* Proxy = Context.ResolveMaterial(RequestedMaterial.GetReference());
 		const auto* Material = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
-		const auto Record = Proxy ? Proxy->GetUniformExpressionCache().Representation.GetRecordId() : 0;
+		const auto* Parameters = Proxy ? &Proxy->GetUniformExpressionCache().Representation : nullptr;
 		if (!MaterialInputs || MaterialInputs->Material.get() != Material
-			|| MaterialInputs->MaterialRenderProxy.GetReference() != Proxy || MaterialInputs->ParameterRecord != Record)
+			|| MaterialInputs->MaterialRenderProxy.GetReference() != Proxy
+			|| (Parameters && MaterialInputs->Parameters != *Parameters))
 			MaterialInputs = std::make_shared<const FStaticMeshBatchInputs>(GeometryRecord, SegmentIndex,
-				Material ? Material->shared_from_this() : nullptr, TRefCountPtr<const FMaterialRenderProxy>(Proxy), Record);
+				Material ? Material->shared_from_this() : nullptr, TRefCountPtr<const FMaterialRenderProxy>(Proxy),
+				Parameters ? *Parameters : FMaterialRenderRepresentation{});
 		return MaterialInputs;
 	}
 

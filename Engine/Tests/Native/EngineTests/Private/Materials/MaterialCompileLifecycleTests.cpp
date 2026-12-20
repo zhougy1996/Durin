@@ -508,7 +508,7 @@ TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEvicti
 	EXPECT_TRUE(Material->HasValidGameThreadShaderMap());
 }
 
-TEST_F(FMaterialAsyncCompileTests, InitialCompilationQueriesDoNotSelectAnInvalidMaterial)
+TEST_F(FMaterialAsyncCompileTests, InitialCompilationRemainsPendingUntilPublication)
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -520,13 +520,11 @@ TEST_F(FMaterialAsyncCompileTests, InitialCompilationQueriesDoNotSelectAnInvalid
 	ASSERT_NE(CompilingId, 0u);
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
 	EXPECT_EQ(Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), CompilingId);
-	const auto Before = GetMaterialFallbackDiagnosticsSnapshot();
 	EXPECT_TRUE(Material->IsCompiling());
 	EXPECT_FALSE(Material->IsComplete());
 	const auto Resource = Durin::Testing::CaptureMaterialTestState(*Material);
 	EXPECT_FALSE(Resource.HasValidGameThreadShaderMap());
-	EXPECT_EQ(GetMaterialFallbackDiagnosticsSnapshot().Get(EMaterialFallbackReason::MaterialDataInvalid),
-		Before.Get(EMaterialFallbackReason::MaterialDataInvalid));
+	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
 	FShaderCompilingManager::Get().FinishCompilation(CompilingId);
 	EXPECT_TRUE(HasPendingMaterialCompilation(*Material));
 	EXPECT_EQ(Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), CompilingId);

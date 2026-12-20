@@ -35,7 +35,8 @@ namespace Durin
 				? Diagnostics.front().Message
 				: "The material has no current compiled program.");
 		}
-		FThumbnailMaterialSnapshot Snapshot{Resource->GetGameThreadShaderMap(), Asset.GetRenderChangeCount(), Resource->GetEffectiveProperties()};
+		FThumbnailMaterialSnapshot Snapshot{Resource->GetGameThreadShaderMap(),
+			Asset.GetMaterialRenderParameters(), Resource->GetEffectiveProperties()};
 		for (const auto& Definition : Asset.GetParameterDefinitions())
 		{
 			if (Definition.Type != EMaterialParameterType::Texture) continue;

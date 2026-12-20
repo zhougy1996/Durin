@@ -127,18 +127,13 @@ namespace Durin::RendererPrivate
 		, Key{GetPersistentPipelineStateId(std::move(State)), {InShaders.FactoryKey, InShaders.LayoutKey,
 			InShaders.VertexFactoryPass, Pass}}
 	{}
-	static auto GetMaterialBindings(const FMaterialRenderProxy* Proxy, const FRHIResource* Uniform) -> std::array<uint64, 2>
-	{
-		return {reinterpret_cast<uint64>(Proxy),
-			Uniform ? reinterpret_cast<uint64>(Uniform) : Proxy ? Proxy->GetUniformExpressionCache().Representation.GetRecordId() : 0};
-	}
 	auto FCachedMeshDrawCommandStorage::MakeKey(const FPreparedStaticMeshDraw& Draw, const FPreparedStaticMeshPrimitive& Primitive,
 		const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform) -> FKey
 	{
 		const auto& Description = *Draw.Command;
 		FKey Key;
 		Key.Mesh = {Primitive.StaticMeshes, Draw.StaticMeshIndex};
-		Key.Bindings = GetMaterialBindings(Description.MaterialRenderProxy.GetReference(), MaterialUniform);
+		Key.Bindings = {reinterpret_cast<uint64>(Description.MaterialRenderProxy.GetReference()), reinterpret_cast<uint64>(MaterialUniform)};
 		Key.Pipeline = Pipeline.GetDrawKey();
 		return Key;
 	}

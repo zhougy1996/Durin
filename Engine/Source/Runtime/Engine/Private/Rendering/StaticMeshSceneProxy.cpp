@@ -55,7 +55,6 @@ namespace Durin
 		const auto* Requested = Key;
 		if (!Requested)
 		{
-			RecordMaterialFallbackReason(EMaterialFallbackReason::MissingProxy);
 			Requested = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel());
 			require(Requested);
 		}

@@ -54,10 +54,9 @@ namespace Durin
 		FMaterialRenderRepresentation Representation;
 		auto operator<=>(const FMaterialUniformSortKey& Other) const -> std::strong_ordering
 		{
-			if (Representation.GetRecordId() == Other.Representation.GetRecordId())
-				return std::strong_ordering::equal;
 			const auto Left = Representation.GetUniformPayload();
 			const auto Right = Other.Representation.GetUniformPayload();
+			if (Left.data() == Right.data()) return std::strong_ordering::equal;
 			return std::lexicographical_compare_three_way(Left.begin(), Left.end(), Right.begin(), Right.end());
 		}
 		auto operator==(const FMaterialUniformSortKey& Other) const -> bool

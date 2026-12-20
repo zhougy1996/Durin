@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-20
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -121,9 +121,9 @@ working copy; they reach the source and its scene dependents only through Apply.
 
 The Diagnostics panel includes a Statistics section derived from Engine snapshots.
 It labels the accepted program as current or last-known-good, shows exact IR,
-layout, resource, shader-code, dependency, and phase-timing facts, reports
-loaded authored-family variant counts, and presents process aggregate compilation
-and proxy work. Refreshing the panel is read-only. **Measure source size**
+layout, resource, shader-code, dependency, and phase-timing facts, and reports
+variant counts and pending or failed owners in the loaded material family.
+Refreshing the panel is read-only. **Measure source size**
 generates whole-material Slang on request from the accepted authored program.
 Inspection creates no ShaderBuild jobs. The compiler projects individual stages
 from the same analyzed MIR as described in

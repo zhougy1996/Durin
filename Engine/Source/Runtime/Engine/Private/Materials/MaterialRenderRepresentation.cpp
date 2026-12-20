@@ -14,7 +14,6 @@ namespace Durin
 		std::shared_ptr<const FMaterialRenderLayout> Layout;
 		FByteBuffer UniformPayload;
 		std::vector<FMaterialRenderTexture> Resources;
-		uint64 RecordId = 0;
 		auto Write(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool;
 	};
 
@@ -58,7 +57,6 @@ namespace Durin
 
 	FMaterialRenderRepresentation::FMaterialRenderRepresentation()
 	{
-		// Record zero denotes an unevaluated cache or failed validation, never a publication.
 		static const auto Empty = std::make_shared<const FStorage>(FStorage{
 			std::make_shared<const FMaterialRenderLayout>(MakeErrorMaterialRenderLayout()),
 			FByteBuffer(MaterialUniformHeaderBytes, std::byte{0})});
@@ -91,9 +89,6 @@ namespace Durin
 				return false;
 			}
 		}
-		static std::atomic<uint64> NextRecordId{1};
-		Data->RecordId = NextRecordId.fetch_add(1, std::memory_order_relaxed);
-		check(Data->RecordId != 0);
 		Out.Storage = std::move(Data);
 		return true;
 	}
@@ -116,6 +111,10 @@ namespace Durin
 		return Storage->Resources;
 	}
 
-	auto FMaterialRenderRepresentation::GetRecordId() const -> uint64
-	{ return Storage->RecordId; }
+	auto FMaterialRenderRepresentation::operator==(const FMaterialRenderRepresentation& Other) const -> bool
+	{
+		return Storage == Other.Storage || (GetLayout().Identity == Other.GetLayout().Identity
+			&& Storage->UniformPayload == Other.Storage->UniformPayload
+			&& Storage->Resources == Other.Storage->Resources);
+	}
 }

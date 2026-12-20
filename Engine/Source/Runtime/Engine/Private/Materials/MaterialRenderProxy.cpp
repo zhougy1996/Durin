@@ -66,26 +66,6 @@ namespace Durin
 		}
 	}
 
-	namespace
-	{
-
-		struct FMaterialRenderProxyAtomicCounters
-		{
-			std::atomic<uint64> PublicationCount = 0;
-			std::atomic<uint64> ResolutionCacheMissCount = 0;
-		};
-
-		FMaterialRenderProxyAtomicCounters GMaterialRenderProxyCounters;
-	}
-
-	auto GetMaterialRenderProxyCounters() -> FMaterialRenderProxyCounters
-	{
-		return {
-			.PublicationCount = GMaterialRenderProxyCounters.PublicationCount.load(),
-			.ResolutionCacheMissCount = GMaterialRenderProxyCounters.ResolutionCacheMissCount.load(),
-		};
-	}
-
 	auto FMaterialRenderProxyBindingUpdate::ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool
 	{
 		CheckRenderingThread();
@@ -192,7 +172,6 @@ namespace Durin
 		for (auto& [Proxy, Material, Parameters] : Items)
 		{
 			if (Proxy->bOwnerReleased) continue;
-			Proxy->RecordUpdate_RenderThread();
 			const auto Collect = [&](bool RetireDraws) {
 				for (const auto& [Scene, References] : Proxy->SceneReferences)
 				{
@@ -237,11 +216,6 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialRenderProxy::RecordUpdate_RenderThread() -> void
-	{
-		CheckRenderingThread();
-		GMaterialRenderProxyCounters.PublicationCount.fetch_add(1);
-	}
 	auto FMaterialRenderProxy::InvalidateStaticDrawLists_RenderThread() -> void
 	{
 		FMaterialRenderProxy* Material = this;
@@ -288,7 +262,7 @@ namespace Durin
 		}
 		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable {
 			if (Proxy.bOwnerReleased) return;
-			Proxy.RecordUpdate_RenderThread();
+			CheckRenderingThread();
 			Proxy.ReplaceParameters(std::move(Parameters), [&](bool RetireDraws) {
 				Proxy.NotifyScenes_RenderThread(RetireDraws);
 			});
@@ -305,7 +279,7 @@ namespace Durin
 	auto FMaterialRenderProxy::UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void
 	{
 		if (bOwnerReleased) return;
-		RecordUpdate_RenderThread();
+		CheckRenderingThread();
 		const auto* Map = GetShaderMap_RenderThread();
 		if (!Map || FieldIndex >= Map->GetUniformExpressionSet().Layout.Fields.size())
 		{
@@ -339,7 +313,6 @@ namespace Durin
 	{
 		QueueMaterialUpdate(*this, [](auto& Proxy) {
 			if (Proxy.bOwnerReleased) return;
-			Proxy.RecordUpdate_RenderThread();
 			Proxy.InvalidateUniformExpressionCache_RenderThread();
 		});
 	}
@@ -408,19 +381,13 @@ namespace Durin
 	{
 		if (!Map) return false;
 		if (UniformExpressionCache.IsEvaluatedFor(Map->GetUniformExpressionSet().Layout)) return true;
-		GMaterialRenderProxyCounters.ResolutionCacheMissCount.fetch_add(1);
-		const bool Built = FUniformExpressionSet::Evaluate(
-			{Map, &Map->GetUniformExpressionSet()},
-			ParameterValues, UniformExpressionCache.Representation);
-		if (!Built)
-		{
-			RecordMaterialFallbackReason(EMaterialFallbackReason::MaterialDataInvalid);
-		}
+		if (!FUniformExpressionSet::Evaluate({Map, &Map->GetUniformExpressionSet()},
+			ParameterValues, UniformExpressionCache.Representation)) return false;
 		// CPU-only evaluation (e.g. mesh classification) needs no device teardown.
-		if (Built && !IsInitialized() && std::ranges::any_of(UniformExpressionCache.Representation.GetResources(),
+		if (!IsInitialized() && std::ranges::any_of(UniformExpressionCache.Representation.GetResources(),
 			[](const auto& Binding) { return Binding.Reference || Binding.Sampler; }))
 			const_cast<FMaterialRenderProxy*>(this)->InitResource(FRHICommandListImmediate::Get());
-		return Built;
+		return true;
 	}
 
 	void FMaterialRenderProxy::ReleaseOwner()

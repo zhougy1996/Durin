@@ -1,6 +1,5 @@
 #include "MaterialEditorUI.h"
 #include "Materials/MaterialProgramCompiler.h"
-#include "Materials/MaterialRenderProxy.h"
 
 #include "Asset/Load.h"
 #include "DObject/Class.h"
@@ -134,11 +133,6 @@ namespace Durin::MaterialEditor
 			ImGui::TextDisabled("Current loaded snapshot; pending %llu, failed %llu",
 				static_cast<unsigned long long>(Family.PendingOwnerCount),
 				static_cast<unsigned long long>(Family.FailedOwnerCount));
-			const FMaterialRenderProxyCounters Proxies =
-				GetMaterialRenderProxyCounters();
-			ImGui::Text("Process proxy work: %llu publications, %llu resolves",
-				static_cast<unsigned long long>(Proxies.PublicationCount),
-				static_cast<unsigned long long>(Proxies.ResolutionCacheMissCount));
 		}
 		if (Source)
 		{

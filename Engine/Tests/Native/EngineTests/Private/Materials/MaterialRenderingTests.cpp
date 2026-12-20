@@ -299,8 +299,6 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	AddDebugMaterialSlot(Mesh, "Second");
 	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("FallbackMeshComponent");
-	constexpr auto Reason = Durin::EMaterialFallbackReason::UnassignedDefault;
-	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 	Component->SetStaticMesh(Mesh);
 	Component->RegisterComponent();
 
@@ -312,11 +310,9 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 		const auto Binding = GetMaterialBinding(Default);
 		EXPECT_EQ(Binding.Textures[0], nullptr);
 		ExpectColorNear(Binding.BaseColor, Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
-		EXPECT_NE(Default.GetRecordId(), 0u);
 		EXPECT_NE(Snapshot.MaterialProxies[SlotIndex], nullptr);
 	}
 	EXPECT_EQ(Snapshot.MaterialProxies[0], Snapshot.MaterialProxies[1]);
-	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 2u);
 
 	Component->UnregisterComponent();
 	Durin::MarkAsGarbage(Component);

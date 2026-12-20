@@ -44,7 +44,6 @@ namespace Durin
 			if (auto* Parent = Owner->GetParent()) Self(Self, Parent);
 			if (Notify)
 				if (auto* Instance = Cast<DMaterialInstance>(Owner)) Instance->RefreshParameterBindings(ParentChanged);
-			if (!++Owner->RenderChangeCount) ++Owner->RenderChangeCount;
 			Owner->CollectMaterialResources(*this);
 		};
 		for (auto* Root : Roots) Publish(Publish, Root);

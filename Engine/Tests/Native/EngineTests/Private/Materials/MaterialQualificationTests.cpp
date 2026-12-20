@@ -501,14 +501,8 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			Instances.push_back(Instance);
 		}
 		FlushRenderingCommands();
-		const auto CountChanges = [&] {
-			uint64 Total = 0;
-			for (const auto* Instance : Instances) Total += Instance->GetRenderChangeCount();
-			return Total;
-		};
 		for (const uint32 ParameterCount : {1u, 4u, 16u})
 		{
-			const auto BeforeIndividual = CountChanges();
 			Testing::FQualificationAllocationSampler IndividualAllocationSampler;
 			const auto Individual = Measure([&](uint32 Sample) {
 				const float Seed = (Sample & 1) ? 0.21f : 0.41f;
@@ -519,11 +513,7 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			});
 			FlushRenderingCommands();
 			const auto IndividualAllocation = IndividualAllocationSampler.Finish();
-			const auto IndividualCommits = CountChanges() - BeforeIndividual;
-			EXPECT_EQ(IndividualCommits,
-				static_cast<uint64>(InstanceCount) * ParameterCount * 4);
 
-			const auto BeforeBatch = CountChanges();
 			Testing::FQualificationAllocationSampler BatchAllocationSampler;
 			const auto Batched = Measure([&](uint32 Sample) {
 				const float Seed = (Sample & 1) ? 0.61f : 0.81f;
@@ -538,9 +528,6 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			});
 			FlushRenderingCommands();
 			const auto BatchAllocation = BatchAllocationSampler.Finish();
-			const auto BatchCommits = CountChanges() - BeforeBatch;
-			EXPECT_EQ(BatchCommits,
-				static_cast<uint64>(InstanceCount) * 4);
 			const float FinalSeed = 0.61f;
 			std::vector<FMaterialDynamicParameterUpdate> NoOpUpdates;
 			for (uint32 Parameter = 0; Parameter < ParameterCount; ++Parameter)
@@ -570,8 +557,6 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 				<< " noop_p95_us=" << NoOp.second
 				<< " rejected_median_us=" << Rejected.first
 				<< " rejected_p95_us=" << Rejected.second
-				<< " individual_commits=" << IndividualCommits
-				<< " batch_commits=" << BatchCommits
 				<< " individual_peak_allocation_increase="
 				<< IndividualAllocation.GetPeakIncrease()
 				<< " batch_peak_allocation_increase="

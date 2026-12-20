@@ -12,8 +12,7 @@ namespace Durin
 		CheckRenderingThread();
 		require(!Commands.IsInsideRenderPass());
 		const auto& Material = Representation;
-		require(Map && Material.GetRecordId());
-		require(Map->GetUniformExpressionSet().Layout.Identity == Material.GetLayout().Identity);
+		require(Map && IsEvaluatedFor(Map->GetUniformExpressionSet().Layout));
 		// Every accepted layout uses a prefix of the same texture/sampler pairs.
 		static const auto Members = [] {
 			std::array<FRHIUniformBufferResource, 2 * MaterialRenderMaxResourceCount> Pairs{};

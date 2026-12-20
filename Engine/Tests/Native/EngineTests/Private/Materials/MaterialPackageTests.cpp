@@ -145,7 +145,6 @@ static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
 
 	const auto InstanceRevision = Instance->GetMaterialContentRevision();
 	const auto LeafRevision = Leaf->GetMaterialContentRevision();
-	const auto RenderChanges = Instance->GetRenderChangeCount();
 	if (bReflectedEdit)
 	{
 		Records.clear();
@@ -159,7 +158,6 @@ static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_EQ(Instance->GetMaterialContentRevision(), InstanceRevision);
 	EXPECT_EQ(Leaf->GetMaterialContentRevision(), LeafRevision);
-	EXPECT_EQ(Instance->GetRenderChangeCount(), RenderChanges);
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentMap);
 	EXPECT_EQ(Leaf->GetGameThreadShaderMap(), ParentMap);
 }
@@ -314,11 +312,9 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	EXPECT_NE(std::ranges::find(InstanceData->Dependencies, BasePath), InstanceData->Dependencies.end());
 	EXPECT_NE(std::ranges::find(InstanceData->Dependencies, TexturePath), InstanceData->Dependencies.end());
 	ASSERT_FALSE(Instance->GetPackage()->IsDirty());
-	const uint64 SavedVersion = Instance->GetRenderChangeCount();
 	EXPECT_FALSE(Instance->SetScalarParameterValue(Durin::FName("UnknownParameter"), 0.2f));
 	EXPECT_FALSE(Instance->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Durin::FVector3(0.2)));
 	EXPECT_FALSE(Instance->GetPackage()->IsDirty());
-	EXPECT_EQ(Instance->GetRenderChangeCount(), SavedVersion);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BasePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TexturePath));

@@ -859,6 +859,15 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	FByteBuffer WarmPixels;
 	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(*Context), WarmPixels, Error)) << Error;
 	EXPECT_EQ(WarmPixels, ColdPixels);
+	// A uniform edit can invalidate captured pixels without replacing the compiled program.
+	const auto Program = Material->GetGameThreadShaderMap();
+	const auto Color = AssetForge::Builtins::MaterialParameters::BaseColorName();
+	ASSERT_TRUE(Material->SetVectorParameterValue(Color, FVector3(0.01, 1, 0.01)));
+	ASSERT_EQ(Material->GetGameThreadShaderMap(), Program);
+	EXPECT_FALSE(FThumbnailManagerTestAccess::Validate(*Context));
+	ASSERT_TRUE(Material->SetVectorParameterValue(Color, FVector3(1, 0.01, 0.01)));
+	ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(*Context));
+
 	auto Properties = Material->GetStaticProperties();
 	Properties.bTwoSided = !Properties.bTwoSided;
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));

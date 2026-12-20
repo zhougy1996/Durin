@@ -37,16 +37,6 @@ namespace Durin
 		std::variant<FSlot, std::vector<FMaterialRenderProxyRef>> Binding;
 	};
 
-	// Reports proxy-owned publication and render-thread resolution work.
-	struct FMaterialRenderProxyCounters
-	{
-		uint64 PublicationCount = 0;
-		uint64 ResolutionCacheMissCount = 0;
-	};
-
-	ENGINE_API auto GetMaterialRenderProxyCounters()
-		-> FMaterialRenderProxyCounters;
-
 	// Owns render-thread material state behind one stable counted identity.
 	class FMaterialRenderProxy final : public FRenderResource
 	{
@@ -111,7 +101,6 @@ namespace Durin
 		std::shared_ptr<const FMaterial> MaterialResource;
 		auto GetShaderMap_RenderThread() const -> const FMaterialShaderMap*;
 		FMaterialInstanceParameterSet ParameterValues;
-		auto RecordUpdate_RenderThread() -> void;
 		auto InvalidateStaticDrawLists_RenderThread() -> void;
 		void NotifyScenes_RenderThread(bool RetireDraws);
 		std::unordered_map<FSceneInterface*, uint32> SceneReferences;

@@ -64,8 +64,8 @@ remove a stored override that has since become orphaned.
 
 `ApplyDynamicParameterUpdates` validates every Set/Clear record before
 publishing. Duplicate selectors or invalid values reject the batch. A changed
-batch publishes and notifies once, and a no-op leaves the render revision
-unchanged. Dynamic edits leave packages clean and reuse the shader map. A
+batch publishes and notifies once, and a no-op sends no notification.
+Dynamic edits leave packages clean and reuse the shader map. A
 counted external texture reference is a transient dynamic value.
 
 ### Mesh component materials
@@ -566,11 +566,11 @@ without reinstalling the program. An invalidated representation carries
 no layout evidence. A compatible refresh keeps the logical Uniform buffer
 and retained commands even when it arrives before the next draw.
 
-CPU readers can retain an evaluated record across an update. Its record ID
-identifies that snapshot for sorting and mesh keys. It does not describe
-payload equality or GPU readiness. The material editor reports process-wide
-publications and evaluation misses. Cache reuse depends on the installed
-layout and evaluated data, independently of diagnostic counts.
+CPU readers can retain an immutable snapshot across an update. Mesh preparation
+compares layout identity, uniform bytes and texture bindings. Sorting compares
+uniform bytes only. Uniform upload requires evaluation against the selected
+shader map's layout. The hit proxy cache includes the program, uniform bytes,
+sampling choices and resolved texture allocations in its key.
 
 Material parameters carry a borrowed [hard pointer](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
 or an external RHI reference. Uniform evaluation reads the current resource

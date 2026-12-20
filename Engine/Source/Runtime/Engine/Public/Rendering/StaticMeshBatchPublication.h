@@ -4,6 +4,7 @@
 
 #include "EngineAPI.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialRenderTypes.h"
 #include "Rendering/MeshGeometryRecord.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
 
@@ -16,7 +17,7 @@ namespace Durin
 		uint32 SegmentIndex = 0;
 		std::shared_ptr<const FMaterial> Material;
 		TRefCountPtr<const FMaterialRenderProxy> MaterialRenderProxy;
-		uint64 ParameterRecord = 0;
+		FMaterialRenderRepresentation Parameters;
 	};
 
 	// Resolve each requested proxy once per capture, including default substitution.

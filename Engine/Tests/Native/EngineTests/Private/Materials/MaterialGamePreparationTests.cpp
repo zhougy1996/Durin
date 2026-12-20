@@ -38,10 +38,8 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	auto* Instance = DMaterialInstanceDynamic::Create(Material);
 	ASSERT_TRUE(Instance);
 	const FMaterialParameterInfo Info{.Name = "Roughness"};
-	const auto Revision = Instance->GetRenderChangeCount();
 	EXPECT_FALSE(Instance->SetParameterValueByInfo(Info, FMaterialParameterValue::MakeScalar(0.5f)));
 	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(Info));
 	const std::array Clear{FMaterialDynamicParameterUpdate::ClearByInfo(Info)};
 	EXPECT_TRUE(Instance->ApplyDynamicParameterUpdates(Clear));
-	EXPECT_EQ(Instance->GetRenderChangeCount(), Revision);
 }
