@@ -4,17 +4,19 @@ Summary: Give Durin objects one identity initialization path, remove redundant c
 
 Last reviewed: 2026-12-20
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-20
 
 ## Current Status
 
-Stages 0 through 3 complete. Stage 4 is next. [Stage 1](#stage-1-results)
+All five stages passed. [Stage 1](#stage-1-results)
 eliminated the six surviving allocations. [Stage 2](#stage-2-results)
 kept the existing hierarchy and separated identity initialization from
 registration without changing class layout, registration timing or slot reuse.
 [Stage 3](#stage-3-results) retained post-construction registration and
 consolidated destruction transitions and storage release.
+[Stage 4](#stage-4-results) confirmed the allocation savings across both
+PIE workloads and verified Editor and Game consumers.
 This work can ship independently of [World and PIE](WorldSceneAndPIELifecycle.md).
 Use PIE for integration and leave scene retirement to its owner.
 
@@ -162,15 +164,15 @@ Requires Stage 2. Default to publication after successful native construction.
 Requires the final registration decision. Follow the [build](../Agents/BuildAndRun.md)
 and [native test](../Agents/Testing.md) workflows and reuse applicable results.
 
-- [ ] Run a full Editor build for the reflected root layout and generated
+- [x] Run a full Editor build for the reflected root layout and generated
   ABI shared by Engine, Sandbox and RoadWeaver. Validate a Game consumer
   for conditional layout and cooked loading. Select additional native
   targets from the Stage 0 caller inventory. A non-test build alone cannot
   exercise constructor failure or slot reuse.
-- [ ] Run the contract tests and repeat matched allocation and PIE workloads.
+- [x] Run the contract tests and repeat matched allocation and PIE workloads.
   Compare baseline, Stage 1 and final results. Report removed code paths,
   remaining exceptions, size, allocations, timing and any regression.
-- [ ] Update [reflection](../Runtime/ObjectSystem/ReflectionSystem.md) and
+- [x] Update [reflection](../Runtime/ObjectSystem/ReflectionSystem.md) and
   [GC](../Runtime/ObjectSystem/GarbageCollection.md#safe-point-and-lifetime-contract)
   documentation for the resulting contracts. Close only after every
   selected path passes and every remaining allocation delta is explained.
@@ -448,5 +450,84 @@ bounded retries, exact readiness counts, export removal and virtual deletion
 after slot recycling. The final test-only addition exercised post-init failure,
 native retry failure and successful reuse in one asset package. The full
 `CoreObjectTests` target passed again. Logs are in `Build/Construction3/tests.log`
-and `Build/Construction3/core.log`. Stage 4 still owns final matched workload
-measurements, the full Editor build and Game validation.
+and `Build/Construction3/core.log`.
+
+## Stage 4 results
+
+On `fb4a6bba0`, the full `Win64-Debug-DurinEditor` build passed for Engine,
+Sandbox and RoadWeaver. All five `Win64-Debug-DurinGame` targets passed
+(`CoreObjectTests`, `AssetRuntimeLifecycleTests`, `CookedMeshLoadingTests`,
+`SandboxGameplayTests`, `RoadGraphContractTests`), including cold cooked
+loading and shutdown with pending mesh reads. This covers native Game
+consumers. Packaging was outside this gate.
+
+After removing the probes, both fixture translation units rebuilt and all
+15 Editor targets passed together. These were the 11 Stage 3 targets plus
+`RoadEditorIntegrationTests`, `RoadSceneIntegrationTests`, `EditorPropertyTests`
+and `CorePropertyValueSnapshotTests`. Neither binary retained a probe test.
+The [Stage 3 contracts](#stage-3-results) in the reflection and GC guides
+still apply. No additional runtime changes were needed.
+
+### Allocation comparison
+
+Used the [Stage 0 protocol](#stage-0-baseline) with identical probes except
+for output paths, unchanged World and renderer sources, and the same MSVC
+Debug CRT. Used the original Stage 0 `summary.txt` for mounted PIE and the
+first Stage 1 run due to the [evidence correction](#stage-1-results).
+
+| Measurement | Stage 0 | Stage 1 | Final |
+| --- | ---: | ---: | ---: |
+| Fresh construction allocations / bytes, 1,000 | 14,150 / 746,720 | 8,150 / 514,720 | 8,150 / 514,720 |
+| Vector construction allocations / bytes, 1,000 | 16,170 / 852,510 | 10,170 / 620,510 | 10,170 / 620,510 |
+| Overwrite after seeding, allocations / bytes, 1,000 | 7,000 / 264,000 | 7,000 / 264,000 | 7,000 / 264,000 |
+| Surviving constructor blocks per 1,000 fresh or vector | 6,000 | 0 | 0 |
+| Median batch growth after GC, 1,000 (bytes) | 232,840 | 840 | 840 |
+| Median batch growth after GC, 10,000 (bytes) | 2,320,840 | 840 | 840 |
+| Median mounted PIE growth per cycle (bytes) | 98,440 | 1,696 | 1,696 |
+| Median partition PIE growth per cycle (bytes) | 105,400 | 1,696 | 1,696 |
+
+The first three rows count allocations under `StaticConstructObject`.
+Stage 1 and final size histograms matched. Each final trace recorded 1,000
+class constructions and no preliminary construction. Removing duplicate
+identity writes and redundant teardown left size/alignment unchanged at
+216/8 for `DObject` and 248/8 for the vector fixture. All 30 timed batches
+returned to 176 slots. Each saved six blocks and 232 bytes per fresh object
+including overwrite seeds. The ten GC logging blocks and occasional 256-byte
+deque increase matched [Stage 1](#stage-1-results).
+
+Mounted PIE peaked at 176 primitives (80 editor + 96 play), partition at 96
+(64 + 32). Both returned from two scenes to one and restored editor counts
+after stop and failed startup. Savings equal 417 and 447 groups of 232 bytes.
+Separate final stack captures for cycles 3 and 4 traced 1,632 bytes to log
+records and 64 to the failed-start error string released before the next
+cycle. Other live replacements offset prior storage. Cycle 3 added 128
+bytes when the log deque map grew to 256 bytes. These are whole-cycle
+heap deltas measured before the error string leaves scope.
+
+### Timing comparison
+
+Milliseconds, five-sample medians. Object pairs give creation / GC.
+PIE rows give start / stop / failed start / GC.
+
+| Workload | Stage 0 | Stage 1 | Final |
+| --- | --- | --- | --- |
+| Fresh 10,000 | 64.106 / 78.069 | 94.228 / 186.494 | 61.306 / 95.456 |
+| Overwrite 10,000 | 79.802 / 92.709 | 138.820 / 186.937 | 111.576 / 108.150 |
+| Vector 10,000 | 90.509 / 109.308 | 120.778 / 213.314 | 86.626 / 139.360 |
+| Mounted PIE | 76.240 / 5.937 / 84.589 / 12.535 | 47.907 / 2.394 / 52.382 / 6.157 | 58.124 / 4.167 / 66.231 / 8.884 |
+| Partition PIE | 64.528 / 3.149 / 74.306 / 7.419 | 47.452 / 1.322 / 49.082 / 4.954 | 63.200 / 2.135 / 74.227 / 7.967 |
+
+The first final run was slower than Stage 0 for 10,000 overwrites and all
+three 10,000-object collections. Overwrite creation ranged from 102.831
+to 116.341 ms versus 71.317 to 98.179 ms at baseline. A separate final
+process reproduced all allocation deltas but reversed the timing difference.
+Fresh, overwrite and vector medians were 44.138 / 65.363, 67.079 / 69.416
+and 51.689 / 73.803 ms respectively. Overwrite creation ranged from 61.511
+to 70.915 ms. These Debug runs establish no stable timing trend.
+
+Local ignored `Build/Construction4/` contains `editor.log`, `game.log`,
+`tests.log`, the probes, CSVs and traces. Run `Construction4/verify.py`
+and `Construction4/compare.py` from `Build/` with the historical captures.
+`comparison.csv` reports median/min/max for both batch sizes and PIE.
+`repeat/` holds the independent object run and `diag3/` and `diagnostic/`
+hold the two untimed PIE stack captures.
