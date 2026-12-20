@@ -7,22 +7,11 @@
 #include "MaterialParameterValidation.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"
-#include "CoreGlobals.h"
-#include "Threading/RunnableThread.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialRenderTypes.h"
 
 namespace Durin
 {
-	auto FMaterialParameterValue::ResolveTextureReference() -> void
-	{
-		if (GetType() != EMaterialParameterType::Texture) return;
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		auto& Texture = GetTexture();
-		if (Texture.Texture) Texture.TextureReference = Texture.Texture->GetTextureReferenceRHI();
-		Texture.Texture = nullptr;
-	}
-
 	auto FMaterialParameterValue::GetPayloadBytes() const -> uint64
 	{
 		switch (GetType()) {
@@ -30,7 +19,7 @@ namespace Durin
 		case EMaterialParameterType::Vector2: return sizeof(FVector2);
 		case EMaterialParameterType::Vector: return sizeof(FVector3);
 		case EMaterialParameterType::Vector4: return sizeof(FVector4);
-		case EMaterialParameterType::Texture: return sizeof(FRHITextureReferenceRef) + sizeof(FMaterialSamplerState) + sizeof(EMaterialTextureFallback) + sizeof(EMaterialTextureDimension);
+		case EMaterialParameterType::Texture: return sizeof(FMaterialTextureValue::Texture) + sizeof(FRHITextureReferenceRef) + sizeof(FMaterialSamplerState) + sizeof(EMaterialTextureFallback) + sizeof(EMaterialTextureDimension);
 		}
 		return 0;
 	}
@@ -50,11 +39,6 @@ namespace Durin
 		if (It == Fields.end() || It->FieldIndex != FieldIndex) return false;
 		OutValue = It->Value;
 		return true;
-	}
-
-	auto FMaterialInstanceParameterSet::ResolveTextureReferences() -> void
-	{
-		for (auto& Field : Fields) Field.Value.ResolveTextureReference();
 	}
 
 	auto FMaterialInstanceParameterSet::GetPayloadBytes() const -> uint64

@@ -634,17 +634,22 @@ namespace Durin
 	{
 		CheckMaterialQueryThread();
 		OutTextures.clear();
-		const auto Program = GetGameThreadShaderMap();
-		if (!Program) return;
-		for (uint32 Index = 0; Index < Program->GetUniformExpressionSet().ActiveParameters.size(); ++Index)
-		{
-			if (Program->GetUniformExpressionSet().ActiveParameters[Index].Type != EMaterialParameterType::Texture) continue;
-			FResolvedMaterialParameter Resolved;
-			const auto* Name = Program->GetUniformExpressionSet().ActiveParameters[Index].Id.GetName();
-			if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
-			auto* Texture = Resolved.Value.GetTexture().Texture.Get();
-			if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
-		}
+		const auto Gather = [&](const FMaterialShaderMap* Program) {
+			if (!Program) return;
+			for (uint32 Index = 0; Index < Program->GetUniformExpressionSet().ActiveParameters.size(); ++Index)
+			{
+				if (Program->GetUniformExpressionSet().ActiveParameters[Index].Type != EMaterialParameterType::Texture) continue;
+				FResolvedMaterialParameter Resolved;
+				const auto* Name = Program->GetUniformExpressionSet().ActiveParameters[Index].Id.GetName();
+				if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
+				auto* Texture = Resolved.Value.GetTexture().Texture.Get();
+				if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
+			}
+		};
+		Gather(GetGameThreadShaderMap().get());
+		for (const auto& [Key, Entry] : ConfiguredRenderProxies)
+			if (Entry.bInitialized && Key.Backend == GetRenderingConfiguration().Backend)
+				if (const auto Resource = FindMaterialResource(Key)) Gather(Resource->ShaderMap.get());
 	}
 
 	auto DMaterialInterface::IsDependent(const DMaterialInterface* TestDependency) const -> bool
@@ -768,9 +773,7 @@ namespace Durin
 	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet
 	{
 		if (!Resource.ShaderMap) return {};
-		auto Values = FMaterialRenderProxy::EvaluateParameters_GameThread(*this, *Resource.ShaderMap).value_or(FMaterialInstanceParameterSet{});
-		Values.ResolveTextureReferences();
-		return Values;
+		return FMaterialRenderProxy::EvaluateParameters_GameThread(*this, *Resource.ShaderMap).value_or(FMaterialInstanceParameterSet{});
 	}
 
 	auto DMaterialInterface::PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) -> void
@@ -783,10 +786,21 @@ namespace Durin
 		SubmitMaterialRenderProxyState(NeedsInitialization ? EMaterialRenderDirtyFlags::AllRenderState : Flags, ChangedParameters);
 	}
 
+	auto DMaterialInterface::RecacheUniformExpressions() const -> void
+	{
+		CheckMaterialQueryThread();
+		if (!bAcceptingMaterialProxyPublications || !IsRenderingThreadRunning()) return;
+		if (MaterialRenderProxy && !bMaterialProxyPublicationDirty)
+			MaterialRenderProxy->InvalidateUniformExpressionCache_GameThread();
+		for (const auto& [Key, Entry] : ConfiguredRenderProxies)
+			if (Entry.bInitialized && Key.Backend == GetRenderingConfiguration().Backend)
+				Entry.Proxy->InvalidateUniformExpressionCache_GameThread();
+	}
+
 	auto DMaterialInterface::RefreshReloadedAssetBindings() -> void
 	{
 		Private::RefreshMaterialDependency(*this);
-		PublishMaterialRenderProxyState();
+		PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::DynamicParameters);
 		ParameterChanges.Broadcast();
 	}
 

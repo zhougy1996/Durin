@@ -10,6 +10,7 @@ namespace Durin
 {
 	class DMaterialInterface;
 	class DPrimitiveComponent;
+	class DTexture;
 	class DStaticMesh;
 	class DStaticMeshComponent;
 	class FMaterialUpdateContext;
@@ -53,6 +54,7 @@ namespace Durin
 		FObjectCacheContext(const FObjectCacheContext&) = delete;
 		auto operator=(const FObjectCacheContext&) -> FObjectCacheContext& = delete;
 		// Includes unregistered components. Render consumers filter registration separately.
+		ENGINE_API auto GetMaterialsAffectedByTexture(const DTexture* Texture) -> TObjectCacheIterator<DMaterialInterface>;
 		ENGINE_API auto GetStaticMeshComponents(const DStaticMesh* Mesh)
 			-> TObjectCacheIterator<DStaticMeshComponent>;
 		// Registered primitives with a proxy or a PSO request using the material or a descendant.

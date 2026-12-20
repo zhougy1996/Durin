@@ -511,14 +511,22 @@ wrong dimension uses the declared fallback for the field's texture type.
 A reference still pointing to the device default also selects the typed
 material default. Resident 2D and cube fields both retain the stable
 texture reference. Recording resolves the current allocation once per
-binding. A compatible allocation replacement requires no Uniform update
-or material proxy scan. During an admitted first asynchronous load,
-the reference already points to a shared, dimension-compatible texture.
-Completing the upload changes the target for subsequent recordings. The
-sampler description still comes from the material field. Surface materials
-and texture resources reuse the same RenderCore sampler for identical
-descriptions. Uniform data and cached draw commands remain valid. A field evaluated before load admission or without
-a compatible reference still needs reevaluation if it bound a concrete default.
+binding. On texture publication the game thread uses a [scoped lookup](MaterialQueries.md)
+to deduplicate affected interfaces. Each initialized proxy invalidates its
+Uniform cache after resource initialization. Changing the asset itself,
+including package reload, also refreshes parameter bindings.
+
+Material parameters keep the reflected texture handle or an external RHI
+reference. The proxy's copy does not root the asset. During Uniform
+evaluation the render thread resolves the handle under the
+[object slot lock](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
+and reads the asset's render-thread resource and stable RHI reference.
+A detached handle or released resource yields an empty binding for typed
+fallback. Only counted RHI references to the texture and sampler survive
+in the evaluated binding.
+The deferred update waits for recording readers and preserves compatible
+logical buffers and retained draw commands. The material field still
+selects the sampler used for drawing.
 
 Explicit release ends use of the allocation. Before drawing again, queue
 a compatible upload or change the material parameter to select another

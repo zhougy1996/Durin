@@ -8,6 +8,7 @@
 #include "DObject/ObjectPtr.h"
 #include "RHIFwd.h"
 #include "RenderingThread.h"
+#include "RenderResource.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Asset/AssetImportData.h"
 #include "Texture/TextureSource.h"
@@ -19,8 +20,6 @@ namespace Durin
 {
 	struct FCookedPlatformData;
 	class FPackageResourceRequest;
-	class FTextureResource;
-	class FTextureReference;
 	class DTexture;
 	namespace TexturePrivate
 	{
@@ -64,6 +63,8 @@ namespace Durin
 		// Reentrant same-owner submissions are completed before return; GPU initialization remains asynchronous.
 		ENGINE_API auto BlockOnAnyAsyncBuild() -> void;
 		ENGINE_API auto BeginDestroy() -> void override;
+		ENGINE_API auto IsReadyForFinishDestroy() -> bool override;
+		ENGINE_API auto FinishDestroy() -> void override;
 
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void override;
@@ -98,7 +99,7 @@ namespace Durin
 		ENGINE_API auto UpdateResource() -> void;
 		// Releases GPU resources while retaining CPU data, cache work and the reusable reference.
 		ENGINE_API auto ReleaseResource() -> void;
-		// Borrowed on GameThread until replacement or release. Check IsProxy() for real content.
+		// Borrowed on the calling thread until its next replacement or release. Check IsProxy() for real content.
 		ENGINE_API auto GetResource() -> FTextureResource*;
 		ENGINE_API auto GetResource() const -> const FTextureResource*;
 
@@ -145,15 +146,17 @@ namespace Durin
 		virtual auto LoadCookedPlatformData(bool bAsync) -> void = 0;
 
 	private:
-
-
+		friend class FTextureCompilingManager;
+		void UpdateResourceInternal();
+		static void RefreshMaterialSamplers(std::span<const FWeakObjectPtr> Textures);
 		void InitTextureReference();
-		auto ReleaseRenderResources() -> void;
+		void BeginFinalReleaseResource();
 		friend struct FTextureCookTestAccess;
 
-		// The asset owns its render representation and the stable identity used by consumers.
-		std::unique_ptr<FTextureReference> TextureReference;
+		FTextureReference TextureReference;
+		bool bTextureReferenceInitialized = false;
 		std::unique_ptr<FTextureResource> RenderResource;
+		FTextureResource* RenderThreadResource = nullptr;
 		FRenderCommandFence ResourceFence;
 		mutable FRenderCommandFence TextureReferenceFence;
 

@@ -157,9 +157,9 @@ Both warm DDC reads and cold builds return from authored Texture2D/TextureCube
 `IsAsyncCacheComplete()` before inspecting platform data. Cook and reload use
 `FinishCachePlatformData()` explicitly.
 
-For asynchronous cooked loads, the Game thread publishes the result after
-the range read and decode task completes. Without a Game queue, the owner
-calls `FinishCachePlatformData()` to publish it. The asset runtime tracks
+A cooked request publishes its own decoded result on the Game thread.
+An explicit `FinishCachePlatformData()` uses the same callback and also
+works without a Game queue. The asset runtime tracks
 the last task in each chain even if the texture drops the request during
 destruction or invalidation. Shutdown detaches pending publications, cancels
 the reads and waits for those chains before retiring packages. It leaves
@@ -412,9 +412,12 @@ texel filtering at the nearest mip. Trilinear and Default use linear
 filtering across mips. Texture2D supports wrap, mirror and clamp on X and
 Y and wraps Z. The resource snapshots these settings at construction.
 During a rebuild the previous resource retains its sampler until replacement.
+Successful 2D and cube resource publication triggers the normal
+[material Uniform update](../../Rendering/Materials/MaterialSystem.md).
+A failed or canceled build leaves the last published inputs intact.
 
 Authored compilation and cooked decoding use the same resource path.
-Rebuilds keep an existing allocation visible. On success, `UpdateResource()`
+Rebuilds keep an existing allocation visible. A successful first upload
 replaces the proxy with an ordinary resource. Both use the same initialization
 command, reference publication, resource fence, release and deferred deletion.
 Real resources consume immutable upload inputs and release their shared CPU
@@ -436,9 +439,11 @@ The resource fence confirms that initialization and publication have been ordere
 not that GPU execution has finished. Later device/replay failures are not
 recoverable per-texture update results.
 
-`GetResource()` borrows the current render representation on GameThread;
-it includes the proxy while a first load is pending and returns null after
-release or when no resource was created. A completed fence can describe a
+`GetResource()` borrows the current resource on the calling thread.
+GameThread sees the new resource as soon as the upload is queued.
+RenderThread switches its pointer in command order, so an earlier command
+can still read the previous resource. Each side returns null after its
+release and sees the proxy during first load. A completed fence can describe a
 proxy. Thumbnail capture, texture inspection, material graph previews and
 package reload check `IsProxy()` before accepting the real asset contents.
 `HasPendingRenderResourceInitialization()` checks only that resource's initialization
@@ -467,19 +472,20 @@ requiring a GPU resource; no wait pumps unrelated GameThread callbacks.
 `BeginDestroy()` closes admission and cancels CPU preparation. All build/cache
 entry points reject closed textures, including teardown
 begun by a completion callback during request retirement. Completion queries do
-not report success from retained CPU data after teardown. Existing generic
-deferred cleanup owns each resource through its queued initialization, release
-and deletion, followed by retirement of the stable reference. No render command
-captures the texture UObject, and destruction never joins GPU initialization.
-Initialized owners must retire before RenderCore closes cleanup admission.
+not report success from retained CPU data after teardown. Each release command owns the previous
+resource through render-thread deletion. The asset embeds its texture
+reference. Final release orders reference teardown after resource release
+and starts a render fence. `IsReadyForFinishDestroy()` defers physical
+deletion until that fence completes. Incremental GC can move on to other
+objects. Full purge can wait for the render thread.
 Cancellation routing accepts objects already marked for destruction, since the
 object lifecycle sets `BeginDestroyed` before invoking the override. The compiler
 uses the object's serial key to retire work even after its weak reference expires.
 
-Material and scene bindings retain counted copies of the stable reference and
-observe replacements without reacquiring the asset. Delayed release resets that
-target only when it still matches the released allocation, so retiring an old
-resource cannot unbind its replacement. Release restores the device black 2D target.
+Evaluated material bindings and scene bindings retain counted RHI references.
+The asset queues release before publishing its replacement, including when
+two proxies share a default allocation. Release resets the reference to the
+device black 2D target.
 Queue a compatible replacement before another draw uses the reference, or
 rebind the consumer. Explicit release alone does not select a material default.
 Native upload allocation failure terminates without a GPU retry.

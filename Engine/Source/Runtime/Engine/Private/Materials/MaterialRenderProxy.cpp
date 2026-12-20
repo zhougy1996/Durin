@@ -332,21 +332,19 @@ namespace Durin
 	auto FMaterialRenderProxy::InitParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		Parameters.ResolveTextureReferences();
 		const auto Bytes = Parameters.GetPayloadBytes();
 		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable { Proxy.InitParameters_RenderThread(std::move(Parameters)); }, Bytes);
 	}
 	auto FMaterialRenderProxy::InitParameters_RenderThread(FMaterialInstanceParameterSet Parameters) -> void
 	{
 		RecordUpdate_RenderThread();
-		check(Parameters.IsRenderThreadSet());
 		if (ParameterValues == Parameters) return;
 		const auto* Map = GetShaderMap_RenderThread();
 		const bool bCheckDepth = !SceneReferences.empty() && Map && !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		// Retire the previous texture bindings even if this proxy is never drawn again.
-		ParameterValues = std::move(Parameters);
 		InvalidateUniformExpressionCache_RenderThread(false);
+		ParameterValues = std::move(Parameters);
 		InvalidateOcclusionHistory_RenderThread();
 		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
 		GMaterialRenderProxyCounters.ParameterUpdateCount.fetch_add(1);
@@ -354,15 +352,13 @@ namespace Durin
 	auto FMaterialRenderProxy::UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		auto RenderValue = Value;
-		RenderValue.ResolveTextureReference();
-		const auto Bytes = RenderValue.GetPayloadBytes();
-		QueueMaterialUpdate(*this, [FieldIndex, Value = std::move(RenderValue)](auto& Proxy) mutable { Proxy.UpdateParameter_RenderThread(FieldIndex, std::move(Value)); }, Bytes);
+		QueueMaterialUpdate(*this, [FieldIndex, Value](auto& Proxy) mutable {
+			Proxy.UpdateParameter_RenderThread(FieldIndex, std::move(Value));
+		}, Value.GetPayloadBytes());
 	}
 	auto FMaterialRenderProxy::UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void
 	{
 		RecordUpdate_RenderThread();
-		check(Value.IsRenderThreadValue());
 		const auto* Map = GetShaderMap_RenderThread();
 		if (!Map || FieldIndex >= Map->GetUniformExpressionSet().Layout.Fields.size())
 		{
@@ -375,8 +371,8 @@ namespace Durin
 		const bool bPreserveOcclusion = CanPreserveOcclusionForParameter(FieldIndex, Value);
 		const bool bCheckDepth = !bPreserveOcclusion && !SceneReferences.empty() && Map && !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
-		ParameterValues.SetParameter(FieldIndex, Value);
 		InvalidateUniformExpressionCache_RenderThread(false);
+		ParameterValues.SetParameter(FieldIndex, Value);
 		if (!bPreserveOcclusion) InvalidateOcclusionHistory_RenderThread();
 		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
 		GMaterialRenderProxyCounters.ParameterUpdateCount.fetch_add(1);
@@ -387,9 +383,9 @@ namespace Durin
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_RenderThread(bool RecreateUniformBuffer) -> void
 	{
 		CheckRenderingThread();
+		FRDGBuilder::WaitForAsyncExecuteTask();
 		if (RecreateUniformBuffer)
 		{
-			FRDGBuilder::WaitForAsyncExecuteTask();
 			InvalidateStaticDrawLists_RenderThread();
 			UniformExpressionCache.ReleaseRHI();
 		}

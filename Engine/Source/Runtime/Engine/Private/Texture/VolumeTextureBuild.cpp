@@ -83,7 +83,6 @@ namespace Durin
 			{
 				return [Data = TexturePrivate::AssembleVolumeTextureSharedOutput(Layout)](DTexture& Texture) mutable {
 					Cast<DVolumeTexture>(&Texture)->SetPlatformData(std::move(Data));
-					Texture.UpdateResource();
 				};
 			}
 #endif

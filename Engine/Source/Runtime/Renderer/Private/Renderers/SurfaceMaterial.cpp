@@ -42,7 +42,7 @@ namespace Durin::RendererPrivate
 		{
 			if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;
 			const auto Index = Field.CompactIndex;
-			const auto& Reference = Textures[Index];
+			const auto& Reference = Textures[Index].Reference;
 			const bool Cube = Field.Type == EMaterialRenderValueType::TextureCube;
 			const auto Dimension = Cube ? ETextureDimension::TextureCube : ETextureDimension::Texture2D;
 			auto* Actual = Reference ? Reference->GetReferencedTexture_RenderThread() : nullptr;

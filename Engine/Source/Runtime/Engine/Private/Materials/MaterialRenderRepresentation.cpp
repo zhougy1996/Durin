@@ -1,5 +1,9 @@
 #include "Materials/MaterialRenderTypes.h"
 #include "RHITextureReference.h"
+#include "RenderResource.h"
+#include "Texture/Texture.h"
+#include "DObject/DObjectArray.h"
+#include "Threading/RunnableThread.h"
 #include "Hash/XxHash.h"
 
 namespace Durin
@@ -8,7 +12,7 @@ namespace Durin
 	{
 		std::shared_ptr<const FMaterialRenderLayout> Layout;
 		FByteBuffer UniformPayload;
-		std::vector<FRHITextureReferenceRef> Resources;
+		std::vector<FMaterialRenderTexture> Resources;
 		std::vector<FMaterialSamplerState> Samplers;
 		std::vector<EMaterialTextureFallback> TextureFallbacks;
 		uint64 RecordId = 0;
@@ -41,7 +45,7 @@ namespace Durin
 	FMaterialRenderRepresentation::FMaterialRenderRepresentation(
 		std::shared_ptr<const FMaterialRenderLayout> InLayout,
 		FByteBuffer InUniformPayload,
-		std::vector<FRHITextureReferenceRef> InResources,
+		std::vector<FMaterialRenderTexture> InResources,
 		std::vector<FMaterialSamplerState> InSamplers,
 		std::vector<EMaterialTextureFallback> InFallbacks)
 	{
@@ -52,7 +56,11 @@ namespace Durin
 		Hash.Update(InUniformPayload);
 		Hash.UpdateValue(InLayout->Identity.Version);
 		Hash.UpdateValue(InLayout->Identity.Id);
-		for (const auto& Resource : InResources) Hash.UpdateValue(Resource.GetReference());
+		for (const auto& Resource : InResources)
+		{
+			Hash.UpdateValue(Resource.Reference.GetReference());
+			Hash.UpdateValue(Resource.Sampler.GetReference());
+		}
 		for (const auto& Sampler : InSamplers)
 		{
 			Hash.UpdateValue(Sampler.MinFilter);
@@ -168,7 +176,7 @@ namespace Durin
 	}
 
 	auto FMaterialRenderRepresentation::GetResources() const
-		-> std::span<const FRHITextureReferenceRef>
+		-> std::span<const FMaterialRenderTexture>
 	{
 		return Storage->Resources;
 	}
@@ -228,10 +236,19 @@ namespace Durin
 		if (Value.GetType() == EMaterialParameterType::Texture)
 		{
 			const auto& Texture = Value.GetTexture();
-			if (!Value.IsRenderThreadValue() || Field.Storage != EMaterialRenderFieldStorage::Resource
-				|| Field.Type != (Texture.Dimension == EMaterialTextureDimension::TextureCube ? EMaterialRenderValueType::TextureCube : EMaterialRenderValueType::Texture2D) || Field.CompactIndex >= Input.Resources.size()
-				|| !Texture.IsValid()) return RejectField(Id);
-			Input.Resources[Field.CompactIndex] = Texture.TextureReference;
+			if (Field.Storage != EMaterialRenderFieldStorage::Resource
+				|| Field.Type != (Texture.Dimension == EMaterialTextureDimension::TextureCube ? EMaterialRenderValueType::TextureCube : EMaterialRenderValueType::Texture2D)
+				|| Field.CompactIndex >= Input.Resources.size()) return RejectField(Id);
+			auto& Binding = Input.Resources[Field.CompactIndex];
+			Binding = {Texture.TextureReference, {}};
+			if (const auto Key = Texture.Texture.GetKey(); !Key.IsNull())
+			{
+				CheckRenderingThread();
+				const auto Lock = FDObjectArray::LockObjectHandles();
+				if (const auto* Asset = Cast<DTexture>(GDObjectArray.Resolve(Key)))
+					if (const auto* Resource = Asset->GetResource())
+						Binding = {Asset->GetTextureReferenceRHI(), Resource->GetSamplerStateRHI()};
+			}
 			Input.Samplers[Field.CompactIndex] = Texture.SamplerState;
 			Input.TextureFallbacks[Field.CompactIndex] = Texture.TextureFallback;
 			return true;
@@ -350,7 +367,7 @@ namespace Durin
 		{
 			return RejectField(ParameterId);
 		}
-		Input.Resources[Field->CompactIndex] = Value;
+		Input.Resources[Field->CompactIndex] = {Value, {}};
 		if (Layout->Identity.Version == CompiledMaterialRenderLayoutVersion)
 		{
 			if (!IsValidMaterialSampling(Sampler, Fallback) || (Field->Type == EMaterialRenderValueType::TextureCube && Fallback == EMaterialTextureFallback::FlatRGNormal)) return RejectField(ParameterId);

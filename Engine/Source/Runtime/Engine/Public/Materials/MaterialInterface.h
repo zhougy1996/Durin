@@ -77,6 +77,7 @@ namespace Durin
 		None,
 		DirectChildren,
 		Dependents,
+		TextureUsers,
 	};
 
 	struct FMaterialLoadedQueryDiagnostics
@@ -383,6 +384,7 @@ namespace Durin
 		// Refreshes native texture bindings after a referenced texture package was
 		// atomically replaced. Authored material state and dirty flags are unchanged.
 		ENGINE_API auto RefreshReloadedAssetBindings() -> void;
+		auto RecacheUniformExpressions() const -> void;
 		// Includes inherited changes; callbacks should invalidate snapshots, not edit owners.
 		auto GetParameterChanges() -> FMaterialParameterChangedEvent& { return ParameterChanges; }
 		// GameThread observation revision for prepared previews, including inherited

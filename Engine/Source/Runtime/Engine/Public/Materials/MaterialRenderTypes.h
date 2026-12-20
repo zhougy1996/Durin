@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHITextureReference.h"
+#include "RHIResources.h"
 #include "UniformBuffer.h"
 
 #include "Materials/MaterialTypes.h"
@@ -18,10 +19,17 @@ namespace Durin
 		std::string Message;
 	};
 
+	struct FMaterialRenderTexture
+	{
+		FRHITextureReferenceRef Reference;
+		TRefCountPtr<FRHISampler> Sampler;
+		auto operator==(const FMaterialRenderTexture&) const -> bool = default;
+	};
+
 	struct FMaterialRenderRepresentationInput
 	{
 		FByteBuffer UniformPayload;
-		std::vector<FRHITextureReferenceRef> Resources;
+		std::vector<FMaterialRenderTexture> Resources;
 		std::vector<FMaterialSamplerState> Samplers;
 		std::vector<EMaterialTextureFallback> TextureFallbacks;
 	};
@@ -45,7 +53,7 @@ namespace Durin
 		ENGINE_API auto GetLayout() const -> const FMaterialRenderLayout&;
 		ENGINE_API auto GetUniformPayload() const -> FByteView;
 		ENGINE_API auto GetResources() const
-			-> std::span<const FRHITextureReferenceRef>;
+			-> std::span<const FMaterialRenderTexture>;
 		ENGINE_API auto GetSamplers() const -> std::span<const FMaterialSamplerState>;
 		ENGINE_API auto GetTextureFallbacks() const -> std::span<const EMaterialTextureFallback>;
 		ENGINE_API auto GetRecordId() const -> uint64;
@@ -55,7 +63,7 @@ namespace Durin
 		FMaterialRenderRepresentation(
 			std::shared_ptr<const FMaterialRenderLayout> InLayout,
 			FByteBuffer InUniformPayload,
-			std::vector<FRHITextureReferenceRef> InResources,
+			std::vector<FMaterialRenderTexture> InResources,
 			std::vector<FMaterialSamplerState> InSamplers,
 			std::vector<EMaterialTextureFallback> InFallbacks);
 

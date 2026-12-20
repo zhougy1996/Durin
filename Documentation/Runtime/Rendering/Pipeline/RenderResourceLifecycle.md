@@ -64,9 +64,11 @@ RHI flush. Shader reload does not invalidate the cache.
 Texture assets apply this rule to their stable `FTextureReference` and concrete
 `FTextureResource` ownership. Their publication, replacement, invalidation, and
 asset diagnostics are defined by [Texture System](../../Assets/Families/TextureSystem.md).
-Concrete resources and stable references retire through deferred cleanup;
-render commands do not retain the texture UObject, and asset destruction does
-not join GPU initialization, including when the Task system has already stopped.
+Texture release transfers the concrete resource into a render command.
+It clears the asset's render-thread pointer, releases the resource and
+deletes it on that thread. Final release also releases the embedded
+texture reference and places a render command fence. GC keeps the texture
+asset alive through that fence. A GPU idle wait is unnecessary.
 
 Saved package reload builds each candidate texture against its own unpublished
 `FTextureReference`. The coordinator completes selected compilation and CPU cache

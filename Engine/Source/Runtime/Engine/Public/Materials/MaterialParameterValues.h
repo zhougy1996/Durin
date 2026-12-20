@@ -90,10 +90,8 @@ namespace Durin
 		auto GetFields() const -> std::span<const FEntry> { return Fields; }
 		ENGINE_API auto SetParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
 		ENGINE_API auto GetParameterValue(uint32 FieldIndex, FMaterialParameterValue& OutValue) const -> bool;
-		ENGINE_API auto ResolveTextureReferences() -> void;
 		auto GetParameterCount() const -> size_t { return Fields.size(); }
 		ENGINE_API auto GetPayloadBytes() const -> uint64;
-		auto IsRenderThreadSet() const -> bool { return std::ranges::all_of(Fields, [](const auto& Field) { return Field.Value.IsRenderThreadValue(); }); }
 		auto operator==(const FMaterialInstanceParameterSet&) const -> bool = default;
 		template<typename TVisitor> auto VisitParameters(TVisitor&& Visitor) const -> void
 		{

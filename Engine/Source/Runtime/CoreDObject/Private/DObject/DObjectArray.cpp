@@ -10,6 +10,12 @@ namespace Durin
 {
 	FDObjectArray GDObjectArray;
 
+	auto FDObjectArray::LockObjectHandles() -> std::unique_lock<std::mutex>
+	{
+		static std::mutex Mutex;
+		return std::unique_lock(Mutex);
+	}
+
 	FObjectKey::FObjectKey(const DObject* Object)
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
@@ -46,6 +52,7 @@ namespace Durin
 	{
 		check(ObjToAdd);
 		check(!Contains(ObjToAdd));
+		const auto Lock = LockObjectHandles();
 
 		uint32 SlotIndex;
 		if (ExistingSlot) SlotIndex = *ExistingSlot;
@@ -93,6 +100,7 @@ namespace Durin
 			--GarbageObjectCount;
 		}
 
+		const auto Lock = LockObjectHandles();
 		ObjectToSlot.erase(It);
 		Slot.Object = nullptr;
 		++Revision;
@@ -101,6 +109,7 @@ namespace Durin
 
 	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> void
 	{
+		const auto Lock = LockObjectHandles();
 		auto& Slot = Slots[SlotIndex];
 		Slot.OriginalAllocationAlignment = 0;
 		++Slot.ObjectSerialNumber;

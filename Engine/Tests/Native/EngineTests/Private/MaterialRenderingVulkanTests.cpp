@@ -2389,6 +2389,96 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 
 }
 
+TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUsersOnce)
+{
+	using namespace Durin;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	{
+		TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
+		Root->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		TStrongObjectPtr<DTexture2D> A(NewObject<DTexture2D>()), B(NewObject<DTexture2D>()), Other(NewObject<DTexture2D>());
+		auto* First = NewObject<DMaterialExpressionTextureSampleParameter2D>(Root.Get());
+		auto* Second = NewObject<DMaterialExpressionTextureSampleParameter2D>(Root.Get());
+		First->Id = FGuid::NewGuid();
+		Second->Id = FGuid::NewGuid();
+		First->Metadata = {.Id = FGuid::NewGuid(), .Name = "First"};
+		Second->Metadata = {.Id = FGuid::NewGuid(), .Name = "Second"};
+		First->DefaultValue = FMaterialParameterValue::MakeTexture(A.Get()).GetTexture();
+		Second->DefaultValue = FMaterialParameterValue::MakeTexture(B.Get()).GetTexture();
+		auto* Product = NewObject<DMaterialExpressionMultiply>(Root.Get());
+		Product->Id = FGuid::NewGuid();
+		Product->A = {First, 1};
+		Product->B = {Second, 1};
+		FMaterialRootInputs Outputs;
+		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Product};
+		ASSERT_TRUE(Root->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{First, Second, Product}, Outputs));
+		ASSERT_TRUE(RequestMaterialRecompile(*Root));
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
+		ASSERT_TRUE(Root->GetGameThreadShaderMap());
+		TStrongObjectPtr<DMaterialInstanceDynamic> Inherited(DMaterialInstanceDynamic::Create(Root.Get()));
+		TStrongObjectPtr<DMaterialInstanceDynamic> Overridden(DMaterialInstanceDynamic::Create(Root.Get()));
+		ASSERT_TRUE(Overridden->SetTextureParameterValue("First", Other.Get()));
+		ASSERT_TRUE(Overridden->SetTextureParameterValue("Second", Other.Get()));
+		const std::array Proxies{Root->GetRenderProxy(), Inherited->GetRenderProxy(), Overridden->GetRenderProxy()};
+		for (auto* Asset : {A.Get(), B.Get()})
+		{
+			auto ImageData = Image::FImage::TryCreate({.Width = 4, .Height = 4,
+				.Format = Image::ERawImageFormat::RGBA8, .GammaSpace = Image::EImageGammaSpace::SRGB},
+				FByteBuffer(64, std::byte{0x42}));
+			ASSERT_TRUE(ImageData);
+			FTextureSource Source;
+			ASSERT_TRUE(Source.Init2D(ImageData->GetView(), 4));
+			Asset->Filter = ETextureFilter::Nearest;
+			Asset->SetSource(std::move(Source));
+			Asset->BeginCachePlatformData();
+			ASSERT_TRUE(Asset->GetResource() && Asset->GetResource()->IsProxy());
+		}
+		std::array<uint64, 3> Before{};
+		EnqueueRenderCommand("BeforeTextureBatch", [&](FRHICommandListImmediate&) {
+			for (size_t I = 0; I < Proxies.size(); ++I) Before[I] = Proxies[I]->GetPublicationCount_RenderThread();
+		});
+		FlushRenderingCommands();
+		const std::array<DObject*, 2> Batch{A.Get(), B.Get()};
+		FAssetCompilingManager::Get().FinishCompilationForObjects(Batch);
+		ASSERT_TRUE(A->HasPlatformData() && B->HasPlatformData());
+		TStrongObjectPtr<DMaterialInstanceDynamic> Late(DMaterialInstanceDynamic::Create(Root.Get()));
+		const auto LateProxy = Late->GetRenderProxy();
+		EnqueueRenderCommand("AfterTextureBatch", [&](FRHICommandListImmediate&) {
+			for (size_t I = 0; I < Proxies.size(); ++I)
+				EXPECT_EQ(Proxies[I]->GetPublicationCount_RenderThread(), Before[I] + (I != 2)) << I;
+			for (auto* Proxy : {Proxies[0].GetReference(), Proxies[1].GetReference(), LateProxy.GetReference()})
+			{
+				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+				const auto Textures = Proxy->GetUniformExpressionCache().Representation.GetResources();
+				ASSERT_EQ(Textures.size(), 2u);
+				for (const auto& Binding : Textures)
+					EXPECT_EQ(Binding.Sampler, FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::PointRepeat()));
+			}
+		});
+		FlushRenderingCommands();
+
+		// A retained proxy may be asked to evaluate after its texture has been collected.
+		auto* Retired = A.Get();
+		A.Reset();
+		MarkAsGarbage(Retired);
+		CollectGarbage(EObjectFlags::Standalone);
+		EnqueueRenderCommand("EvaluateAfterTextureGC", [LateProxy](FRHICommandListImmediate&) {
+			LateProxy->InvalidateUniformExpressionCache_RenderThread();
+			ASSERT_TRUE(LateProxy->EvaluateUniformExpressions_RenderThread());
+			const auto Bindings = LateProxy->GetUniformExpressionCache().Representation.GetResources();
+			EXPECT_EQ(std::ranges::count_if(Bindings, [](const auto& Binding) {
+				return !Binding.Reference && !Binding.Sampler;
+			}), 1);
+		});
+		FlushRenderingCommands();
+	}
+	CollectGarbage(EObjectFlags::Standalone);
+	FlushRenderingCommands();
+}
+
 TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAndFallbacks)
 {
 	using namespace Durin;
@@ -2613,6 +2703,8 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		const auto LoadingHandle = Loading->GetTextureReferenceRHI();
 		EnqueueRenderCommand("CheckPendingCubeBinding", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Held);
+			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().Representation.GetResources().front().Sampler,
+				CubeProxy->GetSamplerStateRHI());
 			ASSERT_GE(Held->GetResourceTable().size(), 2u);
 			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(),
 				FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::PointRepeat()));
@@ -2626,12 +2718,15 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Loading->GetResource());
 		EXPECT_FALSE(Loading->GetResource()->IsProxy());
 		EXPECT_EQ(Loading->GetTextureReferenceRHI(), LoadingHandle);
-		EnqueueRenderCommand("CheckCubeSampler", [Real = Loading->GetResource()](FRHICommandListImmediate&) {
+		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[0]));
+		EnqueueRenderCommand("CheckCubeSampler", [&, Real = Loading->GetResource()](FRHICommandListImmediate&) {
 			auto Desc = FRHISamplerDesc::LinearClamp();
 			Desc.MipmapMode = ESamplerMipmapMode::Nearest;
 			EXPECT_EQ(Real->GetSamplerStateRHI(), FTextureResource::GetOrCreateSamplerState(Desc));
+			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().Representation.GetResources().front().Sampler,
+				Real->GetSamplerStateRHI());
 		});
-		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[0]));
+		FlushRenderingCommands();
 		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Sample->Metadata.Name}));
 
 		for (uint32 Face = 0; Face < 6; ++Face)

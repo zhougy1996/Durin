@@ -20,6 +20,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Materials/Material.h"
+#include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/MountPaths.h"
@@ -279,8 +280,21 @@ namespace Durin
 				Gather(DVolumetricCloudComponent::StaticClass());
 				Gather(DSkyLightComponent::StaticClass());
 			}
-			Gather(DMaterialInterface::StaticClass());
-			if (bMaterials) Gather(DPrimitiveComponent::StaticClass());
+			if (bMaterials)
+			{
+				Gather(DMaterialInterface::StaticClass());
+				Gather(DPrimitiveComponent::StaticClass());
+			}
+			else if (bTextures)
+			{
+				FObjectCacheContext Context;
+				std::unordered_set<DMaterialInterface*> Affected;
+				for (auto* Object : OldObjects)
+					if (auto* Texture = Cast<DTexture>(Object))
+						for (auto* Material : Context.GetMaterialsAffectedByTexture(Texture))
+							if (!Replaced.contains(Material) && Affected.insert(Material).second)
+								Consumers.emplace_back(Material);
+			}
 			return Consumers;
 		}
 

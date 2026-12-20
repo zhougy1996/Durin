@@ -4,7 +4,7 @@ Summary: Define loaded material and component queries, batch cache ownership, re
 
 Modules: Engine, CoreDObject, MaterialEditor
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-19
 
 ## Identity and authority
 
@@ -36,6 +36,12 @@ applying live, non-template and published-package admission. Later queries reuse
 captured nodes. Inheritance discovery never snapshots the global object array and does not
 visit unrelated material families. Construction without a query performs no discovery.
 
+- `GetMaterialsAffectedByTexture(Texture)` builds one reverse lookup on its
+  first use in a context. It enumerates live, published material interfaces
+  and resolves active texture parameters from their accepted shader maps,
+  including initialized preview configurations. Inherited parameters use
+  the effective override on each interface. Subsequent texture queries
+  share the table until discovery ends.
 - `GetDirectMaterialChildren(Parent)` returns admitted material instances whose
   immediate parent is exactly Parent.
 - `GetMaterialsAffectedByMaterials(Roots)` returns the admitted union of the

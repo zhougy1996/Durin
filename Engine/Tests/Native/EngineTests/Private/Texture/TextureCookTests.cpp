@@ -20,7 +20,7 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
-#include "Threading/ThreadEvent.h"
+#include "DObject/DObjectArray.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/PackageSerialization.h"
@@ -793,6 +793,7 @@ namespace
 		std::latch Blocked(1), Resume(1);
 		Durin::EnqueueRenderCommand("HoldTextureAdmission", [&](Durin::FRHICommandListImmediate&) {
 			Blocked.count_down(); Resume.wait();
+			EXPECT_EQ(Texture->GetResource()->GetTextureRHI_RenderThread(), OldSnapshot);
 		});
 		Blocked.wait();
 		Texture->UpdateResource(); // Accepted uploads execute and retire in queue order.
@@ -891,28 +892,25 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	CheckTextureFamilyUpdateLifecycle<Durin::DTexture2D>();
 	CheckTextureFamilyUpdateLifecycle<Durin::DTextureCube>();
 	CheckTextureFamilyUpdateLifecycle<Durin::DVolumeTexture>();
-	// A queued upload retains everything it needs after the asset is destroyed.
+	// BeginDestroy can retire the game-thread resource immediately. The asset must
+	// survive the queued upload and final release before GC deletes its storage.
 	auto* Closing = Durin::NewObject<Durin::DTexture2D>();
+	const Durin::FObjectKey Key(Closing);
 	InstallUpdateInput(*Closing, std::byte{0x77});
 	std::latch Entered(1), Resume(1);
-	Durin::FThreadEvent AssetClosed;
 	Durin::EnqueueRenderCommand("BlockTextureDestruction", [&](Durin::FRHICommandListImmediate&) {
 		Entered.count_down(); Resume.wait();
 	});
 	Entered.wait();
-	bool bClosedWithoutRenderProgress = false;
-	std::thread Unblock([&] {
-		// Fail safely instead of hanging if destruction regresses to joining render work.
-		bClosedWithoutRenderProgress = AssetClosed.WaitFor(5.0);
-		Resume.count_down();
-	});
 	Closing->UpdateResource();
 	Durin::MarkAsGarbage(Closing);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	AssetClosed.Trigger();
-	Unblock.join();
-	EXPECT_TRUE(bClosedWithoutRenderProgress);
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), Closing);
+	EXPECT_FALSE(Closing->IsReadyForFinishDestroy());
+	Resume.count_down();
 	Durin::FlushRenderingCommands();
+	Durin::IncrementalPurgeGarbage(false);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), nullptr);
 	Durin::ProcessThreadUntilIdle();
 	// Only inline replay can outlive the scheduler that owns the named RHI thread.
 	if (!bThreaded)

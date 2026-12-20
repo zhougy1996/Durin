@@ -4,7 +4,7 @@ Summary: Define managed-object reachability, collection, rooting, and destructio
 
 Modules: CoreDObject, Engine, Launch
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-19
 
 Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `DObject` instances. Collection runs on the game thread and does not scan the native stack. Object hierarchy and object lifetime are related in one direction only: a reachable child keeps its Outer chain alive, while a reachable Outer does not keep its children alive.
 
@@ -337,6 +337,13 @@ handle without rooting its target. Weak Map keys are prohibited. `TSoftObjectPtr
 serializes or snapshots only its authored path identity; its weak cache and
 cache epoch are runtime-only. Its observable states are `Null`, `Pending`,
 `Valid`, and `Stale`, and `Get()` never initiates lookup or loading.
+
+The render thread may resolve a copied material texture handle under
+`FDObjectArray::LockObjectHandles()`. The lock excludes slot growth,
+detachment and generation changes until the reader copies the RHI handles.
+It grants no access to mutable game-thread fields. Never retain the resolved
+pointer beyond the lock or wait for commands while holding it. The texture
+release fence independently protects queued commands that capture the asset.
 
 ## Automatic Collection
 

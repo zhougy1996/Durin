@@ -172,6 +172,7 @@ namespace Durin
 					return {.Diagnostic = FormatTextureBuildOperationError(Applied.error())};
 				}
 			}
+			Texture->UpdateResourceInternal();
 			return {.Status = ETextureCompilationStatus::Succeeded};
 		};
 		auto Terminal = Finalize();
@@ -214,6 +215,7 @@ namespace Durin
 	{
 		std::vector<FWeakObjectPtr> CompiledAssets;
 		PumpCompletions(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), CompiledAssets, Params.Deadline);
+		DTexture::RefreshMaterialSamplers(CompiledAssets);
 		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
 	}
 
@@ -238,6 +240,7 @@ namespace Durin
 			WaitForWork(RequestId, 300.0);
 			PumpCompletions(1, CompiledAssets, {}, RequestId);
 		}
+		DTexture::RefreshMaterialSamplers(CompiledAssets);
 		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
 	}
 
@@ -259,6 +262,7 @@ namespace Durin
 			if (ProcessedCount == 0) std::this_thread::yield();
 		}
 		PumpCompletions(std::numeric_limits<uint32>::max(), CompiledAssets);
+		DTexture::RefreshMaterialSamplers(CompiledAssets);
 		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
 	}
 
@@ -503,8 +507,10 @@ namespace Durin
 			return std::unexpected(FTextureBuildOperationError{ETextureBuildOperationFailure::Unavailable});
 		auto Built = BuildTexture2DPlatformData(Request);
 		if (!Built) return std::unexpected(ReportTexture2DBuildFailure(Built.error()));
-		return ApplyBuildResult(Request.Source.GetIdentity(), Request.Settings,
+		auto Result = ApplyBuildResult(Request.Source.GetIdentity(), Request.Settings,
 			std::make_unique<FTexturePlatformData>(std::move(*Built)), Context);
+		if (Result) UpdateResource();
+		return Result;
 	}
 
 	auto DTexture2D::ApplyBuildResult(
@@ -555,7 +561,6 @@ namespace Durin
 		}
 		PlatformData = std::move(Installed);
 		PlatformDataRevision = GetAuthoredBuildRevision();
-		UpdateResource();
 		if (Context.bMarkPackageDirty) MarkPackageDirty();
 		return {};
 

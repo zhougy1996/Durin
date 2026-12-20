@@ -9,13 +9,53 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 2 are complete. Stage 3 is next. Texture resources own
-their samplers and proxies borrow the default sampler. The private surface
-material cache is gone. Material Uniforms still select descriptors from
-material fields until Stage 4, after the Stage 3 recache path is in place.
+Stages 0 through 3 are complete. Stage 4 is next. Editor compilation,
+cooked publication and texture edits refresh affected material Uniforms
+through the existing deferred queue. Texture-only reload captures users
+before rewriting references and republishes the changed parameters.
+
+Like UE 5.8, DTexture owns its texture reference and separate game and
+render thread resource pointers. Texture.cpp queues resource release before
+the final render fence. GC checks readiness before deleting the asset.
+Uniform evaluation uses the retained texture handle to read GetResource()
+and the RHI reference. Durin's handle table uses movable storage, so a
+short object slot lock protects resolution through copying both RHI
+references. No render proxy roots the asset. Stage 4 switches the sampler
+source used for drawing.
 See [Texture System](../Runtime/Assets/Families/TextureSystem.md),
 [Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
 [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
+
+Stage 3 texture lifetime validation on 2026-12-19 used `ca7176cd2` plus
+these changes on Win64 Release Vulkan with Tracy OFF. The Editor all
+build, 21 threaded targets, 11 inline targets and bounded startup and
+shutdown passed. SandboxGameReceipt and both Game targets passed with
+a fresh cook. Checks include ordered access during replacement, incremental
+GC behind a blocked render command, retained proxy evaluation after purge
+and default texture teardown. Reports in `Build/` are `SamplerGC.xml`,
+`SamplerGCInline.xml`, `SamplerGCStartup.xml` and `SamplerGCGame.xml`.
+Metal and contention cost were not measured.
+
+Stage 3 simplification on 2026-12-19 used `2e3ce1f4d` plus these changes,
+Win64 Release Vulkan with Tracy OFF. The Editor all build, 19 threaded
+targets, 11 inline targets and bounded startup and shutdown passed.
+SandboxGameReceipt built and both Game targets passed after a fresh cook.
+The batch test checks affected users and overrides. The cube test checks
+the evaluated sampler against the actual proxy and replacement resources.
+Editor compilation deduplicates a batch. Cooked requests publish individually
+without scanning pending requests. Reports in `Build/` are `SamplerSlim.xml`,
+`SamplerSlimInline.xml`, `SamplerSlimStartup.xml` and `SamplerSlimGame.xml`.
+Metal was not run.
+
+Stage 3 validation before simplification used `2e3ce1f4d` on 2026-12-19,
+Win64 Release Vulkan with Tracy OFF. Editor all and SandboxGameReceipt
+built. All 18 threaded and 11 inline Editor targets and two threaded Game
+targets passed with fresh cooked inputs. The two-texture test checks one
+refresh per effective user, overrides, late instances, allocation reuse
+and rebinding after release. The cube test checks the cached filter
+transition from proxy to real resource. Reports under `Build/` are
+`SamplerS3Done.xml`, `SamplerS3DoneInline.xml` and `SamplerS3DoneGame.xml`.
+Metal was not run.
 
 Stage 2 shutdown cleanup on 2026-12-19 passed on `ad0f3acbe` plus this
 change, Win64 Release Vulkan with Tracy OFF. Nine threaded Editor targets,
@@ -95,10 +135,8 @@ baseline. These findings define the migration and its acceptance cases.
 - [x] Trace UE `TextureCompiler.cpp` (236, 587), `ObjectCacheContext.cpp`
   (992), `Texture.cpp` (4588) and `Materials/MaterialRenderProxy.cpp` (651, 695).
   UE batches affected interfaces after compilation and requests compatible
-  recaching. Durin's `FObjectCacheContext` already discovers material children
-  and primitives. It lacks the texture query. `ResolveTextureReference()`
-  discards the asset pointer before render publication, so invalidating the
-  current snapshot alone would reuse its previous sampler.
+  recaching. At baseline Durin lacked the texture query and cleared the
+  asset pointer during parameter publication. Stage 3 removed both gaps.
 
 ### Stage 1: Reference default texture resources
 
@@ -146,23 +184,26 @@ the default resource's sampler. Verify release before device teardown.
 Depends on Stage 2. Land the update path before activating texture-owned
 sampling. Use the same path for editor builds and asynchronous cooked loads.
 
-- [ ] Extend Durin's `FObjectCacheContext` with `GetMaterialsAffectedByTexture`.
+- [x] Extend Durin's `FObjectCacheContext` with `GetMaterialsAffectedByTexture`.
   Start with UE's scoped lookup built once per completion batch. Resolve
   effective texture use across base materials, functions, inherited and
   overridden parameters, dynamic instances and static permutations.
   Deduplicate interfaces across textures. Respect discovery lifetime, GC,
   pending destruction and unpublished reload candidates.
-- [ ] Collect successfully published changes after texture compilation or
+- [x] Collect successfully published changes after texture compilation or
   cooked decode. Order render work after replacement initialization. Route
   sampler-affecting edits, reloads and successful retries through the same
   material update entry points. Ignore canceled or obsolete publications.
-  Ordinary allocation changes with unchanged sampling and expression inputs
-  continue to follow the stable texture reference.
-- [ ] Refresh the affected texture inputs through normal material publication
-  so evaluation observes the current resource and sampler. Preserve thread
+  A direct replacement may refresh Uniforms even with identical sampling.
+- [x] Resolve the current resource and its sampler on the render thread
+  during normal Uniform evaluation. Preserve thread
   ownership and queued resource lifetimes. Cover materials created after
   discovery through their initial publication.
-- [ ] Implement UE's `CacheUniformExpressions(false)` behavior using
+- [x] Align resource publication and destruction with UE Texture.cpp
+  (237, 300, 444, 1332). Keep material asset handles through evaluation,
+  order render-thread release before GC finalization and verify that a
+  retained proxy can evaluate after the asset is gone.
+- [x] Implement UE's `CacheUniformExpressions(false)` behavior using
   `FMaterialRenderProxy` and the existing deferred Uniform queue. Order
   concurrent readers before mutation. Reevaluate before the next dependent
   draw. Reserve buffer recreation and static draw invalidation for changes
@@ -172,7 +213,7 @@ sampling. Use the same path for editor builds and asynchronous cooked loads.
 Exit when one batch covering multiple textures refreshes each affected
 interface once, unrelated interfaces stay untouched, and inherited overrides,
 late completion, deletion and reload are safe. Demonstrate that a stale
-sampler snapshot cannot survive a successful recache.
+resource sampler cannot survive a successful recache.
 
 ### Stage 4: Select sampler sources and migrate content
 

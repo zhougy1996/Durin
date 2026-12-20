@@ -315,10 +315,15 @@ namespace Durin
 
 		ENGINE_API auto IsValid() const -> bool;
 
-		// Transient render reference. Never reflected or serialized; publication clears Texture.
+		// External bindings have no texture asset.
 		FRHITextureReferenceRef TextureReference;
 
-		auto operator==(const FMaterialTextureValue&) const -> bool = default;
+		auto operator==(const FMaterialTextureValue& Other) const -> bool
+		{
+			return Texture.GetKey() == Other.Texture.GetKey() && SamplerState == Other.SamplerState
+				&& TextureFallback == Other.TextureFallback && Dimension == Other.Dimension
+				&& TextureReference == Other.TextureReference;
+		}
 	};
 
 	// Transient selected value. Accessors require the matching alternative.
@@ -331,9 +336,7 @@ namespace Durin
 		FMaterialParameterValue(const FVector3& InValue) : Value(InValue) {}
 		FMaterialParameterValue(const FVector4& InValue) : Value(InValue) {}
 		FMaterialParameterValue(const FMaterialTextureValue& InValue) : Value(InValue) {}
-		ENGINE_API auto ResolveTextureReference() -> void;
 		ENGINE_API auto GetPayloadBytes() const -> uint64;
-		auto IsRenderThreadValue() const -> bool { return GetType() != EMaterialParameterType::Texture || !GetTexture().Texture; }
 
 		ENGINE_API auto GetType() const -> EMaterialParameterType;
 		auto HasSameType(const FMaterialParameterValue& Other) const -> bool

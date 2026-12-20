@@ -1,4 +1,5 @@
 #include "Materials/ObjectCacheContext.h"
+#include "Texture/Texture.h"
 #include "Components/StaticMeshComponent.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
@@ -93,6 +94,7 @@ namespace Durin
 		bool bBuilt = false;
 		std::unique_ptr<FComponentSnapshot> Components;
 		bool bDiscoveryOpen = true;
+		std::optional<std::unordered_map<const DTexture*, std::vector<DMaterialInterface*>>> TextureUsers;
 		std::unordered_set<FObjectKey> Admitted;
 		std::unordered_map<FObjectKey, std::vector<FObjectKey>> Children;
 
@@ -226,6 +228,28 @@ namespace Durin
 				Result.insert(It->second.begin(), It->second.end());
 		}
 		return TObjectCacheIterator<DPrimitiveComponent>({Result.begin(), Result.end()});
+	}
+
+	auto FObjectCacheContext::GetMaterialsAffectedByTexture(const DTexture* Texture)
+		-> TObjectCacheIterator<DMaterialInterface>
+	{
+		State->CheckDiscovery();
+		if (!IsValid(Texture) || (Texture->GetPackage() && Texture->GetPackage()->IsGraphPrivate()))
+			return TObjectCacheIterator<DMaterialInterface>({});
+		State->Build();
+		if (!State->TextureUsers)
+		{
+			auto& Users = State->TextureUsers.emplace();
+			std::vector<DTexture*> Used;
+			for (auto* Material : State->Candidates<DMaterialInterface>())
+			{
+				if (!IsValid(Material) || Material->IsTemplateObject()) continue;
+				if (const auto* Package = Material->GetPackage(); Package && Package->IsGraphPrivate()) continue;
+				Material->GetUsedTextures(Used);
+				for (auto* Asset : Used) Users[Asset].push_back(Material);
+			}
+		}
+		return State->Result((*State->TextureUsers)[Texture], EMaterialLoadedQueryOperation::TextureUsers);
 	}
 
 	auto FObjectCacheContext::GetDirectMaterialChildren(const DMaterialInterface* Parent)

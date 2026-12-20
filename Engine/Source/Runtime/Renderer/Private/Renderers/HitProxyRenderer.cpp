@@ -173,9 +173,9 @@ namespace Durin
 			{
 				const auto& Representation = Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation;
 				MaterialHash.UpdateValue(Representation.GetRecordId());
-				for (const auto& Reference : Representation.GetResources())
+				for (const auto& Binding : Representation.GetResources())
 				{
-					FTextureRHIRef Texture = Reference ? Reference->GetReferencedTexture_RenderThread() : nullptr;
+					FTextureRHIRef Texture = Binding.Reference ? Binding.Reference->GetReferencedTexture_RenderThread() : nullptr;
 					MaterialHash.UpdateValue(reinterpret_cast<uintptr_t>(Texture.GetReference()));
 					if (Texture) TextureLeases.push_back(std::move(Texture));
 				}
@@ -220,8 +220,8 @@ namespace Durin
 				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
 				if (!Program || Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()) { bReady = false; break; }
 				for (const auto& Texture : Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation.GetResources())
-					if (Texture)
-						bFrameDependent |= EnumHasAnyFlags(Texture->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
+					if (Texture.Reference)
+						bFrameDependent |= EnumHasAnyFlags(Texture.Reference->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
 				FMeshPassShaders Shaders;
 				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, Shaders);
 				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", ShaderCompletion.error()); bReady = false; break; }

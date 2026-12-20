@@ -54,7 +54,6 @@ namespace Durin
 			{
 				return [Data = TexturePrivate::AssembleTextureCubeSharedOutput(Layout)](DTexture& Texture) mutable {
 					Cast<DTextureCube>(&Texture)->SetPlatformData(std::move(Data));
-					Texture.UpdateResource();
 				};
 			}
 #endif

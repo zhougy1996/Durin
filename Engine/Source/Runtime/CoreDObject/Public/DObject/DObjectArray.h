@@ -25,6 +25,9 @@ namespace Durin
 	class FDObjectArray
 	{
 	public:
+		// Keep handle slots and resolved addresses stable during short off-thread reads.
+		// Object fields still require their own thread ownership. Never wait for work under this lock.
+		[[nodiscard]] COREDOBJECT_API static auto LockObjectHandles() -> std::unique_lock<std::mutex>;
 		auto DeleteObject(DObject* Object) -> void;
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
 		COREDOBJECT_API auto MakeHandle(const DObject* Object) const -> FObjectHandle;

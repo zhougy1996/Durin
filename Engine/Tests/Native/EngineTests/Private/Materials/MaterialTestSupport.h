@@ -310,7 +310,7 @@ namespace
 					&Durin::FMaterialRenderField::ParameterId);
 				if (Field != Fields.end() && Field->CompactIndex < Resources.size())
 				{
-					Binding.Textures[RoleIndex] = Resources[Field->CompactIndex];
+					Binding.Textures[RoleIndex] = Resources[Field->CompactIndex].Reference;
 					Binding.Samplers[RoleIndex] = Binding.Representation.GetSamplers()[Field->CompactIndex];
 				}
 			}

@@ -39,7 +39,7 @@ namespace Durin
 	{
 		auto Release = [](auto& Asset) {
 			if (!Asset) return;
-			Asset->ReleaseRenderResources();
+			Asset->BeginFinalReleaseResource();
 			Asset.Reset();
 		};
 		Release(Color);
