@@ -4,7 +4,7 @@ Summary: Define accepted CPU work, typed ownership, dependencies, cancellation, 
 
 Modules: Core
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-21
 
 ## Construction And Acceptance
 
@@ -123,11 +123,9 @@ The counters are sampled independently. Nodes count from admission through termi
 accounting, including time spent waiting for prerequisites or dispatch. Events alone
 do not register scheduler work.
 
-Game queue diagnostics report installation and admission state and the combined
-number of physical task entries in the main and local queues. Tasks waiting for
-prerequisites and internal return requests do not contribute to depth. A task
-claimed by a waiter still contributes until the pump removes its entry. In that case,
-the pump counts its skipped entry even when nested completion is pending.
+When a waiter claims a Game task, its entry remains in the queue.
+`ProcessThreadUntilIdle` counts that entry when it removes it, even if
+nested completion is still pending.
 Requesting cancellation keeps a pending callback in its original position so
 it can observe the request. Use the Tracy zone `Task.ProcessThreadUntilIdle`
 to measure a pump and nested `Task.Execute` zones to inspect individual callbacks.
@@ -799,10 +797,10 @@ own tokens before shutdown; shutdown cannot cancel captured user tokens. Accepte
 still be pumped on GameThread. A closed executor rejects new work during construction. Accepted work runs before its executor closes. Owners reap producers and publications even when their results report a business error.
 The Game owner retains internal dispatch until the accepted graph is
 terminal, including completion publications from accepted tasks and capture
-destructors during shutdown. Only then is its queue closed and uninstalled. Game queue diagnostics return
-default values while uninstalled. Reinstalling starts fresh counters and reopens the queue for submissions.
-Recursive shutdown and shutdown from a Game callback are rejected. Queue depth and
-tracked task counts are zero at successful shutdown.
+destructors during shutdown. Only then is its queue closed and uninstalled.
+Reinstalling the Game owner reopens the queue for submissions.
+Recursive shutdown and shutdown from a Game callback are rejected.
+Successful shutdown leaves no queued work or tracked tasks.
 
 `GetTrackedTaskCount()` sums the executor node counts on demand, excluding
 limiter items. Concurrent admissions and completions can change the counts
@@ -810,9 +808,8 @@ between reads, so the total is a diagnostic estimate while submissions are open.
 Shutdown also checks limiter work awaiting capture retirement. Each named-thread owner counts accepted tasks across its main and local
 lanes until completion publication. Publication and admission closure synchronize on the owner mutex, so a successful
 wait on the last owner task permits immediate closure even while the task is still retiring its subsequents.
-`GetTaskSchedulerConfig()` returns the effective worker counts, oversubscription
-ratio while running or draining. It returns an empty
-optional after shutdown, when the live counters also read zero.
+`GetTaskSchedulerWorkerCount()` returns the worker count while the scheduler
+accepts work and zero during drain and after shutdown.
 A task remains counted until its terminal accounting runs after completion publication.
 If global shutdown waits at least 100 ms with work outstanding, it logs one snapshot of
 remaining graph tasks by executor and outstanding limiter items.

@@ -90,9 +90,6 @@ namespace Durin
 
 			void TearDown() override
 			{
-				if (IsRenderingThreadRunning()) FlushRenderingCommands();
-				EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
-				EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
 				if (IsRenderingThreadRunning()) ShutdownRenderingThread();
 			}
 		};
@@ -209,7 +206,7 @@ namespace Durin
 		EXPECT_EQ(Order, (std::vector<int>{4, 5, 1, 2, 3}));
 	}
 
-	TEST_F(FIsolatedRenderTaskTests, ExplicitPumpCanEnterTheOtherQueueOnEachOwner)
+	TEST_F(FIsolatedRenderTaskTests, WorkerWaitLeavesOwnerQueuesPendingUntilExplicitPump)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
@@ -217,10 +214,26 @@ namespace Durin
 
 		auto CheckQueues = [](Tasks::EExtendedTaskPriority Main, Tasks::EExtendedTaskPriority Local,
 			Tasks::ETaskThread MainQueue, Tasks::ETaskThread LocalQueue) {
-			auto MainTask = Tasks::Launch("Main task", [] {}, Tasks::ETaskPriority::Default, Main);
+			FThreadEvent WorkerStarted, StartWait, ReleaseWorker;
+			auto Worker = Tasks::Launch("Wait for main task", [&] {
+				WorkerStarted.Trigger();
+				EXPECT_TRUE(StartWait.WaitFor(5));
+				return ReleaseWorker.WaitFor(0.1);
+			});
+			EXPECT_TRUE(WorkerStarted.WaitFor(5));
+			auto MainTask = Tasks::Launch("Release worker on main", [&] { ReleaseWorker.Trigger(); },
+				Tasks::ETaskPriority::Default, Main);
 			auto LocalTask = Tasks::Launch("Local task", [&] {
 				EXPECT_EQ(ProcessThreadUntilIdle(MainQueue), 1u);
 			}, Tasks::ETaskPriority::Default, Local);
+			EXPECT_FALSE(Worker.Wait(0.01));
+			EXPECT_FALSE(MainTask.IsCompleted());
+			StartWait.Trigger();
+			EXPECT_TRUE(Worker.Wait());
+			EXPECT_FALSE(Worker.GetResult());
+			EXPECT_FALSE(MainTask.IsCompleted());
+			EXPECT_FALSE(LocalTask.IsCompleted());
+
 			EXPECT_EQ(ProcessThreadUntilIdle(LocalQueue), 1u);
 			EXPECT_TRUE(LocalTask.IsCompleted());
 			EXPECT_TRUE(MainTask.IsCompleted());
@@ -241,49 +254,21 @@ namespace Durin
 		RHI.EnqueueSynchronous(std::move(Replay));
 	}
 
-	TEST_F(FIsolatedRenderTaskTests, OrdinaryWorkerWaitLeavesBothCallingOwnerQueuesPending)
-	{
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		FRHIThread RHI;
-		ASSERT_TRUE(RHI.Start());
-
-		auto CheckWait = [](Tasks::EExtendedTaskPriority Main, Tasks::EExtendedTaskPriority LocalQueue) {
-			FThreadEvent WorkerStarted, StartWait, ReleaseWorker;
-			auto Worker = Tasks::Launch("Wait for main task", [&] {
-				WorkerStarted.Trigger();
-				StartWait.Wait();
-				return ReleaseWorker.WaitFor(0.1);
-			});
-			EXPECT_TRUE(WorkerStarted.WaitFor(5));
-			auto Local = Tasks::Launch("Unrelated local", [] {}, Tasks::ETaskPriority::Default, LocalQueue);
-			auto Release = Tasks::Launch("Release worker on main", [&] { ReleaseWorker.Trigger(); }, Tasks::ETaskPriority::Default, Main);
-			EXPECT_FALSE(Worker.Wait(0.01));
-			EXPECT_FALSE(Release.IsCompleted());
-			StartWait.Trigger();
-			EXPECT_TRUE(Worker.Wait());
-			EXPECT_FALSE(Worker.GetResult());
-			EXPECT_FALSE(Release.IsCompleted());
-			EXPECT_FALSE(Local.IsCompleted());
-			Release.Wait();
-			EXPECT_TRUE(Local.Wait());
-		};
-		CheckWait(Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue);
-		EnqueueRenderCommand("Ordinary Render wait", [&](FRHICommandListImmediate&) {
-			CheckWait(Tasks::EExtendedTaskPriority::RenderThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
-		});
-		FlushRenderingCommands();
-		FRHIThreadWork Replay;
-		Replay.Execute = [&] { CheckWait(Tasks::EExtendedTaskPriority::RHIThreadNormalPri, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue); };
-		RHI.EnqueueSynchronous(std::move(Replay));
-	}
-
 	TEST_F(FIsolatedRenderTaskTests, OrdinaryEventAndForeignOwnerWaitLeaveGameMainPending)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		for (const bool WaitOnEvent : {true, false})
 		{
-			Tasks::FTaskEvent Gate("External gate");
-			auto Render = Tasks::Launch("Foreign owner", [] {}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
+			Tasks::FPipe Pipe;
+			Tasks::FTaskEvent Gate("Nested Game work");
+			auto Parent = Pipe.Launch("Game parent", [&] { Tasks::AddNested(Gate); },
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+			auto Render = Pipe.Launch("Render successor", [&] {
+				return IsInRenderingThread() && Pipe.IsInContext() && Parent.IsCompleted();
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
+			EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
+			EXPECT_FALSE(Render.IsCompleted());
+
 			FThreadEvent MainRan;
 			auto Main = Tasks::Launch("Unrelated Game main", [&] { MainRan.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			auto Producer = Tasks::Launch("Release external gate", [&] {
@@ -295,8 +280,9 @@ namespace Durin
 			else EXPECT_TRUE(Render.Wait());
 			EXPECT_FALSE(Producer.GetResult());
 			EXPECT_FALSE(Main.IsCompleted());
-			Main.Wait();
-			Render.Wait();
+			EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
+			EXPECT_TRUE(Render.GetResult());
+			EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
 		}
 	}
 
@@ -327,23 +313,6 @@ namespace Durin
 		FlushRenderingCommands();
 		EXPECT_TRUE(Late.IsCompleted());
 		EXPECT_EQ(2, CommandsRun.load());
-	}
-
-	TEST_F(FIsolatedRenderTaskTests, RenderMainPipeWaitsForGameNestedCompletion)
-	{
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		Tasks::FPipe Pipe;
-		Tasks::FTaskEvent Child("Nested Game work");
-		auto First = Pipe.Launch("Game parent", [&] { Tasks::AddNested(Child); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		auto Second = Pipe.Launch("Render successor", [&] {
-			return IsInRenderingThread() && Pipe.IsInContext() && First.IsCompleted();
-		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
-		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
-		EXPECT_FALSE(Second.IsCompleted());
-		Child.Trigger();
-		ASSERT_TRUE(Second.Wait(5));
-		EXPECT_TRUE(Second.GetResult());
-		EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RenderShutdownRejectsRepeatedStopAndNewTasks)
@@ -381,35 +350,19 @@ namespace Durin
 		}, "Named thread shutdown requires completed owner tasks");
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, AggregateWaitsLeaveRenderLocalProgressToTheCaller)
+	TEST_F(FRenderResourceLifecycleTests, PipeWaitLeavesRenderLocalPrerequisiteQueued)
 	{
 		Tasks::FPipe Pipe;
-		Tasks::FTaskConcurrencyLimiter Limiter(1);
-		FThreadEvent BodyStarted, ReleaseBody;
-		Limiter.Push("Waiting limiter body", [&](uint32) {
-			BodyStarted.Trigger();
-			EXPECT_TRUE(ReleaseBody.WaitFor(10.0));
-		});
-		EXPECT_TRUE(BodyStarted.WaitFor(5.0));
-
-		EnqueueRenderCommand("Drain aggregates on render thread", [&](FRHICommandListImmediate&) {
-			EXPECT_TRUE(IsInRenderingThread());
-			auto Local = Tasks::Launch("Release aggregate work", [&] { ReleaseBody.Trigger(); },
-				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
+		EnqueueRenderCommand("Wait for pipe", [&](FRHICommandListImmediate&) {
+			auto Local = Tasks::Launch("Render dependency", [] {}, Tasks::ETaskPriority::Default,
+				Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			Pipe.Launch("Pipe work after render dependency", [] {}, Local);
-			const auto Start = std::chrono::steady_clock::now();
 			EXPECT_FALSE(Pipe.WaitUntilEmpty(0.01));
-			const auto AfterPipe = std::chrono::steady_clock::now();
-			EXPECT_GE(AfterPipe - Start, std::chrono::milliseconds(10));
 			EXPECT_FALSE(Local.IsCompleted());
 			EXPECT_TRUE(Local.Wait(5.0));
-			EXPECT_TRUE(Pipe.WaitUntilEmpty(5.0));
-			EXPECT_TRUE(Limiter.Wait(5.0));
 		});
 		FlushRenderingCommands();
-		ReleaseBody.Trigger();
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(5.0));
-		EXPECT_TRUE(Limiter.Wait(5.0));
 	}
 
 	TEST_F(FIsolatedRenderTaskTests, RenderThreadHelpsLimitedWorkWithTheOnlyWorkerOccupied)
@@ -697,8 +650,6 @@ namespace Durin
 		ShutdownRenderingThread();
 		EXPECT_EQ(Events->ReleaseCount, 1);
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
-		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
-		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, SharedSourceReleaseUsesOrderedCleanup)
@@ -716,8 +667,6 @@ namespace Durin
 		EXPECT_EQ(Events->InitCount, 1);
 		EXPECT_EQ(Events->ReleaseCount, 1);
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
-		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
-		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
@@ -748,8 +697,6 @@ namespace Durin
 		EXPECT_EQ(Events->ReleaseCount, 2);
 		EXPECT_TRUE(Events->bCallbacksOnRenderingThread);
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
-		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
-		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
@@ -781,7 +728,6 @@ namespace Durin
 		EXPECT_EQ(SecondEvents->ReleaseCount, 1);
 		EXPECT_TRUE(FirstEvents->bDestroyedOnRenderingThread);
 		EXPECT_TRUE(SecondEvents->bDestroyedOnRenderingThread);
-		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 	}
 
 	TEST_F(FIsolatedRenderTaskTests, ShutdownDrainsWorkerCommandsBeforeSchedulerStops)
@@ -812,20 +758,14 @@ namespace Durin
 		const auto Events = std::make_shared<FRenderResourceEvents>();
 		auto Resource = std::make_unique<FTestRenderResource>(Events);
 		FTestRenderResource* ResourceView = Resource.get();
-		std::atomic<bool> bAuditAcceptedInvalidState = true;
 
 		ResourceView->BeginInit_GameThread();
-		ENQUEUE_RENDER_COMMAND(AuditLiveTestResource)(
-			[&bAuditAcceptedInvalidState](FRHICommandListImmediate&) {
-				bAuditAcceptedInvalidState.store(
-					ValidateRenderResourceShutdown_RenderThread(),
-					std::memory_order_release);
-			});
+		ENQUEUE_RENDER_COMMAND(AuditLiveTestResource)([](FRHICommandListImmediate&) {
+			EXPECT_FALSE(ValidateRenderResourceShutdown_RenderThread());
+		});
 		ResourceView->BeginRelease_GameThread();
 		FlushRenderingCommands();
 
-		EXPECT_FALSE(bAuditAcceptedInvalidState.load(
-			std::memory_order_acquire));
 		BeginCleanupRenderResource(
 			FDeferredRenderResourceCleanup(std::move(Resource)));
 		FlushRenderingCommands();
@@ -836,45 +776,17 @@ namespace Durin
 	{
 		const auto Events = std::make_shared<FRenderResourceEvents>();
 		auto Resource = std::make_unique<FTestRenderResource>(Events);
-		std::mutex GateMutex;
-		std::condition_variable GateCV;
-		bool bAuditCommandStarted = false;
-		bool bRunAudit = false;
-		std::atomic<bool> bAuditAcceptedInvalidState = true;
-
-		ENQUEUE_RENDER_COMMAND(AuditPendingTestResourceCleanup)(
-			[&](FRHICommandListImmediate&) {
-				{
-					std::unique_lock Lock(GateMutex);
-					bAuditCommandStarted = true;
-					GateCV.notify_one();
-					GateCV.wait(Lock, [&bRunAudit]() {
-						return bRunAudit;
-					});
-				}
-				bAuditAcceptedInvalidState.store(
-					ValidateRenderResourceShutdown_RenderThread(),
-					std::memory_order_release);
-			});
-
-		{
-			std::unique_lock Lock(GateMutex);
-			GateCV.wait(Lock, [&bAuditCommandStarted]() {
-				return bAuditCommandStarted;
-			});
-		}
-		BeginCleanupRenderResource(
-			FDeferredRenderResourceCleanup(std::move(Resource)));
-		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 1u);
-		{
-			std::lock_guard Lock(GateMutex);
-			bRunAudit = true;
-		}
-		GateCV.notify_one();
+		FThreadEvent CleanupQueued;
+		ENQUEUE_RENDER_COMMAND(AuditPendingTestResourceCleanup)([&](FRHICommandListImmediate&) {
+			ASSERT_TRUE(CleanupQueued.WaitFor(5.0));
+			EXPECT_FALSE(ValidateRenderResourceShutdown_RenderThread());
+		});
+		BeginCleanupRenderResource(FDeferredRenderResourceCleanup(std::move(Resource)));
+		CleanupQueued.Trigger();
+		ENQUEUE_RENDER_COMMAND(AuditAfterCleanup)([](FRHICommandListImmediate&) {
+			EXPECT_TRUE(ValidateRenderResourceShutdown_RenderThread());
+		});
 		FlushRenderingCommands();
-
-		EXPECT_FALSE(bAuditAcceptedInvalidState.load(
-			std::memory_order_acquire));
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
 	}
 

@@ -181,17 +181,6 @@ namespace Durin
 		for (auto* Resource : RenderResources) Visitor(*Resource);
 	}
 
-	auto GetNumInitializedRenderResources() -> size_t
-	{
-		return RenderResources.size();
-	}
-
-	auto GetNumPendingRenderResourceCleanup() -> size_t
-	{
-		std::lock_guard Lock(PendingCleanupMutex);
-		return PendingCleanup.size();
-	}
-
 	auto ValidateRenderResourceShutdown_RenderThread() -> bool
 	{
 		check(IsInRenderingThread());

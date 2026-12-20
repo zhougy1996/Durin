@@ -84,10 +84,8 @@ namespace
 			Mounts = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Definitions);
 			ASSERT_TRUE(Mounts->IsValid()) << Mounts->GetError();
 
-			// Mount changes can queue asset registry updates. Drain them before any audit
-			// starts so queue depth identifies the pending terminal publication.
+			// Drain registry updates from the mount change before running an audit.
 			Durin::ProcessThreadUntilIdle();
-			ASSERT_EQ(0u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 		}
 
 		std::filesystem::path Root;

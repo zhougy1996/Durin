@@ -43,8 +43,8 @@ device initialization. Both full targets failed with these defaults.
   256–269 skips default texture creation only for a null backend. The RDG
   mock returns no texture, triggering the `Black` assertion. Three fixtures
   started this thread for 44 cases in the experiment. After consolidating
-  shutdown and fence checks, [resource lifecycle](../../Engine/Tests/Native/RenderCoreTests/Private/RenderResourceLifecycleTests.cpp)
-  supplies 26 `FRenderResourceLifecycleTests` and 11 `FIsolatedRenderTaskTests`.
+  shutdown, fence and task checks, [resource lifecycle](../../Engine/Tests/Native/RenderCoreTests/Private/RenderResourceLifecycleTests.cpp)
+  supplies 26 `FRenderResourceLifecycleTests` and 9 `FIsolatedRenderTaskTests`.
   Three [texture reference cases](../../Engine/Tests/Native/RenderCoreTests/Private/TextureReferenceTests.cpp)
   use [FScopedRenderingThread](../../Engine/Tests/NativeTestSupport/Public/NativeRenderingThreadEnvironment.h)
   and control the fallback texture. This is one shared setup dependency.

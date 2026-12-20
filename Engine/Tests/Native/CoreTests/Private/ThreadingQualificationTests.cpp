@@ -334,7 +334,7 @@ namespace Durin
 		const uint64 AdmissionNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - AdmissionStart).count());
 
-		ASSERT_EQ(CallbackCount, GetGameThreadTaskQueueDiagnostics().QueueDepth);
+		ASSERT_EQ(0u, ExecutedCount.load());
 		const auto PumpStart = std::chrono::steady_clock::now();
 		const uint64 Pump = ProcessThreadUntilIdle();
 		const uint64 PumpNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(

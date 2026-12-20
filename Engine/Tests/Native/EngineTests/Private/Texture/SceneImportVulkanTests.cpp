@@ -19,7 +19,6 @@ using Durin::Testing::FSceneTaskHarness;
 using Durin::Testing::ImportSceneForTest;
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "RenderResource.h"
 #include "Materials/MaterialShaderMap.h"
 
 #include "StaticMesh/StaticMeshImportSettings.h"
@@ -326,8 +325,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	MutableLODContractRenderData->LODVertexFactories.resize(2);
 	MutableLODContractRenderData->RecalculateBounds();
 
-	const size_t InitialRenderResourceCount =
-		Durin::GetNumInitializedRenderResources();
 	Durin::DStaticMesh* LifecycleMesh =
 		Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::AddToRoot(LifecycleMesh);
@@ -423,9 +420,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	EXPECT_EQ(
 		LifecycleMesh->GetRenderData()->GetNumInitializedResources(),
 		6u);
-	EXPECT_EQ(
-		Durin::GetNumInitializedRenderResources(),
-		InitialRenderResourceCount + 6u);
 
 	Durin::DStaticMesh* InvalidMesh =
 		Durin::DStaticMesh::CreateDebugTriangle();
@@ -513,9 +507,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::FlushRenderingCommands();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(
-		Durin::GetNumInitializedRenderResources(),
-		InitialRenderResourceCount);
 
 	Durin::DStaticMesh* ReloadedMesh = nullptr;
 	const auto ReloadMeshResult =

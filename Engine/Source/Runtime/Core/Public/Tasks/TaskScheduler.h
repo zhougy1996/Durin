@@ -8,14 +8,6 @@
 
 namespace Durin
 {
-	struct FGameThreadTaskQueueDiagnostics
-	{
-		// Physical task entries across both Game queues, including entries already claimed by waiters.
-		uint32 QueueDepth = 0;
-		bool bInstalled = false;
-		bool bAccepting = false;
-	};
-
 	struct FTaskSchedulerConfig
 	{
 		uint32 NumForegroundWorkers = 0;
@@ -35,14 +27,11 @@ namespace Durin
 	CORE_API auto IsGameThreadAcceptingTasks() -> bool;
 	// Run ready tasks on the calling named thread's selected main or local queue. Return the number of entries removed, including previously claimed tasks. Ordered commands belong to the host loop.
 	CORE_API auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue = Tasks::ETaskThread::GameThread) -> uint64;
-	CORE_API auto GetGameThreadTaskQueueDiagnostics() -> FGameThreadTaskQueueDiagnostics;
 	// GameThread closes admission, drains accepted work and joins workers before returning.
 	CORE_API auto ShutdownTaskSystem() -> void;
 	CORE_API auto IsTaskSchedulerRunning() -> bool;
 	// Lightweight execution capacity query; zero when the scheduler is closed.
 	CORE_API auto GetTaskSchedulerWorkerCount() -> uint32;
-	// Effective worker configuration during execution and drain. Empty when stopped.
-	CORE_API auto GetTaskSchedulerConfig() -> std::optional<FTaskSchedulerConfig>;
 	// Graph tasks from admission through terminal accounting, excluding limiter items.
 	// Executors are sampled independently. Concurrent changes can skew the diagnostic total.
 	CORE_API auto GetTrackedTaskCount() -> uint64;

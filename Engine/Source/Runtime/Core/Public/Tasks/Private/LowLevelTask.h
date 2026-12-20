@@ -32,16 +32,7 @@ namespace Durin::LowLevelTasks
 			State.store(EState::Ready, std::memory_order_release);
 		}
 
-		auto IsReady() const -> bool { return State.load(std::memory_order_relaxed) == EState::Ready; }
 		auto IsCompleted() const -> bool { return State.load(std::memory_order_acquire) == EState::Completed; }
-
-		// UE's WasExpedited also accepts ordinary completion. The queue may still
-		// hold this task when the expedited entry has already returned.
-		auto WasExpedited() const -> bool
-		{
-			const auto Current = State.load(std::memory_order_acquire);
-			return Current == EState::Expedited || Current == EState::Completed;
-		}
 
 		auto TryExecute() -> bool
 		{

@@ -8,14 +8,17 @@ using FAssetCompatibilityAuditTests = FAssetCompatibilityAuditFixture;
 
 namespace
 {
-	// Leave publication queued so the test can cancel or shut down before it runs.
+	// The audit worker dispatches its Game continuation before retiring.
+	// Leave that continuation pending until the test cancels or shuts down.
 	auto WaitForQueuedPublication() -> void
 	{
+		using Durin::Tasks::ETaskThread;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-		while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
+		while (Durin::GetTrackedTaskCount(ETaskThread::Worker) != 0
 			&& std::chrono::steady_clock::now() < Deadline)
 			std::this_thread::yield();
-		ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
+		ASSERT_EQ(0u, Durin::GetTrackedTaskCount(ETaskThread::Worker));
+		ASSERT_EQ(1u, Durin::GetTrackedTaskCount(ETaskThread::GameThread));
 	}
 }
 

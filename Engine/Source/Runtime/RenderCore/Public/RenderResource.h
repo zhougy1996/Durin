@@ -122,9 +122,6 @@ namespace Durin
 	template<typename T, typename... Args> auto CreateRenderResource(Args&&... Arguments) -> std::shared_ptr<T>
 	{ return std::shared_ptr<T>(new T(std::forward<Args>(Arguments)...), [](T* Resource) { DeleteRenderResource(Resource); }); }
 
-	// These diagnostics are safe on the rendering thread or after a completed render-command fence.
-	RENDERCORE_API auto GetNumInitializedRenderResources() -> size_t;
-	RENDERCORE_API auto GetNumPendingRenderResourceCleanup() -> size_t;
 	// Reports each live resource and cleanup entry when shutdown ordering is incomplete.
 	RENDERCORE_API auto ValidateRenderResourceShutdown_RenderThread() -> bool;
 

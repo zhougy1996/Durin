@@ -85,7 +85,6 @@ namespace Durin
 				}
 			};
 
-			uint32 QueueDepth = 0;
 			FThreadTaskQueue Main, Local;
 			std::mutex Mutex;
 			uint64 UnpublishedTaskCount = 0;
@@ -149,7 +148,6 @@ namespace Durin
 			{
 				std::lock_guard Lock(State->Mutex);
 				Queue.Priorities[Priority].emplace_back(Task);
-				if (MainThread == Tasks::ETaskThread::GameThread) ++State->QueueDepth;
 				Task->PublishNamedQueueEntry();
 				if (Queue.Waiter) Queue.Waiter->Notify();
 			}
@@ -188,7 +186,6 @@ namespace Durin
 				{
 					Task = Node->GetReference();
 					if (!Task) return false;
-					if (MainThread == Tasks::ETaskThread::GameThread) --State->QueueDepth;
 				}
 			}
 			if (Task) TryExecuteTask(*Task);
@@ -272,16 +269,6 @@ namespace Durin
 		return ProcessedEntries;
 	}
 
-	auto Private::FNamedTaskThread::GetDiagnostics() const -> FGameThreadTaskQueueDiagnostics
-	{
-		std::lock_guard Lock(State->Mutex);
-		return {
-			.QueueDepth = State->QueueDepth,
-			.bInstalled = true,
-			.bAccepting = IsAcceptingTasks(),
-		};
-	}
-
 	auto Private::FNamedTaskThread::WaitForTask(const std::shared_ptr<FNamedTaskThread>& Owner, FTaskBase& Task) -> void
 	{
 		const auto Queue = Owner->GetMainThread();
@@ -337,12 +324,6 @@ namespace Durin
 		const auto Main = ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
 		const auto Local = ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread_Local);
 		return Main || Local;
-	}
-
-	auto GetGameThreadTaskQueueDiagnostics() -> FGameThreadTaskQueueDiagnostics
-	{
-		auto Queue = Private::GGameQueue.Load();
-		return Queue ? Queue->GetDiagnostics() : FGameThreadTaskQueueDiagnostics{};
 	}
 
 	auto Private::FNamedTaskThread::CloseAdmission() -> void

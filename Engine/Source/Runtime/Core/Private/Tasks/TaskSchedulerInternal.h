@@ -21,7 +21,6 @@ namespace Durin
 		auto RecordAdmission(Tasks::ETaskThread Target) -> void;
 		auto Shutdown() -> void;
 		auto OnTaskTerminal(Tasks::ETaskThread Target) -> void;
-		auto GetConfig() const -> FTaskSchedulerConfig;
 		auto GetTrackedTaskCount() const -> uint64;
 		auto GetTrackedTaskCount(Tasks::ETaskThread Target) const -> uint64;
 
@@ -32,7 +31,6 @@ namespace Durin
 
 		Private::FEventCount Quiescence;
 		std::atomic<uint64> LimiterItems = 0;
-		float OversubscriptionRatio = 0;
 		static constexpr size_t ExecutorCount = static_cast<size_t>(Tasks::ETaskThread::RHIThread_Local) + 1;
 		std::array<std::atomic<uint64>, ExecutorCount> ExecutorTaskCounts{};
 	};

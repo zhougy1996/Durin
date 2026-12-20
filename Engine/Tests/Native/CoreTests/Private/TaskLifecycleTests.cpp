@@ -197,17 +197,26 @@ namespace Durin
 		constexpr size_t Producers = 4, PerProducer = 4096;
 		std::vector<std::atomic<uint32>> Runs(Producers * PerProducer);
 		std::barrier Start(Producers);
+		std::array<Tasks::FTask, Producers> Tails;
 		std::array<std::thread, Producers> Threads;
 		for (size_t Producer = 0; Producer < Producers; ++Producer)
 		{
 			Threads[Producer] = std::thread([&, Producer] {
 				Start.arrive_and_wait();
 				for (size_t Offset = 0; Offset < PerProducer; ++Offset)
-					Tasks::Launch("External delivery", [&, Index = Producer * PerProducer + Offset] { ++Runs[Index]; });
+				{
+					auto Task = Tasks::Launch("External delivery", [&, Index = Producer * PerProducer + Offset] { ++Runs[Index]; });
+					if (Offset + 1 == PerProducer) Tails[Producer] = std::move(Task);
+				}
 			});
 		}
 		for (auto& Thread : Threads) Thread.join();
 		ShutdownTaskScheduler();
+		for (const auto& Tail : Tails)
+		{
+			EXPECT_TRUE(Tail.IsValid());
+			EXPECT_TRUE(Tail.IsCompleted());
+		}
 		EXPECT_TRUE(std::ranges::all_of(Runs, [](const auto& Count) { return Count.load() == 1; }));
 	}
 
@@ -353,15 +362,6 @@ namespace Durin
 		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
-	TEST_F(FSingleWorkerTaskTests, VoidTaskCompletesAfterItsPrerequisite)
-	{
-		Tasks::FTaskEvent Ready("VoidOutcome");
-		auto Task = Tasks::Launch("VoidOutcomeTask", [] {}, Ready);
-		EXPECT_FALSE(Task.IsCompleted());
-		Ready.Trigger();
-		EXPECT_TRUE(Task.Wait());
-	}
-
 	TEST_F(FTaskCloseTests, ShutdownPumpsGameWorkWhileAcceptedWorkerWaits)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -435,7 +435,6 @@ namespace Durin
 		EXPECT_TRUE(Publication.IsCompleted());
 		EXPECT_EQ(0u, GetTrackedTaskCount());
 		EXPECT_EQ(0u, GetWorkerQueueDepth());
-		EXPECT_EQ(0u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	}
 
 	TEST_F(FTaskCloseTests, SharedPayloadOutlivesTaskHandlesAfterShutdown)
@@ -900,26 +899,25 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1}));
 		Tasks::FTaskEvent Gate("PreparationCloseGate");
-		FThreadEvent Start;
-		std::atomic<uint32> Ready = 0, Accepted = 0, Runs = 0;
+		constexpr uint32 PerProducer = 128;
+		std::atomic<uint32> Runs = 0;
 		std::array<std::thread, 4> Producers;
+		std::barrier FirstSubmitted(Producers.size() + 1);
 		for (auto& Producer : Producers)
 			Producer = std::thread([&] {
-				++Ready;
-				Start.Wait();
-				for (uint32 Index = 0; Index < 128; ++Index)
+				for (uint32 Index = 0; Index < PerProducer; ++Index)
 				{
 					auto Admission = Tasks::Launch("PreparedClose", [&] { ++Runs; }, Gate);
 					EXPECT_TRUE(Admission.IsValid());
-					++Accepted;
+					if (Index == 0) FirstSubmitted.arrive_and_wait();
 				}
 			});
-		while (Ready.load() != Producers.size()) std::this_thread::yield();
-		Start.Trigger();
+		FirstSubmitted.arrive_and_wait();
+		EXPECT_EQ(Runs.load(), 0u);
 		Gate.Trigger();
 		for (auto& Producer : Producers) Producer.join();
 		ShutdownTaskScheduler();
-		EXPECT_EQ(Runs.load(), Accepted.load());
+		EXPECT_EQ(Runs.load(), Producers.size() * PerProducer);
 		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 		// A closed event also satisfies a new scheduler lifetime immediately.
 		ASSERT_TRUE(InitializeTaskScheduler(1));

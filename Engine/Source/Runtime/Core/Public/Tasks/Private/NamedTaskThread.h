@@ -9,7 +9,6 @@ namespace Durin::Tasks { enum class ETaskThread : uint8; }
 namespace Durin
 {
 	class FTaskBase;
-	struct FGameThreadTaskQueueDiagnostics;
 }
 
 namespace Durin::Private
@@ -33,7 +32,6 @@ namespace Durin::Private
 		auto ProcessOne(Tasks::ETaskThread Queue) -> bool;
 		auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64;
 		auto PumpGameQueuesForShutdown() -> bool;
-		auto GetDiagnostics() const -> FGameThreadTaskQueueDiagnostics;
 		auto MainWorkCount() -> size_t;
 		auto ProcessMainLoopEntry() -> bool;
 		auto PrepareWait() const -> uint64;

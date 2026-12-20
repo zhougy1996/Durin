@@ -21,8 +21,6 @@ namespace Durin
 			ShuttingDown,
 		};
 
-		// Serialize configuration reads with the GameThread replacing worker groups across runs.
-		std::mutex GTaskConfigMutex;
 		std::atomic<ETaskSchedulerLifetime> GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 		constexpr double LongWaitThresholdSeconds = 0.1;
 
@@ -42,9 +40,6 @@ namespace Durin
 			Background = Total - Foreground;
 		}
 		if (!LowLevelTasks::FScheduler::Get().StartWorkers(Foreground, Background, Config.OversubscriptionRatio)) return false;
-
-		std::lock_guard Lock(GTaskConfigMutex);
-		OversubscriptionRatio = std::max(1.0f, Config.OversubscriptionRatio);
 		check(GetActiveTaskCount() == 0);
 		return true;
 	}
@@ -88,11 +83,7 @@ namespace Durin
 			Queue->DetachFromCurrentThread();
 			Queue->Unpublish();
 		}
-		{
-			// Finish any snapshot reading the group configuration before a restart can replace it.
-			std::lock_guard Lock(GTaskConfigMutex);
-			GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
-		}
+		GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 		DURIN_DEBUG("Task scheduler shut down.");
 	}
 
@@ -126,12 +117,6 @@ namespace Durin
 			"Worker={}, limiter items={}, GameThread={}, GameThread_Local={}, RenderThread={}, RenderThread_Local={}, RHIThread={}, RHIThread_Local={}.",
 			GetTrackedTaskCount(Worker), Limited, GetTrackedTaskCount(GameThread), GetTrackedTaskCount(GameThread_Local),
 			GetTrackedTaskCount(RenderThread), GetTrackedTaskCount(RenderThread_Local), GetTrackedTaskCount(RHIThread), GetTrackedTaskCount(RHIThread_Local));
-	}
-
-	auto FTaskScheduler::GetConfig() const -> FTaskSchedulerConfig
-	{
-		const auto& Workers = LowLevelTasks::FScheduler::Get();
-		return {Workers.GetNumForegroundWorkers(), Workers.GetNumBackgroundWorkers(), OversubscriptionRatio};
 	}
 
 	auto FTaskScheduler::GetTrackedTaskCount(Tasks::ETaskThread Target) const -> uint64
@@ -232,13 +217,6 @@ namespace Durin
 	auto GetTaskSchedulerWorkerCount() -> uint32
 	{
 		return IsTaskSchedulerRunning() ? LowLevelTasks::FScheduler::Get().GetNumWorkers() : 0;
-	}
-
-	auto GetTaskSchedulerConfig() -> std::optional<FTaskSchedulerConfig>
-	{
-		std::lock_guard Lock(GTaskConfigMutex);
-		if (GTaskSchedulerLifetime == ETaskSchedulerLifetime::Stopped) return std::nullopt;
-		return FTaskScheduler::Get().GetConfig();
 	}
 
 	auto GetTrackedTaskCount() -> uint64

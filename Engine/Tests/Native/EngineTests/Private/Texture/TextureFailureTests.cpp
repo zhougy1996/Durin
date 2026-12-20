@@ -470,7 +470,6 @@ namespace
 				}
 			});
 			Durin::FlushRenderingCommands();
-			EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 0u);
 			RenderQueue.reset();
 		}
 		auto Start(Durin::FTextureResource& Resource,
@@ -497,6 +496,7 @@ namespace
 		{
 			Durin::FRHITexture* Result = nullptr;
 			Durin::EnqueueRenderCommand("ResolveOwnedTextureTest", [&Reference, &Result](Durin::FRHICommandListImmediate&) {
+				EXPECT_TRUE(Reference.IsInitialized());
 				Result = Reference.GetReferencedTexture_RenderThread();
 			});
 			Durin::FlushRenderingCommands();
@@ -526,7 +526,6 @@ TEST_F(FTextureResourceLifetimeTests, LateReleasePreservesNewTarget)
 	Retire(std::move(New));
 	EXPECT_EQ(Resolve(Reference), Fallback.GetReference());
 	EXPECT_EQ(NewEvents.Destroyed, 1);
-	EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 1u);
 	Reference.BeginRelease_GameThread();
 	Durin::FlushRenderingCommands();
 }

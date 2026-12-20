@@ -20,7 +20,6 @@ namespace Durin::LowLevelTasks
 
 		auto GetNumWorkers() const -> uint32 { return ActiveWorkers.load(std::memory_order_relaxed); }
 		// Base counts remain stable through shutdown, including after the workers have joined.
-		auto GetNumForegroundWorkers() const -> uint32 { return Groups[0].Base; }
 		auto GetNumBackgroundWorkers() const -> uint32 { return Groups[1].Base; }
 
 		auto CheckWorkerPriority(Tasks::ETaskPriority Priority) const -> void

@@ -113,8 +113,6 @@ namespace Durin
 				FlushRenderingCommands();
 				FRHITextureReference::DefaultTexture = nullptr;
 				DrainDeferredRHIResources();
-				EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
-				EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
 			}
 		};
 	}

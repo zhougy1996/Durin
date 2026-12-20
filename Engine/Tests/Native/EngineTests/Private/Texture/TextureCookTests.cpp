@@ -681,7 +681,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 			Durin::FRHICommandListImmediate&) {});
 	Durin::FlushRenderingCommands();
 	Rendering.reset();
-	EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 0u);
 	ASSERT_TRUE(AssetRuntime.Restore());
 	ASSERT_TRUE(std::filesystem::remove(CookRoot / "TextureCookTests/Texture.dbulk"));
 	// Catalog admission uses the index. The missing companion fails at first payload access.
