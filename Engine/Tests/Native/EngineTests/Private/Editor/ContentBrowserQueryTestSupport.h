@@ -1,7 +1,5 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "AssetRegistry/Catalog.h"
-#include "Misc/Paths.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Class.h"
@@ -41,7 +39,6 @@ namespace Durin::ContentBrowser::Private
 		}
 		auto GetServiceForTesting() const -> DContentBrowserDataSubsystem* { return Data.Get(); }
 
-		auto FindSourceForTesting(FName Name) -> DContentBrowserDataSource* { for (const auto& Source : Sources) if (Source->GetDataSourceName()==Name) return Source.Get(); return nullptr; }
 		auto BindItemForTesting(FContentBrowserItem Item) -> FContentBrowserItem
 		{
 			for (const auto& Source : Sources)
@@ -63,21 +60,6 @@ namespace Durin::ContentBrowser::Private
 				Sources.emplace_back(&Source);
 			Source.Initialize();
 			require(Data->ActivateDataSource(Source.GetDataSourceName()));
-		}
-		auto BindContributionsForTesting(const FStorageItemFixture& Description, const FContentBrowserOperationContext& Host) -> FContentBrowserItem
-		{
-			FContentBrowserItem Result;
-			for (const auto& Source : Sources)
-			{
-				if (Cast<DContentBrowserAssetDataSource>(Source.Get()) && Description.Kind == EContentBrowserItemKind::Folder && !Description.PhysicalPath.empty())
-				{
-					const auto Catalog = CaptureAssetCatalogSnapshot();
-					if (std::ranges::none_of(Catalog.Assets, [&](const auto& Entry) { return FPaths::IsLexicalDescendantPath(Entry.second.PhysicalPath, Description.PhysicalPath, true); })) continue;
-				}
-				auto Data = Source->BindItemData(*(MakeFixtureItem(Description, Cast<DContentBrowserAssetDataSource>(Source.Get()) != nullptr)).GetPrimaryInternalItem(), Host);
-				if (Data.GetOwnerDataSource()) Result.InternalItems.push_back(std::move(Data));
-			}
-			return Result;
 		}
 		~FProviderQueryFixture()
 		{

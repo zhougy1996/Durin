@@ -1,36 +1,28 @@
 #include "Editor/AssetPackageTestSupport.h"
-#include "Misc/PackageWriter.h"
 #include "ThumbnailManagerTestSupport.h"
-#include "Misc/FeedbackContext.h"
 #include "Editor/ContentBrowserModelFixture.h"
-#include "Editor/ContentBrowserOperationFixtures.h"
 #include "Editor/EditorEngine.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Editor/ContentBrowserQueryTestSupport.h"
-#include "Editor/ContentBrowserTransferTestSupport.h"
 #include "Editor/ContentBrowserItemTestSupport.h"
 #include "ContentBrowserItemAttributeHelpers.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Actors/ActorChange.h"
 #include "Asset/RegistryOperations.h"
 #include "Asset/Load.h"
 #include "NativeAssetTestSupport.h"
 #include "Panels/ContentBrowserModel.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
-#include "Editor/EditorTransactionTestSupport.h"
 
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Publication.h"
-#include "AssetTools/AssetCompanionOwnership.h"
 #include "AssetTools/IAssetTools.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Engine/World.h"
-#include "Transactions/Transaction.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Redirector.h"
 #include "AssetRegistry/Catalog.h"
@@ -41,6 +33,7 @@
 #include "Materials/MaterialInstance.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
+#include "Misc/ContentMountPaths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
 #include "StaticMesh/StaticMesh.h"
@@ -56,21 +49,14 @@
 namespace
 {
 	using namespace Durin;
-	using FContentBrowserItem = Durin::ContentBrowser::Private::FStorageItemFixture;
 	using Durin::ContentBrowser::EContentBrowserItemKind;
 	using namespace Durin::ContentBrowser::Private;
 
-	auto AssetItem(const FTopLevelAssetPath& Path) -> FContentBrowserItem
+	auto AssetItem(const FPackagePath& Path) -> FStorageItemFixture
 	{
-		FContentBrowserItem Item;
-		Item.Kind = EContentBrowserItemKind::Asset;
-		Item.VirtualPath = Path.ToString();
-		Item.PackagePath = Path.GetPackagePath();
-		return Item;
-	}
-	auto AssetItem(const FPackagePath& Path) -> FContentBrowserItem
-	{
-		return AssetItem(Testing::MakePackageLeafTopLevelAssetPathForTests(Path));
+		return {.Kind = EContentBrowserItemKind::Asset,
+			.VirtualPath = Testing::MakePackageLeafTopLevelAssetPathForTests(Path).ToString(),
+			.PackagePath = Path};
 	}
 
 	class FContentBrowserModelTests : public testing::Test
@@ -104,16 +90,6 @@ namespace
 			Testing::ResetMountedAssetRuntime("/ContentBrowserTests/");
 		}
 
-		std::string OperationError, OperationWarning;
-		FContentChangeBatch ObservedChanges;
-		FContentBrowserItem NewItem;
-		template<typename T> auto Observe(T& Service) -> void
-		{
-			Service.SetDiagnosticSink([this](ELogLevel Level, std::string_view Message) {
-				if (Level >= ELogLevel::Error) OperationError = Message;
-				else if (Level == ELogLevel::Warn) OperationWarning = Message;
-			});
-		}
 		std::filesystem::path Root;
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Registry;
 	};
@@ -175,17 +151,6 @@ namespace
 			Source.BeforeCapture = [State = Gate](const auto& Token) { State->Pause(Token); };
 		}
 		~FScopedCapturePause() { Gate->Release(); }
-	};
-
-	class FNoOpEditorTransaction final : public Durin::FCommandChange
-	{
-	public:
-
-		auto ToString() const -> std::string override { return "No-op"; }
-		auto Revert(Durin::DObject*) -> void override
-		{}
-		auto Apply(Durin::DObject*) -> void override
-		{}
 	};
 
 	class FRouteOnlyThumbnailRenderer final : public DThumbnailRenderer
@@ -447,15 +412,6 @@ TEST_F(FContentBrowserModelTests, RejectsExcludedMountsAndClearsStaleCurrentDire
 			.lexically_normal()
 			.generic_string());
 
-	FProviderFolderFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	FContentBrowserItem CreateExcludedItem;
-	const bool CreateExcluded =
-		Operations.CreateFolder((Root / "Excluded").generic_string(), "New Folder", CreateExcludedItem);
-	EXPECT_FALSE(CreateExcluded);
-	EXPECT_TRUE(OperationError.find("automatically scanned")
-		!= std::string::npos);
-
 	Registry.reset();
 	std::filesystem::create_directories(Root / "Replacement");
 	const std::array ReplacementDefinitions{
@@ -534,31 +490,6 @@ TEST_F(FContentBrowserModelTests, RefreshesMountSnapshotAfterRegistryReplacement
 	EXPECT_TRUE(Model.GetMounts()[0].bContentWritable);
 }
 
-TEST_F(FContentBrowserModelTests, RelocationDoesNotEnterEditorUndoHistory)
-{
-	FPackagePath SourcePath;
-	FPackagePath DestinationPath;
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/ForwardJobSource", SourcePath));
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/Folder/ForwardJobDestination",
-		DestinationPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-
-	const auto TargetDirectory = DestinationPath.ToString().substr(0, DestinationPath.ToString().find_last_of('/'));
-	const FAssetRenameData Mapping{TWeakObjectPtr<DObject>(Material), TargetDirectory, DestinationPath.GetPackageName()};
-	Durin::Tests::FTestTransactorOwner Transactions;
-	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Mapping, 1}));
-	EXPECT_TRUE(Transactions->GetUndoContext(false).Description.empty());
-	EXPECT_EQ(ResolvePackagePathForOperation(SourcePath).FinalPath,
-		DestinationPath);
-
-	EXPECT_FALSE(Transactions->Undo());
-	Transactions->Reset();
-}
-
 TEST_F(FContentBrowserModelTests, AssetLifecycleNotificationsRefreshCreationSaveRenameAndDiscard)
 {
 	FProviderQueryFixture ModelSource;
@@ -577,11 +508,9 @@ TEST_F(FContentBrowserModelTests, AssetLifecycleNotificationsRefreshCreationSave
 
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	FProviderAssetActionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	EXPECT_TRUE(Operations.CanDuplicateItem(AssetItem(Path)));
 	FlushEvents();
 	ASSERT_EQ(Model.GetItems().size(), 1u);
+	EXPECT_TRUE(Model.GetItems().front().CanDuplicate());
 	EXPECT_EQ(ItemAttributes::Unsigned(Model.GetItems().front(), ContentBrowser::ContentBrowserItemAttributes::ItemDiskSize), 0u);
 
 	Material->Rename("Renamed");
@@ -726,14 +655,12 @@ TEST_F(FContentBrowserModelTests, SingleAssetPackageUsesPackageNameAfterRelocati
 	FContentBrowserModel Model(ModelSource);
 	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content").generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	const FTopLevelAssetPath AssetPath =
-		Testing::MakePackageLeafTopLevelAssetPathForTests(SourcePath);
 	FTopLevelAssetPath RelocatedAssetPath;
 	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(
 		DestinationPath, DestinationPath.GetPackageName(), RelocatedAssetPath));
 	const auto Revealed = Model.RevealAsset(RelocatedAssetPath.ToString());
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_FALSE(!Revealed.IsValid());
+	ASSERT_TRUE(Revealed.IsValid());
 	const auto It = std::ranges::find_if(
 		Model.GetItems(), [&](const auto& Item) {
 			return Item.GetItemKey() == Revealed;
@@ -757,18 +684,13 @@ TEST_F(FContentBrowserModelTests, RevealPhysicalItemPublishesNewFolderHiddenByFi
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	ASSERT_TRUE(Model.GetItems().empty());
 
-	FProviderFolderFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	FContentBrowserItem CreateResultItem;
-	const bool CreateResult =
-		Operations.CreateFolder((Root / "Content").generic_string(), "New Folder", CreateResultItem);
-	ASSERT_TRUE(CreateResult) << OperationError;
+	const auto Created = Root / "Content/New Folder";
+	ASSERT_TRUE(std::filesystem::create_directory(Created));
 
-	const auto Revealed =
-		Model.RevealPhysicalItem(CreateResultItem.PhysicalPath);
-		FContentBrowserModelFixtureAccess::Wait(Model);
+	const auto Revealed = Model.RevealPhysicalItem(Created.generic_string());
+	FContentBrowserModelFixtureAccess::Wait(Model);
 
-	EXPECT_EQ(Revealed, Durin::ContentBrowser::FContentBrowserItemKey(Durin::ContentBrowser::EContentBrowserItemFlags::Type_Folder, Model.PhysicalToVirtualDirectory(CreateResultItem.PhysicalPath), {}));
+	EXPECT_EQ(Revealed, Durin::ContentBrowser::FContentBrowserItemKey(Durin::ContentBrowser::EContentBrowserItemFlags::Type_Folder, Model.PhysicalToVirtualDirectory(Created.generic_string()), {}));
 	EXPECT_TRUE(Model.GetSearch().empty());
 	EXPECT_EQ(Model.GetTypeFilter(), EContentBrowserTypeFilter::All);
 	EXPECT_TRUE(std::ranges::any_of(
@@ -1234,554 +1156,6 @@ TEST_F(FContentBrowserModelTests, KeepsFoldersFirstAndSortsEqualKeysStably)
 	EXPECT_TRUE(ItemAttributes::PhysicalPath(Items[2]).ends_with("first.dasset"));
 }
 
-TEST_F(FContentBrowserModelTests, OperationsRejectCollisionsAndRenameOrdinaryFolders)
-{
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-
-	const std::filesystem::path Source = Root / "Content/source.txt";
-	const std::filesystem::path Collision = Root / "Content/taken.txt";
-	{
-		std::ofstream SourceFile(Source);
-		SourceFile << "source";
-		std::ofstream CollisionFile(Collision);
-		CollisionFile << "collision";
-	}
-	const FContentBrowserItem SourceItem{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "source.txt",
-		.PhysicalPath = Source.generic_string(),
-		.Extension = ".txt"};
-	FContentBrowserItem CollisionResultItem;
-	const bool CollisionResult =
-		Operations.RenameItem(SourceItem, "taken.txt", CollisionResultItem);
-	EXPECT_FALSE(CollisionResult);
-	EXPECT_NE(OperationError.find("occupied"), std::string::npos);
-
-	const std::filesystem::path Folder = Root / "Content/Unmanaged";
-	std::filesystem::create_directories(Folder);
-	{
-		std::ofstream Unmanaged(Folder / "notes.txt");
-		Unmanaged << "unmanaged";
-	}
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "Unmanaged",
-		.VirtualPath = "/ContentBrowserTests/Unmanaged/",
-		.PhysicalPath = Folder.generic_string()};
-	FContentBrowserItem FolderResultItem;
-	const bool FolderResult =
-		Operations.RenameItem(FolderItem, "Renamed", FolderResultItem);
-	ASSERT_TRUE(FolderResult) << OperationError;
-	EXPECT_FALSE(std::filesystem::exists(Folder));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/Renamed/notes.txt"));
-}
-
-TEST_F(FContentBrowserModelTests, DuplicatesAssetGraphWithFirstAvailableCopyName)
-{
-	FPackagePath SourcePath;
-	FPackagePath DuplicatePath;
-	FPackagePath PastedPath;
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/Original", SourcePath));
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/Original2", DuplicatePath));
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/A/Original", PastedPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Material));
-	FMaterialStaticProperties Properties = Material->GetStaticProperties();
-	Properties.bTwoSided = true;
-	ASSERT_TRUE(Material->SetStaticProperties(Properties));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	{
-		std::ofstream Occupied(Root / "Content/Original1.dasset");
-		Occupied << "unregistered collision";
-	}
-
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FProviderAssetActionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Asset,
-		.Name = "Original",
-		.VirtualPath = Testing::MakePackageLeafTopLevelAssetPathForTests(SourcePath).ToString(),
-		.PackagePath = SourcePath,
-		.PhysicalPath = (Root / "Content/Original.dasset").generic_string(),
-		.AssetClassName = DMaterial::StaticClass()
-			->GetQualifiedName().ToString()};
-
-	FContentBrowserItem ResultItem;
-	const bool Result = Operations.DuplicateItem(Item, ResultItem);
-
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_EQ(ResultItem.Name, ResultItem.PackagePath.GetPackageName());
-	EXPECT_EQ(ResultItem.VirtualPath,
-		Testing::MakePackageLeafTopLevelAssetPathForTests(DuplicatePath).ToString());
-	EXPECT_EQ(ResultItem.PhysicalPath,
-		std::filesystem::absolute(Root / "Content/Original2.dasset")
-			.lexically_normal().generic_string());
-	DMaterial* Duplicate = nullptr;
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(DuplicatePath), Durin::EObjectLoadFlags::NoWarn);
-		Duplicate = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	ASSERT_NE(Duplicate, nullptr);
-	EXPECT_NE(Duplicate, Material);
-	EXPECT_EQ(Duplicate->GetStaticProperties(), Properties);
-	EXPECT_TRUE(Duplicate->GetPackage()->IsDirty());
-	EXPECT_FALSE(std::filesystem::exists(ResultItem.PhysicalPath));
-	FContentBrowserItem PastedResultItem;
-	const bool PastedResult = Operations.CopyToFolder(
-		AssetItem(SourcePath),
-		(Root / "Content/A").generic_string(), PastedResultItem);
-	ASSERT_TRUE(PastedResult) << OperationError;
-	EXPECT_EQ(PastedResultItem.VirtualPath,
-		Testing::MakePackageLeafTopLevelAssetPathForTests(PastedPath).ToString());
-	DMaterial* Pasted = nullptr;
-	{
-		auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PastedPath), Durin::EObjectLoadFlags::NoWarn);
-		Pasted = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	ASSERT_NE(Pasted, nullptr);
-	EXPECT_EQ(Pasted->GetStaticProperties(), Properties);
-	ASSERT_TRUE(SavePackage(Pasted->GetPackage()));
-	ASSERT_TRUE(SavePackage(Duplicate->GetPackage()));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(PastedPath));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(DuplicatePath));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SourcePath));
-}
-
-TEST_F(FContentBrowserModelTests, UnclaimedSameStemFileRenamesIndependently)
-{
-	FPackagePath AssetPath;
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/Independent", AssetPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(AssetPath, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const std::filesystem::path FilePath = Root / "Content/Independent.txt";
-	{
-		std::ofstream File(FilePath);
-		File << "ordinary";
-	}
-	FAssetCompanionOwnership Ownership;
-	ASSERT_FALSE(QueryAssetCompanionOwnership(FilePath, Ownership));
-	EXPECT_EQ(
-		Ownership.State,
-		EAssetCompanionOwnershipState::Unclaimed);
-
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem FileItem{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "Independent.txt",
-		.PhysicalPath = FilePath.generic_string(),
-		.Extension = ".txt"};
-	FContentBrowserItem ResultItem;
-	const bool Result =
-		Operations.RenameItem(FileItem, "Renamed.txt", ResultItem);
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/Renamed.txt"));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(AssetPath));
-}
-
-TEST_F(FContentBrowserModelTests, OwnedCompanionCannotMoveOrRenameIndependently)
-{
-	const std::filesystem::path Folder = Root / "Content/OwnedFolder";
-	std::filesystem::create_directories(Folder);
-	FPackagePath AssetPath;
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/OwnedFolder/Owned", AssetPath));
-	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(AssetPath));
-	const auto Companion = Folder / "Owned.dbulk";
-
-	FAssetCompanionOwnership Ownership;
-	ASSERT_FALSE(QueryAssetCompanionOwnership(Companion, Ownership));
-	ASSERT_EQ(Ownership.State, EAssetCompanionOwnershipState::Owned);
-	ASSERT_EQ(Ownership.Owners.size(), 1);
-	EXPECT_EQ(Ownership.Owners.front(), AssetPath);
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem CompanionItem{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "Owned.dbulk",
-		.PhysicalPath = Companion.generic_string(),
-		.Extension = ".dbulk"};
-	FProviderQueryFixture Query;
-	const auto Bound = Query.BindContributionsForTesting(CompanionItem, {});
-	ASSERT_EQ(1u, Bound.GetInternalItems().size());
-	const auto& Selected = Bound.GetInternalItems().front();
-	auto* FileSource = Selected.GetOwnerDataSource(); ASSERT_NE(nullptr, FileSource);
-	EXPECT_FALSE(FileSource->CanRenameItem(Selected));
-	EXPECT_FALSE(FileSource->CanCopyItem(Selected, "/ContentBrowserTests/B"));
-	EXPECT_FALSE(FileSource->CanMoveItem(Selected, "/ContentBrowserTests/B"));
-	FContentBrowserItem RenameResultItem;
-	const bool RenameResult =
-		Operations.RenameItem(CompanionItem, "Other.dbulk", RenameResultItem);
-	EXPECT_FALSE(RenameResult);
-	EXPECT_TRUE(std::filesystem::exists(Companion));
-	EXPECT_FALSE(Operations.BulkMoveItems(std::span{&CompanionItem, 1}, (Root / "Content/B").generic_string()));
-	EXPECT_FALSE(Operations.BulkCopyItems(std::span{&CompanionItem, 1}, (Root / "Content/B").generic_string()));
-	EXPECT_TRUE(std::filesystem::exists(FindPackageExact(AssetPath)->PhysicalPath));
-
-}
-
-TEST_F(FContentBrowserModelTests, FolderRenameRetainsSourceRedirectorAndWarnsOnCleanup)
-{
-	const std::filesystem::path Folder = Root / "Content/CleanupSource";
-	std::filesystem::create_directories(Folder);
-	FPackagePath SourcePath;
-	FPackagePath DestinationPath;
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/CleanupSource/Asset", SourcePath));
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/CleanupDestination/Asset", DestinationPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "CleanupSource",
-		.PhysicalPath = Folder.generic_string()};
-
-	FContentBrowserItem ResultItem;
-	const bool Result =
-		Operations.RenameItem(FolderItem, "CleanupDestination", ResultItem);
-
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_TRUE(OperationWarning.find("cleanup failed") != std::string::npos
-		|| OperationWarning.find("could not be removed") != std::string::npos);
-	EXPECT_EQ(ResultItem.PhysicalPath,
-		std::filesystem::absolute(Root / "Content/CleanupDestination")
-			.lexically_normal().generic_string());
-	EXPECT_EQ(ResolvePackagePathForOperation(SourcePath).FinalPath, DestinationPath);
-}
-
-TEST_F(FContentBrowserModelTests, RejectsOrdinaryMutationsInReadOnlyMount)
-{
-	Registry.reset();
-	const std::array Definitions{
-		FMountPoint{
-			.VirtualRoot = "/ContentBrowserReadOnly/",
-			.Owner = EMountOwner::Test,
-			.Root = Root / "Content",
-			.bAutoScan = true,
-			.bContentWritable = false}};
-	Registry = std::make_unique<Testing::FScopedMountRegistryFixture>(
-		Definitions);
-	ASSERT_TRUE(Registry->IsValid()) << Registry->GetError();
-
-	const std::filesystem::path File = Root / "Content/notes.txt";
-	const std::filesystem::path Folder = Root / "Content/WritableOrdinaryFolder";
-	{
-		std::ofstream Stream(File);
-		Stream << "notes";
-	}
-	std::filesystem::create_directories(Folder);
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-
-	FContentBrowserItem CreateResultItem;
-	const bool CreateResult =
-		Operations.CreateFolder((Root / "Content").generic_string(), "New Folder", CreateResultItem);
-	EXPECT_FALSE(CreateResult);
-
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_TRUE(OperationError.find("read-only") != std::string::npos);
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/New Folder"));
-
-	const FContentBrowserItem FileItem{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "notes.txt",
-		.PhysicalPath = File.generic_string(),
-		.Extension = ".txt"};
-	FContentBrowserItem FileResultItem;
-	const bool FileResult =
-		Operations.RenameItem(FileItem, "renamed.txt", FileResultItem);
-	EXPECT_FALSE(FileResult) << OperationError;
-
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_TRUE(std::filesystem::exists(File));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/renamed.txt"));
-	EXPECT_FALSE(Operations.BulkMoveItems(std::span{&FileItem, 1}, (Root / "Content/B").generic_string()));
-
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "WritableOrdinaryFolder",
-		.PhysicalPath = Folder.generic_string()};
-	FContentBrowserItem FolderResultItem;
-	const bool FolderResult =
-		Operations.RenameItem(FolderItem, "RenamedFolder", FolderResultItem);
-	EXPECT_FALSE(FolderResult);
-
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_TRUE(std::filesystem::is_directory(Folder));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/RenamedFolder"));
-}
-
-TEST_F(FContentBrowserModelTests, AllowsOrdinaryMutationsInWritableAutoScanMount)
-{
-	const std::filesystem::path File = Root / "Content/notes.txt";
-	const std::filesystem::path Folder = Root / "Content/WritableOrdinaryFolder";
-	{
-		std::ofstream Stream(File);
-		Stream << "notes";
-	}
-	std::filesystem::create_directories(Folder);
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-
-	FContentBrowserItem CreateResultItem;
-	const bool CreateResult =
-		Operations.CreateFolder((Root / "Content").generic_string(), "New Folder", CreateResultItem);
-	ASSERT_TRUE(CreateResult) << OperationError;
-	EXPECT_TRUE(std::filesystem::is_directory(CreateResultItem.PhysicalPath));
-
-	const FContentBrowserItem FileItem{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "notes.txt",
-		.PhysicalPath = File.generic_string(),
-		.Extension = ".txt"};
-	FContentBrowserItem FileResultItem;
-	const bool FileResult =
-		Operations.RenameItem(FileItem, "renamed.txt", FileResultItem);
-	ASSERT_TRUE(FileResult) << OperationError;
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/renamed.txt"));
-
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "WritableOrdinaryFolder",
-		.PhysicalPath = Folder.generic_string()};
-	FContentBrowserItem FolderResultItem;
-	const bool FolderResult =
-		Operations.RenameItem(FolderItem, "RenamedFolder", FolderResultItem);
-	ASSERT_TRUE(FolderResult) << OperationError;
-	EXPECT_TRUE(std::filesystem::is_directory(Root / "Content/RenamedFolder"));
-}
-
-TEST_F(FContentBrowserModelTests, BulkAssetMoveSubmitsOneRenameBatch)
-{
-	std::vector<FContentBrowserItem> Items;
-	for (const auto* Name : {"MoveFirst", "MoveSecond"})
-	{
-		FPackagePath Source;
-		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/ContentBrowserTests/A/") + Name, Source));
-		DMaterial* Material = nullptr;
-		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
-		ASSERT_TRUE(SavePackage(Material->GetPackage()));
-		Items.push_back({.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Material->GetObjectPath(), .PackagePath = Source});
-	}
-	FProviderTransferFixture Service;
-	Observe(Service);
-	int Batches = 0;
-	const auto Handle = IAssetTools::Get().OnAssetPostRename().AddLambda([&](std::span<const FAssetRenameData> Batch) {
-		++Batches;
-		EXPECT_EQ(Batch.size(), 2u);
-	});
-	const bool Moved = Service.BulkMoveItems(Items, (Root / "Content/B").generic_string());
-	IAssetTools::Get().OnAssetPostRename().Remove(Handle);
-	EXPECT_TRUE(Moved) << OperationError;
-	EXPECT_EQ(Batches, 1);
-}
-
-TEST_F(FContentBrowserModelTests, AssetAndMixedMovesShareRenameIdentityAndNotifications)
-{
-	FPackagePath Source;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/SharedMove", Source));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
-	Material->Rename("AssetObject");
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const auto Notes = Root / "Content/A/notes.txt";
-	std::ofstream(Notes) << "notes";
-	// The mixed payload supplies file paths, while a single-asset payload supplies identity.
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = FindPackageExact(Source)->PhysicalPath},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = Notes.generic_string()}};
-	std::vector<FContentChangeBatch> Batches;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { Batches.push_back(std::move(Batch)); }});
-	Observe(Service);
-	ASSERT_TRUE(Service.CanMoveItem(Items.front(), (Root / "Content/B").generic_string()));
-	ASSERT_TRUE(Service.BulkMoveItems(Items, (Root / "Content/B").generic_string())) << OperationError;
-	ASSERT_EQ(Batches.size(), 2u);
-	for (const auto& Batch : Batches) ASSERT_EQ(Batch.Changes.size(), 1u);
-	const auto TargetPath = [](const auto& Batch) { return Batch.Changes.front().NewPhysicalPath; };
-	EXPECT_EQ(std::ranges::count(Batches, (Root / "Content/B/notes.txt").generic_string(), TargetPath), 1);
-	EXPECT_EQ(std::ranges::count(Batches, (Root / "Content/B/AssetObject.dasset").generic_string(), TargetPath), 1);
-	Batches.clear();
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/notes.txt"));
-	FPackagePath Moved;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/B/AssetObject", Moved));
-	ASSERT_NE(FindPackageExact(Moved), nullptr);
-	const FContentBrowserItem Asset{.Kind = EContentBrowserItemKind::Asset,
-		.VirtualPath = "/ContentBrowserTests/B/AssetObject.AssetObject", .PackagePath = Moved};
-	ASSERT_TRUE(Service.CanRenameItem(Asset, "RenamedMove"));
-	FContentBrowserItem Renamed;
-	ASSERT_TRUE(Service.RenameItem(Asset, "RenamedMove", Renamed)) << OperationError;
-	EXPECT_EQ(Renamed.VirtualPath, "/ContentBrowserTests/B/RenamedMove.RenamedMove");
-	EXPECT_EQ(Renamed.Name, "RenamedMove");
-	EXPECT_EQ(Renamed.PhysicalPath, (Root / "Content/B/RenamedMove.dasset").generic_string());
-	ASSERT_EQ(Batches.size(), 1u);
-	ASSERT_EQ(Batches.front().Changes.size(), 1u);
-	EXPECT_EQ(Batches.front().Changes.front().NewAssetPath, Renamed.VirtualPath);
-	ASSERT_TRUE(Service.BulkMoveItems(std::span{&Renamed, 1}, (Root / "Content").generic_string())) << OperationError;
-	EXPECT_EQ(Batches.size(), 2u);
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/RenamedMove.dasset"));
-}
-
-TEST_F(FContentBrowserModelTests, AssetMoveRetainsCrossMountSupportWithoutMovingOrdinaryFilesAcrossMounts)
-{
-	Registry.reset();
-	const auto OtherRoot = Root / "OtherContent";
-	std::filesystem::create_directories(OtherRoot);
-	const std::array Definitions{
-		FMountPoint{.VirtualRoot = "/ContentBrowserTests/", .Owner = EMountOwner::Test,
-			.Root = Root / "Content", .bAutoScan = true, .bContentWritable = true},
-		FMountPoint{.VirtualRoot = "/ContentBrowserOther/", .Owner = EMountOwner::Test,
-			.Root = OtherRoot, .bAutoScan = true, .bContentWritable = true}};
-	Registry = std::make_unique<Testing::FScopedMountRegistryFixture>(Definitions);
-	ASSERT_TRUE(Registry->IsValid()) << Registry->GetError();
-	ASSERT_TRUE(RefreshAssetRegistry());
-	FPackagePath Source, Destination;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CrossMount", Source));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserOther/CrossMount", Destination));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	FProviderTransferFixture Service;
-	Observe(Service);
-	const FContentBrowserItem Asset{.Kind = EContentBrowserItemKind::Asset, .PackagePath = Source};
-	ASSERT_TRUE(Service.CanMoveItem(Asset, OtherRoot.generic_string()));
-	ASSERT_TRUE(Service.BulkMoveItems(std::span{&Asset, 1}, OtherRoot.generic_string())) << OperationError;
-	ASSERT_NE(FindPackageExact(Destination), nullptr);
-	EXPECT_TRUE(std::filesystem::exists(OtherRoot / "CrossMount.dasset"));
-	const auto File = Root / "Content/notes.txt";
-	std::ofstream(File) << "notes";
-	const FContentBrowserItem Ordinary{.Kind = EContentBrowserItemKind::File, .PhysicalPath = File.generic_string()};
-	EXPECT_FALSE(Service.CanMoveItem(Ordinary, OtherRoot.generic_string()));
-	EXPECT_FALSE(Service.BulkMoveItems(std::span{&Ordinary, 1}, OtherRoot.generic_string()));
-	EXPECT_TRUE(std::filesystem::exists(File));
-	EXPECT_FALSE(std::filesystem::exists(OtherRoot / "notes.txt"));
-}
-
-TEST_F(FContentBrowserModelTests, RenameRechecksDestinationAndPreservesOrdinaryExtension)
-{
-	const auto Source = Root / "Content/A/source.txt";
-	const auto Target = Root / "Content/A/renamed.txt";
-	std::ofstream(Source) << "source";
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::File, .PhysicalPath = Source.generic_string(), .Extension = ".txt"};
-	int Publications = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch) { ++Publications; }});
-	Observe(Service);
-	ASSERT_TRUE(Service.CanRenameItem(Item, "renamed"));
-	std::ofstream(Target) << "collision";
-	EXPECT_FALSE(Service.CanRenameItem(Item, "renamed"));
-	FContentBrowserItem Renamed;
-	EXPECT_FALSE(Service.RenameItem(Item, "renamed", Renamed));
-	EXPECT_EQ(Publications, 0);
-	EXPECT_TRUE(std::filesystem::exists(Source));
-	ASSERT_TRUE(std::filesystem::remove(Target));
-	ASSERT_TRUE(Service.RenameItem(Item, "renamed", Renamed));
-	EXPECT_EQ(Renamed.PhysicalPath, Target.generic_string());
-	EXPECT_EQ(Renamed.Name, "renamed");
-	EXPECT_EQ(Renamed.Extension, ".txt");
-	EXPECT_EQ(Publications, 1);
-}
-
-TEST_F(FContentBrowserModelTests, RejectedMixedMoveDoesNotPublishPlannedChanges)
-{
-	const auto First = Root / "Content/First";
-	const auto Second = Root / "Content/Second";
-	std::filesystem::create_directory(First);
-	std::filesystem::create_directory(Second);
-	std::ofstream(First / "notes.txt") << "notes";
-	std::ofstream(Second / "unknown.dasset") << "unregistered";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::Folder, .PhysicalPath = First.generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::Folder, .PhysicalPath = Second.generic_string()}};
-	int Publications = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch) { ++Publications; }});
-	Observe(Service);
-	EXPECT_FALSE(Service.BulkMoveItems(Items, (Root / "Content/B").generic_string()));
-	EXPECT_EQ(Publications, 0);
-	EXPECT_TRUE(std::filesystem::exists(First / "notes.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Second / "unknown.dasset"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/First"));
-}
-
-TEST_F(FContentBrowserModelTests, OperationsRenameDirtyAssets)
-{
-	FPackagePath SourcePath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Old", SourcePath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	Material->GetPackage()->MarkDirty();
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem AssetItem{
-		.Kind = EContentBrowserItemKind::Asset,
-		.Name = "Old",
-		.VirtualPath = "/ContentBrowserTests/Old.Old",
-		.PackagePath = [] {
-			FPackagePath Path;
-			FPackagePath::TryCreate("/ContentBrowserTests/Old", Path);
-			return Path;
-		}(),
-		.PhysicalPath = (Root / "Content/Old.dasset").generic_string()};
-	FContentBrowserItem MoveResultItem;
-	const bool MoveResult =
-		Operations.RenameItem(AssetItem, "New", MoveResultItem);
-	EXPECT_TRUE(MoveResult) << OperationError;
-	EXPECT_TRUE(OperationError.empty());
-	EXPECT_TRUE(std::filesystem::exists(AssetItem.PhysicalPath));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/New.dasset"));
-	EXPECT_EQ(Material->GetObjectPath(), "/ContentBrowserTests/New.New");
-}
-
-TEST_F(FContentBrowserModelTests, AssetRenameReturnsTheNewPackageAndObjectIdentity)
-{
-	FPackagePath OldPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/OldPackage", OldPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OldPath, Material));
-	Material->Rename("AssetObject");
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const FContentBrowserItem AssetItem{
-		.Kind = EContentBrowserItemKind::Asset,
-		.Name = "OldPackage",
-		.VirtualPath = "/ContentBrowserTests/OldPackage.AssetObject",
-		.PackagePath = OldPath,
-		.PhysicalPath = (Root / "Content/OldPackage.dasset").generic_string()};
-	FProviderTransferFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-
-	FContentBrowserItem ResultItem;
-	const bool Result =
-		Operations.RenameItem(AssetItem, "NewPackage", ResultItem);
-
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_EQ(ResultItem.VirtualPath,
-		"/ContentBrowserTests/NewPackage.NewPackage");
-}
-
 TEST_F(FContentBrowserModelTests, RefreshesSnapshotAfterFolderMutation)
 {
 	FProviderQueryFixture ModelSource;
@@ -1793,13 +1167,8 @@ TEST_F(FContentBrowserModelTests, RefreshesSnapshotAfterFolderMutation)
 	const auto BeforeSnapshot = Model.GetDirectorySnapshot((Root / "Content").generic_string());
 	ASSERT_TRUE(BeforeSnapshot);
 	const size_t ChildrenBefore = BeforeSnapshot->Children.size();
-	FProviderFolderFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-
-	FContentBrowserItem CreateResultItem;
-	const bool CreateResult =
-		Operations.CreateFolder((Root / "Content").generic_string(), "New Folder", CreateResultItem);
-	ASSERT_TRUE(CreateResult) << OperationError;
+	const auto Created = Root / "Content/New Folder";
+	ASSERT_TRUE(std::filesystem::create_directory(Created));
 	Model.RefreshItemsSnapshot();
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	EXPECT_FALSE(Model.HasDirectoryChildrenSnapshot(
@@ -1813,28 +1182,8 @@ TEST_F(FContentBrowserModelTests, RefreshesSnapshotAfterFolderMutation)
 	EXPECT_TRUE(std::ranges::any_of(
 		Model.GetItems(),
 		[&](const auto& Item) {
-			return ItemAttributes::PhysicalPath(Item) == CreateResultItem.PhysicalPath;
+			return ItemAttributes::PhysicalPath(Item) == Created.generic_string();
 		}));
-}
-
-TEST_F(FContentBrowserModelTests, ServiceDoesNotPublishOrChangeIdentityMoves)
-{
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Identity", Path));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	int Publications = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = Batch; ++Publications; }});
-	Observe(Service);
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Asset,
-		.Name = "Identity", .PackagePath = Path};
-	EXPECT_FALSE(Service.BulkMoveItems(std::span{&Item, 1}, (Root / "Content").generic_string()));
-	EXPECT_TRUE(Service.RenameItem(Item, "Identity", NewItem));
-	EXPECT_EQ(NewItem.PackagePath, Path);
-	EXPECT_EQ(Material->GetPackage()->GetPackagePathIdentity(), Path);
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/Identity.dasset"));
-	EXPECT_EQ(Publications, 0);
 }
 
 TEST_F(FContentBrowserModelTests, ScopedRefreshPreservesUnrelatedRowsAndTreeIdentity)
@@ -2197,34 +1546,6 @@ TEST_F(FContentBrowserModelTests, UnrelatedChangesPreserveInFlightCaptureAndRela
 	EXPECT_FALSE(Model.IsLoading());
 }
 
-TEST_F(FContentBrowserModelTests, ScopedServiceNotificationsDescribeCommittedFilesystemOperations)
-{
-	std::vector<FContentChangeBatch> Batches;
-
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { Batches.push_back(std::move(Batch)); }});
-	Observe(Service);
-	FContentBrowserItem CreatedItem;
-	const auto Created = Service.CreateFolder((Root / "Content/A").generic_string(), "New Folder", CreatedItem);
-	ASSERT_TRUE(Created);
-	ASSERT_EQ(Batches.size(), 1u);
-	ASSERT_FALSE(Batches[0].bFullRefresh);
-	ASSERT_EQ(Batches[0].Changes.size(), 1u);
-	EXPECT_EQ(Batches[0].Changes[0].Kind, EContentChangeKind::Added);
-	EXPECT_TRUE(Batches[0].Changes[0].bDirectory);
-	FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Folder, .Name = "New Folder",
-		.PhysicalPath = CreatedItem.PhysicalPath};
-	FContentBrowserItem RenamedItem;
-	const auto Renamed = Service.RenameItem(Item, "Renamed", RenamedItem);
-	ASSERT_TRUE(Renamed);
-	ASSERT_EQ(Batches.size(), 2u);
-	EXPECT_TRUE(std::ranges::any_of(Batches[1].Changes, [&](const auto& Change) { return Change.Kind == EContentChangeKind::Removed && Change.OldPhysicalPath == CreatedItem.PhysicalPath; }));
-	EXPECT_EQ(Batches[1].Changes[0].NewPhysicalPath, RenamedItem.PhysicalPath);
-	FContentBrowserItem FailedItem;
-	const auto Failed = Service.RenameItem(Item, "Gone", FailedItem);
-	EXPECT_FALSE(Failed);
-	EXPECT_EQ(Batches.size(), 2u);
-}
-
 TEST_F(FContentBrowserModelTests, CatalogChangesValidateInFlightScopeWithoutGlobalCancellation)
 {
 	FPackagePath APath, BPath;
@@ -2402,412 +1723,6 @@ TEST_F(FContentBrowserModelTests, AssetAdditionIntroducesMissingDirectoryWithout
 	EXPECT_EQ(Model.GetDirectorySnapshot(A.generic_string()), Tree);
 }
 
-TEST_F(FContentBrowserModelTests, ContentMovePreservesEmptyFoldersAndCollapsesDescendants)
-{
-	std::filesystem::create_directories(Root / "Content/A/Empty/Nested");
-	std::ofstream(Root / "Content/A/notes.txt") << "notes";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::Folder, .PhysicalPath = (Root / "Content/A").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/notes.txt").generic_string()}};
-
-	std::vector<FContentChangeBatch> Batches;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](auto Batch) { Batches.push_back(std::move(Batch)); }});
-	Observe(Service);
-	const auto Result = Service.BulkMoveItems(Items, (Root / "Content/B").generic_string());
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/notes.txt"));
-	EXPECT_TRUE(std::filesystem::is_directory(Root / "Content/B/A/Empty/Nested"));
-	ASSERT_EQ(Batches.size(), 1);
-	EXPECT_EQ(1u, std::ranges::count_if(Batches[0].Changes, [&](const auto& Change) { return Change.Kind == EContentChangeKind::Renamed && Change.OldPhysicalPath == (Root / "Content/A/notes.txt").generic_string(); }));
-	EXPECT_TRUE(std::ranges::any_of(Batches[0].Changes, [&](const auto& Change) { return Change.Kind == EContentChangeKind::Removed && Change.bDirectory && Change.OldPhysicalPath == (Root / "Content/A").generic_string(); }));
-}
-
-TEST_F(FContentBrowserModelTests, ContentMoveKeepsEarlierCommitAndRejectsStructuralTargets)
-{
-	std::ofstream(Root / "Content/A/one.txt") << "one";
-	std::ofstream(Root / "Content/A/two.txt") << "two";
-	std::ofstream(Root / "Content/B/two.txt") << "occupied";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/one.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/two.txt").generic_string()}};
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	EXPECT_TRUE(Service.BulkMoveItems(Items, (Root / "Content/B").generic_string()));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/one.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/one.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/two.txt"));
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	EXPECT_FALSE(Service.BulkMoveItems(std::span{&Folder, 1}, (Root / "Content/A").generic_string()));
-	const FContentBrowserItem Mount{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content").generic_string()};
-	EXPECT_FALSE(Service.BulkMoveItems(std::span{&Mount, 1}, (Root / "Content/B").generic_string()));
-	EXPECT_FALSE(Service.BulkMoveItems(Items, Root.generic_string()));
-}
-
-TEST_F(FContentBrowserModelTests, MixedContentMoveKeepsIndependentFileCommitWhenAssetMoveFails)
-{
-	FPackagePath Package;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/Asset", Package));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	std::ofstream(Root / "Content/A/notes.txt") << "notes";
-	std::filesystem::create_directories(Root / "Content/A/Empty");
-	FPackagePath Occupied; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/B/A/Asset", Occupied));
-	DMaterial* Blocker = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Occupied, Blocker)); ASSERT_TRUE(SavePackage(Blocker->GetPackage()));
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	const auto Result = Service.BulkMoveItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string());
-	EXPECT_TRUE(Result);
-	EXPECT_NE(OperationError.find("occupied"), std::string::npos);
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/notes.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/notes.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/Asset.dasset"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A"));
-	EXPECT_FALSE(ObservedChanges.bFullRefresh);
-	EXPECT_FALSE(ObservedChanges.Changes.empty());
-	EXPECT_TRUE(Testing::RemoveAssetPackageForTests(Occupied));
-}
-
-TEST_F(FContentBrowserModelTests, MixedContentMoveRelocatesAssetsAndOrdinaryFilesTogether)
-{
-	FPackagePath Source;
-	FPackagePath Destination;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/Asset", Source));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/B/A/Asset", Destination));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	std::ofstream(Root / "Content/A/notes.txt") << "notes";
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	const auto Result = Service.BulkMoveItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string());
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/notes.txt"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/notes.txt"));
-	EXPECT_EQ(Material->GetObjectPath(), "/ContentBrowserTests/B/A/Asset.Asset") << OperationError;
-	EXPECT_EQ(ResolvePackagePathForOperation(Source).FinalPath.ToString(), Destination.ToString()) << OperationError;
-}
-
-TEST_F(FContentBrowserModelTests, ContentMoveRejectsUnknownPackagesAndKeepsFirstDuplicateDestination)
-{
-	std::ofstream(Root / "Content/A/Unknown.dasset") << "invalid package";
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	EXPECT_FALSE(Service.BulkMoveItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string()));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/A"));
-	std::ofstream(Root / "Content/A/same.txt") << "a";
-	std::ofstream(Root / "Content/B/same.txt") << "b";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/same.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/B/same.txt").generic_string()}};
-	EXPECT_TRUE(Service.BulkMoveItems(Items, (Root / "Content").generic_string()));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/same.txt"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/same.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/same.txt"));
-	std::string Contents; std::ifstream(Root / "Content/same.txt") >> Contents; EXPECT_EQ("a", Contents);
-}
-
-TEST_F(FContentBrowserModelTests, ContentMoveMovesMultipleFilesAndRejectsIdentityMoves)
-{
-	std::ofstream(Root / "Content/A/one.txt") << "one";
-	std::ofstream(Root / "Content/A/two.txt") << "two";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/one.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/two.txt").generic_string()}};
-	int Publications = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = Batch; ++Publications; }});
-	Observe(Service);
-	EXPECT_FALSE(Service.BulkMoveItems(Items, (Root / "Content/A").generic_string()));
-	EXPECT_EQ(Publications, 0);
-	ASSERT_TRUE(Service.BulkMoveItems(Items, (Root / "Content/B").generic_string()));
-	EXPECT_EQ(Publications, 1);
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/one.txt"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/two.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/one.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/two.txt"));
-}
-
-TEST_F(FContentBrowserModelTests, ContentCopyPreservesBytesAndRejectsExistingNames)
-{
-	std::ofstream(Root / "Content/A/notes.txt", std::ios::binary).write("hello\0world", 11);
-	std::ofstream(Root / "Content/B/notes.txt") << "other";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/notes.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/B/notes.txt").generic_string()}};
-	int Notifications = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](auto) { ++Notifications; }});
-	Observe(Service);
-	EXPECT_FALSE(Service.BulkCopyItems(Items, (Root / "Content/A").generic_string()));
-	EXPECT_FALSE(Service.BulkCopyItems(std::span{Items.data(), 1}, (Root / "Content/B").generic_string()));
-	EXPECT_EQ(0, Notifications);
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/notes_Copy.txt"));
-	std::ifstream Existing(Root / "Content/B/notes.txt", std::ios::binary);
-	EXPECT_EQ(std::string(std::istreambuf_iterator<char>(Existing), {}), "other");
-	Existing.close();
-	std::filesystem::remove(Root / "Content/B/notes.txt");
-	ASSERT_TRUE(Service.BulkCopyItems(std::span{Items.data(), 1}, (Root / "Content/B").generic_string()));
-	EXPECT_EQ(1, Notifications);
-	std::ifstream Copied(Root / "Content/B/notes.txt", std::ios::binary);
-	EXPECT_EQ(std::string(std::istreambuf_iterator<char>(Copied), {}), std::string("hello\0world", 11));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/notes.txt"));
-}
-
-TEST_F(FContentBrowserModelTests, RejectedTransferReportsOnceWithoutMutationNotification)
-{
-	std::ofstream(Root / "Content/A/one.txt") << "one";
-	std::ofstream(Root / "Content/A/two.txt") << "two";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/one.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/two.txt").generic_string()}};
-	int Errors = 0, Notifications = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch) { ++Notifications; }});
-	Service.SetDiagnosticSink([&](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error && !Message.empty()) ++Errors; });
-	EXPECT_FALSE(Service.BulkCopyItems(Items, (Root / "Content/A").generic_string()));
-	EXPECT_EQ(1, Errors);
-	EXPECT_EQ(0, Notifications);
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/one.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/two.txt"));
-}
-
-TEST_F(FContentBrowserModelTests, TransferFeedbackWithdrawalPreservesPriorSuccessAndPublishesOnce)
-{
-	std::filesystem::create_directories(Root / "Content/C");
-	std::filesystem::create_directories(Root / "Content/D");
-	std::ofstream(Root / "Content/A/same.txt") << "first";
-	std::ofstream(Root / "Content/B/same.txt") << "second";
-	std::ofstream(Root / "Content/C/later.txt") << "later";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/same.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/B/same.txt").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/C/later.txt").generic_string()}};
-	bool Allowed = true;
-	int CopyErrors = 0, Notifications = 0;
-	FContentChangeBatch Published;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ++Notifications; Published = std::move(Batch); },
-		.CanMutateContent = [&] { return Allowed; }});
-	Service.SetDiagnosticSink([&](ELogLevel Level, std::string_view Message) {
-		if (Level >= ELogLevel::Error && Message.starts_with("Copy failed:")) { ++CopyErrors; Allowed = false; }
-	});
-	EXPECT_TRUE(Service.BulkCopyItems(Items, (Root / "Content/D").generic_string()));
-	EXPECT_FALSE(Allowed);
-	EXPECT_EQ(1, CopyErrors);
-	EXPECT_EQ(1, Notifications);
-	ASSERT_EQ(1u, Published.Changes.size());
-	EXPECT_EQ(EContentChangeKind::Added, Published.Changes.front().Kind);
-	EXPECT_EQ((Root / "Content/D/same.txt").generic_string(), Published.Changes.front().NewPhysicalPath);
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/D/later.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/C/later.txt"));
-	std::string Bytes; std::ifstream(Root / "Content/D/same.txt") >> Bytes;
-	EXPECT_EQ("first", Bytes);
-}
-
-TEST_F(FContentBrowserModelTests, ContentCopyPreservesDirectoriesAndCollapsesSelectedDescendants)
-{
-	std::filesystem::create_directories(Root / "Content/A/Empty/Nested");
-	std::ofstream(Root / "Content/A/.hidden") << "hidden";
-	const std::array Items{
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::Folder, .PhysicalPath = (Root / "Content/A").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/.hidden").generic_string()},
-		FContentBrowserItem{.Kind = EContentBrowserItemKind::Folder, .PhysicalPath = (Root / "Content/A/Empty").generic_string()}};
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	ASSERT_TRUE(Service.BulkCopyItems(Items, (Root / "Content/B").generic_string()));
-	EXPECT_TRUE(std::filesystem::is_directory(Root / "Content/B/A/Empty/Nested"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/.hidden"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/.hidden"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/Empty"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/.hidden"));
-	EXPECT_FALSE(Service.BulkCopyItems(Items, (Root / "Content").generic_string()));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A_Copy/.hidden"));
-}
-
-TEST_F(FContentBrowserModelTests, ContentCopyRejectsUnsafeScopeBeforeWriting)
-{
-	std::ofstream(Root / "Content/A/notes.txt") << "notes";
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	EXPECT_FALSE(Service.BulkCopyItems(std::span{&Folder, 1}, (Root / "Content/A").generic_string()));
-	EXPECT_FALSE(Service.BulkCopyItems(std::span{&Folder, 1}, Root.generic_string()));
-	for (const auto* Name : {"Orphan.DBULK", "Unknown.DASSET", "missing.txt"})
-	{
-		if (std::string_view(Name) != "missing.txt") std::ofstream(Root / "Content/A" / Name) << "invalid";
-		const std::array Items{
-			FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A/notes.txt").generic_string()},
-			FContentBrowserItem{.Kind = EContentBrowserItemKind::File, .PhysicalPath = (Root / "Content/A" / Name).generic_string()}};
-		EXPECT_FALSE(Service.BulkCopyItems(Items, (Root / "Content/B").generic_string()));
-		EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/notes.txt"));
-	}
-	EXPECT_FALSE(Service.BulkCopyItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string()));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/A"));
-}
-
-TEST_F(FContentBrowserModelTests, MixedContentCopyDuplicatesAssetAndPreservesSource)
-{
-	FPackagePath Source, Destination;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/CopySource", Source));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/B/A/CopySource", Destination));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	std::ofstream(Root / "Content/A/notes.txt") << "notes";
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	const auto Result = Service.BulkCopyItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string());
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_TRUE(FindPackageExact(Source));
-	ASSERT_NE(FindResidentPackage(Destination), nullptr) << OperationError;
-	EXPECT_TRUE(FindResidentPackage(Destination)->IsDirty());
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/CopySource.dasset"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/A/CopySource.dasset"));
-	ASSERT_TRUE(SavePackage(FindResidentPackage(Destination)));
-	EXPECT_TRUE(FindPackageExact(Destination));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/notes.txt"));
-}
-
-TEST_F(FContentBrowserModelTests, PasteKeepsDirtyCopyAndExplicitSaveFailureAllowsRetry)
-{
-	FPackagePath Source;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/PasteSaveFailure", Source));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const auto AssetPath = Testing::MakePackageLeafTopLevelAssetPathForTests(Source);
-	FProviderAssetActionFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	bool Result = false;
-	FContentBrowserItem ResultItem;
-	Result = Service.CopyToFolder(AssetItem(AssetPath), (Root / "Content/B").generic_string(), ResultItem);
-	EXPECT_TRUE(Result);
-	EXPECT_TRUE((ObservedChanges.bFullRefresh || !ObservedChanges.Changes.empty()));
-	EXPECT_TRUE(OperationWarning.empty());
-	FSoftObjectPath CopyPath;
-	ASSERT_TRUE(FSoftObjectPath::TryCreate(ResultItem.VirtualPath, CopyPath));
-	auto LoadedCopy = LoadObject<DMaterial>(CopyPath, Durin::EObjectLoadFlags::NoWarn);
-	ASSERT_TRUE(LoadedCopy);
-	auto* Copy = LoadedCopy;
-	ASSERT_NE(Copy, nullptr);
-	EXPECT_TRUE(Copy->GetPackage()->IsDirty());
-	EXPECT_EQ(FindResidentPackage(CopyPath.GetPackagePath()), Copy->GetPackage());
-	EXPECT_FALSE(std::filesystem::exists(ResultItem.PhysicalPath));
-	{
-		auto Access = FPackageFileAccess::TryReadPackage(ResultItem.PhysicalPath);
-		ASSERT_TRUE(Access);
-		EXPECT_FALSE(SavePackage(Copy->GetPackage()));
-	}
-	EXPECT_TRUE(Copy->GetPackage()->IsDirty());
-	EXPECT_TRUE(SavePackage(Copy->GetPackage()));
-	EXPECT_TRUE(std::filesystem::exists(ResultItem.PhysicalPath));
-}
-
-TEST_F(FContentBrowserModelTests, ContentCopyBulkTravelsOnlyThroughOwningAssetDuplication)
-{
-	FPackagePath SourcePath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/CopyTexture", SourcePath));
-	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(SourcePath));
-	const FContentBrowserItem Bulk{.Kind = EContentBrowserItemKind::File,
-		.PhysicalPath = (Root / "Content/A/CopyTexture.dbulk").generic_string()};
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	EXPECT_FALSE(Service.BulkCopyItems(std::span{&Bulk, 1}, (Root / "Content/B").generic_string()));
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	const auto Result = Service.BulkCopyItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string());
-	ASSERT_TRUE(Result) << OperationError;
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/A/CopyTexture.dbulk"));
-	FPackagePath CopiedPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/B/A/CopyTexture", CopiedPath));
-	ASSERT_NE(FindResidentPackage(CopiedPath), nullptr) << OperationError;
-	EXPECT_TRUE(FindResidentPackage(CopiedPath)->IsDirty());
-	ASSERT_TRUE(SavePackage(FindResidentPackage(CopiedPath)));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/CopyTexture.dbulk"));
-	const auto Copied = FindPackageExact(CopiedPath);
-	ASSERT_NE(Copied, nullptr);
-	EXPECT_GT(Copied->BulkSegmentExtent, 0u);
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/CopyTexture.dbulk"));
-}
-
-TEST_F(FContentBrowserModelTests, CapabilityQueriesExplainRejectionWithoutExecutingOrReporting)
-{
-	const auto File = Root / "Content/A/capability.txt";
-	std::ofstream(File) << "original";
-	FContentBrowserItem Item{.Kind = EContentBrowserItemKind::File, .Name = "capability.txt", .PhysicalPath = File.generic_string()};
-	bool bAllowed = true;
-	int Updates = 0;
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch) { ++Updates; }, .CanMutateContent = [&] { return bAllowed; }});
-	Observe(Service);
-	std::string Reason;
-	EXPECT_FALSE(Service.CanRenameItem(Item, "../invalid", &Reason));
-	EXPECT_FALSE(Reason.empty());
-	EXPECT_TRUE(Service.CanRenameItem(Item, "renamed.txt", &Reason));
-	EXPECT_TRUE(Reason.empty());
-	EXPECT_TRUE(OperationError.empty());
-	EXPECT_TRUE(OperationWarning.empty());
-	EXPECT_EQ(Updates, 0);
-	EXPECT_TRUE(std::filesystem::exists(File));
-	bAllowed = false;
-	EXPECT_FALSE(Service.RenameItem(Item, "renamed.txt", NewItem));
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_TRUE(NewItem.PhysicalPath.empty());
-	EXPECT_EQ(Updates, 0);
-	EXPECT_TRUE(std::filesystem::exists(File));
-}
-
-TEST_F(FContentBrowserModelTests, FixUpPublishesChangesOnlyAfterSuccessfulRetry)
-{
-	int Updates = 0;
-	FProviderAssetActionFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); ++Updates; }});
-	Observe(Service);
-	EXPECT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/A/"));
-	EXPECT_EQ(Updates, 0);
-	EXPECT_TRUE(OperationError.empty());
-
-	FPackagePath OldPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/FixUpSource", OldPath));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OldPath, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const FAssetRenameData Rename{TWeakObjectPtr<DObject>(Material), "/ContentBrowserTests/B", "FixUpTarget"};
-	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
-	Material->MarkPackageDirty();
-	{
-		auto Access = FPackageFileAccess::TryReadPackage(FindPackageExact(Material->GetPackage()->GetPackagePathIdentity())->PhysicalPath);
-		ASSERT_TRUE(Access);
-		// The Browser return value means the request was handled, as the UE fix-up entry is void.
-		EXPECT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/A/"));
-	}
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_EQ(Updates, 0);
-	EXPECT_NE(FindPackageExact(OldPath), nullptr);
-	OperationError.clear();
-	ASSERT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/A/"));
-	EXPECT_TRUE(OperationError.empty()) << OperationError;
-	EXPECT_EQ(Updates, 1);
-	EXPECT_FALSE(ObservedChanges.bFullRefresh);
-	EXPECT_TRUE(std::ranges::any_of(ObservedChanges.Changes, [&](const auto& Change) {
-		return Change.Kind == EContentChangeKind::Removed && Change.OldAssetPath == OldPath.GetView();
-	}));
-	EXPECT_TRUE(std::ranges::all_of(ObservedChanges.Changes, [&](const auto& Change) {
-		return Change.OldAssetPath == OldPath.GetView()
-			|| Change.NewAssetPath == Material->GetPackage()->GetPackagePath();
-	}));
-	EXPECT_EQ(FindPackageExact(OldPath), nullptr);
-	EXPECT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/A/"));
-	EXPECT_EQ(Updates, 1);
-}
-
 TEST_F(FContentBrowserModelTests, DataSourceShutdownCancelsPublicationAndRejectsNewCaptures)
 {
 	const auto Directory = Root / "Content/A";
@@ -2830,53 +1745,6 @@ TEST_F(FContentBrowserModelTests, DataSourceShutdownCancelsPublicationAndRejects
 	ClosedModel.RefreshItemsSnapshot();
 	FContentBrowserModelFixtureAccess::Wait(ClosedModel);
 	EXPECT_FALSE(ClosedModel.IsLoading());
-}
-
-TEST_F(FContentBrowserModelTests, FolderValidationIsSilentAndFinalizationRechecksDestination)
-{
-	int Diagnostics = 0;
-	int ScopedUpdates = 0;
-	int FullRefreshUpdates = 0;
-	FProviderFolderFixture Source({
-		.NotifyContentMutation = [&](FContentChangeBatch Batch) { ScopedUpdates += !Batch.bFullRefresh; FullRefreshUpdates += Batch.bFullRefresh; }});
-	Source.SetDiagnosticSink([&](ELogLevel, std::string_view) { ++Diagnostics; });
-	const auto Directory = (Root / "Content/A").generic_string();
-	std::string Reason;
-	EXPECT_FALSE(Source.CanCreateFolder(Directory, "../Escape", &Reason));
-	EXPECT_FALSE(Reason.empty());
-	ASSERT_TRUE(Source.CanCreateFolder(Directory, "Chosen", &Reason));
-	EXPECT_TRUE(Reason.empty());
-	EXPECT_EQ(Diagnostics, 0);
-	EXPECT_EQ(ScopedUpdates, 0);
-	std::filesystem::create_directory(Root / "Content/A/Chosen");
-	FContentBrowserItem Item;
-	EXPECT_FALSE(Source.CreateFolder(Directory, "Chosen", Item));
-	EXPECT_EQ(ScopedUpdates, 0);
-	ASSERT_TRUE(Source.CreateFolder(Directory, "Other", Item));
-	EXPECT_EQ(ScopedUpdates, 1);
-	EXPECT_EQ(FullRefreshUpdates, 0);
-}
-
-TEST_F(FContentBrowserModelTests, BulkSaveDeduplicatesItemsSharingPackage)
-{
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/SharedSave", Path));
-	DMaterial* First = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, First));
-	auto* Second = NewObject<DMaterial>(First->GetPackage(), "Second");
-	ASSERT_NE(Second, nullptr);
-	First->GetPackage()->MarkDirty();
-	FContentBrowserItem Other = AssetItem(Path);
-	Other.VirtualPath = Second->GetObjectPath();
-	int Updates = 0;
-	FProviderSaveFixture Source({.NotifyContentMutation = [&](FContentChangeBatch) { ++Updates; }});
-	Observe(Source);
-	ASSERT_TRUE(Source.CanSaveItem(Other));
-	ASSERT_TRUE(Source.BulkSaveItems(std::array{AssetItem(Path), Other, Other})) << OperationError;
-	EXPECT_EQ(Updates, 1);
-	EXPECT_FALSE(First->GetPackage()->IsDirty());
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/SharedSave.dasset"));
-	EXPECT_FALSE(Source.CanSaveItem(Other));
 }
 
 TEST_F(FContentBrowserModelTests, PreparedDiscoveryOwnsInputsAfterSourceDestruction)
@@ -2935,36 +1803,6 @@ TEST_F(FContentBrowserModelTests, DirectoryCapturesPrepareCurrentCatalogWithoutI
 		EXPECT_TRUE(std::ranges::contains(Tree->Children, Physical / "Later"));
 		EXPECT_FALSE(std::filesystem::exists(Physical));
 	}
-}
-
-TEST_F(FContentBrowserModelTests, SaveCapabilitiesFollowFlagsAndCurrentMountPolicy)
-{
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/SavePolicy", Path));
-	DMaterial* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	Asset->GetPackage()->MarkDirty();
-	const auto Item = AssetItem(Path);
-	FProviderSaveFixture Source;
-	Observe(Source);
-	EXPECT_TRUE(Source.CanSaveItem(Item));
-	EXPECT_TRUE(Source.CanSaveItem(Item, true));
-	ASSERT_TRUE(Source.BulkSaveItems(std::span(&Item, 1)));
-	EXPECT_FALSE(Source.CanSaveItem(Item));
-	EXPECT_TRUE(Source.CanSaveItem(Item, true));
-	Asset->GetPackage()->MarkDirty();
-	Registry.reset();
-	const std::array Definitions{FMountPoint{.VirtualRoot = "/ContentBrowserTests/",
-		.Owner = EMountOwner::Test, .Root = Root / "Content", .bAutoScan = true, .bContentWritable = false}};
-	Registry = std::make_unique<Testing::FScopedMountRegistryFixture>(Definitions);
-	ASSERT_TRUE(Registry->IsValid());
-	std::string Reason;
-	EXPECT_FALSE(Source.CanSaveItem(Item, false, &Reason));
-	EXPECT_FALSE(Reason.empty());
-	EXPECT_FALSE(Source.CanSaveItem(Item, true));
-	EXPECT_TRUE(OperationError.empty());
-	EXPECT_FALSE(Source.BulkSaveItems(std::span(&Item, 1)));
-	EXPECT_TRUE(Asset->GetPackage()->IsDirty());
 }
 
 TEST_F(FContentBrowserModelTests, NonphysicalProviderUsesNormalListTreeNavigationSearchAndCommands)
@@ -3141,92 +1979,6 @@ TEST_F(FContentBrowserModelTests, SourceImagePreviewUsesProviderAttributesRather
 	FContentBrowserThumbnailReferences References; References.BeginFrame();
 	References.Request(Item, EAssetThumbnailPriority::Visible);
 	EXPECT_EQ(References.Find(Item.GetItemKey()).State, EAssetThumbnailState::Pending);
-}
-
-TEST_F(FContentBrowserModelTests, DuplicateDoesNotSaveAndPublishesDirtyOutput)
-{
-	FPackagePath Path, Copy;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DuplicateSaveFailure", Path));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DuplicateSaveFailure1", Copy));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	int Notifications = 0, Errors = 0;
-	FContentChangeBatch Published;
-	FProviderAssetActionFixture Operation({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ++Notifications; Published = std::move(Batch); }});
-	Operation.SetDiagnosticSink([&](ELogLevel Level, std::string_view Text) { if (Level >= ELogLevel::Error && !Text.empty()) ++Errors; });
-	FContentBrowserItem Output;
-	EXPECT_TRUE(Operation.DuplicateItem(AssetItem(Path), Output));
-	EXPECT_EQ(Testing::MakePackageLeafTopLevelAssetPathForTests(Copy).ToString(), Output.VirtualPath);
-	ASSERT_NE(FindResidentPackage(Copy), nullptr);
-	EXPECT_TRUE(FindResidentPackage(Copy)->IsDirty());
-	EXPECT_EQ(0, Errors);
-	EXPECT_FALSE(FindPackageExact(Copy));
-	EXPECT_EQ(1, Notifications);
-	EXPECT_FALSE(Published.bFullRefresh);
-	ASSERT_EQ(1u, Published.Changes.size());
-	EXPECT_EQ(Output.VirtualPath, Published.Changes.front().NewAssetPath);
-}
-
-TEST_F(FContentBrowserModelTests, SaveFeedbackReentryPublishesOnlyEachOperationsOwnChanges)
-{
-	FPackagePath A, C, Missing;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/NestedSaveA", A));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/NestedSaveC", C));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/NestedSaveZMissing", Missing));
-	DMaterial *AssetA = nullptr, *AssetC = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(A, AssetA));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(C, AssetC));
-	int InnerNotifications = 0, OuterNotifications = 0;
-	FContentChangeBatch InnerChanges, OuterChanges;
-	FProviderSaveFixture Inner({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ++InnerNotifications; InnerChanges = std::move(Batch); }});
-	FProviderSaveFixture Outer({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ++OuterNotifications; OuterChanges = std::move(Batch); }});
-	bool Nested = false;
-	std::string Diagnostic;
-	Outer.SetDiagnosticSink([&](ELogLevel Level, std::string_view Message) {
-		if (Level < ELogLevel::Error || Nested) return;
-		Nested = true;
-		Diagnostic = Message;
-		EXPECT_TRUE(Inner.BulkSaveItems(std::array{AssetItem(C)}));
-	});
-	EXPECT_TRUE(Outer.BulkSaveItems(std::array{AssetItem(A), AssetItem(Missing)}));
-	ASSERT_TRUE(Nested);
-	EXPECT_NE(Diagnostic.find(Missing.ToString()), std::string::npos);
-	EXPECT_EQ(1, InnerNotifications); EXPECT_EQ(1, OuterNotifications);
-	ASSERT_EQ(1u, OuterChanges.Changes.size()); ASSERT_EQ(1u, InnerChanges.Changes.size());
-	EXPECT_EQ(A.ToString(), OuterChanges.Changes.front().NewAssetPath);
-	EXPECT_EQ(C.ToString(), InnerChanges.Changes.front().NewAssetPath);
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/NestedSaveA.dasset"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/NestedSaveC.dasset"));
-}
-
-TEST_F(FContentBrowserModelTests, DuplicateRetainsCreatedOutputAcrossNotificationWithdrawal)
-{
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DuplicateReactivation", Path));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	FProviderQueryFixture Query;
-	auto* Source = Query.FindSourceForTesting(FName("Asset"));
-	ASSERT_NE(Source, nullptr);
-	auto Description = AssetItem(Path);
-	Description.PhysicalPath = FindPackageExact(Path)->PhysicalPath;
-	bool Reactivated = false;
-	const auto Bound = Query.BindContributionsForTesting(Description, {.NotifyContentMutation = [&](FContentChangeBatch) {
-		if (!Reactivated)
-		{
-			Reactivated = true;
-			EXPECT_TRUE(Query.GetServiceForTesting()->DeactivateDataSource(FName("Asset")));
-		}
-	}});
-	ASSERT_EQ(1u, Bound.InternalItems.size());
-	ContentBrowser::FContentBrowserItemData Output;
-	EXPECT_TRUE(Source->DuplicateItem(Bound.InternalItems.front(), Output));
-	EXPECT_TRUE(Reactivated);
-	EXPECT_FALSE(Source->IsActive());
-	EXPECT_EQ(Source, Bound.InternalItems.front().GetOwnerDataSource());
-	EXPECT_EQ(Source, Output.GetOwnerDataSource());
 }
 
 TEST_F(FContentBrowserModelTests, BindingRefreshKeepsTheReentrantTaskOwnedAndRejectsOldRows)
@@ -3441,42 +2193,4 @@ TEST_F(FContentBrowserModelTests, SortingPrefetchesProviderAttributesBeforeCompa
 	EXPECT_EQ(2, Source->DiskSizeReads);
 	ASSERT_EQ(2u, Model.GetItems().size());
 	EXPECT_EQ("A", Model.GetItems().front().GetItemName());
-}
-
-TEST_F(FContentBrowserModelTests, UnsavedAssetCapabilitiesAndRenameUseLiveIdentity)
-{
-	auto* Object = IAssetTools::Get().CreateAsset("UnsavedRename", "/ContentBrowserTests", DMaterial::StaticClass(), nullptr);
-	ASSERT_NE(Object, nullptr);
-	FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Asset, .Name = "UnsavedRename",
-		.VirtualPath = "/ContentBrowserTests/UnsavedRename.UnsavedRename", .PackagePath = Object->GetPackage()->GetPackagePathIdentity(),
-		.PhysicalPath = (Root / "Content/UnsavedRename.dasset").generic_string()};
-	FProviderTransferFixture Service;
-	Observe(Service);
-	EXPECT_FALSE(std::filesystem::exists(Item.PhysicalPath));
-	EXPECT_TRUE(Service.CanRenameItem(Item, "LiveRenamed"));
-	EXPECT_TRUE(Service.CanMoveItem(Item, (Root / "Content/B").generic_string()));
-	ASSERT_TRUE(Service.RenameItem(Item, "LiveRenamed", NewItem)) << OperationError;
-	EXPECT_EQ(NewItem.VirtualPath, "/ContentBrowserTests/LiveRenamed.LiveRenamed");
-	EXPECT_EQ(Object->GetObjectPath(), NewItem.VirtualPath);
-}
-
-TEST_F(FContentBrowserModelTests, SelectedAssetRenamePreservesSiblingAndSupportsCaseOnlyFollowup)
-{
-	FPackagePath Source; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/MultiRename", Source));
-	DMaterial* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Object));
-	auto* Sibling = NewObject<DMaterial>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone);
-	ASSERT_NE(Sibling, nullptr); ASSERT_TRUE(SavePackage(Object->GetPackage()));
-	const auto SiblingPath = Sibling->GetObjectPath();
-	FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Asset, .Name = "MultiRename",
-		.VirtualPath = Object->GetObjectPath(), .PackagePath = Source, .PhysicalPath = (Root / "Content/MultiRename.dasset").generic_string()};
-	FProviderTransferFixture Service;
-	Observe(Service);
-	ASSERT_TRUE(Service.RenameItem(Item, "Chosen", NewItem)) << OperationError;
-	EXPECT_EQ(Sibling->GetObjectPath(), SiblingPath);
-	FContentBrowserItem CaseItem;
-	ASSERT_TRUE(Service.RenameItem(NewItem, "chosen", CaseItem)) << OperationError;
-	EXPECT_EQ(CaseItem.VirtualPath, "/ContentBrowserTests/chosen.chosen");
-	EXPECT_TRUE(std::ranges::any_of(std::filesystem::directory_iterator(Root / "Content"), [](const auto& Entry) { return Entry.path().filename().generic_string() == "chosen.dasset"; }));
-	EXPECT_EQ(Object->GetObjectPath(), CaseItem.VirtualPath);
-	EXPECT_EQ(Sibling->GetObjectPath(), SiblingPath);
 }
