@@ -7391,6 +7391,7 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossCook
 	EXPECT_EQ(DirectWrite.BulkBytes, Bulk);
 	ASSERT_EQ(Header->TopLevelAssets.size(), 1u);
 	ASSERT_NE(Header->TopLevelAssets.front().FindTag("TestDisplayName"), nullptr);
+#if DURIN_WITH_EDITOR
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	ASSERT_TRUE(Cook.AddPackage(Source->GetPackage()));
 	std::vector<FCookSavePlan> Plans;
@@ -7402,6 +7403,7 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossCook
 	ASSERT_EQ(CookedTables.Metadata.TopLevelAssets.size(), 1u);
 	EXPECT_TRUE(CookedTables.Metadata.TopLevelAssets.front().TagsAndValues.empty());
 	EXPECT_EQ(Plans.front().GetPackagePath(), SourcePath);
+#endif
 	EXPECT_EQ(FFileHelper::LoadFileToArray(SourceData->PhysicalPath).value(), Main);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	DPackage* Loaded = nullptr;
