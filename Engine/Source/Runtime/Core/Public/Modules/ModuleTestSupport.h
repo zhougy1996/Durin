@@ -28,7 +28,6 @@ namespace Durin
 
 	private:
 		FName ModuleName;
-		std::shared_ptr<Detail::FModuleOwnerState> ModuleOwner;
 		IModuleInterface* StartedModule = nullptr;
 	};
 }

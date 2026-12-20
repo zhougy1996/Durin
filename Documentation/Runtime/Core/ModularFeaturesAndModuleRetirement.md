@@ -77,15 +77,22 @@ There is no manager-wide retirement timeout, cancellation policy, resource drain
 or final owner audit.
 
 ```text
-Registered -> Loading -> Active -> ShuttingDown -> StoppedMapped -> Unloaded
-                  |
-                  -> LoadFailed
+Registered -> Loading -> Active -> ShuttingDown -> StoppedMapped
+Unloaded   -> Loading
+StoppedMapped -> ShuttingDown -> Unloaded
 ```
 
+`Registered` records have never attempted a load. Only those records may be
+replaced during process-module admission. A failed load ends in `Unloaded` if
+the manager holds neither an instance nor a library handle. A retained instance
+or handle leaves the record `StoppedMapped` and blocks another load. This
+includes resident libraries with a missing export and failed library releases.
+Cleanup exceptions leave the record in `ShuttingDown`.
+
 Load and shutdown execute on the module-control thread (the Game Thread once its
-identity is installed). The startup identity is nested and exception-safe: a
-nested module load temporarily installs its own identity and then restores the
-outer scope. Identity supplies attribution, not resource ownership.
+identity is installed). During `StartupModule`, `FModuleStartup::GetModuleName()`
+returns the current module's `FName`. Nested startup restores the outer name
+on return or exception. Each module owns its resources.
 
 - `IModuleInterface::ShutdownModule() -> void` closes entry points, waits for work,
   and releases module-owned registrations and resources before returning.
@@ -227,8 +234,8 @@ mapped.
 
 The unload contract is qualified with a test-only Windows DLL loaded through
 the production `FModuleManager::LoadModule` path. Host-side observation uses
-process-resident feature interfaces, POD lifecycle events, manager-owned owner
-generations, host-assigned fixture instance serials, and `GetModuleHandleW`.
+process-resident feature interfaces, POD lifecycle events, host-assigned fixture
+instance serials, and `GetModuleHandleW`.
 The host never retains a function pointer into the fixture after unload.
 
 Successful qualification also registers a fixture-owned console callback and
@@ -239,8 +246,8 @@ Successful qualification proves a synchronous main-thread call returns before
 safe-point unload, a module-owned Worker chain and destructor-sensitive capture
 drain before module destruction, and the native image is absent after unload.
 Worker observations use explicitly obtained process-resident callbacks, not
-worker-thread registry access. Reload produces a higher owner generation and a
-distinct fixture instance. Thirty-two additional serialized cycles verify that
+worker-thread registry access. Each reload must produce a fixture instance with
+a higher serial. Thirty-two additional serialized cycles verify that
 earlier instances publish no later events and images are physically unmapped.
 
 Failure qualification runs irreversible cleanup failures in a separate process.

@@ -35,12 +35,10 @@ namespace Durin::Tests
 	{
 	public:
 		static constexpr std::string_view FeatureName = "Tests.ManagedModule";
-		virtual auto GetValue() -> int = 0;
 	};
 
 	struct FManagedModuleObservations
 	{
-		bool bShutdown = false;
 		uint32 ShutdownCount = 0;
 		bool bDestroyed = false;
 	};
@@ -50,7 +48,11 @@ namespace Durin::Tests
 	public:
 		explicit FManagedTestModule(FManagedModuleObservations& InObservations, bool bInDynamicReloading = true)
 			: Observations(InObservations), bDynamicReloading(bInDynamicReloading) {}
-		~FManagedTestModule() override { Observations.bDestroyed = true; }
+		~FManagedTestModule() override
+		{
+			EXPECT_EQ(1u, Observations.ShutdownCount);
+			Observations.bDestroyed = true;
+		}
 
 		auto SupportsDynamicReloading() const -> bool override { return bDynamicReloading; }
 		auto SetDynamicReloadingForTest(bool bEnabled) -> void { bDynamicReloading = bEnabled; }
@@ -63,10 +65,8 @@ namespace Durin::Tests
 			// The manager must leave the registration available until our callback.
 			EXPECT_TRUE(IModularFeatures::Get().IsModularFeatureAvailable(FName(IManagedModuleFeature::FeatureName)));
 			Registration.Reset();
-			Observations.bShutdown = true;
 			++Observations.ShutdownCount;
 		}
-		auto GetValue() -> int override { return 42; }
 
 	private:
 		FManagedModuleObservations& Observations;
@@ -277,28 +277,11 @@ namespace Durin::Tests
 			Unloaded = FModuleManager::Get().UnloadModule("DispatchUnload");
 		});
 		EXPECT_EQ(false, Unloaded);
-		EXPECT_FALSE(Observations.bShutdown);
+		EXPECT_EQ(0u, Observations.ShutdownCount);
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule("DispatchUnload"));
-		EXPECT_TRUE(Observations.bShutdown);
-		EXPECT_TRUE(Observations.bDestroyed);
-	}
-
-	TEST(FModuleManagerLifecycleTests, UnloadCallsModuleCleanupBeforeDestroyingInstance)
-	{
-		FManagedModuleObservations Observations;
-		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(
-			"ManagedModuleSuccess", std::make_unique<FManagedTestModule>(Observations)));
-		std::optional<int> Value;
-		ForEachModularFeature<IManagedModuleFeature>([&](IManagedModuleFeature& Feature) {
-			Value = Feature.GetValue();
-		});
-		EXPECT_EQ(42, Value);
-
-		const auto Result = FModuleManager::Get().UnloadModule("ManagedModuleSuccess");
-		EXPECT_TRUE(Result);
-		const auto Info = FModuleManager::Get().FindModule("ManagedModuleSuccess");
+		const auto Info = FModuleManager::Get().FindModule("DispatchUnload");
+		ASSERT_NE(nullptr, Info);
 		EXPECT_EQ(EModuleState::Unloaded, Info->State.load());
-		EXPECT_TRUE(Observations.bShutdown);
 		EXPECT_TRUE(Observations.bDestroyed);
 	}
 
@@ -312,7 +295,7 @@ namespace Durin::Tests
 		auto& Manager = FModuleManager::Get();
 		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleNonReloadable"));
 		EXPECT_TRUE(Manager.IsModuleLoaded("ManagedModuleNonReloadable"));
-		EXPECT_FALSE(Observations.bShutdown);
+		EXPECT_EQ(0u, Observations.ShutdownCount);
 		Manager.ShutdownModule("ManagedModuleNonReloadable");
 		Manager.ShutdownModule("ManagedModuleNonReloadable");
 		EXPECT_EQ(1u, Observations.ShutdownCount);
@@ -361,7 +344,7 @@ namespace Durin::Tests
 		});
 		Worker.join();
 		EXPECT_FALSE(bWrongThreadResult);
-		EXPECT_FALSE(Observations.bShutdown);
+		EXPECT_EQ(0u, Observations.ShutdownCount);
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule("ManagedModuleWrongThread"));
 	}
 
@@ -403,7 +386,6 @@ namespace Durin::Tests
 			EXPECT_NE(nullptr, Info->Module);
 			EXPECT_EQ(EModuleState::StoppedMapped, Info->State.load());
 			Info->Module.reset();
-			Info->ModuleOwner.reset();
 			Info->State = EModuleState::Unloaded;
 		}
 	}

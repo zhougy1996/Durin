@@ -149,6 +149,8 @@ namespace Durin::Tests
 			const FModuleManager::FModuleInfoPtr& ModuleInfo) -> void
 		{
 			ASSERT_NE(ModuleInfo, nullptr);
+			EXPECT_EQ(EModuleState::Unloaded, ModuleInfo->State.load());
+			EXPECT_EQ(nullptr, ModuleInfo->Module);
 			EXPECT_EQ(ModuleInfo->Handle, nullptr);
 #ifdef _WIN32
 			EXPECT_FALSE(IsFixtureImageMapped(ModuleInfo));
@@ -161,16 +163,11 @@ namespace Durin::Tests
 		// No host feature is installed: fixture startup throws before creating its groups.
 		auto& Manager = FModuleManager::Get();
 		EXPECT_EQ(nullptr, Manager.LoadModule(FName(FixtureModuleName)));
-		const auto Info = Manager.FindModule(FName(FixtureModuleName));
-		ASSERT_NE(nullptr, Info);
-		EXPECT_EQ(EModuleState::LoadFailed, Info->State.load());
-		EXPECT_EQ(nullptr, Info->Module);
-		EXPECT_EQ(nullptr, Info->ModuleOwner);
-		ExpectFixtureReleased(Info);
+		ExpectFixtureReleased(Manager.FindModule(FName(FixtureModuleName)));
 	}
 
 	TEST(FDynamicDllUnloadQualificationTests,
-		SafePointUnloadDrainsOwnedAsyncStorageAndReloadsNewGenerations)
+		SafePointUnloadDrainsOwnedAsyncStorageAndReloadsNewInstances)
 	{
 		FTaskSystemGuard TaskGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -187,7 +184,6 @@ namespace Durin::Tests
 		const auto FirstInfo = Manager.FindModule(FName(FixtureModuleName));
 		ASSERT_NE(FirstInfo, nullptr);
 		ASSERT_TRUE(IsFixtureImageMapped(FirstInfo));
-		const uint64 FirstGeneration = FirstInfo->OwnerGeneration;
 		const auto FirstSerial = GetFixtureInstanceSerial();
 		ASSERT_TRUE(FirstSerial.has_value());
 		const std::string ConsoleName = std::format("fixture.{}", *FirstSerial);
@@ -218,8 +214,6 @@ namespace Durin::Tests
 		ASSERT_NE(SecondInfo, nullptr);
 		const auto SecondSerial = GetFixtureInstanceSerial();
 		ASSERT_TRUE(SecondSerial.has_value());
-		EXPECT_GT(SecondInfo->OwnerGeneration, FirstGeneration);
-		const uint64 SecondGeneration = SecondInfo->OwnerGeneration;
 		EXPECT_GT(*SecondSerial, *FirstSerial);
 		const auto BeforeResult = Host.EventCount(*SecondSerial);
 		Tasks::FTaskEvent Nested("Hold fixture completion");
@@ -291,7 +285,6 @@ namespace Durin::Tests
 		ASSERT_NE(ThirdInfo, nullptr);
 		const auto ThirdSerial = GetFixtureInstanceSerial();
 		ASSERT_TRUE(ThirdSerial.has_value());
-		EXPECT_GT(ThirdInfo->OwnerGeneration, SecondGeneration);
 		EXPECT_GT(*ThirdSerial, *SecondSerial);
 		const bool ThirdUnload =
 			Manager.UnloadModule(FName(FixtureModuleName));
@@ -301,7 +294,6 @@ namespace Durin::Tests
 		const size_t FirstEventCount = Host.EventCount(*FirstSerial);
 		const size_t SecondEventCount = Host.EventCount(*SecondSerial);
 		const size_t ThirdEventCount = Host.EventCount(*ThirdSerial);
-		uint64 PreviousGeneration = ThirdInfo->OwnerGeneration;
 		uint64 PreviousSerial = *ThirdSerial;
 		for (uint32 Cycle = 0; Cycle < 32; ++Cycle)
 		{
@@ -311,9 +303,7 @@ namespace Durin::Tests
 			ASSERT_NE(CycleInfo, nullptr);
 			const auto CycleSerial = GetFixtureInstanceSerial();
 			ASSERT_TRUE(CycleSerial.has_value());
-			EXPECT_GT(CycleInfo->OwnerGeneration, PreviousGeneration);
 			EXPECT_GT(*CycleSerial, PreviousSerial);
-			PreviousGeneration = CycleInfo->OwnerGeneration;
 			PreviousSerial = *CycleSerial;
 			const auto CycleUnload =
 				Manager.UnloadModule(FName(FixtureModuleName));

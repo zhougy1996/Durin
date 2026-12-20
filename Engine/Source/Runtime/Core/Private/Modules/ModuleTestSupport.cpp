@@ -1,14 +1,12 @@
 #include "Modules/ModuleTestSupport.h"
 
 #include "Modules/ModuleStartupScope.h"
-#include "Modules/ModuleOwnerState.h"
 
 namespace Durin
 {
 	FModuleTestHarness::FModuleTestHarness(FName InModuleName)
-		: ModuleName(InModuleName), ModuleOwner(std::make_shared<Detail::FModuleOwnerState>())
+		: ModuleName(InModuleName)
 	{
-		ModuleOwner->Name = InModuleName;
 	}
 
 	FModuleTestHarness::~FModuleTestHarness()
@@ -19,8 +17,7 @@ namespace Durin
 	auto FModuleTestHarness::Start(IModuleInterface& Module) -> void
 	{
 		require(StartedModule == nullptr);
-		Detail::FScopedModuleStartup StartupScope(ModuleName, ModuleOwner);
-		Module.StartupModule();
+		Detail::StartModule(ModuleName, Module);
 		StartedModule = &Module;
 	}
 
@@ -42,19 +39,10 @@ namespace Durin
 		auto ModuleInfo = Manager.FindModule(ModuleName);
 		if (!ModuleInfo) return nullptr;
 		const EModuleState State = ModuleInfo->State.load();
-		if (State != EModuleState::Registered && State != EModuleState::Unloaded
-			&& State != EModuleState::LoadFailed)
-		{
-			return nullptr;
-		}
+		if (State != EModuleState::Registered && State != EModuleState::Unloaded) return nullptr;
 		ModuleInfo->State = EModuleState::Loading;
-		ModuleInfo->OwnerGeneration = Manager.NextOwnerGeneration++;
-		ModuleInfo->ModuleOwner = std::make_shared<Detail::FModuleOwnerState>(Detail::FModuleOwnerState{ModuleName, ModuleInfo->OwnerGeneration});
 		ModuleInfo->Module = std::move(Module);
-		Detail::FScopedModuleStartup StartupScope(ModuleName, ModuleInfo->ModuleOwner);
-		ModuleInfo->Module->StartupModule();
-		ModuleInfo->LoadOrder = Manager.NextLoadOrder++;
-		ModuleInfo->State = EModuleState::Active;
+		Detail::StartModule(*ModuleInfo);
 		return ModuleInfo->Module.get();
 	}
 }

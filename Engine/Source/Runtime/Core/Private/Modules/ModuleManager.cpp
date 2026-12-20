@@ -9,7 +9,7 @@
 #include "Misc/RuntimePaths.h"
 #include "Misc/StringHelper.h"
 #include "Modules/ModuleStartupScope.h"
-#include "Modules/ModuleOwnerState.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
@@ -17,20 +17,22 @@ namespace Durin
 	{
 		constexpr std::string_view GDefaultRuntimeVariant = "DurinEditor";
 
-		auto ReleaseLibrary(FModuleHandle Handle) -> bool
+		auto ReleaseModule(FModuleInfo& Info) -> bool
 		{
-			const auto Released = FPlatformLibrary::Unload(Handle);
-			if (!Released) DURIN_ERROR("Library unload failed: {}", Released.error().ToString());
-			return Released.has_value();
+			// Reject reentrant loads while destructors or DLL detach callbacks run.
+			Info.State = EModuleState::ShuttingDown;
+			Info.Module.reset();
+			if (Info.Handle && !Info.bProcessResident)
+			{
+				const auto Released = FPlatformLibrary::Unload(Info.Handle);
+				if (Released) Info.Handle = nullptr;
+				else DURIN_ERROR("Library unload failed: {}", Released.error().ToString());
+			}
+			Info.State = Info.Handle ? EModuleState::StoppedMapped : EModuleState::Unloaded;
+			return !Info.Handle;
 		}
 
-		struct FCurrentModuleStartup
-		{
-			FName ModuleName;
-			std::shared_ptr<Detail::FModuleOwnerState> ModuleOwner;
-		};
-
-		thread_local std::vector<FCurrentModuleStartup> GCurrentModuleStartupStack;
+		thread_local const FName* GCurrentStartupModule = nullptr;
 
 		constexpr auto GetConfiguredRuntimeVariant() -> std::string_view
 		{
@@ -50,20 +52,19 @@ namespace Durin
 
 	namespace Detail
 	{
-		FScopedModuleStartup::FScopedModuleStartup(
-			FName ModuleName,
-			std::shared_ptr<FModuleOwnerState> InModuleOwner)
-			: ModuleOwner(std::move(InModuleOwner))
+		auto StartModule(const FName& ModuleName, IModuleInterface& Module) -> void
 		{
-			require(ModuleOwner != nullptr);
-			GCurrentModuleStartupStack.push_back({std::move(ModuleName), ModuleOwner});
+			TGuardValue StartupScope(GCurrentStartupModule, &ModuleName);
+			Module.StartupModule();
 		}
 
-		FScopedModuleStartup::~FScopedModuleStartup()
+		auto StartModule(FModuleInfo& Info) -> void
 		{
-			require(!GCurrentModuleStartupStack.empty());
-			require(GCurrentModuleStartupStack.back().ModuleOwner == ModuleOwner);
-			GCurrentModuleStartupStack.pop_back();
+			StartModule(Info.ModuleName, *Info.Module);
+			// Nested modules finish first and must outlive the calling module.
+			static uint32 NextLoadOrder = 0;
+			Info.LoadOrder = NextLoadOrder++;
+			Info.State = EModuleState::Active;
 		}
 	}
 
@@ -83,8 +84,8 @@ namespace Durin
 
 	auto FModuleStartup::GetModuleName() -> FName
 	{
-		require(!GCurrentModuleStartupStack.empty());
-		return GCurrentModuleStartupStack.back().ModuleName;
+		require(GCurrentStartupModule != nullptr);
+		return *GCurrentStartupModule;
 	}
 
 	auto FModuleManager::IsControlThread() const -> bool
@@ -192,11 +193,8 @@ namespace Durin
 		}
 
 		const EModuleState ExistingState = ModuleInfo->State.load();
-		if (ModuleInfo->bProcessResident && ModuleInfo->Handle && ExistingState == EModuleState::LoadFailed)
-			return nullptr;
 		if (ExistingState == EModuleState::Active) return ModuleInfo->Module.get();
-		if (ExistingState == EModuleState::StoppedMapped
-			|| ExistingState == EModuleState::ShuttingDown || ExistingState == EModuleState::Loading)
+		if (ExistingState != EModuleState::Registered && ExistingState != EModuleState::Unloaded)
 		{
 			DURIN_ERROR(STR("Module {} cannot load from lifecycle state {}."),
 				InModuleName.ToString(), static_cast<uint32>(ExistingState));
@@ -221,7 +219,7 @@ namespace Durin
             catch (const std::exception&) {}
             if (!Declared)
             {
-                ModuleInfo->State=EModuleState::LoadFailed;
+                ModuleInfo->State=EModuleState::Unloaded;
                 DURIN_ERROR("Module {} is outside the verified deployment closure.",InModuleName.ToString());
                 return nullptr;
             }
@@ -248,51 +246,39 @@ namespace Durin
 		}
 		if (!Loaded)
 		{
-			ModuleInfo->State = EModuleState::LoadFailed;
+			ModuleInfo->State = EModuleState::Unloaded;
 			DURIN_ERROR("Failed to load module \"{}\" from \"{}\": {}.",
 				InModuleName.ToString(), ModuleInfo->FileName, Loaded.error().ToString());
 			return nullptr;
 		}
-		const FModuleHandle ModuleHandle = *Loaded;
-		const auto Symbol = FPlatformLibrary::FindSymbol(ModuleHandle, "InitializeModule");
+		ModuleInfo->Handle = *Loaded;
+		const auto Symbol = FPlatformLibrary::FindSymbol(ModuleInfo->Handle, "InitializeModule");
 		if (!Symbol || !*Symbol)
 		{
-			if (ModuleInfo->bProcessResident) ModuleInfo->Handle = ModuleHandle;
-			else ReleaseLibrary(ModuleHandle);
-			ModuleInfo->State = EModuleState::LoadFailed;
+			ReleaseModule(*ModuleInfo);
 			DURIN_ERROR("Failed to get module interface: {}.",
 				Symbol ? "Null InitializeModule export" : Symbol.error().ToString());
 			return nullptr;
 		}
 		const auto InitializeModuleFunction = reinterpret_cast<InitializeModuleFunc>(*Symbol);
 
-		ModuleInfo->Handle = ModuleHandle;
 		try { ModuleInfo->Module.reset(InitializeModuleFunction()); }
 		catch (...)
 		{
-			ModuleInfo->State = EModuleState::LoadFailed;
 			DURIN_ERROR("Module {} factory failed.", InModuleName.ToString());
-			return nullptr;
 		}
 		if (!ModuleInfo->Module)
 		{
-			if (!ModuleInfo->bProcessResident)
-			{
-				ReleaseLibrary(ModuleHandle);
-				ModuleInfo->Handle = nullptr;
-			}
-			ModuleInfo->State = EModuleState::LoadFailed;
+			// Leave the catch block before unloading code that owns the exception.
+			ReleaseModule(*ModuleInfo);
 			return nullptr;
 		}
 
-		ModuleInfo->OwnerGeneration = NextOwnerGeneration++;
-		ModuleInfo->ModuleOwner = std::make_shared<Detail::FModuleOwnerState>(Detail::FModuleOwnerState{InModuleName, ModuleInfo->OwnerGeneration});
 		bool bStartupFailed = false;
 		try
 		{
 			if (bCanProcessNewlyLoadedObjects && ProcessLoadedObjectsCallback) ProcessLoadedObjectsCallback();
-			Detail::FScopedModuleStartup StartupScope(InModuleName, ModuleInfo->ModuleOwner);
-			ModuleInfo->Module->StartupModule();
+			Detail::StartModule(*ModuleInfo);
 		}
 		catch (...)
 		{
@@ -309,19 +295,10 @@ namespace Durin
 			// Failed startup is not permission to unload process-resident code (for
 			// example, reflected types registered before StartupModule was entered).
 			if (!ModuleInfo->bProcessResident && ModuleInfo->Module->SupportsDynamicReloading())
-			{
-				ModuleInfo->State = EModuleState::ShuttingDown;
-				ModuleInfo->Module.reset();
-				ReleaseLibrary(ModuleHandle);
-				ModuleInfo->Handle = nullptr;
-				ModuleInfo->ModuleOwner.reset();
-				ModuleInfo->State = EModuleState::LoadFailed;
-			}
+				ReleaseModule(*ModuleInfo);
 			DURIN_ERROR(STR("Module {} startup callback failed."), InModuleName.ToString());
 			return nullptr;
 		}
-		ModuleInfo->LoadOrder = NextLoadOrder++;
-		ModuleInfo->State = EModuleState::Active;
 		DURIN_DEBUG(STR("Module loaded: {}"), InModuleName.ToString());
 		return ModuleInfo->Module.get();
 	}
@@ -372,20 +349,7 @@ namespace Durin
 			return false;
 		}
 		ShutdownModule(InModuleName);
-		// Keep reentrant loads/unloads out while the module destructor runs.
-		Info->State = EModuleState::ShuttingDown;
-		Info->Module.reset();
-		if (Info->Handle)
-		{
-			if (!ReleaseLibrary(Info->Handle))
-			{
-				Info->State = EModuleState::StoppedMapped;
-				return false;
-			}
-			Info->Handle = nullptr;
-		}
-		Info->ModuleOwner.reset();
-		Info->State = EModuleState::Unloaded;
+		if (!ReleaseModule(*Info)) return false;
 		DURIN_DEBUG(STR("Module unloaded: {}"), InModuleName.ToString());
 		return true;
 	}

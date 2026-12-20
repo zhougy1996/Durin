@@ -10,9 +10,6 @@
 
 namespace Durin
 {
-	class FModuleTestHarness;
-	namespace Detail { struct FModuleOwnerState; }
-
 	// Reports the module identity installed around StartupModule by the manager.
 	class FModuleStartup final
 	{
@@ -40,13 +37,12 @@ namespace Durin
 	// Describes loading, explicit shutdown, and native-library release.
 	enum class EModuleState : uint8
 	{
-		Registered,
+		Registered, // No load attempted; process admission may still replace this record.
 		Loading,
 		Active,
 		ShuttingDown,
-		StoppedMapped,
-		LoadFailed,
-		Unloaded,
+		StoppedMapped, // An instance or library is retained. Reload is unsafe.
+		Unloaded, // No instance or library remains. Loading may be retried.
 	};
 
 	// Owns one logical module record and its current load generation resources.
@@ -60,8 +56,6 @@ namespace Durin
 		std::atomic<EModuleState> State = EModuleState::Registered;
 		bool bProcessResident = false;
 		uint32 LoadOrder = 0;
-		uint64 OwnerGeneration = 0;
-		std::shared_ptr<Detail::FModuleOwnerState> ModuleOwner;
 	};
 
 	using InitializeModuleFunc = IModuleInterface* (*)();
@@ -119,15 +113,11 @@ namespace Durin
 		std::unordered_set<FName> AdmittedModules;
 		std::unordered_map<FName, std::string> FrozenProcessModules;
 		uint32 ControlThreadId = 0;
-		uint32 NextLoadOrder = 0;
-		uint64 NextOwnerGeneration = 1;
 		bool bCanProcessNewlyLoadedObjects = false;
 		std::function<void()> ProcessLoadedObjectsCallback;
 		// Keep the map last so module instances are destroyed before the mutex and
 		// callbacks they may consult during process-exit teardown.
 		FModuleMap Modules;
-
-		friend class FModuleTestHarness;
 	};
 }
 
