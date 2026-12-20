@@ -1,12 +1,14 @@
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
 #include "DObject/Class.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/FunctionParameters.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
+#include "DObject/WeakObjectPtr.h"
 #include "FunctionReflectionTestTypes.h"
 #include "NativeDObjectTestSupport.h"
 
@@ -20,7 +22,27 @@ namespace
 	class DPostInitProbe final : public DObject
 	{
 	public:
-		explicit DPostInitProbe(const FObjectInitializer& Initializer) : DObject(Initializer) { bConstructed = true; }
+		enum class EFailure { None, Native, PostInit };
+		inline static EFailure NextFailure = EFailure::None;
+		inline static FObjectKey ChildKey;
+		const EFailure Failure = std::exchange(NextFailure, EFailure::None);
+
+		explicit DPostInitProbe(const FObjectInitializer& Initializer) : DObject(Initializer)
+		{
+			EXPECT_EQ(GetClass(), Initializer.Class);
+			EXPECT_EQ(GetOuter(), Initializer.Outer);
+			EXPECT_EQ(GetFName(), Initializer.Name);
+			EXPECT_EQ(GetConstructionPurpose(), Initializer.Purpose);
+			EXPECT_TRUE(FObjectKey(this).IsNull());
+			EXPECT_FALSE(GDObjectArray.Contains(this));
+			if (Failure != EFailure::None)
+			{
+				ChildKey = FObjectKey(NewObject<DObject>(this, "Nested"));
+				EXPECT_FALSE(ChildKey.IsNull());
+				if (Failure == EFailure::Native) throw EFailure::Native;
+			}
+			bConstructed = true;
+		}
 		static void __DefaultConstructor(const FObjectInitializer& Initializer) { new (Initializer.GetObj()) DPostInitProbe(Initializer); }
 		static auto StaticClass() -> DClass*
 		{
@@ -39,6 +61,8 @@ namespace
 			++Calls; ObservedValue = Value; ObservedName = GetFName(); ObservedOuter = GetOuter();
 			LastKey = FObjectKey(this);
 			EXPECT_TRUE(bConstructed); EXPECT_TRUE(IsValid(this));
+			EXPECT_EQ(LastKey.ResolveObjectPtr(), this);
+			if (Failure == EFailure::PostInit) throw EFailure::PostInit;
 			RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); EXPECT_TRUE(IsValid(this));
 		}
 		inline static FObjectKey LastKey;
@@ -58,6 +82,59 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 	EXPECT_EQ(Object->ObservedName, FName("PostInitObject")); EXPECT_EQ(Object->ObservedOuter, Outer.Get());
 	EXPECT_EQ(ResolveObjectKey(DPostInitProbe::LastKey), Object.Get());
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Object);
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, NativeFailureRetiresReservedIdentityAndNestedChild)
+{
+	using EFailure = DPostInitProbe::EFailure;
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+	for (bool bOverwrite : {false, true})
+	{
+		const FName Name(bOverwrite ? "Reused" : "Fresh");
+		const FObjectKey Before(bOverwrite ? NewObject<DPostInitProbe>(Outer.Get(), Name) : nullptr);
+		const FWeakObjectPtr Weak(Before);
+		DPostInitProbe::NextFailure = EFailure::Native;
+		EXPECT_THROW(NewObject<DPostInitProbe>(Outer.Get(), Name), EFailure);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Outer.Get(), Name), nullptr);
+		EXPECT_EQ(DPostInitProbe::ChildKey.ResolveObjectPtr(), nullptr);
+		EXPECT_EQ(GDObjectArray.Resolve(Before), nullptr);
+		auto* Retry = NewObject<DPostInitProbe>(Outer.Get(), Name);
+		EXPECT_NE(FObjectKey(Retry), Before);
+		EXPECT_EQ(Before.ResolveObjectPtr(), nullptr);
+		EXPECT_EQ(Weak.Get(), nullptr);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(DPostInitProbe::ChildKey), nullptr);
+	}
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, PostInitFailureKeepsIdentityUntilPhysicalRemoval)
+{
+	using EFailure = DPostInitProbe::EFailure;
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+	for (bool bOverwrite : {false, true})
+	{
+		for (bool bCollectFirst : {false, true})
+		{
+			const FName Name("Retry");
+			const FObjectKey Before(bOverwrite ? NewObject<DPostInitProbe>(Outer.Get(), Name) : nullptr);
+			DPostInitProbe::NextFailure = EFailure::PostInit;
+			EXPECT_THROW(NewObject<DPostInitProbe>(Outer.Get(), Name), EFailure);
+			const FObjectKey Failed = DPostInitProbe::LastKey;
+			const FWeakObjectPtr Weak(Failed);
+			if (bOverwrite) EXPECT_EQ(Failed, Before);
+			ASSERT_NE(GDObjectArray.Resolve(Failed), nullptr);
+			EXPECT_EQ(Failed.ResolveObjectPtr(), nullptr);
+			EXPECT_EQ(Weak.Get(), nullptr);
+			EXPECT_EQ(DPostInitProbe::ChildKey.ResolveObjectPtr(), nullptr);
+			if (bCollectFirst) CollectGarbage(EObjectFlags::Standalone);
+			auto* Retry = NewObject<DPostInitProbe>(Outer.Get(), Name);
+			EXPECT_EQ(Failed.ResolveObjectPtr(), bCollectFirst ? nullptr : Retry);
+			EXPECT_EQ(Weak.Get(), bCollectFirst ? nullptr : Retry);
+			CollectGarbage(EObjectFlags::Standalone);
+			EXPECT_EQ(GDObjectArray.Resolve(Failed), nullptr);
+			EXPECT_EQ(GDObjectArray.Resolve(DPostInitProbe::ChildKey), nullptr);
+		}
+	}
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, FieldClassInheritanceIncludesEveryAncestor)

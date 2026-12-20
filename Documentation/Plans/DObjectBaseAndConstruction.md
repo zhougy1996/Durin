@@ -9,18 +9,18 @@ Completed:
 
 ## Current Status
 
-Planning only. Start with Stage 0. Source observations use Durin `e26d72d8b`
-and local UE 5.8. No runtime changes or new measurements accompany this plan.
-Record the actual starting revision in the implementation checkout. This work
-can ship independently of [World and PIE](WorldSceneAndPIELifecycle.md).
-Use PIE as an integration workload. Leave World, scene and editor retirement
-policy to their owners.
+Stage 0 complete on `5fe986c9f` with new contract tests and temporary
+diagnostics. Runtime unchanged. Stage 1 is next. The [baseline](#stage-0-baseline)
+attributes six surviving allocations per fresh object to the preliminary
+constructor. Preserve registration timing and the existing slot contract.
+This work can ship independently of [World and PIE](WorldSceneAndPIELifecycle.md).
+Use PIE for integration and leave scene retirement to its owner.
 
 ## Goal
 
-Construct one complete object per successful request. Introduce a small
-native `DObjectBase` to initialize identity once and share it across ordinary
-construction and bootstrap. Keep `DObject` as the reflected root, public
+Construct one complete object per successful request. Initialize identity
+once. Extract a native `DObjectBase` only if ordinary construction and bootstrap
+can share meaningful work. Keep `DObject` as the reflected root, public
 object type and owner of higher-level behavior. A caller should be able to
 tell when storage exists, when identity is valid, when lookup succeeds and
 who destroys the object on each failure path.
@@ -39,7 +39,7 @@ Follow symbols if the local version differs.
 
 ### Minimal design
 
-- Move the single copies of name, class, Outer, object flags and internal
+- If extraction passes the Stage 2 decision, move the single copies of name, class, Outer, object flags and internal
   flags from [Object.h](../../Engine/Source/Runtime/CoreDObject/Public/DObject/Object.h)
   into a native base. Keep construction purpose with the code that consumes
   it. Use one initializer for resolved identity and purpose-derived flags.
@@ -59,32 +59,34 @@ Follow symbols if the local version differs.
 
 ### Stage 0: Trace identity and measure construction
 
-- [ ] Read the [source comparison](#source-comparison-and-decisions) and
+- [x] Read the [source comparison](#source-comparison-and-decisions) and
   [minimal design](#minimal-design). Trace fresh allocation, named
   overwrite, class bootstrap and deferred registration, CDO and default
   subobjects, generated objects, package loading and duplication. Include
   direct native and stack test objects that bypass `NewObject`. Search the
   source, plugins, tests and code generators of all workspace projects.
-- [ ] Record a compact matrix for allocation, base and derived constructor,
+- [x] Record a compact matrix for allocation, base and derived constructor,
   array insertion, export registration, post-init and destruction. For each
   boundary identify legal reads, lookup by name, class enumeration, key and
   weak resolution, child creation and cleanup owner. Inspect initializer
   expressions and custom class constructors for reads through
   `ObjectInitializer.Obj` before the base lifetime begins. Distinguish using
   an address as a placement target or index key from dereferencing it.
-- [ ] Classify all writes to name, Outer, class, flags and purpose. Identify
+  Inspect both DHT constructor modes, including initializer forwarding and
+  the source of all five identity inputs when a class uses `TClass()`.
+- [x] Classify all writes to name, Outer, class, flags and purpose. Identify
   which are duplicate stores and which perform package, hierarchy or cache
   updates. Record whether any real constructor needs registry visibility.
   Choose the smallest base that removes duplicate work. Record the decision
   before changing registration order.
-- [ ] Establish the [measurement protocol](#measurement-protocol) and
+- [x] Establish the [measurement protocol](#measurement-protocol) and
   [contract tests](#contract-tests) below. Exit with a caller inventory,
   reproducible baseline and deletion list. Keep temporary probes out of
   shipping code.
 
 ### Stage 1: Construct the complete object once
 
-Requires the Stage 0 pre-lifetime read audit. Isolate this fix so it can
+Requires the Stage 0 lifetime audit, constructor inventory and baseline. Isolate this fix so it can
 be measured and reviewed independently of the class layout change.
 
 - [ ] Reduce `StaticAllocateObject` to correctly sized and aligned storage.
@@ -97,17 +99,24 @@ be measured and reviewed independently of the class layout change.
   without calling methods on a dead Outer, release any reserved slot and
   free storage once. A post-init exception leaves a constructed registered
   object for ordinary garbage processing. Keep these paths distinct.
-- [ ] Run focused construction, overwrite and failure tests. Repeat the
+- [ ] Migrate the unregistered fixtures in `ZPropertyValueSnapshotTests.cpp`,
+  `ReflectedPropertyViewTests.cpp` and `PropertyViewTestSupport.h` without
+  registering them. Run
+  `CorePropertyValueSnapshotTests` and `EditorPropertyTests` alongside
+  `CoreObjectTests` for construction, overwrite and failure. Repeat the
   allocation probe. Exit when the provisional container allocation stacks
   disappear, surviving allocations are accounted for and each request has
   one complete construction attempt. Do not credit this saving to Stage 2.
 
-### Stage 2: Centralize object identity in DObjectBase
+### Stage 2: Centralize object identity and decide on DObjectBase
 
 Requires Stage 1 and its passing lifetime tests.
 
-- [ ] Extract the minimal base described above. Initialize identity from
-  the existing initializer before derived constructor code runs. Keep static
+- [ ] Compare the remaining ordinary and bootstrap work after Stage 1. Record
+  the common initialization that extraction would remove. If it would only
+  move fields or forward accessors, keep the existing hierarchy and remove
+  redundant writes in place. Otherwise extract the minimal base above.
+  Initialize identity from the existing initializer before derived constructor code runs. Keep static
   bootstrap and flag-only native construction valid. Verify inherited
   transactional flags and template, transient and generated purposes.
 - [ ] Remove proven duplicate assignments. In particular, test whether
@@ -144,7 +153,7 @@ Requires Stage 2. Default to publication after successful native construction.
   blocking waits to normal GC.
 - [ ] Exit with one documented registration boundary per supported path,
   tested rollback and no stale lookup entries, orphaned exports, double
-  removal or resurrection through an old serial.
+  removal or resolution through a serial retired by slot release.
 
 ### Stage 4: Verify costs and cross-project compatibility
 
@@ -169,9 +178,16 @@ and [native test](../Agents/Testing.md) workflows and reuse applicable results.
 | Area | Evidence required |
 | --- | --- |
 | Construction and identity | Extend `CoreObjectTests` around [ReflectionTypeTests.cpp](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp) and [ReflectionRegressionTests.cpp](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionRegressionTests.cpp). Capture base, derived and post-init observations. Exercise named and unnamed creation, nested children, CDO, templates, bootstrap, generated objects and over-aligned virtual deletion. |
-| Overwrite and failure | Extend `NamedOverwriteRunsDestructionAndKeepsTheRegisteredSlot`. Verify address, key and serial continuity on success, root preservation, child Outer, class indices and readiness polling. Reject incompatible classes and recursive overwrite. Inject native constructor failure after child creation and post-init failure separately for fresh and reused storage. Verify old keys expire after failed reuse, cleanup and subsequent slot recycling. |
+| Overwrite and failure | Extend `NamedOverwriteRunsDestructionAndKeepsTheRegisteredSlot`. Verify address, key and serial continuity on success, root preservation, child Outer, class indices and readiness polling. Reject incompatible classes and recursive overwrite. Inject native constructor failure after child creation and post-init failure separately for fresh and reused storage. Check both key and weak resolution across the retry boundaries below. |
 | GC and indexing | Test rooted and unreachable graphs, delayed readiness, weak invalidation, exactly one destructor and no stale class, Outer or package entries. Exercise `CoreObjectReplacementTests` and `CoreTransactionContractTests` for replacement, undo and identity restoration. |
 | Persistence and integration | Exercise `PackageLinkerContractTests`, `PackagePersistenceTests`, `WorldTests`, `EditorHostToolTests`, `SandboxGameplayTests` and affected RoadWeaver consumers. Cover save, reload, duplicate, failed PIE startup and repeated stop with GC. |
+
+Follow the [name occupancy contract](../Runtime/ObjectSystem/GarbageCollection.md).
+Native failure releases a reserved slot and retires its serial immediately.
+Post-init failure keeps the registered ordinary object pending GC. Its handles
+resolve to null while garbage. Compatible same-name reconstruction before
+physical removal keeps the serial and restores resolution. After physical
+removal even the same name and slot must leave old handles invalid.
 
 ## Measurement protocol
 
@@ -191,7 +207,121 @@ The original ignored probes may be absent in another checkout.
    Count constructor entries and surviving allocations by stack in a
    diagnostic run. Time uninstrumented creation and teardown separately
    over repeated batches, reporting median and spread.
-3. Repeat the mounted and partition PIE workloads where available. If the
+3. Use the isolated fixture for allocation attribution and mounted and
+   partition PIE for integration. If the
    original probes are absent, reconstruct the workload from the linked
    plan and capture a fresh paired baseline. Keep World and renderer
    revisions fixed across comparisons. Do not subtract unexplained growth.
+
+## Stage 0 findings
+
+### Registration decision
+
+UE 5.8 preserves the old index and serial in `StaticAllocateObject` and
+publishes through `UObjectBase::AddObject` before the class constructor.
+The default placement macro can then rely on the preinstalled header.
+Durin already passes resolved identity to the native constructor. Preserve
+UE's continuity on compatible replacement without copying its early
+publication or `NoInit` strategy. No audited constructor required self lookup.
+In UE's GC purge, index release precedes native destruction. In Durin keep
+that responsibility in `FDObjectArray::DeleteObject`, including original
+alignment on a derived-to-base overwrite.
+
+| Boundary | Legal access and visibility for an ordinary live object | Ownership and nested work |
+| --- | --- | --- |
+| Fresh allocation or detached overwrite | Address only. No self lookup, class enumeration, key or weak resolution. During overwrite the old slot is reserved and empty. | Allocator owns storage. Overwrite finishes the old lifetime and reserves the name first. No child creation here. |
+| Base initialization and derived body | Read initializer inputs, then initialized members. The derived body sees resolved identity and purpose flags. No registry entry for self. | A live parent can create children that finish registration first. On throw, unwind members, detach children by address, mark their graphs, release any slot and free storage once. |
+| Array insertion | Restore retained root flag first. Slot, address, Outer and class indexes now support lookup and handles. Query scope still filters templates and private graphs. | `FDObjectArray::Add` owns indexes. No user callback or child creation between index writes. |
+| Export admission and post-init | Eligible direct asset children join the package list before the hook. Registered identity and nested creation are available in the hook. | `AddObject` handles admission. Hook failure marks the hierarchy for normal GC. No inline GC. |
+| Garbage, destruction and reuse | Pending kill hides public handles and live enumeration. Garbage can still occupy a name. Physical release advances the serial. | GC routes Begin, readiness and Finish before array deletion. Overwrite polls readiness synchronously and detaches without releasing on success. No new children during teardown. |
+
+### Caller inventory and deletion list
+
+- Searched Engine, plugins, tests, DHT, Sandbox and RoadWeaver. Local Win64
+  Editor and Game generated headers contained 409 initializer calls (385
+  Engine including plugins, 10 Sandbox, 14 RoadWeaver, including repeated
+  profiles) and zero default calls. DHT's `_constructor_mode` selects
+  `TClass()` for an explicit default constructor. Neither `DObject()` nor
+  the empty thread-local `FObjectInitializer::Get()` supplies request identity.
+  Recheck generated outputs before removing stores if this mode appears.
+  All inspected `GetObj()` uses were placement destinations. No read through
+  `Obj` before base construction was found in custom thunks or initializers.
+- Typed and dynamic creation converge in `StaticConstructObject`. The editor
+  creates its transactor in `DEditorEngine`. `AActor::CreateDefaultComponent`
+  propagates purpose or selects default subobject under a CDO. CDO creation
+  in `Object.cpp` uses the class as Outer. Generated actor components select
+  `Generated`. Asset linker loading reuses compatible default children or
+  constructs with `AssetLoad`. Archive duplication uses `Duplication`.
+  Other direct callers include scene import, StudioCubeGenerate and native
+  object and asset test helpers. Root packages use explicit names and null
+  Outer. Neither project adds a separate allocation path.
+- Stage 1 removes the preliminary placement, allocator Outer and name
+  parameters and three-argument constructor. Use an initializer with Class
+  and Name for the six stack objects and `FCopyObject` in the snapshot tests,
+  the stack object in reflected property views and the property view helper.
+  Keep native default and flag-only construction.
+- Prefer retaining the hierarchy at Stage 2. The root is registered manually with
+  null reflected super in `DObject::GetPrivateStaticClass`. Static metadata
+  starts with flags via `DType` and receives class and name only in
+  `DeferredRegister`, then a C++ package Outer. Intrinsic types can acquire
+  the Core package later. There is no shared resolved identity at that point.
+  The normal path's equal-Outer setter returns early and its name store
+  repeats the initializer. Candidates are that call and the ordinary name
+  assignment, with an explicit bootstrap name write before insertion.
+- Keep transaction inheritance, purpose-to-template/transient flags, retained
+  roots and GC state transitions. Rename and reparent maintain indexes and
+  caches. Package preparation, publication, retirement and restoration change
+  names or exports. Transient changes and transaction restore affect admission.
+  These writes cannot be folded into initialization.
+
+### Stage 0 baseline
+
+Windows x64, `Win64-Debug-DurinEditor`, MSVC 19.44.35228.0, debug CRT
+normal blocks. Local ignored `Build/Construction0/` holds `callers.txt`,
+`ctors.txt`, `macros.txt`, `probe.inl`, `pie.cpp`, logs, CSVs, stack dumps
+and `summary.py`. Run the script from that directory. For a matched run,
+include the probe at the end of `ReflectionRegressionTests.cpp` temporarily
+and select `FCoreDObjectReflectionRegressionTests.StageZeroBatches`.
+Redirect the probe output paths for another checkout. Keep the original CSVs.
+
+Use 100 strongly held parents, 100 reusable names per full parent, one warm
+batch per row, five timed batches (0–4) and one separate 1,000-object CRT
+stack capture (5). Children have no external roots. Collect with Standalone
+after each batch. All returned to 176 slots. Precreate overwrite occupants
+outside the timer and before tracing. The vector subclass owns eight ints.
+Root and subclass size/alignment in bytes were 216/8 and 248/8.
+
+| Batch | Creation ms, median [min–max] | GC ms, median [min–max] |
+| --- | --- | --- |
+| Fresh 1,000 | 6.071 [4.089–7.589] | 5.073 [4.761–7.319] |
+| Fresh 10,000 | 64.106 [54.263–78.101] | 78.069 [70.015–78.658] |
+| Overwrite 1,000 | 6.522 [5.212–7.704] | 5.024 [4.925–7.245] |
+| Overwrite 10,000 | 79.802 [71.317–98.179] | 92.709 [74.474–95.697] |
+| Vector 1,000 | 5.538 [4.635–6.375] | 6.700 [5.455–7.931] |
+| Vector 10,000 | 90.509 [68.546–98.313] | 109.308 [79.944–117.906] |
+
+Counting the single loaded-version vector proxy per constructor stack gave
+1,000 preliminary and 1,000 final entries for fresh and vector, zero preliminary
+and 1,000 final for overwrite. In `fresh.txt` and `vector.txt` each preliminary
+constructor left two 16-byte vector proxies and four Cook map blocks
+(16, 16, 40, 128). No final constructor group survived. `overwrite.txt`
+had zero such survivors. Gross batch deltas in `batches.csv` include fresh
+overwrite seeds and logging. Warm medians were 232,840 and 2,320,840 bytes
+including 840 bytes beyond the object groups. One 10,000 overwrite sample
+had an additional 256 bytes of unattributed growth. Keep it in comparisons.
+
+For PIE use the temporary `LevelAssetEditorTests.cpp` fixture in `pie.cpp`
+with the current World-owned scenes and test renderer. Select
+`FLevelMapLifecycleTests.StageZeroPIE`, unset `PIE0_PARTITION` for
+`child.csv` and set it to 1 for `cells.csv`. Discard iteration -1.
+Five start, stop, failed-start and GC cycles per workload passed.
+Median start/stop/failed/GC times in ms were 76.240/5.937/84.589/12.535
+and 64.528/3.149/74.306/7.419 respectively. Median normal-block growth
+per cycle was 98,440 and 105,400 bytes. Treat these as whole-workload
+observations. Retake paired measurements if scene or renderer inputs change.
+
+After removing both temporary probes, `CoreObjectTests`,
+`CorePropertyValueSnapshotTests`, `EditorPropertyTests` and
+`EditorHostToolTests` passed together (`tests.log`). New regression cases
+exercise constructor visibility, nested failure, same-name retry and key
+and weak resolution before and after GC. Broader gates remain in Stage 4.
