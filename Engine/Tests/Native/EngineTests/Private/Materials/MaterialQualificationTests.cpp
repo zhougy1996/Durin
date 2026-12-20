@@ -169,11 +169,6 @@ static void MeasurePublicationWorkloads(bool Async)
 				const auto Row = Async ? std::format("{},{},{},{},{}\n", Workload, Sample, Consumer, Duration, Submission)
 					: std::format("{},{},{},{}\n", Workload, Sample, Consumer, Duration);
 				Csv += Row; std::printf("[%s] %s", Label, Row.c_str());
-				if (Consumer > 0)
-				{
-					EXPECT_EQ(Owners[Consumer]->GetMaterialCompileDebugInfo().CompiledIdentity,
-						Owners.front()->GetMaterialCompileDebugInfo().CompiledIdentity);
-				}
 			}
 			for (auto* Owner : Owners) if (Owner != Material) MarkAsGarbage(Owner);
 			MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -217,8 +212,6 @@ TEST(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Consumer);
 		const auto Elapsed = std::chrono::steady_clock::now() - Begin;
 		ASSERT_TRUE(Consumer->GetMaterialCompileStatus().IsCurrent());
-		ASSERT_TRUE(Consumer->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-		ASSERT_EQ(Consumer->GetMaterialCompileDebugInfo().CompiledIdentity, InitialProgram->ShaderMapId);
 		ASSERT_EQ(Consumer->GetGameThreadShaderMap(), InitialProgram);
 		MarkAsGarbage(Consumer);
 		std::cout << "[RetainedShaderMap] sample=" << Sample << " publication_us="
@@ -237,7 +230,7 @@ TEST(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 		Graph.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>().Get());
 	ASSERT_TRUE(Graph.Apply(*Material));
 	const uint64 SemanticRevision =
-		Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+		Material->GetMaterialContentRevision();
 
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	const auto Begin = std::chrono::steady_clock::now();
@@ -247,7 +240,7 @@ TEST(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 	EXPECT_LT(Duration, std::chrono::seconds(1));
 	EXPECT_EQ(Material->GetMaterialGraphPresentation().Nodes.size(),
 		MaterialProgramMaxNodeCount);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
+	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
 	const FMaterialGraphPresentation FirstLayout =
 		Material->GetMaterialGraphPresentation();
@@ -716,13 +709,10 @@ TEST(FMaterialQualificationTests, WarmInputTiming)
 			auto* Material = Materials[Index];
 			const auto Program = Material->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
-			const auto Request = Material->GetMaterialCompileDebugInfo().RequestId;
 			const auto Begin = Clock::now();
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			FAssetCompilingManager::Get().FinishAllCompilation();
 			const auto End = Clock::now();
-			// A current owner returns before BeginRequest and never looks up the resident cache.
-			ASSERT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Request);
 			ASSERT_EQ(Material->GetGameThreadShaderMap(), Program);
 			if (Sample >= 0)
 				Csv += std::format("{},{},{}\n", Index ? "nested" : "large", Sample,

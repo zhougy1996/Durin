@@ -59,8 +59,6 @@ namespace Durin
 				if (Producer->bFinalized) std::erase(ShaderMapsToUpdate, Id);
 				Orphan = Producer;
 			}
-			check(MaterialStatistics.OutstandingConsumerCount > 0);
-			--MaterialStatistics.OutstandingConsumerCount;
 		}
 		if (Orphan)
 		{
@@ -101,44 +99,22 @@ namespace Durin
 				Target->GameThreadCompilingShaderMapId = 0;
 				if (Materials.empty()) ShaderMapsToUpdate.erase(Next);
 			}
-			bool Installed = false;
-			try {
-				auto* Material = Target->bForCooking ? nullptr : Target->GetMaterialInterface();
-				if (Target->bForCooking || IsValid(Material))
-				{
-					if (!Target->bForCooking && !Context)
-						Context = &Objects.emplace(Updates.emplace());
-					Installed = Target->ApplyCompilationResult(Material, *Compilation, Context);
-				}
-				else
-				{
-					Target->PendingShaderMapLayout.reset();
-					Target->GraphCapture.reset();
-					Target->Outcome = EMaterialCompileState::Canceled;
-				}
-				if (Installed && Material) CompiledAssets.emplace_back(Material);
+			auto* Material = Target->bForCooking ? nullptr : Target->GetMaterialInterface();
+			if (Target->bForCooking || IsValid(Material))
+			{
+				if (!Target->bForCooking && !Context)
+					Context = &Objects.emplace(Updates.emplace());
+				if (Target->ApplyCompilationResult(Material, *Compilation, Context) && Material)
+					CompiledAssets.emplace_back(Material);
 			}
-			catch (...) {
-				std::scoped_lock Lock(MaterialMutex);
-				++MaterialStatistics.FailedRequests;
-				check(MaterialStatistics.OutstandingConsumerCount > 0);
-				--MaterialStatistics.OutstandingConsumerCount;
-				throw;
+			else
+			{
+				Target->PendingShaderMapLayout.reset();
+				Target->GraphCapture.reset();
+				Target->Outcome = EMaterialCompileState::Canceled;
 			}
-			// Count only at delivery. Cancellation can still withdraw a queued result.
-			std::scoped_lock Lock(MaterialMutex);
-			if (Installed) ++MaterialStatistics.CompletedRequests;
-			else if (Target->Outcome == EMaterialCompileState::Failed) ++MaterialStatistics.FailedRequests;
-			check(MaterialStatistics.OutstandingConsumerCount > 0);
-			--MaterialStatistics.OutstandingConsumerCount;
 			++Consumed;
 		}
 #endif
-	}
-
-	auto FShaderCompilingManager::GetMaterialStatistics() const -> FMaterialCompilationStatistics
-	{
-		std::scoped_lock Lock(MaterialMutex);
-		return MaterialStatistics;
 	}
 }

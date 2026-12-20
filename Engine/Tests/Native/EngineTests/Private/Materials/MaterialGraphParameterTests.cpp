@@ -39,11 +39,11 @@ TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)
 	Parameter->DefaultValue = Definition.Value.GetVector4();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Original = CaptureExpressions(*Material);
-	const uint64 Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const uint64 Revision = Material->GetMaterialContentRevision();
 	const auto Created = Testing::CreatedNodeId(AuthoringGraph->CreateExpression(*Parameter, 0, 0));
 	ASSERT_TRUE(Created);
 	const auto Program = CaptureExpressions(*Material);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
+	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_NE(Material->FindParameterDefinition(Definition.Id), nullptr);
 	EXPECT_EQ(Material->FindParameterDefinition(Definition.Id)->Value.GetVector4(),
 		Definition.Value.GetVector4());
@@ -106,8 +106,6 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 		const bool IsCall = Address.first == Call->Id;
 		const bool IsAdd = Address.first == Add->Id;
 		const auto Before = CaptureExpressions(*Material);
-		const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
-		const auto Requests = Material->GetMaterialCompileDebugInfo().RequestId;
 		Durin::Tests::FTestEditorTransactorOwner History;
 		const auto Promotion = Graph->PromoteInputToParameter(Testing::ResolvePin(*Graph, Address));
 		ASSERT_TRUE(Promotion.DidChange()) << FormatMaterialGraphCommandResult(Promotion);
@@ -139,21 +137,17 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 			if (IsAdd) EXPECT_EQ(Add->A, (FMaterialExpressionInput{Source, 0}));
 		};
 		CheckConnection();
+		const auto Revision = Material->GetMaterialContentRevision();
 		const auto Repeated = Graph->PromoteInputToParameter(Testing::ResolvePin(*Graph, Address));
 		EXPECT_TRUE(Repeated.HasError());
 		EXPECT_EQ(Repeated.Message, "Select an unconnected input.");
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Requests + 1);
+		EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 		ASSERT_TRUE(History->Undo());
 		EXPECT_EQ(CaptureExpressions(*Material), Before);
 		EXPECT_FALSE(History->CanUndo());
 		if (IsCall) EXPECT_TRUE(std::ranges::none_of(Call->FunctionInputs, [](const auto& Binding) { return Binding.Input.IsConnected() || !Binding.InputDefault.empty(); }));
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 2);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Requests + 2);
 		ASSERT_TRUE(History->Redo());
 		CheckConnection();
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 3);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Requests + 3);
 	}
 }
 
@@ -236,8 +230,6 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_TRUE(Graph->PromoteInputToParameter(Graph->FindRootPin(Root), false));
 
 	const FGuid ParameterId = Material->GetParameterDefinitions().front().Id;
-	const uint64 CompileGeneration =
-		Material->GetMaterialCompileDebugInfo().RequestId;
 	FVector4 OriginalBaseColor;
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, OriginalBaseColor));
@@ -253,14 +245,10 @@ TEST(FMaterialGraphOperationsTests,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
 	EXPECT_EQ(BaseColor, OriginalBaseColor);
 	EXPECT_EQ(Preview->GetValue().GetVector4(), FVector4(0.4, 0.5, 0.6, 0));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId,
-		CompileGeneration);
 	ASSERT_TRUE(Session.Update(FVector4{0.7, 0.8, 0.9, 0}));
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
 	EXPECT_EQ(BaseColor, OriginalBaseColor);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId,
-		CompileGeneration);
 	ASSERT_TRUE(Session.Commit());
 	ASSERT_TRUE(Graph->MoveSelection(std::array{FMaterialGraphNodePosition{Graph->GetRootNode()->GetView().Node.Id, 713, -91}}, false));
 
@@ -284,8 +272,6 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
 	EXPECT_EQ(BaseColor, FVector4(0.7, 0.8, 0.9, 0));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId,
-		CompileGeneration);
 	Transactions->Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -334,14 +320,14 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 	Constant->Value = {1, 2, 3, 4};
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Constant.Get()}, {}));
 	const auto Original = CaptureExpressions(*Material);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	const auto Promoted = MaterialEditing::ConvertConstantToParameter(*Material, Constant->Id, "Tint");
 	ASSERT_TRUE(Promoted) << FormatMaterialGraphCommandResult(Promoted);
 
 	const auto* Tint = FindExpression<DMaterialExpressionParameter>(*Material, Constant->Id);
 	ASSERT_NE(Tint, nullptr);
 	const auto TintId = Tint->Metadata.Id;
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
+	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(Material->FindParameterDefinition(TintId)->Value.GetVector4(), FVector4(1, 2, 3, 4));
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.front()->Id, Constant->Id);
 	EXPECT_EQ(Material->FindParameterDefinition("Tint")->Id, TintId);

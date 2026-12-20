@@ -46,7 +46,7 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	auto* Draft = Session.GetWorkingMaterial();
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 	const auto Original = Source->CaptureRootInputs();
-	const auto SourceRevision = Source->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto SourceRevision = Source->GetMaterialContentRevision();
 	const TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	const auto& Output = Callee->GetFunctionSignature().Outputs.front();
 	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>({41, 1, 1, 1});
@@ -62,7 +62,7 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_TRUE(Session.HasUnappliedChanges());
-	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().AuthoredRevision, SourceRevision);
+	EXPECT_EQ(Source->GetMaterialContentRevision(), SourceRevision);
 
 	Error.clear();
 	auto Outputs = Original;
@@ -86,13 +86,11 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	EXPECT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_NE(Source->CaptureRootInputs(), Outputs);
 	// Evicting resident maps leaves the draft's installed map valid for Apply.
-	const auto Request = Draft->GetMaterialCompileDebugInfo().RequestId;
 	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*Draft));
 	ASSERT_TRUE(Draft->IsCompilationFinished());
 	Error.clear();
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_TRUE(Draft->IsCompilationFinished());
-	EXPECT_EQ(Draft->GetMaterialCompileDebugInfo().RequestId, Request);
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(Outputs));
 }

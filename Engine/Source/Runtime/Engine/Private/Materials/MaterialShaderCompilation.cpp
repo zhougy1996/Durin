@@ -38,14 +38,6 @@ namespace Durin
 		Manager.CompilingPrograms.insert_or_assign(Map->ShaderMapId, Map->CompilingId);
 	}
 
-	auto FMaterialShaderMap::AddCompilingDependency(std::shared_ptr<FMaterial> Material) -> void
-	{
-		CompilingMaterialDependencies.push_back(std::move(Material));
-		auto& Manager = FShaderCompilingManager::Get();
-		++Manager.MaterialStatistics.AcceptedRequests;
-		++Manager.MaterialStatistics.OutstandingConsumerCount;
-	}
-
 	auto FShaderCompilingManager::LaunchTask(std::shared_ptr<FMaterialShaderMap> Compilation, std::function<void()> Work) -> void
 	{
 		auto Run = [Compilation, Work = std::move(Work)] {
@@ -145,13 +137,20 @@ namespace Durin
 	auto FShaderCompilingManager::CancelMaterialCompilation() -> void {}
 #endif
 
-	auto FShaderCompilingManager::GetNumRemainingMaterialShaderMaps() const -> uint64
+	auto FShaderCompilingManager::GetNumRemainingMaterialCompilations() const -> uint64
 	{
 #if DURIN_WITH_EDITOR
 		std::lock_guard Lock(MaterialMutex);
-		return std::ranges::count_if(CompilingShaderMaps, [](const auto& Entry) {
-			return Entry.second->CompilingMaterialDependencies.empty() && !Entry.second->Owner->Poll();
-		});
+		uint64 Remaining = 0;
+		for (const auto& [Id, Map] : CompilingShaderMaps)
+		{
+			// Count each pending delivery, or the producer alone while it drains after cancellation.
+			if (!Map->CompilingMaterialDependencies.empty())
+				Remaining += Map->CompilingMaterialDependencies.size();
+			else if (!Map->Owner->Poll())
+				++Remaining;
+		}
+		return Remaining;
 #else
 		return 0;
 #endif

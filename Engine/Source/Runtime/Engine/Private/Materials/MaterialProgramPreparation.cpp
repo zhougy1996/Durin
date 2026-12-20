@@ -106,30 +106,23 @@ namespace Durin
 		return CompilationState.AuthoredRevision;
 	}
 
+#if DURIN_WITH_EDITOR
 	auto DMaterialInterface::GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo
 	{
-		const auto& Configuration = GetRenderingConfiguration();
-		return GetMaterialCompileDebugInfo(Configuration.FeatureLevel, Configuration.Quality);
-	}
-
-	auto DMaterialInterface::GetMaterialCompileDebugInfo(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialCompileDebugInfo
-	{
 		CheckGameThread();
+		const auto& Configuration = GetRenderingConfiguration();
 		FMaterialCompileDebugInfo Info;
-		Info.AuthoredRevision = CompilationState.AuthoredRevision;
-		Info.SubmittedRevision = CompilationState.SubmittedRevision;
-		if (const auto Resource = GetCompilationResource(Level, Quality)) {
+		if (const auto Resource = GetCompilationResource(Configuration.FeatureLevel, Configuration.Quality)) {
 			Info.RequestId = Resource->RequestId;
 			Info.CacheInfo = Resource->CacheInfo;
-			if (const auto Program = Resource->ShaderMap) {
-				Info.CompiledIdentity = Program->ShaderMapId;
+			if (const auto Program = Resource->ShaderMap)
 				Info.Target = GetMaterialTargetLabel(Program->Target);
-			}
 			if (const auto& Pending = Resource->PendingShaderMapLayout)
 				Info.Target = GetMaterialTargetLabel(Pending->ManifestOptions.Target);
 		}
 		return Info;
 	}
+#endif
 
 	auto DMaterialInterface::CacheResourceShadersForRendering(EMaterialShaderPrecompileMode Mode) -> void
 	{

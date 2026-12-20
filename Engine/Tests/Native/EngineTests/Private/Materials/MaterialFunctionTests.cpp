@@ -1256,7 +1256,7 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent));
 	const auto Outputs = Parent->CaptureRootInputs();
 	const auto ExpressionCount = Parent->GetExpressionCollection().Expressions.size();
-	const auto Revision = Parent->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Parent->GetMaterialContentRevision();
 	auto* ParentData = NewObject<DSceneAssetImportData>(Parent, "AssetImportData");
 	ParentData->SourceIdentity = "source.gltf";
 	ParentData->OutputIdentity = Parent->GetFName().ToString();
@@ -1266,7 +1266,7 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	InstanceData->SourceIdentity = "source.gltf";
 	InstanceData->OutputIdentity = Instance->GetFName().ToString();
 	ASSERT_TRUE(Instance->SetAssetImportData(*InstanceData));
-	EXPECT_EQ(Parent->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Parent->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_EQ(Parent->GetExpressionCollection().Expressions.size(), ExpressionCount);
 	EXPECT_TRUE(Parent->GetParameterDefinitions().empty());
@@ -1665,9 +1665,9 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	ASSERT_FALSE(Second->GetAcceptedExpressionSources().empty());
 	EXPECT_EQ(First->GetAcceptedExpressionSources()[0].CallPath[0], FirstCall);
 	EXPECT_EQ(Second->GetAcceptedExpressionSources()[0].CallPath[0], SecondCall);
-	const auto Before = First->GetMaterialCompileDebugInfo();
+	const auto Before = First->GetMaterialContentRevision();
 	ASSERT_TRUE(Leaf->SetFunctionPresentation({.Nodes = {{Leaf->GetExpressionCollection().Expressions[0]->Id, 70, 80}}}));
-	EXPECT_EQ(First->GetMaterialCompileDebugInfo().AuthoredRevision, Before.AuthoredRevision);
+	EXPECT_EQ(First->GetMaterialContentRevision(), Before);
 	auto Graph = CaptureFunctionExpressions(*Leaf);
 	Graph.Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.21f;
 	ASSERT_TRUE(Graph.Apply(*Leaf));
@@ -1698,12 +1698,12 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	ASSERT_TRUE(OriginalWrapper.Apply(*Wrapper));
 	ASSERT_TRUE(First->CompileEdits());
 	EXPECT_TRUE(First->GetGameThreadShaderMap());
-	const auto Current = First->GetMaterialCompileDebugInfo();
+	const auto Current = First->GetMaterialContentRevision();
 	const auto CurrentProgram = First->GetGameThreadShaderMap();
 	// The supported function mutation invalidates every loaded caller before publication.
 	Graph.Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.37f;
 	ASSERT_TRUE(Graph.Apply(*Leaf));
-	EXPECT_GT(First->GetMaterialCompileDebugInfo().AuthoredRevision, Current.AuthoredRevision);
+	EXPECT_GT(First->GetMaterialContentRevision(), Current);
 
 	EXPECT_FALSE(First->GetGameThreadShaderMap());
 	EXPECT_TRUE(First->GetMaterialCompileStatus().HasUnsubmittedEdits());
@@ -1756,11 +1756,11 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	ASSERT_TRUE(PublishRootFunction(*Material, *Wrapper, CallId));
 	ASSERT_TRUE(Material->CompileEdits());
 	const auto Accepted = Material->GetGameThreadShaderMap();
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	const auto OriginalLeafPath = Leaf->GetObjectPath();
 	ASSERT_TRUE(Testing::RenamePackageLeafAssetForTesting(LeafPath, MovedPath));
 	EXPECT_EQ(Wrapper->GetFunctionDependencies()[0].Get(), Leaf);
-	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(Material->CompileEdits());

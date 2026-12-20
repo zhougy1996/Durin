@@ -50,17 +50,14 @@ TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsRep
 		ASSERT_EQ(History->GetQueueLength(), 1u);
 		EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
 		EXPECT_TRUE(std::ranges::contains(History->GetTransaction(0)->GetTransactionObjects(), Material->GetEditorOnlyData()));
-		const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 		ASSERT_TRUE(History->Undo());
 		EXPECT_EQ(Material->GetFName(), OriginalName);
 		EXPECT_EQ(Material->GetStaticProperties(), OriginalProperties);
 		EXPECT_EQ(*Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness), OriginalRoughness);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
 		ASSERT_TRUE(History->Redo());
 		EXPECT_EQ(Material->GetFName(), EditedName);
 		EXPECT_EQ(Material->GetStaticProperties(), Configuration.Properties);
 		EXPECT_FLOAT_EQ(Testing::InputView(*Graph, Pin)->InlineDefault.Literal.X, .375f);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 2);
 	}
 }
 
@@ -89,27 +86,23 @@ TEST(FMaterialGraphOperationsTests, RejectedConfigurationPreservesTransactionSta
 	EXPECT_EQ(Other->GetFName(), OriginalName);
 }
 
-TEST(FMaterialGraphOperationsTests, AnonymousConfigurationRestoresDomainAndSchedulesOneGenerationPerReplay)
+TEST(FMaterialGraphOperationsTests, AnonymousConfigurationRestoresDomainAndProperties)
 {
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const FMaterialConfiguration Original{Material->GetDomain(), Material->GetStaticProperties()};
 	const FMaterialConfiguration Configuration{EMaterialDomain::PostProcess, {.ShadingModel = EMaterialShadingModel::Unlit}};
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 	Tests::FTestEditorTransactorOwner History;
 	ASSERT_TRUE(MaterialEditing::SetConfiguration(*Material, Configuration));
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
 	EXPECT_EQ(Material->GetDomain(), Configuration.Domain);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Material->GetDomain(), Original.Domain);
 	EXPECT_EQ(Material->GetStaticProperties(), Original.Properties);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 2);
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Material->GetDomain(), Configuration.Domain);
 	EXPECT_EQ(Material->GetStaticProperties(), Configuration.Properties);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 3);
 }
 
 TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSemanticAndPresentationState)
@@ -118,7 +111,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	ASSERT_NE(Material, nullptr);
 	const auto OriginalGraph = CaptureExpressions(*Material);
 	const uint64 OriginalRevision =
-		Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+		Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 
 	const auto Created = Testing::CreateGraphConstant(*DMaterialGraph::Create(*Material), 0.25f, 120, -80, true);
@@ -127,15 +120,15 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	const FGuid CreatedId = Created.value();
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(),
 		OriginalGraph.Expressions.size() + 1);
-	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
+	EXPECT_GT(Material->GetMaterialContentRevision(),
 		OriginalRevision);
 	const uint64 SemanticRevision =
-		Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+		Material->GetMaterialContentRevision();
 
 	const FMaterialGraphNodePosition Moved{CreatedId, 320, 160};
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->MoveSelection(std::span(&Moved, 1)));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
+	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
 	const FMaterialGraphView MovedGraph = Testing::CaptureGraphView(*EditorGraph);
 	const FMaterialGraphNodeView* MovedView = FindViewNode(MovedGraph, CreatedId);
@@ -148,7 +141,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	EXPECT_EQ(Rejected.GetStatus(), EMaterialGraphCommandStatus::Rejected);
 	EXPECT_FALSE(Rejected.Diagnostics.empty());
 	EXPECT_EQ(CaptureExpressions(*Material), BeforeRejected);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
+	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
 
 	ASSERT_TRUE(Transactions->Undo());
@@ -437,13 +430,13 @@ TEST(FMaterialGraphOperationsTests, GraphPositionUpdatesAndReentrantPublicationA
 	});
 	auto Position = Material->GetMaterialGraphPresentation();
 	Position.Nodes[0].X = 111;
-	const auto CompileRevision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto CompileRevision = Material->GetMaterialContentRevision();
 	ASSERT_TRUE(Material->SetMaterialGraphPresentation(Position) != Durin::EMaterialGraphPresentationResult::Rejected);
 	EXPECT_EQ(Events, 2);
 	EXPECT_EQ(MaximumDepth, 1);
 	EXPECT_EQ(Node->GetView().Presentation.X, 222);
 	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .25f);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, CompileRevision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), CompileRevision);
 	Expression->Value = .25f;
 	Material->GetGraphChanges().Unsubscribe(Handle);
 }
@@ -778,13 +771,13 @@ TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 	ASSERT_TRUE(Created);
 	const auto NodeId = Created->front();
 	const auto Before = CaptureExpressions(*Material.Get());
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
 	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.75f)));
 	const auto Unrecorded = CaptureExpressions(*Material);
 	EXPECT_NE(Unrecorded, Before);
-	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.5f)));

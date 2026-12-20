@@ -334,8 +334,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	const auto InstanceAccepted = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(InstanceAccepted);
 	EXPECT_EQ(InstanceAccepted, Accepted);
-	const auto MaterialRequestId = Material->GetMaterialCompileDebugInfo().RequestId;
-	const auto InstanceRequestId = Instance->GetMaterialCompileDebugInfo().RequestId;
 	const auto OldHandle = FObjectKey(Function);
 	auto Operation = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Operation.Wait();
@@ -358,8 +356,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
 	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasScheduledEdits());
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, MaterialRequestId);
-	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().RequestId, InstanceRequestId);
 
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());

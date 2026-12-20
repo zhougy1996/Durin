@@ -484,7 +484,7 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOnRelease)
+TEST(FMaterialPropertyEditingTests, ReflectedConstantDragPublishesFinalValueOnRelease)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -505,11 +505,9 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOn
 	auto& Manager = FAssetCompilingManager::Get();
 	Manager.FinishCompilationForObject(*Material);
 	Manager.FinishCompilationForObject(*Dependent);
-	const auto DependentRequest = Dependent->GetMaterialCompileDebugInfo().RequestId;
 	const auto InitialMap = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(InitialMap);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
-	const auto Before = Material->GetMaterialCompileDebugInfo();
 	auto* Constant = Cast<DMaterialExpressionScalarConstant>(Material->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Constant);
 	const auto* Value = Constant->GetClass()->FindPropertyByName("Value");
@@ -522,15 +520,12 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOn
 		ASSERT_TRUE(Gesture.Update(Sample));
 		EXPECT_FLOAT_EQ(Constant->Value, Sample);
 		Manager.ProcessAsyncTasks();
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Before.RequestId);
 		EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
 		EXPECT_EQ(Material->GetGameThreadShaderMap(), InitialMap);
 	}
 	ASSERT_TRUE(Gesture.Commit());
 	ASSERT_EQ(Handle->SetValue(.8125f), PropertyEditor::FPropertyAccess::Success);
-	EXPECT_EQ(Dependent->GetMaterialCompileDebugInfo().RequestId, DependentRequest);
 	EXPECT_TRUE(Dependent->GetMaterialCompileStatus().HasScheduledEdits());
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Before.RequestId + 1);
 	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
 	Manager.FinishCompilationForObject(*Material);
 	const auto FinalMap = Material->GetGameThreadShaderMap();

@@ -56,7 +56,6 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 		ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, Definition, false));
 		Package->ClearDirty();
 		const auto Original = Material->FindParameterDefinition(Definition.Id)->Value;
-		const auto Generation = Material->GetMaterialCompileDebugInfo().RequestId;
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
 		int Errors = 0;
 		FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [&](std::string Error) { ++Errors; ADD_FAILURE() << Error; }}};
@@ -133,7 +132,6 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 		ASSERT_TRUE(Transactions->Undo());
 		EXPECT_EQ(Material->FindParameterDefinition(Definition.Id)->Value, Preview);
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Generation);
 		EXPECT_EQ(Errors, 0);
 		Canvas.CancelPendingEdits();
 		ImGui::DestroyContext(Context);
@@ -946,16 +944,13 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 		Frame({Start.x + 20.0f, Start.y}, true);
 		Frame({Start.x + 30.0f, Start.y}, true);
 	};
-	const auto InitialRequest = Material->GetMaterialCompileDebugInfo().RequestId;
 	Drag();
 	ASSERT_TRUE(Canvas.GetRootInputDraft());
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, InitialRequest);
 	const float Preview = Canvas.GetRootInputDraft()->second.Literal.X;
 	EXPECT_NE(Preview, 0.5f);
 	EXPECT_EQ(*Material->GetNumericInputForProperty(Property), Original);
 	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
 	Frame({Start.x + 30.0f, Start.y}, false);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, InitialRequest + 1);
 	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
 	EXPECT_FALSE(Canvas.GetRootInputDraft());
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
@@ -966,11 +961,9 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);
 
-	const auto BeforeCancel = Material->GetMaterialCompileDebugInfo().RequestId;
 	Drag();
 	ASSERT_TRUE(Canvas.GetRootInputDraft());
 	Frame(Start, false, false);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, BeforeCancel);
 	EXPECT_FALSE(Canvas.GetRootInputDraft());
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);
@@ -1125,7 +1118,6 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::CanTogglePins(Canvas, FirstId));
 	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::CanTogglePins(Canvas, DocumentCommandGraph->GetRootNode()->GetView().Node.Id));
 	const auto Presentation = Material->GetMaterialGraphPresentation();
-	const auto Generation = Material->GetMaterialCompileDebugInfo().RequestId;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	auto* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
@@ -1156,7 +1148,6 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 	Frame(Arrow, false); Frame(Arrow, true); Frame(Arrow, false);
 	EXPECT_EQ(FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), FirstId)->Inputs.size(), CollapsedCount);
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Presentation);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Generation);
 	EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
 	EXPECT_FALSE(Canvas.HasSelection());
 	Canvas.CancelPendingEdits();
@@ -1382,9 +1373,9 @@ TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStora
 	EXPECT_EQ(Details->PrimaryLabel, Material->FindParameterDefinition(Definition.Id)->DisplayName);
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 	EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(ParameterId)].View, Details);
-	const auto AuthoredRevision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto AuthoredRevision = Material->GetMaterialContentRevision();
 	ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = "RenamedCanvasParameter"}, FMaterialParameterValue::MakeScalar(.75f)));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, AuthoredRevision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), AuthoredRevision);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 	FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);

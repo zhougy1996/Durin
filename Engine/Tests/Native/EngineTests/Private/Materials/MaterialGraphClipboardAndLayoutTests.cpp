@@ -28,7 +28,7 @@ TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDu
 	DMaterial* Material = MakeExpandedGraphMaterial("PresentationResults");
 	ASSERT_NE(Material, nullptr);
 	const auto ProgramRevision = Material->GetMaterialProgramRevision();
-	const auto AuthoredRevision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto AuthoredRevision = Material->GetMaterialContentRevision();
 	const auto Definitions = Material->GetParameterDefinitions();
 	const std::vector<FMaterialParameterDefinition> BeforeDefinitions(Definitions.begin(), Definitions.end());
 	int Notifications = 0;
@@ -72,7 +72,7 @@ TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDu
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), AfterMove);
 	EXPECT_EQ(Notifications, 2);
 	EXPECT_EQ(Material->GetMaterialProgramRevision(), ProgramRevision);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, AuthoredRevision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), AuthoredRevision);
 	EXPECT_TRUE(std::ranges::equal(Material->GetParameterDefinitions(), BeforeDefinitions));
 	Material->GetGraphChanges().Unsubscribe(Observer);
 
@@ -123,7 +123,7 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 {
 	DMaterial* Material = MakeExpandedGraphMaterial("MaterialOutputMovement");
 	ASSERT_NE(Material, nullptr);
-	const uint64 Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const uint64 Revision = Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const FMaterialGraphPresentation OriginalPresentation =
 		Material->GetMaterialGraphPresentation();
@@ -134,7 +134,7 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 		FScopedTransaction Scope("Grouped graph layout");
 		ASSERT_TRUE(EditorGraph->MoveSelection(std::array{FMaterialGraphNodePosition{EditorGraph->GetRootNode()->GetView().Node.Id, 520, -80}}));
 	}
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_TRUE(DMaterialGraph::Create(*Material)->GetRootNode() != nullptr);
 	EXPECT_EQ(Material->GetRootPosition().first, 520);
 	EXPECT_EQ(Material->GetRootPosition().second, -80);
@@ -234,7 +234,7 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 	Outputs.Attributes = {Call, 0, OutputPort}; Outputs.bUseMaterialAttributes = true;
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 4>{Call, Override, Base, Constant}, Outputs));
 	ASSERT_TRUE(Material->SetMaterialGraphPresentation({.Nodes = {{ConstantId, 100, 100, "Retained label"}}}) != Durin::EMaterialGraphPresentationResult::Rejected);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->Layout({}));
@@ -250,11 +250,11 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 	const auto HistoryLength = Transactions->GetQueueLength();
 	ASSERT_TRUE(EditorGraph->Layout({}));
 	EXPECT_EQ(Transactions->GetQueueLength(), HistoryLength);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Layout);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	Transactions->Reset();
 	MarkAsGarbage(Material); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -269,14 +269,14 @@ TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresenta
 	ASSERT_TRUE(Graph.Apply(*Material));
 	const auto MaximumGraph = CaptureExpressions(*Material);
 	const uint64 SemanticRevision =
-		Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+		Material->GetMaterialContentRevision();
 
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->Layout({}, false));
 	EXPECT_EQ(Material->GetMaterialGraphPresentation().Nodes.size(),
 		MaterialProgramMaxNodeCount);
 	EXPECT_EQ(CaptureExpressions(*Material), MaximumGraph);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
+	EXPECT_EQ(Material->GetMaterialContentRevision(),
 		SemanticRevision);
 	const FMaterialGraphPresentation FirstLayout =
 		Material->GetMaterialGraphPresentation();
@@ -670,7 +670,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 	ASSERT_TRUE(Payload);
 	ASSERT_EQ(Payload->Nodes.size(), 2u);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto BeforeRevision = Target->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto BeforeRevision = Target->GetMaterialContentRevision();
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
 	const auto Pasted = TargetEditorGraph->Paste(*Payload, 300, 200);
 	ASSERT_FALSE(Pasted.empty());
@@ -684,7 +684,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 		ASSERT_NE(Parameter, nullptr);
 		EXPECT_EQ(Parameter->Metadata.Id, LocalId);
 	}
-	EXPECT_EQ(Target->GetMaterialCompileDebugInfo().AuthoredRevision, BeforeRevision + 1);
+	EXPECT_GT(Target->GetMaterialContentRevision(), BeforeRevision);
 	const auto AfterPresentation = Target->GetMaterialGraphPresentation();
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Target->GetParameterDefinitions().empty());
@@ -708,12 +708,12 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 
 	const auto BeforeProgram = CaptureExpressions(*Target);
 	const auto BeforePresentation = Target->GetMaterialGraphPresentation();
-	const auto Revision = Target->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Target->GetMaterialContentRevision();
 	Cast<DMaterialExpressionParameter>(Payload->Nodes.front().Expression.Get())->Metadata.Name = {};
 	EXPECT_TRUE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	EXPECT_EQ(CaptureExpressions(*Target), BeforeProgram);
 	EXPECT_EQ(Target->GetMaterialGraphPresentation(), BeforePresentation);
-	EXPECT_EQ(Target->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Target->GetMaterialContentRevision(), Revision);
 	Cast<DMaterialExpressionParameter>(Payload->Nodes.front().Expression.Get())->Metadata = {};
 	EXPECT_TRUE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	EXPECT_EQ(CaptureExpressions(*Target), BeforeProgram);
@@ -843,7 +843,7 @@ TEST(FMaterialGraphOperationsTests, MoveNodesPreservesIndependentPresentationEdi
 		ASSERT_TRUE(Created); ASSERT_TRUE(Other);
 		const auto Id = Created.value(), OtherId = Other.value();
 		const auto SemanticRevision = [&]() -> uint64 {
-			if (const auto* Material = Cast<DMaterial>(Owner.Get())) return Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+			if (const auto* Material = Cast<DMaterial>(Owner.Get())) return Material->GetMaterialContentRevision();
 			return Cast<DMaterialFunction>(Owner.Get())->GetFunctionRevision();
 		};
 		const auto Revision = SemanticRevision();

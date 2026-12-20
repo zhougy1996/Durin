@@ -38,13 +38,6 @@ namespace Durin
 		Canceled,
 	};
 
-	// Independent observations of the most recent request, for compiler debugging.
-	struct FMaterialCompileCacheInfo
-	{
-		bool bRetainedHit = false;
-		bool bSharedCompilation = false;
-	};
-
 	// Derived owner-facing state; revision bookkeeping and compiler statistics stay separate.
 	struct FMaterialCompileStatus
 	{
@@ -57,25 +50,22 @@ namespace Durin
 		auto HasScheduledEdits() const -> bool { return bHasScheduledEdits; }
 	};
 
+#if DURIN_WITH_EDITOR
+	// Independent observations of the most recent request, for compiler debugging.
+	struct FMaterialCompileCacheInfo
+	{
+		bool bRetainedHit = false;
+		bool bSharedCompilation = false;
+	};
+
 	// On-demand debug snapshot; never used for scheduling or admission decisions.
 	struct FMaterialCompileDebugInfo
 	{
-		uint64 AuthoredRevision = 1;
-		uint64 SubmittedRevision = 1;
 		uint64 RequestId = 0;
 		FMaterialCompileCacheInfo CacheInfo;
-		FMaterialShaderMapId CompiledIdentity;
 		std::string Target;
 	};
-
-	// Fixed aggregate counters retain no per-request history.
-	struct FMaterialCompilationStatistics
-	{
-		uint64 AcceptedRequests = 0;
-		uint64 CompletedRequests = 0;
-		uint64 FailedRequests = 0;
-		uint32 OutstandingConsumerCount = 0;
-	};
+#endif
 
 	// Detached facts derived from one owner's currently accepted program. This is
 	// a value snapshot: it never retains the material or compiler result.
@@ -105,8 +95,6 @@ namespace Durin
 	ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
 	// GameThread-only observation including canceled work awaiting owner-side reap.
 	ENGINE_API auto HasPendingMaterialCompilation(const DMaterialInterface& Material) -> bool;
-	ENGINE_API auto GetMaterialCompilationStatistics()
-		-> FMaterialCompilationStatistics;
 
 	enum class EMaterialShaderReloadScope : uint8 { None, Changed, All };
 	// Thread-safe reload notification; object discovery and requests remain GameThread-only.

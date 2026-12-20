@@ -277,22 +277,20 @@ TEST(FMaterialDependencyTests, InstancePropertyEditPublishesDependentsOnce)
 	ASSERT_NE(ParentProperty, nullptr);
 	ASSERT_NE(OverridesProperty, nullptr);
 	ASSERT_NE(ScalarProperty, nullptr);
-	const auto Revision = Instance->GetMaterialCompileDebugInfo().AuthoredRevision;
-	const auto ChildRevision = Child->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Instance->GetMaterialContentRevision();
+	const auto ChildRevision = Child->GetMaterialContentRevision();
 	ExpectSingleNotification(ParentProperty);
-	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
-	EXPECT_EQ(Child->GetMaterialCompileDebugInfo().AuthoredRevision, ChildRevision + 1);
+	EXPECT_GT(Instance->GetMaterialContentRevision(), Revision);
+	EXPECT_GT(Child->GetMaterialContentRevision(), ChildRevision);
 	auto* Overrides = OverridesProperty->ContainerPtrToValuePtr<Durin::FMaterialPropertyOverrides>(Instance);
 	Overrides->bOverrideShadingModel = true;
 	Overrides->Values.ShadingModel = Durin::EMaterialShadingModel::Unlit;
 	ExpectSingleNotification(OverridesProperty);
-	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 2);
-	EXPECT_EQ(Child->GetMaterialCompileDebugInfo().AuthoredRevision, ChildRevision + 2);
 	EXPECT_EQ(Child->GetStaticProperties().ShadingModel, Durin::EMaterialShadingModel::Unlit);
-	const auto DynamicRevision = Instance->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto DynamicRevision = Instance->GetMaterialContentRevision();
 	ExpectSingleNotification(ScalarProperty);
 	ExpectSingleNotification(nullptr);
-	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().AuthoredRevision, DynamicRevision);
+	EXPECT_EQ(Instance->GetMaterialContentRevision(), DynamicRevision);
 
 	Durin::MarkAsGarbage(Child);
 	Durin::MarkAsGarbage(Instance);

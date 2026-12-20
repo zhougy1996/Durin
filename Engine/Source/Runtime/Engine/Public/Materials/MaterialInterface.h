@@ -169,9 +169,11 @@ namespace Durin
 		std::shared_ptr<const FMaterialGraphCapture> GraphCapture;
 		std::shared_ptr<const FMaterialShaderMapLayout> PendingShaderMapLayout;
 		EMaterialCompileState Outcome = EMaterialCompileState::NeverRequested;
-		FMaterialCompileCacheInfo CacheInfo;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+#if DURIN_WITH_EDITOR
+		FMaterialCompileCacheInfo CacheInfo;
 		uint64 RequestId = 0;
+#endif
 		// A resident map may defer resolving its expression locations until queried.
 		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
 		auto ClearAcceptedProgram() -> void
@@ -251,7 +253,9 @@ namespace Durin
 
 		uint64 AuthoredRevision = 1;
 		uint64 SubmittedRevision = 1;
+#if DURIN_WITH_EDITOR
 		uint64 NextRequestId = 0;
+#endif
 		mutable std::vector<std::shared_ptr<FMaterialResource>> Resources;
 		FMaterialStaticProperties LastObservedShaderProperties;
 		std::optional<std::chrono::steady_clock::time_point> EditCompileDeadline;
@@ -336,9 +340,9 @@ namespace Durin
 		// Local edit compilation uses the default configuration. Preview handles have their own lifetime.
 		ENGINE_API auto CancelEditCompilation() -> void;
 		ENGINE_API auto GetMaterialCompileStatus() const -> FMaterialCompileStatus;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo;
-		ENGINE_API auto GetMaterialCompileDebugInfo(ERHIFeatureLevel FeatureLevel,
-			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialCompileDebugInfo;
+#endif
 		ENGINE_API auto GetMaterialContentRevision() const -> uint64;
 
 		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;

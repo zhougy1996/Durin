@@ -253,7 +253,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), Map);
 	};
 	CheckInheritedMap();
-	const auto ParentRequest = Static->GetMaterialCompileDebugInfo().RequestId;
 	const auto High = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::High, PreviewLevel);
 	ASSERT_TRUE(High);
 	const auto Low = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, PreviewLevel);
@@ -270,7 +269,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	Manager.FinishAllCompilation();
 	EXPECT_TRUE(High->GetCompileStatus().IsCurrent());
 	EXPECT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
-	EXPECT_EQ(Static->GetMaterialCompileDebugInfo().RequestId, ParentRequest);
 	CheckInheritedMap();
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
 	for (int Step = 0; Step < 3; ++Step)
@@ -284,8 +282,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 			Edited->GetExpressionCollection().Expressions, ValueId));
 		ASSERT_TRUE(Constant);
 		const auto Revision = Leaf->GetFunctionRevision();
-		const auto BaseId = Base->GetMaterialCompileDebugInfo().RequestId;
-		const auto StaticId = Static->GetMaterialCompileDebugInfo().RequestId;
 		const auto Previous = Static->GetGameThreadShaderMap();
 		ASSERT_TRUE(Previous);
 		PropertyEditor::FPropertyEditSession Gesture;
@@ -295,8 +291,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 			ASSERT_TRUE(Gesture.Update(Offset + Step * .25f));
 			Manager.ProcessAsyncTasks();
 			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);
-			EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId);
-			EXPECT_EQ(Static->GetMaterialCompileDebugInfo().RequestId, StaticId);
 			EXPECT_FALSE(Base->GetMaterialCompileStatus().HasScheduledEdits());
 			EXPECT_FALSE(Static->GetMaterialCompileStatus().HasScheduledEdits());
 		}
@@ -311,12 +305,8 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_FALSE(High->GetCompileStatus().IsCurrent());
 		EXPECT_EQ(Base->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
 		EXPECT_EQ(Static->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
-		EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId);
-		EXPECT_EQ(Static->GetMaterialCompileDebugInfo().RequestId, StaticId);
 		if (Manual) ASSERT_TRUE(Base->CompileEdits());
 		Manager.FinishAllCompilation();
-		EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId + 1);
-		EXPECT_EQ(Static->GetMaterialCompileDebugInfo().RequestId, StaticId + 1);
 		const auto Replacement = Static->GetGameThreadShaderMap();
 		ASSERT_TRUE(Base->GetGameThreadShaderMap());
 		ASSERT_TRUE(Replacement);
@@ -431,7 +421,6 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewClearsItsPresentationWhenThereAreN
 	ASSERT_TRUE(*Session.Preview.GetConfiguration());
 	const auto* Preview = FMaterialFunctionPreviewTestAccess::GetMaterial(Session.Preview);
 	ASSERT_NE(Preview, nullptr);
-	const auto Request = Preview->GetMaterialCompileDebugInfo().RequestId;
 
 	// Exercise an outputless preview target without relaxing the function graph's storage rules.
 	auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Session.Function());
@@ -442,7 +431,6 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewClearsItsPresentationWhenThereAreN
 	EXPECT_FALSE(Session.Preview.GetOutput().IsValid());
 	EXPECT_EQ(Session.Preview.GetConfiguration(), nullptr);
 	EXPECT_TRUE(Session.Preview.GetCompileDiagnostics().empty());
-	EXPECT_EQ(Preview->GetMaterialCompileDebugInfo().RequestId, Request);
 }
 
 TEST_F(FMaterialFunctionDocumentTests, ApplyAndClosePublishesWithoutSaving)

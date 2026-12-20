@@ -52,7 +52,6 @@ namespace Durin
 		friend class DMaterialInterface;
 		friend struct FMaterial;
 		friend ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
-		friend ENGINE_API auto GetMaterialCompilationStatistics() -> FMaterialCompilationStatistics;
 		FShaderCompilingManager();
 		struct FJobGroup;
 		auto FinishShaderJobs() -> void;
@@ -68,9 +67,7 @@ namespace Durin
 		std::unordered_map<FMaterialShaderMapId, uint64> CompilingPrograms;
 #endif
 		std::deque<uint64> ShaderMapsToUpdate;
-		FMaterialCompilationStatistics MaterialStatistics;
 		auto IsAcceptingMaterialRequests() const -> bool;
-		auto GetMaterialStatistics() const -> FMaterialCompilationStatistics;
 		auto ProcessMaterialResults(uint32 MaximumCompletions,
 			std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
 			const FMaterial* Resource = nullptr, FObjectCacheContext* Context = nullptr) -> void;
@@ -81,7 +78,7 @@ namespace Durin
 		auto CleanupFinishedShaderMaps() -> void;
 		auto FinishMaterialCompilation() -> void;
 		auto CancelMaterialCompilation() -> void;
-		auto GetNumRemainingMaterialShaderMaps() const -> uint64;
+		auto GetNumRemainingMaterialCompilations() const -> uint64;
 		static auto LaunchTask(std::shared_ptr<FMaterialShaderMap> Compilation, std::function<void()> Work) -> void;
 		static auto SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
 			std::shared_ptr<FMaterialTranslatedProgram> Translation, const FMaterialShaderMap* Previous) -> void;

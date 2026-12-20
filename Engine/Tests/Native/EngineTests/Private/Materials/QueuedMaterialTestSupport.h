@@ -64,40 +64,35 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 	ASSERT_TRUE(Selected->SetParentEditorOnly(A));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	FMaterialShaderMap::ClearCache();
-	const auto Before = GetMaterialCompilationStatistics();
 	{
 		FScopedBusyWorkers Workers;
 		ASSERT_TRUE(Workers.Occupy());
 		ASSERT_TRUE(RequestMaterialRecompile(*A));
 		ASSERT_TRUE(RequestMaterialRecompile(*B));
 		ASSERT_TRUE(RequestMaterialRecompile(*Selected));
-		ASSERT_TRUE(B->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
-		ASSERT_TRUE(Selected->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
+		ASSERT_TRUE(HasPendingMaterialCompilation(*B));
+		ASSERT_TRUE(HasPendingMaterialCompilation(*Selected));
 	}
 	FShaderCompilingManager::Get().FinishCompilation(A->GetMaterialResource()->GetGameThreadCompilingShaderMapId());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Selected);
 	ASSERT_TRUE(Selected->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_TRUE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
-	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount + 2);
 	if (Shutdown)
 	{
 		const auto Id = A->GetMaterialResource()->GetShaderMapId();
 		ASSERT_TRUE(FMaterialShaderMap::FindId(Id));
 		ShutdownAssetCompilingManager();
+		EXPECT_FALSE(HasPendingMaterialCompilation(*A));
+		EXPECT_FALSE(HasPendingMaterialCompilation(*B));
 		EXPECT_FALSE(FMaterialShaderMap::FindId(Id));
 	}
 	else
 	{
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*A);
 		EXPECT_FALSE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
-		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount + 1);
 		FAssetCompilingManager::Get().FinishCompilationForObject(*B);
 		ASSERT_TRUE(B->GetMaterialCompileStatus().IsCurrent());
 		EXPECT_EQ(A->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
-		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount);
-		const auto Delivered = GetMaterialCompilationStatistics();
-		EXPECT_EQ(Delivered.CompletedRequests, Before.CompletedRequests + 2);
-		EXPECT_EQ(Delivered.FailedRequests, Before.FailedRequests);
 	}
 }
 }

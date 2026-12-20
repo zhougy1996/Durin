@@ -24,7 +24,6 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::NeverRequested);
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, 0u);
 	EXPECT_FALSE(Material->GetMaterialResource());
 
 	const auto Level = ERHIFeatureLevel::ES3_1;

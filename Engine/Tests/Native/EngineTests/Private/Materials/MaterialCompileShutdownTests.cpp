@@ -21,5 +21,4 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsQueuedMaterials)
 	InitializeAssetCompilingManager();
 	ASSERT_NO_FATAL_FAILURE(Testing::CheckQueuedMaterials(true));
 	EXPECT_FALSE(IsMaterialCompilationAcceptingRequests());
-	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 0u);
 }

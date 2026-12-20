@@ -310,8 +310,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_TRUE(First->HasAnyObjectFlags(EObjectFlags::Transient));
 	EXPECT_FALSE(Base->GetPackage()->IsDirty());
 	const auto Program = Base->GetGameThreadShaderMap();
-	const auto ParentGeneration = Base->GetMaterialCompileDebugInfo().RequestId;
-	const auto RequestsBeforeDynamicEdit = GetMaterialCompilationStatistics().AcceptedRequests;
 	float Original = 0;
 	ASSERT_TRUE(Base->GetScalarParameterValue(MaterialParameters::RoughnessName(), Original));
 	ASSERT_TRUE(First->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.23f));
@@ -319,10 +317,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Second)).Roughness, Original);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Base)).Roughness, Original);
 	EXPECT_EQ(First->GetGameThreadShaderMap(), Program);
-	EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
-	EXPECT_EQ(First->GetMaterialCompileDebugInfo().RequestId, 0u);
 	EXPECT_EQ(First->GetMaterialResource(), Base->GetMaterialResource());
-	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, RequestsBeforeDynamicEdit);
 	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	EXPECT_EQ(First->GetParent(), Base);
 	EXPECT_FALSE(First->SetPropertyOverrides({}));
@@ -393,7 +388,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	EXPECT_NE(Accepted.ShaderMap, Initial.ShaderMap);
 	EXPECT_EQ(Accepted.BlendMode, EMaterialBlendMode::Masked);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Accepted.Material).Roughness, 0.37f);
-	EXPECT_EQ(Dynamic->GetMaterialCompileDebugInfo().RequestId, 0u);
 	EXPECT_EQ(Dynamic->GetMaterialResource(), Asset->GetMaterialResource());
 	// A broken asset chain invalidates the dynamic child rather than retaining stale code.
 	ASSERT_TRUE(Asset->SetParentEditorOnly(nullptr));
@@ -609,11 +603,9 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[0]), Child);
 	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[3]), Parent);
 	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[1]), Root);
-	const auto Generation = Root->GetMaterialCompileDebugInfo().RequestId;
 	auto RootProperties = Root->GetStaticProperties();
 	RootProperties.OpacityMaskThreshold = 0.25f;
 	ASSERT_TRUE(Root->SetStaticProperties(RootProperties));
-	EXPECT_EQ(Root->GetMaterialCompileDebugInfo().RequestId, Generation);
 	EXPECT_NE(Parent->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
 	EXPECT_EQ(Child->GetGameThreadShaderMap(), Parent->GetGameThreadShaderMap());
 	ChildOverrides.Values.BlendMode = Durin::EMaterialBlendMode::Masked;

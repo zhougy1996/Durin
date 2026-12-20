@@ -222,7 +222,6 @@ namespace Durin
 		// Lookup, registration and attachment share the manager lock with publication.
 		static auto FindCompiling(FMaterialShaderMapId Id) -> std::shared_ptr<FMaterialShaderMap>;
 		static auto AcquireCompilingId(const std::shared_ptr<FMaterialShaderMap>& Map) -> void;
-		auto AddCompilingDependency(std::shared_ptr<FMaterial> Material) -> void;
 		auto CanReuseTranslation(const FMaterialGraphCapture& Capture, const FMaterialCompilerEnvironment& Environment,
 			const FMaterialShaderMapLayout& Layout) const -> bool;
 		static auto Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialCompilerEnvironment& Environment,

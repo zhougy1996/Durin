@@ -134,14 +134,8 @@ namespace Durin::MaterialEditor
 			ImGui::TextDisabled("Current loaded snapshot; pending %llu, failed %llu",
 				static_cast<unsigned long long>(Family.PendingOwnerCount),
 				static_cast<unsigned long long>(Family.FailedOwnerCount));
-			const FMaterialCompilationStatistics Compilation =
-				GetMaterialCompilationStatistics();
 			const FMaterialRenderProxyCounters Proxies =
 				GetMaterialRenderProxyCounters();
-			ImGui::Text("Process compile requests: %llu accepted, %llu completed, %llu failed",
-				static_cast<unsigned long long>(Compilation.AcceptedRequests),
-				static_cast<unsigned long long>(Compilation.CompletedRequests),
-				static_cast<unsigned long long>(Compilation.FailedRequests));
 			ImGui::Text("Process proxy work: %llu publications, %llu resolves",
 				static_cast<unsigned long long>(Proxies.PublicationCount),
 				static_cast<unsigned long long>(Proxies.ResolutionCacheMissCount));

@@ -40,9 +40,8 @@ namespace Durin
 	}
 	auto FShaderCompilingManager::GetNumRemainingAssets() const -> uint64
 	{
-		return GetMaterialStatistics().OutstandingConsumerCount
-			+ Private::GetMaterialEditCompileQueue().Num()
-			+ GetNumRemainingShaderJobs() + GetNumRemainingMaterialShaderMaps();
+		return Private::GetMaterialEditCompileQueue().Num()
+			+ GetNumRemainingShaderJobs() + GetNumRemainingMaterialCompilations();
 	}
 	auto FShaderCompilingManager::FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void
 	{
@@ -167,7 +166,6 @@ namespace Durin
 			}
 #endif
 			ShaderMapsToUpdate.clear();
-			MaterialStatistics.OutstandingConsumerCount = 0;
 		}
 		CleanupFinishedShaderMaps();
 		FMaterialShaderMap::ClearCache();

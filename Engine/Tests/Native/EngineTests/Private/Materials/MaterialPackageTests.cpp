@@ -71,7 +71,6 @@ TEST(FMaterialPackageTests, FreshInstanceReusesResidentProgramAndResolvesSources
 	const auto Program = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
 	EXPECT_EQ(Program, Installed);
-	EXPECT_TRUE(Instance->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 	const auto Sources = Instance->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_EQ(Sources.size(), BaseSources.size());
@@ -144,10 +143,9 @@ static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
 	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
 	ASSERT_FALSE(Instance->GetStaticBoolOverrides().front().bOverride);
 
-	const auto InstanceState = Instance->GetMaterialCompileDebugInfo();
-	const auto LeafState = Leaf->GetMaterialCompileDebugInfo();
+	const auto InstanceRevision = Instance->GetMaterialContentRevision();
+	const auto LeafRevision = Leaf->GetMaterialContentRevision();
 	const auto RenderChanges = Instance->GetRenderChangeCount();
-	const auto Before = GetMaterialCompilationStatistics();
 	if (bReflectedEdit)
 	{
 		Records.clear();
@@ -159,12 +157,9 @@ static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
 	}
 	ASSERT_TRUE(Instance->GetStaticBoolOverrides().empty());
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_EQ(Instance->GetMaterialContentRevision(), InstanceState.AuthoredRevision);
-	EXPECT_EQ(Leaf->GetMaterialContentRevision(), LeafState.AuthoredRevision);
+	EXPECT_EQ(Instance->GetMaterialContentRevision(), InstanceRevision);
+	EXPECT_EQ(Leaf->GetMaterialContentRevision(), LeafRevision);
 	EXPECT_EQ(Instance->GetRenderChangeCount(), RenderChanges);
-	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().RequestId, InstanceState.RequestId);
-	EXPECT_EQ(Leaf->GetMaterialCompileDebugInfo().RequestId, LeafState.RequestId);
-	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, Before.AcceptedRequests);
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentMap);
 	EXPECT_EQ(Leaf->GetGameThreadShaderMap(), ParentMap);
 }
@@ -192,7 +187,6 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 
-	const auto Before = GetMaterialCompilationStatistics();
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
 	const auto Installed = Instance->GetMaterialResource()->GetGameThreadShaderMap();
 	ASSERT_TRUE(Installed);
@@ -211,7 +205,6 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	const auto Program = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
 	EXPECT_EQ(Program, BaseProgram);
-	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, Before.AcceptedRequests);
 }
 
 TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)

@@ -840,11 +840,11 @@ TEST(FMaterialGraphOperationsTests, ConstantPaletteUsesOneEntryAndTypeChangesPre
 	ASSERT_TRUE(ApplyValue());
 	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{NodeId}, true).DidChange());
 	const auto Connected = CaptureExpressions(*Material);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	ResultType = EMaterialProgramValueType::Float4;
 	ASSERT_TRUE(ApplyValue());
 	EXPECT_FALSE(HasGraphDiagnostics(*Material));
-	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(CaptureExpressions(*Material), Connected);
 	ASSERT_TRUE(Transactions->Undo());
@@ -910,10 +910,10 @@ TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUn
 	ASSERT_NE(Entry, Catalog.end());
 	Tests::FTestEditorTransactorOwner History;
 	const auto Before = CaptureExpressions(*Material);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	const auto CheckUnchanged = [&] {
 		EXPECT_EQ(CaptureExpressions(*Material), Before);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+		EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 		EXPECT_FALSE(History->CanUndo());
 	};
 	for (const auto Class : {static_cast<DClass*>(nullptr), DMaterialExpressionPrimitiveCustomData::StaticClass(),

@@ -731,30 +731,26 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	ASSERT_NE(Draft, Source);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	const auto Original = Source->CaptureRootInputs();
-	const auto Generation = Source->GetMaterialCompileDebugInfo().RequestId;
 	auto* Child = NewObject<DMaterialInstanceConstant>();
 	TStrongObjectPtr<DMaterialInstance> ChildRoot(Child);
 	ASSERT_TRUE(Child->SetParentEditorOnly(Source));
-	const auto ChildRevision = Child->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto ChildRevision = Child->GetMaterialContentRevision();
 	Edit(*Draft, 0.37f);
 	ASSERT_TRUE(Draft->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
 	ASSERT_TRUE(Draft->GetGameThreadShaderMap());
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
-	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().RequestId, Generation);
-	EXPECT_EQ(Child->GetMaterialCompileDebugInfo().AuthoredRevision, ChildRevision);
+	EXPECT_EQ(Child->GetMaterialContentRevision(), ChildRevision);
 	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(Session.HasUnappliedChanges());
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_EQ(Child->GetParent(), Source);
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(*Draft));
-	EXPECT_GT(Child->GetMaterialCompileDebugInfo().AuthoredRevision, ChildRevision);
+	EXPECT_GT(Child->GetMaterialContentRevision(), ChildRevision);
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
-	const auto AppliedGeneration = Source->GetMaterialCompileDebugInfo().RequestId;
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
-	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().RequestId, AppliedGeneration);
 	Edit(*Draft, 0.62f);
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.37f);
@@ -767,7 +763,6 @@ TEST_F(FMaterialEditingSessionTests, WorkingCopyDefersFirstCompileUntilSessionIn
 	const auto Duplicate = Source->DuplicateForEditing(*DraftPackage);
 	ASSERT_TRUE(Duplicate) << Duplicate.error();
 	const TStrongObjectPtr<DMaterial> Working(*Duplicate);
-	EXPECT_EQ(Working->GetMaterialCompileDebugInfo().RequestId, 0u);
 	EXPECT_EQ(Working->CaptureRootInputs(), Source->CaptureRootInputs());
 
 	FMaterialEditingSession Session;
@@ -776,7 +771,6 @@ TEST_F(FMaterialEditingSessionTests, WorkingCopyDefersFirstCompileUntilSessionIn
 	auto* Preview = Session.GetWorkingMaterial();
 	ASSERT_TRUE(Session.Graph->GetRootNode());
 	EXPECT_EQ(Preview->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
-	EXPECT_EQ(Preview->GetMaterialCompileDebugInfo().RequestId, 1u);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
 	EXPECT_TRUE(Preview->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
@@ -837,10 +831,10 @@ TEST_F(FMaterialEditingSessionTests, FunctionCallDraftIsCompleteAndAppliesBindin
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_EQ(GetCall(*Source)->Function.Get(), Second);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
-	const auto Revision = Source->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Source->GetMaterialContentRevision();
 	Outputs.Attributes.Expression = GetCall(*Draft);
 	EXPECT_FALSE(Source->SetMaterialExpressions(Expressions, Outputs));
-	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Source->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(GetCall(*Source)->Id, CallId);
 }
 
@@ -880,13 +874,13 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	ASSERT_FALSE(Source->GetExpressionCollection().Expressions.empty());
 	const auto* Expression = Source->GetExpressionCollection().Expressions.front().Get();
 	const auto Id = Expression->Id;
-	const auto SourceRevision = Source->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto SourceRevision = Source->GetMaterialContentRevision();
 	const auto SourceProgramRevision = Source->GetMaterialProgramRevision();
 	FMaterialEditingSession Session;
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
-	const auto DraftRevision = Draft->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto DraftRevision = Draft->GetMaterialContentRevision();
 	const FMaterialGraphPresentation Layout{.Nodes = {{Id, 120, -70, "Parameter label"}}};
 	ASSERT_EQ(Draft->SetMaterialGraphPresentation(Layout), EMaterialGraphPresentationResult::Changed);
 	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::LayoutOnly);
@@ -895,9 +889,9 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
 	EXPECT_EQ(Source->GetMaterialGraphPresentation(), Layout);
-	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().AuthoredRevision, SourceRevision);
+	EXPECT_EQ(Source->GetMaterialContentRevision(), SourceRevision);
 	EXPECT_EQ(Source->GetMaterialProgramRevision(), SourceProgramRevision);
-	EXPECT_EQ(Draft->GetMaterialCompileDebugInfo().AuthoredRevision, DraftRevision);
+	EXPECT_EQ(Draft->GetMaterialContentRevision(), DraftRevision);
 	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
 }
 
@@ -988,15 +982,12 @@ TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticP
 		auto& Draft = *Session.GetWorkingMaterial();
 		const auto Constant = Testing::CreateGraphConstant(*Session.Graph, .37f);
 		ASSERT_TRUE(Constant);
-		const auto Before = Draft.GetMaterialCompileDebugInfo().RequestId;
-		const auto SourceRequest = Source->GetMaterialCompileDebugInfo().RequestId;
 		const auto Connect = [&] {
 			return Testing::TryCreateConnection(*Session.Graph, EMaterialProperty::MP_Roughness,
 				FMaterialProgramLink{*Constant}, true, false);
 		};
 		ASSERT_TRUE(Connect());
 		const bool Automatic = Mode == EMaterialEditCompileMode::Automatic;
-		EXPECT_EQ(Draft.GetMaterialCompileDebugInfo().RequestId, Before + (Automatic ? 1u : 0u));
 		EXPECT_EQ(Draft.GetMaterialCompileStatus().HasUnsubmittedEdits(), !Automatic);
 		if (Automatic)
 		{
@@ -1005,8 +996,6 @@ TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticP
 			EXPECT_TRUE(Draft.GetMaterialCompileStatus().IsCurrent());
 		}
 		EXPECT_FALSE(Connect());
-		EXPECT_EQ(Draft.GetMaterialCompileDebugInfo().RequestId, Before + (Automatic ? 1u : 0u));
-		EXPECT_EQ(Source->GetMaterialCompileDebugInfo().RequestId, SourceRequest);
 	}
 }
 

@@ -36,12 +36,6 @@ namespace Durin
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
-
-		auto AdvanceNonzero(uint64 Value) -> uint64
-		{
-			return Value == std::numeric_limits<uint64>::max() ? 1 : Value + 1;
-		}
-
 	}
 
 	FMaterialResource::FMaterialResource(FMaterialCompilationConfiguration Key) : FMaterial(Key)
@@ -52,7 +46,9 @@ namespace Durin
 	auto FMaterial::RetireProgram(FObjectCacheContext* Context) -> void
 	{
 		Outcome = EMaterialCompileState::Failed;
+#if DURIN_WITH_EDITOR
 		CacheInfo.bRetainedHit = false;
+#endif
 		ClearAcceptedProgram();
 		if (!bForCooking)
 			GetMaterialInterface()->UpdateMaterialStructure(Context);
@@ -121,9 +117,13 @@ namespace Durin
 	{
 		CheckMaterialCompileGameThread();
 		FShaderCompilingManager::Get().RemoveCompilingDependency(shared_from_this());
-		RequestId = Material.CompilationState.NextRequestId = AdvanceNonzero(Material.CompilationState.NextRequestId);
 		Outcome = EMaterialCompileState::NeverRequested;
+#if DURIN_WITH_EDITOR
+		auto& NextId = Material.CompilationState.NextRequestId;
+		if (!++NextId) ++NextId;
+		RequestId = NextId;
 		CacheInfo = {};
+#endif
 		Diagnostics.clear();
 		if (Configuration == Material.GetRenderingConfiguration())
 		{
@@ -169,7 +169,9 @@ namespace Durin
 			CanonicalizeMaterialShaderProperties(GetStaticProperties());
 		if (const auto Resource = GetDefaultCompilationResource())
 		{
+#if DURIN_WITH_EDITOR
 			Resource->CacheInfo = {};
+#endif
 			Resource->Diagnostics.clear();
 		}
 		CompilationState.EditCompileDeadline.reset();
@@ -188,7 +190,7 @@ namespace Durin
 		GameThreadCompilingShaderMapId = Map.CompilingId;
 		GraphCapture = std::move(Capture);
 		PendingShaderMapLayout = std::move(Layout);
-		Map.AddCompilingDependency(shared_from_this());
+		Map.CompilingMaterialDependencies.push_back(shared_from_this());
 	}
 #endif
 
@@ -322,12 +324,6 @@ namespace Durin
 			return Resource && Resource->HasPendingPreparation();
 		};
 		return std::ranges::any_of(Material.CompilationState.Resources, Pending);
-	}
-
-	auto GetMaterialCompilationStatistics()
-		-> FMaterialCompilationStatistics
-	{
-		return FShaderCompilingManager::Get().GetMaterialStatistics();
 	}
 
 	auto RequestMaterialRecompile(DMaterialInterface& Material, FObjectCacheContext* Context) -> bool

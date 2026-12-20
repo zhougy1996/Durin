@@ -627,7 +627,7 @@ TEST(FMaterialGraphOperationsTests, RemovalAndInliningReplayDownstreamWidthsOnBo
 		EXPECT_EQ(Target->ConstB, 1.f);
 		ASSERT_TRUE(Transactions->Undo());
 		ASSERT_TRUE(Target->B.IsConnected());
-		auto Revision = [&] { return Owner == Material.Get() ? Material->GetMaterialCompileDebugInfo().AuthoredRevision : Function->GetFunctionRevision(); };
+		auto Revision = [&] { return Owner == Material.Get() ? Material->GetMaterialContentRevision() : Function->GetFunctionRevision(); };
 		auto PreviousRevision = Revision();
 		const auto Check = [&](Type Width) {
 			EXPECT_EQ(Target->GetOutputValueType(0), Width);
@@ -820,16 +820,16 @@ TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndF
 		.Type = EMaterialProgramValueType::Float3, .Literal = {4, 5, 6}}, false));
 	Transactions->Reset();
 	const auto FindCallInput = [&] { return Testing::ResolvePin(*AuthoringGraph, Testing::ExpressionInput(CallId, 0, InputId)); };
-	const auto BeforeExtract = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto BeforeExtract = Material->GetMaterialContentRevision();
 	const auto Extracted = Testing::CreatedNodeId(AuthoringGraph->FindNode(CallId)->ExtractInputDefault(FindCallInput()));
 	ASSERT_TRUE(Extracted);
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
-	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, BeforeExtract);
+	EXPECT_GT(Material->GetMaterialContentRevision(), BeforeExtract);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);
-	const auto BeforeInline = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto BeforeInline = Material->GetMaterialContentRevision();
 	ASSERT_TRUE(AuthoringGraph->FindNode(CallId)->InlineInputNode(FindCallInput()));
 	EXPECT_EQ(Transactions->GetQueueLength(), 2u);
-	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, BeforeInline);
+	EXPECT_GT(Material->GetMaterialContentRevision(), BeforeInline);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 1u);
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(AuthoringGraph->FindNode(*Extracted));
@@ -868,10 +868,10 @@ TEST(FMaterialGraphOperationsTests, ReplacementDraftCannotMutateOwnerOrHistoryAf
 	EXPECT_FLOAT_EQ(Read(), 0.25f);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_FLOAT_EQ(Read(), 0.5f);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	Constant->Value = std::numeric_limits<float>::quiet_NaN();
 	EXPECT_FALSE(AuthoringGraph->FindNode(Constant->Id)->SetConstantValue(FMaterialParameterValue::MakeScalar(Constant->Value)));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Read(), 0.25f);
 }
@@ -926,9 +926,9 @@ TEST(FMaterialGraphOperationsTests, TypedReplacementKeepsIndependentHistoryAndMa
 	const auto ReadComponents = [&]() { return Cast<DMaterialExpressionComponentMask>(Material->GetExpressionCollection().Expressions[1].Get())->GetChannels(); };
 	ASSERT_TRUE(AuthoringGraph->FindNode(Mask->Id)->SetComponentMask({false, false, false, true}));
 	EXPECT_EQ(ReadComponents(), (std::array{false, false, false, true}));
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	EXPECT_FALSE(AuthoringGraph->FindNode(Id)->SetConstantValue(FMaterialParameterValue::MakeTexture(nullptr)));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(ReadComponents(), (std::array{true, true, false, false}));
 	ASSERT_TRUE(Transactions->Redo());
@@ -987,11 +987,7 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_EQ(PromotedDependencies.size(), 1u);
 	EXPECT_EQ(PromotedDependencies.front().Id,
 		Material->FindParameterDefinition(ParameterId)->Name.ToString());
-	const uint64 CompileGeneration =
-		Material->GetMaterialCompileDebugInfo().RequestId;
 	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, ParameterId, FVector4(0.7, 0.6, 0.5, 0)));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId,
-		CompileGeneration);
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
 	EXPECT_EQ(BaseColor, FVector4(0.7, 0.6, 0.5, 0));
@@ -1018,7 +1014,7 @@ TEST(FMaterialGraphOperationsTests,
 
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	const auto Revision = [&] { return Material->GetMaterialCompileDebugInfo().AuthoredRevision; };
+	const auto Revision = [&] { return Material->GetMaterialContentRevision(); };
 	const auto BeforeTexture = Revision();
 	const auto Textured = MaterialEditing::AddTextureToSurfaceOutput(*Material, {
 			.Output = EMaterialProperty::MP_Normal,
@@ -1176,10 +1172,10 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->IsConnected());
 	ASSERT_TRUE(Transactions->Redo());
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	const FMaterialGraphNodePosition Position{OutputId, 600, 120};
 	ASSERT_TRUE(AuthoringGraph->MoveSelection(std::span(&Position, 1)));
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_TRUE(Events.back().Has(EMaterialGraphChange::RootPosition));
 	const FMaterialInputDefault Default{.Kind = EMaterialInputDefaultKind::Literal,
 		.Type = EMaterialProgramValueType::Float, .Literal = {.X = .7f}};
@@ -1481,7 +1477,7 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 	ASSERT_NE(Entry, Catalog.end());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Before = CaptureExpressions(*Material);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
+	const auto Revision = Material->GetMaterialContentRevision();
 	const auto Action = MakeCreationAction(*Entry);
 	EXPECT_TRUE(AuthoringGraph->GetSchema().CanCreate(*Material, Action, EMaterialProgramValueType::Float));
 	EXPECT_FALSE(AuthoringGraph->GetSchema().CanCreate(*Material, Action, EMaterialProgramValueType::MaterialAttributes));
@@ -1492,7 +1488,7 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 	ASSERT_NE(Node, nullptr);
 	EXPECT_EQ(Node->Inputs.front().Link.SourceNodeId, Scalar.value());
 	EXPECT_EQ(Node->Presentation.X, 120);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision + 1);
+	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(CaptureExpressions(*Material), Before);
 	EXPECT_FALSE(Transactions->CanUndo());

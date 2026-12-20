@@ -28,7 +28,7 @@ namespace Durin::Testing
 	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment> Environments;
 }
 
-TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
+TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 {
 #if DURIN_MATERIAL_WATER_TESTS
 	using namespace Durin;
@@ -77,8 +77,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	const auto Sources = Water->GetAcceptedExpressionSources();
 	const std::vector<MIR::FSource> OriginalSources(Sources.begin(), Sources.end());
 	const auto& OriginalWaterMap = *WaterProgram;
-	const auto SurfaceRequest = Surface->GetMaterialCompileDebugInfo().RequestId;
-	const auto WaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
 
 	const auto Lighting = Shaders / "Material/SingleLayerWaterLighting.slang";
 	auto Source = FFileHelper::LoadFileToString(Lighting);
@@ -93,11 +91,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	EXPECT_TRUE(Surface->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest);
-	EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, WaterRequest + 1);
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	Surface->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest);
 	EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceProgram);
 	ASSERT_TRUE(Water->IsComplete());
 	const auto& NewWaterMap = *Water->GetGameThreadShaderMap();
@@ -147,25 +142,21 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	EXPECT_TRUE(FoundColor);
 	EXPECT_TRUE(FoundDepth);
 
-	const auto RebuiltWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest);
-	EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RebuiltWaterRequest);
+	EXPECT_EQ(Water->GetGameThreadShaderMap(), ReloadedWater);
 
 	// Saving identical bytes produces a file event without an outdated shader tree.
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Source)), Lighting));
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RebuiltWaterRequest);
+	EXPECT_EQ(Water->GetGameThreadShaderMap(), ReloadedWater);
 
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::All);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest);
-	EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RebuiltWaterRequest);
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Surface->IsComplete());
 	EXPECT_TRUE(Water->IsComplete());
@@ -180,8 +171,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, SurfaceRequest + 1);
-	EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RebuiltWaterRequest + 1);
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Surface->IsComplete());
 	EXPECT_TRUE(Water->IsComplete());
@@ -313,7 +302,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		SCOPED_TRACE("A plugin function edit rebuilds the material that captured its body");
 		const auto Previous = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(Previous);
-		const auto Unaffected = Surface->GetMaterialCompileDebugInfo().RequestId;
+		const auto Unaffected = Surface->GetGameThreadShaderMap();
 		auto Body = FFileHelper::LoadFileToString(WaveBody);
 		ASSERT_TRUE(Body);
 		Body->append(std::format("\n// Reload {}\n", FGuid::NewGuid().ToString()));
@@ -326,7 +315,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		ASSERT_TRUE(Water->IsComplete());
 		EXPECT_NE(Previous->ShaderMapId, Water->GetGameThreadShaderMap()->ShaderMapId);
 		EXPECT_NE(Previous->MaterialIdentity, Water->GetGameThreadShaderMap()->MaterialIdentity);
-		EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, Unaffected);
+		EXPECT_EQ(Surface->GetGameThreadShaderMap(), Unaffected);
 	}
 
 	{
@@ -358,8 +347,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		};
 		ASSERT_TRUE(Retire(*Surface));
 		ASSERT_FALSE(Surface->GetGameThreadShaderMap());
-		const auto RetiredSurfaceRequest = Surface->GetMaterialCompileDebugInfo().RequestId;
-		const auto SurvivingWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
 
 		// Use a distinct source identity even when a previous test run left compiled outputs in DDC.
 		SharedSource->append(std::format("\n// Shared subscriber reload {}.\n", FGuid::NewGuid().ToString()));
@@ -371,8 +358,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		FAssetCompilingManager::Get().FinishAllCompilation();
 
 		EXPECT_FALSE(Surface->GetGameThreadShaderMap());
-		EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, RetiredSurfaceRequest);
-		EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, SurvivingWaterRequest + 1);
 		ASSERT_TRUE(Water->IsComplete());
 		const auto Reloaded = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(Reloaded);
@@ -381,15 +366,14 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 
 		ASSERT_TRUE(Retire(*Water));
 		ASSERT_FALSE(Water->GetGameThreadShaderMap());
-		const auto RetiredWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
 		SharedSource->append("\n// No remaining subscribers.\n");
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*SharedSource)), Shared));
 		AdvanceShaderReloadGeneration();
 		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, RetiredSurfaceRequest);
-		EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, RetiredWaterRequest);
+		EXPECT_FALSE(Surface->GetGameThreadShaderMap());
+		EXPECT_FALSE(Water->GetGameThreadShaderMap());
 	}
 #else
 	GTEST_SKIP() << "The WaterZoneSurface asset requires the Water plugin.";
