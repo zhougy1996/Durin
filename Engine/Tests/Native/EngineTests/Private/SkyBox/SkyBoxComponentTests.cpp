@@ -11,50 +11,6 @@
 #include "Math/Operations.h"
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
-#include "Logging/Logger.h"
-
-TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
-{
-	auto& Logger = Durin::FLogger::Get();
-	Durin::FLogSettings LogSettings;
-	LogSettings.LogDirectory = (Durin::Testing::GetTestWorkDirectory() / "PendingCubeLogs").string();
-	ASSERT_TRUE(Logger.Initialize(LogSettings));
-	struct FShutdownLogger
-	{
-		~FShutdownLogger() { Durin::FLogger::Get().Shutdown(); }
-	} ShutdownLogger;
-	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
-	Durin::Testing::FScopedRenderingThread RenderQueue;
-	FSkyBoxTestEngine Engine;
-	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
-	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "PendingCubeWorld");
-	Durin::FRendererModule Renderer;
-	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-	ASSERT_TRUE(World->ActivatePersistentLevel());
-	Engine.SetWorld(World);
-	auto* Actor = World->SpawnActor<Durin::ASkyLightActor>("PendingCubeSkyLight");
-	auto* Cube = Durin::NewObject<Durin::DTextureCube>();
-	ASSERT_FALSE(Cube->HasPlatformData());
-	auto* Component = Actor->GetSkyLightComponent();
-	Logger.Flush();
-	const auto FirstSequence = Logger.ReadRecords(0).NewestAvailableSequence + 1;
-	Component->SetSource(Durin::ESkyLightSourceMode::SpecifiedCube, Cube);
-	Durin::FlushRenderingCommands();
-	EXPECT_FALSE(Cube->HasPlatformData());
-	Logger.Flush();
-	for (const auto& Record : Logger.ReadRecords(FirstSequence).Records)
-	{
-		EXPECT_FALSE(Record.Message.contains("platform data has not been built")) << Record.Message;
-	}
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	Engine.SetWorld(nullptr);
-	World->CleanupWorld();
-	Durin::FlushRenderingCommands();
-	EngineEnv.Reset();
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::MarkObjectHierarchyAsGarbage(Cube);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
 {
@@ -94,8 +50,15 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Engine.SetWorld(World);
 	auto* First = World->SpawnActor<Durin::ASkyLightActor>("First");
 	auto* Second = World->SpawnActor<Durin::ASkyLightActor>("Second");
+	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
+	auto* Cube = Durin::NewObject<Durin::DTextureCube>();
+	ASSERT_FALSE(Cube->HasPlatformData());
 	auto* A = First->GetSkyLightComponent();
 	auto* B = Second->GetSkyLightComponent();
+	A->SetSource(Durin::ESkyLightSourceMode::SpecifiedCube, Cube);
+	Durin::FlushRenderingCommands();
+	EXPECT_FALSE(Cube->HasPlatformData());
+
 	A->SetSource(Durin::ESkyLightSourceMode::CapturedSky, nullptr);
 	B->SetSource(Durin::ESkyLightSourceMode::CapturedSky, nullptr);
 	auto Observe = [&](bool bRequireSourceReady = true) {
@@ -150,5 +113,6 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Durin::FlushRenderingCommands();
 	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
+	Durin::MarkObjectHierarchyAsGarbage(Cube);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

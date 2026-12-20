@@ -3,7 +3,6 @@
 #include "Threading/Oversubscription.h"
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
-#include "../AssetCacheLogTestSupport.h"
 #include "Physics/PhysicsCookHelper.h"
 #include "Physics/PhysicsMeshCompilation.h"
 
@@ -58,12 +57,10 @@ namespace StaticMeshBuildTestSupport
 	}
 
 	inline auto BuildRenderForTest(Durin::FStaticMeshBuildRequest Request,
-		uint64 MaximumWorkingSetBytes = UINT64_MAX,
-		FCacheLogCapture* Capture = nullptr)
+		uint64 MaximumWorkingSetBytes = UINT64_MAX)
 	{
 		if (Request.Settings.MaterialSlots.empty() && Request.Source.IsValid())
 			Request.Settings.MaterialSlots = {{.Name = Durin::FName("Material"), .SourceName = "Material", .SourceMaterialIndex = 0}};
-		if (Capture) Capture->Reset();
 		return Durin::BuildStaticMeshRenderData(std::move(Request), MaximumWorkingSetBytes);
 	}
 

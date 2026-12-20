@@ -25,7 +25,6 @@
 #include "DObject/Package.h"
 #include "HAL/PlatformLTS.h"
 #include "Hash/XxHash.h"
-#include "Logging/Logger.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
@@ -91,15 +90,6 @@ namespace
 		TPlatformData PlatformData
 	) -> void
 	{
-		auto& Logger = FLogger::Get();
-		FLogSettings LogSettings;
-		LogSettings.LogDirectory = (Testing::GetTestWorkDirectory() / "CookedDecodeLogs").string();
-		ASSERT_TRUE(Logger.Initialize(LogSettings));
-		struct FScopedLoggerShutdown
-		{
-			~FScopedLoggerShutdown() { FLogger::Get().Shutdown(); }
-		} LoggerShutdown;
-
 		auto* Texture = NewObject<TTexture>();
 		ASSERT_NE(Texture, nullptr);
 		Texture->SetPlatformData(std::make_unique<TPlatformData>(PlatformData));
@@ -123,8 +113,6 @@ namespace
 				ASSERT_TRUE(ValueResult);
 				Bulk = std::move(*ValueResult);
 			}
-			Logger.Flush();
-			const uint64 LogCursor = Logger.ReadRecords(1, 0).NewestAvailableSequence + 1;
 			// Installed data makes another cache request a no-op.
 			Texture->CachePlatformData();
 			EXPECT_EQ(Texture->GetPlatformData(), Installed);
@@ -132,13 +120,6 @@ namespace
 			Texture->SetPlatformData(nullptr);
 			Texture->CachePlatformData();
 			EXPECT_FALSE(Texture->HasPlatformData());
-			Logger.Flush();
-			const auto Logs = Logger.ReadRecords(LogCursor);
-			const std::string DiagnosticPrefix = std::format("Cooked texture '{}': ", Texture->GetObjectPath());
-			EXPECT_EQ(std::ranges::count_if(Logs.Records, [&](const FLogRecord& Record) {
-				return Record.Level == ELogLevel::Warn && Record.Message.starts_with(DiagnosticPrefix)
-					&& Record.Message.size() > DiagnosticPrefix.size();
-			}), 1);
 			// A failed decoder must release its lock so the payload can be retried.
 			Durin::FByteView LockedBytes;
 

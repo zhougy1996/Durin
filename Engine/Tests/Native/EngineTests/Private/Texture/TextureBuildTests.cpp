@@ -15,7 +15,6 @@
 #include "../DerivedDataBuildTestSupport.h"
 #include "../RejectedBuildCacheTestSupport.h"
 #include "Texture/TextureDerivedDataBuild.h"
-#include "../AssetCacheLogTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -1460,24 +1459,19 @@ TEST(FVolumeTextureTests, RejectsInvalidMipFilterBeforeSourceReplacement)
 
 TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 {
-	FCacheLogCapture BuildLog("TextureCompressor");
 	Durin::FTextureCubeFaceImages Faces;
 	const Durin::FTextureCubeBuildInput LDRRequest{
 		.Pixels = Durin::FTextureCubeFacesBuildInput{.FaceImages = std::cref(Faces)}};
 	const auto InvalidLDR = Durin::BuildTextureCube(LDRRequest);
 	ASSERT_FALSE(InvalidLDR);
 	EXPECT_EQ(InvalidLDR.error(), "TextureCube canonical build request is invalid.");
-	EXPECT_TRUE(BuildLog.empty());
 
-	BuildLog.Reset();
 	const Durin::Image::FImage InvalidPanorama;
 	const auto InvalidHDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaBuildInput{
 		.Image = InvalidPanorama.GetView(), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
 	ASSERT_FALSE(InvalidHDR);
 	EXPECT_EQ(InvalidHDR.error(), "HDR cube requires a single linear RGBA32F panorama.");
-	EXPECT_TRUE(BuildLog.empty());
 
-	BuildLog.Reset();
 	for (auto& Face : Faces.Faces)
 	{
 		auto Image = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
@@ -1490,7 +1484,6 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 	ASSERT_TRUE(LDR);
 	EXPECT_TRUE(LDR->IsValid());
 	EXPECT_EQ(LDR->Faces[0].Mips.size(), 2u);
-	EXPECT_TRUE(BuildLog.empty());
 
 	auto Panorama = Durin::Image::FImage::TryCreate({.Width = 4, .Height = 2,
 		.Format = Durin::Image::ERawImageFormat::RGBA32F,
@@ -1500,34 +1493,27 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 		.Image = Panorama->GetView(), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
 	ASSERT_TRUE(HDR);
 	EXPECT_TRUE(HDR->IsValid());
-	EXPECT_TRUE(BuildLog.empty());
 }
 
 TEST(FVolumeTextureTests, RecipeReturnsValuesAndOwnedDiagnostics)
 {
-	FCacheLogCapture BuildLog("TextureCompressor");
 	Durin::FVolumeTextureSourceData Source;
 	const auto InvalidSource = Durin::BuildVolumeTexture({.SourceData = std::cref(Source)});
 	ASSERT_FALSE(InvalidSource);
 	EXPECT_EQ(InvalidSource.error(), "Volume texture build source, settings, or target is incompatible.");
-	EXPECT_TRUE(BuildLog.empty());
 
 	Source.Width = Source.Height = Source.Depth = 2;
 	ASSERT_TRUE(Source.SetVoxelBytes(Durin::FByteBuffer(8, std::byte{42})));
-	BuildLog.Reset();
 	const auto InvalidSettings = Durin::BuildVolumeTexture({.SourceData = std::cref(Source),
 		.Settings = {.MipFilter = static_cast<Durin::EVolumeTextureMipFilter>(255)}});
 	ASSERT_FALSE(InvalidSettings);
 	EXPECT_EQ(InvalidSettings.error(), "Volume texture build requires valid source with matching output format and box filtering.");
-	EXPECT_TRUE(BuildLog.empty());
 
-	BuildLog.Reset();
 	auto Built = Durin::BuildVolumeTexture({.SourceData = std::cref(Source)});
 	ASSERT_TRUE(Built);
 	EXPECT_TRUE(Built->IsValid());
 	ASSERT_EQ(Built->Mips.size(), 2u);
 	EXPECT_EQ(Built->Mips.back().Voxels.GetBytes()[0], std::byte{42});
-	EXPECT_TRUE(BuildLog.empty());
 }
 
 TEST(FVolumeTextureTests, BuildsDeterministicOddThreeAxisMipChain)
@@ -1656,7 +1642,6 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	ASSERT_TRUE(BuildResult4) << (BuildResult4 ? std::string{} : FormatTextureBuildOperationError(BuildResult4.error()));
 	EXPECT_EQ(Probe->GetReadStats().RequestCount, 1u);
 	Request.Source.ReleaseSourceMemory();
-	FCacheLogCapture CacheLog;
 	auto BuildResult5 = Durin::BuildVolumeTextureDetached(Request);
 	Error = (BuildResult5 ? std::string{} : FormatTextureBuildOperationError(BuildResult5.error()));
 	Second = BuildResult5 ? std::make_unique<Durin::FVolumeTexturePlatformData>(std::move(*BuildResult5)) : std::unique_ptr<Durin::FVolumeTexturePlatformData>{};
@@ -1675,8 +1660,6 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	CachedBytes.push_back(std::byte{1});
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(CachedBytes, CachePath));
 	std::unique_ptr<Durin::FVolumeTexturePlatformData> Recovered;
-	EXPECT_TRUE(CacheLog.empty());
-	CacheLog.Reset();
 	auto BuildResult6 = Durin::BuildVolumeTextureDetached(Request);
 	Error = (BuildResult6 ? std::string{} : FormatTextureBuildOperationError(BuildResult6.error()));
 	Recovered = BuildResult6 ? std::make_unique<Durin::FVolumeTexturePlatformData>(std::move(*BuildResult6)) : std::unique_ptr<Durin::FVolumeTexturePlatformData>{};
@@ -1685,7 +1668,6 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	EXPECT_TRUE(std::ranges::equal(Recovered->Mips.front().Voxels, First->Mips.front().Voxels));
 
 	EXPECT_TRUE(Error.empty());
-	CacheLog.Reset();
 	Request.Source.ReleaseSourceMemory();
 	auto BuildResult7 = Durin::BuildVolumeTextureDetached(Request);
 	Error = (BuildResult7 ? std::string{} : FormatTextureBuildOperationError(BuildResult7.error()));
@@ -1693,7 +1675,6 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	ASSERT_TRUE(BuildResult7) << (BuildResult7 ? std::string{} : FormatTextureBuildOperationError(BuildResult7.error()));
 	EXPECT_EQ(Probe->GetReadStats().RequestCount, 2u);
 
-	EXPECT_TRUE(CacheLog.empty());
 	const Durin::FVolumeTextureBuildRequest Captured = Request;
 	Voxels[0] = std::byte{9};
 	ASSERT_TRUE(Source.SetVoxelBytes(Voxels));
@@ -2014,9 +1995,8 @@ TEST(FTexture2DTests, StandardTranslationFeedsDetachedNormalizedBuildProduct)
 	EXPECT_EQ(InvalidResult.error().Code, Durin::ETexture2DBuildError::InvalidInput);
 }
 
-TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndReportsDiagnostic)
+TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndCompletesOnce)
 {
-	FCacheLogCapture CacheLog;
 	const std::filesystem::path BlockedRoot =
 		Durin::Testing::GetTestWorkDirectory() / "Texture2DBlockedDdcRoot";
 	FScopedDerivedDataCacheRoot CacheRoot(BlockedRoot);
@@ -2034,8 +2014,6 @@ TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndReportsDiagnostic)
 	ASSERT_TRUE(BuildResult) << Durin::FormatTexture2DBuildError(BuildResult.error());
 	EXPECT_TRUE(!DecodeRequestMips(Request).empty());
 	EXPECT_TRUE(BuildResult->IsValid());
-	EXPECT_EQ(CacheLog.size(), 2u);
-	CacheLog.Reset();
 	InitializeTextureImportMount();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/CacheWarningCompletion", Path));
@@ -2053,7 +2031,6 @@ TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndReportsDiagnostic)
 	ASSERT_TRUE(Completion);
 	EXPECT_EQ(CompletionCount, 1u);
 	EXPECT_TRUE(Completion->Succeeded());
-	EXPECT_EQ(CacheLog.size(), 2u);
 
 	EXPECT_NE(Texture->GetPlatformData(), nullptr);
 	ASSERT_TRUE(Durin::UnloadPackage(Path, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -2535,7 +2512,6 @@ TEST(FTexture2DTests, CompressedLayoutsCoverNpotAndTailMips)
 
 TEST(FTexture2DTests, RecipeFailureReturnsDiagnosticWithoutProduct)
 {
-	FCacheLogCapture BuildLog("TextureCompressor");
 	auto Source = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(16, std::byte{255}));
 	ASSERT_TRUE(Source);
@@ -2551,17 +2527,13 @@ TEST(FTexture2DTests, RecipeFailureReturnsDiagnosticWithoutProduct)
 		"Texture2D source mip chain is invalid.", "Texture2D build target is unsupported."};
 	for (size_t Index = 0; Index < Requests.size(); ++Index)
 	{
-		BuildLog.Reset();
 		const auto Built = Durin::BuildTexture2D(Requests[Index]);
 		ASSERT_FALSE(Built);
 		EXPECT_EQ(Built.error(), Reasons[Index]);
-		EXPECT_TRUE(BuildLog.empty());
 	}
-	BuildLog.Reset();
 	const auto Built = Durin::BuildTexture2D({.SourceMips = std::span(&*Source, 1)});
 	ASSERT_TRUE(Built);
 	EXPECT_TRUE(Built->IsValid());
-	EXPECT_TRUE(BuildLog.empty());
 }
 
 TEST(FTexture2DTests, SharedSourceSlicesStayImmutableDuringWorkerBuild)

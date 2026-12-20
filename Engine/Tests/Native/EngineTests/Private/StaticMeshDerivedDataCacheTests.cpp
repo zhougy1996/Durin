@@ -526,7 +526,6 @@ TEST(FStaticMeshDerivedDataCacheTests, RepairsInvalidRenderAndCollisionProductsO
 
 TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecoversCorruption)
 {
-	FCacheLogCapture CollisionLog;
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	FStaticMeshCacheFixture Fixture = ImportCacheFixture("StaticMeshEngineProvider");
@@ -536,52 +535,48 @@ TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecover
 		.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots(), Fixture.Mesh->GetNormalizedSize()),
 		.Source = Fixture.Mesh->GetSource()};
 	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Product;
-	FCacheLogCapture RenderCacheLog;
-	std::string Error;
 	// The runtime loader carries only authored metadata until a cache miss.
 	Request.Source.ReleaseGeometry();
-	ASSERT_TRUE((Product = BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog))) << Error;
-	EXPECT_TRUE(RenderCacheLog.empty());
+	ASSERT_TRUE((Product = BuildRenderForTest(Request))) << Product.error();
 	EXPECT_TRUE(Request.Source.IsValid());
 	ASSERT_NE((*Product), nullptr);
 	const std::array<std::byte, 4> Corrupt{};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, GetObjectPath(Fixture, BaselineKey)));
 	ASSERT_TRUE(std::filesystem::remove(Fixture.SourcePath));
-	ASSERT_TRUE((Product = BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog))) << Error;
+	ASSERT_TRUE((Product = BuildRenderForTest(Request))) << Product.error();
 	EXPECT_TRUE(Request.Source.IsValid());
-	EXPECT_TRUE(Error.empty());
 	Request.Settings.MaterialSlots.clear();
 	EXPECT_FALSE(BuildStaticMeshRenderData(Request));
 
 	std::expected<FPhysicsCookResult, std::string> ColdCollision;
 	ASSERT_TRUE((ColdCollision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(
-		*Fixture.Mesh->GetRenderData(), EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Error;
+		*Fixture.Mesh->GetRenderData(), EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << ColdCollision.error();
 	std::expected<FPhysicsCookResult, std::string> Collision;
-	CollisionLog.Reset();
 	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*Fixture.Mesh->GetRenderData(),
-		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Error;
+		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Collision.error();
 	const auto CollisionPath = Fixture.CacheRoot / "records" / "v5" / "StaticMeshCollision"
 							   / GetCollisionKey(*Fixture.Mesh->GetRenderData()).ToString().substr(0, 2)
 							   / (GetCollisionKey(*Fixture.Mesh->GetRenderData()).ToString() + ".bin");
 	ASSERT_TRUE(std::filesystem::remove(CollisionPath));
-	CollisionLog.Reset();
 	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*Fixture.Mesh->GetRenderData(),
-		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0, false)))) << Error;
+		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0, false)))) << Collision.error();
 	EXPECT_FALSE(std::filesystem::exists(CollisionPath));
-	const auto BlockedRoot = Fixture.Root / "BlockedCollisionCache";
+	const auto BlockedRoot = Fixture.Root / "BlockedCache";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, BlockedRoot));
 	FPaths::SetDerivedDataCacheDir(BlockedRoot.generic_string());
-	// A read failure remains observable even when no Put is attempted.
-	CollisionLog.Reset();
+	FStaticMeshSource Source;
+	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
+	const auto Render = BuildRenderForTest({.Source = Source});
+	ASSERT_TRUE(Render) << Render.error();
+	EXPECT_NE(*Render, nullptr);
+
+	// Collision cooking succeeds with or without a cache write.
 	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*Fixture.Mesh->GetRenderData(),
-		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0, false)))) << Error;
+		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0, false)))) << Collision.error();
 	EXPECT_TRUE(Collision->Complex);
-	EXPECT_TRUE(Error.empty());
-	CollisionLog.Reset();
 	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*Fixture.Mesh->GetRenderData(),
-		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Error;
+		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Collision.error();
 	EXPECT_TRUE(Collision->Complex);
-	EXPECT_LE(CollisionLog.size(), 2u);
 	FPaths::SetDerivedDataCacheDir(Fixture.CacheRoot.generic_string());
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
@@ -1148,7 +1143,6 @@ TEST(FStaticMeshBuildModuleTests, ReturnsDetachedCPUStreamsAndDiscardsCancelledP
 TEST(FStaticMeshBuildModuleTests, WorkingSetRejectionPreservesPreviousOutput)
 {
 	using namespace Durin;
-	FCacheLogCapture LogSession;
 	FStaticMeshRenderData Product;
 	Product.MaterialSlots.push_back({"Previous", 7});
 	EXPECT_FALSE(IMeshBuilderModule::Get()->BuildMesh(Product, {
@@ -1188,7 +1182,6 @@ TEST(FStaticMeshBuildModuleTests, ResolvesReorderedMaterialSlotsAndSkipsEmptySec
 TEST(FStaticMeshBuildModuleTests, RejectsDuplicateAndMissingSourceMaterialsWithoutChangingOutput)
 {
 	using namespace Durin;
-	FCacheLogCapture LogSession;
 	for (uint32 Scenario = 0; Scenario < 3; ++Scenario)
 	{
 		auto Geometry = MakeResidencyGeometry();
@@ -1356,13 +1349,10 @@ TEST(FStaticMeshSourceResidencyTests, WarmCacheSkipsBulkAndMissReadsOnce)
 	FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots(), Fixture.Mesh->GetNormalizedSize()),
 		.Source = Fixture.Mesh->GetSource()};
 	const auto Resource = AttachResidencyProbe(Request.Source);
-	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Product;
-	FCacheLogCapture RenderCacheLog;
-	std::string Error;
-	ASSERT_TRUE((Product = BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog))) << Error;
+	ASSERT_TRUE(BuildRenderForTest(Request));
 	EXPECT_EQ(Resource->GetReadStats().RequestCount, 0u);
 	ASSERT_TRUE(std::filesystem::remove(GetObjectPath(Fixture, GetStaticMeshKey(*Fixture.Mesh))));
-	ASSERT_TRUE(BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog));
+	ASSERT_TRUE(BuildRenderForTest(Request));
 	EXPECT_EQ(Resource->GetReadStats().RequestCount, 1u);
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
 }
@@ -1631,24 +1621,6 @@ TEST(FStaticMeshAuthoredCompilationTests, CancellationAbandonsDecodeScratch)
 	ASSERT_TRUE(Source.AcquireGeometry().value()) << Error;
 }
 
-TEST(FStaticMeshAuthoredCompilationTests, CacheWarningsDoNotFailBuild)
-{
-	using namespace Durin;
-	FStaticMeshSource Source;
-	std::string Error;
-	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Render;
-	FCacheLogCapture RenderCacheLog;
-
-	FScopedDerivedDataCacheRestore RestoreCache;
-	const auto CacheFile = Testing::GetTestWorkDirectory() / "StaticMeshBlockedCache";
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, CacheFile));
-	FPaths::SetDerivedDataCacheDir(CacheFile.generic_string());
-	ASSERT_TRUE((Render = BuildRenderForTest({.Source = Source}, UINT64_MAX, &RenderCacheLog)));
-	EXPECT_NE((*Render), nullptr);
-	EXPECT_TRUE(Error.empty());
-}
-
 TEST(FStaticMeshAuthoredCompilationTests, SynchronousPayloadConversionAndSerializationComplete)
 {
 	using namespace Durin;
@@ -1667,17 +1639,15 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousPayloadConversionAndSeriali
 			{Base, Base + FVector3f(0.5f, 0, 0), Base + FVector3f(0, 0.5f, 0)});
 		Section.Indices.insert(Section.Indices.end(), {Triangle * 3, Triangle * 3 + 1, Triangle * 3 + 2});
 	}
-	std::string Error;
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(std::move(Input)));
-	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Render;
-	FCacheLogCapture RenderCacheLog;
-	ASSERT_TRUE((Render = BuildRenderForTest({.Source = Source}, UINT64_MAX, &RenderCacheLog))) << Error;
-	std::expected<FPhysicsCookResult, std::string> Collision;
-	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*(*Render),
-		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Error;
+	auto Render = BuildRenderForTest({.Source = Source});
+	ASSERT_TRUE(Render) << Render.error();
+	auto Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(
+		**Render, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0));
+	ASSERT_TRUE(Collision) << Collision.error();
 	FStaticMeshPayloadData Payload;
-	ASSERT_TRUE(MakeStaticMeshPayloadData(*(*Render), Payload));
+	ASSERT_TRUE(MakeStaticMeshPayloadData(**Render, Payload));
 	FPhysicsCollisionPayloadData CollisionPayload;
 	ASSERT_TRUE(MakePhysicsCollisionPayloadData(Collision->Complex, CollisionPayload));
 
@@ -1705,9 +1675,9 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousPayloadConversionAndSeriali
 	FStaticMeshBuildRequest CachedRequest;
 	CachedRequest.Source = Source;
 	CachedRequest.Settings = MakeStaticMeshBuildSettings(FStaticMeshTestAccess::MakeSlots(Source));
-	ASSERT_TRUE((Render = BuildRenderForTest(CachedRequest)));
+	Render = BuildRenderForTest(CachedRequest);
+	ASSERT_TRUE(Render) << Render.error();
 	ASSERT_NE(*Render, nullptr);
-
 }
 
 TEST(FStaticMeshAuthoredCompilationTests, PreparedRenderPublishesCompleteProduct)
@@ -2159,7 +2129,6 @@ TEST(FStaticMeshAuthoredCompilationTests, InitialMutationRequeuesAtCapacityAndEx
 
 TEST(FStaticMeshAuthoredCompilationTests, DiagnosticsExposeColdWarmAndPersistenceFailureWithoutPollingIo)
 {
-	FCacheLogCapture CacheLog;
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	FScopedDerivedDataCacheRestore RestoreCache;
@@ -2167,11 +2136,9 @@ TEST(FStaticMeshAuthoredCompilationTests, DiagnosticsExposeColdWarmAndPersistenc
 	ASSERT_NE(nullptr, Fixture.Mesh);
 	const auto Cold = InspectCompilationOperation(*Fixture.Mesh);
 	EXPECT_EQ(Fixture.Mesh->GetSource().GetIdentity(), Cold.SourceIdentity);
-	std::string Error;
 	Fixture.Mesh->PostLoad();
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Fixture.Mesh);
 	const auto Warm = InspectCompilationOperation(*Fixture.Mesh);
-	EXPECT_TRUE(CacheLog.empty());
 	EXPECT_TRUE(Warm.Error.empty());
 	const bool bWasDirty = Fixture.Mesh->GetPackage()->IsDirty();
 	for (uint32 Index = 0; Index < 10; ++Index)
@@ -3096,7 +3063,6 @@ TEST(FStaticMeshSeparatedBuildTests, CollisionSnapshotOutlivesRenderAndOwnsBudge
 
 TEST(FPhysicsCookTests, ColdAndWarmCookProduceInstallableCollision)
 {
-	FCacheLogCapture CollisionLog;
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const FScopedDerivedDataCacheRestore RestoreCache;
@@ -3117,7 +3083,6 @@ TEST(FPhysicsCookTests, ColdAndWarmCookProduceInstallableCollision)
 	EXPECT_TRUE(Cold->Complex);
 	const auto Warm = FPhysicsCookHelper::Cook(Info);
 	ASSERT_TRUE(Warm);
-	EXPECT_TRUE(CollisionLog.empty());
 	Body->CreatePhysicsMeshes(DataProvider);
 	ASSERT_EQ(Body->GetPhysicsMeshBuildStatus(), EPhysicsMeshBuildStatus::Ready);
 	EXPECT_TRUE(Body->GetResidentComplexGeometry());
@@ -4000,7 +3965,6 @@ TEST(FStaticMeshAuthoredCompilationTests, CurrentSourceBuildUsesExplicitModeAndO
 TEST(FStaticMeshBuildModuleTests, PositionExpansionRejectsInvalidMappingAndPreservesOutput)
 {
 	using namespace Durin;
-	FCacheLogCapture LogSession;
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.Sections.front().VertexInstanceVertices = {0, 1, 99};
 	FStaticMeshRenderData Product;

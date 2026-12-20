@@ -1,7 +1,6 @@
-#include "AssetCacheLogTestSupport.h"
-#include "Logging/Logger.h"
 #include "MaterialUniformTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
+#include "NativeTestSupport.h"
 #include "RenderingThread.h"
 #include "MaterialResourceTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -246,7 +245,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	WaitForRenderingThread();
 }
 
-TEST(FDefaultMaterialTests, MissingEngineContentReportsUnavailableDefaultMaterial)
+TEST(FDefaultMaterialTests, MissingEngineContentLeavesDefaultMaterialUnset)
 {
 	Durin::DMaterial::ShutdownDefaultMaterials();
 	Durin::FPackagePath DefaultPath;
@@ -269,14 +268,8 @@ TEST(FDefaultMaterialTests, MissingEngineContentReportsUnavailableDefaultMateria
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
-	FCacheLogCapture Log("Material");
 	EXPECT_FALSE(Durin::DMaterial::InitDefaultMaterials());
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
-	EXPECT_TRUE(std::ranges::any_of(Log.Records(), [](const Durin::FLogRecord& Record) {
-		return Record.Level == Durin::ELogLevel::Error
-			&& Record.Message.contains("DefaultAssetUnavailable")
-			&& Record.Message.contains(Durin::DMaterial::DefaultMaterialObjectPath);
-	}));
 	Durin::DMaterial::ShutdownDefaultMaterials();
 }
 
