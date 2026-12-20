@@ -19,6 +19,7 @@
 #include "RHIGlobals.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
+#include "VulkanAliasImageAllocator.h"
 #include "VulkanBuffer.h"
 #include "VulkanContext.h"
 #include "VulkanQueue.h"
@@ -946,33 +947,9 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanThreadedResourceTransitionTests, TransientImageAliasingPreservesPixelsAcrossGraphs)
 	{
-		class FAllocator final : public FRDGResourceAllocator
-		{
-		public:
-			FTextureRHIRef Root;
-			std::map<uint32, FTextureRHIRef> Textures;
-			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
-				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
-			{
-				auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
-				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-				Desc.Aliasing = ERHITransientAliasing::Enabled;
-				if (Source) Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
-				else
-				{
-					if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
-					Backing.Texture = Root;
-				}
-				Textures[Request.ResourceId] = Backing.Texture;
-				Backing.PhysicalAllocationId = 1;
-				Backing.bAliasRoot = !Source && Request.bHasAliasSuccessor;
-				Backing.AliasSourceId = Request.AliasSourceId;
-				Backing.AllocationDisposition = "fixture";
-			}
-		};
 		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
-			FAllocator Allocator;
+			FVulkanAliasImageAllocator Allocator;
 			auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasDepth", 8, 8, EPixelFormat::D32)
 				.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 			ASSERT_TRUE(Depth);

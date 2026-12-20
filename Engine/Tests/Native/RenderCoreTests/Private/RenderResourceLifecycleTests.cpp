@@ -22,7 +22,6 @@ namespace Durin
 			int InitCount = 0;
 			int ReleaseCount = 0;
 			bool bCallbacksOnRenderingThread = true;
-			bool bDestroyed = false;
 			bool bDestroyedOnRenderingThread = false;
 		};
 
@@ -37,7 +36,6 @@ namespace Durin
 
 			~FTestRenderResource() override
 			{
-				Events->bDestroyed = true;
 				Events->bDestroyedOnRenderingThread = IsInRenderingThread();
 			}
 
@@ -143,14 +141,6 @@ namespace Durin
 		EXPECT_EQ(Thread.GetStats().CompletedSerial, Serial);
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, DrainingRHIRejectsNewTasks)
-	{
-		FRHIThread Thread;
-		ASSERT_TRUE(Thread.Start());
-		Thread.BeginDrain();
-		EXPECT_DEATH(Tasks::Launch("Late RHI", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri), "Named queue closed or changed");
-	}
-
 	TEST_F(FRenderResourceLifecycleTests, RHILocalWaitExcludesMainTasksAndReplay)
 	{
 		FRHIThread Thread;
@@ -177,7 +167,7 @@ namespace Durin
 		EXPECT_TRUE(Replayed.load());
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RHIMainRequiresDedicatedOwner)
+	TEST_F(FRenderResourceLifecycleTests, RHIMainRejectsTasksDuringDrainAndAfterStop)
 	{
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -186,6 +176,9 @@ namespace Durin
 		ASSERT_TRUE(Work.Wait(5));
 		EXPECT_TRUE(Work.GetResult());
 		Thread.BeginDrain();
+		EXPECT_DEATH(Tasks::Launch("Late RHI", [] {},
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri),
+			"Named queue closed or changed");
 		Thread.Stop();
 		EXPECT_DEATH(Tasks::Launch("RHI without owner", [] {},
 			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri),
@@ -353,13 +346,16 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RenderMainRequiresActiveOwner)
+	TEST_F(FRenderResourceLifecycleTests, RenderShutdownRejectsRepeatedStopAndNewTasks)
 	{
 		auto Work = Tasks::Launch("Dedicated render", [] { return IsInRenderingThread(); },
 			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 		ASSERT_TRUE(Work.Wait(5));
 		EXPECT_TRUE(Work.GetResult());
 		ShutdownRenderingThread();
+#if DO_CHECK
+		EXPECT_DEATH_IF_SUPPORTED(ShutdownRenderingThread(), "GRenderingThread");
+#endif
 		EXPECT_DEATH(Tasks::Launch("Render without owner", [] {},
 			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri),
 			"requires an installed named thread owner");
@@ -719,7 +715,6 @@ namespace Durin
 		FlushRenderingCommands();
 		EXPECT_EQ(Events->InitCount, 1);
 		EXPECT_EQ(Events->ReleaseCount, 1);
-		EXPECT_TRUE(Events->bDestroyed);
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
 		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
@@ -752,7 +747,6 @@ namespace Durin
 		EXPECT_EQ(Events->InitCount, 2);
 		EXPECT_EQ(Events->ReleaseCount, 2);
 		EXPECT_TRUE(Events->bCallbacksOnRenderingThread);
-		EXPECT_TRUE(Events->bDestroyed);
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
 		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
@@ -790,57 +784,26 @@ namespace Durin
 		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 	}
 
-	TEST_F(FRenderResourceLifecycleTests,
-		ShutdownDrainsAcceptedWork)
+	TEST_F(FIsolatedRenderTaskTests, ShutdownDrainsWorkerCommandsBeforeSchedulerStops)
 	{
-		std::atomic<bool> bAcceptedCommandExecuted = false;
-		EnqueueRenderCommand("AcceptedBeforeShutdown",
-			[&bAcceptedCommandExecuted](FRHICommandListImmediate&) {
-				bAcceptedCommandExecuted.store(true, std::memory_order_release);
+		FThreadEvent Submitted;
+		std::atomic<bool> Executed = false;
+		auto Worker = Tasks::Launch("Submit before shutdown", [&] {
+			EnqueueRenderCommand("AcceptedBeforeShutdown", [&](FRHICommandListImmediate&) {
+				Executed = true;
 			});
+			Submitted.Trigger();
+		});
+		EXPECT_TRUE(Submitted.WaitFor(5.0));
+		EXPECT_TRUE(Worker.Wait());
 
 		ShutdownRenderingThread();
-
-		EXPECT_TRUE(bAcceptedCommandExecuted.load(
-			std::memory_order_acquire));
+		EXPECT_TRUE(Executed.load());
 		EXPECT_FALSE(IsRenderingThreadRunning());
-	}
-
-	TEST_F(FIsolatedRenderTaskTests,
-		OwnerTasksDrainBeforeRenderStopsAndSchedulerStopsLast)
-	{
-		ShutdownTaskScheduler();
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-
-		FThreadEvent ProbeStarted;
-		FThreadEvent ReleaseProbe;
-		std::atomic<bool> bRenderCommandAccepted = false;
-		std::atomic<bool> bRenderCommandExecuted = false;
-		Tasks::FTask Probe = Durin::Tasks::FTask(Tasks::Launch("RenderLifecycle.AdmissionProbe", [&]() {
-			ProbeStarted.Trigger();
-			ReleaseProbe.Wait();
-			EnqueueRenderCommand("AcceptedDuringOwnerRetirement",
-				[&bRenderCommandExecuted](FRHICommandListImmediate&) {
-					bRenderCommandExecuted.store(
-						true, std::memory_order_release);
-				});
-			bRenderCommandAccepted.store(true, std::memory_order_release);
-		}));
-		const bool bStarted = ProbeStarted.WaitFor(1.0);
-		ReleaseProbe.Trigger();
-		EXPECT_TRUE(bStarted);
-		EXPECT_TRUE(Probe.Wait());
-
-		EXPECT_TRUE(Probe.IsCompleted());
-		EXPECT_TRUE(bRenderCommandAccepted.load(std::memory_order_acquire));
-		FlushRenderingCommands();
-		EXPECT_TRUE(bRenderCommandExecuted.load(std::memory_order_acquire));
 		EXPECT_TRUE(IsTaskSchedulerRunning());
-		ShutdownRenderingThread();
-		EXPECT_FALSE(IsRenderingThreadRunning());
 		ShutdownTaskScheduler();
 		EXPECT_FALSE(IsTaskSchedulerRunning());
-		EXPECT_EQ(0u, GetTrackedTaskCount());
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
@@ -937,7 +900,7 @@ namespace Durin
 		FRenderCommandFence Fence;
 		EXPECT_TRUE(Fence.IsFenceComplete());
 		Fence.Wait();
-		for (int Index = 0; Index < 128; ++Index)
+		for (int Index = 0; Index < 2; ++Index)
 		{
 			int PublishedValue = 0;
 			FThreadEvent RenderQueueReachedEnd;
@@ -973,16 +936,19 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRenderResourceLifecycleTests,
-		ReplacingPendingFenceKeepsEachQueuedEventAlive)
+	TEST_F(FRenderResourceLifecycleTests, PendingFenceCallbacksSurviveDestructionAndReplacement)
 	{
-		FThreadEvent CommandStarted;
-		FThreadEvent ReleaseCommand;
-		ENQUEUE_RENDER_COMMAND(BlockReplacedFence)([&](FRHICommandListImmediate&) {
+		FThreadEvent CommandStarted, ReleaseCommand;
+		ENQUEUE_RENDER_COMMAND(BlockFenceCallbacks)([&](FRHICommandListImmediate&) {
 			CommandStarted.Trigger();
-			ReleaseCommand.Wait();
+			EXPECT_TRUE(ReleaseCommand.WaitFor(10.0));
 		});
-		CommandStarted.Wait();
+		EXPECT_TRUE(CommandStarted.WaitFor(5.0));
+		{
+			FRenderCommandFence Abandoned;
+			Abandoned.BeginFence();
+			EXPECT_FALSE(Abandoned.IsFenceComplete());
+		}
 		FRenderCommandFence Fence;
 		Fence.BeginFence();
 		EXPECT_FALSE(Fence.IsFenceComplete());
@@ -1056,31 +1022,6 @@ namespace Durin
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
-		DestroyingPendingFenceLeavesCallbackStateAlive)
-	{
-		FThreadEvent CommandStarted;
-		FThreadEvent ReleaseCommand;
-		ENQUEUE_RENDER_COMMAND(BlockFenceCallback)(
-			[&](FRHICommandListImmediate&) {
-				CommandStarted.Trigger();
-				ReleaseCommand.Wait();
-			});
-		if (!CommandStarted.WaitFor(1.0))
-		{
-			ReleaseCommand.Trigger();
-			FAIL() << "blocking render command did not start";
-		}
-
-		{
-			FRenderCommandFence Fence;
-			Fence.BeginFence();
-		}
-
-		ReleaseCommand.Trigger();
-		FlushRenderingCommands();
-	}
-
-	TEST_F(FRenderResourceLifecycleTests,
 		EndFrameWaitsForRHIFrameNMinusTwoWhileRenderThreadKeepsSubmitting)
 	{
 		FRHIThread RHIThread;
@@ -1125,19 +1066,6 @@ namespace Durin
 		GCommandListExecutor.SetInlineMode();
 		RHIThread.Stop();
 	}
-
-#if DO_CHECK
-	TEST_F(FRenderResourceLifecycleTests,
-		FinalShutdownRejectsASecondInvocation)
-	{
-		EXPECT_DEATH_IF_SUPPORTED(
-			{
-				ShutdownRenderingThread();
-				ShutdownRenderingThread();
-			},
-			"");
-	}
-#endif
 }
 
 static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateOwner>);

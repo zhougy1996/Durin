@@ -20,6 +20,7 @@
 #include "Experimental/RHITransition.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
+#include "VulkanAliasImageAllocator.h"
 #include "VulkanDevice.h"
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
@@ -52,31 +53,6 @@ namespace Durin::VulkanRHI
 			FScopedVulkanValidationTestConfig ValidationConfig;
 			std::optional<Testing::FScopedRHIEnvironment> Device;
 		};
-		class FVulkanAliasImageAllocator final : public FRDGResourceAllocator
-		{
-		public:
-			FTextureRHIRef Root;
-			std::map<uint32, FTextureRHIRef> Textures;
-			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
-				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
-			{
-				auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
-				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-				Desc.Aliasing = ERHITransientAliasing::Enabled;
-				if (Source) Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
-				else
-				{
-					if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
-					Backing.Texture = Root;
-				}
-				Textures[Request.ResourceId] = Backing.Texture;
-				Backing.PhysicalAllocationId = 1;
-				Backing.bAliasRoot = !Source && Request.bHasAliasSuccessor;
-				Backing.AliasSourceId = Request.AliasSourceId;
-				Backing.AllocationDisposition = "fixture";
-			}
-		};
-
 	}
 
 	TEST(FVulkanQueueAdmissionTests, MissingDrawParametersKeepsDirectComputeButDisablesIndirectGraphics)

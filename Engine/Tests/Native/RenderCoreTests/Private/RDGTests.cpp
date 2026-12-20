@@ -3704,11 +3704,7 @@ namespace Durin
 				return FDynamicRHI::RHICreateTransition(std::move(Desc));
 			}
 		} RHI;
-		struct FRestoreRHI
-		{
-			FDynamicRHI* Previous;
-			~FRestoreRHI() { GDynamicRHI = Previous; }
-		} Restore{std::exchange(GDynamicRHI, &RHI)};
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &RHI);
 		FBarrierRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FRDGBuilder Builder;
@@ -3806,12 +3802,7 @@ namespace Durin
 	static auto WithThreadedRDGSubmission(void (*Run)(FRHICommandListExecutor&, FThreadEvent&)) -> void
 	{
 		FSplitBarrierTestRHI TestRHI(true);
-		struct FScopedRHI
-		{
-			FDynamicRHI* Previous = GDynamicRHI;
-			explicit FScopedRHI(FDynamicRHI& Current) { GDynamicRHI = &Current; }
-			~FScopedRHI() { GDynamicRHI = Previous; }
-		} ScopedRHI(TestRHI);
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &TestRHI);
 		class FSubmissionContext final : public FBarrierRecordingContext
 		{
 		public:
@@ -4798,12 +4789,7 @@ namespace Durin
 		FBarrierRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FSplitBarrierTestRHI TestRHI;
-		struct FScopedRHI final
-		{
-			FDynamicRHI* Previous = GDynamicRHI;
-			explicit FScopedRHI(FDynamicRHI& Current) { GDynamicRHI = &Current; }
-			~FScopedRHI() { GDynamicRHI = Previous; }
-		} ScopedRHI(TestRHI);
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &TestRHI);
 
 		auto Physical = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Split", 64, 4, EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
@@ -4925,12 +4911,7 @@ namespace Durin
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FSplitBarrierTestRHI TestRHI;
-		struct FScopedRHI final
-		{
-			FDynamicRHI* Previous = GDynamicRHI;
-			explicit FScopedRHI(FDynamicRHI& Current) { GDynamicRHI = &Current; }
-			~FScopedRHI() { GDynamicRHI = Previous; }
-		} ScopedRHI(TestRHI);
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &TestRHI);
 		FTestRDGAllocator Allocator;
 		auto ComputePipeline = MakeRefCount<FRHIComputePipelineState>();
 		auto GraphicsPipeline = MakeRefCount<FRHIGraphicsPipelineState>();
@@ -5044,14 +5025,21 @@ namespace Durin
 		class FContext final : public FBarrierRecordingContext
 		{
 		public:
+			FRHITexture* Expected = nullptr;
+			uint32 Publications = 0;
 			void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
 			{
 				ASSERT_EQ(Infos.size(), 1u);
+				++Publications;
+				EXPECT_EQ(Infos.front().GetResource(), Expected);
 				EXPECT_EQ(Infos.front().Pipelines, ERHIPipeline::Graphics);
 				EXPECT_EQ(Infos.front().Access, ERHIAccess::TransferRead);
-				++Publications;
+				const auto Transitions = TextureBatches | std::views::join;
+				EXPECT_EQ(std::ranges::count(Transitions, FRHITransitionInfo{Expected,
+					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead}), 1);
+				EXPECT_EQ(std::ranges::count(Transitions, FRHITransitionInfo{Expected,
+					{ERHITextureAspect::Color, 0, 1, 1, 1}, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead}), 1);
 			}
-			uint32 Publications = 0;
 		} Backend;
 		FRHICommandListExecutor Executor(Backend);
 		auto& Commands = Executor.GetImmediateCommandList();
@@ -5059,6 +5047,7 @@ namespace Durin
 			.SetExtent(16, 16).SetArraySize(2).SetFormat(EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage | ETextureCreateFlags::SourceCopy));
 		FRDGBuilder Graph;
+		Backend.Expected = Physical.GetReference();
 		const auto Texture = Graph.RegisterExternalTexture(Physical, "Layers",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead);
 		RDGTest::AddPass(Graph, "RewriteFirst", ERDGPassType::Compute,
@@ -5067,11 +5056,6 @@ namespace Durin
 		Graph.Execute(Commands);
 		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		EXPECT_EQ(Backend.Publications, 1u);
-		ASSERT_EQ(Backend.TextureBatches.size(), 2u);
-		const auto& Final = Backend.TextureBatches.back();
-		ASSERT_EQ(Final.size(), 2u);
-		EXPECT_EQ(Final[1], (FRHITransitionInfo{Physical.GetReference(),
-			{ERHITextureAspect::Color, 0, 1, 1, 1}, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead}));
 	}
 
 	TEST_F(FRDGTests, TrackedLayersResolveOnceThenMergeExactReadsAndExportOnCurrentBacking)
@@ -6124,11 +6108,7 @@ namespace Durin
 	TEST_F(FRDGTests, PassQueueInfoMatchesRecordedSubmissionsByHandle)
 	{
 		FSplitBarrierTestRHI RHI(true, true);
-		struct FRestoreRHI
-		{
-			FDynamicRHI* Previous;
-			~FRestoreRHI() { GDynamicRHI = Previous; }
-		} Restore{std::exchange(GDynamicRHI, &RHI)};
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &RHI);
 		class FContext final : public FBarrierRecordingContext
 		{
 		public:

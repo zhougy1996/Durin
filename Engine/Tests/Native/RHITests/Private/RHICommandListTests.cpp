@@ -1893,33 +1893,25 @@ namespace Durin::RHICommandListTest
 	TEST_F(FScheduledCommandListTests, ThreadedDispatchReturnsBeforeReplayAndFenceWaits)
 	{
 		FRecordingCommandContext Context;
+		FThreadEvent ReplayStarted, ReleaseReplay;
 		FRHIThread RHIThread;
 		ASSERT_TRUE(RHIThread.Start());
 		FRHICommandListExecutor Executor(Context, RHIThread);
-		std::promise<void> ReleaseReplay;
-		std::shared_future<void> ReplayGate = ReleaseReplay.get_future().share();
-		std::atomic<bool> bReplayStarted = false;
-		std::atomic<bool> bExecutedOnRHIThread = false;
-		Executor.GetImmediateCommandList().EnqueueLambda(
-			[ReplayGate, &bReplayStarted, &bExecutedOnRHIThread]() {
-				bReplayStarted.store(true, std::memory_order_release);
-				bExecutedOnRHIThread.store(IsInRHIThread(), std::memory_order_release);
-				ReplayGate.wait();
-			}, 0);
+		Executor.GetImmediateCommandList().EnqueueLambda([&] {
+			EXPECT_TRUE(IsInRHIThread());
+			ReplayStarted.Trigger();
+			EXPECT_TRUE(ReleaseReplay.WaitFor(10.0));
+		}, 0);
 
 		EXPECT_TRUE(Executor.GetImmediateCommandList().IsRHIThreadEnabled());
 		const auto Completion = Executor.GetImmediateCommandList().DispatchToRHIThread();
-		while (!bReplayStarted.load(std::memory_order_acquire))
-		{
-			std::this_thread::yield();
-		}
+		EXPECT_TRUE(ReplayStarted.WaitFor(5.0));
 		EXPECT_FALSE(Completion.IsCompleted());
 		EXPECT_EQ(Executor.GetStats().Mode, ERHICommandListExecutorMode::Threaded);
 
-		ReleaseReplay.set_value();
+		ReleaseReplay.Trigger();
 		Executor.CreateFence().Wait();
 		EXPECT_TRUE(Completion.IsCompleted());
-		EXPECT_TRUE(bExecutedOnRHIThread.load(std::memory_order_acquire));
 	}
 
 	TEST_F(FScheduledCommandListTests,
@@ -2331,29 +2323,26 @@ namespace Durin::RHICommandListTest
 	TEST_F(FScheduledCommandListTests, EmptySubmitFlushFlagWaitsForOutstandingSerial)
 	{
 		FRecordingCommandContext Context;
+		FThreadEvent ReplayStarted, ReleaseReplay;
 		FRHIThread RHIThread;
 		ASSERT_TRUE(RHIThread.Start());
 		FRHICommandListExecutor Executor(Context, RHIThread);
-		std::promise<void> ReleaseReplay;
-		std::shared_future<void> ReplayGate = ReleaseReplay.get_future().share();
-		std::atomic<bool> bReplayStarted = false;
-		Executor.GetImmediateCommandList().EnqueueLambda(
-			[ReplayGate, &bReplayStarted]() {
-				bReplayStarted.store(true, std::memory_order_release);
-				ReplayGate.wait();
-			}, 0);
+		Executor.GetImmediateCommandList().EnqueueLambda([&] {
+			ReplayStarted.Trigger();
+			EXPECT_TRUE(ReleaseReplay.WaitFor(10.0));
+		}, 0);
 		const auto Completion = Executor.Submit(ERHISubmitFlags::None);
-		while (!bReplayStarted.load(std::memory_order_acquire))
-		{
-			std::this_thread::yield();
-		}
+		EXPECT_TRUE(ReplayStarted.WaitFor(5.0));
 
-		auto Flush = std::async(std::launch::async, [&Executor]() {
+		FThreadEvent FlushStarted;
+		auto Flush = std::async(std::launch::async, [&] {
+			FlushStarted.Trigger();
 			return Executor.Submit(ERHISubmitFlags::FlushRHIThread);
 		});
+		EXPECT_TRUE(FlushStarted.WaitFor(5.0));
 		EXPECT_EQ(Flush.wait_for(std::chrono::milliseconds(0)),
 			std::future_status::timeout);
-		ReleaseReplay.set_value();
+		ReleaseReplay.Trigger();
 		EXPECT_EQ(Flush.get().GetTaskId(), Completion.GetTaskId());
 		EXPECT_TRUE(Completion.IsCompleted());
 		EXPECT_EQ(Executor.GetStats().WaitCount, 1u);
