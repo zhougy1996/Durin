@@ -235,7 +235,6 @@ namespace
 		std::array<FVector2f, 8> UVOffsets{};
 		std::array<FRHITextureReferenceRef, 8> Textures{};
 		std::array<float, 8> UVRotations{};
-		std::array<FMaterialSamplerState, 8> Samplers{};
 
 		FMaterialTestBinding()
 		{
@@ -311,7 +310,6 @@ namespace
 				if (Field != Fields.end() && Field->CompactIndex < Resources.size())
 				{
 					Binding.Textures[RoleIndex] = Resources[Field->CompactIndex].Reference;
-					Binding.Samplers[RoleIndex] = Binding.Representation.GetSamplers()[Field->CompactIndex];
 				}
 			}
 		}

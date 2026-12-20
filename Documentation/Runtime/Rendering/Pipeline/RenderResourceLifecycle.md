@@ -59,7 +59,13 @@ before object shutdown, while the render queue still accepts work. Tests
 that own a rendering environment perform that cleanup in their fixture.
 RenderCore caches sampler states by the complete RHI
 description on the render thread and clears the cache before the last
-RHI flush. Shader reload does not invalidate the cache.
+RHI flush. Shader reload does not invalidate the cache. Material evaluation
+uses the current resource sampler or a cached shared sampler. The Uniform
+publisher consumes the selected sampler directly. Recording resolves the stable
+texture reference to a concrete allocation. Each recorded draw retains
+that allocation and its sampler across later resource replacements.
+Subsequent draws use the updated Uniform table without a renderer scan
+for texture users.
 
 Texture assets apply this rule to their stable `FTextureReference` and concrete
 `FTextureResource` ownership. Their publication, replacement, invalidation, and

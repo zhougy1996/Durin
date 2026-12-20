@@ -320,7 +320,7 @@ TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoH
 	ASSERT_NE(TextureEntry, nullptr);
 	auto TextureValue = TextureEntry->Value;
 	TextureValue.GetTexture().Texture = Texture;
-	TextureValue.GetTexture().SamplerState.AddressU = Durin::EMaterialSamplerAddressMode::ClampToEdge;
+	TextureValue.GetTexture().SamplerSource = Durin::ESamplerSourceMode::SharedClamp;
 	TextureValue.GetTexture().TextureFallback = Durin::EMaterialTextureFallback::Black;
 	ASSERT_TRUE(TextureModel.SubmitValueEdit(PropertyView, Context, *TextureEntry, TextureValue, false));
 	Durin::DTexture* ResolvedTexture = nullptr;
@@ -329,27 +329,27 @@ TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoH
 	EXPECT_EQ(ResolvedTexture, Texture);
 	Durin::FResolvedMaterialParameter Resolved;
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
-	EXPECT_EQ(Resolved.Value.GetTexture().SamplerState, TextureValue.GetTexture().SamplerState);
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Instance->GetTextureParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, nullptr);
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
-	EXPECT_EQ(Resolved.Value.GetTexture().SamplerState.AddressU, Durin::EMaterialSamplerAddressMode::Repeat);
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Durin::ESamplerSourceMode::FromTextureAsset);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::White);
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_TRUE(Instance->GetTextureParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, Texture);
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
-	EXPECT_EQ(Resolved.Value.GetTexture().SamplerState, TextureValue.GetTexture().SamplerState);
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
 	ASSERT_TRUE(Instance->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), nullptr));
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
-	EXPECT_EQ(Resolved.Value.GetTexture().SamplerState, TextureValue.GetTexture().SamplerState);
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
-	TextureValue.GetTexture().SamplerState.AddressU = static_cast<Durin::EMaterialSamplerAddressMode>(255);
+	TextureValue.GetTexture().SamplerSource = static_cast<Durin::ESamplerSourceMode>(255);
 	const auto InvalidSampling = Instance->SetParameterValueByInfo(TextureEntry->ParameterInfo, TextureValue);
 	ASSERT_FALSE(InvalidSampling);
 	EXPECT_NE(InvalidSampling.error().find(TextureEntry->ParameterId.ToString()), std::string::npos);

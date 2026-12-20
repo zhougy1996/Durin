@@ -1,7 +1,7 @@
 #include "EngineTestEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Asset/Load.h"
-#include "Texture/Texture.h"
+#include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
@@ -40,6 +40,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
+	const bool bShared = std::string_view(Snapshot) == "Shared";
 	const bool bStaticOverride = Variant == ECookedInstanceVariant::StaticSwitch;
 	const bool bSingleSided = Variant == ECookedInstanceVariant::SingleSided;
 	const bool bMasked = Variant == ECookedInstanceVariant::Masked;
@@ -221,7 +222,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			DTexture* Texture{};
 			ASSERT_TRUE(Material->GetTextureParameterValue("TintTexture", Texture));
 			ASSERT_TRUE(Texture);
-			EXPECT_EQ(Texture->GetObjectPath(), Index == Middle ? "/MaterialTests/Red.Red" : "/MaterialTests/Blue.Blue");
+			const auto* VariantTexture = Cast<DTexture2D>(Texture);
+			ASSERT_TRUE(VariantTexture);
+			EXPECT_EQ(VariantTexture->Filter, ETextureFilter::Nearest);
+			EXPECT_EQ(VariantTexture->AddressX, Index == Middle ? ETextureAddress::Wrap : ETextureAddress::Clamp);
 			ASSERT_TRUE(Texture->FinishCachePlatformData());
 			FlushRenderingCommands();
 		}
@@ -432,7 +436,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 				const size_t Material = X == 18 ? Right - 1 : Right;
 				const bool bLeaf = Material == TextureOverride;
 				const bool bGreenOffset = Material == Parent || !bStaticOverride;
-				const std::array LitChannels{!bGreenOffset && !bLeaf, bGreenOffset, bLeaf};
+				const auto LitChannels = bShared && Material != Parent
+					? std::array{bLeaf, bLeaf, !bLeaf}
+					: std::array{!bGreenOffset && !bLeaf, bGreenOffset, bLeaf};
 				SCOPED_TRACE(X);
 				for (size_t Channel = 0; Channel < LitChannels.size(); ++Channel)
 				{
@@ -450,6 +456,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 TEST(FMaterialCookGameDrawTests, CookedInstancesSelectShadersAndSamplePerDrawTextures)
 {
 	VerifyCookedInstanceDraws("Enabled", ECookedInstanceVariant::StaticSwitch);
+}
+
+TEST(FMaterialCookGameDrawTests, SharedSourcesOverridePointSamplingAndTextureAddressing)
+{
+	VerifyCookedInstanceDraws("Shared", ECookedInstanceVariant::StaticSwitch);
 }
 
 TEST(FMaterialCookGameDrawTests, DisabledStaticOverrideInheritsBaseMapAndKeepsLeafTexture)

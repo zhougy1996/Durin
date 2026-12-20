@@ -1140,7 +1140,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	Cube->ReadMode = EMaterialTextureReadMode::Grad;
 	Cube->DDX.SetConstant({.125f,.25f,.5f});
 	Cube->DDY.SetConstant({.5f,.75f,1.f});
-	Cube->DefaultValue.SamplerState.AddressW = EMaterialSamplerAddressMode::ClampToEdge;
+	Cube->DefaultValue.SamplerSource = ESamplerSourceMode::SharedClamp;
 	Cube->DefaultValue.TextureFallback = EMaterialTextureFallback::Black;
 	const auto SampleId = Sample->Id;
 	const auto PeerId = Peer->Id;
@@ -1189,7 +1189,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	ASSERT_NE(LoadedCube, nullptr);
 	EXPECT_EQ(LoadedCube->ReadMode, EMaterialTextureReadMode::Grad);
 	EXPECT_EQ(LoadedCube->DefaultValue.Dimension, EMaterialTextureDimension::TextureCube);
-	EXPECT_EQ(LoadedCube->DefaultValue.SamplerState.AddressW, EMaterialSamplerAddressMode::ClampToEdge);
+	EXPECT_EQ(LoadedCube->DefaultValue.SamplerSource, ESamplerSourceMode::SharedClamp);
 	EXPECT_EQ(LoadedCube->DefaultValue.TextureFallback, EMaterialTextureFallback::Black);
 	EXPECT_EQ(LoadedCube->DDX.Constant, (std::vector<float>{.125f,.25f,.5f}));
 	EXPECT_EQ(LoadedCube->MipValue.Connection.GetExpressionId(), SampleId);

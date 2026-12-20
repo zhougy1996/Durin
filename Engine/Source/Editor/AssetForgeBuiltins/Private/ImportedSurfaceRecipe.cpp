@@ -15,7 +15,7 @@ namespace Durin::AssetForge::Builtins
 		auto SameFetch(const FImportedSurfaceSample& A, const FImportedSurfaceSample& B) -> bool
 		{
 			return A.ResourceIdentity == B.ResourceIdentity && A.Usage == B.Usage &&
-				A.Sampler == B.Sampler && A.UVChannel == B.UVChannel && A.UVScale == B.UVScale &&
+				A.UVChannel == B.UVChannel && A.UVScale == B.UVScale &&
 				A.UVOffset == B.UVOffset && A.UVRotation == B.UVRotation;
 		}
 	}

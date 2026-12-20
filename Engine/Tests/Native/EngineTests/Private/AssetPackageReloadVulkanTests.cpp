@@ -26,6 +26,11 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Image/ImageEncoder.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialCompileLifecycle.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "RenderResource.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
 #include "RHI.h"
@@ -228,7 +233,33 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 		EXPECT_EQ(Pixels.size(), 96u * 64u * 4u);
 		return Pixels;
 	};
+	TStrongObjectPtr<DMaterial> Consumer(NewObject<DMaterial>());
+	Consumer->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>(Consumer.Get());
+	Sample->Id = FGuid::NewGuid();
+	Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Weather"};
+	Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Weather).GetTexture();
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Sample, 1};
+	ASSERT_TRUE(Consumer->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Sample}, Outputs));
+	ASSERT_TRUE(RequestMaterialRecompile(*Consumer));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Consumer);
+	ASSERT_TRUE(Consumer->GetGameThreadShaderMap());
+	const auto CheckWeatherBinding = [&] {
+		const auto Reference = Weather->GetTextureReferenceRHI();
+		const auto* Resource = Weather->GetResource();
+		ASSERT_TRUE(Reference && Resource);
+		EnqueueRenderCommand("CheckWeatherBinding", [Proxy = Consumer->GetRenderProxy(), Reference, Resource](FRHICommandListImmediate&) {
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			const auto Bindings = Proxy->GetUniformExpressionCache().Representation.GetResources();
+			ASSERT_EQ(Bindings.size(), 1u);
+			EXPECT_EQ(Bindings.front().Reference.GetReference(), Reference.GetReference());
+			EXPECT_EQ(Bindings.front().Sampler.GetReference(), Resource->GetSamplerStateRHI());
+		});
+		FlushRenderingCommands();
+	};
 	const auto Saved = Render();
+	ASSERT_NO_FATAL_FAILURE(CheckWeatherBinding());
 	SaveEvidence("saved", Saved);
 	FAssetEditorSession Session;
 	ASSERT_TRUE(Session.Activate(Weather));
@@ -237,6 +268,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	SetWeather(*Weather, 0);
 	Weather->GetPackage()->MarkDirty();
 	const auto EditedWeather = Render();
+	ASSERT_NO_FATAL_FAILURE(CheckWeatherBinding());
 	EXPECT_NE(EditedWeather, Saved);
 	SaveEvidence("weather-edited", EditedWeather);
 	// Reject the prepared replacement after upload. The live texture must
@@ -247,6 +279,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	FlushRenderingCommands();
 	ASSERT_EQ(Cloud->GetWeatherTexture(), Weather);
 	EXPECT_EQ(Render(), EditedWeather);
+	ASSERT_NO_FATAL_FAILURE(CheckWeatherBinding());
 	ASSERT_TRUE(Session.Discard(Weather));
 	Weather = Cloud->GetWeatherTexture();
 	ASSERT_NE(Weather, nullptr);
@@ -255,6 +288,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	EXPECT_EQ(Weather->AddressX, ETextureAddress::Mirror);
 	EXPECT_EQ(Weather->AddressY, ETextureAddress::Clamp);
 	const auto RestoredWeather = Render();
+	ASSERT_NO_FATAL_FAILURE(CheckWeatherBinding());
 	EXPECT_EQ(RestoredWeather, Saved);
 	SaveEvidence("weather-discarded", RestoredWeather);
 
@@ -274,6 +308,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	ASSERT_TRUE(SavePackage(Weather->GetPackage()));
 	ASSERT_TRUE(SavePackage(Volume->GetPackage()));
 
+	Consumer.Reset();
 	Cloud->UnregisterComponent();
 	Engine.SetWorld(nullptr);
 	Engine.ResetScene();

@@ -20,7 +20,6 @@ namespace Durin
 		inline constexpr uint32 InvalidIndex = 0xffffffffu;
 		struct FTextureDefault
 		{
-			FMaterialSamplerState Sampler;
 			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White;
 			EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D;
 		};

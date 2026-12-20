@@ -7,8 +7,6 @@
 #include "VulkanTestSupport.h"
 #include "VulkanRHITestEnvironment.h"
 #include "Backend/RHIValidation.h"
-#include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "Logging/Logger.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -488,13 +486,9 @@ namespace Durin::VulkanRHI
 		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 		ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
-		Durin::Testing::FScopedRenderingThread RenderingThreadScope;
 
+		// This test records directly. A render queue would also record default
+		// texture initialization on the same immediate command list.
 		FRHICommandListImmediate& RHICmdList =
 			FRHICommandListImmediate::Get();
 

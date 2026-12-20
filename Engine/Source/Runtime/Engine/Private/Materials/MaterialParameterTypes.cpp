@@ -19,7 +19,7 @@ namespace Durin
 		case EMaterialParameterType::Vector2: return sizeof(FVector2);
 		case EMaterialParameterType::Vector: return sizeof(FVector3);
 		case EMaterialParameterType::Vector4: return sizeof(FVector4);
-		case EMaterialParameterType::Texture: return sizeof(FMaterialTextureValue::Texture) + sizeof(FRHITextureReferenceRef) + sizeof(FMaterialSamplerState) + sizeof(EMaterialTextureFallback) + sizeof(EMaterialTextureDimension);
+		case EMaterialParameterType::Texture: return sizeof(FMaterialTextureValue::Texture) + sizeof(FRHITextureReferenceRef) + sizeof(ESamplerSourceMode) + sizeof(EMaterialTextureFallback) + sizeof(EMaterialTextureDimension);
 		}
 		return 0;
 	}
@@ -132,7 +132,7 @@ namespace Durin
 		return Result;
 	}
 
-	auto FMaterialParameterValue::MakeTexture(DTexture* Value, FMaterialSamplerState Sampler,
+	auto FMaterialParameterValue::MakeTexture(DTexture* Value, ESamplerSourceMode Sampler,
 		EMaterialTextureFallback Fallback) -> FMaterialParameterValue
 	{
 		FMaterialParameterValue Result;
@@ -141,7 +141,7 @@ namespace Durin
 		return Result;
 	}
 
-	auto FMaterialParameterValue::MakeTextureCube(DTextureCube* Value, FMaterialSamplerState Sampler,
+	auto FMaterialParameterValue::MakeTextureCube(DTextureCube* Value, ESamplerSourceMode Sampler,
 		EMaterialTextureFallback Fallback) -> FMaterialParameterValue
 	{
 		auto Result = MakeTexture(Value, Sampler, Fallback);
@@ -151,7 +151,7 @@ namespace Durin
 
 	auto FMaterialTextureValue::IsValid() const -> bool
 	{
-		if (!IsValidMaterialSampling(SamplerState, TextureFallback) || Dimension > EMaterialTextureDimension::TextureCube)
+		if (!IsValidMaterialSampling(SamplerSource, TextureFallback) || Dimension > EMaterialTextureDimension::TextureCube)
 			return false;
 		if (Dimension == EMaterialTextureDimension::TextureCube && TextureFallback == EMaterialTextureFallback::FlatRGNormal)
 			return false;
@@ -160,13 +160,9 @@ namespace Durin
 			? Cast<DTextureCube>(Texture.Get()) != nullptr : Cast<DTexture2D>(Texture.Get()) != nullptr;
 	}
 
-	auto IsValidMaterialSampling(FMaterialSamplerState State, EMaterialTextureFallback Fallback) -> bool
+	auto IsValidMaterialSampling(ESamplerSourceMode State, EMaterialTextureFallback Fallback) -> bool
 	{
-		return State.MinFilter <= EMaterialSamplerMinFilter::LinearMipmapLinear
-			&& State.MagFilter <= EMaterialSamplerMagFilter::Linear
-			&& State.AddressU <= EMaterialSamplerAddressMode::ClampToEdge
-			&& State.AddressV <= EMaterialSamplerAddressMode::ClampToEdge
-			&& State.AddressW <= EMaterialSamplerAddressMode::ClampToEdge
+		return State <= ESamplerSourceMode::SharedClamp
 			&& Fallback <= EMaterialTextureFallback::FlatRGNormal;
 	}
 

@@ -89,7 +89,7 @@ namespace Durin
 					break;
 				case EMaterialFunctionDefaultKind::Texture:
 					bValid = (Port.Type == EMaterialProgramValueType::Texture2D || Port.Type == EMaterialProgramValueType::TextureCube)
-						&& IsValidMaterialSampling(Default.Sampler, Default.TextureFallback)
+						&& Default.TextureFallback <= EMaterialTextureFallback::FlatRGNormal
 						&& (Port.Type != EMaterialProgramValueType::TextureCube || Default.TextureFallback != EMaterialTextureFallback::FlatRGNormal);
 					break;
 				case EMaterialFunctionDefaultKind::MaterialAttributes:

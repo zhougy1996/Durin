@@ -6,7 +6,10 @@
 #include "Asset/Load.h"
 #include "Asset/PackageCollection.h"
 #include "DObject/Package.h"
-#include "Image/Image.h"
+#include "Image/ImageEncoder.h"
+#include "Modules/ModuleManager.h"
+#include "NativePackageUnloadTestSupport.h"
+#include "SceneImportTaskTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -28,7 +31,6 @@
 TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencies)
 {
 	using namespace Durin;
-	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialCookVariants");
 	const auto Content = Root / "Authored";
 	std::filesystem::create_directories(Content);
@@ -45,20 +47,61 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/TextureInstance", TextureInstancePath));
 	DTexture2D* Red{};
 	DTexture2D* Blue{};
-	const auto SaveTexture = [](const char* Name, FByteBuffer Texel, DTexture2D*& Texture) {
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(Name, Path));
-		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
-		const auto Image = Image::FImage::TryCreate({.Width = 1, .Height = 1,
-			.Format = Image::ERawImageFormat::RGBA8}, std::move(Texel));
-		ASSERT_TRUE(Image);
-		FTextureSource Source;
-		ASSERT_TRUE(Source.Init2D(Image->GetView(), 4));
-		Texture->SetSource(std::move(Source));
-		ASSERT_TRUE(SavePackage(Texture->GetPackage()));
-	};
-	ASSERT_NO_FATAL_FAILURE(SaveTexture("/MaterialTests/Red", {std::byte{255}, {}, {}, std::byte{255}}, Red));
-	ASSERT_NO_FATAL_FAILURE(SaveTexture("/MaterialTests/Blue", {{}, {}, std::byte{255}, std::byte{255}}, Blue));
+	// Both variants have the same image. At U=1.255 point wrap selects red,
+	// linear wrap blends green and red, and clamp reaches the blue edge.
+	FByteBuffer Pixels(16 * 16 * 4);
+	for (uint32 Pixel = 0; Pixel < 16 * 16; ++Pixel)
+	{
+		const auto X = Pixel % 16;
+		Pixels[Pixel * 4 + (X < 4 ? 1 : X < 12 ? 0 : 2)] = std::byte{255};
+		Pixels[Pixel * 4 + 3] = std::byte{255};
+	}
+	FByteBuffer Png;
+	ASSERT_TRUE(Image::EncodeRgba8Png(Pixels, 16, 16, Png));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Png, Content / "Red.png"));
+	const auto Data = std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials";
+	std::filesystem::copy_file(Data / "Triangle.bin", Content / "Triangle.bin");
+	auto Scene = FFileHelper::LoadFileToString(Data / "SharedImageUsage.gltf");
+	ASSERT_TRUE(Scene);
+	const auto Materials = Scene->find(R"("materials":)");
+	ASSERT_NE(Materials, std::string::npos);
+	Scene->replace(Materials, std::string::npos, R"("materials":[
+		{"name":"Clamp","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+		{"name":"Wrap","pbrMetallicRoughness":{"baseColorTexture":{"index":1}}},{}],
+		"images":[{"uri":"Red.png"}],
+		"samplers":[{"minFilter":9984,"magFilter":9728,"wrapS":33071},{"minFilter":9984,"magFilter":9728}],
+		"textures":[{"source":0,"sampler":0},{"source":0,"sampler":1}]})");
+	const auto Source = Content / "Sampling.gltf";
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Scene)), Source));
+	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FPackagePath Destination;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Imported", Destination));
+	const auto Import = Testing::ImportSceneForTest(Source.generic_string(), Destination,
+		FStaticMeshImportSettings::MakeDurin(), {.bCreateMeshes = false});
+	ASSERT_TRUE(Import) << Import.Message;
+	for (const auto& Item : Import.Outputs)
+	{
+		auto* Package = FindResidentPackage(Item.AssetPath);
+		ASSERT_TRUE(Package);
+		ASSERT_TRUE(SavePackage(Package));
+	}
+	for (const std::string_view Class : {"Durin::DMaterial", "Durin::DTexture2D"})
+		for (const auto& Item : Import.Outputs)
+			if (Item.AssetClassName == Class && FindResidentPackage(Item.AssetPath))
+				ASSERT_TRUE(UnloadPackage(Item.AssetPath));
+	CollectGarbage(EObjectFlags::Standalone);
+	FScopedOfflinePreparation Offline;
+	for (const auto& Item : Import.Outputs)
+	{
+		if (Item.Role != "Texture2D.BaseColor") continue;
+		auto* Texture = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Item.AssetPath));
+		ASSERT_TRUE(Texture);
+		EXPECT_EQ(Texture->Filter, ETextureFilter::Nearest);
+		if (Texture->AddressX == ETextureAddress::Clamp) Blue = Texture;
+		if (Texture->AddressX == ETextureAddress::Wrap) Red = Texture;
+	}
+	ASSERT_TRUE(Red && Blue && Red != Blue);
 	DMaterial* Base{};
 	DMaterialInstanceConstant* Instance{};
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
@@ -79,6 +122,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		.Type = EMaterialParameterType::Texture, .Value = FMaterialParameterValue::MakeTexture(Red)};
 	auto& Sample = Graph.Add(MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4,
 		{}, Tint.Id, {}, std::span(&Tint, 1));
+	Cast<DMaterialExpressionTextureSampleParameter2D>(&Sample)->UV.SetConstant({1.255f, 0.5f});
 	Switch->FalseValue.SetConstant({-1, 1, 0});
 	Switch->TrueValue.SetConstant({0, 0, 0});
 	auto& Color = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float3,
@@ -362,6 +406,19 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
 
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("Enabled"));
+
+	ASSERT_TRUE(Instance->SetParameterValueByInfo(Tint.GetParameterInfo(),
+		FMaterialParameterValue::MakeTexture(Red, ESamplerSourceMode::SharedClamp)));
+	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint.GetParameterInfo(),
+		FMaterialParameterValue::MakeTexture(Blue, ESamplerSourceMode::SharedWrap)));
+	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
+	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	ASSERT_NO_FATAL_FAILURE(ExportReplay("Shared"));
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Tint.GetParameterInfo()));
+	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint.GetParameterInfo(), FMaterialParameterValue::MakeTexture(Blue)));
+	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "SampleTint"}, true, false));
 	ASSERT_NO_FATAL_FAILURE(CookInstances(false));

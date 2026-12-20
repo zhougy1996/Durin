@@ -4,22 +4,19 @@ Summary: Give texture resources ownership of sampler selection and recache affec
 
 Last reviewed: 2026-12-20
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-20
 
 ## Current Status
 
-Stages 0 through 3 are complete. Stage 4 is next. Editor compilation,
-cooked publication and texture edits refresh affected material Uniforms
-through the existing deferred queue. Texture-only reload captures users
-before rewriting references and republishes the changed parameters.
-
-The object pointer migration is complete. Uniform evaluation reads the
-current texture resource directly. Owner release cancels deferred work and
-texture teardown clears live proxy bindings before the release fence.
+All six stages are complete. Materials use texture resource samplers
+by default. Shared wrap and clamp remain explicit parameter choices.
+Compatible changes preserve recorded draws and retained commands.
+[Stage 5](#stage-5-verify-ordered-draws-and-retire-obsolete-contracts)
+records the final validation and platform coverage.
 The [proxy lifetime handoff](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
-is complete. Stage 4 can switch sampler sources independently of the
-remaining pointer and collector cleanup.
+is complete. Owner updates replace texture-side borrower discovery.
+
 See [Texture System](../Runtime/Assets/Families/TextureSystem.md),
 [Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
 [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
@@ -217,17 +214,44 @@ resource sampler cannot survive a successful recache.
 
 Depends on Stage 3. Switch material evaluation and all consumers together.
 
-- [ ] Use UE's texture-asset source by default and support shared wrap and
+#### Content mapping
+
+- Omitted legacy sampling fields use FromTextureAsset. Default 2D assets
+  repeat and cubes clamp. Both use linear mip filtering. Trilinear repeat
+  and clamp independent of the asset use SharedWrap and SharedClamp.
+  Ownerless references use SharedWrap by default and can request either
+  shared source. Missing or mismatched bindings use the typed fallback.
+- Before resaving non-default legacy material or instance settings, move
+  point, bilinear, mirror and per-axis addressing to the texture. Duplicate
+  the asset for conflicting settings and change the corresponding reference.
+  The tagged loader does not convert custom axis fields into new assets.
+  Import glTF into a fresh destination to regenerate variants. Recook
+  after migration.
+- glTF image identity includes usage, derivation, filter and both wrap axes.
+  Nearest and linear without mipmaps clamp LOD to zero. Matched min/mag
+  filters preserve the selected mip mode. Reject independent min/mag
+  filters that the texture policy cannot represent.
+
+Unconnected function inputs evaluate a constant fallback and carry no
+sampler state. Connected inputs inherit the texture parameter's source.
+Program format 34 and cooked map schema 5 invalidate previous derived
+programs and cooked maps. Sampler-only edits reuse shader identity. Texture
+variant settings are asset properties and leave identical pixel payloads
+eligible for the same texture build cache entry.
+
+#### Checklist
+
+- [x] Use UE's texture-asset source by default and support shared wrap and
   clamp sources. Publish the stable texture reference and selected sampler
   together. Keep missing or incompatible inputs dimension-correct. Define
   the supported source for external references lacking an asset owner.
-- [ ] Migrate material expressions, functions, instances, serialization,
+- [x] Migrate material expressions, functions, instances, serialization,
   shader and derived-data keys, editor controls and glTF import. Before
   removing old fields, document the mapping for legacy assets and glTF
   images reused with different filters or addressing. Preserve distinct
   sampling through asset variants where shared sources cannot express it.
   Report unrepresentable settings explicitly. Verify round trips and recook.
-- [ ] Remove redundant per-binding sampler descriptions and tests requiring
+- [x] Remove redundant per-binding sampler descriptions and tests requiring
   old ownership. Keep one texture and
   sampler per field. Exercise an actual proxy-to-real sampler change in this
   stage before accepting the switch.
@@ -236,27 +260,87 @@ Exit when real draws distinguish texture, shared wrap and shared clamp
 sources. The same image sampled with different imported settings must retain
 its intended pixels through reload and cooked execution.
 
+#### Validation on 2026-12-20
+
+Win64 Debug Vulkan on `b0dfeac49` plus this change. Editor all and
+SandboxGameReceipt built. Under `Build/`, `Sampler4.xml` records 22
+threaded Editor targets, `Sampler4Inline.xml` five inline targets and
+`Sampler4Game.xml` two threaded Game targets. All passed. Metal was not run.
+
+MaterialCookTests imported a single glTF image with two address modes,
+saved and unloaded the products, then reloaded both texture variants and
+cooked the corpus into `Sampler4FinalCorpus`. Game draws at U=1.255
+distinguished point wrap, point clamp, linear wrap and linear clamp by
+pixel color. The cube test inspected the Uniform sampler table through
+the first-load transition from linear clamp to bilinear clamp. A fresh
+WaterBodiesDemo Cook wrote 15 packages under `Sampler4Water`.
+
 ### Stage 5: Verify ordered draws and retire obsolete contracts
 
 Depends on Stage 4. Follow the [build](../Agents/BuildAndRun.md) and
 [test](../Agents/Testing.md) workflows. Reuse applicable evidence.
 
-- [ ] Use deterministic 2D and cube inputs. Choose UVs or filter footprints
+- [x] Use deterministic 2D and cube inputs. Choose UVs or filter footprints
   that distinguish the proxy sampler from the real sampler even with the
   same final image. Record draws before and after completion. Check pixels,
   both binding entries, logical Uniform identity, retained command slot and
   primitive revision. Include a shared-source control and a layout-change control.
-- [ ] Cover first load, replacement, sampler-only edit, explicit release,
+- [x] Cover first load, replacement, sampler-only edit, explicit release,
   failed compilation, cancellation, retry, GC, package reload and shutdown.
   Preserve P5's boundary that explicit release ends sampling until rebinding
   or replacement.
-- [ ] Validate affected Engine, Sandbox and RoadWeaver consumers. Use Editor
+- [x] Validate affected Engine, Sandbox and RoadWeaver consumers. Use Editor
   and freshly cooked Game for serialized sampler settings and both inline
   and threaded Vulkan for command ordering. Start with TextureCookIntegrationTests,
   MaterialRuntimeTests, MaterialRenderingVulkanTests, SceneImportVulkanTests,
   AssetPackageReloadVulkanTests and MaterialCookGameDrawTests. Include changed
   editor, thumbnail and backend owners. Record platform gaps and tested inputs.
-- [ ] Update [Texture System](../Runtime/Assets/Families/TextureSystem.md),
+- [x] Update [Texture System](../Runtime/Assets/Families/TextureSystem.md),
   [Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
   [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
   Close with evidence that no alternate publication or lookup path remains.
+
+The ordered draw test uses an 8 by 8 red and blue image at U=0.49.
+The cube samples the same footprint on +X at (1, 0, 0.02). The first
+draw uses a linear checkerboard proxy. The real texture selects red
+with nearest filtering and blends both colors after a trilinear edit.
+Shared clamp still blends after an asset edit to nearest. Readback of
+each prior output waits until the next draw is recorded. No draw occurs
+between explicit release and replacement.
+
+The test checks the allocation, both Uniform table entries and the
+retained command's Uniform binding. A full parameter refresh following
+texture invalidation previously reinstalled the program and discarded
+the Uniform and command slot. Value updates now preserve both and the
+primitive revision. Adding a scalar to the layout forces a new Uniform
+and advances the revision. Package reload checks the material binding
+after rejection and again after restoring the saved asset.
+
+The builder's separate SetTexture entry point and its three test uses
+are gone. A source and test search across Engine, Sandbox and RoadWeaver
+found no remaining material sampler descriptor builder or separate
+sampler list. WriteBoundParameter selects the sampler during evaluation.
+SurfaceMaterial writes the retained pair into the Uniform table and
+uses the RenderCore cache for missing bindings.
+
+#### Validation on 2026-12-20
+
+Win64 Debug Vulkan on an RTX 3090, Tracy AUTO, using `bd031a853` plus
+these changes. Editor all and SandboxGameReceipt built. TextureTests
+covers failed application, cancellation and retry. Texture cook and
+material tests cover release and GC. The bounded application startup
+and shutdown case passed. Game used `Sampler5FinalCorpus` from the
+Editor material cook and a fresh 15-package WaterBodiesDemo cook under
+`Sampler5Water`. The two threaded Game tests passed. Metal was not run.
+
+The threaded Vulkan integration run exposed a race in the resource
+factory test. Starting a render queue schedules default texture setup
+on the immediate list while the test records directly. Removing that
+second writer and the manual game thread registration leaves the RHI
+thread in place. The complete Vulkan integration target passed with
+both execution settings after this change.
+
+Reports under `Build/` include `Sampler5.xml` (28 threaded Editor targets
+across Engine, Sandbox and RoadWeaver), `Sampler5Inline.xml` (eight inline
+targets), `Sampler5RHI.xml` and `Sampler5RHIInline.xml` (backend reruns),
+`Sampler5Shutdown.xml` and `Sampler5Game.xml`. All passed.

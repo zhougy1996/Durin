@@ -765,12 +765,7 @@ namespace Durin::MaterialEditor
 				Value = static_cast<std::remove_reference_t<decltype(Value)>>(Selected);
 				return true;
 			};
-			bool Changed = Combo("Minification", Edited.GetTexture().SamplerState.MinFilter,
-				"Nearest\0Linear\0Nearest mip, nearest\0Nearest mip, linear\0Linear mip, nearest\0Linear mip, linear\0");
-			Changed |= Combo("Magnification", Edited.GetTexture().SamplerState.MagFilter, "Nearest\0Linear\0");
-			Changed |= Combo("Address U", Edited.GetTexture().SamplerState.AddressU, "Repeat\0Mirror\0Clamp\0");
-			Changed |= Combo("Address V", Edited.GetTexture().SamplerState.AddressV, "Repeat\0Mirror\0Clamp\0");
-			Changed |= Combo("Address W", Edited.GetTexture().SamplerState.AddressW, "Repeat\0Mirror\0Clamp\0");
+			bool Changed = Combo("Sampler Source", Edited.GetTexture().SamplerSource, "Texture Asset\0Shared Wrap\0Shared Clamp\0");
 			Changed |= Combo("Missing texture", Edited.GetTexture().TextureFallback, Edited.GetTexture().Dimension == EMaterialTextureDimension::TextureCube ? "White\0Black\0" : "White\0Black\0Flat normal (RG)\0");
 			if (Changed) Model.SubmitValueEdit(PropertyView, MakePropertyViewContext(), Entry, Edited, false);
 			ImGui::TreePop();

@@ -162,7 +162,7 @@ TEST(FMaterialProgramIdentityTests,
 	ASSERT_TRUE(HeavyRust->SetScalarParameterValue(FName("RustAmount"), 0.9f));
 	auto HeavyMask = Definitions[4].Value;
 	HeavyMask.GetTexture().TextureFallback = EMaterialTextureFallback::White;
-	HeavyMask.GetTexture().SamplerState.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
+	HeavyMask.GetTexture().SamplerSource = ESamplerSourceMode::SharedClamp;
 	ASSERT_TRUE(HeavyRust->SetParameterValueByInfo(RustMaskInfo, HeavyMask));
 	const auto Accepted = Root->GetGameThreadShaderMap();
 	ASSERT_NE(Accepted, nullptr);
@@ -495,15 +495,14 @@ TEST(FMaterialRenderRepresentationTests, CompiledLayoutPreservesTypedValuesAndSa
 	FMaterialRenderRepresentationBuilder Builder(Compiled.Layout);
 	ASSERT_TRUE(Builder.SetVector2(UV, FVector2(2.0, 3.0)));
 	ASSERT_TRUE(Builder.SetVector4(Tint, FVector4(0.1, 0.2, 0.3, 0.4)));
-	FMaterialSamplerState Sampling;
-	Sampling.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
-	ASSERT_TRUE(Builder.SetTexture(Texture, {}, Sampling, EMaterialTextureFallback::FlatRGNormal));
+	constexpr auto Sampling = ESamplerSourceMode::SharedClamp;
+	ASSERT_TRUE(Builder.SetParameter(Texture, FMaterialParameterValue::MakeTexture(nullptr, Sampling, EMaterialTextureFallback::FlatRGNormal)));
 	FMaterialRenderRepresentation Representation;
 	FMaterialRenderValidationDiagnostic Diagnostic;
 	ASSERT_TRUE(Builder.Build(Representation, Diagnostic));
 	EXPECT_EQ(Representation.GetLayout().Identity, Compiled.Layout.Identity);
-	ASSERT_EQ(Representation.GetSamplers().size(), 1u);
-	EXPECT_EQ(Representation.GetSamplers()[0], Sampling);
+	ASSERT_EQ(Representation.GetResources().size(), 1u);
+	EXPECT_FALSE(Representation.GetResources()[0].Sampler);
 	EXPECT_EQ(Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::FlatRGNormal);
 	for (const auto& Field : Compiled.Layout.Fields)
 	{
@@ -519,15 +518,14 @@ TEST(FMaterialRenderRepresentationTests, CompiledLayoutPreservesTypedValuesAndSa
 	FMaterialRenderRepresentationInput Input;
 	Input.UniformPayload.assign(Representation.GetUniformPayload().begin(), Representation.GetUniformPayload().end());
 	Input.Resources.assign(Representation.GetResources().begin(), Representation.GetResources().end());
-	Input.Samplers.assign(Representation.GetSamplers().begin(), Representation.GetSamplers().end());
 	Input.TextureFallbacks.assign(Representation.GetTextureFallbacks().begin(), Representation.GetTextureFallbacks().end());
 	Input.UniformPayload[0] = std::byte{1};
 	EXPECT_FALSE(FMaterialRenderRepresentation::TryCreate(Compiled.Layout, Input, Representation, Diagnostic));
 	EXPECT_EQ(Diagnostic.Message, "Material render uniform padding must be zero.");
 	Input.UniformPayload[0] = std::byte{0};
-	Input.Samplers[0].AddressU = static_cast<EMaterialSamplerAddressMode>(255);
+	Input.TextureFallbacks[0] = static_cast<EMaterialTextureFallback>(255);
 	EXPECT_FALSE(FMaterialRenderRepresentation::TryCreate(Compiled.Layout, Input, Representation, Diagnostic));
-	EXPECT_EQ(Diagnostic.Message, "Material sampling state or fallback is invalid. [index 0]");
+	EXPECT_EQ(Diagnostic.Message, "Invalid material texture fallback.");
 	const auto Empty = CompileMaterialLayout({});
 	ASSERT_TRUE(Empty);
 	FMaterialRenderRepresentationBuilder EmptyBuilder(Empty.Layout);
@@ -546,7 +544,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	Definition.Id = FGuid::NewGuid(); Definition.Name = FName("IndependentTexture");
 	Definition.DisplayName = "Independent Texture"; Definition.Type = EMaterialParameterType::Texture;
 	Definition.Value = FMaterialParameterValue::MakeTexture(nullptr);
-	Definition.Value.GetTexture().SamplerState.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
+	Definition.Value.GetTexture().SamplerSource = ESamplerSourceMode::SharedClamp;
 	Definition.Value.GetTexture().TextureFallback = EMaterialTextureFallback::FlatRGNormal;
 	Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Definition};
@@ -568,15 +566,18 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	ASSERT_TRUE(ChildAccepted);
 	EXPECT_EQ(ChildAccepted, Accepted);
 	auto Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Child));
-	ASSERT_EQ(Binding.Representation.GetSamplers().size(), 1u);
-	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Definition.Value.GetTexture().SamplerState);
+	ASSERT_EQ(Binding.Representation.GetResources().size(), 1u);
+	FResolvedMaterialParameter Resolved;
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.Value.GetTexture().SamplerSource);
 	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::FlatRGNormal);
 	auto Value = Definition.Value;
-	Value.GetTexture().SamplerState.AddressV = EMaterialSamplerAddressMode::MirroredRepeat;
+	Value.GetTexture().SamplerSource = ESamplerSourceMode::SharedWrap;
 	Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
 	ASSERT_TRUE(Child->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Child));
-	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Value.GetTexture().SamplerState);
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
 	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::Black);
 	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(*Child), ChildAccepted);
 	ASSERT_TRUE(Root->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
@@ -584,7 +585,8 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(*Root)->ShaderMapId, Accepted->ShaderMapId);
 	ASSERT_TRUE(Child->ClearParameterValueByInfo(Definition.GetParameterInfo()));
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Child));
-	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Value.GetTexture().SamplerState);
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Definition.GetParameterInfo(), Resolved));
+	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
 	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::Black);
 	MarkAsGarbage(Child); MarkAsGarbage(Root); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

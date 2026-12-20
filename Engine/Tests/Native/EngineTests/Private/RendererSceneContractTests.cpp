@@ -703,7 +703,6 @@ TEST_F(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleR
 	EXPECT_EQ(Error.GetLayout().Identity, Durin::MakeErrorMaterialRenderLayout().Identity);
 	EXPECT_EQ(Error.GetLayout().Identity.Version, Durin::CompiledMaterialRenderLayoutVersion);
 	EXPECT_TRUE(Error.GetResources().empty());
-	EXPECT_TRUE(Error.GetSamplers().empty());
 	EXPECT_EQ(Error.GetUniformPayload().size(), Durin::MaterialUniformHeaderBytes);
 }
 

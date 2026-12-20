@@ -310,8 +310,8 @@ versions canonical MIR, program identities, and shader pass contracts together.
 Bump it when a change in any of those contracts invalidates compiled material reuse.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
-The packed render representation is transient. Program format 33 and
-cooked map schema 4 store material identity at map scope. Rebuild previous
+The packed render representation is transient. Program format 34 and
+cooked map schema 5 store material identity at map scope. Rebuild previous
 packages. The loader verifies the payload checksum, layout, required variants,
 target, code and reflected bindings before publication.
 
@@ -515,6 +515,10 @@ binding. On texture publication the game thread uses a [scoped lookup](MaterialQ
 to deduplicate affected interfaces. Each initialized proxy invalidates its
 Uniform cache after resource initialization. Changing the asset itself,
 including package reload, also refreshes parameter bindings.
+A full parameter refresh with a valid, unchanged program updates values
+without reinstalling the program. An invalidated representation carries
+no layout evidence. A compatible refresh keeps the logical Uniform buffer
+and retained commands even when it arrives before the next draw.
 
 Material parameters carry a borrowed [hard pointer](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
 or an external RHI reference. Uniform evaluation reads the current resource
@@ -545,8 +549,30 @@ reference ends only that reference. A retained proxy cannot evaluate again
 after owner release. Already submitted draws retain their RHI resources.
 
 The deferred update waits for recording readers and preserves compatible
-logical buffers and retained draw commands. The material field still
-selects the sampler used for drawing.
+logical buffers and retained draw commands. Each field publishes a stable
+texture reference and a counted sampler together. The renderer copies this
+pair into the Uniform resource table. It uses a linear repeat sampler for
+an empty binding alongside the dimension-correct default texture.
+
+| Sampler source | Evaluated sampler |
+| --- | --- |
+| FromTextureAsset (default) | The current texture resource, including its proxy during first load |
+| SharedWrap | Cached linear mip filtering with repeat on all axes |
+| SharedClamp | Cached linear mip filtering with clamp on all axes |
+
+An external reference has no texture asset. Its implicit source resolves
+to SharedWrap. Explicit shared selections apply to external references too.
+Texture parameters and instance overrides store the source. Connected
+function inputs use the supplied texture parameter. An unconnected function
+default contributes only a typed fallback literal. Changing the source
+refreshes bindings without changing the shader map.
+
+Old authored fields without a source use FromTextureAsset. For custom
+legacy sampling, transfer filter and axis settings to the asset before
+resaving, using separate assets for incompatible uses. Shared modes cover
+linear mip filtering with uniform repeat or clamp. Reimport glTF from the
+original scene for [texture variants](../../Assets/Families/TextureSystem.md).
+Rebuild derived programs and recook packages after migration.
 
 Explicit release ends use of the allocation. Before drawing again, queue
 a compatible upload or change the material parameter to select another

@@ -16,7 +16,10 @@ namespace Durin
 		Default,
 		Nearest,
 		Bilinear,
-		Trilinear
+		Trilinear,
+		NearestNoMip,
+		LinearNoMip,
+		NearestMipmapLinear
 	};
 
 	DENUM()

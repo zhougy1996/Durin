@@ -20,8 +20,12 @@ namespace Durin::TexturePrivate
 		ETextureAddress Z) -> FRHISamplerDesc
 	{
 		// Default uses trilinear filtering until device profiles select a texture LOD group.
-		auto Desc = Filter == ETextureFilter::Nearest ? FRHISamplerDesc::PointRepeat() : FRHISamplerDesc::LinearRepeat();
-		if (Filter == ETextureFilter::Bilinear) Desc.MipmapMode = ESamplerMipmapMode::Nearest;
+		const bool Point = Filter == ETextureFilter::Nearest || Filter == ETextureFilter::NearestNoMip
+			|| Filter == ETextureFilter::NearestMipmapLinear;
+		auto Desc = Point ? FRHISamplerDesc::PointRepeat() : FRHISamplerDesc::LinearRepeat();
+		if (Filter == ETextureFilter::Bilinear || Filter == ETextureFilter::LinearNoMip) Desc.MipmapMode = ESamplerMipmapMode::Nearest;
+		if (Filter == ETextureFilter::NearestMipmapLinear) Desc.MipmapMode = ESamplerMipmapMode::Linear;
+		if (Filter == ETextureFilter::NearestNoMip || Filter == ETextureFilter::LinearNoMip) Desc.MaxLod = 0.0f;
 		Desc.AddressU = ToSamplerAddress(X);
 		Desc.AddressV = ToSamplerAddress(Y);
 		Desc.AddressW = ToSamplerAddress(Z);

@@ -25,29 +25,14 @@ namespace Durin::AssetForge::Builtins
 	namespace
 	{
 
-		auto MakeMaterialSamplerState(
-			const FImportedSampler& Sampler) -> FMaterialSamplerState
+		auto TextureAddress(EImportedSamplerWrap Wrap) -> ETextureAddress
 		{
-			FMaterialSamplerState Result;
-			Result.MinFilter = static_cast<EMaterialSamplerMinFilter>(Sampler.MinFilter);
-			Result.MagFilter = Sampler.MagFilter == EImportedSamplerFilter::Nearest
-				? EMaterialSamplerMagFilter::Nearest
-				: EMaterialSamplerMagFilter::Linear;
-			auto ConvertAddress = [](EImportedSamplerWrap Wrap) {
-				switch (Wrap)
-				{
-				case EImportedSamplerWrap::MirroredRepeat:
-					return EMaterialSamplerAddressMode::MirroredRepeat;
-				case EImportedSamplerWrap::ClampToEdge:
-					return EMaterialSamplerAddressMode::ClampToEdge;
-				case EImportedSamplerWrap::Repeat:
-				default:
-					return EMaterialSamplerAddressMode::Repeat;
-				}
-			};
-			Result.AddressU = ConvertAddress(Sampler.WrapU);
-			Result.AddressV = ConvertAddress(Sampler.WrapV);
-			return Result;
+			switch (Wrap)
+			{
+			case EImportedSamplerWrap::MirroredRepeat: return ETextureAddress::Mirror;
+			case EImportedSamplerWrap::ClampToEdge: return ETextureAddress::Clamp;
+			default: return ETextureAddress::Wrap;
+			}
 		}
 
 		auto AddDiagnostic(
@@ -323,7 +308,6 @@ namespace Durin::AssetForge::Builtins
 			constexpr std::array<uint8, 8> Channels{1, 1, 4, 3, 2, 1, 2, 2};
 			Roles[Link.MaterialRole].Sample = FImportedSurfaceSample{
 				.ResourceIdentity = Link.TextureIdentity, .Usage = Texture->TextureUsage,
-				.Sampler = MakeMaterialSamplerState(Binding.Sampler),
 				.UVChannel = {static_cast<float>(Binding.UVChannel)},
 				.UVScale = {Binding.Scale.x, Binding.Scale.y},
 				.UVOffset = {Binding.Offset.x, Binding.Offset.y},
@@ -537,12 +521,36 @@ namespace Durin::AssetForge::Builtins
 				const FVector3f& DerivationColorScale = FVector3f(1.0f)) -> bool {
 				if (Binding.ImageIndex >= ProjectedScene->Images.size()) return false;
 				const FImportedImage& Image = ProjectedScene->Images[Binding.ImageIndex];
-				const std::string TextureKey = std::format("{}:{}:{}:{}:{}:{}:{}",
+				const auto& Sampler = Binding.Sampler;
+				using F = EImportedSamplerFilter;
+				const bool Point = Sampler.MinFilter == F::Nearest || Sampler.MinFilter == F::NearestMipmapNearest
+					|| Sampler.MinFilter == F::NearestMipmapLinear;
+				if (Sampler.MagFilter != (Point ? F::Nearest : F::Linear))
+				{
+					OutError = "Independent minification and magnification filters are unsupported for image " + Image.SuggestedName;
+					return false;
+				}
+				ETextureFilter Filter = ETextureFilter::Trilinear;
+				switch (Sampler.MinFilter)
+				{
+				case F::Nearest: Filter = ETextureFilter::NearestNoMip; break;
+				case F::Linear: Filter = ETextureFilter::LinearNoMip; break;
+				case F::NearestMipmapNearest: Filter = ETextureFilter::Nearest; break;
+				case F::LinearMipmapNearest: Filter = ETextureFilter::Bilinear; break;
+				case F::NearestMipmapLinear: Filter = ETextureFilter::NearestMipmapLinear; break;
+				case F::LinearMipmapLinear: break;
+				}
+				const auto X = TextureAddress(Sampler.WrapU);
+				const auto Y = TextureAddress(Sampler.WrapV);
+				std::string TextureKey = std::format("{}:{}:{}:{}:{}:{}:{}",
 					Image.StableIdentity, static_cast<uint32>(Usage), static_cast<uint32>(Derivation),
 					std::bit_cast<uint32>(DerivationScale),
 					std::bit_cast<uint32>(DerivationColorScale.x),
 					std::bit_cast<uint32>(DerivationColorScale.y),
 					std::bit_cast<uint32>(DerivationColorScale.z));
+				// Keep the existing identity for default imports.
+				if (Filter != ETextureFilter::Trilinear || X != ETextureAddress::Wrap || Y != ETextureAddress::Wrap)
+					TextureKey += std::format(":{}:{}:{}", static_cast<uint8>(Filter), static_cast<uint8>(X), static_cast<uint8>(Y));
 				auto Texture = TextureByKey.find(TextureKey);
 				if (Texture == TextureByKey.end())
 				{
@@ -562,6 +570,7 @@ namespace Durin::AssetForge::Builtins
 						.Kind = ESceneOutputKind::Texture2D,
 						.SourceIndex = Binding.ImageIndex,
 						.TextureUsage = Usage,
+						.Filter = Filter, .AddressX = X, .AddressY = Y,
 						.TextureDerivation = Derivation,
 						.TextureDerivationScale = DerivationScale,
 						.TextureDerivationColorScale = DerivationColorScale});

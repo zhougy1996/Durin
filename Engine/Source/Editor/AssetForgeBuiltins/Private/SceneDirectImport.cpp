@@ -659,6 +659,9 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 			                   "scene-materialization", FormatTexture2DInputError(Validation.error()),
 			                   Descriptor.StableIdentity);
 		}
+		Texture->Filter = Descriptor.Filter;
+		Texture->AddressX = Descriptor.AddressX;
+		Texture->AddressY = Descriptor.AddressY;
 		Texture->SetSource(Output.Texture.SourceData);
 		Texture->SetBuildSettings(Settings.Usage, ResolveTexture2DSRGB(Settings),
 		                          Settings.MaxResolution, Settings.CompressionQuality,
@@ -826,7 +829,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 				auto *Texture = FindOutput(Sample->ResourceIdentity);
 				require(Texture && Cast<DTexture2D>(Texture->Candidate));
 				Value = FMaterialParameterValue::MakeTexture(
-				    Cast<DTexture2D>(Texture->Candidate), Sample->Sampler,
+				    Cast<DTexture2D>(Texture->Candidate), ESamplerSourceMode::FromTextureAsset,
 				    Definition->Value.GetTexture().TextureFallback);
 			}
 			else

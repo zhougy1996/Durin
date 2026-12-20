@@ -246,43 +246,12 @@ namespace Durin
 	DENUM()
 	enum class EMaterialTextureDimension : uint8 { Texture2D, TextureCube };
 
-	// Bounded sampling state belongs to texture values and instance overrides.
 	DENUM()
-	enum class EMaterialSamplerMinFilter : uint8
+	enum class ESamplerSourceMode : uint8
 	{
-		Nearest,
-		Linear,
-		NearestMipmapNearest,
-		LinearMipmapNearest,
-		NearestMipmapLinear,
-		LinearMipmapLinear,
-	};
-	DENUM()
-	enum class EMaterialSamplerMagFilter : uint8 { Nearest, Linear };
-	DENUM()
-	enum class EMaterialSamplerAddressMode : uint8
-	{
-		Repeat,
-		MirroredRepeat,
-		ClampToEdge,
-	};
-
-	DSTRUCT()
-	struct FMaterialSamplerState
-	{
-		GENERATED_BODY()
-		DPROPERTY()
-		EMaterialSamplerMinFilter MinFilter = EMaterialSamplerMinFilter::LinearMipmapLinear;
-		DPROPERTY()
-		EMaterialSamplerMagFilter MagFilter = EMaterialSamplerMagFilter::Linear;
-		DPROPERTY()
-		EMaterialSamplerAddressMode AddressU = EMaterialSamplerAddressMode::Repeat;
-		DPROPERTY()
-		EMaterialSamplerAddressMode AddressV = EMaterialSamplerAddressMode::Repeat;
-		DPROPERTY()
-		EMaterialSamplerAddressMode AddressW = EMaterialSamplerAddressMode::Repeat;
-
-		auto operator==(const FMaterialSamplerState&) const -> bool = default;
+		FromTextureAsset,
+		SharedWrap,
+		SharedClamp
 	};
 
 	DENUM()
@@ -293,9 +262,9 @@ namespace Durin
 		FlatRGNormal,
 	};
 
-	ENGINE_API auto IsValidMaterialSampling(FMaterialSamplerState State, EMaterialTextureFallback Fallback) -> bool;
+	ENGINE_API auto IsValidMaterialSampling(ESamplerSourceMode State, EMaterialTextureFallback Fallback) -> bool;
 
-	// A texture override owns its complete sampling policy.
+	// Asset filtering and addressing stay on the texture resource.
 	DSTRUCT()
 	struct FMaterialTextureValue
 	{
@@ -305,7 +274,7 @@ namespace Durin
 		TObjectPtr<DTexture> Texture;
 
 		DPROPERTY()
-		FMaterialSamplerState SamplerState;
+		ESamplerSourceMode SamplerSource = ESamplerSourceMode::FromTextureAsset;
 
 		DPROPERTY()
 		EMaterialTextureFallback TextureFallback = EMaterialTextureFallback::White;
@@ -320,7 +289,7 @@ namespace Durin
 
 		auto operator==(const FMaterialTextureValue& Other) const -> bool
 		{
-			return Texture.Get() == Other.Texture.Get() && SamplerState == Other.SamplerState
+			return Texture.Get() == Other.Texture.Get() && SamplerSource == Other.SamplerSource
 				&& TextureFallback == Other.TextureFallback && Dimension == Other.Dimension
 				&& TextureReference == Other.TextureReference;
 		}
@@ -360,9 +329,9 @@ namespace Durin
 		ENGINE_API static auto MakeVector2(const FVector2& Value) -> FMaterialParameterValue;
 		ENGINE_API static auto MakeVector(const FVector3& Value) -> FMaterialParameterValue;
 		ENGINE_API static auto MakeVector4(const FVector4& Value) -> FMaterialParameterValue;
-		ENGINE_API static auto MakeTexture(DTexture* Value, FMaterialSamplerState Sampler = {},
+		ENGINE_API static auto MakeTexture(DTexture* Value, ESamplerSourceMode Sampler = {},
 			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White) -> FMaterialParameterValue;
-		ENGINE_API static auto MakeTextureCube(DTextureCube* Value, FMaterialSamplerState Sampler = {},
+		ENGINE_API static auto MakeTextureCube(DTextureCube* Value, ESamplerSourceMode Sampler = {},
 			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White) -> FMaterialParameterValue;
 		auto operator==(const FMaterialParameterValue&) const -> bool = default;
 	private:

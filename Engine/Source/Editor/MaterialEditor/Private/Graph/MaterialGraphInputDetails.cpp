@@ -93,15 +93,8 @@ namespace Durin::MaterialEditor
 				break;
 			case Kind::Texture:
 			{
-				const char* Addresses = "Repeat\0Mirrored Repeat\0Clamp To Edge\0";
 				bChanged |= DrawFunctionPortChoice("Fallback", Default.TextureFallback,
 					Port.Type == Type::TextureCube ? "White\0Black\0" : "White\0Black\0Flat RG Normal\0");
-				bChanged |= DrawFunctionPortChoice("Min Filter", Default.Sampler.MinFilter,
-					"Nearest\0Linear\0Nearest Mipmap Nearest\0Linear Mipmap Nearest\0Nearest Mipmap Linear\0Linear Mipmap Linear\0");
-				bChanged |= DrawFunctionPortChoice("Mag Filter", Default.Sampler.MagFilter, "Nearest\0Linear\0");
-				bChanged |= DrawFunctionPortChoice("Address U", Default.Sampler.AddressU, Addresses);
-				bChanged |= DrawFunctionPortChoice("Address V", Default.Sampler.AddressV, Addresses);
-				bChanged |= DrawFunctionPortChoice("Address W", Default.Sampler.AddressW, Addresses);
 				break;
 			}
 			case Kind::MaterialAttributes:
@@ -637,11 +630,7 @@ namespace Durin::MaterialEditor
 						Changed = Result.has_value();
 					};
 					Combo("Missing texture", Parameter.Value.GetTexture().TextureFallback, Parameter.Value.GetTexture().Dimension == EMaterialTextureDimension::TextureCube ? "White\0Black\0" : "White\0Black\0Flat normal\0");
-					Combo("Min filter", Parameter.Value.GetTexture().SamplerState.MinFilter, "Nearest\0Linear\0Nearest mip nearest\0Linear mip nearest\0Nearest mip linear\0Linear mip linear\0");
-					Combo("Mag filter", Parameter.Value.GetTexture().SamplerState.MagFilter, "Nearest\0Linear\0");
-					Combo("Address U", Parameter.Value.GetTexture().SamplerState.AddressU, "Repeat\0Mirrored repeat\0Clamp\0");
-					Combo("Address V", Parameter.Value.GetTexture().SamplerState.AddressV, "Repeat\0Mirrored repeat\0Clamp\0");
-					Combo("Address W", Parameter.Value.GetTexture().SamplerState.AddressW, "Repeat\0Mirrored repeat\0Clamp\0");
+					Combo("Sampler Source", Parameter.Value.GetTexture().SamplerSource, "Texture Asset\0Shared Wrap\0Shared Clamp\0");
 					MonaImGui::PropertyEdit::EndGroup();
 				}
 			}

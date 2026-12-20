@@ -360,6 +360,51 @@ TEST(FSceneImportTests, SharedImageUsageAndDisabledTexturesProduceExplicitProduc
 	EXPECT_TRUE(std::ranges::any_of(Fallback.Diagnostics, [](const auto& Diagnostic) { return Diagnostic.Severity == EImportDiagnosticSeverity::Warning; }));
 }
 
+TEST(FSceneImportTests, SameImageAndUsageKeepDistinctSamplerVariantsAcrossReload)
+{
+	using namespace Durin;
+	const auto Fixture = InitializeFixture("SamplerVariants", "StaticModelMaterials/SharedImageUsage.gltf");
+	for (const auto File : {"Triangle.bin", "Red.png"})
+		std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials" / File,
+			std::filesystem::path(Fixture.Source).parent_path() / File);
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Position = Source.find(R"("pbrMetallicRoughness":)");
+	ASSERT_NE(Position, std::string::npos);
+	// Occlusion and metallic/roughness both use the same unmodified data mask.
+	Source.insert(Position, R"("occlusionTexture":{"index":0},)");
+	std::ofstream(Fixture.Source, std::ios::trunc) << Source;
+	const auto Result = RunScene(Fixture);
+	ASSERT_TRUE(Result) << Result.Message;
+	for (const std::string_view Class : {"Durin::DStaticMesh", "Durin::DMaterial", "Durin::DTexture2D"})
+		for (const auto& Output : Result.Outputs)
+			if (Output.AssetClassName == Class && FindResidentPackage(Output.AssetPath))
+				ASSERT_TRUE(UnloadPackage(Output.AssetPath));
+	CollectGarbage(EObjectFlags::Standalone);
+	int Variants = 0;
+	for (const auto& Output : Result.Outputs)
+	{
+		if (Output.Role != "Texture2D.AmbientOcclusion" && Output.Role != "Texture2D.MetallicRoughness") continue;
+		auto* Asset = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), EObjectLoadFlags::NoWarn);
+		ASSERT_TRUE(Asset);
+		const bool Point = Output.Role == "Texture2D.AmbientOcclusion";
+		EXPECT_EQ(Asset->Filter, Point ? ETextureFilter::Nearest : ETextureFilter::Trilinear);
+		EXPECT_EQ(Asset->AddressX, Point ? ETextureAddress::Clamp : ETextureAddress::Wrap);
+		EXPECT_EQ(Asset->AddressY, Point ? ETextureAddress::Mirror : ETextureAddress::Wrap);
+		++Variants;
+	}
+	EXPECT_EQ(Variants, 2);
+
+	const auto Filter = Source.find(R"("magFilter": 9728)");
+	ASSERT_NE(Filter, std::string::npos);
+	Source.replace(Filter, sizeof(R"("magFilter": 9728)") - 1, R"("magFilter": 9729)");
+	std::ofstream(Fixture.Source, std::ios::trunc) << Source;
+	const auto Unsupported = ImportSceneForTest(Fixture.Source, MakeAssetPath("/SceneImportTests/MixedFilters"));
+	EXPECT_FALSE(Unsupported);
+	EXPECT_NE(Unsupported.Message.find("Independent minification"), std::string::npos) << Unsupported.Message;
+}
+
 TEST(FSceneImportTests, ExistingMaterialMappingPublishesOnlyMeshAndPreservesMappedAsset)
 {
 	using namespace Durin;
@@ -1129,10 +1174,12 @@ TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePubli
 		return Definition && Instance->ResolveParameterValueByInfo(Definition->GetParameterInfo(), Parameter);
 	};
 	ASSERT_TRUE(Resolve("BaseColorTexture"));
-	EXPECT_EQ(Parameter.Value.GetTexture().SamplerState.MinFilter, EMaterialSamplerMinFilter::Nearest);
-	EXPECT_EQ(Parameter.Value.GetTexture().SamplerState.MagFilter, EMaterialSamplerMagFilter::Nearest);
-	EXPECT_EQ(Parameter.Value.GetTexture().SamplerState.AddressU, EMaterialSamplerAddressMode::ClampToEdge);
-	EXPECT_EQ(Parameter.Value.GetTexture().SamplerState.AddressV, EMaterialSamplerAddressMode::MirroredRepeat);
+	EXPECT_EQ(Parameter.Value.GetTexture().SamplerSource, ESamplerSourceMode::FromTextureAsset);
+	auto* Texture = Cast<DTexture2D>(Parameter.Value.GetTexture().Texture.Get());
+	ASSERT_TRUE(Texture);
+	EXPECT_EQ(Texture->Filter, ETextureFilter::NearestNoMip);
+	EXPECT_EQ(Texture->AddressX, ETextureAddress::Clamp);
+	EXPECT_EQ(Texture->AddressY, ETextureAddress::Mirror);
 	ASSERT_TRUE(Resolve("BaseColorUVChannel"));
 	EXPECT_EQ(Parameter.Value.GetScalar(), 1);
 	ASSERT_TRUE(Resolve("BaseColorUVScale"));

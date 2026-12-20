@@ -39,6 +39,9 @@ namespace Durin::AssetForge::Builtins
 		bool bCombinedMesh = true;
 		std::vector<std::string> Dependencies;
 		ETextureUsage TextureUsage = ETextureUsage::Color;
+		ETextureFilter Filter = ETextureFilter::Default;
+		ETextureAddress AddressX = ETextureAddress::Wrap;
+		ETextureAddress AddressY = ETextureAddress::Wrap;
 		ESceneTextureDerivation TextureDerivation = ESceneTextureDerivation::None;
 		float TextureDerivationScale = 1.0f;
 		FVector3f TextureDerivationColorScale{1.0f};

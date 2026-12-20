@@ -182,7 +182,6 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	ASSERT_EQ(Plain.Graph.Expressions.size(), 1u);
 	EXPECT_EQ(Plain.Owners.size(), 1u);
 	Roles[0].Sample->ResourceIdentity = "second";
-	Roles[0].Sample->Sampler.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
 	const auto Renamed = MakeImportedSurfaceRecipe(Roles);
 	EXPECT_TRUE(Plain.Graph.MatchesGraph(Renamed.Graph));
 	Roles[0].Value = {.2f, .3f, .4f};

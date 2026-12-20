@@ -14,7 +14,6 @@ namespace Durin::AssetForge::Builtins
 	{
 		std::string ResourceIdentity;
 		ETextureUsage Usage = ETextureUsage::Color;
-		FMaterialSamplerState Sampler;
 		FMaterialProgramLiteral UVChannel;
 		FMaterialProgramLiteral UVScale{1, 1};
 		FMaterialProgramLiteral UVOffset;

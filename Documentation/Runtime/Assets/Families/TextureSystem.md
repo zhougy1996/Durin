@@ -409,12 +409,24 @@ textures still require published density data.
 
 Nearest selects point filtering at the nearest mip. Bilinear uses linear
 texel filtering at the nearest mip. Trilinear and Default use linear
-filtering across mips. Texture2D supports wrap, mirror and clamp on X and
-Y and wraps Z. The resource snapshots these settings at construction.
+filtering across mips. NearestNoMip and LinearNoMip restrict sampling to
+mip zero. NearestMipmapLinear blends point samples across mips.
+Texture2D supports wrap, mirror and clamp on X and
+Y and wraps Z. Cube assets clamp all three axes. The resource snapshots
+these settings at construction.
+glTF import distinguishes image variants by usage, derivation, filter and
+both wrap axes. Matching roles share a texture. The default trilinear
+repeat variant keeps its original identity. Independent minification and
+magnification filters produce an import error. The imported material
+selects FromTextureAsset so these settings survive package reload and Cook.
+
 During a rebuild the previous resource retains its sampler until replacement.
 Successful 2D and cube resource publication triggers the normal
 [material Uniform update](../../Rendering/Materials/MaterialSystem.md).
 A failed or canceled build leaves the last published inputs intact.
+A retry publishes through the same resource update. Explicit release ends
+sampling until a replacement is published or the material is rebound.
+The stable reference alone cannot keep the released allocation available.
 
 Authored compilation and cooked decoding use the same resource path.
 Rebuilds keep an existing allocation visible. A successful first upload

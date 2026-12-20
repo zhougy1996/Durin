@@ -12,7 +12,6 @@ namespace Durin
 		std::shared_ptr<const FMaterialRenderLayout> Layout;
 		FByteBuffer UniformPayload;
 		std::vector<FMaterialRenderTexture> Resources;
-		std::vector<FMaterialSamplerState> Samplers;
 		std::vector<EMaterialTextureFallback> TextureFallbacks;
 		uint64 RecordId = 0;
 		uint64 ContentHash = 0;
@@ -45,7 +44,6 @@ namespace Durin
 		std::shared_ptr<const FMaterialRenderLayout> InLayout,
 		FByteBuffer InUniformPayload,
 		std::vector<FMaterialRenderTexture> InResources,
-		std::vector<FMaterialSamplerState> InSamplers,
 		std::vector<EMaterialTextureFallback> InFallbacks)
 	{
 		static std::atomic<uint64> NextRecordId{1};
@@ -60,18 +58,10 @@ namespace Durin
 			Hash.UpdateValue(Resource.Reference.GetReference());
 			Hash.UpdateValue(Resource.Sampler.GetReference());
 		}
-		for (const auto& Sampler : InSamplers)
-		{
-			Hash.UpdateValue(Sampler.MinFilter);
-			Hash.UpdateValue(Sampler.MagFilter);
-			Hash.UpdateValue(Sampler.AddressU);
-			Hash.UpdateValue(Sampler.AddressV);
-			Hash.UpdateValue(Sampler.AddressW);
-		}
 		for (const auto Fallback : InFallbacks) Hash.UpdateValue(Fallback);
 		Storage = std::make_shared<const FStorage>(FStorage{
 			std::move(InLayout), std::move(InUniformPayload), std::move(InResources),
-			std::move(InSamplers), std::move(InFallbacks), Id, Hash.Finalize().HashValue});
+			std::move(InFallbacks), Id, Hash.Finalize().HashValue});
 	}
 
 	auto FMaterialRenderRepresentation::TryCreate(FMaterialRenderLayout Layout, FMaterialRenderRepresentationInput Input,
@@ -104,12 +94,11 @@ namespace Durin
 
 		if (Layout->Identity.Version == CompiledMaterialRenderLayoutVersion)
 		{
-			if (Input.Samplers.size() != Input.Resources.size()
-				|| Input.TextureFallbacks.size() != Input.Resources.size())
-				return SetValidationFailure(OutDiagnostic, "Material sampler and fallback counts must match texture resources.");
-			for (uint32 Index = 0; Index < Input.Resources.size(); ++Index)
-				if (!IsValidMaterialSampling(Input.Samplers[Index], Input.TextureFallbacks[Index]))
-					return SetValidationFailure(OutDiagnostic, std::format("Material sampling state or fallback is invalid. [index {}]", Index));
+			if (Input.TextureFallbacks.size() != Input.Resources.size())
+				return SetValidationFailure(OutDiagnostic, "Material fallback count must match texture resources.");
+			for (const auto Fallback : Input.TextureFallbacks)
+				if (Fallback > EMaterialTextureFallback::FlatRGNormal)
+					return SetValidationFailure(OutDiagnostic, "Invalid material texture fallback.");
 		}
 		std::vector<bool> Covered(Input.UniformPayload.size(), false);
 		for (uint32 FieldIndex = 0; FieldIndex < Layout->Fields.size(); ++FieldIndex)
@@ -157,7 +146,6 @@ namespace Durin
 			std::move(Layout),
 			std::move(Input.UniformPayload),
 			std::move(Input.Resources),
-			std::move(Input.Samplers),
 			std::move(Input.TextureFallbacks));
 		return true;
 	}
@@ -180,8 +168,6 @@ namespace Durin
 		return Storage->Resources;
 	}
 
-	auto FMaterialRenderRepresentation::GetSamplers() const -> std::span<const FMaterialSamplerState>
-	{ return Storage->Samplers; }
 	auto FMaterialRenderRepresentation::GetTextureFallbacks() const -> std::span<const EMaterialTextureFallback>
 	{ return Storage->TextureFallbacks; }
 	auto FMaterialRenderRepresentation::GetRecordId() const -> uint64
@@ -199,7 +185,6 @@ namespace Durin
 		Input.Resources.assign(
 			Source.GetResources().begin(),
 			Source.GetResources().end());
-		Input.Samplers.assign(Source.GetSamplers().begin(), Source.GetSamplers().end());
 		Input.TextureFallbacks.assign(Source.GetTextureFallbacks().begin(), Source.GetTextureFallbacks().end());
 	}
 
@@ -216,7 +201,6 @@ namespace Durin
 		if (bInvalid) return;
 		Input.UniformPayload.resize(Layout->UniformPayloadSize, std::byte{0});
 		Input.Resources.resize(Layout->ResourceFieldCount);
-		Input.Samplers.resize(Layout->ResourceFieldCount);
 		Input.TextureFallbacks.resize(Layout->ResourceFieldCount, EMaterialTextureFallback::White);
 	}
 
@@ -235,7 +219,8 @@ namespace Durin
 		if (Value.GetType() == EMaterialParameterType::Texture)
 		{
 			const auto& Texture = Value.GetTexture();
-			if (Field.Storage != EMaterialRenderFieldStorage::Resource
+			if (!IsValidMaterialSampling(Texture.SamplerSource, Texture.TextureFallback)
+				|| Field.Storage != EMaterialRenderFieldStorage::Resource
 				|| Field.Type != (Texture.Dimension == EMaterialTextureDimension::TextureCube ? EMaterialRenderValueType::TextureCube : EMaterialRenderValueType::Texture2D)
 				|| Field.CompactIndex >= Input.Resources.size()) return RejectField(Id);
 			auto& Binding = Input.Resources[Field.CompactIndex];
@@ -244,9 +229,16 @@ namespace Durin
 			{
 				CheckRenderingThread();
 				if (const auto* Resource = Asset->GetResource())
-					Binding = {Asset->GetTextureReferenceRHI(), Resource->GetSamplerStateRHI()};
+				{
+					Binding.Reference = Asset->GetTextureReferenceRHI();
+					if (Texture.SamplerSource == ESamplerSourceMode::FromTextureAsset)
+						Binding.Sampler = Resource->GetSamplerStateRHI();
+				}
 			}
-			Input.Samplers[Field.CompactIndex] = Texture.SamplerState;
+			// An external reference has no asset sampler. Its implicit source is shared wrap.
+			if (Binding.Reference && !Binding.Sampler)
+				Binding.Sampler = FTextureResource::GetOrCreateSamplerState(Texture.SamplerSource == ESamplerSourceMode::SharedClamp
+					? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
 			Input.TextureFallbacks[Field.CompactIndex] = Texture.TextureFallback;
 			return true;
 		}
@@ -346,31 +338,6 @@ namespace Durin
 		WriteFloat(Input.UniformPayload, Field->Offset + 4, static_cast<float>(Value.y));
 		WriteFloat(Input.UniformPayload, Field->Offset + 8, static_cast<float>(Value.z));
 		WriteFloat(Input.UniformPayload, Field->Offset + 12, static_cast<float>(Value.w));
-		return true;
-	}
-
-	auto FMaterialRenderRepresentationBuilder::SetTexture(
-		const FMaterialFieldKey& ParameterId,
-		const FRHITextureReferenceRef& Value,
-		FMaterialSamplerState Sampler,
-		EMaterialTextureFallback Fallback
-	) -> bool
-	{
-		const FMaterialRenderField* Field = FindField(ParameterId);
-		if (Field == nullptr) return false;
-		if (Field->Storage != EMaterialRenderFieldStorage::Resource
-			|| (Field->Type != EMaterialRenderValueType::Texture2D && Field->Type != EMaterialRenderValueType::TextureCube)
-			|| Field->CompactIndex >= Input.Resources.size())
-		{
-			return RejectField(ParameterId);
-		}
-		Input.Resources[Field->CompactIndex] = {Value, {}};
-		if (Layout->Identity.Version == CompiledMaterialRenderLayoutVersion)
-		{
-			if (!IsValidMaterialSampling(Sampler, Fallback) || (Field->Type == EMaterialRenderValueType::TextureCube && Fallback == EMaterialTextureFallback::FlatRGNormal)) return RejectField(ParameterId);
-			Input.Samplers[Field->CompactIndex] = Sampler;
-			Input.TextureFallbacks[Field->CompactIndex] = Fallback;
-		}
 		return true;
 	}
 

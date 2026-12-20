@@ -8,39 +8,6 @@
 
 namespace Durin::RendererPrivate
 {
-	inline auto ToRHIAddress(EMaterialSamplerAddressMode Address)
-		-> ESamplerAddressMode
-	{
-		switch (Address)
-		{
-		case EMaterialSamplerAddressMode::MirroredRepeat:
-			return ESamplerAddressMode::MirroredRepeat;
-		case EMaterialSamplerAddressMode::ClampToEdge:
-			return ESamplerAddressMode::ClampToEdge;
-		case EMaterialSamplerAddressMode::Repeat:
-		default:
-			return ESamplerAddressMode::Repeat;
-		}
-	}
-
-	inline auto MakeMaterialSamplerDesc(const FMaterialSamplerState& State)
-		-> FRHISamplerDesc
-	{
-		FRHISamplerDesc Result;
-		const uint8 Min = static_cast<uint8>(State.MinFilter);
-		Result.MinFilter = (Min & 1u) != 0
-			? ESamplerFilter::Linear : ESamplerFilter::Nearest;
-		Result.MagFilter = State.MagFilter == EMaterialSamplerMagFilter::Linear
-			? ESamplerFilter::Linear : ESamplerFilter::Nearest;
-		Result.MipmapMode = Min >= 4
-			? ESamplerMipmapMode::Linear : ESamplerMipmapMode::Nearest;
-		Result.MaxLod = Min < 2 ? 0.0f : 1000.0f;
-		Result.AddressU = ToRHIAddress(State.AddressU);
-		Result.AddressV = ToRHIAddress(State.AddressV);
-		Result.AddressW = ToRHIAddress(State.AddressW);
-		return Result;
-	}
-
 	inline auto MakeShadowRasterizerState(const FRasterizerStateInitializerRHI& Source)
 		-> FRasterizerStateInitializerRHI
 	{

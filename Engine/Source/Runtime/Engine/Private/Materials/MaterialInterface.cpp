@@ -864,7 +864,10 @@ namespace Durin
 			return;
 		}
 		const bool ProgramChanged = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain);
-		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState) || (ChangedParameters.empty() && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)))
+		// A full value refresh can follow texture invalidation before the next draw.
+		// Reinstalling the same program then mistakes an empty cache for a new layout.
+		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState)
+			|| !Resource || !Resource->ShaderMap)
 			Proxy.SetMaterial_GameThread(Resource);
 		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters))
 			Proxy.UpdateUniformExpressions_GameThread(*this, Resource ? Resource->ShaderMap.get() : nullptr,

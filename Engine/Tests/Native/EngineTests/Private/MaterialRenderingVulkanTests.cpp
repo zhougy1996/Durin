@@ -330,7 +330,7 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 						Texture.TextureReference = CubeReference.GetTextureReferenceRHI();
 					}
 					else Texture.TextureReference = Reference.GetTextureReferenceRHI();
-					Texture.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
+					Texture.SamplerSource = ESamplerSourceMode::SharedClamp;
 					MaterialProxy->UpdateParameter_RenderThread(TextureIndex, Texture);
 				});
 				FlushRenderingCommands();
@@ -2517,6 +2517,198 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 	FlushRenderingCommands();
 }
 
+TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDraws)
+{
+	using namespace Durin;
+	using namespace Durin::Tests;
+	using namespace RendererPrivate;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	auto& Renderer = Rendering->GetRenderer();
+	// U=.49 selects the last red texel with point filtering and blends in blue
+	// with linear filtering. All six faces use the same mip-zero footprint.
+	FByteBuffer Pixels(8 * 8 * 4);
+	for (uint32 I = 0; I < 64; ++I)
+	{
+		Pixels[I * 4 + (I % 8 < 4 ? 0 : 2)] = std::byte{255};
+		Pixels[I * 4 + 3] = std::byte{255};
+	}
+	auto ImageData = Image::FImage::TryCreate({.Width = 8, .Height = 8,
+		.Format = Image::ERawImageFormat::RGBA8}, std::move(Pixels));
+	ASSERT_TRUE(ImageData);
+	for (bool Cube : {false, true})
+	{
+		SCOPED_TRACE(Cube ? "Cube" : "2D");
+		TStrongObjectPtr<DTexture> Asset(Cube ? static_cast<DTexture*>(NewObject<DTextureCube>()) : NewObject<DTexture2D>());
+		auto SetFilter = [&](ETextureFilter Filter) {
+			if (Cube) Cast<DTextureCube>(Asset.Get())->Filter = Filter;
+			else Cast<DTexture2D>(Asset.Get())->Filter = Filter;
+		};
+		SetFilter(ETextureFilter::Nearest);
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		TStrongObjectPtr<DMaterialExpressionTextureParameter> Sample(Cube
+			? static_cast<DMaterialExpressionTextureParameter*>(NewObject<DMaterialExpressionTextureSampleParameterCube>())
+			: NewObject<DMaterialExpressionTextureSampleParameter2D>());
+		Sample->Id = FGuid::NewGuid();
+		Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Bands"};
+		Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Asset.Get()).GetTexture();
+		if (Cube) Cast<DMaterialExpressionTextureSampleParameterCube>(Sample.Get())->Direction.SetConstant({1, 0, .02f});
+		else Cast<DMaterialExpressionTextureSampleParameter2D>(Sample.Get())->UV.SetConstant({.49f, .5f});
+		FMaterialStaticProperties Properties;
+		Properties.ShadingModel = EMaterialShadingModel::Unlit;
+		Properties.bTwoSided = true;
+		ASSERT_TRUE(Material->SetStaticProperties(Properties));
+		FMaterialRootInputs Outputs;
+		Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Sample.Get(), 1};
+		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Sample.Get()}, Outputs));
+		ASSERT_TRUE(RequestMaterialRecompile(*Material));
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		const auto Program = Material->GetGameThreadShaderMap();
+		ASSERT_TRUE(Program);
+
+		FTextureSource Source;
+		if (Cube)
+		{
+			const auto Face = ImageData->GetView();
+			ASSERT_TRUE(Source.InitCube(std::array{Face, Face, Face, Face, Face, Face}, 4));
+		}
+		else ASSERT_TRUE(Source.Init2D(ImageData->GetView(), 4));
+		Asset->SetSource(std::move(Source));
+		Asset->BeginCachePlatformData();
+		ASSERT_TRUE(Asset->GetResource() && Asset->GetResource()->IsProxy());
+		const auto Reference = Asset->GetTextureReferenceRHI();
+		ASSERT_TRUE(Reference);
+		auto Mesh = MakeRenderData();
+		FReleaseMesh ReleaseMesh{*Mesh};
+		Mesh->LODResources[0].Sections.resize(1);
+		Mesh->RecalculateBounds();
+		EnqueueRenderCommand("InitSamplerMesh", [&](FRHICommandListImmediate& Commands) {
+			ASSERT_TRUE(Mesh->InitResources(Commands));
+		});
+		FSceneTestOwner Scene;
+		const auto Proxy = Material->GetRenderProxy();
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(8010),
+			std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{Proxy}), FMatrix(1.0));
+		FSceneViewInitOptions View;
+		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 96;
+		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
+		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		const auto Desc = FRHITextureCreateDesc::Create2D("SamplerOrder", 96, 96, EPixelFormat::SRGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
+		TRefCountPtr<FRHIUniformBuffer> Initial;
+		int32 Slot = INDEX_NONE;
+		uint64 Revision = 0;
+		FTextureRHIRef Prior;
+		using FChannels = std::array<bool, 3>;
+		FChannels PriorChannels{};
+		constexpr FChannels Checker{true, true, true}, Red{true, false, false}, Blend{true, false, true};
+		const auto Draw = [&](FRHISamplerDesc Expected, FChannels Channels, bool LayoutChanged = false) {
+			// Keep the previous output unread until the next draw has been recorded.
+			const auto* Resource = Asset->GetResource();
+			ASSERT_TRUE(Resource);
+			const auto Inspect = [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
+				const auto* Storage = Scene->FindCachedMeshDrawCommands();
+				ASSERT_TRUE(Storage);
+				ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
+				const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
+				const auto Info = Storage->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward).Source;
+				const auto* Command = Storage->GetCommand(Info);
+				ASSERT_TRUE(Command);
+				const auto& Cache = Proxy->GetUniformExpressionCache();
+				ASSERT_TRUE(Cache.UniformBuffer);
+				auto* Uniform = Cache.UniformBuffer->GetRHI();
+				ASSERT_TRUE(Uniform);
+				EXPECT_TRUE(std::ranges::any_of(Command->FragmentBindings.Parameters, [&](const auto& Parameter) {
+					return Parameter.Resource == Uniform && Parameter.ResourceIndex != INDEX_NONE_U32;
+				}));
+				const auto& Table = Uniform->GetResourceTable();
+				ASSERT_EQ(Table.size(), 2u);
+				EXPECT_EQ(Table[0].GetReference(), Reference.GetReference());
+				EXPECT_EQ(Table[1].GetReference(), FTextureResource::GetOrCreateSamplerState(Expected));
+				EXPECT_EQ(Reference->GetReferencedTexture_RenderThread(), Resource->GetTextureRHI_RenderThread().GetReference());
+				if (!Initial)
+				{
+					Initial = Uniform;
+					Slot = Info.CommandIndex;
+					Revision = Owner->GetStaticMeshCommandRevision();
+				}
+				if (LayoutChanged)
+				{
+					EXPECT_NE(Initial.GetReference(), Uniform);
+					EXPECT_GT(Owner->GetStaticMeshCommandRevision(), Revision);
+				}
+				else
+				{
+					EXPECT_EQ(Initial.GetReference(), Uniform);
+					EXPECT_EQ(Info.CommandIndex, Slot);
+					EXPECT_EQ(Owner->GetStaticMeshCommandRevision(), Revision);
+				}
+				auto Check = [&](FRHITexture* Output, FChannels Lit) {
+					FByteBuffer Data;
+					ReadGeometryTexture(Commands, Output, Data);
+					ASSERT_EQ(Data.size(), 96u * 96u * 4u);
+					for (uint32 C = 0; C < 3; ++C)
+					{
+						const auto Value = std::to_integer<int>(Data[4 * (48 * 96 + 48) + C]);
+						if (Lit[C]) { EXPECT_GT(Value, 100) << C; }
+						else { EXPECT_LT(Value, 20) << C; }
+					}
+				};
+				if (Prior) Check(Prior.GetReference(), PriorChannels);
+				if (LayoutChanged) Check(Target, Channels);
+				else { Prior = Target; PriorChannels = Channels; }
+			};
+			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Desc, {}, Inspect), ERenderViewResult::Success);
+		};
+		const auto Linear = Cube ? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat();
+		const auto Point = Cube ? FRHISamplerDesc::PointClamp() : FRHISamplerDesc::PointRepeat();
+		ASSERT_NO_FATAL_FAILURE(Draw(Linear, Checker));
+		ASSERT_TRUE(Asset->FinishCachePlatformData());
+		ASSERT_FALSE(Asset->GetResource()->IsProxy());
+		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red));
+		SetFilter(ETextureFilter::Trilinear);
+		Asset->UpdateResource();
+		ASSERT_NO_FATAL_FAILURE(Draw(Linear, Blend));
+		ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = "Bands"},
+			FMaterialParameterValue::MakeTexture(Asset.Get(), ESamplerSourceMode::SharedClamp)));
+		SetFilter(ETextureFilter::Nearest);
+		Asset->UpdateResource();
+		ASSERT_NO_FATAL_FAILURE(Draw(FRHISamplerDesc::LinearClamp(), Blend));
+		Asset->ReleaseResource();
+		FlushRenderingCommands();
+		ASSERT_FALSE(Asset->GetResource());
+		// Explicit release ends sampling until a replacement has been published.
+		Asset->UpdateResource();
+		ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = "Bands"}, FMaterialParameterValue::MakeTexture(Asset.Get())));
+		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red));
+		EXPECT_EQ(Material->GetGameThreadShaderMap(), Program);
+
+		auto* Gain = NewObject<DMaterialExpressionScalarParameter>(Material.Get());
+		Gain->Id = FGuid::NewGuid();
+		Gain->Metadata = {.Id = FGuid::NewGuid(), .Name = "Gain"};
+		Gain->DefaultValue = 1.f;
+		auto* Product = NewObject<DMaterialExpressionMultiply>(Material.Get());
+		Product->Id = FGuid::NewGuid();
+		Product->A = {Sample.Get(), 1};
+		Product->B = {Gain};
+		Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Product};
+		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{Sample.Get(), Gain, Product}, Outputs));
+		ASSERT_TRUE(RequestMaterialRecompile(*Material));
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		ASSERT_TRUE(Material->GetGameThreadShaderMap());
+		ASSERT_NE(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Identity,
+			Program->GetUniformExpressionSet().Layout.Identity);
+		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red, true));
+		Scene.Reset();
+		FlushRenderingCommands();
+	}
+	CollectGarbage(EObjectFlags::Standalone);
+	FlushRenderingCommands();
+}
+
 TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAndFallbacks)
 {
 	using namespace Durin;
@@ -2552,6 +2744,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 				}
 			}
 			ASSERT_TRUE(Platform->IsValid());
+			Cubes[Variant]->Filter = ETextureFilter::Nearest;
 			Cubes[Variant]->SetPlatformData(std::move(Platform));
 			Cubes[Variant]->UpdateResource();
 		}
@@ -2561,8 +2754,6 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> Sample(NewObject<DMaterialExpressionTextureSampleParameterCube>());
 		Sample->Id = FGuid::NewGuid(); Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Cube"};
 		Sample->DefaultValue = FMaterialParameterValue::MakeTextureCube(Cubes[0].Get()).GetTexture();
-		Sample->DefaultValue.SamplerState.MinFilter = EMaterialSamplerMinFilter::NearestMipmapNearest;
-		Sample->DefaultValue.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
 		Sample->ReadMode = EMaterialTextureReadMode::Level;
 		TStrongObjectPtr<DMaterialExpressionVector4Parameter> Direction(NewObject<DMaterialExpressionVector4Parameter>());
 		Direction->Id = FGuid::NewGuid(); Direction->Metadata = {.Id = FGuid::NewGuid(), .Name = "Direction"}; Direction->DefaultValue = Directions[0];
@@ -2744,8 +2935,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().Representation.GetResources().front().Sampler,
 				CubeProxy->GetSamplerStateRHI());
 			ASSERT_GE(Held->GetResourceTable().size(), 2u);
-			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(),
-				FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::PointRepeat()));
+			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(), CubeProxy->GetSamplerStateRHI());
 			EXPECT_EQ(CubeProxy->GetSamplerStateRHI(), CubeProxy->GetProxiedResource()->GetSamplerStateRHI());
 			EXPECT_EQ(CubeProxy->GetSamplerStateRHI(), FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::LinearClamp()));
 			EXPECT_EQ(Held->GetResourceTable().front().GetReference(), LoadingHandle.GetReference());
@@ -2761,6 +2951,8 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			auto Desc = FRHISamplerDesc::LinearClamp();
 			Desc.MipmapMode = ESamplerMipmapMode::Nearest;
 			EXPECT_EQ(Real->GetSamplerStateRHI(), FTextureResource::GetOrCreateSamplerState(Desc));
+			ASSERT_TRUE(Held);
+			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(), Real->GetSamplerStateRHI());
 			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().Representation.GetResources().front().Sampler,
 				Real->GetSamplerStateRHI());
 		});
@@ -2860,12 +3052,14 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 			return Platform;
 		};
 		TStrongObjectPtr<DTexture2D> Texture(NewObject<DTexture2D>());
+		Texture->Filter = ETextureFilter::Nearest;
 		Texture->SetPlatformData(MakePlatform()); Texture->UpdateResource();
 		TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>());
 		auto CubePlatform = std::make_unique<FTextureCubePlatformData>();
 		CubePlatform->PixelFormat = EPixelFormat::RGBA8_UNORM;
 		for (auto& Face : CubePlatform->Faces) Face = std::move(*MakePlatform());
 		ASSERT_TRUE(CubePlatform->IsValid());
+		Cube->Filter = ETextureFilter::Nearest;
 		Cube->SetPlatformData(std::move(CubePlatform)); Cube->UpdateResource();
 		FlushRenderingCommands();
 		for (const bool bCube : {false, true})
@@ -2880,8 +3074,6 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 			Sample->Id = FGuid::NewGuid(); Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Displacement"};
 			Sample->DefaultValue = (bCube ? FMaterialParameterValue::MakeTextureCube(Cube.Get())
 				: FMaterialParameterValue::MakeTexture(Texture.Get())).GetTexture();
-			Sample->DefaultValue.SamplerState.MinFilter = EMaterialSamplerMinFilter::NearestMipmapNearest;
-			Sample->DefaultValue.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
 			TStrongObjectPtr<DMaterialExpressionScalarParameter> Mip(NewObject<DMaterialExpressionScalarParameter>());
 			Mip->Id = FGuid::NewGuid(); Mip->Metadata = {.Id = FGuid::NewGuid(), .Name = "Mip"};
 			Sample2D->ReadMode = SampleCube->ReadMode = EMaterialTextureReadMode::Level;

@@ -1186,7 +1186,7 @@ TEST(FMaterialExpressionTests, TypedOwnersRoundTripAndDuplicateOnlyApplicableFie
 	auto* Texture = NewObject<DMaterialExpressionTextureParameter>(Working.Get(), "Texture");
 	Texture->Id = {1, 2, 3, 3};
 	Texture->Metadata = {.Id = {4, 5, 6, 3}, .Name = "Texture"};
-	Texture->DefaultValue.SamplerState.AddressV = EMaterialSamplerAddressMode::ClampToEdge;
+	Texture->DefaultValue.SamplerSource = ESamplerSourceMode::SharedClamp;
 	Texture->DefaultValue.TextureFallback = EMaterialTextureFallback::Black;
 	EXPECT_EQ(Scalar->GetClass()->FindPropertyByName("TextureUsage"), nullptr);
 	EXPECT_EQ(Vector->GetClass()->FindPropertyByName("MinimumValue"), nullptr);
@@ -1266,7 +1266,7 @@ TEST(FMaterialExpressionTests, TypedOwnersRoundTripAndDuplicateOnlyApplicableFie
 		if (auto* Value = Cast<DMaterialExpressionTextureParameter>(Child))
 		{
 			EXPECT_EQ(Value->DefaultValue.TextureFallback, EMaterialTextureFallback::Black);
-			EXPECT_EQ(Value->DefaultValue.SamplerState.AddressV, EMaterialSamplerAddressMode::ClampToEdge);
+			EXPECT_EQ(Value->DefaultValue.SamplerSource, ESamplerSourceMode::SharedClamp);
 			bFoundTexture = true;
 		}
 	}

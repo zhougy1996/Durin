@@ -278,7 +278,6 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 			ASSERT_TRUE(ExpectedBuilder.Build(Expected, Diagnostic));
 			EXPECT_TRUE(std::ranges::equal(Actual.GetUniformPayload(), Expected.GetUniformPayload()));
 			EXPECT_TRUE(std::ranges::equal(Actual.GetResources(), Expected.GetResources()));
-			EXPECT_TRUE(std::ranges::equal(Actual.GetSamplers(), Expected.GetSamplers()));
 			EXPECT_TRUE(std::ranges::equal(Actual.GetTextureFallbacks(), Expected.GetTextureFallbacks()));
 		}
 		EXPECT_EQ(GetMaterialRenderProxyCounters().IndexedParameterWriteCount - Before.IndexedParameterWriteCount, 15u);
@@ -619,8 +618,8 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 		{
 			auto Value = Definition.Value;
 			Value.GetTexture().Texture = TextureForUsage(Definition.TextureUsage, false);
-			Value.GetTexture().SamplerState.AddressU =
-				Durin::EMaterialSamplerAddressMode::ClampToEdge;
+			Value.GetTexture().SamplerSource =
+				Durin::ESamplerSourceMode::SharedClamp;
 			ASSERT_TRUE(Base->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
 		}
 		else if (Durin::AssetForge::Builtins::MaterialParameters::IsBuiltinParameter(
@@ -675,9 +674,6 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 		EXPECT_EQ(BaseBinding.UVScales[Role], Durin::FVector2f(2.0f, -3.0f));
 		EXPECT_EQ(BaseBinding.UVOffsets[Role], Durin::FVector2f(7.0f, -11.0f));
 		EXPECT_FLOAT_EQ(BaseBinding.UVRotations[Role], 0.75f);
-		EXPECT_EQ(
-			BaseBinding.Samplers[Role].AddressU,
-			Durin::EMaterialSamplerAddressMode::ClampToEdge);
 	}
 
 	ASSERT_TRUE(Instance->SetScalarParameterValue(

@@ -102,7 +102,7 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 			if constexpr (std::is_same_v<TRecord, FMaterialScalarParameterValue>) Record.Value = .75f;
 			else if constexpr (std::is_same_v<TRecord, FMaterialTextureParameterValue>)
 			{
-				Record.Value.SamplerState.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
+				Record.Value.SamplerSource = ESamplerSourceMode::SharedClamp;
 				Record.Value.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
 			}
 			else

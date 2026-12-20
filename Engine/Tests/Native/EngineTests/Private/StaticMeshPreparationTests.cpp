@@ -95,7 +95,7 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 	ASSERT_TRUE(Layout);
 	FMaterialRenderRepresentationBuilder Builder(Layout.Layout);
 	ASSERT_TRUE(Builder.SetScalar(Scalar, 1.0f));
-	ASSERT_TRUE(Builder.SetTexture(Texture, {}, {}, EMaterialTextureFallback::White));
+	ASSERT_TRUE(Builder.SetParameter(Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::White)));
 	FMaterialRenderRepresentation First;
 	FMaterialRenderValidationDiagnostic Diagnostic;
 	ASSERT_TRUE(Builder.Build(First, Diagnostic));
@@ -106,7 +106,7 @@ TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRe
 	ASSERT_TRUE(FirstIndex);
 	const auto Copy = FirstProxy;
 	EXPECT_EQ(Groups.ResolveMaterial(Copy.GetReference()), FirstIndex);
-	ASSERT_TRUE(Builder.SetTexture(Texture, {}, {}, EMaterialTextureFallback::Black));
+	ASSERT_TRUE(Builder.SetParameter(Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)));
 	FMaterialRenderRepresentation Other;
 	ASSERT_TRUE(Builder.Build(Other, Diagnostic));
 	const FMaterialUniformSortKey EqualUniformKey{Other};

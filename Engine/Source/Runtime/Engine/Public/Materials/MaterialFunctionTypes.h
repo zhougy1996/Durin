@@ -84,9 +84,6 @@ namespace Durin
 		FMaterialProgramLiteral Numeric;
 
 		DPROPERTY()
-		FMaterialSamplerState Sampler;
-
-		DPROPERTY()
 		EMaterialTextureFallback TextureFallback = EMaterialTextureFallback::White;
 
 		// This value carries attributes only; links must be disconnected.

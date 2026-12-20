@@ -240,9 +240,16 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	const auto InstanceBinding =
 		GetMaterialBinding(InstanceData);
 	EXPECT_NE(MaterialBinding.BaseColor, InstanceBinding.BaseColor);
-	EXPECT_NE(
-		MaterialBinding.Textures[0],
-		InstanceBinding.Textures[0]);
+	// The headless preview has no resident textures. Check the authored objects
+	// independently of their identical missing-resource fallbacks.
+	const auto TextureName = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName();
+	Durin::DTexture* Resolved = nullptr;
+	ASSERT_TRUE(Fixtures.Material->GetTextureParameterValue(TextureName, Resolved));
+	EXPECT_EQ(Resolved, Fixtures.ParentTexture);
+	ASSERT_TRUE(Fixtures.MaterialInstance->GetTextureParameterValue(TextureName, Resolved));
+	EXPECT_EQ(Resolved, Fixtures.OverrideTexture);
+	EXPECT_EQ(MaterialBinding.Textures[0], Fixtures.ParentTexture->GetTextureReferenceRHI());
+	EXPECT_EQ(InstanceBinding.Textures[0], Fixtures.OverrideTexture->GetTextureReferenceRHI());
 
 	ASSERT_TRUE(Fixtures.MaterialInstance->ClearParameterValueByInfo({
 		.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}));
@@ -250,6 +257,8 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	const auto ResetBinding = GetMaterialBinding(InstanceData);
 	EXPECT_EQ(ResetBinding.BaseColor, MaterialBinding.BaseColor);
 	EXPECT_EQ(ResetBinding.Textures[0], InstanceBinding.Textures[0]);
+	ASSERT_TRUE(Fixtures.MaterialInstance->GetTextureParameterValue(TextureName, Resolved));
+	EXPECT_EQ(Resolved, Fixtures.OverrideTexture);
 
 	MaterialPrimitive.reset();
 	InstancePrimitive.reset();

@@ -30,7 +30,6 @@ namespace Durin
 	{
 		FByteBuffer UniformPayload;
 		std::vector<FMaterialRenderTexture> Resources;
-		std::vector<FMaterialSamplerState> Samplers;
 		std::vector<EMaterialTextureFallback> TextureFallbacks;
 	};
 
@@ -54,7 +53,6 @@ namespace Durin
 		ENGINE_API auto GetUniformPayload() const -> FByteView;
 		ENGINE_API auto GetResources() const
 			-> std::span<const FMaterialRenderTexture>;
-		ENGINE_API auto GetSamplers() const -> std::span<const FMaterialSamplerState>;
 		ENGINE_API auto GetTextureFallbacks() const -> std::span<const EMaterialTextureFallback>;
 		ENGINE_API auto GetRecordId() const -> uint64;
 		ENGINE_API auto GetContentHash() const -> uint64;
@@ -64,7 +62,6 @@ namespace Durin
 			std::shared_ptr<const FMaterialRenderLayout> InLayout,
 			FByteBuffer InUniformPayload,
 			std::vector<FMaterialRenderTexture> InResources,
-			std::vector<FMaterialSamplerState> InSamplers,
 			std::vector<EMaterialTextureFallback> InFallbacks);
 
 		friend class FMaterialRenderRepresentationBuilder;
@@ -93,12 +90,6 @@ namespace Durin
 		// two-dimensional.
 		ENGINE_API auto SetVector4(const FMaterialFieldKey& ParameterId, const FVector4& Value) -> bool;
 		ENGINE_API auto SetVector2(const FMaterialFieldKey& ParameterId, const FVector2& Value) -> bool;
-		ENGINE_API auto SetTexture(
-			const FMaterialFieldKey& ParameterId,
-			const FRHITextureReferenceRef& Value,
-			FMaterialSamplerState Sampler = {},
-			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White
-		) -> bool;
 		ENGINE_API auto Build(
 			FMaterialRenderRepresentation& OutRepresentation,
 			FMaterialRenderValidationDiagnostic& OutDiagnostic

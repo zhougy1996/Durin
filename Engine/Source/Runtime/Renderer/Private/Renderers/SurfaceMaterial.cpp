@@ -34,7 +34,6 @@ namespace Durin::RendererPrivate
 	{
 		const auto& Representation = Cache.Representation;
 		const auto Textures = Representation.GetResources();
-		const auto Samplers = Representation.GetSamplers();
 		const auto Fallbacks = Representation.GetTextureFallbacks();
 		std::vector<FRHIResource*> Resources(Textures.size() * 2);
 		std::vector<FRHIUniformBufferResource> Members(Resources.size());
@@ -63,7 +62,7 @@ namespace Durin::RendererPrivate
 
 			const uint32 Base = Index * 2;
 			Resources[Base] = Texture;
-			Resources[Base + 1] = FTextureResource::GetOrCreateSamplerState(MakeMaterialSamplerDesc(Samplers[Index]));
+			Resources[Base + 1] = Textures[Index].Sampler ? Textures[Index].Sampler.GetReference() : GetFallbackSampler_RenderThread();
 			Members[Base] = {ERHIBindingType::Texture};
 			Members[Base + 1] = {ERHIBindingType::Sampler};
 		}
@@ -73,7 +72,7 @@ namespace Durin::RendererPrivate
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
 	{
 		check(IsInRenderingThread());
-		return FTextureResource::GetOrCreateSamplerState(MakeMaterialSamplerDesc({}));
+		return FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::LinearRepeat());
 	}
 
     auto ResolveSurfaceBinding(FMaterialShaderBindingLayout::FEntry& E) -> bool
