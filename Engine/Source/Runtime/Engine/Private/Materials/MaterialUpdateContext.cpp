@@ -40,7 +40,7 @@ namespace Durin
 		std::unordered_set<DMaterialInterface*> Affected(Roots.begin(), Roots.end());
 		for (auto* Owner : Dependents) Affected.insert(Owner);
 		auto Publish = [&](auto&& Self, DMaterialInterface* Owner) -> void {
-			if (!Affected.erase(Owner) || !IsValid(Owner) || !Owner->bAcceptingMaterialProxyPublications) return;
+			if (!Affected.erase(Owner) || !IsValid(Owner)) return;
 			if (auto* Parent = Owner->GetParent()) Self(Self, Parent);
 			if (Notify)
 				if (auto* Instance = Cast<DMaterialInstance>(Owner)) Instance->RefreshParameterBindings(ParentChanged);

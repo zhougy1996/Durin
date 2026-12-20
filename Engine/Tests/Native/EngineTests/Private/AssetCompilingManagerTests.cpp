@@ -7,6 +7,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/DObjectGlobals.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialInstance.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -35,6 +36,7 @@ namespace
 		bool bCanceled = false;
 		FAssetCompilerStartResult StartResult;
 		std::function<void()> OnFinishAll;
+		std::function<void()> OnCancel;
 	};
 
 	class FSyntheticManager final : public IAssetCompilingManager
@@ -75,6 +77,7 @@ namespace
 			Record("cancel");
 			State->LastObjects.assign(Objects.begin(), Objects.end());
 			State->bCanceled = !Objects.empty();
+			if (auto Notify = std::move(State->OnCancel)) Notify();
 		}
 		auto FinishAllCompilation() -> void override
 		{
@@ -239,6 +242,19 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 		.AssetClasses = {DMaterial::StaticClass()},
 		.Manager = std::make_shared<FSyntheticManager>("retired", RetiredState)});
 	ASSERT_TRUE(Retired);
+	// With rendering stopped, overwrite still closes both acquisition paths before compiler callbacks.
+	auto* Original = NewObject<DMaterial>(FirstMaterial, "RetiringMaterial");
+	const auto Previous = Original->GetRenderProxy();
+	ASSERT_TRUE(Previous);
+	RetiredState->OnCancel = [Original] {
+		EXPECT_FALSE(Original->GetRenderProxy());
+		EXPECT_FALSE(Original->GetRenderProxy(ERHIFeatureLevel::SM5, EMaterialQualityLevel::Low));
+	};
+	auto* Replacement = NewObject<DMaterial>(FirstMaterial, "RetiringMaterial");
+	ASSERT_EQ(Replacement, Original);
+	EXPECT_TRUE(RetiredState->bCanceled);
+	EXPECT_TRUE(Replacement->GetRenderProxy());
+	EXPECT_NE(Replacement->GetRenderProxy(), Previous);
 	Aggregate.ProcessAsyncTasks();
 	EXPECT_EQ(RetiredState->ConsumedCompletionCount, 0u);
 	EXPECT_GT(RetiredState->ProcessCount, 0u);

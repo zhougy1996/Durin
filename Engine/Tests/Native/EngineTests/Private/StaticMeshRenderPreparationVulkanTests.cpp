@@ -1879,7 +1879,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 				Batch.GeometryRecord = Record;
 				Batch.FactoryKey = Record->GetBinding()->GetFactoryKey();
 				Batch.SegmentIndex = 0;
-				PDI->DrawMesh(Batch, 1.f);
+				PDI->DrawMesh(Batch, 1.f, nullptr);
 			}
 		};
 		auto Retained = std::make_shared<FRetainedProxy>();
@@ -3301,11 +3301,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			{
 				explicit FShadowOnlySubmission(FStaticPrimitiveDrawInterface& InTarget) : Target(InTarget) {}
 				FStaticPrimitiveDrawInterface& Target;
-				auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void override
+				auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void override
 				{
 					FMeshBatch Shadow = Mesh;
 					Shadow.bUseForMaterial = false;
-					Target.DrawMesh(Shadow, ScreenSize);
+					Target.DrawMesh(Shadow, ScreenSize, Material);
 				}
 			} ShadowOnly(*PDI);
 			FStaticMeshSceneProxy::DrawStaticElements(&ShadowOnly);

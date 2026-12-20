@@ -22,7 +22,8 @@ namespace Durin
 	// Resolve each requested proxy once per capture, including default substitution.
 	class FStaticMeshBatchCaptureContext final
 	{
-		std::unordered_map<const FMaterialRenderProxy*, TRefCountPtr<const FMaterialRenderProxy>> Materials;
+		// Source batches own requests and default slots own fallback for the duration of capture.
+		std::unordered_map<const FMaterialRenderProxy*, const FMaterialRenderProxy*> Materials;
 	public:
 		ENGINE_API auto ResolveMaterial(const FMaterialRenderProxy* Proxy) -> const FMaterialRenderProxy*;
 	};

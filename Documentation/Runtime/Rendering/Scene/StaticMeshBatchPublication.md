@@ -3,14 +3,16 @@
 Summary: Ordinary StaticMesh retains geometry and material references and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 ## Publication boundary
 
 On registration, `FPrimitiveSceneInfo` calls the proxy's `DrawStaticElements`
 on the render thread. The proxy submits one material batch per section of each ready LOD through
-`FStaticPrimitiveDrawInterface::DrawMesh`. The scene info owns their geometry,
-vertex bindings, material proxy, section index and LOD selection data for each batch. Command
+`FStaticPrimitiveDrawInterface::DrawMesh`. The call borrows the requested
+proxy. The scene's `FStaticMeshBatch` retains that request alongside the
+geometry, vertex bindings, section index and LOD selection. A null request
+selects the default material during capture. Command
 caching captures this list before visibility. The scene cache task may
 traverse it concurrently with read-only view collection. For each enabled pass registered with
 `CachedMeshCommands`, the scene calls the processor’s `AddMeshBatch` with the
@@ -51,8 +53,12 @@ section's material proxy. It sets `bUseForMaterial` to false. The section batche
 then set `CastShadow` to false.
 
 Each selected static batch retains the selected `FMaterial` and
-`FMaterialRenderProxy` in `FStaticMeshBatchInputs`. Dynamic providers submit
-proxies per section. The render thread resolves fallback and evaluates
+`FMaterialRenderProxy` in `FStaticMeshBatchInputs`. Copying the batch for
+a view carries only this selection. The original request stays with the
+static publication so later captures can recover from fallback. Dynamic
+providers retain one proxy per element, in `PublishedMaterials` for published
+geometry or in the element itself for inline geometry. A collected snapshot
+can survive provider replacement. The render thread resolves fallback and evaluates
 parameters before workers read the installed material state. A pass that
 substitutes shaders also selects the corresponding proxy. Shadow substitution
 preserves the requested material's raster state.
@@ -78,7 +84,10 @@ contents are not part of these input publications.
 Receiver collection and shadow cascades share it. No scene, material, geometry
 or readiness mutations may occur between uses. A new command must create a fresh
 context. Scene registration and geometry notifications capture asset geometry. Material
-proxies resolve once per preparation context on the render thread.
+proxies resolve once per preparation context on the render thread. The
+lookup table borrows both keys and values. Source batches and the default
+slots cover this interval. Published inputs and prepared draw descriptions
+retain their own selection for parallel work.
 Views that select the same LOD of a primitive can retain the same immutable
 admitted batch. Each view records its requested LOD and selects the section
 facts for its pass.

@@ -57,8 +57,6 @@ namespace Durin
 	class FMaterialRenderProxy final : public FRenderResource
 	{
 	public:
-		// Ends owner publication and texture access even if a draw retains the proxy.
-		ENGINE_API static void ReleaseOwner_GameThread(FMaterialRenderProxyRef Proxy);
 		explicit FMaterialRenderProxy(std::optional<ERHIFeatureLevel> Level = {}) : FeatureLevel(Level) {}
 		ENGINE_API static auto GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*;
 		ENGINE_API auto AddSceneReference(FSceneInterface& Scene) -> void;
@@ -105,11 +103,10 @@ namespace Durin
 		template<class F> bool ChangeParameters(bool PreserveOcclusion, F&& Write);
 		auto EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool;
 		void CancelCacheUniformExpressions();
-		void ReleaseOwner();
+		ENGINE_API void ReleaseOwner();
 		bool bOwnerReleased = false;
 		~FMaterialRenderProxy() override = default;
 		void RequestUniformExpressions() const;
-		void Retire_RenderThread();
 		// Demand survives draining a request without a map. Installation queues it again.
 		mutable bool bUniformsRequested = false;
 

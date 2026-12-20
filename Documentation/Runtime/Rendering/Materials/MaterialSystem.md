@@ -280,6 +280,13 @@ same resource cache checks.
 The return value covers all selected configurations. Asynchronous failures
 are reported per resource. Proxy publication alone never requests compilation.
 
+A persistent viewport slot contributes one binding even when several
+views share its settings. Engine gives the settings a shared alias to
+one counted proxy reference. RenderCore can copy and destroy that alias
+with only a forward declaration of the proxy. A queued family can outlive
+its originating viewport. Its copies keep the proxy address valid without
+extending asset access or compile demand.
+
 `CacheResourceShadersForRendering` supports `None`, `Background`, and
 `Synchronous`. A resident hit installs on the game thread even in background
 mode. Synchronous preparation finishes the selected resource before returning.
@@ -588,12 +595,29 @@ proxies. A surviving override or external reference remains authoritative.
 An empty texture value retains the field's dimension and fallback. This path
 requires neither shader readiness on the render thread nor a prior draw.
 
-Material destruction closes publication before cancellation callbacks.
-Owner release cancels deferred evaluation and drops borrowed parameters in
-render command order. Standalone callers borrowing assets must order
-`ReleaseOwner_GameThread` before those assets can die. Dropping a counted
-reference ends only that reference. A retained proxy cannot evaluate again
-after owner release. Already submitted draws retain their RHI resources.
+GC and named replacement set `BeginDestroyed` before material destruction.
+This closes game-thread acquisition and publication before compiler
+callbacks. The material transfers all default and pinned entries to one
+ordered render command, or releases them locally when rendering is stopped.
+Only the owner ends asset access. Retirement rejects later updates and
+evaluation, drops borrowed parameters and cancels outstanding Uniform
+demand. It clears the evaluated layout even for CPU-only proxies and
+detaches the installed material after resource release. A retained proxy
+then returns no material. New mesh selection resolves the default and
+post-process skips the slot. Device release alone preserves the installation
+so a live proxy can request work again.
+
+A counted reference keeps the proxy address alive. Its last release must
+also cover standalone CPU requests in the raw deferred set. Initialized
+proxies cancel through `ReleaseRHI`. Storage follows RenderCore deletion
+ordering so a detached drain can safely skip a canceled peer.
+
+Captured mesh inputs and prepared descriptions retain the selected material
+independently. Uniform resolution still needs a current proxy cache. A
+resolved draw retains its Uniform range, including the texture and sampler
+table, through recording. The RHI command list retains bound resources for
+replay. Cached scene commands are withdrawn before the proxy releases its
+device data. See [static mesh publication](../Scene/StaticMeshBatchPublication.md).
 
 The deferred update waits for recording readers and preserves compatible
 logical buffers and retained draw commands. Each field publishes a stable

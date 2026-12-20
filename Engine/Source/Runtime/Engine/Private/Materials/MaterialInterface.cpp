@@ -392,7 +392,7 @@ namespace Durin
 			if (const auto It = Children.find(Key); It != Children.end()) Pending.append_range(It->second);
 			auto* Owner = Cast<DMaterialInterface>(GDObjectArray.Resolve(Key));
 			if (!Owner || !Owner->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
-				|| !Owner->bAcceptingMaterialProxyPublications) continue;
+				|| Owner->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
 
 			for (const auto& [Pinned, Entry] : Owner->RenderProxies)
 			{
@@ -708,10 +708,16 @@ namespace Durin
 
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
-		bAcceptingMaterialProxyPublications = false;
-		for (auto& [Pinned, Entry] : RenderProxies)
-			FMaterialRenderProxy::ReleaseOwner_GameThread(std::move(Entry.Proxy));
-		RenderProxies.clear();
+		if (!RenderProxies.empty())
+		{
+			auto ReleaseProxies = [Proxies = std::exchange(RenderProxies, {})] {
+				for (const auto& [Pinned, Entry] : Proxies) Entry.Proxy->ReleaseOwner();
+			};
+			if (IsRenderingThreadRunning())
+				EnqueueRenderCommandDeferred("ReleaseMaterialRenderProxies",
+					[Release = std::move(ReleaseProxies)](FRHICommandListImmediate&) { Release(); });
+			else ReleaseProxies();
+		}
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
 		ReleaseCompilationResources();
 		FObjectCacheContext Context;
@@ -826,7 +832,7 @@ namespace Durin
 
 	template<class F> void DMaterialInterface::VisitRenderProxies(F&& Visit) const
 	{
-		if (RenderProxies.empty() || !bAcceptingMaterialProxyPublications) return;
+		if (RenderProxies.empty() || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return;
 		const auto Active = GetRenderingConfiguration();
 		for (auto& [Pinned, Entry] : RenderProxies)
 		{
@@ -861,7 +867,7 @@ namespace Durin
 	auto DMaterialInterface::RecacheUniformExpressions() const -> void
 	{
 		CheckMaterialQueryThread();
-		if (!bAcceptingMaterialProxyPublications || !IsRenderingThreadRunning()) return;
+		if (HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed) || !IsRenderingThreadRunning()) return;
 		const auto Backend = GetRenderingConfiguration().Backend;
 		for (const auto& [Pinned, Entry] : RenderProxies)
 			if (Entry.Published && Entry.Published->Backend == Backend)

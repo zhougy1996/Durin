@@ -51,7 +51,7 @@ namespace Durin
 	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxy* Key) -> const FMaterialRenderProxy*
 	{
 		CheckRenderingThread();
-		if (const auto Found = Materials.find(Key); Found != Materials.end()) return Found->second.GetReference();
+		if (const auto Found = Materials.find(Key); Found != Materials.end()) return Found->second;
 		const auto* Requested = Key;
 		if (!Requested)
 		{
@@ -115,7 +115,6 @@ namespace Durin
 	{
 		const auto& Geometry = RenderData->LODResources[LODIndex].GeometryRecord;
 		SetStaticMeshBatchGeometry(OutMeshBatch, Geometry, SectionIndex, LODIndex, static_cast<uint32>(RenderData->LODResources.size()));
-		OutMeshBatch.MaterialRenderProxy = GetMaterialRenderProxy(Geometry->GetElements()[SectionIndex].MaterialSlotIndex);
 		OutMeshBatch.CastShadow = GetRenderParticipation().bCastShadow;
 	}
 
@@ -129,7 +128,6 @@ namespace Durin
 				return false;
 		}
 		SetStaticMeshBatchGeometry(OutMeshBatch, LOD.ShadowGeometryRecord, 0, LODIndex, static_cast<uint32>(RenderData->LODResources.size()));
-		OutMeshBatch.MaterialRenderProxy = GetMaterialRenderProxy(LOD.ShadowGeometryRecord->GetElements().front().MaterialSlotIndex);
 		OutMeshBatch.bUseForMaterial = false;
 		OutMeshBatch.CastShadow = true;
 		return true;
@@ -143,16 +141,20 @@ namespace Durin
 		{
 			const auto& LOD = RenderData->LODResources[LODIndex];
 			if (!LOD.IsReadyForRendering() || !LOD.GeometryRecord) continue;
+			auto Submit = [&](const FMeshBatch& Batch) {
+				const auto Slot = Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].MaterialSlotIndex;
+				PDI->DrawMesh(Batch, LOD.ScreenSize, GetMaterialRenderProxy(Slot).GetReference());
+			};
 			FMeshBatch ShadowMeshBatch;
 			const bool bUseUnifiedMeshForShadow = GetShadowMeshElement(LODIndex, ShadowMeshBatch);
-			if (bUseUnifiedMeshForShadow) PDI->DrawMesh(ShadowMeshBatch, LOD.ScreenSize);
+			if (bUseUnifiedMeshForShadow) Submit(ShadowMeshBatch);
 
 			for (uint32 SectionIndex = 0; SectionIndex < LOD.GeometryRecord->GetElements().size(); ++SectionIndex)
 			{
 				FMeshBatch MeshBatch;
 				GetMeshElement(LODIndex, SectionIndex, MeshBatch);
 				MeshBatch.CastShadow &= !bUseUnifiedMeshForShadow;
-				PDI->DrawMesh(MeshBatch, LOD.ScreenSize);
+				Submit(MeshBatch);
 			}
 		}
 	}

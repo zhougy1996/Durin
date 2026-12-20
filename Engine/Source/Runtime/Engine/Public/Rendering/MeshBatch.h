@@ -102,7 +102,6 @@ namespace Durin
 		FPrimitiveCustomData CustomInstanceData;
 		FPrimitiveComponentId PrimitiveId = InvalidPrimitiveComponentId;
 		uint64 BatchId = 0;
-		FMaterialRenderProxyRef MaterialRenderProxy;
 		uint32 SegmentIndex = INDEX_NONE_U32;
 		EPrimitiveIdMode PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
 		FPrimitiveInstanceId InstanceSceneDataId;
@@ -151,7 +150,7 @@ namespace Durin
 	{
 	public:
 		virtual ~FStaticPrimitiveDrawInterface() = default;
-		virtual auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void = 0;
+		virtual auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void = 0;
 	};
 
 	// Owns admitted snapshots. A rejected batch cannot partially enter the frame.

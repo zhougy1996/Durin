@@ -25,7 +25,9 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	struct FStaticMeshBatch : FMeshBatch
 	{
-		explicit FStaticMeshBatch(const FMeshBatch& MeshBatch) : FMeshBatch(MeshBatch) {}
+		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
+			: FMeshBatch(MeshBatch), RequestedMaterial(Material) {}
+		TRefCountPtr<const FMaterialRenderProxy> RequestedMaterial;
 		// Zero means this factory does not consume GPUScene instances.
 		uint32 GPUSceneInstanceCount = 0;
 		bool bSupportsCachingMeshDrawCommands = false;

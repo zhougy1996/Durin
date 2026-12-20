@@ -470,7 +470,6 @@ namespace Durin
 		// An unpinned proxy follows the active quality even when a preview pins today's default.
 		mutable std::map<std::optional<FMaterialCompilationConfiguration>, FRenderProxyEntry> RenderProxies;
 		static void RefreshEliminatedReferences(std::span<DObject* const> Owners);
-		bool bAcceptingMaterialProxyPublications = true;
 
 	};
 

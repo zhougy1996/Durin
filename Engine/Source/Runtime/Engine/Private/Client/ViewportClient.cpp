@@ -55,9 +55,11 @@ namespace Durin
 			Material->CacheResourceShadersForRendering();
 			Proxy = Material->GetRenderProxy();
 		}
+		if (Proxy == ViewSettings.PostProcess.Material.get()) return;
+		// RenderCore copies settings with an incomplete proxy type. All copies share one intrusive reference.
 		auto* Pointer = Proxy.GetReference();
-		SetViewMaterial(Proxy ? std::shared_ptr<FMaterialRenderProxy>(Pointer,
-			[Retained = std::move(Proxy)](FMaterialRenderProxy*) mutable { Retained = {}; }) : nullptr);
+		SetViewMaterial(Pointer ? std::shared_ptr<FMaterialRenderProxy>(
+			std::make_shared<FMaterialRenderProxyRef>(std::move(Proxy)), Pointer) : nullptr);
 	}
 
 	auto FViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool

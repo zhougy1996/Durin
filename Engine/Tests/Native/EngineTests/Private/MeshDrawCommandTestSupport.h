@@ -33,7 +33,7 @@ namespace Durin::RendererPrivate
             FMeshBatch Batch;
             Batch.GeometryRecord = FMeshGeometryRecord::Publish(std::move(Binding), {Element}).value();
             Batch.SegmentIndex = 0;
-            PDI->DrawMesh(Batch, 1.f);
+            PDI->DrawMesh(Batch, 1.f, nullptr);
         }
     };
 

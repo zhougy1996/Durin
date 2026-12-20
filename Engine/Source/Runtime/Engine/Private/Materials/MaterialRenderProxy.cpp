@@ -165,18 +165,16 @@ namespace Durin
 		if (Remaining == 0)
 		{
 			std::atomic_thread_fence(std::memory_order_acquire);
-			auto* Proxy = const_cast<FMaterialRenderProxy*>(this);
+			auto Retire = [Proxy = const_cast<FMaterialRenderProxy*>(this)] {
+				// Initialized proxies cancel in ReleaseRHI. Standalone CPU requests also leave raw queue entries.
+				if (!Proxy->IsInitialized() && Proxy->bUniformsRequested) Proxy->CancelCacheUniformExpressions();
+				DeleteRenderResource(Proxy);
+			};
 			if (IsRenderingThreadRunning() && !IsInRenderingThread())
-				EnqueueRenderCommand("RetireMaterialProxy", [Proxy](FRHICommandListImmediate&) { Proxy->Retire_RenderThread(); });
-			else Proxy->Retire_RenderThread();
+				EnqueueRenderCommand("RetireMaterialProxy", [Retire](FRHICommandListImmediate&) { Retire(); });
+			else Retire();
 		}
 		return Remaining;
-	}
-
-	void FMaterialRenderProxy::Retire_RenderThread()
-	{
-		CancelCacheUniformExpressions();
-		DeleteRenderResource(this);
 	}
 
 	namespace
@@ -454,21 +452,18 @@ namespace Durin
 		return Built;
 	}
 
-	void FMaterialRenderProxy::ReleaseOwner_GameThread(FMaterialRenderProxyRef Proxy)
-	{
-		if (!Proxy) return;
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!IsRenderingThreadRunning()) return Proxy->ReleaseOwner();
-		EnqueueRenderCommandDeferred("ReleaseMaterialRenderProxy",
-			[Proxy = std::move(Proxy)](FRHICommandListImmediate&) { Proxy->ReleaseOwner(); });
-	}
-
 	void FMaterialRenderProxy::ReleaseOwner()
 	{
 		if (bOwnerReleased) return;
 		bOwnerReleased = true;
 		ParameterValues = {};
 		if (IsInitialized()) ReleaseResource();
-		else CancelCacheUniformExpressions();
+		else
+		{
+			CancelCacheUniformExpressions();
+			// CPU-only evaluation can retain the shader map through its layout.
+			UniformExpressionCache.InvalidateUniformExpressionCache();
+		}
+		MaterialResource.reset();
 	}
 }

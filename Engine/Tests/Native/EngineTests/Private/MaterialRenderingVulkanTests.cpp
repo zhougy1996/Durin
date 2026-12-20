@@ -1,4 +1,5 @@
 #include "EngineTestEnvironment.h"
+#include "Client/ViewportClient.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "VulkanRenderingTest.h"
 #include "Threading/QueuedThreadPool.h"
@@ -17,6 +18,8 @@
 #include "GeometryDepthCaptureTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Materials/MaterialProxyTestAccess.h"
+#include "Rendering/StaticMeshBatchPublication.h"
 #include "DObject/Package.h"
 #include "Hash/XxHash.h"
 #include "Threading/ThreadEvent.h"
@@ -1899,11 +1902,28 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
 				const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
 				Deleted = nullptr;
+				// Whichever request publishes first drops the last reference to its peer
+				// while the drain still holds both raw pointers outside the global set.
+				auto Left = MakeRefCount<FMaterialRenderProxy>();
+				auto Right = MakeRefCount<FMaterialRenderProxy>();
+				for (auto* Peer : {Left.GetReference(), Right.GetReference()})
+				{
+					Peer->SetMaterial_RenderThread(Resource, {});
+					ASSERT_TRUE(Peer->EvaluateUniformExpressions_RenderThread());
+				}
+				const auto* LeftCache = &Left->GetUniformExpressionCache();
+				const auto* RightCache = &Right->GetUniformExpressionCache();
+				uint32 Published = 0;
 				auto* Cache = &Pending->GetUniformExpressionCache();
 				uint32 Refreshes = 0;
 				auto Drain = [&] {
 					FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, FUniformExpressionCache& Target) {
 						EXPECT_NE(&Target, DeletedCache);
+						if (&Target == LeftCache || &Target == RightCache)
+						{
+							++Published;
+							(&Target == LeftCache ? Right : Left) = nullptr;
+						}
 						if (&Target != Cache) return;
 						++Refreshes;
 						Target.UpdateUniformBuffer(Commands, Map);
@@ -1911,6 +1931,9 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					});
 				};
 				Drain();
+				EXPECT_EQ(Published, 1u);
+				Left = nullptr;
+				Right = nullptr;
 				EXPECT_EQ(Refreshes, 0u);
 				// Installation alone must restore demand after the mapless drain.
 				Pending->SetMaterial_RenderThread(Resource, {});
@@ -2584,6 +2607,8 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	auto& Renderer = Rendering->GetRenderer();
+	Durin::Testing::FEngineTestEnvironment Defaults;
+	ASSERT_TRUE(Defaults.InitDefaultMaterials());
 	// U=.49 selects the last red texel with point filtering and blends in blue
 	// with linear filtering. All six faces use the same mip-zero footprint.
 	FByteBuffer Pixels(8 * 8 * 4);
@@ -2662,6 +2687,20 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		using FChannels = std::array<bool, 3>;
 		FChannels PriorChannels{};
 		constexpr FChannels Checker{true, true, true}, Red{true, false, false}, Blend{true, false, true};
+		std::shared_ptr<const FStaticMeshBatchInputs> Prepared;
+		FRHIUniformBufferRange Range;
+		FCachedMeshDrawCommandInfo Cached;
+		auto Check = [](FRHICommandListImmediate& Commands, FRHITexture* Output, FChannels Lit) {
+			FByteBuffer Data;
+			ReadGeometryTexture(Commands, Output, Data);
+			ASSERT_EQ(Data.size(), 96u * 96u * 4u);
+			for (uint32 C = 0; C < 3; ++C)
+			{
+				const auto Value = std::to_integer<int>(Data[4 * (48 * 96 + 48) + C]);
+				if (Lit[C]) { EXPECT_GT(Value, 100) << C; }
+				else { EXPECT_LT(Value, 20) << C; }
+			}
+		};
 		const auto Draw = [&](FRHISamplerDesc Expected, FChannels Channels, bool LayoutChanged = false) {
 			// Keep the previous output unread until the next draw has been recorded.
 			const auto* Resource = Asset->GetResource();
@@ -2696,6 +2735,9 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 				{
 					EXPECT_NE(Initial.GetReference(), Uniform);
 					EXPECT_GT(Owner->GetStaticMeshCommandRevision(), Revision);
+					Prepared = Owner->GetStaticMeshes()->Meshes.front().MaterialInputs;
+					Range = Cache.GetRetainedUniformRange();
+					Cached = Info;
 				}
 				else
 				{
@@ -2703,20 +2745,9 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 					EXPECT_EQ(Info.CommandIndex, Slot);
 					EXPECT_EQ(Owner->GetStaticMeshCommandRevision(), Revision);
 				}
-				auto Check = [&](FRHITexture* Output, FChannels Lit) {
-					FByteBuffer Data;
-					ReadGeometryTexture(Commands, Output, Data);
-					ASSERT_EQ(Data.size(), 96u * 96u * 4u);
-					for (uint32 C = 0; C < 3; ++C)
-					{
-						const auto Value = std::to_integer<int>(Data[4 * (48 * 96 + 48) + C]);
-						if (Lit[C]) { EXPECT_GT(Value, 100) << C; }
-						else { EXPECT_LT(Value, 20) << C; }
-					}
-				};
-				if (Prior) Check(Prior.GetReference(), PriorChannels);
-				if (LayoutChanged) Check(Target, Channels);
-				else { Prior = Target; PriorChannels = Channels; }
+				if (Prior) Check(Commands, Prior.GetReference(), PriorChannels);
+				Prior = Target;
+				PriorChannels = Channels;
 			};
 			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Desc, {}, Inspect), ERenderViewResult::Success);
 		};
@@ -2763,9 +2794,41 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		ASSERT_NE(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Identity,
 			Program->GetUniformExpressionSet().Layout.Identity);
 		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red, true));
+
+		// Keep the scene slot and the last output alive across real owner destruction.
+		auto* Retiring = Material.Get();
+		Material.Reset();
+		MarkAsGarbage(Retiring);
+		CollectGarbage(EObjectFlags::Standalone);
+		EnqueueRenderCommand("CheckRetiredSamplerDraw", [&](FRHICommandListImmediate& Commands) {
+			EXPECT_FALSE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()));
+			EXPECT_FALSE(Proxy->GetUniformExpressionCache().GetRetainedUniformRange().Buffer);
+			const auto* Storage = Scene->FindCachedMeshDrawCommands();
+			ASSERT_TRUE(Storage);
+			EXPECT_FALSE(Storage->GetCommand(Cached));
+			ASSERT_TRUE(Prepared && Prepared->Material);
+			EXPECT_TRUE(Prepared->Material->IsRenderingThreadShaderMapComplete());
+			ASSERT_TRUE(Range.ResourceOwner);
+			const auto& Table = static_cast<FRHIUniformBuffer*>(Range.Buffer)->GetResourceTable();
+			ASSERT_EQ(Table.size(), 2u);
+			EXPECT_EQ(Table[0].GetReference(), Reference.GetReference());
+			EXPECT_EQ(Table[1].GetReference(), FTextureResource::GetOrCreateSamplerState(Point));
+			Prepared.reset();
+			Range = {};
+			Check(Commands, Prior.GetReference(), Red);
+		});
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Desc, {},
+			[&](FRHICommandListImmediate&, FRHITexture*) {
+				const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
+				const auto& Inputs = Owner->GetStaticMeshes()->Meshes.front().MaterialInputs;
+				ASSERT_TRUE(Inputs);
+				EXPECT_EQ(Inputs->MaterialRenderProxy.GetReference(),
+					FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Proxy->GetFeatureLevel()));
+			}), ERenderViewResult::Success);
 		Scene.Reset();
 		FlushRenderingCommands();
 	}
+	Defaults.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
 	FlushRenderingCommands();
 }
@@ -4242,8 +4305,12 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		}); FlushRenderingCommands();
 		std::shared_ptr<FMaterialRenderProxy> Slot;
 		const auto Publish=[&](std::shared_ptr<const FMaterialShaderMap> Program,bool Pending=false) {
-			if (!Slot) { FMaterialRenderProxyRef Ref(new FMaterialRenderProxy()); auto* Pointer=Ref.GetReference();
-				Slot=std::shared_ptr<FMaterialRenderProxy>(Pointer,[Ref=std::move(Ref)](FMaterialRenderProxy*) mutable { Ref={}; }); }
+			if (!Slot)
+			{
+				FViewportClient Viewport;
+				Viewport.SetPostProcessMaterial(nullptr, MakeRefCount<FMaterialRenderProxy>());
+				Slot = Viewport.GetViewSettings().PostProcess.Material;
+			}
 			Durin::Testing::QueueMaterialTestState(*Slot, {.ShaderMap = std::move(Program), .bIsCompiling = Pending});
 			FlushRenderingCommands();
 		};
@@ -4439,9 +4506,16 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		EXPECT_EQ(DebugWithBloom.Final, DebugWithoutBloom.Final);
 		EXPECT_EQ(std::ranges::find(DebugWithBloom.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name),
 			DebugWithBloom.Graph.Passes.end());
+		EnqueueRenderCommand("RetirePostProcessSlot", [Slot](FRHICommandListImmediate&) {
+			FMaterialProxyTestAccess::ReleaseOwner(*Slot);
+		});
+		FCapture RetiredBloom;
+		Render(64, 2, false, RetiredBloom, EReadback::FinalOnly, false, true);
+		EXPECT_FALSE(EffectPass(RetiredBloom));
 		FCapture BaselineBloom;
 		Slot.reset();
-		Render(64, 2, false, BaselineBloom, EReadback::GraphOnly, false, true);
+		Render(64, 2, false, BaselineBloom, EReadback::FinalOnly, false, true);
+		EXPECT_EQ(RetiredBloom.Final, BaselineBloom.Final);
 		const auto CopyCount = [](const FCapture& Capture) {
 			return std::ranges::count(Capture.Graph.Passes, "Scene.PostProcessMaterial.CopyInput", &FRDGPassCapture::Name);
 		};

@@ -413,7 +413,7 @@ namespace Durin
 		-> std::shared_ptr<const FStaticMeshBatchInputs>
 	{
 		CheckRenderingThread();
-		const auto* Proxy = Context.ResolveMaterial(MaterialRenderProxy.GetReference());
+		const auto* Proxy = Context.ResolveMaterial(RequestedMaterial.GetReference());
 		const auto* Material = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
 		const auto Record = Proxy ? Proxy->GetUniformExpressionCache().Representation.GetRecordId() : 0;
 		if (!MaterialInputs || MaterialInputs->Material.get() != Material
@@ -440,7 +440,7 @@ namespace Durin
 			bool bNeedsUniform = false;
 			bool bGPUScene = false;
 			bool bCacheCommands = false;
-			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void override
+			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void override
 			{
 				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size() && Mesh.SelectedLOD < Mesh.LODCount);
 				if (List.Meshes.empty() || List.Meshes.back().FactoryKey != Mesh.FactoryKey)
@@ -457,7 +457,7 @@ namespace Durin
 				if (List.Sections.empty() || List.Sections.back().LOD != Mesh.SelectedLOD)
 					List.Sections.push_back({Mesh.SelectedLOD, static_cast<uint32>(List.Meshes.size()), 0});
 				++List.Sections.back().Count;
-				auto& Static = List.Meshes.emplace_back(Mesh);
+				auto& Static = List.Meshes.emplace_back(Mesh, Material);
 				Static.bSupportsCachingMeshDrawCommands = bCacheCommands && Mesh.GetNumElements() == 1;
 				if (bGPUScene)
 					Static.GPUSceneInstanceCount = std::max(1u, Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].Draw.InstanceCount);

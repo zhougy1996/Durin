@@ -10,6 +10,8 @@ namespace Durin
 {
 	struct FMaterialProxyTestAccess
 	{
+		static void ReleaseOwner(FMaterialRenderProxy& Proxy) { Proxy.ReleaseOwner(); }
+
 		static void RepublishMaterial(FMaterialRenderProxy& Proxy, std::shared_ptr<const FMaterial> Resource)
 		{
 			Proxy.SetMaterial_RenderThread(std::move(Resource), Proxy.ParameterValues);

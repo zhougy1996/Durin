@@ -294,19 +294,22 @@ namespace Durin
 	{
 		CheckGameThread();
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		return AcquireRenderProxy(FMaterialCompilationConfiguration{Level, Quality, GetMaterialShaderBackend()});
+		return AcquireRenderProxy(FMaterialCompilationConfiguration{Level, Quality});
 	}
 
 	auto DMaterialInterface::AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const
 		-> FMaterialRenderProxyRef
 	{
-		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications) return {};
+		if (IsTemplateObject() || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return {};
+		if (Pinned) Pinned->Backend = GetMaterialShaderBackend();
 		auto& Entry = RenderProxies[Pinned];
 		if (!Entry.Proxy)
 			Entry.Proxy = Pinned ? MakeRefCount<FMaterialRenderProxy>(Pinned->FeatureLevel) : MakeRefCount<FMaterialRenderProxy>();
-		const auto Key = Pinned ? *Pinned : GetRenderingConfiguration();
-		if (IsRenderingThreadRunning() && Entry.Published != Key)
-			InitializeProxy(Entry, Key);
+		if (IsRenderingThreadRunning())
+		{
+			const auto Key = Pinned ? *Pinned : GetRenderingConfiguration();
+			if (Entry.Published != Key) InitializeProxy(Entry, Key);
+		}
 		return Entry.Proxy;
 	}
 
@@ -377,7 +380,7 @@ namespace Durin
 
 	void DMaterialInterface::CollectMaterialResources(FMaterialUpdateContext& Updates) const
 	{
-		if (!bAcceptingMaterialProxyPublications) return;
+		if (HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return;
 		const auto* Source = OverridesPipelineState() ? ResolveShaderResourceOwner() : nullptr;
 		if (Source && Source != this)
 		{

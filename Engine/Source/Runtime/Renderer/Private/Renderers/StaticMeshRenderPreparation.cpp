@@ -740,7 +740,7 @@ namespace Durin
 					auto& Item = FrozenBatch.Elements[ElementIndex];
 					auto Pass = EMeshPipelinePass::Forward;
 					const auto* RequestedProxy = Batch.StaticInputs ? Element.MaterialRenderProxy :
-						CapturedMaterials.ResolveMaterial(Batch.MaterialRenderProxy ? Batch.MaterialRenderProxy.GetReference() : Element.MaterialRenderProxy);
+						CapturedMaterials.ResolveMaterial(Element.MaterialRenderProxy);
 					const auto* Requested = Batch.StaticInputs ? Batch.StaticInputs->Material.get() :
 						RequestedProxy ? RequestedProxy->GetMaterialNoFallback(Primitive.FeatureLevel) : nullptr;
 					if (!Requested) { Item.bMaterialUnavailable = true; bStableMaterials = false; continue; }
