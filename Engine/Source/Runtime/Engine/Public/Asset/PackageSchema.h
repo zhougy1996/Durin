@@ -124,6 +124,7 @@ namespace Durin
 	{
 		uint32 FormatVersion = 0;
 		std::vector<FAssetData> TopLevelAssets;
+		EPackageFlags PackageFlags = EPackageFlags::None;
 		std::vector<FPackagePath> Dependencies;
 		EPackageSchemaStatus Status = EPackageSchemaStatus::Compatible;
 		std::vector<FPackageSchemaIssue> Issues;

@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAssetBuildEnvironment.h"
@@ -6,6 +7,8 @@
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/StreamableManager.h"
 #include "Asset/Load.h"
+#include "AssetRegistry/Catalog.h"
+#include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -287,10 +290,10 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 	ACameraActor::StaticClass();
 	AssetForge::Builtins::DStaticMeshImportData::StaticClass();
 	ASSERT_TRUE(RefreshAssetRegistry());
-	for (const auto& File : {Root / "Levels/L_RoadNet.dasset", Project.parent_path() / "Engine/Content/Models/SplineBox.dasset"})
+	for (const auto& File : {Root / "Levels/L_RoadNet.dmap", Project.parent_path() / "Engine/Content/Models/SplineBox.dasset"})
 	{
 		FPackagePath Identity;
-		ASSERT_TRUE(FPackagePath::TryCreate(File.filename() == "L_RoadNet.dasset"
+		ASSERT_TRUE(FPackagePath::TryCreate(File.filename() == "L_RoadNet.dmap"
 			? "/Game/Levels/L_RoadNet" : "/Engine/Models/SplineBox", Identity));
 		const auto Info = ReadAssetPackageInventory(File.generic_string(), Identity);
 		ASSERT_TRUE(Info);
@@ -298,7 +301,10 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 			EXPECT_NE(FindClassByQualifiedName(FName(Object.ClassName)), nullptr) << Object.ClassName;
 	}
 	FSoftObjectPath ObjectPath;
-	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.NewLevel", ObjectPath));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.L_RoadNet", ObjectPath));
+	FSoftObjectPath Resolved;
+	ASSERT_TRUE(ResolveLevelPackage(ObjectPath.GetPackagePath(), Resolved));
+	EXPECT_EQ(Resolved, ObjectPath);
 	DObject* Loaded = nullptr;
 	const auto Result = LoadObject<DObject>(ObjectPath, nullptr, &ResultError);
 	Loaded = Result;
@@ -373,19 +379,23 @@ TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoo
 	ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
 	EXPECT_EQ(Level->GetActors().size(), 4u);
 	EXPECT_TRUE(Map->GetStreamingLevels().empty());
-	const auto Published = PublishCookContext(Context, Root / "Cook");
-	ASSERT_TRUE(Published) << FormatCookContextPublishError(Published);
+	const auto Published = Durin::Testing::PublishCookFixture(Context, Root / "Cook");
+	ASSERT_TRUE(Published);
 	auto Check = [&](const char* Package, const std::set<std::string>& Expected) {
 		FPackagePath Identity;
 		ASSERT_TRUE(FPackagePath::TryCreate("/Game/" + std::filesystem::path(Package).replace_extension().generic_string(), Identity));
 		const auto Inspected = ReadAssetPackageInventory((Root / "Cook/Game" / Package).generic_string(), Identity);
 		ASSERT_TRUE(Inspected) << Inspected.error().ToString();
+		ASSERT_EQ(Inspected->Header.TopLevelAssets.size(), 1u);
+		EXPECT_TRUE(EnumHasAnyFlags(Inspected->Header.PackageFlags, EPackageFlags::ContainsMap));
+		EXPECT_EQ(EnumHasAnyFlags(Inspected->Header.PackageFlags, EPackageFlags::CookGenerated), Identity != Path);
+		EXPECT_TRUE(Inspected->Header.TopLevelAssets.front().TagsAndValues.empty());
 		std::set<std::string> Markers;
 		for (const auto& Object : Inspected->Exports)
 			if (Object.ClassName == "Durin::APlayerStart") Markers.emplace(Object.ObjectName);
 		EXPECT_EQ(Markers, Expected);
 	};
-	Check("Spatial.dasset", {"PersistentMarker"});
+	Check("Spatial.dmap", {"PersistentMarker"});
 	Check("Spatial_Cells/Cell_-1_0.dasset", {"Negative"});
 	Check("Spatial_Cells/Cell_0_0.dasset", {"First", "Second"});
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -422,7 +432,7 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 		});
 		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
 		EXPECT_EQ(Cells, Expected);
-		if (Publish) ASSERT_TRUE(PublishCookContext(Context, Cook));
+		if (Publish) ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Cook));
 	};
 	A->TransientPeer = B;
 	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_0_0","Cell_1_0","Cell_2_0"}, false));
@@ -453,6 +463,25 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
 	auto* Cell = Cast<DWorldPartitionCell>(Host->GetStreamingLevels().front().Get());
 	ASSERT_TRUE(Cell);
+	const auto CellPath = Cell->GetWorldAsset().ToSoftObjectPath();
+	auto CheckGenerated = [&] {
+		const auto Query = CaptureAssetQuerySnapshot();
+		const auto* Data = Query.FindPackageExact(CellPath.GetPackagePath());
+		ASSERT_TRUE(Data);
+		EXPECT_EQ(Data->PackageFlags, EPackageFlags::ContainsMap | EPackageFlags::CookGenerated);
+		const auto* Export = Query.FindAssetExact(CellPath.GetAssetPath());
+		ASSERT_TRUE(Export);
+		EXPECT_TRUE(Export->IsMapAsset());
+		EXPECT_FALSE(Export->FindTag("Durin.MapRole"));
+		EXPECT_FALSE(Export->FindTag("Durin.PackageFlags"));
+		FSoftObjectPath SelectedMap;
+		EXPECT_FALSE(ResolveLevelPackage(CellPath.GetPackagePath(), SelectedMap));
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
+	auto* CellSource = LoadObject<DWorld>(CellPath);
+	ASSERT_TRUE(CellSource);
+	EXPECT_TRUE(EnumHasAnyFlags(CellSource->GetPackage()->GetPackageFlags(), EPackageFlags::CookGenerated));
+	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
 	EXPECT_EQ(Cell->ActorIds.size(), 3u);
 	EXPECT_EQ(Cell->BoundsMin.x, 5.);
 	EXPECT_EQ(Cell->BoundsMax.x, 95.);
@@ -506,7 +535,7 @@ TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
 	Testing::RegisterMountPointForTests("/Engine/", (Project.parent_path() / "Engine/Content").generic_string() + "/", true, false);
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FSoftObjectPath Map;
-	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.NewLevel", Map));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.L_RoadNet", Map));
 	auto* World = LoadObject<DWorld>(Map);
 	ASSERT_NE(World, nullptr);
 	auto* RoadActor = Cast<ARoadNetActor>(World->GetPersistentLevel()->FindActorByName("RoadNetPreview"));
@@ -557,15 +586,15 @@ TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
 	};
 	ASSERT_TRUE(Net->SetDefinition(Value, Error)) << Error;
 	ASSERT_TRUE(SavePackage(World->GetPackage()));
-	const auto SourceFile = Content / "Levels/L_RoadNet.dasset";
-	std::filesystem::copy_file(SourceFile, Root / "Before.dasset");
+	const auto SourceFile = Content / "Levels/L_RoadNet.dmap";
+	std::filesystem::copy_file(SourceFile, Root / "Before.dmap");
 	std::vector<std::string> Misses;
 	ASSERT_NO_FATAL_FAILURE(Capture(Misses));
 	EXPECT_EQ(Misses, (std::vector<std::string>{"Cell_0_0", "Cell_1_0", "Cell_2_0"}));
 	Road.LaneSections[1].Lanes.front().SpeedLimitMetersPerSecond = 8.;
 	ASSERT_TRUE(Net->SetDefinition(Value, Error)) << Error;
 	ASSERT_TRUE(SavePackage(World->GetPackage()));
-	std::filesystem::copy_file(SourceFile, Root / "After.dasset");
+	std::filesystem::copy_file(SourceFile, Root / "After.dmap");
 	Misses.clear();
 	ASSERT_NO_FATAL_FAILURE(Capture(Misses));
 	EXPECT_EQ(Misses, (std::vector<std::string>{"Cell_1_0"}));
@@ -622,10 +651,10 @@ TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime
 			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Paths[i], Asset));
 			ASSERT_TRUE(Asset->SetDefinition(Cell, Error)) << Error;
 			ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-			const auto Added = Cook.AddPackage(Name, Asset->GetPackage());
+			const auto Added = Cook.AddPackage(Asset->GetPackage());
 			ASSERT_TRUE(Added) << FormatCookPlanError(Added.Error);
 		}
-		ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
+		ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot));
 	}
 
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(SourcePath));

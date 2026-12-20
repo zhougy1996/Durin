@@ -1,4 +1,5 @@
 #include "HAL/PlatformFile.h"
+#include "Misc/PackageFilePath.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
 #include "Misc/PackageWriter.h"
@@ -352,8 +353,7 @@ namespace Durin
 				Offset += Chunk.size();
 			}
 			(*File).reset();
-			auto BulkPath = PackagePath;
-			BulkPath.replace_extension(".dbulk");
+			auto BulkPath = PackageFiles::Bulk(PackagePath);
 			std::error_code Error;
 			uint64 BulkSize = 0;
 			const bool bHasBulk = std::filesystem::exists(BulkPath, Error);
@@ -420,8 +420,7 @@ namespace Durin
 				Candidate.MainDigest, IsCancelled); !Check) return std::unexpected(std::move(Check.error()));
 			if (Summary.Extent != 0)
 			{
-				auto BulkPath = PackagePath;
-				BulkPath.replace_extension(".dbulk");
+				auto BulkPath = PackageFiles::Bulk(PackagePath);
 				auto File = IPlatformFile::GetPlatformPhysical().OpenRead(BulkPath, IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete);
 				if (!File) return PreparationFailed(EPreparedStatus::IoError,
 					File.error().GetMessage());
@@ -471,8 +470,7 @@ namespace Durin
 				std::format("No prepared package closure exists. Path: {}.", MainPath.generic_string()));
 		if (auto Check = CheckSnapshotFile(MainPath, MainBytes.GetSize(), MainDigest, IsCancelled); !Check)
 			return Check;
-		auto BulkPath = MainPath;
-		BulkPath.replace_extension(".dbulk");
+		auto BulkPath = PackageFiles::Bulk(MainPath);
 		if (BulkExtent != 0)
 		{
 			if (auto Check = CheckSnapshotFile(BulkPath, BulkExtent, BulkDigest, IsCancelled); !Check)
@@ -796,8 +794,7 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			if (bShutdown) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
 		}
-		std::filesystem::path SegmentPath = PackagePath;
-		SegmentPath.replace_extension(".dbulk");
+		auto SegmentPath = PackageFiles::Bulk(PackagePath);
 		FPackageResourceReadStats ValidationStats;
 		auto Primary = ValidateLoosePackageGeneration(SegmentPath, Summary, Entries, ValidationStats);
 		if (!Primary)

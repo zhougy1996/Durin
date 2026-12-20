@@ -2,7 +2,6 @@
 #include "Misc/PackageWriter.h"
 #include "PackageLoadTransaction.h"
 #include "CookOutputInternal.h"
-#include "BulkContainerInfrastructure.h"
 #include "DObject/PackageFormat.h"
 #include "CookDependencyDiscovery.h"
 #include "Asset/OfflinePreparation.h"
@@ -12,6 +11,7 @@
 #include "Asset/Cook.h"
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/World.h"
+#include "Materials/Material.h"
 #include "Serialization/BinaryFormat.h"
 #include "Shader/IShaderBuildModule.h"
 #if DURIN_WITH_EDITOR
@@ -44,6 +44,29 @@ namespace Durin
 	using namespace AssetPrivate;
 	namespace
 	{
+		enum class ECookReuseDecision : uint8
+		{
+			Disabled, NoState, NoEntry, Incomplete, Serializer, Inputs, Fingerprint, ShaderCode, InvalidOutput, Hit
+		};
+
+		auto DescribeReuse(ECookReuseDecision Decision) -> std::string_view
+		{
+			switch (Decision)
+			{
+			case ECookReuseDecision::Disabled: return "incremental disabled";
+			case ECookReuseDecision::NoState: return "no compatible prior state and manifest";
+			case ECookReuseDecision::NoEntry: return "no previous output for package";
+			case ECookReuseDecision::Incomplete: return "incomplete build dependency declarations";
+			case ECookReuseDecision::Serializer: return "serializer changed or requires capture";
+			case ECookReuseDecision::Inputs: return "build inputs changed";
+			case ECookReuseDecision::Fingerprint: return "input fingerprint mismatch";
+			case ECookReuseDecision::ShaderCode: return "prior shader library is missing required material code";
+			case ECookReuseDecision::InvalidOutput: return "prior output failed manifest or file validation";
+			case ECookReuseDecision::Hit: return "cook-hit";
+			}
+			return "unknown";
+		}
+
 		const std::thread::id CookBootstrapOwner = std::this_thread::get_id();
 		auto IsCancelled(const FCookCancellationCheck& Check) -> bool
 		{
@@ -69,47 +92,6 @@ namespace Durin
 				{
 					Out.clear(); return false;
 				}
-			return true;
-		}
-
-		auto ReadCachedCookPlan(const FCookRequest& Request, const FCookStateEntry& Entry,
-			const FCookManifest& Manifest, const std::function<bool()>& Continue, FCookSavePlan& OutPlan, FByteBuffer& FrontMatter) -> bool
-		{
-			const auto Flags = static_cast<uint8>(CookManifestEntryPresent
-				| ((Entry.SegmentFlags & CookStateSegmentRawFieldProjection) ? CookManifestEntryCookedFieldProjection : 0));
-			if (!MatchesCookManifestOutput(Manifest, RelativePackagePath(Entry.VirtualPackagePath),
-				ECookManifestEntryKind::CookedPackage, Flags, Entry.PackageSize, Entry.PackageDigest)
-				|| (Entry.SegmentSize != 0 && !MatchesCookManifestOutput(Manifest, RelativeSegmentPath(Entry.VirtualPackagePath),
-					ECookManifestEntryKind::PackageBulk, CookManifestEntryPresent, Entry.SegmentSize, Entry.SegmentDigest)))
-				return false;
-			// Retain only the header from the same stream whose digest establishes the hit.
-			ObjectPackage::FPackageFileSummary Summary;
-			auto CollectHeader = [&](uint64 Offset, FByteView Chunk) {
-				if (!Offset && !Summary.Read(Chunk, Entry.PackageSize)) return false;
-				if (Offset < Summary.ImportOffset)
-				{
-					const auto Part = Chunk.first(static_cast<size_t>(std::min<uint64>(Chunk.size(), Summary.ImportOffset - Offset)));
-					FrontMatter.insert(FrontMatter.end(), Part.begin(), Part.end());
-				}
-				return true;
-			};
-			if (!ValidateCookOutputFile(Request.OutputRoot / RelativePackagePath(Entry.VirtualPackagePath),
-				Entry.PackageSize, Entry.PackageDigest, Continue, CollectHeader)
-				|| (Entry.SegmentSize == 0 && Entry.SegmentDigest != FXxHash128::HashBuffer(FByteView{}))
-				|| (Entry.SegmentSize != 0 && !ValidateCookOutputFile(
-					Request.OutputRoot / RelativeSegmentPath(Entry.VirtualPackagePath), Entry.SegmentSize, Entry.SegmentDigest, Continue)))
-				return false;
-			OutPlan = {.VirtualPath = Entry.VirtualPackagePath,
-				.BulkSummary = {Entry.SegmentSize, Entry.SegmentDigest},
-				.InputFingerprint = Entry.InputFingerprint, .PackageDigest = Entry.PackageDigest,
-				.SegmentDigest = Entry.SegmentDigest, .PackageFileSize = Entry.PackageSize,
-				.SegmentFileSize = Entry.SegmentSize, .TargetPlatform = Request.TargetPlatform,
-				.TargetProfile = Request.TargetProfile, .SerializerVersion = Entry.SerializerVersion,
-				.Serializer = Entry.Serializer,
-				.BuildProvenance = Entry.BuildProvenance,
-				.bRawBulkSegment = (Entry.SegmentFlags & CookStateSegmentRawFieldProjection) != 0,
-				.bOpaqueRawSegment = (Entry.SegmentFlags & CookStateSegmentOpaque) != 0,
-				.bReuseExistingOutput = true};
 			return true;
 		}
 
@@ -148,10 +130,8 @@ namespace Durin
 		case ECookPackageStatus::CookHit: return "cook-hit";
 		case ECookPackageStatus::Captured: return "captured";
 		case ECookPackageStatus::Omitted: return "omitted";
-		case ECookPackageStatus::Failed: return "failed";
-		case ECookPackageStatus::Cancelled: return "cancelled";
 		}
-		return "failed";
+		return "unknown";
 	}
 
 	auto FormatCookPackageResult(const FCookPackageResult& Result) -> std::string
@@ -393,6 +373,15 @@ namespace Durin
             && (!Request.TargetGame || !CapturePluginCookSnapshot(Request.TargetPlatform==ECookTargetPlatform::Win64?"Win64":"MacOS",*Request.TargetGame,PluginSnapshot,OutResult.ShaderDiagnostic)))
             return PolicyFailure(OutResult.ShaderDiagnostic.empty()?"Game Cook requires an admitted target receipt":OutResult.ShaderDiagnostic);
         if (PluginSnapshot.size()>16*1024*1024) return PolicyFailure("Plugin Cook snapshot exceeds 16 MiB");
+		// Game startup loads the default surface before the first World, even if no map references it.
+		if (Request.TargetGame)
+		{
+			FPackagePath DefaultMaterial;
+			if (!FPackagePath::TryCreate(DMaterial::DefaultMaterialPackagePath, DefaultMaterial))
+				return PolicyFailure("Invalid Engine default material package path.");
+			Roots.push_back(DefaultMaterial);
+			if (Trace) Trace->Parents.try_emplace(DefaultMaterial, FPackagePath{}, "Engine default material");
+		}
 		const auto& Management = GetAssetManagerSettings();
 		if (!Management) return PolicyFailure(Management.error());
 		if (const FProjectInfo* Project = GetCurrentProject())
@@ -462,15 +451,17 @@ namespace Durin
 			&& !Request.OutputRoot.empty())
 		{
 			FByteBuffer Bytes;
-			bHasPreviousState = ReadBoundedCookFile(Request.OutputRoot / "CookState.bin", Bytes)
-								&& DecodeCookState(Bytes, PreviousState)
-								&& PreviousState.TargetPlatform == Request.TargetPlatform
-								&& PreviousState.TargetProfile == Request.TargetProfile;
-			bHasPreviousState = bHasPreviousState
-				&& ReadBoundedCookFile(Request.OutputRoot / "CookManifest.bin", Bytes)
+			if (ReadBoundedCookFile(Request.OutputRoot / "CookManifest.bin", Bytes)
 				&& DecodeCookManifest(Bytes, PreviousManifest)
 				&& PreviousManifest.TargetPlatform == Request.TargetPlatform
-				&& PreviousManifest.TargetProfile == Request.TargetProfile;
+				&& PreviousManifest.TargetProfile == Request.TargetProfile)
+			{
+				const auto ManifestDigest = FXxHash128::HashBuffer(Bytes);
+				bHasPreviousState = ReadBoundedCookFile(Request.OutputRoot / "CookState.bin", Bytes)
+					&& DecodeCookState(Bytes, ManifestDigest, PreviousState)
+					&& PreviousState.TargetPlatform == Request.TargetPlatform
+					&& PreviousState.TargetProfile == Request.TargetProfile;
+			}
 		}
 		std::unordered_map<std::string, const FCookStateEntry*> PriorEntries;
 		if (bHasPreviousState)
@@ -494,7 +485,52 @@ namespace Durin
 		};
 		std::vector<FCookSavePlan> Plans;
 		FCookState NewState{Request.TargetPlatform, Request.TargetProfile};
-		std::map<std::string, FByteBuffer> ReusedHeaders;
+		auto ReadCachedCookPlan = [&](const FPackagePath& Path, const FCookStateEntry& Entry,
+			const std::function<bool()>& Continue, FCookSavePlan& OutPlan) -> bool
+		{
+			const auto* Asset = FindCookManifestEntry(PreviousManifest, RelativePackagePath(Entry.VirtualPackagePath, EPackageExtension::Asset));
+			const auto* Map = FindCookManifestEntry(PreviousManifest, RelativePackagePath(Entry.VirtualPackagePath, EPackageExtension::Map));
+			if (bool(Asset) == bool(Map)) return false;
+			const auto Extension = Map ? EPackageExtension::Map : EPackageExtension::Asset;
+			const auto& Package = Map ? *Map : *Asset;
+			const auto* Bulk = FindCookManifestEntry(PreviousManifest, RelativeSegmentPath(Entry.VirtualPackagePath));
+			if (Package.Kind != ECookManifestEntryKind::CookedPackage || (Bulk && Bulk->Kind != ECookManifestEntryKind::PackageBulk))
+				return false;
+			const FXxHash128 PackageDigest{Package.HashLow, Package.HashHigh};
+			const uint64 BulkSize = Bulk ? Bulk->FileSize : 0;
+			const auto BulkDigest = Bulk ? FXxHash128{Bulk->HashLow, Bulk->HashHigh} : FXxHash128::HashBuffer(FByteView{});
+			// Retain only the header from the same stream whose digest establishes the hit.
+			FByteBuffer FrontMatter;
+			ObjectPackage::FPackageFileSummary Summary;
+			auto CollectHeader = [&](uint64 Offset, FByteView Chunk) {
+				if (!Offset && (!Summary.Read(Chunk, Package.FileSize) || PackageExtension(Summary.PackageFlags) != Extension
+					|| Summary.BulkDataSize != BulkSize || (Bulk && Summary.BulkDataHash != BulkDigest))) return false;
+				if (Offset < Summary.ImportOffset)
+				{
+					const auto Part = Chunk.first(static_cast<size_t>(std::min<uint64>(Chunk.size(), Summary.ImportOffset - Offset)));
+					FrontMatter.insert(FrontMatter.end(), Part.begin(), Part.end());
+				}
+				return true;
+			};
+			if (!ValidateCookOutputFile(Request.OutputRoot / Package.RelativePath, Package.FileSize, PackageDigest, Continue, CollectHeader)
+				|| (Bulk && !ValidateCookOutputFile(Request.OutputRoot / Bulk->RelativePath, BulkSize, BulkDigest, Continue)))
+				return false;
+			OutPlan.PackagePath = Path;
+			OutPlan.Source = FCookPublishedReference{Package.FileSize, BulkSize, std::move(FrontMatter)};
+			OutPlan.PackageDigest = PackageDigest;
+			OutPlan.SegmentDigest = BulkDigest;
+			OutPlan.TargetPlatform = Request.TargetPlatform;
+			OutPlan.TargetProfile = Request.TargetProfile;
+			OutPlan.Extension = Extension;
+			return true;
+		};
+		auto RecordHit = [&](const FPackagePath& Path, FCookSavePlan&& Plan) {
+			NewState.Entries.push_back(*PriorEntries.at(Path.ToString()));
+			OutResult.ReusedBytes += Plan.GetPackageFileSize() + Plan.GetSegmentFileSize();
+			OutResult.Packages.push_back({Path, NewState.Entries.back().Serializer, ECookPackageStatus::CookHit,
+				ECookOperationStage::Capture, Plan.GetPackageFileSize(), Plan.GetSegmentFileSize()});
+			Plans.push_back(std::move(Plan));
+		};
 		uint64 ReusedHeaderBytes = 0;
 		std::vector<FCookAuxiliaryOutput> AuxiliaryOutputs;
         uint64 RetainedOutputBytes = PluginSnapshot.size();
@@ -522,7 +558,7 @@ namespace Durin
 				}
 			} ReleaseLoads{LoadScope};
 			AssetPrivate::FCookDependencyDiscovery Inputs(Request, CaptureAssetRegistrySnapshot(), LoadScope,
-				bHasPreviousState ? &PreviousState : nullptr);
+				bHasPreviousState ? std::span(PreviousState.Inputs) : std::span<FCookInputProjection>{});
 			auto CheckInputs = [&]() -> FCookInputResult { return Inputs.CheckCancellation(); };
 			auto RetainOutput = [&](uint64 PackageBytes, uint64 BulkBytes) -> bool {
 				constexpr uint64 MaximumOutputBytes = 1024ull * 1024 * 1024;
@@ -571,8 +607,9 @@ namespace Durin
 							Trace->Result.PolicyRule = Rule->second;
 					}
 					if (!Acquired) return InputFailure(Acquired);
+					OutResult.ReusedSourceProjections = Inputs.GetReusedSourceProjections();
 					for (const auto& Path : Inputs.GetOmittedPackages())
-						OutResult.Packages.push_back({{}, Path, std::string(CookPackageSerializer), ECookPackageStatus::Omitted, ECookOperationStage::Discovery});
+						OutResult.Packages.push_back({Path, std::string(CookPackageSerializer), ECookPackageStatus::Omitted, ECookOperationStage::Discovery});
 					const auto& Packages = Inputs.GetPackages();
 					const auto& Catalog = Inputs.GetRegistry().Catalog;
 					for (size_t Index = 0; Index < Packages.size(); ++Index)
@@ -591,53 +628,41 @@ namespace Durin
 							return Finish(ECookRunStatus::Failed, ECookRunError::MissingTopLevelAsset);
 						OutResult.CurrentSerializer = CookPackageSerializer;
 						OutResult.AssetIdentity = Path.ToString();
-						const auto& Dependencies = Inputs.GetDependencies(Path);
-						FXxHash128 Fingerprint;
-						if (const auto Fingerprinted = FingerprintCookBuildDependencies(Dependencies, Fingerprint); !Fingerprinted)
-						{
-							OutResult.FingerprintCause = Fingerprinted;
-							return Finish(ECookRunStatus::Failed, ECookRunError::FingerprintFailed);
-						}
-						const bool Complete = Inputs.CanReuseOutput(Path);
+						const auto& [Dependencies, Fingerprint, Complete] = Inputs.GetDependencies(Path);
 						auto TryReuse = [&](const FPackagePath& Output, std::string_view Serializer,
-							const std::vector<FCookBuildDependency>& Current, const FXxHash128* ExpectedFingerprint, FCookSavePlan& Cached) {
+							const std::vector<FCookBuildDependency>& Current, FXxHash128 ExpectedFingerprint, FCookSavePlan& Cached) {
 							const auto Found = PriorEntries.find(Output.ToString());
 							const auto* Prior = Found == PriorEntries.end() ? nullptr : Found->second;
 							auto* Why = Trace && Request.ExplainPackage == Output ? &Trace->Result : nullptr;
 							if (Why && Prior) ExplainInputChanges(Prior->BuildDependencies, Current, *Why);
-							FByteBuffer Header;
-							std::string_view Reason;
-							if (Request.IncrementalPolicy == ECookIncrementalPolicy::Disabled) Reason = "incremental disabled";
-							else if (!bHasPreviousState) Reason = "no compatible prior state and manifest";
-							else if (!Prior) Reason = "no previous output for package";
-							else if (!Complete) Reason = "incomplete build dependency declarations";
-							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != CookPackageSerializerVersion) Reason = "serializer changed or requires capture";
-							else if (Prior->BuildDependencies != Current) Reason = "build inputs changed";
-							else if (ExpectedFingerprint && Prior->InputFingerprint != *ExpectedFingerprint) Reason = "input fingerprint mismatch";
-							else if (!HasPriorCode(*Prior)) Reason = "prior shader library is missing required material code";
-							else if (!ReadCachedCookPlan(Request, *Prior, PreviousManifest, [&] { return CheckInputs().Succeeded(); }, Cached, Header))
-								Reason = "prior output failed manifest or file validation";
+							ECookReuseDecision Decision;
+							if (Request.IncrementalPolicy == ECookIncrementalPolicy::Disabled) Decision = ECookReuseDecision::Disabled;
+							else if (!bHasPreviousState) Decision = ECookReuseDecision::NoState;
+							else if (!Prior) Decision = ECookReuseDecision::NoEntry;
+							else if (!Complete) Decision = ECookReuseDecision::Incomplete;
+							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != CookPackageSerializerVersion) Decision = ECookReuseDecision::Serializer;
+							else if (Prior->BuildDependencies != Current) Decision = ECookReuseDecision::Inputs;
+							else if (Prior->InputFingerprint != ExpectedFingerprint) Decision = ECookReuseDecision::Fingerprint;
+							else if (!HasPriorCode(*Prior)) Decision = ECookReuseDecision::ShaderCode;
+							else if (!ReadCachedCookPlan(Output, *Prior, [&] { return CheckInputs().Succeeded(); }, Cached))
+								Decision = ECookReuseDecision::InvalidOutput;
 							else
 							{
-								if (Header.size() > MaximumCookRegistryBytes - ReusedHeaderBytes)
+								const auto Size = std::get<FCookPublishedReference>(Cached.Source).FrontMatter.size();
+								if (Size > MaximumCookRegistryBytes - ReusedHeaderBytes)
 									throw std::runtime_error("Reused package headers exceed the Cooked Registry size limit.");
-								ReusedHeaderBytes += Header.size();
-								ReusedHeaders.emplace(Cached.VirtualPath, std::move(Header));
-								Reason = "cook-hit";
+								ReusedHeaderBytes += Size;
+								Decision = ECookReuseDecision::Hit;
 							}
-							if (Why) Why->ReuseDecision = Reason;
-							return Reason == "cook-hit";
+							if (Why) Why->ReuseDecision = DescribeReuse(Decision);
+							return Decision == ECookReuseDecision::Hit;
 						};
 						FCookSavePlan CachedPlan;
-						const bool bCookHit = TryReuse(Path, CookPackageSerializer, Dependencies, &Fingerprint, CachedPlan);
+						const bool bCookHit = TryReuse(Path, CookPackageSerializer, Dependencies, Fingerprint, CachedPlan);
 						if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
 						if (bCookHit)
 						{
-							const FCookStateEntry& Hit = *PriorEntries.at(Path.ToString());
-							Plans.push_back(std::move(CachedPlan));
-							NewState.Entries.push_back(Hit);
-							OutResult.ReusedBytes += Hit.PackageSize + Hit.SegmentSize;
-							OutResult.Packages.push_back({{}, Path, Hit.Serializer, ECookPackageStatus::CookHit, ECookOperationStage::Capture, Hit.PackageSize, Hit.SegmentSize});
+							RecordHit(Path, std::move(CachedPlan));
 							continue;
 						}
 
@@ -648,24 +673,21 @@ namespace Durin
 						DPackage* AuthoredPackage = *LoadResult;
 						FCookContext Context(Request.TargetPlatform, Request.TargetProfile, Request.bRetainEditorOnlyData);
 						Context.SetCancellationCheck(Request.IsCancelled);
-						Context.SetInputReader([&](auto Kind, auto Name, FByteBuffer& Bytes) {
-							return Inputs.ReadInput(Path, Kind, Name, Bytes);
-						});
 
 						OutResult.Stage = ECookOperationStage::Prepare;
 						if (!AuthoredPackage)
 							return Finish(ECookRunStatus::Failed, ECookRunError::MissingPackage);
-						DWorld* PartitionWorld = nullptr;
-						for (auto* Export : AuthoredPackage->GetTopLevelAssets())
-							if (auto* Candidate = Cast<DWorld>(Export); Candidate && Candidate->GetWorldPartition())
-							{
-								if (PartitionWorld) return PolicyFailure("Multiple partition Worlds in one package.");
-								PartitionWorld = Candidate;
-							}
-						std::map<std::string, std::vector<FCookBuildDependency>> CellInputs;
+						auto* PartitionWorld = Cast<DWorld>(AuthoredPackage->GetMapAsset());
+						if (PartitionWorld && !PartitionWorld->GetWorldPartition()) PartitionWorld = nullptr;
+						struct FCellInputs
+						{
+							std::vector<FCookBuildDependency> Records;
+							FXxHash128 Fingerprint;
+						};
+						std::map<std::string, FCellInputs> CellInputs;
 						std::vector<FCookSavePlan> ReusedCells;
 						auto TryReuseCell = [&](const FPackagePath& CellPath, FXxHash128 Key) {
-							auto& Local = CellInputs[CellPath.ToString()];
+							auto& [Local, CellFingerprint] = CellInputs[CellPath.ToString()];
 							Local = Dependencies;
 							// Replace only this owning map's source bytes. Keep target, native
 							// schema, owned bulk and all external dependency identities.
@@ -682,14 +704,19 @@ namespace Durin
 								Trace->Result.Chain.push_back({CellPath, "generated partition cell"});
 							}
 							FCookSavePlan Cached;
-							if (!TryReuse(CellPath, "partition-cell", Local, nullptr, Cached)) return false;
-							Cached.SourcePackagePath = CellPath;
+							if (auto Result = FingerprintCookBuildDependencies(Local, CellFingerprint); !Result)
+							{
+								OutResult.FingerprintCause = Result;
+								return false;
+							}
+							if (!TryReuse(CellPath, "partition-cell", Local, CellFingerprint, Cached)) return false;
 							ReusedCells.push_back(std::move(Cached));
 							return true;
 						};
 						const auto Prepared = PartitionWorld ? FWorldPartitionCook::Capture(*PartitionWorld, Context, TryReuseCell)
-							: Context.AddPackage(Path.ToString(), AuthoredPackage);
+							: Context.AddPackage(AuthoredPackage);
 						if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
+						if (OutResult.FingerprintCause) return Finish(ECookRunStatus::Failed, ECookRunError::FingerprintFailed);
 						if (Prepared.Error.Code == ECookPlanError::Canceled)
 							return Finish(ECookRunStatus::Cancelled, ECookRunError::Cancelled);
 						if (!Prepared)
@@ -701,7 +728,7 @@ namespace Durin
 						std::vector<FCookSavePlan> PackagePlans;
 						const auto Captured = Context.TakeSavePlans(PackagePlans);
 						if (!Captured || (!PartitionWorld && PackagePlans.size() != 1)
-							|| std::ranges::count(PackagePlans, Path.ToString(), &FCookSavePlan::VirtualPath) != 1)
+							|| std::ranges::count(PackagePlans, Path, &FCookSavePlan::GetPackagePath) != 1)
 						{
 							FCookCaptureResult Failure{.Error = Captured ? ECookCaptureError::PlanCount : ECookCaptureError::Finalization,
 								.Package = Path, .Serializer = std::string(CookPackageSerializer), .ActualPlans = PackagePlans.size()};
@@ -712,37 +739,30 @@ namespace Durin
 						PackagePlans.append_range(std::move(ReusedCells) | std::views::as_rvalue);
 						for (auto& Plan : PackagePlans)
 						{
-							const auto& OutputPath = Plan.SourcePackagePath;
+							const auto& OutputPath = Plan.PackagePath;
 							if (OutputPath != Path && Catalog.FindExact(OutputPath))
 								return InputFailure({ECookInputStatus::InvalidDependency, "Generated package shadows " + OutputPath.ToString()});
-							if (Plan.bReuseExistingOutput)
+							if (std::holds_alternative<FCookPublishedReference>(Plan.Source))
 							{
-								const auto& Hit = *PriorEntries.at(Plan.VirtualPath);
-								NewState.Entries.push_back(Hit);
-								OutResult.ReusedBytes += Hit.PackageSize + Hit.SegmentSize;
-								OutResult.Packages.push_back({{}, OutputPath, Hit.Serializer, ECookPackageStatus::CookHit,
-									ECookOperationStage::Capture, Hit.PackageSize, Hit.SegmentSize});
-								Plans.push_back(std::move(Plan));
+								RecordHit(OutputPath, std::move(Plan));
 								continue;
 							}
-							const bool IsCell = OutputPath != Path;
-							const auto& OutputInputs = IsCell ? CellInputs.at(Plan.VirtualPath) : Dependencies;
-							if (!FingerprintCookBuildDependencies(OutputInputs, Plan.InputFingerprint))
-								return Finish(ECookRunStatus::Failed, ECookRunError::FingerprintFailed);
-							Plan.Serializer = IsCell ? "partition-cell" : PartitionWorld ? "partition-world" : CookPackageSerializer;
-							Plan.SerializerVersion = CookPackageSerializerVersion;
-							Plan.BuildProvenance = CookPackageStatusName(ECookPackageStatus::Captured);
-							if (!RetainOutput(Plan.PackageFileSize, Plan.SegmentFileSize)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
-							OutResult.ChangedBytes += Plan.PackageFileSize + Plan.SegmentFileSize;
-							NewState.Entries.push_back(MakeCookStateEntry(Plan));
-							for (auto& [Hash, Code] : Plan.MaterialShaderCode)
+							const auto* Cell = OutputPath != Path ? &CellInputs.at(OutputPath.ToString()) : nullptr;
+							const std::string_view Serializer = Cell ? "partition-cell" : PartitionWorld ? "partition-world" : CookPackageSerializer;
+							if (!RetainOutput(Plan.GetPackageFileSize(), Plan.GetSegmentFileSize())) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
+							OutResult.ChangedBytes += Plan.GetPackageFileSize() + Plan.GetSegmentFileSize();
+							auto& Entry = NewState.Entries.emplace_back(FCookStateEntry{OutputPath.ToString(),
+								Cell ? Cell->Fingerprint : Fingerprint, CookPackageSerializerVersion, std::string(Serializer)});
+							auto& ShaderCode = std::get<FCookCapturedPackage>(Plan.Source).MaterialShaderCode;
+							for (auto& [Hash, Code] : ShaderCode)
 							{
+								Entry.MaterialShaderHashes.push_back(Hash);
 								if (!RetainMaterialCode(Hash, FSharedByteBuffer::Take(std::move(Code))))
 									return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 							}
-							Plan.MaterialShaderCode.clear();
-							OutResult.Packages.push_back({{}, OutputPath, Plan.Serializer, ECookPackageStatus::Captured, ECookOperationStage::Capture, Plan.PackageFileSize, Plan.SegmentFileSize});
-							NewState.Entries.back().BuildDependencies = OutputInputs;
+							ShaderCode.clear();
+							OutResult.Packages.push_back({OutputPath, Entry.Serializer, ECookPackageStatus::Captured, ECookOperationStage::Capture, Plan.GetPackageFileSize(), Plan.GetSegmentFileSize()});
+							Entry.BuildDependencies = Cell ? Cell->Records : Dependencies;
 							if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
 							Plans.push_back(std::move(Plan));
 						}
@@ -784,40 +804,18 @@ namespace Durin
 			}
 			if (!bPrepared) return false;
 
-			// Rows follow the encoded manifest's relative-file ordering, including generated packages.
-			std::map<std::string, const FCookSavePlan*> Ordered;
-			for (const auto& Plan : Plans)
-				if (!Ordered.emplace(RelativePackagePath(Plan.VirtualPath), &Plan).second)
-					return PolicyFailure("Cook generators produced colliding package paths.");
-			BulkContainer::FBoundedWriter Index(MaximumCookRegistryBytes);
-			Index.Write(CookRegistryMagic);
-			Index.Write(CookRegistryVersion);
-			Index.Write(static_cast<uint64>(Ordered.size()));
-			for (const auto& [Relative, Plan] : Ordered)
-			{
-				if (auto Check = CheckInputs(); !Check) return InputFailure(Check);
-				const FByteView Bytes = Plan->bReuseExistingOutput
-					? FByteView(ReusedHeaders.at(Plan->VirtualPath)) : FByteView(Plan->PackageBytes);
-				ObjectPackage::FPackageFileSummary Summary;
-				if (!Summary.Read(Bytes, Plan->PackageFileSize)
-					|| Summary.ImportOffset > Bytes.size())
-					return PolicyFailure("Invalid Cook registry front matter in " + Relative);
-				Index.Write(Plan->PackageDigest.HashLow);
-				Index.Write(Plan->PackageDigest.HashHigh);
-				Index.Write(static_cast<uint64>(Summary.ImportOffset));
-				if (!Index.Write(Bytes.first(static_cast<size_t>(Summary.ImportOffset))))
-					return PolicyFailure("Cooked registry index exceeds its size limit.");
-				ReusedHeaders.erase(Plan->VirtualPath);
-			}
-			FCookAuxiliaryOutput Output{ECookManifestEntryKind::RegistryIndex, CookRegistryFilename};
-			if (!RetainOutput(Index.Tell(), 0)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
-			if (!Index.TryTake(Output.Bytes)) return PolicyFailure("Failed to encode Cook registry index.");
-			Output.Digest = FXxHash128::HashBuffer(Output.Bytes);
-			AuxiliaryOutputs.push_back(std::move(Output));
+			FCookInputResult Check;
+			auto Registry = BuildCookedRegistryIndex(Plans, [&] {
+				Check = CheckInputs();
+				return !Check.Succeeded();
+			});
+			if (!Check) return InputFailure(Check);
+			if (!Registry) return PolicyFailure(Registry.error());
+			if (!RetainOutput(Registry->Bytes.size(), 0)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
+			AuxiliaryOutputs.push_back(std::move(*Registry));
 			std::ranges::sort(AuxiliaryOutputs, {}, &FCookAuxiliaryOutput::RelativePath);
 		}
-		std::ranges::sort(Plans, {}, &FCookSavePlan::VirtualPath);
-		std::ranges::sort(NewState.Entries, {}, &FCookStateEntry::VirtualPackagePath);
+		std::ranges::sort(Plans, {}, &FCookSavePlan::GetPackagePath);
 		if (Request.bDryRun) return Finish(ECookRunStatus::Succeeded, ECookRunError::None);
 		std::unique_ptr<ICookOutputStore> OwnedStore;
 		if (!OutputStore)

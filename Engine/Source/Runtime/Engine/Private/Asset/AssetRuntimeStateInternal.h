@@ -33,6 +33,7 @@ namespace Durin
 			return RuntimeConfiguration;
 		}
 
+		auto FindCookedPackage(const FPackagePath& Path) const -> std::optional<AssetPrivate::FCookedPackageIdentity>;
 		auto ValidateCookedPackage(const FPackagePath& Path, FXxHash128 Digest) const -> std::expected<void, UnifiedError::FError>;
 		auto GetLoadService() -> FAssetLoadService& { return Loader; }
 		auto GetLoadService() const -> const FAssetLoadService& { return Loader; }
@@ -53,7 +54,7 @@ namespace Durin
 		FAssetRuntimeConfiguration RuntimeConfiguration =
 			FAssetRuntimeConfiguration::Authored();
 		EState State = EState::Uninitialized;
-		std::atomic<std::shared_ptr<const AssetPrivate::FCookedPackageDigests>> CookedPackageDigests;
+		std::atomic<std::shared_ptr<const AssetPrivate::FCookedPackageIndex>> CookedPackageIndex;
 		FAssetLoadService Loader;
 		FAssetMutationCoordinator Mutations;
 		FObjectReferencePurgeRegistration PackageRetirement;

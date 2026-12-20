@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -344,6 +345,7 @@ TEST_F(FCookedMeshLoadManagerTests, BlockingRetryRetiresCancelledQueuedAndReadin
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "CancelledMeshRetry");
 	std::filesystem::create_directories(Root);
+	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root));
 	ASSERT_TRUE(Runtime.RestartCooked(Root));
 	FCookedMeshLoadManager Manager;
 	ASSERT_TRUE(Manager.Initialize());

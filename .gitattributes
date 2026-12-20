@@ -66,6 +66,7 @@ CMakeLists.txt text eol=lf
 # Serialized Durin packages are versioned with the source that consumes them,
 # but they are binary and cannot be line-merged.
 *.dasset binary
+*.dmap binary
 *.dabulk filter=lfs diff=lfs merge=lfs -text
 *.dbulk filter=lfs diff=lfs merge=lfs -text
 

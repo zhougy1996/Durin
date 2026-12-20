@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/PackageFilePath.h"
 
 #include "Asset/LoadErrors.h"
 #include "DObject/AssetPath.h"
@@ -21,7 +22,7 @@ namespace Durin::AssetPrivate
 	inline auto ReadPackageBulkSize(const FPackagePath& Package, std::string_view MainFile)
 		-> std::expected<uint64, UnifiedError::FError>
 	{
-		auto BulkFile = std::filesystem::path(MainFile).replace_extension(".dbulk");
+		auto BulkFile = PackageFiles::Bulk(MainFile);
 		std::error_code Error;
 		if (std::filesystem::is_regular_file(BulkFile, Error))
 		{

@@ -1,4 +1,5 @@
 #include "AssetTools/ContentMutation.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetRegistry/ContentChangeScopes.h"
 #include "AssetRegistry/Scan.h"
 #include "ContentBrowserFileDataSource.h"
@@ -133,7 +134,7 @@ namespace Durin
 			bool PackagesChanged = false;
 			auto Append = [&](EContentChangeKind Kind, const std::string& Path, bool Directory) {
 				const auto Extension = std::filesystem::path(Path).extension().string();
-				if (Extension == ".dasset" || Extension == ".dbulk") { PackagesChanged = true; return; }
+				if (PackageFiles::ParseExtension(Extension) != EPackageExtension::Unspecified || Extension == PackageFiles::BulkExtension) { PackagesChanged = true; return; }
 				if (!Directory)
 				{
 					FAssetCompanionOwnership Ownership;

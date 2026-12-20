@@ -1075,7 +1075,7 @@ TEST(DFactoryTests, DirtyPackageTransitionGateDistinguishesDeclineCancelAndWrite
 	Assets = false;
 	Decision = FEditorFileUtils::PR_Success;
 	{
-		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/GateMap.dasset");
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/GateMap.dmap");
 		ASSERT_TRUE(Access);
 		EXPECT_FALSE(FEditorFileUtils::SaveDirtyPackages(true, true, false));
 	}

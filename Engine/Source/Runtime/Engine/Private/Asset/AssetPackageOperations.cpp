@@ -1,9 +1,11 @@
 #include "AssetLiveLoadGuard.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Load.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetRuntimeStateInternal.h"
+#include "Hash/XxHash.h"
 #include "AssetPackageInspectionInternal.h"
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRegistry/Publication.h"
@@ -32,23 +34,25 @@ namespace Durin
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)}); }
 		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FSavePackageResult { return {.Error = UnifiedError::FError{Code, std::move(Message)}}; }
 
-		auto GetPhysicalPath(const FPackagePath& Path) -> std::string
+		auto GetPhysicalPath(const FPackagePath& Path) -> std::expected<std::string, std::string>
 		{
 			const FAssetRuntimeConfiguration& Context =
 				FAssetRuntimeState::Get().GetRuntimeConfiguration();
 			if (Context.IsCooked())
 			{
+				const auto Identity = FAssetRuntimeState::Get().FindCookedPackage(Path);
 				std::filesystem::path CookedPath;
-				if (!ResolveCookedPackagePath(
-					Context.GetCookRoot(), Path.GetView(), CookedPath)) return {};
+				if (!Identity || !ResolveCookedPackagePath(
+					Context.GetCookRoot(), Path.GetView(), Identity->Extension, CookedPath)) return std::unexpected("Cannot resolve cooked package " + Path.ToString());
 				return CookedPath.generic_string();
 			}
 			const auto Resolved =
 				FMountPaths::ResolveAssetPath(Path.GetView(), EMountPathExistence::AllowMissing);
-			if (!Resolved)
-				DURIN_WARN_CATEGORY(
-					"AssetSystem", "Failed to resolve asset path {}: {}", Path.ToString(), (Resolved ? std::string{} : Durin::ToString(Resolved.error())));
-			return Resolved ? Resolved->PhysicalPath.generic_string() + ".dasset" : std::string{};
+			if (!Resolved) return std::unexpected(Durin::ToString(Resolved.error()));
+			auto File = PackageFiles::FindExisting(Resolved->PhysicalPath);
+			if (!File) return std::unexpected(Path.ToString() + ": " + (File.error() == std::errc::file_exists
+				? "both .dasset and .dmap exist" : File.error().message()));
+			return File->generic_string();
 		}
 
 	}
@@ -107,9 +111,9 @@ namespace Durin
 				if (!InPackage->IsFullyLoaded())
 					return WriteFailure(AssetLoadErrors::InUse, "Load the complete package before saving its exports.");
 				FSavePackageContext SaveContext;
-				SaveContext.Options.Destination = GetPhysicalPath(Path);
-				if (SaveContext.Options.Destination.empty())
-					return WriteFailure(AssetLoadErrors::InvalidPath, "Cannot resolve package destination.");
+				const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetView(), EMountPathExistence::AllowMissing);
+				if (!Resolved) return WriteFailure(AssetLoadErrors::InvalidPath, Durin::ToString(Resolved.error()));
+				SaveContext.Options.Destination = PackageFiles::Destination(Resolved->PhysicalPath, InPackage->GetPreferredExtension());
 				SaveContext.Options.Mode = Args.Mode;
 				SaveContext.Options.bKeepDirty = Args.bKeepDirty;
 				if (auto Result = AssetPrivate::CaptureRedirectDestinations(InPackage, SaveContext.Options.Capture); !Result)
@@ -128,7 +132,7 @@ namespace Durin
 				{
 					auto Resolved = FMountPaths::ResolveAssetPath(Registry.PackagePath.GetView());
 					if (!Resolved || !Resolved->Mount->bContentWritable
-						|| Resolved->PhysicalPath.generic_string() + ".dasset" != Destination.generic_string())
+						|| PackageFiles::Destination(Resolved->PhysicalPath, PackageExtension(Registry.Summary.PackageFlags)) != Destination)
 						StageResult = WriteFailure(AssetWriteErrors::StaleData, "Package destination changed while saving.");
 				}
 				FFilePublicationStamp Stamp;
@@ -228,14 +232,16 @@ namespace Durin
 		if (Durin::FindPackageExact(Path) || FindResidentPackage(Path))
 			return Error(AssetWriteErrors::AlreadyExists,
 				"The asset admission path is already occupied.");
-		const std::string PhysicalPath = GetPhysicalPath(Path);
-		if (PhysicalPath.empty())
-			return Error(AssetWriteErrors::InvalidPath,
-				"The asset admission path is outside mounted package content.");
+		const auto File = GetPhysicalPath(Path);
+		if (!File) return Error(AssetWriteErrors::InvalidPath, File.error());
+		const auto& PhysicalPath = *File;
 		auto ReadAccess = FPackageFileAccess::TryReadPackage(std::filesystem::path(PhysicalPath));
 		if (!ReadAccess) return Error(AssetWriteErrors::InUse, "Package output is being written.");
 		auto Loaded = FFileHelper::LoadFileToArray(PhysicalPath, {.MaximumBytes = ObjectPackage::DastMaximumPackageBytes});
 		if (!Loaded) return std::unexpected(ToError(Loaded.error()));
+		if (FAssetRuntimeState::Get().GetRuntimeConfiguration().IsCooked())
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, FXxHash128::HashBuffer(*Loaded)); !Valid)
+				return Valid;
 		ObjectPackage::FLinkerTables Linker;
 		if (auto Read = AssetPrivate::ReadPackageWithCompanion(PhysicalPath, Path, *Loaded, Linker); !Read)
 			return Read;

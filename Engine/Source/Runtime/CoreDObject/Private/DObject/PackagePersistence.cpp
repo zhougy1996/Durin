@@ -1,4 +1,6 @@
 #include "DObject/PackagePersistence.h"
+#include "Misc/PackageFilePath.h"
+#include "Misc/FileHelper.h"
 #include "DObject/PackageSaveOperation.h"
 #include "CoreGlobals.h"
 #include "Async/AsyncFileHandle.h"
@@ -118,7 +120,7 @@ namespace Durin
 	auto FPackageSaveOperation::NotifySaved() -> void
 	{
 		if (!bAuthoredSave || !Package.IsValid() || Package->GetPackagePathIdentity() != Identity) return;
-		Package->RecordDiskExports(std::move(DiskExports), MainDigest);
+		Package->RecordDiskExports(std::move(DiskExports), MainDigest, Package->GetPackageFlags());
 		if (!Context.Options.bKeepDirty) Package->ClearDirty();
 		OnPackageSaved().Broadcast(*Package);
 	}
@@ -134,6 +136,8 @@ namespace Durin
 		if (!StageResult) return std::move(StageResult);
 		if (!Package.IsValid() || Package->IsGarbage() || Package->IsGraphPrivate() || Package->GetPackagePathIdentity() != Identity)
 			return Fail(PackageSaveErrors::StaleData, "Package changed while saving.");
+		if (!bRetiringPrevious && PackageFiles::CheckAlternate(Context.Options.Destination))
+			return Fail(PackageSaveErrors::StaleData, "Alternate package path changed while saving.");
 		auto Result = Write->Commit();
 		if (!Result) return Result;
 		bCommitted = true;
@@ -242,15 +246,14 @@ namespace Durin
 			&& (!Options.Capture.SaveOverrides || Options.Capture.SaveOverrides->IsEmpty());
 		auto Resolver = DestinationResolver;
 		MainFile.Destination = Options.Destination.empty() && Resolver ? Resolver(*InPackage) : Options.Destination;
-		if (MainFile.Destination.empty() || MainFile.Destination.extension() != ".dasset")
-			return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, "An explicit .dasset destination or configured resolver is required."}};
+		if (MainFile.Destination.empty() || !PackageFiles::IsPackage(MainFile.Destination))
+			return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, "An explicit package destination or configured resolver is required."}};
 		std::error_code Ec;
 		MainFile.Destination = std::filesystem::absolute(MainFile.Destination, Ec).lexically_normal();
 		if (Ec) return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPath, Ec.message()}};
 		auto ReadAccess = FPackageFileAccess::TryReadPackage(MainFile.Destination);
 		if (!ReadAccess) return {.Error = UnifiedError::FError{PackageSaveErrors::Busy, "Package output is being written."}};
-		BulkFile.Destination = MainFile.Destination;
-		BulkFile.Destination.replace_extension(".dbulk");
+		BulkFile.Destination = PackageFiles::Bulk(MainFile.Destination);
 		std::optional<FFileSystemError> InspectionError;
 		if (!FFilePublicationStamp::Inspect(MainFile.Destination, MainStamp, &InspectionError)
 			|| !FFilePublicationStamp::Inspect(BulkFile.Destination, BulkStamp, &InspectionError))
@@ -258,6 +261,8 @@ namespace Durin
 		ObjectPackage::FLinkerTables Linker;
 		if (auto Capture = Context.Capture(InPackage, Linker, &DiskExports); !Capture)
 			return {.Error = ToError(Capture.error())};
+		if (PackageFiles::ParseExtension(MainFile.Destination.extension().generic_string()) != PackageExtension(Linker.Metadata.Summary.PackageFlags))
+			return Fail(PackageSaveErrors::InvalidPackageType, "Package extension does not match captured package flags.");
 		// The writer rebuilds the canonical name table from the captured values.
 		Linker.Names.clear();
 		if (auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk, Registry); !Encoded)
@@ -273,6 +278,23 @@ namespace Durin
 		MainDigest = FXxHash128::HashBuffer(Bytes);
 		DetachedBytes = Bytes.size() + Bulk.size();
 		std::vector<FPackageWriteFile> Files;
+		FFileReplacement Previous;
+		Previous.Destination = PackageFiles::Alternate(MainFile.Destination);
+		FFilePublicationStamp PreviousStamp;
+		if (!FFilePublicationStamp::Inspect(Previous.Destination, PreviousStamp, &InspectionError))
+			return {.Error = ToError(*InspectionError)};
+		if (PreviousStamp.Exists && MainStamp.Exists)
+			return Fail(PackageSaveErrors::InvalidPath, "Conflicting or stale package paths: "
+				+ MainFile.Destination.generic_string() + " and " + Previous.Destination.generic_string());
+		if (PreviousStamp.Exists)
+		{
+			const auto Digest = FFileHelper::HashFileXx128(Previous.Destination);
+			if (!Digest || *Digest != InPackage->GetDiskImageDigest())
+				return Fail(PackageSaveErrors::StaleData, "Cannot retire an unowned or changed package file.");
+			bRetiringPrevious = true;
+			Previous.Backup = Previous.Destination.string() + Suffix + ".backup.tmp";
+			Files.push_back({std::move(Previous), PreviousStamp, {}});
+		}
 		Files.push_back({std::move(BulkFile), BulkStamp, std::move(Bulk)});
 		Files.push_back({std::move(MainFile), MainStamp, std::move(Bytes)});
 		Write = Context.BeginWrite(std::move(Files));

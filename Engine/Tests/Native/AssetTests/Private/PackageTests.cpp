@@ -1,3 +1,5 @@
+#include "NativeCookFixture.h"
+#include "CookTestCapture.h"
 #include "NativeTaskEnvironment.h"
 #include "Misc/PackageWriter.h"
 #include "NativePackageNotificationTestSupport.h"
@@ -7323,17 +7325,15 @@ TEST_F(FPackageAssetTests, SchemaInspectionDistinguishesUnsupportedPackagesFromC
 	Check(ObjectPackage::DastFormatVersion, true);
 }
 
-TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelocationAndLoad)
+TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossCookAndLoad)
 {
 	InitializeAssetTests();
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	FPackagePath TargetPath;
 	FPackagePath SourcePath;
-	FPackagePath RelocatedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedTarget", TargetPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedSource", SourcePath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedRelocated", RelocatedPath));
 	DPackageAssetForTest* Target = nullptr;
 	DPackageAssetForTest* Source = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TargetPath, Target));
@@ -7391,33 +7391,18 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelo
 	EXPECT_EQ(DirectWrite.BulkBytes, Bulk);
 	ASSERT_EQ(Header->TopLevelAssets.size(), 1u);
 	ASSERT_NE(Header->TopLevelAssets.front().FindTag("TestDisplayName"), nullptr);
-	FCookContext Opaque(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Opaque.AddRawPackage(SourcePath.ToString(), Main, {std::byte{1}}));
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage(Source->GetPackage()));
 	std::vector<FCookSavePlan> Plans;
-	const auto Rejected = Opaque.TakeSavePlans(Plans);
-	EXPECT_EQ(Rejected.Error.Code, ECookPlanError::Canonicalization);
-	EXPECT_TRUE(Plans.empty());
-	FByteBuffer Cooked, CookedBulk;
-	ASSERT_TRUE(CanonicalizeAssetPackageForCook(Main, Bulk, SourcePath, Cooked, CookedBulk));
+	ASSERT_TRUE(Cook.TakeSavePlans(Plans));
+	ASSERT_EQ(Plans.size(), 1u);
+	const auto& Capture = std::get<FCookCapturedPackage>(Plans.front().GetSource());
 	ObjectPackage::FLinkerTables CookedTables;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(Cooked, CookedBulk, SourcePath, CookedTables));
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Capture.PackageBytes, Capture.BulkBytes, SourcePath, CookedTables));
 	ASSERT_EQ(CookedTables.Metadata.TopLevelAssets.size(), 1u);
 	EXPECT_TRUE(CookedTables.Metadata.TopLevelAssets.front().TagsAndValues.empty());
-	FAssetPackageEncodedClosure Relocated;
-	ASSERT_TRUE(CanonicalizeAssetPackageForCook(Main, Bulk, SourcePath, RelocatedPath,
-		Relocated.PackageBytes, Relocated.BulkBytes));
-	ObjectPackage::FLinkerTables RelocatedTables;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(Relocated.PackageBytes, Relocated.BulkBytes, RelocatedPath, RelocatedTables));
-	const auto& RelocatedHeader = RelocatedTables.Metadata;
-	EXPECT_EQ(RelocatedHeader.PackagePath, RelocatedPath);
-	ASSERT_EQ(RelocatedHeader.TopLevelAssets.size(), 1);
-	EXPECT_EQ(RelocatedHeader.TopLevelAssets.front().AssetPath.GetPackagePath(), RelocatedPath);
-	EXPECT_EQ(RelocatedHeader.TopLevelAssets.front().AssetPath.GetAssetName(), SourcePath.GetPackageName());
-	const auto SourceBytesAfterRelocation = FFileHelper::LoadFileToArray(SourceData->PhysicalPath);
-	ASSERT_TRUE(SourceBytesAfterRelocation) << SourceBytesAfterRelocation.error().GetMessage();
-	EXPECT_EQ(*SourceBytesAfterRelocation, Main);
-	EXPECT_EQ(Source->GetPackage()->GetPackagePathIdentity(), SourcePath);
-	EXPECT_EQ(FindPackageExact(RelocatedPath), nullptr);
+	EXPECT_EQ(Plans.front().GetPackagePath(), SourcePath);
+	EXPECT_EQ(FFileHelper::LoadFileToArray(SourceData->PhysicalPath).value(), Main);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	DPackage* Loaded = nullptr;
 	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
@@ -8230,6 +8215,7 @@ TEST_F(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailur
 #if DURIN_WITH_EDITOR
 TEST_F(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
 {
+	Durin::FByteBuffer FixtureBulk;
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/CookedArchiveProjection", Path));
@@ -8245,21 +8231,20 @@ TEST_F(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
 
 	Durin::FCookPackagePreparationOptions Options;
 	Durin::FByteBuffer Bytes{std::byte{0x7f}};
-	EXPECT_FALSE(Durin::SerializeCookedPackageBytes(
-		Source->GetPackage(), Bytes, Options));
+	EXPECT_FALSE(Durin::Testing::EncodeCookFixture(Source->GetPackage(), Bytes, FixtureBulk, Options));
 	EXPECT_EQ(Bytes, (Durin::FByteBuffer{std::byte{0x7f}}));
 
 	Options.TargetPlatform = Durin::ECookTargetPlatform::Win64;
 	Options.TargetProfile = Durin::ECookTargetProfile::Game;
 	GCookedSerializeCount = 0;
 	const auto CookResult =
-		Durin::SerializeCookedPackageBytes(Source->GetPackage(), Bytes, Options);
+		Durin::Testing::EncodeCookFixture(Source->GetPackage(), Bytes, FixtureBulk, Options);
 	ASSERT_TRUE(CookResult) << CookResult.Diagnostic;
 	EXPECT_GT(GCookedSerializeCount, 0u);
 	Durin::ObjectPackage::FLinkerTables VersionLinker;
 	ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(Bytes, {}, Path, VersionLinker));
-	ASSERT_EQ(VersionLinker.CustomVersions.size(), 1u);
-	EXPECT_EQ(VersionLinker.CustomVersions.front().Version, 3);
+	ASSERT_EQ(VersionLinker.Metadata.CustomVersions.size(), 1u);
+	EXPECT_EQ(VersionLinker.Metadata.CustomVersions.front().Version, 3);
 	EXPECT_EQ(Source->NativeValue, 37);
 	EXPECT_EQ(Source->CookedBulk.GetState(), Durin::EBulkDataState::Detached);
 
@@ -8277,6 +8262,7 @@ TEST_F(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
 
 TEST_F(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
 {
+	Durin::FByteBuffer FixtureBulk;
 	using namespace Durin;
 	InitializeAssetTests();
 	FPackagePath Path;
@@ -8289,7 +8275,7 @@ TEST_F(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
 	Source->CookedBulk = std::move(*Detached);
 	Source->CookedStoragePolicy = EArchiveBulkDataStoragePolicy::ForceInline;
 	FByteBuffer Bytes;
-	const auto Saved = SerializeCookedPackageBytes(Source->GetPackage(), Bytes,
+	const auto Saved = Durin::Testing::EncodeCookFixture(Source->GetPackage(), Bytes, FixtureBulk,
 		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game});
 	ASSERT_TRUE(Saved) << Saved.Diagnostic;
 	ObjectPackage::FLinkerTables Linker;
@@ -8331,13 +8317,13 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	}
 	Durin::FCookContext Context(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Context.AddPackage(Path.ToString(), Source->GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Context, CookRoot)) << Error;
+	ASSERT_TRUE(Context.AddPackage(Source->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, CookRoot)) << Error;
 	EXPECT_EQ(Source->CookedBulk.GetState(), Durin::EBulkDataState::Detached);
 
 	std::filesystem::path PackagePath;
 	ASSERT_TRUE(Durin::ResolveCookedPackagePath(
-		CookRoot, Path.GetView(), PackagePath)) << Error;
+		CookRoot, Path.GetView(), Durin::EPackageExtension::Asset, PackagePath)) << Error;
 	std::filesystem::path SegmentPath = PackagePath;
 	SegmentPath.replace_extension(".dbulk");
 	Durin::FByteBuffer Segment;
@@ -8361,8 +8347,6 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 		Durin::ECookManifestEntryKind::CookedPackage,
 		&Durin::FCookManifestEntry::Kind);
 	ASSERT_NE(PackageManifestEntry, Manifest.Entries.end());
-	EXPECT_NE(PackageManifestEntry->Flags
-		& Durin::CookManifestEntryCookedFieldProjection, 0u);
 	std::vector<Durin::FPackageBulkStoragePayload> Storage;
 	ASSERT_TRUE(Durin::ReadValidatedAssetPackageHeader(PackagePath.generic_string(), Path, &Storage));
 	ASSERT_EQ(Storage.size(), 1u);
@@ -8464,12 +8448,12 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	}
 	Durin::FCookContext Context(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Context.AddPackage(Path.ToString(), Source->GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Context, CookRoot)) << Error;
+	ASSERT_TRUE(Context.AddPackage(Source->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, CookRoot)) << Error;
 
 	std::filesystem::path PackagePath;
 	ASSERT_TRUE(Durin::ResolveCookedPackagePath(
-		CookRoot, Path.GetView(), PackagePath)) << Error;
+		CookRoot, Path.GetView(), Durin::EPackageExtension::Asset, PackagePath)) << Error;
 	std::filesystem::path SegmentPath = PackagePath;
 	SegmentPath.replace_extension(".dbulk");
 	EXPECT_FALSE(std::filesystem::exists(SegmentPath));
@@ -8479,11 +8463,9 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	ManifestBytes = std::move(*ManifestBytesRead);
 	Durin::FCookManifest Manifest;
 	ASSERT_TRUE(Durin::DecodeCookManifest(ManifestBytes, Manifest)) << Error;
-	ASSERT_EQ(Manifest.Entries.size(), 1u);
-	EXPECT_EQ(Manifest.Entries.front().Kind,
-		Durin::ECookManifestEntryKind::CookedPackage);
-	EXPECT_NE(Manifest.Entries.front().Flags
-		& Durin::CookManifestEntryCookedFieldProjection, 0u);
+	ASSERT_EQ(Manifest.Entries.size(), 2u);
+	EXPECT_EQ(Manifest.Entries.front().Kind, Durin::ECookManifestEntryKind::RegistryIndex);
+	EXPECT_EQ(Manifest.Entries.back().Kind, Durin::ECookManifestEntryKind::CookedPackage);
 
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -8766,6 +8748,7 @@ TEST_F(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAsset
 
 TEST_F(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 {
+	Durin::FByteBuffer FixtureBulk;
 	InitializeAssetTests();
 	Durin::TStrongObjectPtr<DImportMetadataOwnerForTest> LoadedOwnerRoot;
 	Durin::FPackagePath Path;
@@ -8831,8 +8814,7 @@ TEST_F(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook
 	CookOptions.TargetPlatform = Durin::ECookTargetPlatform::Win64;
 	CookOptions.TargetProfile = Durin::ECookTargetProfile::Game;
 	Durin::FByteBuffer CookedBytes;
-	ASSERT_TRUE(Durin::SerializeCookedPackageBytes(
-		LoadedOwner->GetPackage(), CookedBytes, CookOptions));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(LoadedOwner->GetPackage(), CookedBytes, FixtureBulk, CookOptions));
 	const auto CookedFile = std::filesystem::path(Data->PhysicalPath);
 	WriteTestBytes(CookedFile, CookedBytes);
 	Durin::ObjectPackage::FLinkerTables Cooked;
@@ -9040,6 +9022,7 @@ TEST_F(FPackageAssetTests, PreparedGraphValidationWaitsForBatchValuesAndPreserve
 
 TEST_F(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescendants)
 {
+	Durin::FByteBuffer FixtureBulk;
 	using namespace Durin;
 	InitializeAssetTests();
 	Durin::TStrongObjectPtr<DImportMetadataOwnerForTest> LoadedOwnerRoot;
@@ -9109,7 +9092,7 @@ TEST_F(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDesce
 	Options.TargetPlatform = ECookTargetPlatform::Win64;
 	Options.TargetProfile = ECookTargetProfile::Game;
 	FByteBuffer Bytes;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Owner->GetPackage(), Bytes, Options));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Owner->GetPackage(), Bytes, FixtureBulk, Options));
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
 	ASSERT_EQ(Linker.Exports.size(), 1u);
@@ -9859,10 +9842,8 @@ TEST_F(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishe
 		Durin::FindPackageExact(OwnerPath);
 	ASSERT_NE(OwnerData, nullptr);
 	const std::string OwnerPhysicalPath = OwnerData->PhysicalPath;
-	Durin::FByteBuffer AuthoredBytes;
-	auto AuthoredBytesRead = Durin::FFileHelper::LoadFileToArray(OwnerPhysicalPath);
-	ASSERT_TRUE(AuthoredBytesRead) << AuthoredBytesRead.error().GetMessage();
-	AuthoredBytes = std::move(*AuthoredBytesRead);
+	Durin::FCookContext Cook(Durin::ECookTargetPlatform::Win64, Durin::ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage(Owner->GetPackage()));
 	ASSERT_TRUE(RenameAssetForTest(OldTargetPath, FinalTargetPath));
 
 	{
@@ -9873,28 +9854,12 @@ TEST_F(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishe
 		EXPECT_EQ(CookInputs.Discovery.GetPackages(), (std::vector{OwnerPath, FinalTargetPath}));
 	}
 
-	Durin::FByteBuffer CanonicalBytes;
-	Durin::FByteBuffer CanonicalBulkBytes;
-	const auto CanonicalResult =
-		Durin::CanonicalizeAssetPackageForCook(
-			AuthoredBytes, {}, OwnerPath, CanonicalBytes, CanonicalBulkBytes
-		);
-	ASSERT_TRUE(CanonicalResult) << CanonicalResult.error();
-	EXPECT_NE(CanonicalBytes, AuthoredBytes);
-
-	// A single pass must preserve the same identities as resolving redirects before relocation.
-	Durin::FPackagePath RelocatedPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/CookRelocatedOwner", RelocatedPath));
-	Durin::FByteBuffer Combined, CombinedBulk, Relocated, RelocatedBulk;
-	ASSERT_TRUE(Durin::CanonicalizeAssetPackageForCook(
-		AuthoredBytes, {}, OwnerPath, RelocatedPath, Combined, CombinedBulk));
-	ASSERT_TRUE(Durin::CanonicalizeAssetPackageForCook(
-		CanonicalBytes, CanonicalBulkBytes, OwnerPath, RelocatedPath, Relocated, RelocatedBulk));
-	EXPECT_EQ(Combined, Relocated);
-	EXPECT_EQ(CombinedBulk, RelocatedBulk);
-
-	const std::filesystem::path CanonicalFile = OwnerPhysicalPath;
-	WriteTestBytes(CanonicalFile, CanonicalBytes);
+	// The editor rename may fix up authored files. Cook must leave that result untouched.
+	const auto AuthoredBytes = Durin::FFileHelper::LoadFileToArray(OwnerPhysicalPath);
+	ASSERT_TRUE(AuthoredBytes);
+	const auto CookRoot = Durin::Testing::CreateTestFixtureDirectory("CanonicalCookOutput");
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot));
+	const auto CanonicalFile = CookRoot / "TestAssets/CookCanonicalOwner.dasset";
 	const auto Canonical = Durin::ReadAssetPackageInventory(CanonicalFile.generic_string(), OwnerPath);
 	ASSERT_TRUE(Canonical);
 	ASSERT_FALSE(Canonical->ReferenceError);
@@ -9907,64 +9872,16 @@ TEST_F(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishe
 	EXPECT_EQ(std::ranges::count(CanonicalReferences,
 		MakeFormerMainObjectPath(FinalTargetPath),
 		&Durin::FAssetReferenceEdge::TargetPath), 1);
-	WriteTestBytes(CanonicalFile, AuthoredBytes);
+	EXPECT_EQ(Durin::FFileHelper::LoadFileToArray(OwnerPhysicalPath).value(), *AuthoredBytes);
 
-	const std::filesystem::path CookRoot = std::filesystem::absolute(
-		Durin::Testing::GetTestWorkDirectory() / "CanonicalCookOutput"
-	);
-	Durin::Testing::RemoveTestWorkDirectory(CookRoot);
-	Durin::FCookContext Cook(
-		Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game
-	);
-	ASSERT_TRUE(Cook.AddPackage(
-		OwnerPath.ToString(), AuthoredBytes
-	));
-	std::string CookError;
-	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << CookError;
-	Durin::FAssetPackageHeader PublishedHeader;
-	ASSERT_TRUE(Durin::ReadAssetPackageHeader(
-		(CookRoot / "TestAssets/CookCanonicalOwner.dasset").generic_string(),
-		OwnerPath, PublishedHeader));
-	EXPECT_EQ(
-		PublishedHeader.Dependencies,
-		(std::vector<Durin::FPackagePath>{FinalTargetPath})
-	);
-
-	Durin::FByteBuffer AuthoredAfterCook;
-	auto AuthoredAfterCookRead = Durin::FFileHelper::LoadFileToArray(OwnerPhysicalPath);
-	ASSERT_TRUE(AuthoredAfterCookRead) << AuthoredAfterCookRead.error().GetMessage();
-	AuthoredAfterCook = std::move(*AuthoredAfterCookRead);
-	EXPECT_EQ(AuthoredAfterCook, AuthoredBytes);
-
-	const Durin::FPackageCatalogEntry AliasData =
-		Durin::FindPackageExact(OldTargetPath);
-	ASSERT_NE(AliasData, nullptr);
-	Durin::FByteBuffer AliasBytes;
-	auto AliasBytesRead = Durin::FFileHelper::LoadFileToArray(AliasData->PhysicalPath);
-	ASSERT_TRUE(AliasBytesRead) << AliasBytesRead.error().GetMessage();
-	AliasBytes = std::move(*AliasBytesRead);
-
-	const std::filesystem::path RedirectorRoot = std::filesystem::absolute(
-		Durin::Testing::GetTestWorkDirectory() / "RedirectorCookOutput"
-	);
-	Durin::Testing::RemoveTestWorkDirectory(RedirectorRoot);
-	Durin::FCookContext RedirectorCook(
-		Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game
-	);
-	ASSERT_TRUE(RedirectorCook.AddPackage(
-		OldTargetPath.ToString(), AliasBytes
-	));
-	const auto RedirectorResult = Durin::PublishCookContext(RedirectorCook, RedirectorRoot);
-	EXPECT_FALSE(RedirectorResult);
-	EXPECT_EQ(RedirectorResult.Error, Durin::ECookContextPublishError::Finalization);
-	ASSERT_TRUE(RedirectorResult.PlanCause);
-	EXPECT_EQ(RedirectorResult.PlanCause->Code, Durin::ECookPlanError::Canonicalization);
-	EXPECT_FALSE(RedirectorResult.PlanCause->CanonicalizationDiagnostic.empty());
-	EXPECT_FALSE(std::filesystem::exists(
-		RedirectorRoot / "CookManifest.bin"
-	));
+	Durin::FCookContext RedirectorCook(Durin::ECookTargetPlatform::Win64, Durin::ECookTargetProfile::Game);
+	ASSERT_TRUE(RedirectorCook.AddPackage(Durin::LoadPackage(OldTargetPath)));
+	std::vector<Durin::FCookSavePlan> Plans;
+	const auto Rejected = RedirectorCook.TakeSavePlans(Plans);
+	ASSERT_FALSE(Rejected);
+	EXPECT_EQ(Rejected.Error.Code, Durin::ECookPlanError::Canonicalization);
+	EXPECT_FALSE(Rejected.Error.CanonicalizationDiagnostic.empty());
+	EXPECT_TRUE(Plans.empty());
 }
 
 TEST_F(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutations)
@@ -12038,7 +11955,9 @@ TEST_F(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 	ASSERT_EQ(Values, std::vector<int32>{17});
 	EXPECT_EQ(GetAssetCatalogRevision(), Revision);
 	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
+	const auto PreviousWriteTime = std::filesystem::last_write_time(Data->PhysicalPath);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Changed, Data->PhysicalPath));
+	std::filesystem::last_write_time(Data->PhysicalPath, PreviousWriteTime);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	ASSERT_EQ(Values, (std::vector<int32>{17, 29}));
 	EXPECT_NE(Result.Packages.front().Status, ECookPackageStatus::CookHit);
@@ -12055,9 +11974,15 @@ TEST_F(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 	ASSERT_TRUE(StateBytesRead) << StateBytesRead.error().GetMessage();
 	StateBytes = std::move(*StateBytesRead);
 	FCookState State;
-	ASSERT_TRUE(DecodeCookState(StateBytes, State));
+	const auto PublishedManifest = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
+	ASSERT_TRUE(PublishedManifest);
+	ASSERT_TRUE(DecodeCookState(StateBytes, FXxHash128::HashBuffer(*PublishedManifest), State));
 	ASSERT_EQ(State.Entries.size(), 1u);
 	EXPECT_FALSE(State.Entries.front().BuildDependencies.empty());
+	const auto Schema = std::ranges::find_if(State.Entries.front().BuildDependencies,
+		[](const auto& Record) { return Record.LogicalName.starts_with("schema/"); });
+	ASSERT_NE(Schema, State.Entries.front().BuildDependencies.end());
+	EXPECT_EQ(Schema->Value.size(), 16u);
 	const auto VersionInput = std::ranges::find(State.Entries.front().BuildDependencies,
 		"custom-version/" + ArchiveCustomVersionGuid.ToString(), &FCookBuildDependency::LogicalName);
 	ASSERT_NE(VersionInput, State.Entries.front().BuildDependencies.end());
@@ -12098,19 +12023,6 @@ TEST_F(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 
 	Request.IncrementalPolicy = ECookIncrementalPolicy::Disabled;
-	OnContribution = [&](DObject&, FCookedPlatformData& Context) {
-		FByteBuffer Missing;
-		EXPECT_FALSE(Context.ReadDeclaredInput(ECookBuildDependencyKind::ExternalFile, "not-declared", Missing));
-	};
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
-	EXPECT_EQ(Result.InputFailure.Status, ECookInputStatus::UndeclaredInput);
-	ASSERT_TRUE(Result.InputFailure.GetDiagnostic());
-	EXPECT_EQ(Result.InputFailure.GetDiagnostic()->Error, ECookInputError::UndeclaredInput);
-	EXPECT_EQ(Result.InputFailure.GetDiagnostic()->Package, Path);
-	EXPECT_EQ(Result.InputFailure.GetDiagnostic()->Name, "not-declared");
-	EXPECT_EQ(Result.InputFailure.GetDiagnostic()->Kind, ECookBuildDependencyKind::ExternalFile);
-	ExpectPriorManifest();
-
 	OnContribution = {};
 	bool Cancel = false;
 	Request.IsCancelled = [&] { return Cancel; };
@@ -12180,12 +12092,10 @@ TEST_F(FPackageAssetTests, CookDeclaredFilesValuesAndBuildOnlyPackagesControlReu
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(External, ExternalFile));
 	bool Transitive = false;
 	uint32 Contributions = 0;
-	FByteBuffer ObservedFile, ObservedConfiguration;
     FScopedPackageCookHooks Hooks;
-    DPackageAssetForTest::CookPrepareHook = [&](DObject&, std::string_view Name, FCookedPlatformData& Context) -> FObjectCookResult {
+    DPackageAssetForTest::CookPrepareHook = [&](DObject&, std::string_view Name, FCookedPlatformData&) -> FObjectCookResult {
         ++Contributions; EXPECT_EQ(Name, Paths[0].GetView());
-        EXPECT_TRUE(Context.ReadDeclaredInput(ECookBuildDependencyKind::ExternalFile,"recipe",ObservedFile));
-        EXPECT_TRUE(Context.ReadDeclaredInput(ECookBuildDependencyKind::ConfigurationValue,"quality",ObservedConfiguration)); return {};
+        return {};
     };
     DPackageAssetForTest::CookSchemaHook = [&](FObjectCookContext& Context) {
         Context.Dependencies.push_back({ECookBuildDependencyKind::ConfigurationValue,"quality",{},Configuration});
@@ -12227,13 +12137,11 @@ TEST_F(FPackageAssetTests, CookDeclaredFilesValuesAndBuildOnlyPackagesControlReu
 	Transitive = true; Run(false); Run(true);
 	ChangeSource(2, 30); Run(false); // A -> B -> C -> B terminates and observes C.
 	Configuration = {std::byte{4}}; Run(false);
-	EXPECT_EQ(ObservedConfiguration, Configuration);
 	External = {std::byte{2}};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(External, ExternalFile));
 	Run(false);
-	EXPECT_EQ(ObservedFile, External);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{9}}, ExternalFile));
-	Run(false); EXPECT_EQ(ObservedFile, FByteBuffer{std::byte{9}}); Run(true);
+	Run(false); Run(true);
 	EXPECT_EQ(Contributions, 7u);
 	// Both the declared value and its expanded dependency record remain accounted.
 	const uint64 PreviousPeak = Result.PeakRetainedBytes;
@@ -12258,7 +12166,7 @@ TEST_F(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CookOwnedBulk", Path));
 	DBulkPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	FByteBuffer Payload(static_cast<size_t>(EditorBulkDataExternalThreshold + 17), std::byte{0x6b});
+	FByteBuffer Payload(static_cast<size_t>(EditorBulkDataExternalThreshold + 1024 * 1024 + 17), std::byte{0x6b});
 	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	auto BulkFile = std::filesystem::path(FindPackageExact(Path)->PhysicalPath);
@@ -12276,9 +12184,97 @@ TEST_F(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	EXPECT_TRUE(ReadCaptured);
 	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	EXPECT_EQ(Result.ReusedSourceProjections, 1u);
+	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
+	const auto Time = std::filesystem::last_write_time(BulkFile);
+	auto Corrupt = FFileHelper::LoadFileToArray(BulkFile);
+	ASSERT_TRUE(Corrupt);
+	ASSERT_GT(Corrupt->size(), 1024u * 1024u);
+	Corrupt->back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Corrupt, BulkFile));
+	std::filesystem::last_write_time(BulkFile, Time);
+	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
+	ASSERT_TRUE(Result.InputFailure.GetDiagnostic());
+	EXPECT_EQ(Result.InputFailure.GetDiagnostic()->Error, ECookInputError::BulkIdentity);
 	ASSERT_TRUE(std::filesystem::remove(BulkFile));
 	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
 	EXPECT_EQ(Result.InputFailure.Status, ECookInputStatus::IoError);
+}
+
+TEST_F(FPackageAssetTests, CookInvalidatesSoftReferenceWhenRedirectorChanges)
+{
+	InitializeAssetTests();
+	using namespace Durin;
+	FScopedCookShaderModule ShaderModule;
+	FPackagePath A, B, AliasPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CookRootA", A));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CookRootB", B));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CookRootAlias", AliasPath));
+	for (const auto& Path : {A, B})
+	{
+		DPackageAssetForTest* Asset = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+		MarkObjectHierarchyAsGarbage(Asset->GetPackage());
+	}
+	CollectGarbage(Durin::EObjectFlags::Standalone);
+	FPackagePath OwnerPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/SoftRedirectOwner", OwnerPath));
+	DSoftPackageAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
+	Owner->Direct = MakeFormerMainObjectPath(AliasPath);
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(OwnerPath));
+	DAssetRedirector* Alias = nullptr;
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(AliasPath, A, Alias));
+	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
+	MarkObjectHierarchyAsGarbage(Alias->GetPackage());
+	for (const auto& Path : {A, B}) if (auto* Package = FindPackage(Path.GetView())) MarkObjectHierarchyAsGarbage(Package);
+	CollectGarbage(Durin::EObjectFlags::Standalone);
+	FCookRequest Request{.OutputRoot = Testing::GetTestWorkDirectory() / "SoftRedirectCook",
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
+	Request.ExplicitRoots = {OwnerPath};
+	FCookRunResult Result;
+	const auto File = std::filesystem::path("TestAssets/SoftRedirectOwner.dasset");
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	EXPECT_EQ(Result.ReusedSourceProjections, 0u);
+	auto First = FFileHelper::LoadFileToArray(Request.OutputRoot / File);
+	ASSERT_TRUE(First);
+	auto* AliasPackage = LoadPackage(AliasPath);
+	ASSERT_NE(AliasPackage, nullptr);
+	Alias = Cast<DAssetRedirector>(AliasPackage->FindTopLevelAsset(AliasPath.GetPackageName()));
+	ASSERT_NE(Alias, nullptr);
+	auto* Target = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(B), EObjectLoadFlags::NoWarn);
+	ASSERT_NE(Target, nullptr);
+	Alias->SetDestinationObject(Target);
+	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
+	for (const auto& Path : {AliasPath, A, B})
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	EXPECT_GE(Result.ReusedSourceProjections, 1u); // Replay the owner and resolve the changed alias again.
+	auto Updated = FFileHelper::LoadFileToArray(Request.OutputRoot / File);
+	ASSERT_TRUE(Updated);
+	EXPECT_NE(*Updated, *First);
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
+	Target = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(B), EObjectLoadFlags::NoWarn);
+	ASSERT_NE(Target, nullptr);
+	++Target->Value;
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(B));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	ASSERT_EQ(Result.Packages.size(), 2u);
+	for (const auto& Package : Result.Packages)
+	{
+		EXPECT_EQ(Package.Status, Package.PackagePath == OwnerPath ? ECookPackageStatus::CookHit : ECookPackageStatus::Captured);
+	}
+	Request.OutputRoot /= "Fresh";
+	Request.IncrementalPolicy = ECookIncrementalPolicy::Disabled;
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	auto Fresh = FFileHelper::LoadFileToArray(Request.OutputRoot / File);
+	ASSERT_TRUE(Fresh);
+	EXPECT_EQ(*Updated, *Fresh);
 }
 
 TEST_F(FPackageAssetTests, CookResolvesAliasesAndChangesExplicitRoots)
@@ -12378,16 +12374,16 @@ TEST_F(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 	ASSERT_TRUE(SerializeAssetPackageBytes(Source->GetPackage(), Bytes));
 	ObjectPackage::FLinkerTables Original;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Original));
-	ASSERT_EQ(Original.CustomVersions.size(), 1u);
-	EXPECT_EQ(Original.CustomVersions.front(), (FCustomVersion{ArchiveCustomVersionGuid, 3}));
+	ASSERT_EQ(Original.Metadata.CustomVersions.size(), 1u);
+	EXPECT_EQ(Original.Metadata.CustomVersions.front(), (FCustomVersion{ArchiveCustomVersionGuid, 3}));
 	RestartAssetRuntimeForTests();
 	for (int32 Mode = 0; Mode < 4; ++Mode)
 	{
 		auto Linker = Original;
-		if (Mode == 0) Linker.CustomVersions.front().Version = 4;
-		if (Mode == 1) Linker.CustomVersions.front().Guid = {0xac057, 9, 9, 9};
-		if (Mode == 2) Linker.CustomVersions.clear();
-		if (Mode == 3) Linker.CustomVersions.front().Version = 1;
+		if (Mode == 0) Linker.Metadata.CustomVersions.front().Version = 4;
+		if (Mode == 1) Linker.Metadata.CustomVersions.front().Guid = {0xac057, 9, 9, 9};
+		if (Mode == 2) Linker.Metadata.CustomVersions.clear();
+		if (Mode == 3) Linker.Metadata.CustomVersions.front().Version = 1;
 		FByteBuffer Main, Bulk;
 		ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
 		const auto Before = GAuthoredConstructCount;
@@ -12421,14 +12417,14 @@ TEST_F(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRej
 	ASSERT_TRUE(SerializeAssetPackageBytes(Source->GetPackage(), Bytes));
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
-	ASSERT_EQ(Linker.CustomVersions.size(), 1u);
-	EXPECT_EQ(Linker.CustomVersions.front().Version, 3);
+	ASSERT_EQ(Linker.Metadata.CustomVersions.size(), 1u);
+	EXPECT_EQ(Linker.Metadata.CustomVersions.front().Version, 3);
 	EXPECT_TRUE(std::ranges::all_of(Linker.Exports, [](const auto& Export) { return Export.Properties.empty(); }));
 	Source->ExternalReference = NewObject<DPackageAssetForTest>(Source, "VersionChild");
 	ASSERT_TRUE(SerializeAssetPackageBytes(Source->GetPackage(), Bytes));
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
 	EXPECT_GT(Linker.Exports.size(), 2u);
-	EXPECT_EQ(Linker.CustomVersions.size(), 1u);
+	EXPECT_EQ(Linker.Metadata.CustomVersions.size(), 1u);
 	const auto Before = Bytes;
 	GPackageVersionProbe = [](FArchive& Ar) {
 		if (!Ar.IsDiscovering()) Ar.UsingCustomVersion(ArchiveCustomVersionGuid);

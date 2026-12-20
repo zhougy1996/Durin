@@ -1,4 +1,6 @@
 #include "ContentBrowserItemAttributeHelpers.h"
+#include "Misc/PackageFilePath.h"
+#include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Tasks/Task.h"
@@ -328,7 +330,8 @@ namespace Durin::ContentBrowser::Private
 			Session.Query.bShowRedirectors = true;
 		const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetPackagePath().GetView());
 		if (!Entry.Package && !Resolved) return {};
-		const auto Revealed = RevealPhysicalItem(Entry.Package ? Entry.Package->PhysicalPath : Resolved->PhysicalPath.generic_string() + ".dasset");
+		const auto Revealed = RevealPhysicalItem(Entry.Package ? Entry.Package->PhysicalPath
+			: PackageFiles::Destination(Resolved->PhysicalPath, LivePackageExtension(Path.GetPackagePath())).generic_string());
 		const FContentBrowserItemKey Key(EContentBrowserItemFlags::Type_File, Path.ToString(), DataQuery.FindSourceKey(FName("Asset")));
 		return Revealed.IsValid() ? Key : FContentBrowserItemKey{};
 	}

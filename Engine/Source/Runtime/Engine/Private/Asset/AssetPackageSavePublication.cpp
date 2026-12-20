@@ -18,6 +18,7 @@ namespace Durin::AssetPrivate
 			.PackagePath = Header.PackagePath,
 			.PhysicalPath = Destination.generic_string(),
 			.TopLevelAssets = Header.TopLevelAssets,
+			.PackageFlags = Header.PackageFlags,
 			.FormatVersion = Header.FormatVersion,
 			.Dependencies = Header.Dependencies,
 			.SoftDependencies = Header.SoftDependencies,
@@ -26,6 +27,7 @@ namespace Durin::AssetPrivate
 			.ObjectCount = Header.ObjectCount,
 			.BulkSegmentExtent = Header.BulkSegmentExtent,
 			.BulkSegmentDigest = Header.BulkSegmentDigest,
+			.SourceMetadata = Header.SourceMetadata,
 			.FileSize = FileSize,
 			.LastWriteTime = LastWriteTime,
 			.LastWriteTimeTicks = FileTime::ToStableTicks(LastWriteTime)};

@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "NativePackageTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
@@ -397,15 +398,14 @@ TEST(FStaticMeshLODTests, CookedCollisionLODLoadsWithoutEditorSourceAndDrivesRun
 	EXPECT_EQ(CollisionInspection.RemovedTriangles, 0u);
 	const auto CookRoot = std::filesystem::absolute(Fixture.Root / "Cook");
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Context.AddPackage("/Game/CollisionLOD", Fixture.Mesh->GetPackage()));
-	ASSERT_TRUE(PublishCookContext(Context, CookRoot));
+	ASSERT_TRUE(Context.AddPackage(Fixture.Mesh->GetPackage()));
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, CookRoot));
 	Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
 	Testing::FScopedAssetRuntimeForTests Runtime;
-	Testing::RegisterMountPointForTests("/Game/", (CookRoot / "Game").generic_string() + "/");
-	ASSERT_TRUE(Runtime.RestartCooked(CookRoot));
+	ASSERT_TRUE(Runtime.RestartCooked(CookRoot, "StaticMeshCookedCollisionLOD"));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Game/CollisionLOD", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/StaticMeshCookedCollisionLOD/Mesh", Path));
 	const auto Loaded = LoadObject<DStaticMesh>(Testing::MakeTopLevelAssetObjectPathForTests(Path, Fixture.AssetPath.GetPackageName()), nullptr, &LoadedError);
 	ASSERT_TRUE(Loaded) << (*LoadedError);
 	auto* Mesh = Loaded;
@@ -701,14 +701,14 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedCollisionCompanionIsDeterministicAn
 	{
 		Durin::FCookContext Context(Durin::ECookTargetPlatform::Win64,
 			Durin::ECookTargetProfile::Game);
-		ASSERT_TRUE(Context.AddPackage("/Game/CookedCollisionMesh", (*Fixture.Mesh).GetPackage())) << Error;
-		ASSERT_TRUE(Durin::PublishCookContext(Context, Root)) << Error;
+		ASSERT_TRUE(Context.AddPackage(Fixture.Mesh->GetPackage())) << Error;
+		ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Root)) << Error;
 	}
 	Durin::FByteBuffer FirstPackage, SecondPackage, SecondBulk, FirstManifest, SecondManifest;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Game/CookedCollisionMesh.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Game/CookedCollisionMesh.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
 	auto FirstManifestRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "CookManifest.bin"));
@@ -719,29 +719,27 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedCollisionCompanionIsDeterministicAn
 	SecondManifest = std::move(*SecondManifestRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
 	EXPECT_EQ(FirstManifest, SecondManifest);
-	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "Game/CookedCollisionMesh.dbulk");
+	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dbulk");
 	if (!FirstBulk)
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		EXPECT_FALSE(std::filesystem::exists(
-			SecondCookRoot / "Game/CookedCollisionMesh.dbulk"));
+			SecondCookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dbulk"));
 		Durin::ObjectPackage::FLinkerTables Inspection;
 		Durin::FPackagePath CookedPath;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
-			"/Game/CookedCollisionMesh", CookedPath));
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Game/CookedCollisionMesh.dasset"), CookedPath, Inspection));
+		ASSERT_TRUE(Durin::FPackagePath::TryCreate(
+			"/StaticMeshCookedCollisionConsumer/Mesh", CookedPath));
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dasset"), CookedPath, Inspection));
 		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "RenderData"), nullptr);
 		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "CollisionData"), nullptr);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.Root / "Content" / "Models");
 		Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
-		Durin::Testing::RegisterMountPointForTests(
-			"/Game/", (CookRoot / "Game").generic_string() + "/");
-		ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
+		ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "StaticMeshCookedCollisionConsumer"));
 		ASSERT_TRUE(Durin::RefreshAssetRegistry(
 			Durin::EAssetRegistryScanMode::FullValidation));
 		Durin::FPackagePath Path;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/CookedCollisionMesh", Path));
+		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/StaticMeshCookedCollisionConsumer/Mesh", Path));
 		Durin::DStaticMesh* CookedMesh = nullptr;
 		const auto Loaded =
 			Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
@@ -831,21 +829,20 @@ TEST(FStaticMeshDerivedDataCacheTests, ComplexProxyRoundTripsAndCookedSplineNeed
 	auto* EmptyProxy = NewObject<DStaticMesh>();
 	ASSERT_TRUE(Primary.Mesh->SetComplexCollisionMesh(EmptyProxy));
 	FCookContext RejectedCook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_FALSE(RejectedCook.AddPackage("/Game/ComplexProxy", Primary.Mesh->GetPackage()));
+	EXPECT_FALSE(RejectedCook.AddPackage(Primary.Mesh->GetPackage()));
 	ASSERT_TRUE(Primary.Mesh->SetComplexCollisionMesh(SelectedProxy));
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage("/Game/ComplexProxy", Primary.Mesh->GetPackage()));
-	ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
+	ASSERT_TRUE(Cook.AddPackage(Primary.Mesh->GetPackage()));
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot));
 	// Publish only the primary asset. Editor reference and both source trees are absent.
-	EXPECT_FALSE(std::filesystem::exists(CookRoot / "Game/StaticMeshComplexProxySource"));
+	EXPECT_FALSE(std::filesystem::exists(CookRoot / "StaticMeshComplexProxySource"));
 	Testing::RemoveTestWorkDirectory(Primary.CacheRoot);
 	Testing::RemoveTestWorkDirectory(Proxy.CacheRoot);
 	Testing::FScopedAssetRuntimeForTests AssetRuntime;
-	Testing::RegisterMountPointForTests("/Game/", (CookRoot / "Game").generic_string() + "/");
-	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
+	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "StaticMeshComplexProxyPrimary"));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FPackagePath CookedPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Game/ComplexProxy", CookedPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/StaticMeshComplexProxyPrimary/Mesh", CookedPath));
 	const auto Loaded = LoadObject<DStaticMesh>(Testing::MakeTopLevelAssetObjectPathForTests(
 		CookedPath, Primary.AssetPath.GetPackageName()), nullptr, &LoadedError);
 	ASSERT_TRUE(Loaded) << (*LoadedError);
@@ -917,46 +914,44 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedPackageLoadsWithoutSourceOrDerivedD
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
 	std::string Error;
-	ASSERT_TRUE(First.AddPackage("/Game/CookedMesh", (*Fixture.Mesh).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(First, CookRoot)) << Error;
+	ASSERT_TRUE(First.AddPackage(Fixture.Mesh->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(First, CookRoot)) << Error;
 
 	Durin::FCookContext Second(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Second.AddPackage("/Game/CookedMesh", (*Fixture.Mesh).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Second, SecondCookRoot)) << Error;
+	ASSERT_TRUE(Second.AddPackage(Fixture.Mesh->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Second, SecondCookRoot)) << Error;
 	Durin::FByteBuffer FirstPackage;
 	Durin::FByteBuffer SecondPackage;
 	Durin::FByteBuffer SecondBulk;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Game/CookedMesh.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "StaticMeshCookedConsumer/Mesh.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Game/CookedMesh.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "StaticMeshCookedConsumer/Mesh.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
-	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "Game/CookedMesh.dbulk");
+	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "StaticMeshCookedConsumer/Mesh.dbulk");
 	if (!FirstBulk)
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		EXPECT_FALSE(std::filesystem::exists(
-			SecondCookRoot / "Game/CookedMesh.dbulk"));
+			SecondCookRoot / "StaticMeshCookedConsumer/Mesh.dbulk"));
 		Durin::ObjectPackage::FLinkerTables Inspection;
 		Durin::FPackagePath CookedPath;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
-			"/Game/CookedMesh", CookedPath));
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Game/CookedMesh.dasset"), CookedPath, Inspection));
+		ASSERT_TRUE(Durin::FPackagePath::TryCreate(
+			"/StaticMeshCookedConsumer/Mesh", CookedPath));
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "StaticMeshCookedConsumer/Mesh.dasset"), CookedPath, Inspection));
 		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "RenderData"), nullptr);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.Root / "Content" / "Models");
 		Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
-		Durin::Testing::RegisterMountPointForTests(
-			"/Game/", (CookRoot / "Game").generic_string() + "/");
-		ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
+		ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "StaticMeshCookedConsumer"));
 		ASSERT_TRUE(Durin::RefreshAssetRegistry(
 			Durin::EAssetRegistryScanMode::FullValidation));
 		Durin::FPackagePath Path;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/CookedMesh", Path));
+		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/StaticMeshCookedConsumer/Mesh", Path));
 		Durin::DStaticMesh* CookedMesh = nullptr;
 		const auto Loaded =
 			Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
@@ -1388,14 +1383,14 @@ TEST(FStaticMeshSourceVersionTests, AuthoredLoadRequiresFileVersionAndPreservesS
 	Original = std::move(*OriginalRead);
 	ObjectPackage::FLinkerTables Saved;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Original, {}, Fixture.AssetPath, Saved));
-	ASSERT_EQ(Saved.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
+	ASSERT_EQ(Saved.Metadata.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
 	for (const int32 Version : {-1, 0, 1, FStaticMeshSourceVersion::CurrentVersion + 1})
 	{
 		std::optional<Durin::UnifiedError::FError> ResultError;
 		auto Candidate = Saved;
-		if (Version < 0) Candidate.CustomVersions.clear();
-		else Candidate.CustomVersions.front().Version = Version;
+		if (Version < 0) Candidate.Metadata.CustomVersions.clear();
+		else Candidate.Metadata.CustomVersions.front().Version = Version;
 		FByteBuffer Bytes, Bulk;
 		ASSERT_TRUE(ObjectPackage::WritePackage(Candidate, Bytes, Bulk));
 		ASSERT_TRUE(Bulk.empty());
@@ -2110,8 +2105,8 @@ TEST(FStaticMeshAuthoredCompilationTests, CookProjectsMissingCpuDataWithoutPubli
 	ASSERT_TRUE(SerializeAssetPackageBytes(Fixture.Mesh->GetPackage(), Before));
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	std::string Error;
-	ASSERT_TRUE(Context.AddPackage("/Game/Projection", (*Fixture.Mesh).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Context, std::filesystem::absolute(Fixture.Root / "Cook"))) << Error;
+	ASSERT_TRUE(Context.AddPackage(Fixture.Mesh->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, std::filesystem::absolute(Fixture.Root / "Cook"))) << Error;
 	EXPECT_EQ(nullptr, Fixture.Mesh->GetRenderData());
 	EXPECT_EQ(Revision, Fixture.Mesh->GetRenderResourceStatus().Revision);
 	EXPECT_EQ(Identity, Fixture.Mesh->GetSource().GetIdentity());
@@ -2315,7 +2310,7 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 	ObjectPackage::FLinkerTables Package;
 	ASSERT_TRUE(Testing::ReadTestLinker(Fixture.Root / "Content/Mesh.dasset", Fixture.AssetPath, Package));
 	const auto ObjectCount = GDObjectArray.GetNum();
-	EXPECT_EQ(Package.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
+	EXPECT_EQ(Package.Metadata.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
 	const auto* Source = Durin::Testing::FindTestTag(Package, "Source");
 	ASSERT_NE(Source, nullptr);
 	const auto& SourceFields = Source->Value.Properties;
@@ -2330,12 +2325,12 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 		<< (Fixture.Mesh->GetCollisionBuildError() ? *Fixture.Mesh->GetCollisionBuildError() : std::string{});
 	const auto CookRoot = std::filesystem::absolute(Fixture.Root / "Cook");
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Context.AddPackage("/Game/InspectionMesh", Fixture.Mesh->GetPackage()));
-	ASSERT_TRUE(Durin::PublishCookContext(Context, CookRoot));
+	ASSERT_TRUE(Context.AddPackage(Fixture.Mesh->GetPackage()));
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, CookRoot));
 	FPackagePath CookedPath;
-	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/InspectionMesh", CookedPath));
-	ASSERT_TRUE(Testing::ReadTestLinker(CookRoot / "Game/InspectionMesh.dasset", CookedPath, Package));
-	EXPECT_EQ(std::ranges::find(Package.CustomVersions, FStaticMeshSourceVersion::Guid, &FCustomVersion::Guid), Package.CustomVersions.end());
+	ASSERT_TRUE(FPackagePath::TryCreate("/StaticMeshInspectionPackages/Mesh", CookedPath));
+	ASSERT_TRUE(Testing::ReadTestLinker(CookRoot / "StaticMeshInspectionPackages/Mesh.dasset", CookedPath, Package));
+	EXPECT_EQ(std::ranges::find(Package.Metadata.CustomVersions, FStaticMeshSourceVersion::Guid, &FCustomVersion::Guid), Package.Metadata.CustomVersions.end());
 	EXPECT_EQ(Durin::Testing::FindTestTag(Package, "Source"), nullptr);
 	for (const auto* Name : {"RenderData", "CollisionData"})
 	{
@@ -2718,6 +2713,7 @@ TEST(FStaticMeshCookedLoadTests, QueuedUpdatesProgressWithoutRepeatedRequests)
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "MeshAdmissionRetry");
 	std::filesystem::create_directories(Root);
+	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root));
 	ASSERT_TRUE(Runtime.RestartCooked(Root));
 	ASSERT_TRUE(InitializeCookedMeshLoadManager());
 	struct FManagerCleanup { ~FManagerCleanup() { ShutdownCookedMeshLoadManager(); } } ManagerCleanup;
@@ -2759,6 +2755,7 @@ TEST(FStaticMeshCookedLoadTests, BlockingFailureRetainsDecodeCauseAcrossRetry)
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "TypedCookedFailure");
 	std::filesystem::create_directories(Root);
+	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root));
 	ASSERT_TRUE(Runtime.RestartCooked(Root));
 	auto* Mesh = NewObject<DStaticMesh>();
 	// Inject a malformed detached payload into the otherwise ordinary runtime object.

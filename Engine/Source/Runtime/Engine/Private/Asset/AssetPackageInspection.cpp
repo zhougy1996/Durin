@@ -1,8 +1,11 @@
 #include "AssetPackageInspectionInternal.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetRuntimeStateInternal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Load.h"
 #include "AssetPackageTaggedCodec.h"
+#include "DObject/PackageFormat.h"
 #include "DObject/PackageLinker.h"
 #include "AssetPackageFingerprintInternal.h"
 #include "Asset/References.h"
@@ -21,8 +24,7 @@ namespace Durin
 			FByteBuffer& OutBytes) -> std::expected<void, Durin::UnifiedError::FError>
 		{
 			OutBytes.clear();
-			std::filesystem::path BulkPath(PhysicalPath);
-			BulkPath.replace_extension(".dbulk");
+			auto BulkPath = PackageFiles::Bulk(PhysicalPath);
 			std::error_code ErrorCode;
 			if (!std::filesystem::is_regular_file(BulkPath, ErrorCode))
 			{
@@ -43,7 +45,8 @@ namespace Durin
 	{
 		FByteBuffer BulkBytes;
 		if (auto Read = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Read) return Read;
-		if (auto Read = TaggedPackage::ReadLinker({Main, BulkBytes, PackagePath}, Linker); !Read) return Read;
+		if (auto Read = TaggedPackage::ReadLinker({.PackageBytes = Main, .BulkBytes = BulkBytes,
+			.PackagePath = PackagePath, .bCooked = GetAssetRuntimeConfiguration().IsCooked(), .PhysicalPath = PhysicalPath}, Linker); !Read) return Read;
 		if (OutSegment) *OutSegment = FSharedByteBuffer::Take(std::move(BulkBytes));
 		return {};
 	}
@@ -53,7 +56,8 @@ namespace Durin
 		-> std::expected<void, Durin::UnifiedError::FError>
 	{
 		ObjectPackage::FLinkerTables Linker;
-		return AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, PackagePath}, Linker);
+		return AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, PackagePath}, Linker,
+			ObjectPackage::EExternalBulkPolicy::ValidateOnly);
 	}
 
 	namespace
@@ -72,8 +76,9 @@ namespace Durin
 			auto Timestamp = AssetPrivate::ReadPackageTimestamp(File);
 			if (!Timestamp) return std::unexpected(Timestamp.error());
 			const auto MainDigest = FXxHash128::HashBuffer(*Bytes);
-			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid)
-				return std::unexpected(std::move(Valid.error()));
+			if (GetAssetRuntimeConfiguration().IsCooked())
+				if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid)
+					return std::unexpected(std::move(Valid.error()));
 			if (auto Read = AssetPrivate::ReadPackageWithCompanion(PhysicalPath, PackagePath, *Bytes, Linker, OutSegment); !Read)
 				return std::unexpected(std::move(Read.error()));
 			return FAssetPackageFingerprint{.FileSize = Bytes->size(), .LastWriteTimeTicks = *Timestamp,

@@ -114,6 +114,7 @@ namespace Durin
 		DPROPERTY(Edit)
 		FName DefaultGameMode;
 		~DWorld() override = default;
+		auto GetMapAssetBaseClass() const -> DClass* final { return DWorld::StaticClass(); }
 		auto GetPrimaryAssetId() const -> FPrimaryAssetId override { return {FPrimaryAssetType(FName("Map")), GetFName()}; }
 		ENGINE_API auto CreateWorldPartition() -> DWorldPartition*;
 		auto GetWorldPartition() const -> DWorldPartition* { return WorldPartition.Get(); }

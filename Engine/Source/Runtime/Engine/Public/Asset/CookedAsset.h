@@ -6,6 +6,8 @@
 
 #include "EngineAPI.h"
 #include "Misc/TargetIdentity.h"
+#include "Misc/PackageFilePath.h"
+#include "Hash/XxHash.h"
 
 namespace Durin
 {
@@ -26,7 +28,7 @@ namespace Durin
 	{
 	public:
 		ENGINE_API static auto Authored() -> FAssetRuntimeConfiguration;
-		// Leaves OutConfiguration unchanged when the cook root is not absolute and normalized.
+		// Requires a committed Game manifest and leaves OutConfiguration unchanged on failure.
 		ENGINE_API static auto Cooked(
 			std::filesystem::path CookRoot,
 			FAssetRuntimeConfiguration& OutConfiguration
@@ -35,6 +37,7 @@ namespace Durin
 		auto GetExecutionDomain() const -> EAssetExecutionDomain { return ExecutionDomain; }
 		auto GetPayloadPolicy() const -> EAssetPayloadPolicy { return PayloadPolicy; }
 		auto GetCookRoot() const -> const std::filesystem::path& { return CookRoot; }
+		auto GetCookManifestDigest() const -> FXxHash128 { return CookManifestDigest; }
 		auto GetCookTargetPlatform() const -> ECookTargetPlatform { return CookTargetPlatform; }
 		auto IsAuthored() const -> bool
 		{
@@ -61,6 +64,7 @@ namespace Durin
 		EAssetExecutionDomain ExecutionDomain = EAssetExecutionDomain::Authored;
 		EAssetPayloadPolicy PayloadPolicy = EAssetPayloadPolicy::SourceAndDerivedDataAllowed;
 		std::filesystem::path CookRoot;
+		FXxHash128 CookManifestDigest{};
 		ECookTargetPlatform CookTargetPlatform = ECookTargetPlatform::Win64;
 	};
 
@@ -78,10 +82,11 @@ namespace Durin
 	};
 	ENGINE_API auto FormatCookedPathError(const FCookedPathResult& Result) -> std::string;
 
-	// Failed resolution clears the output path.
+	// Construct the declared destination without probing the filesystem.
 	ENGINE_API auto ResolveCookedPackagePath(
 		const std::filesystem::path& CookRoot,
 		std::string_view VirtualPackagePath,
+		EPackageExtension Extension,
 		std::filesystem::path& OutPackagePath
 	) -> FCookedPathResult;
 

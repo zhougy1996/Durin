@@ -15,6 +15,7 @@ namespace Durin
 
 		FPackagePath PackagePath;
 		std::vector<FAssetData> TopLevelAssets;
+		EPackageFlags PackageFlags = EPackageFlags::None;
 		uint32 FormatVersion = 0;
 		std::vector<FPackagePath> Dependencies;
 		std::vector<FPackagePath> SoftDependencies;
@@ -23,6 +24,7 @@ namespace Durin
 		uint64 ObjectCount = 0;
 		uint64 BulkSegmentExtent = 0;
 		FXxHash128 BulkSegmentDigest;
+		FPackageSourceMetadata SourceMetadata;
 		uint64 BytesRead = 0;
 		uint64 FileBytesRead = 0;
 	};

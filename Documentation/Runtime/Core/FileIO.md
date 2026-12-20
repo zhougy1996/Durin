@@ -4,7 +4,7 @@ Summary: Define physical-path validation, directory traversal, byte I/O, and ato
 
 Modules: Core
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-20
 
 This document defines the repository-owned runtime contract for physical file
 paths and atomic byte publication.
@@ -241,7 +241,7 @@ Publication has these invariants:
 
 This API publishes one file. Multi-file transactions, asset move/delete
 rollback, and cook ordering retain their owning subsystem's coordination rules.
-DAST v16 publishes complete files. The summary and tables are written
+DAST v18 publishes complete files. The summary and tables are written
 together. A [package save](../Assets/Packages/AssetPackages.md) publishes
 the optional raw `.dbulk` before the `.dasset` that binds it and verifies the
 stable pair before updating the Registry. Cook uses the same segment-before-package rule,

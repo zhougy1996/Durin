@@ -322,7 +322,7 @@ namespace Durin
 			}
 			if (Roots.empty() && TryReuse(Path, FXxHash128::HashBuffer(Key.GetBytes()))) continue;
 			if (FindPackage(Name)) throw std::runtime_error("Generated cell package collision: " + Name);
-			auto* Package = CreatePackage(Path);
+			auto* Package = CreatePackage(Path, EPackageFlags::CookGenerated);
 			if (!Package) throw std::runtime_error("Cannot create " + Name);
 			struct FRelease
 			{
@@ -349,7 +349,7 @@ namespace Durin
 				Key.WriteHash128(FXxHash128::HashBuffer(Bulk));
 				if (TryReuse(Path, FXxHash128::HashBuffer(Key.GetBytes()))) continue;
 			}
-			if (auto Result = Context.AddPackage(Name, Package); !Result) return Result;
+			if (auto Result = Context.AddPackage(Package); !Result) return Result;
 		}
 		for (const auto& Desc : Partition->ActorDescs)
 		{
@@ -361,6 +361,6 @@ namespace Durin
 			}
 			std::erase_if(Level.Actors, [Actor](auto& Ref) { return Ref.Get() == Actor; });
 		}
-		return Context.AddPackage(Source->GetPackagePath(), Source);
+		return Context.AddPackage(Source);
 	}
 }

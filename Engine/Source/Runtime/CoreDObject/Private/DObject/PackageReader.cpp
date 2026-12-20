@@ -40,6 +40,7 @@ namespace Durin::ObjectPackage
 			FByteView Bytes;
 			uint64 Size;
 			bool bAvailable;
+			EExternalBulkPolicy Policy;
 			uint64 Offset = 0;
 		};
 
@@ -127,6 +128,32 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
+		auto ReadVersions(FBinaryReader& Reader,
+			std::vector<FCustomVersion>& Versions, FPackageReaderResult* Diagnostic) -> bool
+		{
+			uint64 VersionCount = 0;
+			if (!Reader.ReadVarUInt(VersionCount) || VersionCount > DastMaximumTableEntries)
+				return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
+					EPackageReaderReason::CustomVersionRecord, "CustomVersions");
+			for (uint64 Index = 0; Index < VersionCount; ++Index)
+			{
+				FCustomVersion Custom;
+				uint8 Flags = 0;
+				uint32 Value = 0;
+				if (!Reader.ReadGuid(Custom.Guid) || !Reader.ReadU32(Value)
+					|| !Custom.Guid.IsValid() || Value > static_cast<uint32>(std::numeric_limits<int32>::max())
+					|| (!Versions.empty() && !(std::tie(Versions.back().Guid.A, Versions.back().Guid.B, Versions.back().Guid.C, Versions.back().Guid.D)
+						< std::tie(Custom.Guid.A, Custom.Guid.B, Custom.Guid.C, Custom.Guid.D)))
+					|| !Reader.ReadU8(Flags) || Flags != 0)
+					return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
+						EPackageReaderReason::CustomVersionRecord, "CustomVersions");
+				Custom.Version = static_cast<int32>(Value);
+
+				Versions.push_back(Custom);
+			}
+			return true;
+		}
+
 		auto DecodeRegistry(FByteView Bytes,
 			const std::vector<std::string>& Names, const FPackagePath& PackagePath,
 			FPackageMetadata& Registry,
@@ -191,7 +218,7 @@ namespace Durin::ObjectPackage
 					|| !ReadAssetRegistryTags(Reader, Asset.TagsAndValues))
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidRegistry, EPackageReaderReason::TopLevelRecord, "Registry.ManagementMetadata");
 			}
-			for (uint32 ListIndex = 0; ListIndex < 4u; ++ListIndex)
+			for (uint32 ListIndex = 0; ListIndex < 5u; ++ListIndex)
 			{
 				uint64 Count = 0;
 				if (!Reader.ReadVarUInt(Count) || Count > DastMaximumTableEntries)
@@ -205,7 +232,8 @@ namespace Durin::ObjectPackage
 						return Fail(Diagnostic, EPackageReaderFailure::NonCanonical,
 							EPackageReaderReason::RegistryListOrder, "Registry");
 					Previous = Id;
-					if (ListIndex == 2) Registry.SearchableNames.push_back(Names[Id - 1]);
+					if (ListIndex == 4) Registry.ExportClasses.push_back(Names[Id - 1]);
+					else if (ListIndex == 2) Registry.SearchableNames.push_back(Names[Id - 1]);
 					else
 					{
 						FPackagePath Path;
@@ -217,7 +245,8 @@ namespace Durin::ObjectPackage
 					}
 				}
 			}
-			if (!Reader.IsAtEnd())
+			if (!ReadVersions(Reader, Registry.CustomVersions, Diagnostic)) return false;
+			if (Registry.ExportClasses.size() > Registry.Summary.ExportCount || !Reader.IsAtEnd())
 				return Fail(Diagnostic, EPackageReaderFailure::InvalidRegistry, EPackageReaderReason::RegistryIdentity, "Registry");
 			return true;
 		}
@@ -249,31 +278,6 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto ReadVersions(FBinaryReader& Reader,
-			std::vector<FCustomVersion>& Versions, FPackageReaderResult* Diagnostic) -> bool
-		{
-			uint64 VersionCount = 0;
-			if (!Reader.ReadVarUInt(VersionCount) || VersionCount > DastMaximumTableEntries)
-				return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
-					EPackageReaderReason::CustomVersionRecord, "CustomVersions");
-			for (uint64 Index = 0; Index < VersionCount; ++Index)
-			{
-				FCustomVersion Custom;
-				uint8 Flags = 0;
-				uint32 Value = 0;
-				if (!Reader.ReadGuid(Custom.Guid) || !Reader.ReadU32(Value)
-					|| !Custom.Guid.IsValid() || Value > static_cast<uint32>(std::numeric_limits<int32>::max())
-					|| (!Versions.empty() && !(std::tie(Versions.back().Guid.A, Versions.back().Guid.B, Versions.back().Guid.C, Versions.back().Guid.D)
-						< std::tie(Custom.Guid.A, Custom.Guid.B, Custom.Guid.C, Custom.Guid.D)))
-					|| !Reader.ReadU8(Flags) || Flags != 0)
-					return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
-						EPackageReaderReason::CustomVersionRecord, "CustomVersions");
-				Custom.Version = static_cast<int32>(Value);
-
-				Versions.push_back(Custom);
-			}
-			return true;
-		}
 
 		auto ReadTaggedType(FBinaryReader& Reader, const std::vector<std::string>& Names, uint64& Remaining, uint32 Depth = 0) -> FPropertyTypeName
 		{
@@ -485,12 +489,12 @@ namespace Durin::ObjectPackage
 						return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::BulkRange, Path);
 					const uint64 Previous = State.Offset;
 					State.Offset = Value.BulkOffset + Size;
-					if (!State.bAvailable)
+					if (State.Policy == EExternalBulkPolicy::ValidateOnly)
 					{
 						Value.BulkStoredSize = Size;
 						Value.bBulkPayloadAvailable = false;
-						break;
 					}
+					if (!State.bAvailable) break;
 					if (!std::ranges::all_of(State.Bytes.subspan(Previous, Value.BulkOffset - Previous),
 						[](std::byte Byte) { return Byte == std::byte{0}; }))
 						return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::BulkRange, Path);
@@ -499,7 +503,7 @@ namespace Durin::ObjectPackage
 				else return Fail(Diagnostic, EPackageReaderFailure::InvalidBulkData, EPackageReaderReason::BulkDescriptor, Path);
 				if (FXxHash128::HashBuffer(Payload) != Hash)
 					return Fail(Diagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::BulkHash, Path);
-				Value.Bytes.assign(Payload.begin(), Payload.end());
+				if (Value.bBulkPayloadAvailable) Value.Bytes.assign(Payload.begin(), Payload.end());
 				break;
 			}
 			}
@@ -512,7 +516,6 @@ namespace Durin::ObjectPackage
 		{
 			auto& Exports = Linker.Exports;
 			FBinaryReader Reader(Bytes);
-			if (!ReadVersions(Reader, Linker.CustomVersions, Diagnostic)) return false;
 			for (uint64 ExportIndex = 0; ExportIndex < Exports.size(); ++ExportIndex)
 			{
 				uint64 ExportId = 0, PropertyCount = 0;
@@ -573,7 +576,7 @@ namespace Durin::ObjectPackage
 
 		auto ReadPackageImpl(FByteView PackageBytes,
 			FByteView BulkBytes, uint64 PhysicalBulkBytes,
-			bool bExternalPayloadAvailable, const FPackagePath& PackagePath,
+			bool bExternalPayloadAvailable, EExternalBulkPolicy Policy, const FPackagePath& PackagePath,
 			FLinkerTables& OutLinker, FPackageReaderResult* OutDiagnostic) -> bool
 		{
 			if (OutDiagnostic) OutDiagnostic->Reset();
@@ -587,7 +590,7 @@ namespace Durin::ObjectPackage
 			const auto& Summary = Registry.Summary;
 			if (!Summary.VerifyPayload(PackageBytes))
 				return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "Payload");
-			FValueReader State{BulkBytes, PhysicalBulkBytes, bExternalPayloadAvailable};
+			FValueReader State{BulkBytes, PhysicalBulkBytes, bExternalPayloadAvailable, Policy};
 			const uint32 End = Summary.ThumbnailTableOffset ? Summary.ThumbnailTableOffset : Summary.FileSize;
 			if (!DecodeImports(PackageBytes.subspan(Summary.ImportOffset, Summary.ExportOffset - Summary.ImportOffset),
 					Linker.Names, Linker.Imports, OutDiagnostic)
@@ -599,6 +602,11 @@ namespace Durin::ObjectPackage
 					: Fail(OutDiagnostic, EPackageReaderFailure::InvalidTable,
 						EPackageReaderReason::MalformedTable);
 			}
+
+			std::set<std::string_view> Classes;
+			for (const auto& Export : Linker.Exports) Classes.insert(Export.ClassName);
+			if (!std::ranges::equal(Classes, Registry.ExportClasses))
+				return Fail(OutDiagnostic, EPackageReaderFailure::InvalidRegistry, EPackageReaderReason::RegistryIdentity, "Registry.ExportClasses");
 
 			// DecodeRegistry already proved that the export indices are unique and in range.
 			for (const auto& Asset : Registry.TopLevelAssets)
@@ -654,6 +662,8 @@ namespace Durin::ObjectPackage
 					}))
 					return Fail(OutDiagnostic, EPackageReaderFailure::InvalidDirectory, EPackageReaderReason::Directory, "Thumbnails");
 			}
+			if (!Summary.VerifySavedHash(PackageBytes))
+				return Fail(OutDiagnostic, EPackageReaderFailure::HashMismatch, EPackageReaderReason::DigestMismatch, "SavedHash");
 			OutLinker = std::move(Linker);
 			return true;
 		}
@@ -734,10 +744,10 @@ namespace Durin::ObjectPackage
 
 	auto ReadPackage(FByteView PackageBytes,
 		FByteView BulkBytes, const FPackagePath& PackagePath,
-		FLinkerTables& OutLinker) -> FPackageReaderResult
+		FLinkerTables& OutLinker, EExternalBulkPolicy Policy) -> FPackageReaderResult
 	{
 		FPackageReaderResult Result;
-		if (!ReadPackageImpl(PackageBytes, BulkBytes, BulkBytes.size(), true,
+		if (!ReadPackageImpl(PackageBytes, BulkBytes, BulkBytes.size(), true, Policy,
 			PackagePath, OutLinker, &Result) && Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, {}, EPackageReaderReason::MalformedTable};
 		return Result;
@@ -748,7 +758,7 @@ namespace Durin::ObjectPackage
 		FLinkerTables& OutLinker) -> FPackageReaderResult
 	{
 		FPackageReaderResult Result;
-		if (!ReadPackageImpl(PackageBytes, {}, PhysicalBulkBytes, false,
+		if (!ReadPackageImpl(PackageBytes, {}, PhysicalBulkBytes, false, EExternalBulkPolicy::ValidateOnly,
 			PackagePath, OutLinker, &Result) && Result.Succeeded())
 			Result = {EPackageReaderFailure::InvalidTable, {}, EPackageReaderReason::MalformedTable};
 		return Result;

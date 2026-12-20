@@ -61,6 +61,8 @@
     "vcruntime140d.dll",
     "vcruntime140_1d.dll",
     "msvcp140d.dll",
+    "msvcp140_1d.dll",
+    "msvcp140_2d.dll",
     "msvcp140d_atomic_wait.dll"
   ]
 }

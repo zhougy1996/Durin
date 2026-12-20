@@ -1,4 +1,5 @@
 #include "Data/ContentBrowserAssetSave.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/ContentMountPaths.h"
 #include "FileHelpers.h"
 #include "Misc/EnumClassFlags.h"
@@ -98,7 +99,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			{
 				Success = true;
 				const auto Path = Item.PackagePath.ToString();
-				const auto Physical = ContentStorage::FContentMountPaths::VirtualToPhysical(Path + ".dasset");
+				const auto Physical = PackageFiles::Destination(ContentStorage::FContentMountPaths::VirtualToPhysical(Path), Package->GetPreferredExtension()).generic_string();
 				Changes.Changes.push_back({EContentChangeKind::Modified, Physical, Physical, Path, Path});
 			}
 			else Stopped = true;

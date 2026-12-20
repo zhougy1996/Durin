@@ -11,7 +11,7 @@
 
 namespace Durin
 {
-	inline constexpr uint32 AssetCanonicalResaveReportSchemaVersion = 3;
+	inline constexpr uint32 AssetCanonicalResaveReportSchemaVersion = 4;
 	inline constexpr size_t MaximumCanonicalResaveBatchPackages = 32;
 
 	enum class EAssetCanonicalResavePackageStatus : uint8

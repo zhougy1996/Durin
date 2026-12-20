@@ -256,7 +256,11 @@ the package writer; the retired contributor field/report version has no fallback
 Reports distinguish `captured`, `cook-hit` and `omitted` package outcomes.
 Editor-only or target-excluded roots are omitted successfully; an all-omitted run
 publishes an empty package manifest/state. Mixed result lists are sorted by
-package path, and the human summary counts omissions separately from failures.
+package path. Package rows use `status` for their outcome. Failure and cancellation
+are run-level outcomes. The report exposes `peakRetainedBytes` for retained memory.
+`reusedSourceProjections` counts source packages that skipped Linker decoding
+during dependency discovery. A package can reuse that projection and still need
+new output when an external dependency or a redirect changes.
 
 Each invocation starts one dedicated Cook process and exits when it finishes.
 Save intended edits and finish imports before launch. Keep participating packages,

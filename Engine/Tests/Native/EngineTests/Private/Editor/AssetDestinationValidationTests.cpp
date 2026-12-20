@@ -2,12 +2,12 @@
 #include "Import/AssetDestinationValidation.h"
 
 #include "NativeTestSupport.h"
+#include "Misc/FileHelper.h"
 
 #include <gtest/gtest.h>
 
 namespace
 {
-	using namespace Durin;
 	using namespace Durin;
 
 	auto EmptyOccupancy(const FPackagePath&) -> FAssetDestinationOccupancy
@@ -83,6 +83,16 @@ namespace
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Registry;
 	};
 } // namespace
+
+TEST_F(FAssetDestinationValidationTests, RejectsConflictingPackageFilesBeforeQueryingOccupants)
+{
+	const FByteBuffer Bytes{std::byte{1}};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFileAtomically(Bytes, Root / "Project/Content/Conflict.dasset"));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFileAtomically(Bytes, Root / "Project/Content/Conflict.dmap"));
+	const auto Result = InspectAssetDestination("/Project/Conflict", EmptyOccupancy);
+	EXPECT_FALSE(Result);
+	EXPECT_EQ(Result.Error, EAssetDestinationError::FileConflict);
+}
 
 TEST_F(FAssetDestinationValidationTests, ResolvesCanonicalAndPhysicalDestination)
 {

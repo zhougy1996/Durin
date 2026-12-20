@@ -1,4 +1,5 @@
 #include "AssetDeleteModel.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetTools/AssetCompanionOwnership.h"
 #include "Misc/ContentFilesystem.h"
 #include "Misc/FileHelper.h"
@@ -57,7 +58,7 @@ namespace Durin
 					Entry.Modified = std::filesystem::last_write_time(Path, Error);
 					if (Error || Entry.Directory) return !Error;
 					if (!std::filesystem::is_regular_file(Path, Error) || Error) return false;
-					if (Path.extension() == ".dasset")
+					if (PackageFiles::IsPackage(Path))
 					{
 						if (!Packages.contains(Name)) return false;
 						Entry.AssetFile = true;
@@ -144,7 +145,7 @@ namespace Durin
 		{
 			const auto Resolved = FMountPaths::ResolveAssetPath(Identity.GetPackagePath().GetView());
 			if (!Resolved) continue;
-			const auto Physical = Resolved->PhysicalPath.generic_string() + ".dasset";
+			const auto Physical = PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, LivePackageExtension(Identity.GetPackagePath())).value_or(std::filesystem::path{}).generic_string();
 			const bool Covered = std::ranges::any_of(Roots, [&](const auto& Folder) {
 				std::filesystem::path Relative;
 				return FPaths::TryMakeLexicalRelativePath(Physical, Folder, Relative);

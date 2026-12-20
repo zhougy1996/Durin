@@ -60,6 +60,14 @@ namespace Durin
 		FPackagePath Package;
 		std::vector<FCookBuildDependency> Inputs;
 		std::vector<FCookPackageBuildDependency> Packages;
+		bool bComplete = true;
+	};
+
+	struct FCookExpandedDependencies
+	{
+		std::vector<FCookBuildDependency> Records;
+		FXxHash128 Fingerprint;
+		bool bComplete = true;
 	};
 
 	enum class ECookDependencyGraphError : uint8
@@ -86,16 +94,11 @@ namespace Durin
 	class FCookBuildDependencyGraph
 	{
 	public:
-		ENGINE_API auto Initialize(std::span<const FCookPackageBuildInputs> Graph) -> FCookDependencyGraphResult;
+		ENGINE_API auto Initialize(std::vector<FCookPackageBuildInputs> Graph) -> FCookDependencyGraphResult;
 		ENGINE_API auto Expand(const FPackagePath& Root,
-			std::vector<FCookBuildDependency>& OutRecords) const -> FCookDependencyGraphResult;
+			FCookExpandedDependencies& Out) const -> FCookDependencyGraphResult;
 	private:
 		std::unordered_map<FPackagePath, FCookPackageBuildInputs> Nodes;
 		std::unordered_map<FPackagePath, FByteBuffer> SourceIdentities;
 	};
-
-	ENGINE_API auto ExpandCookBuildDependencies(const FPackagePath& Root,
-		std::span<const FCookPackageBuildInputs> Graph,
-		std::vector<FCookBuildDependency>& OutRecords) -> FCookDependencyGraphResult;
-
 }

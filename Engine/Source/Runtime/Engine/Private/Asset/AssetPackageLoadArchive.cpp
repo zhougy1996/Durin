@@ -42,7 +42,7 @@ namespace Durin::AssetPrivate
 					EArchiveBulkDataPolicy::External, Context.Target},
 					FArchiveVersionContext{
 						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}},
-						InLinker.CustomVersions})
+						InLinker.Metadata.CustomVersions})
 				, Object(InObject), Fields(InFields), Linker(InLinker), Objects(InObjects), Bindings(InBindings),
 				  Consumed(InFields.size(), 0), LoadContext(InLoadContext)
 			{

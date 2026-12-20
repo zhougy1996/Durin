@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "EngineTestEnvironment.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
@@ -18,6 +19,8 @@
 #include "Modules/ModuleManager.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
+#include "Asset/Cook.h"
+#include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/Redirector.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/AssetManager.h"
@@ -1089,6 +1092,59 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	CollectGarbage(EObjectFlags::Standalone);
 	const auto Unloaded = Testing::EnsurePackageNotResident(Map, EAssetPackageUnloadPolicy::DiscardUnsaved);
 	EXPECT_TRUE(Unloaded) << Unloaded.error();
+}
+
+TEST(FWorldTests, CookedTravelStreamsRequiredMapWithoutAuthoredFiles)
+{
+	using namespace Durin;
+	const auto Root = Testing::CreateTestFixtureDirectory("CookedMapTravel");
+	std::filesystem::create_directories(Root / "Content");
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/MapTravel/", .Owner = EMountOwner::Test,
+		.Root = Root / "Content", .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid());
+	FPackagePath Map, Room;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MapTravel/Destination", Map));
+	ASSERT_TRUE(FPackagePath::TryCreate("/MapTravel/Room", Room));
+	DWorld* Source = nullptr;
+	DWorld* Child = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Map, Source));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Room, Child));
+	ASSERT_TRUE(Child->GetPersistentLevel()->SpawnActor<APlayerStart>("Start"));
+	auto* Entry = NewObject<DLevelStreaming>(Source, "Required");
+	ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Room))));
+	ASSERT_TRUE(Entry->SetInitialTarget(ELevelPlacementTarget::VisibleAtStartup));
+	ASSERT_TRUE(Source->AddStreamingLevel(Entry));
+	ASSERT_TRUE(SavePackage(Child->GetPackage()));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage(Child->GetPackage()));
+	ASSERT_TRUE(Cook.AddPackage(Source->GetPackage()));
+	const auto Published = Durin::Testing::PublishCookFixture(Cook, Root / "Staged");
+	ASSERT_TRUE(Published);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Map));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Room));
+	std::filesystem::rename(Root / "Content", Root / "HiddenContent");
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	ASSERT_TRUE(Runtime.RestartCooked(Root / "Staged"));
+	FPreviewLifecycleRenderer Renderer;
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
+	ASSERT_TRUE(Host->OpenLevel({.Path = FSoftObjectPath(Map), .GameMode = AGameMode::StaticClass()}));
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
+	{
+		ProcessAsyncLoading();
+		FMapChangeTestAccess::Tick(*Host);
+		std::this_thread::yield();
+	}
+	const auto Progress = Host->GetMapChangeProgress();
+	ASSERT_TRUE(Progress);
+	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
+	ASSERT_TRUE(Host->GetWorld() && Host->GetWorld()->HasBegunPlay());
+	ASSERT_EQ(Host->GetWorld()->GetStreamingLevels().size(), 1u);
+	EXPECT_TRUE(Host->GetWorld()->GetStreamingLevels().front()->IsLevelVisible());
+	Host->PreExit();
 }
 
 TEST(FWorldTests, TravelPreparesOnlyRequiredPlacementsOnThePublishedWorld)

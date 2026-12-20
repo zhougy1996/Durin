@@ -83,6 +83,10 @@ namespace Durin
 		COREDOBJECT_API DObject(EStaticConstructor, EObjectFlags InFlags);
 
 		virtual ~DObject() = default;
+		// Only direct exports contribute to the owning package's map classification.
+		// A map identifies its common base so construction can reject a second map before allocation.
+		virtual auto GetMapAssetBaseClass() const -> DClass* { return nullptr; }
+		auto IsMapAsset() const -> bool { return GetMapAssetBaseClass() != nullptr; }
 		virtual auto GetPrimaryAssetId() const -> FPrimaryAssetId { return {}; }
 		virtual auto GetAssetBundleData() const -> FAssetBundleData { return {}; }
 		virtual auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void {}

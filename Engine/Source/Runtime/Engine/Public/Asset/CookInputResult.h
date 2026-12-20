@@ -10,7 +10,7 @@ namespace Durin
 	ENGINE_API auto FormatCookInputError(const FCookInputFailure& Failure) -> std::string;
 	enum class ECookInputStatus : uint8
 	{
-		None, ProjectionPending, UndeclaredInput, InvalidDependency, LimitExceeded, IoError, Cancelled
+		None, ProjectionPending, InvalidDependency, LimitExceeded, IoError, Cancelled
 	};
 	struct FCookInputResult
 	{

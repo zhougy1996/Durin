@@ -1,5 +1,8 @@
 #include "AssetPackageLinkerSchema.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetPackageTaggedCodec.h"
+#include "Asset/Cook.h"
+#include "Asset/References.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Load.h"
@@ -32,8 +35,43 @@ namespace Durin::AssetPrivate::TaggedPackage
 		}
 	}
 
+	auto ReadCookSource(const FAssetPackageReadContext& Context, FCookSource& Out)
+		-> std::expected<void, UnifiedError::FError>
+	{
+		ObjectPackage::FLinkerTables Linker;
+		if (auto Result = ReadLinker(Context, Linker); !Result) return Result;
+		const auto& Summary = Linker.Metadata.Summary;
+		const FAssetPackageFingerprint Fingerprint{.FileSize = Summary.FileSize,
+			.ContentHash = Summary.SavedHash, .ReaderVersion = ObjectPackage::DastFormatVersion};
+		std::unordered_set<FPackagePath> RemovedImports;
+		std::vector<FAssetReferenceEdge> Edges;
+		if (auto Result = ExtractReferences(Linker, Fingerprint, Edges, true, &RemovedImports); !Result) return Result;
+		FCookSource Source;
+		Source.HardPackages = std::move(Linker.Metadata.HardPackageDependencies);
+		Source.BuildPackages = std::move(Linker.Metadata.BuildPackageDependencies);
+		Source.References.reserve(Edges.size());
+		for (auto& Edge : Edges)
+		{
+			if (Edge.Kind != EAssetReferenceKind::SoftObject) RemovedImports.erase(Edge.TargetPath.GetPackagePath());
+			Source.References.push_back({static_cast<uint32>(Edge.SourceObjectId), Edge.Kind, std::move(Edge.TargetPath),
+				std::move(Edge.ExpectedClass), std::move(Edge.FieldName), std::move(Edge.DisplayRoute), Edge.bEditorOnly});
+		}
+		std::erase_if(Source.HardPackages, [&](const auto& Target) { return RemovedImports.contains(Target); });
+		Source.Exports.reserve(Linker.Exports.size());
+		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
+		{
+			ObjectPackage::FPackageIndex Export;
+			if (!ObjectPackage::FPackageIndex::TryExport(Index, Export)
+				|| !Linker.TryResolvePath(Export, Source.Exports.emplace_back().Path))
+				return Error(PackageReadErrors::CorruptFile, std::format("Invalid export path at index {}.", Index));
+			Source.Exports.back().bTopLevel = Linker.Exports[Index].Outer.IsNull();
+		}
+		Out = std::move(Source);
+		return {};
+	}
+
 	auto ReadLinker(const FAssetPackageReadContext& Context,
-		ObjectPackage::FLinkerTables& Out)
+		ObjectPackage::FLinkerTables& Out, ObjectPackage::EExternalBulkPolicy Policy)
 		-> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (!Context.PackagePath.IsValid())
@@ -42,10 +80,14 @@ namespace Durin::AssetPrivate::TaggedPackage
 			? ObjectPackage::ReadPackageMetadata(Context.PackageBytes,
 				Context.PhysicalBulkBytes, Context.PackagePath, Out)
 			: ObjectPackage::ReadPackage(Context.PackageBytes, Context.BulkBytes,
-				Context.PackagePath, Out);
+				Context.PackagePath, Out, Policy);
 		if (!Diagnostic)
 			return ReaderError(Diagnostic);
-		if (!ArePackageAssetsValid(Out.Metadata.TopLevelAssets, Context.PackagePath,
+		if (!Context.PhysicalPath.empty() && ((!Context.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
+			|| !MatchesPackageExtension(Context.PhysicalPath, Out.Metadata.Summary.PackageFlags)))
+			return Error(PackageReadErrors::CorruptFile, "Conflicting package filename or package flags.");
+		if (!ValidateMapExports(Out.Metadata.Summary.PackageFlags, Out.Metadata.TopLevelAssets).value_or(true)
+			|| !ArePackageAssetsValid(Out.Metadata.TopLevelAssets, Context.PackagePath,
 			Out.Exports.size(), Out.Metadata.HardPackageDependencies))
 			return Error(PackageReadErrors::CorruptFile, "Invalid top-level package assets.");
 		return {};
@@ -101,8 +143,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 			Path.GetView(), EMountPathExistence::AllowMissing);
 		if (Resolved)
 		{
-			std::filesystem::path BulkPath = Resolved->PhysicalPath;
-			BulkPath.replace_extension(".dbulk");
+			auto BulkPath = PackageFiles::Bulk(Resolved->PhysicalPath);
 			std::error_code Ec;
 			if (std::filesystem::is_regular_file(BulkPath, Ec))
 			{
@@ -118,7 +159,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 				OutRecord.Status = EPackageSchemaStatus::Unsupported;
 			return Result;
 		}
-		FPackageSchemaInspection Record{.FormatVersion = ObjectPackage::DastFormatVersion};
+		FPackageSchemaInspection Record{.FormatVersion = ObjectPackage::DastFormatVersion, .PackageFlags = Linker.Metadata.Summary.PackageFlags};
 		for (const auto& Asset : Linker.Metadata.TopLevelAssets)
 			Record.TopLevelAssets.push_back({Asset.AssetPath, Asset.AssetClassName, Asset.RedirectDestination, Asset.PrimaryAssetId, Asset.AssetBundleData, Asset.TagsAndValues});
 		Record.Dependencies.assign(Linker.Metadata.HardPackageDependencies.begin(),

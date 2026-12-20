@@ -89,7 +89,8 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 		"/Game/RegistryFixture.RegistryFixture");
 	EXPECT_EQ(Header.TopLevelAssets.front().AssetClassName,
 		"Example::RegistryAsset");
-	EXPECT_EQ(Header.TopLevelAssets.front().AssetClassName, "Example::RegistryAsset");
+	EXPECT_EQ(Header.SourceMetadata.SavedHash, Summary.SavedHash);
+	EXPECT_EQ(Header.SourceMetadata.ExportClasses, (std::vector<std::string>{"Example::RegistryAsset"}));
 	EXPECT_FALSE(Header.TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Header.ObjectCount, 1u);
 	EXPECT_EQ(Header.Dependencies, (std::vector<Durin::FPackagePath>{
@@ -499,7 +500,9 @@ TEST(FPackageRegistryContractTests, ProjectionFenceBlocksEveryRedirectHop)
 	EXPECT_NE(Snapshot.Revision, GetAssetCatalogRevision());
 	EXPECT_TRUE(ValidateAssetRegistryParticipants(Snapshot.Catalog, Participants));
 	auto Changed = Snapshot.Catalog.Assets.at(Path(Names[1]));
-	Changed.PhysicalPath += ".changed";
+	Changed.PhysicalPath = (WorkRoot / "Content/Changed.dmap").generic_string();
+	EXPECT_FALSE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Changed}}));
+	Changed.PhysicalPath = (WorkRoot / "Content/Changed.dasset").generic_string();
 	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Changed}}));
 	EXPECT_EQ(ValidateAssetRegistryParticipants(Snapshot.Catalog, Participants).State,
 		EAssetRegistryAdmissionState::ParticipantChanged);

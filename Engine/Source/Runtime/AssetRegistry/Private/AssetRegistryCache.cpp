@@ -1,4 +1,5 @@
 #include "DObject/AssetManagementSerialization.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetRegistryCacheInternal.h"
 #include "DObject/PackageFormat.h"
 
@@ -12,7 +13,7 @@ namespace Durin::AssetPrivate
 	namespace
 	{
 		constexpr uint32 AssetRegistryMagic = 0x47455241; // AREG
-		constexpr uint32 AssetRegistrySchemaVersion = 9;
+		constexpr uint32 AssetRegistrySchemaVersion = 12;
 		constexpr uint64 MaximumRegistryEntries = 1000000;
 		constexpr uint32 MaximumRegistryDependencies = 100000;
 
@@ -150,13 +151,16 @@ namespace Durin::AssetPrivate
 				Entry.TopLevelAssets.push_back(std::move(Asset));
 			}
 			uint32 DependencyCount = 0;
-			if (!Reader.ReadU32(Entry.FormatVersion)
+			uint8 Flags = 0;
+			if (!Reader.ReadU8(Flags) || (Flags & ~std::to_underlying(PersistentPackageFlags)) != 0
+				|| !Reader.ReadU32(Entry.FormatVersion)
 				|| !Reader.ReadU32(DependencyCount) || DependencyCount > MaximumRegistryDependencies)
 			{
 				OutWarning = "Ignoring corrupt asset registry cache entry.";
 				OutEntries.clear();
 				return false;
 			}
+			Entry.PackageFlags = static_cast<EPackageFlags>(Flags);
 			Entry.Dependencies.reserve(DependencyCount);
 			for (uint32 DependencyIndex = 0; DependencyIndex < DependencyCount; ++DependencyIndex)
 			{
@@ -226,14 +230,34 @@ namespace Durin::AssetPrivate
 				}
 				Entry.SearchableNames.push_back(std::move(Name));
 			}
-			if (!Reader.ReadU64(Entry.ObjectCount) || !Reader.ReadU64(Entry.BulkSegmentExtent)
+			auto& Source = Entry.SourceMetadata;
+			auto ReadSource = [&]() {
+				uint32 Count = 0;
+				if (!Reader.ReadHash128(Source.SavedHash) || !Reader.ReadU32(Count) || Count > ObjectPackage::DastMaximumTableEntries) return false;
+				for (uint32 Index = 0; Index < Count; ++Index)
+				{
+					std::string Name;
+					if (!Reader.ReadString(Name) || Name.empty() || (Index && Name <= Source.ExportClasses.back())) return false;
+					Source.ExportClasses.push_back(std::move(Name));
+				}
+				if (!Reader.ReadU32(Count) || Count > ObjectPackage::DastMaximumTableEntries) return false;
+				for (uint32 Index = 0; Index < Count; ++Index)
+				{
+					FCustomVersion Version;
+					if (!Reader.ReadGuid(Version.Guid) || !Version.Guid.IsValid() || !Reader.ReadInteger(Version.Version)
+						|| Version.Version < 0 || (Index && Version.Guid <= Source.CustomVersions.back().Guid)) return false;
+					Source.CustomVersions.push_back(Version);
+				}
+				return true;
+			};
+			if (!ReadSource() || !Reader.ReadU64(Entry.ObjectCount) || !Reader.ReadU64(Entry.BulkSegmentExtent)
 				|| !Reader.ReadHash128(Entry.BulkSegmentDigest)
 				|| ((Entry.BulkSegmentExtent == 0) != Entry.BulkSegmentDigest.IsZero())
 				|| !Reader.ReadU64(Entry.FileSize) || !Reader.ReadI64(Entry.LastWriteTimeTicks)
 				|| Entry.FormatVersion != ObjectPackage::DastFormatVersion
 				|| !std::ranges::binary_search(ExpectedMounts, Entry.MountRoot)
 				|| std::filesystem::path(Entry.RelativePath).is_absolute()
-				|| std::filesystem::path(Entry.RelativePath).extension() != ".dasset"
+				|| !PackageFiles::IsPackage(Entry.RelativePath)
 				|| Entry.RelativePath.starts_with("../") || Entry.RelativePath.find("/../") != std::string::npos)
 			{
 				OutWarning = "Ignoring invalid asset registry cache identity.";
@@ -254,9 +278,11 @@ namespace Durin::AssetPrivate
 				return false;
 			}
 		}
-		if (!Reader.IsAtEnd())
+		FXxHash128 Checksum;
+		if (!Reader.ReadHash128(Checksum) || !Reader.IsAtEnd()
+			|| Checksum != FXxHash128::HashBuffer(FByteView(*Bytes).first(Bytes->size() - 16)))
 		{
-			OutWarning = "Ignoring asset registry cache with trailing data.";
+			OutWarning = "Ignoring asset registry cache with invalid checksum.";
 			OutEntries.clear();
 			return false;
 		}
@@ -291,6 +317,7 @@ namespace Durin::AssetPrivate
 					return false;
 				}
 			}
+			Writer.WriteU8(std::to_underlying(Entry.PackageFlags));
 			Writer.WriteU32(Entry.FormatVersion);
 			Writer.WriteU32(static_cast<uint32>(Entry.Dependencies.size()));
 			for (const FPackagePath& Dependency : Entry.Dependencies) Writer.WriteString(Dependency.GetView());
@@ -300,11 +327,27 @@ namespace Durin::AssetPrivate
 			for (const FPackagePath& Dependency : Entry.BuildDependencies) Writer.WriteString(Dependency.GetView());
 			Writer.WriteU32(static_cast<uint32>(Entry.SearchableNames.size()));
 			for (const std::string& Name : Entry.SearchableNames) Writer.WriteString(Name);
+			const auto& Source = Entry.SourceMetadata;
+			Writer.WriteHash128(Source.SavedHash);
+			Writer.WriteU32(static_cast<uint32>(Source.ExportClasses.size()));
+			for (const auto& Name : Source.ExportClasses) Writer.WriteString(Name);
+			Writer.WriteU32(static_cast<uint32>(Source.CustomVersions.size()));
+			for (const auto& Version : Source.CustomVersions)
+			{
+				Writer.WriteGuid(Version.Guid);
+				Writer.WriteInteger(Version.Version);
+			}
 			Writer.WriteU64(Entry.ObjectCount);
 			Writer.WriteU64(Entry.BulkSegmentExtent);
 			Writer.WriteHash128(Entry.BulkSegmentDigest);
 			Writer.WriteU64(Entry.FileSize);
 			Writer.WriteI64(Entry.LastWriteTimeTicks);
+		}
+		Writer.WriteHash128(FXxHash128::HashBuffer(Writer.GetBytes()));
+		if (Writer.HasError())
+		{
+			OutWarning = "Asset registry cache exceeds encoding limits.";
+			return false;
 		}
 		if (auto FileError = FFileHelper::SaveArrayToFileAtomically(Writer.GetBytes(), RegistryCachePath()); !FileError)
 		{
@@ -330,7 +373,7 @@ namespace Durin::AssetPrivate
 				return false;
 			}
 			const std::string RelativeAssetPath = Lookup->RelativePath.generic_string();
-			const std::string RelativeString = std::format("{}.dasset", RelativeAssetPath);
+			const std::string RelativeString = RelativeAssetPath + std::filesystem::path(Data.PhysicalPath).extension().generic_string();
 			if (RelativeAssetPath.empty() || std::filesystem::path(RelativeString).is_absolute()
 				|| RelativeString.starts_with("../") || RelativeString.find("/../") != std::string::npos)
 			{
@@ -342,6 +385,7 @@ namespace Durin::AssetPrivate
 				.MountRoot = Lookup->Mount->VirtualRoot,
 				.RelativePath = RelativeString,
 				.TopLevelAssets = Data.TopLevelAssets,
+				.PackageFlags = Data.PackageFlags,
 				.FormatVersion = Data.FormatVersion,
 				.Dependencies = Data.Dependencies,
 				.SoftDependencies = Data.SoftDependencies,
@@ -350,6 +394,7 @@ namespace Durin::AssetPrivate
 				.ObjectCount = Data.ObjectCount,
 				.BulkSegmentExtent = Data.BulkSegmentExtent,
 				.BulkSegmentDigest = Data.BulkSegmentDigest,
+				.SourceMetadata = Data.SourceMetadata,
 				.FileSize = Data.FileSize,
 				.LastWriteTimeTicks = Data.LastWriteTimeTicks});
 		}

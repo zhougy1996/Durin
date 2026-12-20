@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "Asset/Cook.h"
 #include "NativePackageTestSupport.h"
 #include "Asset/PackageInventory.h"
@@ -1770,26 +1771,24 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	Durin::FCookContext Cook(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage("/Game/CookedVolume", (*Texture).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << Error;
-	EXPECT_FALSE(std::filesystem::exists(CookRoot / "Game/CookedVolume.dbulk"));
+	ASSERT_TRUE(Cook.AddPackage(Texture->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot)) << Error;
+	EXPECT_FALSE(std::filesystem::exists(CookRoot / "TextureImportTests/VolumePackage.dbulk"));
 	Durin::ObjectPackage::FLinkerTables CookedInspection;
 	Durin::FPackagePath CookedInspectionPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
-		"/Game/CookedVolume", CookedInspectionPath));
-	ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Game/CookedVolume.dasset"), CookedInspectionPath, CookedInspection));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
+		"/TextureImportTests/VolumePackage", CookedInspectionPath));
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "TextureImportTests/VolumePackage.dasset"), CookedInspectionPath, CookedInspection));
 	EXPECT_NE(Durin::Testing::FindTestTag(CookedInspection, "PlatformData"), nullptr);
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Texture = nullptr;
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
-	Durin::Testing::RegisterMountPointForTests(
-		"/Game/", (CookRoot / "Game").generic_string() + "/");
-	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
+	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "TextureImportTests"));
 	ASSERT_TRUE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	Durin::FPackagePath CookedPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/CookedVolume", CookedPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/VolumePackage", CookedPath));
 	Durin::DVolumeTexture* CookedTexture = nullptr;
 	const auto CookedLoad =
 		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
@@ -3046,8 +3045,8 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 
 	// Even with valid preview pixels installed, Cook fails if it cannot build current inputs.
 	FCookContext RejectedCook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_FALSE(RejectedCook.AddPackage("/Game/CookedTexture", Texture.GetPackage()));
-	EXPECT_TRUE(RejectedCook.GetSavePlans().empty());
+	EXPECT_FALSE(RejectedCook.AddPackage(Texture.GetPackage()));
+	EXPECT_EQ(RejectedCook.GetPendingPackageCount(), 0u);
 
 	// Repair the source without regenerating the live preview.
 	ASSERT_TRUE(Bulk.UpdatePayload(SourceBytes->GetBytes()));
@@ -3063,12 +3062,12 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	EXPECT_EQ(Testing::FindTestTag(Authored, "PlatformData"), nullptr);
 
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage("/Game/CookedTexture", Texture.GetPackage()));
-	ASSERT_TRUE(PublishCookContext(Cook, Root / "Cook"));
+	ASSERT_TRUE(Cook.AddPackage(Texture.GetPackage()));
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, Root / "Cook"));
 	ObjectPackage::FLinkerTables Cooked;
 	FPackagePath CookedPath;
-	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/CookedTexture", CookedPath));
-	ASSERT_TRUE(Testing::ReadTestLinker(Root / "Cook/Game/CookedTexture.dasset", CookedPath, Cooked));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/FailedSettingsBuild", CookedPath));
+	ASSERT_TRUE(Testing::ReadTestLinker(Root / "Cook/TextureImportTests/FailedSettingsBuild.dasset", CookedPath, Cooked));
 	const auto* CookedPlatform = Testing::FindTestTag(Cooked, "PlatformData");
 	ASSERT_NE(CookedPlatform, nullptr);
 	auto Request = Texture.CreateBuildRequest({.MaxResolution = 1, .bSRGB = true});

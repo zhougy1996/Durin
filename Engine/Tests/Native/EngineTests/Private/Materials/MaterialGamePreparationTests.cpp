@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "Shader/ShaderData.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
@@ -12,6 +13,7 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::CreateTestFixtureDirectory("MaterialGamePreparation")).lexically_normal();
+	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root));
 	ASSERT_TRUE(Runtime.RestartCooked(Root));
 	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(Root));
 	ASSERT_TRUE(Shaders) << Shaders.error();

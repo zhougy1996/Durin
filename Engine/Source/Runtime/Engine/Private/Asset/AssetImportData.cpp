@@ -1,4 +1,5 @@
 #include "Asset/AssetImportData.h"
+#include "Misc/PackageFilePath.h"
 #include "Asset/SourceHint.h"
 #include "Json/Json.h"
 #include "StaticMesh/StaticMeshCompilation.h"
@@ -199,8 +200,8 @@ namespace Durin
 		case ESourceHintError::FileSystem: return Error.SystemError.message();
 		case ESourceHintError::InvalidPaths:
 			return Error.Operation == ESourceHintOperation::Make
-				? "Source hint classification requires absolute source, project, and .dasset paths."
-				: "Source hint resolution requires an absolute owning .dasset and project path.";
+				? "Source hint classification requires absolute source, project, and package paths."
+				: "Source hint resolution requires absolute paths for the owning package and project.";
 		case ESourceHintError::EmptyPath: return "Source or owning package filename is empty.";
 		case ESourceHintError::RelativePathUnavailable: return "Project-local source could not be made package-relative.";
 		case ESourceHintError::OutsideProject: return "Project-relative source hint requires a source inside the project.";
@@ -238,7 +239,7 @@ namespace Durin
 			std::filesystem::path(ProjectPath), Error).lexically_normal();
 		if (Error) return Reject(ESourceHintError::FileSystem, ESourceHintPath::Project, Error);
 		if (!Absolute.is_absolute() || !Package.is_absolute()
-			|| !Project.is_absolute() || Package.extension() != ".dasset")
+			|| !Project.is_absolute() || !PackageFiles::IsPackage(Package))
 		{
 			return Reject(ESourceHintError::InvalidPaths);
 		}
@@ -303,7 +304,7 @@ namespace Durin
 		const std::filesystem::path Project = std::filesystem::absolute(
 			std::filesystem::path(ProjectPath), Error).lexically_normal();
 		if (Error) return Reject(ESourceHintError::FileSystem, ESourceHintPath::Project, Error);
-		if (!Package.is_absolute() || Package.extension() != ".dasset"
+		if (!Package.is_absolute() || !PackageFiles::IsPackage(Package)
 			|| !Project.is_absolute())
 		{
 			return Reject(ESourceHintError::InvalidPaths);

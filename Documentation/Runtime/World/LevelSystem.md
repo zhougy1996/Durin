@@ -4,9 +4,16 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
-A map is a top-level `DWorld` in a `.dasset` package. Its serialized
+A package can contain at most one top-level `DWorld`. Authored maps use
+`.dmap` and can share a package with auxiliary assets. `ResolveLevelPackage`
+uses the serialized World name even when it differs from the package leaf.
+Map selection and travel reject `CookGenerated`
+packages, including generated partition cells. World Partition still controls
+cell identity and streaming. PIE instances stay transient.
+
+The World's serialized
 `PersistentLevel` points to a `DLevel` named PersistentLevel whose Outer is
 that World. Use the World for map references and the Level for actor operations. Levels retain actors through reflected `TObjectPtr` arrays.
 Each Actor's transient reflected `OwnedComponents` array is the ordered runtime

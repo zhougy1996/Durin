@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CoreDObjectAPI.h"
+#include "DObject/PackageFlags.h"
 #include "Hash/XxHash.h"
 
 namespace Durin::ObjectPackage
@@ -10,8 +11,8 @@ namespace Durin::ObjectPackage
 
 	struct FPackageFileSummary
 	{
-		static constexpr uint32 Version = 16;
-		static constexpr uint32 SerializedSize = 108;
+		static constexpr uint32 Version = 18;
+		static constexpr uint32 SerializedSize = 128;
 
 		uint32 FileSize = 0;
 		uint32 AssetRegistryDataOffset = 0;
@@ -22,9 +23,12 @@ namespace Durin::ObjectPackage
 		uint32 ThumbnailImagesOffset = 0;
 		uint32 BulkDataSize = 0;
 		uint32 ExportCount = 0;
+		EPackageFlags PackageFlags = EPackageFlags::None;
 		FXxHash128 BulkDataHash;
 		FXxHash128 PayloadHash;
 		FXxHash128 ThumbnailTableHash;
+		// All main-file bytes except SavedHash and HeaderHash, including the bulk digest.
+		FXxHash128 SavedHash;
 		FXxHash128 HeaderHash;
 
 		// Record absolute offsets while appending tables after SerializedSize reserved bytes.
@@ -33,6 +37,7 @@ namespace Durin::ObjectPackage
 		// Read only the fixed prefix. Verify the discovery bytes before using their contents.
 		COREDOBJECT_API auto Read(FByteView Prefix, uint64 PhysicalSize) -> FPackageReaderResult;
 		COREDOBJECT_API auto VerifyHeader(FByteView Header) const -> bool;
+		COREDOBJECT_API auto VerifySavedHash(FByteView Main) const -> bool;
 		COREDOBJECT_API auto VerifyPayload(FByteView Main) const -> bool;
 		COREDOBJECT_API auto VerifyThumbnailTable(FByteView Table) const -> bool;
 

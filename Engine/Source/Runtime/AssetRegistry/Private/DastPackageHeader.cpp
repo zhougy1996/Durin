@@ -1,4 +1,5 @@
 #include "Misc/PackageWriter.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetRegistry/PackageHeader.h"
 
 #include "DObject/PackageFormat.h"
@@ -18,7 +19,8 @@ namespace Durin
 			if (Diagnostic.Reason == ObjectPackage::EPackageReaderReason::UnsupportedVersion)
 			{
 				uint32 Version = 0;
-				ReadLittleEndianAt(Bytes, 4, Version);
+				if (!ReadLittleEndianAt(Bytes, 4, Version)) return Error(EAssetRegistryError::CorruptFile,
+					{.Reason = EAssetRegistryFailure::Reader, .ReaderCause = Diagnostic});
 				return Error(EAssetRegistryError::UnsupportedVersion,
 					{.Reason = EAssetRegistryFailure::UnsupportedVersion, .Actual = Version, .ReaderCause = Diagnostic});
 			}
@@ -31,10 +33,12 @@ namespace Durin
 	{
 		FAssetPackageHeader Header{
 			.PackagePath = Registry.PackagePath,
+			.PackageFlags = Registry.Summary.PackageFlags,
 			.FormatVersion = ObjectPackage::DastFormatVersion,
 			.ObjectCount = Registry.Summary.ExportCount,
 			.BulkSegmentExtent = Registry.Summary.BulkDataSize,
 			.BulkSegmentDigest = Registry.Summary.BulkDataHash,
+			.SourceMetadata = {Registry.Summary.SavedHash, std::move(Registry.ExportClasses), std::move(Registry.CustomVersions)},
 			.BytesRead = Registry.Summary.ImportOffset};
 		Header.TopLevelAssets.reserve(Registry.TopLevelAssets.size());
 		for (auto& Asset : Registry.TopLevelAssets)
@@ -67,7 +71,8 @@ namespace Durin
 			return ReaderError(FrontMatter, Result);
 
 		auto Header = FAssetPackageHeader::FromMetadata(std::move(Registry));
-		if (!ArePackageAssetsValid(Header.TopLevelAssets, PackagePath,
+		if (!ValidateMapExports(Header.PackageFlags, Header.TopLevelAssets).value_or(true)
+			|| !ArePackageAssetsValid(Header.TopLevelAssets, PackagePath,
 			Header.ObjectCount, Header.Dependencies))
 			return Error(EAssetRegistryError::CorruptFile,
 				{.Reason = EAssetRegistryFailure::InvalidHeaderAssets});
@@ -123,8 +128,7 @@ namespace Durin
 		}
 
 		uint64 BulkBytes = 0;
-		std::filesystem::path BulkPath(PhysicalPath);
-		BulkPath.replace_extension(".dbulk");
+		auto BulkPath = PackageFiles::Bulk(PhysicalPath);
 		std::error_code BulkEc;
 		if (std::filesystem::exists(BulkPath, BulkEc))
 		{
@@ -137,6 +141,13 @@ namespace Durin
 		}
 		FAssetRegistryResult Result = ReadAssetPackageHeaderBytes(
 			Bytes, FileSize, BulkBytes, PackagePath, OutHeader);
+		if (Result && (!MatchesPackageExtension(PhysicalPath, OutHeader.PackageFlags)
+			|| PackageFiles::CheckAlternate(PhysicalPath)))
+		{
+			OutHeader = {};
+			return Error(EAssetRegistryError::CorruptFile,
+				{.Reason = EAssetRegistryFailure::InvalidHeaderAssets, .Path = std::string(PhysicalPath)});
+		}
 		if (Result) OutHeader.FileBytesRead = HeaderBytes;
 		else if (Result.Context.Path.empty()) Result.Context.Path = PhysicalPath;
 		return Result;

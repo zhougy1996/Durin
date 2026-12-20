@@ -5,6 +5,7 @@
 #include "AssetMaintenance/CanonicalResave.h"
 #include "AssetMaintenance/CompatibilityAudit.h"
 #include "Asset/Load.h"
+#include "Engine/Level.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/PackageFormat.h"
@@ -193,18 +194,14 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionSelectsCurrentPackagesAndHon
 	EXPECT_TRUE(Cancelled.ChangedPaths.empty());
 }
 
-TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchangedAndApplyIsIdempotent)
+static auto InitializeBulkTexture(Durin::DTexture2D* Texture, Durin::FTextureSource& Source) -> void
 {
 	using namespace Durin;
-	const auto Path = MakePath("/Maintenance/TextureStorage");
-	DTexture2D* Texture = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
 	Image::FImage Image;
 	auto ImageResult1 = Image::FImage::TryCreate({.Width = 1024, .Height = 1024,
 		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(1024 * 1024 * 4, std::byte{17}));
 	ASSERT_TRUE(ImageResult1);
 	Image = std::move(*ImageResult1);
-	FTextureSource Source;
 	ASSERT_TRUE(Source.Init2D(Image.GetView(), 4, 0, ETextureSourceCompression::Raw));
 	Texture->SetSource(Source);
 	auto Platform = std::make_unique<FTexturePlatformData>();
@@ -212,6 +209,16 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 	Platform->Mips.push_back({.Pixels = FSharedByteBuffer::Take(FByteBuffer(4, std::byte{17})),
 		.Width = 1, .Height = 1, .RowPitch = 4});
 	Texture->SetPlatformData(std::move(Platform));
+}
+
+TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchangedAndApplyIsIdempotent)
+{
+	using namespace Durin;
+	const auto Path = MakePath("/Maintenance/TextureStorage");
+	DTexture2D* Texture = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
+	FTextureSource TextureSource;
+	ASSERT_NO_FATAL_FAILURE(InitializeBulkTexture(Texture, TextureSource));
 	auto Saved = SavePackageDetailed(Texture->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	const auto Entry = FindPackageExact(Path);
@@ -239,8 +246,8 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 	ASSERT_EQ(Preview.Plan.Packages[0].TextureSources.size(), 1u);
 	EXPECT_TRUE(Preview.Plan.Packages[0].TextureSources[0].bChanged);
 	EXPECT_EQ(Texture->GetSource().GetCompression(), ETextureSourceCompression::Raw);
-	EXPECT_EQ(Texture->GetSource().GetIdentity(), Source.GetIdentity());
-	EXPECT_EQ(Texture->GetSource().GetBulkData().GetInstanceId(), Source.GetBulkData().GetInstanceId());
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), TextureSource.GetIdentity());
+	EXPECT_EQ(Texture->GetSource().GetBulkData().GetInstanceId(), TextureSource.GetBulkData().GetInstanceId());
 	EXPECT_TRUE(std::filesystem::is_regular_file(BulkPath));
 	const auto Applied = ApplyAssetCanonicalResaves(MakePlan(), {});
 	ASSERT_EQ(Applied.Status, EAssetCanonicalResaveApplyStatus::Succeeded) << Applied.Diagnostic;

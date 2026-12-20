@@ -351,8 +351,8 @@ namespace Durin::ContentBrowser
 		ASSERT_NE(OpenedLevel, nullptr) << OpenError;
 		EXPECT_TRUE(OpenError.empty());
 		EXPECT_EQ(OpenedLevel->GetObjectPath(), Opened);
-		EXPECT_TRUE(std::filesystem::is_regular_file(Root / "FinalLevel.dasset"));
-		EXPECT_FALSE(std::filesystem::exists(Root / "NewLevel.dasset"));
+		EXPECT_TRUE(std::filesystem::is_regular_file(Root / "FinalLevel.dmap"));
+		EXPECT_FALSE(std::filesystem::exists(Root / "NewLevel.dmap"));
 		FPackagePath DefaultPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/DeferredCreation/NewLevel", DefaultPath));
 		EXPECT_FALSE(FindPackageExact(DefaultPath));

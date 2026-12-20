@@ -483,7 +483,7 @@ def test_check_invocation_is_read_only_and_missing_project_fails_before_launch(t
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_texture_recompression_flag_preserves_preview_apply_boundary(tmp_path: Path, dry_run: bool) -> None:
+def test_resave_flag_preserves_preview_apply_boundary(tmp_path: Path, dry_run: bool) -> None:
     executable = tmp_path / "DurinAssetTool.exe"
     executable.touch()
     project = tmp_path / "Test.dproject"

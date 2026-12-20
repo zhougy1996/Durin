@@ -80,7 +80,7 @@ namespace Durin
 		if (!Resolution.FinalPackageData)
 			return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "The resolved default-level package has no registry metadata."});
 
-		return Private::ResolveLevelWorld(Resolution.FinalPath, Resolution.FinalPackageData->TopLevelAssets, OutLevelPath);
+		return Private::ResolveLevelWorld(*Resolution.FinalPackageData, OutLevelPath);
 	}
 
 

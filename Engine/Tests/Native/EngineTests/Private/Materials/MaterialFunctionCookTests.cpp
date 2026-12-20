@@ -406,8 +406,8 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 		ASSERT_TRUE(Bytes);
 		ObjectPackage::FLinkerTables Tables;
 		ASSERT_TRUE(ObjectPackage::ReadPackage(*Bytes, {}, FunctionPath, Tables));
-		const auto Record = std::ranges::find(Tables.CustomVersions, FMaterialFunctionVersion::Guid, &FCustomVersion::Guid);
-		ASSERT_NE(Record, Tables.CustomVersions.end());
+		const auto Record = std::ranges::find(Tables.Metadata.CustomVersions, FMaterialFunctionVersion::Guid, &FCustomVersion::Guid);
+		ASSERT_NE(Record, Tables.Metadata.CustomVersions.end());
 		EXPECT_EQ(Record->Version, FMaterialFunctionVersion::CurrentVersion);
 		int Collections = 0;
 		int References = 0;

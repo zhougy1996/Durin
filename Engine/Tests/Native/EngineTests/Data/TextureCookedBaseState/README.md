@@ -3,7 +3,7 @@
 `CookedPackages/Game/` contains the corresponding source-free Win64 Game packages.
 Their native `PlatformData` identities remain declared by the concrete family.
 The Volume TXPL payload is external while the smaller 2D and Cube payloads are
-inline. The packages use DAST v14 and TXPL schema 3 with a 76-byte header.
+inline. The packages use DAST v18 and TXPL schema 3 with a 76-byte header.
 The 2026-10-11 format cutover removed the producer word and regenerated each
 package through the current DAST writer. Pixel bytes, mip ranges, formats,
 dimensions and concrete-family field identities are unchanged.
@@ -23,6 +23,13 @@ texture payloads and export flags.
 
 The v14 migration replaced type and schema sections with inline property tags.
 All three packages retained their original texture payloads and object flags.
+
+The v17 migration moved package flags into the 112-byte summary. All three
+packages have a zero mask and retain identical Imports, Exports, Values
+and raw bulk data.
+
+The v18 migration added the saved hash and export classes, moved custom
+versions into Registry, and preserved all texture and external bulk bytes.
 
 Tests copy these read-only inputs into their process sandbox before loading
 them. Regenerate them only when intentionally changing the cooked wire format.

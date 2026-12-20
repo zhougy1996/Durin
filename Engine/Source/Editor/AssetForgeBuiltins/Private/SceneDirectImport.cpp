@@ -1,4 +1,5 @@
 #include "Misc/FeedbackContext.h"
+#include "Misc/PackageFilePath.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Asset/Load.h"
 #include "Physics/BodySetup.h"
@@ -628,7 +629,7 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 			    Descriptor.StableIdentity);
 		}
 		std::filesystem::path PackagePath = PackageResolution->PhysicalPath;
-		PackagePath += ".dasset";
+		PackagePath = PackageFiles::Destination(PackagePath);
 		std::string SourceHint;
 		ESourceHintBase HintBase;
 		if (auto Hint = MakeSourceHint(SourcePhysicalPath, PackagePath.generic_string()); !Hint)

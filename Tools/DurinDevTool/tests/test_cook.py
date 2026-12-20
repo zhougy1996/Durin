@@ -50,8 +50,8 @@ def report(*, status: str = "succeeded", target: str = "win64") -> str:
             "profile": "game",
             "changedBytes": 12,
             "reusedBytes": 4,
-            "peakCapturedBytes": 12,
-            "rangeReadCount": 0,
+            "peakRetainedBytes": 12,
+            "reusedSourceProjections": 1,
             "wallTimeNanoseconds": 20,
             "commitTimeNanoseconds": 5,
             "rollbackTimeNanoseconds": 0,
@@ -61,7 +61,6 @@ def report(*, status: str = "succeeded", target: str = "win64") -> str:
                     "serializer": "generic-package",
                     "status": "captured",
                     "stage": "capture",
-                    "code": "captured",
                     "diagnostic": "captured",
                     "packageBytes": 12,
                     "segmentBytes": 0,
@@ -166,19 +165,27 @@ def test_cook_rejects_removed_target_profile_option() -> None:
 
 def test_omitted_package_report_is_successful_and_distinct_from_failure() -> None:
     value = json.loads(report())
-    value["packages"][0].update(status="omitted", code="omitted", packageBytes=0, segmentBytes=0)
+    value["packages"][0].update(status="omitted", packageBytes=0, segmentBytes=0)
     decoded = cook._read_report(json.dumps(value))
     output = io.StringIO()
     cook._render_human(decoded, output)
     assert "1 omitted" in output.getvalue()
-    assert "0 failed" in output.getvalue()
+    assert "failed" not in output.getvalue()
 
 
-@pytest.mark.parametrize("status", ["ddc-hit", "rebuilt", "reused-output", "unsupported"])
-def test_retired_v2_package_statuses_remain_readable(status: str) -> None:
+@pytest.mark.parametrize("status", ["ddc-hit", "rebuilt", "reused-output", "unsupported", "failed", "cancelled"])
+def test_cook_rejects_non_package_outcomes(status: str) -> None:
     value = json.loads(report())
-    value["packages"][0].update(status=status, code=status)
-    assert cook._read_report(json.dumps(value))["packages"][0]["status"] == status
+    value["packages"][0]["status"] = status
+    with pytest.raises(DevToolError):
+        cook._read_report(json.dumps(value))
+
+
+def test_cook_rejects_duplicate_package_code() -> None:
+    value = json.loads(report())
+    value["packages"][0]["code"] = "captured"
+    with pytest.raises(DevToolError):
+        cook._read_report(json.dumps(value))
 
 
 def test_cook_maps_stable_native_contract_and_renders_json(tmp_path: Path) -> None:

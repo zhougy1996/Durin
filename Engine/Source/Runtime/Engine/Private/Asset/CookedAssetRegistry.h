@@ -9,8 +9,13 @@
 
 namespace Durin::AssetPrivate
 {
-	using FCookedPackageDigests = std::unordered_map<FPackagePath, FXxHash128>;
+	struct FCookedPackageIdentity
+	{
+		FXxHash128 Digest;
+		EPackageExtension Extension;
+	};
+	using FCookedPackageIndex = std::unordered_map<FPackagePath, FCookedPackageIdentity>;
 
 	// Publishes the complete catalog before handing its package identities to the loader.
-	auto InitializeCookedAssetRegistry(const FAssetRuntimeConfiguration& Configuration, std::shared_ptr<const FCookedPackageDigests>& OutDigests) -> std::expected<void, Durin::UnifiedError::FError>;
+	auto InitializeCookedAssetRegistry(const FAssetRuntimeConfiguration& Configuration, std::shared_ptr<const FCookedPackageIndex>& OutPackageIndex) -> std::expected<void, Durin::UnifiedError::FError>;
 }

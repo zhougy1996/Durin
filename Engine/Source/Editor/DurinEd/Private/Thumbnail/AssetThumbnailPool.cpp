@@ -1,4 +1,5 @@
 #include "Thumbnail/AssetThumbnailPool.h"
+#include "Misc/PackageFilePath.h"
 #include "RHITransition.h"
 #include "Thumbnail/AssetThumbnail.h"
 #include "Thumbnail/ThumbnailRenderer.h"
@@ -817,7 +818,6 @@ namespace Durin
 			if (!Package.IsValid()) return false;
 			const auto Virtual = Package.ToString();
 			const auto Physical = FMountPaths::ResolveAssetPath(Virtual);
-			const auto Filename = Physical ? std::filesystem::path(Physical->PhysicalPath.generic_string() + ".dasset") : std::filesystem::path{};
 			return std::ranges::any_of(Changes.Changes, [&](const auto& Change) {
 				if (WithdrawnOnly && Change.Kind != EContentChangeKind::Removed && Change.Kind != EContentChangeKind::Renamed) return false;
 				for (const auto* Changed : {&Change.OldAssetPath, &Change.NewAssetPath})
@@ -834,8 +834,14 @@ namespace Durin
 						if (WithdrawnOnly && Changed == &Change.NewPhysicalPath) continue;
 						if (Changed->empty()) continue;
 						std::filesystem::path Relative;
-						if (FPaths::TryMakeLexicalRelativePath(Filename, std::filesystem::path(*Changed), Relative)
-							&& (Relative.empty() || (Change.bDirectory && FPaths::IsLexicalDescendantPath(Filename, std::filesystem::path(*Changed), true)))) return true;
+						std::filesystem::path Target(*Changed);
+						if (Change.bDirectory)
+						{
+							if (FPaths::IsLexicalDescendantPath(Physical->PhysicalPath, Target, true)) return true;
+						}
+						else if (PackageFiles::IsPackage(Target)
+							&& FPaths::TryMakeLexicalRelativePath(Physical->PhysicalPath, Target.replace_extension(), Relative)
+							&& Relative.empty()) return true;
 					}
 				return false;
 			});

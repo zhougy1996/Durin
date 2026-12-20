@@ -1,4 +1,5 @@
 #include "AssetTools/AssetCompanionOwnership.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetDeletionInternal.h"
 #include "AssetRegistry/PackageHeader.h"
 
@@ -26,7 +27,7 @@ namespace Durin
 			{
 				std::filesystem::path BulkPath =
 					std::filesystem::absolute(Data.PhysicalPath).lexically_normal();
-				BulkPath.replace_extension(".dbulk");
+				BulkPath.replace_extension(PackageFiles::BulkExtension);
 				OutFiles.push_back(std::move(BulkPath));
 			}
 			return {};
@@ -37,7 +38,7 @@ namespace Durin
 		{
 			std::filesystem::path BulkPath =
 				std::filesystem::absolute(Data.PhysicalPath).lexically_normal();
-			BulkPath.replace_extension(".dbulk");
+			BulkPath.replace_extension(PackageFiles::BulkExtension);
 			const auto Candidate = BulkPath.generic_string();
 			// Do not filter on cached bulk extent: an external edit may add a segment.
 			return std::ranges::any_of(NormalizedRoots, [&](const auto& Root) {

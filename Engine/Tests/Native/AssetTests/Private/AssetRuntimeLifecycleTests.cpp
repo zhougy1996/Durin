@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/Cook.h"
@@ -134,11 +135,7 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	ASSERT_TRUE(Encoded) << ObjectPackage::FormatPackageError(Encoded);
 	std::filesystem::create_directories(Root / "Boot");
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Boot/Default.dasset"));
-	const auto Hash = FXxHash128::HashBuffer(Bytes);
-	const FCookManifest Manifest{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game,
-		.Entries = {{ECookManifestEntryKind::CookedPackage, CookManifestEntryPresent, "Boot/Default.dasset", Bytes.size(), Hash.HashLow, Hash.HashHigh}}};
-	ASSERT_TRUE(EncodeCookManifest(Manifest, Bytes));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "CookManifest.bin"));
+	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root, {"Boot/Default.dasset"}));
 	TAssetDefaultOwner<0>::Register();
 	InitDObject();
 	EXPECT_FALSE(IsDObjectInitialized());

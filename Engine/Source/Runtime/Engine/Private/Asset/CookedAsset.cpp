@@ -1,12 +1,15 @@
 #if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"
+#include "Misc/PackageFilePath.h"
 #endif
 #include "Asset/RegistryOperations.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Cook.h"
-#include "Shader/IShaderBuildModule.h"
 #include "CookOutputInternal.h"
+#include "CookedPreparation.h"
+#include "AssetRegistry/Catalog.h"
+#include "DObject/PackageFormat.h"
 #include "CookedAssetRegistry.h"
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRegistry/PackageHeader.h"
@@ -26,7 +29,7 @@ namespace Durin
 	namespace
 	{
 		constexpr uint32 ManifestMagic = 0x464e4d43;
-		constexpr uint32 ManifestVersion = 2;
+		constexpr uint32 ManifestVersion = 3;
 		constexpr uint32 ManifestHeaderSize = 48;
 		constexpr uint64 MaximumManifestRecordBytes = 256ull * 1024 * 1024;
 		constexpr uint32 MaximumManifestEntries = 1'000'000;
@@ -47,9 +50,7 @@ namespace Durin
 		struct FManifestRecordHeader
 		{
 			uint8 Kind = 0;
-			uint8 Flags = 0;
-			uint16 Reserved = 0;
-			uint32 PathBytes = 0;
+			uint16 PathBytes = 0;
 			uint64 FileSize = 0;
 			uint64 HashLow = 0;
 			uint64 HashHigh = 0;
@@ -99,8 +100,6 @@ namespace Durin
 		{
 			FManifestRecordHeader Header;
 			Reader.Read(Header.Kind);
-			Reader.Read(Header.Flags);
-			Reader.Read(Header.Reserved);
 			Reader.Read(Header.PathBytes);
 			Reader.Read(Header.FileSize);
 			Reader.Read(Header.HashLow);
@@ -116,35 +115,12 @@ namespace Durin
 		) -> bool
 		{
 			Writer.Write(static_cast<uint8>(Entry.Kind));
-			Writer.Write(Entry.Flags);
-			Writer.Write(uint16{0});
-			Writer.Write(static_cast<uint32>(Entry.RelativePath.size()));
+			Writer.Write(static_cast<uint16>(Entry.RelativePath.size()));
 			Writer.Write(Entry.FileSize);
 			Writer.Write(Entry.HashLow);
 			Writer.Write(Entry.HashHigh);
 			Writer.Write(std::as_bytes(std::span(Entry.RelativePath)));
 			return Writer.IsValid();
-		}
-
-		auto CanonicalizeCookVirtualPath(
-			std::string& VirtualPackagePath
-		) -> FCookPlanResult
-		{
-			FPackagePath RequestedPath;
-			if (!FPackagePath::TryCreate(
-					VirtualPackagePath, RequestedPath
-				))
-				return {};
-
-			if (!Durin::FindPackageExact(RequestedPath)) return {};
-			const FPackagePathResolveResult Resolution =
-				Durin::ResolvePackagePathForOperation(RequestedPath);
-			if (!Resolution || !Resolution.FinalPackageData
-				|| (!Resolution.FinalPackageData->TopLevelAssets.empty() && std::ranges::all_of(Resolution.FinalPackageData->TopLevelAssets, &FAssetData::IsRedirector)))
-				return {.Error = {.Code = ECookPlanError::Resolution, .VirtualPath = VirtualPackagePath,
-					.ResolutionCause = std::make_shared<FPackagePathResolveResult>(Resolution)}};
-			VirtualPackagePath = Resolution.FinalPath.ToString();
-			return {};
 		}
 
 		auto IsValidTarget(ECookTargetPlatform Platform, ECookTargetProfile Profile) -> bool
@@ -209,6 +185,51 @@ namespace Durin
 			});
 		}
 
+		auto IsValidManifestEntry(const FCookManifestEntry& Entry) -> bool
+		{
+			if (!IsValidRelativeManifestPath(Entry.RelativePath) || Entry.FileSize == 0) return false;
+			if (Entry.Kind == ECookManifestEntryKind::RegistryIndex)
+				return Entry.RelativePath == AssetPrivate::CookRegistryFilename;
+			if (Entry.RelativePath == AssetPrivate::CookRegistryFilename) return false;
+			return Entry.Kind == ECookManifestEntryKind::CookedPackage
+				|| Entry.Kind == ECookManifestEntryKind::PackageBulk
+				|| Entry.Kind == ECookManifestEntryKind::ShaderLibrary
+				|| Entry.Kind == ECookManifestEntryKind::PluginSnapshot;
+		}
+
+		auto ValidateManifestEnvelope(FByteView Bytes, FManifestHeader& Header) -> FCookManifestResult
+		{
+			if (Bytes.size() < ManifestHeaderSize) return {.Error = ECookManifestError::Truncated, .Actual = Bytes.size(), .Expected = ManifestHeaderSize};
+			BulkContainer::FBoundedReader Reader(
+				Bytes, ManifestHeaderSize + MaximumManifestRecordBytes
+			);
+			if (!ReadManifestHeader(Reader, Header))
+				return {.Error = ECookManifestError::Truncated, .Offset = Reader.Tell(), .Actual = Bytes.size(), .Expected = ManifestHeaderSize};
+			if (Header.Magic != ManifestMagic || Header.Version != ManifestVersion
+				|| Header.HeaderSize != ManifestHeaderSize
+				|| Header.Count > MaximumManifestEntries
+				|| Header.RecordBytes > MaximumManifestRecordBytes
+				|| Header.FileSize != Bytes.size()
+				|| Header.RecordBytes != Bytes.size() - ManifestHeaderSize
+				|| !IsValidTarget(static_cast<ECookTargetPlatform>(Header.Platform), static_cast<ECookTargetProfile>(Header.Profile)))
+				return {.Error = ECookManifestError::Header, .Actual = Bytes.size(), .Expected = Header.FileSize,
+					.TargetPlatform = static_cast<ECookTargetPlatform>(Header.Platform), .TargetProfile = static_cast<ECookTargetProfile>(Header.Profile)};
+			const FByteView Records = Bytes.subspan(ManifestHeaderSize);
+			const auto Hash = FXxHash64::HashBuffer(Records).HashValue;
+			if (Hash != Header.RecordHash)
+				return {.Error = ECookManifestError::Checksum, .Offset = ManifestHeaderSize,
+					.Actual = Hash, .Expected = Header.RecordHash};
+			return {};
+		}
+
+		auto LoadManifestBytes(const std::filesystem::path& Root)
+			-> std::expected<FByteBuffer, UnifiedError::FError>
+		{
+			auto Bytes = FFileHelper::LoadFileToArray(Root / "CookManifest.bin",
+				{.MaximumBytes = ManifestHeaderSize + MaximumManifestRecordBytes});
+			if (!Bytes) return std::unexpected(ToError(Bytes.error()));
+			return std::move(*Bytes);
+		}
 	} // namespace
 
 	auto FAssetRuntimeConfiguration::Authored() -> FAssetRuntimeConfiguration
@@ -230,60 +251,46 @@ namespace Durin
 		Result.ExecutionDomain = EAssetExecutionDomain::Cooked;
 		Result.PayloadPolicy = EAssetPayloadPolicy::CookedPayloadRequired;
 		Result.CookRoot = std::move(InCookRoot);
-		const auto ManifestPath = Result.CookRoot / "CookManifest.bin";
-		const auto ManifestBytes = FFileHelper::LoadFileToArray(ManifestPath,
-			{.MaximumBytes = ManifestHeaderSize + MaximumManifestRecordBytes});
-		if (!ManifestBytes && ManifestBytes.error().NativeError != std::errc::no_such_file_or_directory)
-			return std::unexpected(ToError(ManifestBytes.error()));
-		if (ManifestBytes)
-		{
-			FCookManifest Manifest;
-			if (!DecodeCookManifest(*ManifestBytes, Manifest)
-				|| Manifest.TargetProfile != ECookTargetProfile::Game)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Cooked asset manifest is invalid or has a non-game target."});
-			Result.CookTargetPlatform = Manifest.TargetPlatform;
-		}
+		auto Bytes = LoadManifestBytes(Result.CookRoot);
+		if (!Bytes) return std::unexpected(std::move(Bytes.error()));
+		FManifestHeader Header;
+		if (!ValidateManifestEnvelope(*Bytes, Header) || Header.Profile != static_cast<uint32>(ECookTargetProfile::Game))
+			return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
+				"Expected a v3 Game Cook manifest. Recook the project."});
+		Result.CookManifestDigest = FXxHash128::HashBuffer(*Bytes);
+		Result.CookTargetPlatform = static_cast<ECookTargetPlatform>(Header.Platform);
 		OutConfiguration = std::move(Result);
 		return {};
 	}
 
-	auto AssetPrivate::InitializeCookedAssetRegistry(const FAssetRuntimeConfiguration& Configuration, std::shared_ptr<const FCookedPackageDigests>& OutDigests) -> std::expected<void, Durin::UnifiedError::FError>
+	auto AssetPrivate::InitializeCookedAssetRegistry(const FAssetRuntimeConfiguration& Configuration, std::shared_ptr<const FCookedPackageIndex>& OutPackageIndex) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		const auto ManifestPath = Configuration.GetCookRoot() / "CookManifest.bin";
-		const auto Bytes = FFileHelper::LoadFileToArray(ManifestPath, {.MaximumBytes = ManifestHeaderSize + MaximumManifestRecordBytes});
-		if (!Bytes)
-		{
-			if (Bytes.error().NativeError == std::errc::no_such_file_or_directory) return {};
-			return std::unexpected(ToError(Bytes.error()));
-		}
-		FCookManifest Manifest;
-		if (!DecodeCookManifest(*Bytes, Manifest) || Manifest.TargetProfile != ECookTargetProfile::Game
-			|| Manifest.TargetPlatform != Configuration.GetCookTargetPlatform())
-			return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Cooked asset manifest is invalid or has changed since configuration."});
-		const auto IndexEntry = std::ranges::find(Manifest.Entries, ECookManifestEntryKind::RegistryIndex, &FCookManifestEntry::Kind);
-		FByteBuffer IndexBytes;
-		std::shared_ptr<FCookedPackageDigests> Digests;
 		auto InvalidIndex = [](std::string Message) {
 			return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile, std::move(Message)});
 		};
-		if (IndexEntry != Manifest.Entries.end())
+		FCookManifest Manifest;
 		{
-			auto Read = FFileHelper::LoadFileToArray(Configuration.GetCookRoot() / IndexEntry->RelativePath,
-				{.MaximumBytes = std::min(IndexEntry->FileSize, MaximumCookRegistryBytes)});
-			if (!Read || Read->size() != IndexEntry->FileSize || FXxHash128::HashBuffer(*Read) != FXxHash128{IndexEntry->HashLow, IndexEntry->HashHigh})
-				return InvalidIndex("Cooked registry index is missing or differs from CookManifest.");
-			IndexBytes = std::move(*Read);
-			Digests = std::make_shared<FCookedPackageDigests>();
+			auto Bytes = LoadManifestBytes(Configuration.GetCookRoot());
+			if (!Bytes) return std::unexpected(std::move(Bytes.error()));
+			if (FXxHash128::HashBuffer(*Bytes) != Configuration.GetCookManifestDigest())
+				return InvalidIndex("CookManifest changed since configuration.");
+			if (!DecodeCookManifest(*Bytes, Manifest))
+				return InvalidIndex("Invalid v3 Cook manifest. Recook the project with CookedRegistry.bin.");
 		}
-		BulkContainer::FBoundedReader Index(IndexBytes, MaximumCookRegistryBytes);
-		if (Digests)
-		{
-			uint32 Magic, Version;
-			uint64 Count;
-			if (!Index.Read(Magic) || Magic != CookRegistryMagic || !Index.Read(Version) || Version != CookRegistryVersion
-				|| !Index.Read(Count) || Count != std::ranges::count(Manifest.Entries, ECookManifestEntryKind::CookedPackage, &FCookManifestEntry::Kind))
-				return InvalidIndex("Invalid Cooked Registry index header or package count.");
-		}
+		const auto& IndexEntry = *std::ranges::find(Manifest.Entries, ECookManifestEntryKind::RegistryIndex, &FCookManifestEntry::Kind);
+		auto IndexBytes = FFileHelper::LoadFileToArray(Configuration.GetCookRoot() / IndexEntry.RelativePath,
+			{.MaximumBytes = std::min(IndexEntry.FileSize, MaximumCookRegistryBytes)});
+		if (!IndexBytes || IndexBytes->size() != IndexEntry.FileSize
+			|| FXxHash128::HashBuffer(*IndexBytes) != FXxHash128{IndexEntry.HashLow, IndexEntry.HashHigh})
+			return InvalidIndex("Cooked registry index is missing or differs from CookManifest.");
+		BulkContainer::FBoundedReader Index(*IndexBytes, MaximumCookRegistryBytes);
+		uint32 Magic, Version;
+		uint64 Count;
+		if (!Index.Read(Magic) || Magic != CookRegistryMagic || !Index.Read(Version) || Version != CookRegistryVersion
+			|| !Index.Read(Count) || Count != std::ranges::count(Manifest.Entries, ECookManifestEntryKind::CookedPackage, &FCookManifestEntry::Kind))
+			return InvalidIndex("Invalid Cooked Registry index header or package count.");
+		auto PackageIndex = std::make_shared<FCookedPackageIndex>();
+		PackageIndex->reserve(Count);
 		FAssetRegistryPublication Publication;
 		Publication.ExpectedRevision = GetAssetCatalogRevision();
 		for (const auto& Entry : Manifest.Entries)
@@ -297,36 +304,37 @@ namespace Durin
 			if (Entry.Kind != ECookManifestEntryKind::CookedPackage) continue;
 			const std::filesystem::path Relative(Entry.RelativePath);
 			FPackagePath Path;
-			if (Relative.extension() != ".dasset" || !FPackagePath::TryCreate("/" + Entry.RelativePath.substr(0, Entry.RelativePath.size() - 7), Path))
+			if (!PackageFiles::IsPackage(Relative) || !FPackagePath::TryCreate("/" + std::filesystem::path(Relative).replace_extension().generic_string(), Path))
 				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Invalid cooked package identity: " + Entry.RelativePath});
 			const auto Physical = Configuration.GetCookRoot() / Relative;
 			FAssetPackageHeader Header;
-			if (Digests)
-			{
-				FXxHash128 Digest;
-				uint64 HeaderBytes;
-				FByteView FrontMatter;
-				if (!Index.Read(Digest.HashLow) || !Index.Read(Digest.HashHigh) || Digest != FXxHash128{Entry.HashLow, Entry.HashHigh}
-					|| !Index.Read(HeaderBytes) || !Index.ReadBytes(HeaderBytes, FrontMatter))
-					return InvalidIndex("Invalid Cooked Registry row for " + Entry.RelativePath);
-				const auto BulkPath = std::filesystem::path(Relative).replace_extension(".dbulk").generic_string();
-				const auto Bulk = std::ranges::lower_bound(Manifest.Entries, BulkPath, {}, &FCookManifestEntry::RelativePath);
-				const bool HasBulk = Bulk != Manifest.Entries.end() && Bulk->RelativePath == BulkPath;
-				if (auto Result = ReadAssetPackageHeaderBytes(FrontMatter, Entry.FileSize, HasBulk ? Bulk->FileSize : 0, Path, Header); !Result)
-					return std::unexpected(Durin::ToError(Result));
-				if (Header.BytesRead != HeaderBytes || (Header.BulkSegmentExtent != 0) != HasBulk || (HasBulk && (Bulk->Kind != ECookManifestEntryKind::PackageBulk
-					|| Header.BulkSegmentDigest != FXxHash128{Bulk->HashLow, Bulk->HashHigh})))
-					return InvalidIndex("Cooked Registry package extent or bulk identity mismatch for " + Entry.RelativePath);
-				if (!Digests->emplace(Path, Digest).second) return InvalidIndex("Duplicate cooked package " + Path.ToString());
-			}
-			else if (auto Result = ReadAssetPackageHeader(Physical.generic_string(), Path, Header); !Result) return std::unexpected(Durin::ToError(Result));
+			FXxHash128 Digest;
+			uint64 HeaderBytes;
+			FByteView FrontMatter;
+			if (!Index.Read(Digest.HashLow) || !Index.Read(Digest.HashHigh) || Digest != FXxHash128{Entry.HashLow, Entry.HashHigh}
+				|| !Index.Read(HeaderBytes) || !Index.ReadBytes(HeaderBytes, FrontMatter))
+				return InvalidIndex("Invalid Cooked Registry row for " + Entry.RelativePath);
+			const auto BulkPath = PackageFiles::Bulk(Relative).generic_string();
+			const auto Bulk = std::ranges::lower_bound(Manifest.Entries, BulkPath, {}, &FCookManifestEntry::RelativePath);
+			const bool HasBulk = Bulk != Manifest.Entries.end() && Bulk->RelativePath == BulkPath;
+			if (auto Result = ReadAssetPackageHeaderBytes(FrontMatter, Entry.FileSize, HasBulk ? Bulk->FileSize : 0, Path, Header); !Result)
+				return std::unexpected(Durin::ToError(Result));
+			if (Header.BytesRead != HeaderBytes || (Header.BulkSegmentExtent != 0) != HasBulk || (HasBulk && (Bulk->Kind != ECookManifestEntryKind::PackageBulk
+				|| Header.BulkSegmentDigest != FXxHash128{Bulk->HashLow, Bulk->HashHigh})))
+				return InvalidIndex("Cooked Registry package extent or bulk identity mismatch for " + Entry.RelativePath);
+			if (!PackageIndex->emplace(Path, FCookedPackageIdentity{Digest, PackageExtension(Header.PackageFlags)}).second) return InvalidIndex("Duplicate cooked package " + Path.ToString());
+			if (!MatchesPackageExtension(Physical, Header.PackageFlags))
+				return InvalidIndex("Cooked package extension or flag mismatch for " + Entry.RelativePath);
 			Publication.Assets.emplace(Path, FPackageData{
 				.PackagePath = Path, .PhysicalPath = Physical.generic_string(),
-				.TopLevelAssets = std::move(Header.TopLevelAssets), .FormatVersion = Header.FormatVersion,
+				.TopLevelAssets = std::move(Header.TopLevelAssets),
+				.PackageFlags = Header.PackageFlags,
+				.FormatVersion = Header.FormatVersion,
 				.Dependencies = std::move(Header.Dependencies), .SoftDependencies = std::move(Header.SoftDependencies),
 				.BuildDependencies = std::move(Header.BuildDependencies), .SearchableNames = std::move(Header.SearchableNames),
 				.ObjectCount = Header.ObjectCount, .BulkSegmentExtent = Header.BulkSegmentExtent,
-				.BulkSegmentDigest = Header.BulkSegmentDigest, .FileSize = Entry.FileSize});
+				.BulkSegmentDigest = Header.BulkSegmentDigest,
+				.SourceMetadata = Header.SourceMetadata, .FileSize = Entry.FileSize});
 			const auto& Data = Publication.Assets.at(Path);
 			const FAssetPackageFingerprint Fingerprint{.FileSize = Data.FileSize, .ReaderVersion = Data.FormatVersion};
 			Publication.ReferenceFingerprints.emplace(Path, Fingerprint);
@@ -342,7 +350,7 @@ namespace Durin
 		if (Index.Remaining()) return InvalidIndex("Trailing Cooked Registry rows.");
 		Publication.bReferenceIndexComplete = true;
 		if (auto Published = PublishAssetRegistryPublication(std::move(Publication)); !Published) return std::unexpected(Durin::ToError(Published));
-		OutDigests = std::move(Digests);
+		OutPackageIndex = std::move(PackageIndex);
 		return {};
 	}
 
@@ -356,7 +364,7 @@ namespace Durin
 		case ECookedPathError::Mount: return "Cooked package mount is invalid: " + Result.VirtualPath;
 		case ECookedPathError::NotNormalized: return "Cooked package path is not normalized: " + Result.VirtualPath;
 		case ECookedPathError::Escape: return "Cooked package path escapes the cook root: " + Result.PackagePath.generic_string();
-		case ECookedPathError::PackageExtension: return "Cooked companion requires a .dasset package: " + Result.PackagePath.generic_string();
+		case ECookedPathError::PackageExtension: return "Invalid cooked package extension: " + Result.PackagePath.generic_string();
 		}
 		return {};
 	}
@@ -364,6 +372,7 @@ namespace Durin
 	auto ResolveCookedPackagePath(
 		const std::filesystem::path& CookRoot,
 		std::string_view VirtualPackagePath,
+		EPackageExtension Extension,
 		std::filesystem::path& OutPackagePath
 	) -> FCookedPathResult
 	{
@@ -381,8 +390,9 @@ namespace Durin
 		const std::string Relative(VirtualPackagePath.substr(1));
 		if (!IsValidRelativeManifestPath(Relative)) return Reject(ECookedPathError::NotNormalized);
 		const std::filesystem::path Root = CookRoot.lexically_normal();
-		std::filesystem::path Candidate = (Root / std::filesystem::path(Relative)).lexically_normal();
-		Candidate += ".dasset";
+		if (Extension != EPackageExtension::Asset && Extension != EPackageExtension::Map)
+			return Reject(ECookedPathError::PackageExtension);
+		const auto Candidate = PackageFiles::Destination(Root / Relative, Extension).lexically_normal();
 		if (!FPaths::IsLexicalDescendantPath(Candidate, Root, true))
 			return {.Error = ECookedPathError::Escape, .CookRoot = CookRoot,
 				.VirtualPath = std::string(VirtualPackagePath), .PackagePath = Candidate};
@@ -403,10 +413,9 @@ namespace Durin
 		const std::filesystem::path Root = CookRoot.lexically_normal();
 		const std::filesystem::path Normalized = PackagePath.lexically_normal();
 		if (Root.empty() || !Root.is_absolute()) return Reject(ECookedPathError::Root);
-		if (PackagePath.extension() != ".dasset") return Reject(ECookedPathError::PackageExtension);
+		if (!PackageFiles::IsPackage(PackagePath)) return Reject(ECookedPathError::PackageExtension);
 		if (!FPaths::IsLexicalDescendantPath(Normalized, Root, true)) return Reject(ECookedPathError::Escape);
-		auto Candidate = Normalized;
-		Candidate.replace_extension(".dbulk");
+		auto Candidate = PackageFiles::Bulk(Normalized);
 		if (!FPaths::IsLexicalDescendantPath(Candidate, Root, true)) return Reject(ECookedPathError::Escape);
 		OutCompanionPath = std::move(Candidate);
 		return {};
@@ -444,27 +453,18 @@ namespace Durin
 				Manifest.Entries, &FCookManifestEntry::RelativePath, Entries
 			))
 			return {.Error = ECookManifestError::Entry};
+		bool HasIndex = false;
 		BulkContainer::FBoundedWriter Records(MaximumManifestRecordBytes);
 		for (const FCookManifestEntry* EntryPointer : Entries)
 		{
 			const FCookManifestEntry& Entry = *EntryPointer;
-			if (!IsValidRelativeManifestPath(Entry.RelativePath)
-				|| (Entry.Kind != ECookManifestEntryKind::CookedPackage
-					&& Entry.Kind != ECookManifestEntryKind::CookedBulk
-					&& Entry.Kind != ECookManifestEntryKind::PackageBulk
-					&& Entry.Kind != ECookManifestEntryKind::ShaderLibrary
-					&& Entry.Kind != ECookManifestEntryKind::PluginSnapshot
-					&& Entry.Kind != ECookManifestEntryKind::RegistryIndex)
-				|| ((Entry.Kind == ECookManifestEntryKind::RegistryIndex) != (Entry.RelativePath == AssetPrivate::CookRegistryFilename))
-				|| (Entry.Flags & CookManifestEntryPresent) == 0
-				|| (Entry.Flags & ~CookManifestEntryKnownFlags) != 0
-				|| (Entry.Kind != ECookManifestEntryKind::CookedPackage
-					&& (Entry.Flags & CookManifestEntryCookedFieldProjection) != 0)
-				|| Entry.FileSize == 0)
+			if (!IsValidManifestEntry(Entry))
 				return {.Error = ECookManifestError::Entry, .RelativePath = Entry.RelativePath, .Offset = Records.Tell()};
+			HasIndex |= Entry.Kind == ECookManifestEntryKind::RegistryIndex;
 			if (!WriteManifestRecord(Records, Entry))
 				return {.Error = ECookManifestError::RecordLimit, .Actual = Records.Tell(), .Expected = MaximumManifestRecordBytes};
 		}
+		if (!HasIndex) return {.Error = ECookManifestError::Entry};
 		uint64 MaximumManifestBytes = 0;
 		if (!BulkContainer::TryAdd(ManifestHeaderSize, MaximumManifestRecordBytes, std::numeric_limits<uint64>::max(), MaximumManifestBytes))
 			return {.Error = ECookManifestError::RecordLimit, .Actual = Records.Tell(), .Expected = MaximumManifestRecordBytes};
@@ -478,9 +478,7 @@ namespace Durin
 			return {.Error = ECookManifestError::Encoding, .Actual = RecordBytes, .Expected = MaximumManifestBytes};
 		const FManifestHeader Header{
 			.Magic = ManifestMagic,
-			.Version = std::ranges::any_of(Manifest.Entries, [](const auto& Entry) {
-				return Entry.Kind == ECookManifestEntryKind::RegistryIndex;
-			}) ? ManifestVersion : 1u,
+			.Version = ManifestVersion,
 			.Platform = static_cast<uint32>(Manifest.TargetPlatform),
 			.Profile = static_cast<uint32>(Manifest.TargetProfile),
 			.Count = static_cast<uint32>(Entries.size()),
@@ -492,8 +490,6 @@ namespace Durin
 		if (!WriteManifestHeader(Writer, Header)
 			|| !Writer.Write(Records.View()) || !Writer.TryTake(Candidate))
 			return {.Error = ECookManifestError::Encoding, .Actual = RecordBytes, .Expected = MaximumManifestBytes};
-		FCookManifest Validation;
-		if (const auto Validated = DecodeCookManifest(Candidate, Validation); !Validated) return Validated;
 		OutBytes = std::move(Candidate);
 		return {};
 	}
@@ -501,26 +497,9 @@ namespace Durin
 	auto DecodeCookManifest(FByteView Bytes, FCookManifest& OutManifest) -> FCookManifestResult
 	{
 		OutManifest = {};
-		if (Bytes.size() < ManifestHeaderSize) return {.Error = ECookManifestError::Truncated, .Actual = Bytes.size(), .Expected = ManifestHeaderSize};
-		BulkContainer::FBoundedReader Reader(
-			Bytes, ManifestHeaderSize + MaximumManifestRecordBytes
-		);
 		FManifestHeader Header;
-		if (!ReadManifestHeader(Reader, Header))
-			return {.Error = ECookManifestError::Truncated, .Offset = Reader.Tell(), .Actual = Bytes.size(), .Expected = ManifestHeaderSize};
-		if (Header.Magic != ManifestMagic || (Header.Version != 1 && Header.Version != ManifestVersion)
-			|| Header.HeaderSize != ManifestHeaderSize
-			|| Header.Count > MaximumManifestEntries
-			|| Header.RecordBytes > MaximumManifestRecordBytes
-			|| Header.FileSize != Bytes.size()
-			|| Header.RecordBytes != Bytes.size() - ManifestHeaderSize
-			|| !IsValidTarget(static_cast<ECookTargetPlatform>(Header.Platform), static_cast<ECookTargetProfile>(Header.Profile)))
-			return {.Error = ECookManifestError::Header, .Actual = Bytes.size(), .Expected = Header.FileSize,
-				.TargetPlatform = static_cast<ECookTargetPlatform>(Header.Platform), .TargetProfile = static_cast<ECookTargetProfile>(Header.Profile)};
+		if (auto Result = ValidateManifestEnvelope(Bytes, Header); !Result) return Result;
 		const FByteView Records = Bytes.subspan(ManifestHeaderSize);
-		if (FXxHash64::HashBuffer(Records).HashValue != Header.RecordHash)
-			return {.Error = ECookManifestError::Checksum, .Offset = ManifestHeaderSize,
-				.Actual = FXxHash64::HashBuffer(Records).HashValue, .Expected = Header.RecordHash};
 		BulkContainer::FBoundedReader RecordReader(Records, MaximumManifestRecordBytes);
 		std::vector<FCookManifestEntry> Entries;
 		Entries.reserve(Header.Count);
@@ -529,38 +508,24 @@ namespace Durin
 			FManifestRecordHeader RecordHeader;
 			FCookManifestEntry Entry;
 			if (!ReadManifestRecordHeader(RecordReader, RecordHeader)
-				|| RecordHeader.Reserved != 0 || RecordHeader.PathBytes == 0
+				|| RecordHeader.PathBytes == 0
 				|| RecordHeader.PathBytes > 1024)
 				return {.Error = ECookManifestError::Record, .Offset = RecordReader.Tell(), .Actual = RecordHeader.PathBytes, .Expected = 1024, .EntryIndex = Index};
 			FByteView Path;
 			if (!RecordReader.ReadBytes(RecordHeader.PathBytes, Path))
 				return {.Error = ECookManifestError::PathTruncated, .Offset = RecordReader.Tell(), .Actual = Records.size() - RecordReader.Tell(), .Expected = RecordHeader.PathBytes, .EntryIndex = Index};
 			Entry.Kind = static_cast<ECookManifestEntryKind>(RecordHeader.Kind);
-			Entry.Flags = RecordHeader.Flags;
 			Entry.FileSize = RecordHeader.FileSize;
 			Entry.HashLow = RecordHeader.HashLow;
 			Entry.HashHigh = RecordHeader.HashHigh;
 			Entry.RelativePath.assign(reinterpret_cast<const char*>(Path.data()), Path.size());
-			if (!IsValidRelativeManifestPath(Entry.RelativePath)
-				|| (Index && !(Entries.back().RelativePath < Entry.RelativePath))
-				|| (Entry.Kind != ECookManifestEntryKind::CookedPackage
-					&& Entry.Kind != ECookManifestEntryKind::CookedBulk
-					&& Entry.Kind != ECookManifestEntryKind::PackageBulk
-					&& Entry.Kind != ECookManifestEntryKind::ShaderLibrary
-					&& Entry.Kind != ECookManifestEntryKind::PluginSnapshot
-					&& Entry.Kind != ECookManifestEntryKind::RegistryIndex)
-				|| ((Entry.Kind == ECookManifestEntryKind::RegistryIndex) != (Entry.RelativePath == AssetPrivate::CookRegistryFilename))
-				|| (Entry.Flags & CookManifestEntryPresent) == 0
-				|| (Entry.Flags & ~CookManifestEntryKnownFlags) != 0
-				|| (Entry.Kind != ECookManifestEntryKind::CookedPackage
-					&& (Entry.Flags & CookManifestEntryCookedFieldProjection) != 0)
-				|| Entry.FileSize == 0)
+			if (!IsValidManifestEntry(Entry) || (Index && !(Entries.back().RelativePath < Entry.RelativePath)))
 				return {.Error = ECookManifestError::Entry, .RelativePath = Entry.RelativePath, .Offset = RecordReader.Tell(), .EntryIndex = Index};
 			Entries.push_back(std::move(Entry));
 		}
 		if (RecordReader.Tell() != Records.size()) return {.Error = ECookManifestError::TrailingBytes, .Offset = RecordReader.Tell(), .Actual = Records.size(), .Expected = RecordReader.Tell()};
 		const bool HasIndex = std::ranges::find(Entries, ECookManifestEntryKind::RegistryIndex, &FCookManifestEntry::Kind) != Entries.end();
-		if (HasIndex != (Header.Version == ManifestVersion)) return {.Error = ECookManifestError::Entry};
+		if (!HasIndex) return {.Error = ECookManifestError::Entry};
 		OutManifest.TargetPlatform = static_cast<ECookTargetPlatform>(Header.Platform);
 		OutManifest.TargetProfile = static_cast<ECookTargetProfile>(Header.Profile);
 		OutManifest.Entries = std::move(Entries);
@@ -578,22 +543,6 @@ namespace Durin
 	{
 	}
 
-	namespace
-	{
-		auto ValidateCookPlanPath(std::string_view VirtualPackagePath) -> FCookPlanResult
-		{
-			if (VirtualPackagePath.empty()
-				|| VirtualPackagePath.front() != '/'
-				|| VirtualPackagePath.back() == '/'
-				|| VirtualPackagePath.find("//") != std::string_view::npos
-				|| VirtualPackagePath.find("\\") != std::string_view::npos
-				|| VirtualPackagePath.find("/../") != std::string_view::npos
-				|| VirtualPackagePath.find('/', 1) == std::string_view::npos)
-				return {{.Code = ECookPlanError::Path, .VirtualPath = std::string(VirtualPackagePath)}};
-			return {};
-		}
-	} // namespace
-
 	auto FormatCookPlanError(const FCookPlanError& Error) -> std::string
 	{
 		switch (Error.Code)
@@ -602,13 +551,6 @@ namespace Durin
 		case ECookPlanError::Canceled: return "Cook was cancelled.";
 		case ECookPlanError::Target: return "Cook save-plan target is invalid.";
 		case ECookPlanError::Canonicalization: return "Cook package " + Error.VirtualPath + " could not be canonicalized: " + Error.CanonicalizationDiagnostic;
-		case ECookPlanError::Resolution: return "Cook output path " + Error.VirtualPath + " does not resolve to a final real asset.";
-		case ECookPlanError::CanonicalDuplicate: return "Cook package path " + Error.VirtualPath + " is duplicated after redirect canonicalization.";
-		case ECookPlanError::Path: return "Cook package path is invalid or uses an unsupported mount: " + Error.VirtualPath;
-		case ECookPlanError::SourceIdentity: return "Cook source package identity is invalid: " + Error.VirtualPath;
-		case ECookPlanError::EmptyRawPackage: return "Opaque raw Cook packages require package and segment bytes.";
-		case ECookPlanError::SegmentLimit: return std::format("Opaque raw Cook segment has {} bytes, exceeding the {} byte limit.", Error.SegmentBytes, Error.MaximumSegmentBytes);
-		case ECookPlanError::EmptyPackage: return "Cook package bytes must be nonempty.";
 		case ECookPlanError::DuplicatePath: return "Cook package path is duplicated: " + Error.VirtualPath;
 		case ECookPlanError::InvalidPackage: return "Cook package projection requires a valid asset package.";
 		case ECookPlanError::Projection: return !Error.ProjectionDiagnostic.empty() ? "Cook package projection failed: " + Error.ProjectionDiagnostic : "Cook package projection failed.";
@@ -622,62 +564,19 @@ namespace Durin
 		return {
 			.TargetPlatform = TargetPlatform,
 			.TargetProfile = TargetProfile,
-			.IsCancelled = IsCancelled,
-			.ReadCookInput = ReadInput
+			.IsCancelled = IsCancelled
 		};
 	}
 
-	auto FCookContext::AddPackage(
-		std::string VirtualPackagePath,
-		FByteBuffer PackageBytes
-	) -> FCookPlanResult
-	{
-		FPackagePath SourcePackagePath;
-		if (!FPackagePath::TryCreate(VirtualPackagePath, SourcePackagePath)
-			&& !FPackagePath::TryCreateProjectContent(
-				VirtualPackagePath, SourcePackagePath))
-			return {{.Code = ECookPlanError::SourceIdentity, .VirtualPath = VirtualPackagePath}};
-		return AddPackage(std::move(VirtualPackagePath), SourcePackagePath,
-			std::move(PackageBytes));
-	}
-
-	auto FCookContext::AddPackage(
-		std::string VirtualPackagePath,
-		const FPackagePath& SourcePackagePath,
-		FByteBuffer PackageBytes
-	) -> FCookPlanResult
-	{
-		if (const auto Validated = ValidateCookPlanPath(VirtualPackagePath); !Validated) return Validated;
-		if (!SourcePackagePath.IsValid())
-			return {{.Code = ECookPlanError::SourceIdentity, .VirtualPath = VirtualPackagePath}};
-		if (PackageBytes.empty()) return {{.Code = ECookPlanError::EmptyPackage, .VirtualPath = VirtualPackagePath}};
-		if (std::ranges::any_of(Packages, [&](const FCookSavePlan& Existing) {
-				return Existing.VirtualPath == VirtualPackagePath;
-			})) return {{.Code = ECookPlanError::DuplicatePath, .VirtualPath = VirtualPackagePath}};
-		Packages.push_back({
-			.VirtualPath = std::move(VirtualPackagePath),
-			.SourcePackagePath = SourcePackagePath,
-			.PackageBytes = std::move(PackageBytes)});
-		return {};
-	}
-
-	auto FCookContext::AddPackage(
-		std::string VirtualPackagePath,
-		DPackage* Package
-	) -> FCookPlanResult
+	auto FCookContext::AddPackage(DPackage* Package) -> FCookPlanResult
 	{
 		if (!IsValidTarget(TargetPlatform, TargetProfile))
 			return {.Error = {.Code = ECookPlanError::Target, .TargetPlatform = TargetPlatform, .TargetProfile = TargetProfile}};
-		if (const auto Validated = ValidateCookPlanPath(VirtualPackagePath); !Validated) return Validated;
-		if (!Package || !Package->IsAssetPackage()
-			|| Package->GetTopLevelAssets().empty())
-			return {{.Code = ECookPlanError::InvalidPackage, .VirtualPath = VirtualPackagePath}};
-		FPackagePath SourcePackagePath;
-		if (!FPackagePath::TryCreate(Package->GetPackagePath(), SourcePackagePath))
-			return {{.Code = ECookPlanError::SourceIdentity, .VirtualPath = VirtualPackagePath}};
-		if (std::ranges::any_of(Packages, [&](const FCookSavePlan& Existing) {
-				return Existing.VirtualPath == VirtualPackagePath;
-			})) return {{.Code = ECookPlanError::DuplicatePath, .VirtualPath = VirtualPackagePath}};
+		if (!Package || !Package->IsAssetPackage() || Package->GetTopLevelAssets().empty())
+			return {{.Code = ECookPlanError::InvalidPackage}};
+		const auto Path = Package->GetPackagePathIdentity();
+		if (std::ranges::any_of(PendingPackages, [&](const auto& Pending) { return Pending.Linker.Metadata.PackagePath == Path; }))
+			return {{.Code = ECookPlanError::DuplicatePath, .VirtualPath = Path.ToString()}};
 
 		const auto Options = MakePackagePreparationOptions();
 		FCookPackagePreparationReport Report;
@@ -686,53 +585,16 @@ namespace Durin
 		Target = ResolveTargetPlatform(TargetPlatform);
 #endif
 		if (std::ranges::none_of(Package->GetTopLevelAssets(), [&](const auto* Object) { return IsObjectIncludedForCook(Object, Target); })) return {};
-		FByteBuffer PackageBytes;
-		FByteBuffer Segment;
-		const auto Result = SerializeCookedPackageClosure(
-			Package, PackageBytes, Segment, Options, &Report,
+		ObjectPackage::FLinkerTables Linker;
+		const auto Result = AssetPrivate::CaptureCookedLinker(
+			Package, Linker, Options, Report,
 			{.bRetainEditorOnlyData = bRetainEditorOnlyData});
 		if (!Result)
-			return {{.Code = Result.Error == EObjectCookError::Cancelled ? ECookPlanError::Canceled : ECookPlanError::Projection, .VirtualPath = VirtualPackagePath,
-				.SourcePath = SourcePackagePath.ToString(), .ProjectionDiagnostic = Result.Diagnostic}};
-		FPackageBulkSegmentSummary Summary{
-			.Extent = Segment.size(),
-			.Digest = Segment.empty() ? FXxHash128{} : FXxHash128::HashBuffer(Segment)};
-		FCookSavePlan Pending{
-			.VirtualPath = std::move(VirtualPackagePath),
-			.SourcePackagePath = std::move(SourcePackagePath),
-			.PackageBytes = std::move(PackageBytes),
-			.BulkBytes = std::move(Segment),
-			.BulkSummary = Summary,
-			.bRawBulkSegment = true,
-			.MaterialShaderCode = std::move(Report.MaterialShaderCode)
-		};
-		Packages.push_back(std::move(Pending));
-		return {};
-	}
-
-	auto FCookContext::AddRawPackage(
-		std::string VirtualPackagePath,
-		FByteBuffer PackageBytes,
-		FByteBuffer RawSegmentBytes
-	) -> FCookPlanResult
-	{
-		if (const auto Validated = ValidateCookPlanPath(VirtualPackagePath); !Validated)
-			return Validated;
-		if (PackageBytes.empty() || RawSegmentBytes.empty())
-			return {.Error = {.Code = ECookPlanError::EmptyRawPackage, .VirtualPath = VirtualPackagePath,
-				.PackageBytes = PackageBytes.size(), .SegmentBytes = RawSegmentBytes.size()}};
-		if (RawSegmentBytes.size() > PackageBulkDataMaximumSegmentBytes)
-			return {.Error = {.Code = ECookPlanError::SegmentLimit, .VirtualPath = VirtualPackagePath,
-				.PackageBytes = PackageBytes.size(), .SegmentBytes = RawSegmentBytes.size(),
-				.MaximumSegmentBytes = PackageBulkDataMaximumSegmentBytes}};
-		if (std::ranges::any_of(Packages, [&](const FCookSavePlan& Existing) {
-				return Existing.VirtualPath == VirtualPackagePath;
-			})) return {.Error = {.Code = ECookPlanError::DuplicatePath, .VirtualPath = VirtualPackagePath}};
-		FPackageBulkSegmentSummary Summary{
-			.Extent = RawSegmentBytes.size(),
-			.Digest = FXxHash128::HashBuffer(RawSegmentBytes)
-		};
-		Packages.push_back({.VirtualPath = std::move(VirtualPackagePath), .PackageBytes = std::move(PackageBytes), .BulkBytes = std::move(RawSegmentBytes), .BulkSummary = Summary, .bOpaqueRawSegment = true});
+			return {{.Code = Result.Error == EObjectCookError::Cancelled ? ECookPlanError::Canceled : ECookPlanError::Projection,
+				.VirtualPath = Path.ToString(), .ProjectionDiagnostic = Result.Diagnostic}};
+		if (Linker.Metadata.PackagePath != Path)
+			return {{.Code = ECookPlanError::InvalidPackage, .VirtualPath = Path.ToString()}};
+		PendingPackages.push_back({std::move(Linker), std::move(Report.MaterialShaderCode)});
 		return {};
 	}
 
@@ -741,112 +603,75 @@ namespace Durin
 	) -> FCookPlanResult
 	{
 		OutPlans.clear();
-		auto Plans = std::exchange(Packages, {});
+		auto Pending = std::exchange(PendingPackages, {});
 		const auto Exports = std::exchange(GeneratedExports, {});
 		if (!IsValidTarget(TargetPlatform, TargetProfile))
 			return {.Error = {.Code = ECookPlanError::Target, .TargetPlatform = TargetPlatform, .TargetProfile = TargetProfile}};
-		for (FCookSavePlan& Plan : Plans)
+		std::vector<FCookSavePlan> Plans;
+		Plans.reserve(Pending.size());
+		for (auto& Package : Pending)
 		{
-			FPackagePath PackagePath;
-			if (!FPackagePath::TryCreate(Plan.VirtualPath, PackagePath)
-				&& !FPackagePath::TryCreateProjectContent(Plan.VirtualPath, PackagePath))
-				return {.Error = {.Code = ECookPlanError::SourceIdentity, .VirtualPath = Plan.VirtualPath}};
-			if (Plan.bOpaqueRawSegment)
-			{
-				// The opaque companion is independent of the DAST bulk binding. Its main
-				// image must already be cooked, since this path cannot rewrite it.
-				ObjectPackage::FPackageMetadata Metadata;
-				if (!ObjectPackage::ReadPackageRegistry(Plan.PackageBytes, Plan.PackageBytes.size(), 0, PackagePath, Metadata)
-					|| std::ranges::any_of(Metadata.TopLevelAssets, [](const auto& Asset) { return !Asset.TagsAndValues.empty(); }))
-					return {.Error = {.Code = ECookPlanError::Canonicalization, .VirtualPath = Plan.VirtualPath,
-						.CanonicalizationDiagnostic = "Opaque Cook input requires a current package without editor tags."}};
-			}
-			else
-			{
-				FByteBuffer CanonicalBytes;
-				FByteBuffer CanonicalBulkBytes;
-				const auto CanonicalResult = AssetPrivate::CanonicalizeCookOutput(
-					Plan.PackageBytes, Plan.BulkBytes,
-					Plan.SourcePackagePath.IsValid()
-						? Plan.SourcePackagePath : PackagePath,
-					PackagePath,
-					CanonicalBytes, CanonicalBulkBytes, Exports
-				);
-				if (!CanonicalResult)
-					return {.Error = {.Code = ECookPlanError::Canonicalization, .VirtualPath = Plan.VirtualPath,
-					.CanonicalizationDiagnostic = CanonicalResult.error().ToString()}};
-				Plan.PackageBytes = std::move(CanonicalBytes);
-				Plan.BulkBytes = std::move(CanonicalBulkBytes);
-			}
-			if (const auto Resolved = CanonicalizeCookVirtualPath(Plan.VirtualPath); !Resolved)
-				return Resolved;
-			Plan.PackageDigest = FXxHash128::HashBuffer(Plan.PackageBytes);
-			Plan.SegmentDigest = FXxHash128::HashBuffer(Plan.BulkBytes);
-			Plan.PackageFileSize = Plan.PackageBytes.size();
-			Plan.SegmentFileSize = Plan.BulkBytes.size();
+			auto Linker = std::move(Package.Linker);
+			auto Failed = [&](std::string Diagnostic) -> FCookPlanResult {
+				return {.Error = {.Code = ECookPlanError::Canonicalization, .VirtualPath = Linker.Metadata.PackagePath.ToString(),
+					.CanonicalizationDiagnostic = std::move(Diagnostic)}};
+			};
+			if (auto Result = AssetPrivate::CanonicalizeCookLinker(Linker, Exports); !Result)
+				return Failed(Result.error().ToString());
+
+			FCookSavePlan Plan;
+			auto& Capture = std::get<FCookCapturedPackage>(Plan.Source);
+			if (auto Write = ObjectPackage::WritePackage(Linker, Capture.PackageBytes, Capture.BulkBytes); !Write)
+				return Failed(ObjectPackage::FormatPackageError(Write));
+			Capture.MaterialShaderCode = std::move(Package.MaterialShaderCode);
+			Plan.PackagePath = std::move(Linker.Metadata.PackagePath);
+			Plan.PackageDigest = FXxHash128::HashBuffer(Capture.PackageBytes);
+			Plan.SegmentDigest = FXxHash128::HashBuffer(Capture.BulkBytes);
+			Plan.Extension = PackageExtension(Linker.Metadata.Summary.PackageFlags);
 			Plan.TargetPlatform = TargetPlatform;
 			Plan.TargetProfile = TargetProfile;
+			Plans.push_back(std::move(Plan));
 		}
-		std::ranges::sort(Plans, {}, &FCookSavePlan::VirtualPath);
-		for (size_t Index = 1; Index < Plans.size(); ++Index)
-			if (Plans[Index - 1].VirtualPath == Plans[Index].VirtualPath)
-				return {.Error = {.Code = ECookPlanError::CanonicalDuplicate, .VirtualPath = Plans[Index].VirtualPath}};
+		std::ranges::sort(Plans, {}, &FCookSavePlan::GetPackagePath);
 		OutPlans = std::move(Plans);
 		return {};
 	}
 
-	auto FormatCookContextPublishError(const FCookContextPublishResult& Result) -> std::string
+	auto BuildCookedRegistryIndex(std::span<FCookSavePlan> Plans,
+		const FCookCancellationCheck& IsCancelled)
+		-> std::expected<FCookAuxiliaryOutput, std::string>
 	{
-		switch (Result.Error)
+		using namespace AssetPrivate;
+		// Rows follow the encoded manifest's relative-file ordering, including generated packages.
+		std::map<std::string, FCookSavePlan*> Ordered;
+		for (auto& Plan : Plans)
+			if (!Ordered.emplace(RelativePackagePath(Plan.PackagePath.GetView(), Plan.Extension), &Plan).second)
+				return std::unexpected("Cook generators produced colliding package paths.");
+		BulkContainer::FBoundedWriter Index(MaximumCookRegistryBytes);
+		Index.Write(CookRegistryMagic);
+		Index.Write(CookRegistryVersion);
+		Index.Write(static_cast<uint64>(Ordered.size()));
+		for (const auto& [Relative, Plan] : Ordered)
 		{
-		case ECookContextPublishError::None: return {};
-		case ECookContextPublishError::Finalization:
-			return Result.PlanCause ? FormatCookPlanError(*Result.PlanCause) : "Cook plan finalization failed.";
-		case ECookContextPublishError::Publication:
-			return Result.PublicationCause ? FormatCookPublishError(*Result.PublicationCause) : "Cook publication failed.";
+			if (IsCancelled && IsCancelled()) return std::unexpected("Cook registry construction cancelled.");
+			auto* Reference = std::get_if<FCookPublishedReference>(&Plan->Source);
+			const FByteView Bytes = Reference ? Reference->FrontMatter : std::get<FCookCapturedPackage>(Plan->Source).PackageBytes;
+			ObjectPackage::FPackageFileSummary Summary;
+			if (!Summary.Read(Bytes, Plan->GetPackageFileSize()) || PackageExtension(Summary.PackageFlags) != Plan->Extension
+				|| Summary.BulkDataSize != Plan->GetSegmentFileSize()
+				|| (Plan->GetSegmentFileSize() && Summary.BulkDataHash != Plan->SegmentDigest)
+				|| Summary.ImportOffset > Bytes.size())
+				return std::unexpected("Invalid Cook registry front matter in " + Relative);
+			Index.Write(Plan->PackageDigest.HashLow);
+			Index.Write(Plan->PackageDigest.HashHigh);
+			Index.Write(static_cast<uint64>(Summary.ImportOffset));
+			if (!Index.Write(Bytes.first(static_cast<size_t>(Summary.ImportOffset))))
+				return std::unexpected("Cooked registry index exceeds its size limit.");
+			if (Reference) FByteBuffer{}.swap(Reference->FrontMatter);
 		}
-		return {};
-	}
-
-	auto PublishCookContext(FCookContext& Context,
-		const std::filesystem::path& OutputRoot) -> FCookContextPublishResult
-	{
-		std::vector<FCookSavePlan> Plans;
-		if (const auto Taken = Context.TakeSavePlans(Plans); !Taken)
-			return {.Error = ECookContextPublishError::Finalization, .OutputRoot = OutputRoot, .PlanCause = Taken.Error};
-		FCookState State{Context.GetTargetPlatform(), Context.GetTargetProfile()};
-		FMaterialShaderCodeTable MaterialCode;
-		for (FCookSavePlan& Plan : Plans)
-		{
-			Plan.Serializer = AssetPrivate::CookPackageSerializer;
-			Plan.SerializerVersion = AssetPrivate::CookPackageSerializerVersion;
-			Plan.BuildProvenance = "captured";
-			State.Entries.push_back(AssetPrivate::MakeCookStateEntry(Plan));
-			for (auto& [Hash, Bytes] : Plan.MaterialShaderCode)
-				MaterialCode.try_emplace(Hash, FSharedByteBuffer::Take(std::move(Bytes)));
-			Plan.MaterialShaderCode.clear();
-		}
-		std::vector<FCookAuxiliaryOutput> Auxiliary;
-		if (!MaterialCode.empty())
-		{
-			FByteBuffer Bytes;
-			const auto Built = BuildCookedShaderLibrary(ToShaderTargetPlatform(State.TargetPlatform).value(),
-				EShaderTargetProfile::Game, Bytes, {}, MaterialCode);
-			if (!Built) return {.Error = ECookContextPublishError::Finalization, .OutputRoot = OutputRoot,
-				.PlanCause = FCookPlanError{.Code = ECookPlanError::Projection, .ProjectionDiagnostic = Built.Error}};
-			Auxiliary.push_back({ECookManifestEntryKind::ShaderLibrary, std::string(ShaderCookedLibraryRelativePath),
-				std::move(Bytes)});
-			Auxiliary.back().Digest = FXxHash128::HashBuffer(Auxiliary.back().Bytes);
-		}
-		FCookRunResult Result;
-		std::unique_ptr<ICookOutputStore> Store = CreateLocalLooseCookOutputStore(
-			OutputRoot, State.TargetPlatform, State.TargetProfile
-		);
-		FCookPublishResult PublishResult = Store->Publish(
-			Plans, Auxiliary, State, Result);
-		if (!PublishResult)
-			return {.Error = ECookContextPublishError::Publication, .OutputRoot = OutputRoot,
-				.PublicationCause = std::move(PublishResult)};
-		return {};
+		FCookAuxiliaryOutput Output{ECookManifestEntryKind::RegistryIndex, CookRegistryFilename};
+		if (!Index.TryTake(Output.Bytes)) return std::unexpected("Failed to encode Cook registry index.");
+		Output.Digest = FXxHash128::HashBuffer(Output.Bytes);
+		return Output;
 	}
 } // namespace Durin

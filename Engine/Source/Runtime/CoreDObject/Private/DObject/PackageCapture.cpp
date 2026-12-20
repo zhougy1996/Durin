@@ -903,7 +903,7 @@ namespace Durin::PackagePrivate
 			Linker.Metadata.HardPackageDependencies = Captured.Dependencies;
 			for (const FSoftObjectPath& Target : Captured.HardReferenceTargets)
 				Linker.Imports.push_back({.ObjectPath = Target});
-			Linker.CustomVersions.assign(CustomVersions.begin(), CustomVersions.end());
+			Linker.Metadata.CustomVersions.assign(CustomVersions.begin(), CustomVersions.end());
 			std::vector<std::string> Paths(Captured.Objects.size());
 			for (const auto& Object : Captured.Objects)
 			{
@@ -978,6 +978,7 @@ namespace Durin::PackagePrivate
 				}
 				if (const auto It = Options.RedirectDestinations.find(Asset);
 					It != Options.RedirectDestinations.end()) RedirectDestination = It->second;
+				if (Asset->IsMapAsset()) Linker.Metadata.Summary.PackageFlags |= EPackageFlags::ContainsMap;
 				Linker.Metadata.TopLevelAssets.push_back({.Export = Export,
 					.AssetPath = std::move(AssetPath),
 					.AssetClassName = Asset->GetClass()->GetQualifiedName().ToString(),
@@ -1357,6 +1358,7 @@ namespace Durin
 #endif
 		std::ranges::sort(BuildDependencies);
 		BuildDependencies.erase(std::unique(BuildDependencies.begin(), BuildDependencies.end()), BuildDependencies.end());
+		OutLinker.Metadata.Summary.PackageFlags |= Package->GetPackageFlags() & EPackageFlags::CookGenerated;
 		OutLinker.Metadata.BuildPackageDependencies = std::move(BuildDependencies);
 		if (OutExports) *OutExports = std::vector<FObjectKey>(Objects.begin(), Objects.end());
 		return {};

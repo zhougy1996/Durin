@@ -721,8 +721,8 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 			ASSERT_TRUE(Bytes);
 			ObjectPackage::FLinkerTables Tables;
 			ASSERT_TRUE(ObjectPackage::ReadPackage(*Bytes, {}, PackagePath, Tables));
-			const auto Version = std::ranges::find(Tables.CustomVersions, FMaterialGraphVersion::Guid, &FCustomVersion::Guid);
-			ASSERT_NE(Version, Tables.CustomVersions.end());
+			const auto Version = std::ranges::find(Tables.Metadata.CustomVersions, FMaterialGraphVersion::Guid, &FCustomVersion::Guid);
+			ASSERT_NE(Version, Tables.Metadata.CustomVersions.end());
 			EXPECT_EQ(Version->Version, FMaterialGraphVersion::CurrentVersion);
 			const auto Name = std::is_same_v<T, DMaterial> ? "GraphPresentation" : "Presentation";
 			const auto Owner = std::is_same_v<T, DMaterial> ? "Durin::DMaterial" : "Durin::DMaterialFunction";

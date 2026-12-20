@@ -175,6 +175,8 @@ namespace Durin
 	auto DObject::SetTransient(bool bTransient) -> void
 	{
 		if (HasAnyObjectFlags(EObjectFlags::Transient) == bTransient) return;
+		if (!bTransient && IsMapAsset())
+			if (const auto* Package = Cast<DPackage>(OuterPrivate); Package && Package->ContainsMap()) return;
 		if (bTransient) ObjectFlags |= EObjectFlags::Transient;
 		else ObjectFlags &= ~EObjectFlags::Transient;
 		UpdateTopLevelAssetRegistration();
@@ -231,6 +233,8 @@ namespace Durin
 		if (!Outer) Outer = OuterPrivate;
 		if (!Outer)
 			if (auto* Root = Cast<DPackage>(this)) return Root->RenameRoot(Name);
+		if (Outer != OuterPrivate && IsMapAsset() && !HasAnyObjectFlags(EObjectFlags::Transient))
+			if (const auto* Package = Cast<DPackage>(Outer); Package && Package->ContainsMap()) return false;
 		auto* PreviousPackage = GetPackage();
 		if (auto* Previous = Cast<DPackage>(OuterPrivate); Previous && Previous->IsAssetPackage())
 			Previous->UnregisterTopLevelAsset(this);
@@ -332,7 +336,7 @@ namespace Durin
 		if (GDObjectArray.Contains(this))
 		{
 			if (!GDObjectArray.IsObjectNameAvailable(NewOuter, NamePrivate, this)) return;
-			require(LowLevelRename(NamePrivate, NewOuter));
+			(void)LowLevelRename(NamePrivate, NewOuter);
 			return;
 		}
 		OuterPrivate = NewOuter;

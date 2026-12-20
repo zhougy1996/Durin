@@ -4,7 +4,7 @@ Summary: Define engine release, Archive, authored package, custom-version, and c
 
 Modules: Core, CoreDObject, Engine, AssetRegistry, AssetMaintenance
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-20
 
 Durin's engine release version is defined once in `Engine/Build/Build.version`.
 CMake validates that file, exposes the numeric core as the workspace project
@@ -16,7 +16,7 @@ than duplicating the value in module sources, UI, integrations, or scripts.
 
 The engine release version identifies a Durin release for users, logs, source
 tags, and distributable binaries. It does not define serialization
-compatibility. Independently versioned domains include `.dasset` packages,
+compatibility. Independently versioned domains include DAST packages,
 DurinHeaderTool schemas, shader/cache records, editor
 settings, project descriptors, Cook manifests, and asset-family payloads.
 
@@ -143,8 +143,16 @@ versions have no legacy load fallback.
 
 CoreDObject owns the DAST tag and a single `DastFormatVersion` for
 [authored and cooked packages](../Assets/Packages/AssetPackages.md#tagged-package-codec)
-and the Archive format context. The reader and writer support V16
-only. The summary rejects other versions before reading any tables.
+and the Archive format context. Both extensions use v18. The reader rejects
+other versions before reading tables. The only persistent package flags are
+`ContainsMap` and `CookGenerated`. The summary stores their combined mask in a
+little-endian uint32 and rejects unknown or session bits before narrowing.
+The header digest covers this field. Asset tags have no package flag semantics.
+
+DAST v18 adds a saved hash and places exported class names and custom
+versions in the Registry section. The checked-in packages use this layout.
+Rebuild derived Cook outputs with the current writer.
+
 Each asset stores its tags after its primary ID and bundles. Exports
 carry persistent flags and the Linker stores custom versions.
 The Registry cache checks its schema version and
@@ -174,7 +182,7 @@ reader or an explicit unsupported-version result.
 ## Early-Development Compatibility
 
 Until Durin makes an explicit external compatibility commitment, the
-repository keeps one authored `.dasset` baseline. A future format change first
+repository keeps one authored DAST baseline. A future format change first
 inventories real source content and receives a scoped plan. If conversion is
 required, that plan adds only the exact temporary offline converter justified
 by the source corpus, rewrites the tracked corpus explicitly, verifies the

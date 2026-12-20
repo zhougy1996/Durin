@@ -4,7 +4,7 @@ Summary: Define canonical byte archives, object-aware logical serialization, dup
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
 ## Archive And Object Serialization
 
@@ -298,7 +298,7 @@ Planning compares logical size and verified content identity, never domain
 schema, physical placement, or authority state. Multi-megabyte values still
 contribute one node in enabled and no-delta plans.
 
-DAST v16 does not introduce a second logical Archive dialect. Engine captures
+DAST v18 does not introduce a second logical Archive dialect. Engine captures
 the ordinary object-aware Archive graph into detached `FLinkerTables`, and
 CoreDObject emits the canonical tagged-value sections from that model. Each
 logical BulkData field becomes one linker value with explicit inline/external
@@ -329,7 +329,7 @@ It does not allocate an authored-override ledger. Required descendants also
 keep their enclosing values present. Signed enum capture retains the underlying
 signedness, so negative and positive enum changes participate in delta comparison.
 
-DAST v16 carries an export baseline byte and a baseline byte before each Struct
+DAST v18 carries an export baseline byte and a baseline byte before each Struct
 value. Mode 0 is complete and uses constructor-initialized temporary storage;
 mode 1 patches the initialized parent value; mode 2 copies the registered Struct
 type default into managed temporary storage before applying present fields.
@@ -346,7 +346,7 @@ deferred; ordinary omission creates no ledger marks. Hard-reference-bearing
 fields of a type-relative Struct remain complete, including their descendants,
 so dependency discovery and reference binding stay explicit. During binding the load archive
 rejects an omitted direct hard reference under a Struct type default, including
-through a chain of parent baselines. The detached v16 reader has no declaration
+through a chain of parent baselines. The detached v18 reader has no declaration
 for an absent field.
 
 Authored loading copies reflected defaults for delta exports from the paired
@@ -357,7 +357,7 @@ complete values and do not require CDO initialization. This initialization
 copies values only, never authored override state or PostLoad notifications.
 A Struct with derived caches must invalidate them in PostDeserialize when
 reflected fields change; FTextureSource detaches its decoded mip cache there.
-Ordinary saving selects v16 delta mode; explicit complete exports skip default
+Ordinary saving selects v18 delta mode; explicit complete exports skip default
 initialization. Missing constructor-created default children reject delta saving.
 Planning is transactional: missing defaults, unavailable identity, graph or
 Archive failure, manifest drift, duplicate fields, and depth/count/path bounds

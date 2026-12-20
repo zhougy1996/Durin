@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "Misc/PackageFilePath.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "AssetForge/Builtins/SceneImportData.h"
@@ -87,8 +88,7 @@ namespace Durin::AssetForge::Builtins
 			{
 				return std::unexpected(std::string("Texture2D package path could not be resolved: ") + std::string(PackagePath));
 			}
-			OutPath = Resolved->PhysicalPath;
-			OutPath += ".dasset";
+			OutPath = PackageFiles::Destination(Resolved->PhysicalPath);
 			return {};
 		}
 

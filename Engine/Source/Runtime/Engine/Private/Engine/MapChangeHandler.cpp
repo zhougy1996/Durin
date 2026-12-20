@@ -6,6 +6,7 @@
 #include "Engine/ProjectGameSettings.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/Level.h"
+#include "Engine/LevelPackageResolution.h"
 #include "Asset/Redirector.h"
 #include "Asset/Load.h"
 #include "Asset/RegistryOperations.h"
@@ -27,16 +28,7 @@ namespace Durin
 		auto FindPackagedWorld(const DPackage& Package) -> std::expected<DWorld*, std::string_view>
 		{
 			const auto Exports = Package.GetTopLevelAssets();
-			DWorld* World = nullptr;
-			for (DObject* Export : Exports)
-			{
-				if (auto* Candidate = Cast<DWorld>(Export))
-				{
-					if (World) return std::unexpected("Map package contains multiple top-level Worlds.");
-					World = Candidate;
-				}
-			}
-			if (World) return World;
+			if (auto* World = Cast<DWorld>(Package.GetMapAsset())) return World;
 
 			// A single redirector export preserves the identity of a renamed map.
 			if (Exports.size() == 1)
@@ -178,11 +170,18 @@ namespace Durin
 		else
 		{
 			Resident = TSoftObjectPtr<DWorld>(Path).Get();
-			if (!Resident && !ResolveAssetObjectPathForOperation(Path, {.ExpectedClass = DWorld::StaticClass()}))
-				return std::unexpected("Cannot resolve the requested World asset.");
+			if (!Resident)
+			{
+				const auto Resolved = ResolveAssetObjectPathForOperation(Path, {.ExpectedClass = DWorld::StaticClass()});
+				if (!Resolved) return std::unexpected("Cannot resolve the requested World asset.");
+				if (Resolved.FinalPackageData && !IsMapEntry(Resolved.FinalPackageData->PackageFlags))
+					return std::unexpected("Map entry requires a non-generated World package.");
+			}
 		}
 		if (Resident)
 		{
+			if (!IsMapEntry(Resident->GetPackage()->GetPackageFlags()))
+				return std::unexpected("Map entry requires a non-generated World package.");
 			if (!Resident->GetPersistentLevel()) return std::unexpected("Map World or PersistentLevel is missing.");
 			if (bStartPlay && !GameMode)
 			{
@@ -225,6 +224,8 @@ namespace Durin
 			if (Assets->WasCanceled() || (Preload && Preload->WasCanceled())) return Fail("Destination loading was canceled.");
 			if (!PackageWorldError.empty()) return Fail(std::move(PackageWorldError));
 			if (!GetMapAsset() || !GetMapAsset()->GetPersistentLevel()) return Fail("Map World or PersistentLevel is missing.");
+			if (!IsMapEntry(GetMapAsset()->GetPackage()->GetPackageFlags()))
+				return Fail("Map entry requires a non-generated World package.");
 			if (auto* Manager = Path.IsPackage() && !Preload ? Host.GetAssetManager() : nullptr)
 			{
 				FTopLevelAssetPath WorldPath;

@@ -1,4 +1,5 @@
 #include "AssetPackageTaggedCodec.h"
+#include "Misc/PackageFilePath.h"
 #include "DObject/PackageLinker.h"
 #include "HAL/PlatformFile.h"
 #include "Misc/PackageWriter.h"
@@ -10,7 +11,6 @@
 #include "DObject/Package.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Asset/RegistryOperations.h"
-#include "Asset/References.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/DObjectGlobals.h"
@@ -35,15 +35,12 @@ namespace Durin
 		case ECookInputError::ByteLimit: return std::format("Cook input byte limit exceeded: file={}, size={}, maximum={}, retained={}, maximum retained={}", Failure.File.string(), Failure.Actual, Failure.Maximum, Failure.Retained, Failure.MaximumRetained);
 		case ECookInputError::PackageLimit: return std::format("Cook input package limit exceeded: count={}, maximum={}", Failure.Actual, Failure.Maximum);
 		case ECookInputError::UnknownPackage: return std::format("Cook input not found: {}", Failure.Package.ToString());
-		case ECookInputError::UndeclaredInput: return std::format("UndeclaredInput: {}", Failure.Name);
-		case ECookInputError::NoReader: return "No declared Cook inputs.";
 		case ECookInputError::DeclarationCount: return std::format("Cook declaration limit exceeded: package={}, count={}, maximum={}", Failure.Package.ToString(), Failure.Actual, Failure.Maximum);
 		case ECookInputError::DeclarationName: return std::format("Invalid Cook declaration name: package={}, name={}, bytes={}, maximum={}", Failure.Package.ToString(), Failure.Name, Failure.Actual, Failure.Maximum);
 		case ECookInputError::DuplicateDeclaration: return std::format("Duplicate Cook declaration: package={}, kind={}, name={}", Failure.Package.ToString(), static_cast<uint32>(Failure.Kind), Failure.Name);
 		case ECookInputError::PackageDeclaration: return std::format("Invalid declared build package '{}': {}", Failure.Name, Failure.PathCause ? ToString(*Failure.PathCause) : "Unexpected file or value payload");
 		case ECookInputError::ExternalDeclaration: return std::format("Invalid external file declaration '{}': file={}, value bytes={}", Failure.Name, Failure.File.string(), Failure.Actual);
 		case ECookInputError::ValueDeclaration: return std::format("Invalid Cook value declaration '{}': file={}, value bytes={}, maximum={}", Failure.Name, Failure.File.string(), Failure.Actual, Failure.Maximum);
-		case ECookInputError::ValueStorage: return std::format("Cook declared value storage limit exceeded: name={}, requested={}, retained={}, maximum={}", Failure.Name, Failure.Actual, Failure.Retained, Failure.MaximumRetained);
 		case ECookInputError::ReservedKind: return std::format("Object declared reserved Cook dependency kind {}: {}", static_cast<uint32>(Failure.Kind), Failure.Name);
 		case ECookInputError::BulkIdentity: return std::format("Cook bulk segment identity is invalid: package={}, expected bytes={}, actual bytes={}", Failure.Package.ToString(), Failure.Expected, Failure.Actual);
 		case ECookInputError::SchemaClass: return std::format("Cook schema unavailable: {}", Failure.Name);
@@ -66,13 +63,13 @@ namespace Durin
 		if (Error == ECookInputError::None) return {};
 		const auto Status = Error == ECookInputError::Cancelled ? ECookInputStatus::Cancelled
 			: Error == ECookInputError::FileIo ? ECookInputStatus::IoError
-			: Error == ECookInputError::ByteLimit || Error == ECookInputError::PackageLimit || Error == ECookInputError::ValueStorage
+			: Error == ECookInputError::ByteLimit || Error == ECookInputError::PackageLimit
 				|| Error == ECookInputError::SchemaDepth || Error == ECookInputError::SchemaFields
 				|| Error == ECookInputError::SchemaField || Error == ECookInputError::SchemaType
 				|| Error == ECookInputError::SchemaEncoding || Error == ECookInputError::SchemaStorage
 				|| Error == ECookInputError::RootLimit || Error == ECookInputError::RuntimeEdgeLimit
 				|| Error == ECookInputError::DependencyStorage ? ECookInputStatus::LimitExceeded
-			: Error == ECookInputError::UndeclaredInput ? ECookInputStatus::UndeclaredInput : ECookInputStatus::InvalidDependency;
+			: ECookInputStatus::InvalidDependency;
 		return {Status, std::make_shared<const FCookInputFailure>(*this)};
 	}
 
@@ -94,14 +91,14 @@ namespace Durin::AssetPrivate
 	}
 
 	FCookDependencyDiscovery::FCookDependencyDiscovery(const FCookRequest& InRequest,
-		FAssetRegistrySnapshot InRegistry, FPackageLoadTransaction& InLoadScope, const FCookState* PreviousState)
+		FAssetRegistrySnapshot InRegistry, FPackageLoadTransaction& InLoadScope, std::span<FCookInputProjection> Previous)
 		: Request(InRequest), Registry(std::move(InRegistry)), LoadScope(InLoadScope),
 		Schema(FReflectionSchemaCatalog::Capture())
 	{
 #if DURIN_WITH_EDITOR
 		Platform = ResolveTargetPlatform(Request.TargetPlatform);
 #endif
-		if (PreviousState) for (const auto& Input : PreviousState->Inputs)
+		for (auto& Input : Previous)
 			PreviousProjections.emplace(Input.VirtualPackagePath, &Input);
 	}
 
@@ -143,129 +140,165 @@ namespace Durin::AssetPrivate
 		return Context;
 	}
 
-	auto FCookDependencyDiscovery::CaptureProjection(const FPackagePath& Path, FInput& Input, std::set<FGuid> UsedVersions) -> FCookInputResult
+	auto FCookDependencyDiscovery::CaptureClass(const FPackagePath& Path, const std::string& Name, FClassInputs& Out) -> FCookInputResult
 	{
-		FCookPackageBuildInputs SchemaNode{.Package = Path};
-		std::vector<std::string> Classes(Input.SchemaClasses.begin(), Input.SchemaClasses.end());
-		bool PreciseVersions = true;
-		for (size_t ClassIndex = 0; ClassIndex < Classes.size(); ++ClassIndex)
+		auto* Class = FindClassByQualifiedName(FName(Name));
+		if (!Class) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = Name});
+		auto Context = MakeContext(Path);
+		Context.Package.clear(); // Class schema values cannot depend on the first package encountered.
+		Class->AppendCookSchema(Context);
+		if (!Context.Result) return Fail(FCookInputResult{
+			Context.Result.Error == EObjectCookError::Cancelled ? ECookInputStatus::Cancelled
+				: Context.Result.Error == EObjectCookError::Limit ? ECookInputStatus::LimitExceeded : ECookInputStatus::InvalidDependency,
+			Context.Result.Diagnostic});
+		if (Context.Dependencies.size() > MaximumCookDependencyRecords)
+			return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path,
+				.Actual = Context.Dependencies.size(), .Maximum = MaximumCookDependencyRecords});
+		for (const auto& Declaration : Context.Dependencies)
+			if (!Declaration.FilePath.empty() || (Declaration.Kind != ECookBuildDependencyKind::ConfigurationValue
+				&& Declaration.Kind != ECookBuildDependencyKind::SchemaProducerVersion))
+				return Fail(FCookInputResult{ECookInputStatus::InvalidDependency,
+					"Class Cook schemas accept only shared values; declare package/file dependencies in OnCookEvent: " + Name});
+		if (Context.UsedCustomVersions.size() > MaximumCookDependencyRecords
+			|| Context.VersionCoveredClasses.size() > MaximumCookDependencyRecords)
+			return Fail(FCookInputResult{ECookInputStatus::LimitExceeded, "Cook class metadata exceeds its record bound."});
+		uint64 SchemaBytes = Context.UsedCustomVersions.size() * sizeof(FGuid) + sizeof(FXxHash128);
+		for (const auto& Entry : Context.VersionCoveredClasses)
 		{
-			const auto Name = Classes[ClassIndex];
-			if (!NativeSchemas.contains(Name))
-			{
-				auto* Class = FindClassByQualifiedName(FName(Name));
-				if (!Class) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = Name});
-				auto Context = MakeContext(Path);
-				Context.Package.clear(); // Class schema values cannot depend on the first package encountered.
-				Class->AppendCookSchema(Context);
-				if (!Context.Result) return Fail(FCookInputResult{
-					Context.Result.Error == EObjectCookError::Cancelled ? ECookInputStatus::Cancelled
-						: Context.Result.Error == EObjectCookError::Limit ? ECookInputStatus::LimitExceeded : ECookInputStatus::InvalidDependency,
-					Context.Result.Diagnostic});
-				if (Context.Dependencies.size() > MaximumCookDependencyRecords)
-					return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path,
-						.Actual = Context.Dependencies.size(), .Maximum = MaximumCookDependencyRecords});
-				for (const auto& Declaration : Context.Dependencies)
-					if (Declaration.Kind != ECookBuildDependencyKind::ConfigurationValue
-						&& Declaration.Kind != ECookBuildDependencyKind::SchemaProducerVersion)
-						return Fail(FCookInputResult{ECookInputStatus::InvalidDependency,
-							"Class Cook schemas accept only shared values; declare package/file dependencies in OnCookEvent: " + Name});
-				if (Context.UsedCustomVersions.size() > MaximumCookDependencyRecords
-					|| Context.ConstructedClasses.size() > MaximumCookDependencyRecords
-					|| Context.VersionCoveredClasses.size() > MaximumCookDependencyRecords)
-					return Fail(FCookInputResult{ECookInputStatus::LimitExceeded, "Cook class metadata exceeds its record bound."});
-				uint64 SchemaBytes = Context.UsedCustomVersions.size() * sizeof(FGuid);
-				for (const auto* Names : {&Context.ConstructedClasses, &Context.VersionCoveredClasses})
-					for (const auto& Entry : *Names) {
-						if (Entry.empty() || Entry.size() > 4096 || Entry.find('\0') != std::string::npos)
-							return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, "Invalid Cook class metadata name."});
-						SchemaBytes += Entry.size();
-					}
-				for (const auto& Declaration : Context.Dependencies)
-					SchemaBytes += Declaration.LogicalName.size() + Declaration.Value.size()
-						+ Declaration.FilePath.native().size() * sizeof(std::filesystem::path::value_type);
-				if (!TryRetainCookBytes(SchemaBytes, RetainedBytes, MaximumDiscoveryBytes))
-					return Fail(FCookInputFailure{.Error = ECookInputError::DependencyStorage, .Package = Path, .Name = Name,
-						.Actual = SchemaBytes, .Maximum = MaximumDiscoveryBytes, .Retained = RetainedBytes});
-				Context.RequestValues.clear(); Context.RequestReader = {}; Context.IsCancelled = {};
-				NativeSchemas.emplace(Name, std::move(Context));
-			}
-			const auto& Native = NativeSchemas.at(Name);
-			PreciseVersions &= Native.VersionCoveredClasses.contains(Name);
-			Input.bDependenciesComplete &= Native.bDependenciesComplete;
-			UsedVersions.insert(Native.UsedCustomVersions.begin(), Native.UsedCustomVersions.end());
-			for (const auto& Constructed : Native.ConstructedClasses)
-				if (Input.SchemaClasses.insert(Constructed).second) Classes.push_back(Constructed);
-			if (Classes.size() > MaximumCookDependencyRecords)
-				return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path, .Actual = Classes.size(), .Maximum = MaximumCookDependencyRecords});
-			const auto& Declarations = Native.Dependencies;
-			Input.DeclarationGroups.push_back(Declarations);
-			std::vector<FCookBuildDependency> Identity;
-			for (const auto& Declaration : Declarations)
-			{
-				FByteBuffer Value = Declaration.Value;
-				if (!Declaration.FilePath.empty())
-				{
-					const auto Locator = Declaration.FilePath.generic_u8string();
-					const auto Bytes = std::as_bytes(std::span(Locator));
-					Value.assign(Bytes.begin(), Bytes.end());
-				}
-				Identity.push_back({Declaration.Kind, Declaration.LogicalName, std::move(Value)});
-			}
-			FByteBuffer Encoded;
-			if (auto Result = EncodeCookBuildDependencies(Identity, Encoded); !Result)
-				return Fail(FCookInputFailure{.Error = Result.Error == ECookDependencyCodecError::Duplicate ? ECookInputError::DuplicateDeclaration : ECookInputError::ValueDeclaration,
-					.Package = Path, .Kind = Result.Kind, .Name = Result.LogicalName, .Actual = Result.Actual, .Maximum = Result.Maximum});
-			SchemaNode.Inputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "native-schema/" + Name, DigestValue(FXxHash128::HashBuffer(Encoded))});
+			if (Entry.empty() || Entry.size() > 4096 || Entry.find('\0') != std::string::npos)
+				return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, "Invalid Cook class metadata name."});
+			SchemaBytes += Entry.size();
 		}
-		// A class hook may register a lazily constructed class after this run's
-		// initial catalog snapshot. Refresh only when its immutable schema is absent.
-		if (std::ranges::any_of(Input.SchemaClasses, [this](const auto& Name) { return !Schema.FindClass(Name); }))
-			Schema = FReflectionSchemaCatalog::Capture();
-		if (auto Result = CaptureSchema(Input, SchemaNode); !Result) return Result;
+		for (const auto& Declaration : Context.Dependencies)
+			SchemaBytes += Declaration.LogicalName.size() + Declaration.Value.size()
+				+ Declaration.FilePath.native().size() * sizeof(std::filesystem::path::value_type);
+		if (!TryRetainCookBytes(SchemaBytes, RetainedBytes, MaximumDiscoveryBytes))
+			return Fail(FCookInputFailure{.Error = ECookInputError::DependencyStorage, .Package = Path, .Name = Name,
+				.Actual = SchemaBytes, .Maximum = MaximumDiscoveryBytes, .Retained = RetainedBytes});
+		std::vector<FCookBuildDependency> Identity;
+		for (const auto& Declaration : Context.Dependencies)
+			Identity.push_back({Declaration.Kind, Declaration.LogicalName, Declaration.Value});
+		FXxHash128 Digest;
+		if (auto Result = FingerprintCookBuildDependencies(Identity, Digest); !Result)
+			return Fail(FCookInputFailure{.Error = Result.Error == ECookDependencyCodecError::Duplicate ? ECookInputError::DuplicateDeclaration : ECookInputError::ValueDeclaration,
+				.Package = Path, .Kind = Result.Kind, .Name = Result.LogicalName, .Actual = Result.Actual, .Maximum = Result.Maximum});
+		Out.NativeDigest = DigestValue(Digest);
+		Out.Declarations = std::move(Context.Dependencies);
+		Out.UsedVersions = std::move(Context.UsedCustomVersions);
+		Out.bComplete = Context.bDependenciesComplete;
+		Out.bPreciseVersions = Context.VersionCoveredClasses.contains(Name);
+		// Lazy registration can extend the run's original reflection snapshot.
+		if (!Schema.FindClass(Name)) Schema = FReflectionSchemaCatalog::Capture();
+		return CaptureSchema(Path, Name, Class, Out.ReflectedDigest);
+	}
+
+	auto FCookDependencyDiscovery::MergeDeclarations(const FPackagePath& Path, FInput& Input,
+		std::span<const FCookDependencyDeclaration> Declarations, bool bInstance) -> FCookInputResult
+	{
+		if (Declarations.size() > MaximumCookDependencyRecords)
+			return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path,
+				.Actual = Declarations.size(), .Maximum = MaximumCookDependencyRecords});
+		std::set<std::pair<ECookBuildDependencyKind, std::string>> Unique;
+		for (const auto& Declaration : Declarations)
+		{
+			auto Reject = [&](ECookInputError Error) -> FCookInputFailure {
+				return {.Error = Error, .Package = Path, .Kind = Declaration.Kind, .Name = Declaration.LogicalName,
+					.File = Declaration.FilePath, .Actual = Declaration.Value.size(), .Maximum = MaximumCookDependencyValueBytes,
+					.Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes};
+			};
+			if (Declaration.LogicalName.empty() || Declaration.LogicalName.size() > 4096
+				|| Declaration.LogicalName.find('\0') != std::string::npos)
+			{
+				auto Cause = Reject(ECookInputError::DeclarationName);
+				Cause.Actual = Declaration.LogicalName.size();
+				Cause.Maximum = 4096;
+				return Fail(std::move(Cause));
+			}
+			// Even a value identical to a class declaration must be reevaluated next run.
+			if (bInstance && (Declaration.Kind == ECookBuildDependencyKind::ConfigurationValue
+				|| Declaration.Kind == ECookBuildDependencyKind::SchemaProducerVersion))
+				Input.bCanReuseWithoutLoading = false;
+			if (bInstance && !Unique.emplace(Declaration.Kind, Declaration.LogicalName).second)
+				return Fail(Reject(ECookInputError::DuplicateDeclaration));
+			const auto Key = std::pair(Declaration.Kind, Declaration.LogicalName);
+			const auto [Existing, Fresh] = Input.Declarations.try_emplace(Key, Declaration);
+			if (!Fresh)
+			{
+				if (Existing->second.FilePath != Declaration.FilePath || Existing->second.Value != Declaration.Value)
+					return Fail(Reject(ECookInputError::DuplicateDeclaration));
+				continue;
+			}
+			if (Input.Declarations.size() > MaximumCookDependencyRecords)
+				return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path,
+					.Actual = Input.Declarations.size(), .Maximum = MaximumCookDependencyRecords});
+			if (!bInstance || !Input.bCanReuseWithoutLoading) continue;
+			if (Declaration.Kind == ECookBuildDependencyKind::SourcePackage || Declaration.Kind == ECookBuildDependencyKind::OwnedBulk)
+				return Fail(Reject(ECookInputError::ReservedKind));
+			FCookBuildDependency Record{Declaration.Kind, Declaration.LogicalName};
+			if (Declaration.Kind == ECookBuildDependencyKind::ExternalFile)
+			{
+				const auto Locator = Declaration.FilePath.generic_u8string();
+				const auto Bytes = std::as_bytes(std::span(Locator));
+				Record.Value.assign(Bytes.begin(), Bytes.end());
+			}
+			Input.Projection.Records.push_back(std::move(Record));
+		}
+		return {};
+	}
+
+	auto FCookDependencyDiscovery::CaptureDigest(const FPackagePath& Path, FInput& Input,
+		const FPackageSourceMetadata& Metadata) -> FCookInputResult
+	{
+		std::set<FGuid> UsedVersions;
+		for (const auto& Version : Metadata.CustomVersions) UsedVersions.insert(Version.Guid);
+		bool PreciseVersions = true;
+		for (const auto& Name : Metadata.ExportClasses)
+		{
+			auto [It, Fresh] = ClassInputs.try_emplace(Name);
+			auto& Class = It->second;
+			if (Fresh)
+			{
+				if (auto Result = CaptureClass(Path, Name, Class); !Result) return Result;
+			}
+			PreciseVersions &= Class.bPreciseVersions;
+			Input.bDependenciesComplete &= Class.bComplete;
+			UsedVersions.insert(Class.UsedVersions.begin(), Class.UsedVersions.end());
+			if (auto Result = MergeDeclarations(Path, Input, Class.Declarations, false); !Result) return Result;
+			Input.BuildInputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "schema/" + Name, Class.ReflectedDigest});
+		}
 		for (const auto& Version : FCustomVersionRegistry::GetAll())
 		{
 			if (PreciseVersions && !UsedVersions.contains(Version.Guid)) continue;
 			FBinaryWriter Value;
 			Value.WriteU32(static_cast<uint32>(Version.CurrentVersion));
-			Input.VersionInputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion,
+			Input.BuildInputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion,
 				"custom-version/" + Version.Guid.ToString(), Value.TakeBytes()});
 			UsedVersions.erase(Version.Guid);
 		}
 		if (!UsedVersions.empty()) return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, "Unknown declared Cook custom version: " + UsedVersions.begin()->ToString()});
-		SchemaNode.Inputs.insert(SchemaNode.Inputs.end(), Input.VersionInputs.begin(), Input.VersionInputs.end());
 		FBinaryWriter Settings;
 		Settings.WriteU32(static_cast<uint32>(Request.TargetPlatform));
 		Settings.WriteU32(static_cast<uint32>(Request.TargetProfile));
 		Settings.WriteU8(Request.bRetainEditorOnlyData);
-		SchemaNode.Inputs.push_back({ECookBuildDependencyKind::ConfigurationValue, "projection/request", Settings.TakeBytes()});
-		if (auto Result = FingerprintCookBuildDependencies(SchemaNode.Inputs, Input.Projection.SchemaFingerprint); !Result)
+		Input.BuildInputs.push_back({ECookBuildDependencyKind::ConfigurationValue, "cook/target", Settings.TakeBytes()});
+		// Native values enter the build graph individually. Only the projection needs their class digest.
+		const auto BuildCount = Input.BuildInputs.size();
+		for (const auto& Name : Metadata.ExportClasses)
+			Input.BuildInputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "native-schema/" + Name, ClassInputs.at(Name).NativeDigest});
+		if (auto Result = FingerprintCookBuildDependencies(Input.BuildInputs, Input.Projection.Digest.Schema); !Result)
 			return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, FormatCookDependencyCodecError(Result)});
-		const auto Previous = PreviousProjections.find(Path.ToString());
-		bool bReuseProjection = Previous != PreviousProjections.end() && Previous->second->bCanReuseWithoutLoading && Input.bDependenciesComplete
-			&& Previous->second->SourceFingerprint == Input.Projection.SourceFingerprint
-			&& Previous->second->BulkFingerprint == Input.Projection.BulkFingerprint
-			&& Previous->second->SchemaFingerprint == Input.Projection.SchemaFingerprint;
-		if (bReuseProjection)
+		Input.BuildInputs.resize(BuildCount);
+		return {};
+	}
+
+	auto FCookDependencyDiscovery::CaptureProjection(const FPackagePath& Path, FInput& Input,
+		const FCookInputProjection* Previous) -> FCookInputResult
+	{
+		if (Previous)
 		{
-			const auto& Records = Previous->second->Records;
-			bReuseProjection = std::ranges::count(Records, ECookBuildDependencyKind::SourcePackage, &FCookBuildDependency::Kind) == Input.Exports.size();
-			for (const auto& Export : Input.Exports)
-				bReuseProjection &= std::ranges::any_of(Records, [&](const auto& Record) {
-					return Record.Kind == ECookBuildDependencyKind::SourcePackage && Record.LogicalName == Export.Path && Record.Value.size() == 1;
-				});
-		}
-		std::vector<FCookDependencyDeclaration> InstanceDeclarations;
-		if (bReuseProjection)
-		{
-			Input.Projection = *Previous->second;
-			for (const auto& Record : Input.Projection.Records)
+			std::vector<FCookDependencyDeclaration> InstanceDeclarations;
+			for (const auto& Record : Previous->Records)
 			{
-				if (Record.Kind == ECookBuildDependencyKind::SourcePackage)
-				{
-					if (Record.Value.front() == std::byte{0}) Input.ExcludedObjects.insert(Record.LogicalName);
-					continue;
-				}
 				FCookDependencyDeclaration Declaration{Record.Kind, Record.LogicalName};
 				if (Record.Kind == ECookBuildDependencyKind::ExternalFile)
 				{
@@ -276,7 +309,7 @@ namespace Durin::AssetPrivate
 				else Declaration.Value = Record.Value;
 				InstanceDeclarations.push_back(std::move(Declaration));
 			}
-			Input.DeclarationGroups.push_back(std::move(InstanceDeclarations));
+			if (auto Result = MergeDeclarations(Path, Input, InstanceDeclarations, true); !Result) return Result;
 		}
 		else
 		{
@@ -292,7 +325,7 @@ namespace Durin::AssetPrivate
 				Objects.emplace(RelativePath, Object);
 				for (auto* Child : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly)) Pending.emplace_back(RelativePath + "/" + Child->GetName(), Child);
 			}
-			for (const auto& Export : Input.Exports)
+			for (auto& Export : Input.Projection.Source.Exports)
 			{
 				if (auto Result = CheckCancellation(); !Result) return Result;
 				const auto& ObjectPath = Export.Path;
@@ -300,37 +333,29 @@ namespace Durin::AssetPrivate
 				if (Found == Objects.end()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = ObjectPath});
 				auto Context = MakeContext(Path);
 				auto* Object = Found->second;
-				const bool Included = IsObjectIncludedForCook(Object, Platform);
-				if (!Included) Input.ExcludedObjects.insert(ObjectPath);
-				Input.Projection.Records.push_back({ECookBuildDependencyKind::SourcePackage, ObjectPath, {Included ? std::byte{1} : std::byte{0}}});
+				Export.bIncluded = IsObjectIncludedForCook(Object, Platform);
 				Object->OnCookEvent(ECookEvent::PlatformCookDependencies, Context);
 				Input.bDependenciesComplete &= Context.bDependenciesComplete;
-				Input.Projection.bCanReuseWithoutLoading &= Context.bDependenciesComplete;
 				if (!Context.Result) return Fail(FCookInputResult{Context.Result.Error == EObjectCookError::Cancelled ? ECookInputStatus::Cancelled : ECookInputStatus::InvalidDependency, Context.Result.Diagnostic});
-				if (Context.Dependencies.size() > MaximumCookDependencyRecords) return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path, .Actual = Context.Dependencies.size(), .Maximum = MaximumCookDependencyRecords});
-				for (const auto& Declaration : Context.Dependencies)
-				{
-					if (Declaration.Kind == ECookBuildDependencyKind::SourcePackage || Declaration.Kind == ECookBuildDependencyKind::OwnedBulk)
-						return Fail(FCookInputFailure{.Error = ECookInputError::ReservedKind, .Package = Path, .Name = Declaration.LogicalName});
-					FCookBuildDependency Record{Declaration.Kind, Declaration.LogicalName, Declaration.Value};
-					if (Declaration.Kind == ECookBuildDependencyKind::ExternalFile)
-					{
-						const auto Locator = Declaration.FilePath.generic_u8string();
-						const auto Bytes = std::as_bytes(std::span(Locator));
-						Record.Value.assign(Bytes.begin(), Bytes.end());
-					}
-					else if (Declaration.Kind == ECookBuildDependencyKind::ConfigurationValue || Declaration.Kind == ECookBuildDependencyKind::SchemaProducerVersion)
-						Input.Projection.bCanReuseWithoutLoading = false; // No reevaluation function for an arbitrary instance-computed value.
-					Input.Projection.Records.push_back(std::move(Record));
-				}
-				Input.DeclarationGroups.push_back(std::move(Context.Dependencies));
+				if (auto Result = MergeDeclarations(Path, Input, Context.Dependencies, true); !Result) return Result;
 			}
 		}
-		Input.Projection.bCanReuseWithoutLoading &= Input.bDependenciesComplete;
-		uint64 Bytes = 0;
+		Input.bCanReuseWithoutLoading &= Input.bDependenciesComplete;
+		if (!Input.bCanReuseWithoutLoading) Input.Projection.Records = {};
+		const auto& Source = Input.Projection.Source;
+		uint64 Bytes = Source.Exports.size() * sizeof(FCookSource::FExport) + Source.References.size() * sizeof(FCookSource::FReference);
+		for (const auto& Export : Source.Exports)
+		{
+			Bytes += Export.Path.size();
+			if (!Export.bIncluded) Input.ExcludedObjects.insert(Export.Path);
+		}
+		for (const auto& Edge : Source.References)
+			Bytes += Edge.TargetPath.ToString().size() + Edge.ExpectedClass.size() + Edge.FieldName.size() + Edge.DisplayRoute.size();
+		for (const auto* Packages : {&Source.HardPackages, &Source.BuildPackages})
+			for (const auto& Package : *Packages) Bytes += Package.GetView().size();
 		if (Input.Projection.Records.size() > MaximumCookDependencyRecords)
 			return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path, .Actual = Input.Projection.Records.size(), .Maximum = MaximumCookDependencyRecords});
-		for (const auto& Group : Input.DeclarationGroups) for (const auto& Declaration : Group)
+		for (const auto& [Key, Declaration] : Input.Declarations)
 			Bytes += Declaration.LogicalName.size() + Declaration.Value.size() + Declaration.FilePath.native().size() * sizeof(std::filesystem::path::value_type);
 		for (const auto& Record : Input.Projection.Records) Bytes += Record.LogicalName.size() + Record.Value.size();
 		if (!TryRetainCookBytes(Bytes, RetainedBytes, MaximumDiscoveryBytes)) return Fail(FCookInputFailure{.Error = ECookInputError::DependencyStorage, .Package = Path, .Actual = Bytes, .Maximum = MaximumDiscoveryBytes, .Retained = RetainedBytes});
@@ -342,14 +367,8 @@ namespace Durin::AssetPrivate
 		std::vector<FCookInputProjection> Result;
 		for (auto& [Path, Input] : Inputs)
 		{
-			auto Projection = std::move(Input.Projection);
-			std::ranges::sort(Projection.Records, [](const auto& A, const auto& B) { return std::pair(A.Kind, A.LogicalName) < std::pair(B.Kind, B.LogicalName); });
-			Projection.Records.erase(std::unique(Projection.Records.begin(), Projection.Records.end(), [](const auto& A, const auto& B) {
-				return A.Kind == B.Kind && A.LogicalName == B.LogicalName;
-			}), Projection.Records.end());
-			Result.push_back(std::move(Projection));
+			if (Input.bCanReuseWithoutLoading) Result.push_back(std::move(Input.Projection));
 		}
-		std::ranges::sort(Result, {}, &FCookInputProjection::VirtualPackagePath);
 		return Result;
 	}
 
@@ -368,26 +387,31 @@ namespace Durin::AssetPrivate
 		return {};
 	}
 
-	auto FCookDependencyDiscovery::ReadFile(const std::filesystem::path& Path, FByteBuffer& Out) -> FCookInputResult
+	auto FCookDependencyDiscovery::ReadFile(const std::filesystem::path& Path,
+		auto& Out, uint64& Size) -> FCookInputResult
 	{
-		Out.clear();
 		const std::array Paths{Path};
 		auto Access = FPackageFileAccess::TryAcquire(Paths, false);
 		if (!Access) return Fail(FCookInputFailure{.Error = ECookInputError::WriteConflict, .File = Path});
 		auto File = IPlatformFile::GetPlatformPhysical().OpenRead(Path, IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete);
 		if (!File) return Fail(FCookInputFailure{.Error = ECookInputError::FileIo, .FileCause = File.error()});
-		const uint64 Size = (*File)->Size();
+		Size = (*File)->Size();
 		if (Size > MaximumDiscoveryFileBytes || Size > MaximumDiscoveryBytes - RetainedBytes)
 			return Fail(FCookInputFailure{.Error = ECookInputError::ByteLimit, .File = Path, .Actual = Size, .Maximum = MaximumDiscoveryFileBytes, .Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes});
-		FByteBuffer Candidate(static_cast<size_t>(Size));
-		constexpr size_t Chunk = 4 * 1024 * 1024;
-		for (size_t Offset = 0; Offset < Candidate.size(); Offset += Chunk)
+		constexpr size_t Chunk = 1024 * 1024;
+		constexpr bool HashOnly = std::is_same_v<decltype(Out), FXxHash128&>;
+		FByteBuffer Candidate(HashOnly ? std::min<uint64>(Size, Chunk) : Size);
+		FXxHash128Builder Builder;
+		for (uint64 Offset = 0; Offset < Size; Offset += Chunk)
 		{
 			if (auto Result = CheckCancellation(); !Result) return Result;
-			if (auto Read = (*File)->ReadAt(reinterpret_cast<uint8*>(Candidate.data() + Offset), static_cast<int64>(std::min(Chunk, Candidate.size() - Offset)), static_cast<int64>(Offset)); !Read)
+			const auto Buffer = std::span(Candidate).subspan(HashOnly ? 0 : Offset, std::min<uint64>(Chunk, Size - Offset));
+			if (auto Read = (*File)->ReadAt(reinterpret_cast<uint8*>(Buffer.data()), Buffer.size(), Offset); !Read)
 				return Fail(FCookInputFailure{.Error = ECookInputError::FileIo, .FileCause = FFileSystemError{std::format("Cannot read cook input: {} at offset {}.", Path.generic_string(), Offset), std::make_error_code(std::errc::io_error)}});
+			if constexpr (HashOnly) Builder.Update(Buffer);
 		}
-		Out = std::move(Candidate);
+		if constexpr (HashOnly) Out = Builder.Finalize();
+		else Out = std::move(Candidate);
 		return {};
 	}
 
@@ -398,69 +422,68 @@ namespace Durin::AssetPrivate
 			return Fail(FCookInputFailure{.Error = ECookInputError::PackageLimit, .Package = Path, .Actual = Inputs.size(), .Maximum = MaximumCookDependencyRecords});
 		if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::Discovery, Path, Inputs.size(), 0});
 		if (auto Result = CheckCancellation(); !Result) return Result;
-		FInput Input;
-		std::set<FGuid> UsedVersions;
-		if (auto Result = ReadSource(Path, Input, UsedVersions); !Result) return Result;
-		auto& Stored = Inputs.emplace(Path, std::move(Input)).first->second;
-		return CaptureProjection(Path, Stored, std::move(UsedVersions));
+		auto& Input = Inputs.try_emplace(Path).first->second;
+		const FCookInputProjection* Previous = nullptr;
+		if (auto Result = ReadSource(Path, Input, Previous); !Result) return Result;
+		return CaptureProjection(Path, Input, Previous);
 	}
 
-	// Release the source bytes and decoded values before projection can load the package.
+	// Release the main file before loading objects. Bulk is never materialized here.
 	auto FCookDependencyDiscovery::ReadSource(const FPackagePath& Path, FInput& Input,
-		std::set<FGuid>& UsedVersions) -> FCookInputResult
+		const FCookInputProjection*& Previous) -> FCookInputResult
 	{
 		const auto* Data = Registry.Catalog.FindExact(Path);
 		if (!Data) return Fail(FCookInputFailure{.Error = ECookInputError::UnknownPackage, .Package = Path});
-		FByteBuffer PackageBytes, BulkBytes;
-		if (auto Result = ReadFile(Data->PhysicalPath, PackageBytes); !Result) return Result;
-		if (Data->BulkSegmentExtent)
-		{
-			auto BulkPath = std::filesystem::path(Data->PhysicalPath); BulkPath.replace_extension(".dbulk");
-			if (auto Result = ReadFile(BulkPath, BulkBytes); !Result) return Result;
-		}
-		Input.Projection.VirtualPackagePath = Path.ToString();
-		Input.Projection.SourceFingerprint = FXxHash128::HashBuffer(PackageBytes);
-		Input.Projection.BulkFingerprint = FXxHash128::HashBuffer(BulkBytes);
-		Input.PackageIdentity = DigestValue(Input.Projection.SourceFingerprint);
-		Input.BulkIdentity = DigestValue(Input.Projection.BulkFingerprint);
-		ObjectPackage::FLinkerTables Linker;
-		if (auto Result = TaggedPackage::ReadLinker({.PackageBytes = PackageBytes, .PackagePath = Path,
-			.PhysicalBulkBytes = BulkBytes.size(), .bResourceBackedBulk = true}, Linker); !Result) return Fail(Result.error());
+		FByteBuffer Main;
+		uint64 Size = 0;
+		if (auto Result = ReadFile(Data->PhysicalPath, Main, Size); !Result) return Result;
+		ObjectPackage::FPackageFileSummary Summary;
+		if (auto Result = Summary.Read(Main, Size); !Result)
+			return Fail({ECookInputStatus::InvalidDependency, ObjectPackage::FormatPackageError(Result)});
+		if (!Summary.VerifyHeader(FByteView(Main).first(Summary.ImportOffset)))
+			return Fail({ECookInputStatus::InvalidDependency, "Cook source digest mismatch: " + Path.ToString()});
 
-		const auto& Summary = Linker.Metadata.Summary;
-		if (Summary.BulkDataSize != BulkBytes.size()
-			|| (!BulkBytes.empty() && Summary.BulkDataHash != Input.Projection.BulkFingerprint))
-			return Fail(FCookInputFailure{.Error = ECookInputError::BulkIdentity, .Package = Path,
-				.Actual = BulkBytes.size(), .Expected = Summary.BulkDataSize,
-				.ExpectedDigest = Summary.BulkDataHash, .ActualDigest = Input.Projection.BulkFingerprint});
-
-		const FAssetPackageFingerprint Fingerprint{.FileSize = Summary.FileSize,
-			.ContentHash = Input.Projection.SourceFingerprint, .ReaderVersion = ObjectPackage::DastFormatVersion};
-		std::unordered_set<FPackagePath> RemovedImports;
-		if (auto Result = TaggedPackage::ExtractReferences(Linker, Fingerprint, Input.References, true, &RemovedImports);
-			!Result) return Fail(Result.error());
-
-		Input.HardPackages = std::move(Linker.Metadata.HardPackageDependencies);
-		Input.BuildPackages = std::move(Linker.Metadata.BuildPackageDependencies);
-		if (!RemovedImports.empty())
+		auto& Projection = Input.Projection;
+		Projection.VirtualPackagePath = Path.ToString();
+		Projection.Digest.Source = Summary.SavedHash;
+		uint64 BulkSize = 0;
+		if (Summary.BulkDataSize)
 		{
-			// Only a surviving hard import can keep a removed hard dependency alive.
-			for (const auto& Edge : Input.References)
-				if (Edge.Kind != EAssetReferenceKind::SoftObject) RemovedImports.erase(Edge.TargetPath.GetPackagePath());
-			std::erase_if(Input.HardPackages, [&](const auto& Target) { return RemovedImports.contains(Target); });
+			if (auto Result = ReadFile(PackageFiles::Bulk(Data->PhysicalPath), Projection.Digest.Bulk, BulkSize); !Result) return Result;
+			if (Summary.BulkDataSize != BulkSize || Summary.BulkDataHash != Projection.Digest.Bulk)
+				return Fail(FCookInputFailure{.Error = ECookInputError::BulkIdentity, .Package = Path,
+					.Actual = BulkSize, .Expected = Summary.BulkDataSize,
+					.ExpectedDigest = Summary.BulkDataHash, .ActualDigest = Projection.Digest.Bulk});
 		}
-		for (const auto& Version : Linker.CustomVersions) UsedVersions.insert(Version.Guid);
-		Input.Exports.reserve(Linker.Exports.size());
-		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
+
+		// A same-size edit can preserve the filesystem timestamp and bypass a registry rescan.
+		const bool Current = Data->SourceMetadata.SavedHash == Summary.SavedHash;
+		if (Current)
 		{
-			ObjectPackage::FPackageIndex Export;
-			if (!ObjectPackage::FPackageIndex::TryExport(Index, Export)
-				|| !Linker.TryResolvePath(Export, Input.Exports.emplace_back().Path))
-				return Fail(FCookInputResult{ECookInputStatus::InvalidDependency,
-					std::format("Invalid export path in {} at index {}.", Path.ToString(), Index)});
-			Input.Exports.back().bTopLevel = Linker.Exports[Index].Outer.IsNull();
-			Input.SchemaClasses.insert(Linker.Exports[Index].ClassName);
+			if (auto Result = CaptureDigest(Path, Input, Data->SourceMetadata); !Result) return Result;
+			const auto It = PreviousProjections.find(Projection.VirtualPackagePath);
+			if (It != PreviousProjections.end() && Input.bDependenciesComplete && It->second->Digest == Projection.Digest
+				&& It->second->Source.Exports.size() == Summary.ExportCount)
+			{
+				if (!Summary.VerifySavedHash(Main))
+					return Fail({ECookInputStatus::InvalidDependency, "Cook source digest mismatch: " + Path.ToString()});
+				Previous = It->second;
+				Projection.Source = std::move(It->second->Source);
+				++ReusedSourceProjections;
+				return {};
+			}
 		}
+		else
+		{
+			ObjectPackage::FPackageMetadata Metadata;
+			if (auto Result = ObjectPackage::ReadPackageRegistry(FByteView(Main).first(Summary.ImportOffset),
+				Size, BulkSize, Path, Metadata); !Result)
+				return Fail({ECookInputStatus::InvalidDependency, ObjectPackage::FormatPackageError(Result)});
+			if (auto Result = CaptureDigest(Path, Input, {Summary.SavedHash, std::move(Metadata.ExportClasses),
+				std::move(Metadata.CustomVersions)}); !Result) return Result;
+		}
+		if (auto Result = TaggedPackage::ReadCookSource({.PackageBytes = Main, .PackagePath = Path,
+			.PhysicalBulkBytes = BulkSize, .bResourceBackedBulk = true}, Projection.Source); !Result) return Fail(Result.error());
 		return {};
 	}
 
@@ -476,117 +499,107 @@ namespace Durin::AssetPrivate
 		return AcquirePackage(Final);
 	}
 
-	auto FCookDependencyDiscovery::CaptureSchema(FInput& Input, FCookPackageBuildInputs& Node) -> FCookInputResult
+	auto FCookDependencyDiscovery::CaptureSchema(const FPackagePath& Path, const std::string& Name,
+		DClass* LiveClass, FByteBuffer& Out) -> FCookInputResult
 	{
-		for (const auto& Name : Input.SchemaClasses)
-		{
-			if (const auto Existing = SchemaValues.find(Name); Existing != SchemaValues.end())
+		const auto* Class = Schema.FindClass(Name);
+		if (!Class) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = Name});
+		FBinaryWriter Writer({MaximumCookDependencyValueBytes, 4096});
+		Writer.WriteString(Class->QualifiedName);
+		Writer.WriteU64(static_cast<uint64>(LiveClass->GetClassFlags()));
+		Writer.WriteU8(Class->bConstructible);
+		Writer.WriteU32(static_cast<uint32>(Class->Ancestry.size()));
+		std::unordered_set<std::string> SeenTypes{Name};
+		for (const auto& Parent : Class->Ancestry) { Writer.WriteString(Parent); SeenTypes.insert(Parent); }
+		FCookInputFailure SchemaFailure;
+		auto RejectSchema = [&](ECookInputError Code, uint64 Actual, uint64 Maximum, const FProperty* Field = nullptr) {
+			if (SchemaFailure.Error != ECookInputError::None) return;
+			SchemaFailure = {.Error = Code, .Package = Path, .Name = Name, .Actual = Actual, .Maximum = Maximum,
+				.Member = Field ? Field->NamePrivate.ToString() : std::string{}};
+		};
+		uint64 Fields = 0;
+		auto DeclaringType = [](const FProperty* Field) -> std::string {
+			auto Owner = Field->GetOwnerVariant();
+			while (auto* Parent = Owner.ToField()) Owner = Parent->GetOwnerVariant();
+			const auto* Object = Owner.ToDObject();
+			return Object ? Object->GetObjectPath() : std::string{};
+		};
+		std::function<void(FProperty*, uint32)> Property;
+		std::function<void(DStructBase*, uint32)> Struct;
+		Struct = [&](DStructBase* Type, uint32 Depth) {
+			if (Depth > 64) { RejectSchema(ECookInputError::SchemaDepth, Depth, 64); return; }
+			std::vector<FProperty*> Properties;
+			Type->ForEachProperty([&](FProperty* Field) { Properties.push_back(Field); });
+			std::ranges::sort(Properties, [&](const auto* A, const auto* B) {
+				return std::pair(DeclaringType(A), A->NamePrivate.ToString()) < std::pair(DeclaringType(B), B->NamePrivate.ToString());
+			});
+			Writer.WriteU32(static_cast<uint32>(Properties.size()));
+			for (auto* Field : Properties) Property(Field, Depth + 1);
+		};
+		Property = [&](FProperty* Field, uint32 Depth) {
+			if (!Field) { RejectSchema(ECookInputError::SchemaField, 0, 0); return; }
+			if (Depth > 64) { RejectSchema(ECookInputError::SchemaDepth, Depth, 64, Field); return; }
+			if (++Fields > MaximumCookDependencyRecords) { RejectSchema(ECookInputError::SchemaFields, Fields, MaximumCookDependencyRecords, Field); return; }
+			using K = DurinCodeGen::EPropertyGenFlags;
+			Writer.WriteString(DeclaringType(Field));
+			Writer.WriteString(Field->NamePrivate.ToString());
+			Writer.WriteU32(static_cast<uint32>(Field->GetKind()));
+			Writer.WriteU64(static_cast<uint64>(Field->GetPropertyFlags()));
+			Writer.WriteU16(Field->GetArrayDim());
+			if (Field->GetKind() == K::Struct)
 			{
-				Node.Inputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "schema/" + Name, Existing->second});
-				continue;
+				auto* Type = static_cast<FStructProperty*>(Field)->GetStruct();
+				if (!Type) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
+				const auto TypeName = Type->GetQualifiedName().ToString();
+				Writer.WriteString(TypeName);
+				Writer.WriteU32(Type->GetOps().Version);
+				Writer.WriteU64(static_cast<uint64>(Type->GetOps().Flags));
+				const bool Fresh = SeenTypes.insert(TypeName).second;
+				Writer.WriteU8(Fresh);
+				if (Fresh) Struct(Type, Depth + 1);
 			}
-			const auto* Class = Schema.FindClass(Name);
-			DClass* LiveClass = FindClassByQualifiedName(FName(Name));
-			if (!Class || !LiveClass) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Node.Package, .Name = Name});
-			FBinaryWriter Writer({MaximumCookDependencyValueBytes, 4096});
-			Writer.WriteString(Class->QualifiedName);
-			Writer.WriteU64(static_cast<uint64>(LiveClass->GetClassFlags()));
-			Writer.WriteU8(Class->bConstructible);
-			Writer.WriteU32(static_cast<uint32>(Class->Ancestry.size()));
-			std::unordered_set<std::string> SeenTypes{Name};
-			for (const auto& Parent : Class->Ancestry) { Writer.WriteString(Parent); SeenTypes.insert(Parent); }
-			FCookInputFailure SchemaFailure;
-			auto RejectSchema = [&](ECookInputError Code, uint64 Actual, uint64 Maximum, const FProperty* Field = nullptr) {
-				if (SchemaFailure.Error != ECookInputError::None) return;
-				SchemaFailure = {.Error = Code, .Package = Node.Package, .Name = Name, .Actual = Actual, .Maximum = Maximum,
-					.Member = Field ? Field->NamePrivate.ToString() : std::string{}};
-			};
-			uint64 Fields = 0;
-			auto DeclaringType = [](const FProperty* Field) -> std::string {
-				auto Owner = Field->GetOwnerVariant();
-				while (auto* Parent = Owner.ToField()) Owner = Parent->GetOwnerVariant();
-				const auto* Object = Owner.ToDObject();
-				return Object ? Object->GetObjectPath() : std::string{};
-			};
-			std::function<void(FProperty*, uint32)> Property;
-			std::function<void(DStructBase*, uint32)> Struct;
-			Struct = [&](DStructBase* Type, uint32 Depth) {
-				if (Depth > 64) { RejectSchema(ECookInputError::SchemaDepth, Depth, 64); return; }
-				std::vector<FProperty*> Properties;
-				Type->ForEachProperty([&](FProperty* Field) { Properties.push_back(Field); });
-				std::ranges::sort(Properties, [&](const auto* A, const auto* B) {
-					return std::pair(DeclaringType(A), A->NamePrivate.ToString()) < std::pair(DeclaringType(B), B->NamePrivate.ToString());
-				});
-				Writer.WriteU32(static_cast<uint32>(Properties.size()));
-				for (auto* Field : Properties) Property(Field, Depth + 1);
-			};
-			Property = [&](FProperty* Field, uint32 Depth) {
-				if (!Field) { RejectSchema(ECookInputError::SchemaField, 0, 0); return; }
-				if (Depth > 64) { RejectSchema(ECookInputError::SchemaDepth, Depth, 64, Field); return; }
-				if (++Fields > MaximumCookDependencyRecords) { RejectSchema(ECookInputError::SchemaFields, Fields, MaximumCookDependencyRecords, Field); return; }
-				using K = DurinCodeGen::EPropertyGenFlags;
-				Writer.WriteString(DeclaringType(Field));
-				Writer.WriteString(Field->NamePrivate.ToString());
-				Writer.WriteU32(static_cast<uint32>(Field->GetKind()));
-				Writer.WriteU64(static_cast<uint64>(Field->GetPropertyFlags()));
-				Writer.WriteU16(Field->GetArrayDim());
-				if (Field->GetKind() == K::Struct)
-				{
-					auto* Type = static_cast<FStructProperty*>(Field)->GetStruct();
-					if (!Type) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
-					const auto TypeName = Type->GetQualifiedName().ToString();
-					Writer.WriteString(TypeName);
-					Writer.WriteU32(Type->GetOps().Version);
-					Writer.WriteU64(static_cast<uint64>(Type->GetOps().Flags));
-					const bool Fresh = SeenTypes.insert(TypeName).second;
-					Writer.WriteU8(Fresh);
-					if (Fresh) Struct(Type, Depth + 1);
-				}
-				else if (Field->GetKind() == K::Array) Property(static_cast<FArrayProperty*>(Field)->GetInner(), Depth + 1);
-				else if (Field->GetKind() == K::Map)
-				{
-					auto* Map = static_cast<FMapProperty*>(Field);
-					Property(Map->GetKeyProp(), Depth + 1); Property(Map->GetValueProp(), Depth + 1);
-				}
-				else if (Field->GetKind() == K::Enum)
-				{
-					const auto* Enum = static_cast<FEnumProperty*>(Field)->GetEnum();
-					if (!Enum) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
-					Writer.WriteString(Enum->GetQualifiedName().ToString());
-					Writer.WriteU32(static_cast<uint32>(Enum->GetUnderlyingType()));
-					Writer.WriteU32(static_cast<uint32>(Enum->GetValues().size()));
-					for (const auto& Value : Enum->GetValues()) { Writer.WriteString(Value.Name.ToString()); Writer.WriteU64(Value.Value); }
-					SeenTypes.insert(Enum->GetQualifiedName().ToString());
-				}
-				else if (Field->GetKind() == K::Object || Field->GetKind() == K::SoftObject)
-				{
-					const DClass* Expected = Field->GetKind() == K::Object ? Field->GetReferencedClass()
-						: static_cast<FSoftObjectProperty*>(Field)->GetExpectedClass();
-					Writer.WriteString(Expected ? Expected->GetQualifiedName().ToString() : "");
-				}
-			};
-			Struct(LiveClass, 0);
-			std::vector<const FReflectionSerializedAlias*> Aliases;
-			for (const auto& Alias : Schema.GetSerializedAliases()) if (SeenTypes.contains(Alias.CurrentIdentity)) Aliases.push_back(&Alias);
-			Writer.WriteU32(static_cast<uint32>(Aliases.size()));
-			for (const auto* Alias : Aliases) { Writer.WriteString(Alias->StoredIdentity); Writer.WriteString(Alias->CurrentIdentity); Writer.WriteU8(static_cast<uint8>(Alias->Kind)); }
-			std::vector<const FReflectionSerializedPropertyAlias*> PropertyAliases;
-			for (const auto& Alias : Schema.GetSerializedPropertyAliases()) if (SeenTypes.contains(Alias.DeclaringType)) PropertyAliases.push_back(&Alias);
-			Writer.WriteU32(static_cast<uint32>(PropertyAliases.size()));
-			for (const auto* Alias : PropertyAliases) { Writer.WriteString(Alias->DeclaringType); Writer.WriteString(Alias->StoredName); Writer.WriteString(Alias->CurrentName); }
-			std::vector<const FReflectionDeprecatedPropertyRoute*> Routes;
-			for (const auto& Route : Schema.GetDeprecatedPropertyRoutes()) if (SeenTypes.contains(Route.DeclaringType)) Routes.push_back(&Route);
-			Writer.WriteU32(static_cast<uint32>(Routes.size()));
-			for (const auto* Route : Routes) { Writer.WriteString(Route->DeclaringType); Writer.WriteString(Route->StoredName); Writer.WriteString(Route->DeprecatedPropertyName); Writer.WriteU32(static_cast<uint32>(Route->Kind)); Writer.WriteString(Route->TypeSignature); }
-			if (SchemaFailure.Error != ECookInputError::None) return Fail(std::move(SchemaFailure));
-			if (Writer.HasError()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaEncoding,
-				.Package = Node.Package, .Name = Name, .Actual = Writer.Tell(), .Maximum = MaximumCookDependencyValueBytes, .Expected = 4096});
-			auto Bytes = Writer.TakeBytes();
-			if (!TryRetainCookBytes(Bytes.size(), RetainedBytes, MaximumDiscoveryBytes))
-				return Fail(FCookInputFailure{.Error = ECookInputError::SchemaStorage, .Package = Node.Package, .Name = Name, .Actual = Bytes.size(), .Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes});
-			SchemaValues.emplace(Name, Bytes);
-			Node.Inputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "schema/" + Name, std::move(Bytes)});
-		}
+			else if (Field->GetKind() == K::Array) Property(static_cast<FArrayProperty*>(Field)->GetInner(), Depth + 1);
+			else if (Field->GetKind() == K::Map)
+			{
+				auto* Map = static_cast<FMapProperty*>(Field);
+				Property(Map->GetKeyProp(), Depth + 1); Property(Map->GetValueProp(), Depth + 1);
+			}
+			else if (Field->GetKind() == K::Enum)
+			{
+				const auto* Enum = static_cast<FEnumProperty*>(Field)->GetEnum();
+				if (!Enum) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
+				Writer.WriteString(Enum->GetQualifiedName().ToString());
+				Writer.WriteU32(static_cast<uint32>(Enum->GetUnderlyingType()));
+				Writer.WriteU32(static_cast<uint32>(Enum->GetValues().size()));
+				for (const auto& Value : Enum->GetValues()) { Writer.WriteString(Value.Name.ToString()); Writer.WriteU64(Value.Value); }
+				SeenTypes.insert(Enum->GetQualifiedName().ToString());
+			}
+			else if (Field->GetKind() == K::Object || Field->GetKind() == K::SoftObject)
+			{
+				const DClass* Expected = Field->GetKind() == K::Object ? Field->GetReferencedClass()
+					: static_cast<FSoftObjectProperty*>(Field)->GetExpectedClass();
+				Writer.WriteString(Expected ? Expected->GetQualifiedName().ToString() : "");
+			}
+		};
+		Struct(LiveClass, 0);
+		std::vector<const FReflectionSerializedAlias*> Aliases;
+		for (const auto& Alias : Schema.GetSerializedAliases()) if (SeenTypes.contains(Alias.CurrentIdentity)) Aliases.push_back(&Alias);
+		Writer.WriteU32(static_cast<uint32>(Aliases.size()));
+		for (const auto* Alias : Aliases) { Writer.WriteString(Alias->StoredIdentity); Writer.WriteString(Alias->CurrentIdentity); Writer.WriteU8(static_cast<uint8>(Alias->Kind)); }
+		std::vector<const FReflectionSerializedPropertyAlias*> PropertyAliases;
+		for (const auto& Alias : Schema.GetSerializedPropertyAliases()) if (SeenTypes.contains(Alias.DeclaringType)) PropertyAliases.push_back(&Alias);
+		Writer.WriteU32(static_cast<uint32>(PropertyAliases.size()));
+		for (const auto* Alias : PropertyAliases) { Writer.WriteString(Alias->DeclaringType); Writer.WriteString(Alias->StoredName); Writer.WriteString(Alias->CurrentName); }
+		std::vector<const FReflectionDeprecatedPropertyRoute*> Routes;
+		for (const auto& Route : Schema.GetDeprecatedPropertyRoutes()) if (SeenTypes.contains(Route.DeclaringType)) Routes.push_back(&Route);
+		Writer.WriteU32(static_cast<uint32>(Routes.size()));
+		for (const auto* Route : Routes) { Writer.WriteString(Route->DeclaringType); Writer.WriteString(Route->StoredName); Writer.WriteString(Route->DeprecatedPropertyName); Writer.WriteU32(static_cast<uint32>(Route->Kind)); Writer.WriteString(Route->TypeSignature); }
+		if (SchemaFailure.Error != ECookInputError::None) return Fail(std::move(SchemaFailure));
+		if (Writer.HasError()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaEncoding,
+			.Package = Path, .Name = Name, .Actual = Writer.Tell(), .Maximum = MaximumCookDependencyValueBytes, .Expected = 4096});
+		Out = DigestValue(FXxHash128::HashBuffer(Writer.TakeBytes()));
+		if (!TryRetainCookBytes(Out.size(), RetainedBytes, MaximumDiscoveryBytes))
+			return Fail(FCookInputFailure{.Error = ECookInputError::SchemaStorage, .Package = Path, .Name = Name, .Actual = Out.size(), .Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes});
 		return {};
 	}
 
@@ -599,12 +612,6 @@ namespace Durin::AssetPrivate
 			return Fail(FCookInputFailure{.Error = ECookInputError::RootLimit, .Actual = Roots.size(), .Maximum = MaximumCookDependencyRecords});
 		std::vector<FPackagePath> Pending(Roots.begin(), Roots.end());
 		std::unordered_set<FPackagePath> Runtime;
-		std::unordered_set<FPackagePath> Explicit;
-		for (const auto& Root : Pending) {
-			FPackagePath Final;
-			if (auto Result = Resolve(Root, Final); !Result) return Result;
-			Explicit.insert(Final);
-		}
 		uint64 RuntimeEdges = 0;
 		while (!Pending.empty())
 		{
@@ -623,9 +630,9 @@ namespace Durin::AssetPrivate
 					"NeverCook package is required by a Cook root or hard dependency: " + Path.ToString()});
 			}
 			if (Runtime.contains(Path)) continue;
-			const auto& Input = Inputs.at(Path);
-			const bool HasRuntime = std::ranges::any_of(Input.Exports, [&](const auto& Export) {
-				return Export.bTopLevel && !Input.ExcludedObjects.contains(Export.Path);
+			auto& Input = Inputs.at(Path);
+			const bool HasRuntime = std::ranges::any_of(Input.Projection.Source.Exports, [&](const auto& Export) {
+				return Export.bTopLevel && Export.bIncluded;
 			});
 			if (!Failure) return Failure;
 			if (!HasRuntime) {
@@ -637,7 +644,7 @@ namespace Durin::AssetPrivate
 			if (Trace && Path == Trace->Result.Package) Trace->Select(Path, "included");
 			std::vector<FPackagePath> BundlePackages;
 			AssetManager.ModifyCookReferences(Path, BundlePackages);
-			RuntimeEdges += Input.HardPackages.size() + Input.References.size() + BundlePackages.size();
+			RuntimeEdges += Input.Projection.Source.HardPackages.size() + Input.Projection.Source.References.size() + BundlePackages.size();
 			if (RuntimeEdges > MaximumCookDependencyRecords)
 				return Fail(FCookInputFailure{.Error = ECookInputError::RuntimeEdgeLimit, .Package = Path, .Actual = RuntimeEdges, .Maximum = MaximumCookDependencyRecords});
 			std::unordered_map<FPackagePath, std::string> BundleRoutes;
@@ -665,15 +672,16 @@ namespace Durin::AssetPrivate
 				Pending.push_back(BundlePackage);
 			}
 			std::unordered_set<FPackagePath> ReferencedPackages;
-			for (const auto& Reference : Input.References)
+			for (const auto& Reference : Input.Projection.Source.References)
 				ReferencedPackages.insert(Reference.TargetPath.GetPackagePath());
-			for (const auto& Dependency : Input.HardPackages)
+			for (const auto& Dependency : Input.Projection.Source.HardPackages)
 				if (!ReferencedPackages.contains(Dependency))
 				{
 					if (Trace) Trace->Parents.try_emplace(Dependency, Path, "hard package import");
 					Pending.push_back(Dependency);
 				}
-			for (const auto& Reference : Input.References)
+			std::unordered_set<FPackagePath> SoftAliases;
+			for (const auto& Reference : Input.Projection.Source.References)
 			{
 				if (Reference.Kind == EAssetReferenceKind::Redirect) continue;
 				const auto Resolution = Registry.ResolveAssetObjectPath(Reference.TargetPath);
@@ -682,6 +690,14 @@ namespace Durin::AssetPrivate
 						Reference.SourceObjectId, Reference.DisplayRoute, Reference.TargetPath.ToString());
 				};
 				const auto& Final = Resolution ? Resolution.FinalPath.GetPackagePath() : Reference.TargetPath.GetPackagePath();
+				// The linker rewrites soft aliases. Observe only the mapping, never target content.
+				const auto& Source = Reference.TargetPath.GetPackagePath();
+				if (Reference.Kind == EAssetReferenceKind::SoftObject && Source != Final && SoftAliases.insert(Source).second)
+				{
+					const auto Bytes = std::as_bytes(std::span(Final.GetView()));
+					Input.BuildInputs.push_back({ECookBuildDependencyKind::ConfigurationValue,
+						"redirect/" + Source.ToString(), DigestValue(FXxHash128::HashBuffer(Bytes))});
+				}
 				if (Reference.Kind == EAssetReferenceKind::SoftObject && NeverCook.contains(Final))
 				{
 					if (Trace && Trace->Result.Package == Final) Trace->Exclude(Final, Path, "NeverCook", DescribeReference());
@@ -700,7 +716,7 @@ namespace Durin::AssetPrivate
 				std::string RelativeTarget(Resolution.FinalPath.GetAssetPath().GetAssetName());
 				for (const auto Name : Resolution.FinalPath.GetSubobjectNames()) { RelativeTarget += '/'; RelativeTarget += Name; }
 				const bool ExcludedTarget = Target.ExcludedObjects.contains(RelativeTarget);
-				const bool ExcludedSource = Input.ExcludedObjects.contains(Input.Exports.at(Reference.SourceObjectId - 1).Path);
+				const bool ExcludedSource = !Input.Projection.Source.Exports.at(Reference.SourceObjectId - 1).bIncluded;
 				if (!Failure) return Failure;
 				if (!ExcludedTarget && !ExcludedSource && (Request.bRetainEditorOnlyData || !Reference.bEditorOnly))
 				{
@@ -730,118 +746,78 @@ namespace Durin::AssetPrivate
 				Declared.insert(Path);
 				auto& Input = Inputs.at(Path);
 				FCookPackageBuildInputs Node{.Package = Path};
-				Node.Inputs = Input.VersionInputs;
-				Node.Inputs.push_back({ECookBuildDependencyKind::SourcePackage, Path.ToString(), Input.PackageIdentity});
-				Node.Inputs.push_back({ECookBuildDependencyKind::OwnedBulk, Path.ToString(), Input.BulkIdentity});
-				std::unordered_set<FPackagePath> Automatic;
-				for (const auto& Dependency : Input.HardPackages)
+				Node.bComplete = Input.bDependenciesComplete;
+				Node.Inputs = std::move(Input.BuildInputs);
+				Node.Inputs.push_back({ECookBuildDependencyKind::SourcePackage, Path.ToString(), DigestValue(Input.Projection.Digest.Source)});
+				Node.Inputs.push_back({ECookBuildDependencyKind::OwnedBulk, Path.ToString(), DigestValue(Input.Projection.Digest.Bulk)});
+				for (const auto& Dependency : Input.Projection.Source.HardPackages)
 				{
 					FPackagePath Final;
 					if (auto Result = Resolve(Dependency, Final); !Result) return Result;
 					// Keep aliases in the build graph so their actual bytes invalidate dependents.
-					if (Automatic.insert(Dependency).second) Node.Packages.push_back({Dependency, true});
+					Node.Packages.push_back({Dependency, true});
 				}
-				if (auto Result = CaptureSchema(Input, Node); !Result) return Result;
 
-				std::map<std::pair<ECookBuildDependencyKind, std::string>, FCookDependencyDeclaration> PackageDeclarations;
+				for (auto& [Key, Declaration] : Input.Declarations)
 				{
-					for (const auto& Declarations : Input.DeclarationGroups)
+					auto Reject = [&](ECookInputError Error) -> FCookInputFailure {
+						return {.Error = Error, .Package = Path, .Kind = Declaration.Kind, .Name = Declaration.LogicalName,
+							.File = Declaration.FilePath, .Actual = Declaration.Value.size(), .Maximum = MaximumCookDependencyValueBytes,
+							.Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes};
+					};
+					if (Declaration.Kind == ECookBuildDependencyKind::DirectPackage
+						|| Declaration.Kind == ECookBuildDependencyKind::TransitivePackage)
 					{
-						if (Declarations.size() > MaximumCookDependencyRecords) return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path, .Actual = Declarations.size(), .Maximum = MaximumCookDependencyRecords});
-						std::set<std::pair<ECookBuildDependencyKind, std::string>> Unique;
-						for (const auto& Declaration : Declarations)
+						FPackagePath Dependency, Final;
+						if (!Declaration.FilePath.empty() || !Declaration.Value.empty())
+							return Fail(Reject(ECookInputError::PackageDeclaration));
+						if (const auto Validated = FPackagePath::TryCreateWithDiagnostic(Declaration.LogicalName, Dependency); !Validated)
 						{
-							auto Reject = [&](ECookInputError Error) -> FCookInputFailure {
-								return {.Error = Error, .Package = Path, .Kind = Declaration.Kind, .Name = Declaration.LogicalName,
-									.File = Declaration.FilePath, .Actual = Declaration.Value.size(), .Maximum = MaximumCookDependencyValueBytes,
-									.Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes};
-							};
-							if (Declaration.LogicalName.empty() || Declaration.LogicalName.size() > 4096
-								|| Declaration.LogicalName.find('\0') != std::string::npos)
-							{
-								auto Cause = Reject(ECookInputError::DeclarationName);
-								Cause.Actual = Declaration.LogicalName.size();
-								Cause.Maximum = 4096;
-								return Fail(std::move(Cause));
-							}
-							if (!Unique.emplace(Declaration.Kind, Declaration.LogicalName).second)
-								return Fail(Reject(ECookInputError::DuplicateDeclaration));
-							const auto Key = std::pair(Declaration.Kind, Declaration.LogicalName);
-							const auto [Existing, Fresh] = PackageDeclarations.emplace(Key, Declaration);
-							if (!Fresh)
-							{
-								if (Existing->second.FilePath != Declaration.FilePath || Existing->second.Value != Declaration.Value)
-									return Fail(Reject(ECookInputError::DuplicateDeclaration));
-								continue;
-							}
-							if (Declaration.Kind == ECookBuildDependencyKind::DirectPackage
-								|| Declaration.Kind == ECookBuildDependencyKind::TransitivePackage)
-							{
-								FPackagePath Dependency, Final;
-								if (!Declaration.FilePath.empty() || !Declaration.Value.empty())
-									return Fail(Reject(ECookInputError::PackageDeclaration));
-								if (const auto Validated = FPackagePath::TryCreateWithDiagnostic(Declaration.LogicalName, Dependency); !Validated)
-								{
-									auto Cause = Reject(ECookInputError::PackageDeclaration);
-									Cause.PathCause = std::make_shared<FObjectPathError>(Validated.error());
-									return Fail(std::move(Cause));
-								}
-								if (auto Result = Resolve(Dependency, Final); !Result) return Result;
-								if (Declaration.Kind == ECookBuildDependencyKind::TransitivePackage)
-									Node.Packages.push_back({Dependency, true});
-								else
-								{
-									const auto Resolution = Registry.ResolvePackagePath(Dependency);
-									for (const auto& Alias : Resolution.RedirectChain) Node.Packages.push_back({Alias, false});
-									Node.Packages.push_back({Final, false});
-								}
-								continue;
-							}
-							FByteBuffer Value;
-							if (Declaration.Kind == ECookBuildDependencyKind::ExternalFile)
-							{
-								if (!Declaration.Value.empty() || Declaration.FilePath.empty()) return Fail(Reject(ECookInputError::ExternalDeclaration));
-								if (auto Result = ReadFile(Declaration.FilePath, Value); !Result) return Result;
-								Node.Inputs.push_back({Declaration.Kind, Declaration.LogicalName, DigestValue(FXxHash128::HashBuffer(Value))});
-								Input.DeclaredFiles.emplace(Declaration.LogicalName, Declaration.FilePath);
-								continue;
-							}
-							else if (Declaration.Kind == ECookBuildDependencyKind::ConfigurationValue
-								|| Declaration.Kind == ECookBuildDependencyKind::SchemaProducerVersion)
-							{
-								if (!Declaration.FilePath.empty() || Declaration.Value.size() > MaximumCookDependencyValueBytes)
-									return Fail(Reject(ECookInputError::ValueDeclaration));
-								const uint64 RetainedValueBytes = Declaration.Value.size() * 2;
-								if (!TryRetainCookBytes(RetainedValueBytes, RetainedBytes, MaximumDiscoveryBytes))
-								{
-									auto Cause = Reject(ECookInputError::ValueStorage);
-									Cause.Actual = RetainedValueBytes;
-									return Fail(std::move(Cause));
-								}
-								Value = Declaration.Value;
-								Node.Inputs.push_back({Declaration.Kind, Declaration.LogicalName, Value});
-							}
-							else return Fail(Reject(ECookInputError::ReservedKind));
-							Input.DeclaredValues.emplace(std::pair(Declaration.Kind, Declaration.LogicalName), std::move(Value));
+							auto Cause = Reject(ECookInputError::PackageDeclaration);
+							Cause.PathCause = std::make_shared<FObjectPathError>(Validated.error());
+							return Fail(std::move(Cause));
 						}
+						if (auto Result = Resolve(Dependency, Final); !Result) return Result;
+						if (Declaration.Kind == ECookBuildDependencyKind::TransitivePackage)
+							Node.Packages.push_back({Dependency, true});
+						else
+						{
+							const auto Resolution = Registry.ResolvePackagePath(Dependency);
+							for (const auto& Alias : Resolution.RedirectChain) Node.Packages.push_back({Alias, false});
+							Node.Packages.push_back({Final, false});
+						}
+						continue;
 					}
+					if (Declaration.Kind == ECookBuildDependencyKind::ExternalFile)
+					{
+						if (!Declaration.Value.empty() || Declaration.FilePath.empty()) return Fail(Reject(ECookInputError::ExternalDeclaration));
+						FXxHash128 Digest;
+						uint64 Size;
+						if (auto Result = ReadFile(Declaration.FilePath, Digest, Size); !Result) return Result;
+						Node.Inputs.push_back({Declaration.Kind, Declaration.LogicalName, DigestValue(Digest)});
+						continue;
+					}
+					else if (Declaration.Kind == ECookBuildDependencyKind::ConfigurationValue
+						|| Declaration.Kind == ECookBuildDependencyKind::SchemaProducerVersion)
+					{
+						if (!Declaration.FilePath.empty() || Declaration.Value.size() > MaximumCookDependencyValueBytes)
+							return Fail(Reject(ECookInputError::ValueDeclaration));
+						Node.Inputs.push_back({Declaration.Kind, Declaration.LogicalName, std::move(Declaration.Value)});
+					}
+					else return Fail(Reject(ECookInputError::ReservedKind));
 				}
 
-				for (const auto& Dependency : Input.BuildPackages)
+				for (const auto& Dependency : Input.Projection.Source.BuildPackages)
 				{
 					// Authored metadata is a scheduling aid. A Cook declaration owns
 					// direct/transitive semantics; metadata alone observes source/bulk.
-					if (PackageDeclarations.contains({ECookBuildDependencyKind::DirectPackage, Dependency.ToString()})
-						|| PackageDeclarations.contains({ECookBuildDependencyKind::TransitivePackage, Dependency.ToString()})) continue;
+					if (Input.Declarations.contains({ECookBuildDependencyKind::DirectPackage, Dependency.ToString()})
+						|| Input.Declarations.contains({ECookBuildDependencyKind::TransitivePackage, Dependency.ToString()})) continue;
 					FPackagePath Final;
 					if (auto Result = Resolve(Dependency, Final); !Result) return Result;
 					Node.Packages.push_back({Dependency, false});
 				}
-				FBinaryWriter Settings;
-				Settings.WriteU32(static_cast<uint32>(Request.TargetPlatform));
-				Settings.WriteU32(static_cast<uint32>(Request.TargetProfile));
-				Settings.WriteU8(Request.bRetainEditorOnlyData);
-				Node.Inputs.push_back({ECookBuildDependencyKind::ConfigurationValue, "cook/target", Settings.TakeBytes()});
+				Input.Declarations.clear();
 				// Resolution may make distinct declarations share an observed participant.
 				std::ranges::sort(Node.Packages, [](const auto& A, const auto& B) {
 					return std::pair(A.Package.GetView(), !A.bTransitive) < std::pair(B.Package.GetView(), !B.bTransitive);
@@ -849,19 +825,18 @@ namespace Durin::AssetPrivate
 				Node.Packages.erase(std::unique(Node.Packages.begin(), Node.Packages.end(), [](const auto& A, const auto& B) {
 					return A.Package == B.Package;
 				}), Node.Packages.end());
-				for (const auto& Edge : Node.Packages) if (Edge.bTransitive) Input.TransitiveBuildPackages.push_back(Edge.Package);
 				Graph.push_back(std::move(Node));
 			}
 		}
 		FCookBuildDependencyGraph Dependencies;
-		if (const auto Initialized = Dependencies.Initialize(Graph); !Initialized)
+		if (const auto Initialized = Dependencies.Initialize(std::move(Graph)); !Initialized)
 			return Fail(Initialized.ToInputResult());
 		for (const auto& Path : RuntimePackages)
 		{
 			if (auto Result = CheckCancellation(); !Result) return Result;
 			if (const auto Expanded = Dependencies.Expand(Path, Inputs.at(Path).Dependencies); !Expanded)
 				return Fail(Expanded.ToInputResult());
-			for (const auto& Record : Inputs.at(Path).Dependencies)
+			for (const auto& Record : Inputs.at(Path).Dependencies.Records)
 			{
 				if (Trace && Trace->Result.Selection == "not-evaluated" && !NeverCook.contains(Trace->Result.Package)
 					&& (Record.Kind == ECookBuildDependencyKind::DirectPackage || Record.Kind == ECookBuildDependencyKind::TransitivePackage)
@@ -872,38 +847,6 @@ namespace Durin::AssetPrivate
 			}
 		}
 		if (auto Result = CheckCancellation(); !Result) return Result;
-		return {};
-	}
-
-	auto FCookDependencyDiscovery::CanReuseOutput(const FPackagePath& Path) const -> bool
-	{
-		std::unordered_set<FPackagePath> Seen;
-		std::vector<FPackagePath> Pending{Path};
-		while (!Pending.empty()) {
-			auto Current = Pending.back(); Pending.pop_back();
-			if (!Seen.insert(Current).second) continue;
-			const auto& Input = Inputs.at(Current);
-			if (!Input.bDependenciesComplete) return false;
-			// A direct edge observes stable source/bulk, not the target's native inputs.
-			Pending.insert(Pending.end(), Input.TransitiveBuildPackages.begin(), Input.TransitiveBuildPackages.end());
-		}
-		return true;
-	}
-
-	auto FCookDependencyDiscovery::ReadInput(const FPackagePath& Path,
-		ECookBuildDependencyKind Kind, std::string_view Name, FByteBuffer& Out) -> FCookInputResult
-	{
-		Out.clear();
-		const auto Found = Inputs.find(Path);
-		if (Found == Inputs.end()) return Fail(FCookInputFailure{.Error = ECookInputError::UnknownPackage, .Package = Path, .Kind = Kind, .Name = std::string(Name)});
-		if (Kind == ECookBuildDependencyKind::ExternalFile)
-		{
-			const auto File = Found->second.DeclaredFiles.find(std::string(Name));
-			if (File != Found->second.DeclaredFiles.end()) return ReadFile(File->second, Out);
-		}
-		const auto Value = Found->second.DeclaredValues.find({Kind, std::string(Name)});
-		if (Value == Found->second.DeclaredValues.end()) return Fail(FCookInputFailure{.Error = ECookInputError::UndeclaredInput, .Package = Path, .Kind = Kind, .Name = std::string(Name)});
-		Out = Value->second;
 		return {};
 	}
 }

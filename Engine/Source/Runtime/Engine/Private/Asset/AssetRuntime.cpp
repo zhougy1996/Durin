@@ -1,4 +1,5 @@
 #include "AssetLoadAuditInternal.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Load.h"
@@ -641,7 +642,7 @@ namespace Durin
 			.PhysicalBulkBytes = PhysicalBulkBytes,
 			.bResourceBackedBulk = true,
 			.bCooked = RuntimeConfiguration.IsCooked(),
-			.MainDigest = MainDigest};
+			.MainDigest = MainDigest, .PhysicalPath = PhysicalPath};
 		{
 			ReadContext.ExistingPackage = Record.bRestoring ? Record.Package.Get() : nullptr;
 			ReadContext.ExistingObjects = Record.bRestoring ? &Record.ExistingObjects : nullptr;
@@ -652,7 +653,7 @@ namespace Durin
 					FPackageResourceHandle& OutResource) -> std::expected<void, Durin::UnifiedError::FError> {
 					if (Record.bRestoring)
 					{
-						auto BulkPath = std::filesystem::path(PhysicalPath).replace_extension(".dbulk");
+						auto BulkPath = PackageFiles::Bulk(PhysicalPath);
 						auto BulkBytes = FFileHelper::LoadFileToArray(BulkPath);
 						if (!BulkBytes) return Error(Durin::AssetLoadErrors::StaleData, "Bulk companion is unavailable. Reload the full package.");
 						auto Resource = CreateOwnedPackageResource(Summary, Entries, *BulkBytes);
@@ -865,7 +866,7 @@ namespace Durin
 		GetPackageResourceManager().RetireAllPackages();
 		std::vector<DPackage*> Packages = GetResidentAssetPackages();
 		Loader.Reset();
-		CookedPackageDigests.store(nullptr);
+		CookedPackageIndex.store(nullptr);
 		for (DPackage* Package : Packages)
 		{
 			MarkObjectHierarchyAsGarbage(Package);
@@ -874,14 +875,20 @@ namespace Durin
 		Durin::Private::InvalidateSoftObjectCaches();
 	}
 
+	auto FAssetRuntimeState::FindCookedPackage(const FPackagePath& Path) const -> std::optional<AssetPrivate::FCookedPackageIdentity>
+	{
+		const auto Index = CookedPackageIndex.load();
+		if (!Index) return {};
+		const auto Found = Index->find(Path);
+		if (Found == Index->end()) return {};
+		return Found->second;
+	}
+
 	auto FAssetRuntimeState::ValidateCookedPackage(const FPackagePath& Path, FXxHash128 Digest) const -> std::expected<void, UnifiedError::FError>
 	{
-		if (const auto Digests = CookedPackageDigests.load())
-		{
-			const auto Found = Digests->find(Path);
-			if (Found == Digests->end() || Found->second != Digest)
-				return Error(PackageReadErrors::CorruptFile, "Cooked package differs from CookManifest: " + Path.ToString());
-		}
+		const auto Identity = FindCookedPackage(Path);
+		if (!Identity || Identity->Digest != Digest)
+			return Error(PackageReadErrors::CorruptFile, "Cooked package differs from CookManifest: " + Path.ToString());
 		return {};
 	}
 
@@ -902,10 +909,10 @@ namespace Durin
 		// First initialization must not touch reflected types before InitializeDObjectClasses.
 		if (!Loader.IsIdle() || (State == EState::Stopped && !GetResidentAssetPackages().empty()))
 			return Error(AssetLoadErrors::InUse, "Asset loading or resident package cleanup is incomplete.");
-		std::shared_ptr<const AssetPrivate::FCookedPackageDigests> Digests;
+		std::shared_ptr<const AssetPrivate::FCookedPackageIndex> PackageIndex;
 		if (Configuration.IsCooked())
-			if (auto Result = AssetPrivate::InitializeCookedAssetRegistry(Configuration, Digests); !Result) return Result;
-		CookedPackageDigests.store(std::move(Digests));
+			if (auto Result = AssetPrivate::InitializeCookedAssetRegistry(Configuration, PackageIndex); !Result) return Result;
+		CookedPackageIndex.store(std::move(PackageIndex));
 		RuntimeConfiguration = std::move(Configuration);
 		PackageSavePrivate::SetAsyncSaveAdmission(true);
 		State = EState::Running;

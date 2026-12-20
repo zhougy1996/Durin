@@ -1,4 +1,5 @@
 #include "Data/ContentBrowserFileDataDiscovery.h"
+#include "Misc/PackageFilePath.h"
 #include "Data/ContentBrowserNativeDescription.h"
 #include "Misc/ContentFilesystem.h"
 #include "Misc/Paths.h"
@@ -40,7 +41,7 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 					.PhysicalPath = NormalizePath(EntryPath.generic_string()),
 				}));
 			}
-			else if (std::filesystem::is_regular_file(Status) && EntryPath.extension() != ".dasset")
+			else if (std::filesystem::is_regular_file(Status) && !PackageFiles::IsPackage(EntryPath))
 			{
 				FContentBrowserNativeItem Item{
 					.Kind = EContentBrowserItemKind::File,

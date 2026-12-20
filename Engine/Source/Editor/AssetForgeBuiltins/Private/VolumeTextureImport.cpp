@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetForge/Builtins/VolumeTextureImport.h"
 #include "AssetForge/Builtins/VolumeTextureImportData.h"
 #include "AssetForge/Builtins/VolumeTextureFactory.h"
@@ -28,8 +29,7 @@ namespace Durin::AssetForge::Builtins
 			if (!Texture.GetPackage()) return std::unexpected(std::string("VolumeTexture source capture requires an owning package."));
 			const auto Resolved = FMountPaths::ResolveAssetPath(Texture.GetPackage()->GetPackagePath(), EMountPathExistence::AllowMissing);
 			if (!Resolved) return std::unexpected(std::string("VolumeTexture owning package path could not be resolved: ") + Texture.GetObjectPath());
-			OutPath = Resolved->PhysicalPath;
-			OutPath += ".dasset";
+			OutPath = PackageFiles::Destination(Resolved->PhysicalPath);
 			return {};
 		}
 

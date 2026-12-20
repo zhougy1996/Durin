@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTaskEnvironment.h"
 #include "NativePackageTestSupport.h"
@@ -11,6 +12,7 @@
 #include "DObject/StrongObjectPtr.h"
 
 #include "Asset/Load.h"
+#include "Asset/RegistryOperations.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Texture/TextureCube.h"
@@ -30,6 +32,8 @@ namespace
 		std::filesystem::copy(Source, Destination,
 			std::filesystem::copy_options::recursive
 				| std::filesystem::copy_options::overwrite_existing);
+		EXPECT_TRUE(Durin::Testing::WriteCookFixtureManifest(Destination,
+			{"Game/Texture2D.dasset", "Game/TextureCube.dasset", "Game/VolumeTexture.dasset"}));
 		return Destination;
 	}
 
@@ -107,7 +111,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	}
 
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
-	ASSERT_TRUE(AssetRuntime.RestartCooked(Root));
+	ASSERT_TRUE(AssetRuntime.RestartCooked(Root, "Game"));
 	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers(std::in_place);
 	ASSERT_FALSE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
@@ -116,7 +120,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	Durin::FPackagePath Texture2DPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 		"/Game/Texture2D", Texture2DPath));
-	ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(Texture2DPath));
+	ASSERT_TRUE(Durin::FindPackageExact(Texture2DPath));
 	Durin::DTexture2D* Texture2D = nullptr;
 	const auto Texture2DLoad = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), nullptr, &Texture2DLoadError);
 	Texture2D = Texture2DLoad;
@@ -129,7 +133,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	Durin::FPackagePath TextureCubePath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 		"/Game/TextureCube", TextureCubePath));
-	ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(TextureCubePath));
+	ASSERT_TRUE(Durin::FindPackageExact(TextureCubePath));
 	Durin::DTextureCube* TextureCube = nullptr;
 	const auto TextureCubeLoad = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(TextureCubePath), nullptr, &TextureCubeLoadError);
 	TextureCube = TextureCubeLoad;
@@ -142,7 +146,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	Durin::FPackagePath VolumePath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 		"/Game/VolumeTexture", VolumePath));
-	ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(VolumePath));
+	ASSERT_TRUE(Durin::FindPackageExact(VolumePath));
 	Durin::DVolumeTexture* Volume = nullptr;
 	const auto VolumeLoad = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(VolumePath), nullptr, &VolumeLoadError);
 	Volume = VolumeLoad;
@@ -188,11 +192,11 @@ TEST_F(FTextureCookedBaseStateTests, AssetShutdownRetiresDecodesAndPublicationsW
 	using namespace Durin;
 	Testing::FScopedTaskEnvironment Workers;
 	Testing::FScopedAssetRuntimeForTests Runtime;
-	ASSERT_TRUE(Runtime.RestartCooked(CopyFixtureTree("CookedPackages")));
+	ASSERT_TRUE(Runtime.RestartCooked(CopyFixtureTree("CookedPackages"), "Game"));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/Texture2D", Path));
-	ASSERT_TRUE(AdmitAssetPackageToCatalog(Path));
+	ASSERT_TRUE(FindPackageExact(Path));
 	auto* Loaded = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Path), EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(Loaded);
 	TStrongObjectPtr<DTexture2D> Offline(NewObject<DTexture2D>(GetTransientPackage(), FName{}));

@@ -37,34 +37,50 @@ namespace Durin
 		return {};
 	}
 
+	static auto VisitCanonicalDependencies(std::span<const FCookBuildDependency> Records,
+		auto&& Visit) -> FCookDependencyCodecResult
+	{
+		if (Records.size() > MaximumCookDependencyRecords)
+			return {.Error = ECookDependencyCodecError::RecordLimit, .Actual = Records.size(), .Maximum = MaximumCookDependencyRecords};
+		std::vector<const FCookBuildDependency*> Sorted;
+		if (!std::ranges::is_sorted(Records, {}, Identity))
+		{
+			Sorted.reserve(Records.size());
+			for (const auto& Record : Records) Sorted.push_back(&Record);
+			std::ranges::sort(Sorted, [](const auto* A, const auto* B) { return Identity(*A) < Identity(*B); });
+		}
+		uint64 Bytes = 8; // Version and record count.
+		const FCookBuildDependency* Previous = nullptr;
+		for (size_t Index = 0; Index < Records.size(); ++Index)
+		{
+			const auto& Record = Sorted.empty() ? Records[Index] : *Sorted[Index];
+			if (!Valid(Record)) return {.Error = ECookDependencyCodecError::InvalidRecord, .Kind = Record.Kind, .LogicalName = Record.LogicalName, .Actual = Record.Value.size(), .Maximum = MaximumCookDependencyValueBytes};
+			if (Previous && Identity(*Previous) == Identity(Record))
+				return {.Error = ECookDependencyCodecError::Duplicate, .Kind = Record.Kind, .LogicalName = Record.LogicalName, .RecordIndex = Index};
+			Previous = &Record;
+			Bytes += 9 + Record.LogicalName.size() + Record.Value.size();
+			if (Bytes > MaximumCookDependencyBytes)
+				return {.Error = ECookDependencyCodecError::ByteLimit, .Maximum = MaximumCookDependencyBytes};
+			Visit(Record, Bytes);
+		}
+		return {};
+	}
+
 	auto EncodeCookBuildDependencies(std::span<const FCookBuildDependency> Records,
 		FByteBuffer& OutBytes) -> FCookDependencyCodecResult
 	{
 		OutBytes.clear();
-		if (Records.size() > MaximumCookDependencyRecords)
-			return {.Error = ECookDependencyCodecError::RecordLimit, .Actual = Records.size(), .Maximum = MaximumCookDependencyRecords};
-		std::vector<const FCookBuildDependency*> Sorted;
-		Sorted.reserve(Records.size());
-		for (const auto& Record : Records)
-		{
-			if (!Valid(Record)) return {.Error = ECookDependencyCodecError::InvalidRecord, .Kind = Record.Kind, .LogicalName = Record.LogicalName, .Actual = Record.Value.size(), .Maximum = MaximumCookDependencyValueBytes};
-			Sorted.push_back(&Record);
-		}
-		std::ranges::sort(Sorted, [](const auto* A, const auto* B) { return Identity(*A) < Identity(*B); });
 		FBinaryWriter Writer({MaximumCookDependencyBytes, MaximumCookDependencyValueBytes});
 		Writer.WriteU32(1); // Canonical dependency encoding version.
-		Writer.WriteU32(static_cast<uint32>(Sorted.size()));
-		for (size_t Index = 0; Index < Sorted.size(); ++Index)
-		{
-			const auto& Record = *Sorted[Index];
-			if (Index && Identity(*Sorted[Index - 1]) == Identity(Record))
-				return {.Error = ECookDependencyCodecError::Duplicate, .Kind = Record.Kind, .LogicalName = Record.LogicalName, .RecordIndex = Index};
+		Writer.WriteU32(static_cast<uint32>(Records.size()));
+		const auto Result = VisitCanonicalDependencies(Records, [&](const FCookBuildDependency& Record, uint64) {
 			Writer.WriteU8(static_cast<uint8>(Record.Kind));
 			Writer.WriteU32(static_cast<uint32>(Record.LogicalName.size()));
 			Writer.WriteBytes(std::as_bytes(std::span(Record.LogicalName)));
 			Writer.WriteU32(static_cast<uint32>(Record.Value.size()));
 			Writer.WriteBytes(Record.Value);
-		}
+		});
+		if (!Result) return Result;
 		if (Writer.HasError()) return {.Error = ECookDependencyCodecError::ByteLimit, .Maximum = MaximumCookDependencyBytes};
 		OutBytes = Writer.TakeBytes();
 		return {};
@@ -143,32 +159,32 @@ namespace Durin
 		return {Status, FormatCookDependencyGraphError(*this)};
 	}
 
-	auto FCookBuildDependencyGraph::Initialize(std::span<const FCookPackageBuildInputs> Graph) -> FCookDependencyGraphResult
+	auto FCookBuildDependencyGraph::Initialize(std::vector<FCookPackageBuildInputs> Graph) -> FCookDependencyGraphResult
 	{
 		Nodes.clear(); SourceIdentities.clear();
 		FCookBuildDependencyGraph Candidate;
 		if (Graph.size() > MaximumCookDependencyRecords) return {.Error = ECookDependencyGraphError::GraphLimit, .Records = Graph.size()};
 		uint64 TotalBytes = 0, TotalEdges = 0;
-		for (const auto& Node : Graph)
+		for (auto& Node : Graph)
 		{
 			if (!Node.Package.IsValid() || Candidate.Nodes.contains(Node.Package))
 				return {.Error = ECookDependencyGraphError::Package, .Package = Node.Package};
-			FByteBuffer Canonical;
-			if (const auto Encoded = EncodeCookBuildDependencies(Node.Inputs, Canonical); !Encoded)
-				return {.Error = ECookDependencyGraphError::Codec, .Package = Node.Package, .CodecCause = Encoded};
-			TotalBytes += Canonical.size();
+			std::vector<FCookBuildDependency> Source;
+			uint64 NodeBytes = 8;
+			const auto Validated = VisitCanonicalDependencies(Node.Inputs, [&](const FCookBuildDependency& Input, uint64 Bytes) {
+				NodeBytes = Bytes;
+				if (Input.Kind == ECookBuildDependencyKind::SourcePackage || Input.Kind == ECookBuildDependencyKind::OwnedBulk)
+					Source.push_back(Input);
+			});
+			if (!Validated) return {.Error = ECookDependencyGraphError::Codec, .Package = Node.Package, .CodecCause = Validated};
+			TotalBytes += NodeBytes;
 			TotalEdges += Node.Packages.size();
 			if (TotalBytes > MaximumCookDependencyBytes || TotalEdges > MaximumCookDependencyRecords)
 				return {.Error = ECookDependencyGraphError::GraphBound, .Package = Node.Package, .Bytes = TotalBytes, .Records = TotalEdges};
-			Candidate.Nodes.emplace(Node.Package, Node);
 			std::unordered_set<FPackagePath> Unique;
 			for (const auto& Dependency : Node.Packages)
 				if (!Dependency.Package.IsValid() || !Unique.insert(Dependency.Package).second)
 					return {.Error = ECookDependencyGraphError::Declaration, .Package = Node.Package, .Dependency = Dependency.Package};
-			std::vector<FCookBuildDependency> Source;
-			for (const auto& Input : Node.Inputs)
-				if (Input.Kind == ECookBuildDependencyKind::SourcePackage
-					|| Input.Kind == ECookBuildDependencyKind::OwnedBulk) Source.push_back(Input);
 			if (Source.empty()) return {.Error = ECookDependencyGraphError::SourceIdentity, .Package = Node.Package};
 			FXxHash128 Digest;
 			if (const auto Fingerprinted = FingerprintCookBuildDependencies(Source, Digest); !Fingerprinted)
@@ -176,15 +192,16 @@ namespace Durin
 			FBinaryWriter Writer;
 			Writer.WriteHash128(Digest);
 			Candidate.SourceIdentities.emplace(Node.Package, Writer.TakeBytes());
+			Candidate.Nodes.emplace(Node.Package, std::move(Node));
 		}
 		*this = std::move(Candidate);
 		return {};
 	}
 
 	auto FCookBuildDependencyGraph::Expand(const FPackagePath& Root,
-		std::vector<FCookBuildDependency>& OutRecords) const -> FCookDependencyGraphResult
+		FCookExpandedDependencies& Out) const -> FCookDependencyGraphResult
 	{
-		OutRecords.clear();
+		Out = {};
 		std::unordered_set<FPackagePath> Visited;
 		std::vector<FPackagePath> Pending{Root};
 		std::map<std::pair<ECookBuildDependencyKind, std::string>, FCookBuildDependency> Records;
@@ -206,6 +223,7 @@ namespace Durin
 			if (!Visited.insert(Path).second) continue;
 			const auto Found = Nodes.find(Path);
 			if (Found == Nodes.end()) return {.Error = ECookDependencyGraphError::MissingPackage, .Package = Root, .Dependency = Path};
+			Out.bComplete &= Found->second.bComplete;
 			for (const auto& Input : Found->second.Inputs)
 				if (const auto Added = Add(Input); !Added) return Added;
 			for (const auto& Dependency : Found->second.Packages)
@@ -217,17 +235,10 @@ namespace Durin
 				if (Dependency.bTransitive) Pending.push_back(Dependency.Package);
 			}
 		}
-		for (auto& [Key, Record] : Records) OutRecords.push_back(std::move(Record));
+		Out.Records.reserve(Records.size());
+		for (auto& [Key, Record] : Records) Out.Records.push_back(std::move(Record));
+		if (const auto Result = FingerprintCookBuildDependencies(Out.Records, Out.Fingerprint); !Result)
+			return {.Error = ECookDependencyGraphError::Codec, .Package = Root, .CodecCause = Result};
 		return {};
 	}
-	auto ExpandCookBuildDependencies(const FPackagePath& Root,
-		std::span<const FCookPackageBuildInputs> Graph,
-		std::vector<FCookBuildDependency>& OutRecords) -> FCookDependencyGraphResult
-	{
-		OutRecords.clear();
-		FCookBuildDependencyGraph Prepared;
-		if (const auto Initialized = Prepared.Initialize(Graph); !Initialized) return Initialized;
-		return Prepared.Expand(Root, OutRecords);
-	}
-
 }

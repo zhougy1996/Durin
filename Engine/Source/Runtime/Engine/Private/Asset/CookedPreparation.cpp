@@ -1,5 +1,5 @@
 #include "CookedPreparation.h"
-#include "AssetPackageTaggedCodec.h"
+#include "AssetPackageLinker.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "DObject/Class.h"
@@ -132,45 +132,30 @@ namespace Durin::AssetPrivate
 			return {EObjectCookError::InvalidInput, "Cook object graph changed during preparation or save."};
 		return {};
 	}
-}
 
-namespace Durin
-{
-	auto SerializeCookedPackageClosure(DPackage* Package, FByteBuffer& OutBytes,
-		FByteBuffer& OutBulkBytes, const FCookPackagePreparationOptions& Preparation,
-		FCookPackagePreparationReport* OutReport, const FAssetPackageSerializationOptions& Serialization)
-		-> FObjectCookResult
+	auto CaptureCookedLinker(DPackage* Package, ObjectPackage::FLinkerTables& Linker,
+		const FCookPackagePreparationOptions& Preparation, FCookPackagePreparationReport& Report,
+		const FAssetPackageSerializationOptions& Serialization) -> FObjectCookResult
 	{
-		FCookPackagePreparationReport LocalReport;
-		auto& Report = OutReport ? *OutReport : LocalReport;
 		Report = {};
-		AssetPrivate::FPackageCookPreparation Prepared;
+		FPackageCookPreparation Prepared;
 		if (auto Result = Prepared.Begin(Package, Preparation, Serialization, Report); !Result) return Result;
 		// Only the synchronous serialization boundary waits; Poll never waits for budget or tasks.
 		while (Prepared.Poll() == AssetPrivate::EPollStatus::Incomplete)
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
 		if (!Prepared.GetResult()) return Prepared.GetResult();
-		AssetPrivate::FAssetPackageEncodedClosure Closure;
-		const AssetPrivate::FAssetPackageCaptureOptions Capture{
+		const FAssetPackageCaptureOptions Capture{
 			.Serialization = Serialization,
 			.CookTarget = Prepared.GetArchiveTarget(),
 			.TargetPlatform = Prepared.GetTargetPlatform()};
-		if (auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, Capture); !Result)
-			return {EObjectCookError::Preparation, ObjectPackage::FormatPackageError(Result)};
-		if (auto Result = Prepared.Validate(Package); !Result) return Result;
-		OutBytes = std::move(Closure.PackageBytes);
-		OutBulkBytes = std::move(Closure.BulkBytes);
-		return {};
+		if (auto Result = CaptureLivePackageLinker(Package, Capture, Linker); !Result)
+			return {EObjectCookError::Preparation, ToError(Result.error()).ToString()};
+		return Prepared.Validate(Package);
 	}
+}
 
-	auto SerializeCookedPackageBytes(DPackage* Package, FByteBuffer& OutBytes,
-		const FCookPackagePreparationOptions& Preparation, FCookPackagePreparationReport* Report,
-		const FAssetPackageSerializationOptions& Serialization) -> FObjectCookResult
-	{
-		FByteBuffer Bulk;
-		return SerializeCookedPackageClosure(Package, OutBytes, Bulk, Preparation, Report, Serialization);
-	}
-
+namespace Durin
+{
 	auto FCookedPlatformData::StartDetachedWork(FCookDetachedWork Work) -> void
 	{
 		if (!WorkingSetBytes || PollWork) {

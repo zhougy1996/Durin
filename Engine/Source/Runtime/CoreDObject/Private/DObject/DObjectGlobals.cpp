@@ -878,6 +878,12 @@ namespace Durin
 			}), "Recursive construction while overwriting '{}'.", Params.Name.ToString());
 			Obj = GDObjectArray.FindObjectWithOuter(Params.Outer, Params.Name);
 		}
+		if (const auto* Package = Cast<DPackage>(Params.Outer); Package && Package->IsAssetPackage()
+			&& Params.Purpose != EObjectConstructionPurpose::Generated && !EnumHasAnyFlags(Params.Flags, EObjectFlags::Transient))
+		{
+			if (const auto* Map = Package->GetMapAsset(); Map && Map != Obj && Params.Class->IsChildOf(Map->GetMapAssetBaseClass()))
+				return nullptr;
+		}
 		if (Obj)
 		{
 			requiref(Obj->IsA(Params.Class), "Cannot replace an object of a different class at '{}'.", Obj->GetObjectPath());

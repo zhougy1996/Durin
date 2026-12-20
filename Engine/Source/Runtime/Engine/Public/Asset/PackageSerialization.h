@@ -15,22 +15,6 @@
 
 namespace Durin
 {
-	ENGINE_API auto CanonicalizeAssetPackageForCook(
-		FByteView Bytes,
-		FByteView BulkBytes,
-		const FPackagePath& PackagePath,
-		FByteBuffer& OutBytes,
-		FByteBuffer& OutBulkBytes
-	) -> std::expected<void, UnifiedError::FError>;
-	ENGINE_API auto CanonicalizeAssetPackageForCook(
-		FByteView Bytes,
-		FByteView BulkBytes,
-		const FPackagePath& SourcePackagePath,
-		const FPackagePath& OutputPackagePath,
-		FByteBuffer& OutBytes,
-		FByteBuffer& OutBulkBytes
-	) -> std::expected<void, UnifiedError::FError>;
-
 	// Encoding rules only. Cook preparation and scheduling belong to Asset/Cook.h.
 	struct FAssetPackageSerializationOptions
 	{

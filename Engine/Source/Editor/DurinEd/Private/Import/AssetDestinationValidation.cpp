@@ -1,4 +1,5 @@
 #include "Misc/MountPaths.h"
+#include "Misc/PackageFilePath.h"
 #include "Import/AssetDestinationValidation.h"
 
 #include "Asset/Asset.h"
@@ -38,6 +39,8 @@ namespace Durin
 		case EAssetDestinationError::None: return {};
 		case EAssetDestinationError::Path: return Result.PathCause ? ToString(*Result.PathCause) : "Invalid asset destination path.";
 		case EAssetDestinationError::Mount: return "Choose a destination inside a package-enabled mount.";
+		case EAssetDestinationError::FileConflict: return "Both .dasset and .dmap exist for the same package.";
+		case EAssetDestinationError::FileAccess: return "Cannot inspect the destination package files.";
 		case EAssetDestinationError::ReadOnly: return "Choose a destination inside a content-writable mount.";
 		case EAssetDestinationError::RegistryAsset: return "An asset already exists at this path. Choose another destination or delete the existing asset first.";
 		case EAssetDestinationError::UnsavedPackage: return "A newly created unsaved package already uses this path. Save or explicitly discard it before reusing the destination.";
@@ -76,7 +79,14 @@ namespace Durin
 
 		Result.bMountedDestination = true;
 		Result.bContentWritable = Result.Mount->bContentWritable;
-		Result.PhysicalPath = Resolved->PhysicalPath.generic_string() + ".dasset";
+		const auto File = PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, EPackageExtension::Asset);
+		if (!File)
+		{
+			Result.Error = File.error() == std::errc::file_exists
+				? EAssetDestinationError::FileConflict : EAssetDestinationError::FileAccess;
+			return Result;
+		}
+		Result.PhysicalPath = *File;
 		if (!Result.bContentWritable)
 		{
 			Result.Error = EAssetDestinationError::ReadOnly;

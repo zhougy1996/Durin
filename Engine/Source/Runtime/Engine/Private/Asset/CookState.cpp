@@ -14,6 +14,56 @@ namespace Durin
 			return !Writer.HasError();
 		}
 
+		auto ValidProjection(const FCookInputProjection& Input) -> bool
+		{
+			const auto& Source = Input.Source;
+			if (Source.Exports.size() > MaximumCookDependencyRecords || Source.References.size() > MaximumCookDependencyRecords
+				|| Source.HardPackages.size() > MaximumCookDependencyRecords || Source.BuildPackages.size() > MaximumCookDependencyRecords)
+				return false;
+			std::unordered_set<std::string_view> Paths;
+			for (const auto& Export : Source.Exports)
+				if (Export.Path.empty() || !Paths.insert(Export.Path).second) return false;
+			for (const auto& Edge : Source.References)
+				if (Edge.SourceObjectId == 0 || Edge.SourceObjectId > Source.Exports.size()
+					|| !Edge.TargetPath.IsValid() || Edge.Kind > EAssetReferenceKind::Redirect) return false;
+			for (const auto& Record : Input.Records)
+			{
+				if (Record.Kind == ECookBuildDependencyKind::ExternalFile)
+				{
+					if (Record.Value.empty() || std::ranges::contains(Record.Value, std::byte{})) return false;
+				}
+				else if ((Record.Kind != ECookBuildDependencyKind::DirectPackage
+					&& Record.Kind != ECookBuildDependencyKind::TransitivePackage) || !Record.Value.empty()) return false;
+			}
+			return true;
+		}
+
+		auto WriteSource(FBinaryWriter& Writer, const FCookSource& Source) -> void
+		{
+			Writer.WriteU32(static_cast<uint32>(Source.Exports.size()));
+			for (const auto& Export : Source.Exports)
+			{
+				Writer.WriteString(Export.Path);
+				Writer.WriteU8((Export.bTopLevel ? 1 : 0) | (Export.bIncluded ? 2 : 0));
+			}
+			for (const auto* Packages : {&Source.HardPackages, &Source.BuildPackages})
+			{
+				Writer.WriteU32(static_cast<uint32>(Packages->size()));
+				for (const auto& Path : *Packages) Writer.WriteString(Path.GetView());
+			}
+			Writer.WriteU32(static_cast<uint32>(Source.References.size()));
+			for (const auto& Edge : Source.References)
+			{
+				Writer.WriteU32(Edge.SourceObjectId);
+				Writer.WriteU8(static_cast<uint8>(Edge.Kind));
+				Writer.WriteU8(Edge.bEditorOnly);
+				Writer.WriteString(Edge.TargetPath.ToString());
+				Writer.WriteString(Edge.ExpectedClass);
+				Writer.WriteString(Edge.FieldName);
+				Writer.WriteString(Edge.DisplayRoute);
+			}
+		}
+
 		class FStateReader
 		{
 		public:
@@ -37,6 +87,40 @@ namespace Durin
 				if (!Reader.ReadRegion(Encoded, Size, 4096)) return false;
 				OutValue.assign(reinterpret_cast<const char*>(Encoded.data()), Encoded.size());
 				return OutValue.find('\0') == std::string::npos;
+			}
+
+			auto ReadSource(FCookSource& Source) -> bool
+			{
+				uint32 Count;
+				uint8 Flags;
+				if (!Read(Count) || Count > MaximumCookDependencyRecords) return false;
+				for (uint32 Index = 0; Index < Count; ++Index)
+				{
+					auto& Export = Source.Exports.emplace_back();
+					if (!Reader.ReadString(Export.Path) || !Read(Flags) || Flags > 3) return false;
+					Export.bTopLevel = (Flags & 1) != 0;
+					Export.bIncluded = (Flags & 2) != 0;
+				}
+				std::string Path;
+				for (auto* Packages : {&Source.HardPackages, &Source.BuildPackages})
+				{
+					if (!Read(Count) || Count > MaximumCookDependencyRecords) return false;
+					for (uint32 Index = 0; Index < Count; ++Index)
+						if (!Reader.ReadString(Path) || !FPackagePath::TryCreateSerializedReference(Path, Packages->emplace_back())) return false;
+				}
+				if (!Read(Count) || Count > MaximumCookDependencyRecords) return false;
+				for (uint32 Index = 0; Index < Count; ++Index)
+				{
+					auto& Edge = Source.References.emplace_back();
+					uint8 Kind;
+					if (!Read(Edge.SourceObjectId) || !Read(Kind) || !Read(Flags) || Flags > 1
+						|| !Reader.ReadString(Path) || !FSoftObjectPath::TryCreateSerializedReference(Path, Edge.TargetPath)
+						|| !Reader.ReadString(Edge.ExpectedClass) || !Reader.ReadString(Edge.FieldName)
+						|| !Reader.ReadString(Edge.DisplayRoute)) return false;
+					Edge.Kind = static_cast<EAssetReferenceKind>(Kind);
+					Edge.bEditorOnly = Flags != 0;
+				}
+				return true;
 			}
 
 			auto ReadDependencies(std::vector<FCookBuildDependency>& Out) -> FCookStateResult
@@ -79,7 +163,7 @@ namespace Durin
 		return {};
 	}
 
-	auto EncodeCookState(const FCookState& State, FByteBuffer& OutBytes) -> FCookStateResult
+	auto EncodeCookState(const FCookState& State, FXxHash128 ManifestDigest, FByteBuffer& OutBytes) -> FCookStateResult
 	{
 		OutBytes.clear();
 		if ((State.TargetPlatform != ECookTargetPlatform::Win64
@@ -103,19 +187,14 @@ namespace Durin
 		Writer.WriteU32(static_cast<uint32>(State.TargetProfile));
 		Writer.WriteU32(static_cast<uint32>(Entries.size()));
 		Writer.WriteU32(0);
+		Writer.WriteHash128(ManifestDigest);
 		for (const FCookStateEntry* Entry : Entries)
 		{
 			if (!AppendString(Writer, Entry->VirtualPackagePath)
-				|| !AppendString(Writer, Entry->Serializer)
-				|| !AppendString(Writer, Entry->BuildProvenance))
+				|| !AppendString(Writer, Entry->Serializer))
 				return {.Error = ECookStateError::String, .VirtualPath = Entry->VirtualPackagePath, .Maximum = 4096};
 			Writer.WriteHash128(Entry->InputFingerprint);
-			Writer.WriteHash128(Entry->PackageDigest);
-			Writer.WriteHash128(Entry->SegmentDigest);
-			Writer.WriteU64(Entry->PackageSize);
-			Writer.WriteU64(Entry->SegmentSize);
 			Writer.WriteU32(Entry->SerializerVersion);
-			Writer.WriteU8(Entry->SegmentFlags);
 			if (Entry->MaterialShaderHashes.size() > 65536
 				|| !std::ranges::is_sorted(Entry->MaterialShaderHashes, std::less<FXxHash128>{})
 				|| std::ranges::adjacent_find(Entry->MaterialShaderHashes) != Entry->MaterialShaderHashes.end()
@@ -138,43 +217,42 @@ namespace Durin
 		for (size_t Index = 0; Index < Inputs.size(); ++Index)
 		{
 			const auto& Input = *Inputs[Index];
-			for (const auto& Record : Input.Records)
-				if (Record.Kind == ECookBuildDependencyKind::SourcePackage
-					? Record.Value.size() != 1 || std::to_integer<uint8>(Record.Value.front()) > 1
-					: Record.Kind == ECookBuildDependencyKind::OwnedBulk)
-					return {.Error = ECookStateError::Entry, .VirtualPath = Input.VirtualPackagePath};
+			if (!ValidProjection(Input)) return {.Error = ECookStateError::Entry, .VirtualPath = Input.VirtualPackagePath};
 			FPackagePath Path;
 			if (!FPackagePath::TryCreate(Input.VirtualPackagePath, Path)
 				|| (Index && Inputs[Index - 1]->VirtualPackagePath == Input.VirtualPackagePath))
 				return {.Error = ECookStateError::Entry, .VirtualPath = Input.VirtualPackagePath};
 			if (!AppendString(Writer, Input.VirtualPackagePath)) return {.Error = ECookStateError::String, .VirtualPath = Input.VirtualPackagePath};
-			Writer.WriteHash128(Input.SourceFingerprint);
-			Writer.WriteHash128(Input.BulkFingerprint);
-			Writer.WriteHash128(Input.SchemaFingerprint);
-			Writer.WriteU8(Input.bCanReuseWithoutLoading ? 1 : 0);
+			Writer.WriteHash128(Input.Digest.Source);
+			Writer.WriteHash128(Input.Digest.Bulk);
+			Writer.WriteHash128(Input.Digest.Schema);
+			WriteSource(Writer, Input.Source);
 			FByteBuffer Records;
 			if (auto Encoded = EncodeCookBuildDependencies(Input.Records, Records); !Encoded)
 				return {.Error = ECookStateError::Dependency, .VirtualPath = Input.VirtualPackagePath, .DependencyCause = Encoded};
 			Writer.WriteU32(static_cast<uint32>(Records.size()));
 			Writer.WriteBytes(Records);
 		}
+		Writer.WriteHash128(FXxHash128::HashBuffer(Writer.GetBytes()));
 		if (Writer.HasError())
 			return {.Error = ECookStateError::ByteLimit, .Maximum = MaximumCookStateBytes};
 		OutBytes = Writer.TakeBytes();
 		return {};
 	}
 
-	auto DecodeCookState(FByteView Bytes, FCookState& OutState) -> FCookStateResult
+	auto DecodeCookState(FByteView Bytes, FXxHash128 ManifestDigest, FCookState& OutState) -> FCookStateResult
 	{
 		OutState = {};
 		if (Bytes.size() > MaximumCookStateBytes)
 			return {.Error = ECookStateError::ByteLimit, .Actual = Bytes.size(), .Maximum = MaximumCookStateBytes};
 		FStateReader Reader(Bytes);
+		FXxHash128 RecordedDigest;
 		uint32 Magic = 0, Version = 0, Platform = 0, Profile = 0, Count = 0, Reserved = 0;
 		if (!Reader.Read(Magic) || !Reader.Read(Version) || !Reader.Read(Platform)
 			|| !Reader.Read(Profile) || !Reader.Read(Count) || !Reader.Read(Reserved)
 			|| Magic != CookStateMagic || Version != CookStateVersion || Reserved != 0
-			|| Count > MaximumCookStateEntries || Count > Reader.GetRemainingBytes() / 85
+			|| !Reader.Read(RecordedDigest.HashLow) || !Reader.Read(RecordedDigest.HashHigh) || RecordedDigest != ManifestDigest
+			|| Count > MaximumCookStateEntries || Count > Reader.GetRemainingBytes() / 42
 			|| (Platform != static_cast<uint32>(ECookTargetPlatform::Win64)
 				&& Platform != static_cast<uint32>(ECookTargetPlatform::MacOS))
 			|| (Profile != static_cast<uint32>(ECookTargetProfile::Game)
@@ -190,16 +268,9 @@ namespace Durin
 			FCookStateEntry Entry;
 			if (!Reader.ReadString(Entry.VirtualPackagePath)
 				|| !Reader.ReadString(Entry.Serializer)
-				|| !Reader.ReadString(Entry.BuildProvenance)
 				|| !Reader.Read(Entry.InputFingerprint.HashLow)
 				|| !Reader.Read(Entry.InputFingerprint.HashHigh)
-				|| !Reader.Read(Entry.PackageDigest.HashLow)
-				|| !Reader.Read(Entry.PackageDigest.HashHigh)
-				|| !Reader.Read(Entry.SegmentDigest.HashLow)
-				|| !Reader.Read(Entry.SegmentDigest.HashHigh)
-				|| !Reader.Read(Entry.PackageSize) || !Reader.Read(Entry.SegmentSize)
-				|| !Reader.Read(Entry.SerializerVersion)
-				|| !Reader.Read(Entry.SegmentFlags))
+				|| !Reader.Read(Entry.SerializerVersion))
 				return {.Error = ECookStateError::Entry, .VirtualPath = Entry.VirtualPackagePath, .EntryIndex = Index, .RemainingBytes = Reader.GetRemainingBytes()};
 			uint32 CodeCount{};
 			if (!Reader.Read(CodeCount) || CodeCount > 65536 || CodeCount > Reader.GetRemainingBytes() / 16)
@@ -218,8 +289,7 @@ namespace Durin
 				Dependencies.EntryIndex = Index;
 				return Dependencies;
 			}
-			if ((Index && !(Candidate.Entries.back().VirtualPackagePath < Entry.VirtualPackagePath)) || Entry.PackageSize == 0
-				|| (Entry.SegmentFlags & ~(CookStateSegmentRawFieldProjection | CookStateSegmentOpaque)) != 0)
+			if (Index && !(Candidate.Entries.back().VirtualPackagePath < Entry.VirtualPackagePath))
 				return {.Error = ECookStateError::Entry, .VirtualPath = Entry.VirtualPackagePath, .EntryIndex = Index, .RemainingBytes = Reader.GetRemainingBytes()};
 			Candidate.Entries.push_back(std::move(Entry));
 		}
@@ -230,26 +300,23 @@ namespace Durin
 		for (uint32 Index = 0; Index < InputCount; ++Index)
 		{
 			FCookInputProjection Input;
-			uint8 Reusable = 0;
 			if (!Reader.ReadString(Input.VirtualPackagePath)
-				|| !Reader.Read(Input.SourceFingerprint.HashLow) || !Reader.Read(Input.SourceFingerprint.HashHigh)
-				|| !Reader.Read(Input.BulkFingerprint.HashLow) || !Reader.Read(Input.BulkFingerprint.HashHigh)
-				|| !Reader.Read(Input.SchemaFingerprint.HashLow) || !Reader.Read(Input.SchemaFingerprint.HashHigh)
-				|| !Reader.Read(Reusable) || Reusable > 1)
+				|| !Reader.Read(Input.Digest.Source.HashLow) || !Reader.Read(Input.Digest.Source.HashHigh)
+				|| !Reader.Read(Input.Digest.Bulk.HashLow) || !Reader.Read(Input.Digest.Bulk.HashHigh)
+				|| !Reader.Read(Input.Digest.Schema.HashLow) || !Reader.Read(Input.Digest.Schema.HashHigh)
+				|| !Reader.ReadSource(Input.Source))
 				return {.Error = ECookStateError::Entry, .EntryIndex = Index};
 			FPackagePath Path;
 			if (!FPackagePath::TryCreate(Input.VirtualPackagePath, Path)
 				|| (Index && !(Candidate.Inputs.back().VirtualPackagePath < Input.VirtualPackagePath)))
 				return {.Error = ECookStateError::Entry, .VirtualPath = Input.VirtualPackagePath, .EntryIndex = Index};
-			Input.bCanReuseWithoutLoading = Reusable != 0;
 			if (auto Decoded = Reader.ReadDependencies(Input.Records); !Decoded) return Decoded;
-			for (const auto& Record : Input.Records)
-				if (Record.Kind == ECookBuildDependencyKind::SourcePackage
-					? Record.Value.size() != 1 || std::to_integer<uint8>(Record.Value.front()) > 1
-					: Record.Kind == ECookBuildDependencyKind::OwnedBulk)
-					return {.Error = ECookStateError::Entry, .VirtualPath = Input.VirtualPackagePath};
+			if (!ValidProjection(Input)) return {.Error = ECookStateError::Entry, .VirtualPath = Input.VirtualPackagePath};
 			Candidate.Inputs.push_back(std::move(Input));
 		}
+		FXxHash128 Checksum;
+		if (!Reader.Read(Checksum.HashLow) || !Reader.Read(Checksum.HashHigh)
+			|| Checksum != FXxHash128::HashBuffer(Bytes.first(Bytes.size() - 16))) return {.Error = ECookStateError::Header};
 		if (!Reader.IsAtEnd()) return {.Error = ECookStateError::TrailingBytes, .RemainingBytes = Reader.GetRemainingBytes()};
 		OutState = std::move(Candidate);
 		return {};

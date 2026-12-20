@@ -3,6 +3,7 @@
 #include "Asset/LoadErrors.h"
 #include "AssetPackageLinker.h"
 #include "AssetPackageLinkerSchema.h"
+#include "Engine/World.h"
 #include "DObject/OverridableManager.h"
 #include "AssetLiveLoadGuard.h"
 #include "AssetObjectLoadTiming.h"
@@ -308,7 +309,7 @@ namespace Durin::AssetPrivate
 			FScopedObjectLoadPhase Phase(Application.Linker.Metadata.PackagePath, EObjectLoadPhase::ValidateSchema);
 			auto& Linker = Application.Linker;
 			std::string VersionError;
-			if (!FCustomVersionRegistry::Validate(Linker.CustomVersions, VersionError))
+			if (!FCustomVersionRegistry::Validate(Linker.Metadata.CustomVersions, VersionError))
 			{
 				return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::UnsupportedVersion, VersionError});
 			}
@@ -341,13 +342,14 @@ namespace Durin::AssetPrivate
 			for (const auto& Definition : FCustomVersionRegistry::GetAll())
 			{
 				if (Definition.RequiredByClasses.empty()
-					|| std::ranges::contains(Linker.CustomVersions, Definition.Guid, &FCustomVersion::Guid)) continue;
+					|| std::ranges::contains(Linker.Metadata.CustomVersions, Definition.Guid, &FCustomVersion::Guid)) continue;
 				for (const auto& Name : Definition.RequiredByClasses)
 					if (auto* RequiredClass = FindClassByQualifiedName(FName(Name)))
 						MissingVersions.emplace_back(RequiredClass, Definition);
 			}
 			uint64 DiscardedFields = 0;
 			auto& LiveDependencies = Application.LiveDependencies;
+			bool bHasWorld = false;
 			for (FExportView& Object : Exports)
 			{
 				DClass* Class = Object.Class = FindClassByQualifiedName(FName(Object.Export->ClassName));
@@ -355,6 +357,8 @@ namespace Durin::AssetPrivate
 				{
 					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnknownClass, std::format("Serialized class '{}' is unavailable. Enable its required plugin and restart, or restore its native provider, before editing or saving this package.", Object.Export->ClassName)}, Object.Path);
 				}
+				if (!Object.OuterId && Class->IsChildOf(DWorld::StaticClass()) && std::exchange(bHasWorld, true))
+					return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Multiple top-level Worlds."}, Object.Path);
 				if (Class->HasAnyClassFlags(EClassFlags::Abstract))
 					return Load.Fail(UnifiedError::FError{AssetLoadErrors::InvalidPackageType,
 						std::format("Cannot load export of abstract class '{}'. The package must store a concrete export class.",
@@ -397,6 +401,8 @@ namespace Durin::AssetPrivate
 					}
 				}
 			}
+			if (bHasWorld != EnumHasAnyFlags(Linker.Metadata.Summary.PackageFlags, EPackageFlags::ContainsMap))
+				return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "World exports disagree with ContainsMap."});
 			std::ranges::sort(LiveDependencies);
 			LiveDependencies.erase(std::ranges::unique(LiveDependencies).begin(), LiveDependencies.end());
 			if (Exports.empty())
@@ -523,7 +529,7 @@ namespace Durin::AssetPrivate
 				{
 				FScopedObjectLoadPhase VersionsTiming(PackagePath, EObjectLoadPhase::RestoreCustomVersions, Objects.size());
 				std::vector<std::pair<FGuid, int32>> LoadedCustomVersions;
-				for (const ObjectPackage::FCustomVersion& Version : Linker.CustomVersions)
+				for (const ObjectPackage::FCustomVersion& Version : Linker.Metadata.CustomVersions)
 				{
 					LoadedCustomVersions.emplace_back(Version.Guid, Version.Version);
 				}
@@ -875,7 +881,7 @@ namespace Durin::AssetPrivate
 				PreloadLinkerExports(Application);
 				if (Application.Load.IsError())
 					return {.Status = bCancelled ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
-				Application.Package->RecordDiskExports({Application.Objects.begin(), Application.Objects.end()}, Sources[Index].Storage.GetMainDigest());
+				Application.Package->RecordDiskExports({Application.Objects.begin(), Application.Objects.end()}, Sources[Index].Storage.GetMainDigest(), Application.Linker.Metadata.Summary.PackageFlags);
 				Application.Package->ClearDirty();
 				Application.Package->SetCanonicalResaveRecommended(Application.Package->IsCanonicalResaveRecommended()
 					|| Application.Compatibility.CanonicalizedIdentityCount != 0
@@ -1098,12 +1104,13 @@ namespace Durin::AssetPrivate
 #if DURIN_WITH_EDITORONLY_DATA
 			Thumbnails = std::move(Application.Linker.Thumbnails),
 #endif
-			Objects = std::move(RestoredObjects), Package, PackagePath, DiskExports = std::move(DiskExports), MainDigest = Options.MainDigest, bRestoring = bool(Options.ExistingPackage)]() mutable {
+			Objects = std::move(RestoredObjects), Package, PackagePath, DiskExports = std::move(DiskExports), MainDigest = Options.MainDigest,
+			DiskFlags = Application.Linker.Metadata.Summary.PackageFlags, bRestoring = bool(Options.ExistingPackage)]() mutable {
 #if DURIN_WITH_EDITORONLY_DATA
 			if (!bRestoring)
 				Package->SetThumbnailMap(Thumbnails.empty() ? nullptr : std::make_unique<FThumbnailMap>(std::move(Thumbnails)));
 #endif
-			Package->RecordDiskExports(std::move(DiskExports), MainDigest);
+			Package->RecordDiskExports(std::move(DiskExports), MainDigest, DiskFlags);
 			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::PostLoad, Objects.size());
 			if (!bRestoring) Package->ClearDirty();
 			for (size_t Reverse = Objects.size(); Reverse > 0; --Reverse)

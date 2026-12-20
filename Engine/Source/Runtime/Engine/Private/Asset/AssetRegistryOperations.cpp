@@ -1,4 +1,5 @@
 #include "Asset/RegistryOperations.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetRegistry/Scan.h"
@@ -89,15 +90,6 @@ namespace Durin
 
 	namespace
 	{
-		auto ResolveAuthoredPackagePath(const FPackagePath& Path) -> std::string
-		{
-			const auto Resolved = FMountPaths::ResolveAssetPath(
-				Path.GetView(), EMountPathExistence::AllowMissing);
-			return Resolved
-				? Resolved->PhysicalPath.generic_string() + ".dasset"
-				: std::string{};
-		}
-
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>
 		{
 			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
@@ -115,14 +107,22 @@ namespace Durin
 		{
 			if (!Path.IsValid() || !Seen.insert(Path).second)
 				return Error(Durin::AssetLoadErrors::InvalidPath, "Projection reconcile contains an invalid or duplicate path.");
-			const std::string PhysicalPath = ResolveAuthoredPackagePath(Path);
-			if (PhysicalPath.empty())
-				return Error(AssetLoadErrors::InvalidPath, "Could not resolve authored package " + Path.ToString());
+			const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetView(), EMountPathExistence::AllowMissing);
+			if (!Resolved) return Error(AssetLoadErrors::InvalidPath, ToString(Resolved.error()));
+			const auto File = PackageFiles::FindExisting(Resolved->PhysicalPath);
+			Delta.ReferenceInvalidations.push_back(Path);
+			if (!File)
+			{
+				if (File.error() != std::errc::no_such_file_or_directory)
+					return Error(AssetLoadErrors::InvalidPath, Path.ToString() + ": " + File.error().message());
+				if (Current.Assets.contains(Path)) Delta.Removes.push_back(Path);
+				continue;
+			}
+			const auto PhysicalPath = File->generic_string();
 			FFilePublicationStamp Stamp;
 			std::optional<FFileSystemError> InspectionError;
 			if (!FFilePublicationStamp::Inspect(PhysicalPath, Stamp, &InspectionError))
 				return std::unexpected(ToError(*InspectionError));
-			Delta.ReferenceInvalidations.push_back(Path);
 			if (!Stamp.Exists)
 			{
 				if (Current.Assets.contains(Path)) Delta.Removes.push_back(Path);
@@ -136,6 +136,7 @@ namespace Durin
 				.PackagePath = Path,
 				.PhysicalPath = PhysicalPath,
 				.TopLevelAssets = Header.TopLevelAssets,
+				.PackageFlags = Header.PackageFlags,
 				.FormatVersion = Header.FormatVersion,
 				.Dependencies = Header.Dependencies,
 				.SoftDependencies = Header.SoftDependencies,
@@ -144,6 +145,7 @@ namespace Durin
 				.ObjectCount = Header.ObjectCount,
 				.BulkSegmentExtent = Header.BulkSegmentExtent,
 				.BulkSegmentDigest = Header.BulkSegmentDigest,
+				.SourceMetadata = Header.SourceMetadata,
 				.FileSize = Stamp.Size,
 				.LastWriteTime = Stamp.Time,
 				.LastWriteTimeTicks = FileTime::ToStableTicks(Stamp.Time)};

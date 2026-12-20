@@ -1,4 +1,5 @@
 #include "AssetTools/ContentMutation.h"
+#include "Misc/PackageFilePath.h"
 #include "ContentBrowserAssetDataSource.h"
 #include "Data/ContentBrowserNativeUpdates.h"
 #include "Data/ContentBrowserNativeDescription.h"
@@ -24,7 +25,7 @@ namespace Durin
 			if (!Disk) return true;
 			std::filesystem::path Relative;
 			return FPaths::TryMakeLexicalRelativePath(Disk->PhysicalPath,
-				Resolved->PhysicalPath.generic_string() + ".dasset", Relative) && Relative.empty();
+				PackageFiles::Destination(Resolved->PhysicalPath, PackageExtension(Disk->PackageFlags)).generic_string(), Relative) && Relative.empty();
 		};
 		auto ChangePath = [&](const std::string& Path, bool Added) {
 			if (Path.empty()) return;

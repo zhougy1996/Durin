@@ -16,6 +16,8 @@
 #include "Asset/PackageBulkData.h"
 #include "Asset/PackageResource.h"
 
+namespace Durin { struct FCookSource; }
+
 namespace Durin::ObjectPackage
 {
 	class FLinkerTables;
@@ -46,6 +48,7 @@ namespace Durin::AssetPrivate
 		std::function<std::expected<void, Durin::UnifiedError::FError>(const FPackageBulkSegmentSummary&,
 			std::span<const FPackageBulkDataEntry>, FPackageResourceHandle&)> BindBulkResource;
 		std::optional<FXxHash128> MainDigest;
+		std::string_view PhysicalPath;
 
 		auto GetMainDigest() const -> FXxHash128
 		{
@@ -64,7 +67,10 @@ namespace Durin::AssetPrivate
 
 	namespace TaggedPackage
 	{
-		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out)
+		auto ReadCookSource(const FAssetPackageReadContext& Context, FCookSource& Out)
+			-> std::expected<void, UnifiedError::FError>;
+		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
+			ObjectPackage::EExternalBulkPolicy Policy = ObjectPackage::EExternalBulkPolicy::Load)
 			-> std::expected<void, UnifiedError::FError>;
 		auto BulkPayloadId(FXxHash128 Hash) -> FGuid;
 		auto CollectBulkEntries(const ObjectPackage::FLinkerTables& Linker) -> std::vector<FPackageBulkDataEntry>;

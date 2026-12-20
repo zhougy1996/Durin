@@ -96,7 +96,7 @@ namespace Durin
 		}
 	}
 
-	auto DPackage::InitializeAssetPackage(const FPackagePath& InPath) -> void
+	auto DPackage::InitializeAssetPackage(const FPackagePath& InPath, EPackageFlags Flags) -> void
 	{
 		check(GetOuter() == nullptr);
 		check(PackageFlags == EPackageFlags::None);
@@ -106,7 +106,8 @@ namespace Durin
 		NamePrivate = PublicName;
 		PackagePath = InPath;
 		RegisteredPath = InPath.ToString();
-		PackageFlags = EPackageFlags::Asset;
+		require(Flags == EPackageFlags::None || Flags == EPackageFlags::CookGenerated);
+		PackageFlags = EPackageFlags::Asset | Flags;
 		RegisterPackage(this, RegisteredPath);
 		if (IsAssetPackage()) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
@@ -220,11 +221,12 @@ namespace Durin
 		if (IsAssetPackage()) PackageFlags |= EPackageFlags::NewlyCreated;
 	}
 
-	auto DPackage::RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest) -> void
+	auto DPackage::RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void
 	{
 		std::ranges::sort(Exports);
 		DiskExports = std::move(Exports);
 		DiskImageDigest = MainDigest;
+		PackageFlags = (PackageFlags & ~EPackageFlags::CookGenerated) | (DiskFlags & EPackageFlags::CookGenerated);
 		bFullyLoaded = std::ranges::all_of(DiskExports, [](const FObjectKey& Key) {
 			return Key.ResolveObjectPtr() != nullptr;
 		});
@@ -276,6 +278,7 @@ namespace Durin
 			|| InAsset->IsTemplateObject()
 			|| EnumHasAnyFlags(InAsset->GetObjectFlags(), EObjectFlags::Transient)) return false;
 		if (std::ranges::contains(TopLevelAssets, InAsset)) return true;
+		if (InAsset->IsMapAsset() && ContainsMap()) return false;
 		if (InAsset->GetFName().IsNone() || !GDObjectArray.IsObjectNameAvailable(this, InAsset->GetFName(), InAsset)) return false;
 		TopLevelAssets.push_back(InAsset);
 		std::ranges::sort(TopLevelAssets, [](const DObject* Left, const DObject* Right) {
@@ -316,16 +319,16 @@ namespace Durin
 		return GetTransientPackage();
 	}
 
-	auto CreatePackage(const FPackagePath& Path) -> DPackage*
+	auto CreatePackage(const FPackagePath& Path, EPackageFlags Flags) -> DPackage*
 	{
-		if (!Path.IsValid()) return nullptr;
+		if (!Path.IsValid() || (Flags != EPackageFlags::None && Flags != EPackageFlags::CookGenerated)) return nullptr;
 		if (auto* Existing = FindPackage(Path.GetView()))
-			return Existing->IsAssetPackage() && !Existing->IsGarbage() ? Existing : nullptr;
+			return Flags == EPackageFlags::None && Existing->IsAssetPackage() && !Existing->IsGarbage() ? Existing : nullptr;
 		if (!IsRootNameAvailable(FName(Path.GetView()))) return nullptr;
 
 		DPackage* Package = NewObject<DPackage>(
 			nullptr, FName(Path.GetView()));
-		Package->InitializeAssetPackage(Path);
+		Package->InitializeAssetPackage(Path, Flags);
 		return Package;
 	}
 

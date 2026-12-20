@@ -190,7 +190,7 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	MeshActor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
 
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
-	const auto Header = Durin::ReadValidatedAssetPackageHeader((Root / "Reconstruction.dasset").generic_string(), LevelPath);
+	const auto Header = Durin::ReadValidatedAssetPackageHeader((Root / "Reconstruction.dmap").generic_string(), LevelPath);
 	ASSERT_TRUE(Header);
 	ASSERT_EQ(Header->Dependencies.size(), 1u);
 	EXPECT_EQ(Header->Dependencies.front(), MeshPath);

@@ -17,10 +17,4 @@ namespace Durin
 	auto FCookedPlatformData::GetArchiveTarget() const -> FArchiveTarget
 	{ return {std::string(GetTargetPlatformName(GetTargetPlatform())), std::string(GetTargetProfileName(GetTargetProfile()))}; }
 	auto FCookedPlatformData::GetTargetProfile() const -> ECookTargetProfile { return Options.TargetProfile; }
-	auto FCookedPlatformData::ReadDeclaredInput(ECookBuildDependencyKind Kind, std::string_view Name, FByteBuffer& Out) const -> FCookInputResult
-	{
-		Out.clear();
-		return Options.ReadCookInput ? Options.ReadCookInput(Kind, Name, Out)
-			: FCookInputFailure{.Error = ECookInputError::NoReader, .Kind = Kind, .Name = std::string(Name)}.ToInputResult();
-	}
 }

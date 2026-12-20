@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 #include "AssetForge/Builtins/SceneImportData.h"
@@ -196,7 +197,7 @@ namespace Durin::AssetForge::Builtins
 			{
 				auto Resolved = FMountPaths::ResolveAssetPath(Package->GetPackagePath(), EMountPathExistence::AllowMissing);
 				if (!Resolved) return std::unexpected(std::string("Cannot resolve StaticMesh package mount."));
-				PackagePath = Resolved->PhysicalPath; PackagePath += ".dasset";
+				PackagePath = PackageFiles::Destination(Resolved->PhysicalPath);
 			}
 			std::filesystem::path PhysicalPath;
 			if (SelectedPhysicalPath) PhysicalPath = *SelectedPhysicalPath;

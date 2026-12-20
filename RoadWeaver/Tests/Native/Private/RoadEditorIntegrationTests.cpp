@@ -198,7 +198,7 @@ namespace
 	TEST_F(RoadPartitionPIE, UnsavedRoadEditAppearsInStreamedCell)
 	{
 		FSoftObjectPath Path;
-		ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.NewLevel", Path));
+		ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.L_RoadNet", Path));
 		std::optional<UnifiedError::FError> LoadError;
 		auto* World = LoadObject<DWorld>(Path, nullptr, &LoadError);
 		ASSERT_NE(World, nullptr) << (LoadError ? LoadError->ToString() : "");
@@ -210,7 +210,7 @@ namespace
 		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 		auto* Road = Cast<ARoadNetActor>(Level->FindActorByName("RoadNetPreview"));
 		ASSERT_TRUE(Road && Road->GetRoadNet());
-		const auto MapFile = Content / "Levels/L_RoadNet.dasset";
+		const auto MapFile = Content / "Levels/L_RoadNet.dmap";
 		const auto Saved = FFileHelper::LoadFileToArray(MapFile);
 		ASSERT_TRUE(Saved);
 		auto* Net = Road->GetRoadNet();

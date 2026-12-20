@@ -4,9 +4,9 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
-Durin object assets are stored as versioned `.dasset` packages. A package is a
+Durin object assets are stored as versioned DAST packages. A package is a
 residency and persistence container with zero or more independently addressable
 top-level assets. Every direct persistent export is a top-level asset; its
 descendants use the ordinary Outer hierarchy. Outer defines structural
@@ -19,17 +19,19 @@ configuration before `InitializeDObjectClasses()` registers reflected types and 
 The singleton starts with requests closed; its construction does not initialize
 the runtime. First initialization installs configuration without accessing
 reflected classes or loading default assets. In the Cooked domain it first
-publishes the catalog and references from the registry index bound by the v2
-Cook manifest. Startup checks the index before publishing. A missing or modified
+publishes the catalog and references from the registry index bound by the v3
+Cook manifest. Startup verifies the index and records each package's digest
+and extension. Cook publication and Game Export check for conflicting main
+files. Cooked startup and loading use the registered path and ignore unlisted
+alternate files. Authored discovery continues to check both extensions. A missing or modified
 package is reported on disk load, and a resident lookup reuses the loaded object.
-Legacy v1 manifests discover the same catalog from their listed DAST headers.
+Missing manifests, changes since configuration, and missing or corrupt indexes fail startup.
 Default material and game preload services remain later Engine responsibilities.
 
 Startup CDOs may synchronously load static assets in the selected domain.
 Asset lookup requires a published catalog. Authored catalog discovery remains
 in project initialization; cooked manifest admission happens during bootstrap
-so early CDO loads have the final cooked identities. Loose cooked fixtures with
-no manifest retain their explicit catalog setup. Default-asset preload remains
+so early CDO loads have the final cooked identities. Cooked fixtures use the same manifest and index contract. Default-asset preload remains
 later Engine work.
 Canonical intrinsic and generated type identities are published before default
 construction. Constructors must not depend on a World, initialized rendering,
@@ -74,7 +76,7 @@ removal; selection and confirmation belong to `ObjectTools.h` and
 Ownership is deliberately one-way:
 
 - `CoreDObject` owns format-neutral linker tables, canonical tagged values,
-  DAST v16 reads and writes, generic live graph capture, package persistence,
+  DAST v18 reads and writes, generic live graph capture, package persistence,
   and bounded validation. See [Package Persistence](../../ObjectSystem/PackagePersistence.md).
 - `AssetRegistry` owns canonical mounted-file discovery, bounded front-matter
   reads, and immutable package metadata/dependency snapshots.
@@ -148,8 +150,21 @@ nothing; callbacks read the committed table. Derived caches invalidate explicitl
 and native browser providers invalidate discovery/filter caches. There is no
 mount-registry revision API; tests observe committed events and table contents.
 
-The physical package filename is the resolved virtual package path plus
-`.dasset`. A nonempty external BulkData closure uses the stable sibling
+Keep `FPackagePath` extension-free. Use `PackageFiles` to resolve the mounted
+stem against both `.dasset` and `.dmap`. Two main files at one stem conflict
+even if a cached record names one of them. Fail the operation and resolve the
+conflict before retrying. `PackageFiles::FindExisting` reports missing files,
+conflicts and I/O errors separately. Use `Destination` for pure path construction.
+Use `ExistingOrDestination` for previews and creation checks that supply an
+explicit extension when both files are absent.
+
+A package admits at most one top-level World and may contain other assets.
+`PackageExtension` selects `.dmap` for `ContainsMap` without `CookGenerated`,
+including streaming maps. All other packages use `.dasset`. A mismatched
+filename fails validation. Content Browser uses the whole live package for
+unsaved rows and the selected export for transfer to a fresh package.
+When a World moves, the save transaction retires the previous main file only
+if its digest matches the owned image. External BulkData uses the stable sibling
 `.dbulk`. The file does not select an asset: top-level names are serialized
 explicitly, and inner objects append a colon plus their relative Outer chain,
 for example `/Game/Objects/Test.Mesh:Root.Component`.
@@ -340,7 +355,7 @@ CoreDObject checks the DAST tag and `DastFormatVersion` before reading the
 remaining summary. File fingerprints verify the header without decoding
 objects. Schema inspection reads the main image once through its byte source.
 Ordinary saves, Cook, reference rewriting and relocation emit the same format.
-Values starts with the custom version count and records. Each export then
+Values starts with the first export. Each export
 records its index, baseline, property count and property tags.
 
 Each property at any level writes the declaring owner and field as nonzero
@@ -362,20 +377,23 @@ matching live layout.
 
 ### File Summary And Tables
 
-The 108-byte little-endian `FPackageFileSummary` begins with eleven uint32
-fields in order. These hold the DAST tag, version 16, main file size, offsets
+The 128-byte little-endian `FPackageFileSummary` begins with twelve uint32
+fields in order. These hold the DAST tag, version 18, main file size, offsets
 of Registry, Imports, Exports, Values, thumbnail table and thumbnail images,
-external bulk size and export count. Names starts at byte 108. Each range
+external bulk size, export count and `PackageFlags`. The flag mask occupies
+bytes [44, 48). Names starts at byte 128. Each range
 ends at the next absolute offset or EOF. Zero thumbnail offsets indicate
 absence. Names and Imports carry their own counts. Registry, Exports and
 Values share the summary export count.
 
-Four XXH3-128 digests follow, low word first. The external bulk digest covers
+Five XXH3-128 digests follow, low word first. The external bulk digest covers
 the raw companion. The payload digest covers Imports through Values. The
 thumbnail table has its own digest. Missing bulk and thumbnail table use
-zero digests. The header digest covers bytes [0, 92) followed by Names and
-Registry, excluding the digest itself. Full reads check the payload, table
-and individual images. File fingerprints still cover the exact file bytes.
+zero digests. The saved hash covers bytes [0, 96) followed by [128, EOF).
+It binds the main image and the recorded bulk digest without hashing either
+its own field or the header digest. The header digest covers [0, 112) followed
+by Names and Registry. Full reads validate the payload, table and images.
+Cook discovery verifies the saved hash and actual bulk contents before reuse.
 
 The thumbnail directory stores the count and sorted package-relative export
 paths, image dimensions, relative byte offsets, lengths and XXH3-128 digests.
@@ -397,6 +415,8 @@ Registry records the package identity and a canonical list of top-level asset
 records. Each record binds an export id to `FTopLevelAssetPath`, class, and an
 optional exact `FSoftObjectPath` redirect destination. Shared sorted
 hard/soft/searchable lists and a separate sorted build dependency list follow.
+The Registry ends with sorted unique export class name IDs and the custom
+version count and records. Full decoding checks the class list against Exports.
 Build dependencies create no runtime imports. Each top-level record carries
 optional primary ID and bundle data followed by a uint32 tag count and
 length-prefixed key/value strings in strictly increasing UTF-8 key order.
@@ -426,6 +446,8 @@ publication. A later live edit does not change the on-disk tags of an
 in-flight save. Bounded scans and the Registry cache restore the same
 `FAssetData::TagsAndValues`. `FindTag` borrows a value from that asset
 record. Tags do not declare references. Cook strips generic tags.
+The codec handles [persistent package flags](../../ObjectSystem/Versioning.md#authored-package-policy)
+separately from public asset tags.
 
 Textures, static meshes and material interfaces publish `AssetImportData` as a
 compact JSON object mapping canonical roles to retained hints. The map
@@ -441,7 +463,7 @@ a separate query.
 
 ### Defaults And Version Policy
 
-Ordinary `SavePackage(Package)` writes v16 deltas against paired class/default
+Ordinary `SavePackage(Package)` writes v18 deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
@@ -517,6 +539,9 @@ types, values, header and payload digests, range placement, complete
 consumption, canonical table/field/key order, numeric ranges and NaN representations,
 Struct baseline context and reference closure before replacing its output. These
 constraints are checked directly while decoding; reading never invokes the writer.
+The default `EExternalBulkPolicy::Load` copies external payloads into linker values.
+`ValidateOnly` runs the same range, padding, per-field hash and segment digest
+checks, retaining only external descriptors. No input view escapes the call.
 `ReadPackageMetadata(...)` uses the same main-image checks without reading external
 payload bytes, retaining the supplied external extent and digest binding instead.
 Encoding validates its detached input and publishes the writer result directly;
@@ -583,7 +608,7 @@ Asynchronous asset saves delegate staging,
 commit and finalization to CoreDObject and publish Registry metadata in the
 tracked completion. Batches stop at the first failure and never roll
 back earlier successful packages. Saving validates the complete new
-v16 closure, publishes owned payloads before the main image that binds them,
+v18 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, broadcasts the saved package, and publishes
 the captured package metadata through `AssetsSaved`. Asynchronous saves clear Dirty once the serialized
 bytes are accepted for writing. Publication preserves edits made after submission.
@@ -947,12 +972,12 @@ fingerprints. It constructs no `DObject`, loads no dependency, invokes no
 callback, and writes no authored file. The Editor compatibility window and
 `DevTool asset check` consume the same deterministic records.
 
-Canonical resave writes v16 through ordinary saving and accepts supported-format
+Canonical resave writes v18 through ordinary saving and accepts supported-format
 inputs. Planning captures exact package identity, main/bulk fingerprint,
 format, entry kind, residency, Dirty conflicts, compatibility, and evidence.
 Apply revalidates the fingerprint, loads through the ordinary package reader when
 required, waits for family-owned save-readiness recovery, and publishes through
-`SavePackages`. Verification rereads the exact v16 closure and
+`SavePackages`. Verification rereads the exact v18 closure and
 requires compatible current-format output with no remaining selected evidence;
 failure restores the prior closure and Registry state. Project batches stop at
 cancellation but do not claim project-wide atomicity.

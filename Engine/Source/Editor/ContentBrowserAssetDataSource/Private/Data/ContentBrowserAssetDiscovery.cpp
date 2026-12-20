@@ -1,6 +1,8 @@
 #include "ContentBrowserAssetDataSource.h"
+#include "Misc/PackageFilePath.h"
 #include "Data/ContentBrowserNativeDescription.h"
 #include "AssetRegistry/Catalog.h"
+#include "DObject/Package.h"
 #include "Asset/RegistryOperations.h"
 #include "Misc/MountPaths.h"
 #include "Misc/ContentFilesystem.h"
@@ -101,11 +103,12 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			if (!Disk && !Resolved)
 				continue;
 			auto Payload = std::make_shared<FContentBrowserAssetFileItemDataPayload>();
-			Payload->Location.PhysicalPath = NormalizePath(Disk ? Disk->PhysicalPath : Resolved->PhysicalPath.generic_string() + ".dasset");
+			Payload->Location.PhysicalPath = NormalizePath(Disk ? Disk->PhysicalPath : PackageFiles::Destination(Resolved->PhysicalPath,
+				LivePackageExtension(PackagePath)).generic_string());
 			Payload->AssetPath = Path;
 			Payload->PackagePath = PackagePath;
 			Payload->AssetClassName = Asset.AssetClassName;
-			Payload->Extension = ".dasset";
+			Payload->Extension = std::filesystem::path(Payload->Location.PhysicalPath).extension().generic_string();
 			Payload->RedirectDestination = Asset.RedirectDestination;
 			Payload->bRedirector = Asset.IsRedirector();
 			if (Disk)

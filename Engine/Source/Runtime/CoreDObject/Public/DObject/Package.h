@@ -10,26 +10,13 @@
 #include "Hash/XxHash.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/PackagePersistence.h"
+#include "DObject/PackageFlags.h"
 #include "DObject/ObjectThumbnail.h"
 
 #include "Package.gen.h"
 
 namespace Durin
 {
-	// Distinguishes persistent asset packages from permanent compiled-in metadata packages.
-	enum class EPackageFlags : uint8
-	{
-		None = 0,
-		Asset = 1 << 0,
-		Cpp = 1 << 1,
-		// The live asset package has not completed its first persistent save.
-		NewlyCreated = 1 << 2,
-		// Session-only identity; never inferred from a world type or saved to disk.
-		PlayInEditor = 1 << 3,
-		Transient = 1 << 4,
-	};
-	ENUM_CLASS_FLAGS(EPackageFlags);
-
 	class DPackage;
 	COREDOBJECT_API auto GetLiveAssetPackages() -> std::vector<DPackage*>;
 	// Broadcast on the game thread after a persistent save, including saves of an older edit revision.
@@ -73,13 +60,26 @@ namespace Durin
 		auto GetTopLevelAssets() const -> std::span<DObject* const> { return TopLevelAssets; }
 		COREDOBJECT_API auto FindTopLevelAsset(FName Name) const -> DObject*;
 		auto IsFullyLoaded() const -> bool { return bFullyLoaded; }
-		COREDOBJECT_API auto RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest) -> void;
+		COREDOBJECT_API auto RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
 		auto GetDiskImageDigest() const -> FXxHash128 { return DiskImageDigest; }
 		auto HasDiskExport(const DObject* Object) const -> bool { return std::ranges::binary_search(DiskExports, FObjectKey(Object)); }
 		auto MarkPartiallyLoaded() -> void { bFullyLoaded = false; }
 		auto IsDirty() const -> bool { return bDirty; }
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
-		auto GetPackageFlags() const -> EPackageFlags { return PackageFlags; }
+		auto GetMapAsset() const -> DObject*
+		{
+			const auto It = std::ranges::find_if(TopLevelAssets, &DObject::IsMapAsset);
+			return It == TopLevelAssets.end() ? nullptr : *It;
+		}
+		auto ContainsMap() const -> bool { return GetMapAsset() != nullptr; }
+		auto GetPreferredExtension() const -> EPackageExtension
+		{
+			return PackageExtension(GetPackageFlags());
+		}
+		auto GetPackageFlags() const -> EPackageFlags
+		{
+			return ContainsMap() ? PackageFlags | EPackageFlags::ContainsMap : PackageFlags;
+		}
 		auto IsAssetPackage() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::Asset); }
 		auto GetCppModuleName() const -> FName { return IsCppPackage() ? FName(std::string_view(RegisteredPath).substr(5)) : NAME_None; }
 		auto IsCppPackage() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::Cpp); }
@@ -99,7 +99,7 @@ namespace Durin
 		}
 
 		// Initialization is one-shot and requires an unparented package with no existing kind.
-		COREDOBJECT_API auto InitializeAssetPackage(const FPackagePath& InPath) -> void;
+		COREDOBJECT_API auto InitializeAssetPackage(const FPackagePath& InPath, EPackageFlags Flags = EPackageFlags::None) -> void;
 		// Withdraw a garbage-marked asset generation before physical GC.
 		// Keeps its diagnostic identity; later destruction cannot remove a replacement.
 		COREDOBJECT_API auto RetireGarbageRegistration() -> void;
@@ -165,8 +165,14 @@ namespace Durin
 
 	COREDOBJECT_API auto CreatePreparedPackage(const FPackagePath& Path) -> DPackage*;
 	// Returns the live asset package or creates it if its name is available.
-	COREDOBJECT_API auto CreatePackage(const FPackagePath& Path) -> DPackage*;
+	COREDOBJECT_API auto CreatePackage(const FPackagePath& Path, EPackageFlags Flags = EPackageFlags::None) -> DPackage*;
 	COREDOBJECT_API auto FindPackage(std::string_view PackagePath) -> DPackage*;
+
+	inline auto LivePackageExtension(const FPackagePath& Path) -> EPackageExtension
+	{
+		const auto* Package = FindPackage(Path.GetView());
+		return Package ? Package->GetPreferredExtension() : EPackageExtension::Asset;
+	}
 	COREDOBJECT_API auto FindOrCreateCppPackage(FName ModuleName) -> DPackage*;
 	COREDOBJECT_API auto RegisterCompiledInPackage(const char* ModuleName) -> void;
 	COREDOBJECT_API auto ProcessRegisteredCppPackages() -> void;

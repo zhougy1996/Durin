@@ -970,8 +970,8 @@ namespace
 	TEST_F(FLevelMapLifecycleTests, MissingFileAfterTeardownRecoversAndCanOpenAgain)
 	{
 		// Disappear the validated file at teardown: exercise the real disk loader failure.
-		const auto MapFile = Root / "Map.dasset";
-		const auto HeldFile = Root / "Map.dasset.held";
+		const auto MapFile = Root / "Map.dmap";
+		const auto HeldFile = Root / "Map.dmap.held";
 		ASSERT_TRUE(std::filesystem::exists(MapFile));
 		const auto FailureHandle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType Type) {
 			if (Type == EMapChangeType::TearDownWorld) std::filesystem::rename(MapFile, HeldFile);
@@ -1134,7 +1134,7 @@ namespace
 		FPackagePath SavedPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedAs", SavedPath));
 		EXPECT_FALSE(LevelToolkit.SubmitSavePath(SavedPath));
-		EXPECT_FALSE(std::filesystem::exists(Root / "SavedAs.dasset"));
+		EXPECT_FALSE(std::filesystem::exists(Root / "SavedAs.dmap"));
 		ASSERT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Handled);
 		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
 		EXPECT_FALSE(LevelToolkit.SubmitSavePath(Target.AssetPath.GetPackagePath()));
@@ -1213,7 +1213,7 @@ namespace
 		Host->OnPrepareMapTeardown.Unbind();
 		EXPECT_FALSE(Switched);
 		EXPECT_EQ(Error, "Cancel world switch");
-		EXPECT_TRUE(std::filesystem::exists(Root / "VetoedSaveAs.dasset"));
+		EXPECT_TRUE(std::filesystem::exists(Root / "VetoedSaveAs.dmap"));
 		CheckBranches();
 
 		FPackagePath SavedPath;
@@ -1271,7 +1271,7 @@ namespace
 		FPackagePath SavedPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedDuringMapOpen", SavedPath));
 		EXPECT_FALSE(LevelToolkit.SubmitSavePath(SavedPath));
-		EXPECT_FALSE(std::filesystem::exists(Root / "SavedDuringMapOpen.dasset"));
+		EXPECT_FALSE(std::filesystem::exists(Root / "SavedDuringMapOpen.dmap"));
 		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
 		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));

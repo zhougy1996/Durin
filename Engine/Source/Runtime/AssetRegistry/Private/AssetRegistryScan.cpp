@@ -1,4 +1,5 @@
 #include "AssetRegistryScanInternal.h"
+#include "Misc/PackageFilePath.h"
 
 #include "Misc/FileTime.h"
 #include "Misc/Paths.h"
@@ -8,21 +9,9 @@ namespace Durin::AssetPrivate
 {
 	namespace
 	{
-
 		auto Error(EAssetRegistryError Code, FAssetRegistryErrorContext Context) -> FAssetRegistryResult
 		{
 			return {Code, std::move(Context)};
-		}
-
-		auto ValidateRedirectorHeader(
-			const FAssetPackageHeader& Header,
-			const FPackagePath& Source) -> FAssetRegistryResult
-		{
-			if (!ArePackageAssetsValid(Header.TopLevelAssets, Source,
-				Header.ObjectCount, Header.Dependencies))
-				return Error(EAssetRegistryError::CorruptFile,
-					{.Reason = EAssetRegistryFailure::InvalidRedirector});
-			return {};
 		}
 	}
 
@@ -46,9 +35,19 @@ namespace Durin::AssetPrivate
 				!Ec && It != End; It.increment(Ec))
 			{
 				std::error_code FileEc;
-				if (!It->is_regular_file(FileEc) || It->path().extension() != ".dasset")
+				if (!It->is_regular_file(FileEc) || !PackageFiles::IsPackage(It->path()))
 					continue;
 				++Result.Stats.Enumerated;
+				if (const auto ErrorCode = PackageFiles::CheckAlternate(It->path()))
+				{
+					const bool bConflict = ErrorCode == std::errc::file_exists;
+					Result.Errors.push_back(Error(bConflict ? EAssetRegistryError::AlreadyExists : EAssetRegistryError::IoError,
+						{.Reason = bConflict ? EAssetRegistryFailure::DuplicatePath : EAssetRegistryFailure::FingerprintFailed,
+							.Path = It->path().generic_string() + " and " + PackageFiles::Alternate(It->path()).generic_string(),
+							.SystemError = ErrorCode}));
+					++Result.Stats.Failed;
+					continue;
+				}
 				FPackagePath DiskPath;
 				std::filesystem::path Relative = std::filesystem::relative(
 					It->path(), AssetRoot, FileEc).lexically_normal();
@@ -84,15 +83,26 @@ namespace Durin::AssetPrivate
 					&& CachedIt->second.FileSize == FileSize
 					&& CachedIt->second.LastWriteTimeTicks == LastWriteTimeTicks)
 				{
-					Header.TopLevelAssets = CachedIt->second.TopLevelAssets;
-					Header.FormatVersion = CachedIt->second.FormatVersion;
-					Header.Dependencies = CachedIt->second.Dependencies;
-					Header.SoftDependencies = CachedIt->second.SoftDependencies;
-					Header.BuildDependencies = CachedIt->second.BuildDependencies;
-					Header.SearchableNames = CachedIt->second.SearchableNames;
-					Header.ObjectCount = CachedIt->second.ObjectCount;
-					Header.BulkSegmentExtent = CachedIt->second.BulkSegmentExtent;
-					Header.BulkSegmentDigest = CachedIt->second.BulkSegmentDigest;
+					const auto& Cached = CachedIt->second;
+					if (!MatchesPackageExtension(It->path(), Cached.PackageFlags)
+						|| !ValidateMapExports(Cached.PackageFlags, Cached.TopLevelAssets).value_or(true))
+					{
+						Result.Errors.push_back(Error(EAssetRegistryError::CorruptFile,
+							{.Reason = EAssetRegistryFailure::InvalidHeaderAssets, .Path = It->path().generic_string()}));
+						++Result.Stats.Failed;
+						continue;
+					}
+					Header.TopLevelAssets = Cached.TopLevelAssets;
+					Header.PackageFlags = Cached.PackageFlags;
+					Header.FormatVersion = Cached.FormatVersion;
+					Header.Dependencies = Cached.Dependencies;
+					Header.SoftDependencies = Cached.SoftDependencies;
+					Header.BuildDependencies = Cached.BuildDependencies;
+					Header.SearchableNames = Cached.SearchableNames;
+					Header.ObjectCount = Cached.ObjectCount;
+					Header.BulkSegmentExtent = Cached.BulkSegmentExtent;
+					Header.BulkSegmentDigest = Cached.BulkSegmentDigest;
+					Header.SourceMetadata = Cached.SourceMetadata;
 					++Result.Stats.Reused;
 				}
 				else
@@ -112,14 +122,6 @@ namespace Durin::AssetPrivate
 					Result.ReparsedPackages.push_back(DiskPath);
 					++Result.Stats.Reparsed;
 				}
-				if (FAssetRegistryResult Validation = ValidateRedirectorHeader(Header, DiskPath);
-					!Validation)
-				{
-					Validation.Context.Path = It->path().generic_string();
-					Result.Errors.push_back(std::move(Validation));
-					++Result.Stats.Failed;
-					continue;
-				}
 				for (const auto& Asset : Header.TopLevelAssets)
 					if (Asset.RedirectDestination.IsValid()) ++Result.Stats.Redirectors;
 				if (Result.Assets.contains(DiskPath))
@@ -133,6 +135,7 @@ namespace Durin::AssetPrivate
 					.MountRoot = Mount.VirtualRoot,
 					.RelativePath = RelativeString,
 					.TopLevelAssets = Header.TopLevelAssets,
+					.PackageFlags = Header.PackageFlags,
 					.FormatVersion = Header.FormatVersion,
 					.Dependencies = Header.Dependencies,
 					.SoftDependencies = Header.SoftDependencies,
@@ -141,12 +144,14 @@ namespace Durin::AssetPrivate
 					.ObjectCount = Header.ObjectCount,
 					.BulkSegmentExtent = Header.BulkSegmentExtent,
 					.BulkSegmentDigest = Header.BulkSegmentDigest,
+					.SourceMetadata = Header.SourceMetadata,
 					.FileSize = FileSize,
 					.LastWriteTimeTicks = LastWriteTimeTicks});
 				Result.Assets.emplace(DiskPath, FPackageData{
 					.PackagePath = DiskPath,
 					.PhysicalPath = It->path().generic_string(),
 					.TopLevelAssets = std::move(Header.TopLevelAssets),
+					.PackageFlags = Header.PackageFlags,
 					.FormatVersion = Header.FormatVersion,
 					.Dependencies = std::move(Header.Dependencies),
 					.SoftDependencies = std::move(Header.SoftDependencies),
@@ -155,6 +160,7 @@ namespace Durin::AssetPrivate
 					.ObjectCount = Header.ObjectCount,
 					.BulkSegmentExtent = Header.BulkSegmentExtent,
 					.BulkSegmentDigest = Header.BulkSegmentDigest,
+					.SourceMetadata = Header.SourceMetadata,
 					.FileSize = FileSize,
 					.LastWriteTime = LastWriteTime,
 					.LastWriteTimeTicks = LastWriteTimeTicks});

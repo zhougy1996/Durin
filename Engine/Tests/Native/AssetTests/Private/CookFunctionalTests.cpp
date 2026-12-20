@@ -1,3 +1,4 @@
+#include "CookTestCapture.h"
 #include "NativeCookTestSupport.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
@@ -15,7 +16,6 @@
 #include "RenderingThread.h"
 #include "Asset/Cook.h"
 #include "DerivedDataBuildSession.h"
-#include "../../../../Source/Runtime/Engine/Private/Asset/CookedPreparation.h"
 #include "DerivedDataBuildFunction.h"
 #include "DerivedDataBuildDefinition.h"
 #include "Engine/AssetManager.h"
@@ -317,6 +317,8 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	ASSERT_EQ(Result.Packages.size(), 3u);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
+	EXPECT_TRUE(std::filesystem::exists(Request.OutputRoot / "CookPrimary/Map.dmap"));
+	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "CookPrimary/Map.dasset"));
 	EXPECT_EQ(Inventory(Fixture / "Content"), Before);
 	std::filesystem::rename(Fixture / "Content", Fixture / "HiddenContent");
 	Testing::FScopedAssetRuntimeForTests Runtime;
@@ -550,7 +552,7 @@ TEST_F(FCookFunctionalTests, AuthoredEncodingDoesNotStartCookPreparation)
 	EXPECT_EQ(DCookReferenceFixture::Clears, 0u);
 	FByteBuffer Cooked{std::byte{1}}, CookedBulk{std::byte{2}};
 	FCookPackagePreparationReport Report;
-	ASSERT_TRUE(SerializeCookedPackageClosure(Package, Cooked, CookedBulk,
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Cooked, CookedBulk,
 		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, &Report));
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
@@ -559,6 +561,38 @@ TEST_F(FCookFunctionalTests, AuthoredEncodingDoesNotStartCookPreparation)
 	EXPECT_EQ(After, Before);
 	EXPECT_EQ(AfterBulk, BeforeBulk);
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
+}
+
+TEST_F(FCookFunctionalTests, DetachedLinkerMatchesWriterBytesAfterUnload)
+{
+	const auto Fixture = Testing::CreateTestFixtureDirectory("CookDetachedLinker");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
+	FPackagePath Source;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Original", Source));
+	auto* Package = CreatePackage(Source);
+	auto* Texture = NewObject<DTexture2D>(Package, "Texture");
+	ASSERT_NE(Texture, nullptr);
+	auto Pixels = Image::FImage::TryCreate({.Width = 1024, .Height = 1024,
+		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(1024 * 1024 * 4, std::byte{0xff}));
+	ASSERT_TRUE(Pixels);
+	FTextureSource ImageSource;
+	ASSERT_TRUE(ImageSource.Init2D(Pixels->GetView(), 4));
+	Texture->SetSource(std::move(ImageSource));
+
+	FCookContext Cook(GetHostCookPlatform(), ECookTargetProfile::Game);
+	FByteBuffer Expected, ExpectedBulk;
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Expected, ExpectedBulk, Cook.MakePackagePreparationOptions()));
+	ASSERT_FALSE(ExpectedBulk.empty());
+	ASSERT_TRUE(Cook.AddPackage(Package));
+	ASSERT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
+
+	std::vector<FCookSavePlan> Plans;
+	ASSERT_TRUE(Cook.TakeSavePlans(Plans));
+	ASSERT_EQ(Plans.size(), 1u);
+	const auto& Capture = std::get<FCookCapturedPackage>(Plans.front().GetSource());
+	EXPECT_EQ(Capture.PackageBytes, Expected);
+	EXPECT_EQ(Capture.BulkBytes, ExpectedBulk);
 }
 
 TEST_F(FCookFunctionalTests, PreparationReportResetsOnEveryInvocation)
@@ -574,12 +608,12 @@ TEST_F(FCookFunctionalTests, PreparationReportResetsOnEveryInvocation)
 	FCookPackagePreparationReport Reused;
 	FByteBuffer Bytes, Bulk;
 	Reused.Metrics.AdmittedOperations = 99;
-	ASSERT_TRUE(SerializeCookedPackageClosure(Package, Bytes, Bulk, Options, &Reused));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Bytes, Bulk, Options, &Reused));
 	EXPECT_EQ(Reused.Metrics.AdmittedOperations, 0u);
 	const auto SavedBytes = Bytes;
 	const auto SavedBulk = Bulk;
 	Reused.Metrics.AdmittedOperations = 99;
-	EXPECT_FALSE(SerializeCookedPackageClosure(Package, Bytes, Bulk, {}, &Reused));
+	EXPECT_FALSE(Durin::Testing::EncodeCookFixture(Package, Bytes, Bulk, {}, &Reused));
 	EXPECT_EQ(Reused.Metrics.AdmittedOperations, 0u);
 	EXPECT_EQ(Bytes, SavedBytes);
 	EXPECT_EQ(Bulk, SavedBulk);
@@ -638,9 +672,10 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 			bCalled = true;
 			EXPECT_EQ(Plans.size(), 1u);
 			for (const auto& Plan : Plans) {
-				EXPECT_TRUE(Plan.bReuseExistingOutput);
-				EXPECT_TRUE(Plan.PackageBytes.empty()); EXPECT_TRUE(Plan.BulkBytes.empty());
-				EXPECT_GT(Plan.PackageFileSize, 0u);
+				const auto* Reference = std::get_if<FCookPublishedReference>(&Plan.GetSource());
+				EXPECT_NE(Reference, nullptr);
+				if (Reference) EXPECT_TRUE(Reference->FrontMatter.empty());
+				EXPECT_GT(Plan.GetPackageFileSize(), 0u);
 			}
 			return Store->Publish(Plans, Auxiliary, State, Result, Cancel);
 		}
@@ -657,6 +692,20 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Request.OutputRoot / "CookTests/Reuse.dasset"));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
+	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
+	// An interrupted publish can leave valid state bound to a different manifest.
+	const auto StateFile = Request.OutputRoot / "CookState.bin";
+	const auto ManifestBytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
+	auto StateBytes = FFileHelper::LoadFileToArray(StateFile);
+	ASSERT_TRUE(ManifestBytes && StateBytes);
+	auto Digest = FXxHash128::HashBuffer(*ManifestBytes);
+	FCookState State;
+	ASSERT_TRUE(DecodeCookState(*StateBytes, Digest, State));
+	Digest.HashLow ^= 1;
+	ASSERT_TRUE(EncodeCookState(State, Digest, *StateBytes));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*StateBytes, StateFile));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
@@ -699,7 +748,7 @@ TEST_F(FCookFunctionalTests, BeginsEveryObjectBeforeWaitingAndClearsAfterCapture
 		++Saves;
 	};
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage(Path.ToString(), Package));
+	ASSERT_TRUE(Cook.AddPackage(Package));
 	EXPECT_EQ(Saves, 2u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
 }
@@ -728,14 +777,14 @@ TEST_F(FCookFunctionalTests, CancellationJoinsAndClearsEveryStartedOperationWith
 	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext&) { ++Saves; };
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	Cook.SetCancellationCheck([&] { return Cancel; });
-	const auto FailedSave = Cook.AddPackage(Path.ToString(), Package);
+	const auto FailedSave = Cook.AddPackage(Package);
 	EXPECT_FALSE(FailedSave);
 	// Cancellation drains started work without starting the second queued operation.
 	EXPECT_EQ(Joined, 1u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
 	EXPECT_EQ(Saves, 0u);
 	EXPECT_EQ(FailedSave.Error.Code, ECookPlanError::Canceled);
-	EXPECT_TRUE(Cook.GetSavePlans().empty());
+	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
 }
 
 TEST(FCookDetachedWorkTests, FirstPollPublishesInlineResultWithoutScheduler)
@@ -760,6 +809,7 @@ TEST(FCookDetachedWorkTests, FirstPollPublishesInlineResultWithoutScheduler)
 
 TEST_F(FCookFunctionalTests, DetachedPreparationOverlapsAndAdmissionCanDrainOneSlot)
 {
+	Durin::FByteBuffer FixtureBulk;
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookAsyncAdmission");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
@@ -784,19 +834,19 @@ TEST_F(FCookFunctionalTests, DetachedPreparationOverlapsAndAdmissionCanDrainOneS
 	FCookPackagePreparationReport Report;
 	auto& Metrics = Report.Metrics;
 	FByteBuffer Bytes;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Bytes, Options, &Report));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Bytes, FixtureBulk, Options, &Report));
 	EXPECT_EQ(Entered, 2u); EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
 	EXPECT_EQ(Metrics.AdmittedOperations, 2u); EXPECT_EQ(Metrics.PeakAdmittedOperations, 2u);
 	EXPECT_EQ(Metrics.PeakReservedBytes, 2048u);
 	RequireOverlap = false; Entered = 0;
 	Options.MaximumConcurrentPreparation = 1; Options.MaximumPreparationWorkingSetBytes = 1024;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Bytes, Options, &Report));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Bytes, FixtureBulk, Options, &Report));
 	EXPECT_EQ(Entered, 2u); EXPECT_EQ(DCookReferenceFixture::Clears, 4u);
 	EXPECT_EQ(Metrics.PeakAdmittedOperations, 1u); EXPECT_EQ(Metrics.PeakReservedBytes, 1024u);
 	RecordProperty("single_slot_peak_reserved_bytes", Metrics.PeakReservedBytes);
 	Options.MaximumPreparationWorkingSetBytes = 512;
 	Entered = 0;
-	EXPECT_FALSE(SerializeCookedPackageBytes(Package, Bytes, Options, &Report));
+	EXPECT_FALSE(Durin::Testing::EncodeCookFixture(Package, Bytes, FixtureBulk, Options, &Report));
 	EXPECT_EQ(Entered, 0u);
 }
 
@@ -814,14 +864,15 @@ TEST_F(FCookFunctionalTests, PreparationCannotAddAnUnpreparedPersistentObject)
 		return {};
 	};
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	const auto FailedSave = Cook.AddPackage(Path.ToString(), Package);
+	const auto FailedSave = Cook.AddPackage(Package);
 	EXPECT_FALSE(FailedSave);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
-	EXPECT_TRUE(Cook.GetSavePlans().empty());
+	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
 }
 
 TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionBudgets)
 {
+	Durin::FByteBuffer FixtureBulk;
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookMeshBudgets");
 	struct FRestoreCacheRoot
 	{
@@ -896,7 +947,7 @@ TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionB
 	const auto Before = Counters("StaticMesh");
 	const auto CollisionBefore = Counters("StaticMeshCollision");
 	FByteBuffer Concurrent, Sequential;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Concurrent, Options));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Concurrent, FixtureBulk, Options));
 	CheckAssetState();
 	const auto Cold = Counters("StaticMesh");
 	EXPECT_GT(Cold.Misses, Before.Misses);
@@ -911,7 +962,7 @@ TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionB
 	EXPECT_EQ(CollisionCold.StoreFailures, CollisionBefore.StoreFailures);
 	const auto ColdCache = Inventory(CacheRoot);
 	Options.MaximumConcurrentPreparation = 1;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Sequential, Options));
+	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Sequential, FixtureBulk, Options));
 	CheckAssetState();
 	const auto Warm = Counters("StaticMesh");
 	EXPECT_GT(Warm.Gets, Cold.Gets);
@@ -939,10 +990,10 @@ TEST_F(FCookFunctionalTests, PreSaveAllowsDirtyMarksAndRejectsGraphGrowth)
 	auto* Package = CreatePackage(Path); auto* Root = NewObject<DCookReferenceFixture>(Package, "Root");
 	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext&) { Package->MarkDirty(); };
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_TRUE(Cook.AddPackage(Path.ToString(), Package)); EXPECT_FALSE(Cook.GetSavePlans().empty());
+	EXPECT_TRUE(Cook.AddPackage(Package)); EXPECT_EQ(Cook.GetPendingPackageCount(), 1u);
 	DCookReferenceFixture::SaveHook = [&](FObjectPreSaveContext&) { NewObject<DObject>(Root, "Unexpected"); };
 	FCookContext SecondCook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_FALSE(SecondCook.AddPackage(Path.ToString(), Package)); EXPECT_TRUE(SecondCook.GetSavePlans().empty());
+	EXPECT_FALSE(SecondCook.AddPackage(Package)); EXPECT_EQ(SecondCook.GetPendingPackageCount(), 0u);
 	EXPECT_EQ(DCookReferenceFixture::Begins, 2u);
 }
 
@@ -968,11 +1019,11 @@ TEST_F(FCookFunctionalTests, MacOSMeshCollisionTargetBaseline)
 		->ContainerPtrToValuePtr<std::vector<FMeshMaterialSlotDefinition>>(Mesh) = {{.Name = "Material"}};
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
 	FCookContext WithoutCollision(ECookTargetPlatform::MacOS, ECookTargetProfile::Game);
-	const auto Saved = WithoutCollision.AddPackage("/CookTests/Mesh", Mesh->GetPackage());
+	const auto Saved = WithoutCollision.AddPackage(Mesh->GetPackage());
 	ASSERT_TRUE(Saved) << FormatCookPlanError(Saved.Error);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	FCookContext WithCollision(ECookTargetPlatform::MacOS, ECookTargetProfile::Game);
-	const auto Rejected = WithCollision.AddPackage("/CookTests/Mesh", Mesh->GetPackage());
+	const auto Rejected = WithCollision.AddPackage(Mesh->GetPackage());
 	ASSERT_FALSE(Rejected);
 }
 
@@ -1067,7 +1118,7 @@ TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
 	ASSERT_NE(NewObject<DVolumeTexture>(Temporary, "InvalidVolume"), nullptr);
 	const auto Before = GetShaderBuildStats().Compilations;
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	const auto Saved = Context.AddPackage(Path.ToString(), Package);
+	const auto Saved = Context.AddPackage(Package);
 	ASSERT_TRUE(Saved) << FormatCookPlanError(Saved.Error);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 	auto* Omitted = NewObject<DStaticMesh>(Root, "ExplicitlyOmittedMesh");
@@ -1077,7 +1128,7 @@ TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
 	ASSERT_TRUE(Overrides->AddObjectOmission(*NewObject<DTextureCube>(Root, "OmittedCube")));
 	ASSERT_TRUE(Overrides->AddObjectOmission(*NewObject<DVolumeTexture>(Root, "OmittedVolume")));
 	FByteBuffer Bytes, Bulk;
-	const auto WithOverride = SerializeCookedPackageClosure(Package, Bytes, Bulk,
+	const auto WithOverride = Durin::Testing::EncodeCookFixture(Package, Bytes, Bulk,
 		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game},
 		nullptr, {.SaveOverrides = Overrides});
 	ASSERT_TRUE(WithOverride) << WithOverride.Diagnostic;
@@ -1169,7 +1220,7 @@ auto ExpectDirectTexturePreparation(bool Nested) -> void
 		if (!Released) { Released = true; Release.set_value(); }
 		return false;
 	});
-	const auto Saved = Context.AddPackage(Path.ToString(), Package);
+	const auto Saved = Context.AddPackage(Package);
 	ASSERT_TRUE(Saved) << FormatCookPlanError(Saved.Error);
 	if constexpr (std::is_same_v<T, DTexture2D>)
 	{
@@ -1177,11 +1228,13 @@ auto ExpectDirectTexturePreparation(bool Nested) -> void
 		EXPECT_TRUE(Completed);
 	}
 	else EXPECT_FALSE(Texture->HasPlatformData());
-	ASSERT_EQ(Context.GetSavePlans().size(), 1u);
 	FCookContext Warm(GetHostCookPlatform(), ECookTargetProfile::Game, false);
-	ASSERT_TRUE(Warm.AddPackage(Path.ToString(), Package));
-	ASSERT_EQ(Warm.GetSavePlans().size(), 1u);
-	EXPECT_EQ(Context.GetSavePlans().front().PackageBytes, Warm.GetSavePlans().front().PackageBytes);
+	ASSERT_TRUE(Warm.AddPackage(Package));
+	std::vector<FCookSavePlan> ColdPlans, WarmPlans;
+	ASSERT_TRUE(Context.TakeSavePlans(ColdPlans));
+	ASSERT_TRUE(Warm.TakeSavePlans(WarmPlans));
+	ASSERT_EQ(ColdPlans.size(), 1u);
+	EXPECT_EQ(ColdPlans, WarmPlans);
 }
 
 }
@@ -1206,6 +1259,7 @@ TEST_F(FCookFunctionalTests, DirectSavePreparesSecondaryAndNestedVolumeTexture)
 
 TEST_F(FCookFunctionalTests, MixedAuthoringOnlyExportsAreFilteredForEitherRetentionPolicy)
 {
+	Durin::FByteBuffer FixtureBulk;
 	const auto Fixture = Testing::CreateTestFixtureDirectory("MixedSourceOnly");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
@@ -1218,7 +1272,7 @@ TEST_F(FCookFunctionalTests, MixedAuthoringOnlyExportsAreFilteredForEitherRetent
 		ASSERT_NE(NewObject<DCookReferenceFixture>(Package, SourceFirst ? "ZLast" : "AFirst"), nullptr);
 		if (!SourceFirst) ASSERT_NE(NewObject<DMaterialFunction>(Package, "ZLast"), nullptr);
 		FByteBuffer Bytes;
-		const auto Saved = SerializeCookedPackageBytes(Package, Bytes,
+		const auto Saved = Durin::Testing::EncodeCookFixture(Package, Bytes, FixtureBulk,
 			{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game},
 			nullptr, {.bRetainEditorOnlyData = Retain});
 		ASSERT_TRUE(Saved) << Saved.Diagnostic;
@@ -1233,6 +1287,7 @@ TEST_F(FCookFunctionalTests, MixedAuthoringOnlyExportsAreFilteredForEitherRetent
 
 TEST_F(FCookFunctionalTests, TargetPolicyStripsDescendantsAndReferencesWithoutChangingLiveObjects)
 {
+	Durin::FByteBuffer FixtureBulk;
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookTargetPolicy");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
@@ -1250,7 +1305,7 @@ TEST_F(FCookFunctionalTests, TargetPolicyStripsDescendantsAndReferencesWithoutCh
 			const bool Included = Target == ECookTargetPlatform::Win64;
 			const auto Before = DCookReferenceFixture::Begins;
 			FByteBuffer Bytes;
-			const auto Saved = SerializeCookedPackageBytes(Package, Bytes,
+			const auto Saved = Durin::Testing::EncodeCookFixture(Package, Bytes, FixtureBulk,
 				{.TargetPlatform = Target, .TargetProfile = ECookTargetProfile::Game},
 				nullptr, {.bRetainEditorOnlyData = Retain});
 			ASSERT_TRUE(Saved) << Saved.Diagnostic;
@@ -1313,7 +1368,7 @@ TEST_F(FCookFunctionalTests, PolicyStrippedReferencesSerializeNullBeforeReuse)
 		ASSERT_NE(Field, nullptr);
 		EXPECT_TRUE(Field->Value.Reference.IsNull());
 		FCookContext Direct(ECookTargetPlatform::Win64, ECookTargetProfile::Game, Retain);
-		EXPECT_TRUE(Direct.AddPackage(Path.ToString(), Package));
+		EXPECT_TRUE(Direct.AddPackage(Package));
 	}
 }
 
@@ -1340,9 +1395,9 @@ TEST_F(FCookFunctionalTests, SourceOnlyExplicitRootIsOmittedSuccessfully)
 	EXPECT_EQ(Manifest.Entries.front().Kind, ECookManifestEntryKind::RegistryIndex);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)); EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Omitted);
 	FCookContext Direct(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	const auto Saved = Direct.AddPackage(Path.ToString(), Package);
+	const auto Saved = Direct.AddPackage(Package);
 	EXPECT_TRUE(Saved);
-	EXPECT_TRUE(Direct.GetSavePlans().empty());
+	EXPECT_EQ(Direct.GetPendingPackageCount(), 0u);
 	FPackagePath RuntimePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Runtime", RuntimePath));
 	auto* RuntimePackage = CreatePackage(RuntimePath);
@@ -1423,6 +1478,12 @@ TEST_F(FCookFunctionalTests, LoadedInstanceValuesCanHitButIncompleteInputsCannot
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Evaluations, 2u);
+	const auto Manifest = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
+	const auto Bytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookState.bin");
+	ASSERT_TRUE(Manifest && Bytes);
+	FCookState State;
+	ASSERT_TRUE(DecodeCookState(*Bytes, FXxHash128::HashBuffer(*Manifest), State));
+	EXPECT_TRUE(State.Inputs.empty());
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
 	Value = 2;
@@ -1436,7 +1497,7 @@ TEST_F(FCookFunctionalTests, LoadedInstanceValuesCanHitButIncompleteInputsCannot
 	}
 }
 
-TEST_F(FCookFunctionalTests, QualifiedSchemasIgnoreUnrelatedInputsAndObserveConstructedClasses)
+TEST_F(FCookFunctionalTests, QualifiedSchemasIgnoreUnrelatedInputsAndObserveProducerVersions)
 {
 	const auto Fixture = Testing::CreateTestFixtureDirectory("ScopedCookVersions");
 	Testing::FScopedMountRegistryFixture Mounts;
@@ -1448,16 +1509,12 @@ TEST_F(FCookFunctionalTests, QualifiedSchemasIgnoreUnrelatedInputsAndObserveCons
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	auto Version = FGuid::NewGuid();
 	ASSERT_TRUE(FCustomVersionRegistry::Register({Version, 7, "ScopedCookVersion"}));
+	uint8 ProducerVersion = 1;
 	bool CompleteCoverage = true;
 	DCookReferenceFixture::SchemaHook = [&](FObjectCookContext& Context) {
 		if (CompleteCoverage) Context.VersionCoveredClasses.insert(DCookReferenceFixture::StaticClass()->GetQualifiedName().ToString());
 		Context.UsedCustomVersions.insert(Version);
-		Context.ConstructedClasses.insert(DCookSecondaryFixture::StaticClass()->GetQualifiedName().ToString());
-	};
-	uint8 ConstructedVersion = 1;
-	DCookSecondaryFixture::SecondarySchema = [&](FObjectCookContext& Context) {
-		Context.VersionCoveredClasses.insert(DCookSecondaryFixture::StaticClass()->GetQualifiedName().ToString());
-		Context.Dependencies.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "constructed-version", {}, {std::byte{ConstructedVersion}}});
+		Context.Dependencies.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "producer-version", {}, {std::byte{ProducerVersion}}});
 	};
 	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
 		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}};
@@ -1473,7 +1530,7 @@ TEST_F(FCookFunctionalTests, QualifiedSchemasIgnoreUnrelatedInputsAndObserveCons
 	ASSERT_TRUE(FCustomVersionRegistry::Register({Version, 8, "ScopedCookOnlyVersion"}));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
-	ConstructedVersion = 2;
+	ProducerVersion = 2;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
 	CompleteCoverage = false;
@@ -1566,7 +1623,9 @@ TEST_F(FCookFunctionalTests, CustomVersionsInvalidateStoredObjectDeclarations)
 	const auto StateBytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookState.bin");
 	ASSERT_TRUE(StateBytes);
 	FCookState State;
-	ASSERT_TRUE(DecodeCookState(*StateBytes, State));
+	const auto Published = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
+	ASSERT_TRUE(Published);
+	ASSERT_TRUE(DecodeCookState(*StateBytes, FXxHash128::HashBuffer(*Published), State));
 	EXPECT_TRUE(std::ranges::any_of(State.Inputs, [&](const auto& P) { return P.VirtualPackagePath == Dependency.ToString(); }));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result));
 	EXPECT_EQ(Events, 2u);
@@ -1800,10 +1859,12 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	const auto LegacyBytes = FFileHelper::LoadFileToArray(Output / "CookState.bin");
 	ASSERT_TRUE(LegacyBytes);
 	FCookState LegacyState;
-	ASSERT_TRUE(DecodeCookState(*LegacyBytes, LegacyState));
+	const auto LegacyManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
+	ASSERT_TRUE(LegacyManifest);
+	ASSERT_TRUE(DecodeCookState(*LegacyBytes, FXxHash128::HashBuffer(*LegacyManifest), LegacyState));
 	for (auto& Entry : LegacyState.Entries) Entry.Serializer = "retired-package-publisher";
 	FByteBuffer LegacyEncoded;
-	ASSERT_TRUE(EncodeCookState(LegacyState, LegacyEncoded));
+	ASSERT_TRUE(EncodeCookState(LegacyState, FXxHash128::HashBuffer(*LegacyManifest), LegacyEncoded));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(LegacyEncoded, Output / "CookState.bin"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
@@ -1821,7 +1882,9 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	ASSERT_TRUE(StateBytesRead) << StateBytesRead.error().GetMessage();
 	StateBytes = std::move(*StateBytesRead);
 	FCookState State;
-	ASSERT_TRUE(DecodeCookState(StateBytes, State));
+	const auto PublishedManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
+	ASSERT_TRUE(PublishedManifest);
+	ASSERT_TRUE(DecodeCookState(StateBytes, FXxHash128::HashBuffer(*PublishedManifest), State));
 	ASSERT_EQ(State.Entries.size(), Paths.size());
 	for (const auto& Path : Paths)
 		EXPECT_TRUE(std::ranges::any_of(State.Entries, [&](const auto& Entry) { return Entry.VirtualPackagePath == Path.GetView(); })) << Path.GetView();
@@ -1850,7 +1913,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 
 	}
 	ASSERT_EQ(MeshRecipes, 1u);
-	ASSERT_TRUE(EncodeCookState(State, StateBytes));
+	ASSERT_TRUE(EncodeCookState(State, FXxHash128::HashBuffer(*PublishedManifest), StateBytes));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(StateBytes, Output / "CookState.bin"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages)

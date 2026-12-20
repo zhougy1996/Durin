@@ -29,7 +29,7 @@ namespace Durin
 
 	using FAssetDestinationOccupancyQuery = FAssetDestinationOccupancy (*)(const FPackagePath&);
 
-	enum class EAssetDestinationError : uint8 { None, Path, Mount, ReadOnly, RegistryAsset, Redirector, UnsavedPackage, ResidentPackage };
+	enum class EAssetDestinationError : uint8 { None, Path, Mount, ReadOnly, RegistryAsset, Redirector, UnsavedPackage, ResidentPackage, FileConflict, FileAccess };
 
 	// Carries the complete side-effect-free decision for one editor asset destination.
 	struct FAssetDestinationValidation

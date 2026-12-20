@@ -1,4 +1,5 @@
 #include "AssetDefinition/AssetDefinitionRegistry.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Data/ContentBrowserNativeUpdates.h"
@@ -67,14 +68,14 @@ namespace Durin
 			{
 				const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetPackagePath().GetView());
 				if (!Resolved) return {};
-				Physical = Resolved->PhysicalPath.generic_string() + ".dasset";
+				Physical = PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, LivePackageExtension(Path.GetPackagePath())).value_or(std::filesystem::path{}).generic_string();
 			}
 			const auto* AssetSource = Cast<DContentBrowserAssetDataSource>(&Source);
 			FContentBrowserNativeItem Item{
 				.Kind = Asset.IsRedirector() ? EContentBrowserItemKind::Redirector : EContentBrowserItemKind::Asset,
 				.Name = AssetSource ? AssetSource->GetAssetDisplayName(Path) : std::string(Path.GetAssetName()),
-				.VirtualPath = Path.ToString(), .PackagePath = Path.GetPackagePath(), .PhysicalPath = std::move(Physical),
-				.AssetClassName = Asset.AssetClassName, .Extension = ".dasset", .RedirectDestination = Asset.RedirectDestination};
+				.VirtualPath = Path.ToString(), .PackagePath = Path.GetPackagePath(), .PhysicalPath = Physical,
+				.AssetClassName = Asset.AssetClassName, .Extension = std::filesystem::path(Physical).extension().generic_string(), .RedirectDestination = Asset.RedirectDestination};
 			if (Disk)
 			{
 				Item.PackageFileSize = Disk->FileSize;
@@ -435,14 +436,16 @@ namespace Durin
 		auto* Copy = Copies.front();
 		const auto PackagePath = Copy->GetPackage()->GetPackagePathIdentity();
 		const auto Resolved = FMountPaths::ResolveAssetPath(PackagePath.GetView());
+		const auto File = Resolved ? PackageFiles::Destination(Resolved->PhysicalPath,
+			Copy->GetPackage()->GetPreferredExtension()) : std::filesystem::path{};
 		const FContentBrowserNativeItem Native{
 			.Kind = EContentBrowserItemKind::Asset,
 			.Name = std::string(PackagePath.GetPackageName()),
 			.VirtualPath = Copy->GetObjectPath(),
 			.PackagePath = PackagePath,
-			.PhysicalPath = Resolved ? Resolved->PhysicalPath.generic_string() + ".dasset" : std::string{},
+			.PhysicalPath = File.generic_string(),
 			.AssetClassName = Copy->GetClass()->GetQualifiedName().ToString(),
-			.Extension = ".dasset"};
+			.Extension = File.extension().generic_string()};
 		ContentStorage::NotifyContentMutation(Policy, {.Changes = {{EContentChangeKind::Added, {}, Native.PhysicalPath, {}, Native.VirtualPath}}});
 		if (Resolved && Item.GetOwnerDataSource() == this) Out = BindNative(*this, Native, P->Context);
 		return true;
@@ -578,12 +581,21 @@ namespace Durin
 			return true;
 		};
 		return ContentBrowser::AssetDataSource::Private::SaveAssets(Items, Flags, Host);
-	}	namespace
+	}
+
+	namespace
 	{
 		auto RenameTarget(const FContentBrowserNativeItem& Item, std::string_view Name) -> std::filesystem::path
 		{
 			auto Target = std::filesystem::path(Item.PhysicalPath).parent_path() / Name;
-			if (Item.Kind == EContentBrowserItemKind::Asset) Target += ".dasset";
+			if (Item.Kind == EContentBrowserItemKind::Asset)
+			{
+				FTopLevelAssetPath Identity;
+				if (!FTopLevelAssetPath::TryCreate(Item.VirtualPath, Identity)) return {};
+				const auto Asset = FindAssetExact(Identity);
+				if (!Asset) return {};
+				return PackageFiles::ExistingOrDestination(Target, Asset->GetStandaloneExtension()).value_or(std::filesystem::path{});
+			}
 			return Target;
 		}
 		auto ValidateRenameTarget(const FContentBrowserNativeItem& Item, std::string_view Name, std::string* Error, bool MergeDirectory = false) -> bool
@@ -604,7 +616,8 @@ namespace Durin
 			if (!FTopLevelAssetPath::TryCreate(Input.Item.VirtualPath, Identity)) return false;
 			const auto Asset = FindAssetExact(Identity);
 			if (!Asset || Asset->IsRedirector()) { if (Error) *Error = "The asset is unavailable or is a redirector."; return false; }
-			const auto Target = std::filesystem::path(Destination) / (std::string(Identity.GetAssetName()) + ".dasset");
+			const auto Target = PackageFiles::ExistingOrDestination(std::filesystem::path(Destination) / Identity.GetAssetName(),
+				Asset->GetStandaloneExtension()).value_or(std::filesystem::path{});
 			using namespace ContentBrowser::Transfer;
 			if (!Admitted(std::span{&Input, 1}, Error) || !SafePath(Input.Item.PhysicalPath, Move, Error) || !SafePath(Target, true, Error)) return false;
 			std::error_code Ec;
@@ -755,7 +768,7 @@ namespace Durin
 					const auto Resolved = FMountPaths::ResolveAssetPath(Identity.GetPackagePath().GetView());
 					if (!Resolved) continue;
 					std::filesystem::path Relative;
-					if (!FPaths::TryMakeLexicalRelativePath(Resolved->PhysicalPath.generic_string() + ".dasset", Root, Relative)) continue;
+					if (!FPaths::TryMakeLexicalRelativePath(PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, LivePackageExtension(Identity.GetPackagePath())).value_or(std::filesystem::path{}).generic_string(), Root, Relative)) continue;
 					auto* Package = FindResidentPackage(Identity.GetPackagePath());
 					if (!Package) Package = LoadPackage(Identity.GetPackagePath());
 					auto* Object = Package ? Package->FindTopLevelAsset(FName(Identity.GetAssetName())) : nullptr;

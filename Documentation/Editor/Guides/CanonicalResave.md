@@ -2,7 +2,7 @@
 
 Summary: Canonicalize reflected identities without reimporting source data.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
 Use canonical resave when the Project Asset Upgrade window or a package context
 menu says **Resave recommended**. This is maintenance of serialized type names;
@@ -79,9 +79,8 @@ the corresponding old reader.
 Format upgrades must be applied with a reader that still supports the source
 revision before retiring that reader.
 
-Canonical resave always writes the current canonical DURF/DAST v14 closure;
-there is no format-selection or legacy-writer option. DevTool executes writes
-by default and `--dry-run` previews. Package-level
+Canonical resave requires v18 input and writes v18. DevTool executes writes by default and `--dry-run` previews.
+Package-level
 rollback is automatic on verification or catalog-publication failure.
 The lower-level native host retains its own explicit-write interface;
 DevTool translates execution intent when invoking it.

@@ -1,4 +1,5 @@
 #include "PackageTools.h"
+#include "Misc/PackageFilePath.h"
 #include "Tasks/TaskScheduler.h"
 #include "Async/AsyncFileHandle.h"
 #include "Materials/MaterialExpression.h"
@@ -555,8 +556,7 @@ namespace
 			}
 			if (Package.Result)
 			{
-				std::filesystem::path Companion(Input.PhysicalPath);
-				Companion.replace_extension(".dbulk");
+				auto Companion = Durin::PackageFiles::Bulk(Input.PhysicalPath);
 				bool UsesCompanion = false;
 				for (auto& Payload : Storage)
 				{
@@ -879,7 +879,6 @@ namespace
 		-> std::string
 	{
 		using namespace Durin;
-		using namespace Durin;
 		FJsonDocument Document;
 		FJsonNodeRef Root = Document.GetMutableRoot();
 		Root.EnsureObject();
@@ -892,9 +891,8 @@ namespace
 		Root.SetChildValue("profile", "game");
 		Root.SetChildValue("changedBytes", Result.ChangedBytes);
 		Root.SetChildValue("reusedBytes", Result.ReusedBytes);
-		Root.SetChildValue("peakCapturedBytes", Result.PeakRetainedBytes);
-		// Schema v1 compatibility: private resource range reads are no longer tracked.
-		Root.SetChildValue("rangeReadCount", uint64{0});
+		Root.SetChildValue("peakRetainedBytes", Result.PeakRetainedBytes);
+		Root.SetChildValue("reusedSourceProjections", Result.ReusedSourceProjections);
 		Root.SetChildValue("wallTimeNanoseconds", Result.WallTimeNanoseconds);
 		Root.SetChildValue("commitTimeNanoseconds", Result.CommitTimeNanoseconds);
 		Root.SetChildValue("rollbackTimeNanoseconds", Result.RollbackTimeNanoseconds);
@@ -924,7 +922,6 @@ namespace
 			PackageNode.SetChildValue("serializer", Package.Serializer);
 			PackageNode.SetChildValue("status", CookPackageStatusName(Package.Status));
 			PackageNode.SetChildValue("stage", CookOperationStageName(Package.Stage));
-			PackageNode.SetChildValue("code", CookPackageStatusName(Package.Status));
 			PackageNode.SetChildValue("diagnostic", FormatCookPackageResult(Package));
 			PackageNode.SetChildValue("packageBytes", Package.PackageBytes);
 			PackageNode.SetChildValue("segmentBytes", Package.SegmentBytes);
@@ -934,7 +931,6 @@ namespace
 
 	auto RunCook(const FOptions& Options) -> int
 	{
-		using namespace Durin;
 		using namespace Durin;
 		std::vector<FPackagePath> Roots;
 		FPackagePath ExplainPackage;
@@ -1293,9 +1289,8 @@ int main(int ArgC, char** ArgV)
 			std::cerr << "Template destination must resolve to a writable content mount: " << (Destination ? std::string{} : Durin::ToString(Destination.error())) << '\n';
 			return 1;
 		}
-		std::error_code ExistsError;
-		const bool bFileExists = std::filesystem::exists(Destination->PhysicalPath.string() + ".dasset", ExistsError);
-		if (ExistsError || bFileExists || Durin::FindPackageExact(Path) || Durin::FindResidentPackage(Path))
+		const auto File = Durin::PackageFiles::FindExisting(Destination->PhysicalPath);
+		if (File || File.error() != std::errc::no_such_file_or_directory || Durin::FindPackageExact(Path) || Durin::FindResidentPackage(Path))
 		{
 			std::cerr << "Template destination is occupied or cannot be inspected: " << Path.ToString() << '\n';
 			return 1;
@@ -1346,7 +1341,12 @@ int main(int ArgC, char** ArgV)
 		constexpr std::string_view Destination = "/Game/Materials/Metal/M_MetalRust";
 		const auto Resolved = FMountPaths::ResolveAssetPath(Destination);
 		if (!Resolved || !Resolved->Mount->bContentWritable) return 1;
-		const auto File = std::filesystem::path(Resolved->PhysicalPath.string() + ".dasset");
+		const auto File = PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, EPackageExtension::Asset);
+		if (!File || File->extension() != PackageFiles::AssetExtension)
+		{
+			std::cerr << "Material destination is unavailable or occupied by a map.\n";
+			return 1;
+		}
 		std::cout << "Recreate four-map DefaultLit sample at " << Destination << '\n';
 		if (!Options.bApply) return 0;
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
@@ -1384,7 +1384,7 @@ int main(int ArgC, char** ArgV)
 		Material->SetRootPosition(600, 240);
 		Material->SetMaterialGraphPresentation(std::move(Layout));
 		FByteBuffer Bytes; if (!SerializeAssetPackageBytes(Material->GetPackage(), Bytes)) return 1;
-		if (!FFileHelper::SaveArrayToFileAtomically(Bytes, File)) return 1;
+		if (!FFileHelper::SaveArrayToFileAtomically(Bytes, *File)) return 1;
 		std::cout << "Recreated current-format rust material; logical path and texture references retained.\n";
 		return 0;
 #else
@@ -1429,7 +1429,7 @@ int main(int ArgC, char** ArgV)
 			}
 			FByteBuffer Bytes;
 			if (!SerializeAssetPackageBytes(Package, Bytes)) return 1;
-			Writes.emplace_back(std::filesystem::path(FPaths::EngineContentDir()) / (Relative + ".dasset"), std::move(Bytes));
+			Writes.emplace_back(std::filesystem::path(FPaths::EngineContentDir()) / (Relative + Durin::PackageFiles::AssetExtension), std::move(Bytes));
 		}
 		for (const auto& [Path, Bytes] : Writes)
 		{

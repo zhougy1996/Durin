@@ -226,7 +226,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	const auto StateBytes = FFileHelper::LoadFileToArray(Output / "CookState.bin");
 	ASSERT_TRUE(StateBytes);
 	FCookState State;
-	ASSERT_TRUE(DecodeCookState(*StateBytes, State));
+	const auto PublishedManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
+	ASSERT_TRUE(PublishedManifest);
+	ASSERT_TRUE(DecodeCookState(*StateBytes, FXxHash128::HashBuffer(*PublishedManifest), State));
+	FCookManifest Manifest;
+	ASSERT_TRUE(DecodeCookManifest(*PublishedManifest, Manifest));
 	std::set<FXxHash128> ReferencedCode;
 	std::map<std::string, std::vector<FXxHash128>> PackageHashes;
 	for (const auto& Entry : State.Entries)
@@ -238,7 +242,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		const auto Header = FFileHelper::LoadFileToArray(Output / (Entry.VirtualPackagePath.substr(1) + ".dasset"));
 		ASSERT_TRUE(Header);
 		FByteBuffer Bulk;
-		if (Entry.SegmentSize)
+		if (std::ranges::contains(Manifest.Entries, Entry.VirtualPackagePath.substr(1) + ".dbulk", &FCookManifestEntry::RelativePath))
 		{
 			auto Bytes = FFileHelper::LoadFileToArray(Output / (Entry.VirtualPackagePath.substr(1) + ".dbulk"));
 			ASSERT_TRUE(Bytes);

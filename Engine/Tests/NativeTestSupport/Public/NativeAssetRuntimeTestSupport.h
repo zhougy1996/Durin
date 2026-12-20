@@ -5,6 +5,7 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "Misc/Name.h"
+#include "Misc/MountPathTestSupport.h"
 #include "DObject/ObjectLifecycle.h"
 #include "NativeDObjectTestSupport.h"
 
@@ -49,14 +50,14 @@ namespace Durin::Testing
 			EXPECT_TRUE(Restore()) << "Failed to restore the test asset runtime.";
 		}
 
-		[[nodiscard]] auto RestartCooked(const std::filesystem::path& CookRoot)
+		[[nodiscard]] auto RestartCooked(const std::filesystem::path& CookRoot, std::string_view Mount = {})
 			-> ::testing::AssertionResult
 		{
 			auto Configuration = FAssetRuntimeConfiguration::Authored();
 			const auto Result = FAssetRuntimeConfiguration::Cooked(CookRoot, Configuration);
 			if (!Result) return ::testing::AssertionFailure() << Result.error();
 			bNeedsRestore = true;
-			return Restart(std::move(Configuration));
+			return Restart(std::move(Configuration), CookRoot, Mount);
 		}
 
 		[[nodiscard]] auto Restore() -> ::testing::AssertionResult
@@ -68,16 +69,24 @@ namespace Durin::Testing
 		}
 
 	private:
-		static auto Restart(FAssetRuntimeConfiguration Configuration) -> ::testing::AssertionResult
+		auto Restart(FAssetRuntimeConfiguration Configuration, const std::filesystem::path& CookRoot = {},
+			std::string_view Mount = {}) -> ::testing::AssertionResult
 		{
 			ShutdownAssetRuntime();
 			CollectGarbage(Durin::EObjectFlags::Standalone);
+			CookedMounts.reset();
+			if (!Mount.empty())
+			{
+				CookedMounts.emplace();
+				RegisterMountPointForTests(std::format("/{}/", Mount), (CookRoot / Mount).generic_string(), true, false);
+			}
 			const auto Result = InitializeAssetRuntime(std::move(Configuration));
 			if (!Result) return ::testing::AssertionFailure() << Result.error().ToString();
 			return ::testing::AssertionSuccess();
 		}
 
 		const FAssetRuntimeConfiguration OriginalConfiguration;
+		std::optional<FScopedMountRegistryFixture> CookedMounts;
 		bool bNeedsRestore = false;
 	};
 }

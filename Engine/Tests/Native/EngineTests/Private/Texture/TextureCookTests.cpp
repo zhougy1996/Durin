@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
@@ -221,13 +222,13 @@ TEST_F(FTextureCookTests, ColdCookRebuildsFromAuthoredPixelsWithoutSourceOrDdc)
 	Durin::FCookContext Cook(
 		Durin::GetHostCookPlatform(),
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage("/Game/ColdTexture", (*Loaded).GetPackage())) << Error;
+	ASSERT_TRUE(Cook.AddPackage(Loaded->GetPackage())) << Error;
 	EXPECT_FALSE(Loaded->HasPlatformData());
-	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot)) << Error;
 	EXPECT_TRUE(std::filesystem::is_regular_file(
-		CookRoot / "Game/ColdTexture.dasset"));
+		CookRoot / "TextureColdCookTests/Texture.dasset"));
 	EXPECT_TRUE(std::filesystem::is_regular_file(
-		CookRoot / "Game/ColdTexture.dbulk"));
+		CookRoot / "TextureColdCookTests/Texture.dbulk"));
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
 }
@@ -295,22 +296,22 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FCookContext First(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(First.AddPackage("/Game/CookedTexture", (*Import.Asset).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(First, CookRoot)) << Error;
+	ASSERT_TRUE(First.AddPackage(Import.Asset->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(First, CookRoot)) << Error;
 	EXPECT_EQ(Import.Asset->GetSource().GetIdentity(), SourceIdentityBeforeCook);
 
 	Durin::FCookContext Second(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Second.AddPackage("/Game/CookedTexture", (*Import.Asset).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Second, SecondCookRoot)) << Error;
+	ASSERT_TRUE(Second.AddPackage(Import.Asset->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Second, SecondCookRoot)) << Error;
 
 	Durin::FCookContext Diagnostic(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game,
 		true);
-	ASSERT_TRUE(Diagnostic.AddPackage("/Game/CookedTexture", (*Import.Asset).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Diagnostic, DiagnosticCookRoot)) << Error;
+	ASSERT_TRUE(Diagnostic.AddPackage(Import.Asset->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Diagnostic, DiagnosticCookRoot)) << Error;
 	ASSERT_NE(Import.Asset->GetAssetImportData(), nullptr);
 	ImportedSource = Import.Asset->GetAssetImportData()->GetSourceData().FindByRole("source");
 	ASSERT_NE(ImportedSource, nullptr);
@@ -322,19 +323,19 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FByteBuffer FirstBulk;
 	Durin::FByteBuffer SecondBulk;
 	Durin::FByteBuffer DiagnosticPackage;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Game/CookedTexture.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "TextureCookTests/Texture.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Game/CookedTexture.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "TextureCookTests/Texture.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
-	auto FirstBulkRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Game/CookedTexture.dbulk"));
+	auto FirstBulkRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "TextureCookTests/Texture.dbulk"));
 	ASSERT_TRUE(FirstBulkRead) << FirstBulkRead.error().GetMessage();
 	FirstBulk = std::move(*FirstBulkRead);
-	auto SecondBulkRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Game/CookedTexture.dbulk"));
+	auto SecondBulkRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "TextureCookTests/Texture.dbulk"));
 	ASSERT_TRUE(SecondBulkRead) << SecondBulkRead.error().GetMessage();
 	SecondBulk = std::move(*SecondBulkRead);
-	auto DiagnosticPackageRead = Durin::FFileHelper::LoadFileToArray((DiagnosticCookRoot / "Game/CookedTexture.dasset"));
+	auto DiagnosticPackageRead = Durin::FFileHelper::LoadFileToArray((DiagnosticCookRoot / "TextureCookTests/Texture.dasset"));
 	ASSERT_TRUE(DiagnosticPackageRead) << DiagnosticPackageRead.error().GetMessage();
 	DiagnosticPackage = std::move(*DiagnosticPackageRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
@@ -366,18 +367,16 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	CorruptBulk.back() ^= std::byte{0x80};
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		std::as_bytes(std::span(CorruptBulk)),
-		CorruptRoot / "Game/CookedTexture.dbulk"));
+		CorruptRoot / "TextureCookTests/Texture.dbulk"));
 
 	Durin::Testing::RemoveTestWorkDirectory(CacheRoot);
 	Durin::Testing::RemoveTestWorkDirectory(Root / "Content" / "Textures");
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
-	Durin::Testing::RegisterMountPointForTests(
-		"/Game/", (CookRoot / "Game").generic_string() + "/");
-	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
+	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "TextureCookTests"));
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	Durin::FPackagePath CookedPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/CookedTexture", CookedPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCookTests/Texture", CookedPath));
 	const Durin::FPackageCatalogEntry CookedAssetData =
 		Durin::FindPackageExact(CookedPath);
 	ASSERT_NE(CookedAssetData, nullptr);
@@ -682,14 +681,13 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Rendering.reset();
 	EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 0u);
 	ASSERT_TRUE(AssetRuntime.Restore());
-	ASSERT_TRUE(std::filesystem::remove(CookRoot / "Game/CookedTexture.dbulk"));
-	Durin::Testing::RegisterMountPointForTests(
-		"/Game/", (CookRoot / "Game").generic_string() + "/");
-	EXPECT_FALSE(AssetRuntime.RestartCooked(CookRoot));
+	ASSERT_TRUE(std::filesystem::remove(CookRoot / "TextureCookTests/Texture.dbulk"));
+	// Catalog admission uses the index. The missing companion fails at first payload access.
+	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "TextureCookTests"));
+	EXPECT_FALSE(Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, Durin::EObjectLoadFlags::NoWarn));
+	ASSERT_TRUE(AssetRuntime.Restore());
 
-	Durin::Testing::RegisterMountPointForTests(
-		"/Game/", (CorruptRoot / "Game").generic_string() + "/");
-	ASSERT_TRUE(AssetRuntime.RestartCooked(CorruptRoot));
+	ASSERT_TRUE(AssetRuntime.RestartCooked(CorruptRoot, "TextureCookTests"));
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	const auto CorruptBulkLoad =

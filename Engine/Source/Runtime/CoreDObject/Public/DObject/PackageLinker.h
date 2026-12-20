@@ -148,6 +148,8 @@ namespace Durin::ObjectPackage
 		std::vector<FPackagePath> SoftPackageDependencies;
 		std::vector<FPackagePath> BuildPackageDependencies;
 		std::vector<std::string> SearchableNames;
+		std::vector<std::string> ExportClasses;
+		std::vector<FCustomVersion> CustomVersions;
 
 		auto operator==(const FPackageMetadata&) const -> bool = default;
 	};
@@ -178,7 +180,6 @@ namespace Durin::ObjectPackage
 		FThumbnailMap Thumbnails;
 #endif
 		std::vector<std::string> Names;
-		std::vector<FCustomVersion> CustomVersions;
 		std::vector<FPackageImport> Imports;
 		std::vector<FPackageExport> Exports;
 

@@ -20,10 +20,9 @@ def _render_human(report: Mapping[str, Any], stdout: TextIO) -> None:
     packages: Sequence[Mapping[str, Any]] = report["packages"]
     hits = sum(package["status"] == "cook-hit" for package in packages)
     omitted = sum(package["status"] == "omitted" for package in packages)
-    failed = sum(package["status"] in {"failed", "unsupported"} for package in packages)
     print(
         f"Cook {report['status']}: {len(packages)} package(s), {hits} Cook hit(s), "
-        f"{omitted} omitted, {failed} failed, {report['changedBytes']} changed byte(s), "
+        f"{omitted} omitted, {report['changedBytes']} changed byte(s), "
         f"{report['reusedBytes']} reused byte(s).",
         file=stdout,
     )
@@ -39,14 +38,6 @@ def _render_human(report: Mapping[str, Any], stdout: TextIO) -> None:
             print(f"  {why['reuseDecision']}", file=stdout)
         for change in why["changedInputs"]:
             print(f"  {change}", file=stdout)
-    for package in packages:
-        if package["status"] not in {"failed", "unsupported", "cancelled"}:
-            continue
-        print(
-            f"  {package['packagePath']} [{package['stage']}] "
-            f"{package['code']}: {package['diagnostic']}",
-            file=stdout,
-        )
 
 
 def run(

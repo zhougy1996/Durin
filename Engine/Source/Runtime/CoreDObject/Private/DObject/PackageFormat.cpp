@@ -502,10 +502,10 @@ namespace Durin::ObjectPackage
 					}
 			}
 
-			if (Linker.CustomVersions.size() > DastMaximumTableEntries)
+			if (Linker.Metadata.CustomVersions.size() > DastMaximumTableEntries)
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 					EPackageWriterReason::CustomVersionLimit, "CustomVersions");
-			Frozen.CustomVersions = Linker.CustomVersions;
+			Frozen.CustomVersions = Linker.Metadata.CustomVersions;
 			for (const auto& Version : Frozen.CustomVersions)
 				if (!Version.Guid.IsValid() || Version.Version < 0)
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
@@ -545,6 +545,7 @@ namespace Durin::ObjectPackage
 			Writer.WriteBytes(std::array<std::byte, FPackageFileSummary::SerializedSize>{});
 			FPackageFileSummary Summary;
 			Summary.ExportCount = static_cast<uint32>(Frozen.ExportOrder.size());
+			Summary.PackageFlags = Frozen.Source->Metadata.Summary.PackageFlags;
 			Writer.WriteVarUInt(Frozen.Names.size());
 			for (const auto& Name : Frozen.Names) Writer.WriteString(Name);
 			Summary.AssetRegistryDataOffset = static_cast<uint32>(Writer.Tell());
@@ -628,6 +629,17 @@ namespace Durin::ObjectPackage
 			WriteList(&FPackageMetadata::SoftPackageDependencies);
 			WriteList(&FPackageMetadata::SearchableNames);
 			WriteList(&FPackageMetadata::BuildPackageDependencies);
+			std::set<uint32> Classes;
+			for (uint32 Index : Frozen.ExportOrder)
+				Classes.insert(FindNameId(Frozen, Frozen.Source->Exports[Index].ClassName));
+			Writer.WriteVarUInt(Classes.size());
+			for (uint32 Id : Classes)
+			{
+				Writer.WriteVarUInt(Id);
+				if (Registry) Registry->ExportClasses.push_back(Frozen.Names[Id - 1]);
+			}
+			WriteVersions(Writer);
+			if (Registry) Registry->CustomVersions = Frozen.CustomVersions;
 			if (Writer.Tell() > DastMaximumHeaderBytes)
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::HeaderLimit);
 			Summary.ImportOffset = static_cast<uint32>(Writer.Tell());
@@ -651,7 +663,6 @@ namespace Durin::ObjectPackage
 				Writer.WriteU32(static_cast<uint32>(Export.ObjectFlags & PackageLoadFlags));
 			}
 			Summary.ValuesOffset = static_cast<uint32>(Writer.Tell());
-			WriteVersions(Writer);
 			for (uint32 NewExport = 0; NewExport < Frozen.ExportOrder.size(); ++NewExport)
 			{
 				const uint32 OldExport = Frozen.ExportOrder[NewExport];

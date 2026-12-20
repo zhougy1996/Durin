@@ -5,6 +5,10 @@
 
 namespace Durin::AssetPrivate
 {
+	ENGINE_API auto CaptureCookedLinker(DPackage* Package, ObjectPackage::FLinkerTables& Linker,
+		const FCookPackagePreparationOptions& Preparation, FCookPackagePreparationReport& Report,
+		const FAssetPackageSerializationOptions& Serialization) -> FObjectCookResult;
+
 	enum class EPollStatus : uint8 { Success, Error, Incomplete };
 	class ENGINE_API FPackageCookPreparation
 	{

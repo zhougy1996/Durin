@@ -541,8 +541,8 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(FirstSerialization, {}, Path, Linker));
 	EXPECT_FALSE(ContainsSerializedField(Linker, "GraphOwnershipVersion"));
-	ASSERT_EQ(Linker.CustomVersions.size(), 2u);
-	EXPECT_EQ(Linker.CustomVersions.front(), (FCustomVersion{FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion}));
+	ASSERT_EQ(Linker.Metadata.CustomVersions.size(), 2u);
+	EXPECT_EQ(Linker.Metadata.CustomVersions.front(), (FCustomVersion{FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion}));
 	EXPECT_TRUE(ContainsSerializedField(Linker, "ExpressionCollection"));
 	for (const auto& Export : Linker.Exports)
 		for (const auto& Tag : Export.Properties)
@@ -655,7 +655,7 @@ TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutCh
 	Durin::ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(InstanceBytes, {}, InstancePath, Linker));
 	EXPECT_FALSE(ContainsSerializedField(Linker, "ParameterStorageVersion"));
-	ASSERT_EQ(std::erase_if(Linker.CustomVersions, [](const auto& Version) {
+	ASSERT_EQ(std::erase_if(Linker.Metadata.CustomVersions, [](const auto& Version) {
 		return Version.Guid == Durin::FMaterialInstanceVersion::Guid;
 	}), 1u);
 	Durin::FByteBuffer Bulk;
@@ -714,7 +714,7 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	Original = std::move(*OriginalRead);
 	ObjectPackage::FLinkerTables Saved;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Original, {}, Path, Saved));
-	ASSERT_EQ(Saved.CustomVersions.size(), 4u);
+	ASSERT_EQ(Saved.Metadata.CustomVersions.size(), 4u);
 	EXPECT_FALSE(ContainsSerializedField(Saved, "ParameterStorageVersion"));
 	EXPECT_FALSE(ContainsSerializedField(Saved, "Signature"));
 	EXPECT_FALSE(ContainsSerializedField(Saved, "PortId"));
@@ -723,14 +723,14 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 		FMaterialFunctionVersion::Guid, FMaterialOutputVersion::Guid};
 	for (const auto& Guid : Domains)
 	{
-		const auto SavedVersion = std::ranges::find(Saved.CustomVersions, Guid, &FCustomVersion::Guid);
-		ASSERT_NE(SavedVersion, Saved.CustomVersions.end());
+		const auto SavedVersion = std::ranges::find(Saved.Metadata.CustomVersions, Guid, &FCustomVersion::Guid);
+		ASSERT_NE(SavedVersion, Saved.Metadata.CustomVersions.end());
 		for (const int32 Version : {-1, SavedVersion->Version - 1, SavedVersion->Version + 1})
 		{
 			std::optional<Durin::UnifiedError::FError> ResultError;
 			auto Candidate = Saved;
-			const auto Record = std::ranges::find(Candidate.CustomVersions, Guid, &FCustomVersion::Guid);
-			if (Version < 0) Candidate.CustomVersions.erase(Record);
+			const auto Record = std::ranges::find(Candidate.Metadata.CustomVersions, Guid, &FCustomVersion::Guid);
+			if (Version < 0) Candidate.Metadata.CustomVersions.erase(Record);
 			else Record->Version = Version;
 			FByteBuffer Bytes, Bulk;
 			ASSERT_TRUE(ObjectPackage::WritePackage(Candidate, Bytes, Bulk));
@@ -785,7 +785,7 @@ TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsF
 	ASSERT_TRUE(Original);
 	ObjectPackage::FLinkerTables Tables;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(*Original, {}, Path, Tables));
-	ASSERT_EQ(std::erase_if(Tables.CustomVersions, [](const auto& V) { return V.Guid == FMaterialOutputVersion::Guid; }), 1u);
+	ASSERT_EQ(std::erase_if(Tables.Metadata.CustomVersions, [](const auto& V) { return V.Guid == FMaterialOutputVersion::Guid; }), 1u);
 	// Give Roughness a wire type that cannot bind to an expression connection.
 	const auto ClassName = Make->GetClass()->GetQualifiedName().ToString();
 	auto Export = std::ranges::find(Tables.Exports, ClassName, &ObjectPackage::FPackageExport::ClassName);
@@ -846,10 +846,10 @@ TEST(FMaterialPackageTests, StandaloneSetRequiresOutputVersion)
 	ASSERT_TRUE(Original);
 	ObjectPackage::FLinkerTables Tables;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(*Original, {}, Path, Tables));
-	const auto Version = std::ranges::find(Tables.CustomVersions, FMaterialOutputVersion::Guid, &FCustomVersion::Guid);
-	ASSERT_NE(Version, Tables.CustomVersions.end());
+	const auto Version = std::ranges::find(Tables.Metadata.CustomVersions, FMaterialOutputVersion::Guid, &FCustomVersion::Guid);
+	ASSERT_NE(Version, Tables.Metadata.CustomVersions.end());
 	EXPECT_EQ(Version->Version, FMaterialOutputVersion::CurrentVersion);
-	Tables.CustomVersions.erase(Version);
+	Tables.Metadata.CustomVersions.erase(Version);
 	FByteBuffer Bytes, Bulk;
 	ASSERT_TRUE(ObjectPackage::WritePackage(Tables, Bytes, Bulk));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
@@ -944,7 +944,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 		if (Path == MaterialPath) ExpectedVersions.push_back({FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion});
 		if (Path == FunctionPath) ExpectedVersions.push_back({FMaterialFunctionVersion::Guid, FMaterialFunctionVersion::CurrentVersion});
 		std::ranges::sort(ExpectedVersions, {}, &FCustomVersion::Guid);
-		ASSERT_EQ(Linker.CustomVersions, ExpectedVersions);
+		ASSERT_EQ(Linker.Metadata.CustomVersions, ExpectedVersions);
 		DObject* Loaded = nullptr;
 		const auto Result = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError);
 		Loaded = Result;

@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "required": [
     "schemaVersion", "status", "code", "diagnostic", "target", "profile",
-    "changedBytes", "reusedBytes", "peakCapturedBytes", "rangeReadCount", "wallTimeNanoseconds",
+    "changedBytes", "reusedBytes", "peakRetainedBytes", "reusedSourceProjections", "wallTimeNanoseconds",
     "commitTimeNanoseconds", "rollbackTimeNanoseconds", "packages"
   ],
   "properties": {
@@ -16,8 +16,8 @@
     "profile": {"const": "game"},
     "changedBytes": {"type": "integer", "minimum": 0},
     "reusedBytes": {"type": "integer", "minimum": 0},
-    "peakCapturedBytes": {"type": "integer", "minimum": 0},
-    "rangeReadCount": {"type": "integer", "minimum": 0},
+    "peakRetainedBytes": {"type": "integer", "minimum": 0},
+    "reusedSourceProjections": {"type": "integer", "minimum": 0},
     "wallTimeNanoseconds": {"type": "integer", "minimum": 0},
     "commitTimeNanoseconds": {"type": "integer", "minimum": 0},
     "rollbackTimeNanoseconds": {"type": "integer", "minimum": 0},
@@ -42,24 +42,14 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "packagePath", "serializer", "status", "stage", "code",
+          "packagePath", "serializer", "status", "stage",
           "diagnostic", "packageBytes", "segmentBytes"
         ],
         "properties": {
           "packagePath": {"type": "string"},
           "serializer": {"type": "string"},
-          "status": {
-            "oneOf": [
-              {"enum": ["cook-hit", "captured", "omitted", "failed", "cancelled"]},
-              {
-                "enum": ["ddc-hit", "rebuilt", "reused-output", "unsupported"],
-                "deprecated": true,
-                "description": "Accepted for older v2 reports only; current package reports do not emit build-operation outcomes."
-              }
-            ]
-          },
+          "status": {"enum": ["cook-hit", "captured", "omitted"]},
           "stage": {"enum": ["discovery", "load", "prepare", "capture", "stage-segment", "stage-package", "commit-segment", "commit-package", "commit-state", "commit-manifest", "rollback", "stale-cleanup", "writer-lock"]},
-          "code": {"type": "string"},
           "diagnostic": {"type": "string"},
           "packageBytes": {"type": "integer", "minimum": 0},
           "segmentBytes": {"type": "integer", "minimum": 0}

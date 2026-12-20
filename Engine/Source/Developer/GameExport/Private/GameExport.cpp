@@ -3,6 +3,7 @@
 #include "Asset/Cook.h"
 #include "Json/Json.h"
 #include "Misc/FileHelper.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/StringHelper.h"
 #include "Plugins/PluginResolution.h"
@@ -107,6 +108,9 @@ namespace Durin
             for (const auto& Entry:CM.Entries)
             {
                 const auto Source=ResolveDeploymentPath(Target.Cook,Entry.RelativePath);
+                if (Entry.Kind == ECookManifestEntryKind::CookedPackage)
+                    Require(PackageFiles::IsPackage(Source) && !PackageFiles::CheckAlternate(Source),
+                        "Invalid or conflicting cooked package: " + Entry.RelativePath);
                 const auto Data=FFileHelper::LoadFileToArray(Source);
                 Require(Data && Data->size()==Entry.FileSize && FXxHash128::HashBuffer(*Data)==FXxHash128{Entry.HashLow,Entry.HashHigh},"Cook output missing/corrupt: "+Entry.RelativePath);
                 if (Entry.Kind==ECookManifestEntryKind::PluginSnapshot)

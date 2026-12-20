@@ -2,7 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Misc/FileHelper.h"
-#include "Asset/PackageInventory.h"
+#include "DObject/PackageFileSummary.h"
 namespace Durin
 {
 	using namespace AssetPrivate;
@@ -13,7 +13,6 @@ namespace Durin
 		case ECookPublishError::None: return {};
 		case ECookPublishError::Root: if (Result.RootCause) return FormatCookOutputRootError(*Result.RootCause); break;
 		case ECookPublishError::Path: if (Result.PathCause) return FormatCookedPathError(*Result.PathCause); break;
-		case ECookPublishError::Package: if (!Result.PackageDiagnostic.empty()) return "CookOutputStoreInvalidPackage: " + Result.VirtualPath + ": " + Result.PackageDiagnostic; break;
 		case ECookPublishError::Manifest: if (Result.ManifestCause) return FormatCookManifestError(*Result.ManifestCause); break;
 		case ECookPublishError::State: if (Result.StateCause) return FormatCookStateError(*Result.StateCause); break;
 		case ECookPublishError::Operation: if (Result.OperationCause) return FormatCookPublishOperationError(*Result.OperationCause); break;
@@ -29,9 +28,7 @@ namespace Durin
 		{
 		case ECookPublishValidationError::Request: return "CookOutputStoreInvalidRequest: output root or target is invalid.";
 		case ECookPublishValidationError::Plan: return "CookOutputStoreInvalidPlan: save plans are invalid, duplicated, or unsorted: " + Failure.Path;
-		case ECookPublishValidationError::OpaqueSegment: return "CookOutputStoreInvalidOpaqueSegment: " + Failure.Path;
 		case ECookPublishValidationError::PackageIdentity: return "CookOutputStoreInvalidPackageIdentity: " + Failure.Path;
-		case ECookPublishValidationError::RawBulkClosure: return "CookOutputStoreInvalidRawBulkClosure: " + Failure.Path;
 		case ECookPublishValidationError::AuxiliaryOutput: return "CookOutputStoreInvalidAuxiliaryOutput: " + Failure.Path;
 		case ECookPublishValidationError::ReusedOutput: return "CookOutputStoreChangedReusedOutput: " + Failure.Path;
 		}
@@ -65,9 +62,8 @@ namespace Durin
 		struct FOutputRecord
 		{
 			ECookManifestEntryKind Kind = ECookManifestEntryKind::CookedPackage;
-			uint8 Flags = CookManifestEntryPresent;
 			std::string RelativePath;
-			FByteView Bytes;
+			std::optional<FByteView> Bytes;
 			uint64 Size = 0;
 			FXxHash128 Digest;
 			ECookOperationStage Stage = ECookOperationStage::StagePackage;
@@ -133,55 +129,32 @@ namespace Durin
 				for (size_t Index = 0; Index < Plans.size(); ++Index)
 				{
 					const FCookSavePlan& Plan = Plans[Index];
-					const bool bReference = Plan.bReuseExistingOutput && Plan.PackageBytes.empty() && Plan.BulkBytes.empty();
+					const auto& Path = Plan.GetPackagePath();
+					// Captures are sealed after WritePackage. Check the envelope without rebuilding linker tables.
+					if (const auto* Capture = std::get_if<FCookCapturedPackage>(&Plan.GetSource()))
+					{
+						ObjectPackage::FPackageFileSummary Summary;
+						if (!Summary.Read(Capture->PackageBytes, Plan.GetPackageFileSize())
+							|| PackageExtension(Summary.PackageFlags) != Plan.GetExtension()
+							|| Summary.BulkDataSize != Plan.GetSegmentFileSize()
+							|| (Summary.BulkDataSize && Summary.BulkDataHash != Plan.GetSegmentDigest()))
+							return RejectValidation(ECookPublishValidationError::Plan, Path.ToString(), Index);
+					}
 					std::filesystem::path PackagePath;
 					FCookedPathResult PathResult;
-					if (Plan.TargetPlatform != Platform || Plan.TargetProfile != Profile
-						|| Plan.PackageFileSize == 0
-						|| (Plan.SegmentFileSize == 0 && Plan.SegmentDigest != FXxHash128::HashBuffer(FByteView{}))
-						|| (!bReference && (Plan.PackageBytes.size() != Plan.PackageFileSize
-							|| Plan.BulkBytes.size() != Plan.SegmentFileSize
-							|| FXxHash128::HashBuffer(Plan.PackageBytes) != Plan.PackageDigest
-							|| FXxHash128::HashBuffer(Plan.BulkBytes) != Plan.SegmentDigest))
+					if (Plan.GetTargetPlatform() != Platform || Plan.GetTargetProfile() != Profile
+						|| Plan.GetPackageFileSize() == 0
+						|| !Path.IsValid()
 						|| !(PathResult = ResolveCookedPackagePath(
-							Root, Plan.VirtualPath, PackagePath
+							Root, Path.GetView(), Plan.GetExtension(), PackagePath
 						))
-						|| (Index && !(Plans[Index - 1].VirtualPath < Plan.VirtualPath)))
+						|| (Index && !(Plans[Index - 1].GetPackagePath() < Path)))
 					{
-						Failure.VirtualPath = Plan.VirtualPath;
+						Failure.VirtualPath = Plan.GetPackagePath().ToString();
 						if (!PathResult) Failure.PathCause = PathResult;
 						if (!PathResult) { Failure.Error = ECookPublishError::Path; return false; }
-						return RejectValidation(ECookPublishValidationError::Plan, Plan.VirtualPath, Index);
+						return RejectValidation(ECookPublishValidationError::Plan, Plan.GetPackagePath().ToString(), Index);
 					}
-					if (Plan.bOpaqueRawSegment)
-					{
-						if (Plan.BulkSummary.Extent != Plan.SegmentFileSize
-							|| Plan.BulkSummary.Digest != Plan.SegmentDigest)
-							return RejectValidation(ECookPublishValidationError::OpaqueSegment, Plan.VirtualPath, Index);
-						continue;
-					}
-					FPackagePath VirtualPath;
-					if (!FPackagePath::TryCreate(Plan.VirtualPath, VirtualPath)
-						&& !FPackagePath::TryCreateProjectContent(
-							Plan.VirtualPath, VirtualPath))
-						return RejectValidation(ECookPublishValidationError::PackageIdentity, Plan.VirtualPath, Index);
-					// Reuse references name previously validated bytes by their exact digest.
-					// Recheck their files under the writer lock below, without recapturing bulk.
-					const auto PackageValidation = bReference ? std::expected<void, Durin::UnifiedError::FError>{} : ValidateAssetPackageBytes(
-						Plan.PackageBytes, VirtualPath, Plan.BulkBytes);
-					if (!PackageValidation)
-					{
-						Failure.VirtualPath = Plan.VirtualPath;
-						Failure.PackageDiagnostic = PackageValidation.error().ToString();
-						Failure.PackageCause = PackageValidation.error();
-						Failure.Error = ECookPublishError::Package;
-						return false;
-					}
-					if (Plan.SegmentFileSize == 0) continue;
-					if (Plan.bRawBulkSegment
-						&& (Plan.BulkSummary.Extent != Plan.SegmentFileSize
-							|| Plan.BulkSummary.Digest != Plan.SegmentDigest))
-						return RejectValidation(ECookPublishValidationError::RawBulkClosure, Plan.VirtualPath, Index);
 				}
 				for (size_t Index = 0; Index < AuxiliaryOutputs.size(); ++Index)
 				{
@@ -189,6 +162,7 @@ namespace Durin
 					const std::filesystem::path Relative(Output.RelativePath);
 					if ((Output.Kind != ECookManifestEntryKind::ShaderLibrary && Output.Kind != ECookManifestEntryKind::PluginSnapshot
 						&& Output.Kind != ECookManifestEntryKind::RegistryIndex)
+						|| ((Output.Kind == ECookManifestEntryKind::RegistryIndex) != (Output.RelativePath == CookRegistryFilename))
 						|| Output.RelativePath.empty() || Relative.is_absolute()
 						|| Relative.lexically_normal() != Relative
 						|| Relative.native().starts_with(std::filesystem::path("..").native())
@@ -197,6 +171,8 @@ namespace Durin
 						|| (Index && !(AuxiliaryOutputs[Index - 1].RelativePath < Output.RelativePath)))
 						return RejectValidation(ECookPublishValidationError::AuxiliaryOutput, Output.RelativePath, Index);
 				}
+				if (std::ranges::count(AuxiliaryOutputs, ECookManifestEntryKind::RegistryIndex, &FCookAuxiliaryOutput::Kind) != 1)
+					return RejectValidation(ECookPublishValidationError::AuxiliaryOutput, CookRegistryFilename);
 				std::error_code ErrorCode;
 				std::filesystem::create_directories(Root, ErrorCode);
 				if (ErrorCode) return RejectOperation(ECookPublishOperationError::CreateRoot, ECookOperationStage::Prepare, Root, ErrorCode);
@@ -235,26 +211,40 @@ namespace Durin
 				const bool bHasPreviousManifest = PreviousManifestBytes
 					&& DecodeCookManifest(*PreviousManifestBytes, PreviousManifest);
 
+				std::vector<std::filesystem::path> RetiredPackages;
 				std::vector<FOutputRecord> Outputs;
 				FCookManifest Manifest{Platform, Profile};
 				for (const FCookSavePlan& Plan : Plans)
 				{
-					const std::string PackageRelative = RelativePackagePath(Plan.VirtualPath);
-					Outputs.push_back({ECookManifestEntryKind::CookedPackage, static_cast<uint8>(CookManifestEntryPresent | (Plan.bRawBulkSegment ? CookManifestEntryCookedFieldProjection : 0)), PackageRelative, Plan.PackageBytes, Plan.PackageFileSize, Plan.PackageDigest, ECookOperationStage::StagePackage, ECookOperationStage::CommitPackage, Plan.bReuseExistingOutput});
-					Manifest.Entries.push_back({ECookManifestEntryKind::CookedPackage, static_cast<uint8>(CookManifestEntryPresent | (Plan.bRawBulkSegment ? CookManifestEntryCookedFieldProjection : 0)), PackageRelative, Plan.PackageFileSize, Plan.PackageDigest.HashLow, Plan.PackageDigest.HashHigh});
-					if (Plan.SegmentFileSize == 0) continue;
-					const std::string SegmentRelative = RelativeSegmentPath(Plan.VirtualPath);
-					Outputs.push_back({ECookManifestEntryKind::PackageBulk, CookManifestEntryPresent, SegmentRelative, Plan.BulkBytes, Plan.SegmentFileSize, Plan.SegmentDigest, ECookOperationStage::StageSegment, ECookOperationStage::CommitSegment, Plan.bReuseExistingOutput});
-					Manifest.Entries.push_back({ECookManifestEntryKind::PackageBulk, CookManifestEntryPresent, SegmentRelative, Plan.SegmentFileSize, Plan.SegmentDigest.HashLow, Plan.SegmentDigest.HashHigh});
+					const auto* Capture = std::get_if<FCookCapturedPackage>(&Plan.GetSource());
+					const auto Relative = RelativePackagePath(Plan.GetPackagePath().GetView(), Plan.GetExtension());
+					const auto Alternate = PackageFiles::Alternate(Relative);
+					if (std::filesystem::exists(Root / Alternate, ErrorCode))
+					{
+						const auto* Old = bHasPreviousManifest ? FindCookManifestEntry(PreviousManifest, Alternate.generic_string()) : nullptr;
+						if (!Old || Old->Kind != ECookManifestEntryKind::CookedPackage
+							|| !ValidateCookOutputFile(Root / Alternate, Old->FileSize, {Old->HashLow, Old->HashHigh})
+							|| std::filesystem::exists(Root / Relative, ErrorCode))
+							return RejectValidation(ECookPublishValidationError::PackageIdentity, Plan.GetPackagePath().ToString());
+						RetiredPackages.push_back(Alternate);
+					}
+					if (ErrorCode) return RejectOperation(ECookPublishOperationError::CommitBackup,
+						ECookOperationStage::Prepare, Root / Relative, ErrorCode);
+					Outputs.push_back({ECookManifestEntryKind::CookedPackage, Relative,
+						Capture ? std::optional<FByteView>{Capture->PackageBytes} : std::nullopt,
+						Plan.GetPackageFileSize(), Plan.GetPackageDigest(), ECookOperationStage::StagePackage, ECookOperationStage::CommitPackage});
+					if (Plan.GetSegmentFileSize() == 0) continue;
+					Outputs.push_back({ECookManifestEntryKind::PackageBulk,
+						RelativeSegmentPath(Plan.GetPackagePath().GetView()),
+						Capture ? std::optional<FByteView>{Capture->BulkBytes} : std::nullopt,
+						Plan.GetSegmentFileSize(), Plan.GetSegmentDigest(), ECookOperationStage::StageSegment, ECookOperationStage::CommitSegment});
 				}
-				for (const FCookAuxiliaryOutput& Auxiliary : AuxiliaryOutputs)
-				{
-					const bool ReuseIndex = Auxiliary.Kind == ECookManifestEntryKind::RegistryIndex && bHasPreviousManifest
-						&& MatchesCookManifestOutput(PreviousManifest, Auxiliary.RelativePath, Auxiliary.Kind,
-							CookManifestEntryPresent, Auxiliary.Bytes.size(), Auxiliary.Digest);
-					Outputs.push_back({Auxiliary.Kind, CookManifestEntryPresent, Auxiliary.RelativePath, Auxiliary.Bytes, static_cast<uint64>(Auxiliary.Bytes.size()), Auxiliary.Digest, ECookOperationStage::StageAuxiliary, ECookOperationStage::CommitAuxiliary, ReuseIndex});
-					Manifest.Entries.push_back({Auxiliary.Kind, CookManifestEntryPresent, Auxiliary.RelativePath, static_cast<uint64>(Auxiliary.Bytes.size()), Auxiliary.Digest.HashLow, Auxiliary.Digest.HashHigh});
-				}
+				for (const auto& Auxiliary : AuxiliaryOutputs)
+					Outputs.push_back({Auxiliary.Kind, Auxiliary.RelativePath, FByteView(Auxiliary.Bytes),
+						Auxiliary.Bytes.size(), Auxiliary.Digest, ECookOperationStage::StageAuxiliary, ECookOperationStage::CommitAuxiliary});
+				for (const auto& Output : Outputs)
+					Manifest.Entries.push_back({Output.Kind, Output.RelativePath, Output.Size,
+						Output.Digest.HashLow, Output.Digest.HashHigh});
 
 				std::ranges::stable_sort(Outputs, [](const FOutputRecord& Left, const FOutputRecord& Right) {
 					if (Left.CommitStage != Right.CommitStage)
@@ -269,7 +259,8 @@ namespace Durin
 					Failure.Error = ECookPublishError::Manifest;
 					return false;
 				}
-				if (const auto Encoded = EncodeCookState(State, StateBytes); !Encoded)
+				const FXxHash128 ManifestDigest = FXxHash128::HashBuffer(ManifestBytes);
+				if (const auto Encoded = EncodeCookState(State, ManifestDigest, StateBytes); !Encoded)
 				{
 					Failure.StateCause = Encoded;
 					Failure.Error = ECookPublishError::State;
@@ -286,34 +277,39 @@ namespace Durin
 					const std::filesystem::path Staged = StagedRoot / Relative;
 					if (auto Saved = FFileHelper::SaveArrayToFile(Bytes, Staged); !Saved)
 						return RejectOperation(ECookPublishOperationError::StageWrite, Stage, Staged, Saved.error().NativeError);
-					auto Validation = FFileHelper::LoadFileToArray(Staged);
-					if (!Validation)
-						return RejectOperation(ECookPublishOperationError::StageValidation, Stage, Staged, Validation.error().NativeError);
-					if (!std::ranges::equal(*Validation, Bytes))
-						return RejectOperation(ECookPublishOperationError::StageValidation, Stage, Staged);
+					std::error_code ReadError;
+					if (!VisitCookOutputFile(Staged, Bytes.size(), [&] {
+							bOutCancelled = IsCancelled(Cancellation);
+							return !bOutCancelled;
+						}, [&](uint64 Offset, FByteView Chunk) {
+							return std::ranges::equal(Chunk, Bytes.subspan(Offset, Chunk.size()));
+						}, ReadError))
+						return RejectOperation(bOutCancelled ? ECookPublishOperationError::CancelledStaging
+							: ECookPublishOperationError::StageValidation, Stage, Staged, ReadError);
 					return true;
 				};
 
 				for (size_t Index = 0; Index < Outputs.size(); ++Index)
 				{
 					FOutputRecord& Output = Outputs[Index];
-					const bool bReference = Output.bReuse && Output.Bytes.empty();
-					if (bReference && (!bHasPreviousManifest || PreviousManifest.TargetPlatform != Platform
-						|| PreviousManifest.TargetProfile != Profile
-						|| !MatchesCookManifestOutput(PreviousManifest, Output.RelativePath, Output.Kind, Output.Flags, Output.Size, Output.Digest)))
-						return RejectValidation(ECookPublishValidationError::ReusedOutput, Output.RelativePath, Index);
-					Output.bReuse = Output.bReuse && ValidateCookOutputFile(Root / Output.RelativePath, Output.Size, Output.Digest,
-						[&] { return !IsCancelled(Cancellation); });
+					const bool bReference = !Output.Bytes;
+					if (bReference || Output.Kind == ECookManifestEntryKind::RegistryIndex)
+					{
+						Output.bReuse = bHasPreviousManifest && PreviousManifest.TargetPlatform == Platform
+							&& PreviousManifest.TargetProfile == Profile
+							&& MatchesCookManifestOutput(PreviousManifest, Output.RelativePath, Output.Kind, Output.Size, Output.Digest)
+							&& ValidateCookOutputFile(Root / Output.RelativePath, Output.Size, Output.Digest,
+								[&] { return !IsCancelled(Cancellation); });
+					}
 					if (IsCancelled(Cancellation)) {
 						bOutCancelled = true;
 						return RejectOperation(ECookPublishOperationError::CancelledStaging, Output.Stage, Root / Output.RelativePath);
 					}
 					if (bReference && !Output.bReuse)
 						return RejectValidation(ECookPublishValidationError::ReusedOutput, Output.RelativePath, Index);
-					if (!Output.bReuse && !StageBytes(Output.RelativePath, Output.Bytes, Output.Stage)) return false;
+					if (!Output.bReuse && !StageBytes(Output.RelativePath, *Output.Bytes, Output.Stage)) return false;
 				}
 				const FXxHash128 StateDigest = FXxHash128::HashBuffer(StateBytes);
-				const FXxHash128 ManifestDigest = FXxHash128::HashBuffer(ManifestBytes);
 				const bool bReuseState = ValidateCookOutputFile(
 					Root / "CookState.bin", StateBytes.size(), StateDigest
 				);
@@ -367,6 +363,20 @@ namespace Durin
 					return true;
 				};
 
+				// Move a prior manifest-owned alternate into the same rollback transaction.
+				for (const auto& Relative : RetiredPackages)
+				{
+					const auto Backup = BackupRoot / Relative;
+					std::filesystem::create_directories(Backup.parent_path(), ErrorCode);
+					if (!ErrorCode) std::filesystem::rename(Root / Relative, Backup, ErrorCode);
+					if (ErrorCode)
+					{
+						const auto Cause = ErrorCode;
+						Rollback();
+						return RejectOperation(ECookPublishOperationError::CommitBackup, ECookOperationStage::CommitPackage, Root / Relative, Cause);
+					}
+					Committed.push_back({Root / Relative, Backup, true});
+				}
 				for (const FOutputRecord& Output : Outputs)
 					if (!Output.bReuse && !CommitFile(Output.RelativePath, Output.CommitStage))
 					{

@@ -1,4 +1,5 @@
 #include "Asset/PackageReload.h"
+#include "Misc/PackageFilePath.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialFunctionValidation.h"
@@ -477,12 +478,11 @@ namespace Durin
 					Reason::InvalidIdentity, {.Message = ToString(FObjectPathError{
 						.Code = EObjectPathError::MountLookupFailed, .Part = EObjectPathPart::Package,
 						.Subject = Path.ToString(), .MountError = Resolved.error().Code})}));
-			const std::filesystem::path File(Resolved->PhysicalPath.generic_string() + ".dasset");
-			std::error_code FileError;
-			const bool bExists = std::filesystem::exists(File, FileError);
-			if (FileError || !bExists)
+			const auto File = PackageFiles::FindExisting(Resolved->PhysicalPath);
+			if (!File)
 				return Finish(MakeResult(Status::Failed, Failure::IoError, Stage::Preflight, Path,
-					FileError ? Reason::FileInspection : Reason::MissingFile, {.File = File, .SystemError = FileError}));
+					File.error() == std::errc::no_such_file_or_directory ? Reason::MissingFile : Reason::FileInspection,
+					{.File = Resolved->PhysicalPath, .SystemError = File.error()}));
 			std::vector<DObject*> Objects;
 			GatherHierarchy(Package, EObjectQueryScope::LiveOnly, Objects);
 			for (DObject* Object : Objects)
@@ -494,7 +494,7 @@ namespace Durin
 				bMaterials |= Object->IsA(DMaterialInterface::StaticClass());
 			}
 			OldObjects.insert(OldObjects.end(), Objects.begin(), Objects.end());
-			Paths.push_back(Path); Files.push_back(File);
+			Paths.push_back(Path); Files.push_back(*File);
 		}
 		const auto ExternalRenderConsumers = CaptureExternalRenderConsumers(OldObjects, bTextures, bMaterials);
 

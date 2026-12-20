@@ -12,6 +12,7 @@
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Catalog.h"
 #include "DObject/Package.h"
+#include "Misc/PackageFilePath.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/PackageLinker.h"
 #include "DObject/DObjectArray.h"
@@ -239,9 +240,85 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	TStrongObjectPtr<DPackage> MapOwner(MapPackage);
 	auto* Map = NewObject<DWorld>(MapPackage, FName("Map"), EObjectFlags::Public);
 	ASSERT_EQ(MapPackage->FindTopLevelAsset(FName("Map")), Map);
+	EXPECT_FALSE(Package->ContainsMap());
+	EXPECT_TRUE(MapPackage->ContainsMap());
+	EXPECT_TRUE(EnumHasAnyFlags(MapPackage->GetPackageFlags(), EPackageFlags::ContainsMap));
 	auto MapSaved = SavePackageDetailed(MapPackage);
 	ASSERT_TRUE(MapSaved) << (MapSaved.Error ? MapSaved.Error->ToString() : std::string{});
 	EXPECT_EQ(FindAssetExact(Path("Map"))->PrimaryAssetId, Id("Map:Map"));
+	for (auto Mode : {EAssetRegistryScanMode::FullValidation, EAssetRegistryScanMode::Incremental})
+	{
+		ASSERT_TRUE(RefreshAssetRegistry(Mode));
+		const auto Disk = FindPackageExact(Path("Map").GetPackagePath());
+		ASSERT_TRUE(Disk);
+		EXPECT_TRUE(Disk->ContainsMap());
+		ASSERT_EQ(Disk->TopLevelAssets.size(), 1u);
+		EXPECT_EQ(Disk->PackageFlags, EPackageFlags::ContainsMap);
+		EXPECT_FALSE(Disk->TopLevelAssets.front().FindTag("Durin.MapRole"));
+		EXPECT_FALSE(Disk->TopLevelAssets.front().FindTag("Durin.PackageFlags"));
+		EXPECT_EQ(std::filesystem::path(Disk->PhysicalPath).extension(), ".dmap");
+	}
+	EXPECT_FALSE(FindPackageExact(Path("Data").GetPackagePath())->ContainsMap());
+}
+
+TEST_F(FPrimaryAssetTests, MovingWorldSwitchesOwnedMainFileInBothDirections)
+{
+	TStrongObjectPtr<DPackage> Source(CreatePackage(Path("Source").GetPackagePath()));
+	auto* Map = NewObject<DWorld>(Source.Get(), "Level", EObjectFlags::Public);
+	ASSERT_NE(Map, nullptr);
+	EXPECT_FALSE(Source->Save({.Destination = Root / "Source.dasset"}));
+	EXPECT_FALSE(std::filesystem::exists(Root / "Source.dasset"));
+	ASSERT_TRUE(SavePackage(Source.Get()));
+	TStrongObjectPtr<DPackage> Destination(CreatePackage(Path("Next").GetPackagePath()));
+	ASSERT_NE(NewObject<DPrimaryDataAsset>(Destination.Get(), "Sibling", EObjectFlags::Public), nullptr);
+	ASSERT_TRUE(SavePackage(Destination.Get()));
+	ASSERT_TRUE(Map->Rename("Level", Destination.Get()));
+	const auto Prior = FFileHelper::LoadFileToArray(Root / "Next.dasset");
+	ASSERT_TRUE(Prior);
+	const FByteBuffer Changed{std::byte{1}};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Changed, Root / "Next.dasset"));
+	EXPECT_FALSE(SavePackage(Destination.Get()));
+	EXPECT_FALSE(std::filesystem::exists(Root / "Next.dmap"));
+	EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "Next.dasset").value(), Changed);
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Prior, Root / "Next.dasset"));
+	ASSERT_TRUE(SavePackage(Destination.Get()));
+	EXPECT_TRUE(std::filesystem::exists(Root / "Next.dmap"));
+	EXPECT_FALSE(std::filesystem::exists(Root / "Next.dasset"));
+	EXPECT_TRUE(Destination->ContainsMap());
+	EXPECT_FALSE(Source->ContainsMap());
+	ASSERT_TRUE(Map->Rename("Level", Source.Get()));
+	ASSERT_TRUE(SavePackage(Destination.Get()));
+	EXPECT_FALSE(std::filesystem::exists(Root / "Next.dmap"));
+	EXPECT_TRUE(std::filesystem::exists(Root / "Next.dasset"));
+	ASSERT_TRUE(RefreshAssetRegistry());
+	EXPECT_FALSE(FindPackageExact(Path("Next").GetPackagePath())->ContainsMap());
+}
+
+TEST_F(FPrimaryAssetTests, CompetingMapAndAssetRejectScanAndSaveUntilResolved)
+{
+	const auto Identity = Path("Conflict").GetPackagePath();
+	TStrongObjectPtr<DPackage> Owner(CreatePackage(Identity));
+	ASSERT_TRUE(NewObject<DWorld>(Owner.Get(), "DifferentName", EObjectFlags::Public));
+	ASSERT_TRUE(SavePackage(Owner.Get()));
+	const auto Map = Root / "Conflict.dmap";
+	const auto Asset = Root / "Conflict.dasset";
+	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(std::filesystem::copy_file(Map, Asset));
+	const auto Conflict = PackageFiles::FindExisting(Root / "Conflict");
+	ASSERT_FALSE(Conflict);
+	EXPECT_EQ(Conflict.error(), std::errc::file_exists);
+	EXPECT_FALSE(RefreshAssetRegistry());
+	EXPECT_FALSE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	EXPECT_FALSE(SavePackage(Owner.Get()));
+	EXPECT_TRUE(std::filesystem::exists(Map));
+	ASSERT_TRUE(std::filesystem::remove(Map));
+	EXPECT_FALSE(RefreshAssetRegistry());
+	EXPECT_FALSE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	std::filesystem::rename(Asset, Map);
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FSoftObjectPath Target;
+	ASSERT_TRUE(ResolveLevelPackage(Identity, Target));
+	EXPECT_EQ(Target.GetAssetPath().GetAssetName(), "DifferentName");
 }
 
 TEST_F(FPrimaryAssetTests, ManagerOwnershipOutlivesObservationAndUnloadPreservesNativeOwner)

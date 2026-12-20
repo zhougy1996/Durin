@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Misc/CoreStd.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/CoreTypes.h"
 #include "Containers/ContainersFwd.h"
 #include "Misc/FilePublication.h"
@@ -19,7 +20,7 @@ namespace Durin
 		auto GetPathCount() const -> size_t { return Paths.size(); }
 		static auto TryReadPackage(const std::filesystem::path& Main) -> std::shared_ptr<FPackageFileAccess>
 		{
-			auto Bulk = Main; Bulk.replace_extension(".dbulk");
+			auto Bulk = PackageFiles::Bulk(Main);
 			const std::array Paths{Main, Bulk};
 			return TryAcquire(Paths, false);
 		}

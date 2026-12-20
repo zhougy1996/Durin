@@ -1,4 +1,5 @@
 #include "AssetRegistryStateInternal.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetRegistryScanInternal.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
@@ -12,12 +13,29 @@
 
 namespace Durin
 {
+	auto IsMapAssetClass(std::string_view Name) -> std::optional<bool>
+	{
+		if (Name == "Durin::DWorld") return true;
+		// Worker scans use persisted flags. Reflected project types are registered on GameThread.
+		if (GIsGameThreadIdInitialized && !IsInGameThread()) return std::nullopt;
+		const auto* Class = FindClassByQualifiedName(FName(Name));
+		const auto* World = FindClassByQualifiedName("Durin::DWorld");
+		if (!Class || !World) return std::nullopt;
+		return Class->IsChildOf(World);
+	}
+
+	auto FAssetData::IsMapAsset() const -> bool
+	{
+		return GetStandaloneExtension() == EPackageExtension::Map;
+	}
+
 	namespace
 	{
 		auto PackageFilename(const FPackagePath& Path) -> std::string
 		{
 			const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetView());
-			return Resolved ? Resolved->PhysicalPath.generic_string() + ".dasset" : std::string{};
+			if (!Resolved) return {};
+			return PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, LivePackageExtension(Path)).value_or(std::filesystem::path{}).generic_string();
 		}
 
 		auto ReadLiveAsset(DObject& Asset) -> FAssetData

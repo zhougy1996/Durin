@@ -11,32 +11,31 @@
 
 namespace Durin::Private
 {
-	inline auto ResolveLevelWorld(const FPackagePath& PackagePath, std::span<const FAssetData> TopLevelAssets,
-		FSoftObjectPath& OutLevelPath) -> std::expected<void, UnifiedError::FError>
+	inline auto ResolveLevelWorld(const FPackageData& Package, FSoftObjectPath& OutLevelPath) -> std::expected<void, UnifiedError::FError>
 	{
-		FSoftObjectPath LevelPath;
-		uint32 LevelCount = 0;
-		for (const FAssetData& Asset : TopLevelAssets)
+		if (!IsMapEntry(Package.PackageFlags))
+			return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidPackageType,
+				"Map entry requires a non-generated World package."});
+		const FAssetData* World = nullptr;
+		for (const FAssetData& Asset : Package.TopLevelAssets)
 		{
 			DClass* AssetClass = FindClassByQualifiedName(FName(Asset.AssetClassName));
 			if (!AssetClass)
 				return std::unexpected(UnifiedError::FError{AssetLoadErrors::UnknownClass, std::format("The default-level package '{}' contains the unknown top-level class '{}'.",
-					PackagePath.ToString(), Asset.AssetClassName)});
+					Package.PackagePath.ToString(), Asset.AssetClassName)});
 			if (!AssetClass->IsChildOf(DWorld::StaticClass())) continue;
-			++LevelCount;
+			if (World)
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidPackageType, "Multiple top-level Worlds."});
+			World = &Asset;
 			if (!Asset.AssetPath.IsValid())
 				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile, "The default-level package contains an invalid map World object path."});
-			LevelPath = FSoftObjectPath(Asset.AssetPath);
 		}
 
-		if (LevelCount == 0)
+		if (!World)
 			return std::unexpected(UnifiedError::FError{AssetLoadErrors::TypeMismatch, std::format("The package '{}' requires a top-level World asset.",
-				PackagePath.ToString())});
-		if (LevelCount > 1)
-			return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidPackageType, std::format("The package '{}' contains multiple top-level World assets; a default-level package must contain exactly one.",
-				PackagePath.ToString())});
+				Package.PackagePath.ToString())});
 
-		OutLevelPath = std::move(LevelPath);
+		OutLevelPath = FSoftObjectPath(World->AssetPath);
 		return {};
 	}
 }

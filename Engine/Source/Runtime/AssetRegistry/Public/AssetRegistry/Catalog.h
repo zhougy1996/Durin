@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "DObject/AssetBundleData.h"
 #include "DObject/AssetRegistryTags.h"
+#include "DObject/PackageFlags.h"
+#include "Serialization/CustomVersion.h"
 
 #include "AssetRegistryAPI.h"
 #include "AssetRegistry/ContentChanges.h"
@@ -11,6 +13,36 @@
 
 namespace Durin
 {
+	// Unknown classes can be discovered before project modules register them.
+	ASSETREGISTRY_API auto IsMapAssetClass(std::string_view Name) -> std::optional<bool>;
+
+	// Discovery can precede class registration. Cook requires a definitive result.
+	template <typename T>
+	auto ValidateMapExports(EPackageFlags Flags, const std::vector<T>& Assets) -> std::optional<bool>
+	{
+		const bool bDeclaredMap = EnumHasAnyFlags(Flags, EPackageFlags::ContainsMap);
+		bool bWorld = false;
+		bool bUnknown = false;
+		for (const auto& Asset : Assets)
+		{
+			const auto IsWorld = IsMapAssetClass(Asset.AssetClassName);
+			if (!IsWorld) bUnknown = true;
+			else if (*IsWorld)
+			{
+				if (bWorld || !bDeclaredMap) return false;
+				bWorld = true;
+			}
+		}
+		if (bUnknown) return std::nullopt;
+		return bWorld == bDeclaredMap;
+	}
+
+	inline auto MatchesPackageExtension(const std::filesystem::path& File, EPackageFlags Flags) -> bool
+	{
+		return !EnumHasAnyFlags(Flags, ~PersistentPackageFlags)
+			&& PackageFiles::ParseExtension(File.extension().generic_string()) == PackageExtension(Flags);
+	}
+
 	// Describes one independently addressable package-outer export.
 	struct FAssetData
 	{
@@ -27,6 +59,14 @@ namespace Durin
 			return It == TagsAndValues.end() ? nullptr : &It->second;
 		}
 
+		ASSETREGISTRY_API auto IsMapAsset() const -> bool;
+		// Transfers create a new package for the selected export alone.
+		auto GetStandaloneExtension() const -> EPackageExtension
+		{
+			const auto IsWorld = IsMapAssetClass(AssetClassName);
+			if (!IsWorld) return EPackageExtension::Unspecified;
+			return *IsWorld ? EPackageExtension::Map : EPackageExtension::Asset;
+		}
 		auto IsRedirector() const -> bool { return AssetClassName == "Durin::DAssetRedirector"; }
 		auto operator==(const FAssetData&) const -> bool = default;
 	};
@@ -57,12 +97,22 @@ namespace Durin
 		return true;
 	}
 
+	struct FPackageSourceMetadata
+	{
+		FXxHash128 SavedHash;
+		std::vector<std::string> ExportClasses;
+		std::vector<FCustomVersion> CustomVersions;
+
+		auto operator==(const FPackageSourceMetadata&) const -> bool = default;
+	};
+
 	// Describes one persistent package without loading its object graph.
 	struct FPackageData
 	{
 		FPackagePath PackagePath;
 		std::string PhysicalPath;
 		std::vector<FAssetData> TopLevelAssets;
+		EPackageFlags PackageFlags = EPackageFlags::None;
 		uint32 FormatVersion = 0;
 		std::vector<FPackagePath> Dependencies;
 		std::vector<FPackagePath> SoftDependencies;
@@ -71,10 +121,13 @@ namespace Durin
 		uint64 ObjectCount = 0;
 		uint64 BulkSegmentExtent = 0;
 		FXxHash128 BulkSegmentDigest;
+		FPackageSourceMetadata SourceMetadata;
 		uintmax_t FileSize = 0;
 		std::filesystem::file_time_type LastWriteTime{};
 		int64 LastWriteTimeTicks = 0;
 
+		auto ContainsMap() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::ContainsMap); }
+		auto IsCookGenerated() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::CookGenerated); }
 		auto operator==(const FPackageData&) const -> bool = default;
 	};
 

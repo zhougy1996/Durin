@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "NativePackageTestSupport.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -843,29 +844,29 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 	std::string Error;
 	Durin::FCookContext First(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(First.AddPackage("/Game/CookedCube", (*Import.Asset).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(First, FirstRoot)) << Error;
+	ASSERT_TRUE(First.AddPackage(Import.Asset->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(First, FirstRoot)) << Error;
 	Durin::FCookContext Second(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(Second.AddPackage("/Game/CookedCube", (*Import.Asset).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(Second, SecondRoot)) << Error;
+	ASSERT_TRUE(Second.AddPackage(Import.Asset->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Second, SecondRoot)) << Error;
 
 	Durin::FByteBuffer FirstPackage;
 	Durin::FByteBuffer SecondPackage;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((FirstRoot / "Game/CookedCube.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((FirstRoot / "TextureCubeTests/CookedCube.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondRoot / "Game/CookedCube.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondRoot / "TextureCubeTests/CookedCube.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
-	EXPECT_FALSE(std::filesystem::exists(FirstRoot / "Game/CookedCube.dbulk"));
-	EXPECT_FALSE(std::filesystem::exists(SecondRoot / "Game/CookedCube.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(FirstRoot / "TextureCubeTests/CookedCube.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(SecondRoot / "TextureCubeTests/CookedCube.dbulk"));
 	Durin::ObjectPackage::FLinkerTables CookedInspection;
 	Durin::FPackagePath CookedInspectionPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
-		"/Game/CookedCube", CookedInspectionPath));
-	ASSERT_TRUE(Durin::Testing::ReadTestLinker((FirstRoot / "Game/CookedCube.dasset"), CookedInspectionPath, CookedInspection));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
+		"/TextureCubeTests/CookedCube", CookedInspectionPath));
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker((FirstRoot / "TextureCubeTests/CookedCube.dasset"), CookedInspectionPath, CookedInspection));
 	EXPECT_NE(Durin::Testing::FindTestTag(CookedInspection, "PlatformData"), nullptr);
 
 	for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
@@ -883,9 +884,7 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AuthoredPath));
 	Durin::Testing::RemoveTestWorkDirectory(SecondRoot);
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
-	Durin::Testing::RegisterMountPointForTests(
-		"/Game/", (FirstRoot / "Game").generic_string() + "/");
-	ASSERT_TRUE(AssetRuntime.RestartCooked(FirstRoot));
+	ASSERT_TRUE(AssetRuntime.RestartCooked(FirstRoot, "TextureCubeTests"));
 	ASSERT_TRUE(Durin::IsGameThreadAcceptingTasks());
 	const Durin::FAssetCatalogRefreshResult Refresh =
 		Durin::RefreshAssetRegistry(
@@ -894,7 +893,7 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 		? "asset catalog refresh failed without a diagnostic"
 		: Durin::FormatAssetRegistryError(Refresh.Errors.front()));
 	Durin::FPackagePath CookedPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/CookedCube", CookedPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCubeTests/CookedCube", CookedPath));
 	Durin::DTextureCube* Cooked = nullptr;
 	const auto Load = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(CookedPath), nullptr, &LoadError);
 	Cooked = Load;
@@ -924,5 +923,6 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 		EXPECT_TRUE(std::ranges::equal(Cooked->GetPlatformData()->Faces[FaceIndex].Mips[0].Pixels, Expected.Faces[FaceIndex].Mips[0].Pixels));
 	ASSERT_TRUE(Durin::UnloadPackage(CookedPath));
 	ASSERT_TRUE(AssetRuntime.Restore());
+	ASSERT_TRUE(Durin::RefreshAssetRegistry(Durin::EAssetRegistryScanMode::FullValidation));
 	}
 }

@@ -1,5 +1,6 @@
 
 #include "Data/ContentBrowserNativeUpdates.h"
+#include "Misc/PackageFilePath.h"
 #include "ContentBrowserFileDataSource.h"
 #include "ContentBrowserFileDataPayload.h"
 #include "Data/ContentBrowserNativeDescription.h"
@@ -116,7 +117,7 @@ namespace Durin
 		{
 			if (Item.Kind == EContentBrowserItemKind::Folder) return true;
 			const auto Extension = StringUtils::FoldAscii(std::filesystem::path(Item.PhysicalPath).extension().generic_string());
-			if (Extension == ".dasset" || Extension == ".dbulk")
+			if (PackageFiles::ParseExtension(Extension) != EPackageExtension::Unspecified || Extension == PackageFiles::BulkExtension)
 			{ if (Error) *Error = "Package and bulk files must be operated on through their owning package."; return false; }
 			FAssetCompanionOwnership Ownership;
 			if (auto Failure = QueryAssetCompanionOwnership(Item.PhysicalPath, Ownership))

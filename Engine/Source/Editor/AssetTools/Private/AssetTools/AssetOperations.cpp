@@ -1,4 +1,5 @@
 #include "Asset/References.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetTools/AssetRenameManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPaths.h"
@@ -78,15 +79,16 @@ namespace Durin
 			const auto& Path = Package->GetPackagePathIdentity();
 			const auto Destination = FMountPaths::ResolveAssetPath(Path.GetView());
 			if (!Destination || !Destination->Mount->bContentWritable) return false;
-			const auto File = Destination->PhysicalPath.generic_string() + ".dasset";
+			const auto File = PackageFiles::FindExisting(Destination->PhysicalPath);
+			if (!File) return File.error() == std::errc::no_such_file_or_directory && Package->IsNewlyCreated();
 			std::error_code Error;
-			const auto Status = std::filesystem::status(File, Error);
+			const auto Status = std::filesystem::status(*File, Error);
 			if (Status.type() == std::filesystem::file_type::not_found) return Package->IsNewlyCreated();
 			constexpr auto WriteBits = std::filesystem::perms::owner_write
 				| std::filesystem::perms::group_write | std::filesystem::perms::others_write;
 			if (Error || (Status.permissions() & WriteBits) == std::filesystem::perms::none) return false;
 			if (Package->IsNewlyCreated() || Package->GetDiskImageDigest() == FXxHash128{}) return true;
-			const auto Hash = FFileHelper::HashFileXx128(File);
+			const auto Hash = FFileHelper::HashFileXx128(*File);
 			return Hash && *Hash == Package->GetDiskImageDigest();
 		}
 

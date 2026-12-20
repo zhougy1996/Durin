@@ -64,7 +64,6 @@ namespace Durin
 		// behavior. Inherited hooks do not automatically qualify new subclasses.
 		std::set<std::string> VersionCoveredClasses;
 		std::set<FGuid> UsedCustomVersions;
-		std::set<std::string> ConstructedClasses;
 		std::vector<FCookDependencyDeclaration> Dependencies;
 		FObjectCookResult Result;
 

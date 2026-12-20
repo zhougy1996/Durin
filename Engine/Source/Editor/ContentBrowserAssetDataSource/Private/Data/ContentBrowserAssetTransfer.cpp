@@ -1,4 +1,5 @@
 #include "Data/ContentBrowserNativeTransfer.h"
+#include "Misc/PackageFilePath.h"
 #include "ContentBrowserTransferHelpers.h"
 #include "Misc/StringHelper.h"
 #include "AssetTools/IAssetTools.h"
@@ -53,7 +54,8 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			for (const auto& [AssetPath, Asset] : Query.Assets)
 			{
 				const auto Path = Asset.AssetPath.GetPackagePath();
-				const auto Physical = std::filesystem::path(ContentStorage::FContentMountPaths::VirtualToPhysical(Path.ToString() + ".dasset"));
+				const auto Extension = LivePackageExtension(Path);
+				const auto Physical = PackageFiles::ExistingOrDestination(ContentStorage::FContentMountPaths::VirtualToPhysical(Path.ToString()), Extension).value_or(std::filesystem::path{});
 				if (Folder ? !FPaths::IsLexicalDescendantPath(Physical, Source, true) : Asset.AssetPath != Selected) continue;
 				if (!Folder && !Same(Physical, Source)) return Rejected(Inputs, "The source no longer matches its captured identity.");
 				Found = true;
@@ -61,7 +63,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				if (Asset.IsRedirector()) return Rejected(Inputs, "Fix Up redirectors before transferring their folder.");
 				const std::string Name = NewName && !Folder ? *NewName : std::string(Asset.AssetPath.GetAssetName());
 				const auto TargetDirectory = Folder ? (TargetRoot / Physical.lexically_relative(Source)).parent_path() : std::filesystem::path(Destination);
-				const auto Target = TargetDirectory / (Name + ".dasset");
+				const auto Target = PackageFiles::ExistingOrDestination(TargetDirectory / Name, Asset.GetStandaloneExtension()).value_or(std::filesystem::path{});
 				if (!SafePath(Physical, Move, &Error) || !SafePath(Target, true, &Error)) return Rejected(Inputs, Error);
 				auto Virtual = ContentStorage::FContentMountPaths::PhysicalToVirtualDirectory(TargetDirectory.generic_string());
 				if (Virtual.empty()) return Rejected(Inputs, "The target directory is not mounted.");

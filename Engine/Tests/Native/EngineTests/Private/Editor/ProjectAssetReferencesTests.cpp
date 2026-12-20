@@ -44,6 +44,32 @@ namespace
 {
 	using namespace Durin;
 
+	class DDerivedMap final : public DWorld
+	{
+	public:
+		using DWorld::DWorld;
+		static void __DefaultConstructor(const FObjectInitializer& Init) { new (Init.GetObj()) DDerivedMap(Init); }
+		static auto StaticClassNoRegister() -> DClass*
+		{
+			static auto* Class = [] {
+				auto* Result = new DClass(EC_StaticConstructor, "DDerivedMap", sizeof(DDerivedMap),
+					alignof(DDerivedMap), EObjectFlags::NoFlags, EClassFlags::NoClassDefaultObject,
+					EClassCastFlags::DClass, &InternalConstructor<DDerivedMap>);
+				Result->SetSuperStructBase(DWorld::StaticClass());
+				Result->Register(DClass::StaticClass, "", "DDerivedMap");
+				return Result;
+			}();
+			return Class;
+		}
+		static auto StaticClass() -> DClass*
+		{
+			static const DurinCodeGen::FClassParams Params{.ClassNoRegisterFunc = &StaticClassNoRegister,
+				.QualifiedClassName = "Tests::DDerivedMap", .ShortClassName = "DDerivedMap"};
+			static auto* Class = DurinCodeGen::ConstructDClass(Params);
+			return Class;
+		}
+	};
+
 	class DPluginCookManager final : public DAssetManager
 	{
 	public:
@@ -614,10 +640,6 @@ TEST(FProjectAssetReferencesTests, CookRejectsInvalidGameMapsBeforePublication)
 	auto Mounts = ConfigureAssets(Scenario);
 	Testing::FScopedCookShaderModule ShaderModule;
 	Testing::FScopedCookProject Project;
-	auto* Ambiguous = CreatePackage(MakePath("/Game/Ambiguous"));
-	ASSERT_NE(NewObject<DWorld>(Ambiguous, "First"), nullptr);
-	ASSERT_NE(NewObject<DWorld>(Ambiguous, "Second"), nullptr);
-	ASSERT_TRUE(SavePackage(Ambiguous));
 	auto* Data = CreatePackage(MakePath("/Game/Data"));
 	ASSERT_NE(NewObject<DPrimaryDataAsset>(Data, "Data"), nullptr);
 	ASSERT_TRUE(SavePackage(Data));
@@ -634,7 +656,7 @@ TEST(FProjectAssetReferencesTests, CookRejectsInvalidGameMapsBeforePublication)
 		"AssetManager:\n  Types:\n    - {Type: Map}\n  AssetRules:\n    - {Id: 'Map:New', Rules: {CookRule: NeverCook}}\n");
 	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
 	EXPECT_NE(FormatCookRunError(Result).find("NeverCook"), std::string::npos);
-	for (const auto* Bad : {"invalid", "/Game/Missing", "/Game/Data", "/Game/Ambiguous"})
+	for (const auto* Bad : {"invalid", "/Game/Missing", "/Game/Data"})
 	{
 		Project.Open(Scenario.Root, std::format("Game:\n  DefaultLevel: {}\n", Bad));
 		ASSERT_FALSE(FCookCoordinator().Run(Request, Result)) << Bad;
@@ -663,22 +685,70 @@ TEST(FProjectAssetReferencesTests, ResolvesUniqueLevelWithoutInferringPackageLea
 	EXPECT_EQ(LevelPath.GetAssetPath().GetAssetName(), "LegacyLevel");
 }
 
+TEST(FProjectAssetReferencesTests, SummaryFlagsSurviveUnknownClassWhileLevelSelectionRequiresRegisteredWorld)
+{
+	using namespace Durin;
+	auto Scenario = BuildScenario("LegacyDerivedWorld");
+	auto MountFixture = ConfigureAssets(Scenario);
+	FTopLevelAssetPath Path;
+	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Scenario.NewPath, "LegacyName", Path));
+	FPackageData Data{.PackagePath = Scenario.NewPath};
+	Data.PackageFlags = EPackageFlags::ContainsMap;
+	Data.TopLevelAssets.push_back({.AssetPath = Path, .AssetClassName = DDerivedMap::StaticClass()->GetQualifiedName().ToString()});
+	ASSERT_TRUE(Data.ContainsMap());
+	EXPECT_TRUE(MatchesPackageExtension("Level.dmap", Data.PackageFlags));
+	EXPECT_FALSE(MatchesPackageExtension("Level.dasset", Data.PackageFlags));
+	FSoftObjectPath Selected;
+	ASSERT_TRUE(Private::ResolveLevelWorld(Data, Selected));
+	EXPECT_EQ(Selected.GetAssetPath(), Path);
+	Data.TopLevelAssets.push_back({.AssetPath = Path, .AssetClassName = "Durin::DWorld"});
+	EXPECT_EQ(ValidateMapExports(Data.PackageFlags, Data.TopLevelAssets), false);
+	Data.TopLevelAssets.pop_back();
+	Data.TopLevelAssets.front().AssetClassName = "Missing::DUnregisteredWorld";
+	EXPECT_FALSE(ValidateMapExports(Data.PackageFlags, Data.TopLevelAssets).has_value());
+	EXPECT_TRUE(Data.ContainsMap());
+	EXPECT_FALSE(Private::ResolveLevelWorld(Data, Selected));
+	EXPECT_EQ(Selected.GetAssetPath(), Path);
+}
+
+TEST(FProjectAssetReferencesTests, LevelSelectionRejectsCookGeneratedPackages)
+{
+	using namespace Durin;
+	auto Scenario = BuildScenario("CookGenerated");
+	auto MountFixture = ConfigureAssets(Scenario);
+	const auto Path = Testing::MakePackageLeafTopLevelAssetPathForTests(Scenario.NewPath);
+	const auto Prior = Testing::MakePackageLeafAssetObjectPathForTests(Scenario.OldPath);
+	auto Output = Prior;
+	FPackageData Data{.PackagePath = Scenario.NewPath};
+	auto& Asset = Data.TopLevelAssets.emplace_back();
+	Asset.AssetPath = Path;
+	Asset.AssetClassName = DWorld::StaticClass()->GetQualifiedName().ToString();
+	Data.PackageFlags = EPackageFlags::ContainsMap | EPackageFlags::CookGenerated;
+	EXPECT_TRUE(Data.ContainsMap());
+	EXPECT_TRUE(Data.IsCookGenerated());
+	EXPECT_FALSE(Private::ResolveLevelWorld(Data, Output));
+	EXPECT_EQ(Output, Prior);
+	// Generated provenance alone never declares a map.
+	Data.PackageFlags = EPackageFlags::CookGenerated;
+	Asset.AssetClassName = "Durin::DObject";
+	EXPECT_FALSE(Data.ContainsMap());
+	EXPECT_TRUE(Data.IsCookGenerated());
+}
+
 TEST(FProjectAssetReferencesTests, InvalidWorldPathPreservesOutputAndReportsCorruptFile)
 {
 	using namespace Durin;
 	FDefaultLevelScenario Scenario = BuildScenario("InvalidWorldPath");
 	auto MountFixture = ConfigureAssets(Scenario);
 	const auto PriorPath = Testing::MakePackageLeafAssetObjectPathForTests(Scenario.OldPath);
-	const auto ValidWorld = Testing::MakePackageLeafTopLevelAssetPathForTests(Scenario.NewPath);
 	const FSoftObjectPath PackageOnly(Scenario.NewPath);
 	ASSERT_FALSE(PackageOnly.GetAssetPath().IsValid());
 	const auto WorldClass = DWorld::StaticClass()->GetQualifiedName().ToString();
-	const std::array TopLevelAssets{
-		FAssetData{.AssetPath = ValidWorld, .AssetClassName = WorldClass},
-		FAssetData{.AssetPath = PackageOnly.GetAssetPath(), .AssetClassName = WorldClass}};
+	const FPackageData Package{.PackagePath = Scenario.NewPath, .TopLevelAssets = {
+		FAssetData{.AssetPath = PackageOnly.GetAssetPath(), .AssetClassName = WorldClass}}, .PackageFlags = EPackageFlags::ContainsMap};
 	auto LevelPath = PriorPath;
 
-	const auto Result = Private::ResolveLevelWorld(Scenario.NewPath, TopLevelAssets, LevelPath);
+	const auto Result = Private::ResolveLevelWorld(Package, LevelPath);
 
 	ASSERT_FALSE(Result);
 	EXPECT_TRUE(Result.error().Is(PackageReadErrors::CorruptFile));
@@ -712,16 +782,15 @@ TEST(FProjectAssetReferencesTests, RejectsPackageWithMultipleTopLevelLevels)
 	Durin::DPackage* Package =
 		Durin::FindResidentPackage(Scenario.NewPath);
 	ASSERT_NE(Package, nullptr);
-	Durin::DWorld* Secondary =
-		Durin::NewObject<Durin::DWorld>(Package, "Secondary");
-	ASSERT_NE(Secondary, nullptr);
+	EXPECT_EQ(Durin::NewObject<Durin::DWorld>(Package, "Secondary"), nullptr);
+	EXPECT_EQ(Durin::NewObject<DDerivedMap>(Package, "Derived"), nullptr);
+	auto* Other = Durin::CreatePackage(MakePath("/Game/Other"));
+	auto* World = Durin::NewObject<Durin::DWorld>(Other, "Moving");
+	ASSERT_NE(World, nullptr);
+	EXPECT_FALSE(World->Rename("Moving", Package));
+	EXPECT_EQ(World->GetOuter(), Other);
+	EXPECT_EQ(Package->GetTopLevelAssets().size(), 1u);
 	ASSERT_TRUE(Durin::SavePackage(Package));
-
-	Durin::FSoftObjectPath LevelPath;
-	const auto Result =
-		Durin::ResolveLevelPackage(Scenario.NewPath, LevelPath);
-	EXPECT_FALSE(Result);
-	EXPECT_FALSE(LevelPath.IsValid());
 }
 
 TEST(FProjectAssetReferencesTests, StartupResolutionFollowsRedirectsAndChecksTheResolvedProjectMount)
@@ -765,7 +834,7 @@ TEST(FProjectAssetReferencesTests, StartupResolutionAcceptsNoLevelAndRejectsMalf
 	}
 }
 
-TEST(FProjectAssetReferencesTests, StartupResolutionRejectsMissingAndAmbiguousLevels)
+TEST(FProjectAssetReferencesTests, StartupResolutionRejectsMissingLevel)
 {
 	FDefaultLevelScenario Scenario = BuildScenario("StartupInvalidAssets");
 	auto MountFixture = ConfigureAssets(Scenario);
@@ -778,14 +847,7 @@ TEST(FProjectAssetReferencesTests, StartupResolutionRejectsMissingAndAmbiguousLe
 	std::string Error;
 	EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
 	EXPECT_FALSE(Error.empty());
-	WriteStartupMap(Scenario.NewPath.GetView());
-	auto* Package = Durin::FindResidentPackage(Scenario.NewPath);
-	ASSERT_NE(Package, nullptr);
-	ASSERT_NE(Durin::NewObject<Durin::DWorld>(Package, "Secondary"), nullptr);
-	ASSERT_TRUE(Durin::SavePackage(Package));
-	EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
-	EXPECT_FALSE(Path.IsValid());
-	EXPECT_FALSE(Error.empty());
+
 }
 
 TEST(FProjectAssetReferencesTests, SavesAndClearsEditorStartupMapIndependentlyOfTheGameDefault)

@@ -177,7 +177,9 @@ namespace Durin
 					!= Data.BulkSegmentDigest.IsZero()))
 				return {EAssetRegistryError::CorruptFile,
 					{.Reason = EAssetRegistryFailure::InconsistentMetadata, .Path = Path.ToString()}};
-			if (!ArePackageAssetsValid(Data.TopLevelAssets, Path,
+			if ((!Data.PhysicalPath.empty() && !MatchesPackageExtension(Data.PhysicalPath, Data.PackageFlags))
+				|| !ValidateMapExports(Data.PackageFlags, Data.TopLevelAssets).value_or(true)
+				|| !ArePackageAssetsValid(Data.TopLevelAssets, Path,
 				Data.ObjectCount, Data.Dependencies))
 				return {EAssetRegistryError::CorruptFile,
 					{.Reason = EAssetRegistryFailure::InvalidPublicationAssets, .Path = Path.ToString()}};

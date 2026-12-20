@@ -4,7 +4,7 @@ Summary: Define mounted package discovery, rebuildable catalog/reference project
 
 Modules: Core, AssetRegistry, Engine, AssetTools, ContentBrowser, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Package identity, serialization, loading, and residency are defined by
 [Asset Packages](AssetPackages.md). Authored, derived, and cooked storage
@@ -24,6 +24,19 @@ redirect destination, including when they contain exactly one asset.
 `FindAssetExact(FTopLevelAssetPath)` returns `FAssetCatalogEntry` containing the
 exact asset and its owning package from the same revision. Package-wide policies
 inspect all asset records; class-specific operations select an exact asset.
+
+`FAssetData::IsMapAsset()` identifies World exports. `FPackageData::ContainsMap()`
+reports whether the package contains a World. Cache schema 12 stores the saved hash, exported class names, custom versions and persistent
+`PackageFlags` mask, including `ContainsMap` and `CookGenerated`. Both file
+extensions share a catalog key. DAST v18 stores the mask in the fixed summary.
+Bounded scans and full reads project the same flags even before project
+classes register. The GameThread uses registered classes for per-export
+World identification. The summary remains authoritative for package queries.
+
+Merged queries keep package metadata from disk while live exports supply
+asset tags. Loading a generated cell preserves its package flags.
+Map selection requires a non-generated package and a registered World class.
+Full load verifies the resolved export classes against the summary before construction.
 
 Merged live/on-disk queries publish `OnAssetQueryChanged` events. Dirty edits and top-level export registration or removal coalesce by package path.
 Synchronization compares each affected resident package with its previous exports.
@@ -61,11 +74,10 @@ header fallback.
 Cooked execution publishes the catalog and references from the manifest-bound
 registry index before reflected defaults are constructed. If index validation
 fails, the previous revision remains visible. Each disk load checks package
-identity against the admitted generation. Legacy v1 manifests read loose DAST
-headers during bootstrap. Primary ID/bundle discovery reads this same catalog
+identity against the admitted generation. Primary ID/bundle discovery reads this same catalog
 and needs no Editor services or live-object scan. See
 [Cooking](../Build/Cooking.md#primary-asset-policy-and-cooked-discovery) for
-inclusion policy, current-format admission and the loose-fixture boundary.
+inclusion policy and current-format admission.
 
 Schema, package-format, serialization, mount-manifest, or snapshot corruption
 causes a nonfatal rebuild. Full validation bypasses fingerprint reuse but keeps
@@ -360,7 +372,8 @@ Engine's committed live identity publisher emits Registry OnAssetRenamed once,
 with the new exact asset record and old soft object path. Disk publication and
 projection reconciliation do not repeat this identity notification.
 
-Cook owns the package-only remap in CanonicalizeCookOutput. Editor Fix Up
+Cook remaps redirected references in `CanonicalizeCookLinker` while preserving
+the identity of the package being saved. Editor Fix Up
 uses ordinary saves. Before retiring a pure alias package, AssetTools checks
 the current header against the catalog and compares resident source bytes.
 It rechecks file identity and writable mount safety after release callbacks.

@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "Misc/PackageFilePath.h"
 #include "Texture/TextureCube.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "AssetForge/Builtins/TextureCubeFactory.h"
@@ -38,8 +39,7 @@ namespace Durin::AssetForge::Builtins
 				FMountPaths::ResolveAssetPath(Texture.GetPackage()->GetPackagePath(),
 					EMountPathExistence::AllowMissing);
 			if (!Resolved) { OutError = (Resolved ? std::string{} : ToString(Resolved.error())); return false; }
-			OutPath = Resolved->PhysicalPath;
-			OutPath += ".dasset";
+			OutPath = PackageFiles::Destination(Resolved->PhysicalPath);
 			return true;
 		}
 

@@ -694,6 +694,30 @@ TEST_F(FContentBrowserModelTests, AssetLifecycleNotificationsRefreshCreationSave
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
+TEST_F(FContentBrowserModelTests, UnsavedPackageUsesOneFilenameForAllExports)
+{
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Mixed/Shared", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_TRUE(Package);
+	ASSERT_TRUE(NewObject<DWorld>(Package, "First", EObjectFlags::Public | EObjectFlags::Standalone));
+	ASSERT_TRUE(NewObject<DMaterial>(Package, "Sibling", EObjectFlags::Public | EObjectFlags::Standalone));
+	auto CheckPaths = [&](size_t Count, const char* Filename) {
+		FProviderQueryFixture ModelSource;
+		FContentBrowserModel Model(ModelSource);
+		ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content").generic_string()));
+		FContentBrowserModelFixtureAccess::Wait(Model);
+		ASSERT_TRUE(Model.RevealAsset("/ContentBrowserTests/Mixed/Shared.First").IsValid());
+		FContentBrowserModelFixtureAccess::Wait(Model);
+		ASSERT_EQ(Model.GetItems().size(), Count);
+		for (const auto& Item : Model.GetItems())
+			EXPECT_EQ(std::filesystem::path(TestPhysicalPath(Item)).filename(), Filename);
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckPaths(2, "Shared.dmap"));
+	ASSERT_FALSE(NewObject<DWorld>(Package, "Second", EObjectFlags::Public | EObjectFlags::Standalone));
+	ASSERT_NO_FATAL_FAILURE(CheckPaths(2, "Shared.dmap"));
+}
+
 TEST_F(FContentBrowserModelTests, ShowsAndRevealsUnsavedAssetsWithoutCreatingDirectories)
 {
 	FPackagePath Path;

@@ -742,7 +742,7 @@ namespace Durin::ContentBrowser::Private
 							ImGui::TextUnformatted(ContentBrowserItemView::FormatFileSize(ItemAttributes::Unsigned(Item, ContentBrowserItemAttributes::ItemDiskSize)).c_str());
 							if (ItemAttributes::Unsigned(Item, ContentBrowserItemAttributes::BulkFileSize) > 0)
 							{
-								ImGui::TextDisabled("Package (.dasset)");
+								ImGui::TextDisabled("Package (%s)", std::filesystem::path(ItemAttributes::PhysicalPath(Item)).extension().string().c_str());
 								ImGui::SameLine();
 								ImGui::TextUnformatted(ContentBrowserItemView::FormatFileSize(ItemAttributes::Unsigned(Item, ContentBrowserItemAttributes::PackageFileSize)).c_str());
 								ImGui::TextDisabled("Bulk Data (.dbulk)");

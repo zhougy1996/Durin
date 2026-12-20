@@ -3,6 +3,7 @@
 #include "Hash/XxHash.h"
 #include "Serialization/BinaryFormat.h"
 #include "Misc/MountPathTestSupport.h"
+#include "Misc/PackageFilePath.h"
 
 #include <gtest/gtest.h>
 
@@ -57,7 +58,7 @@ namespace
 
 		Package::FLinkerTables Linker;
 		Linker.Metadata.SearchableNames = {"SearchB", "SearchA"};
-		Linker.CustomVersions = {
+		Linker.Metadata.CustomVersions = {
 			{.Guid = Durin::FGuid{4, 3, 2, 1}, .Version = 7}};
 
 		Package::FSerializedValue Labels;
@@ -329,6 +330,44 @@ TEST(FPackageFormatContractTests, RegistryTagsAreCanonicalAndRejectDuplicateName
 	EXPECT_FALSE(Package::ReadPackageRegistry(Main, Main.size(), Bulk.size(), Fixture.Metadata.PackagePath, Registry));
 }
 
+TEST(FPackageFormatContractTests, SummaryOwnsPackageFlagsAndChecksTheirFullWireWidth)
+{
+	using Durin::EPackageFlags;
+	auto Fixture = MakeFixture();
+	auto& Flags = Fixture.Metadata.Summary.PackageFlags;
+	Flags = EPackageFlags::CookGenerated | EPackageFlags::ContainsMap;
+	// Even names previously used by the wire codec now have ordinary tag semantics.
+	auto& Tags = Fixture.Metadata.TopLevelAssets.front().TagsAndValues;
+	Tags = {{"Durin.MapRole", "user data"}, {"Durin.PackageFlags", "0"}};
+	Durin::FByteBuffer Main, Bulk;
+	Package::FPackageMetadata Saved, Registry;
+	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk, &Saved));
+	EXPECT_EQ(Read<uint32>(Main, 4), 18u);
+	EXPECT_EQ(Read<uint32>(Main, 44), static_cast<uint32>(Flags));
+	EXPECT_EQ(Saved.Summary.SerializedSize, 128u);
+	EXPECT_EQ(Saved.Summary.PackageFlags, Flags);
+	const auto Header = std::span(Main).first(Saved.Summary.ImportOffset);
+	ASSERT_TRUE(Package::ReadPackageRegistry(Header, Main.size(), Bulk.size(), Fixture.Metadata.PackagePath, Registry));
+	EXPECT_EQ(Registry.Summary, Saved.Summary);
+	EXPECT_TRUE(Registry.Summary.VerifySavedHash(Main));
+	EXPECT_EQ(Registry.CustomVersions, Fixture.Metadata.CustomVersions);
+	EXPECT_EQ(Registry.ExportClasses, Saved.ExportClasses);
+	EXPECT_FALSE(Registry.ExportClasses.empty());
+	EXPECT_EQ(Registry.TopLevelAssets.front().TagsAndValues, Tags);
+
+	Write<uint32>(Main, 44, 0);
+	const auto Changed = Package::ReadPackageRegistry(Header, Main.size(), Bulk.size(), Fixture.Metadata.PackagePath, Registry);
+	EXPECT_EQ(Changed.Failure, Package::EPackageReaderFailure::HashMismatch);
+	for (const auto Invalid : {static_cast<uint32>(EPackageFlags::PlayInEditor), 0x80000000u})
+	{
+		Write<uint32>(Main, 44, Invalid);
+		Package::FPackageFileSummary Summary;
+		EXPECT_FALSE(Summary.Read(Header, Main.size()));
+	}
+	Flags |= EPackageFlags::PlayInEditor;
+	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
+}
+
 TEST(FPackageFormatContractTests, SerializesOnlyLoadableFlagsForEachExport)
 {
 	auto Fixture = MakeReferenceFixture(false);
@@ -413,6 +452,27 @@ TEST(FPackageWriterContractTests, MapOrderDeterminesExternalBulkOffsets)
 	EXPECT_FALSE(Entries[1].bBulkPayloadAvailable);
 	EXPECT_EQ(Entries[1].BulkOffset, 8u);
 	EXPECT_EQ(Entries[3].BulkOffset, 16u);
+	Package::FLinkerTables Validated;
+	const auto Policy = Package::EExternalBulkPolicy::ValidateOnly;
+	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Validated, Policy));
+	const auto& Deferred = Validated.Exports.front().Properties.back().Value.Elements;
+	ASSERT_EQ(Deferred.size(), 4u);
+	EXPECT_FALSE(Deferred[1].bBulkPayloadAvailable);
+	EXPECT_TRUE(Deferred[1].Bytes.empty());
+	EXPECT_EQ(Deferred[1].BulkStoredSize, 2u);
+	EXPECT_EQ(Deferred[1].BulkOffset, 8u);
+	auto Corrupt = Bulk;
+	Corrupt[4] = std::byte{1};
+	EXPECT_EQ(Package::ReadPackage(Main, Corrupt, Fixture.Metadata.PackagePath, Validated, Policy).Reason,
+		Package::EPackageReaderReason::BulkRange);
+	Corrupt = Bulk;
+	Corrupt[8] ^= std::byte{1};
+	EXPECT_EQ(Package::ReadPackage(Main, Corrupt, Fixture.Metadata.PackagePath, Validated, Policy).Reason,
+		Package::EPackageReaderReason::BulkHash);
+	auto WrongDigest = Main;
+	Rehash(WrongDigest, Corrupt);
+	EXPECT_EQ(Package::ReadPackage(WrongDigest, Bulk, Fixture.Metadata.PackagePath, Validated, Policy).Reason,
+		Package::EPackageReaderReason::ExternalBulkHash);
 	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Full));
 	EXPECT_EQ(Full.Metadata, Saved);
 	EXPECT_EQ(Full.Exports.front().Properties.back().Value.Elements[1].Bytes, Bytes({3, 4}));
@@ -713,8 +773,8 @@ TEST(FPackageReaderContractTests, LateValueTopologyAndBulkFailuresAreTypedAndAto
 	const Package::FLinkerTables Fixture = MakeFixture();
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	const uint64 ValuesOffset = ReadSummary(Main).ValuesOffset;
-	// The export baseline flag follows custom versions and the export id.
-	Main[static_cast<size_t>(ValuesOffset + 23)] = std::byte{2};
+	// The export baseline flag follows the export id.
+	Main[static_cast<size_t>(ValuesOffset + 1)] = std::byte{2};
 	Rehash(Main, Bulk);
 	EXPECT_FALSE((Diagnostic = Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Sentinel)));
 	EXPECT_EQ(Diagnostic.Failure, Package::EPackageReaderFailure::InvalidValue);
@@ -722,7 +782,7 @@ TEST(FPackageReaderContractTests, LateValueTopologyAndBulkFailuresAreTypedAndAto
 
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	// Export header, Count property and External property tag precede the storage byte.
-	const auto Storage = ValuesOffset + 25 + 5 + 4;
+	const auto Storage = ValuesOffset + 3 + 5 + 4;
 	ASSERT_EQ(Main[Storage], std::byte(uint8(Package::EBulkStorageKind::External)));
 	Main[Storage] = std::byte{0xff};
 	Rehash(Main, Bulk);
@@ -745,23 +805,23 @@ TEST(FPackageReaderContractTests, CustomVersionRecordsRejectInvalidFactsAndRetir
 	auto Fixture = MakeFixture();
 	Durin::FByteBuffer Main, Bulk;
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	const uint64 ValuesOffset = ReadSummary(Main).ValuesOffset;
+	const uint64 VersionsOffset = ReadSummary(Main).ImportOffset - 22;
 	// One record follows the one-byte count: GUID, version, flags.
-	EXPECT_EQ(Main[ValuesOffset + 21], std::byte{0});
-	Main[ValuesOffset + 21] = std::byte{12};
+	EXPECT_EQ(Main[VersionsOffset + 21], std::byte{0});
+	Main[VersionsOffset + 21] = std::byte{12};
 	Rehash(Main, Bulk);
 	Package::FLinkerTables Loaded;
 	EXPECT_FALSE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
-	EXPECT_EQ(Loaded.CustomVersions, Fixture.CustomVersions);
-	Write<uint32>(Main, ValuesOffset + 17, 0xffffffffu);
+	EXPECT_EQ(Loaded.Metadata.CustomVersions, Fixture.Metadata.CustomVersions);
+	Write<uint32>(Main, VersionsOffset + 17, 0xffffffffu);
 	Rehash(Main, Bulk);
 	EXPECT_FALSE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
-	Fixture.CustomVersions.front().Version = -1;
+	Fixture.Metadata.CustomVersions.front().Version = -1;
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
-	Fixture.CustomVersions.front().Version = 7;
-	Fixture.CustomVersions.push_back(Fixture.CustomVersions.front());
+	Fixture.Metadata.CustomVersions.front().Version = 7;
+	Fixture.Metadata.CustomVersions.push_back(Fixture.Metadata.CustomVersions.front());
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
 }
 
@@ -842,10 +902,10 @@ TEST(FPackageReaderContractTests, CanonicalValidationPreservesOutput)
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	const auto ValuesOffset = ReadSummary(Main).ValuesOffset;
 	// One export and one scalar field: header, identities, provenance, tag, zigzag value.
-	ASSERT_EQ(Main[ValuesOffset + 27], std::byte(uint8(EValueKind::I8) + 1));
-	ASSERT_EQ(Main[ValuesOffset + 29], std::byte{0x80});
-	ASSERT_EQ(Main[ValuesOffset + 30], std::byte{1});
-	Main[ValuesOffset + 30] = std::byte{2}; // 128 is decodable but outside I8 storage.
+	ASSERT_EQ(Main[ValuesOffset + 5], std::byte(uint8(EValueKind::I8) + 1));
+	ASSERT_EQ(Main[ValuesOffset + 7], std::byte{0x80});
+	ASSERT_EQ(Main[ValuesOffset + 8], std::byte{1});
+	Main[ValuesOffset + 8] = std::byte{2}; // 128 is decodable but outside I8 storage.
 	Rehash(Main, Bulk);
 	Package::FLinkerTables Output;
 	Output.Metadata.PackagePath = PackagePath("/Game/Sentinel");
@@ -871,7 +931,7 @@ TEST(FPackageReaderContractTests, DigestAndNestedValueReasonsSurvivePropagation)
 	EXPECT_EQ(Output.Metadata.PackagePath.ToString(), "/Game/Sentinel");
 
 	const auto ValuesOffset = ReadSummary(Main).ValuesOffset;
-	Main[ValuesOffset + 27] = std::byte{0};
+	Main[ValuesOffset + 5] = std::byte{0};
 	Rehash(Main, Bulk);
 	const auto Value = Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Output);
 	ASSERT_FALSE(Value);
@@ -894,7 +954,7 @@ TEST(FPackageFormatContractTests, ResultFormattingAndSuccessHaveNoRetainedError)
 TEST(FPackageReaderContractTests, ResignedMutationsCannotBypassCanonicalValidation)
 {
 	std::array Fixtures{MakeFixture(), MakeAllKindsFixture(), MakeReferenceFixture(false)};
-	Fixtures[0].CustomVersions.push_back({.Guid = {1, 2, 3, 4}, .Version = 1});
+	Fixtures[0].Metadata.CustomVersions.push_back({.Guid = {1, 2, 3, 4}, .Version = 1});
 	uint64 AcceptedFull = 0, AcceptedMetadata = 0;
 	for (const auto& Fixture : Fixtures)
 	{
@@ -1016,7 +1076,7 @@ TEST(FPackageFormatContractTests, TaggedRegistryAndExternalBulkAgreeAcrossDiscov
 	EXPECT_EQ(Bulk, Sidecar);
 	Package::FLinkerTables Loaded;
 	ASSERT_TRUE(Package::ReadPackageMetadata(Main, Bulk.size(), Fixture.Metadata.PackagePath, Loaded));
-	EXPECT_EQ(Loaded.CustomVersions, Fixture.CustomVersions);
+	EXPECT_EQ(Loaded.Metadata.CustomVersions, Fixture.Metadata.CustomVersions);
 	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
 	ASSERT_FALSE(Bulk.empty());
 	Bulk.back() ^= std::byte{1};
@@ -1068,7 +1128,7 @@ TEST(FPackageFormatContractTests, TaggedStructMapKeysUseCanonicalMemberOrder)
 TEST(FPackageReaderContractTests, TaggedDecoderRejectsMalformedIdentitiesAndTypeTrees)
 {
 	auto Fixture = MakeFixture();
-	Fixture.CustomVersions.clear();
+	Fixture.Metadata.CustomVersions.clear();
 	auto& Tags = Fixture.Exports.front().Properties;
 	Tags.resize(1);
 	Tags.push_back(Tags.front());
@@ -1077,7 +1137,7 @@ TEST(FPackageReaderContractTests, TaggedDecoderRejectsMalformedIdentitiesAndType
 	Tags.back().FieldName = "Other";
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	// One export, no custom versions, two single-byte scalar tags and values.
-	const auto First = ReadSummary(Main).ValuesOffset + 4;
+	const auto First = ReadSummary(Main).ValuesOffset + 3;
 	ASSERT_EQ(Main.size(), First + 10);
 	auto Reject = [&](size_t Index, std::byte Byte) {
 		auto Bad = Main;
@@ -1183,7 +1243,7 @@ TEST(FPackageFileSummaryTests, RejectsInvalidPrefixBeforeReadingTables)
 	using Package::FPackageFileSummary;
 	FPackageFileSummary Summary;
 	Durin::FByteBuffer Main(160);
-	Summary.AssetRegistryDataOffset = 120;
+	Summary.AssetRegistryDataOffset = 129;
 	Summary.ImportOffset = 130;
 	Summary.ExportOffset = 140;
 	Summary.ExportCount = 1;
@@ -1209,4 +1269,29 @@ TEST(FPackageFileSummaryTests, RejectsInvalidPrefixBeforeReadingTables)
 	ASSERT_TRUE(Summary.Read(Main, Main.size()));
 	Summary.ExportOffset = Summary.ImportOffset;
 	EXPECT_FALSE(Summary.Finalize(Main, {}));
+}
+
+TEST(PackageFiles, ResolvesMissingStemsAndOnlyRecognizesMainFiles)
+{
+	using namespace Durin;
+	const std::filesystem::path Stem("Missing.Dir/Asset");
+	const auto File = PackageFiles::Destination(Stem);
+	EXPECT_EQ(File, "Missing.Dir/Asset.dasset");
+	EXPECT_EQ(PackageFiles::Bulk(File), "Missing.Dir/Asset.dbulk");
+	EXPECT_TRUE(PackageFiles::IsPackage(File));
+	EXPECT_FALSE(PackageFiles::IsPackage(PackageFiles::Bulk(File)));
+	EXPECT_FALSE(PackageFiles::IsPackage("Asset.dasset.tmp"));
+	const auto Map = PackageFiles::Destination(Stem, EPackageExtension::Map);
+	EXPECT_EQ(Map, "Missing.Dir/Asset.dmap");
+	EXPECT_TRUE(PackageFiles::IsPackage(Map));
+	EXPECT_EQ(PackageFiles::Alternate(Map), File);
+	EXPECT_EQ(PackageFiles::Bulk(Map), PackageFiles::Bulk(File));
+	EXPECT_TRUE(PackageFiles::Destination(Stem, EPackageExtension::Unspecified).empty());
+	EXPECT_TRUE(PackageFiles::Destination({}).empty());
+	const auto Invalid = PackageFiles::FindExisting({});
+	ASSERT_FALSE(Invalid);
+	EXPECT_EQ(Invalid.error(), std::errc::invalid_argument);
+	const auto Missing = PackageFiles::FindExisting(Stem);
+	ASSERT_FALSE(Missing);
+	EXPECT_EQ(Missing.error(), std::errc::no_such_file_or_directory);
 }

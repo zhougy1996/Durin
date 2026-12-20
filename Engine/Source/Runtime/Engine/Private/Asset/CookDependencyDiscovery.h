@@ -8,7 +8,6 @@
 
 #include "Asset/Cook.h"
 #include "Asset/PackageSchema.h"
-#include "Asset/References.h"
 #include "AssetRegistry/References.h"
 #include "Asset/Load.h"
 #include "Misc/MountPaths.h"
@@ -54,56 +53,53 @@ namespace Durin::AssetPrivate
 	{
 	public:
 		ENGINE_API FCookDependencyDiscovery(const FCookRequest& Request, FAssetRegistrySnapshot Registry,
-			FPackageLoadTransaction& LoadScope, const FCookState* PreviousState = nullptr);
+			FPackageLoadTransaction& LoadScope, std::span<FCookInputProjection> Previous = {});
 		FCookDependencyDiscovery(const FCookDependencyDiscovery&) = delete;
 		auto operator=(const FCookDependencyDiscovery&) -> FCookDependencyDiscovery& = delete;
 		ENGINE_API auto Acquire(std::span<const FPackagePath> Roots,
 			DAssetManager& AssetManager, std::span<const FPackagePath> PackagesToNeverCook = {},
 			FCookDiscoveryTrace* Trace = nullptr) -> FCookInputResult;
 		ENGINE_API auto CheckCancellation() -> FCookInputResult;
-		auto ReadInput(const FPackagePath& Path, ECookBuildDependencyKind Kind, std::string_view Name, FByteBuffer& Out) -> FCookInputResult;
 		auto GetPackages() const -> const std::vector<FPackagePath>& { return RuntimePackages; }
 		auto GetRegistry() const -> const FAssetRegistrySnapshot& { return Registry; }
-		auto GetDependencies(const FPackagePath& Path) const -> const std::vector<FCookBuildDependency>& { return Inputs.at(Path).Dependencies; }
+		auto GetDependencies(const FPackagePath& Path) const -> const FCookExpandedDependencies& { return Inputs.at(Path).Dependencies; }
+		auto GetReusedSourceProjections() const -> uint64 { return ReusedSourceProjections; }
 		auto GetRetainedBytes() const -> uint64 { return RetainedBytes; }
 		auto TakeProjections() -> std::vector<FCookInputProjection>;
 		auto GetOmittedPackages() const -> const std::vector<FPackagePath>& { return OmittedPackages; }
 		auto GetStatus() const -> ECookInputStatus { return Failure.Status; }
 		auto GetFailureInfo() const -> std::shared_ptr<const FCookInputFailure> { return Failure.GetDiagnostic(); }
-		auto CanReuseOutput(const FPackagePath& Path) const -> bool;
 	private:
+		struct FClassInputs
+		{
+			FByteBuffer ReflectedDigest;
+			FByteBuffer NativeDigest;
+			std::vector<FCookDependencyDeclaration> Declarations;
+			std::set<FGuid> UsedVersions;
+			bool bComplete = true;
+			bool bPreciseVersions = false;
+		};
 		struct FInput
 		{
-			FByteBuffer PackageIdentity;
-			FByteBuffer BulkIdentity;
-			std::map<std::string, std::filesystem::path> DeclaredFiles;
-			struct FExportIdentity
-			{
-				std::string Path;
-				bool bTopLevel;
-			};
-			// SourceObjectId is the one-based export index.
-			std::vector<FExportIdentity> Exports;
-			std::vector<FPackagePath> HardPackages;
-			std::vector<FPackagePath> BuildPackages;
-			std::vector<FAssetReferenceEdge> References;
-			std::vector<FCookBuildDependency> Dependencies;
-			std::map<std::pair<ECookBuildDependencyKind, std::string>, FByteBuffer> DeclaredValues;
+			bool bCanReuseWithoutLoading = true;
+			FCookExpandedDependencies Dependencies;
+			std::map<std::pair<ECookBuildDependencyKind, std::string>, FCookDependencyDeclaration> Declarations;
 			bool bDependenciesComplete = true;
 			FCookInputProjection Projection;
-			std::set<std::string> SchemaClasses;
-			std::vector<FCookBuildDependency> VersionInputs;
-			std::vector<FPackagePath> TransitiveBuildPackages;
+			std::vector<FCookBuildDependency> BuildInputs;
 			std::unordered_set<std::string> ExcludedObjects;
-			std::vector<std::vector<FCookDependencyDeclaration>> DeclarationGroups;
 		};
-		auto CaptureProjection(const FPackagePath& Path, FInput& Input, std::set<FGuid> UsedVersions) -> FCookInputResult;
+		auto CaptureDigest(const FPackagePath& Path, FInput& Input, const FPackageSourceMetadata& Metadata) -> FCookInputResult;
+		auto CaptureProjection(const FPackagePath& Path, FInput& Input, const FCookInputProjection* Previous) -> FCookInputResult;
 		auto MakeContext(const FPackagePath& Path) -> FObjectCookContext;
-		auto ReadSource(const FPackagePath& Path, FInput& Input, std::set<FGuid>& UsedVersions) -> FCookInputResult;
+		auto ReadSource(const FPackagePath& Path, FInput& Input, const FCookInputProjection*& Previous) -> FCookInputResult;
 		auto AcquirePackage(const FPackagePath& Path) -> FCookInputResult;
-		auto ReadFile(const std::filesystem::path& File, FByteBuffer& Out) -> FCookInputResult;
+		auto ReadFile(const std::filesystem::path& File, auto& Out, uint64& Size) -> FCookInputResult;
 		auto Resolve(const FPackagePath& Requested, FPackagePath& Final) -> FCookInputResult;
-		auto CaptureSchema(FInput& Input, FCookPackageBuildInputs& Node) -> FCookInputResult;
+		auto MergeDeclarations(const FPackagePath& Path, FInput& Input, std::span<const FCookDependencyDeclaration> Declarations,
+			bool bInstance) -> FCookInputResult;
+		auto CaptureClass(const FPackagePath& Path, const std::string& Name, FClassInputs& Out) -> FCookInputResult;
+		auto CaptureSchema(const FPackagePath& Path, const std::string& Name, DClass* LiveClass, FByteBuffer& Out) -> FCookInputResult;
 		auto Fail(FCookInputFailure Cause) -> FCookInputResult;
 		auto Fail(const FCookInputResult& Result) -> FCookInputResult;
 		auto Fail(const UnifiedError::FError& Error) -> FCookInputResult
@@ -115,15 +111,15 @@ namespace Durin::AssetPrivate
 		const ITargetPlatform* Platform = nullptr;
 		FAssetRegistrySnapshot Registry;
 		FPackageLoadTransaction& LoadScope;
-		std::unordered_map<std::string, const FCookInputProjection*> PreviousProjections;
-		std::unordered_map<std::string, FObjectCookContext> NativeSchemas;
+		std::unordered_map<std::string, FCookInputProjection*> PreviousProjections;
+		std::unordered_map<std::string, FClassInputs> ClassInputs;
 		FReflectionSchemaCatalog Schema;
 		std::string ShaderBuildIdentity;
-		std::unordered_map<std::string, FByteBuffer> SchemaValues;
 		FCookInputResult Failure;
 		std::unordered_map<FPackagePath, FInput> Inputs;
 		std::vector<FPackagePath> RuntimePackages;
 		std::vector<FPackagePath> OmittedPackages;
 		uint64 RetainedBytes = 0;
+		uint64 ReusedSourceProjections = 0;
 	};
 }

@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
 ## Ownership and Entry Points
 
@@ -22,7 +22,15 @@ or publish asset metadata. Asset callers continue through the
 [Engine save orchestration](../Assets/Packages/AssetCatalogAndMutation.md#asynchronous-save-staging).
 CoreDObject depends only on lower layers for these operations.
 
-`FPackageSaveOptions::Destination` supplies an explicit physical `.dasset` path.
+`FPackageSaveOptions::Destination` supplies an explicit physical main file path.
+The save operation checks the destination against the captured exports and
+the sibling extension. `DPackage::ContainsMap()` derives the live
+`EPackageFlags::ContainsMap` fact from current top-level exports through
+`IsMapAsset()`. Removing the last World clears that fact. Loading restores
+`CookGenerated` from disk independently of the current export list. Only
+these two flags are eligible for persistence. See
+[package paths](../Assets/Packages/AssetPackages.md#paths-and-mounts)
+for extension selection and transactional replacement.
 An empty destination invokes the optional `SetPackageDestinationResolver` callback;
 without either, admission fails with `InvalidPath`. The resolver is configured and
 called on GameThread and resolves once per operation. Logical package identity
@@ -79,7 +87,7 @@ native Struct versions and the reflected Bool correction. Struct types identify
 their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
 scalar metadata and ordered child handles. Published entries stay stable.
 
-The [v16 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
+The [v18 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
 writes descriptions inline, with no process-local indices. Both export and
 Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
 can decode sparse fields directly without a separate schema table.

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
+#include "Misc/PackageFilePath.h"
 #include "Serialization/SharedByteBuffer.h"
 #include "Asset/CookInputResult.h"
 #include "Asset/AssetBuildTaskContext.h"
@@ -12,16 +13,17 @@
 #include "Asset/CookedAsset.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/CookDependencies.h"
-#include "Asset/PackageBulkData.h"
+#include "AssetRegistry/References.h"
 #include "Asset/BulkData.h"
 #include "DObject/DObjectFwd.h"
 #include "DObject/AssetPath.h"
+#include "DObject/PackageLinker.h"
 #include "HAL/PlatformFile.h"
 #include "Plugins/PluginCook.h"
 
 namespace Durin
 {
-	struct FPackagePathResolveResult;
+	namespace Testing { struct FCookPlanFixture; }
 	struct FCookOutputRootResult;
 	struct FCookPublishResult;
 	struct FCookCaptureResult;
@@ -31,22 +33,15 @@ namespace Durin
 	enum class ECookManifestEntryKind : uint8
 	{
 		CookedPackage = 1,
-		CookedBulk = 2,
 		PackageBulk = 3,
 		ShaderLibrary = 4,
 		PluginSnapshot = 5,
 		RegistryIndex = 6,
 	};
 
-	inline constexpr uint8 CookManifestEntryPresent = 1u << 0;
-	inline constexpr uint8 CookManifestEntryCookedFieldProjection = 1u << 1;
-	inline constexpr uint8 CookManifestEntryKnownFlags =
-		CookManifestEntryPresent | CookManifestEntryCookedFieldProjection;
-
 	struct FCookManifestEntry
 	{
 		ECookManifestEntryKind Kind = ECookManifestEntryKind::CookedPackage;
-		uint8 Flags = CookManifestEntryPresent;
 		std::string RelativePath;
 		uint64 FileSize = 0;
 		uint64 HashLow = 0;
@@ -96,8 +91,6 @@ namespace Durin
 		CookHit,
 		Captured,
 		Omitted,
-		Failed,
-		Cancelled,
 	};
 
 	enum class ECookRunStatus : uint8
@@ -136,40 +129,82 @@ namespace Durin
 	ENGINE_API auto CookOperationStageName(ECookOperationStage Stage)
 		-> std::string_view;
 
-	// Detached canonical bytes and integrity facts for one virtual package.
-	// A metadata-only reuse plan has bReuseExistingOutput set and empty buffers.
-	// The store verifies the prior manifest and files, failing if they changed since discovery.
-	struct FCookSavePlan
+	struct FCookCapturedPackage
 	{
-		std::string VirtualPath;
-		FPackagePath SourcePackagePath;
 		FByteBuffer PackageBytes;
 		FByteBuffer BulkBytes;
-		FPackageBulkSegmentSummary BulkSummary;
-		FXxHash128 InputFingerprint;
-		FXxHash128 PackageDigest;
-		FXxHash128 SegmentDigest;
+		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
+
+		auto operator==(const FCookCapturedPackage&) const -> bool = default;
+	};
+
+	// Verified again under the writer lock. Front matter is only needed to build the index.
+	struct FCookPublishedReference
+	{
 		uint64 PackageFileSize = 0;
 		uint64 SegmentFileSize = 0;
+		FByteBuffer FrontMatter;
+
+		auto operator==(const FCookPublishedReference&) const -> bool = default;
+	};
+
+	// Detached non-package output committed by the same manifest-last transaction.
+	struct FCookAuxiliaryOutput
+	{
+		ECookManifestEntryKind Kind = ECookManifestEntryKind::ShaderLibrary;
+		std::string RelativePath;
+		FByteBuffer Bytes;
+		FXxHash128 Digest;
+	};
+
+	using FCookCancellationCheck = std::function<bool()>;
+
+	class FCookSavePlan
+	{
+		friend class FCookCoordinator;
+		friend class FCookContext;
+		friend struct Testing::FCookPlanFixture;
+		friend ENGINE_API auto BuildCookedRegistryIndex(std::span<FCookSavePlan>, const FCookCancellationCheck&)
+			-> std::expected<FCookAuxiliaryOutput, std::string>;
+
+		FCookSavePlan() = default;
+		FPackagePath PackagePath;
+		std::variant<FCookCapturedPackage, FCookPublishedReference> Source;
+		FXxHash128 PackageDigest;
+		FXxHash128 SegmentDigest;
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
-		uint32 SerializerVersion = 1;
-		std::string Serializer;
-		std::string BuildProvenance;
-		bool bRawBulkSegment = false;
-		bool bOpaqueRawSegment = false;
-		bool bReuseExistingOutput = false;
-		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
+		EPackageExtension Extension = EPackageExtension::Asset;
+
+	public:
+		auto GetPackagePath() const -> const FPackagePath& { return PackagePath; }
+		auto GetSource() const -> const auto& { return Source; }
+		auto GetPackageDigest() const -> FXxHash128 { return PackageDigest; }
+		auto GetSegmentDigest() const -> FXxHash128 { return SegmentDigest; }
+		auto GetTargetPlatform() const -> ECookTargetPlatform { return TargetPlatform; }
+		auto GetTargetProfile() const -> ECookTargetProfile { return TargetProfile; }
+		auto GetExtension() const -> EPackageExtension { return Extension; }
+
+		auto GetPackageFileSize() const -> uint64
+		{
+			if (const auto* Capture = std::get_if<FCookCapturedPackage>(&Source)) return Capture->PackageBytes.size();
+			return std::get<FCookPublishedReference>(Source).PackageFileSize;
+		}
+
+		auto GetSegmentFileSize() const -> uint64
+		{
+			if (const auto* Capture = std::get_if<FCookCapturedPackage>(&Source)) return Capture->BulkBytes.size();
+			return std::get<FCookPublishedReference>(Source).SegmentFileSize;
+		}
 
 		auto operator==(const FCookSavePlan&) const -> bool = default;
 	};
 
 	struct FCookPackageResult
 	{
-		FPackagePath RequestedRoot;
 		FPackagePath PackagePath;
 		std::string Serializer;
-		ECookPackageStatus Status = ECookPackageStatus::Failed;
+		ECookPackageStatus Status = ECookPackageStatus::Omitted;
 		ECookOperationStage Stage = ECookOperationStage::Discovery;
 		uint64 PackageBytes = 0;
 		uint64 SegmentBytes = 0;
@@ -185,7 +220,6 @@ namespace Durin
 		uint64 TotalPackages = 0;
 	};
 
-	using FCookCancellationCheck = std::function<bool()>;
 	using FCookProgressCallback = std::function<void(const FCookProgress&)>;
 
 	struct FCookRequest
@@ -210,8 +244,8 @@ namespace Durin
 	enum class ECookInputError : uint8
 	{
 		None, ShaderInput, Cancelled, WriteConflict, FileIo, ByteLimit, PackageLimit, UnknownPackage,
-		UndeclaredInput, NoReader, DeclarationCount, DeclarationName, DuplicateDeclaration,
-		PackageDeclaration, ExternalDeclaration, ValueDeclaration, ValueStorage, ReservedKind,
+		DeclarationCount, DeclarationName, DuplicateDeclaration,
+		PackageDeclaration, ExternalDeclaration, ValueDeclaration, ReservedKind,
 		BulkIdentity, SchemaClass, SchemaDepth, SchemaFields, SchemaField, SchemaType, SchemaEncoding,
 		SchemaStorage, RootLimit, RuntimeEdgeLimit, ReferenceClass, DependencyStorage
 	};
@@ -301,6 +335,7 @@ namespace Durin
 		// Accounted retained dependency values plus detached outputs; excludes process RSS,
 		// transient codec/compiler buffers, and ordinary loader/resource allocations.
 		uint64 PeakRetainedBytes = 0;
+		uint64 ReusedSourceProjections = 0;
 		uint64 WallTimeNanoseconds = 0;
 		uint64 CommitTimeNanoseconds = 0;
 		uint64 RollbackTimeNanoseconds = 0;
@@ -322,29 +357,53 @@ namespace Durin
 	{
 		std::string VirtualPackagePath;
 		FXxHash128 InputFingerprint;
-		FXxHash128 PackageDigest;
-		FXxHash128 SegmentDigest;
-		uint64 PackageSize = 0;
-		uint64 SegmentSize = 0;
 		uint32 SerializerVersion = 1;
 		std::string Serializer;
-		std::string BuildProvenance;
-		uint8 SegmentFlags = 0;
 		std::vector<FXxHash128> MaterialShaderHashes;
 		std::vector<FCookBuildDependency> BuildDependencies;
 	};
 
-	// Reusable object selection and reevaluable instance declarations, independent
-	// of output entries so omitted and build-only packages are represented too.
+	struct FCookPackageDigest
+	{
+		FXxHash128 Source;
+		FXxHash128 Bulk;
+		FXxHash128 Schema;
+
+		auto operator==(const FCookPackageDigest&) const -> bool = default;
+	};
+
+	// Preserve unresolved object paths and export order. Platform filtering, redirect
+	// resolution and asset-manager policy run against the current snapshot.
+	struct FCookSource
+	{
+		struct FExport
+		{
+			std::string Path;
+			bool bTopLevel = false;
+			bool bIncluded = false;
+		};
+		struct FReference
+		{
+			uint32 SourceObjectId = 0;
+			EAssetReferenceKind Kind = EAssetReferenceKind::HardObject;
+			FSoftObjectPath TargetPath;
+			std::string ExpectedClass;
+			std::string FieldName;
+			std::string DisplayRoute;
+			bool bEditorOnly = false;
+		};
+		std::vector<FExport> Exports;
+		std::vector<FReference> References;
+		std::vector<FPackagePath> HardPackages;
+		std::vector<FPackagePath> BuildPackages;
+	};
+
 	struct FCookInputProjection
 	{
 		std::string VirtualPackagePath;
-		FXxHash128 SourceFingerprint;
-		FXxHash128 BulkFingerprint;
-		FXxHash128 SchemaFingerprint;
-		bool bCanReuseWithoutLoading = true;
-		// SourcePackage records name inspected objects and contain one eligibility
-		// byte. Other records describe dependencies; ExternalFile values are locators.
+		FCookPackageDigest Digest;
+		FCookSource Source;
+		// Reevaluable instance declarations. ExternalFile values are locators.
 		std::vector<FCookBuildDependency> Records;
 	};
 
@@ -356,14 +415,10 @@ namespace Durin
 		std::vector<FCookInputProjection> Inputs;
 	};
 
-	// Detached non-package output committed by the same manifest-last transaction.
-	struct FCookAuxiliaryOutput
-	{
-		ECookManifestEntryKind Kind = ECookManifestEntryKind::ShaderLibrary;
-		std::string RelativePath;
-		FByteBuffer Bytes;
-		FXxHash128 Digest;
-	};
+	// Consumes referenced front matter row by row, including completed rows on failure.
+	ENGINE_API auto BuildCookedRegistryIndex(std::span<FCookSavePlan> Plans,
+		const FCookCancellationCheck& IsCancelled = {})
+		-> std::expected<FCookAuxiliaryOutput, std::string>;
 
 	enum class ECookStateError : uint8 { None, Header, DuplicatePath, String, ByteLimit, Entry, DependencyFrame, Dependency, TrailingBytes };
 	struct FCookStateResult
@@ -381,8 +436,8 @@ namespace Durin
 		explicit operator bool() const { return Error == ECookStateError::None; }
 	};
 	ENGINE_API auto FormatCookStateError(const FCookStateResult& Result) -> std::string;
-	ENGINE_API auto EncodeCookState(const FCookState& State, FByteBuffer& OutBytes) -> FCookStateResult;
-	ENGINE_API auto DecodeCookState(FByteView Bytes, FCookState& OutState) -> FCookStateResult;
+	ENGINE_API auto EncodeCookState(const FCookState& State, FXxHash128 ManifestDigest, FByteBuffer& OutBytes) -> FCookStateResult;
+	ENGINE_API auto DecodeCookState(FByteView Bytes, FXxHash128 ManifestDigest, FCookState& OutState) -> FCookStateResult;
 
 	// Publication disposition remains separate from its typed error.
 	enum class ECookPublishStatus : uint8
@@ -408,7 +463,7 @@ namespace Durin
 
 	enum class ECookPublishValidationError : uint8
 	{
-		Request, Plan, OpaqueSegment, PackageIdentity, RawBulkClosure, AuxiliaryOutput, ReusedOutput
+		Request, Plan, PackageIdentity, AuxiliaryOutput, ReusedOutput
 	};
 	struct FCookPublishValidationFailure
 	{
@@ -421,7 +476,7 @@ namespace Durin
 	};
 	ENGINE_API auto FormatCookPublishValidationError(const FCookPublishValidationFailure& Failure) -> std::string;
 
-	enum class ECookPublishError : uint8 { None, Unspecified, Root, Path, Package, Manifest, State, Operation, Validation };
+	enum class ECookPublishError : uint8 { None, Unspecified, Root, Path, Manifest, State, Operation, Validation };
 	struct FCookPublishResult
 	{
 		ECookPublishStatus Status = ECookPublishStatus::Failed;
@@ -429,8 +484,6 @@ namespace Durin
 		std::string VirtualPath;
 		std::shared_ptr<const FCookOutputRootResult> RootCause;
 		std::optional<FCookedPathResult> PathCause;
-		std::string PackageDiagnostic;
-		std::optional<UnifiedError::FError> PackageCause;
 		std::optional<FCookManifestResult> ManifestCause;
 		std::optional<FCookStateResult> StateCause;
 		std::optional<FCookPublishOperationFailure> OperationCause;
@@ -462,20 +515,15 @@ namespace Durin
 		ECookTargetProfile TargetProfile
 	) -> std::unique_ptr<ICookOutputStore>;
 
-	enum class ECookPlanError : uint8 { None, Canceled, Path, SourceIdentity, EmptyPackage, DuplicatePath, InvalidPackage, Projection, EmptyRawPackage, SegmentLimit, Target, Canonicalization, Resolution, CanonicalDuplicate };
+	enum class ECookPlanError : uint8 { None, Canceled, DuplicatePath, InvalidPackage, Projection, Target, Canonicalization };
 	struct FCookPlanError
 	{
 		ECookPlanError Code = ECookPlanError::None;
 		std::string VirtualPath;
-		std::string SourcePath;
 		std::string ProjectionDiagnostic;
-		uint64 PackageBytes = 0;
-		uint64 SegmentBytes = 0;
-		uint64 MaximumSegmentBytes = 0;
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
 		std::string CanonicalizationDiagnostic;
-		std::shared_ptr<const FPackagePathResolveResult> ResolutionCause;
 	};
 	struct FCookPlanResult
 	{
@@ -503,10 +551,7 @@ namespace Durin
 	{
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
-        // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
-        bool bCapturePluginSnapshot = false;
 		std::function<bool()> IsCancelled;
-		std::function<FCookInputResult(ECookBuildDependencyKind, std::string_view, FByteBuffer&)> ReadCookInput;
 		// Scheduling envelopes do not participate in cooked identities.
 		uint32 MaximumConcurrentPreparation = 4;
 		uint64 MaximumPreparationWorkingSetBytes = 512ull * 1024 * 1024;
@@ -524,17 +569,6 @@ namespace Durin
 		FCookPreparationMetrics Metrics;
 		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
 	};
-	// Prepare platform data first, then encode using scoped products. Outputs are
-	// unchanged on failure; Report is reset for every invocation, including rejection.
-	ENGINE_API auto SerializeCookedPackageClosure(DPackage* Package, FByteBuffer& OutBytes,
-		FByteBuffer& OutBulkBytes, const FCookPackagePreparationOptions& Preparation,
-		FCookPackagePreparationReport* Report = nullptr,
-		const FAssetPackageSerializationOptions& Serialization = {}) -> FObjectCookResult;
-	ENGINE_API auto SerializeCookedPackageBytes(DPackage* Package, FByteBuffer& OutBytes,
-		const FCookPackagePreparationOptions& Preparation,
-		FCookPackagePreparationReport* Report = nullptr,
-		const FAssetPackageSerializationOptions& Serialization = {}) -> FObjectCookResult;
-
 	// Builds detached package plans without owning a disk publication destination.
 	class FCookContext
 	{
@@ -544,32 +578,10 @@ namespace Durin
 			ECookTargetProfile InTargetProfile,
 			bool bInRetainEditorOnlyData = false
 		);
-		ENGINE_API auto AddPackage(
-			std::string VirtualPackagePath,
-			FByteBuffer PackageBytes
-		) -> FCookPlanResult;
-		ENGINE_API auto AddPackage(
-			std::string VirtualPackagePath,
-			const FPackagePath& SourcePackagePath,
-			FByteBuffer PackageBytes
-		) -> FCookPlanResult;
-		ENGINE_API auto AddPackage(
-			std::string VirtualPackagePath,
-			DPackage* Package
-		) -> FCookPlanResult;
-		// Publishes an opaque headerless raw segment owned by a higher-level
-		// manifest rather than by reflected package fields.
-		ENGINE_API auto AddRawPackage(
-			std::string VirtualPackagePath,
-			FByteBuffer PackageBytes,
-			FByteBuffer RawSegmentBytes
-		) -> FCookPlanResult;
-		// Consumes pending packages, including on failure; rebuild the context to retry.
-		// OutPlans is empty on failure.
+		ENGINE_API auto AddPackage(DPackage* Package) -> FCookPlanResult;
+		// Consumes pending packages even on failure. Failed calls leave OutPlans empty.
 		ENGINE_API auto TakeSavePlans(std::vector<FCookSavePlan>& OutPlans) -> FCookPlanResult;
-		using FReadInput = std::function<FCookInputResult(ECookBuildDependencyKind, std::string_view, FByteBuffer&)>;
-		auto SetInputReader(FReadInput Reader) -> void { ReadInput = std::move(Reader); }
-		auto GetSavePlans() const -> std::span<const FCookSavePlan> { return Packages; }
+		auto GetPendingPackageCount() const -> size_t { return PendingPackages.size(); }
 		auto GetTargetPlatform() const -> ECookTargetPlatform { return TargetPlatform; }
 		auto GetTargetProfile() const -> ECookTargetProfile { return TargetProfile; }
 		auto IsRetainingEditorOnlyData() const -> bool { return bRetainEditorOnlyData; }
@@ -581,31 +593,17 @@ namespace Durin
 		friend class FWorldPartitionCook;
 		// Exact exports supplied by the current generation, including verified cache hits.
 		std::map<FPackagePath, std::pair<FSoftObjectPath, const DClass*>> GeneratedExports;
-		FReadInput ReadInput;
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
 		bool bRetainEditorOnlyData = false;
-		std::vector<FCookSavePlan> Packages;
-        // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
-        bool bCapturePluginSnapshot = false;
+		struct FPendingPackage
+		{
+			ObjectPackage::FLinkerTables Linker;
+			std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
+		};
+		std::vector<FPendingPackage> PendingPackages;
 		FCookCancellationCheck IsCancelled;
 	};
-
-	enum class ECookContextPublishError : uint8 { None, Finalization, Publication };
-	struct FCookContextPublishResult
-	{
-		ECookContextPublishError Error = ECookContextPublishError::None;
-		std::filesystem::path OutputRoot;
-		std::optional<FCookPlanError> PlanCause;
-		std::optional<FCookPublishResult> PublicationCause;
-		explicit operator bool() const { return Error == ECookContextPublishError::None; }
-	};
-	ENGINE_API auto FormatCookContextPublishError(const FCookContextPublishResult& Result) -> std::string;
-
-	// Consumes a direct package context and publishes through the shared output store.
-	// Production uses the coordinator for reachability, reuse and shader outputs.
-	ENGINE_API auto PublishCookContext(FCookContext& Context,
-		const std::filesystem::path& OutputRoot) -> FCookContextPublishResult;
 
 	struct FCookPreparationProducts
 	{
@@ -654,7 +652,6 @@ namespace Durin
 		ENGINE_API static auto Get(const DObject& Object, const ITargetPlatform* Target) -> FCookedPlatformData*;
 		ENGINE_API auto GetTargetPlatform() const -> ECookTargetPlatform;
 		ENGINE_API auto GetTargetProfile() const -> ECookTargetProfile;
-		ENGINE_API auto ReadDeclaredInput(ECookBuildDependencyKind Kind, std::string_view Name, FByteBuffer& Out) const -> FCookInputResult;
 	private:
 		const ITargetPlatform* Platform = nullptr;
 		bool bCancelled = false;

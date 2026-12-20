@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 ## Coordinator and input ownership
 
@@ -18,9 +18,9 @@ product table. Direct Engine package serialization uses the same preparation
 entrypoint. Cancellation/failure drains work and clears the acquired entries
 before returning without publication.
 
-`FCookContext::AddPackage` accepts canonical cooked package bytes; package
-serialization captures any `FBulkData` ranges and produces the optional raw
-segment. `AddRawPackage` admits an already laid-out opaque segment. Asset classes
+`FCookContext::AddPackage` accepts a self-contained package image or a live
+package. Live serialization binds external `FBulkData` ranges to the DAST
+summary. Asset classes
 own their Cook lifecycle overrides. `FCookContext::AddPackage` and direct package saves use
 one common package capture; object hooks cannot publish plans. There is no Cook
 contributor registry, registration scope, handle, or registration snapshot.
@@ -70,6 +70,10 @@ ABI, platform and engine checks remain separate. This is not a general binary AB
 promise or a replacement for family provider versions/DDC keys. Changes outside
 this source contract still follow their existing input/version declarations.
 
+A Cook with a Game target includes `/Engine/Materials/DefaultMaterial` as
+a startup root. World initialization requires the default surface even when
+the selected level has no serialized reference to it.
+
 Engine collects the two optional game roots from the admitted project settings.
 The settings reader can capture scalars before mounts exist. After mount setup,
 runtime and Cook share the exact top-level path parser for `Game.DefaultData`.
@@ -105,8 +109,7 @@ loaded through work completion and object/resource shutdown. Explicit fixed-inpu
 service requests retain their no-fallback behavior.
 
 Cook resolves explicit, project and manager-selected roots before traversal.
-CanonicalizeCookOutput remaps package dependencies and imports in the
-output linker tables and verifies the external bulk bytes. Redirectors are
+Cook remaps package dependencies and imports in the output linker tables. Redirectors are
 omitted from game output. The editor repairs authored packages separately
 through ordinary saves. Missing targets,
 cycles, type mismatches, corrupt aliases, duplicate output identities, or
@@ -176,10 +179,15 @@ spelling bShouldAcquireMissingChunksOnLoad) fail explicitly. Disabled installati
 retains the default behavior. No physical chunks, installer,
 or distribution-specific Cook modes are provided.
 
-Cook writes the DAST front matter of every retained package, including generated
-cells and incremental hits, to `CookedRegistry.bin`. Rows follow the manifest's
-relative package path order and carry the main file digest. The v2 manifest
-binds the index by kind, path, size and XXH128 digest. Publication stages the
+`FCookCoordinator` uses `BuildCookedRegistryIndex` to
+write the DAST front matter of every retained package, including generated
+cells and incremental hits, to `CookedRegistry.bin`. Even an empty Cook
+requires an index with zero rows. Only CookManifest v3 is accepted. Recook
+older output into a clean directory because a rejected manifest cannot establish
+ownership of stale files. Rows follow the manifest's
+relative package path order and carry the main file digest. Each v3 record contains an 8-bit kind, a 16-bit UTF-8 path length, a 64-bit
+file size, the two 64-bit halves of the XXH128 digest and the path bytes.
+Records have no flags. The manifest binds the index by kind, path, size and digest. Publication stages the
 index with the other auxiliary files and commits the manifest last.
 
 Game bootstrap verifies the index and decodes its front matter with the DAST
@@ -187,11 +195,16 @@ registry reader, publishing primary IDs, bundle metadata, references and
 fingerprints together before reflected default construction. Missing or corrupt
 index data fails bootstrap before publication. The loader checks package bytes
 against the committed digest when loading from storage. External bulk retains
-its generation check at resource registration. Legacy v1 manifests use loose
-package headers. Cook emits DAST V16 packages. Cook capture skips generic Registry tags.
-Byte inputs with such tags or an older layout require re-encoding, even
-without redirects or relocation. Opaque plans require current tag-free main
-images. Reuse requires the current summary version and matching digests.
+its generation check at resource registration. Cook emits DAST V18 packages. Cook capture skips generic Registry tags.
+Cook serializer version 8 invalidates older reuse records. Validate the projected top-level
+classes against the summary before publication. Unresolved classes fail Cook.
+Authored maps use `.dmap`. Generated partition cells use `.dasset`. World Partition creates each generated package with `CookGenerated` before
+registration. Capture writes that flag into the first DAST summary.
+Only World Partition defines
+which generated outputs are cells. Record the selected `EPackageExtension`
+in the save plan and preserve it on warm reuse.
+Current byte inputs with editor tags require re-encoding, even
+without redirects or relocation. Reuse requires the current summary version and matching digests.
 Primary IDs, bundles and dependencies remain available at runtime.
 See [runtime bootstrap](../Packages/AssetPackages.md#runtime-bootstrap).
 
@@ -293,14 +306,11 @@ encoding only. `FAssetPackageSerializationOptions` contains encoding rules: save
 mode, editor-only retention, value overrides and field filtering. It has no Cook
 target, input reader, scheduler or preparation-result channel.
 
-`SerializeCookedPackageBytes` and `SerializeCookedPackageClosure` accept separate
-`FCookPackagePreparationOptions` and serialization options. The Cook owner first
-polls selected objects to completion, then supplies the target to the private
-encoder, whose family serializers read asset-owned products. These explicit
-synchronous entrypoints wait between polls; the scheduler itself does not wait. Ordinary capture never starts platform-data work. Prepared inputs
-are revalidated after capture, before output buffers are replaced. The optional
-`FCookPackagePreparationReport` is reset on every invocation and contains only
-metrics. Both Cook serialization functions return `FObjectCookResult` directly.
+The Cook owner polls selected objects to completion. Family serializers read
+asset-owned products during linker capture. The synchronous capture boundary
+waits between polls. The scheduler itself never waits. Ordinary capture never
+starts platform-data work. Cook checks prepared inputs again after capture.
+Each preparation report contains scheduling metrics and material shader code.
 
 `FCookPackagePreparationOptions` defaults to four outstanding preparation
 reservations, 512 MiB of working reservations, and a separate 1 GiB retained-product
@@ -366,7 +376,11 @@ or retain whole-run package/bulk copies. Ordinary loading provides recursion,
 aliases, cycles, residency and file-backed lazy bulk. Existing residents in this
 process are valid; ordinary non-Cook load/mutation admission remains unchanged.
 
-Discovery reads validated Linker tables and extracts reference routes directly
+Discovery verifies the saved hash of each main file and streams external bulk
+and declared files through a bounded hashing buffer. It uses Registry class and
+version metadata only when the saved hash matches the current file. A mismatch
+forces fresh header and Linker decoding even if file size and timestamp match.
+On a projection miss, discovery reads validated Linker tables and extracts reference routes directly
 from Property Tags. It tracks imports in removed fields, including nested
 fields, and drops a hard dependency only when no surviving hard reference
 uses that package. Header-only dependencies remain. Export paths retain
@@ -374,11 +388,12 @@ Linker order so each one-based source object ID identifies its platform
 exclusion record. Discovery releases decoded values and source buffers before
 evaluating the load-dependent projection. Bundle explanations use the same
 Registry snapshot as discovery.
-Output canonicalization reads a separate snapshot. It resolves references
-directly from tagged values, applies relocation and redirects to the same
-Linker tables, and writes once if either changes the package. Unchanged
-outputs keep their original bytes. The output store validates new bytes
-independently.
+Object capture detaches linker tables and bulk payloads while prepared products
+are available. The source package can then be unloaded. Each package keeps its
+own logical identity throughout Cook. Generated cells receive their final paths
+at creation. Once all generated exports are known, `TakeSavePlans` resolves
+tagged references and redirects, validates the asset metadata and encodes each
+linker once. Writer errors surface during finalization.
 
 Object overrides prepare derived state without saving authored files. The common
 publisher captures each retained package once. `FScopedOfflinePreparation` selects
@@ -386,9 +401,11 @@ ordinary synchronous load-time preparation and suppresses StaticMesh editor
 compilation during offline loading. Explicit detached Cook preparation can run
 asynchronously within that scope. Ordinary mutation/loading admission is unchanged.
 
-Class schemas are evaluated before reuse without constructing assets. Object
+Each exported class contributes a reflected schema digest (XXH128) and a native
+declaration digest computed once per run. The projection uses both digests. The
+build graph uses the reflected digest and individual native declarations. Object
 `OnCookEvent(PlatformCookDependencies)` declarations and eligibility are evaluated
-on a projection miss and recorded for reevaluation. Projection
+on a projection miss. Only reusable projections are persisted. Projection
 `bCanReuseWithoutLoading` is independent of current dependency completeness and
 output fingerprint comparison. Arbitrary instance-computed configuration/schema
 values require loading and reevaluation each run; unchanged complete values can
@@ -400,15 +417,18 @@ hooks follow the complete-declaration contract and need no family registration.
 Declarations use stable logical names and these semantics:
 
 - Source package and owned bulk identities are automatic. Hard package references
-  are transitive build inputs; soft references affect runtime reachability without
-  implicitly becoming build inputs.
+  are transitive build inputs. Soft references determine runtime reachability.
+  For soft redirects, the owner also observes the alias and final package path
+  because the linker rewrites that path. Target content alone does not invalidate
+  the owner through a soft edge.
 - A direct package input observes its source and bulk, including redirect aliases
   and final target. A transitive input also visits its declared build inputs.
   Cycles terminate once per node. Build-only packages do not become runtime roots.
-- External files are hashed during discovery and read again when requested; their
-  locator is excluded from identity. Configuration and schema/producer values are owned canonical bytes.
-  Preparation hooks read them through `FCookedPlatformData::ReadDeclaredInput`; undeclared
-  access fails the run even if its immediate error is ignored.
+- Discovery hashes external files on every run. A reusable projection keeps the
+  file locator for reevaluation. Only its logical name and digest enter the build
+  inputs. Configuration and producer declarations provide canonical bytes.
+- Each hook must declare a key only once. Matching declarations from different
+  hooks share one package entry. Conflicting declarations fail discovery.
 - Names, kinds, lengths, and values are canonically framed. Family behavior
   versions, relevant reflected schema, target/profile, and editor retention are
   included. Process revisions, timestamps, absolute paths, scheduling, and DDC
@@ -426,9 +446,8 @@ an audit of inherited/nested native behavior. New subclasses do not inherit that
 qualification implicitly. `UsedCustomVersions` identifies current local definitions,
 including policy and Cook-only paths before projection reuse. Source-recorded GUIDs
 also contribute their current local versions. Missing definitions fail discovery.
-`ConstructedClasses` adds a bounded closure of reflected/native schemas even when
-those classes are absent from authored exports. This metadata uses the object/type
-system and introduces no separate evaluator registry.
+Class hooks declare an explicit producer version for behavior that depends on
+types constructed only during Cook.
 
 Qualified packages hash only used custom versions and class-declared governing
 configuration inputs. Unknown/incomplete class coverage retains all registered
@@ -437,25 +456,44 @@ runtime stripping. Automatic hard imports remain transitive; explicit declaratio
 retain their direct/transitive semantics. Native behavior changes still require
 an appropriate schema/version bump.
 
-`CookState.bin` version 6 persists output dependencies, referenced material stage code hashes, and a separate input projection
-table, including omitted/build-only packages. Package hits contribute their referenced
+`CookState.bin` version 8 binds the entire incremental cache to the XXH128
+digest of the exact published `CookManifest.bin` bytes. A mismatched pair
+invalidates both package hits and input projections, including after an interrupted
+publication. A trailing XXH128 checksum protects the state including its dependency projections. The state retains input fingerprints, serializer identity, build
+dependencies, referenced material stage code hashes and a separate input projection
+table for selected, omitted and build-only packages. Package hits contribute their referenced
 code from the previous shader library. Missing code requires fresh capture. Projections bind source, bulk and current
-reflected/native/version/schema inputs to object selections and descriptors. External
+reflected/native/version/schema inputs to ordered exports, eligibility, hard
+and build packages, unresolved reference routes and instance declarations.
+On a hit, discovery skips Linker decoding and reference extraction. It replays
+the routes against current redirects, target exclusions, NeverCook rules and
+asset manager policy. `reusedSourceProjections` counts these hits independently
+of output reuse. External
 file descriptors keep locators separate from content identities. Class schemas are
 recomputed each run. Earlier, invalid, duplicate, truncated or incompatible state
 becomes a safe miss without legacy migration readers. Cook never repairs or resaves
 authored inputs; authored package compatibility remains independent of CookState.
 
-A hit additionally streams output size/digest verification and retains only output
-metadata matched against the previous manifest. Missing/corrupt output is recaptured
-and repaired. Missing/invalid prior manifests also force recapture. The store rechecks reuse
-references under its writer lock before committing; a reference changed after discovery
-fails publication rather than staging empty bytes. Byte-backed plans can still repair
-corrupt output. Hits, fresh captures and dry
+The manifest records published file sizes, digests and extensions.
+Each ordinary package and generated cell computes its own dependency fingerprint
+once and uses it for the reuse decision and any fresh state entry. Reuse requires exactly one main file for the virtual path
+(`.dasset` or `.dmap`). The coordinator verifies the main and optional bulk files
+by streaming them and checks the package summary against the manifest.
+Missing or corrupt output at discovery triggers recapture. Missing or invalid
+prior manifests also force recapture.
+
+Each `FCookSavePlan` has one source. A `FCookCapturedPackage` owns package and bulk
+buffers and supplies their sizes directly. Its shader code transfers to the
+shader library during capture. A `FCookPublishedReference` carries verified file
+sizes and retains only the DAST front matter needed to build the registry index.
+The index builder releases each referenced header after writing its row. The store
+rechecks referenced files against the manifest under its writer lock. A changed
+reference fails publication. Only captured packages can repair corrupt files.
+
+Hits, fresh captures and dry
 runs share dependency evaluation; retained runtime packages also produce the
 auxiliary shader library. Package reports distinguish Cook hits, captures and omissions;
-DDC hits and rebuilds belong to build operations. Retired v2 package statuses are accepted
-only for reading older reports. All-omitted runs publish valid empty package manifests/state without
+DDC hits and rebuilds belong to build operations. Failure and cancellation are run outcomes. All-omitted runs publish valid empty package manifests/state without
 an unnecessary shader library.
 
 Discovery limits are 65536 packages and graph/runtime edges, 256 MiB per read file, and
@@ -464,7 +502,7 @@ Discovery limits are 65536 packages and graph/runtime edges, 256 MiB per read fi
 across expansions. Cook state is bounded to 256 MiB and retained detached output bytes
 to 1 GiB; metadata-only reuse references do not consume that output-byte budget.
 These bound payload storage rather than total process RSS or native callback
-allocations. The JSON `peakCapturedBytes` field accounts retained dependency values
+allocations. The JSON `peakRetainedBytes` field accounts retained dependency values
 and detached outputs; it excludes temporary codec/compiler buffers and ordinary
 loader/resource allocations. Shader identity evaluation separately caps total source bytes at 512 MiB and checks
 cancellation between directory entries, read chunks, and library requests.
@@ -481,8 +519,8 @@ Cook discovery retains its first `FCookInputFailure` in its own failure channel;
 `FCookInputResult` status and diagnostic text. Package planning adapts preparation
 errors once to its result; cancellation remains distinct. Dependency graphs adapt to Cook input
 status without passing through asset read or write classifications. Cancellation, input write conflicts, file IO,
-file/aggregate byte and package-count limits, unknown packages, undeclared
-values and missing readers have typed codes with owned identities and limits.
+file/aggregate byte and package-count limits and unknown packages have typed
+codes with owned identities and limits.
 File failures retain the full IO operation, native error, path, offset and size.
 Declaration validation uses distinct count, name, duplicate, package, external
 file, value, retained-storage and reserved-kind errors. These own the declaring
@@ -502,7 +540,7 @@ failure remain independent of diagnostic formatting.
 The asset-result adapter formats explicitly and preserves the existing
 classification; discovery retains its first failure and independent input status.
 File reads publish bytes only after every chunk succeeds; failed reads leave the
-output empty. A context with no reader also clears output before rejecting it.
+output empty.
 
 Codec and graph results own typed errors, record/package identities, indices,
 limits, and nested causes. Their output rules are:
@@ -512,7 +550,7 @@ limits, and nested causes. Their output rules are:
 | `FCookDependencyCodecResult` | Encoding/decoding clear outputs; fingerprinting returns the same result and clears its output. Canonical ordering and byte framing are preserved. |
 | `FCookDependencyGraphResult` | Initialization clears prepared nodes; expansion clears output records. Retains conflicting dependencies, aggregate counts, and codec causes. |
 | `FCookStateResult` | Clears byte/state outputs; publishes only a complete candidate. Dependency framing errors remain distinct from payload errors. |
-| `FCookManifestResult` | Encoding clears bytes; decoding resets the manifest. Encoding validates through decoding; errors retain size/checksum and target context. |
+| `FCookManifestResult` | Encoding clears bytes and checks sorted unique paths, entry validity and index presence directly. Decoding resets the manifest and verifies the checksum. |
 
 Discovery formats graph/codec context at its error boundary while the result
 is alive, preserving CorruptFile classification without a write outcome.
@@ -531,11 +569,12 @@ own output/related/resolved paths, system error codes, and applicable counts.
 The store retains the typed root cause; the coordinator and command host format
 errors at their presentation boundaries.
 
-`FCookContext` owns pending package buffers and target settings, without a disk
-output root. Its `AddPackage` overloads return `FCookPlanResult`, distinguishing
-invalid path/source identity, empty bytes, duplicate path, invalid package and
-projection failure. Errors retain the virtual path and complete serialization
-result for projection failures; admission failure publishes no plan.
+`FCookContext` owns target settings and a private queue of pending packages.
+Each entry holds linker tables and shader code. `AddPackage(DPackage*)`
+checks the target, package and duplicate identity before capture. It returns
+`FCookPlanResult` with the package path and diagnostic on capture failure.
+Callers can query `GetPendingPackageCount()`. Only `TakeSavePlans` exposes
+finalized plans. The context has no disk output root.
 Family preparation returns `FObjectCookResult` with an owned diagnostic.
 `FCookContext::AddPackage` adapts it once to the plan result. The coordinator
 retains that error as `PreparationCause`; no contribution-result wrapper or
@@ -551,8 +590,8 @@ and object diagnostics. CoreDObject accepts the generic filter without depending
 on Engine asset classes.
 
 Coordinator capture failures retain `FCookCaptureResult` in `CaptureCause`.
-Finalization errors own the complete `FCookPlanError`, including nested asset or
-path-resolution causes; successful finalization with an unexpected plan count
+Finalization errors own the complete `FCookPlanError`, including the capture or
+canonicalization diagnostic. Successful finalization with an unexpected plan count
 retains actual and expected counts instead. Both carry package and serializer
 identity. Failed capture never reaches output publication; later runs reset the
 cause without invalidating copies retained by callers. Formatting remains at the
@@ -562,7 +601,7 @@ on `None`. Run disposition remains in `Status`, while `bDryRun` records request
 mode separately. The coordinator writes typed codes for every terminal path.
 `CookRunCodeName` preserves command/JSON code names, including successful
 `dry-run` versus `succeeded`; no string code remains in the run result. Per-package
-results also store no code or diagnostic text: command/JSON uses
+results expose one JSON `status` field. The command uses
 `CookPackageStatusName` and `FormatCookPackageResult` with the structured status,
 while package identity, serializer, stage and byte counts remain independent.
 `FCookRunResult` stores no
@@ -578,46 +617,24 @@ propagated independently without a failure cause. Diagnostics are reset with the
 rest of the result at the start of each run. Project settings
 still expose their existing typed-code/text result and Cook does not reconstruct or classify that text.
 
-`AddRawPackage` uses the same typed result, retaining package/segment byte counts
-for empty payloads and the segment size/limit for oversized segments; raw
-admission failures also leave pending plans unchanged. `TakeSavePlans` consumes
-those buffers and returns canonical detached plans with `FCookPlanResult`. Invalid targets retain platform/profile, package
-canonicalization retains the complete asset cause, and path resolution retains
-the owned registry resolution result. Duplicates after canonicalization have a
-distinct code. Failure consumes pending work and leaves the output empty. Direct
-family callers use `PublishCookContext(Context, OutputRoot)`; production uses the
-coordinator. Direct publication returns `FCookContextPublishResult`, distinguishing
-finalization from publication failure while retaining the output root and complete
-nested plan or store result. It has no string output parameter; the formatter
-renders nested causes only at presentation. Both publish
-through the same output store. The C++ retained-byte
-metric is `PeakRetainedBytes`; JSON schema v1 keeps `peakCapturedBytes` and the
-`rangeReadCount` field (always zero) for compatibility.
-
-`FCookPublishResult` retains typed root/path/package/manifest/state causes when
-those boundaries reject publication. `ValidationCause` retains request/plan,
-opaque-segment, package-identity, raw-bulk-closure and auxiliary-output categories
-with owned root/path, index and request target context. Rejection precedes output
-creation. `OperationCause` separately retains
-filesystem/cancellation operation classification, stage, owned path and available
-system error code. `FCookPublishResult` has no engine-owned diagnostic text;
-success derives from `ECookPublishError::None`. The coordinator
-preserves the complete failed result in `FCookRunResult::PublicationCause` before
-presentation formatting. Status and transaction timing remain independent
-from the cause; existing cleanup and manifest-last publication order are unchanged.
-
-The package publisher uses the stable `engine-package` identity and its own
-serializer version (currently 4). Native class schemas own behavior versions.
-CookState uses `Serializer`/`SerializerVersion`; there is no retained contributor
-or family-producer compatibility word. Only the current state format is decoded;
-older state is discarded and outputs are recooked. Family recipe, function,
-constants and payload versions remain explicit dependency values.
+`TakeSavePlans` consumes pending packages and the generated export table together.
+It computes digests from the final bytes and returns the complete batch sorted
+by package path. Failure consumes pending work and leaves the output empty.
+The coordinator owns publication, including incremental state and shader libraries.
+Input fingerprints and serializer versions go directly into CookState.
+The report exposes `PeakRetainedBytes` as `peakRetainedBytes`.
 
 ## Output transaction
 
 All save plans are detached before `ICookOutputStore` opens its transaction.
-The local loose store enforces one writer per output root, stages and validates
-every changed file, retains overwritten bytes, commits segments before packages,
+The local loose store enforces one writer per output root. Captured plans expose
+read-only bytes and digests. The store checks target, order, path, summary,
+extension and bulk metadata without decoding the captured package or hashing its
+payload again. It compares staged
+files byte for byte in chunks of at most 1 MiB with cancellation checks.
+A conflicting alternate extension blocks publication. An extension change
+can retire a sole alternate owned by the previous manifest by moving it into
+the rollback transaction. The store retains overwritten bytes, commits segments before packages,
 then the registry index and other auxiliary outputs, then `CookState.bin`, and commits `CookManifest.bin` last. Failure or
 cancellation before the manifest commit restores the prior closure in reverse
 order. Unchanged validated plans preserve bytes and timestamps.

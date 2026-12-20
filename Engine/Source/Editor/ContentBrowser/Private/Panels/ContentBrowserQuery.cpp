@@ -1,4 +1,5 @@
 #include "ContentBrowserItemAttributeHelpers.h"
+#include "Misc/PackageFilePath.h"
 #include "Panels/ContentBrowserQuery.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Misc/StringHelper.h"
@@ -81,7 +82,7 @@ namespace Durin::ContentBrowser::Private
 			// Package bulk payloads are internal even when their owner is missing.
 			// Filter the presentation, not the physical snapshot or operation scope.
 			if ((!Item.IsFolder() && !Item.IsAsset())
-				&& StringUtils::FoldAscii(std::filesystem::path(ItemAttributes::PhysicalPath(Item)).extension().string()) == ".dbulk")
+				&& StringUtils::FoldAscii(std::filesystem::path(ItemAttributes::PhysicalPath(Item)).extension().string()) == PackageFiles::BulkExtension)
 				continue;
 			if (Item.IsRedirector()
 				&& !Settings.bShowRedirectors

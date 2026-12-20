@@ -1,4 +1,5 @@
 #include "Data/ContentBrowserNativeTransfer.h"
+#include "Misc/PackageFilePath.h"
 #include "ContentBrowserTransferHelpers.h"
 #include "Misc/StringHelper.h"
 #include "AssetTools/AssetCompanionOwnership.h"
@@ -55,7 +56,7 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 				if (!Directory)
 				{
 					const auto Extension = StringUtils::FoldAscii(Path.extension().generic_string());
-					if (Extension == ".dasset")
+					if (PackageFiles::ParseExtension(Extension) != EPackageExtension::Unspecified)
 					{
 						const bool Registered = std::ranges::any_of(Catalog.Assets, [&](const auto& Pair) { return Same(Path, Pair.second.PhysicalPath); });
 						if (!Registered || Independent) { Error = "Packages cannot be transferred by the File source."; return false; }
@@ -69,7 +70,7 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 						if (Independent || Ownership.State == EAssetCompanionOwnershipState::Ambiguous) { Error = "Transfer the owning package instead of a managed companion: " + (Ownership.Owners.empty() ? std::string{} : Ownership.Owners.front().ToString()); return false; }
 						return true;
 					}
-					if (Extension == ".dbulk") { Error = "An orphan bulk payload cannot be transferred as an ordinary file."; return false; }
+					if (Extension == PackageFiles::BulkExtension) { Error = "An orphan bulk payload cannot be transferred as an ordinary file."; return false; }
 				}
 				const auto To = Independent ? Target : Target / Path.lexically_relative(Source);
 				if (!SafePath(To, true, &Error)) return false;

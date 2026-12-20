@@ -1,4 +1,5 @@
 #include "HAL/PlatformFile.h"
+#include "Misc/PackageFilePath.h"
 #include "AssetMaintenance/CompatibilityAudit.h"
 
 #include "Hash/XxHash.h"
@@ -267,7 +268,7 @@ namespace Durin
 					return Result;
 				}
 				std::error_code FileError;
-				if (It->is_regular_file(FileError) && It->path().extension() == ".dasset")
+				if (It->is_regular_file(FileError) && PackageFiles::IsPackage(It->path()))
 				{
 					std::filesystem::path Relative = std::filesystem::relative(
 						It->path(), ContentRoot, FileError);
@@ -402,11 +403,16 @@ namespace Durin
 				: EAssetCompatibilityFindingCode::CorruptPackage,
 				InspectionResult.error());
 		}
+		else if (!MatchesPackageExtension(Input.PhysicalPath, Inspection.PackageFlags))
+		{
+			AddTerminalFailure(Record, EAssetCompatibilityFindingCode::CorruptPackage,
+				"Package extension does not match the DAST summary.");
+		}
 		else
 		{
 			Record.FormatVersion = Inspection.FormatVersion;
 			Record.Fingerprint.ReaderVersion = Inspection.FormatVersion;
-			Record.TopLevelAssets = Inspection.TopLevelAssets;
+			Record.TopLevelAssets = std::move(Inspection.TopLevelAssets);
 			Record.Dependencies = std::move(Inspection.Dependencies);
 			Record.Compatibility = Inspection.Status == EPackageSchemaStatus::Compatible
 				? EAssetPackageCompatibility::Compatible

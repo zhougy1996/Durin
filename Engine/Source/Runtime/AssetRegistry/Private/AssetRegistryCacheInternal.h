@@ -11,6 +11,7 @@ namespace Durin::AssetPrivate
 		std::string MountRoot;
 		std::string RelativePath;
 		std::vector<FAssetData> TopLevelAssets;
+		EPackageFlags PackageFlags = EPackageFlags::None;
 		uint32 FormatVersion = 0;
 		std::vector<FPackagePath> Dependencies;
 		std::vector<FPackagePath> SoftDependencies;
@@ -19,6 +20,7 @@ namespace Durin::AssetPrivate
 		uint64 ObjectCount = 0;
 		uint64 BulkSegmentExtent = 0;
 		FXxHash128 BulkSegmentDigest;
+		FPackageSourceMetadata SourceMetadata;
 		uint64 FileSize = 0;
 		int64 LastWriteTimeTicks = 0;
 	};

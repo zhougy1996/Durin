@@ -1,3 +1,4 @@
+#include "NativeCookFixture.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "EngineTestEnvironment.h"
@@ -417,8 +418,8 @@ TEST(FStaticMeshStartupVulkanTests,
 	Durin::FCookContext CookContext(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
-	ASSERT_TRUE(CookContext.AddPackage("/Game/CookedMesh", (*AuthoredMesh).GetPackage())) << Error;
-	ASSERT_TRUE(Durin::PublishCookContext(CookContext, CookRoot)) << Error;
+	ASSERT_TRUE(CookContext.AddPackage(AuthoredMesh->GetPackage())) << Error;
+	ASSERT_TRUE(Durin::Testing::PublishCookFixture(CookContext, CookRoot)) << Error;
 	ASSERT_TRUE(Durin::UnloadPackage(
 		AuthoredPath,
 		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -427,9 +428,9 @@ TEST(FStaticMeshStartupVulkanTests,
 
 	const std::array CookedMounts{
 		Durin::FMountPoint{
-			.VirtualRoot = "/Game/",
+			.VirtualRoot = "/CookedStaticMeshRenderPreparation/",
 			.Owner = Durin::EMountOwner::Test,
-			.Root = CookRoot / "Game",
+			.Root = CookRoot / "CookedStaticMeshRenderPreparation",
 			.bAutoScan = true,
 			.bContentWritable = false}};
 	Durin::Testing::FScopedMountRegistryFixture CookedMountFixture(CookedMounts);
@@ -443,7 +444,7 @@ TEST(FStaticMeshStartupVulkanTests,
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	Durin::FPackagePath CookedPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/CookedMesh", CookedPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CookedStaticMeshRenderPreparation/Mesh", CookedPath));
 	Durin::DStaticMesh* CookedMesh = nullptr;
 	const auto Loaded =
 		Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(

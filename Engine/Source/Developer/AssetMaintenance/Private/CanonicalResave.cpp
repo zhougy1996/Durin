@@ -1,12 +1,11 @@
 #include "Asset/Load.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
 #include "Asset/LoadAudit.h"
 #include "AssetMaintenance/CanonicalResave.h"
 #include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 
-#include "DObject/PackageFormat.h"
 #include "AssetRegistry/Publication.h"
 #include "Hash/XxHash.h"
 #include "Json/Json.h"
@@ -15,7 +14,6 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/FileHelper.h"
 #include "Misc/FileTime.h"
-#include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -294,8 +292,7 @@ namespace Durin
 				Result.Diagnostic = PackagePlan.Diagnostics.back();
 				return Result;
 			}
-			std::filesystem::path BulkPath(PackagePlan.PhysicalPath);
-			BulkPath.replace_extension(".dbulk");
+			auto BulkPath = PackageFiles::Bulk(PackagePlan.PhysicalPath);
 			FCanonicalResaveFileSnapshot BulkSnapshot;
 			if (!CaptureFileSnapshot(BulkPath, BulkSnapshot))
 			{

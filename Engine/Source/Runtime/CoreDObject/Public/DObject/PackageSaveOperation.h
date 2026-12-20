@@ -46,6 +46,7 @@ namespace Durin
 		FPackagePath Identity;
 		uint64 DetachedBytes = 0;
 		std::unique_ptr<IPackageWriteOperation> Write;
+		bool bRetiringPrevious = false;
 		bool bCommitted = false;
 		bool bAuthoredSave = true;
 		bool bRestoreDirtyOnFailure = false;

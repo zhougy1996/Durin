@@ -209,11 +209,16 @@ namespace Durin::ObjectPackage
 		uint64 PhysicalBulkBytes,
 		const FPackagePath& PackagePath,
 		FPackageMetadata& OutRegistry) -> FPackageReaderResult;
+	// Both policies validate external payloads, padding and the segment digest.
+	// ValidateOnly retains descriptors without copying external bytes into the linker.
+	enum class EExternalBulkPolicy : uint8 { Load, ValidateOnly };
+
 	COREDOBJECT_API auto ReadPackage(
 		FByteView PackageBytes,
 		FByteView BulkBytes,
 		const FPackagePath& PackagePath,
-		FLinkerTables& OutLinker) -> FPackageReaderResult;
+		FLinkerTables& OutLinker,
+		EExternalBulkPolicy Policy = EExternalBulkPolicy::Load) -> FPackageReaderResult;
 	COREDOBJECT_API auto ReadPackageMetadata(
 		FByteView PackageBytes,
 		uint64 PhysicalBulkBytes,
