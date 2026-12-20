@@ -1,14 +1,6 @@
-#include "AssetImportTask.h"
-#include "DObject/StrongObjectPtr.h"
-#include "DObject/Package.h"
-#include "AssetTools/IAssetTools.h"
-#include "DObject/DObjectGlobals.h"
 #include "GltfAssetImportDialog.h"
 
 #include "Import/AssetDestinationValidation.h"
-#include "Asset/Asset.h"
-#include "Asset/AssetPicker.h"
-#include "Materials/Material.h"
 #include "Dialogs/FileDialog.h"
 #include "Project/Project.h"
 #include "Misc/StringConvert.h"
@@ -22,43 +14,22 @@ namespace Durin
 	FGltfAssetImportDialog::FGltfAssetImportDialog(FImportDialogCallbacks InCallbacks)
 		: Callbacks(std::move(InCallbacks)) {}
 
-	FGltfAssetImportDialog::~FGltfAssetImportDialog() { ResetSession(); }
-	auto FGltfAssetImportDialog::ResetSession() -> void
-	{
-		if (Execution) Execution->OnDone({});
-		bCompletionPending = false;
-		Session.reset();
-		Execution.reset();
-	}
-
 	auto FGltfAssetImportDialog::Open(std::string_view InDestinationDirectory) -> void
 	{
-		if (Execution && (!Execution->IsDone() || bCompletionPending)) return;
-		if (Session && Session->GetProgress().Phase != EAssetImportPhase::Ready
-			&& Session->GetProgress().Phase != EAssetImportPhase::Completed) return;
-		ResetSession();
-
+		if (!Import.TryOpen()) return;
 		SourcePathBuffer.fill(0);
 		Coordinates.Reset();
 		Coordinates.SetPreset(FMeshCoordinateImportModel::EPreset::YUpNegativeZForward);
-		MaterialOptions = {};
 		ImportOptions = {};
 		SourceMeshes.clear();
 		SourceScenes.clear();
-		OutputPreview = {};
-		bPreviewDirty = true;
 		DestinationDirectory.Reset(InDestinationDirectory);
 		ModalState.RequestOpen();
 	}
 
 	auto FGltfAssetImportDialog::Draw(bool bAllowAssetMutation) -> void
 	{
-		if (Session && Session->GetProgress().Phase != EAssetImportPhase::Completed)
-		{
-			Session->Tick();
-			if (Session->GetProgress().Phase == EAssetImportPhase::Completed) bCompletionPending = true;
-		}
-		auto* Status = Execution ? Execution.get() : static_cast<FAssetImportStatus*>(Session.get());
+		auto* Status = Import.Tick();
 		ModalState.OpenPopupIfRequested("Import glTF Assets");
 		const MonaImGui::FUIStyleMetrics Metrics = MonaImGui::GetUIStyleMetrics();
 		ImGui::SetNextWindowSize(ImVec2(Metrics.WidePopupWidth, std::min(MonaImGui::ScaleUI(780), ImGui::GetMainViewport()->WorkSize.y * 0.85f)), ImGuiCond_Appearing);
@@ -66,13 +37,12 @@ namespace Durin
 			ImGuiWindowFlags_NoResize
 				| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) return;
 		const bool bCompleted = Status && Status->GetProgress().Phase == EAssetImportPhase::Completed;
-		if (std::exchange(bCompletionPending, false))
+		if (std::exchange(Import.bCompletionPending, false))
 		{
-
 			const auto& Result = Status->GetReport();
 			if (!Result.ImportedPackages.empty()) Callbacks.NotifyImportedDirectory(DestinationDirectory.GetPath());
 			if (!Result)
-				SetError(Result.ImportedPackages.empty() ? Result.Message
+				Callbacks.Report(Result.ImportedPackages.empty() ? Result.Message
 					: std::format("{} package(s) imported before import stopped. {}", Result.ImportedPackages.size(), Result.Message));
 		}
 		if (bCompleted)
@@ -92,9 +62,9 @@ namespace Durin
 					ImGui::PopID();
 				}
 			}
-			if (ImGui::Button("Close")) { ResetSession(); ImGui::CloseCurrentPopup(); }
+			if (ImGui::Button("Close")) { Import.ResetSession(); ImGui::CloseCurrentPopup(); }
 			ImGui::SameLine();
-			if (ImGui::Button("Prepare again")) { ResetSession(); bPreviewDirty = true; }
+			if (ImGui::Button("Prepare again")) Import.ResetSession();
 			ImGui::EndPopup();
 			return;
 		}
@@ -105,10 +75,9 @@ namespace Durin
 			{
 				Status->Cancel();
 			}
-			if (Execution && ImGui::Button("Continue in background"))
+			if (Import.Execution && ImGui::Button("Continue in background"))
 			{
-				ResetSession();
-
+				Import.ResetSession();
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::EndPopup();
@@ -142,35 +111,37 @@ namespace Durin
 		ImGui::BeginGroup();
 		Coordinates.Draw();
 		ImGui::EndGroup();
-		if (ImGui::IsItemEdited()) { bPreviewDirty = true; ResetSession(); }
+		if (ImGui::IsItemEdited()) Import.ResetSession();
 		ImGui::Spacing();
 		ImGui::SeparatorText("Destination");
 		const std::string PreviousDirectory(DestinationDirectory.GetPath());
 		if (DestinationDirectory.DrawRow("Output directory", "##SceneImportDirectory",
 			"/Project/Imported/ModelName", "Choose...", BrowseButtonWidth))
 			BrowseDestinationDirectory();
-		if (PreviousDirectory != DestinationDirectory.GetPath()) bPreviewDirty = true;
+		if (PreviousDirectory != DestinationDirectory.GetPath()) Import.bPreviewDirty = true;
 		const FContentDirectoryValidation DestinationValidation = DestinationDirectory.Inspect();
 		std::optional<std::string> ImportSettingsError;
 		const bool bImportSettingsValid = Coordinates.IsSettingsAreValid(ImportSettingsError);
-		if (!Session && bSupportedSource && bImportSettingsValid && DestinationValidation)
+		if (!Import.Session && bSupportedSource && bImportSettingsValid && DestinationValidation)
 		{
-			Session = std::make_unique<AssetForge::Builtins::FSceneImportPreview>(
+			Import.Session = std::make_unique<AssetForge::Builtins::FSceneImportPreview>(
 				SourcePathBuffer.data(), DestinationValidation.DirectoryPath, Coordinates.GetSettings(), ImportOptions);
 		}
 		DrawOutputs();
-		DrawMaterials(DestinationValidation.DirectoryPath,
-			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid);
-
-		if (!bPreviewDirty && !OutputPreview.Outputs.empty())
+		Import.DrawMaterials(DestinationValidation.DirectoryPath,
+			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid,
+			/*bAllowExisting=*/true, Callbacks);
+		if (Import.Session && Import.Session->GetProgress().Phase == EAssetImportPhase::Completed && ImGui::Button("Retry preparation"))
+			Import.ResetSession();
+		if (!Import.bPreviewDirty && !Import.OutputPreview.Outputs.empty())
 		{
 			ImGui::SeparatorText("Planned assets");
 			constexpr const char* Dispositions[] = {"Create", "Update", "Preserve", "Conflict"};
 			ImGui::BeginChild("GltfOutputPreview", ImVec2(0, MonaImGui::ScaleUI(180)), ImGuiChildFlags_Borders);
-			for (const auto& Output : OutputPreview.Outputs)
+			for (const auto& Output : Import.OutputPreview.Outputs)
 				ImGui::TextWrapped("%s %s: %s", Dispositions[static_cast<size_t>(Output.Disposition)],
 					Output.Role.c_str(), Output.AssetPath.ToString().c_str());
-			for (const auto& Diagnostic : OutputPreview.Diagnostics) ImGui::TextWrapped("%s", Diagnostic.Message.c_str());
+			for (const auto& Diagnostic : Import.OutputPreview.Diagnostics) ImGui::TextWrapped("%s", Diagnostic.Message.c_str());
 			ImGui::EndChild();
 		}
 
@@ -179,22 +150,23 @@ namespace Durin
 		else if (!bSupportedSource) ValidationMessage = "This importer supports glTF and GLB files.";
 		else if (!bImportSettingsValid) ValidationMessage = *ImportSettingsError;
 		else if (!DestinationValidation) ValidationMessage = FormatContentDirectoryValidation(DestinationValidation);
-		else if (!Session || Session->GetProgress().Phase != EAssetImportPhase::Ready) ValidationMessage = "Source preparation is not ready.";
-		else if (bPreviewDirty) ValidationMessage = "Validating output selections...";
-		else if (!OutputPreview.bSucceeded) ValidationMessage = OutputPreview.Message;
+		else if (!Import.Session || Import.Session->GetProgress().Phase != EAssetImportPhase::Ready) ValidationMessage = "Source preparation is not ready.";
+		else if (Import.bPreviewDirty) ValidationMessage = "Validating output selections...";
+		else if (!Import.OutputPreview.bSucceeded) ValidationMessage = Import.OutputPreview.Message;
 		DrawImportDialogWarning(ValidationMessage);
 		ImGui::TextWrapped("One-time import. Choose a new destination for later imports.");
 
 		ImGui::Spacing();
 		ImGui::Separator();
 		if (!bAllowAssetMutation) DrawImportDialogWarning("Asset imports are unavailable during Play.");
-		ImGui::BeginDisabled(!bAllowAssetMutation || !OutputPreview.bSucceeded || !ValidationMessage.empty());
-		if (ImGui::Button("Import glTF Assets", ImVec2(MonaImGui::ScaleUI(150.0f), 0.0f))) (void)Import();
+		ImGui::BeginDisabled(!bAllowAssetMutation || !Import.OutputPreview.bSucceeded || !ValidationMessage.empty());
+		if (ImGui::Button("Import glTF Assets", ImVec2(MonaImGui::ScaleUI(150.0f), 0.0f)))
+			Import.Submit(DestinationValidation.DirectoryPath, Callbacks);
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (MonaImGui::DialogButton("Cancel", true))
 		{
-			if (Session) Session->Cancel();
+			if (Import.Session) Import.Session->Cancel();
 			ImGui::CloseCurrentPopup();
 		}
 		ImGui::EndPopup();
@@ -213,24 +185,22 @@ namespace Durin
 				SourcePathBuffer.data()).parent_path().generic_string();
 		const FFileDialogResult Result = OpenFileDialog(Request);
 		if (Result.Status == EFileDialogStatus::Cancelled) return;
-		if (Result.Status == EFileDialogStatus::Error) { SetError(Result.ErrorMessage); return; }
+		if (Result.Status == EFileDialogStatus::Error) { Callbacks.Report(Result.ErrorMessage); return; }
 		if (Result.FilePath.size() >= SourcePathBuffer.size())
 		{
-			SetError("The selected file path is too long for the import form.");
+			Callbacks.Report("The selected file path is too long for the import form.");
 			return;
 		}
 		SourcePathBuffer.fill(0);
-		ResetSession();
-
+		Import.ResetSession();
 		std::memcpy(SourcePathBuffer.data(), Result.FilePath.data(),
 			std::min(Result.FilePath.size(), SourcePathBuffer.size() - 1));
 		Coordinates.Reset();
 		Coordinates.SetPreset(FMeshCoordinateImportModel::EPreset::YUpNegativeZForward);
-		MaterialOptions.Overrides.clear();
+		Import.MaterialOptions.Overrides.clear();
 		ImportOptions.SelectedMeshes.clear();
 		ImportOptions.SelectedScenes.clear();
-		OutputPreview = {};
-		bPreviewDirty = true;
+		Import.OutputPreview = {};
 		const std::string SceneName = StringUtils::SanitizeFileName(
 			std::filesystem::path(Result.FilePath).stem().generic_string(), "Scene");
 		const FProjectInfo* Project = GetCurrentProject();
@@ -243,41 +213,17 @@ namespace Durin
 		(void)DestinationDirectory.Browse("Choose an Asset Output Directory",
 			"The selected directory path is too long for the import form.",
 			"Asset outputs must be saved inside a package-enabled mount.", Callbacks);
-		bPreviewDirty = true;
-	}
-
-	auto FGltfAssetImportDialog::Import() -> bool
-	{
-		const FContentDirectoryValidation DestinationValidation =
-			DestinationDirectory.Inspect();
-		if (!DestinationValidation)
-		{
-			SetError(FormatContentDirectoryValidation(DestinationValidation));
-			return false;
-		}
-		const FPackagePath& OutputDirectory = DestinationValidation.DirectoryPath;
-		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-		if (!Session || !Session->ConfigureTask(*Task, OutputDirectory, MaterialOptions)) return false;
-		auto Submission = IAssetTools::Get().ImportAssetAsync(*Task);
-		if (!Submission)
-		{
-			SetError(Submission.error());
-			return false;
-		}
-		Execution = std::move(*Submission);
-		Session.reset();
-		Execution->OnDone([this](const FImportResult&) { bCompletionPending = true; });
-		return true;
+		Import.bPreviewDirty = true;
 	}
 
 	auto FGltfAssetImportDialog::DrawOutputs() -> void
 	{
 		using namespace AssetForge::Builtins;
-		if (!Session || Session->GetProgress().Phase != EAssetImportPhase::Ready) return;
-		if (SourceMeshes.empty() || bPreviewDirty)
+		if (!Import.Session || Import.Session->GetProgress().Phase != EAssetImportPhase::Ready) return;
+		if (SourceMeshes.empty() || Import.bPreviewDirty)
 		{
-			SourceMeshes = Session->GetSourceMeshes();
-			SourceScenes = Session->GetSourceScenes();
+			SourceMeshes = Import.Session->GetSourceMeshes();
+			SourceScenes = Import.Session->GetSourceScenes();
 		}
 		ImGui::SeparatorText("Outputs");
 		bool bChanged = false;
@@ -337,101 +283,9 @@ namespace Durin
 		if (!ImportOptions.bCreateTextures) ImGui::TextWrapped("Materials will retain source factors with untextured fallbacks.");
 		if (bChanged)
 		{
-			MaterialOptions.Overrides.clear();
-			bPreviewDirty = true;
-			(void)Session->SetOptions(ImportOptions);
+			Import.MaterialOptions.Overrides.clear();
+			Import.bPreviewDirty = true;
+			(void)Import.Session->SetOptions(ImportOptions);
 		}
-	}
-
-	auto FGltfAssetImportDialog::DrawMaterials(const FPackagePath& Directory, bool bCanPreview) -> void
-	{
-		using namespace AssetForge::Builtins;
-		ImGui::SeparatorText("Materials");
-		const auto DrawSelection = [&](FSceneMaterialSelection& Selection) {
-			int Mode = static_cast<int>(Selection.Mode);
-			if (ImGui::Combo("Mode", &Mode, "Create Materials\0Create Material Instances\0Use Existing Material\0"))
-			{
-				Selection.Mode = static_cast<ESceneMaterialImportMode>(Mode);
-				bPreviewDirty = true;
-			}
-			if (Selection.Mode == ESceneMaterialImportMode::UseExisting)
-			{
-				const auto Picker = AssetPicker::Draw({.RequiredClass = DMaterialInterface::StaticClass(),
-					.ClassPolicy = EAssetClassPolicy::Derived, .AssignmentMode = EAssetAssignmentMode::AssetPath,
-					.CurrentSelectionPath = Selection.ExistingMaterialPath, .SearchText = ParentSearch,
-					.AssignPathSelection = [&](std::string_view Path, std::string&) {
-						Selection.ExistingMaterialPath = Path; bPreviewDirty = true; return true;
-					}});
-				if (!Picker.Error.empty()) SetError(Picker.Error);
-			}
-			if (Selection.Mode == ESceneMaterialImportMode::CreateInstances)
-			{
-				ImGui::TextUnformatted("Parent material");
-				const auto Picker = AssetPicker::Draw({
-					.RequiredClass = DMaterial::StaticClass(),
-					.ClassPolicy = EAssetClassPolicy::Exact,
-					.AssignmentMode = EAssetAssignmentMode::AssetPath,
-					.CurrentSelectionPath = Selection.ParentMaterialPath,
-					.SearchText = ParentSearch,
-					.AssignPathSelection = [&](std::string_view Path, std::string&) {
-						Selection.ParentMaterialPath = Path;
-						bPreviewDirty = true;
-						return true;
-					}});
-				if (!Picker.Error.empty()) SetError(Picker.Error);
-				ImGui::TextDisabled("Instance overrides use matching parameter names and types.");
-			}
-		};
-		DrawSelection(MaterialOptions.Default);
-		if (!OutputPreview.Materials.empty())
-		{
-			ImGui::BeginChild("SceneMaterials", ImVec2(0, MonaImGui::ScaleUI(240)), ImGuiChildFlags_Borders);
-			for (const auto& Row : OutputPreview.Materials)
-			{
-				ImGui::PushID(Row.StableIdentity.c_str());
-				ImGui::SeparatorText(Row.SourceName.empty() ? "Unnamed material" : Row.SourceName.c_str());
-				ImGui::TextWrapped("%s", Row.AssetPath.ToString().c_str());
-				ImGui::TextWrapped("%s", bPreviewDirty ? "Selections changed; refresh preview." : Row.Message.c_str());
-				if (Row.bPreserved)
-				{
-					ImGui::TextDisabled("Existing %s", Row.Selection.Mode == ESceneMaterialImportMode::CreateInstances ? "Material Instance" : "Material");
-					if (!Row.Selection.ParentMaterialPath.empty()) ImGui::TextWrapped("Parent: %s", Row.Selection.ParentMaterialPath.c_str());
-				}
-				else
-				{
-					auto Override = std::ranges::find(MaterialOptions.Overrides, Row.StableIdentity, &FSceneMaterialOverride::StableIdentity);
-					bool bOverride = Override != MaterialOptions.Overrides.end();
-					if (ImGui::Checkbox("Override default", &bOverride))
-					{
-						if (bOverride)
-						{
-							MaterialOptions.Overrides.push_back({Row.StableIdentity, MaterialOptions.Default});
-							Override = std::prev(MaterialOptions.Overrides.end());
-						}
-						else MaterialOptions.Overrides.erase(Override);
-						bPreviewDirty = true;
-					}
-					if (bOverride) DrawSelection(Override->Selection);
-				}
-				ImGui::PopID();
-			}
-			ImGui::EndChild();
-		}
-		if (bCanPreview && bPreviewDirty && Session
-			&& Session->GetProgress().Phase == EAssetImportPhase::Ready)
-		{
-			OutputPreview = Session->PreviewOutputs(Directory, MaterialOptions);
-			bPreviewDirty = false;
-		}
-		if (Session && Session->GetProgress().Phase == EAssetImportPhase::Completed && ImGui::Button("Retry preparation"))
-		{
-			ResetSession();
-			bPreviewDirty = true;
-		}
-	}
-
-	auto FGltfAssetImportDialog::SetError(std::string Message) const -> void
-	{
-		Callbacks.Report(std::move(Message));
 	}
 } // namespace Durin

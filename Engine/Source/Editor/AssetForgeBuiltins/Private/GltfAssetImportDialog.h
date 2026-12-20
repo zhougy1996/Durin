@@ -4,7 +4,7 @@
 
 #include "Import/ImportDialogSupport.h"
 #include "Import/MeshCoordinateImportModel.h"
-#include "AssetForge/Builtins/AssetImport.h"
+#include "AssetForge/Builtins/SceneImportDialogState.h"
 
 namespace Durin
 {
@@ -13,7 +13,6 @@ namespace Durin
 	{
 	public:
 		explicit FGltfAssetImportDialog(FImportDialogCallbacks InCallbacks = {});
-		~FGltfAssetImportDialog();
 		auto SetCallbacks(FImportDialogCallbacks InCallbacks) -> void { Callbacks = std::move(InCallbacks); }
 		FGltfAssetImportDialog(const FGltfAssetImportDialog&) = delete;
 		auto operator=(const FGltfAssetImportDialog&) -> FGltfAssetImportDialog& = delete;
@@ -22,13 +21,9 @@ namespace Durin
 		auto Draw(bool bAllowAssetMutation) -> void;
 
 	private:
-		auto ResetSession() -> void;
 		auto BrowseSource() -> void;
 		auto BrowseDestinationDirectory() -> void;
-		auto Import() -> bool;
-		auto SetError(std::string Message) const -> void;
 		auto DrawOutputs() -> void;
-		auto DrawMaterials(const FPackagePath& Directory, bool bCanPreview) -> void;
 
 		FImportDialogCallbacks Callbacks;
 		FImportDialogDirectoryModel DestinationDirectory;
@@ -38,12 +33,6 @@ namespace Durin
 		AssetForge::Builtins::FAssetImportOptions ImportOptions;
 		std::vector<AssetForge::Builtins::FAssetImportSourceMesh> SourceMeshes;
 		std::vector<AssetForge::Builtins::FAssetImportSourceScene> SourceScenes;
-		AssetForge::Builtins::FSceneMaterialImportOptions MaterialOptions;
-		AssetForge::Builtins::FAssetImportPreview OutputPreview;
-		std::array<char, 128> ParentSearch{};
-		bool bPreviewDirty = true;
-		std::unique_ptr<AssetForge::Builtins::FSceneImportPreview> Session;
-		std::shared_ptr<FImportResult> Execution;
-		bool bCompletionPending = false;
+		AssetForge::Builtins::FSceneImportDialogState Import;
 	};
 } // namespace Durin

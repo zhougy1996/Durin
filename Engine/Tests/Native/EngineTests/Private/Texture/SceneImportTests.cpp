@@ -44,6 +44,8 @@ using Durin::Testing::ImportSceneForTest;
 #include "Modules/ModuleManager.h"
 #include "RenderingThread.h"
 #include "AssetForge/Builtins/AssetImport.h"
+#include "AssetForge/Builtins/SceneImportDialogState.h"
+#include "Import/ImportDialogSupport.h"
 #include "AssetForge/Builtins/SceneImportData.h"
 #include "Asset/SceneAssetImportData.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
@@ -2142,6 +2144,40 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	EXPECT_TRUE(UnloadPackage(OriginalPackage, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	EXPECT_TRUE(Canceled->IsDone());
 	EXPECT_FALSE(Canceled->GetReport());
+}
+
+TEST(FSceneImportTests, DialogKeepsCompletionUntilTheHostHandlesIt)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("DialogCompletion");
+	Testing::FSceneImportTickHost Editor;
+	FSceneImportDialogState Dialog;
+	ASSERT_TRUE(Dialog.TryOpen());
+	Dialog.Session = std::make_unique<FSceneImportPreview>(Fixture.Source, Fixture.DestinationDirectory,
+		FStaticMeshImportSettings::MakeDurin(), FAssetImportOptions{.bCreateMaterials = false, .bCreateTextures = false});
+	ASSERT_TRUE(AdvanceSceneSession(*Dialog.Session, EAssetImportPhase::Ready));
+	Dialog.OutputPreview = Dialog.Session->PreviewOutputs(Fixture.DestinationDirectory);
+	ASSERT_TRUE(Dialog.OutputPreview.bSucceeded);
+	Dialog.bPreviewDirty = false;
+	Dialog.Submit(Fixture.DestinationDirectory, {});
+	ASSERT_TRUE(Dialog.Execution);
+	ASSERT_FALSE(Dialog.TryOpen());
+
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (!Dialog.Execution->IsDone() && std::chrono::steady_clock::now() < Deadline)
+	{
+		Editor.Tick();
+		std::this_thread::yield();
+	}
+	ASSERT_TRUE(Dialog.Execution->IsDone());
+	ASSERT_TRUE(Dialog.Tick()->GetReport()) << Dialog.Execution->GetReport().Message;
+	ASSERT_FALSE(Dialog.TryOpen());
+	ASSERT_TRUE(std::exchange(Dialog.bCompletionPending, false));
+	ASSERT_TRUE(Dialog.TryOpen());
+	EXPECT_EQ(Dialog.Tick(), nullptr);
+	EXPECT_TRUE(Dialog.bPreviewDirty);
+	EXPECT_TRUE(Dialog.OutputPreview.Outputs.empty());
 }
 
 TEST(FSceneImportTests, EditorTickFinishesImportAfterTheHostReleasesAllHandles)
