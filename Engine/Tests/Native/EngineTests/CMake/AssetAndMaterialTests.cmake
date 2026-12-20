@@ -105,8 +105,11 @@ durin_add_native_test(EditorOperationTests
 		Private/Editor/EditorToolTests.cpp
 		Private/Editor/EditorSubsystemTests.cpp
 		Private/Editor/FactoryTests.cpp
+		Private/Editor/AssetDeletionTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools DurinEd Mona
-	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
+	INCLUDE_DIRECTORIES
+		${CMAKE_CURRENT_SOURCE_DIR}/Private
+		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetTools/Private
 	EDITOR_ONLY
 )
 
@@ -230,7 +233,6 @@ durin_add_native_test(ContentBrowserWorkflowTests
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_content_browser_private}
-		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetTools/Private
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
 	EDITOR_ONLY
 )
