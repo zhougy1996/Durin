@@ -164,13 +164,13 @@ namespace Durin
 					? static_cast<FStructProperty&>(Property).GetStruct() : nullptr;
 			}
 
-			auto OnEnterField(const FArchiveFieldDescriptor& Descriptor) -> void override
+			auto OnEnterField(const FArchiveFieldView& View) -> void override
 			{
 				auto Value = std::make_shared<FDefaultDeltaNode>();
-				Value->LogicalType = Descriptor.LogicalType;
 				FDefaultDeltaFieldPlan Field{
-					.Descriptor = Descriptor,
+					.Descriptor = View.MakeDescriptor(),
 					.Value = Value};
+				Value->LogicalType = Field.Descriptor.LogicalType;
 				if (FDefaultDeltaNode* Parent = CurrentNode())
 				{
 					if (Parent->LogicalType.Kind != ETypeKind::Struct)

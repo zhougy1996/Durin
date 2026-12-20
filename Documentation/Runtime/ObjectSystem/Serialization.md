@@ -4,7 +4,7 @@ Summary: Define canonical byte archives, object-aware logical serialization, dup
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
 ## Archive And Object Serialization
 
@@ -178,9 +178,25 @@ Its base implementation calls `SerializeDObjectProperties(...)`, which enters
 stable reflected-field scopes and walks supported save-selected properties.
 A derived override calls its superclass implementation exactly once and may add
 native state only through explicitly named `FArchiveFieldDescriptor` scopes and
-semantic value operations. Missing or duplicate base calls, duplicate field
-identities, nested object entry, and unbalanced scopes are deterministic
-Archive failures.
+semantic value operations. Missing or duplicate base calls, nested object entry
+and unbalanced scopes fail deterministically. Except for Duplicate, structured
+archives also reject repeated field identities within an object. Duplicate
+keeps the active property chain for diagnostics and replays values in order.
+Matching order and meaning are the serializer's responsibility. Exact byte
+consumption cannot detect a same-size substitution.
+
+The active chain identifies fields by declaring type and name. Container
+segments retain their selectors. Full schema lives outside the chain.
+During `OnEnterField`, `FArchiveFieldView` borrows either the reflected
+`FProperty` or the explicit native descriptor. Consumers that need an owned
+schema call `MakeDescriptor()` during that callback. The view and its
+bindings must not be retained by path readers. Duplicate needs neither
+recursive logical types nor a separate schema cache.
+
+Object and reflected Struct walks share field selection and fixed-array
+iteration. Duplicate saves the live value. Other writers resolve element zero
+once before field entry so an omitted field opens no scope. Later elements
+may supply replacements but cannot omit part of a fixed array.
 
 The persistence save-selection predicate omits `Transient` fields and deprecated
 fields outside their migration window. Transaction-purpose archives instead
@@ -421,8 +437,18 @@ reason/path, or the complete graph-validation cause. The optional source-to-copy
 map is cleared on entry and published only after success. Material graph command
 and program errors retain an owned duplication cause; pending asset-operation
 and Play error adapters format explicitly. Duplication uses purpose-specific
-save and load Archives internally over
-the same virtual entry. Hard references inside the duplicated Outer tree remap
+save and load Archives internally over the same virtual entry. Each invocation
+reuses byte and external-reference storage across objects. Each object starts
+with empty contents and fresh archives. The reader must consume that object's
+payload exactly before reuse.
+
+Duplication gathers each root and its non-transient inner tree in parent-first
+order. Group roots must be distinct siblings. One source lookup assigns
+one-based IDs into that order. The same entries identify the parent and copy
+for construction and resolve checked internal tokens during replay. If a
+child's Outer changes before its construction, the copy fails with
+`OuterIdentity`. External tokens are checked one-based indices per occurrence
+within that payload. Hard references inside the duplicated Outer tree remap
 to their duplicate, external hard references remain shared, and constructor-created
 inners may be reused. Weak references remap only when their targets are already
 duplicated for structural or hard-reference reasons; a weak-only external target
@@ -432,6 +458,9 @@ the duplicate root, duplication stops before the next callback and reports an in
 root. Failure retires the incomplete duplicate graph. `StaticDuplicateObjectEx` can defer
 `PostLoad` with `bSkipPostLoad`. `CreatedObjects` collects successful mappings so the caller
 can fix references and dispatch PostLoad once in child-before-Outer order.
+Unlike the clearing wrappers, `StaticDuplicateObjectEx` merges into an existing
+output map on success and leaves it untouched on failure. Delaying PostLoad
+does not skip validation.
 `FProperty` value construction/copy and `FReflectedValueStorage` operations return
 `std::expected<void, FPropertyValueError>`. Errors own property and Struct names, the requested array
 index and dimension, layout facts, and the failed operation. Missing inputs,

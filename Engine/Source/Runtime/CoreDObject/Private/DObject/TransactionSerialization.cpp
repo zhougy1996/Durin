@@ -129,19 +129,20 @@ namespace Durin
 			FByteBuffer Schema;
 			std::vector<FSerializedTaggedData> Fields;
 		protected:
-			auto OnEnterField(const FArchiveFieldDescriptor& Field) -> void override
+			auto OnEnterField(const FArchiveFieldView& Field) -> void override
 			{
 				if (Available.empty()) bOmittedRoot = std::ranges::contains(Excluded, Field.Name);
+				auto Flags = Field.Property ? Field.Property->GetPropertyFlags() : Field.Native->PropertyFlags;
 				const bool Include = IsCurrentFieldAvailable()
-					&& !bOmittedRoot && !EnumHasAnyFlags(Field.PropertyFlags, EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated);
+					&& !bOmittedRoot && !EnumHasAnyFlags(Flags, EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated);
 				if (Available.empty() && !bOmittedRoot)
 				{
 					auto Declaring = Field.DeclaringType;
 					auto Name = Field.Name;
-					auto Dimension = Field.ArrayDimension;
-					auto Flags = Field.PropertyFlags;
+					const auto Descriptor = Field.MakeDescriptor();
+					auto Dimension = Descriptor.ArrayDimension;
 					SchemaWriter << Declaring << Name << Dimension << Flags;
-					AppendType(SchemaWriter, Field.LogicalType);
+					AppendType(SchemaWriter, Descriptor.LogicalType);
 					Fields.push_back({Declaring, Name, Tell(), Tell(), false});
 				}
 				Available.push_back(Include);

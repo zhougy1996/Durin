@@ -3,7 +3,7 @@
 Summary: Define immutable per-object replacement intent, manager queries, traversal lifetimes, and validated restoration.
 Modules: CoreDObject, Engine
 
-Last reviewed: 2026-10-31
+Last reviewed: 2026-12-21
 
 ## State and operations
 
@@ -67,10 +67,10 @@ inspection returns a span without copying a vector or walking the object again.
 
 `FPropertyVisitorPath` is a checked borrowed view. Any chain mutation or archive
 destruction invalidates it; durable conversion then returns `StaleTraversal`.
-Spans obtained from a view have the same borrowed lifetime. Both reflected and
-native fields use logical descriptors; no raw reflection binding escapes through
-this interface. Metadata replacement cannot leave a dangling property pointer in
-the path. `ToDurablePath` explicitly copies canonical tokens. Map keys themselves
+Spans obtained from a view have the same borrowed lifetime. Reflected and native
+field segments store the declaring type and field name. They hold no type
+tree or reflection pointer. Metadata replacement cannot leave a dangling
+property pointer in the path. `ToDurablePath` explicitly copies canonical tokens. Map keys themselves
 cannot represent replacement routes; Map values require a notified canonical key.
 Container positions are transient and do not establish persistent element identity.
 

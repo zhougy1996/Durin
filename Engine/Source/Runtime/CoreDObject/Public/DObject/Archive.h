@@ -66,12 +66,24 @@ namespace Durin
 		EPropertyFlags PropertyFlags = EPropertyFlags::None;
 	};
 
+	// Borrowed for OnEnterField only. Schema consumers materialize an owned descriptor.
+	struct FArchiveFieldView
+	{
+		FName DeclaringType;
+		FName Name;
+		FProperty* Property;
+		const FArchiveFieldDescriptor* Native;
+
+		COREDOBJECT_API auto MakeDescriptor() const -> FArchiveFieldDescriptor;
+	};
+
 	// Logical traversal segments borrow no reflection pointers. Selectors are transient.
 	enum class EPropertyVisitorSegmentKind : uint8 { Field, FixedArrayElement, ArrayElement, MapKey, MapValue };
 	struct FPropertyVisitorSegment
 	{
 		EPropertyVisitorSegmentKind Kind = EPropertyVisitorSegmentKind::Field;
-		FArchiveFieldDescriptor Field;
+		FName DeclaringType;
+		FName Name;
 		uint64 Index = 0;
 		FByteBuffer CanonicalMapKey;
 	};
@@ -98,7 +110,7 @@ namespace Durin
 	private:
 		std::shared_ptr<FSerializedPropertyChainState> State = std::make_shared<FSerializedPropertyChainState>();
 		COREDOBJECT_API auto Push(EPropertyVisitorSegmentKind Kind, uint64 Index = 0,
-			const FArchiveFieldDescriptor* Field = nullptr) -> void;
+			FName DeclaringType = {}, FName Name = {}) -> void;
 		COREDOBJECT_API auto Pop() -> void;
 		friend class FObjectArchive;
 		friend class FPropertyVisitorPath;
@@ -195,6 +207,7 @@ namespace Durin
 
 		COREDOBJECT_API auto EnterObject(DObject& Object) -> FArchiveObjectScope;
 		auto GetSerializedPropertyChain() const -> const FArchiveSerializedPropertyChain& { return PropertyChain; }
+		COREDOBJECT_API auto EnterField(FProperty& Property, FName FallbackOwner = {}) -> FArchiveFieldScope;
 		COREDOBJECT_API auto EnterField(const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope;
 		COREDOBJECT_API auto EnterFixedArrayElement(uint64 Index) -> FArchivePathScope;
 		COREDOBJECT_API auto EnterArrayElement(uint64 Index) -> FArchivePathScope;
@@ -224,7 +237,7 @@ namespace Durin
 		COREDOBJECT_API auto TakeOverriddenPropertyRestoration() -> std::unique_ptr<FOverriddenPropertyRestoreContext>;
 		virtual COREDOBJECT_API auto OnEnterObject(DObject& Object) -> void;
 		virtual COREDOBJECT_API auto OnLeaveObject() -> void;
-		virtual COREDOBJECT_API auto OnEnterField(const FArchiveFieldDescriptor& Field) -> void;
+		virtual COREDOBJECT_API auto OnEnterField(const FArchiveFieldView& Field) -> void;
 		virtual COREDOBJECT_API auto OnLeaveField() -> void;
 		virtual COREDOBJECT_API auto OnEnterFixedArrayElement(uint64 Index) -> void;
 		virtual COREDOBJECT_API auto OnEnterArrayElement(uint64 Index) -> void;
@@ -270,7 +283,8 @@ namespace Durin
 		};
 
 		COREDOBJECT_API auto GetPathString() const -> std::string override;
-		auto RegisterField(const FArchiveFieldDescriptor& Field) -> bool;
+		auto EnterFieldView(const FArchiveFieldView& Field) -> FArchiveFieldScope;
+		auto RegisterField(const FArchiveFieldView& Field) -> bool;
 		auto PopPropertySegment() -> void;
 		COREDOBJECT_API auto CloseObjectScope() -> void;
 		COREDOBJECT_API auto CloseFieldScope() -> void;

@@ -58,21 +58,13 @@ namespace Durin::PackagePrivate
 			std::vector<std::pair<uint64, uint64>> InternalReferences;
 		};
 
-		auto FindReflectedProperty(const FArchiveFieldDescriptor& Descriptor) -> FProperty*
+		auto FindNativeFieldProperty(DObject* Object, const FArchiveFieldView& Field) -> FProperty*
 		{
-			if (Descriptor.DeclaringType.IsNone() || Descriptor.Name.IsNone()) return nullptr;
-			DStruct* Struct = FindStructByQualifiedName(Descriptor.DeclaringType);
-			return Struct ? Struct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly) : nullptr;
-		}
-
-		auto FindObjectProperty(DObject* Object, FName Name) -> FProperty*
-		{
-			if (!Object || !Object->GetClass() || Name.IsNone()) return nullptr;
-			FProperty* Result = nullptr;
-			Object->GetClass()->ForEachProperty([&](FProperty* Property) {
-				if (!Result && Property && Property->NamePrivate == Name) Result = Property;
-			}, EPropertyScope::IncludeInherited);
-			return Result;
+			if (Field.Name.IsNone()) return nullptr;
+			if (Object && Object->GetClass())
+				return Object->GetClass()->FindPropertyByName(Field.Name, EPropertyScope::IncludeInherited);
+			auto* Struct = FindStructByQualifiedName(Field.DeclaringType);
+			return Struct ? Struct->FindPropertyByName(Field.Name, EPropertyScope::DeclaredOnly) : nullptr;
 		}
 
 		auto EqualType(const FArchiveLogicalTypeDescriptor& A,
@@ -405,12 +397,11 @@ namespace Durin::PackagePrivate
 				NodeStack.clear();
 			}
 
-			auto OnEnterField(const FArchiveFieldDescriptor& Field) -> void override
+			auto OnEnterField(const FArchiveFieldView& Field) -> void override
 			{
 				const bool bTopLevel = NodeStack.empty();
-				FProperty* Property = bTopLevel
-					? FindObjectProperty(CurrentDObject, Field.Name)
-					: FindReflectedProperty(Field);
+				FProperty* Property = Field.Property ? Field.Property
+					: FindNativeFieldProperty(bTopLevel ? CurrentDObject : nullptr, Field);
 				const bool bSuppress = SuppressedDepth != 0 || (bTopLevel && Property
 					&& Options.PropertyFilter && !Options.PropertyFilter(CurrentDObject, Property));
 				if (bSuppress)
@@ -428,7 +419,7 @@ namespace Durin::PackagePrivate
 				auto& Children = NodeStack.empty() ? CurrentObject->Fields : NodeStack.back()->Children;
 				FCapturedNode& Node = Children.emplace_back();
 				Node.Kind = ENodeKind::Field;
-				Node.Field = Field;
+				Node.Field = Field.MakeDescriptor();
 				Node.ReflectedProperty = Property;
 				NodeStack.push_back(&Node);
 			}

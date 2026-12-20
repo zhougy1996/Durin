@@ -309,9 +309,10 @@ namespace Durin::AssetPrivate
 					FailLoad(EArchiveFailureCode::InvalidObjectReference, Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Serializer entered another object."});
 			}
 
-			auto OnEnterField(const FArchiveFieldDescriptor& Descriptor) -> void override
+			auto OnEnterField(const FArchiveFieldView& Field) -> void override
 			{
 				if (IsError() || (!Scopes.empty() && !IsCurrentFieldAvailable())) { Scopes.emplace_back(); return; }
+				const auto Descriptor = Field.MakeDescriptor();
 				if (!Scopes.empty() && Scopes.back().Layout != 0)
 				{ EnterIntrinsicField(Descriptor); return; }
 				const bool bTopLevel = Scopes.empty();
@@ -319,7 +320,9 @@ namespace Durin::AssetPrivate
 				if (Parent && Parent->Type.GetKind() != K::Struct) { Invalid("Nested fields require a struct value."); Scopes.emplace_back(); return; }
 				DStructBase* DeclaringStruct = FindClassByQualifiedName(Descriptor.DeclaringType);
 				if (!DeclaringStruct) DeclaringStruct = FindStructByQualifiedName(Descriptor.DeclaringType);
-				FProperty* Property = DeclaringStruct ? DeclaringStruct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly) : nullptr;
+				FProperty* Property = Field.Property;
+				if (!Property && DeclaringStruct)
+					Property = DeclaringStruct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly);
 				const bool bByteStorage = Property && (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Byte || Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Blob);
 				const auto ExpectedKind = Property && !bByteStorage ? Property->GetKind() : PackagePrivate::GetNativeKind(Descriptor.LogicalType);
 				std::string ExpectedSignature;

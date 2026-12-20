@@ -45,7 +45,7 @@ namespace Durin
 			switch (Segment.Kind)
 			{
 			case EPropertyVisitorSegmentKind::Field:
-				Result.push_back(FAuthoredOverridePathToken::Field(Segment.Field.DeclaringType, Segment.Field.Name)); break;
+				Result.push_back(FAuthoredOverridePathToken::Field(Segment.DeclaringType, Segment.Name)); break;
 			case EPropertyVisitorSegmentKind::FixedArrayElement:
 				Result.push_back(FAuthoredOverridePathToken::FixedArrayElement(Segment.Index)); break;
 			case EPropertyVisitorSegmentKind::ArrayElement:
@@ -60,14 +60,15 @@ namespace Durin
 		return Result;
 	}
 	auto FArchiveSerializedPropertyChain::Push(EPropertyVisitorSegmentKind Kind, uint64 Index,
-		const FArchiveFieldDescriptor* Field) -> void
+		FName DeclaringType, FName Name) -> void
 	{
 		if (State->Depth == State->Segments.size()) State->Segments.emplace_back();
 		auto& Segment = State->Segments[State->Depth];
 		Segment.Kind = Kind;
 		Segment.Index = Index;
 		Segment.CanonicalMapKey.clear();
-		if (Field) Segment.Field = *Field;
+		Segment.DeclaringType = DeclaringType;
+		Segment.Name = Name;
 		if (Kind == EPropertyVisitorSegmentKind::MapValue && State->Depth > State->Base)
 			Segment.CanonicalMapKey = State->Segments[State->Depth - 1].CanonicalMapKey;
 		++State->Depth;
@@ -241,22 +242,6 @@ namespace Durin
 				|| !Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
 		}
 
-		auto ResolvePropertySaveValue(
-			FArchive& Ar,
-			FProperty& Property,
-			const void* Container,
-			uint32 ArrayIndex,
-			FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition
-		{
-			OutValue = {Container, ArrayIndex};
-			if (!Ar.IsSaving()) return EArchivePropertySaveDisposition::LiveValue;
-			auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar);
-			return ObjectArchive
-				? ObjectArchive->ResolvePropertySaveValue(
-					Property, Container, ArrayIndex, OutValue)
-				: EArchivePropertySaveDisposition::LiveValue;
-		}
-
 		auto MakeLogicalTypeDescriptor(FProperty* Property) -> FArchiveLogicalTypeDescriptor
 		{
 			if (!Property) return FArchiveLogicalTypeDescriptor::Bytes();
@@ -318,28 +303,6 @@ namespace Durin
 			}
 		}
 
-		auto MakeFieldDescriptor(FProperty* Property, FName FallbackOwner = {})
-			-> FArchiveFieldDescriptor
-		{
-			FArchiveLogicalTypeDescriptor LogicalType = MakeLogicalTypeDescriptor(Property);
-			DStruct* DeclaringStruct = Property
-				? Cast<DStruct>(Property->GetOwnerVariant().ToDObject()) : nullptr;
-			DClass* DeclaringClass = Property
-				? Cast<DClass>(Property->GetOwnerVariant().ToDObject()) : nullptr;
-			if (Property && Property->GetArrayDim() > 1)
-				LogicalType = FArchiveLogicalTypeDescriptor::FixedArray(
-					std::move(LogicalType), Property->GetArrayDim());
-			return {
-				.DeclaringType = DeclaringClass ? DeclaringClass->GetQualifiedName()
-					: (DeclaringStruct ? DeclaringStruct->GetQualifiedName()
-						: FallbackOwner),
-				.Name = Property ? Property->NamePrivate : FName(),
-				.LogicalType = std::move(LogicalType),
-				.ArrayDimension = Property ? static_cast<uint32>(Property->GetArrayDim()) : 1u,
-				.PropertyFlags = Property ? Property->GetPropertyFlags() : EPropertyFlags::None
-			};
-		}
-
 		auto WriteString(FArchive& Ar, std::string& Value) -> void { Ar << Value; }
 
 		auto CheckPropertyValueResult(FArchive& Ar, const std::expected<void, FPropertyValueError>& Result) -> bool
@@ -352,6 +315,47 @@ namespace Durin
 		}
 
 		auto SerializePropertyValue(FArchive& Ar, FProperty* Property, void* Container, uint32 ArrayIndex, bool bIncludeRawObjectReferences = false) -> void;
+
+		auto SerializeReflectedFields(FArchive& InArchive, const DStructBase& Type, FName Owner, void* Container,
+			EPropertyScope Scope, bool bIncludeRawObjectReferences, std::vector<FName>* OmittedProperties = nullptr) -> void
+		{
+			auto* Archive = RequireObjectArchive(InArchive);
+			if (!Archive) return;
+			auto& Ar = *Archive;
+			const bool bResolveSaveValues = Ar.IsSaving() && Ar.GetPurpose() != EArchivePurpose::Duplicate;
+			Type.ForEachProperty([&](FProperty* Field) {
+				if (Ar.IsError() || !ShouldSerializeReflectedProperty(Ar, Field)) return;
+
+				// Resolve element zero before entering the field so an omitted field emits no scope.
+				FArchivePropertySaveValue Value{Container, 0};
+				if (bResolveSaveValues && Ar.ResolvePropertySaveValue(*Field, Container, 0, Value)
+					== EArchivePropertySaveDisposition::Omit) return;
+
+				auto FieldScope = Ar.EnterField(*Field, Owner);
+				if (OmittedProperties && !Ar.IsCurrentFieldAvailable())
+				{
+					OmittedProperties->push_back(Field->NamePrivate);
+					return;
+				}
+				const uint32 Count = Field->GetArrayDim();
+				for (uint32 Index = 0; Index < Count && !Ar.IsError(); ++Index)
+				{
+					if (Index != 0)
+					{
+						Value = {Container, Index};
+						if (bResolveSaveValues && Ar.ResolvePropertySaveValue(*Field, Container, Index, Value)
+							== EArchivePropertySaveDisposition::Omit)
+						{
+							Ar.Fail(EArchiveFailureCode::MalformedSerializer,
+								"A reflected fixed-array property cannot be partially omitted.");
+							return;
+						}
+					}
+					auto Element = Count > 1 ? Ar.EnterFixedArrayElement(Index) : FArchivePathScope();
+					SerializePropertyValue(Ar, Field, const_cast<void*>(Value.Container), Value.ArrayIndex, bIncludeRawObjectReferences);
+				}
+			}, Scope);
+		}
 
 		struct FArchiveArrayVisitContext
 		{
@@ -591,37 +595,8 @@ namespace Durin
 							"CustomStructCodecRequired: authored struct fallback does not declare AuthoredFieldsComplete.");
 						return;
 					}
-					Struct->ForEachProperty([&](FProperty* Field) {
-						if (Ar.IsError() || !ShouldSerializeReflectedProperty(Ar, Field)) return;
-						FArchivePropertySaveValue EffectiveValue;
-						const EArchivePropertySaveDisposition Disposition = ResolvePropertySaveValue(
-							Ar, *Field, StructValue, 0, EffectiveValue);
-						if (Disposition == EArchivePropertySaveDisposition::Omit) return;
-						auto FieldScope = EnterArchiveField(Ar, MakeFieldDescriptor(
-							Field, Struct->GetQualifiedName()));
-						if (OmittedProperties && !Ar.IsCurrentFieldAvailable())
-						{
-							OmittedProperties->push_back(Field->NamePrivate);
-							return;
-						}
-						for (uint32 Index = 0; Index < Field->GetArrayDim() && !Ar.IsError(); ++Index)
-						{
-							EffectiveValue = {StructValue, Index};
-							const EArchivePropertySaveDisposition ElementDisposition = ResolvePropertySaveValue(
-								Ar, *Field, StructValue, Index, EffectiveValue);
-							if (ElementDisposition == EArchivePropertySaveDisposition::Omit)
-							{
-								Ar.Fail(EArchiveFailureCode::MalformedSerializer,
-									"A reflected fixed-array property cannot be partially omitted.");
-								return;
-							}
-							auto FixedScope = Field->GetArrayDim() > 1
-								? EnterArchiveFixedArrayElement(Ar, Index) : FArchivePathScope();
-							SerializePropertyValue(
-								Ar, Field, const_cast<void*>(EffectiveValue.Container),
-								EffectiveValue.ArrayIndex, bIncludeRawObjectReferences);
-						}
-					}, EPropertyScope::DeclaredOnly);
+					SerializeReflectedFields(Ar, *Struct, Struct->GetQualifiedName(), StructValue,
+						EPropertyScope::DeclaredOnly, bIncludeRawObjectReferences, OmittedProperties);
 				};
 				if (Ar.IsSaving())
 				{
@@ -1130,7 +1105,7 @@ namespace Durin
 		return Hash;
 	}
 
-	auto FObjectArchive::RegisterField(const FArchiveFieldDescriptor& Field) -> bool
+	auto FObjectArchive::RegisterField(const FArchiveFieldView& Field) -> bool
 	{
 		auto& Scope = ObjectScopes.back();
 		auto Intern = [&](EPropertyVisitorSegmentKind Kind, uint64 Index, FName Type, FName Name)
@@ -1153,7 +1128,7 @@ namespace Durin
 		if (!ObjectScopes.empty())
 		{
 			auto& Nodes = ObjectScopes.back().ActiveNodes;
-			if (Nodes.size() > PropertyChain.GetSegments().size()) Nodes.pop_back();
+			if (!Nodes.empty() && Nodes.size() > PropertyChain.GetSegments().size()) Nodes.pop_back();
 		}
 	}
 
@@ -1170,7 +1145,7 @@ namespace Durin
 				switch (Segment.Kind)
 				{
 				case EPropertyVisitorSegmentKind::Field:
-					Path += std::format(".Field[{}::{}]", Segment.Field.DeclaringType.ToString(), Segment.Field.Name.ToString());
+					Path += std::format(".Field[{}::{}]", Segment.DeclaringType.ToString(), Segment.Name.ToString());
 					break;
 				case EPropertyVisitorSegmentKind::FixedArrayElement: Path += std::format(".Fixed[{}]", Segment.Index); break;
 				case EPropertyVisitorSegmentKind::ArrayElement: Path += std::format(".Array[{}]", Segment.Index); break;
@@ -1215,7 +1190,29 @@ namespace Durin
 		return Result;
 	}
 
+	auto FArchiveFieldView::MakeDescriptor() const -> FArchiveFieldDescriptor
+	{
+		if (Native) return *Native;
+		auto Type = MakeLogicalTypeDescriptor(Property);
+		const uint32 Dimension = Property->GetArrayDim();
+		if (Dimension > 1) Type = FArchiveLogicalTypeDescriptor::FixedArray(std::move(Type), Dimension);
+		return {DeclaringType, Name, std::move(Type), Dimension, Property->GetPropertyFlags()};
+	}
+
+	auto FObjectArchive::EnterField(FProperty& Property, FName FallbackOwner) -> FArchiveFieldScope
+	{
+		auto* Owner = Property.GetOwnerVariant().ToDObject();
+		if (auto* Class = Cast<DClass>(Owner)) FallbackOwner = Class->GetQualifiedName();
+		else if (auto* Struct = Cast<DStruct>(Owner)) FallbackOwner = Struct->GetQualifiedName();
+		return EnterFieldView({FallbackOwner, Property.NamePrivate, &Property, nullptr});
+	}
+
 	auto FObjectArchive::EnterField(const FArchiveFieldDescriptor& Field) -> FArchiveFieldScope
+	{
+		return EnterFieldView({Field.DeclaringType, Field.Name, nullptr, &Field});
+	}
+
+	auto FObjectArchive::EnterFieldView(const FArchiveFieldView& Field) -> FArchiveFieldScope
 	{
 		if (!HasCapability(EArchiveCapability::StructuredFields))
 		{
@@ -1224,13 +1221,14 @@ namespace Durin
 		}
 		if (!ObjectScopes.empty())
 		{
-			if (!RegisterField(Field))
+			// Duplicate replays a bounded positional stream. Only the active path is needed for diagnostics.
+			if (GetPurpose() != EArchivePurpose::Duplicate && !RegisterField(Field))
 				Fail(EArchiveFailureCode::DuplicateField, std::format("Field '{}::{}' was serialized more than once.",
 					Field.DeclaringType.ToString(), Field.Name.ToString()));
 			++ObjectScopes.back().ActiveFieldDepth;
 		}
 		++OpenFieldScopes;
-		PropertyChain.Push(EPropertyVisitorSegmentKind::Field, 0, &Field);
+		PropertyChain.Push(EPropertyVisitorSegmentKind::Field, 0, Field.DeclaringType, Field.Name);
 		FArchiveFieldScope Result(this);
 		OnEnterField(Field);
 		return Result;
@@ -1343,7 +1341,7 @@ namespace Durin
 
 	auto FObjectArchive::OnEnterObject(DObject&) -> void {}
 	auto FObjectArchive::OnLeaveObject() -> void {}
-	auto FObjectArchive::OnEnterField(const FArchiveFieldDescriptor&) -> void {}
+	auto FObjectArchive::OnEnterField(const FArchiveFieldView&) -> void {}
 	auto FObjectArchive::OnLeaveField() -> void {}
 	auto FObjectArchive::OnEnterFixedArrayElement(uint64) -> void {}
 	auto FObjectArchive::OnEnterArrayElement(uint64) -> void {}
@@ -1932,53 +1930,20 @@ namespace Durin
 		uint32 ArrayIndex,
 		bool bIncludeRawObjectReferences) -> void
 	{
-		auto FieldScope = EnterArchiveField(Ar, MakeFieldDescriptor(&Property));
+		auto* Archive = RequireObjectArchive(Ar);
+		if (!Archive) return;
+		auto FieldScope = Archive->EnterField(Property);
 		auto FixedScope = Property.GetArrayDim() > 1
-			? EnterArchiveFixedArrayElement(Ar, ArrayIndex) : FArchivePathScope();
+			? Archive->EnterFixedArrayElement(ArrayIndex) : FArchivePathScope();
 		SerializePropertyValue(Ar, &Property, Container, ArrayIndex, bIncludeRawObjectReferences);
 	}
 
 	auto SerializeDObjectProperties(FArchive& Ar, DObject& Object) -> void
 	{
 		MarkArchiveBaseReflectedFieldsSerialized(Ar);
-		if (!Object.GetClass())
-		{
-			return;
-		}
-
-		Object.GetClass()->ForEachProperty(
-			[&](FProperty* Property)
-			{
-				if (!ShouldSerializeReflectedProperty(Ar, Property))
-				{
-					return;
-				}
-				FArchivePropertySaveValue EffectiveValue;
-				const EArchivePropertySaveDisposition Disposition = ResolvePropertySaveValue(
-					Ar, *Property, &Object, 0, EffectiveValue);
-				if (Disposition == EArchivePropertySaveDisposition::Omit) return;
-
-				auto FieldScope = EnterArchiveField(Ar, MakeFieldDescriptor(
-					Property, Object.GetClass()->GetQualifiedName()));
-				for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
-				{
-					EffectiveValue = {&Object, Index};
-					const EArchivePropertySaveDisposition ElementDisposition = ResolvePropertySaveValue(
-						Ar, *Property, &Object, Index, EffectiveValue);
-					if (ElementDisposition == EArchivePropertySaveDisposition::Omit)
-					{
-						Ar.Fail(EArchiveFailureCode::MalformedSerializer,
-							"A reflected fixed-array property cannot be partially omitted.");
-						return;
-					}
-					auto FixedScope = Property->GetArrayDim() > 1
-						? EnterArchiveFixedArrayElement(Ar, Index) : FArchivePathScope();
-					SerializePropertyValue(Ar, Property,
-						const_cast<void*>(EffectiveValue.Container), EffectiveValue.ArrayIndex, Ar.IsTransacting());
-				}
-			},
-			EPropertyScope::IncludeInherited
-		);
+		if (auto* Class = Object.GetClass())
+			SerializeReflectedFields(Ar, *Class, Class->GetQualifiedName(), &Object,
+				EPropertyScope::IncludeInherited, Ar.IsTransacting());
 	}
 
 	static auto ObjectGraphFailure(FObjectGraphError Error, const FObjectArchive* Archive = nullptr) -> std::unexpected<FObjectGraphError>
@@ -2046,42 +2011,47 @@ namespace Durin
 			&& GDObjectArray.IsObjectNameAvailable(Parameters.DestOuter, RootObject->GetFName()))
 			RootName = RootObject->GetFName();
 
-		std::vector<DObject*> Sources;
-		std::unordered_set<DObject*> Visited;
-		std::function<void(DObject*)> GatherInnerTree = [&](DObject* Object) {
-			if (!Object || !Visited.insert(Object).second) return;
-			if (Object != RootObject && Object->HasAnyObjectFlags(EObjectFlags::Transient)) return;
-			Sources.push_back(Object);
-			for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly)) GatherInnerTree(Inner);
+		// One-based stream IDs index the same parent-first order used for construction and replay.
+		struct FDuplicateEntry
+		{
+			DObject* Source;
+			size_t OuterId; // Zero starts a root tree.
+			DObject* Copy = nullptr;
 		};
-		GatherInnerTree(RootObject);
-		std::unordered_set<DObject*> Roots{RootObject};
+		std::vector<FDuplicateEntry> Entries;
+		std::unordered_map<DObject*, uint64> SourceIds;
+		auto GatherInnerTree = [&](auto&& Self, DObject* Object, size_t OuterId) -> void {
+			const size_t Id = Entries.size() + 1;
+			if (!SourceIds.emplace(Object, Id).second) return;
+			Entries.push_back({Object, OuterId});
+			for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly))
+				if (!Inner->HasAnyObjectFlags(EObjectFlags::Transient)) Self(Self, Inner, Id);
+		};
+		GatherInnerTree(GatherInnerTree, RootObject, 0);
 		for (auto* Sibling : AdditionalRoots)
 		{
 			if (!Sibling || Sibling->GetOuter() != RootObject->GetOuter() || Sibling->IsTemplateObject()
-				|| Sibling->HasAnyObjectFlags(EObjectFlags::Transient) || !Roots.insert(Sibling).second)
+				|| Sibling->HasAnyObjectFlags(EObjectFlags::Transient) || SourceIds.contains(Sibling))
 				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
-			GatherInnerTree(Sibling);
+			GatherInnerTree(GatherInnerTree, Sibling, 0);
 		}
 
-		std::unordered_map<DObject*, DObject*> Duplicates;
 		std::unordered_set<DObject*> ClaimedConstructedInners;
-		DObject* DuplicateRoot = nullptr;
 		std::vector<FObjectKey> RootKeys;
+		RootKeys.reserve(1 + AdditionalRoots.size());
 		auto DiscardDuplicates = [&]() {
 			for (const auto& Key : RootKeys) MarkObjectHierarchyAsGarbage(GDObjectArray.Resolve(Key));
 		};
-		for (DObject* Source : Sources)
+		for (auto& [Source, OuterId, Duplicate] : Entries)
 		{
-			const bool IsRoot = Roots.contains(Source);
-			DObject* DuplicateOuter = IsRoot ? Parameters.DestOuter : Duplicates[Source->GetOuter()];
-			if (!IsRoot && !DuplicateOuter)
+			const bool IsRoot = OuterId == 0;
+			DObject* DuplicateOuter = IsRoot ? Parameters.DestOuter : Entries[OuterId - 1].Copy;
+			if (!IsRoot && Source->GetOuter() != Entries[OuterId - 1].Source)
 			{
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::OuterIdentity, .ObjectName = Source->GetObjectPath()});
 			}
 
-			DObject* Duplicate = nullptr;
 			if (!IsRoot)
 			{
 				// Reuse matching components created by the actor constructor.
@@ -2113,22 +2083,12 @@ namespace Durin
 				}
 				DObjectForceRegistration(Duplicate);
 			}
-			Duplicates.emplace(Source, Duplicate);
 			if (IsRoot) RootKeys.emplace_back(Duplicate);
-			if (Source == RootObject) DuplicateRoot = Duplicate;
 		}
 
-		std::unordered_map<DObject*, uint64> SourceIds;
-		std::vector<DObject*> DuplicateById;
-		DuplicateById.reserve(Sources.size());
-		for (size_t Index = 0; Index < Sources.size(); ++Index)
-		{
-			SourceIds.emplace(Sources[Index], static_cast<uint64>(Index) + 1);
-			DuplicateById.push_back(Duplicates[Sources[Index]]);
-		}
 		std::vector<DObject*> ExternalReferences;
 
-			class FDuplicateWriter final : public FObjectMemoryWriter
+		class FDuplicateWriter final : public FObjectMemoryWriter
 		{
 		public:
 			FDuplicateWriter(FByteBuffer& Bytes,
@@ -2158,13 +2118,8 @@ namespace Durin
 					return;
 				}
 				uint8 Kind = static_cast<uint8>(EArchiveObjectReferenceKind::External);
-				auto It = std::ranges::find(Externals, Object);
-				if (It == Externals.end())
-				{
-					Externals.push_back(Object);
-					It = std::prev(Externals.end());
-				}
-				uint64 Id = static_cast<uint64>(std::distance(Externals.begin(), It)) + 1;
+				Externals.push_back(Object);
+				uint64 Id = Externals.size();
 				*this << Kind << Id;
 			}
 			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
@@ -2178,14 +2133,14 @@ namespace Durin
 			std::vector<DObject*>& Externals;
 		};
 
-			class FDuplicateReader final : public FObjectMemoryReader
+		class FDuplicateReader final : public FObjectMemoryReader
 		{
 		public:
 			FDuplicateReader(const FByteBuffer& Bytes,
-				const std::vector<DObject*>& InDuplicates,
+				const std::vector<FDuplicateEntry>& InEntries,
 				const std::vector<DObject*>& InExternalReferences, EDuplicateMode Mode)
 				: FObjectMemoryReader(Bytes, EArchivePurpose::Duplicate)
-				, DuplicateObjects(InDuplicates)
+				, Entries(InEntries)
 				, Externals(InExternalReferences)
 			{
 				SetDuplicateMode(Mode);
@@ -2205,9 +2160,9 @@ namespace Durin
 				*this << Id;
 				if (IsError()) return;
 				if (Kind == static_cast<uint8>(EArchiveObjectReferenceKind::Internal)
-					&& Id > 0 && Id <= DuplicateObjects.size())
+					&& Id > 0 && Id <= Entries.size())
 				{
-					Object = DuplicateObjects[static_cast<size_t>(Id - 1)];
+					Object = Entries[static_cast<size_t>(Id - 1)].Copy;
 					return;
 				}
 				if (Kind == static_cast<uint8>(EArchiveObjectReferenceKind::External)
@@ -2224,21 +2179,24 @@ namespace Durin
 				uint64 Id = 0;
 				*this << Id;
 				if (IsError()) return;
-				if (Id > DuplicateObjects.size())
+				if (Id > Entries.size())
 				{
 					Fail(EArchiveFailureCode::InvalidObjectReference, "Duplicate stream contains an invalid weak reference token.");
 					return;
 				}
-				Value.SetObject(Id == 0 ? nullptr : DuplicateObjects[static_cast<size_t>(Id - 1)]);
+				Value.SetObject(Id == 0 ? nullptr : Entries[static_cast<size_t>(Id - 1)].Copy);
 			}
 		private:
-			const std::vector<DObject*>& DuplicateObjects;
+			const std::vector<FDuplicateEntry>& Entries;
 			const std::vector<DObject*>& Externals;
 		};
 
-		for (DObject* Source : Sources)
+		// Each payload is consumed before the next write. Keep capacity local to this duplication.
+		FByteBuffer Bytes;
+		for (const auto& [Source, OuterId, Copy] : Entries)
 		{
-			FByteBuffer Bytes;
+			Bytes.clear();
+			ExternalReferences.clear();
 			FDuplicateWriter Writer(Bytes, SourceIds, ExternalReferences, Parameters.DuplicateMode);
 			{
 				auto ObjectScope = Writer.EnterObject(*Source);
@@ -2249,10 +2207,10 @@ namespace Durin
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::PropertyWrite, .ObjectName = Source->GetObjectPath()}, &Writer);
 			}
-			FDuplicateReader Reader(Bytes, DuplicateById, ExternalReferences, Parameters.DuplicateMode);
+			FDuplicateReader Reader(Bytes, Entries, ExternalReferences, Parameters.DuplicateMode);
 			{
-				auto ObjectScope = Reader.EnterObject(*Duplicates[Source]);
-				Duplicates[Source]->Serialize(Reader);
+				auto ObjectScope = Reader.EnterObject(*Copy);
+				Copy->Serialize(Reader);
 			}
 			if (Reader.IsError() || Reader.GetRemainingPayloadBytes() != 0)
 			{
@@ -2262,10 +2220,10 @@ namespace Durin
 			}
 		}
 
-		for (DObject* Source : Sources)
+		for (const auto& [Source, OuterId, Copy] : Entries)
 		{
 			FAuthoredOverrideDiagnostic LedgerDiagnostic;
-			if (!FOverridableManager::CopyOverriddenProperties(*Duplicates[Source], *Source, &LedgerDiagnostic, Parameters.DuplicateMode))
+			if (!FOverridableManager::CopyOverriddenProperties(*Copy, *Source, &LedgerDiagnostic, Parameters.DuplicateMode))
 			{
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::AuthoredOverrides, .ObjectName = Source->GetObjectPath(),
@@ -2273,9 +2231,9 @@ namespace Durin
 			}
 		}
 
-		for (DObject* Source : Sources)
+		for (const auto& [Source, OuterId, Copy] : Entries)
 		{
-			if (const auto Validated = Duplicates[Source]->ValidateLoadedObjectGraph({}); !Validated)
+			if (const auto Validated = Copy->ValidateLoadedObjectGraph({}); !Validated)
 			{
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::Validation, .ObjectName = Source->GetObjectPath(),
@@ -2284,19 +2242,19 @@ namespace Durin
 		}
 		if (!Parameters.bSkipPostLoad)
 		{
-			// Each root's inner tree is contiguous in Sources. Validate the active
+			// Each root's inner tree is contiguous in Entries. Validate the active
 			// root before dispatch in case another root's callback retired it.
 			size_t ActiveRoot = RootKeys.size() - 1;
-			for (auto It = Sources.rbegin(); It != Sources.rend(); ++It)
+			for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
 			{
 				const auto& Key = RootKeys[ActiveRoot];
-				if (Key.ResolveObjectPtr()) Duplicates[*It]->PostLoad();
+				if (Key.ResolveObjectPtr()) It->Copy->PostLoad();
 				if (!Key.ResolveObjectPtr())
 				{
 					DiscardDuplicates();
 					return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Duplicate root retired during PostLoad."});
 				}
-				if (ActiveRoot && Roots.contains(*It)) --ActiveRoot;
+				if (ActiveRoot && It->OuterId == 0) --ActiveRoot;
 			}
 			if (std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); }))
 			{
@@ -2305,8 +2263,12 @@ namespace Durin
 			}
 		}
 		if (Parameters.CreatedObjects)
-			for (const auto& [Source, Copy] : Duplicates) Parameters.CreatedObjects->insert_or_assign(Source, Copy);
-		return DuplicateRoot;
+		{
+			Parameters.CreatedObjects->reserve(Parameters.CreatedObjects->size() + Entries.size());
+			for (const auto& Entry : Entries)
+				Parameters.CreatedObjects->insert_or_assign(Entry.Source, Entry.Copy);
+		}
+		return Entries.front().Copy;
 	}
 
 	auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>

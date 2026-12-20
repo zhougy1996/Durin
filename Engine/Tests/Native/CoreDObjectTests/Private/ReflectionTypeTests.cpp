@@ -4,6 +4,7 @@
 #include "DObject/DefaultDeltaPlan.h"
 #include "DObject/TransactionSerialization.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectGroupDuplication.h"
 #include "Misc/ITransaction.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
@@ -3024,6 +3025,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					ASSERT_TRUE(Path);
 					Durable = *Path;
 					ASSERT_EQ(Durable.size(), 5u);
+					EXPECT_EQ(Durable.front().DeclaringType, FName("Tests::Native"));
+					EXPECT_EQ(Durable.back().FieldName, FName("Count"));
 					EXPECT_EQ(Durable[1].MapKeyToken, Key);
 					EXPECT_EQ(Durable[2].Index, 3u);
 					Escaped = View;
@@ -4823,8 +4826,14 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			auto SerializeRawBytes(Durin::FMutableByteView) -> void override {}
 			std::vector<Durin::FName> Fields;
 		protected:
-			auto OnEnterField(const Durin::FArchiveFieldDescriptor& Field) -> void override
+			auto OnEnterField(const Durin::FArchiveFieldView& Field) -> void override
 			{
+				ASSERT_NE(Field.Property, nullptr);
+				EXPECT_EQ(Field.Name, Field.Property->NamePrivate);
+				const auto Segments = GetSerializedPropertyChain().GetSegments();
+				ASSERT_FALSE(Segments.empty());
+				EXPECT_EQ(Segments.back().Name, Field.Name);
+				EXPECT_EQ(Segments.back().DeclaringType, Field.DeclaringType);
 				Fields.push_back(Field.Name);
 			}
 		};
@@ -4847,6 +4856,37 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(std::ranges::count(Authored.Fields, Durin::FName("RuntimeValue")), 5u);
 		EXPECT_EQ(std::ranges::count(Filtered.Fields, Durin::FName("RuntimeValue")), 5u);
 		Durin::MarkAsGarbage(Owner);
+	}
+
+	TEST(FCoreDObjectReflectionTests, DuplicateTracksOnlyActiveReflectedAndNativeFields)
+	{
+		using namespace Durin;
+		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>();
+		auto* Property = Owner->GetClass()->FindPropertyByName(FName("RuntimeTop"), EPropertyScope::DeclaredOnly);
+		ASSERT_NE(Property, nullptr);
+		const auto Type = Owner->GetClass()->GetQualifiedName();
+		auto Visit = [&](FObjectArchive& Archive) {
+			auto Object = Archive.EnterObject(*Owner);
+			Archive.MarkBaseReflectedFieldsSerialized();
+			const auto& Chain = Archive.GetSerializedPropertyChain();
+			{
+				auto Reflected = Archive.EnterField(*Property);
+				ASSERT_EQ(Chain.GetSegments().size(), 1u);
+				EXPECT_EQ(Chain.GetSegments().front().DeclaringType, Type);
+				EXPECT_EQ(Chain.GetSegments().front().Name, Property->NamePrivate);
+			}
+			auto Native = Archive.EnterField({.DeclaringType = Type, .Name = Property->NamePrivate});
+			ASSERT_EQ(Chain.GetSegments().size(), 1u);
+			EXPECT_EQ(Chain.GetSegments().front().Name, Property->NamePrivate);
+		};
+		FByteBuffer Bytes;
+		FObjectMemoryWriter Writer(Bytes, EArchivePurpose::Duplicate);
+		Visit(Writer);
+		EXPECT_FALSE(Writer.IsError());
+		FObjectMemoryReader Reader(Bytes, EArchivePurpose::Duplicate);
+		Visit(Reader);
+		EXPECT_FALSE(Reader.IsError());
+		MarkAsGarbage(Owner);
 	}
 
 	TEST(FCoreDObjectReflectionTests, DuplicateArchiveRemapsInternalReferencesAndSharesExternal)
@@ -4932,9 +4972,85 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Inner->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 
+		Duplicates.emplace(External, External);
+		const auto Deferred = Durin::StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = NewOuter,
+			.DestName = Durin::FName("DeferredCopy"), .bSkipPostLoad = true, .CreatedObjects = &Duplicates});
+		ASSERT_TRUE(Deferred);
+		EXPECT_EQ(Duplicates.at(External), External);
+		EXPECT_EQ(Duplicates.at(Source), *Deferred);
+		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(*Deferred)->PostLoadCallCount, 0);
+		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->PostLoadCallCount, 0);
+
 		Durin::MarkAsGarbage(Source);
 		Durin::MarkAsGarbage(External);
 		Durin::MarkAsGarbage(NewOuter);
+	}
+
+	TEST(FCoreDObjectReflectionTests, DuplicateGroupRemapsSiblingCyclesAcrossReflectedAndNativeFields)
+	{
+		using namespace Durin;
+		auto* Source = NewObject<DObject>();
+		auto* First = NewObject<DLifecycleReferenceOwnerForTest>(Source, FName("First"));
+		auto* Second = NewObject<DLifecycleReferenceOwnerForTest>(Source, FName("Second"));
+		auto* Inner = NewObject<DObject>(First, FName("Inner"));
+		auto* Leaf = NewObject<DObject>(Inner, FName("Leaf"));
+		auto* OtherInner = NewObject<DObject>(Second, FName("Inner"));
+		First->SerializedNativeReference = OtherInner;
+		Second->WeakReference = Leaf;
+		First->NativeValues.assign(1024, 37);
+		First->ObjectPtrReferences = {Source, Source, Second};
+		First->ObjectPtrReference = Second;
+		First->WeakNested.Reference = Second;
+		First->TransientValue = 42;
+		Second->SerializedNativeReference = First;
+		Second->NativeScalar = 17;
+
+		auto* Destination = NewObject<DObject>();
+		Second->ObjectPtrReferences = {Destination, Source};
+		DObject* Roots[] = {First, Second};
+		std::unordered_map<DObject*, DObject*> Copies;
+		const auto Result = DuplicateObjectGroup(Roots, *Destination, Copies, EDuplicateMode::PIE);
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		auto* A = Cast<DLifecycleReferenceOwnerForTest>(Copies.at(First));
+		auto* B = Cast<DLifecycleReferenceOwnerForTest>(Copies.at(Second));
+		ASSERT_TRUE(A && B);
+		EXPECT_EQ(A->GetOuter(), Destination);
+		EXPECT_EQ(B->GetOuter(), Destination);
+		EXPECT_EQ(Copies.at(Inner)->GetOuter(), A);
+		EXPECT_EQ(Copies.at(Leaf)->GetOuter(), Copies.at(Inner));
+		EXPECT_EQ(Copies.at(OtherInner)->GetOuter(), B);
+		EXPECT_EQ(A->SerializedNativeReference, Copies.at(OtherInner));
+		EXPECT_EQ(B->WeakReference.Get(), Copies.at(Leaf));
+		EXPECT_EQ(A->NativeValues, First->NativeValues);
+		EXPECT_TRUE(B->NativeValues.empty());
+		ASSERT_EQ(A->ObjectPtrReferences.size(), 3u);
+		EXPECT_EQ(A->ObjectPtrReferences[0].Get(), Source);
+		EXPECT_EQ(A->ObjectPtrReferences[1].Get(), Source);
+		EXPECT_EQ(A->ObjectPtrReferences[2].Get(), B);
+		EXPECT_EQ(B->ObjectPtrReferences, Second->ObjectPtrReferences);
+		EXPECT_EQ(A->ObjectPtrReference.Get(), B);
+		EXPECT_EQ(A->WeakNested.Reference.Get(), B);
+		EXPECT_EQ(A->TransientValue, 0);
+		EXPECT_EQ(B->SerializedNativeReference, A);
+		EXPECT_EQ(B->NativeScalar, 17);
+		EXPECT_EQ(B->LastDuplicateMode, EDuplicateMode::PIE);
+
+		auto* FailedDestination = NewObject<DObject>();
+		DObject* Repeated[] = {First, Second, Second};
+		const auto Invalid = DuplicateObjectGroup(Repeated, *FailedDestination, Copies, EDuplicateMode::PIE);
+		ASSERT_FALSE(Invalid);
+		EXPECT_EQ(Invalid.error().Code, EObjectGraphError::InvalidRoot);
+		EXPECT_TRUE(Copies.empty());
+
+		Second->NativeValues.resize(1025);
+		const auto Failed = DuplicateObjectGroup(Roots, *FailedDestination, Copies, EDuplicateMode::PIE);
+		ASSERT_FALSE(Failed);
+		EXPECT_TRUE(Failed.error().ArchivePath.contains("NativeValues"));
+		EXPECT_TRUE(Copies.empty());
+
+		MarkObjectHierarchyAsGarbage(FailedDestination);
+		MarkObjectHierarchyAsGarbage(Destination);
+		MarkObjectHierarchyAsGarbage(Source);
 	}
 
 	TEST(FCoreDObjectReflectionTests, GenericMemoryArchiveRejectsProcessObjectAddresses)
