@@ -1,4 +1,4 @@
-#include "Editor/ContentBrowserItemTestSupport.h"
+#include "Editor/ContentBrowserStorageFixture.h"
 #include "Editor/ContentBrowserQueryTestSupport.h"
 #include "Panels/ContentBrowserItemView.h"
 #include "ContentBrowser/ContentBrowserTool.h"
@@ -9,19 +9,6 @@
 #include "RHIResources.h"
 
 #include <gtest/gtest.h>
-
-using Durin::ContentBrowser::Private::TestKind;
-using Durin::ContentBrowser::Private::TestName;
-using Durin::ContentBrowser::Private::TestVirtualPath;
-using Durin::ContentBrowser::Private::TestPhysicalPath;
-using Durin::ContentBrowser::Private::TestPackagePath;
-using Durin::ContentBrowser::Private::TestAssetClassName;
-using Durin::ContentBrowser::Private::TestExtension;
-using Durin::ContentBrowser::Private::TestRedirectDestination;
-using Durin::ContentBrowser::Private::TestFileSize;
-using Durin::ContentBrowser::Private::TestPackageFileSize;
-using Durin::ContentBrowser::Private::TestBulkFileSize;
-using Durin::ContentBrowser::Private::TestLastWriteTime;
 
 namespace Durin::ContentBrowser::Private
 {

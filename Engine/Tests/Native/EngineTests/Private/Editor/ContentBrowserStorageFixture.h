@@ -24,8 +24,6 @@ namespace Durin::ContentBrowser::Private
 		uintmax_t PackageFileSize = 0;
 		uintmax_t BulkFileSize = 0;
 		std::filesystem::file_time_type LastWriteTime{};
-		auto GetItemName() const -> const std::string& { return Name; }
-		auto GetVirtualPath() const -> const std::string& { return VirtualPath; }
 		operator FContentBrowserItem() const;
 	};
 }

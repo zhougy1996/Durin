@@ -5,7 +5,7 @@
 #include "Misc/FeedbackContext.h"
 #include "ContentBrowserAssetProviderSubsystem.h"
 #include "ContentBrowserFileProviderSubsystem.h"
-#include "Editor/ContentBrowserItemTestSupport.h"
+#include "Editor/ContentBrowserStorageFixture.h"
 #include "ContentBrowserDataSubsystem.h"
 #include "ContentBrowserAssetDataSource.h"
 #include "ContentBrowserFileDataSource.h"
@@ -27,19 +27,6 @@
 #include "Asset/Load.h"
 #include "PackageTools.h"
 #include <gtest/gtest.h>
-
-using Durin::ContentBrowser::Private::TestKind;
-using Durin::ContentBrowser::Private::TestName;
-using Durin::ContentBrowser::Private::TestVirtualPath;
-using Durin::ContentBrowser::Private::TestPhysicalPath;
-using Durin::ContentBrowser::Private::TestPackagePath;
-using Durin::ContentBrowser::Private::TestAssetClassName;
-using Durin::ContentBrowser::Private::TestExtension;
-using Durin::ContentBrowser::Private::TestRedirectDestination;
-using Durin::ContentBrowser::Private::TestFileSize;
-using Durin::ContentBrowser::Private::TestPackageFileSize;
-using Durin::ContentBrowser::Private::TestBulkFileSize;
-using Durin::ContentBrowser::Private::TestLastWriteTime;
 
 namespace Durin
 {
@@ -267,11 +254,41 @@ namespace
 			Data->EnumerateItemsUnderPath("/ProviderTests/", {}, [&](FContentBrowserItem&& Item) { Items.push_back(std::move(Item)); return true; });
 			return Items;
 		}
+		static auto CreateTestAsset(const FPackagePath& Path) -> DObject*
+		{
+			FScopedFeedbackContext Scope(FFeedbackContext::Get());
+			const auto Text = Path.GetView();
+			return IAssetTools::Get().CreateAsset(Path.GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr);
+		}
+
+		template<typename T>
+		static auto Attribute(const FContentBrowserItem& Item, std::string_view Key) -> std::optional<T>
+		{
+			FContentBrowserItemDataAttributeValue Value;
+			if (!Item.GetItemAttribute(Key, Value)) return std::nullopt;
+			if (const auto* Typed = Value.GetValue<T>()) return *Typed;
+			ADD_FAILURE() << "Unexpected attribute type for " << Key;
+			return std::nullopt;
+		}
+
+		auto DirectoryDestinations(const FTopLevelAssetPath& Export) -> std::vector<std::string>
+		{
+			std::vector<std::string> Rows;
+			for (const auto& Item : Enumerate())
+			{
+				if (Item.GetVirtualPath() != Export.ToString()) continue;
+				const auto Destination = Attribute<std::string>(Item, ContentBrowserItemAttributes::RedirectDestination);
+				EXPECT_TRUE(Destination.has_value());
+				if (Destination) Rows.push_back(*Destination);
+			}
+			return Rows;
+		}
+
 		auto File() -> FContentBrowserItemData
 		{
 			auto Items = Enumerate();
 			for (auto& Item : Items)
-				if (TestPhysicalPath(Item).ends_with("source.txt")) return Item.InternalItems.front();
+				if (Item.GetVirtualPath() == "/ProviderTests/source.txt") return Item.InternalItems.front();
 			return {};
 		}
 	};
@@ -289,7 +306,7 @@ namespace
 		auto OpenDirectory = [&] {
 			std::vector<std::string> Names;
 			for (const auto& Item : Enumerate())
-				if (TestPackagePath(Item) == Path) Names.push_back(TestVirtualPath(Item));
+				if (Attribute<std::string>(Item, ContentBrowserItemAttributes::PackagePath) == Path.GetView()) Names.push_back(Item.GetVirtualPath());
 			std::ranges::sort(Names);
 			return Names;
 		};
@@ -333,30 +350,24 @@ namespace
 		Alias->SetDestinationObject(FirstTarget);
 		FTopLevelAssetPath Export;
 		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Alias", Export));
-		auto DirectoryDestinations = [&] {
-			std::vector<std::string> Rows;
-			for (const auto& Item : Enumerate())
-				if (TestVirtualPath(Item) == Export.ToString()) Rows.push_back(TestRedirectDestination(Item).ToString());
-			return Rows;
-		};
 		FPackagePath BackgroundPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/SaveProbe", BackgroundPath));
 		TStrongObjectPtr<FProbeContentSource> Background(NewObject<FProbeContentSource>(CreatePackage(BackgroundPath), "Probe"));
 		const std::vector<std::string> EmptyTarget{""};
-		EXPECT_EQ(DirectoryDestinations(), std::vector<std::string>{FirstTarget->GetObjectPath()});
+		EXPECT_EQ(DirectoryDestinations(Export), std::vector<std::string>{FirstTarget->GetObjectPath()});
 		ASSERT_GT(Background->MetadataReads, 0);
 		Background->MetadataReads = 0;
 		ASSERT_TRUE(SavePackage(Package));
-		EXPECT_EQ(DirectoryDestinations(), std::vector<std::string>{FirstTarget->GetObjectPath()});
+		EXPECT_EQ(DirectoryDestinations(Export), std::vector<std::string>{FirstTarget->GetObjectPath()});
 		Alias->SetDestinationObject(Target);
 		const std::vector<std::string> Saved{Target->GetObjectPath()};
-		EXPECT_EQ(DirectoryDestinations(), Saved);
+		EXPECT_EQ(DirectoryDestinations(Export), Saved);
 		ASSERT_TRUE(SavePackage(Package));
-		EXPECT_EQ(DirectoryDestinations(), Saved);
+		EXPECT_EQ(DirectoryDestinations(Export), Saved);
 		Alias->SetDestinationObject(FirstTarget);
 		ASSERT_TRUE(SavePackage(Package));
 		Alias->SetDestinationObject(nullptr);
-		EXPECT_EQ(DirectoryDestinations(), EmptyTarget);
+		EXPECT_EQ(DirectoryDestinations(Export), EmptyTarget);
 		const auto Merged = FindAssetExact(Export);
 		ASSERT_TRUE(Merged);
 		ASSERT_TRUE(Merged.Package);
@@ -397,9 +408,9 @@ namespace
 			ASSERT_TRUE(Disk.Package);
 			EXPECT_EQ(Disk->RedirectDestination.ToString(), First->GetObjectPath());
 			auto CheckItem = [&](const FContentBrowserItem& Item) {
-				EXPECT_EQ(TestRedirectDestination(Item).ToString(), Second->GetObjectPath());
-				EXPECT_EQ(TestPackageFileSize(Item), Disk.Package->FileSize);
-				EXPECT_EQ(TestLastWriteTime(Item), Disk.Package->LastWriteTime);
+				EXPECT_EQ(Attribute<std::string>(Item, ContentBrowserItemAttributes::RedirectDestination), Second->GetObjectPath());
+				EXPECT_EQ(Attribute<uint64>(Item, ContentBrowserItemAttributes::PackageFileSize), Disk.Package->FileSize);
+				EXPECT_EQ(Attribute<int64>(Item, ContentBrowserItemAttributes::LastWriteTime), Disk.Package->LastWriteTime.time_since_epoch().count());
 			};
 			int Count = 0;
 			for (const auto& Update : PublishedUpdates)
@@ -469,7 +480,7 @@ namespace
 				EXPECT_EQ(*Merged.Package, *Disk);
 				EXPECT_EQ(Disk->TopLevelAssets.size(), Packages[Index]->GetTopLevelAssets().size());
 				for (const auto& Export : Disk->TopLevelAssets)
-					EXPECT_EQ(std::ranges::count_if(Rows, [&](const auto& Row) { return TestVirtualPath(Row) == Export.AssetPath.ToString(); }), 1);
+					EXPECT_EQ(std::ranges::count_if(Rows, [&](const auto& Row) { return Row.GetVirtualPath() == Export.AssetPath.ToString(); }), 1);
 			}
 		};
 		SaveAndOpen();
@@ -690,16 +701,20 @@ namespace
 			ASSERT_TRUE(Asset);
 			ASSERT_TRUE(Asset.Package);
 			const FContentBrowserItem Item{.InternalItems = {*Found}};
-			EXPECT_EQ(TestPackagePath(Item), Path);
-			EXPECT_EQ(TestAssetClassName(Item), Asset->AssetClassName);
-			EXPECT_EQ(TestExtension(Item), ".dasset");
-			EXPECT_EQ(std::filesystem::path(TestPhysicalPath(Item)), std::filesystem::path(Asset.Package->PhysicalPath));
-			EXPECT_EQ(TestPackageFileSize(Item), Asset.Package->FileSize);
-			EXPECT_EQ(TestBulkFileSize(Item), Asset.Package->BulkSegmentExtent);
-			EXPECT_EQ(TestFileSize(Item), Asset.Package->FileSize + Asset.Package->BulkSegmentExtent);
-			EXPECT_EQ(TestLastWriteTime(Item), Asset.Package->LastWriteTime);
+			EXPECT_EQ(Attribute<std::string>(Item, ContentBrowserItemAttributes::PackagePath), Path.GetView());
+			EXPECT_EQ(Attribute<std::string>(Item, ContentBrowserItemAttributes::Class), Asset->AssetClassName);
+			EXPECT_EQ(Attribute<std::string>(Item, ContentBrowserItemAttributes::Extension), ".dasset");
+			std::string PhysicalPath;
+			ASSERT_TRUE(Item.GetItemPhysicalPath(PhysicalPath));
+			EXPECT_EQ(std::filesystem::path(PhysicalPath), std::filesystem::path(Asset.Package->PhysicalPath));
+			EXPECT_EQ(Attribute<uint64>(Item, ContentBrowserItemAttributes::PackageFileSize), Asset.Package->FileSize);
+			EXPECT_EQ(Attribute<uint64>(Item, ContentBrowserItemAttributes::BulkFileSize), Asset.Package->BulkSegmentExtent);
+			EXPECT_EQ(Attribute<uint64>(Item, ContentBrowserItemAttributes::ItemDiskSize), Asset.Package->FileSize + Asset.Package->BulkSegmentExtent);
+			EXPECT_EQ(Attribute<int64>(Item, ContentBrowserItemAttributes::LastWriteTime), Asset.Package->LastWriteTime.time_since_epoch().count());
 			EXPECT_EQ(Item.IsRedirector(), Asset->IsRedirector());
-			EXPECT_EQ(TestRedirectDestination(Item).ToString(), Asset->RedirectDestination.ToString());
+			const auto Destination = Attribute<std::string>(Item, ContentBrowserItemAttributes::RedirectDestination);
+			if (Asset->IsRedirector()) EXPECT_EQ(Destination, Asset->RedirectDestination.ToString());
+			else EXPECT_FALSE(Destination.has_value());
 		}
 	}
 
@@ -717,34 +732,28 @@ namespace
 		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Alias", Export));
 		ASSERT_TRUE(DPackageTools::UnloadPackages(std::array{Package}));
 
-		auto DirectoryDestinations = [&] {
-			std::vector<std::string> Rows;
-			for (const auto& Item : Enumerate())
-				if (TestVirtualPath(Item) == Export.ToString()) Rows.push_back(TestRedirectDestination(Item).ToString());
-			return Rows;
-		};
 		FPackagePath BackgroundPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/ResidencyProbe", BackgroundPath));
 		TStrongObjectPtr<FProbeContentSource> Background(NewObject<FProbeContentSource>(CreatePackage(BackgroundPath), "Probe"));
 		const std::vector<std::string> Saved{SavedDestination};
-		EXPECT_EQ(DirectoryDestinations(), Saved);
+		EXPECT_EQ(DirectoryDestinations(Export), Saved);
 		ASSERT_GT(Background->MetadataReads, 0);
 		Background->MetadataReads = 0;
 		ASSERT_FALSE(FindAssetExact(Export, EAssetQuerySource::InMemory));
 		Package = LoadPackage(Path);
 		ASSERT_NE(Package, nullptr);
-		EXPECT_EQ(DirectoryDestinations(), Saved);
+		EXPECT_EQ(DirectoryDestinations(Export), Saved);
 		ASSERT_TRUE(FindAssetExact(Export, EAssetQuerySource::InMemory));
 		Alias = Cast<DAssetRedirector>(Package->FindTopLevelAsset("Alias"));
 		ASSERT_NE(Alias, nullptr);
 		Alias->SetDestinationObject(nullptr);
-		EXPECT_EQ(DirectoryDestinations(), std::vector<std::string>{""});
+		EXPECT_EQ(DirectoryDestinations(Export), std::vector<std::string>{""});
 		const auto Disk = FindAssetExact(Export, EAssetQuerySource::OnDisk);
 		ASSERT_TRUE(Disk);
 		EXPECT_EQ(Disk->RedirectDestination.ToString(), SavedDestination);
 		std::string Errors;
 		ASSERT_TRUE(DPackageTools::UnloadPackages(std::array{Package}, Errors, true)) << Errors;
-		EXPECT_EQ(DirectoryDestinations(), Saved);
+		EXPECT_EQ(DirectoryDestinations(Export), Saved);
 		ASSERT_FALSE(FindAssetExact(Export, EAssetQuerySource::InMemory));
 		EXPECT_EQ(Background->MetadataReads, 0);
 	}
@@ -758,7 +767,7 @@ namespace
 		FTopLevelAssetPath Export;
 		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "SavedExport", Export));
 		auto VisibleInDirectory = [&] {
-			return std::ranges::any_of(Enumerate(), [&](const auto& Item) { return TestVirtualPath(Item) == Export.ToString(); });
+			return std::ranges::any_of(Enumerate(), [&](const auto& Item) { return Item.GetVirtualPath() == Export.ToString(); });
 		};
 		ASSERT_TRUE(VisibleInDirectory());
 		ASSERT_TRUE(FindAssetExact(Export, EAssetQuerySource::OnDisk));
@@ -1199,11 +1208,22 @@ namespace
 	}
 	TEST_F(FContentBrowserDataTests, ProviderEnumerationReturnsOwnedContributionsAndHonorsEarlyStop)
 	{
+		const auto FileItem = File();
+		ASSERT_NE(nullptr, FileItem.GetOwnerDataSource());
+		EXPECT_EQ(FName("File"), FileItem.GetOwnerDataSource()->GetDataSourceName());
+		EXPECT_NE(nullptr, FileItem.GetPayload());
+		auto CheckFolder = [&](size_t ExpectedOwners) {
+			const auto Items = Enumerate();
+			const auto Folder = std::ranges::find(Items, "/ProviderTests/Sub", &FContentBrowserItem::GetVirtualPath);
+			ASSERT_NE(Folder, Items.end());
+			EXPECT_EQ(ExpectedOwners, Folder->GetInternalItems().size());
+		};
+		CheckFolder(1);
 		auto* Probe = NewObject<FProbeContentSource>(Data, {});
 		Extras.emplace_back(Probe); Probe->Kind = EContentBrowserItemKind::Folder;
 		Probe->ItemPath = "/ProviderTests/Sub"; Probe->Initialize();
 		ASSERT_TRUE(Data->ActivateDataSource(FName("Probe")));
-		EXPECT_EQ(nullptr, Probe->BindItemData(File()).GetOwnerDataSource());
+		EXPECT_EQ(nullptr, Probe->BindItemData(FileItem).GetOwnerDataSource());
 		for (const auto Name : {FName("Asset"), FName("File")})
 		{
 			auto* Source = Data->GetActiveDataSource(Name);
@@ -1218,21 +1238,7 @@ namespace
 			});
 			EXPECT_EQ(1, Count);
 		}
-		const auto Items = Enumerate();
-		const auto Folder = std::ranges::find_if(Items, [](const auto& Item) { return Item.GetVirtualPath() == "/ProviderTests/Sub"; });
-		ASSERT_NE(Folder, Items.end());
-		EXPECT_EQ(2u, Folder->GetInternalItems().size());
-	}
-	TEST_F(FContentBrowserDataTests, ProvidersEnumerateOpaqueItemsAndMergeFolders)
-	{
-		auto Items = Enumerate();
-		auto Folder = std::ranges::find_if(Items, [](const auto& Item) { return TestPhysicalPath(Item).ends_with("Sub"); });
-		ASSERT_NE(Items.end(), Folder);
-		EXPECT_EQ(1u, Folder->InternalItems.size());
-		auto Item = File();
-		ASSERT_NE(nullptr, Item.GetOwnerDataSource());
-		EXPECT_EQ(FName("File"), Item.GetOwnerDataSource()->GetDataSourceName());
-		EXPECT_NE(nullptr, Item.GetPayload());
+		CheckFolder(2);
 	}
 	TEST_F(FContentBrowserDataTests, WithdrawalStopsDispatchUntilProviderIsActive)
 	{
@@ -1349,7 +1355,7 @@ namespace
 		ASSERT_TRUE(Data->ActivateDataSource(FName("Probe")));
 		std::vector<FContentBrowserItem> Items;
 		Data->EnumerateItemsUnderPath("/Probe/", {}, [&](FContentBrowserItem&& Item) {
-			if (TestVirtualPath(Item) == "/Probe/Item") Items.push_back(std::move(Item));
+			if (Item.GetVirtualPath() == "/Probe/Item") Items.push_back(std::move(Item));
 			return true;
 		});
 		ASSERT_EQ(1u, Items.size());
@@ -1515,7 +1521,7 @@ namespace
 		Probe->Initialize();
 		ASSERT_TRUE(Data->ActivateDataSource(FName("Probe")));
 		auto Items = Enumerate();
-		const auto Folder = std::ranges::find_if(Items, [](const auto& Item) { return TestVirtualPath(Item) == "/ProviderTests/Sub"; });
+		const auto Folder = std::ranges::find_if(Items, [](const auto& Item) { return Item.GetVirtualPath() == "/ProviderTests/Sub"; });
 		ASSERT_NE(Items.end(), Folder);
 		EXPECT_EQ(2u, Folder->InternalItems.size());
 	}
@@ -1533,7 +1539,7 @@ namespace
 		EXPECT_EQ(1u, Files);
 		FContentBrowserItem Renamed;
 		EXPECT_TRUE(Exact.front().Rename("facade.txt", Renamed));
-		EXPECT_EQ("/ProviderTests/facade.txt", TestVirtualPath(Renamed));
+		EXPECT_EQ("/ProviderTests/facade.txt", Renamed.GetVirtualPath());
 		EXPECT_TRUE(Renamed.Move("/ProviderTests/Target/"));
 		EXPECT_TRUE(std::filesystem::exists(Root / "Target/facade.txt"));
 	}
@@ -1673,7 +1679,7 @@ namespace
 		std::ofstream(Root / "second.txt") << "second";
 		size_t Files = 0;
 		Data->EnumerateItemsUnderPath("/ProviderTests/", {}, [&](FContentBrowserItem&& Item) {
-			if (TestKind(Item) == EContentBrowserItemKind::File)
+			if (!Item.IsFolder() && !Item.IsAsset())
 			{
 				++Files;
 				Data->DeactivateDataSource(FName("File"));
@@ -1724,7 +1730,7 @@ namespace
 	{
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/SaveAsset", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(nullptr, Asset);
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		ASSERT_NE(nullptr, Source);
@@ -1757,7 +1763,7 @@ namespace
 			std::string VirtualPath = Path.ToString() + "." + Name;
 			if (std::string_view(Name) != "10Missing")
 			{
-				auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+				auto* Asset = CreateTestAsset(Path);
 				ASSERT_NE(nullptr, Asset);
 				VirtualPath = Asset->GetObjectPath();
 			}
@@ -1783,7 +1789,7 @@ namespace
 		{
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/" + std::string(Name), Path));
-			auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+			auto* Asset = CreateTestAsset(Path);
 			ASSERT_NE(nullptr, Asset);
 			FContentBrowserItem Description = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
 			Items.push_back(Source->BindItemData(*Description.GetPrimaryInternalItem()));
@@ -1831,7 +1837,7 @@ namespace
 	{
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/FileOwnerFolder/Owned", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(nullptr, Asset);
 		auto* AssetSource = Data->GetActiveDataSource(FName("Asset"));
 		FContentBrowserItem Description = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
@@ -1866,7 +1872,7 @@ namespace
 	{
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/MixedAsset", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(nullptr, Asset);
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		ASSERT_NE(nullptr, Source);
@@ -1876,7 +1882,7 @@ namespace
 		const auto Rows = Enumerate();
 		std::vector<FContentBrowserItemData> Batch;
 		for (const auto& Row : Rows)
-			if (TestPhysicalPath(Row).ends_with("source.txt") || TestPackagePath(Row) == Path) Batch.insert(Batch.end(), Row.InternalItems.begin(), Row.InternalItems.end());
+			if (Row.GetVirtualPath() == "/ProviderTests/source.txt" || Row.GetVirtualPath() == Asset->GetObjectPath()) Batch.insert(Batch.end(), Row.InternalItems.begin(), Row.InternalItems.end());
 		ASSERT_EQ(2u, Batch.size());
 		EXPECT_NE(Batch[0].GetOwnerDataSource(), Batch[1].GetOwnerDataSource());
 		std::ranges::reverse(Batch); // Generic dispatch partitions this mixed batch by source.
@@ -1918,14 +1924,25 @@ namespace
 	TEST_F(FContentBrowserDataTests, NativeFolderTemporaryContextValidatesNamesAndStopsAfterWithdrawal)
 	{
 		FContentBrowserItemDataTemporaryContext Pending;
-		ASSERT_TRUE(Data->CreateFolder("/ProviderTests/New Folder", Pending));
+		bool Allowed = true;
+		int Notifications = 0;
+		FContentBrowserOperationContext Host;
+		Host.NotifyContentMutation = [&](FContentChangeBatch) { ++Notifications; };
+		Host.CanMutateContent = [&] { return Allowed; };
+		ASSERT_TRUE(Data->CreateFolder("/ProviderTests/New Folder", Pending, Host));
 		EXPECT_EQ("/ProviderTests/New Folder", Pending.GetItemData().GetVirtualPath());
 		EXPECT_NE(static_cast<uint16>(Pending.GetItemData().GetItemFlags()) & static_cast<uint16>(EContentBrowserItemFlags::Temporary_Creation), 0);
 		EXPECT_FALSE(std::filesystem::exists(Root / "New Folder"));
 		EXPECT_FALSE(Pending.ValidateItem("../escape"));
 		FContentBrowserItemData Created;
 		EXPECT_FALSE(Pending.FinalizeItem("../escape", Created));
+		Allowed = false;
+		EXPECT_FALSE(Pending.FinalizeItem("Chosen", Created));
+		EXPECT_FALSE(std::filesystem::exists(Root / "Chosen"));
+		EXPECT_EQ(Notifications, 0);
+		Allowed = true;
 		ASSERT_TRUE(Pending.FinalizeItem("Chosen", Created));
+		EXPECT_EQ(Notifications, 1);
 		EXPECT_EQ("/ProviderTests/Chosen", Created.GetVirtualPath());
 		EXPECT_NE(nullptr, Created.GetOwnerDataSource());
 		EXPECT_EQ(static_cast<uint16>(Created.GetItemFlags()) & static_cast<uint16>(EContentBrowserItemFlags::Temporary_MASK), 0);
@@ -1997,7 +2014,7 @@ TEST_F(FContentBrowserDataTests, CompiledFiltersKeepSourcePartitionsAndRespectAc
 	};
 	Enumerate();
 	ASSERT_EQ(Items.size(), 1u);
-	EXPECT_EQ(TestName(Items.front()), "source.txt");
+	EXPECT_EQ(Items.front().GetItemName(), "source.txt");
 	ASSERT_TRUE(Data->DeactivateDataSource(FName("File")));
 	Enumerate(); EXPECT_TRUE(Items.empty());
 	ASSERT_TRUE(Data->ActivateDataSource(FName("File")));
@@ -2005,7 +2022,7 @@ TEST_F(FContentBrowserDataTests, CompiledFiltersKeepSourcePartitionsAndRespectAc
 	Data->CompileFilter("/ProviderTests/", {.bRecursive = true, .Kind = EContentBrowserItemKind::File}, Compiled);
 	Enumerate();
 	ASSERT_EQ(Items.size(), 2u);
-	EXPECT_TRUE(std::ranges::all_of(Items, [](const auto &Item) { return TestKind(Item) == EContentBrowserItemKind::File; }));
+	EXPECT_TRUE(std::ranges::all_of(Items, [](const auto &Item) { return !Item.IsFolder() && !Item.IsAsset(); }));
 }
 } // namespace
 
@@ -2133,7 +2150,7 @@ namespace
 	{
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Sub/Example", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(Asset, nullptr);
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		const auto Input = Durin::ContentBrowser::Private::MakeFixtureItem({.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path}, true);
@@ -2194,7 +2211,7 @@ namespace
 	{
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/MixedFolder/MixedDelete", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(nullptr, Asset);
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		FContentBrowserItem Item = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
@@ -2286,7 +2303,7 @@ namespace
 	{
 		FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/NoBrowser", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(nullptr, Asset);
 		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		const auto Count = std::ranges::count_if(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath() && Update.GetUpdateType() == EContentBrowserItemUpdateType::Added; });
@@ -2421,7 +2438,7 @@ namespace
 	{
 		ASSERT_TRUE(Data->DeactivateDataSource(FName("Asset")));
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/InactiveAsset", Path));
-		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
+		auto* Asset = CreateTestAsset(Path);
 		ASSERT_NE(nullptr, Asset);
 		(void)CaptureAssetQuerySnapshot(); (PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_FALSE(std::ranges::any_of(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath(); }));

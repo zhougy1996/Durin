@@ -3,6 +3,7 @@
 #include "Misc/FeedbackContext.h"
 #include "Editor/ContentBrowserModelFixture.h"
 #include "Editor/ContentBrowserItemTestSupport.h"
+#include "ContentBrowserItemAttributeHelpers.h"
 #include "Misc/UnifiedError.h"
 #include "Editor/ContentBrowserQueryTestSupport.h"
 #include <gtest/gtest.h>
@@ -25,19 +26,6 @@
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
-
-using Durin::ContentBrowser::Private::TestKind;
-using Durin::ContentBrowser::Private::TestName;
-using Durin::ContentBrowser::Private::TestVirtualPath;
-using Durin::ContentBrowser::Private::TestPhysicalPath;
-using Durin::ContentBrowser::Private::TestPackagePath;
-using Durin::ContentBrowser::Private::TestAssetClassName;
-using Durin::ContentBrowser::Private::TestExtension;
-using Durin::ContentBrowser::Private::TestRedirectDestination;
-using Durin::ContentBrowser::Private::TestFileSize;
-using Durin::ContentBrowser::Private::TestPackageFileSize;
-using Durin::ContentBrowser::Private::TestBulkFileSize;
-using Durin::ContentBrowser::Private::TestLastWriteTime;
 
 namespace Durin
 {
@@ -192,7 +180,7 @@ namespace Durin::ContentBrowser
 		EXPECT_NE(Paths.end(), std::ranges::find(Paths, std::vector<std::string>{"Project", "Simulation"}));
 		Model.SetCategoryPath({"Project", "Simulation"});
 		ASSERT_EQ(1u, Model.GetItems().size());
-		EXPECT_EQ("Project", TestName(Model.GetItems().front()));
+		EXPECT_EQ("Project", Model.GetItems().front().GetItemName());
 		Model.SetCategoryPath({"Project", "Missing"});
 		EXPECT_TRUE(Model.GetItems().empty());
 		const auto Revision = GetPresentationRevision();
@@ -579,7 +567,7 @@ namespace Durin::ContentBrowser
 		ASSERT_TRUE(DefinitionRegistration);
 		auto Type = RegisterAssetTypeExtras({.AssetClassName = Definition->ClassPath,
 			.Details = [](const FExtensionContext& Context) {
-				return std::vector<FDetailRow>{{"Type detail", TestPhysicalPath(Context.Selection.front())}};
+				return std::vector<FDetailRow>{{"Type detail", ItemAttributes::PhysicalPath(Context.Selection.front())}};
 			}}, Error);
 		ASSERT_TRUE(Type.IsValid()) << Error;
 		auto Details = RegisterExtension({
@@ -592,7 +580,7 @@ namespace Durin::ContentBrowser
 			.Id = "test.context", .Label = "Inspect", .Category = EExtensionCategory::ContextMenu,
 			.Mutation = EContentMutation::ReadOnly,
 			.IsApplicable = [](const auto& Context) {
-				return Context.PrimaryItem && TestAssetClassName(*(Context.PrimaryItem)) == "Plugin::DNovelAsset";
+				return Context.PrimaryItem && ItemAttributes::String(*Context.PrimaryItem, ContentBrowserItemAttributes::Class) == "Plugin::DNovelAsset";
 			},
 			.Invoke = [&](const auto& Invocation) {
 				EXPECT_EQ(Invocation.Context.Selection.size(), 1);
@@ -647,10 +635,11 @@ namespace Durin::ContentBrowser
 		const auto Mixed = BuildExtensionContext(Items,
 			{Items[0].GetItemKey(), Items[1].GetItemKey(), Items[2].GetItemKey()}, "/content", "/Project", &Items[1]);
 		ASSERT_EQ(Mixed.Selection.size(), 3);
-		EXPECT_EQ(TestKind(Mixed.Selection[0]), EContentBrowserItemKind::Asset);
-		EXPECT_EQ(TestKind(Mixed.Selection[1]), EContentBrowserItemKind::File);
-		EXPECT_EQ(TestKind(Mixed.Selection[2]), EContentBrowserItemKind::Folder);
-		EXPECT_EQ(TestPhysicalPath(*(Mixed.PrimaryItem)), "/content/source.png");
+		EXPECT_TRUE(Mixed.Selection[0].IsAsset());
+		EXPECT_FALSE(Mixed.Selection[1].IsFolder());
+		EXPECT_FALSE(Mixed.Selection[1].IsAsset());
+		EXPECT_TRUE(Mixed.Selection[2].IsFolder());
+		EXPECT_EQ(ItemAttributes::PhysicalPath(*Mixed.PrimaryItem), "/content/source.png");
 		EXPECT_EQ(Mixed.PhysicalDirectory, "/content");
 		const auto Folder = BuildExtensionContext(Items, {}, "/content", "/Project", &Items[2]);
 		EXPECT_EQ(Folder.PhysicalDirectory, "/content/Sub");
@@ -658,7 +647,7 @@ namespace Durin::ContentBrowser
 		const auto Tree = BuildExtensionContext(Items, {Items[0].GetItemKey()}, "/content", "/Project",
 			nullptr, "/external/directory", "");
 		ASSERT_EQ(Tree.Selection.size(), 1);
-		EXPECT_EQ(TestKind(*(Tree.PrimaryItem)), EContentBrowserItemKind::Folder);
+		EXPECT_TRUE(Tree.PrimaryItem->IsFolder());
 		EXPECT_EQ(Tree.PhysicalDirectory, "/external/directory");
 		EXPECT_TRUE(Tree.VirtualDirectory.empty());
 		EXPECT_EQ(Tree.CurrentVirtualDirectory, "/Project");
@@ -737,7 +726,7 @@ namespace Durin::ContentBrowser
 				.PhysicalPath = "/content/Named.dasset", .AssetClassName = "Plugin::DMaterialNamed"}}));
 		Model.SetTypeFilter(EContentBrowserTypeFilter::Textures);
 		ASSERT_EQ(Model.GetItems().size(), 1);
-		EXPECT_EQ(TestName(Model.GetItems().front()), "Volume");
+		EXPECT_EQ(Model.GetItems().front().GetItemName(), "Volume");
 		Model.SetTypeFilter(EContentBrowserTypeFilter::Materials);
 		EXPECT_TRUE(Model.GetItems().empty());
 		Model.SetTypeFilter(EContentBrowserTypeFilter::OtherAssets);

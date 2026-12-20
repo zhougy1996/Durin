@@ -3,6 +3,7 @@
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
 #include "Editor/ContentBrowserModelFixture.h"
 #include "Editor/ContentBrowserItemTestSupport.h"
+#include "ContentBrowserItemAttributeHelpers.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/EditorEngineTestSupport.h"
@@ -30,19 +31,6 @@ static_assert(!std::is_copy_constructible_v<
 		::Durin::ContentBrowser::FScopedExtensionRegistration>);
 	static_assert(std::is_move_constructible_v<
 		::Durin::ContentBrowser::FScopedExtensionRegistration>);
-
-using Durin::ContentBrowser::Private::TestKind;
-using Durin::ContentBrowser::Private::TestName;
-using Durin::ContentBrowser::Private::TestVirtualPath;
-using Durin::ContentBrowser::Private::TestPhysicalPath;
-using Durin::ContentBrowser::Private::TestPackagePath;
-using Durin::ContentBrowser::Private::TestAssetClassName;
-using Durin::ContentBrowser::Private::TestExtension;
-using Durin::ContentBrowser::Private::TestRedirectDestination;
-using Durin::ContentBrowser::Private::TestFileSize;
-using Durin::ContentBrowser::Private::TestPackageFileSize;
-using Durin::ContentBrowser::Private::TestBulkFileSize;
-using Durin::ContentBrowser::Private::TestLastWriteTime;
 
 namespace Durin
 {
@@ -95,7 +83,7 @@ namespace Durin
 				auto Parent = std::filesystem::path(Path).parent_path().generic_string() + "/";
 				auto Query = Filter.Path;
 				if (!Query.ends_with('/')) Query += '/';
-				if ((Filter.Filter.bRecursive ? Path.starts_with(Query) : Parent == Query) && (!TestKind(Filter.Filter) || *TestKind(Filter.Filter) == ContentBrowser::EContentBrowserItemKind::File))
+				if ((Filter.Filter.bRecursive ? Path.starts_with(Query) : Parent == Query) && (!Filter.Filter.Kind || *Filter.Filter.Kind == ContentBrowser::EContentBrowserItemKind::File))
 					if (!Callback(std::move(MakeItem(Path, {}).InternalItems.front()))) return;
 			}
 		}
@@ -238,7 +226,7 @@ namespace Durin::ContentBrowser::Private
 		}
 		static auto HasVisibleItem(const FContentBrowserPanel& Panel, const std::string& Path) -> bool
 		{
-			return std::ranges::any_of(Panel.Model.GetItems(), [&](const auto& Item) { return TestPhysicalPath(Item) == Path; });
+			return std::ranges::any_of(Panel.Model.GetItems(), [&](const auto& Item) { return ItemAttributes::PhysicalPath(Item) == Path; });
 		}
 		static auto Navigate(FContentBrowserPanel& Panel, const std::string& Directory) -> bool
 		{
@@ -263,7 +251,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			Panel.SelectionState.Selected.clear();
 			for (const auto& Item : Panel.Model.GetItems())
-				if (TestVirtualPath(Item) == Path)
+				if (Item.GetVirtualPath() == Path)
 				{
 					Panel.SelectionState.Selected.insert(Item.GetItemKey());
 					return Item;
@@ -713,7 +701,7 @@ namespace Durin::ContentBrowser::Private
 		int Queries = 0;
 		FContentBrowserPanel Panel({}, {}, {.QueryReimport = [&](std::string_view ClassName) {
 												++Queries;
-												EXPECT_EQ(ClassName, TestAssetClassName(Data->TopLevelAssets.front()));
+												EXPECT_EQ(ClassName, Data->TopLevelAssets.front().AssetClassName);
 												const auto Actions = FReimportManager::QueryReimportActions(ClassName);
 												return FReimportAvailability{Actions.bSupportsReimport, Actions.bSupportsReimportFromFile};
 											},
@@ -721,7 +709,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::SetSelection(Panel, Root.generic_string(), Durin::ContentBrowser::Private::ItemDescriptions({{
 			.Kind = EContentBrowserItemKind::Asset, .Name = "Asset",
 			.VirtualPath = Data->TopLevelAssets.front().AssetPath.ToString(), .PackagePath = Path,
-			.PhysicalPath = TestPhysicalPath(*(Data)), .AssetClassName = TestAssetClassName(Data->TopLevelAssets.front())}}));
+			.PhysicalPath = Data->PhysicalPath, .AssetClassName = Data->TopLevelAssets.front().AssetClassName}}));
 		for (int Frame = 0; Frame < 3; ++Frame)
 		{
 			ImGui::NewFrame();
@@ -812,9 +800,9 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Second);
 		auto Item = FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/item.note");
 		ASSERT_EQ(1u, Item.InternalItems.size());
-		EXPECT_TRUE(TestPhysicalPath(Item).empty());
+		EXPECT_TRUE(ItemAttributes::PhysicalPath(Item).empty());
 		EXPECT_FALSE(FContentBrowserPanelTestAccess::IsSelected(Second, Item.GetVirtualPath()));
-		FContentBrowserPanelTestAccess::Select(Second, TestVirtualPath(Item));
+		FContentBrowserPanelTestAccess::Select(Second, Item.GetVirtualPath());
 		FContentBrowserPanelTestAccess::Save(First, Item);
 		FContentBrowserPanelTestAccess::Open(First, Item);
 		EXPECT_EQ(1, Probe->Saves);
@@ -830,8 +818,8 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Second);
 		const auto Rows = FContentBrowserPanelTestAccess::Items(Second);
 		EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Second, "/PanelProviders/renamed.note"));
-		EXPECT_TRUE(std::ranges::any_of(Rows, [](const auto& Row) { return TestVirtualPath(Row) == "/PanelProviders/renamed.note"; }));
-		EXPECT_FALSE(std::ranges::any_of(Rows, [](const auto& Row) { return TestVirtualPath(Row) == "/PanelProviders/item.note"; }));
+		EXPECT_TRUE(std::ranges::any_of(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/PanelProviders/renamed.note"; }));
+		EXPECT_FALSE(std::ranges::any_of(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/PanelProviders/item.note"; }));
 		auto Renamed = FContentBrowserPanelTestAccess::Select(First, "/PanelProviders/renamed.note");
 		ASSERT_FALSE(Renamed.InternalItems.empty()) << "First view lost the renamed provider item: " << FContentBrowserPanelTestAccess::Directory(First);
 		ASSERT_EQ(Probe, Renamed.InternalItems.front().GetOwnerDataSource());

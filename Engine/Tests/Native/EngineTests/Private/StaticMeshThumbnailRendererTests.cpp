@@ -4,7 +4,7 @@
 #include "Toolkits/ToolkitManager.h"
 #include "ThumbnailManagerTestSupport.h"
 #include "Misc/UnifiedError.h"
-#include "Editor/ContentBrowserItemTestSupport.h"
+#include "Editor/ContentBrowserStorageFixture.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Asset/AssetCompilingManager.h"
@@ -43,19 +43,6 @@
 #include <gtest/gtest.h>
 
 #include "NativeDObjectTestSupport.h"
-
-using Durin::ContentBrowser::Private::TestKind;
-using Durin::ContentBrowser::Private::TestName;
-using Durin::ContentBrowser::Private::TestVirtualPath;
-using Durin::ContentBrowser::Private::TestPhysicalPath;
-using Durin::ContentBrowser::Private::TestPackagePath;
-using Durin::ContentBrowser::Private::TestAssetClassName;
-using Durin::ContentBrowser::Private::TestExtension;
-using Durin::ContentBrowser::Private::TestRedirectDestination;
-using Durin::ContentBrowser::Private::TestFileSize;
-using Durin::ContentBrowser::Private::TestPackageFileSize;
-using Durin::ContentBrowser::Private::TestBulkFileSize;
-using Durin::ContentBrowser::Private::TestLastWriteTime;
 
 namespace
 {
@@ -104,7 +91,7 @@ namespace
 		return std::ranges::any_of(
 			Request.Packages,
 			[Path](const Durin::FPackageData& Dependency) {
-				return TestPackagePath(Dependency).GetView() == Path;
+				return Dependency.PackagePath.GetView() == Path;
 			});
 	}
 
@@ -437,8 +424,8 @@ TEST(FStaticMeshThumbnailRendererTests,
 		.Kind = EContentBrowserItemKind::Asset,
 		.VirtualPath = Data->TopLevelAssets.front().AssetPath.ToString(),
 		.PackagePath = StaticMeshPath,
-		.PhysicalPath = TestPhysicalPath(*(Data)),
-		.FileSize = TestFileSize(*(Data))};
+		.PhysicalPath = Data->PhysicalPath,
+		.FileSize = Data->FileSize};
 	const FContentBrowserItem Item = Provider.BindItemForTesting(NativeInput);
 	FContentBrowserThumbnailReferences Cache;
 	Durin::ProcessAsyncLoading();
@@ -454,7 +441,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 	Cache.Request(StaleDisplay, Durin::EAssetThumbnailPriority::Visible);
 	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
 	Cache.ApplyContentChanges({.Changes = {{Durin::EContentChangeKind::Modified,
-		TestPhysicalPath(Item), TestPhysicalPath(Item)}}});
+		Data->PhysicalPath, Data->PhysicalPath}}});
 	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
 	Cache.Request(Item, Durin::EAssetThumbnailPriority::Visible);
 	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
