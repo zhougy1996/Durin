@@ -1,5 +1,8 @@
 # Engineering Investigations
 
+- [Engine code complexity](EngineCodeComplexity.md) — repeated instance validation,
+  duplicated rules, and redundant state across engine code, tools, and tests.
+
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —
   serialized GPU targets still dominate
   the projected cost of recent RHI verification sets.
