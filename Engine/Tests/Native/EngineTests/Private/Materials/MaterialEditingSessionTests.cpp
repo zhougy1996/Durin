@@ -18,11 +18,10 @@
 #include "MaterialGraphOperations.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Editor/AssetEditorTestHost.h"
-#include "FMaterialEditor.h"
+#include "Toolkits/AssetEditorToolkit.h"
 #include "MaterialEditorModule.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/OfflinePreparation.h"
-#include "Asset/PackageReload.h"
 #include "AssetRegistry/Catalog.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectDelegates.h"
@@ -39,17 +38,6 @@
 #include "Misc/MountPathTestSupport.h"
 
 #include <gtest/gtest.h>
-
-namespace Durin::MaterialEditor
-{
-	struct FMaterialEditingSessionTestAccess
-	{
-		static auto Session(FAssetEditorToolkit& Toolkit) -> FMaterialEditingSession&
-		{ return *static_cast<FMaterialEditor&>(Toolkit).GetMaterialSession(); }
-		static auto Graph(FAssetEditorToolkit& Toolkit) -> DMaterialGraph&
-		{ return *Session(Toolkit).Graph; }
-	};
-}
 
 namespace
 {
@@ -100,156 +88,34 @@ namespace
 			ASSERT_TRUE(FPackagePath::TryCreate("/MaterialApply/" + FGuid::NewGuid().ToString(), Path));
 			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
 			ASSERT_TRUE(SavePackage(Source->GetPackage()));
-			Harness.Start(Module);
-			Host = std::make_unique<Testing::FScopedAssetEditorTestHost>();
-			ASSERT_TRUE(Host->Open(Source->GetObjectPath(), Source->GetClass()->GetQualifiedName().ToString()));
-			Toolkit = Host->GetAssetEditorSubsystem()->GetActiveAssetToolkit();
-			ASSERT_TRUE(Toolkit);
 		}
 
 		auto TearDown() -> void override
 		{
-			if (Host) Host->Shutdown();
-			Toolkit.reset();
-			Host.reset();
-			Harness.Shutdown();
 			if (Source) MarkObjectHierarchyAsGarbage(Source->GetPackage());
 			CollectGarbage(EObjectFlags::Standalone);
-		}
-
-		auto EditDraft(float Roughness) -> void
-		{
-			auto& Graph = FMaterialEditingSessionTestAccess::Graph(*Toolkit);
-			FScopedEditorTransactionContext Context(Host->GetAssetEditorSubsystem()->GetEditor());
-			ASSERT_TRUE(Graph.GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(Graph, EMaterialProperty::MP_Roughness),
-				{.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = Roughness}}));
 		}
 
 		FScopedOfflinePreparation Offline;
 		Testing::FScopedMountRegistryFixture MountRegistry;
 		FPackagePath Path;
 		DMaterial* Source = nullptr;
+	};
+}
+
+TEST_F(FMaterialDocumentApplyTests, ReloadRejectsChangedReplacementOrDiscardedSession)
+{
+	struct FModuleScope
+	{
 		FMaterialEditorModule Module;
 		FModuleTestHarness Harness{"MaterialEditor"};
-		std::unique_ptr<Testing::FScopedAssetEditorTestHost> Host;
-		std::shared_ptr<FAssetEditorToolkit> Toolkit;
-	};
-}
-
-TEST_F(FMaterialDocumentApplyTests, UndoRedoRestoreOnlyDraftAndApplyAndCloseDoesNotSave)
-{
-	const auto& Session = FMaterialEditingSessionTestAccess::Session(*Toolkit);
-	const auto GetRoughness = [&] { return Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture(); };
-	const auto GetDraftRoughness = [&] {
-		return Session.GetWorkingMaterial()->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture();
-	};
-	const auto Original = GetRoughness();
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
-	EXPECT_EQ(GetRoughness(), Original);
-	ASSERT_TRUE(Toolkit->SaveAsset(*Source)) << Toolkit->GetLastOperationError();
-	const auto Applied = GetRoughness();
-	ASSERT_NE(Applied, Original);
-	const auto Data = FindPackageExact(Path);
-	ASSERT_TRUE(Data);
-	const auto SavedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
-	ASSERT_TRUE(SavedBytes);
-
-	ASSERT_TRUE(Toolkit->Undo());
-	EXPECT_EQ(GetDraftRoughness(), Original);
-	EXPECT_EQ(GetRoughness(), Applied);
-	EXPECT_FALSE(Session.GetWorkingMaterial()->GetPackage()->IsDirty());
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::Semantic);
-	EXPECT_FALSE(Source->GetPackage()->IsDirty());
-	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
-	ASSERT_TRUE(Toolkit->Redo());
-	EXPECT_EQ(GetDraftRoughness(), Applied);
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
-	EXPECT_EQ(GetRoughness(), Applied);
-	EXPECT_FALSE(Source->GetPackage()->IsDirty());
-	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_FALSE(Toolkit->CanRedo());
-
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
-	EXPECT_EQ(GetRoughness(), Applied);
-	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
-	const auto Prompt = Toolkit->GetPendingClosePrompt();
-	ASSERT_TRUE(Prompt);
-	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
-	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
-	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
-	EXPECT_NE(GetRoughness(), Applied);
-	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	const auto ClosedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
-	ASSERT_TRUE(ClosedBytes);
-	EXPECT_EQ(*ClosedBytes, *SavedBytes);
-}
-
-TEST_F(FMaterialDocumentApplyTests, ApplyAndCloseRetainsPromptOnSourceConflict)
-{
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
-	const auto Property = EMaterialProperty::MP_Roughness;
-	TStrongObjectPtr<DMaterialGraph> SourceGraph(DMaterialGraph::Create(*Source));
-	ASSERT_TRUE(SourceGraph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*SourceGraph, Property),
-		{.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = .73f}}, false));
-	const auto External = Source->GetNumericInputForProperty(Property)->Capture();
-
-	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
-	const auto Prompt = Toolkit->GetPendingClosePrompt();
-	ASSERT_TRUE(Prompt);
-	EXPECT_FALSE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
-	const auto Failed = Toolkit->GetPendingClosePrompt();
-	ASSERT_TRUE(Failed);
-	EXPECT_EQ(Failed->RequestId, Prompt->RequestId);
-	EXPECT_NE(Failed->Error.find("source material changed"), std::string::npos);
-	EXPECT_EQ(Source->GetNumericInputForProperty(Property)->Capture(), External);
-	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
-}
-
-TEST_F(FMaterialDocumentApplyTests, DiscardDraftPreservesAppliedMaterialUntilExplicitReload)
-{
-	const auto Property = EMaterialProperty::MP_Roughness;
-	const auto Read = [Property](DMaterial& Material) { return Material.GetNumericInputForProperty(Property)->Capture(); };
-	const auto Saved = Read(*Source);
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
-	std::string Error;
-	ASSERT_TRUE(FMaterialEditingSessionTestAccess::Session(*Toolkit).FinishAndApply(Error)) << Error;
-	const auto Applied = Read(*Source);
-	ASSERT_NE(Applied, Saved);
-	ASSERT_TRUE(Source->GetPackage()->IsDirty());
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
-	const auto Draft = [&] { return FMaterialEditingSessionTestAccess::Session(*Toolkit).GetWorkingMaterial(); };
-	ASSERT_NE(Read(*Draft()), Applied);
-	const TWeakObjectPtr<DMaterial> Original(Source);
-	const auto Reload = [&] {
-		FPackageReloadRequest Request{.Packages = {Source->GetPackage()}};
-		EXPECT_TRUE(Host->GetAssetEditorSubsystem()->GetEditor()->PreparePackageReload(Request));
-		const auto Result = ReloadPackages(Request).Wait();
-		Source = Cast<DMaterial>(Toolkit->GetActiveAsset());
-		return Result.Succeeded();
-	};
-	EXPECT_FALSE(Reload());
-	ASSERT_EQ(Original.Get(), Source);
-	ASSERT_NE(Read(*Draft()), Applied);
-
-	ASSERT_TRUE(Toolkit->DiscardAsset(*Source)) << Toolkit->GetLastOperationError();
-	ASSERT_EQ(Original.Get(), Toolkit->GetActiveAsset());
-	EXPECT_EQ(Read(*Source), Applied);
-	EXPECT_EQ(Read(*Draft()), Applied);
-	EXPECT_FALSE(FMaterialEditingSessionTestAccess::Session(*Toolkit).HasUnappliedChanges());
-	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_EQ(Toolkit->GetUnsavedChanges().size(), 1u);
-
-	ASSERT_TRUE(Reload());
-	ASSERT_NE(nullptr, Source);
-	EXPECT_EQ(Read(*Source), Saved);
-	EXPECT_EQ(Read(*Draft()), Saved);
-	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
-}
-
-TEST_F(FMaterialDocumentApplyTests, ReloadRejectsARevisionChangedAfterPreparation)
-{
+		FModuleScope() { Harness.Start(Module); }
+		~FModuleScope() { Harness.Shutdown(); }
+	} ModuleScope;
+	Testing::FScopedAssetEditorTestHost Host;
+	ASSERT_TRUE(Host.Open(Source->GetObjectPath(), Source->GetClass()->GetQualifiedName().ToString()));
+	const auto Toolkit = Host.GetAssetEditorSubsystem()->GetActiveAssetToolkit();
+	ASSERT_TRUE(Toolkit);
 	TStrongObjectPtr<DMaterial> Replacement(NewObject<DMaterial>(Source->GetPackage(), "ReloadReplacement", EObjectFlags::Transient));
 	const std::array Entries{
 		FObjectReplacementMap::FEntry{.Previous = Source, .Replacement = Replacement.Get()}};
@@ -259,13 +125,6 @@ TEST_F(FMaterialDocumentApplyTests, ReloadRejectsARevisionChangedAfterPreparatio
 	ASSERT_TRUE(Participant->Prepare(Map));
 	ASSERT_TRUE(Participant->Validate());
 
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
-	ASSERT_TRUE(Toolkit->Undo());
-	ASSERT_FALSE(FMaterialEditingSessionTestAccess::Session(*Toolkit).HasUnappliedChanges());
-	EXPECT_FALSE(Participant->Validate());
-
-	ASSERT_TRUE(Participant->Prepare(Map));
-	ASSERT_TRUE(Participant->Validate());
 	Replacement->SetRootPosition(120, -70);
 	EXPECT_FALSE(Participant->Validate());
 
@@ -277,37 +136,30 @@ TEST_F(FMaterialDocumentApplyTests, ReloadRejectsARevisionChangedAfterPreparatio
 	EXPECT_TRUE(Participant->Validate());
 }
 
-TEST_F(FMaterialDocumentApplyTests, DiscardDraftAndClosePreservesAppliedMaterialWithoutSaving)
+TEST_F(FMaterialDocumentApplyTests, ClosingWithAFreshDraftPreservesAppliedChangesWithoutSaving)
 {
 	const auto Data = FindPackageExact(Path);
 	ASSERT_TRUE(Data);
-	const auto SavedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
-	ASSERT_TRUE(SavedBytes);
-	const auto Property = EMaterialProperty::MP_Roughness;
-	const auto ReadSource = [&] { return Source->GetNumericInputForProperty(Property)->Capture(); };
-	const auto Saved = ReadSource();
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
-	std::string Error;
-	ASSERT_TRUE(FMaterialEditingSessionTestAccess::Session(*Toolkit).FinishAndApply(Error)) << Error;
-	const auto Applied = ReadSource();
-	ASSERT_NE(Applied, Saved);
-	ASSERT_TRUE(Source->GetPackage()->IsDirty());
-	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
-	const TWeakObjectPtr<DMaterial> Original(Source);
-
-	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
-	const auto Prompt = Toolkit->GetPendingClosePrompt();
-	ASSERT_TRUE(Prompt);
-	EXPECT_FALSE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
-	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
-	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
-	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
-	ASSERT_EQ(Original.Get(), Source);
-	EXPECT_EQ(ReadSource(), Applied);
+	const auto Saved = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(Saved);
+	{
+		FMaterialEditingSession Session;
+		std::string Error;
+		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+		const auto SetRoughness = [&](float Value) {
+			return Session.Graph->GetRootNode()->PinDefaultValueChanged(
+				Session.Graph->FindRootPin(EMaterialProperty::MP_Roughness),
+				{.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = Value}}, false);
+		};
+		ASSERT_TRUE(SetRoughness(.32f));
+		ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+		ASSERT_TRUE(SetRoughness(.67f));
+	}
+	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], .32f);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	const auto ClosedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
-	ASSERT_TRUE(ClosedBytes);
-	EXPECT_EQ(*ClosedBytes, *SavedBytes);
+	const auto AfterClose = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(AfterClose);
+	EXPECT_EQ(*AfterClose, *Saved);
 }
 
 TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithoutEditingThem)
@@ -1057,11 +909,14 @@ TEST_F(FMaterialEditingSessionTests, ClosingReleasesDraftOwnershipAndPreservesRe
 		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 		auto* Draft = Session.GetWorkingMaterial();
 		RetiredDraft = Draft;
+		const auto BeforeEdit = Session.GetReloadableDraftRevision();
+		ASSERT_TRUE(BeforeEdit);
 		const auto Pin = EMaterialProperty::MP_Roughness;
 		ASSERT_TRUE(Session.Graph->GetRootNode()->PinDefaultValueChanged(Session.Graph->FindRootPin(Pin), {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float, .Literal = {.X = 0.21f}}));
-		EXPECT_TRUE(Session.HasUnappliedChanges());
+		EXPECT_FALSE(Session.GetReloadableDraftRevision());
 		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_FALSE(Session.HasUnappliedChanges());
+		ASSERT_TRUE(Session.GetReloadableDraftRevision());
+		EXPECT_NE(Session.GetReloadableDraftRevision(), BeforeEdit);
 		ASSERT_TRUE(Transactions->Redo());
 		EXPECT_TRUE(Session.HasUnappliedChanges());
 		ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;

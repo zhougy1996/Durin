@@ -93,7 +93,6 @@ namespace Durin::MaterialEditor
 			FMaterialInputDefault Value, float Width) -> void;
 		auto DrawNodeLiteral(const FMaterialGraphPin* Pin,
 			EMaterialProgramValueType Type, const FMaterialProgramLiteral& Value) -> void;
-		friend struct FMaterialGraphCanvasTestAccess;
 		auto ReportError(std::string Message) const -> void;
 		auto CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool;
 		TStrongObjectPtr<DMaterialGraph> EditorGraph;

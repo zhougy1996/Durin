@@ -72,11 +72,6 @@ namespace Durin::MaterialEditor
 		auto PostInitAssetEditor() -> void override;
 
 	private:
-		friend struct FMaterialEditorTestAccess;
-		friend struct FMaterialEditingSessionTestAccess;
-		friend struct FMaterialGraphCanvasTestAccess;
-		friend struct FMaterialFunctionEditorTestAccess;
-
 		auto ResetSession(DObject& Source) -> bool;
 		auto ResetEditingSession(DMaterial& Source) -> bool;
 		auto ReleaseActiveSession() -> void;

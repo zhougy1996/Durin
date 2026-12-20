@@ -309,6 +309,19 @@ namespace
 			bRendererStarted = false;
 		}
 
+		auto GetPreviewWorlds() const -> std::vector<Durin::DWorld*>
+		{
+			using namespace Durin;
+			std::vector<DWorld*> Worlds;
+			for (auto* Child : GDObjectArray.GetObjectsWithOuter(&Engine, EObjectQueryScope::LiveOnly))
+			{
+				auto* World = Cast<DWorld>(Child);
+				if (World && World->GetWorldType() == EWorldType::EditorPreview)
+					Worlds.push_back(World);
+			}
+			return Worlds;
+		}
+
 		Durin::FRendererModule RendererModule;
 		Durin::Testing::FRenderTestEngine Engine{RendererModule, Durin::EWorldType::Game};
 		Durin::FModuleTestHarness RendererLifecycle;
@@ -322,15 +335,6 @@ namespace
 		EXPECT_NEAR(Actual.g, Expected.g, 1.e-6f);
 		EXPECT_NEAR(Actual.b, Expected.b, 1.e-6f);
 		EXPECT_NEAR(Actual.a, Expected.a, 1.e-6f);
-	}
-
-	auto FindObjectByName(std::string_view Name) -> Durin::DObject*
-	{
-		const auto Objects = Durin::GDObjectArray.GetAll(Durin::EObjectQueryScope::LiveOnly);
-		const auto It = std::ranges::find_if(Objects, [Name](const Durin::DObject* Object) {
-			return Object && Object->GetName() == Name;
-		});
-		return It == Objects.end() ? nullptr : *It;
 	}
 
 	auto AddDebugMaterialSlot(Durin::DStaticMesh* Mesh, std::string_view Name) -> void

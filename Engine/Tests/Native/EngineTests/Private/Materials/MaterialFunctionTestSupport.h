@@ -26,21 +26,9 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeTestSupport.h"
 #include "MaterialFunctionPreview.h"
-#include "MaterialEditorModule.h"
-#include "FMaterialEditor.h"
-#include "MaterialFunctionEditingSession.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
-
-namespace Durin::MaterialEditor
-{
-	struct FMaterialFunctionEditorTestAccess
-	{
-		static auto& GetFunctionSession(FAssetEditorToolkit& Toolkit, std::string_view)
-		{ return *static_cast<FMaterialEditor&>(Toolkit).GetFunctionSession(); }
-	};
-}
 
 namespace
 {

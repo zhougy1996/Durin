@@ -479,6 +479,8 @@ durin_add_native_test(MaterialEditingPersistenceTests
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Widgets/MaterialEditingSession.cpp
 		${_durin_material_editor_private}/MaterialFunctionEditingSession.cpp
+	${_durin_material_editor_private}/Graph/MaterialFunctionPreview.cpp
+	${_durin_material_editor_private}/Widgets/MaterialPreview.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}

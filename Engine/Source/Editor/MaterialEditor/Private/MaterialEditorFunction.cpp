@@ -27,11 +27,6 @@
 
 namespace Durin::MaterialEditor
 {
-	FMaterialFunctionEditingSession::FMaterialFunctionEditingSession() = default;
-
-	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession() = default;
-
-
 	auto FMaterialEditor::RegisterUndo() -> void
 	{
 		if (UndoHandle.IsValid() || !EditorSession.GetEditor()) return;

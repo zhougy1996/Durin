@@ -1,6 +1,7 @@
 #include "MaterialFunctionEditingSession.h"
 #include "MaterialEditingWorkingPackage.h"
 #include "MaterialGraph.h"
+#include "Graph/MaterialGraphCanvas.h"
 #include "Materials/MaterialExpression.h"
 
 #include "DObject/Archive.h"
@@ -12,6 +13,9 @@
 
 namespace Durin::MaterialEditor
 {
+	FMaterialFunctionEditingSession::FMaterialFunctionEditingSession() = default;
+
+	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession() = default;
 
 	auto FMaterialFunctionEditingSession::RefreshSourceRevision() -> void
 	{

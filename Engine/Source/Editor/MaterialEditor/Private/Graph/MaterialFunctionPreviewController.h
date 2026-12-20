@@ -27,7 +27,6 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto GetCompileDiagnostics() const -> std::span<const FMaterialProgramDiagnostic>;
 
 	private:
-		friend struct FMaterialFunctionPreviewTestAccess;
 		auto ReconcileOutput(const FMaterialFunctionSignature& Signature) -> void;
 		auto HasConfiguredOutput() const -> bool { return Configuration && static_cast<bool>(*Configuration); }
 

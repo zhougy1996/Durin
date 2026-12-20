@@ -7,6 +7,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialTestSupport.h"
 #include "Misc/Paths.h"
@@ -74,16 +75,15 @@ TEST(FStaticMeshEditorTests, ModulePublishesMetadataAndRendererWithoutCreatingAS
 }
 
 
-TEST(FStaticMeshEditorTests, PreviewSceneOwnsAndReleasesItsViewportComponents)
+TEST(FStaticMeshEditorTests, PreviewTogglesWireframeAndReleasesItsWorld)
 {
 	FMaterialPreviewHarness Harness;
-	constexpr uint64 PreviewId = 246813579;
-	const std::string ActorName = std::format("StaticMeshPreviewActor_{}", PreviewId);
-	const std::string LightName = std::format("StaticMeshPreviewLightActor_{}", PreviewId);
+	Durin::FObjectKey World;
 	{
-		Durin::StaticMeshEditor::FStaticMeshPreview Preview(PreviewId);
-		EXPECT_NE(FindObjectByName(ActorName), nullptr);
-		EXPECT_NE(FindObjectByName(LightName), nullptr);
+		Durin::StaticMeshEditor::FStaticMeshPreview Preview(1);
+		const auto Worlds = Harness.GetPreviewWorlds();
+		ASSERT_EQ(Worlds.size(), 1u);
+		World = Durin::FObjectKey(Worlds.front());
 		EXPECT_FALSE(Preview.IsWireframe());
 		Preview.SetWireframe(true);
 		EXPECT_TRUE(Preview.IsWireframe());
@@ -91,8 +91,7 @@ TEST(FStaticMeshEditorTests, PreviewSceneOwnsAndReleasesItsViewportComponents)
 		Preview.ResetView();
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(FindObjectByName(ActorName), nullptr);
-	EXPECT_EQ(FindObjectByName(LightName), nullptr);
+	EXPECT_EQ(World.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FStaticMeshEditorTests, ThumbnailConflictDoesNotAffectEditorDiscovery)

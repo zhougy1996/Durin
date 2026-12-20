@@ -3,26 +3,40 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
 #include "MaterialRenderingTestFixture.h"
-#include "FMaterialEditor.h"
-#include "Widgets/MaterialEditingSession.h"
+#include "ThirdParty/ImGui/imgui.h"
+#include "Toolkits/AssetEditorToolkit.h"
+#include "Widgets/MaterialPreview.h"
 #include "MaterialAssetDefinitions.h"
 #include "Materials/MaterialFunction.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Client/ViewportClient.h"
+#include "DObject/ObjectKey.h"
 #include "Engine/Actor.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 
-namespace Durin::MaterialEditor
+namespace
 {
-	struct FMaterialEditorTestAccess
+	auto PreparePreviewMeshes() -> void
 	{
-		static auto CreatePreview(FMaterialEditor& Editor) -> void
+		using namespace Durin;
+		for (const auto Text : {"/Engine/Models/Sphere.Sphere", "/Engine/Models/Box.Box"})
 		{
-			Editor.GetMaterialSession()->Preview = std::make_shared<FMaterialPreview>(Editor.GetWindowId());
+			FSoftObjectPath Path;
+			ASSERT_TRUE(FSoftObjectPath::TryCreate(Text, Path));
+			FRetainedAsset Asset;
+			std::string Error;
+			ASSERT_TRUE(FAssetRetentionService::Acquire(Path, Asset, Error)) << Error;
+			auto* Mesh = Cast<DStaticMesh>(Asset.Get());
+			ASSERT_NE(Mesh, nullptr);
+			FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
+			ASSERT_FALSE(Mesh->IsCompiling());
+			ASSERT_NE(Mesh->GetRenderData(), nullptr);
+			EXPECT_FALSE(Mesh->GetRenderData()->LODResources.empty());
 		}
-	};
+	}
 }
 
 TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
@@ -40,19 +54,29 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 		.OpenArgs = {.AssetEditors = AssetEditorSubsystem}, .Assets = {Fixtures.Material}});
 	ASSERT_NE(Instance, nullptr);
 	const auto Toolkit = Instance->GetToolkit();
-	const auto LightName = std::format("MaterialPreviewLight_{}", Toolkit->GetWindowId());
-	Durin::MaterialEditor::FMaterialEditorTestAccess::CreatePreview(
-		static_cast<Durin::MaterialEditor::FMaterialEditor&>(*Toolkit));
-	ASSERT_NE(FindObjectByName(LightName), nullptr);
+	ASSERT_NE(Toolkit, nullptr);
+	auto* Context = ImGui::CreateContext();
+	auto& IO = ImGui::GetIO();
+	IO.IniFilename = nullptr;
+	IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+	IO.DisplaySize = {1280, 720};
+	IO.Fonts->Build();
+	ImGui::NewFrame();
+	ImGui::SetNextWindowSize(IO.DisplaySize);
+	Toolkit->DrawToolkit(true);
+	ImGui::EndFrame();
+	ImGui::DestroyContext(Context);
+	ASSERT_EQ(Harness.GetPreviewWorlds().size(), 1u);
+
 	auto* Function = Durin::NewObject<Durin::DMaterialFunction>(Fixtures.Material->GetPackage(), "RetainedFunction");
 	auto* FunctionInstance = AssetEditorSubsystem->OpenAssetEditor(
 		Durin::MaterialEditor::Z_Construct_DClass_DMaterialFunctionAssetEditor(), {
 			.OpenArgs = {.AssetEditors = AssetEditorSubsystem}, .Assets = {Function}});
 	ASSERT_NE(FunctionInstance, nullptr);
 	const auto FunctionToolkit = FunctionInstance->GetToolkit();
-	const auto FunctionLightName = std::format("MaterialPreviewLight_{}",
-		FunctionToolkit->GetWindowId());
-	ASSERT_NE(FindObjectByName(FunctionLightName), nullptr);
+	const auto Worlds = Harness.GetPreviewWorlds();
+	ASSERT_EQ(Worlds.size(), 2u);
+	const Durin::FObjectKey First(Worlds[0]), Second(Worlds[1]);
 	Editor->PreExit();
 	EXPECT_TRUE(FunctionToolkit->IsClosed());
 	EXPECT_TRUE(Toolkit->IsClosed());
@@ -65,105 +89,110 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 	Editor.Reset();
 	Durin::FlushRenderingCommands();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(FindObjectByName(LightName), nullptr);
-	EXPECT_EQ(FindObjectByName(FunctionLightName), nullptr);
+	EXPECT_FALSE(First.ResolveObjectPtr());
+	EXPECT_FALSE(Second.ResolveObjectPtr());
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
 }
 
 TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
 {
-	ASSERT_TRUE(Durin::GetStaticMeshCompilationManagerDiagnostics().bAcceptingRequests);
 	FMaterialPreviewHarness Harness;
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 
-	constexpr uint64 FirstPreviewId = 987654321;
-	constexpr uint64 SecondPreviewId = 987654322;
-	const std::string FirstLightName = std::format("MaterialPreviewLight_{}", FirstPreviewId);
-	const std::string SecondLightName = std::format("MaterialPreviewLight_{}", SecondPreviewId);
 	{
-		Durin::MaterialEditor::FMaterialPreview FirstPreview(std::to_string(FirstPreviewId));
-		Durin::MaterialEditor::FMaterialPreview SecondPreview(std::to_string(SecondPreviewId));
+		Durin::MaterialEditor::FMaterialPreview FirstPreview("First");
+		Durin::MaterialEditor::FMaterialPreview SecondPreview("Second");
 		ASSERT_EQ(Durin::FAssetRetentionService::NumRetained(), 2u);
-		ASSERT_NE(FindObjectByName(FirstLightName), nullptr);
-		ASSERT_NE(FindObjectByName(SecondLightName), nullptr);
-
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		Durin::FSoftObjectPath SpherePath;
-		Durin::FSoftObjectPath BoxPath;
-		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Engine/Models/Sphere.Sphere", SpherePath));
-		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Engine/Models/Box.Box", BoxPath));
-		Durin::FRetainedAsset SphereAsset;
-		Durin::FRetainedAsset BoxAsset;
-		std::string Error;
-		ASSERT_TRUE(Durin::FAssetRetentionService::Acquire(SpherePath, SphereAsset, Error)) << Error;
-		ASSERT_TRUE(Durin::FAssetRetentionService::Acquire(BoxPath, BoxAsset, Error)) << Error;
-		auto* Sphere = Durin::Cast<Durin::DStaticMesh>(SphereAsset.Get());
-		auto* Box = Durin::Cast<Durin::DStaticMesh>(BoxAsset.Get());
-		ASSERT_NE(Sphere, nullptr);
-		ASSERT_NE(Box, nullptr);
-		// Retention starts asynchronous preparation; a fresh process has no prepared mesh state.
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Sphere);
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Box);
-		ASSERT_FALSE(Sphere->IsCompiling());
-		ASSERT_FALSE(Box->IsCompiling());
-		ASSERT_NE(Sphere->GetRenderData(), nullptr);
-		ASSERT_NE(Box->GetRenderData(), nullptr);
-		EXPECT_FALSE(Sphere->GetRenderData()->LODResources.empty());
-		EXPECT_FALSE(Box->GetRenderData()->LODResources.empty());
+		const auto Worlds = Harness.GetPreviewWorlds();
+		ASSERT_EQ(Worlds.size(), 2u);
+		for (auto* World : Worlds)
+		{
+			EXPECT_TRUE(std::ranges::any_of(World->GetActors(), [](const auto& Actor) {
+				return Actor && Actor->template FindComponentByClass<Durin::DDirectionalLightComponent>();
+			}));
+		}
+
+		ASSERT_NO_FATAL_FAILURE(PreparePreviewMeshes());
 	}
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
-	EXPECT_EQ(FindObjectByName(FirstLightName), nullptr);
-	EXPECT_EQ(FindObjectByName(SecondLightName), nullptr);
 }
 
-TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheSameMaterial)
+TEST(FMaterialPreviewTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountRegistry;
-	FMountPaths::InitDefaultMountPoints(); ASSERT_TRUE(RefreshAssetRegistry());
+	FMountPaths::InitDefaultMountPoints();
+	ASSERT_TRUE(RefreshAssetRegistry());
 	FMaterialPreviewHarness Harness;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FMaterialConfiguration Configuration; Configuration.Properties.ShadingModel=EMaterialShadingModel::Unlit;
-	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
+	FMaterialConfiguration Configuration;
+	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	MaterialEditor::FMaterialPreview Preview("DomainSwitch");
+	ASSERT_NO_FATAL_FAILURE(PreparePreviewMeshes());
 
-	{
-		MaterialEditor::FMaterialPreview Preview("987654324");
-		for (const auto Text : {"/Engine/Models/Sphere.Sphere","/Engine/Models/Box.Box"})
+	const auto ExpectBindings = [&](DMaterialInterface* Surface, DMaterialInterface* Bed = nullptr) {
+		ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
+		Preview.SetMaterial(Material);
+		FlushRenderingCommands();
+		const auto Worlds = Harness.GetPreviewWorlds();
+		ASSERT_EQ(Worlds.size(), 1u);
+		std::vector<DStaticMeshComponent*> Meshes;
+		for (const auto& Actor : Worlds.front()->GetActors())
 		{
-			FSoftObjectPath Path; ASSERT_TRUE(FSoftObjectPath::TryCreate(Text,Path));
-			FRetainedAsset Asset; std::string Error; ASSERT_TRUE(FAssetRetentionService::Acquire(Path,Asset,Error)) << Error;
-			FAssetCompilingManager::Get().FinishCompilationForObject(*Cast<DStaticMesh>(Asset.Get()));
+			for (auto* Component : Actor->FindComponentsByClass<DStaticMeshComponent>())
+			{
+				if (!Component->GetStaticMesh()) continue;
+				ASSERT_GT(Component->GetNumMaterials(), 0u);
+				Meshes.push_back(Component);
+			}
 		}
-		auto* Actor=Cast<AActor>(FindObjectByName("MaterialPreviewActor_987654324")); ASSERT_TRUE(Actor);
-		auto* Mesh=Actor->FindComponentByClass<DStaticMeshComponent>(); ASSERT_TRUE(Mesh);
-		const auto Frame=[&] { Preview.SetMaterial(Material); FlushRenderingCommands(); };
-		Frame(); Frame(); ASSERT_GT(Mesh->GetNumMaterials(),0u); EXPECT_EQ(Mesh->GetMaterial(0),Material.Get());
-		Configuration.Domain=EMaterialDomain::PostProcess; ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
-		Frame(); EXPECT_EQ(Mesh->GetMaterial(0),DMaterial::GetDefaultMaterial());
-		Configuration.Domain=EMaterialDomain::Surface; ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
-		Frame(); EXPECT_EQ(Mesh->GetMaterial(0),Material.Get());
-		Configuration.Properties.ShadingModel=EMaterialShadingModel::SingleLayerWater;
-		ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
-		Frame();
-		auto* Bed=Cast<DStaticMeshComponent>(FindObjectByName("WaterPreviewBed")); ASSERT_TRUE(Bed);
-		ASSERT_TRUE(Bed->GetStaticMesh());
-		EXPECT_EQ(Bed->GetMaterial(0),DMaterial::GetDefaultMaterial());
-		EXPECT_EQ(Mesh->GetMaterial(0),Material.Get());
-		Configuration.Properties.ShadingModel=EMaterialShadingModel::Unlit;
-		ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
-		Frame();
-		EXPECT_EQ(Bed->GetStaticMesh(),nullptr);
-	}
-	FViewportClient Owner; Owner.SetPostProcessMaterial(Material);
-	auto Snapshot=Owner.GetViewSettings(); ASSERT_TRUE(Snapshot.PostProcess.Material);
-	const FObjectKey Key(Material.Get()); Material.Reset(); CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_EQ(Meshes.size(), Bed ? 2u : 1u);
+		if (Bed)
+		{
+			// Identify the water surface by its position above the bed.
+			auto Height = [](const auto* Mesh) { return Mesh->GetWorldLocation().z; };
+			std::ranges::sort(Meshes, std::greater{}, Height);
+			EXPECT_GT(Height(Meshes.front()), Height(Meshes.back()));
+			EXPECT_EQ(Meshes.back()->GetMaterial(0), Bed);
+		}
+		EXPECT_EQ(Meshes.front()->GetMaterial(0), Surface);
+	};
+
+	ExpectBindings(Material.Get());
+	Configuration.Domain = EMaterialDomain::PostProcess;
+	ExpectBindings(DMaterial::GetDefaultMaterial());
+	Configuration.Domain = EMaterialDomain::Surface;
+	ExpectBindings(Material.Get());
+	Configuration.Properties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
+	ExpectBindings(Material.Get(), DMaterial::GetDefaultMaterial());
+	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	ExpectBindings(Material.Get());
+}
+
+TEST(FMaterialPreviewTests, PostProcessViewKeepsRenderProxyAfterMaterialRelease)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	FViewportClient Owner;
+	Owner.SetPostProcessMaterial(Material);
+	auto Snapshot = Owner.GetViewSettings();
+	ASSERT_TRUE(Snapshot.PostProcess.Material);
+	const FObjectKey Key(Material.Get());
+	Material.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_TRUE(Key.ResolveObjectPtr());
-	Owner.SetPostProcessMaterial(nullptr); CollectGarbage(EObjectFlags::Standalone); FlushRenderingCommands();
-	EXPECT_FALSE(Key.ResolveObjectPtr()); EXPECT_TRUE(Snapshot.PostProcess.Material);
-	Snapshot.PostProcess.Material.reset(); FlushRenderingCommands();
+	Owner.SetPostProcessMaterial(nullptr);
+	CollectGarbage(EObjectFlags::Standalone);
+	FlushRenderingCommands();
+	EXPECT_FALSE(Key.ResolveObjectPtr());
+	EXPECT_TRUE(Snapshot.PostProcess.Material);
+	Snapshot.PostProcess.Material.reset();
+	FlushRenderingCommands();
 }
