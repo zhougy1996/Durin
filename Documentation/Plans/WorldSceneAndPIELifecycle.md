@@ -16,9 +16,9 @@ covers `35a11c210` plus Stage 4, MSVC Win64 Debug Editor, embedded child
 and partition sessions, the test renderer and Vulkan proxy replay.
 After GC all 40 cycles returned to one editor scene and no play Worlds.
 Vulkan stop medians fell while start and rollback medians rose. See
-`Build/PIE4/` for local profiles and validation logs. Three known viewport
-failures and the [object construction issue](DObjectBaseAndConstruction.md)
-remain independent of scene retirement.
+`Build/PIE4/` for local profiles and validation logs. The [follow-up measurement](#pie-follow-up-after-object-construction-changes)
+confirms the construction fix removed the attributed heap growth. Startup
+latency and the three known viewport failures remain open.
 
 ## Stage 0 findings
 
@@ -576,6 +576,51 @@ The focused picking, embedded stop, offscreen redraw and new-window
 failure/close cases passed (`focused.log`, test RHI). The
 `Win64-Debug-DurinGame` CookedWaterBodiesDemoVulkanTests target passed
 with the Stage 1 Sandbox Cook (`game.log`).
+
+## PIE follow-up after object construction changes
+
+On 2026-12-20 the Stage 4 fixture ran on `3c801c1d9` and then `22f6a9be6`
+(the five [object construction commits](DObjectBaseAndConstruction.md)).
+Same MSVC Win64 Debug Editor workloads and cadence as Stage 4. Each row
+covers ten measured cycles per revision. Cells report median start / stop /
+failed start in ms and median Debug CRT normal heap growth after GC in bytes.
+
+| Map and backend | Historical Stage 4 | Before | After |
+| --- | ---: | ---: | ---: |
+| Child, test renderer | 38.017 / 1.760 / 39.631 / 98,440 | 36.136 / 1.746 / 37.498 / 98,440 | 34.204 / 1.648 / 36.921 / 1,696 |
+| Partition, test renderer | 46.252 / 0.939 / 47.074 / 105,400 | 38.557 / 0.796 / 38.929 / 105,400 | 43.416 / 1.046 / 42.837 / 1,696 |
+| Child, Vulkan replay | 38.140 / 2.142 / 42.039 / 98,280 | 37.214 / 1.841 / 39.689 / 98,280 | 37.053 / 1.920 / 38.023 / 1,536 |
+| Partition, Vulkan replay | 50.059 / 0.896 / 47.644 / 105,240 | 42.537 / 0.992 / 43.845 / 105,240 | 44.313 / 0.913 / 45.921 / 1,536 |
+
+Savings exactly match 417 and 447 groups of 232 bytes. Measuring between
+consecutive pre-start checkpoints gives +1,632 bytes per cycle in all four
+configurations, consistent with the [log records](DObjectBaseAndConstruction.md#allocation-comparison)
+in the independent allocation trace. Vulkan start heap deltas fell from
+597,263 to 549,007 bytes and 463,563 to 411,827 bytes. Both maps retained
+the same GPUScene capacity and returned to their original RHI bytes, editor
+membership and live object counts with no pending retirements or PIE Worlds.
+
+The startup regression relative to Stage 0 persists. Vulkan start ranges
+overlap before and after on both maps. Runs were sequential and the original
+Stage 4 measurements came from a different session. The paired workloads
+show no consistent improvement in latency.
+
+A separate five-cycle Vulkan diagnostic timed [DuplicateRoots](../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp)
+inside each startup phase. Median write plus read loop times were 19.54 of
+22.27 ms for the child World and 15.54 of 17.54 ms for the partition World.
+The corresponding construction loops took 1.34 and 0.97 ms. The two child
+instances processed 72 objects. Eight cell groups processed 32 roots and
+64 objects before the [partition preparation code](../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
+discarded the spatial actors in the initial World copy. Profile reflected
+field handling across both maps first. Then evaluate excluding those actors
+from the initial copy while preserving references and editor mappings.
+
+Local evidence in `Build/PIEObject/` includes `summary.py`, `summary.txt`,
+`diagnose.py` and the CSVs. Use the Stage 4 fixture with its output path
+redirected here. Runs 1–2 precede the change, 3–4 follow it and run 5
+uses the separate `diag*.cpp` instrumentation. The diagnostic is excluded
+from the timing comparison. Restored sources passed `EditorHostToolTests`
+and `WorldTests` together (`restored.log`).
 
 ## Acceptance matrix
 
