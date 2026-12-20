@@ -169,7 +169,6 @@ namespace Durin
 	public:
 		ENGINE_API auto PostEditChangeProperty(
 			const FPropertyChangedEvent& Event) -> void override;
-		ENGINE_API auto BeginDestroy() -> void override;
 
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetParameterValueEditorOnly(const FName& ParameterName, const FMaterialParameterMetadata& Meta) -> bool;

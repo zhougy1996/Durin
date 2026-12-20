@@ -473,14 +473,13 @@ requiring a GPU resource; no wait pumps unrelated GameThread callbacks.
 entry points reject closed textures, including teardown
 begun by a completion callback during request retirement. Completion queries do
 not report success from retained CPU data after teardown. Each release command owns the previous
-resource through render-thread deletion. Before final release, texture
-destruction queues removal of borrowed parameters from live material
-proxies. The fence also covers that work when no RHI texture reference
-was initialized. See [Material System](../../Rendering/Materials/MaterialSystem.md).
-The asset embeds its texture
-reference. Final release orders reference teardown after resource release
-and starts a render fence. `IsReadyForFinishDestroy()` defers physical
-deletion until that fence completes. Incremental GC can move on to other
+resource through render-thread deletion. [Material owners](../../Rendering/Materials/MaterialSystem.md)
+replace or end their own borrows. Texture destruction performs no borrower
+search. The first `IsReadyForFinishDestroy()` poll runs after all
+`BeginDestroy()` calls in the batch. It orders resource and embedded
+reference release, then fences earlier render commands even if the asset
+never initialized its RHI reference. Subsequent polls reuse that fence.
+Incremental GC can move on to other
 objects. Full purge can wait for the render thread.
 Cancellation routing accepts objects already marked for destruction, since the
 object lifecycle sets `BeginDestroyed` before invoking the override. The compiler

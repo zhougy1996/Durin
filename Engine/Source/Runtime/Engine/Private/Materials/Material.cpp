@@ -12,7 +12,6 @@
 #include "Logging/LogMacros.h"
 #include "Hash/XxHash.h"
 
-#include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialFunction.h"
@@ -577,11 +576,5 @@ namespace Durin
 #else
 		Super::PostEditChangeProperty(Event);
 #endif
-	}
-
-	auto DMaterial::BeginDestroy() -> void
-	{
-		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
-		Super::BeginDestroy();
 	}
 }

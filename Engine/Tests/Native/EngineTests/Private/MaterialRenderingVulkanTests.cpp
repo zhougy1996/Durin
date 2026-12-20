@@ -2460,14 +2460,29 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		});
 		FlushRenderingCommands();
 
-		// Keep the asset alive behind the command fence while replacing a live override.
+		const auto Surviving = B->GetTextureReferenceRHI();
+		ASSERT_TRUE(Surviving);
+		const std::array External{FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo({.Name = "Second"}, Surviving)};
+		ASSERT_TRUE(Overridden->ApplyDynamicParameterUpdates(External));
+		ASSERT_TRUE(Late->SetTextureParameterValue("Second", A.Get()));
+		auto Resource = std::const_pointer_cast<FMaterial>(Root->GetMaterialResource()->shared_from_this());
+		const auto Config = Resource->Configuration;
+		const auto Configured = Root->GetRenderProxy(Config.FeatureLevel, Config.Quality);
+		const auto Map = Resource->GetGameThreadShaderMap();
 		auto* Retired = A.Get();
-		const auto BeforeRetirement = GetMaterialRenderProxyCounters().UniformCacheInvalidationCount;
 		auto Gate = std::make_shared<std::atomic<bool>>(false);
 		EnqueueRenderCommand("BlockTextureRetirement", [Gate](FRHICommandListImmediate&) {
 			Gate->wait(false);
 		});
-		EXPECT_TRUE(Inherited->SetTextureParameterValue("First", Other.Get()));
+		EXPECT_TRUE(Inherited->SetTextureParameterValue("First", B.Get()));
+		EnqueueRenderCommand("DrainWithoutShaderMap", [Resource, LateProxy, Configured](FRHICommandListImmediate& Commands) {
+			EXPECT_FALSE(Configured->IsInitialized());
+			LateProxy->ReleaseResource();
+			Resource->SetRenderingThreadShaderMap(nullptr, {}, false);
+			EXPECT_FALSE(LateProxy->EvaluateUniformExpressions_RenderThread());
+			FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [](const FMaterial&, FUniformExpressionCache&) {});
+			EXPECT_FALSE(LateProxy->IsInitialized());
+		});
 		A.Reset();
 		MarkAsGarbage(Retired);
 		CollectGarbage(EObjectFlags::Standalone, false);
@@ -2475,13 +2490,24 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		EXPECT_FALSE(Retired->IsReadyForFinishDestroy());
 		Gate->store(true);
 		Gate->notify_all();
-		EnqueueRenderCommand("CheckTextureRebinding", [LateProxy, BeforeRetirement](FRHICommandListImmediate&) {
-			EXPECT_GT(GetMaterialRenderProxyCounters().UniformCacheInvalidationCount, BeforeRetirement);
-			ASSERT_TRUE(LateProxy->EvaluateUniformExpressions_RenderThread());
-			const auto Bindings = LateProxy->GetUniformExpressionCache().Representation.GetResources();
-			EXPECT_EQ(std::ranges::count_if(Bindings, [](const auto& Binding) {
-				return !Binding.Reference && !Binding.Sampler;
-			}), 1);
+		EnqueueRenderCommand("CheckTextureRebinding", [=](FRHICommandListImmediate&) {
+			Resource->SetRenderingThreadShaderMap(Map, Map->GetCompilationOutput().StaticProperties, false);
+			auto Check = [&](const FMaterialRenderProxyRef& Proxy, int ExpectedSurvivors) {
+				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+				const auto Bindings = Proxy->GetUniformExpressionCache().Representation.GetResources();
+				ASSERT_EQ(Bindings.size(), 2u);
+				EXPECT_EQ(std::ranges::count_if(Bindings, [&](const auto& Binding) {
+					return Binding.Reference == Surviving;
+				}), ExpectedSurvivors);
+				EXPECT_EQ(std::ranges::count_if(Bindings, [](const auto& Binding) {
+					return !Binding.Reference && !Binding.Sampler;
+				}), 2 - ExpectedSurvivors);
+			};
+			Check(Proxies[0], 1);
+			Check(Configured, 1);
+			Check(Proxies[1], 2);
+			Check(Proxies[2], 1);
+			Check(LateProxy, 0);
 		});
 		FlushRenderingCommands();
 		IncrementalPurgeGarbage(false);

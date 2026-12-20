@@ -128,7 +128,52 @@ TEST(FMaterialRenderProxyTests, PendingProgramDoesNotBecomeInvalidMaterial)
 	EXPECT_FALSE(Failed.ShaderMap);
 	EXPECT_EQ(GetMaterialFallbackDiagnosticsSnapshot().Get(EMaterialFallbackReason::MaterialDataInvalid),
 		Before.Get(EMaterialFallbackReason::MaterialDataInvalid));
-	ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+	Proxy = nullptr;
+}
+
+TEST(FMaterialRenderProxyTests, TextureFenceCoversEitherOwnerOrderAndStandaloneRelease)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* TextureOuter = NewObject<DTexture2D>();
+	auto* InnerOwner = NewObject<DMaterial>(TextureOuter);
+	auto* OwnerOuter = NewObject<DMaterial>();
+	auto* InnerTexture = NewObject<DTexture2D>(OwnerOuter);
+	const auto InnerProxy = InnerOwner->GetRenderProxy();
+	const auto OuterProxy = OwnerOuter->GetRenderProxy();
+	auto Standalone = MakeRefCount<FMaterialRenderProxy>();
+	auto Gate = std::make_shared<std::atomic<bool>>(false);
+	EnqueueRenderCommand("HoldUndrawnParameters", [Gate](FRHICommandListImmediate&) { Gate->wait(false); });
+	auto Bind = [](FMaterialRenderProxy& Proxy, DTexture* Texture) {
+		FMaterialInstanceParameterSet Values;
+		Values.SetParameter(0, FMaterialParameterValue::MakeTexture(Texture));
+		Proxy.InitParameters_GameThread(std::move(Values));
+	};
+	Bind(*InnerProxy, TextureOuter);
+	Bind(*OuterProxy, InnerTexture);
+	Bind(*Standalone, InnerTexture);
+	FMaterialRenderProxy::ReleaseOwner_GameThread(Standalone);
+	MarkObjectHierarchyAsGarbage(TextureOuter);
+	MarkObjectHierarchyAsGarbage(OwnerOuter);
+	CollectGarbage(EObjectFlags::Standalone, false);
+	EXPECT_TRUE(IsIncrementalPurgePending());
+	EXPECT_FALSE(TextureOuter->IsReadyForFinishDestroy());
+	EXPECT_FALSE(InnerTexture->IsReadyForFinishDestroy());
+	Gate->store(true);
+	Gate->notify_all();
+	IncrementalPurgeGarbage(false);
+	EnqueueRenderCommand("CheckUndrawnRetirement", [=](FRHICommandListImmediate&) {
+		for (const auto& Proxy : {InnerProxy, OuterProxy, Standalone})
+		{
+			EXPECT_FALSE(Proxy->IsInitialized());
+			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+			Resource->SetRenderingThreadShaderMap(std::make_shared<FMaterialShaderMap>(), {}, false);
+			Proxy->SetMaterial_RenderThread(Resource);
+			EXPECT_NE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()), Resource.get());
+			EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
+		}
+	});
+	WaitForRenderingThread();
 }
 
 TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInCommandOrder)
@@ -152,6 +197,8 @@ TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInComman
 			EXPECT_TRUE(Resource->IsRenderingThreadShaderMapComplete());
 		});
 		auto Proxy = Asset->GetRenderProxy(Level, Low);
+		auto Temporary = Proxy;
+		Temporary = nullptr;
 		EnqueueRenderCommand("CheckQueuedMaterialBeforeRelease", [Resource, Proxy, Map](FRHICommandListImmediate&) {
 			const auto* Data = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
 			ASSERT_TRUE(Data);
@@ -163,6 +210,9 @@ TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInComman
 		EXPECT_FALSE(Resource->GetMaterialInterface());
 		EXPECT_FALSE(Resource->GetGameThreadShaderMap());
 		Retained = Resource;
+		FMaterialRenderProxy::ReleaseOwner_GameThread(Proxy);
+		Proxy->SetMaterial_GameThread(nullptr);
+		Proxy->InitParameters_GameThread({});
 		Resource.reset();
 		EnqueueRenderCommand("CheckDetachedMaterialResource", [Retained, Proxy, Map](FRHICommandListImmediate&) {
 			EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
@@ -174,7 +224,7 @@ TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInComman
 			ASSERT_TRUE(Data);
 			EXPECT_EQ(Data->GetRenderingThreadShaderMap(), Map);
 		});
-		ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+		Proxy = nullptr;
 		WaitForRenderingThread();
 	}
 	EXPECT_TRUE(Retained.expired());
@@ -366,8 +416,8 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	}
 	EXPECT_EQ(Revision(), Detached);
 	First->UnregisterComponent();
-	ReleaseMaterialRenderProxy_GameThread(std::move(A));
-	ReleaseMaterialRenderProxy_GameThread(std::move(B));
+	A = nullptr;
+	B = nullptr;
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Child);
 	MarkAsGarbage(Parent);
@@ -414,7 +464,7 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue(Metallic.Name, 0.625f));
 	EXPECT_FLOAT_EQ(GetMaterialBinding(CaptureMaterialProxy(Proxy).Representation).Metallic, 0.625f);
 
-	ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+	Proxy = nullptr;
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Parent);
 }
@@ -446,7 +496,7 @@ TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
 	EXPECT_GT(Restored.PublicationCount, Dormant.PublicationCount);
 	ExpectColorNear(GetMaterialBinding(Restored.Representation).BaseColor,
 		Durin::FVector4f(0.1f, 0.3f, 0.8f, 1.0f));
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+	Proxy = nullptr;
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
 }
@@ -524,9 +574,8 @@ TEST(FMaterialRenderProxyTests, StableIdentityAppliesSnapshotsInCommandOrder)
 
 	Durin::MarkAsGarbage(Material);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
-	Durin::ReleaseMaterialRenderProxy_GameThread(
-		std::move(SameProxy));
+	Proxy = nullptr;
+	SameProxy = nullptr;
 }
 
 TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndInstances)
@@ -761,8 +810,8 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(InstanceProxy));
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(BaseProxy));
+	InstanceProxy = nullptr;
+	BaseProxy = nullptr;
 }
 
 TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclarations)
@@ -798,7 +847,7 @@ TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclaration
 	EXPECT_FLOAT_EQ(Binding.Roughness, 2.5f);
 	EXPECT_FALSE(Binding.Textures[1]);
 	ExpectRepresentationMatches(Snapshot.Representation, Durin::Testing::CaptureMaterialRepresentation(*Base));
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+	Proxy = nullptr;
 	Durin::MarkAsGarbage(Base);
 	Durin::MarkAsGarbage(Texture);
 }
@@ -825,7 +874,7 @@ TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
 	const auto Snapshot = CaptureMaterialProxy(Proxy);
 	EXPECT_GT(Durin::GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, 0u);
 	ExpectRepresentationMatches(Snapshot.Representation, Durin::FMaterialRenderRepresentation{});
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+	Proxy = nullptr;
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
 }
@@ -876,7 +925,7 @@ TEST(FMaterialRenderProxyTests, QueuedParameterUpdatesPreserveIntermediateValues
 	Durin::MarkAsGarbage(Material);
 	Durin::MarkAsGarbage(Root);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+	Proxy = nullptr;
 }
 
 TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMultipleGenerations)
@@ -962,8 +1011,7 @@ TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMulti
 	Durin::MarkAsGarbage(SecondBase);
 	Durin::MarkAsGarbage(FirstBase);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ReleaseMaterialRenderProxy_GameThread(
-		std::move(LeafProxy));
+	LeafProxy = nullptr;
 }
 
 TEST(FMaterialRenderProxyTests, DuplicateRetiresProxyWithoutInvalidatingSubmittedState)
@@ -1007,8 +1055,7 @@ TEST(FMaterialRenderProxyTests, DuplicateRetiresProxyWithoutInvalidatingSubmitte
 		AfterDestruction.PublicationCount,
 		BeforeDestruction.PublicationCount);
 
-	Durin::ReleaseMaterialRenderProxy_GameThread(
-		std::move(DuplicateProxy));
+	DuplicateProxy = nullptr;
 }
 
 TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicationAndDestruction)
@@ -1237,9 +1284,9 @@ TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicatio
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(AlternateBase);
 	Durin::MarkAsGarbage(Base);
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(QueuedDestructionProxy));
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(SharedProxy));
-	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(LeafProxy));
+	QueuedDestructionProxy = nullptr;
+	SharedProxy = nullptr;
+	LeafProxy = nullptr;
 }
 
 TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEachOwner)
@@ -1288,7 +1335,7 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 		const auto Ready = Owner->GetMaterialCompileStatus();
 		ASSERT_TRUE(Ready.IsCurrent());
 
-		Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+		Proxy = nullptr;
 	}
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Root);

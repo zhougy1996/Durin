@@ -17,7 +17,9 @@ before rewriting references and republishes the changed parameters.
 The object pointer migration is complete. Uniform evaluation reads the
 current texture resource directly. Owner release cancels deferred work and
 texture teardown clears live proxy bindings before the release fence.
-Stage 4 switches the sampler source used for drawing.
+The [proxy lifetime handoff](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
+is complete. Stage 4 can switch sampler sources independently of the
+remaining pointer and collector cleanup.
 See [Texture System](../Runtime/Assets/Families/TextureSystem.md),
 [Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
 [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).

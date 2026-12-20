@@ -522,13 +522,27 @@ and stable texture reference directly on the render thread. An empty
 parameter or unavailable resource selects the typed fallback. Evaluated
 bindings retain only counted RHI references to the texture and sampler.
 
-Parameter publication registers proxies as render resources before their
-first draw. Texture destruction clears matching parameters on initialized
-and deferred proxies and invalidates their caches before the release fence.
-Material destruction closes publication, cancels deferred evaluation and
-drops borrowed parameters in render command order. A retained proxy cannot
-evaluate again after owner release. Already submitted draws retain their
-resources independently.
+Parameter publication and CPU-only evaluation leave the proxy unregistered.
+It registers for device teardown when evaluation retains a texture or
+sampler or when deferred Uniform publication needs the resource.
+Device teardown can release the cache while leaving the owner live.
+A deferred drain with a missing
+map can leave a live proxy outside both the resource list and the queue.
+
+When GC clears hard references, [marking](../../ObjectSystem/GarbageCollection.md)
+reports changed owners before sweep. Materials follow the existing parent
+index to reachable descendants, including private graphs. Each affected
+owner republishes effective parameters once per proxy, including configured
+proxies. A surviving override or external reference remains authoritative.
+An empty texture value retains the field's dimension and fallback. This path
+requires neither shader readiness on the render thread nor a prior draw.
+
+Material destruction closes publication before cancellation callbacks.
+Owner release cancels deferred evaluation and drops borrowed parameters in
+render command order. Standalone callers borrowing assets must order
+`ReleaseOwner_GameThread` before those assets can die. Dropping a counted
+reference ends only that reference. A retained proxy cannot evaluate again
+after owner release. Already submitted draws retain their RHI resources.
 
 The deferred update waits for recording readers and preserves compatible
 logical buffers and retained draw commands. The material field still

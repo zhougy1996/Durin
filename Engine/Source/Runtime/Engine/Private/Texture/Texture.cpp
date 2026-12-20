@@ -1,7 +1,6 @@
 #include "Texture/Texture.h"
 #include "Texture/VolumeTexture.h"
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "Materials/ObjectCacheContext.h"
 #include "DObject/Class.h"
 #include "Asset/Cook.h"
@@ -255,28 +254,26 @@ namespace Durin
 		if (CookedLoad) { CookedLoad->Cancel(); CookedLoad.reset(); }
 		CookedPublication = {};
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
-		if (IsRenderingThreadRunning())
-		{
-			EnqueueRenderCommandDeferred("ReleaseMaterialTexture", [this](FRHICommandListImmediate&) {
-				FMaterialRenderProxy::ReleaseTexture_RenderThread(this);
-			});
-			if (!bTextureReferenceInitialized) ResourceFence.BeginFence();
-		}
-		BeginFinalReleaseResource();
+		bFinalReleasePending = true;
 		Super::BeginDestroy();
 	}
 
 	void DTexture::BeginFinalReleaseResource()
 	{
-		if (!bTextureReferenceInitialized) return;
-		ReleaseResource();
-		TextureReference.BeginRelease_GameThread();
-		bTextureReferenceInitialized = false;
-		ResourceFence.BeginFence();
+		if (bTextureReferenceInitialized)
+		{
+			ReleaseResource();
+			TextureReference.BeginRelease_GameThread();
+			bTextureReferenceInitialized = false;
+		}
+		// Even assets without an RHI reference can be borrowed by queued material work.
+		if (IsRenderingThreadRunning()) ResourceFence.BeginFence();
 	}
 
 	auto DTexture::IsReadyForFinishDestroy() -> bool
 	{
+		// Purge starts after every BeginDestroy in the batch has ordered its owner releases.
+		if (std::exchange(bFinalReleasePending, false)) BeginFinalReleaseResource();
 		return Super::IsReadyForFinishDestroy() && ResourceFence.IsFenceComplete();
 	}
 

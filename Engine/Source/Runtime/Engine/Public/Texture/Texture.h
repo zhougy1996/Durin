@@ -157,6 +157,7 @@ namespace Durin
 		bool bTextureReferenceInitialized = false;
 		std::unique_ptr<FTextureResource> RenderResource;
 		FTextureResource* RenderThreadResource = nullptr;
+		bool bFinalReleasePending = false;
 		FRenderCommandFence ResourceFence;
 		mutable FRenderCommandFence TextureReferenceFence;
 

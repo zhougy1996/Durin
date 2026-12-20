@@ -23,6 +23,8 @@ namespace Durin
 	{
 		FMaterialRenderProxyBindingUpdate(uint32 Index, FMaterialRenderProxyRef Proxy)
 			: Binding(FSlot{Index, std::move(Proxy)}) {}
+		// Ends owner publication and texture access even if a draw retains the proxy.
+		ENGINE_API static void ReleaseOwner_GameThread(FMaterialRenderProxyRef Proxy);
 		explicit FMaterialRenderProxyBindingUpdate(std::vector<FMaterialRenderProxyRef> Proxies)
 			: Binding(std::move(Proxies)) {}
 
@@ -59,13 +61,12 @@ namespace Durin
 	// Reset only on GameThread after relevant publication commands are drained.
 	ENGINE_API auto ResetMaterialRenderProxyCounters() -> void;
 
-	// Ends owner publication and texture access even if a draw retains the proxy.
-	ENGINE_API void ReleaseMaterialRenderProxy_GameThread(FMaterialRenderProxyRef Proxy);
-
 	// Owns render-thread material state behind one stable counted identity.
 	class FMaterialRenderProxy final : public FRenderResource
 	{
 	public:
+		// Ends owner publication and texture access even if a draw retains the proxy.
+		ENGINE_API static void ReleaseOwner_GameThread(FMaterialRenderProxyRef Proxy);
 		explicit FMaterialRenderProxy(std::optional<ERHIFeatureLevel> Level = {}) : FeatureLevel(Level) {}
 		ENGINE_API static auto GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*;
 		ENGINE_API auto AddSceneReference(FSceneInterface& Scene) -> void;
@@ -113,9 +114,8 @@ namespace Durin
 
 	private:
 		friend class FMaterialUpdateContext;
-		friend class DTexture;
-		friend void ReleaseMaterialRenderProxy_GameThread(FMaterialRenderProxyRef);
-		static void ReleaseTexture_RenderThread(const DTexture* Texture);
+		void CancelCacheUniformExpressions();
+		void ReleaseOwner();
 		bool bOwnerReleased = false;
 		~FMaterialRenderProxy() override = default;
 		void RequestUniformExpressions() const;

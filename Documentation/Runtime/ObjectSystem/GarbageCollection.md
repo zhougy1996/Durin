@@ -197,6 +197,12 @@ The mark phase starts from root-set and permanent objects, then follows only the
 - the current object's `Child -> Outer` reference
 - the ready `DClass -> class default` native ownership edge
 
+When marking clears an eliminable garbage reference, the collector records
+the object being traversed once. After traversal and before sweep,
+`OnObjectReferencesEliminated()` broadcasts the nonempty batch so consumers
+can correct derived state. The span is valid only during the callback.
+Protected references that retain garbage do not trigger this event.
+
 The base `DObject::AddReferencedObjects(...)` implementation executes the object's precompiled GC reference schema through `ForEachObjectReference(...)`. A derived type may override it, call the base implementation, and pass additional native object references to `FReferenceCollector`.
 
 `ConstructDClass(...)` and `ConstructDStruct(...)` assemble immutable typed reference schemas after attaching all generated properties. Schemas contain only strong-reference operations: wrapped object pointers, reference-bearing arrays and maps, and nested structs whose own schemas contain references. Raw reflected `DObject*` properties and all non-reference properties emit no operation. Struct schemas are relative to a struct value and are reused from object fields and container elements; class schemas reuse the superclass operations before appending directly declared properties. If generated registration exposed provisional superclass metadata before its properties were finalized, superclass finalization rebuilds already assembled descendant schemas so the flattened inherited operations remain complete.

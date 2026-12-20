@@ -4,7 +4,7 @@ Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardo
 
 Modules: RenderCore, Engine, Renderer, MonaImGui
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md). This owner
@@ -67,8 +67,10 @@ asset diagnostics are defined by [Texture System](../../Assets/Families/TextureS
 Texture release transfers the concrete resource into a render command.
 It clears the asset's render-thread pointer, releases the resource and
 deletes it on that thread. Final release also releases the embedded
-texture reference and places a render command fence. GC keeps the texture
-asset alive through that fence. A GPU idle wait is unnecessary.
+texture reference and places a render command fence. During GC the first
+readiness poll orders that fence after all material owner releases in the
+batch. Even a texture without a GPU allocation survives through the fence.
+A GPU idle wait is unnecessary.
 
 Saved package reload builds each candidate texture against its own unpublished
 `FTextureReference`. The coordinator completes selected compilation and CPU cache

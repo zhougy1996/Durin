@@ -6,6 +6,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "CoreGlobals.h"
@@ -161,7 +162,11 @@ namespace Durin
 			auto AddReferencedObject(DObject*& Object) -> void override
 			{
 				if (!Object) return;
-				if (bAllowElimination && Object->IsGarbage()) Object = nullptr;
+				if (bAllowElimination && Object->IsGarbage())
+				{
+					Object = nullptr;
+					bEliminated = true;
+				}
 				else Pending.push_back(Object);
 			}
 
@@ -173,6 +178,7 @@ namespace Durin
 			auto Drain() -> uint64
 			{
 				uint64 MarkedCount = 0;
+				std::vector<DObject*> ChangedOwners;
 				while (!Pending.empty())
 				{
 					DObject* Object = Pending.back();
@@ -185,13 +191,17 @@ namespace Durin
 					// Outer is a one-way lifetime reference: a reachable child keeps its
 					// hierarchy alive, but the hierarchy never owns or keeps children alive.
 					Enqueue(Object->GetOuter());
+					bEliminated = false;
 					Object->AddReferencedObjects(*this);
+					if (bEliminated) ChangedOwners.push_back(Object);
 				}
+				if (!ChangedOwners.empty()) OnObjectReferencesEliminated().Broadcast(ChangedOwners);
 				return MarkedCount;
 			}
 
 		private:
 			bool bAllowElimination = true;
+			bool bEliminated = false;
 			std::vector<DObject*> Pending;
 		};
 	}
@@ -401,6 +411,12 @@ namespace Durin
 			const DPackage* Package = Struct->GetPackage();
 			return Package && Package->GetPackagePath() == ModulePackagePath;
 		});
+	}
+
+	auto OnObjectReferencesEliminated() -> TMulticastDelegate<void(std::span<DObject* const>)>&
+	{
+		static TMulticastDelegate<void(std::span<DObject* const>)> Event;
+		return Event;
 	}
 
 	auto ForEachObjectReference(DObject* Object, FReferenceCollector& Collector) -> void

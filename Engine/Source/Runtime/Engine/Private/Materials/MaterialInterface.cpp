@@ -27,6 +27,7 @@
 #include "Modules/ModuleManager.h"
 #include "CoreGlobals.h"
 #include "DObject/DObjectArray.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
@@ -369,6 +370,41 @@ namespace Durin
 			? FMaterialRenderProxyRef{}
 			: MakeRefCount<FMaterialRenderProxy>())
 	{
+		// Install once even in tools that construct materials without starting the Engine module.
+		struct FReferenceEliminationListener
+		{
+			FDelegateHandle Handle = OnObjectReferencesEliminated().AddStatic(&DMaterialInterface::RefreshEliminatedReferences);
+			~FReferenceEliminationListener() { OnObjectReferencesEliminated().Remove(Handle); }
+		};
+		static FReferenceEliminationListener Listener;
+	}
+
+	void DMaterialInterface::RefreshEliminatedReferences(std::span<DObject* const> Owners)
+	{
+		// Public discovery excludes private graphs and garbage retained by undo.
+		const auto& Children = Private::GetMaterialDependencyIndex().Children;
+		std::vector<FObjectKey> Pending;
+		for (auto* Object : Owners)
+			if (auto* Material = Cast<DMaterialInterface>(Object)) Pending.emplace_back(Material);
+		std::unordered_set<FObjectKey> Visited;
+		while (!Pending.empty())
+		{
+			const auto Key = Pending.back();
+			Pending.pop_back();
+			if (!Visited.insert(Key).second) continue;
+			if (const auto It = Children.find(Key); It != Children.end()) Pending.append_range(It->second);
+			auto* Owner = Cast<DMaterialInterface>(GDObjectArray.Resolve(Key));
+			if (!Owner || !Owner->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
+				|| !Owner->bAcceptingMaterialProxyPublications) continue;
+
+			auto Refresh = [Owner](FMaterialRenderProxy& Proxy, const FMaterialCompilationConfiguration& Config) {
+				const auto Resource = Owner->FindMaterialResource(Config);
+				Proxy.UpdateUniformExpressions_GameThread(*Owner, Resource ? Resource->ShaderMap.get() : nullptr, {});
+			};
+			if (Owner->MaterialRenderProxy) Refresh(*Owner->MaterialRenderProxy, GetRenderingConfiguration());
+			for (const auto& [Config, Entry] : Owner->ConfiguredRenderProxies)
+				if (Entry.Proxy) Refresh(*Entry.Proxy, Config);
+		}
 	}
 
 	DMaterialInterface::~DMaterialInterface() = default;
@@ -684,11 +720,12 @@ namespace Durin
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
 		bAcceptingMaterialProxyPublications = false;
-		ReleaseCompilationResources();
+		FMaterialRenderProxy::ReleaseOwner_GameThread(std::move(MaterialRenderProxy));
 		for (auto& [Key, Entry] : ConfiguredRenderProxies)
-			ReleaseMaterialRenderProxy_GameThread(std::move(Entry.Proxy));
+			FMaterialRenderProxy::ReleaseOwner_GameThread(std::move(Entry.Proxy));
 		ConfiguredRenderProxies.clear();
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
+		ReleaseCompilationResources();
 		FObjectCacheContext Context;
 		std::vector<FWeakObjectPtr> Notifications;
 		// A live child must retire a broken chain even if no compile is pending.
@@ -713,8 +750,6 @@ namespace Durin
 		for (const auto& Weak : Notifications)
 			if (auto* Owner = Cast<DMaterialInterface>(Weak.Get())) Owner->ParameterChanges.Broadcast();
 		Private::RemoveMaterialDependency(*this);
-		ReleaseMaterialRenderProxy_GameThread(
-			std::move(MaterialRenderProxy));
 		Super::BeginDestroy();
 	}
 

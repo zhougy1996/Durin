@@ -9,7 +9,6 @@
 #include "RenderingThread.h"
 #include "RDG/RDG.h"
 #include "Rendering/SceneInterface.h"
-#include "Texture/Texture2D.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -18,6 +17,12 @@ namespace Durin
 	{
 		// Configured proxies already separate feature levels. Only the render thread mutates this set.
 		std::unordered_set<FMaterialRenderProxy*> DeferredUniformExpressions;
+	}
+
+	void FMaterialRenderProxy::CancelCacheUniformExpressions()
+	{
+		DeferredUniformExpressions.erase(this);
+		bUniformsRequested = false;
 	}
 
 	void FMaterialRenderProxy::RequestUniformExpressions() const
@@ -39,37 +44,13 @@ namespace Durin
 		for (auto* Proxy : std::exchange(DeferredUniformExpressions, {}))
 		{
 			if (!Proxy->bUniformsRequested || !Proxy->GetShaderMap_RenderThread()) continue;
-			if (!Proxy->IsInitialized()) Proxy->InitResource(Commands);
 			const auto* Material = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
 			if (!Material || !Material->IsRenderingThreadShaderMapComplete()) continue;
 			if (!Proxy->EvaluateUniformExpressions_RenderThread()) continue;
+			if (!Proxy->IsInitialized()) Proxy->InitResource(Commands);
 			auto& Cache = Proxy->UniformExpressionCache;
 			if (!Cache.IsUpToDate(Material->GetRenderingThreadShaderMap().get())) Publish(*Material, Cache);
 		}
-	}
-
-	void FMaterialRenderProxy::ReleaseTexture_RenderThread(const DTexture* Texture)
-	{
-		CheckRenderingThread();
-		// Parameter publication registers even proxies that have never drawn.
-		// RHI shutdown moves released resources back to the deferred queue.
-		auto Clear = [Texture](FMaterialRenderProxy& Proxy) {
-			for (const auto& Field : Proxy.ParameterValues.GetFields())
-			{
-				if (Field.Value.GetType() != EMaterialParameterType::Texture
-					|| Field.Value.GetTexture().Texture.Get() != Texture) continue;
-				auto Value = Field.Value;
-				Value.GetTexture().Texture.Reset();
-				Proxy.ParameterValues.SetParameter(Field.FieldIndex, Value);
-				Proxy.InvalidateUniformExpressionCache_RenderThread();
-				Proxy.InvalidateOcclusionHistory_RenderThread();
-			}
-		};
-		VisitInitializedRenderResources([&](FRenderResource& Resource) {
-			if (auto* Proxy = dynamic_cast<FMaterialRenderProxy*>(&Resource)) Clear(*Proxy);
-		});
-		for (auto* Proxy : DeferredUniformExpressions)
-			if (!Proxy->IsInitialized()) Clear(*Proxy);
 	}
 
 	auto FMaterialRenderProxy::ReleaseRHIForAllResources() -> void
@@ -174,8 +155,7 @@ namespace Durin
 	}
 	auto FMaterialRenderProxy::ReleaseRHI() -> void
 	{
-		DeferredUniformExpressions.erase(this);
-		bUniformsRequested = false;
+		CancelCacheUniformExpressions();
 		FRDGBuilder::WaitForAsyncExecuteTask();
 		InvalidateOcclusionHistory_RenderThread();
 		FMaterialRenderProxy* Material = this;
@@ -209,8 +189,7 @@ namespace Durin
 
 	void FMaterialRenderProxy::Retire_RenderThread()
 	{
-		DeferredUniformExpressions.erase(this);
-		bUniformsRequested = false;
+		CancelCacheUniformExpressions();
 		DeleteRenderResource(this);
 	}
 
@@ -243,6 +222,7 @@ namespace Durin
 			std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderProxy*>> Scenes;
 			for (const auto& [Proxy, Material, Parameters] : Items)
 			{
+				if (Proxy->bOwnerReleased) continue;
 				if (SkipDrawLists) { require(Proxy->SceneReferences.empty()); continue; }
 				for (const auto& [Scene, References] : Proxy->SceneReferences)
 					Scenes[Scene].push_back(Proxy.GetReference());
@@ -252,6 +232,7 @@ namespace Durin
 				Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Compiling);
 			for (auto& [Proxy, Material, Parameters] : Items)
 			{
+				if (Proxy->bOwnerReleased) continue;
 				Proxy->RecordUpdate_RenderThread();
 				TGuardValue Guard(Proxy->bDrawListsAlreadyUpdated, true);
 				Proxy->SetMaterial_RenderThread(std::move(Material));
@@ -357,6 +338,12 @@ namespace Durin
 	auto FMaterialRenderProxy::InitParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
+		if (!IsRenderingThreadRunning())
+		{
+			// After shutdown there is no consumer. Keep inputs current for a later restart.
+			if (!bOwnerReleased) ParameterValues = std::move(Parameters);
+			return;
+		}
 		const auto Bytes = Parameters.GetPayloadBytes();
 		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable { Proxy.InitParameters_RenderThread(std::move(Parameters)); }, Bytes);
 	}
@@ -370,7 +357,6 @@ namespace Durin
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		// Retire the previous texture bindings even if this proxy is never drawn again.
 		InvalidateUniformExpressionCache_RenderThread(false);
-		if (!IsInitialized() && Parameters.GetParameterCount()) InitResource(FRHICommandListImmediate::Get());
 		ParameterValues = std::move(Parameters);
 		InvalidateOcclusionHistory_RenderThread();
 		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
@@ -400,7 +386,6 @@ namespace Durin
 		const bool bCheckDepth = !bPreserveOcclusion && !SceneReferences.empty() && Map && !Map->MaterialModifiesMeshPosition() && !MaterialResource->IsCompiling_RenderThread();
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		InvalidateUniformExpressionCache_RenderThread(false);
-		if (!IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 		ParameterValues.SetParameter(FieldIndex, Value);
 		if (!bPreserveOcclusion) InvalidateOcclusionHistory_RenderThread();
 		if (bCheckDepth && HasStableOpaqueDepth_RenderThread() != bHadStableDepth) InvalidateStaticDrawLists_RenderThread();
@@ -408,7 +393,7 @@ namespace Durin
 	}
 
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_GameThread(bool RecreateUniformBuffer) -> void
-	{ QueueMaterialUpdate(*this, [RecreateUniformBuffer](auto& Proxy) { Proxy.RecordUpdate_RenderThread(); Proxy.InvalidateUniformExpressionCache_RenderThread(RecreateUniformBuffer); }); }
+	{ QueueMaterialUpdate(*this, [RecreateUniformBuffer](auto& Proxy) { if (Proxy.bOwnerReleased) return; Proxy.RecordUpdate_RenderThread(); Proxy.InvalidateUniformExpressionCache_RenderThread(RecreateUniformBuffer); }); }
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_RenderThread(bool RecreateUniformBuffer) -> void
 	{
 		CheckRenderingThread();
@@ -533,6 +518,10 @@ namespace Durin
 			RecordMaterialFallbackReason(EMaterialFallbackReason::MaterialDataInvalid);
 			GMaterialRenderProxyCounters.RepresentationValidationFailureCount.fetch_add(1);
 		}
+		// CPU-only evaluation (e.g. mesh classification) needs no device teardown.
+		if (Built && !IsInitialized() && std::ranges::any_of(UniformExpressionCache.Representation.GetResources(),
+			[](const auto& Binding) { return Binding.Reference || Binding.Sampler; }))
+			const_cast<FMaterialRenderProxy*>(this)->InitResource(FRHICommandListImmediate::Get());
 		return Built;
 	}
 
@@ -550,21 +539,21 @@ namespace Durin
 		return ResolutionCount;
 	}
 
-	auto ReleaseMaterialRenderProxy_GameThread(
-		FMaterialRenderProxyRef Proxy
-	) -> void
+	void FMaterialRenderProxy::ReleaseOwner_GameThread(FMaterialRenderProxyRef Proxy)
 	{
 		if (!Proxy) return;
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!IsRenderingThreadRunning()) return;
+		if (!IsRenderingThreadRunning()) return Proxy->ReleaseOwner();
 		EnqueueRenderCommandDeferred("ReleaseMaterialRenderProxy",
-			[Proxy = std::move(Proxy)](FRHICommandListImmediate&) mutable {
-				Proxy->bOwnerReleased = true;
-				DeferredUniformExpressions.erase(Proxy.GetReference());
-				Proxy->bUniformsRequested = false;
-				Proxy->ParameterValues = {};
-				if (Proxy->IsInitialized()) Proxy->ReleaseResource();
-				Proxy = {};
-			});
+			[Proxy = std::move(Proxy)](FRHICommandListImmediate&) { Proxy->ReleaseOwner(); });
+	}
+
+	void FMaterialRenderProxy::ReleaseOwner()
+	{
+		if (bOwnerReleased) return;
+		bOwnerReleased = true;
+		ParameterValues = {};
+		if (IsInitialized()) ReleaseResource();
+		else CancelCacheUniformExpressions();
 	}
 }

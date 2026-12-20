@@ -468,6 +468,7 @@ namespace Durin
 		mutable std::map<FMaterialCompilationConfiguration, FConfiguredRenderProxy> ConfiguredRenderProxies;
 		auto HasReferencedRenderProxy(const FMaterialCompilationConfiguration& Key) const -> bool;
 		mutable FMaterialRenderProxyRef MaterialRenderProxy;
+		static void RefreshEliminatedReferences(std::span<DObject* const> Owners);
 		mutable bool bMaterialProxyPublicationDirty = true;
 		bool bAcceptingMaterialProxyPublications = true;
 
