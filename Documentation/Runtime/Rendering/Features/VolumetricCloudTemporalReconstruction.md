@@ -125,11 +125,12 @@ route, composite, temporal-pipeline, and per-view history resources.
 
 ## Qualification
 
-`VolumetricCloudVulkanTests` covers target creation failure/retry, compute and
-fragment fallback, fitted composition, the opaque-depth edge fixture, temporal
-candidate creation failure followed by recovery, policy rejection, publication surviving outer cleanup, unfinished-candidate
-preservation, device invalidation, and release. The spatial qualification matrix
-adds odd fitted extents and reversed-Z depth reconstruction.
+`VolumetricCloudVulkanTests` runs the production spatial, temporal and
+composite passes on a fitted view. It checks transmission from below, inside
+and above the layer, history reuse and release on a
+switch to `Reference`, composite values, debug channels and a synthetic
+opaque-depth edge. The spatial qualification matrix adds odd fitted extents
+and compute/fragment parity.
 
 The 4K image matrix uses six static/translation/rotation/cut frames against
 `Reference`. Production-tier mean RGB errors are bounded by 0.08/0.06/0.04;

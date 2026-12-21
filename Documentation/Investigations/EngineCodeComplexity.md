@@ -12,6 +12,17 @@ removed the incremental slot setter that retired commands before rejecting
 a binding. [World collection publication](../Runtime/Rendering/Materials/MaterialSystem.md#world-scoped-parameter-collections)
 packs each dirty collection once at render submission.
 
+Cloud Vulkan and [qualification tests](../../Engine/Tests/Native/EngineTests/Private/VolumetricCloudQualificationTests.cpp)
+now use the [production RDG passes](../../Engine/Source/Runtime/Renderer/Private/Renderers/VolumetricCloudRendering.cpp).
+The complete route executes one graph per frame. Tests extract the outputs
+they inspect and read production telemetry. This removes four standalone
+execution paths, caller-owned target wrappers and a copy counter that
+always returned zero. The separate CPU integrator and slab solver only
+exercised their own tests. [Vulkan coverage](../../Engine/Tests/Native/EngineTests/Private/VolumetricCloudVulkanTests.cpp)
+now checks the rendered transmission for cameras below, inside and above
+the layer. See [qualification](../Runtime/Rendering/Features/VolumetricCloudLightingAndShadows.md#qualification)
+for timing and memory coverage.
+
 The asset tool removed `stage-info` in `c457aa9b8`. The two import dialogs
 share material editing and submission through `SceneImportDialogState`
 in `46001df83`. The [ISM migration](../Plans/Archive/2026-12/InstanceDataPipeline.md)
@@ -22,7 +33,7 @@ longer describes component publication.
 This is a static survey using the [code quality principles](../Development/Standards/CodeQuality.md).
 The inventory covers tracked engine files at `5a622ad1e`. Only selected candidates received
 call-site review. Counts describe search coverage, not defect rates or time
-spent at runtime. No build, benchmark, or interactive reproduction was run.
+spent at runtime. The original survey did not include runtime measurements.
 
 | Area under Engine | Files | Physical lines |
 | --- | ---: | ---: |
@@ -82,6 +93,14 @@ No visual mismatch was established.
 inputs. Compare rays on both layer boundaries, either side of the threshold,
 and beyond the distance limit across shader variants. Keep each pass's
 resource bindings and history policy separate.
+
+### P2 — Cloud body and shadow duplicate the density model
+
+[Spatial](../../Engine/Shaders/Slang/VolumetricCloud.slang) and
+[shadow](../../Engine/Shaders/Slang/VolumetricCloudShadow.slang) separately
+compute height falloff, coverage and detail erosion. Share the density
+calculation while keeping the camera and orthographic ray intervals separate.
+Check visible density and receiver occlusion with the same weather inputs.
 
 ### P2 — Material rendering tests duplicate scene setup
 

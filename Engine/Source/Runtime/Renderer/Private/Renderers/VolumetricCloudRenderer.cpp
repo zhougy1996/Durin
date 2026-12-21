@@ -402,13 +402,6 @@ namespace Durin
 		return Options;
 	}
 
-	// Standalone qualification renders import their targets and return them shader-readable.
-	static auto ImportCloudTexture(FRDGBuilder& Graph, FRHITexture* Texture, std::string_view Name,
-		ERHIAccess Initial = ERHIAccess::GraphicsShaderRead) -> FRDGTextureRef
-	{
-		return Graph.RegisterExternalTexture(Texture, Name, Initial, ERHIAccess::GraphicsShaderRead);
-	}
-
 	static void DrawSpatial(FRHICommandListImmediate& Commands, const auto& Payload,
 		FVolumetricCloudSpatialRenderer::FViewportRect Viewport, const FFullscreenGeometryResources& Geometry, const auto& Bind)
 	{
@@ -417,39 +410,6 @@ namespace Durin
 				FCloudFragmentShader::FParameters Params;
 				Bind(Commands, Payload.FragmentShader, Params);
 			});
-	}
-
-	auto FVolumetricCloudRenderer::Render_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		const FTargets* FragmentTargets,
-		const FComputeTargets* ComputeTargets,
-		const FRenderInput& Input
-	) -> FRenderResult
-	{
-		auto NativeInput = Input;
-		const auto Quality = FSpatial::ResolveQualityPolicy(Input.QualityTier);
-		NativeInput.Parameters.PrimarySampleCount = Quality.PrimarySampleCount;
-		NativeInput.Parameters.LightSampleCount = Quality.LightSampleCount;
-		auto Route = PrepareRoute_RenderThread(CommandList, NativeInput,
-			FragmentTargets && FragmentTargets->Cloud, ComputeTargets && ComputeTargets->Cloud);
-		if (Input.bRequested && (!NativeInput.Textures.HasRequiredInputs() || !NativeInput.Textures.Weather))
-			Route = {ERoute::Disabled, ERouteReason::InvalidInputs};
-		const auto Draw = PrepareSpatialDraw(CommandList, NativeInput, Route);
-		if (!Draw.Uniform.Buffer) return {.Counters = Draw.Counters};
-		FRHITexture* Cloud = Route.Route == ERoute::Compute ? ComputeTargets->Cloud.GetReference() : FragmentTargets->Cloud.GetReference();
-		FRDGBuilder Graph;
-		const auto Read = [&](FRHITexture* Texture, std::string_view Name) -> FRDGTextureParameter {
-			return {ImportCloudTexture(Graph, Texture, Name), GetFullTextureSubresourceRange(*Texture)};
-		};
-		const FCloudDensityReads Density{
-			Read(NativeInput.Textures.BaseDensity, "Cloud.BaseDensity"), Read(NativeInput.Textures.DetailDensity, "Cloud.DetailDensity"),
-			Read(NativeInput.Textures.Weather, "Cloud.Weather")};
-		AddSpatialDrawPass(Graph, Draw, Density, Read(NativeInput.Textures.SceneDepth, "Cloud.SceneDepth"),
-			NativeInput.Textures.DensitySampler, ImportCloudTexture(Graph, Cloud, "Cloud.Spatial", ERHIAccess::Discard), nullptr);
-		RecordObservedSpatial(CommandList, Route.Route, [&] {
-			Graph.Execute(CommandList);
-		});
-		return {.Cloud = Cloud, .Counters = Draw.Counters};
 	}
 
 	auto FVolumetricCloudRenderer::PrepareSpatialDraw(FRHICommandListImmediate& CommandList, const FRenderInput& Input,
@@ -559,8 +519,7 @@ namespace Durin
 			++Cloud.VolumetricCloudDisabledViews;
 	}
 
-	auto FVolumetricCloudRenderer::AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
-		const FCloudDensityReads& DensityReads) -> FRDGTextureRef
+	auto FVolumetricCloudRenderer::AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FRDGTextureRef
 	{
 		if (Inputs.Cloud == nullptr)
 		{
@@ -572,6 +531,10 @@ namespace Durin
 		}
 		const auto Prepared = Inputs.Prepared.value_or(FPreparedCloudSpatial{});
 		auto Decision = Prepared.Decision;
+		const auto DensityReads = Inputs.Resolved
+			? DescribeCloudDensityReads(Inputs.Density, Inputs.Cloud->Textures.BaseDensity,
+				Inputs.Cloud->Textures.DetailDensity, Inputs.Resolved->Weather)
+			: FCloudDensityReads{};
 		if (Decision.Route != ERoute::Disabled &&
 			(!DensityReads.BaseDensity.Texture || !DensityReads.DetailDensity.Texture || !DensityReads.Weather.Texture ||
 			 !Inputs.Resolved || !Inputs.Resolved->DensitySampler || !Inputs.BaseScene.Depth ||
@@ -598,13 +561,13 @@ namespace Durin
 				: ERDGAllocationObservation::VolumetricCloudFragment)},
 			bCompute ? "Scene.VolumetricCloud.Compute" : "Scene.VolumetricCloud.Fragment");
 		AddSpatialDrawPass(Graph, Draw, DensityReads, {Inputs.BaseScene.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}},
-			Inputs.Resolved->DensitySampler, SpatialTexture, &Inputs.Telemetry);
+			Inputs.Resolved->DensitySampler, SpatialTexture, Inputs.Telemetry);
 		return SpatialTexture;
 	}
 
 	void FVolumetricCloudRenderer::AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw,
 		const FCloudDensityReads& DensityReads, const FRDGTextureParameter& Depth, FRHISampler* Sampler,
-		FRDGTextureRef SpatialTexture, FSceneRenderTelemetry* Telemetry)
+		FRDGTextureRef SpatialTexture, FSceneRenderTelemetry& Telemetry)
 	{
 		const bool bCompute = Draw.Counters.Route == ERoute::Compute;
 		auto Parameters = Graph.AllocParameters<
@@ -626,11 +589,10 @@ namespace Durin
 			SetShaderParameters(Cmd, Shader, *Params, ShaderParams);
 		};
 		auto WithTimingAndStats = [&](auto Record) {
-			return [Record = std::move(Record), Counters = Draw.Counters, Telemetry](FRHICommandListImmediate& Cmd) {
-				if (!Telemetry) { Record(Cmd); return; }
+			return [Record = std::move(Record), Counters = Draw.Counters, &Telemetry](FRHICommandListImmediate& Cmd) {
 				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::VolumetricCloud.Get());
 				RecordObservedSpatial(Cmd, Counters.Route, [&] { Record(Cmd); });
-				RecordSpatialCounters(*Telemetry, Counters);
+				RecordSpatialCounters(Telemetry, Counters);
 				Timing.Commit();
 			};
 		};
@@ -780,25 +742,15 @@ namespace Durin
 		FRDGTextureRef Spatial) -> FCloudTemporalGraphOutput
 	{
 		if (!Inputs.Prepared->bTemporalReady || !Inputs.ViewState) return {Spatial};
-
-		return AddTemporalReconstruction(Graph, Inputs.Commands, Spatial,
-			{.View = &Inputs.View, .TemporalContext = &Inputs.Temporal, .ViewState = Inputs.ViewState,
-			 .Parameters = Inputs.Cloud->Parameters, .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
-			 .CloudHistoryKey = Inputs.Cloud->HistoryKey}, &Inputs.Telemetry);
-	}
-
-	auto FVolumetricCloudRenderer::AddTemporalReconstruction(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FRDGTextureRef Spatial, const FTemporalReconstructionInput& Input,
-		FSceneRenderTelemetry* Telemetry) -> FCloudTemporalGraphOutput
-	{
-		const auto Policy = FSpatial::ResolveQualityPolicy(Input.QualityTier);
-		const auto PolicyKey = FSpatial::CalculatePolicyKey(Input.QualityTier);
-		auto& History = Input.ViewState->GetVolumetricCloudHistory();
-		const auto PublishHistory = [&History, PolicyKey, CloudKey = Input.CloudHistoryKey, Telemetry](
+		auto& Commands = Inputs.Commands;
+		const auto Tier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality);
+		const auto Policy = FSpatial::ResolveQualityPolicy(Tier);
+		const auto PolicyKey = FSpatial::CalculatePolicyKey(Tier);
+		auto& History = Inputs.ViewState->GetVolumetricCloudHistory();
+		const auto PublishHistory = [&History, PolicyKey, CloudKey = Inputs.Cloud->HistoryKey, &Telemetry = Inputs.Telemetry](
 			FRHITexture* Candidate, bool bAccepted) {
 			History.Publish(Candidate, PolicyKey, CloudKey);
-			if (!Telemetry) return;
-			auto& Stats = Telemetry->View.VolumetricCloud;
+			auto& Stats = Telemetry.View.VolumetricCloud;
 			Stats.VolumetricCloudHistoryBytes = History.GetRetainedBytes();
 			++Stats.VolumetricCloudTemporalDraws;
 			if (bAccepted) ++Stats.VolumetricCloudHistoryAccepted;
@@ -817,8 +769,8 @@ namespace Durin
 		}
 
 		const FSpatial::FExtent Extent{static_cast<uint32>(Spatial->Desc.Extent.x), static_cast<uint32>(Spatial->Desc.Extent.y)};
-		const bool bAccepted = Input.TemporalContext->bHistoryValid && History.CanReproject(PolicyKey, Input.CloudHistoryKey, Extent.Width, Extent.Height);
-		const auto Draw = PrepareTemporalDraw(Commands, *Input.View, *Input.TemporalContext, Input.Parameters,
+		const bool bAccepted = Inputs.Temporal.bHistoryValid && History.CanReproject(PolicyKey, Inputs.Cloud->HistoryKey, Extent.Width, Extent.Height);
+		const auto Draw = PrepareTemporalDraw(Commands, Inputs.View, Inputs.Temporal, Inputs.Cloud->Parameters,
 			Extent, Policy.HistoryWeight, bAccepted);
 		if (!Draw.Uniform.Buffer) return {Spatial};
 		const auto Target = PrepareHistoryCandidate(History.SpareTexture, Extent.Width, Extent.Height);
@@ -836,7 +788,7 @@ namespace Durin
 		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
 		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
 			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
-			 OutputRect, Draw, PublishHistory, bAccepted, TimingSink = Telemetry ? RendererSamples::VolumetricCloud.Get() : nullptr](FRHICommandListImmediate& Commands) {
+			 OutputRect, Draw, PublishHistory, bAccepted, TimingSink = RendererSamples::VolumetricCloud.Get()](FRHICommandListImmediate& Commands) {
 				auto* Output = Params->RenderTargets[0].Texture->GetRHI();
 				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);
 				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Payload.PipelineInitializer, [&] {
@@ -847,33 +799,6 @@ namespace Durin
 			}, CloudRasterOptions());
 		Graph.MarkPassRoot(Pass, "cloud-view-history");
 		return {Candidate, bAccepted ? ECloudHistoryStatus::Accepted : ECloudHistoryStatus::Rejected};
-	}
-
-	auto FVolumetricCloudRenderer::ReconstructTemporal_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		const FTemporalReconstructionInput& Input
-	)
-		-> FTemporalReconstructionResult
-	{
-		check(IsInRenderingThread());
-		check(!CommandList.IsInsideRenderPass());
-		FTemporalReconstructionResult Result{.Cloud = Input.CurrentCloud};
-		if (!Input.CurrentCloud || Input.View == nullptr
-			|| Input.TemporalContext == nullptr || Input.ViewState == nullptr)
-		{
-			return Result;
-		}
-		FRDGBuilder Graph;
-		const auto Current = ImportCloudTexture(Graph, Input.CurrentCloud, "Cloud.Current");
-		const auto Output = AddTemporalReconstruction(Graph, CommandList, Current, Input, nullptr);
-		if (Output.Status == ECloudHistoryStatus::Unavailable) return Result;
-		Graph.Execute(CommandList);
-		auto& History = Input.ViewState->GetVolumetricCloudHistory();
-		if (Output.Cloud != Current) Result.Cloud = History.CommittedTexture;
-		Result.bHistoryAccepted = Output.Status == ECloudHistoryStatus::Accepted;
-		Result.bCandidatePublished = true;
-		Result.HistoryBytes = History.GetRetainedBytes();
-		return Result;
 	}
 
 	static void AddCloudCompositeDraw(FRDGBuilder& Graph, const auto& Draw, const FFullscreenGeometryResources& Geometry,
@@ -929,25 +854,6 @@ namespace Durin
 		return Output;
 	}
 
-	auto FVolumetricCloudRenderer::Composite_RenderThread(FRHICommandListImmediate& Commands, const FTargets& Targets,
-		FRHITexture* SceneColor, FRHITexture* Cloud, FRHITexture* SceneDepth, FRHITexture* ShadowVisibility,
-		bool bHistoryAvailable, bool bHistoryAccepted, const FSceneView& View) -> FRHITexture*
-	{
-		if (!Targets.Cloud || !SceneColor || !Cloud || !SceneDepth) return nullptr;
-		const auto Uniform = PrepareCompositeUniform(Commands, FIntPoint(SceneColor->GetSizeX(), SceneColor->GetSizeY()),
-			FIntPoint(Cloud->GetSizeX(), Cloud->GetSizeY()),
-			ShadowVisibility != nullptr, !bHistoryAvailable ? ECloudHistoryStatus::Unavailable : bHistoryAccepted ? ECloudHistoryStatus::Accepted : ECloudHistoryStatus::Rejected, View);
-		if (!Uniform.Buffer) return nullptr;
-		FRDGBuilder Graph;
-		AddCloudCompositeDraw(Graph, *State->CompositeResources, FullscreenGeometry,
-			ImportCloudTexture(Graph, Targets.Cloud, "Cloud.Composite", ERHIAccess::Discard),
-			ImportCloudTexture(Graph, SceneColor, "Cloud.SceneColor"), ImportCloudTexture(Graph, Cloud, "Cloud.Spatial"),
-			ImportCloudTexture(Graph, SceneDepth, "Cloud.SceneDepth"),
-			ShadowVisibility ? ImportCloudTexture(Graph, ShadowVisibility, "Cloud.ShadowVisibility") : nullptr,
-			Uniform, [] {}, nullptr);
-		Graph.Execute(Commands);
-		return Targets.Cloud;
-	}
 
 	auto FVolumetricCloudRenderer::PrepareCompositeUniform(FRHICommandListImmediate& CommandList,
 		FIntPoint SceneExtent, FIntPoint CloudExtent, bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View)

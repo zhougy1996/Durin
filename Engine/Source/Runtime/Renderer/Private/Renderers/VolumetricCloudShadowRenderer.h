@@ -35,19 +35,9 @@ namespace Durin
 			FragmentUnavailable,
 			Count
 		};
-		struct FTargets { FTextureRHIRef Visibility; };
-		struct FComputeTargets
-		{
-			FTextureRHIRef Visibility;
-			FTextureViewRHIRef SampledView;
-			FTextureViewRHIRef StorageView;
-		};
 		struct FRenderInput
 		{
 			bool bRequested = false;
-			FRHITexture* BaseDensity = nullptr;
-			FRHITexture* DetailDensity = nullptr;
-			FRHITexture* Weather = nullptr;
 			FRHISampler* DensitySampler = nullptr;
 			FVolumetricCloudSpatialRenderer::FParameters Parameters;
 			const FSceneView* View = nullptr;
@@ -55,14 +45,6 @@ namespace Durin
 				FVolumetricCloudSpatialRenderer::DefaultQualityTier;
 			uint32 Width = 0;
 			uint32 Height = 0;
-		};
-		struct FRenderResult
-		{
-			FRHITexture* Visibility = nullptr;
-			ERoute Route = ERoute::FactorOne;
-			ERouteReason Reason = ERouteReason::DisabledOrUnneeded;
-			uint32 SampleCount = 0;
-			uint64 TargetBytes = 0;
 		};
 		struct FRouteDecision
 		{
@@ -124,14 +106,10 @@ namespace Durin
 			bool bFragmentTargetExpected,
 			bool bComputeTargetExpected,
 			std::vector<FPSOPrecacheData>* Initializers = nullptr) -> FRouteDecision;
-		auto Render_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets* FragmentTargets,
-			const FComputeTargets* ComputeTargets,
-			const FRenderInput& Input) -> FRenderResult;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
-		friend auto AddVolumetricCloudShadowPasses(FRDGBuilder&, FRHICommandListImmediate&, const FCloudShadowFeatureInputs&)
+		friend RENDERER_API auto AddVolumetricCloudShadowPasses(FRDGBuilder&, FRHICommandListImmediate&, const FCloudShadowFeatureInputs&)
 			-> FCloudShadowGraphOutput;
 		struct FPassInputs;
 		auto AddShadowPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPassInputs& Inputs)

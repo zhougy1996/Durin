@@ -35,38 +35,15 @@ namespace Durin
 		using ERoute = FSpatial::ERoute;
 		using ERouteReason = FSpatial::ERouteReason;
 		using FParameters = FSpatial::FParameters;
-		struct FTextureBindings
-		{
-			FRHITexture* BaseDensity = nullptr;
-			FRHITexture* DetailDensity = nullptr;
-			FRHITexture* Weather = nullptr;
-			FRHITexture* SceneDepth = nullptr;
-			FRHISampler* DensitySampler = nullptr;
-
-			auto HasRequiredInputs() const -> bool { return BaseDensity && DetailDensity && SceneDepth && DensitySampler; }
-		};
 		using FExecutionCounters = FSpatial::FExecutionCounters;
 		using EQualityTier = FSpatial::EQualityTier;
 
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
 		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
-		struct FTargets
-		{
-			FTextureRHIRef Cloud;
-		};
-
-		struct FComputeTargets
-		{
-			FTextureRHIRef Cloud;
-			FTextureViewRHIRef SampledView;
-			FTextureViewRHIRef StorageView;
-		};
-
 		struct FRenderInput
 		{
 			bool bRequested = false;
-			FTextureBindings Textures;
 			FParameters Parameters;
 			const FSceneView* View = nullptr;
 			EQualityTier QualityTier = FSpatial::DefaultQualityTier;
@@ -77,32 +54,7 @@ namespace Durin
 			uint32 OutputHeight = 0;
 		};
 
-		struct FRenderResult
-		{
-			FRHITexture* Cloud = nullptr;
-			FExecutionCounters Counters;
-		};
-
 		static auto PrepareHistoryCandidate(const FTextureRHIRef& Spare, uint32 Width, uint32 Height) -> FTextureRHIRef;
-
-		struct FTemporalReconstructionInput
-		{
-			FRHITexture* CurrentCloud = nullptr;
-			const FSceneView* View = nullptr;
-			const FSceneViewTemporalContext* TemporalContext = nullptr;
-			FSceneViewState* ViewState = nullptr;
-			FParameters Parameters;
-			EQualityTier QualityTier = FSpatial::DefaultQualityTier;
-			uint64 CloudHistoryKey = 0;
-		};
-
-		struct FTemporalReconstructionResult
-		{
-			FRHITexture* Cloud = nullptr;
-			uint64 HistoryBytes = 0;
-			bool bHistoryAccepted = false;
-			bool bCandidatePublished = false;
-		};
 
 		explicit FVolumetricCloudRenderer(FFullscreenGeometryResources& InFullscreenGeometry);
 		~FVolumetricCloudRenderer();
@@ -127,35 +79,12 @@ namespace Durin
 			bool bFragmentTargetExpected,
 			bool bComputeTargetExpected,
 			std::vector<FPSOPrecacheData>* Initializers = nullptr) -> FSpatial::FRouteDecision;
-		auto Render_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets* FragmentTargets,
-			const FComputeTargets* ComputeTargets,
-			const FRenderInput& Input) -> FRenderResult;
-		auto AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs, const FCloudDensityReads& DensityReads)
+		auto AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs)
 			-> FRDGTextureRef;
 		auto AddTemporalPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs, FRDGTextureRef Spatial)
 			-> FCloudTemporalGraphOutput;
-		auto ReconstructTemporal_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			const FTemporalReconstructionInput& Input
-		)
-			-> FTemporalReconstructionResult;
 		auto AddCompositePass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs, const FCloudTemporalGraphOutput& Temporal)
 			-> FSceneColorGraphOutput;
-		auto Composite_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets& CompositeTargets, FRHITexture* SceneColor,
-			FRHITexture* Cloud, FRHITexture* SceneDepth,
-			FRHITexture* ShadowVisibility, bool bHistoryAvailable,
-			bool bHistoryAccepted, const FSceneView& View)
-			-> FRHITexture*;
-		auto Composite_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets& CompositeTargets, FRHITexture* SceneColor,
-			FRHITexture* Cloud, FRHITexture* SceneDepth,
-			const FSceneView& View) -> FRHITexture*
-		{
-			return Composite_RenderThread(CommandList, CompositeTargets, SceneColor,
-				Cloud, SceneDepth, nullptr, false, false, View);
-		}
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
@@ -178,9 +107,7 @@ namespace Durin
 		auto PrepareSpatialDraw(FRHICommandListImmediate& Commands, const FRenderInput& Input,
 			FSpatial::FRouteDecision Route) -> FPreparedSpatialDraw;
 		void AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw, const FCloudDensityReads& Density,
-			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneRenderTelemetry* Telemetry);
-		auto AddTemporalReconstruction(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FRDGTextureRef Spatial,
-			const FTemporalReconstructionInput& Input, FSceneRenderTelemetry* Telemetry) -> FCloudTemporalGraphOutput;
+			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneRenderTelemetry& Telemetry);
 		auto PrepareCompositeUniform(FRHICommandListImmediate& Commands, FIntPoint SceneExtent, FIntPoint CloudExtent,
 			bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View) -> FRHIUniformBufferRange;
 		auto EnsureComputeResources_RenderThread() -> bool;

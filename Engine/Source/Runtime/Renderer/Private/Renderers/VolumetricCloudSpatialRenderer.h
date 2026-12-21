@@ -8,7 +8,6 @@
 
 namespace Durin
 {
-	// Owns the frozen P1 spatial contracts before GPU resource integration.
 	class FVolumetricCloudSpatialRenderer final
 	{
 	public:
@@ -123,55 +122,6 @@ namespace Durin
 			ERouteReason Reason = ERouteReason::DisabledOrUnneeded;
 		};
 
-		struct FSlabRay
-		{
-			FVector3 Origin{0.0};
-			FVector3 Direction{0.0};
-			double MinimumZ = 1'500.0;
-			double MaximumZ = 3'500.0;
-			double MaximumDistance = 100'000.0;
-		};
-
-		struct FSlabInterval
-		{
-			double NearDistance = 0.0;
-			double FarDistance = 0.0;
-			bool bIntersects = false;
-		};
-
-		struct FReferenceSamplers
-		{
-			std::function<float(const FVector3f&)> BaseDensity;
-			std::function<float(const FVector3f&)> DetailDensity;
-			std::function<float(const FVector2f&)> Weather;
-
-			[[nodiscard]] auto HasRequiredInputs() const -> bool
-			{
-				return static_cast<bool>(BaseDensity)
-					   && static_cast<bool>(DetailDensity);
-			}
-		};
-
-		struct FReferenceInput
-		{
-			FSlabRay Ray;
-			bool bInsideFittedViewport = true;
-			// Opaque depth is reconstructed before the CPU reference, so the
-			// distance is independent of forward/reversed device-depth encoding.
-			double OpaqueDistance = std::numeric_limits<double>::infinity();
-			FParameters Parameters;
-			FReferenceSamplers Samplers;
-		};
-
-		struct FReferenceResult
-		{
-			FVector3f Radiance{0.0f};
-			float Transmittance = 1.0f;
-			uint32 PrimarySamples = 0;
-			uint32 LightSamples = 0;
-			bool bIntegrated = false;
-		};
-
 		struct FExecutionCounters
 		{
 			ERoute Route = ERoute::Disabled;
@@ -183,7 +133,6 @@ namespace Durin
 			uint64 TargetBytes = 0;
 			uint32 Dispatches = 0;
 			uint32 Draws = 0;
-			uint32 Copies = 0;
 			uint32 TargetWidth = 0;
 			uint32 TargetHeight = 0;
 			uint32 OutputWidth = 0;
@@ -218,9 +167,6 @@ namespace Durin
 			uint64 SuccessfulSequence, const FQualityPolicy& Policy
 		) -> FVector2f;
 		static RENDERER_API auto SelectRoute(const FRouteInputs& Inputs) -> FRouteDecision;
-		static RENDERER_API auto IntersectHeightSlab(const FSlabRay& Ray) -> FSlabInterval;
-		static RENDERER_API auto IntegrateReference(const FReferenceInput& Input)
-			-> FReferenceResult;
 		static RENDERER_API auto MakeExecutionCounters(
 			const FRouteInputs& Inputs, const FRouteDecision& Decision, uint64 PrimarySamples, uint64 LightSamples
 		) -> FExecutionCounters;

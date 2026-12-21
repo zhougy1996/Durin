@@ -15,7 +15,7 @@ cloud parameter block. Ambient radiance is the same color multiplied by the
 light's ambient intensity. With no eligible light both colors are zero, the
 receiver-shadow route is identity, and cloud rendering remains otherwise valid.
 
-The CPU reference, compute shader, and fragment shader share the same bounded
+The compute and fragment shaders share the same bounded
 single-scattering equation. The fixed first-version phase is Henyey-Greenstein
 relative to isotropic with `g = 0.35`:
 
@@ -108,7 +108,11 @@ cut cameras, and executes explicit inline and threaded lanes. Production tiers
 render the cloud body at 1920x1080 and reconstruct temporally. The shadow
 map stays at 512x512. Image and history acceptance are defined by
 [Temporal Reconstruction](VolumetricCloudTemporalReconstruction.md#qualification).
-The timed complete route uses 12 warm-up and 48 measured frames per tier.
+Each timed frame executes the shadow, spatial, temporal and composite passes
+in one RDG graph. The complete-route query surrounds graph execution. Shadow
+timing uses a separate run. Each run uses 12 warm-up and 48 measured frames
+per tier. The budget counts allocator retention, the extracted full-resolution
+output and the view history. Extraction removes the output from the pool.
 
 | Tier | Complete median / p95 | Shadow median / p95 |
 | --- | ---: | ---: |

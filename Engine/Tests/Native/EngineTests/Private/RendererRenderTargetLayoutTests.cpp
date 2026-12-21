@@ -7,7 +7,6 @@
 #include "Renderers/GroundTruthAmbientOcclusion.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
-#include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 
 
@@ -252,35 +251,7 @@ namespace Durin
 		EXPECT_LT(FShadow::CalculateTargetBytes(Size, Size), FShadow::MaximumRetainedBytesPerRoute);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudHeightSlabCoversCameraRegimes)
-	{
-		using FRenderer = FVolumetricCloudSpatialRenderer;
-		auto Interval = FRenderer::IntersectHeightSlab({.Origin = FVector3(0.0, 0.0, 500.0), .Direction = FVector3(0.0, 0.0, 1.0)});
-		ASSERT_TRUE(Interval.bIntersects);
-		EXPECT_DOUBLE_EQ(Interval.NearDistance, 1'000.0);
-		EXPECT_DOUBLE_EQ(Interval.FarDistance, 3'000.0);
-
-		Interval = FRenderer::IntersectHeightSlab({.Origin = FVector3(0.0, 0.0, 2'000.0), .Direction = FVector3(1.0, 0.0, 0.0), .MaximumDistance = 8'000.0});
-		ASSERT_TRUE(Interval.bIntersects);
-		EXPECT_DOUBLE_EQ(Interval.NearDistance, 0.0);
-		EXPECT_DOUBLE_EQ(Interval.FarDistance, 8'000.0);
-
-		Interval = FRenderer::IntersectHeightSlab({.Origin = FVector3(0.0, 0.0, 4'500.0), .Direction = FVector3(0.0, 0.0, -2.0)});
-		ASSERT_TRUE(Interval.bIntersects);
-		EXPECT_DOUBLE_EQ(Interval.NearDistance, 500.0);
-		EXPECT_DOUBLE_EQ(Interval.FarDistance, 1'500.0);
-
-		Interval = FRenderer::IntersectHeightSlab({.Origin = FVector3(0.0, 0.0, 500.0), .Direction = FVector3(1.0, 0.0, 0.0)});
-		EXPECT_FALSE(Interval.bIntersects);
-
-		Interval = FRenderer::IntersectHeightSlab({.Origin = FVector3(0.0, 0.0, std::numeric_limits<double>::quiet_NaN()), .Direction = FVector3(0.0, 0.0, 1.0)});
-		EXPECT_FALSE(Interval.bIntersects);
-
-		Interval = FRenderer::IntersectHeightSlab({.Origin = FVector3(0.0, 0.0, 2'000.0), .Direction = FVector3(0.0)});
-		EXPECT_FALSE(Interval.bIntersects);
-	}
-
-	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudParametersBindingsAndCountersAreExplicit)
+	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudParametersAndCountersAreExplicit)
 	{
 		using FRenderer = FVolumetricCloudSpatialRenderer;
 		FRenderer::FParameters Parameters;
@@ -290,15 +261,6 @@ namespace Durin
 		Parameters.PrimarySampleCount = FRenderer::MaximumPrimarySamples;
 		Parameters.LightDirection = FVector3f(0.0f);
 		EXPECT_FALSE(Parameters.IsValid());
-
-		FVolumetricCloudRenderer::FTextureBindings Bindings;
-		EXPECT_FALSE(Bindings.HasRequiredInputs());
-		Bindings.BaseDensity = reinterpret_cast<FRHITexture*>(1);
-		Bindings.DetailDensity = reinterpret_cast<FRHITexture*>(2);
-		Bindings.SceneDepth = reinterpret_cast<FRHITexture*>(3);
-		Bindings.DensitySampler = reinterpret_cast<FRHISampler*>(4);
-		EXPECT_TRUE(Bindings.HasRequiredInputs());
-		EXPECT_FALSE(Bindings.Weather);
 
 		const FRenderer::FRouteInputs Inputs{
 			.bRequested = true,
@@ -324,91 +286,6 @@ namespace Durin
 		EXPECT_EQ(Counters.TargetBytes, 16'588'800u);
 		EXPECT_EQ(Counters.Dispatches, 1u);
 		EXPECT_EQ(Counters.Draws, 0u);
-		EXPECT_EQ(Counters.Copies, 0u);
-	}
-
-	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudReferenceIntegratesDeterministicDensityAndDepth)
-	{
-		using FRenderer = FVolumetricCloudSpatialRenderer;
-		auto MakeInput = [] {
-			FRenderer::FReferenceInput Input;
-			Input.Ray.Origin = FVector3(0.0, 0.0, 500.0);
-			Input.Ray.Direction = FVector3(0.0, 0.0, 1.0);
-			Input.Parameters.PrimarySampleCount = 8;
-			Input.Parameters.LightSampleCount = 2;
-			Input.Samplers.BaseDensity = [](const FVector3f&) { return 1.0f; };
-			Input.Samplers.DetailDensity = [](const FVector3f&) { return 0.0f; };
-			return Input;
-		};
-
-		auto Input = MakeInput();
-		const auto WithoutWeather = FRenderer::IntegrateReference(Input);
-		ASSERT_TRUE(WithoutWeather.bIntegrated);
-		EXPECT_GT(WithoutWeather.Radiance.x, 0.0f);
-		EXPECT_LT(WithoutWeather.Transmittance, 1.0f);
-		EXPECT_GT(WithoutWeather.PrimarySamples, 0u);
-		EXPECT_GT(WithoutWeather.LightSamples, 0u);
-
-		Input.Samplers.Weather = [](const FVector2f&) { return 1.0f; };
-		const auto WhiteWeather = FRenderer::IntegrateReference(Input);
-		EXPECT_FLOAT_EQ(WhiteWeather.Radiance.x, WithoutWeather.Radiance.x);
-		EXPECT_FLOAT_EQ(WhiteWeather.Radiance.y, WithoutWeather.Radiance.y);
-		EXPECT_FLOAT_EQ(WhiteWeather.Radiance.z, WithoutWeather.Radiance.z);
-		EXPECT_FLOAT_EQ(
-			WhiteWeather.Transmittance, WithoutWeather.Transmittance
-		);
-
-		Input.Samplers.BaseDensity = [](const FVector3f&) { return 0.0f; };
-		const auto Empty = FRenderer::IntegrateReference(Input);
-		ASSERT_TRUE(Empty.bIntegrated);
-		EXPECT_EQ(Empty.Radiance, FVector3f(0.0f));
-		EXPECT_FLOAT_EQ(Empty.Transmittance, 1.0f);
-		EXPECT_EQ(Empty.LightSamples, 0u);
-
-		Input = MakeInput();
-		Input.OpaqueDistance = 500.0;
-		const auto OpaqueBeforeCloud = FRenderer::IntegrateReference(Input);
-		EXPECT_FALSE(OpaqueBeforeCloud.bIntegrated);
-		EXPECT_EQ(OpaqueBeforeCloud.Radiance, FVector3f(0.0f));
-		EXPECT_FLOAT_EQ(OpaqueBeforeCloud.Transmittance, 1.0f);
-
-		Input = MakeInput();
-		Input.OpaqueDistance = 1'500.0;
-		const auto OpaqueInsideCloud = FRenderer::IntegrateReference(Input);
-		ASSERT_TRUE(OpaqueInsideCloud.bIntegrated);
-		EXPECT_GT(OpaqueInsideCloud.Radiance.x, 0.0f);
-		EXPECT_GT(OpaqueInsideCloud.Transmittance, WithoutWeather.Transmittance);
-
-		Input = MakeInput();
-		Input.bInsideFittedViewport = false;
-		EXPECT_FALSE(FRenderer::IntegrateReference(Input).bIntegrated);
-
-		Input = MakeInput();
-		Input.Ray.Origin = FVector3(0.0, 0.0, 2'000.0);
-		Input.Ray.Direction = FVector3(1.0, 0.0, 0.0);
-		EXPECT_TRUE(FRenderer::IntegrateReference(Input).bIntegrated);
-		Input.Ray.Origin = FVector3(0.0, 0.0, 4'500.0);
-		Input.Ray.Direction = FVector3(0.0, 0.0, -1.0);
-		EXPECT_TRUE(FRenderer::IntegrateReference(Input).bIntegrated);
-
-		Input = MakeInput();
-		Input.Samplers.BaseDensity = [](const FVector3f& Coordinate) {
-			return Coordinate.x + Coordinate.y + Coordinate.z > 1.25f ? 0.9f : 0.2f;
-		};
-		Input.Samplers.DetailDensity = [](const FVector3f& Coordinate) {
-			return Coordinate.x * 0.25f + Coordinate.z * 0.5f;
-		};
-		Input.Samplers.Weather = [](const FVector2f& Coordinate) {
-			return Coordinate.x > 0.5f ? 0.75f : 0.4f;
-		};
-		const auto StructuredA = FRenderer::IntegrateReference(Input);
-		const auto StructuredB = FRenderer::IntegrateReference(Input);
-		EXPECT_EQ(StructuredA.Radiance, StructuredB.Radiance);
-		EXPECT_FLOAT_EQ(
-			StructuredA.Transmittance, StructuredB.Transmittance
-		);
-		EXPECT_EQ(StructuredA.PrimarySamples, StructuredB.PrimarySamples);
-		EXPECT_EQ(StructuredA.LightSamples, StructuredB.LightSamples);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, GBufferTargetsFreezeFormatsStatesAndByteBudget)

@@ -140,7 +140,7 @@ namespace Durin
 		const FResolvedVolumetricCloud* Resolved = nullptr;
 		FSceneRenderTelemetry& Telemetry;
 		FSceneViewTemporalContext& Temporal;
-		FSceneViewState*& ViewState;
+		FSceneViewState* ViewState;
 		FCloudDensityInputs Density;
 		const std::optional<FPreparedCloudSpatial>& Prepared;
 		const FSceneColorGraphOutput& BaseScene;
@@ -149,11 +149,11 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view VolumetricCloudShadowPassName = "Scene.VolumetricCloudShadow";
-	auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FCloudShadowFeatureInputs& Inputs)
+	RENDERER_API auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FCloudShadowFeatureInputs& Inputs)
 		-> FCloudShadowGraphOutput;
 
 	inline constexpr std::string_view VolumetricCloudSpatialPassName = "Scene.VolumetricCloudSpatial";
 	inline constexpr std::string_view VolumetricCloudTemporalPassName = "Scene.VolumetricCloudTemporal";
 	inline constexpr std::string_view VolumetricCloudCompositePassName = "Scene.VolumetricCloud";
-	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput;
+	RENDERER_API auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput;
 } // namespace Durin

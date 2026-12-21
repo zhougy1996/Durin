@@ -103,7 +103,9 @@ namespace Durin
 			const FVolumetricCloudShadowRenderer::FRenderInput& Input, FCloudShadowProjection* OutProjection) -> FRHIUniformBufferRange
 		{
 			const auto* View = Input.View;
-			if (!View || !Input.Width || !Input.Height) return {};
+			// The scene supplies each shadow light after route preparation.
+			const auto LengthSquared = Math::Dot(Input.Parameters.LightDirection, Input.Parameters.LightDirection);
+			if (!View || !Input.Width || !Input.Height || !std::isfinite(LengthSquared) || LengthSquared <= 1.0e-8f) return {};
 			const auto Light = Math::Normalize(FVector3(Input.Parameters.LightDirection));
 			const auto Up = std::abs(Light.z) < 0.99 ? FVector3(0, 0, 1) : FVector3(0, 1, 0);
 			const auto U = Math::Normalize(Math::Cross(Up, Light));
@@ -270,10 +272,7 @@ namespace Durin
 		if (!Input.bRequested)
 			return {ERoute::FactorOne, ERouteReason::DisabledOrUnneeded};
 		const FSceneView* View = Input.View;
-		const double LightLengthSquared = Math::Dot(
-			Input.Parameters.LightDirection, Input.Parameters.LightDirection);
-		const bool bInputsValid = View && Input.Parameters.IsValid()
-			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
+		const bool bInputsValid = View && Input.Parameters.IsValid();
 		if (!bInputsValid)
 			return {ERoute::FactorOne, ERouteReason::InvalidInputs};
 		if (Input.Width == 0 || Input.Height == 0)
@@ -316,10 +315,8 @@ namespace Durin
 		FRouteDecision Decision;
 		FRDGTextureParameter BaseDensity, DetailDensity, Weather;
 		FCloudShadowProjection* Projection = nullptr;
-		FRDGTextureRef Output = nullptr;
 		FRendererRDGAllocator* Allocator = nullptr;
 		FSceneRenderTelemetry* Telemetry = nullptr;
-		FRenderResult* ImmediateResult = nullptr;
 	};
 
 	auto FVolumetricCloudShadowRenderer::AddShadowPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
@@ -339,17 +336,13 @@ namespace Durin
 		{
 			const auto Reason = !bInputsValid ? ERouteReason::InvalidInputs
 				: bComputeRoute ? ERouteReason::ComputePayloadUnavailable : ERouteReason::FragmentUnavailable;
-			if (Inputs.ImmediateResult) *Inputs.ImmediateResult = {.Reason = Reason};
-			if (Inputs.Telemetry)
-			{
-				auto& Stats = Inputs.Telemetry->View.VolumetricCloud;
-				++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Reason)];
-				++Stats.VolumetricCloudShadowFactorOneViews;
-				Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Inputs.Allocator);
-			}
+			auto& Stats = Inputs.Telemetry->View.VolumetricCloud;
+			++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Reason)];
+			++Stats.VolumetricCloudShadowFactorOneViews;
+			Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Inputs.Allocator);
 			return nullptr;
 		}
-		const auto Output = Inputs.Output ? Inputs.Output : Graph.CreateTexture({
+		const auto Output = Graph.CreateTexture({
 			.Texture = bComputeRoute ? DescribeComputeTarget(Width, Height) : DescribeFragmentTarget(Width, Height),
 			.ObservationTag = static_cast<uint32>(bComputeRoute ? ERDGAllocationObservation::VolumetricCloudShadowCompute : ERDGAllocationObservation::VolumetricCloudShadowFragment)},
 			bComputeRoute ? "Scene.VolumetricCloudShadow.Compute" : "Scene.VolumetricCloudShadow.Fragment");
@@ -368,9 +361,9 @@ namespace Durin
 		};
 
 		auto WithTimingAndStats = [&](auto RecordDraw) {
-			return [RecordDraw = std::move(RecordDraw), Decision, SampleCount, TargetBytes = CalculateTargetBytes(Width, Height),
+			return [RecordDraw = std::move(RecordDraw), Decision, TargetBytes = CalculateTargetBytes(Width, Height),
 			 Samples = static_cast<uint64>(Width) * Height * SampleCount, Allocator = Inputs.Allocator,
-			 Telemetry = Inputs.Telemetry, ImmediateResult = Inputs.ImmediateResult](FRHICommandListImmediate& Cmd) {
+			 Telemetry = Inputs.Telemetry](FRHICommandListImmediate& Cmd) {
 				const auto TimingSink = FVolumetricCloudShadowRenderer::TimingSamples.Get();
 				FGPUTimingQueryRHIRef Query;
 				if (TimingSink && ShouldSampleRHIGPUTiming())
@@ -378,17 +371,12 @@ namespace Durin
 					Query = GDynamicRHI->RHICreateGPUTimingQuery();
 					if (Query) Cmd.BeginGPUTimingQuery(Query);
 				}
-				auto* Visibility = RecordDraw(Cmd);
+				RecordDraw(Cmd);
 				if (Query)
 				{
 					Cmd.EndGPUTimingQuery(Query);
 					TimingSink(Query, Decision.Route);
 				}
-				if (ImmediateResult)
-					*ImmediateResult = {.Visibility = Visibility, .Route = Decision.Route, .Reason = Decision.Reason,
-						.SampleCount = SampleCount, .TargetBytes = TargetBytes};
-				if (!Telemetry) return;
-
 				auto& Stats = Telemetry->View.VolumetricCloud;
 				++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Decision.Reason)];
 				Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
@@ -415,10 +403,7 @@ namespace Durin
 			const std::array<uint32, 3> GroupCount{CalculateGroupCount(Width), CalculateGroupCount(Height), 1};
 			Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), ERDGPassType::Compute, Parameters,
 				WithTimingAndStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
-					auto* Visibility = Params->CloudVisibilityOutput->GetParentRHI();
-					require(Visibility);
 					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
-					return Visibility;
 				}));
 		}
 		else
@@ -432,50 +417,11 @@ namespace Durin
 			Options.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), Parameters,
 				WithTimingAndStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
-					auto* Visibility = Params->RenderTargets[0].Texture->GetRHI();
-					require(Visibility);
 					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
 						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });
-					return Visibility;
 				}), Options);
 		}
 		return Output;
-	}
-
-	auto FVolumetricCloudShadowRenderer::Render_RenderThread(FRHICommandListImmediate& Commands,
-		const FTargets* FragmentTargets, const FComputeTargets* ComputeTargets, const FRenderInput& Input) -> FRenderResult
-	{
-		check(IsInRenderingThread());
-		check(!Commands.IsInsideRenderPass());
-		if (!Input.bRequested) return {};
-		if (!Input.BaseDensity || !Input.DetailDensity || !Input.Weather || !Input.DensitySampler)
-			return {.Reason = ERouteReason::InvalidInputs};
-		const auto Decision = PrepareRoute_RenderThread(Commands, Input,
-			FragmentTargets && FragmentTargets->Visibility, ComputeTargets && ComputeTargets->Visibility);
-		if (Decision.Route == ERoute::FactorOne) return {.Reason = Decision.Reason};
-		const auto& Target = Decision.Route == ERoute::Compute ? ComputeTargets->Visibility : FragmentTargets->Visibility;
-
-		// Route qualification owns these textures. Import them into the same pass used by the scene.
-		FRDGBuilder Graph;
-		auto Import = [&](FRHITexture* Texture, std::string_view Name) {
-			return Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
-				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		};
-		const auto DensityReads = DescribeCloudDensityReads(
-			{.BaseDensity = Import(Input.BaseDensity, "CloudShadow.BaseDensity"),
-			 .DetailDensity = Import(Input.DetailDensity, "CloudShadow.DetailDensity"),
-			 .Weather = Import(Input.Weather, "CloudShadow.Weather")},
-			Input.BaseDensity, Input.DetailDensity, Input.Weather);
-		FRenderResult Result;
-		const auto Visibility = AddShadowPass(Graph, Commands, {
-			.Draw = Input, .Decision = Decision,
-			.BaseDensity = DensityReads.BaseDensity,
-			.DetailDensity = DensityReads.DetailDensity,
-			.Weather = DensityReads.Weather,
-			.Output = Graph.RegisterExternalTexture(Target, "CloudShadow.Visibility", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead),
-			.ImmediateResult = &Result});
-		if (Visibility) Graph.Execute(Commands);
-		return Result;
 	}
 
 	auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,

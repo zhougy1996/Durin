@@ -56,7 +56,6 @@ cascade receiver-depth rows adjust their constant term by the origin dot product
 Cloud layer heights subtract the origin Z. Base, detail, and weather sampling
 preserve their absolute periodic pattern using double-computed fractional phases,
 with separate base and detail phases. Cloud shadows use the same convention.
-The CPU cloud reference integrator follows this boundary as well.
 
 Temporal metadata remains absolute double. Cloud reprojection composes the
 previous absolute view-projection matrix with `Translation(current origin)` in

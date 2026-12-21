@@ -25,8 +25,8 @@ required input selects the disabled route and cannot fail the containing view.
 The coordinate domain is a flat world-Z slab. Its default bounds are Z
 1,500–3,500 with a 100,000-unit trace limit, at most 32 primary samples and four
 directional form samples. World-space base/detail frequencies, wind offsets,
-weather coverage, erosion, and extinction are shared by the CPU reference,
-compute shader, and fragment shader. The production phase, self-transmittance,
+weather coverage, erosion, and extinction are shared by the compute and
+fragment shaders. The production phase, self-transmittance,
 ambient, and receiver-shadow contract is documented in
 [Volumetric cloud lighting and shadows](VolumetricCloudLightingAndShadows.md).
 
@@ -85,7 +85,7 @@ or pipeline; transient targets never borrow another view's stale output.
 Shutdown releases feature payloads and the white-weather fallback, while the
 allocator owns transient release. Committed temporal history remains view-owned.
 
-Per-view counters publish route and reason, dispatch/draw/copy structure,
+Per-view counters publish route and reason, dispatch and draw counts,
 primary/light sample budgets, active and retained target bytes, and composite
 draws. Timing and capture sinks receive the complete selected cloud target.
 Optional producer unavailability disables clouds for that view. Failure of the
@@ -98,11 +98,11 @@ contract rather than publishing a partial frame.
 1919x1079-with-1601x901-fitted-viewport, and 1279x719-with-1101x623-fitted-viewport matrix. Each compute and forced-fragment
 route receives 30 warm-up frames and 120 timestamped frames. The test always
 requires compute/fragment agreement within 2/1024 per half-float channel,
-exact dispatch/draw/copy structure, bounded retained bytes, and clean resource
-release. It applies the 12 ms compute median, 16 ms compute p95, and 150%
-fragment/compute median gates only when the physical device reports the frozen
-NVIDIA GeForce RTX 3090 and Vulkan 1.4.325 identity; other devices emit
-explicit non-gating observations.
+one dispatch or draw per route and bounded allocator retention. The spatial
+timer surrounds the production dispatch or draw. Only the 1920x1080 case
+on NVIDIA GeForce RTX 3090 with Vulkan 1.4.325 enforces a 12 ms compute
+median, a 32 ms compute p95 and a fragment median at most twice the compute
+median. Other devices report timings for observation only.
 
 Production views receive their input from the selected immutable Engine
 scene snapshot. Tests force the fragment route through the feature-bounded

@@ -69,11 +69,7 @@ namespace Durin
 
 	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput
 	{
-		const auto DensityReads = Inputs.Cloud && Inputs.Resolved
-			? DescribeCloudDensityReads(Inputs.Density, Inputs.Cloud->Textures.BaseDensity,
-				Inputs.Cloud->Textures.DetailDensity, Inputs.Resolved->Weather)
-			: FCloudDensityReads{};
-		const auto Spatial = Inputs.Renderer.AddSpatialPass(Graph, Inputs, DensityReads);
+		const auto Spatial = Inputs.Renderer.AddSpatialPass(Graph, Inputs);
 		if (!Spatial) return Inputs.BaseScene;
 		const auto Temporal = Inputs.Renderer.AddTemporalPass(Graph, Inputs, Spatial);
 		return Inputs.Renderer.AddCompositePass(Graph, Inputs, Temporal);
