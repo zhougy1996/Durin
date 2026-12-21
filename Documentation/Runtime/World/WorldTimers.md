@@ -17,7 +17,7 @@ so an unbound timer can start Actors on a later frame. Actor and component
 owners still need their own BeginPlay before registering bound timers.
 Failed registration returns a handle with zero generation.
 
-Timers belong to one play lifetime. EndPlay clears timers and resets accumulated
+`DWorld::EndPlay` clears timers and resets accumulated
 game time. Handles from a retired World cannot operate on timers in its
 replacement. Editor and Preview Worlds can use gameplay timers during explicit play.
 Stopped host ticks do not advance them. There are no background or wall-clock timers.
@@ -114,18 +114,16 @@ longer owned, or being destroyed. Actor and Component bindings therefore become
 available in their BeginPlay callbacks. Generic nested objects inherit the
 eligibility of their containing hierarchy.
 
-Removing a Level from the World does not cancel timers bound directly to it.
-Dispatch drops a timer if the Level is still detached or has been unloaded.
-A timer can fire if the same Level rejoins before dispatch. Paused timers keep
-their captures until cleared, resumed and processed, or reset at World EndPlay.
+Level removal, Actor or Component EndPlay and component unregistration leave
+bindings intact. Dispatch drops a due timer if its owner is then ineligible.
+If the same object becomes eligible again before dispatch, the callback can run.
+A looping timer whose owner is destroyed by the callback is retired on return.
 
-Actors and Components each clear their own directly bound timers during
-EndPlay. Unregistration alone preserves a timer if the Component registers
-again before dispatch. `ClearAllTimersForObject` clears exact owner bindings,
-including paused timers. Generic object garbage marking is
-checked before invocation; it need not eagerly remove a distant deadline.
-Cancelled callable captures are released immediately except captures needed by
-a currently executing callback, which live until it returns.
+Use `ClearTimer` or `ClearAllTimersForObject` to cancel work at an earlier
+boundary. The latter clears exact owner bindings, including paused timers.
+Paused timers can retain captures until cleared, resumed and processed, or
+reset at World EndPlay. Cancellation releases captures immediately except for
+a currently executing callback, which keeps its captures until it returns.
 
 ## Storage
 

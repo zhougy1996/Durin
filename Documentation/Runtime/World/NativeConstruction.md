@@ -164,8 +164,7 @@ retains creation, initialization and Play state, matching UE's unregistration
 boundary. Repeated unregister/register calls are idempotent. Terminal destruction,
 nonterminal membership removal and historical completion explicitly request the
 needed EndPlay, uninitialization and creation/destruction notifications through
-the component owner. Unregistration alone does not clear play-bound timers;
-EndPlay and terminal teardown still clear them.
+the component owner. The timer manager checks [object bindings](WorldTimers.md#object-bindings) at dispatch.
 
 Reversible removal preserves component identity, Tick enablement and Tick group. Undo restores membership and uses normal Level activation to register the same component again.
 

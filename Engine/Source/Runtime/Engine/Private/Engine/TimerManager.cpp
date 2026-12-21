@@ -251,7 +251,7 @@ namespace Durin
 			try { Callback(Owner); }
 			catch (...) { S.Remove(Timer); throw; }
 			if (!Timer->bActive) continue;
-			if (Timer->Interval == 0.0) { S.Remove(Timer); continue; }
+			if (Timer->Interval == 0.0 || (Owner && !Timer->Owner.IsValid())) { S.Remove(Timer); continue; }
 			Timer->Callback = std::move(Callback);
 			if (Timer->Revision != Entry.Revision) continue;
 			if (!std::isfinite(Timer->Deadline)) { S.Remove(Timer); continue; }

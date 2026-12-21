@@ -57,7 +57,7 @@ The level transform is the parent frame of unattached scene components, includin
 newly spawned actors. Source and instance-relative transforms stay local to the map.
 
 Hiding retains actor identity and ends that activation interval. It removes the
-instance's ticks, Actor and Component timers, physics bodies and render registrations. Showing
+instance's ticks, physics bodies and render registrations. Showing
 it again reuses the same objects. Unloading releases the request and marks
 the runtime duplicate and its owned hierarchy as garbage. GC clears incoming
 reflected references to those objects. Editor mounts use the original map,
@@ -212,10 +212,10 @@ cleans up the World and propagates the exception. The host discards that World.
 
 Removal first withdraws membership and restores the default editing target.
 The departing Level retains its World binding for cleanup. Actor and component
-retirement follows the Level actor array. Actors and components clear their own
-timer bindings during EndPlay. Timers bound directly to the Level follow
-[object binding rules](WorldTimers.md#object-bindings). The Level clears registrations before subsystem
-detachment. The World then resets the tick registry and clears the binding.
+retirement follows the Level actor array. The timer manager checks
+[object bindings](WorldTimers.md#object-bindings) at dispatch. The Level
+clears registrations before subsystem detachment. The World then resets the
+tick registry and clears the binding.
 A previously shown entry broadcasts hidden. Streaming removal reports the first
 gameplay callback failure after detachment. Unregistration errors are logged
 as they occur so cleanup can continue.

@@ -8,7 +8,6 @@
 #include "ComponentReregisterContext.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
-#include "Engine/World.h"
 #include "Engine/ComponentInstanceDataCache.h"
 #include "Components/SceneComponent.h"
 
@@ -223,8 +222,6 @@ namespace Durin
 		PendingEndPlayReason.reset();
 		PrimaryComponentTick.CancelPendingTick();
 		PlayState = EComponentPlayState::EndingPlay;
-		if (auto* Level = GetOwner() ? Cast<DLevel>(GetOwner()->GetOuter()) : nullptr; Level && Level->GetWorld())
-			Level->GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
 		std::exception_ptr Failure;
 		try { EndPlay(Reason); }
 		catch (...) { Failure = std::current_exception(); }

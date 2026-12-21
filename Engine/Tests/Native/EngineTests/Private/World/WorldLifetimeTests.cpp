@@ -2435,7 +2435,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 		EXPECT_TRUE(A->GetLightComponent()->IsRegistered());
 	};
 	auto& Timers = Host->GetTimerManager();
-	auto ComponentTimer = Timers.SetTimerForObject(A->GetLightComponent(), 10, [](DObject&) {});
+	int ComponentCalls = 0;
+	const auto ComponentTimer = Timers.SetTimerForObjectNextTick(A->GetLightComponent(), [&](DObject&) { ++ComponentCalls; });
 	ASSERT_TRUE(Timers.PauseTimer(ComponentTimer));
 	const auto HiddenTimer = Timers.SetTimerForObjectNextTick(A->GetLevel(), [](DObject&) { ADD_FAILURE(); });
 	ASSERT_TRUE(Timers.IsTimerActive(HiddenTimer));
@@ -2443,7 +2444,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	const auto LevelTimer = Timers.SetTimerForObjectNextTick(A->GetLevel(), [&](DObject&) { ++LevelCalls; });
 	ASSERT_TRUE(Timers.PauseTimer(LevelTimer));
 	int EastCalls = 0, WestCalls = 0;
-	auto EastTimer = Timers.SetTimerForObject(A, 1, [&](DObject&) { ++EastCalls; });
+	const auto EastTimer = Timers.SetTimerForObject(A, 0.5, [&](DObject&) { ++EastCalls; });
 	auto WestTimer = Timers.SetTimerForObject(B, 1, [&](DObject&) { ++WestCalls; });
 	East->SetShouldBeVisible(false);
 	Host->UpdateLevelStreaming();
@@ -2469,8 +2470,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(EndHistory->Component, EndHistory->Actor);
 	Observer->AfterEndPlay = {};
 	EXPECT_FALSE(A->GetLightComponent()->IsRegistered());
-	EXPECT_FALSE(Timers.IsTimerActive(ComponentTimer));
-	EXPECT_FALSE(Timers.IsTimerActive(EastTimer));
+	EXPECT_TRUE(Timers.IsTimerPaused(ComponentTimer));
+	EXPECT_TRUE(Timers.IsTimerActive(EastTimer));
 	EXPECT_TRUE(Timers.IsTimerActive(WestTimer));
 	Host->Tick({.DeltaSeconds = 0});
 	EXPECT_FALSE(Timers.IsTimerActive(HiddenTimer));
@@ -2502,7 +2503,10 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	ASSERT_TRUE(Await(*East, EState::LoadedVisible));
 	East->OnLevelShown.Remove(RestartHandle);
 	ASSERT_TRUE(Timers.UnpauseTimer(LevelTimer));
-	Host->Tick({.DeltaSeconds = 0});
+	ASSERT_TRUE(Timers.UnpauseTimer(ComponentTimer));
+	Host->Tick({.DeltaSeconds = 0.5});
+	EXPECT_EQ(EastCalls, 1);
+	EXPECT_EQ(ComponentCalls, 1);
 	EXPECT_EQ(LevelCalls, 1);
 	const auto UnloadTimer = Timers.SetTimerForObject(A->GetLevel(), 1, [](DObject&) { ADD_FAILURE(); });
 	ASSERT_TRUE(Timers.IsTimerActive(UnloadTimer));
@@ -2543,7 +2547,6 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	Host->Tick({.DeltaSeconds = 1});
 	EXPECT_FALSE(Timers.IsTimerActive(UnloadTimer));
 	EXPECT_EQ(WestCalls, 1);
-	EXPECT_EQ(EastCalls, 0);
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 1u);
 
 	Scene.AfterAddLight = [&] { East->SetShouldBeLoaded(false); };

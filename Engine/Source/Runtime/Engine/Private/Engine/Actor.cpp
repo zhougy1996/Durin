@@ -497,8 +497,6 @@ namespace Durin
 		PendingEndPlayReason.reset();
 		PrimaryActorTick.CancelPendingTick();
 		PlayState = EActorPlayState::EndingPlay;
-		if (auto* Level = GetLevel(); Level && Level->GetWorld())
-			Level->GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
 		std::exception_ptr Failure;
 		try { EndPlay(Reason); }
 		catch (...)

@@ -215,7 +215,7 @@ TEST_F(FWorldTimerTests, ObjectDestructionCancelsBoundWorkAndReleasesCaptures)
 	EXPECT_TRUE(Weak.expired());
 }
 
-TEST_F(FWorldTimerTests, UnregisterPreservesTimersAndActorEndPlayCancelsWithoutPhysicalDestruction)
+TEST_F(FWorldTimerTests, DispatchDropsActorAndComponentTimersOutsidePlay)
 {
 	auto& Timers = World->GetTimerManager();
 	auto* Actor = World->SpawnActor<Durin::AActor>();
@@ -227,9 +227,8 @@ TEST_F(FWorldTimerTests, UnregisterPreservesTimersAndActorEndPlayCancelsWithoutP
 	EXPECT_TRUE(Timers.IsTimerActive(C));
 	const auto A = Timers.SetTimerForObjectNextTick(Actor, [&](Durin::DObject&) { ++Calls; });
 	Actor->RouteEndPlay(Durin::EEndPlayReason::RemovedFromWorld);
-	EXPECT_FALSE(Timers.IsTimerActive(C));
-	Actor->DispatchBeginPlay();
 	Tick();
+	EXPECT_FALSE(Timers.IsTimerActive(C));
 	EXPECT_FALSE(Timers.IsTimerActive(A));
 	EXPECT_EQ(Calls, 0);
 }
@@ -355,21 +354,18 @@ TEST(FWorldTimerStartupTests, BeginPlayCanRegisterBoundTimersBeforeTheFirstFrame
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FWorldTimerTests, EndPlayClosesOwnerAdmissionBeforeReleasingTimerCaptures)
+TEST_F(FWorldTimerTests, ExplicitClearReleasesPausedCapturesAfterEndPlay)
 {
 	auto* Actor = World->SpawnActor<Durin::AActor>();
 	auto& Timers = World->GetTimerManager();
-	bool bReleased = false;
-	auto Capture = std::shared_ptr<int>(new int(1), [&](int* Value)
-	{
-		delete Value;
-		bReleased = true;
-		EXPECT_EQ(Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).Generation, 0u);
-	});
-	Timers.SetTimerForObject(Actor, 100.0, [Capture](Durin::DObject&) {});
+	auto Capture = std::make_shared<int>(1);
+	std::weak_ptr<int> Weak = Capture;
+	const auto Handle = Timers.SetTimerForObject(Actor, 100.0, [Capture](Durin::DObject&) {});
 	Capture.reset();
+	ASSERT_TRUE(Timers.PauseTimer(Handle));
 	Actor->RouteEndPlay(Durin::EEndPlayReason::RemovedFromWorld);
-	EXPECT_TRUE(bReleased);
-	Actor->DispatchBeginPlay();
-	Tick();
+	EXPECT_FALSE(Weak.expired());
+	EXPECT_EQ(Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).Generation, 0u);
+	Timers.ClearAllTimersForObject(Actor);
+	EXPECT_TRUE(Weak.expired());
 }
