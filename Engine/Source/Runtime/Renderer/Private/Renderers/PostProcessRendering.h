@@ -33,6 +33,7 @@ namespace Durin
 		EGBufferDebugMode GBufferDebugMode;
 		const FSceneColorGraphOutput& SceneColor;
 		const FGBufferGraphOutput& GBuffer;
+		FRDGTextureRef AmbientOcclusion = nullptr;
 		FRDGTextureRef IsolatedLighting = nullptr;
 		bool bDisplayIsolatedLighting = false;
 		FFullscreenGeometryResources& FullscreenGeometry;

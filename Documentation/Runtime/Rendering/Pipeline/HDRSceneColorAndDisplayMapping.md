@@ -2,9 +2,9 @@
 
 Summary: Define the scene-linear HDR intermediate and the single deterministic transform into SDR viewport outputs.
 
-Modules: RenderCore, Renderer, RHI
+Modules: Engine, RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-21
 
 ## Color Domains and Formats
 
@@ -126,7 +126,7 @@ when this transform intentionally changes.
 
 ## Related Code
 
-- `Engine/Source/Runtime/RenderCore/Public/SceneView.h`
+- `Engine/Source/Runtime/Engine/Public/SceneView.h`
 - `Engine/Source/Runtime/Renderer/Private/Renderers/DisplayMapping.h`
 - `Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessPasses.cpp`
 - `Engine/Source/Runtime/Renderer/Private/Resources/RenderTargetLayouts.cpp`

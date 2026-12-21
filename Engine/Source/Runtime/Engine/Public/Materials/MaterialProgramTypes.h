@@ -17,7 +17,7 @@ namespace Durin
 	enum class EMaterialProperty : uint8;
 
 	// Bump when MIR semantics, program identity, or pass contracts invalidate compiled materials.
-	inline constexpr uint32 MaterialProgramFormatVersion = 34;
+	inline constexpr uint32 MaterialProgramFormatVersion = 35;
 
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;
 	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;
@@ -123,9 +123,64 @@ namespace Durin
 		Implicit, Level, Bias, Grad,
 	};
 	DENUM()
-	enum class EMaterialSceneTextureId : uint8 { PostProcessInput0, SceneDepth };
+	enum class EMaterialSceneTextureId : uint8
+	{
+		PostProcessInput0 = 0,
+		DeviceDepth = 1, // Legacy generic depth graphs store this byte.
+		SceneDepth = 2,
+		BaseColor,
+		MaterialAO,
+		Metallic,
+		Specular,
+		Roughness,
+		WorldNormal,
+		GeometricNormal,
+		ShadingModelID,
+		AmbientOcclusion,
+		PostProcessInput2,
+		PostProcessInput3,
+	};
 	DENUM()
 	enum class EMaterialSceneTextureFilter : uint8 { Point, Linear };
+
+	enum class EMaterialGBufferRead : uint8 { None, Surface, Material, Normals };
+	struct FMaterialSceneTextureInfo
+	{
+		const char* Label;
+		bool bFilterable;
+		// Packed channels require the surface record for receiver validity.
+		EMaterialGBufferRead GBuffer = EMaterialGBufferRead::None;
+	};
+
+	inline constexpr FMaterialSceneTextureInfo MaterialSceneTextures[] = {
+		{"PostProcessInput0", true},
+		{"Device Depth (raw)", false},
+		{"Scene Depth (linear Z)", false},
+		{"Base Color", false, EMaterialGBufferRead::Material},
+		{"Material AO", false, EMaterialGBufferRead::Material},
+		{"Metallic", false, EMaterialGBufferRead::Surface},
+		{"Specular", false, EMaterialGBufferRead::Surface},
+		{"Roughness", false, EMaterialGBufferRead::Surface},
+		{"World Normal", false, EMaterialGBufferRead::Normals},
+		{"Geometric Normal", false, EMaterialGBufferRead::Normals},
+		{"Shading Model ID", false, EMaterialGBufferRead::Surface},
+		{"Ambient Occlusion", false},
+		{"PostProcessInput2", true},
+		{"PostProcessInput3", true},
+	};
+
+	constexpr auto IsValidMaterialSceneTextureRead(EMaterialSceneTextureId Id, EMaterialSceneTextureFilter Filter) -> bool
+	{
+		const auto Index = static_cast<size_t>(Id);
+		return Index < std::size(MaterialSceneTextures)
+			&& (Filter == EMaterialSceneTextureFilter::Point
+				|| (Filter == EMaterialSceneTextureFilter::Linear && MaterialSceneTextures[Index].bFilterable));
+	}
+
+	constexpr auto IsMaterialDepthTexture(EMaterialSceneTextureId Id) -> bool
+	{
+		return Id == EMaterialSceneTextureId::DeviceDepth || Id == EMaterialSceneTextureId::SceneDepth;
+	}
 
 
 	struct FMaterialTransformPayload

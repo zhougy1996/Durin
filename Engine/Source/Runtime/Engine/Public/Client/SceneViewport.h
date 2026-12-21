@@ -6,7 +6,7 @@
 #include "Rendering/ViewportDisplaySource.h"
 #include "ViewRenderStatistics.h"
 #include "InstanceCullingCapture.h"
-#include "SceneViewState.h"
+#include "SceneViewStateOwner.h"
 
 #include "MonaCoreFwd.h"
 

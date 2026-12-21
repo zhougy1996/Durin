@@ -534,6 +534,13 @@ namespace Durin
 			[](const FMaterialParameterValue& Value) { return Value.GetTexture().Texture.Get(); });
 	}
 
+	auto DMaterialInterface::GetMaterial() const -> const DMaterial*
+	{
+		const auto* Root = this;
+		while (const auto* Parent = Root->GetParent()) Root = Parent;
+		return Cast<DMaterial>(Root);
+	}
+
 	auto DMaterialInterface::GetParent() const -> DMaterialInterface*
 	{
 		return nullptr;

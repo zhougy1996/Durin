@@ -657,9 +657,14 @@ namespace Durin::MaterialEditor
 		{
 			int Id = static_cast<int>(Scene->SceneTextureId);
 			bool Filtered = Scene->bFiltered;
-			const bool IdChanged = DetailsStyle::EditRow("Scene input", [&] { return ImGui::Combo("##Value", &Id, "PostProcessInput0\0Scene Depth\0"); });
-			if (Id == static_cast<int>(EMaterialSceneTextureId::SceneDepth)) Filtered = false;
-			const bool FilterChanged = Id == static_cast<int>(EMaterialSceneTextureId::PostProcessInput0)
+			const bool IdChanged = DetailsStyle::EditRow("Scene input", [&] {
+				return ImGui::Combo("##Value", &Id, [](void*, int Index) { return MaterialSceneTextures[Index].Label; },
+					nullptr, static_cast<int>(std::size(MaterialSceneTextures)));
+			});
+			const bool bFilterable = IsValidMaterialSceneTextureRead(static_cast<EMaterialSceneTextureId>(Id),
+				EMaterialSceneTextureFilter::Linear);
+			if (!bFilterable) Filtered = false;
+			const bool FilterChanged = bFilterable
 				&& DetailsStyle::EditRow("Linear filtering", [&] { return ImGui::Checkbox("##Value", &Filtered); });
 			if (IdChanged || FilterChanged)
 			{

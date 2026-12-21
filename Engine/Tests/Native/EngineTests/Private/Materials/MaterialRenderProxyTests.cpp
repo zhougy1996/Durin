@@ -60,7 +60,7 @@ TEST(FMaterialRenderProxyTests, DefaultProxyFollowsQualityWithoutRetargetingPinn
 	EXPECT_EQ(Material->GetRenderProxy(), Default);
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Default), Other);
 	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_EQ(Preview.GetViewSettings().PostProcess.Material.get(), Pinned.GetReference());
+	EXPECT_EQ(Preview.GetViewSettings().PostProcess.Materials.front().Material.get(), Pinned.GetReference());
 	EXPECT_EQ(Material->GetRenderProxy(Level, Original), Pinned);
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Pinned), Initial);
 	EXPECT_TRUE(SetMaterialQualityLevel(Original));

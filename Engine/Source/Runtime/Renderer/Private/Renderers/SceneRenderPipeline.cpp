@@ -257,7 +257,8 @@ namespace Durin
 		}
 		// Dynamic providers and post process materials can first appear during view collection.
 		for (const auto& View : Views)
-			if (auto& Proxy = View.Settings.PostProcess.Material) Proxy->EvaluateUniformExpressions_RenderThread();
+			for (const auto& Node : View.Settings.PostProcess.Materials)
+				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread();
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		// World ticks already service their scene at frame start. Direct draws service
 		// it once for the family before any view resolves its environment binding.

@@ -1,0 +1,24 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Renderers/PostProcessMaterialInputs.h"
+#include "SceneView.h"
+
+namespace Durin
+{
+	struct FPreparedPostProcessMaterial;
+	struct FSceneView;
+	class FFullscreenGeometryResources;
+
+	using FPostProcessMaterialChain = std::vector<std::shared_ptr<const FPreparedPostProcessMaterial>>;
+	RENDERER_API auto GetPostProcessMaterialChain(const FSceneView& View, EBlendableLocation Location)
+		-> std::vector<FPostProcessMaterialNode>;
+	RENDERER_API auto AddPostProcessMaterialChain(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& Geometry, const FSceneView& View, FPostProcessMaterialInputs Inputs,
+		const FPostProcessMaterialChain& Chain) -> FScreenPassTexture;
+
+	// An unavailable draw is distinct from a successful identity effect.
+	RENDERER_API auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& Geometry, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
+		std::shared_ptr<const FPreparedPostProcessMaterial> Material) -> std::expected<FScreenPassTexture, std::string>;
+}

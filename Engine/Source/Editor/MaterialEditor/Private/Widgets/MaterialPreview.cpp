@@ -33,9 +33,7 @@ namespace Durin::MaterialEditor
 	{
 		auto IsPostProcessMaterial(DMaterialInterface* Material) -> bool
 		{
-			if (!Material) return false;
-			while (Material->GetParent()) Material = Material->GetParent();
-			const auto* Root = Cast<DMaterial>(Material);
+			const auto* Root = Material ? Material->GetMaterial() : nullptr;
 			return Root && Root->GetDomain() == EMaterialDomain::PostProcess;
 		}
 		auto IsWaterMaterial(const DMaterialInterface* Material) -> bool

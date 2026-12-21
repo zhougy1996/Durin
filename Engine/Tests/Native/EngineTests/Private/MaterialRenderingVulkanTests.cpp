@@ -4111,8 +4111,11 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	auto& Renderer = Rendering->GetRenderer();
 	{
-		std::array<std::shared_ptr<const FMaterialShaderMap>, 3> Programs;
-		for (uint32 Mode = 0; Mode < 3; ++Mode)
+		using Id = EMaterialSceneTextureId;
+		constexpr std::array Sources{Id::PostProcessInput0, Id::PostProcessInput0, Id::SceneDepth,
+			Id::PostProcessInput2, Id::PostProcessInput3};
+		std::array<std::shared_ptr<const FMaterialShaderMap>, Sources.size()> Programs;
+		for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 		{
 			using Type = EMaterialProgramValueType;
 			MIR::FCompilerInput Input; Input.IR.Domain = EMaterialDomain::PostProcess;
@@ -4121,11 +4124,11 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			Input.IR.Nodes = {
 				{.Instruction=MIR::EExternal::ScreenPosition, .ResultType=Type::Float2, .LegalStages=EMaterialEvaluationStage::Pixel},
 				{.Instruction=MIR::FSceneTextureRead{
-						Mode == 2 ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0,
+						Sources[Mode],
 						Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Mode == 2 ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType=Mode == 2 ? Type::Float3 : Type::Float4,
 					.LegalStages=EMaterialEvaluationStage::Pixel, .Inputs={0}}};
 			uint32 Color = 1;
-			if (Mode < 2)
+			if (Mode != 2)
 			{
 				Color = 2; Input.IR.Nodes.push_back({.Instruction=MIR::FSwizzle{3,{0,1,2}}, .ResultType=Type::Float3,
 					.LegalStages=EMaterialEvaluationStage::Pixel, .Inputs={1}});
@@ -4174,7 +4177,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			{
 				FViewportClient Viewport;
 				Viewport.SetPostProcessMaterial(SlotOwner.Get(), SlotOwner->GetRenderProxy());
-				Slot = Viewport.GetViewSettings().PostProcess.Material;
+				Slot = Viewport.GetViewSettings().PostProcess.Materials.front().Material;
 			}
 			Durin::Testing::QueueTestShaderMap(*Slot, std::move(Program), {}, Pending);
 			FlushRenderingCommands();
@@ -4182,11 +4185,13 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		struct FCapture { FByteBuffer HDR,Input,Final; FRDGCapture Graph; };
 		enum class EReadback { All, FinalOnly, GraphOnly };
 		const auto Render=[&](uint32 Extent,float EV,bool FXAA,FCapture& Out, EReadback Readback,
-			bool Debug=false, bool Bloom=false) {
+			bool Debug=false, bool Bloom=false, std::vector<FPostProcessMaterialNode> Nodes = {}) {
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width=Extent; View.UnconstrainedViewRect.Height=Extent; View.AspectRatioConstraint=2;
 			View.ClearColor={.07f,.11f,.13f,.3f}; View.Settings.AmbientOcclusion.bEnabled=false;
 			View.Settings.Mode.VisibilityMode=EViewVisibilityMode::FrustumCullingDisabled;
-			View.Settings.PostProcess.Material=Slot; View.Settings.PostProcess.ExposureEV=EV; View.Settings.PostProcess.bEnableFXAA=FXAA;
+			if (Nodes.empty() && Slot) Nodes.push_back({Slot});
+			View.Settings.PostProcess.Materials = std::move(Nodes);
+			View.Settings.PostProcess.ExposureEV=EV; View.Settings.PostProcess.bEnableFXAA=FXAA;
 			View.Settings.PostProcess.bEnableBloom = Bloom;
 			View.ProjectionMatrix[2][2] = -1;
 			View.ProjectionMatrix[3][2] = 1;
@@ -4281,6 +4286,60 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			EXPECT_FALSE(EffectPass(Debug));
 		}
 		Publish(Programs[1]);
+		{
+			using L = EBlendableLocation;
+			const auto Before = L::BL_SceneColorBeforeBloom;
+			TStrongObjectPtr<DMaterial> DepthOwner(NewObject<DMaterial>());
+			FViewportClient Client;
+			Client.SetPostProcessMaterial(DepthOwner.Get(), DepthOwner->GetRenderProxy());
+			const auto Depth = Client.GetViewSettings().PostProcess.Materials.front().Material;
+			Durin::Testing::QueueTestShaderMap(*Depth, Programs[2], {}, false);
+			FlushRenderingCommands();
+			const size_t Sample = (32 * 64 + 17) * 4;
+			FCapture Sorted, Reversed, Repeated;
+			Render(64, 0, false, Sorted, EReadback::All, false, false, {{Slot,Before,1},{Depth,Before,-1}});
+			Render(64, 0, false, Reversed, EReadback::All, false, false, {{Slot,Before,0},{Depth,Before,0}});
+			Render(64, 0, false, Repeated, EReadback::All, false, false, {{Depth},{Slot},{Slot}});
+			ASSERT_GT(Sorted.Input.size(), Sample*2);
+			ASSERT_EQ(Sorted.Input.size(), Reversed.Input.size());
+			ASSERT_EQ(Sorted.Input.size(), Repeated.Input.size());
+			EXPECT_NEAR(Half(Sorted.Input,Sample),.25f,.002f);
+			EXPECT_NEAR(Half(Reversed.Input,Sample),.5f,.002f);
+			EXPECT_NEAR(Half(Repeated.Input,Sample),.125f,.002f);
+			for (bool FXAA : {false,true})
+			{
+				FCapture Replacement, After;
+				Render(64, 2, FXAA, Replacement, EReadback::All, false, true,
+					{{Slot,L::BL_ReplacingTonemapper,2},{Depth,L::BL_ReplacingTonemapper,-2}});
+				Render(64, 2, FXAA, After, EReadback::All, false, true,
+					{{Depth,L::BL_ReplacingTonemapper},{Slot,L::BL_SceneColorAfterTonemapping}});
+				ASSERT_GT(Replacement.Final.size(), Sample);
+				ASSERT_GT(After.Final.size(), Sample);
+				EXPECT_NEAR(std::to_integer<int>(Replacement.Final[Sample]),188,1);
+				EXPECT_NEAR(std::to_integer<int>(After.Final[Sample]),137,1);
+			}
+			Durin::Testing::QueueTestShaderMap(*Depth, Programs[4], {}, false);
+			FlushRenderingCommands();
+			FCapture Middle, Pair, Fallback, Stock, Snapshot;
+			Render(64, 0, false, Middle, EReadback::All, false, false, {{Slot},{Depth},{Slot}});
+			Render(64, 0, false, Pair, EReadback::All, false, false, {{Slot},{Slot}});
+			EXPECT_EQ(Middle.Final, Pair.Final);
+			EXPECT_EQ(std::ranges::count(Middle.Graph.Passes,"Scene.PostProcessMaterial",&FRDGPassCapture::Name),2);
+			Render(64, 0, false, Fallback, EReadback::All, false, false, {{Depth,L::BL_ReplacingTonemapper}});
+			Render(64, 0, false, Stock, EReadback::All, false, false, {{Slot,L::BL_SSRInput}});
+			EXPECT_EQ(Fallback.Final, Stock.Final);
+			Render(64, 0, false, Snapshot, EReadback::All, false, false,
+				{{Slot,L::BL_SceneColorAfterTonemapping},{Depth,L::BL_SceneColorAfterTonemapping}});
+			ASSERT_GT(Snapshot.Final.size(), Sample);
+			ASSERT_GT(Stock.Final.size(), Sample);
+			EXPECT_NEAR(std::to_integer<int>(Snapshot.Final[Sample]),std::to_integer<int>(Stock.Final[Sample]),1);
+			Durin::Testing::QueueTestShaderMap(*Depth, Programs[3], {}, false);
+			FlushRenderingCommands();
+			FCapture Black;
+			Render(64, 0, false, Black, EReadback::All, false, false, {{Depth,L::BL_ReplacingTonemapper}});
+			ASSERT_GT(Black.Final.size(), Sample);
+			EXPECT_EQ(Black.Final[Sample], std::byte{0});
+		}
 		EnqueueRenderCommand("CheckSplitPostProcessMaterialOutputs", [&](FRHICommandListImmediate& Commands) {
 			constexpr uint32 EyeWidth = 64, Height = 64, Width = 2 * EyeWidth;
 			const auto RenderSplit = [&](std::array<bool, 2> HasMaterial, FByteBuffer& Pixels) {
@@ -4293,7 +4352,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 					View.ViewFamily = &Family;
 					View.UnconstrainedViewRect = {Eye * EyeWidth, 0, EyeWidth, Height};
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-					if (HasMaterial[Eye]) View.Settings.PostProcess.Material = Slot;
+					if (HasMaterial[Eye]) View.Settings.PostProcess.Materials.push_back({Slot});
 					AddSceneView(std::move(View));
 				}
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,

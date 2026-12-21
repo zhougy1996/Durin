@@ -1,5 +1,4 @@
 #include "SceneViewProjection.h"
-
 #include "Math/Operations.h"
 
 namespace Durin::SceneViewProjection

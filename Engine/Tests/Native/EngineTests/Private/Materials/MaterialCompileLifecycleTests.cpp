@@ -1363,7 +1363,7 @@ TEST_F(FMaterialAsyncCompileTests, EditingPreparesOnlyBoundPreviewConfigurations
 	// A retained view and a counted proxy keep the old draw alive without demanding another compile.
 	const auto Snapshot = OtherPreview.GetViewSettings();
 	OtherPreview = Preview;
-	ASSERT_EQ(Snapshot.PostProcess.Material.get(), Proxy.GetReference());
+	ASSERT_EQ(Snapshot.PostProcess.Materials.front().Material.get(), Proxy.GetReference());
 	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.0625f));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());

@@ -338,8 +338,10 @@ namespace Durin
 				"View extension must return a compatible scene color from this graph");
 			Color = Next;
 		}
+		const auto AO = View.DeferredOutput.Inputs.Composition.AmbientOcclusion.GroundTruthAmbientOcclusionResolved;
 		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = SceneColor,
-			.GBuffer = View.GBufferOutput, .IsolatedLighting = View.DeferredOutput.IsolatedLighting,
+			.GBuffer = View.GBufferOutput, .AmbientOcclusion = AO ? AO->Texture : nullptr,
+			.IsolatedLighting = View.DeferredOutput.IsolatedLighting,
 			.bDisplayIsolatedLighting = Family.Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled,
 			.FullscreenGeometry = SharedResources.FullscreenGeometry,
 			.Telemetry = View.Observation.Telemetry,

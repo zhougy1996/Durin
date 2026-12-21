@@ -1,4 +1,5 @@
 #include "Client/ViewportClient.h"
+#include "PostProcessSettings.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Client/SceneViewport.h"
 #include "IRendererModule.h"
@@ -7,38 +8,44 @@
 namespace Durin
 {
 	FViewportClient::FViewportClient(const FViewportClient& Other)
-		: PostProcessMaterial(Other.PostProcessMaterial)
 	{
-		SetViewSettings(Other.ViewSettings);
+		*this = Other;
 	}
 
 	FViewportClient& FViewportClient::operator=(const FViewportClient& Other)
 	{
 		if (this != &Other)
 		{
-			PostProcessMaterial = Other.PostProcessMaterial;
 			SetViewSettings(Other.ViewSettings);
+			PostProcessMaterial = Other.PostProcessMaterial;
 		}
 		return *this;
 	}
 
 	FViewportClient::~FViewportClient()
 	{
-		SetViewMaterial(nullptr);
+		SetViewMaterials({});
 	}
 
-	void FViewportClient::SetViewMaterial(std::shared_ptr<FMaterialRenderProxy> Proxy)
+	void FViewportClient::SetViewMaterials(std::vector<FPostProcessMaterialNode> Nodes)
 	{
-		auto& Current = ViewSettings.PostProcess.Material;
-		if (Current == Proxy) return;
-		if (Current) Current->ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
-		Current = std::move(Proxy);
-		if (Current) Current->ActiveBindings.fetch_add(1, std::memory_order_relaxed);
+		auto& Current = ViewSettings.PostProcess.Materials;
+		for (const auto& Node : Nodes)
+			if (Node.Material) Node.Material->ActiveBindings.fetch_add(1, std::memory_order_relaxed);
+		for (const auto& Node : Current)
+			if (Node.Material) Node.Material->ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
+		Current = std::move(Nodes);
 	}
 
 	auto FViewportClient::SetViewSettings(const FSceneViewSettings& InSettings) -> void
 	{
-		SetViewMaterial(InSettings.PostProcess.Material);
+		if (&InSettings == &ViewSettings) return;
+		const auto& Nodes = InSettings.PostProcess.Materials;
+		if (!std::ranges::equal(Nodes, ViewSettings.PostProcess.Materials, {}, &FPostProcessMaterialNode::Material, &FPostProcessMaterialNode::Material))
+		{
+			SetViewMaterials(Nodes);
+			PostProcessMaterial.Reset();
+		}
 		ViewSettings = InSettings;
 	}
 
@@ -49,17 +56,14 @@ namespace Durin
 
 	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material, FMaterialRenderProxyRef Proxy) -> void
 	{
-		PostProcessMaterial = Material;
-		if (!Proxy && Material)
+		if (!Material)
 		{
-			Material->CacheResourceShadersForRendering();
-			Proxy = Material->GetRenderProxy();
+			SetViewMaterials({});
+			PostProcessMaterial.Reset();
+			return;
 		}
-		if (Proxy == ViewSettings.PostProcess.Material.get()) return;
-		// RenderCore copies settings with an incomplete proxy type. All copies share one intrusive reference.
-		auto* Pointer = Proxy.GetReference();
-		SetViewMaterial(Pointer ? std::shared_ptr<FMaterialRenderProxy>(
-			std::make_shared<FMaterialRenderProxyRef>(std::move(Proxy)), Pointer) : nullptr);
+		SetViewMaterials({MakePostProcessMaterialNode(*Material, std::move(Proxy))});
+		PostProcessMaterial = Material;
 	}
 
 	auto FViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
@@ -77,8 +81,8 @@ namespace Durin
 		FSceneViewInitOptions Options(Family);
 		if (Viewport) Options.ViewState = Viewport->GetViewStateId();
 		if (!CalcSceneViewInitOptions(Width, Height, Options)) return false;
-		if (Viewport) Options.bDiscardHistory |= Viewport->ConsumeHistoryReset();
 		Options.Settings = GetViewSettings();
+		if (Viewport) Options.bDiscardHistory |= Viewport->ConsumeHistoryReset();
 		AddSceneView(std::move(Options));
 		return true;
 	}

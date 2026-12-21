@@ -1,4 +1,5 @@
 #include "SceneView.h"
+#include "PostProcessSettings.h"
 
 namespace Durin
 {
@@ -8,6 +9,8 @@ namespace Durin
 			  ? *InitOptions.ViewProjectionMatrixOverride : ProjectionMatrix * ViewMatrix),
 		  UnconstrainedViewRect(InitOptions.UnconstrainedViewRect)
 	{
+		if (InitOptions.CameraPostProcessSettings)
+			OverridePostProcessSettings(*InitOptions.CameraPostProcessSettings);
 	}
 
 	auto FSceneView::SetViewRectangle(FSceneViewRect OutputRect) -> void

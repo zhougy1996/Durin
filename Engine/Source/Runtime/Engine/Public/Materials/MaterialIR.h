@@ -230,10 +230,9 @@ namespace Durin::MIR
 		{
 			if (const auto* Call = std::get_if<FShaderFunctionCall>(&Instruction)) return Call->IsValid();
 			if (const auto* Read = std::get_if<FSceneTextureRead>(&Instruction))
-				return Read->SceneTextureId <= EMaterialSceneTextureId::SceneDepth
-					&& Read->Filter <= EMaterialSceneTextureFilter::Linear
-					&& (Read->SceneTextureId != EMaterialSceneTextureId::SceneDepth || Read->Filter == EMaterialSceneTextureFilter::Point)
-					&& (Read->Op != ESceneTexture::SceneDepth || Read->SceneTextureId == EMaterialSceneTextureId::SceneDepth);
+				return IsValidMaterialSceneTextureRead(Read->SceneTextureId, Read->Filter)
+					&& (Read->Op == ESceneTexture::SceneTexture
+						|| (Read->Op == ESceneTexture::SceneDepth && Read->SceneTextureId == EMaterialSceneTextureId::SceneDepth));
 			if (const auto* Read = std::get_if<FCustomDataRead>(&Instruction))
 				return ResultType <= EMaterialProgramValueType::Float4
 					&& Read->Index < 32 && static_cast<uint32>(ResultType) + 1 <= 32 - Read->Index;

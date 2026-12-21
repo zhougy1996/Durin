@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Components/SceneComponent.h"
+#include "PostProcessSettings.h"
 
 #include "CameraComponent.gen.h"
 
@@ -70,6 +71,13 @@ namespace Durin
 	{
 		GENERATED_BODY()
 	public:
+		DPROPERTY(Edit, Category = "Post Process")
+		FPostProcessSettings PostProcessSettings;
+
+		auto AddOrUpdateBlendable(DMaterialInterface* Object, float Weight = 1.f) -> void
+		{ PostProcessSettings.AddBlendable(Object, Weight); }
+		auto RemoveBlendable(DMaterialInterface* Object) -> void { PostProcessSettings.RemoveBlendable(Object); }
+
 		ENGINE_API auto GetFieldOfViewDegrees() const -> float;
 		ENGINE_API auto SetFieldOfViewDegrees(float InFieldOfViewDegrees) -> void;
 

@@ -94,6 +94,7 @@ namespace Durin
 			Options.ProjectionMatrix = Camera.GetProjectionMatrix(AspectRatio);
 			Options.NearClipDistance = Camera.GetNearClip();
 			Options.FarClipDistance = Camera.GetFarClip();
+			Options.CameraPostProcessSettings = &Camera.PostProcessSettings;
 			const auto& Distance = Camera.GetViewDistance();
 			SceneViewProjection::ClampViewDistances(Options.FarClipDistance, Distance.FadeStart, Distance.RenderDistance,
 				Options.ViewFadeStart, Options.ViewRenderDistance);

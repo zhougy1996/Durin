@@ -7,6 +7,9 @@
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Renderers/MaterialSceneTextures.h"
+#include "Renderers/PostProcessMaterial.h"
+#include "Renderers/PostProcessPasses.h"
+#include "SceneView.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -73,10 +76,17 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
 	ASSERT_TRUE(InitializeShaderMapFromTypesSync(VertexMap, VertexTypes, FShaderCompileOptions(VulkanShaderTarget)));
 	const auto VertexCode = VertexMap.GetCode()->GetCompiledShader(VertexMap.GetShader(VertexTypes[0])->GetResourceIndex());
-	std::array<std::shared_ptr<const FMaterialShaderMap>, 6> Programs;
+	constexpr uint32 Raw = 6, Linear = 7;
+	using IdType = EMaterialSceneTextureId;
+	constexpr std::array Channels{IdType::BaseColor, IdType::MaterialAO, IdType::Metallic, IdType::Specular,
+		IdType::Roughness, IdType::WorldNormal, IdType::GeometricNormal, IdType::ShadingModelID, IdType::AmbientOcclusion};
+	constexpr uint32 FirstChannel = Linear + 1;
+	std::array<std::shared_ptr<const FMaterialShaderMap>, FirstChannel + Channels.size()> Programs;
 	for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 	{
 		const bool Depth = Mode == 1 || Mode == 5;
+		const auto Id = Mode >= FirstChannel ? Channels[Mode - FirstChannel] : Mode == Raw ? EMaterialSceneTextureId::DeviceDepth
+			: Depth || Mode == Linear ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0;
 		SCOPED_TRACE(Mode);
 		MIR::FCompilerInput Input; Input.IR.Domain = EMaterialDomain::PostProcess;
 		Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
@@ -84,15 +94,25 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		ASSERT_TRUE(EnvironmentResult) << EnvironmentResult.error();
 		Input.IR.Nodes = {
 			{.Instruction = MIR::EExternal::ScreenPosition, .ResultType = Type::Float2, .LegalStages = EMaterialEvaluationStage::Pixel},
-			{.Instruction = MIR::FSceneTextureRead{Depth ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0,
-					Depth || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType = Depth ? Type::Float3 : Type::Float4,
+			{.Instruction = MIR::FSceneTextureRead{Id,
+					Id != IdType::PostProcessInput0 || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType = Depth ? Type::Float3 : Type::Float4,
 				.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {0}}};
 		uint32 Color = 1;
-		if (Mode >= 2) Input.IR.Nodes[0] = {.Instruction = MIR::FConstant{FMaterialProgramLiteral{Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}}, .ResultType = Type::Float2};
+		if (Mode >= 2 && Mode <= 5) Input.IR.Nodes[0] = {.Instruction = MIR::FConstant{FMaterialProgramLiteral{Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}}, .ResultType = Type::Float2};
 		if (!Depth) { Color = 2; Input.IR.Nodes.push_back({.Instruction = MIR::FSwizzle{3,{0,1,2}}, .ResultType = Type::Float3,
 			.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {1}}); }
+		// Preserve negative components through the nonnegative emissive output.
+		if (Id == IdType::WorldNormal || Id == IdType::GeometricNormal)
+		{
+			Input.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{1.f,1.f,1.f}}, .ResultType = Type::Float3});
+			Input.IR.Nodes.push_back({.Instruction = MIR::FOperator{MIR::EOperator::Add}, .ResultType = Type::Float3,
+				.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {2,3}});
+			Color = 4;
+		}
 		auto& Root = Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
-		const auto Compiled = Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		const auto Compiled = Testing::CompileMaterial(Input, &Diagnostics);
+		ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Diagnostics);
 		Programs[Mode] = Compiled;
 	}
 	FModuleManager::Get().UnloadModule("ShaderBuild", true); // GPU execution consumes cooked metadata and code only.
@@ -103,14 +123,17 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		FFullscreenGeometryResources Geometry;
 		Geometry.EnsureResources_RenderThread(Commands);
 		for (const uint32 Extent : {8u, 12u})
-		for (const uint32 MaterialMode : {0u,1u,2u,3u,4u,5u})
+		for (uint32 MaterialMode = 0; MaterialMode < Programs.size(); ++MaterialMode)
 		for (const bool Clear : {false, true})
 		{
-			const bool Depth = MaterialMode == 1 || MaterialMode == 5;
+			const bool GenericDepth = MaterialMode == Raw || MaterialMode == Linear;
+			const bool ChannelRead = MaterialMode >= FirstChannel;
+			const auto Id = ChannelRead ? Channels[MaterialMode - FirstChannel] : IdType::PostProcessInput0;
+			const bool Depth = MaterialMode == 1 || MaterialMode == 5 || GenericDepth;
 			SCOPED_TRACE(std::format("extent {} mode {} clear {}", Extent, MaterialMode, Clear));
 			++GRenderFrameCounterRenderThread; Commands.GetExecutor().SubmitBeginFrame();
 			const auto Input0 = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MaterialInput0", Extent, Extent, EPixelFormat::RGBA16_FLOAT)
-				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy)); ASSERT_TRUE(Input0);
+				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::SourceCopy)); ASSERT_TRUE(Input0);
 			std::vector<uint16> Pixels(Extent*Extent*4);
 			for (uint32 Y=0; Y<Extent; ++Y) for (uint32 X=0; X<Extent; ++X)
 			{
@@ -121,7 +144,9 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Commands.Transition(std::array{FRHITransitionInfo{Input0,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::TransferWrite,ERHIAccess::GraphicsShaderRead}});
 			const auto DepthTexture = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MaterialDepth",Extent,Extent,EPixelFormat::D32)
 				.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)); ASSERT_TRUE(DepthTexture);
-			const float Device = Clear ? 0.f : .25f;
+			// Two reversed-Z projections of the same plane at view Z = 4.
+			const float Offset = Extent == 8 ? 1.f : 2.f;
+			const float Device = Clear ? 0.f : GenericDepth ? Offset / 4.f - .1f : .25f;
 			FRHIRenderPassInfo DepthPass; DepthPass.RenderTargetLayout.bHasDepthStencil = true;
 			DepthPass.RenderTargetLayout.DepthStencilAttachment.Format = EPixelFormat::D32;
 			DepthPass.DepthStencilRenderTarget = DepthTexture; DepthPass.DepthStencilClearValue = FClearValueBinding(Device,0u);
@@ -137,7 +162,33 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			FMaterialSceneTextureInputs Inputs;
 			Inputs.PostProcessInput0 = FScreenPassTexture{ColorHandle,{2,1},{4,4}};
 			Inputs.SceneDepth = FScreenPassTexture{DepthHandle,{1,2},{4,4}};
+			std::vector<FTextureRHIRef> Records;
+			if (ChannelRead)
+			{
+				const auto Upload = [&](const char* Name, std::array<uint8,4> Record, bool Scalar = false) {
+					const uint32 Stride = Scalar ? 1u : 4u;
+					const auto Format = Scalar ? EPixelFormat::R8_UNORM : EPixelFormat::RGBA8_UNORM;
+					auto Texture = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(Name, Extent, Extent, Format)
+						.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
+					std::vector<uint8> Data(Extent * Extent * Stride);
+					// The adjacent half of the same target contains a different view.
+					const uint32 Start = Extent == 8 ? 0u : 4u;
+					for (uint32 Y = 1; Y < 5; ++Y) for (uint32 X = Start; X < Start + 4; ++X)
+						std::copy_n(Record.begin(), Stride, Data.begin() + (Y * Extent + X) * Stride);
+					Commands.UpdateTexture2D(Texture, 0, 0, {0,0,0,0,Extent,Extent}, Extent * Stride, std::as_bytes(std::span(Data)));
+					Commands.Transition(std::array{FRHITransitionInfo{Texture,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::TransferWrite,ERHIAccess::GraphicsShaderRead}});
+					Records.push_back(Texture);
+					return FScreenPassTexture{Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead,
+						ERHIAccess::GraphicsShaderRead), {int32(Start), 1}, {4,4}};
+				};
+				const auto Flags = static_cast<uint8>(Clear ? 0 : Extent == 8 ? 1 : 130);
+				Inputs.GBufferSurface = Upload("Surface", {51, 204, 102, Flags});
+				Inputs.GBufferMaterial = Upload("Material", {51, 102, 153, 204});
+				Inputs.GBufferNormals = Upload("Normals", {255, 128, 0, 128});
+				Inputs.AmbientOcclusion = Upload("AO", {153, 0, 0, 0}, true);
+			}
 			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,.1f,1.1f),FVector4f(0,0,-1,0)};
+			if (GenericDepth) Inputs.ProjectionRows[2] = FVector4f(0, 0, .1f, Offset);
 			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetCompilationOutput().Entries[0];
 			auto Parameters = MakeMaterialTestParameters(Graph);
 			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
@@ -145,7 +196,18 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Missing = Inputs; Missing.PostProcessInput0->ViewSize = {0,4}; EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
 			FRDGBuilder Other; Missing = Inputs; Missing.PostProcessInput0->Texture = Other.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Foreign",8,8,EPixelFormat::RGBA16_FLOAT)},"Foreign");
 			EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			if (ChannelRead)
+			{
+				Missing = Inputs;
+				if (Id == IdType::AmbientOcclusion) Missing.AmbientOcclusion.reset();
+				else Missing.GBufferSurface.reset();
+				EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			}
 			ASSERT_TRUE(TryFillMaterialSceneTextureParameters(Graph, Entry, Inputs, Parameters->Scene));
+			EXPECT_EQ(bool(Parameters->Scene.MaterialGBufferMaterial), Id == IdType::BaseColor || Id == IdType::MaterialAO);
+			EXPECT_EQ(bool(Parameters->Scene.MaterialGBufferNormals), Id == IdType::WorldNormal || Id == IdType::GeometricNormal);
+			EXPECT_EQ(bool(Parameters->Scene.MaterialGBufferSurface), ChannelRead && Id != IdType::AmbientOcclusion);
+			EXPECT_EQ(bool(Parameters->Scene.MaterialAmbientOcclusion), Id == IdType::AmbientOcclusion);
 			ASSERT_TRUE(Parameters->Scene.PostProcessInput0);
 			EXPECT_EQ(Parameters->Scene.PostProcessInput0->Texture, ColorHandle);
 			ASSERT_EQ(bool(Parameters->Scene.SceneDepth), Depth);
@@ -162,6 +224,58 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			const std::array Codes{VertexCode,PixelCode}; ASSERT_TRUE(BuildPipelineLayoutFromShaders(Codes,Init.PipelineLayout));
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
 			const auto& Accepted = Entry.Bindings;
+			FTextureRHIRef Independent, FloatOutput, Passthrough;
+			FSceneView View;
+			if (MaterialMode == 0 && !Clear)
+			{
+				FPostProcessMaterialInputs Request;
+				Request.bAllowSceneColorInputAsOutput = false;
+				Request.SetInput(EPostProcessMaterialInput::SceneColor, *Inputs.PostProcessInput0);
+				EXPECT_TRUE(Request.Validate(Graph));
+				EXPECT_EQ(Request.ReturnUntouchedSceneColorForPostProcessing(Graph).Texture, ColorHandle);
+				Request.OverrideOutput = {*Inputs.PostProcessInput0};
+				EXPECT_FALSE(Request.Validate(Graph));
+				Request.OverrideOutput = {};
+				Request.SetInput(EPostProcessMaterialInput::PreTonemapHDRColor, *Inputs.PostProcessInput0);
+				EXPECT_FALSE(Request.Validate(Graph));
+				Request.Context = EPostProcessMaterialInputContext::AfterTonemap;
+				EXPECT_TRUE(Request.Validate(Graph));
+				auto Prepared = std::make_shared<FPreparedPostProcessMaterial>();
+				Prepared->ShaderMap = Programs[MaterialMode];
+				Prepared->PipelineInitializer = Init;
+				Prepared->Vertex = Vertex;
+				Prepared->Fragment = Fragment;
+				RendererPrivate::FMaterialViewUniform Uniform;
+				Uniform.Viewport = {2,1,4,4};
+				Uniform.ReciprocalViewport = {.25f,.25f,0,0};
+				const auto Buffer = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+				const auto Binding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
+				ASSERT_NE(Binding, Accepted.end());
+				Prepared->Bindings.push_back({.Resource=Buffer.Buffer,.SetIndex=Binding->SetIndex,.BindingIndex=Binding->BindingIndex,
+					.Type=Binding->RuntimeType,.Offset=Buffer.Offset,.Size=Buffer.Size});
+				Prepared->Resources.emplace_back(Buffer.Buffer);
+				View.ViewRect = {2,1,4,4};
+				EXPECT_FALSE(AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, {}));
+				auto A = AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, Prepared);
+				ASSERT_TRUE(A) << A.error();
+				Request.OutputFormat = EPixelFormat::RGBA32_FLOAT;
+				auto B = AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, Prepared);
+				ASSERT_TRUE(B) << B.error();
+				EXPECT_NE(A->Texture, B->Texture);
+				EXPECT_NE(A->Texture, ColorHandle);
+				EXPECT_EQ(B->Texture->Desc.Format, EPixelFormat::RGBA32_FLOAT);
+				Graph.QueueTextureExtraction(A->Texture, &Independent, ERHIAccess::TransferRead);
+				Graph.QueueTextureExtraction(B->Texture, &FloatOutput, ERHIAccess::TransferRead);
+				Request.OverrideOutput = {*Inputs.PostProcessInput0};
+				Request.OverrideOutput.Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
+					"CopyTarget", Extent, Extent, EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable
+						| ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::SourceCopy)}, "CopyTarget");
+				EXPECT_FALSE(Request.Validate(Graph));
+				Request.OutputFormat = EPixelFormat::Unknown;
+				const auto Copy = Request.ReturnUntouchedSceneColorForPostProcessing(Graph);
+				ASSERT_EQ(Copy.Texture, Request.OverrideOutput.Texture);
+				Graph.QueueTextureExtraction(Copy.Texture, &Passthrough, ERHIAccess::TransferRead);
+			}
 			auto SceneBindings = PrepareMaterialSceneTextureBindings(Commands, Accepted, Parameters->Scene);
 			ASSERT_TRUE(SceneBindings) << SceneBindings.error();
 			auto MissingProvider = Parameters->Scene;
@@ -185,6 +299,36 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			}); Graph.MarkPassRoot(Pass,"pixel-proof");
 			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);
 			Graph.Execute(Commands, &Allocator);
+			if (MaterialMode == 0 && !Clear)
+			{
+				ASSERT_TRUE(Independent && FloatOutput && Passthrough);
+				for (const auto& Image : {Independent, Passthrough, FloatOutput})
+				{
+					const bool Wide = Image == FloatOutput;
+					const auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+						"IndependentReadback", 4, 4, Wide ? EPixelFormat::RGBA32_FLOAT : EPixelFormat::RGBA16_FLOAT)
+						.SetFlags(ETextureCreateFlags::CPUReadback | ETextureCreateFlags::DestinationCopy));
+					Commands.Transition(std::array{FRHITransitionInfo{Target,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::Discard,ERHIAccess::TransferWrite}});
+					FRHITextureCopyRegion Region;
+					Region.SourceOffset = {2,1,0};
+					Region.Extent = {4,4,1};
+					Commands.CopyTexture(Image, Target, std::array{Region});
+					FByteBuffer Bytes;
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Bytes));
+					ASSERT_EQ(Bytes.size(), Wide ? 256u : 128u);
+					for (uint32 I = 0; I < 64; ++I)
+					{
+						const auto Half = Pixels[((I / 16 + 1) * Extent + I / 4 % 4 + 2) * 4 + I % 4];
+						if (Wide)
+						{
+							float Value;
+							std::memcpy(&Value, Bytes.data() + I * 4, 4);
+							EXPECT_NEAR(Value, glm::unpackHalf2x16(Half).x, .001f);
+						}
+						else EXPECT_EQ(std::memcmp(&Half, Bytes.data() + I * 2, 2), 0);
+					}
+				}
+			}
 			const auto Capture = Graph.Capture();
 			for (const auto Name : {"PostProcessInput0", "MaterialSceneDepth"})
 			{
@@ -206,6 +350,37 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			for(uint32 Y=0;Y<4;++Y) for(uint32 X=0;X<4;++X) {
 				std::array<uint16,4> Value; std::memcpy(Value.data(),Result.data()+(Y*4+X)*8,8);
 				const auto Channel=[&](uint32 C) { return glm::unpackHalf2x16(Value[C]).x; };
+				if (ChannelRead)
+				{
+					FVector3f Expected(0);
+					if (Id == IdType::AmbientOcclusion) Expected = FVector3f(.6f);
+					else if (!Clear)
+					{
+						switch (Id)
+						{
+						case IdType::BaseColor: Expected = {.2f,.4f,.6f}; break;
+						case IdType::MaterialAO: Expected = FVector3f(.8f); break;
+						case IdType::Metallic: Expected = FVector3f(.2f); break;
+						case IdType::Specular: Expected = FVector3f(Extent == 8 ? .5f : .8f); break;
+						case IdType::Roughness: Expected = FVector3f(.4f); break;
+						case IdType::WorldNormal: Expected = {1,0,-1.f/254}; break;
+						case IdType::GeometricNormal: Expected = {-1,0,-1.f/254}; break;
+						case IdType::ShadingModelID: Expected.x = Extent == 8 ? 1.f : 2.f; break;
+						default: FAIL() << "Missing reference pixel";
+						}
+					}
+					if (Id == IdType::WorldNormal || Id == IdType::GeometricNormal) Expected += FVector3f(1);
+					for (uint32 C = 0; C < 3; ++C) EXPECT_NEAR(Channel(C), Expected[C], .002f);
+					EXPECT_NEAR(Channel(3), .5f, .002f);
+					continue;
+				}
+				if (GenericDepth)
+				{
+					const float Expected = MaterialMode == Raw ? Device : Clear ? 0.f : 4.f;
+					for (uint32 C = 0; C < 3; ++C) EXPECT_NEAR(Channel(C), Expected, .002f);
+					EXPECT_NEAR(Channel(3), .5f, .002f);
+					continue;
+				}
 				EXPECT_NEAR(Channel(0),Depth ? Device : (MaterialMode == 2 ? 4.f : MaterialMode == 3 ? 3.5f : MaterialMode == 4 ? 2.f : float(X+2))/Extent,.002f);
 				EXPECT_NEAR(Channel(1),Depth ? (Clear ? 0.f : 1.1f/(.35f+(-.1f)*(MaterialMode == 5 ? .25f : (float(X)+.5f)/2.f-1.f))) : (MaterialMode == 2 ? 3.f : MaterialMode == 3 ? 2.5f : MaterialMode == 4 ? 4.f : float(Y+1))/Extent,.01f);
 				EXPECT_NEAR(Channel(2),Depth ? (Clear ? 0.f : 1.f) : .25f,.002f); EXPECT_NEAR(Channel(3),.5f,.002f); }

@@ -12,6 +12,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Client/ViewportClient.h"
+#include "Components/CameraComponent.h"
 #include "DObject/ObjectKey.h"
 #include "Engine/Actor.h"
 #include "Components/DirectionalLightComponent.h"
@@ -182,8 +183,13 @@ TEST(FMaterialPreviewTests, PostProcessViewKeepsRenderProxyAfterMaterialRelease)
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	FViewportClient Owner;
 	Owner.SetPostProcessMaterial(Material);
+	FViewportClient Copy(Owner);
+	FViewportClient Assigned;
+	Assigned = Copy;
+	Copy.SetPostProcessMaterial(nullptr);
+	Assigned.SetPostProcessMaterial(nullptr);
 	auto Snapshot = Owner.GetViewSettings();
-	ASSERT_TRUE(Snapshot.PostProcess.Material);
+	ASSERT_TRUE(!Snapshot.PostProcess.Materials.empty());
 	const FObjectKey Key(Material.Get());
 	Material.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
@@ -192,7 +198,33 @@ TEST(FMaterialPreviewTests, PostProcessViewKeepsRenderProxyAfterMaterialRelease)
 	CollectGarbage(EObjectFlags::Standalone);
 	FlushRenderingCommands();
 	EXPECT_FALSE(Key.ResolveObjectPtr());
-	EXPECT_TRUE(Snapshot.PostProcess.Material);
-	Snapshot.PostProcess.Material.reset();
+	EXPECT_TRUE(!Snapshot.PostProcess.Materials.empty());
+	Snapshot.PostProcess.Materials.clear();
 	FlushRenderingCommands();
+}
+
+TEST(FMaterialPreviewTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DMaterial> Effect(NewObject<DMaterial>());
+	FMaterialConfiguration Config{.Domain = EMaterialDomain::PostProcess};
+	Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	ASSERT_TRUE(Effect->SetMaterialConfiguration(Config));
+	Camera->AddOrUpdateBlendable(Effect.Get());
+	Camera->AddOrUpdateBlendable(Effect.Get(), 0.f);
+	ASSERT_EQ(Camera->PostProcessSettings.WeightedBlendables.size(), 1u);
+	FSceneView Dest;
+	Dest.OverridePostProcessSettings(Camera->PostProcessSettings);
+	EXPECT_TRUE(Dest.Settings.PostProcess.Materials.empty());
+	Camera->AddOrUpdateBlendable(Effect.Get(), 1.f);
+	Dest.OverridePostProcessSettings(Camera->PostProcessSettings, 1.f, false);
+	EXPECT_TRUE(Dest.Settings.PostProcess.Materials.empty());
+	FSceneViewInitOptions Options;
+	Options.CameraPostProcessSettings = &Camera->PostProcessSettings;
+	FSceneView Configured(std::move(Options));
+	ASSERT_EQ(Configured.Settings.PostProcess.Materials.size(), 1u);
+	Camera->RemoveBlendable(Effect.Get());
+	EXPECT_TRUE(Camera->PostProcessSettings.WeightedBlendables.empty());
 }

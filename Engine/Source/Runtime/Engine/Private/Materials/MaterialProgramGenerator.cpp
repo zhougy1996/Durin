@@ -425,9 +425,42 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					{
 					case MIR::ESceneTexture::SceneTexture:
 					{
-						Expression = SceneRead->SceneTextureId == EMaterialSceneTextureId::PostProcessInput0
-							? std::format("{}({})", SceneRead->Filter == EMaterialSceneTextureFilter::Linear ? "ReadMaterialInput0Linear" : "ReadMaterialInput0Point", Input(0))
-							: std::format("float4(ReadMaterialDeviceDepth({0}), ReadMaterialDeviceDepth({0}), ReadMaterialDeviceDepth({0}), ReadMaterialDeviceDepth({0}))", Input(0));
+						const auto GBuffer = [&] {
+							const auto Source = MaterialSceneTextures[size_t(SceneRead->SceneTextureId)].GBuffer;
+							return std::format("ReadMaterialGBuffer({0}, {1}, {2})", Input(0),
+								Source == EMaterialGBufferRead::Material ? std::format("ReadGBufferMaterial({})", Input(0)) : "float4(0)",
+								Source == EMaterialGBufferRead::Normals ? std::format("ReadGBufferNormals({})", Input(0)) : "float4(0)");
+						};
+						switch (SceneRead->SceneTextureId)
+						{
+						case EMaterialSceneTextureId::PostProcessInput0:
+						case EMaterialSceneTextureId::PostProcessInput2:
+						case EMaterialSceneTextureId::PostProcessInput3:
+							Expression = std::format("ReadMaterialInput{}{}({})",
+								SceneRead->SceneTextureId == EMaterialSceneTextureId::PostProcessInput0 ? 0
+									: SceneRead->SceneTextureId == EMaterialSceneTextureId::PostProcessInput2 ? 2 : 3,
+								SceneRead->Filter == EMaterialSceneTextureFilter::Linear ? "Linear" : "Point", Input(0));
+							break;
+						case EMaterialSceneTextureId::DeviceDepth:
+							Expression = std::format("ReadMaterialDeviceDepth({}).xxxx", Input(0));
+							break;
+						case EMaterialSceneTextureId::SceneDepth:
+							Expression = std::format("ReadMaterialSceneDepth({}).yyyy", Input(0));
+							break;
+						case EMaterialSceneTextureId::BaseColor: Expression = "float4(" + GBuffer() + ".baseColor, 0)"; break;
+						case EMaterialSceneTextureId::MaterialAO: Expression = GBuffer() + ".ambientOcclusion.xxxx"; break;
+						case EMaterialSceneTextureId::Metallic: Expression = GBuffer() + ".metallic.xxxx"; break;
+						case EMaterialSceneTextureId::Specular: Expression = GBuffer() + ".specular.xxxx"; break;
+						case EMaterialSceneTextureId::Roughness: Expression = GBuffer() + ".roughness.xxxx"; break;
+						case EMaterialSceneTextureId::WorldNormal: Expression = "float4(" + GBuffer() + ".shadingNormal, 0)"; break;
+						case EMaterialSceneTextureId::GeometricNormal: Expression = "float4(" + GBuffer() + ".geometricNormal, 0)"; break;
+						case EMaterialSceneTextureId::ShadingModelID:
+							Expression = "float4(" + GBuffer() + ".flags & GBufferLitModelMask, 0, 0, 0)";
+							break;
+						case EMaterialSceneTextureId::AmbientOcclusion:
+							Expression = std::format("ReadMaterialAmbientOcclusion({}).xxxx", Input(0));
+							break;
+						}
 						break;
 					}
 					case MIR::ESceneTexture::SceneDepth:

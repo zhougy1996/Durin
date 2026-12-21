@@ -316,12 +316,16 @@ namespace Durin
 			if (Output.Domain == EMaterialDomain::PostProcess && (!Required.Context.bMaterialView || !Required.Context.bViewport
 				|| Required.Context.bMaterialPrimitive || Required.Context.bObjectTransforms || Required.Context.bBoundsCenter
 				|| Required.Context.bTangentFrame || Required.Context.bVertexNormal || !Required.Interpolators.empty())) return Rejected;
+			bool UsesMaterial = false, UsesNormals = false, UsesSurface = false;
 			for (size_t S = 0; S < Required.SceneTextures.size(); ++S)
 			{
 				const auto& Read = Required.SceneTextures[S];
-				if (!Read.bRequired || Read.InputId > EMaterialSceneTextureId::SceneDepth || Read.Filter > EMaterialSceneTextureFilter::Linear
-					|| (Read.InputId == EMaterialSceneTextureId::SceneDepth && Read.Filter != EMaterialSceneTextureFilter::Point)
+				if (!Read.bRequired || !IsValidMaterialSceneTextureRead(Read.InputId, Read.Filter)
 					|| (S && std::tie(Required.SceneTextures[S-1].InputId, Required.SceneTextures[S-1].Filter) >= std::tie(Read.InputId, Read.Filter))) return Rejected;
+				const auto Source = MaterialSceneTextures[size_t(Read.InputId)].GBuffer;
+				UsesMaterial |= Source == EMaterialGBufferRead::Material;
+				UsesNormals |= Source == EMaterialGBufferRead::Normals;
+				UsesSurface |= Source != EMaterialGBufferRead::None;
 			}
 			for (const auto Id : Required.ParameterIDs)
 				if (std::ranges::find(Output.UniformExpressionSet.ActiveParameters, Id, &FMaterialCompilerParameterDeclaration::Id) == Output.UniformExpressionSet.ActiveParameters.end()) return Rejected;
@@ -351,7 +355,14 @@ namespace Durin
                     return std::ranges::any_of(Required.SceneTextures, [&](const auto& Read) { return Read.InputId == Id && (!Filter || Read.Filter == *Filter); });
                 };
                 if ((Binding.Name == "PostProcessInput0" && !HasScene(EMaterialSceneTextureId::PostProcessInput0))
-                    || (Binding.Name == "MaterialSceneDepth" && !HasScene(EMaterialSceneTextureId::SceneDepth))
+                    || (Binding.Name == "PostProcessInput2" && !HasScene(EMaterialSceneTextureId::PostProcessInput2))
+                    || (Binding.Name == "PostProcessInput3" && !HasScene(EMaterialSceneTextureId::PostProcessInput3))
+                    || (Binding.Name == "MaterialGBufferMaterial" && !UsesMaterial)
+                    || (Binding.Name == "MaterialGBufferNormals" && !UsesNormals)
+                    || (Binding.Name == "MaterialGBufferSurface" && !UsesSurface)
+                    || (Binding.Name == "MaterialAmbientOcclusion" && !HasScene(EMaterialSceneTextureId::AmbientOcclusion))
+                    || (Binding.Name == "MaterialSceneDepth" && !HasScene(EMaterialSceneTextureId::SceneDepth)
+                        && !HasScene(EMaterialSceneTextureId::DeviceDepth))
                     || (Binding.Name == "MaterialScenePointSampler" && !std::ranges::any_of(Required.SceneTextures, [](const auto& Read) { return Read.Filter == EMaterialSceneTextureFilter::Point; }))
                     || (Binding.Name == "MaterialSceneLinearSampler" && !std::ranges::any_of(Required.SceneTextures, [](const auto& Read) { return Read.Filter == EMaterialSceneTextureFilter::Linear; }))) return Rejected;
             }

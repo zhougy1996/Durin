@@ -1,17 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RenderCoreAPI.h"
+#include "EngineAPI.h"
 #include "RHIFeatureLevel.h"
 
 #include "Math/DurinMath.h"
-#include "SceneViewState.h"
+#include "SceneViewStateOwner.h"
 #include "SimpleElement.h"
 #include "VolumetricCloudView.h"
 
 namespace Durin
 {
 	class FMaterialRenderProxy;
+	struct FPostProcessSettings;
 
 	// Selects whether one scene view evaluates material lighting.
 	enum class ERenderMode : uint8
@@ -127,6 +128,25 @@ namespace Durin
 
 	enum class EBloomResolution : uint8 { Half, Quarter };
 
+	// Match UE 5.8 location values. Numeric order is independent of pass order.
+	enum class EBlendableLocation : uint8
+	{
+		BL_SceneColorAfterTonemapping = 0,
+		BL_SceneColorAfterDOF = 1,
+		BL_SceneColorBeforeDOF = 2,
+		BL_ReplacingTonemapper = 3,
+		BL_SSRInput = 4,
+		BL_TranslucencyAfterDOF = 5,
+		BL_SceneColorBeforeBloom = 6,
+	};
+
+	struct FPostProcessMaterialNode
+	{
+		std::shared_ptr<FMaterialRenderProxy> Material;
+		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
+		int32 Priority = 0;
+	};
+
 	struct FSceneViewPostProcessSettings
 	{
 		bool bEnableFXAA = true;
@@ -135,8 +155,8 @@ namespace Durin
 		// Manual display exposure in EV stops. Renderer canonicalizes non-finite
 		// values to zero and clamps authored values to the display contract range.
 		float ExposureEV = 0.0f;
-		// Engine owns the asset; this counted snapshot never exposes authoring objects.
-		std::shared_ptr<FMaterialRenderProxy> Material;
+		// Engine owns the assets. The render snapshot contains counted proxies only.
+		std::vector<FPostProcessMaterialNode> Materials;
 	};
 
 	struct FSceneViewDirectionalShadowSettings
@@ -336,6 +356,8 @@ namespace Durin
 
 	struct FSceneViewInitOptions : FSceneViewParameters
 	{
+		// Borrowed only while constructing this view on the game thread.
+		const FPostProcessSettings* CameraPostProcessSettings = nullptr;
 		FSceneViewInitOptions() = default;
 		explicit FSceneViewInitOptions(FSceneViewFamily& Family) : ViewFamily(&Family) {}
 
@@ -349,13 +371,15 @@ namespace Durin
 	struct FSceneView : FSceneViewParameters
 	{
 		FSceneView() = default;
-		RENDERCORE_API explicit FSceneView(FSceneViewInitOptions InitOptions);
+		ENGINE_API explicit FSceneView(FSceneViewInitOptions InitOptions);
+		ENGINE_API auto OverridePostProcessSettings(const FPostProcessSettings& Src, float Weight = 1.f,
+			bool bAllowBlendables = true) -> void;
 
 		FSceneViewStateId ViewStateId;
 		FMatrix ViewProjectionMatrix{1.0};
 		FSceneViewRect UnconstrainedViewRect; // Assigned output region, including aspect-ratio bars.
 		FSceneViewRect ViewRect;              // Fitted region used for scene rendering.
-		RENDERCORE_API auto SetViewRectangle(FSceneViewRect OutputRect) -> void;
+		ENGINE_API auto SetViewRectangle(FSceneViewRect OutputRect) -> void;
 
 		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
 		// GPU world positions are relative to this view's double-precision ViewLocation.

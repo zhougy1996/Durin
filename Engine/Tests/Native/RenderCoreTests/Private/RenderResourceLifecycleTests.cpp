@@ -7,7 +7,7 @@
 #include "RHICommandList.h"
 #include "RHIThread.h"
 #include "RenderResource.h"
-#include "SceneViewState.h"
+#include "SceneViewStateOwner.h"
 #include "RenderingThread.h"
 #include "Tasks/TaskConcurrencyLimiter.h"
 #include "Tasks/Pipe.h"

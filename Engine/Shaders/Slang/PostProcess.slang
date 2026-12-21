@@ -47,6 +47,7 @@ struct ViewUniform
     float BloomIntensity;
     float4 BloomRect;
     float4 SourceRect;
+    float4 DisplayReferred;
 };
 
 Texture2D<float4> SceneColor;
@@ -96,6 +97,8 @@ static float DisplayAlpha(float sceneAlpha)
 
 static float3 DisplaySample(float3 sceneLinear, float2 uv)
 {
+    if (View.DisplayReferred.x > 0.0)
+        return sceneLinear;
     if (View.BloomIntensity > 0.0)
     {
         float2 bloomUV = (uv - View.BloomRect.xy) / View.BloomRect.zw;

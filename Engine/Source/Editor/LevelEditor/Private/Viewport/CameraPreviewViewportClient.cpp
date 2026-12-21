@@ -21,6 +21,7 @@ namespace Durin::LevelEditor
 			CameraComponent->GetProjectionSettings();
 		OutView.NearClipDistance = Projection.NearClip;
 		OutView.FarClipDistance = Projection.FarClip;
+		OutView.CameraPostProcessSettings = &CameraComponent->PostProcessSettings;
 		const FViewDistanceSettings& ViewDistance =
 			CameraComponent->GetViewDistance();
 		SceneViewProjection::ClampViewDistances(OutView.FarClipDistance,

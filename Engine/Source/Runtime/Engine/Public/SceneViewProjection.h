@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "RenderCoreAPI.h"
+#include "EngineAPI.h"
 #include "SceneView.h"
 
 namespace Durin::SceneViewProjection
@@ -61,11 +61,11 @@ namespace Durin::SceneViewProjection
 	}
 
 	// Builds the engine's x-forward Vulkan perspective matrix after bounded validation.
-	RENDERCORE_API auto BuildPerspectiveProjection(double FieldOfViewDegrees,
+	ENGINE_API auto BuildPerspectiveProjection(double FieldOfViewDegrees,
 		double AspectRatio, double NearClip, double FarClip,
 		FMatrix& OutProjection) -> bool;
-	RENDERCORE_API auto IsValidPerspectiveClipRange(double NearClip,
+	ENGINE_API auto IsValidPerspectiveClipRange(double NearClip,
 		double FarClip) -> bool;
-	RENDERCORE_API auto ProjectWorldToViewport(const FSceneView& View, const FVector3& WorldPosition, FVector2f& OutPosition) -> bool;
-	RENDERCORE_API auto BuildViewportRay(const FSceneView& View, const FVector2f& ViewportPosition, FVector3& OutOrigin, FVector3& OutDirection) -> bool;
+	ENGINE_API auto ProjectWorldToViewport(const FSceneView& View, const FVector3& WorldPosition, FVector2f& OutPosition) -> bool;
+	ENGINE_API auto BuildViewportRay(const FSceneView& View, const FVector2f& ViewportPosition, FVector3& OutOrigin, FVector3& OutDirection) -> bool;
 }

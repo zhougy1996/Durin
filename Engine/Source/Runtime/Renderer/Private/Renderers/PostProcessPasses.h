@@ -4,6 +4,7 @@
 #include "PipelineStateCache.h"
 #include "RDG/RDGDefinitions.h"
 #include "Renderers/ScreenPassTypes.h"
+#include "Renderers/PostProcessMaterial.h"
 
 #include "Shader/GlobalShader.h"
 #include "RHIResources.h"
@@ -58,7 +59,10 @@ namespace Durin
 		FGraphicsPipelineStateInitializer PipelineInitializer;
 		FSamplerRHIRef SceneColorSampler;
 		std::shared_ptr<const FPreparedBloom> Bloom;
-		std::shared_ptr<const FPreparedPostProcessMaterial> Material;
+		FPostProcessMaterialChain BeforeBloom;
+		std::shared_ptr<const FPreparedPostProcessMaterial> ReplacingTonemapper;
+		FPostProcessMaterialChain AfterTonemapping;
+		bool bDisplayReferred = false;
 	};
 
 	struct FPostProcessResources
@@ -87,6 +91,7 @@ namespace Durin
 			FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
 			const FViewInfo& View, const FScene* Scene,
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
+		auto ConfigureDisplay(FPreparedPostProcess& Draw, bool FXAA, EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
 			FRDGTextureRef SceneColor)
@@ -99,6 +104,7 @@ namespace Durin
 			const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
 		auto DrawMaterial(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View,
-			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs) -> void;
+			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs,
+			EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> void;
 	} // namespace PostProcess
 } // namespace Durin

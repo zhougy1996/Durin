@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-
 #include "RenderCoreAPI.h"
 
 namespace Durin

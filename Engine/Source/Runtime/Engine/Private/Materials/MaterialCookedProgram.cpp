@@ -97,7 +97,8 @@ namespace Durin
 				Transfer.Sequence(Requirements.ParameterIDs, MaterialRenderMaxFieldCount, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.ResourceIndices, MaterialRenderMaxResourceCount, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.CollectionIDs, MaterialParameterCollectionMaxPerMaterial, [&](auto& V) { Transfer.Value(V); });
-				Transfer.Sequence(Requirements.SceneTextures, 8, [&](auto& V) { Transfer.Value(V.InputId); Transfer.Value(V.Filter); Transfer.Value(V.bRequired); });
+				Transfer.Sequence(Requirements.SceneTextures, 2 * std::size(MaterialSceneTextures),
+					[&](auto& V) { Transfer.Value(V.InputId); Transfer.Value(V.Filter); Transfer.Value(V.bRequired); });
 				Transfer.Sequence(Requirements.Interpolators, MaterialProgramMaxVertexInterpolators, [&](auto& V) {
 					Transfer.Value(V.Type); Transfer.Value(V.Stages);
 				});

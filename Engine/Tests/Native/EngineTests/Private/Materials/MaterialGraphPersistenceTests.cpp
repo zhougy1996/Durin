@@ -1131,7 +1131,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurvivePackageReload)
+static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id)
 {
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture MountRegistry;
@@ -1145,6 +1145,7 @@ TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurv
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	auto Scene = Testing::MakeGraphExpression<DMaterialExpressionSceneTexture>();
+	Scene->SceneTextureId = Id;
 	Scene->bFiltered = false; Scene->Coordinates.SetConstant({.25f,.75f});
 	auto RGB = Testing::MakeGraphExpression<DMaterialExpressionComponentMask>(); RGB->SetChannels({true, true, true, false}); RGB->Input = {Scene.Get()};
 	FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB.Get()};
@@ -1169,7 +1170,7 @@ TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurv
 	const auto Node = std::ranges::find_if(Material->GetExpressionCollection().Expressions, [](const auto& E) { return Cast<DMaterialExpressionSceneTexture>(E.Get()) != nullptr; });
 	ASSERT_NE(Node,Material->GetExpressionCollection().Expressions.end());
 	const auto* Loaded = Cast<DMaterialExpressionSceneTexture>(Node->Get()); EXPECT_FALSE(Loaded->bFiltered);
-	EXPECT_EQ(Loaded->SceneTextureId,EMaterialSceneTextureId::PostProcessInput0);
+	EXPECT_EQ(Loaded->SceneTextureId, Id);
 	EXPECT_EQ(Loaded->GetInputName(0), "Coordinates");
 	EXPECT_EQ(Loaded->GetInputValueType(0), EMaterialProgramValueType::Float2);
 	EXPECT_EQ(Loaded->GetInput(0), &Loaded->Coordinates.Connection);
@@ -1178,7 +1179,29 @@ TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurv
 	ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetCompilationOutput().Domain,EMaterialDomain::PostProcess);
+	const auto& Entries = Material->GetGameThreadShaderMap()->GetCompilationOutput().Entries;
+	ASSERT_EQ(Entries.size(), 1u);
+	EXPECT_TRUE(std::ranges::contains(Entries.front().Requirements.SceneTextures,
+		FMaterialSceneTextureRequirement{Id, EMaterialSceneTextureFilter::Point}));
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurvivePackageReload)
+{
+	CheckSceneInputRoundTrip(EMaterialSceneTextureId::PostProcessInput0);
+}
+
+TEST(FMaterialGraphPersistenceTests, LegacyGenericDepthPreservesNumericPackageIdentity)
+{
+	// Reflected generic reads stored device depth as byte 1 before linear depth existed.
+	constexpr auto LegacyDepth = static_cast<EMaterialSceneTextureId>(1);
+	ASSERT_EQ(LegacyDepth, EMaterialSceneTextureId::DeviceDepth);
+	CheckSceneInputRoundTrip(LegacyDepth);
+}
+
+TEST(FMaterialGraphPersistenceTests, LinearSceneDepthSurvivesPackageReload)
+{
+	CheckSceneInputRoundTrip(EMaterialSceneTextureId::SceneDepth);
 }
 
 TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHistoryAndReopen)

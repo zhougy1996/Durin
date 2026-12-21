@@ -35,7 +35,7 @@ namespace Durin
 		ENGINE_API auto SetViewSettings(const FSceneViewSettings& InSettings) -> void;
 
 	private:
-		void SetViewMaterial(std::shared_ptr<FMaterialRenderProxy> Proxy);
+		void SetViewMaterials(std::vector<FPostProcessMaterialNode> Nodes);
 		FSceneViewSettings ViewSettings;
 		TStrongObjectPtr<DMaterialInterface> PostProcessMaterial;
 	};
