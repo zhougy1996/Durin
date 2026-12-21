@@ -1495,6 +1495,29 @@ namespace Durin
 		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
 	}
 
+	TEST(FTaskSchedulerTests, NamedWaitReturnsAcrossOwnerAdmissionClose)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		auto Owner = Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread);
+		Owner->AttachToCurrentThread();
+		Tasks::FTaskEvent Gate("Release during main wait");
+		auto Target = Tasks::Launch("Last accepted task", [] {}, Gate,
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		auto Close = Tasks::Launch("Close on publication", [&] { Owner->CloseAdmission(); }, Target,
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+		auto Release = Tasks::Launch("Release from main", [&] { Gate.Trigger(); },
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+
+		EXPECT_TRUE(Target.Wait());
+		EXPECT_TRUE(Release.IsCompleted());
+		EXPECT_TRUE(Close.IsCompleted());
+		EXPECT_FALSE(Owner->IsAcceptingTasks());
+		EXPECT_EQ(Owner->MainWorkCount(), 0u);
+		Owner->DetachFromCurrentThread();
+		Owner->Unpublish();
+	}
+
 	TEST(FTaskSchedulerTests, GameLocalDrainExecutesLateUnlockBeforeOwnerRestart)
 	{
 		FTaskSchedulerTestScope Guard;

@@ -36,11 +36,9 @@ namespace Durin
 		// Queue control for an already accepted wait also works after task admission closes.
 		struct FNamedTaskThread::FReturnTask final : FTaskSubsequent
 		{
-			FReturnTask(std::shared_ptr<FNamedTaskThread> InOwner, Tasks::ETaskThread InQueue)
-				: Owner(std::move(InOwner)), Queue(InQueue) {}
+			explicit FReturnTask(std::shared_ptr<FNamedTaskThread> InOwner) : Owner(std::move(InOwner)) {}
 			auto Unlock() -> void override;
 			std::shared_ptr<FNamedTaskThread> Owner;
-			Tasks::ETaskThread Queue;
 		};
 
 		struct FNamedTaskThread::FState
@@ -99,7 +97,7 @@ namespace Durin
 
 		auto FNamedTaskThread::FReturnTask::Unlock() -> void
 		{
-			auto& Destination = Owner->State->QueueFor(Queue);
+			auto& Destination = Owner->State->Main;
 			std::lock_guard Lock(Owner->State->Mutex);
 			Destination.Priorities[static_cast<size_t>(ENamedTaskPriority::Normal)].emplace_back(FState::FReturnEntry{});
 			if (Destination.Waiter) Destination.Waiter->Notify();
@@ -189,7 +187,7 @@ namespace Durin
 				}
 			}
 			if (Task) TryExecuteTask(*Task);
-			else if (std::holds_alternative<FState::FReturnEntry>(Entry)) RequestReturn(Queue);
+			else if (std::holds_alternative<FState::FReturnEntry>(Entry)) Selected.bReturnRequested = true;
 			else
 			{
 				// Host commands may pump tasks on Main. Only the host loop consumes commands.
@@ -271,24 +269,17 @@ namespace Durin
 
 	auto Private::FNamedTaskThread::WaitForTask(const std::shared_ptr<FNamedTaskThread>& Owner, FTaskBase& Task) -> void
 	{
-		const auto Queue = Owner->GetMainThread();
-		auto ReturnTask = std::make_shared<FReturnTask>(Owner, Queue);
+		auto ReturnTask = std::make_shared<FReturnTask>(Owner);
 		if (!Task.AddSubsequent(ReturnTask)) ReturnTask->Unlock();
-		Owner->ProcessThreadUntilRequestReturn(Queue);
+		Owner->ProcessThreadUntilRequestReturn();
 	}
 
-	auto Private::FNamedTaskThread::RequestReturn(Tasks::ETaskThread Queue) -> void
+	auto Private::FNamedTaskThread::ProcessThreadUntilRequestReturn() -> void
 	{
-		check(GCurrentNamedThread == this && IsProcessing(Queue));
-		State->QueueFor(Queue).bReturnRequested = true;
-	}
-
-	auto Private::FNamedTaskThread::ProcessThreadUntilRequestReturn(Tasks::ETaskThread Queue) -> void
-	{
-		check(GCurrentNamedThread == this && Owns(Queue) && !IsProcessing(Queue));
+		check(GCurrentNamedThread == this && !IsProcessing(MainThread));
 		FEventCount Arrivals;
-		FNamedThreadWait Wait({this, Queue}, Arrivals);
-		auto& Selected = State->QueueFor(Queue);
+		FNamedThreadWait Wait({this, MainThread}, Arrivals);
+		auto& Selected = State->Main;
 		Selected.bReturnRequested = false;
 		const FTaskWaitDeadline Never(std::numeric_limits<double>::infinity());
 		while (!Selected.bReturnRequested)

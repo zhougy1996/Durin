@@ -2,18 +2,23 @@
 
 Summary: Align task readiness, named-thread dispatch, waits and pipe launch with UE 5.8 Core Tasks, then retire superseded Durin dispatch paths.
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-21
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-21
 
 ## Current Status
 
-Stages 0 and 1 are complete. Stage 3 retired the Tasks blocking-I/O executor after the last DDC consumer moved to a DDC-owned I/O pool. Game, Render and RHI use the same named-thread owner for ordinary main/local work. Both former Game deferred publications now target Game main. Game frame pumps service main only. Hosts can explicitly process local until idle. Shutdown services both queues. Producers query admission directly. Render main uses the dedicated render owner when installed and binds to Game main in collapsed mode. RHI main/local dispatch shares the Core owner queue implementation with Render and binds to Render or Game main when collapsed. Tasks and thread pools now share a single work priority type. Named queues have High and Normal FIFO lanes. Named waits claim published nodes directly on their owning thread; the queued reference is released when the entry is consumed. Ordinary untimed waits service the calling owner's main queue only for a target bound to that same owner. Stage 2 still owns final lifetime and shutdown qualification. The [CPU task system](../Runtime/Core/TaskSystem.md) describes shipped behavior. The [render thread alignment plan](UERenderThreadMechanismAlignment.md) owns rendering pipeline work.
+The final audit covers Engine and Sandbox in `Durin.dworkspace`. The current
+[CPU task system](../../../Runtime/Core/TaskSystem.md) and
+[render graph](../../../Runtime/Rendering/Pipeline/RenderGraph.md) describe shipped behavior.
+All stages passed against `7111a9b75` plus this change on 2026-12-21.
+The workspace build, 16 native targets and bounded startup and shutdown passed.
+Five filesystem fixture skips are detailed in Stage 4.
 
 ## Goal
 
-Use UE 5.8 Core Tasks as the implementation reference. In the local UE checkout, start at `Runtime/Core/Public/Tasks/{Task.h,TaskPrivate.h,Pipe.h}` and `Runtime/Core/Private/Tasks/TaskPrivate.cpp` under `Engine/Source`. Trace `FTaskBase::TryUnlock`, `Schedule`, `TranslatePriority` and `TryWaitOnNamedThread`. Compare the corresponding Durin [scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp), [launch overloads](../../Engine/Source/Runtime/Core/Public/Tasks/Task.h) and [pipe](../../Engine/Source/Runtime/Core/Public/Tasks/Pipe.h).
+Use UE 5.8 Core Tasks as the implementation reference. In the local UE checkout, start at `Runtime/Core/Public/Tasks/{Task.h,TaskPrivate.h,Pipe.h}` and `Runtime/Core/Private/Tasks/TaskPrivate.cpp` under `Engine/Source`. Trace `FTaskBase::TryUnlock`, `Schedule`, `TranslatePriority` and `TryWaitOnNamedThread`. Compare the corresponding Durin [scheduler](../../../../Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp), [launch overloads](../../../../Engine/Source/Runtime/Core/Public/Tasks/Task.h) and [pipe](../../../../Engine/Source/Runtime/Core/Public/Tasks/Pipe.h).
 
 | Boundary | Current Durin behavior | Selected outcome |
 | --- | --- | --- |
@@ -70,7 +75,7 @@ On the same inputs, `RenderContractTests FRenderResourceLifecycleTests.*` passed
 - [x] Keep target registration in the task wait layer. The named-thread return loop takes only a queue and wakes on arrivals there. Late local work requires an explicit local driver or claim.
 - [x] Require producers to complete Render/RHI main and local tasks before closing owner admission. Fence ordered Render work and retire accepted RHI replay on its consumer. Diagnose pending named tasks at close and open a fresh generation on restart. Global scheduler shutdown continues to service accepted Game dependencies.
 - [x] Retire the AssetRegistry query publication in asset runtime shutdown and the compatibility audit terminal publication in model shutdown or project change. Use targeted waits so unrelated Game work stays queued.
-- [ ] Gate on thread-identity and queue-order assertions, independent wakeups, nested waits, a dependency released during drain, and stop/restart across two generations. Verify existing submission fences and single-queue pump-to-idle behavior with the migrated owners.
+- [x] Gate on thread-identity and queue-order assertions, independent wakeups, nested waits, a dependency released during drain, and stop/restart across two generations. Verify existing submission fences and single-queue pump-to-idle behavior with the migrated owners.
 
 The owner shutdown migration passed 40 render lifecycle cases, 13 RHI thread cases, 167 RHI command list cases, the Core concurrency suite and the bounded-tick normal shutdown characterization on Windows MSVC. Tests exercise unfinished owner tasks at close, explicit prerequisite completion, restart and unrelated Game work remaining queued.
 
@@ -102,10 +107,10 @@ Against 9c87f3c9f plus the queue-only return loop, Windows MSVC Win64-Debug-Duri
 - [x] Verify a named RHI target with an external prerequisite as an ordinary CPU task.
 - [x] Retire the Game deferred host API names, migrate frame and shutdown pumps and expose a direct Game admission query for producers.
 - [x] Replace named queue scans for targeted retraction with node-owned execution claims. Verify single execution, capture retirement and accounting when the original queue entry is later consumed.
-- [ ] Evaluate using the regular executable node for return requests while allowing accepted waits to finish after external admission closes. Audit the Render local mesh-draw and package-resource wait callers before narrowing explicit queue-and-timeout support.
+- [x] Evaluate using the regular executable node for return requests while allowing accepted waits to finish after external admission closes. Audit the Render local mesh-draw and package-resource wait callers before narrowing explicit queue-and-timeout support.
 - [x] Move DDC cache operations to a dedicated cache I/O pool and retire the Tasks blocking-I/O launch API, executor, configuration and counters. Cache work keeps its own completion and priority handle.
 - [x] Keep cache I/O scheduling private to DDC. Use the same default cache factory for asset families, build sessions and the default cache. Keep deterministic scheduler injection explicit.
-- [ ] Remove superseded target-specific dispatch branches, queue adapters and wait loops once their last users migrate. Audit all workspace projects for retired symbols and direct enqueue bypasses. Record any surviving host-owned queue, its purpose and its consumers.
+- [x] Remove superseded target-specific dispatch branches, queue adapters and wait loops once their last users migrate. Audit all workspace projects for retired symbols and direct enqueue bypasses. Record any surviving host-owned queue, its purpose and its consumers.
 
 The schedule migration was tested against 2a28249da plus this change on Windows MSVC `Win64-Debug-DurinEditor`. The workspace `all` build and all 348 CoreConcurrencyTests cases passed. The consumer selections passed 134 cases across package persistence, bulk reads, RHI admission, render resource lifecycle, deferred registry and editor publication, shader builds and saturated asset shutdown. TextureTests, TextureCookIntegrationTests, CoreConcurrencyQualificationTests and DynamicDllUnloadQualificationTests also compiled. The Core pipe regression covers a ready worker passing a gated Game item and an Inline successor observing the Game item's nested completion on the final unlocking thread. Render and RHI public schedules remain gated on their main queues in Stage 2.
 
@@ -119,8 +124,64 @@ Named dequeue and retraction pass their pinned scheduler to the same execution e
 
 Against 34599da31 plus the cache I/O migration, the Windows MSVC Win64-Debug-DurinEditor workspace all build passed. CoreConcurrencyTests (370), DerivedDataBuildTests (108), AssetPackageTests (280), RHIPipelineCreationTests (25), saturated asset shutdown, mixed blocking/CPU qualification and bounded application shutdown passed. DerivedDataCacheTests passed 92 cases with two symlink cases skipped for missing Windows privilege. Coverage includes reprioritization, nested waits with a saturated cache pool, package-backed mesh source reads and cache cancellation across Tasks shutdown.
 
+**Final Stage 3 audit (2026-12-21)**
+
+The earlier combined schedule was superseded. Ordinary and pipe launches
+now both take `ETaskPriority` and `EExtendedTaskPriority`, including local
+targets. The extended priority selects dispatch independently of worker
+priority. File and cache pools retain `EQueuedWorkPriority`.
+
+Keep the normal-lane return marker. The final named task can publish and close
+admission before its remaining subsequents run. Launching a regular node then
+would require reopening admission or a privileged submission path and extra
+task accounting. Only main waits register a return, so the marker now uses the
+pinned owner's main queue directly. Timed and nested waits retain targeted
+claims. The private explicit queue wait supports bounded queue isolation tests.
+RDG owns the only production call for parallel recording joins, shared with
+mesh draw dispatch and early cleanup. PackageResource transforms use worker
+tasks and explicit deadlines, including infinity, without pumping a named queue.
+
+Engine and Sandbox source and test searches found no GameThreadDeferred,
+Tasks BlockingIO or former schedule entry points. Only the task node can
+enqueue a named task. RenderCore commands and fences and RHI replay with
+ordered publication use command entries in the shared owner queues.
+Their host loops alone execute commands and give local tasks service between
+main batches. Game frame service drains main, explicit pumps select one queue
+and scheduler shutdown drives both. ParallelFor retains its opt-in
+Render local group wait. Package and thumbnail reads use file I/O, while DDC
+owns cache I/O to allow nested file reads independently of the cache pool.
+
 ### Stage 4: Qualify and publish the contract
 
-- [ ] Build Core, migrated thread hosts and every affected consumer target across the workspace. Expand to an all build if foundational headers or graph changes make bounded coverage unreliable. Follow [build selection](../Agents/BuildAndRun.md) and [native test selection](../Agents/Testing.md).
-- [ ] Exercise Core task tests plus affected host startup, shutdown, phase-sensitive publication, I/O completion and rendering integration. Capture the revision, targets, runtime modes, test selections and results here. Reuse passing evidence when relevant inputs are unchanged.
-- [ ] Update the [CPU task system contract](../Runtime/Core/TaskSystem.md) and affected host contracts with the verified queue, affinity, wait and shutdown behavior. Close the plan after the retired-path audit and final documentation validation pass.
+- [x] Build Core, migrated thread hosts and every affected consumer target across the workspace. Expand to an all build if foundational headers or graph changes make bounded coverage unreliable. Follow [build selection](../../../Agents/BuildAndRun.md) and [native test selection](../../../Agents/Testing.md).
+- [x] Exercise Core task tests plus affected host startup, shutdown, phase-sensitive publication, I/O completion and rendering integration. Capture the revision, targets, runtime modes, test selections and results here. Reuse passing evidence when relevant inputs are unchanged.
+- [x] Update the [CPU task system contract](../../../Runtime/Core/TaskSystem.md) and affected host contracts with the verified queue, affinity, wait and shutdown behavior. Close the plan after the retired-path audit and final documentation validation pass.
+
+**Stage 2 and 4 acceptance (2026-12-21)**
+
+Windows MSVC `Win64-Debug-DurinEditor`, Tracy enabled, 16 jobs, revision
+`7111a9b75` plus the final code and tests in this commit. The incremental
+`all` build passed outside the sandbox after MSVC C1902 in the sandbox.
+Both full runs of the selected native targets passed. The reported run
+(`Build/dispatch-stage4.xml`) had 1,746 passing cases and zero failures.
+
+| Selection | Passing cases |
+| --- | --- |
+| CoreConcurrencyTests, CoreFileSystemTests | 345, 71 |
+| RenderContractTests, RHIThreadTests, RHICommandListTests, RHIPipelineCreationTests | 298, 13, 197, 20 |
+| AssetMetadataQueryTests, EditorAssetWorkflowTests, AsyncTaskPilotLifecycleTests | 13, 45, 1 |
+| PackagePersistenceTests, AssetPackageTests, ThumbnailTests, TextureTests | 41, 269, 57, 155 |
+| DerivedDataBuildTests, DerivedDataCacheTests, RenderShaderBuilderTests | 94, 91, 36 |
+
+Windows denied symlink creation for three CoreFileSystemTests and two
+DerivedDataCacheTests. Those five path fixtures skipped. No dispatch or
+owner lifecycle test skipped. Separately, LaunchStartupCharacterizationTests
+passed `FLaunchStartupCharacterizationTests.BoundedTickExitUsesNormalApplicationShutdown`.
+
+Core covered thread identity, main/local wakeups, nested waits, FIFO return
+position, close during an accepted wait, pump-to-idle and late dependency
+release across two generations. Render and RHI covered dedicated and collapsed
+owners, restart, ordered submission and fences. The recording join exercised
+a worker awaiting Render local work with a later main command queued.
+Asset and editor publication, package completion, cache I/O and saturated
+shutdown passed. This gate covers CPU dispatch and host integration.

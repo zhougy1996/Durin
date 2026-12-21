@@ -8,7 +8,6 @@
 #include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
 #include "Profiling/Profiling.h"
-#include "Threading/RunnableThread.h"
 
 namespace Durin::RendererPrivate
 {
@@ -36,7 +35,7 @@ namespace Durin::RendererPrivate
 	{
 		// Dispatch clears joined handles. Drain outstanding recordings on early exit.
 		for (auto& Recording : Recordings)
-			if (Recording.Completion.IsValid()) require(Recording.Completion.Wait());
+			if (Recording.Completion.IsValid()) FRDGBuilder::WaitForParallelRecording(Recording.Completion);
 	}
 
 	auto FParallelCommandListSet::SetViewportAndScissor(FRHICommandList& Commands) const -> void
@@ -81,12 +80,7 @@ namespace Durin::RendererPrivate
 		for (auto& Recording : Recordings)
 		{
 			require(Recording.Completion.IsValid());
-			if (IsInRenderingThread())
-			{
-				Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(
-					Recording.Completion, std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local);
-			}
-			else Recording.Completion.Wait();
+			FRDGBuilder::WaitForParallelRecording(Recording.Completion);
 			Recording.Completion = {};
 			AllRecorded &= Recording.Commands->IsFinished();
 			Commands.push_back(std::move(Recording.Commands));

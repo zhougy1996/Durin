@@ -759,16 +759,18 @@ namespace Durin
 		Scope.Resources.Graph.State->Execution.DispatchCompletions.push_back(std::move(Publish));
 	}
 
+	void FRDGBuilder::WaitForParallelRecording(const Tasks::FTask& Task)
+	{
+		if (IsInRenderingThread())
+			require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task,
+				std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local));
+		else require(Task.Wait());
+	}
+
 	void FRDGBuilder::FState::FExecutionState::DrainDispatchTasks()
 	{
 		for (const auto& Task : DispatchTasks)
-		{
-			if (!Task.IsValid()) continue;
-			if (IsInRenderingThread())
-				require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task,
-					std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local));
-			else require(Task.Wait());
-		}
+			if (Task.IsValid()) WaitForParallelRecording(Task);
 		DispatchTasks.clear();
 	}
 

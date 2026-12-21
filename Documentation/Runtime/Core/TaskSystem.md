@@ -630,8 +630,9 @@ returning, including on timeout.
 The render main loop has its own wake signal for main commands and local arrivals.
 Before stopping Render or beginning RHI drain, producers stop submitting work,
 release external prerequisites and wait for their named main/local tasks. Closing
-admission checks that those tasks have published completion. A pending task is
-reported with its name and ID. Render shutdown fences ordered commands, then
+admission checks that those tasks have published completion. The shutdown diagnostic
+identifies the physical owner and the number of unpublished tasks. Render shutdown
+fences ordered commands, then
 joins the consumer. RHI drain retires accepted replay entries on the RHI thread.
 Closing either owner leaves unrelated tasks on the caller's queues for their
 normal service points. The global Game shutdown protocol is described below.
@@ -639,7 +640,14 @@ Timed waits, including an explicit infinite timeout,
 and collection waits execute only eligible tasks in the target graph. An untimed
 single-task wait first attempts targeted retraction. If the target remains
 incomplete, a wait may service the caller's idle main queue when the task
-is bound to that same physical Game, Render or RHI owner (main or local). The target registers a completion subsequent that enqueues a return request in the main queue's Normal lane. After registering the subsequent, the wait pumps only the selected main queue until it executes the return request. If a local target becomes ready after initial retraction, its owner must explicitly service or claim it. An already completed or successfully retracted target returns immediately. Timed task waits use the deadline path and do not enqueue a return request.
+is bound to that same physical Game, Render or RHI owner (main or local). The target
+registers a completion subsequent that enqueues a return request in the main queue's
+Normal lane. The subsequent pins the owner generation until enqueue. The return marker
+needs no new admission and adds no tracked task. The wait processes main tasks up to
+that marker, leaving ordered host commands in place. If a local target becomes ready
+after initial retraction, its owner must explicitly service or claim it. An already
+completed or successfully retracted target returns immediately. Timed task waits use the
+deadline path and do not enqueue a return request.
 Worker, I/O, event and foreign-owner targets use targeted retraction only. Targeted retraction may still claim a local dependency from its actual
 queue. An explicit local wait services local arrivals. Nested named callbacks
 may retract their dependencies. A wait may drive unrelated work only on a selected queue outside the current processing stack. Directly claiming a task does not enter its queue loop. A host command can pump ready tasks while later ordered commands remain queued.

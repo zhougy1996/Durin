@@ -500,6 +500,12 @@ epilogue. It joins the graph's outstanding recorders and publishes callbacks
 once in registration order. This is a graph-wide CPU boundary. Command list
 readiness and GPU retirement remain RHI responsibilities.
 
+RDG dispatch drains and mesh draw joins (including early exit) use
+`FRDGBuilder::WaitForParallelRecording`. On the dedicated render thread this
+wait can service Render local tasks needed by a recorder while leaving ordered
+main commands queued. If the local queue is already processing, the wait can
+only help the target graph. Other threads use ordinary [task waits](../../Core/TaskSystem.md).
+
 Render-thread material and collection mutations use `WaitForAsyncExecuteTask`
 to finish outstanding CPU readers before replacing shared state. This global
 mutation guard does not publish graph observations.

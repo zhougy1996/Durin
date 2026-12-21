@@ -58,6 +58,7 @@ namespace Durin
 		RENDERCORE_API static auto LaunchParallelRecording(const char* Name, const FRHICommandListBase& Parent,
 			FRHISubCommandList& Child, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
 			std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask;
+		RENDERCORE_API static void WaitForParallelRecording(const Tasks::FTask& Task);
 		RENDERCORE_API static void WaitForAsyncExecuteTask();
 
 		// Complete raster passes can defer CPU observations until a reader or the graph epilogue.
