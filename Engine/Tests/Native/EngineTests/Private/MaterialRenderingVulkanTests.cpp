@@ -25,7 +25,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionScene.h"
-#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "MaterialCollectionRenderTestSupport.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -1831,76 +1831,18 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	auto& Renderer = Rendering->GetRenderer();
 	{
-		TStrongObjectPtr<DMaterialParameterCollection> Collection(
-			NewObject<DMaterialParameterCollection>());
-		const FGuid ColorId = FGuid::NewGuid();
-		const FGuid MaskId = FGuid::NewGuid();
-		const std::array Declarations{
-			FMaterialParameterCollectionDeclaration{.Id = ColorId,
-				.Name = FName("Color"), .Type = EMaterialParameterType::Vector,
-				.DefaultValue = FVector4(1.0, 0.0, 0.0, 0.0)},
-			FMaterialParameterCollectionDeclaration{.Id = MaskId,
-				.Name = FName("Mask"), .Type = EMaterialParameterType::Scalar,
-				.DefaultValue = FVector4(1.0, 0.0, 0.0, 0.0)}};
-		ASSERT_TRUE(Collection->SetDeclarations(Declarations));
-		auto Layout = Collection->BuildLayout();
-		ASSERT_TRUE(Layout);
-
-		TStrongObjectPtr<DMaterial> Material(
-			NewObject<DMaterial>());
-		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Color(
-			NewObject<DMaterialExpressionCollectionParameter>());
-		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Mask(
-			NewObject<DMaterialExpressionCollectionParameter>());
-		Color->Id = FGuid::NewGuid(); Color->Collection = Collection.Get();
-		Color->ParameterId = ColorId;
-		Mask->Id = FGuid::NewGuid(); Mask->Collection = Collection.Get();
-		Mask->ParameterId = MaskId;
-		FMaterialRootInputs Outputs;
-		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()};
-		Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Mask.Get()};
-		const std::array<DMaterialExpression*, 2> Expressions{Color.Get(), Mask.Get()};
-		FMaterialStaticProperties Properties;
-		Properties.BlendMode = EMaterialBlendMode::Masked;
-		Properties.OpacityMaskThreshold = 0.5f;
-		Properties.bTwoSided = true;
-		ASSERT_TRUE(Material->SetStaticProperties(Properties));
-		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State,
-			EMaterialCompileState::Ready);
-
-		auto MakeSnapshot = [&](FVector4 ColorValue, float MaskValue) {
-			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
-			Snapshot->Layout = *Layout;
-			Snapshot->Payload = Layout->DefaultPayload;
-			auto Write = [&](FGuid Id, const FVector4& Value) {
-				const auto Field = std::ranges::find(
-					Layout->UniformLayout.Fields, Id,
-					&FMaterialRenderField::ParameterId);
-				if (Field == Layout->UniformLayout.Fields.end())
-				{
-					ADD_FAILURE() << "Missing collection field";
-					return;
-				}
-				const std::array<float, 4> Components{
-					static_cast<float>(Value.x), static_cast<float>(Value.y),
-					static_cast<float>(Value.z), static_cast<float>(Value.w)};
-				std::memcpy(Snapshot->Payload.data() + Field->Offset,
-					Components.data(), Field->Size);
-			};
-			Write(ColorId, ColorValue);
-			Write(MaskId, FVector4(MaskValue, 0.0, 0.0, 0.0));
-			return Snapshot;
-		};
-
-		FSceneTestOwner RedWorld;
-		FSceneTestOwner GreenWorld;
-		RedWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(1.0, 0.0, 0.0, 0.0), 1.0f));
-		GreenWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 1.0f));
-		const auto MaterialProxy = Material->GetRenderProxy();
+		FCollectionRenderMaterial Inputs;
+		ASSERT_NO_FATAL_FAILURE(Inputs.Initialize());
+		const auto RedSnapshot = Inputs.MakeSnapshot({1, 0, 0, 0});
+		const auto GreenSnapshot = Inputs.MakeSnapshot({0, 1, 0, 0});
+		const auto BlueSnapshot = Inputs.MakeSnapshot({0, 0, 1, 0});
+		const auto MaskedSnapshot = Inputs.MakeSnapshot({0, 1, 0, 0}, 0.0f);
+		const auto Incompatible = Inputs.MakeSnapshot({0, 1, 0, 0});
+		++Incompatible->Layout.SchemaVersion;
+		FSceneTestOwner RedWorld, GreenWorld;
+		RedWorld->UpdateMaterialParameterCollection(RedSnapshot);
+		GreenWorld->UpdateMaterialParameterCollection(GreenSnapshot);
+		const auto MaterialProxy = Inputs.Material->GetRenderProxy();
 		FProceduralGeometry Geometry;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
@@ -1989,35 +1931,17 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				EXPECT_EQ(Refreshes, 4u);
 				EXPECT_NE(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
 				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
-				{
-					auto Proxy = std::make_unique<FProceduralProxy>();
-					Proxy->Geometry = Geometry;
-					Proxy->Materials = {MaterialProxy, MaterialProxy};
-					ASSERT_TRUE(Proxy->PublishGeometry());
-					FMatrix Transform(1.0);
-					Transform[0][0] = Transform[1][1] = Transform[2][2] = 0.8;
-					Transform[3][0] = 0.05;
-					FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene,
-						FPrimitiveComponentId(901), std::move(Proxy), Transform);
-				}
+					AddCollectionGeometry(*Scene, Geometry, MaterialProxy);
 			});
 		FlushRenderingCommands();
 		for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
-		{
-			FDirectionalLightSceneData Light;
-			Light.Intensity = 3.0f;
-			ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(
-				*Scene, FLightComponentId(901), Light), nullptr);
-		}
+			ASSERT_NO_FATAL_FAILURE(AddCollectionLight(*Scene));
 		FlushRenderingCommands();
-		// Exercise command reuse across equal-version
-		// world snapshots, changed bindings, incompatible schemas and default fallback.
+
 		std::unordered_set<FScene*> PreparedCollectionScenes;
-		auto RenderCollection = [&](FScene* Scene, FByteBuffer& Pixels, FStaticMeshRenderTelemetry* OutMesh = nullptr) {
-			FSceneViewInitOptions View;
-			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
-			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
-			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		const auto View = CollectionView();
+		auto RenderCollection = [&](FScene* Scene, FByteBuffer& Pixels) -> FStaticMeshRenderTelemetry {
+			FStaticMeshRenderTelemetry Mesh;
 			if (PreparedCollectionScenes.insert(Scene).second)
 			{
 				// Prime each scene's fixed program before observing collection-only mutations.
@@ -2025,7 +1949,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					FRHITextureCreateDesc::Create2D("CollectionCachePreparation", 192, 108, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 				EXPECT_EQ(Outcome, ERenderViewResult::Success);
-				if (Outcome != ERenderViewResult::Success) return;
+				if (Outcome != ERenderViewResult::Success) return Mesh;
 			}
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
@@ -2033,26 +1957,16 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 				ASSERT_TRUE(Target);
 				static FStaticMeshRenderTelemetry* Sink = nullptr;
-				if (OutMesh)
-				{
-					Sink = OutMesh;
-					SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { *Sink = Value.StaticMesh; });
-				}
+				Sink = &Mesh;
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { *Sink = Value.StaticMesh; });
 				FGeometryQualificationFrame FrameScope(Commands);
 				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Target).Result;
-				if (OutMesh)
-				{
-					SetViewRenderTelemetrySink(nullptr);
-					Sink = nullptr;
-				}
+				SetViewRenderTelemetrySink(nullptr);
+				Sink = nullptr;
 				EXPECT_EQ(Result, ERenderViewResult::Success);
 				if (Result == ERenderViewResult::Success) ReadGeometryTexture(Commands, Target, Pixels);
 			});
 			FlushRenderingCommands();
-		};
-		const auto MeasureCollection = [&](FScene* Scene, FByteBuffer& Pixels) {
-			FStaticMeshRenderTelemetry Mesh;
-			RenderCollection(Scene, Pixels, &Mesh);
 			return Mesh;
 		};
 		// Share one material across persistent draws in two worlds and a default-only scene.
@@ -2066,8 +1980,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			});
 			FlushRenderingCommands();
 			FSceneTestOwner A, B, Defaults;
-			A->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(1,0,0,0), 1.0f));
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
+			A->UpdateMaterialParameterCollection(RedSnapshot);
+			B->UpdateMaterialParameterCollection(GreenSnapshot);
 			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()})
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(951),
 					std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{MaterialProxy}), FMatrix(1.0));
@@ -2081,7 +1995,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			};
 			auto Observe = [&](FScene* Scene, FByteBuffer& Pixels) {
 				FBinding Binding;
-				const auto Stats = MeasureCollection(Scene, Pixels);
+				const auto Stats = RenderCollection(Scene, Pixels);
 				EXPECT_GT(Stats.PersistentCommandHits, 0u);
 				EnqueueRenderCommand("InspectCollectionCommand", [&](FRHICommandListImmediate&) {
 					const auto* Storage = Scene->FindCachedMeshDrawCommands();
@@ -2102,7 +2016,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					ASSERT_TRUE(Draw);
 					Binding.Slot = Info.CommandIndex;
 					Binding.Revision = Owner->GetStaticMeshCommandRevision();
-					if (auto Override = Scene->GetParameterCollectionBuffer(*Layout))
+					if (auto Override = Scene->GetParameterCollectionBuffer(Inputs.Layout))
 					{
 						ASSERT_TRUE(Override->ResourceOwner);
 						Binding.Collection = std::move(*Override);
@@ -2121,7 +2035,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			Observe(Defaults.Get(), Current);
 			EXPECT_EQ(Current, First);
 			EXPECT_NE(First, Second);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f));
+			B->UpdateMaterialParameterCollection(BlueSnapshot);
 			const auto Edited = Observe(B.Get(), Current);
 			EXPECT_NE(Current, Second);
 			EXPECT_EQ(Edited.Collection.Buffer, InitialB.Collection.Buffer);
@@ -2129,20 +2043,18 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			EXPECT_EQ(Edited.Revision, InitialB.Revision);
 			Observe(A.Get(), Current);
 			EXPECT_EQ(Current, First);
-			B->RemoveMaterialParameterCollection(Layout->CollectionId);
+			B->RemoveMaterialParameterCollection(Inputs.Layout.CollectionId);
 			const auto Fallback = Observe(B.Get(), Current);
 			EXPECT_FALSE(Fallback.Collection.Buffer);
 			EXPECT_GT(Fallback.Revision, Edited.Revision);
 			EXPECT_EQ(Current, First);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
+			B->UpdateMaterialParameterCollection(GreenSnapshot);
 			const auto Restored = Observe(B.Get(), Current);
 			EXPECT_GT(Restored.Revision, Fallback.Revision);
 			EXPECT_EQ(Current, Second);
-			auto Invalid = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
-			++Invalid->Layout.SchemaVersion;
-			B->UpdateMaterialParameterCollection(Invalid);
-			EXPECT_EQ(MeasureCollection(B.Get(), Current).StaticMeshSuccessfulDraws, 0u);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
+			B->UpdateMaterialParameterCollection(Incompatible);
+			EXPECT_EQ(RenderCollection(B.Get(), Current).StaticMeshSuccessfulDraws, 0u);
+			B->UpdateMaterialParameterCollection(GreenSnapshot);
 			Observe(B.Get(), Current);
 			EXPECT_EQ(Current, Second);
 
@@ -2169,7 +2081,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				return Pixel.Id.Value;
 			};
 			EXPECT_EQ(Pick(), 17u);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 0.0f));
+			B->UpdateMaterialParameterCollection(MaskedSnapshot);
 			EXPECT_EQ(Pick(), 0u);
 
 			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()}) PreparedCollectionScenes.erase(Scene);
@@ -2191,82 +2103,65 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			EnqueueRenderCommand("ReleaseCollectionMesh", [&](FRHICommandListImmediate&) { Mesh->ReleaseResources(); });
 			FlushRenderingCommands();
 		}
+		auto CountDominant = [](const FByteBuffer& Pixels, size_t Channel) {
+			size_t Count = 0;
+			for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
+				Count += std::to_integer<int>(Pixels[Offset + Channel]) > 100
+					&& std::to_integer<int>(Pixels[Offset + (Channel + 1) % 3]) < 50
+					&& std::to_integer<int>(Pixels[Offset + (Channel + 2) % 3]) < 50;
+			return Count;
+		};
 		FByteBuffer Red, Green, Repeated, Blue;
 		RenderCollection(RedWorld.Get(), Red);
 		RenderCollection(GreenWorld.Get(), Green);
-		EXPECT_NE(Red, Green);
+		EXPECT_GT(CountDominant(Red, 0), 1000u);
+		EXPECT_GT(CountDominant(Green, 1), 1000u);
 		for (auto* Scene : {RedWorld.Get(), GreenWorld.Get()})
 		{
-			const auto Stats = MeasureCollection(Scene, Repeated);
+			const auto Stats = RenderCollection(Scene, Repeated);
 			EXPECT_EQ(Stats.StaticMeshSuccessfulDraws, 2u);
 			EXPECT_EQ(Stats.PersistentCommandHits, 0u);
 			EXPECT_EQ(Repeated, Scene == RedWorld.Get() ? Red : Green);
 		}
-		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f));
-		EXPECT_EQ(MeasureCollection(GreenWorld.Get(), Blue).StaticMeshSuccessfulDraws, 2u);
-		EXPECT_NE(Blue, Green);
-		EXPECT_EQ(MeasureCollection(GreenWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		GreenWorld->UpdateMaterialParameterCollection(BlueSnapshot);
+		EXPECT_EQ(RenderCollection(GreenWorld.Get(), Blue).StaticMeshSuccessfulDraws, 2u);
+		EXPECT_GT(CountDominant(Blue, 2), 1000u);
+		EXPECT_EQ(RenderCollection(GreenWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_EQ(Repeated, Blue);
 		RenderCollection(RedWorld.Get(), Repeated);
 		EXPECT_EQ(Repeated, Red);
-		auto Incompatible = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
-		++Incompatible->Layout.SchemaVersion;
 		GreenWorld->UpdateMaterialParameterCollection(Incompatible);
-		const auto Rejected = MeasureCollection(GreenWorld.Get(), Repeated);
+		const auto Rejected = RenderCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Rejected.StaticMeshSuccessfulDraws, 0u);
-		GreenWorld->RemoveMaterialParameterCollection(Layout->CollectionId);
+		GreenWorld->RemoveMaterialParameterCollection(Inputs.Layout.CollectionId);
 		RenderCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Repeated, Red);
-		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
+		GreenWorld->UpdateMaterialParameterCollection(GreenSnapshot);
 		RenderCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Repeated, Green);
 
-		FSceneViewInitOptions LitView;
-		LitView.UnconstrainedViewRect.Width = 192; LitView.UnconstrainedViewRect.Height = 108;
+		auto LitView = View;
 		LitView.Settings.Mode.RenderMode = ERenderMode::Lit;
-		LitView.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		LitView.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 		for (auto* Scene : {RedWorld.Get(), GreenWorld.Get()})
 			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, LitView,
 				FRHITextureCreateDesc::Create2D("CollectionLitPreparation", 192, 108, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)),
 				ERenderViewResult::Success);
+		auto Covered = [](const FByteBuffer& Pixels) {
+			size_t Count = 0;
+			for (size_t Offset = 0; Offset < Pixels.size(); Offset += sizeof(float))
+			{
+				float Depth = 1.0f;
+				std::memcpy(&Depth, Pixels.data() + Offset, sizeof(float));
+				Count += Depth < 1.0f;
+			}
+			return Count;
+		};
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
-				FSceneViewInitOptions View;
-				View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
-				View.Settings.Mode.VisibilityMode =
-					EViewVisibilityMode::FrustumCullingDisabled;
-				View.Settings.DirectionalShadow.Candidate =
-					EDirectionalShadowCandidate::SingleMap;
-				std::array<FByteBuffer, 2> ForwardPixels;
-				for (size_t I = 0; I < 2; ++I)
-				{
-					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
-					const auto Target = GDynamicRHI->RHICreateTexture(Commands,
-						FRHITextureCreateDesc::Create2D("CollectionForward", 192, 108,
-							EPixelFormat::SRGBA8_UNORM).SetFlags(
-								ETextureCreateFlags::RenderTargetable
-								| ETextureCreateFlags::ShaderResource
-								| ETextureCreateFlags::SourceCopy));
-					FGeometryQualificationFrame FrameScope(Commands);
-					ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(I == 0 ? RedWorld.Get() : GreenWorld.Get(), View), Target).Result, ERenderViewResult::Success);
-					ReadGeometryTexture(Commands, Target, ForwardPixels[I]);
-				}
-				size_t RedDominant = 0, GreenDominant = 0;
-				for (size_t Pixel = 0; Pixel < ForwardPixels[0].size(); Pixel += 4)
-				{
-					RedDominant += std::to_integer<int>(ForwardPixels[0][Pixel])
-						> std::to_integer<int>(ForwardPixels[0][Pixel + 1]) + 32;
-					GreenDominant += std::to_integer<int>(ForwardPixels[1][Pixel + 1])
-						> std::to_integer<int>(ForwardPixels[1][Pixel]) + 32;
-				}
-				EXPECT_GT(RedDominant, 1000u);
-				EXPECT_GT(GreenDominant, 1000u);
-
 				std::array<FByteBuffer, 2> GBufferMaterial;
 				std::array<FByteBuffer, 2> ShadowDepth;
-				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				for (size_t I = 0; I < 2; ++I)
 				{
 					const auto Target = GDynamicRHI->RHICreateTexture(Commands,
@@ -2285,7 +2180,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					};
 					CaptureFirstShadowCascade(Reads, ShadowDepth[I]);
 					FGeometryQualificationFrame FrameScope(Commands);
-					FSceneViewFamily Family(I == 0 ? RedWorld.Get() : GreenWorld.Get(), View);
+					FSceneViewFamily Family(I == 0 ? RedWorld.Get() : GreenWorld.Get(), LitView);
 					Reads.AttachTo(Family);
 					Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
@@ -2296,33 +2191,15 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				for (const auto& Pixels : GBufferMaterial)
 					ASSERT_EQ(Pixels.size(), 192u * 108u * 4u);
 				EXPECT_NE(GBufferMaterial[0], GBufferMaterial[1]);
-				auto Covered = [](const FByteBuffer& Pixels) {
-					size_t Count = 0;
-					for (size_t Offset = 0; Offset < Pixels.size(); Offset += sizeof(float))
-					{
-						float Depth = 1.0f;
-						std::memcpy(&Depth, Pixels.data() + Offset, sizeof(float));
-						Count += Depth < 1.0f;
-					}
-					return Count;
-				};
 				EXPECT_GT(Covered(ShadowDepth[0]), 100u);
 				EXPECT_GT(Covered(ShadowDepth[1]), 100u);
 			});
 		FlushRenderingCommands();
 
-		GreenWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 0.0f));
+		GreenWorld->UpdateMaterialParameterCollection(MaskedSnapshot);
 		FlushRenderingCommands();
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
-				FSceneViewInitOptions View;
-				View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
-				View.Settings.Mode.RenderMode = ERenderMode::Lit;
-				View.Settings.Mode.VisibilityMode =
-					EViewVisibilityMode::FrustumCullingDisabled;
-				View.Settings.DirectionalShadow.Candidate =
-					EDirectionalShadowCandidate::SingleMap;
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("CollectionMaskedOut", 192, 108,
 						EPixelFormat::SRGBA8_UNORM).SetFlags(
@@ -2332,35 +2209,18 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				FByteBuffer MaskedShadow;
 				Durin::Tests::FPassCapture Reads;
 				CaptureFirstShadowCascade(Reads, MaskedShadow);
-				FSceneViewFamily Family(GreenWorld.Get(), View);
+				FSceneViewFamily Family(GreenWorld.Get(), LitView);
 				Reads.AttachTo(Family);
 				FGeometryQualificationFrame FrameScope(Commands);
 				ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
 				ASSERT_FALSE(MaskedShadow.empty());
-				size_t Covered = 0;
-				for (size_t Offset = 0; Offset < MaskedShadow.size(); Offset += sizeof(float))
-				{
-					float Depth = 1.0f;
-					std::memcpy(&Depth, MaskedShadow.data() + Offset, sizeof(float));
-					Covered += Depth < 1.0f;
-				}
-				EXPECT_EQ(Covered, 0u);
+				EXPECT_EQ(Covered(MaskedShadow), 0u);
 			});
 		FlushRenderingCommands();
 		// Identical local layouts must not merge different Collection contracts.
-		TStrongObjectPtr<DMaterialParameterCollection> OtherCollection(NewObject<DMaterialParameterCollection>());
-		auto OtherDeclarations = Declarations;
-		OtherDeclarations[0].DefaultValue = FVector4(0,0,1,0);
-		ASSERT_TRUE(OtherCollection->SetDeclarations(OtherDeclarations));
-		const auto OtherLayout = OtherCollection->BuildLayout();
-		ASSERT_TRUE(OtherLayout);
-		TStrongObjectPtr<DMaterial> OtherMaterial(NewObject<DMaterial>());
-		Color->Collection = OtherCollection.Get(); Mask->Collection = OtherCollection.Get();
-		ASSERT_TRUE(OtherMaterial->SetStaticProperties(Properties));
-		ASSERT_TRUE(OtherMaterial->SetMaterialExpressions(Expressions, Outputs));
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*OtherMaterial);
-		ASSERT_TRUE(OtherMaterial->GetGameThreadShaderMap());
-		const auto OtherProxy = OtherMaterial->GetRenderProxy();
+		FCollectionRenderMaterial Other{Inputs.ColorId, Inputs.MaskId};
+		ASSERT_NO_FATAL_FAILURE(Other.Initialize(FVector4(0, 0, 1, 0)));
+		const auto OtherProxy = Other.Material->GetRenderProxy();
 		FSceneTestOwner MixedWorld;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
 			auto Proxy = std::make_unique<FProceduralProxy>();
@@ -2373,20 +2233,10 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		});
 		FByteBuffer MixedPixels;
 		RenderCollection(MixedWorld.Get(), MixedPixels);
-		auto CountDominant = [](const FByteBuffer& Pixels, size_t Channel) {
-			size_t Count = 0;
-			for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
-				Count += std::to_integer<int>(Pixels[Offset + Channel]) > 100
-					&& std::to_integer<int>(Pixels[Offset + (Channel + 1) % 3]) < 50
-					&& std::to_integer<int>(Pixels[Offset + (Channel + 2) % 3]) < 50;
-			return Count;
-		};
 		EXPECT_GT(CountDominant(MixedPixels, 0), 100u);
 		EXPECT_GT(CountDominant(MixedPixels, 2), 100u);
-		auto Broken = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
-		++Broken->Layout.SchemaVersion;
-		MixedWorld->UpdateMaterialParameterCollection(Broken);
-		const auto Partial = MeasureCollection(MixedWorld.Get(), Repeated);
+		MixedWorld->UpdateMaterialParameterCollection(Incompatible);
+		const auto Partial = RenderCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(Partial.StaticMeshSuccessfulDraws, 1u);
 		EXPECT_EQ(Partial.StaticMeshResourceAttemptedDraws, 2u);
 		EXPECT_EQ(Partial.StaticMeshResourceSuccessfulDraws, 1u);
@@ -2405,31 +2255,28 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*PartialWorld, FPrimitiveComponentId(920 + Index), std::move(Proxy), FMatrix(1.0));
 			}
 		});
-		RenderCollection(PartialWorld.Get(), Repeated);
-		PartialWorld->UpdateMaterialParameterCollection(Broken);
-		const auto OtherComponent = MeasureCollection(PartialWorld.Get(), Repeated);
+		EXPECT_EQ(RenderCollection(PartialWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 4u);
+		PartialWorld->UpdateMaterialParameterCollection(Incompatible);
+		const auto OtherComponent = RenderCollection(PartialWorld.Get(), Repeated);
 		EXPECT_EQ(OtherComponent.StaticMeshSuccessfulDraws, 2u);
 		EXPECT_EQ(OtherComponent.StaticMeshResourceAttemptedDraws, 4u);
 		EXPECT_EQ(OtherComponent.StaticMeshResourceSuccessfulDraws, 2u);
 		EXPECT_EQ(OtherComponent.StaticMeshResourceRejectedDraws, 2u);
-		MixedWorld->RemoveMaterialParameterCollection(Layout->CollectionId);
-		RenderCollection(MixedWorld.Get(), Repeated);
-		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		MixedWorld->RemoveMaterialParameterCollection(Inputs.Layout.CollectionId);
+		EXPECT_EQ(RenderCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_EQ(Repeated, MixedPixels);
-		auto OtherSnapshot = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
-		OtherSnapshot->Layout = *OtherLayout;
-		MixedWorld->UpdateMaterialParameterCollection(OtherSnapshot);
-		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		MixedWorld->UpdateMaterialParameterCollection(Other.MakeSnapshot({0, 1, 0, 0}));
+		EXPECT_EQ(RenderCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_GT(CountDominant(Repeated, 0), 100u);
 		EXPECT_GT(CountDominant(Repeated, 1), 100u);
 		EXPECT_EQ(CountDominant(Repeated, 2), 0u);
 		// An authored default edit affects existing bindings after the world override is removed.
-		ASSERT_TRUE(OtherCollection->SetDefaultValue(ColorId, FVector4(1,0,0,0)));
+		ASSERT_TRUE(Other.Collection->SetDefaultValue(Other.ColorId, FVector4(1,0,0,0)));
 		FlushRenderingCommands();
-		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		EXPECT_EQ(RenderCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_GT(CountDominant(Repeated, 1), 100u);
-		MixedWorld->RemoveMaterialParameterCollection(OtherLayout->CollectionId);
-		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		MixedWorld->RemoveMaterialParameterCollection(Other.Layout.CollectionId);
+		EXPECT_EQ(RenderCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_GT(CountDominant(Repeated, 0), 100u);
 		EXPECT_EQ(CountDominant(Repeated, 1), 0u);
 		EXPECT_EQ(CountDominant(Repeated, 2), 0u);

@@ -29,6 +29,12 @@ and the [fullscreen vertex stage](../../Engine/Shaders/Slang/VolumetricCloudVert
 Shadow rays keep their signed light-space interval. Spatial and temporal
 passes still choose their own sample positions and history policy.
 
+The material collection [test inputs](../../Engine/Tests/Native/EngineTests/Private/MaterialCollectionRenderTestSupport.h)
+are shared by the Vulkan correctness suite and the [CPU baseline](../Development/Build/RenderingPerformanceBaseline.md).
+The baseline constructs only the measured scene. The Vulkan test owns its
+world lifetimes and checks the colors from the same unlit readbacks used
+for binding changes and fallback.
+
 The asset tool removed `stage-info` in `c457aa9b8`. The two import dialogs
 share material editing and submission through `SceneImportDialogState`
 in `46001df83`. The [ISM migration](../Plans/Archive/2026-12/InstanceDataPipeline.md)
@@ -83,19 +89,6 @@ of investigating a change, independent of its implementation cost. P1 covers
 repeated work on a traced path or observed disagreement. P2 covers repeated
 maintenance of a shared rule. P3 covers small cleanup or uncertain payoff.
 The alternatives and verification examples below remain proposals.
-
-### P2 — Material rendering tests duplicate scene setup
-
-[Collection qualification](../../Engine/Tests/Native/EngineTests/Private/MaterialCollectionRenderQualificationTests.cpp)
-lines 53–88 and 90–124 match [Vulkan rendering](../../Engine/Tests/Native/EngineTests/Private/MaterialRenderingVulkanTests.cpp)
-lines 1833–1868 and 1870–1904. The duplicated setup builds declarations,
-snapshot values and red/green worlds. The Vulkan case additionally exercises
-proxy retirement during invalidation.
-
-**Candidate.** Share the input construction if both tests can keep explicit
-world lifetimes and separate expectations. Preserve the different command
-sequences and [qualification conditions](../Development/Build/NativeTestQualification.md).
-Check each case in isolation for independent setup and teardown.
 
 ### P3 — Level editor records an unread activity flag
 

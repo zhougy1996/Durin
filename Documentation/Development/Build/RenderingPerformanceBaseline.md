@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-21
 
 ## Selection
 
@@ -34,7 +34,7 @@ acceptance.
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
 | `StaticMeshRenderPreparationQualificationTests` | Mixed StaticMesh/Spline preparation with 64 primitives and 256 draws | preparation median/p95 and owned container capacity |
-| `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and command/binding counters |
+| `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and persistent command hits/misses |
 | `DirectionalShadowBaselineVulkanTests` | Single and cascaded shadow preparation plus rendered output | logical/discovery/static preparation, GPU shadow time, output parity |
 | `HDRDisplayMappingQualificationTests` | 1920x1080 copy and FXAA routes | GPU median/p95 and incremental FXAA cost |
 | `GBufferQualificationTests` | 1920x1080 production GBuffer/deferred/AO/shadow/contact/postprocess frame | per-pass and total GPU median/p95, retained and peak memory, output parity |
@@ -56,10 +56,11 @@ fixture writes `MaterialProxyBaseline/samples.csv` and prints per-run median/p95
 
 Run `./DevTool test MaterialCollectionRenderQualificationTests --report`
 for the three-run, 30-warm-up/120-sample Collection workload. It measures `RenderView` CPU work for
-two masked sections at 192x108, with a fixed world snapshot and Unlit view;
-frame begin/end and readback are outside the interval. The CSV includes command
-hits/misses, surface preparation and binding-batch counts. It is not GPU frame
-time. `MaterialRenderingVulkanTests` retains the world-snapshot correctness
+two masked sections at 192x108 with a fixed world snapshot and Unlit view.
+Each sample must draw both sections. Frame boundaries and the draw check
+fall outside the measured interval. The CSV records CPU duration and
+persistent command hits and misses per sample.
+`MaterialRenderingVulkanTests` retains the world-snapshot correctness
 checks without repeated sampling or an environment-variable benchmark mode.
 Retain work with `DURIN_TEST_KEEP_WORK=1` and record the exact revision, command,
 build/Tracy settings and log/XML alongside each CSV. Debug or nonexclusive runs

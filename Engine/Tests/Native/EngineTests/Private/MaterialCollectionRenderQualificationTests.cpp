@@ -6,28 +6,17 @@
 #include "NativeRenderingEnvironment.h"
 #include "QualificationViewPreparation.h"
 #include "CoreMinimal.h"
-#include "Materials/MaterialExpression.h"
-#include "Materials/MaterialExpressionCollectionParameter.h"
-#include "Materials/MaterialExpressionIO.h"
+#include "MaterialCollectionRenderTestSupport.h"
 #include <gtest/gtest.h>
-#include "GeometrySubmissionTestSupport.h"
-#include "LightSceneTestSupport.h"
 #include "AssetRegistry/Scan.h"
-#include "DObject/DObjectGlobals.h"
 #include "NativeTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Asset/Load.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPaths.h"
 #include "Modules/ModuleManager.h"
-#include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ViewRenderTelemetry.h"
-#include "SceneInfo.h"
 #include "SceneTestAccess.h"
 #include "SceneView.h"
 #include "DynamicRHI.h"
@@ -51,148 +40,59 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
-		TStrongObjectPtr<DMaterialParameterCollection> Collection(
-			NewObject<DMaterialParameterCollection>());
-		const FGuid ColorId = FGuid::NewGuid();
-		const FGuid MaskId = FGuid::NewGuid();
-		const std::array Declarations{
-			FMaterialParameterCollectionDeclaration{.Id = ColorId,
-				.Name = FName("Color"), .Type = EMaterialParameterType::Vector,
-				.DefaultValue = FVector4(1.0, 0.0, 0.0, 0.0)},
-			FMaterialParameterCollectionDeclaration{.Id = MaskId,
-				.Name = FName("Mask"), .Type = EMaterialParameterType::Scalar,
-				.DefaultValue = FVector4(1.0, 0.0, 0.0, 0.0)}};
-		ASSERT_TRUE(Collection->SetDeclarations(Declarations));
-		auto Layout = Collection->BuildLayout();
-		ASSERT_TRUE(Layout);
-
-		TStrongObjectPtr<DMaterial> Material(
-			NewObject<DMaterial>());
-		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Color(
-			NewObject<DMaterialExpressionCollectionParameter>());
-		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Mask(
-			NewObject<DMaterialExpressionCollectionParameter>());
-		Color->Id = FGuid::NewGuid(); Color->Collection = Collection.Get();
-		Color->ParameterId = ColorId;
-		Mask->Id = FGuid::NewGuid(); Mask->Collection = Collection.Get();
-		Mask->ParameterId = MaskId;
-		FMaterialRootInputs Outputs;
-		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()};
-		Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Mask.Get()};
-		const std::array<DMaterialExpression*, 2> Expressions{Color.Get(), Mask.Get()};
-		FMaterialStaticProperties Properties;
-		Properties.BlendMode = EMaterialBlendMode::Masked;
-		Properties.OpacityMaskThreshold = 0.5f;
-		Properties.bTwoSided = true;
-		ASSERT_TRUE(Material->SetStaticProperties(Properties));
-		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State,
-			EMaterialCompileState::Ready);
-
-		auto MakeSnapshot = [&](FVector4 ColorValue, float MaskValue) {
-			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
-			Snapshot->Layout = *Layout;
-			Snapshot->Payload = Layout->DefaultPayload;
-			auto Write = [&](FGuid Id, const FVector4& Value) {
-				const auto Field = std::ranges::find(
-					Layout->UniformLayout.Fields, Id,
-					&FMaterialRenderField::ParameterId);
-				if (Field == Layout->UniformLayout.Fields.end())
-				{
-					ADD_FAILURE() << "Missing collection field";
-					return;
-				}
-				const std::array<float, 4> Components{
-					static_cast<float>(Value.x), static_cast<float>(Value.y),
-					static_cast<float>(Value.z), static_cast<float>(Value.w)};
-				std::memcpy(Snapshot->Payload.data() + Field->Offset,
-					Components.data(), Field->Size);
-			};
-			Write(ColorId, ColorValue);
-			Write(MaskId, FVector4(MaskValue, 0.0, 0.0, 0.0));
-			return Snapshot;
-		};
-
+		FCollectionRenderMaterial Inputs;
+		ASSERT_NO_FATAL_FAILURE(Inputs.Initialize());
 		FSceneTestOwner RedWorld;
-		FSceneTestOwner GreenWorld;
-		RedWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(1.0, 0.0, 0.0, 0.0), 1.0f));
-		GreenWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 1.0f));
-		const auto MaterialProxy = Material->GetRenderProxy();
-		FProceduralGeometry Geometry;
-		EnqueueRenderCommand("CaptureMaterialCollectionView",
-			[&](FRHICommandListImmediate& Commands) {
-				Geometry = FProceduralGeometry::Create(Commands, 901, false);
-				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
-				{
-					auto Proxy = std::make_unique<FProceduralProxy>();
-					Proxy->Geometry = Geometry;
-					Proxy->Materials = {MaterialProxy, MaterialProxy};
-					ASSERT_TRUE(Proxy->PublishGeometry());
-					FMatrix Transform(1.0);
-					Transform[0][0] = Transform[1][1] = Transform[2][2] = 0.8;
-					Transform[3][0] = 0.05;
-					FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene,
-						FPrimitiveComponentId(901), std::move(Proxy), Transform);
-				}
-			});
+		RedWorld->UpdateMaterialParameterCollection(Inputs.MakeSnapshot({1, 0, 0, 0}));
+		const auto MaterialProxy = Inputs.Material->GetRenderProxy();
+		EnqueueRenderCommand("PrepareCollectionBaseline", [&](FRHICommandListImmediate& Commands) {
+			AddCollectionGeometry(*RedWorld, FProceduralGeometry::Create(Commands, 901, false), MaterialProxy);
+		});
 		FlushRenderingCommands();
-		for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
-		{
-			FDirectionalLightSceneData Light;
-			Light.Intensity = 3.0f;
-			ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(
-				*Scene, FLightComponentId(901), Light), nullptr);
-		}
+		ASSERT_NO_FATAL_FAILURE(AddCollectionLight(*RedWorld));
 		FlushRenderingCommands();
-		{
-			const auto Root = Testing::CreateTestFixtureDirectory("MaterialCollectionBaseline");
-			std::string Csv = "run,sample,render_view_ns,command_hits,command_misses\n";
-			EnqueueRenderCommand("CaptureMaterialCollectionView", [&](FRHICommandListImmediate& Commands) {
-				FSceneViewInitOptions View;
-				View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
-				View.Settings.Mode.RenderMode = ERenderMode::Unlit;
-				View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
-					FRHITextureCreateDesc::Create2D("CollectionBenchmark", 192, 108, EPixelFormat::SRGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
-				ASSERT_TRUE(Target);
-				static FViewRenderTelemetry Telemetry;
+		const auto Root = Testing::CreateTestFixtureDirectory("MaterialCollectionBaseline");
+		std::string Csv = "run,sample,render_view_ns,command_hits,command_misses\n";
+		EnqueueRenderCommand("CaptureMaterialCollectionView", [&](FRHICommandListImmediate& Commands) {
+			const auto View = CollectionView();
+			const auto Target = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("CollectionBenchmark", 192, 108, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+			ASSERT_TRUE(Target);
+			static FViewRenderTelemetry Telemetry;
+			for (uint32 Run = 0; Run < 3; ++Run)
+			{
+				ASSERT_TRUE(PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target));
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
-				for (uint32 Run = 0; Run < 3; ++Run)
+				std::vector<int64> Samples;
+				for (int32 Sample = -30; Sample < 120; ++Sample)
 				{
-					std::vector<int64> Samples;
-					for (int32 Sample = -30; Sample < 120; ++Sample)
-					{
-						if (Sample == -30) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target));
-						++GRenderFrameCounterRenderThread;
-						Commands.GetExecutor().SubmitBeginFrame();
-						Renderer.BeginFrame_RenderThread(Commands);
-						const auto Begin = std::chrono::steady_clock::now();
-						const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target).Result;
-						const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Begin).count();
-						EXPECT_EQ(Result, ERenderViewResult::Success);
-						Commands.GetExecutor().SubmitEndFrame();
-						if (Sample < 0) continue;
-						Samples.push_back(Ns);
-						Csv += std::format("{},{},{},{},{}\n", Run, Sample, Ns,
-							Telemetry.StaticMesh.PersistentCommandHits, Telemetry.StaticMesh.PersistentCommandMisses);
-					}
-					std::ranges::sort(Samples);
-					std::cout << "[MaterialCollectionBaseline] run=" << Run << " median_ns=" << Samples[59]
-						<< " p95_ns=" << Samples[113] << '\n';
+					++GRenderFrameCounterRenderThread;
+					Commands.GetExecutor().SubmitBeginFrame();
+					Renderer.BeginFrame_RenderThread(Commands);
+					Telemetry.StaticMesh = {};
+					const auto Begin = std::chrono::steady_clock::now();
+					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target).Result;
+					const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Begin).count();
+					EXPECT_EQ(Result, ERenderViewResult::Success);
+					Commands.GetExecutor().SubmitEndFrame();
+					if (Sample < 0) continue;
+					EXPECT_EQ(Telemetry.StaticMesh.StaticMeshSuccessfulDraws, 2u);
+					Samples.push_back(Ns);
+					Csv += std::format("{},{},{},{},{}\n", Run, Sample, Ns,
+						Telemetry.StaticMesh.PersistentCommandHits, Telemetry.StaticMesh.PersistentCommandMisses);
 				}
 				SetViewRenderTelemetrySink(nullptr);
-			});
-			FlushRenderingCommands();
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Root / "samples.csv"));
-			RecordProperty("authority", "diagnostic-host-build");
-			std::cout << "[MaterialCollectionBaseline] csv=" << (Root / "samples.csv").generic_string() << '\n';
-		}
+				std::ranges::sort(Samples);
+				std::cout << "[MaterialCollectionBaseline] run=" << Run << " median_ns=" << Samples[59]
+					<< " p95_ns=" << Samples[113] << '\n';
+			}
+		});
+		FlushRenderingCommands();
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Root / "samples.csv"));
+		RecordProperty("authority", "diagnostic-host-build");
+		std::cout << "[MaterialCollectionBaseline] csv=" << (Root / "samples.csv").generic_string() << '\n';
 		RedWorld.Reset();
-		GreenWorld.Reset();
 	}
 	FlushRenderingCommands();
 }
