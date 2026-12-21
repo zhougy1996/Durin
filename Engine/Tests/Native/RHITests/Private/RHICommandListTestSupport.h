@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "DynamicRHI.h"
+#include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
 #include "RHICapabilities.h"
 #include "RHICommandList.h"
@@ -65,55 +65,12 @@ namespace Durin::RHICommandListTest
 		}
 	};
 
-	class FIndirectTestRHI : public FDynamicRHI
+	class FIndirectTestRHI : public Testing::FStubDynamicRHI
 	{
 	public:
-		explicit FIndirectTestRHI(bool bSupported = true)
-		{
-			FRHICapabilities Capabilities;
-			Capabilities.SupportedTextureDimensions =
-				ERHITextureDimensionFlags::Texture2D
-				| ERHITextureDimensionFlags::TextureCube;
-			Capabilities.MaxTextureDimension2D = 4096;
-			Capabilities.MaxTextureDimensionCube = 4096;
-			Capabilities.MaxTextureArrayLayers = 256;
-			Capabilities.MaxColorAttachments = 8;
-			Capabilities.ColorSampleCounts = ERHISampleCountFlags::Samples1;
-			Capabilities.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-			Capabilities.bSupportsIndirectDraw = bSupported;
-			Capabilities.bSupportsIndirectDispatch = bSupported;
-			Capabilities.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-			PublishCapabilities(Capabilities);
-		}
-		~FIndirectTestRHI() override { ClearCapabilities(); }
-		auto Init(ERHIInitializationMode) -> void override {}
+		explicit FIndirectTestRHI(bool bSupported = true) : FStubDynamicRHI(8, bSupported) {}
 		auto Shutdown() -> void override { ClearCapabilities(); }
-		auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
-		auto RHIEndFrame() -> void override {}
-		auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
-		auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override {}
-		auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override { return {}; }
 		auto RHICreateComputePipelineState(FName, const FComputePipelineStateInitializer&) noexcept -> FComputePipelineStateRHIRef override { return {}; }
-		auto RHIGetDefaultContext() -> IRHICommandContext* override { return nullptr; }
-		auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
-		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> FVertexDeclarationRHIRef override { return {}; }
-		auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }
-		auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
-		{ return {}; }
-		auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
-		auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
-		auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
-		{ return {}; }
-	};
-
-	class FScopedDynamicRHI final
-	{
-	public:
-		explicit FScopedDynamicRHI(FDynamicRHI& RHI) : Previous(GDynamicRHI)
-		{ GDynamicRHI = &RHI; }
-		~FScopedDynamicRHI() { GDynamicRHI = Previous; }
-	private:
-		FDynamicRHI* Previous = nullptr;
 	};
 
 	class FRecordingCommandContext : public IRHICommandContext, public IRHICommandSubmission

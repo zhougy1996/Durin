@@ -1,4 +1,5 @@
 #include "RenderTracing.h"
+#include "Templates/GuardValue.h"
 #include "RHICommandListTestSupport.h"
 
 #include "Backend/RHICreation.h"
@@ -88,7 +89,7 @@ namespace Durin::RHICommandListTest
 				return MakeRefCount<FRHITextureView>(Texture, Desc);
 			}
 		} RHI;
-		FScopedDynamicRHI Active(RHI);
+		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &RHI);
 		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Input", 8, 8,
 			EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::ShaderResource));
 		const auto Desc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Sampled);
@@ -692,7 +693,7 @@ namespace Durin::RHICommandListTest
 			Context.bExpectSecondFinalize = false;
 			Context.Primary = (Mask & 1) || Mask == 4;
 			Context.Children = (Mask & 2) || Mask == 4;
-			FScopedDynamicRHI Active(Context);
+			TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Context);
 			FRHICommandListExecutor Executor(Context);
 			auto& Parent = Executor.GetImmediateCommandList();
 			auto Copy = [&](FRHICommandList& List) {
@@ -861,7 +862,7 @@ namespace Durin::RHICommandListTest
 		FScopedTranslateBudget Budget(-1);
 		FParallelTestContext Context;
 		Context.bRetainGPUStorage = true;
-		FScopedDynamicRHI Active(Context);
+		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Context);
 		FRHICommandListExecutor Executor(Context);
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
@@ -891,7 +892,7 @@ namespace Durin::RHICommandListTest
 	TEST_F(FScheduledCommandListTests, GroupedTranslatePreservesUnevenChildRangesWhenSecondContextFinishesFirst)
 	{
 		FParallelTestContext Context;
-		FScopedDynamicRHI ScopedRHI(Context);
+		TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 		FRHICommandListExecutor Executor(Context);
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
@@ -914,7 +915,7 @@ namespace Durin::RHICommandListTest
 	TEST_F(FScheduledCommandListTests, TranslationBudgetKeepsExactFitAndOversizedListsIntact)
 	{
 		FParallelTestContext Context;
-		FScopedDynamicRHI ScopedRHI(Context);
+		TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 		FRHICommandListExecutor Executor(Context);
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
@@ -962,7 +963,7 @@ namespace Durin::RHICommandListTest
 		{
 			auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool override { return false; }
 		} RHI;
-		FScopedDynamicRHI ScopedRHI(RHI);
+		TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &RHI);
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Bindings");
 		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 		const auto Batch = FRHIShaderParameterBatch::Create(Shader, {});
@@ -988,7 +989,7 @@ namespace Durin::RHICommandListTest
 			};
 			FParallelTestContext Context;
 			Context.bExpectSecondFinalize = false;
-			FScopedDynamicRHI ScopedRHI(Context);
+			TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 			FRHIThread Thread;
 			ASSERT_TRUE(Thread.Start());
 			FRHICommandListExecutor Executor(Context, Thread);
@@ -1101,7 +1102,7 @@ namespace Durin::RHICommandListTest
 			FScopedTranslateBudget Budget(-1);
 			FParallelTestContext Context;
 			Context.bExpectSecondFinalize = false;
-			FScopedDynamicRHI ScopedRHI(Context);
+			TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 			FRHIThread Thread;
 			ASSERT_TRUE(Thread.Start());
 			FRHICommandListExecutor Executor(Context, Thread);
@@ -1188,7 +1189,7 @@ namespace Durin::RHICommandListTest
 			int Released = 0;
 			Budget.Probe.OnListRetired = [&](ERetiredList Role) { if (Role == ERetiredList::Prefix) ++Released; };
 			FParallelTestContext Context;
-			FScopedDynamicRHI ScopedRHI(Context);
+			TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 			FRHIThread Thread;
 			ASSERT_TRUE(Thread.Start());
 			FRHICommandListExecutor Executor(Context, Thread);
@@ -1238,7 +1239,7 @@ namespace Durin::RHICommandListTest
 		for (bool bThreaded : {false, true})
 		{
 			FParallelTestContext Context;
-			FScopedDynamicRHI ScopedRHI(Context);
+			TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 			FRHIThread Thread;
 			FRHICommandListExecutor Executor(Context);
 			if (bThreaded)
@@ -1293,7 +1294,7 @@ namespace Durin::RHICommandListTest
 				return FParallelTestContext::RHIFinalizeContexts(std::move(Args));
 			}
 		} Context;
-		FScopedDynamicRHI Active(Context);
+		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Context);
 		FScopedTranslateBudget Budget(0);
 		Budget.Probe.OnListRetired = [&](ERetiredList Role) {
 			if (Role == ERetiredList::Prefix) ++Context.Released;
@@ -1336,7 +1337,7 @@ namespace Durin::RHICommandListTest
 			FScopedTranslateBudget ScopedBudget(Budget);
 			FParallelTestContext Context;
 			Context.bExpectSecondFinalize = false;
-			FScopedDynamicRHI Active(Context);
+			TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Context);
 			FRHICommandListExecutor Executor(Context);
 			FRHICommandList Parent;
 			Parent.BeginGPUSubmission({});
@@ -1400,7 +1401,7 @@ namespace Durin::RHICommandListTest
 			Budget.Probe.OnListRetired = [&](ERetiredList Role) { if (Role == ERetiredList::Prefix) ++Submission.Released; };
 			Submission.bExpectSecondFinalize = false;
 			Default.SecondaryQueue = &Submission;
-			FScopedDynamicRHI Active(Submission);
+			TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Submission);
 			FRHICommandListExecutor Executor(Default);
 			auto& Immediate = Executor.GetImmediateCommandList();
 			FRHICommandList List;
@@ -1476,7 +1477,7 @@ namespace Durin::RHICommandListTest
 	TEST_F(FScheduledCommandListTests, ChildLambdaKeepsTheEntirePassOnSerialReplay)
 	{
 		FParallelTestContext Context;
-		FScopedDynamicRHI ScopedRHI(Context);
+		TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &Context);
 		FRHICommandListExecutor Executor(Context);
 		bool bExecuted = false;
 		RecordTwoChildDraws(Executor.GetImmediateCommandList(), &bExecuted);
@@ -2489,14 +2490,23 @@ namespace Durin::RHICommandListTest
 
 	TEST(FRHICommandListTests, EmptySubmitDoesNotCreateASerial)
 	{
-		FRHICommandListExecutor Executor;
-
-		const auto Open = Executor.Submit(ERHISubmitFlags::None);
-		EXPECT_TRUE(Open.IsValid());
-		EXPECT_FALSE(Open.IsCompleted());
-		EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
-		EXPECT_EQ(Executor.GetCompletedSerial(), 0u);
-		EXPECT_EQ(Executor.GetFrameNumber(), 0u);
+		for (bool bQueueEmptyList : {false, true})
+		{
+			SCOPED_TRACE(bQueueEmptyList);
+			FRHICommandListExecutor Executor;
+			if (bQueueEmptyList)
+			{
+				FRHICommandList Empty;
+				Empty.FinishRecording();
+				Executor.GetImmediateCommandList().QueueCommandList(std::move(Empty));
+			}
+			const auto Open = Executor.Submit(ERHISubmitFlags::None);
+			EXPECT_TRUE(Open.IsValid());
+			EXPECT_FALSE(Open.IsCompleted());
+			EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
+			EXPECT_EQ(Executor.GetCompletedSerial(), 0u);
+			EXPECT_EQ(Executor.GetFrameNumber(), 0u);
+		}
 	}
 
 	TEST_F(FScheduledCommandListTests,
@@ -2574,21 +2584,6 @@ namespace Durin::RHICommandListTest
 		Executor.SetInlineMode();
 		EXPECT_EQ(Executor.GetFrameNumber(), 2u);
 		RHIThread.Stop();
-	}
-
-	TEST(FRHICommandListTests, EmptyRegularListDoesNotCreateASerial)
-	{
-		FRHICommandListExecutor Executor;
-		FRHICommandList Empty;
-		Empty.FinishRecording();
-		Executor.GetImmediateCommandList().QueueCommandList(
-			std::move(Empty));
-
-		const auto Open = Executor.Submit(ERHISubmitFlags::None);
-		EXPECT_TRUE(Open.IsValid());
-		EXPECT_FALSE(Open.IsCompleted());
-		EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
-		EXPECT_EQ(Executor.GetCompletedSerial(), 0u);
 	}
 
 	TEST_F(FScheduledCommandListTests, ImmediateAndQueuedGraphicsCommandsReplayInInsertionOrder)
@@ -2903,7 +2898,7 @@ namespace Durin::RHICommandListTest
 		{
 			SCOPED_TRACE(bIndependent);
 			FOwner Graphics;
-			FScopedDynamicRHI Scope(Graphics);
+			TGuardValue<FDynamicRHI*> Scope(GDynamicRHI, &Graphics);
 			Graphics.Queues.Compute = {bIndependent ? 1u : 0u};
 			Graphics.Queues.bIndependentCompute = bIndependent;
 			FRecordingCommandContext Compute;
@@ -2961,7 +2956,7 @@ namespace Durin::RHICommandListTest
 		FQueueRHI RHI;
 		RHI.Queues.Compute = {1};
 		RHI.Queues.bIndependentCompute = true;
-		FScopedDynamicRHI Active(RHI);
+		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &RHI);
 		FRecordingCommandContext Graphics, Async;
 		Graphics.SecondaryQueue = &Async;
 		FRHICommandListExecutor Executor(Graphics);
@@ -2984,7 +2979,7 @@ namespace Durin::RHICommandListTest
 	TEST(FRHICommandListTests, PipelineActivationRoutesDispatchAndRestoresGraphics)
 	{
 		FQueueRHI RHI;
-		FScopedDynamicRHI Scope(RHI);
+		TGuardValue<FDynamicRHI*> Scope(GDynamicRHI, &RHI);
 		RHI.Queues.Compute = {1};
 		RHI.Queues.bIndependentCompute = true;
 		FRecordingCommandContext Graphics, Async;
@@ -3040,7 +3035,7 @@ namespace Durin::RHICommandListTest
 	TEST(FRHICommandListTests, SingleQueueRequiresGraphicsForCompute)
 	{
 		FIndirectTestRHI RHI;
-		FScopedDynamicRHI Scope(RHI);
+		TGuardValue<FDynamicRHI*> Scope(GDynamicRHI, &RHI);
 		FRecordingCommandContext Context;
 		FRHICommandListExecutor Executor(Context);
 		auto& Commands = Executor.GetImmediateCommandList();
@@ -3637,7 +3632,7 @@ namespace Durin::RHICommandListTest
 				if (Threads[Index] == std::thread::id{}) Threads[Index] = std::this_thread::get_id();
 			};
 			Owner.bSupported = Case.bSupported;
-			FScopedDynamicRHI Active(Owner);
+			TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Owner);
 			FRecordingCommandContext Compute;
 			Owner.SecondaryQueue = &Compute;
 			FRHICommandListExecutor Executor(Owner);
@@ -4252,7 +4247,7 @@ namespace Durin::RHICommandListTest
 	TEST(FRHICommandListTests, IndirectCommandsReplayExactBufferAndOffset)
 	{
 		FIndirectTestRHI RHI;
-		FScopedDynamicRHI ScopedRHI(RHI);
+		TGuardValue<FDynamicRHI*> ScopedRHI(GDynamicRHI, &RHI);
 		FRecordingCommandContext Context;
 		FRHICommandListExecutor Executor(Context);
 		auto& Commands = Executor.GetImmediateCommandList();

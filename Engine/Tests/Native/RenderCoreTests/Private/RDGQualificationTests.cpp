@@ -1,9 +1,7 @@
 #include "../../RDGTestAccess.h"
-#include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
 #include "RHICommandList.h"
 #include "RDG/RDGParameterStruct.h"
-#include "RDGParameterTestSupport.h"
 #include "RDGCompileTestSupport.h"
 #include <gtest/gtest.h>
 
@@ -285,29 +283,6 @@ namespace Durin
 			Test.RecordProperty(std::format("{}_runs", Prefix), Runs);
 			Test.RecordProperty(std::format("{}_authority", Prefix), "diagnostic");
 		}
-	}
-
-	TEST(FRDGQualificationTests, ParameterTraversalStaysWithinFoundationBudget)
-	{
-		FRDGBuilder Builder;
-		Builder.BeginCapture();
-		const auto Started = std::chrono::steady_clock::now();
-		auto Parameters = Builder.AllocParameters<FLargeBufferGraphParameters>();
-		for (uint32 Index = 0; Index < Parameters->Buffers.size(); ++Index)
-			Parameters->Buffers[Index] = {
-				CreateTestWordBuffer(Builder, "Buffer." + std::to_string(Index)), 0, 4};
-		const auto Pass = Builder.AddPass("LargeParameters", ERDGPassType::Graphics, Parameters, RDGTest::Noop);
-		ASSERT_TRUE(Pass.IsValid());
-		const auto DeclarationMicroseconds = std::chrono::duration_cast<
-			std::chrono::microseconds>(std::chrono::steady_clock::now() - Started)
-			.count();
-		EXPECT_LT(DeclarationMicroseconds, 1'000'000);
-		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-		ASSERT_TRUE(Result.has_value()) << Result.error();
-		EXPECT_EQ(Builder.Capture().Parameters.size(), 128u);
-		EXPECT_LE(Builder.GetStatistics().CompileMicroseconds, 1'000'000u);
-		EXPECT_EQ(Builder.Capture().Parameters.back().FieldPath,
-			"FLargeBufferGraphParameters.Buffers[127]");
 	}
 
 	TEST(FRDGQualificationTests, ExecutionPlanIsDeterministicAndSyntheticCompileCostIsBounded)

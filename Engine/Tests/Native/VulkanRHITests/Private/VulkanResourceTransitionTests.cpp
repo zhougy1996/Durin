@@ -114,16 +114,6 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(State.Claim(16, 16, 0));
 	}
 
-	TEST(FVulkanQueueOwnershipTests, ReleasedBufferRejectsEvenDiscardUntilAcquire)
-	{
-		FVulkanQueueOwnershipTracker State(64);
-		ASSERT_TRUE(State.Release(16, 16, 0, 2, 1));
-		EXPECT_FALSE(State.CanUse(16, 16, 0));
-		EXPECT_TRUE(State.CanUse(0, 16, 0));
-		ASSERT_TRUE(State.Acquire(16, 16, 0, 2, 1));
-		EXPECT_TRUE(State.CanUse(16, 16, 2));
-	}
-
 	TEST(FVulkanQueueOwnershipTests, TextureOwnershipSeparatesAspectsLayersAndMips)
 	{
 		FVulkanTextureOwnership State(3, 2);

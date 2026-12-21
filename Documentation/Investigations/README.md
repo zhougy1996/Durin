@@ -1,7 +1,5 @@
 # Engineering Investigations
 
-- [RDG and RHI test complexity](RDGAndRHITestComplexity.md) — mock backend scope,
-  device lifecycle conflicts and repeated resource setup in native tests.
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —
   serialized GPU targets still dominate
   the projected cost of recent RHI verification sets.

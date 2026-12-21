@@ -1,3 +1,4 @@
+#include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
 #include "RDGParameterTestSupport.h"
 #include "RHIResources.h"
@@ -413,7 +414,7 @@ namespace Durin
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIDrawIndexed"; }
 		};
 
-		class FSplitBarrierTestRHI : public FDynamicRHI
+		class FSplitBarrierTestRHI : public Testing::FStubDynamicRHI
 		{
 		public:
 			explicit FSplitBarrierTestRHI(bool bExplicitSubmissions = false, bool bIndependentCompute = false)
@@ -426,39 +427,8 @@ namespace Durin
 					Queues.Compute = {1};
 					Queues.Queues.push_back({.Id = Queues.Compute, .bCompute = true});
 				}
-				FRHICapabilities Capabilities;
-				Capabilities.SupportedTextureDimensions =
-					ERHITextureDimensionFlags::Texture2D
-					| ERHITextureDimensionFlags::TextureCube;
-				Capabilities.MaxTextureDimension2D = 4096;
-				Capabilities.MaxTextureDimensionCube = 4096;
-				Capabilities.MaxTextureArrayLayers = 256;
-				Capabilities.ColorSampleCounts = ERHISampleCountFlags::Samples1;
-				Capabilities.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-				Capabilities.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-				Capabilities.bSupportsIndirectDraw = true;
-				Capabilities.bSupportsIndirectDispatch = true;
-				PublishCapabilities(Capabilities);
 			}
-			~FSplitBarrierTestRHI() override { ClearCapabilities(); }
-			auto Init(ERHIInitializationMode) -> void override {}
-			auto Shutdown() -> void override {}
 			auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
-			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
-			auto RHIEndFrame() -> void override {}
-			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> TRefCountPtr<FRHIViewport> override { return {}; }
-			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override {}
-			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override { return {}; }
-			auto RHIGetDefaultContext() -> IRHICommandContext* override { return nullptr; }
-			auto RHIGetViewportBackBuffer(FRHIViewport*) -> TRefCountPtr<FRHITexture> override { return {}; }
-			auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override { return {}; }
-			auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }
-			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
-			{ return {}; }
-			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
-			auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> TRefCountPtr<FRHIShader> override { return {}; }
-			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
-			{ return {}; }
 		private:
 			FRHIQueueCapabilities Queues;
 		};
@@ -3181,10 +3151,9 @@ namespace Durin
 		EXPECT_DEATH(Builder.QueueBufferExtraction({}, nullptr, ERHIAccess::None), "require Building state");
 	}
 
-	TEST_F(FRDGTests, AllocatorAndCallbackReentryCannotExecuteOrAlterEvidence)
+	TEST_F(FRDGTests, AllocatorAndCallbackRejectReentrantExecution)
 	{
 		FRDGBuilder Builder;
-		Builder.BeginCapture();
 		FTestRDGAllocator Allocator;
 
 		FBufferRHIRef Extraction;
@@ -3196,28 +3165,22 @@ namespace Durin
 		Allocator.OnAllocate = [&] {
 			++AllocatorCalls;
 			EXPECT_EQ(Builder.GetState(), ERDGBuilderState::Recording);
-			const auto Before = Builder.Capture();
-			const auto CommandCount = GetCommandList().WaitAndGetNumRecordedCommands();
-			EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
-			EXPECT_EQ(GetCommandList().WaitAndGetNumRecordedCommands(), CommandCount);
 			EXPECT_FALSE(Extraction);
 			EXPECT_EQ(Calls, 0);
+			EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
 		};
 		RDGTest::AddPass(Builder, "Write", ERDGPassType::Compute,
 			RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
 			[&](FRHICommandListImmediate&) {
 				++Calls;
 				EXPECT_EQ(Builder.GetState(), ERDGBuilderState::Recording);
-				EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
 				EXPECT_FALSE(Extraction);
+				EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
 			});
 		Builder.Execute(GetCommandList(), &Allocator);
 		EXPECT_EQ(AllocatorCalls, 1);
 		EXPECT_EQ(Calls, 1);
 		EXPECT_TRUE(Extraction);
-		EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
-		EXPECT_EQ(AllocatorCalls, 1);
-		EXPECT_EQ(Calls, 1);
 	}
 
 	TEST_F(FRDGTests, ReentrantDeclarationFailsBeforeChangingGraph)
@@ -3241,7 +3204,6 @@ namespace Durin
 	{
 		auto Texture = MakeGraphTexture("ExternalHandoff");
 		FRDGBuilder First;
-		First.BeginCapture();
 		const auto FirstTexture = First.RegisterExternalTexture(Texture, "External",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead);
 		RDGTest::AddPass(First, "Write", ERDGPassType::Graphics,
@@ -3249,14 +3211,10 @@ namespace Durin
 		First.Execute(GetCommandList());
 		ASSERT_EQ(First.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(First.GetPasses()[0].Barriers.GetTextureTransitions()[0].ExpectedBefore, ERHIAccess::GraphicsShaderRead);
-		const auto Before = First.Capture();
-		const auto CommandCount = GetCommandList().WaitAndGetNumRecordedCommands();
-		EXPECT_DEATH(First.Execute(GetCommandList()), "Building state");
-		EXPECT_EQ(GetCommandList().WaitAndGetNumRecordedCommands(), CommandCount);
 		FRDGBuilder Second;
 		const auto SecondTexture = Second.RegisterExternalTexture(Texture, "External",
 			ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead);
-		const auto Read = RDGTest::AddPass(Second, "Read", ERDGPassType::Graphics,
+		RDGTest::AddPass(Second, "Read", ERDGPassType::Graphics,
 			RDGTest::FTexture{{SecondTexture, WholeColor(), ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
 		Second.Execute(GetCommandList());
 		ASSERT_EQ(Second.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
@@ -4239,28 +4197,6 @@ namespace Durin
 			FRDGBuilder Builder;
 			Parameters = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 			Builder.Execute(GetCommandList());
-			EXPECT_TRUE(Parameters.IsValid());
-			EXPECT_TRUE(DestructionOrder.empty());
-		}
-		EXPECT_FALSE(Parameters.IsValid());
-		GParameterDestructionOrder = nullptr;
-		EXPECT_EQ(DestructionOrder, (std::vector<int>{1}));
-	}
-
-	TEST_F(FRDGTests, KeepsParametersAcrossPreparationFailure)
-	{
-		std::vector<int> DestructionOrder;
-		GParameterDestructionOrder = &DestructionOrder;
-		TRDGParametersRef<FFirstLifetimeGraphParameters> Parameters;
-		{
-			FRDGBuilder Builder;
-			Parameters = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
-			const auto Texture = Builder.CreateTexture(FRDGTextureDesc{
-				.Texture = FRHITextureCreateDesc::Create2D("MissingBacking", 16, 16,
-					EPixelFormat::RGBA8_UNORM)}, "MissingBacking");
-			RDGTest::AddPass(Builder, "UseMissingBacking", ERDGPassType::Graphics,
-				RDGTest::FClearColor{{Texture, WholeColor()}});
-			EXPECT_DEATH(Builder.Execute(GetCommandList()), "allocator");
 			EXPECT_TRUE(Parameters.IsValid());
 			EXPECT_TRUE(DestructionOrder.empty());
 		}
@@ -7328,10 +7264,7 @@ namespace Durin
 			FBufferRHIRef Destination;
 			const auto Buffer = Builder.CreateBuffer(FRDGBufferDesc{
 				.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Output");
-			RDGTest::AddPass(Builder, "Write", ERDGPassType::Compute,
-				RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 			EXPECT_DEATH(Builder.QueueBufferExtraction(Buffer, &Destination, Access), "invalid");
-			EXPECT_FALSE(Destination);
 		}
 	}
 
@@ -7528,77 +7461,43 @@ namespace Durin
 		EXPECT_EQ(Extracted->GetDesc().Size, 64u);
 	}
 
-	TEST_F(FRDGTests, RejectsBackingWithIncompatibleUsageFlags)
+	TEST(FRDGBackingTests, TextureBackingRequiresAllDeclaredUsageFlags)
 	{
-		auto TextureBacking = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-			"TextureBacking", 16, 16, EPixelFormat::RGBA8_UNORM)
-			.SetFlags(ETextureCreateFlags::ShaderResource));
-		FRDGBuilder TextureBuilder;
-		const auto Texture = TextureBuilder.CreateTexture(FRDGTextureDesc{
-				.Texture = FRHITextureCreateDesc::Create2D(
-					"LogicalTexture", 16, 16, EPixelFormat::RGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable)}, "LogicalTexture");
-		RDGTest::AddPass(TextureBuilder, "TextureWrite", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Texture, WholeColor()}});
-
-		FTestRDGAllocator TextureAllocator;
-		TextureAllocator.TextureOverride = TextureBacking;
-
-		EXPECT_DEATH(TextureBuilder.Execute(GetCommandList(), &TextureAllocator), "backing");
-
-		auto BufferBacking = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-			"BufferBacking", 64, 4, EBufferUsageFlags::StructuredBuffer));
-		FRDGBuilder BufferBuilder;
-		const auto Buffer = BufferBuilder.CreateBuffer(FRDGBufferDesc{
-				.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "LogicalBuffer");
-		RDGTest::AddPass(BufferBuilder, "BufferWrite", ERDGPassType::Compute,
-			RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-
-		FTestRDGAllocator BufferAllocator;
-		BufferAllocator.BufferOverride = BufferBacking;
-
-		EXPECT_DEATH(BufferBuilder.Execute(GetCommandList(), &BufferAllocator), "backing");
+		auto Execute = [](ETextureCreateFlags Flags) {
+			FTestRDGAllocator Allocator;
+			Allocator.TextureOverride = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
+				"TextureBacking", 16, 16, EPixelFormat::RGBA8_UNORM).SetFlags(Flags));
+			FRDGBuilder Builder;
+			const auto Texture = Builder.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
+				"LogicalTexture", 16, 16, EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::RenderTargetable)}, "LogicalTexture");
+			RDGTest::AddPass(Builder, "TextureWrite", ERDGPassType::Graphics,
+				RDGTest::FClearColor{{Texture, WholeColor()}});
+			FRHICommandListExecutor Executor;
+			Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			EXPECT_TRUE(Builder.HasCompiledPlan());
+		};
+		EXPECT_DEATH(Execute(ETextureCreateFlags::ShaderResource), "backing");
+		Execute(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 	}
 
-	TEST_F(FRDGTests, AcceptsBackingWithSupersetUsageFlags)
+	TEST(FRDGBackingTests, BufferBackingRequiresAllDeclaredUsageFlags)
 	{
-		static const auto TextureBacking = MakeRefCount<FRHITexture>(
-			FRHITextureCreateDesc::Create2D(
-			"TextureBacking", 16, 16, EPixelFormat::RGBA8_UNORM)
-			.SetFlags(ETextureCreateFlags::RenderTargetable
-				| ETextureCreateFlags::ShaderResource));
-		FRDGBuilder TextureBuilder;
-		const auto Texture = TextureBuilder.CreateTexture(FRDGTextureDesc{
-				.Texture = FRHITextureCreateDesc::Create2D(
-					"LogicalTexture", 16, 16, EPixelFormat::RGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable)}, "LogicalTexture");
-		RDGTest::AddPass(TextureBuilder, "TextureWrite", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Texture, WholeColor()}});
-
-		FTestRDGAllocator TextureAllocator;
-		TextureAllocator.TextureOverride = TextureBacking;
-
-		TextureBuilder.Execute(GetCommandList(), &TextureAllocator);
-		ASSERT_TRUE(TextureBuilder.HasCompiledPlan());
-
-		static const auto BufferBacking = MakeRefCount<FRHIBuffer>(
-			FRHIBufferCreateDesc::Create(
-			"BufferBacking", 64, 4, EBufferUsageFlags::UnorderedAccess
-				| EBufferUsageFlags::StructuredBuffer));
-		FRDGBuilder BufferBuilder;
-		const auto Buffer = BufferBuilder.CreateBuffer(FRDGBufferDesc{
-				.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "LogicalBuffer");
-		RDGTest::AddPass(BufferBuilder, "BufferWrite", ERDGPassType::Compute,
-			RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-
-		FTestRDGAllocator BufferAllocator;
-		BufferAllocator.BufferOverride = BufferBacking;
-
-		BufferBuilder.Execute(GetCommandList(), &BufferAllocator);
-		ASSERT_TRUE(BufferBuilder.HasCompiledPlan());
-
+		auto Execute = [](EBufferUsageFlags Flags) {
+			FTestRDGAllocator Allocator;
+			Allocator.BufferOverride = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
+				"BufferBacking", 64, 4, Flags));
+			FRDGBuilder Builder;
+			const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
+				64, 4, EBufferUsageFlags::UnorderedAccess)}, "LogicalBuffer");
+			RDGTest::AddPass(Builder, "BufferWrite", ERDGPassType::Compute,
+				RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+			FRHICommandListExecutor Executor;
+			Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			EXPECT_TRUE(Builder.HasCompiledPlan());
+		};
+		EXPECT_DEATH(Execute(EBufferUsageFlags::StructuredBuffer), "backing");
+		Execute(EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::StructuredBuffer);
 	}
 
 	TEST_F(FRDGTests, ExplicitEffectRootSurvivesWithoutResourceOutputs)

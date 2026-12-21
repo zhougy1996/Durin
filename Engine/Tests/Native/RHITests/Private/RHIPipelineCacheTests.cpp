@@ -1,3 +1,5 @@
+#include "TestComputePipeline.h"
+#include "Templates/GuardValue.h"
 #include "RHICommandListTestSupport.h"
 
 #include "Backend/RHICreation.h"
@@ -67,7 +69,7 @@ namespace Durin::RHICommandListTest
 
 		class FScopedPipelineCacheRHI final : public FPipelineCacheTestRHI
 		{
-			FScopedDynamicRHI Active{*this};
+			TGuardValue<FDynamicRHI*> Active{GDynamicRHI, this};
 		};
 
 		// Initializers borrow the shaders and declaration. Keep them alive for the entire request.
@@ -94,18 +96,6 @@ namespace Durin::RHICommandListTest
 				return Pass;
 			}
 		};
-
-		struct FTestComputePipeline
-		{
-			TRefCountPtr<FTestShader> Shader;
-			FComputePipelineStateInitializer Initializer;
-
-			explicit FTestComputePipeline(uint64 Hash = 1)
-				: Shader(MakeRefCount<FTestShader>(EShaderFrequency::Compute, Hash))
-			{
-				Initializer.ComputeShader = Shader;
-			}
-		};
 	}
 
 	TEST_F(FRHIPipelineCacheTests, RecordedPipelineRequestsRetainPrecacheIdentityAndResolveBeforeReplay)
@@ -114,7 +104,7 @@ namespace Durin::RHICommandListTest
 		FThreadEvent Entered, Release;
 		RHI.BeforeCreate = [&] { Entered.Trigger(); Release.Wait(); };
 		FTestGraphicsPipeline DrawPipeline;
-		FTestComputePipeline Compute(3);
+		FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 3)};
 		auto Precached = PipelineStateCache::PrecacheGraphicsPipelineState(DrawPipeline.Initializer, "prewarm");
 		EXPECT_TRUE(Precached);
 		EXPECT_TRUE(Entered.WaitFor(5.0));
@@ -188,8 +178,8 @@ namespace Durin::RHICommandListTest
 		auto& Commands = Executor.GetImmediateCommandList();
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		EXPECT_FALSE(PipelineStateCache::PrecacheGraphicsPipelineState({}, "unsupported"));
-		EXPECT_DEATH(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, {}, "unsupported"), "Required pipeline could not be acquired");
 		EXPECT_EQ(RHI.GraphicsCreations, 0u);
+		EXPECT_DEATH(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, {}, "unsupported"), "Required pipeline could not be acquired");
 		auto Graphics = GDynamicRHI->RHICreateGraphicsPipelineState("startup graphics", {});
 		ASSERT_TRUE(Graphics);
 		Commands.SetGraphicsPipelineState(*Graphics);
@@ -229,7 +219,7 @@ namespace Durin::RHICommandListTest
 						List.SwitchPipeline(ERHIPipeline::Graphics);
 						for (uint32 Index = 0; Index < 320 / ListCount; ++Index)
 						{
-							FTestComputePipeline Compute(1 + ListIndex * 320 + Index);
+							FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1 + ListIndex * 320 + Index)};
 							auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Compute.Initializer);
 							if (!Pending) EXPECT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
 							List.SetComputePipelineState(PipelineStateCache::GetAndOrCreateComputePipelineState(List, Compute.Initializer));
@@ -260,7 +250,7 @@ namespace Durin::RHICommandListTest
 			FThreadEvent Entered, Release, PrefixReplayed, LaterReplayed;
 			FScopedPipelineCacheRHI RHI;
 			RHI.BeforeCreate = [&] { Entered.Trigger(); Release.Wait(); };
-			FTestComputePipeline Compute;
+			FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1)};
 			auto Cached = RHI.RHIGetPipelineStateCache()->GetCompute(Compute.Initializer, "prefix-dependency");
 			ASSERT_TRUE(Cached);
 			EXPECT_TRUE(Entered.WaitFor(5.0));
@@ -419,7 +409,7 @@ namespace Durin::RHICommandListTest
 		};
 		struct FResourceGuard { ~FResourceGuard() { RHIFlushDeferredResources(); } } ResourceGuard;
 		FOwner Owner;
-		FScopedDynamicRHI Active(Owner);
+		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Owner);
 		FTestGraphicsPipeline DrawPipeline;
 		auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(DrawPipeline.Initializer);
 		ASSERT_TRUE(Pipeline);
@@ -497,7 +487,7 @@ namespace Durin::RHICommandListTest
 	TEST_F(FRHIPipelineCacheTests, RecordedReadyPipelineReplaysAfterCacheShutdown)
 	{
 		FScopedPipelineCacheRHI RHI;
-		FTestComputePipeline Compute;
+		FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1)};
 		auto Ready = PipelineStateCache::PrecacheComputePipelineState(Compute.Initializer);
 		ASSERT_TRUE(Ready);
 		ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);

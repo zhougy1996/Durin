@@ -1,3 +1,4 @@
+#include "TestComputePipeline.h"
 #include "NativeTaskEnvironment.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
@@ -49,11 +50,9 @@ namespace Durin
 			Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		auto Request = Owner.RequestCompute(Initializer, "shared outcome");
-		auto Peer = Owner.RequestCompute(Initializer, "same compilation");
+		FTestComputePipeline Compute;
+		auto Request = Owner.RequestCompute(Compute.Initializer, "shared outcome");
+		auto Peer = Owner.RequestCompute(Compute.Initializer, "same compilation");
 		EXPECT_EQ(Request, Peer);
 		EXPECT_EQ(Request.GetStateObservation(), Peer.GetStateObservation());
 		const auto Gate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
@@ -82,10 +81,8 @@ namespace Durin
 				Gate.wait();
 				return MakeRefCount<FRHIComputePipelineState>();
 			}));
-			auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-			FComputePipelineStateInitializer Initializer;
-			Initializer.ComputeShader = Shader;
-			auto Request = Owner.RequestCompute(Initializer, "wake race");
+			FTestComputePipeline Compute;
+			auto Request = Owner.RequestCompute(Compute.Initializer, "wake race");
 			auto Waiter = std::async(std::launch::async, [&] {
 				Gate.wait();
 				return Request.Wait();
@@ -106,15 +103,14 @@ namespace Durin
 			Entered.set_value(); Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer; Initializer.ComputeShader = Shader;
-		auto Request = Owner.RequestCompute(Initializer, "dropped observer");
+		FTestComputePipeline Compute;
+		auto Request = Owner.RequestCompute(Compute.Initializer, "dropped observer");
 		ASSERT_TRUE(Request.IsValid());
 		Entered.get_future().wait();
 		auto Signal = Request.GetStateObservation();
 		Request = {};
 		EXPECT_EQ(Signal.GetState(), ERHIPipelineState::Pending);
-		auto Replacement = Owner.RequestCompute(Initializer, "reattach to shared compilation");
+		auto Replacement = Owner.RequestCompute(Compute.Initializer, "reattach to shared compilation");
 		EXPECT_EQ(Replacement.GetStateObservation(), Signal);
 		Replacement = {};
 		EXPECT_FALSE(Retired.load());
@@ -161,10 +157,8 @@ namespace Durin
 
 	TEST_F(FRHIPipelineCreationTests, CacheSharesPendingCompilationAcrossPrecacheAndDraw)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
+		FTestComputePipeline Compute;
+		Compute.Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
 		std::promise<void> Release;
 		auto Released = Release.get_future().share();
 		std::atomic<uint32> Calls = 0;
@@ -175,11 +169,11 @@ namespace Durin
 		}));
 		auto& Cache = Owner;
 		auto Caps = Capabilities();
-		auto Key = BuildComputePipelineStateKey(Initializer, &Caps);
+		auto Key = BuildComputePipelineStateKey(Compute.Initializer, &Caps);
 		ASSERT_TRUE(Key);
-		auto First = Cache.GetCompute(Initializer, "precache", EPSOPrecachePriority::Low);
+		auto First = Cache.GetCompute(Compute.Initializer, "precache", EPSOPrecachePriority::Low);
 		if (First) EXPECT_EQ(First->GetPriority(), EPSOPrecachePriority::Low);
-		auto Second = FRHIPipelineStateCacheBackend::GetComputeValidated(Cache, Initializer, "draw", *Key);
+		auto Second = FRHIPipelineStateCacheBackend::GetComputeValidated(Cache, Compute.Initializer, "draw", *Key);
 		EXPECT_TRUE(First);
 		EXPECT_TRUE(Second);
 		if (First && Second)
@@ -201,35 +195,33 @@ namespace Durin
 
 	TEST_F(FRHIPipelineCreationTests, CacheSharesReadyIdentityAndPreservesCompilationOutcomeOnClose)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+		FTestComputePipeline Compute;
+		Compute.Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
 			EShaderStageFlags::Compute, 0, ERHIBindingType::UniformBuffer);
 		std::atomic<uint32> Calls = 0;
 		FRHIPipelineStateCache Cache(Capabilities(), Backend([&](const auto&, const auto&) -> FComputePipelineStateRHIRef {
 			++Calls;
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto First = Cache.GetCompute(Initializer, "first");
+		auto First = Cache.GetCompute(Compute.Initializer, "first");
 		ASSERT_TRUE(First);
 		ASSERT_EQ(First->Wait(), ERHIPipelineState::Ready);
 		EXPECT_TRUE(First->GetRHIPipeline());
 
-		auto& Slot = Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts[0].Slot;
+		auto& Slot = Compute.Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts[0].Slot;
 		Slot = 1;
-		auto Other = Cache.GetCompute(Initializer, "different binding");
+		auto Other = Cache.GetCompute(Compute.Initializer, "different binding");
 		ASSERT_TRUE(Other);
 		EXPECT_NE(First, Other);
 		EXPECT_EQ(Other->Wait(), ERHIPipelineState::Ready);
 		Slot = 0;
-		EXPECT_EQ(Cache.GetCompute(Initializer, "same binding"), First);
+		EXPECT_EQ(Cache.GetCompute(Compute.Initializer, "same binding"), First);
 		EXPECT_EQ(Calls, 2u);
 
 		const auto Outcome = First->GetStateObservation();
 		Cache.Shutdown();
 		EXPECT_EQ(First->GetState(), ERHIPipelineState::Ready);
-		EXPECT_FALSE(Cache.GetCompute(Initializer, "closed"));
+		EXPECT_FALSE(Cache.GetCompute(Compute.Initializer, "closed"));
 		First.reset();
 		EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
 	}
@@ -263,12 +255,10 @@ namespace Durin
 			return {};
 		};
 		FRHIPipelineStateCache Owner(Capabilities(), std::move(Callbacks));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
+		FTestComputePipeline Compute;
 		FComputePipelineStateRef Result;
 		Parent.Launch("cold worker admission", [&] {
-			Result = Owner.GetCompute(Initializer, "cold PSO");
+			Result = Owner.GetCompute(Compute.Initializer, "cold PSO");
 			if (Result)
 			{
 				EXPECT_EQ(Result->GetState(), ERHIPipelineState::Pending);
@@ -291,10 +281,8 @@ namespace Durin
 		FPipelineCompileQueue Owner(Capabilities(), Backend([](const auto&, const auto&) {
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		auto RequestCompute = [&] { return Owner.RequestCompute(Initializer, "task PSO"); };
+		FTestComputePipeline Compute;
+		auto RequestCompute = [&] { return Owner.RequestCompute(Compute.Initializer, "task PSO"); };
 		auto Worker = Tasks::Launch("direct queue admission", RequestCompute);
 		ASSERT_TRUE(Worker.Wait(5));
 		EXPECT_EQ(Worker.GetResult().Wait(), ERHIPipelineState::Ready);
@@ -316,13 +304,11 @@ namespace Durin
 			Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
+		FTestComputePipeline Compute;
 		using TResult = FComputePipelineStateRef;
 		std::vector<Tasks::TTask<TResult>> Admissions;
 		for (uint32 Index = 0; Index < 8; ++Index)
-			Admissions.push_back(Tasks::Launch("concurrent PSO admission", [&] { return Owner.GetCompute(Initializer, "shared PSO"); }));
+			Admissions.push_back(Tasks::Launch("concurrent PSO admission", [&] { return Owner.GetCompute(Compute.Initializer, "shared PSO"); }));
 		std::vector<FComputePipelineStateRef> Pipelines;
 		for (const auto& Task : Admissions)
 		{
@@ -341,7 +327,7 @@ namespace Durin
 		auto ConcurrentStop = std::async(std::launch::async, [&] { Owner.Shutdown(); });
 		Owner.Shutdown();
 		ConcurrentStop.get();
-		EXPECT_FALSE(Owner.GetCompute(Initializer, "closed"));
+		EXPECT_FALSE(Owner.GetCompute(Compute.Initializer, "closed"));
 		EXPECT_EQ(Pipelines.front()->GetState(), ERHIPipelineState::Ready);
 		Pipelines.clear();
 	}
@@ -371,12 +357,10 @@ namespace Durin
 			Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		auto Required = Owner.GetCompute(Initializer, "required before recording");
+		FTestComputePipeline Compute;
+		auto Required = Owner.GetCompute(Compute.Initializer, "required before recording");
 		auto Recording = Tasks::Launch("pending identity lookup", [&] {
-			return Owner.GetCompute(Initializer, "recording lookup");
+			return Owner.GetCompute(Compute.Initializer, "recording lookup");
 		});
 		EXPECT_EQ(Recording.GetResult(), Required);
 		if (Required) EXPECT_EQ(Required->GetState(), ERHIPipelineState::Pending);
@@ -394,21 +378,19 @@ namespace Durin
 			++Calls;
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		auto Key = BuildComputePipelineStateKey(Initializer, &Caps);
+		FTestComputePipeline Compute;
+		auto Key = BuildComputePipelineStateKey(Compute.Initializer, &Caps);
 		ASSERT_TRUE(Key);
-		auto LargeName = FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Initializer,
+		auto LargeName = FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Compute.Initializer,
 			std::string(1024 * 1024, 'x'), *Key);
 		ASSERT_TRUE(LargeName);
 		EXPECT_EQ(LargeName->Wait(), ERHIPipelineState::Ready);
 		auto Task = Tasks::Launch("validated cache identity lookup", [&] {
-			return FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Initializer, "cpu leaf", *Key);
+			return FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Compute.Initializer, "cpu leaf", *Key);
 		});
 		EXPECT_EQ(Task.GetResult(), LargeName);
 		Owner.Shutdown();
-		EXPECT_FALSE(FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Initializer,
+		EXPECT_FALSE(FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Compute.Initializer,
 			"closed", *Key));
 		EXPECT_EQ(Calls, 1u);
 		EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 0u);
@@ -465,9 +447,7 @@ namespace Durin
 
 	TEST_F(FRHIPipelineCreationTests, CompiledInputsReleaseAccountingWhileSharedHandlesRetainLayout)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
+		FTestComputePipeline Compute;
 		FRHIPipelineMetadataTracker Budget;
 		std::promise<void> Release;
 		auto Released = Release.get_future().share();
@@ -477,7 +457,7 @@ namespace Durin
 		});
 		Callbacks.ReserveMetadata = [&](uint64 Bytes) { return Budget.Reserve(Bytes); };
 		FPipelineCompileQueue Owner(Capabilities(), std::move(Callbacks));
-		auto Request = Owner.RequestCompute(Initializer, "tracked inputs");
+		auto Request = Owner.RequestCompute(Compute.Initializer, "tracked inputs");
 		EXPECT_TRUE(Request.IsValid());
 		const auto PendingBytes = Budget.GetUsedBytes();
 		auto Layout = Request.GetPipelineLayout();
@@ -520,9 +500,7 @@ namespace Durin
 
 	TEST_F(FRHIPipelineCreationTests, CloseSettlesQueuedWorkAndJoinsActiveCompilationBeforeRetirement)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
+		FTestComputePipeline Compute;
 		std::promise<void> Entered, Release;
 		auto EnteredFuture = Entered.get_future();
 		auto Released = Release.get_future().share();
@@ -535,10 +513,10 @@ namespace Durin
 				Exited = true;
 				return MakeRefCount<FRHIComputePipelineState>();
 			}));
-			Request = Owner.RequestCompute(Initializer, "close in flight");
+			Request = Owner.RequestCompute(Compute.Initializer, "close in flight");
 			EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
-			Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
-			auto Queued = Owner.RequestCompute(Initializer, "never started");
+			Compute.Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
+			auto Queued = Owner.RequestCompute(Compute.Initializer, "never started");
 			const auto QueuedGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Queued);
 			const auto ActiveGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
 			auto QueuedWait = std::async(std::launch::async, [&] {
@@ -562,7 +540,7 @@ namespace Durin
 			ConcurrentStop.get();
 			EXPECT_EQ(QueuedWait.get(), ERHIPipelineState::Canceled);
 			EXPECT_TRUE(Exited.load());
-			EXPECT_FALSE(Owner.RequestCompute(Initializer, "closed"));
+			EXPECT_FALSE(Owner.RequestCompute(Compute.Initializer, "closed"));
 		}
 		EXPECT_EQ(Request.GetState(), ERHIPipelineState::Canceled);
 	}
@@ -599,9 +577,8 @@ namespace Durin
             FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto&, const auto&) -> FComputePipelineStateRHIRef {
                 return MakeRefCount<FObservedPipeline>(Destroyed);
             }));
-            auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-            FComputePipelineStateInitializer Initializer; Initializer.ComputeShader = Shader;
-            auto Request = Owner.RequestCompute(Initializer, "outcome lifetime");
+            FTestComputePipeline Compute;
+            auto Request = Owner.RequestCompute(Compute.Initializer, "outcome lifetime");
             ASSERT_TRUE(Request.IsValid()); Outcome = Request.GetStateObservation();
             ASSERT_EQ(Request.Wait(), ERHIPipelineState::Ready);
             EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
