@@ -129,7 +129,7 @@ namespace Durin
 	}
 
 	auto DStaticMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-		std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
+		std::vector<FMaterialRenderProxy*> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		return std::make_unique<FStaticMeshSceneProxy>(RenderData, std::move(MaterialProxies));
 	}

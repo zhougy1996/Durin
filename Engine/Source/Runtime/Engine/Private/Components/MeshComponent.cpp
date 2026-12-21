@@ -216,7 +216,7 @@ namespace Durin
 		TrimMaterialOverrides();
 	}
 
-	auto DMeshComponent::ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxyRef
+	auto DMeshComponent::ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxy*
 	{
 		auto* Material = GetMaterial(SlotIndex);
 		const auto* Scene = GetRenderScene();
@@ -226,9 +226,9 @@ namespace Durin
 		return {};
 	}
 
-	auto DMeshComponent::BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxyRef>
+	auto DMeshComponent::BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxy*>
 	{
-		std::vector<FMaterialRenderProxyRef> Proxies;
+		std::vector<FMaterialRenderProxy*> Proxies;
 		Proxies.reserve(SlotCount);
 		for (uint32 Slot = 0; Slot < SlotCount; ++Slot)
 			Proxies.push_back(ResolveMaterialRenderProxy(Slot));

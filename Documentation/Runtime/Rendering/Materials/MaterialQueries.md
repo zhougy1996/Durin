@@ -83,6 +83,20 @@ do not guarantee iteration order.
   Mesh slots resolve overrides, asset defaults, then the engine fallback.
   Components with non-slot bindings such as water tiles report them directly.
 
+The private `GetPrimitivesWithChangedBindings` query shares the mesh and
+material traversal with these indexes. It runs synchronously during
+reference elimination and compatible overwrite. An attached primitive
+can still hold an old binding after an asset is marked garbage. This
+query includes unpublished objects and deduplicates attached users in
+the current callback. It never exports those results to live-only callers.
+
+A cleared component reference affects that component. A changed mesh
+affects its users. Material reconstruction matches direct assignments
+reported by `GetUsedMaterials`, including inherited mesh defaults. Clearing
+a parent or texture on a surviving material updates its proxy in place.
+The [World](../Scene/SceneRepresentation.md#deferred-primitive-recreation)
+schedules proxy recreation for the resulting components.
+
 Start a fresh batch after changing mesh references, material bindings,
 registration, or scene proxy membership.
 

@@ -283,7 +283,7 @@ namespace Durin
 		return Resource ? Resource->GetCompileDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
 	}
 
-	auto DMaterialInterface::GetRenderProxy(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialRenderProxyRef
+	auto DMaterialInterface::GetRenderProxy(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialRenderProxy*
 	{
 		CheckGameThread();
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
@@ -291,19 +291,19 @@ namespace Durin
 	}
 
 	auto DMaterialInterface::AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const
-		-> FMaterialRenderProxyRef
+		-> FMaterialRenderProxy*
 	{
 		if (IsTemplateObject() || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return {};
 		if (Pinned) Pinned->Backend = GetMaterialShaderBackend();
 		auto& Entry = RenderProxies[Pinned];
 		if (!Entry.Proxy)
-			Entry.Proxy = Pinned ? MakeRefCount<FMaterialRenderProxy>(Pinned->FeatureLevel) : MakeRefCount<FMaterialRenderProxy>();
+			Entry.Proxy = Pinned ? FMaterialRenderProxy::Create(Pinned->FeatureLevel) : FMaterialRenderProxy::Create();
 		if (IsRenderingThreadRunning())
 		{
 			const auto Key = Pinned ? *Pinned : GetRenderingConfiguration();
 			if (Entry.Published != Key) InitializeProxy(Entry, Key);
 		}
-		return Entry.Proxy;
+		return Entry.Proxy.get();
 	}
 
 	auto FMaterial::GetRenderingThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>&

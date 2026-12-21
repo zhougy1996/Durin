@@ -37,8 +37,7 @@ namespace Durin
 		auto SetRenderParticipation(FPrimitiveRenderParticipation Value) -> void { RenderParticipation = Value; }
 		ENGINE_API virtual ~FPrimitiveSceneProxy() = default;
 		auto GetCustomPrimitiveData() const -> const FPrimitiveCustomData& { return CustomPrimitiveData; }
-		// Materials used by retained batches; Scene tracks structural updates through this list.
-		virtual auto GetUsedMaterials() const -> std::span<const TRefCountPtr<FMaterialRenderProxy>> { return {}; }
+		virtual auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> { return {}; }
 		virtual auto GetKind() const -> EPrimitiveSceneProxyKind { return EPrimitiveSceneProxyKind::Generic; }
 		virtual auto GetLocalBounds() const -> FBox = 0;
 		virtual auto CanBeOccluded() const -> bool { return false; }

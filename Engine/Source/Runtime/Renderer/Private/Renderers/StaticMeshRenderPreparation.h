@@ -200,7 +200,7 @@ namespace Durin
 		uint32 MaterialSlotIndex = 0;
 		bool bSupportsGBuffer = true;
 		std::shared_ptr<const FMaterial> Material;
-		TRefCountPtr<const FMaterialRenderProxy> MaterialRenderProxy;
+		const FMaterialRenderProxy* MaterialRenderProxy = nullptr;
 		EMeshBasePass Pass = EMeshBasePass::Opaque;
 		RendererPrivate::EMeshPipelinePass PipelinePass = RendererPrivate::EMeshPipelinePass::Forward;
 		FEffectiveMeshPipelineKey PipelineKey;
@@ -494,7 +494,7 @@ namespace Durin
 				const auto& Mesh = *Receiver->Mesh;
 				const auto& Element = Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex];
 				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices, Element.InstanceStreams,
-					Receiver->Section.Command->MaterialRenderProxy.GetReference(), Element.LocalBounds, Element.MaterialSlotIndex};
+					Receiver->Section.Command->MaterialRenderProxy, Element.LocalBounds, Element.MaterialSlotIndex};
 			}
 			auto GetElementFacts(size_t Index) const -> const FElementFacts&
 			{

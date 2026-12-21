@@ -499,7 +499,9 @@ entry points reject closed textures, including teardown
 begun by a completion callback during request retirement. Completion queries do
 not report success from retained CPU data after teardown. Each release command owns the previous
 resource through render-thread deletion. [Material owners](../../Rendering/Materials/MaterialSystem.md)
-replace or end their own borrows. Texture destruction performs no borrower
+replace or end their own borrows. Scene slots borrow the material proxy.
+They cannot extend texture access beyond ordered material retirement.
+Texture destruction performs no borrower
 search. The first `IsReadyForFinishDestroy()` poll runs after all
 `BeginDestroy()` calls in the batch. It orders resource and embedded
 reference release, then fences earlier render commands even if the asset

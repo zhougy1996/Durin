@@ -16,7 +16,11 @@ namespace Durin
 
 		auto SealForRenderQueue(FSceneViewFamily& Family) -> void
 		{
-			for (auto& View : Family.GetViews()) FViewPrimitiveDrawInterface(View).Seal();
+			for (auto& View : Family.GetViews())
+			{
+				FViewPrimitiveDrawInterface(View).Seal();
+				View.ResolvePostProcessMaterials_GameThread();
+			}
 		}
 	}
 

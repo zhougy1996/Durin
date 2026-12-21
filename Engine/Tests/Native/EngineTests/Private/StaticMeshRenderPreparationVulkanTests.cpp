@@ -666,7 +666,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_EQ(Original.GetElement(0).MaterialRenderProxy->GetMaterialNoFallback(FSceneInterface::GetDefaultFeatureLevel())->GetBlendMode(), EMaterialBlendMode::Opaque);
 			const std::array Rows{FStaticMeshRenderInstance{7, Math::TranslationMatrix(FVector3(2.0, 0.0, 0.0)), {}}};
 			auto Instanced = std::make_shared<FInstancedStaticMeshSceneProxy>(RenderData.get(),
-				std::vector<FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque}, FStaticMeshRenderInstances::TryCreate(Rows).value());
+				std::vector<FMaterialRenderProxy*>{Opaque, Masked, Translucent, Opaque}, FStaticMeshRenderInstances::TryCreate(Rows).value());
 			FPrimitiveSceneInfo Info(Context.PrimitiveId, Instanced, FMatrix(1.0));
 			FMeshBatchCollector Initial(EMeshCollectionPurpose::Receiver);
 			Instanced->CollectMeshBatches(Context, Initial);
@@ -745,7 +745,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 	SplineDynamic.Params.SourceForwardMax = 1.0;
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(SplineScene, Durin::FPrimitiveComponentId(72),
 		std::make_unique<Durin::FSplineMeshSceneProxy>(RenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque}, SplineDynamic), Durin::FMatrix(1.0));
+			std::vector<Durin::FMaterialRenderProxy*>{Opaque, Masked, Translucent, Opaque}, SplineDynamic), Durin::FMatrix(1.0));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(SplineScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&SplineScene](Durin::FRHICommandListImmediate& CommandList) {
@@ -763,7 +763,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 	Durin::FlushRenderingCommands();
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(SplineScene, Durin::FPrimitiveComponentId(72),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Opaque, Opaque, Opaque}), Durin::FMatrix(1.0));
+			std::vector<Durin::FMaterialRenderProxy*>{Opaque, Opaque, Opaque, Opaque}), Durin::FMatrix(1.0));
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
 			using namespace Durin;
@@ -985,7 +985,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 	Durin::FSceneInterfaceTestAccess::ReleaseScene(SplineSceneOwner);
 	Durin::FlushRenderingCommands();
 	const Durin::FPrimitiveComponentId Id(71);
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque}), Durin::Math::ScaleMatrix(Durin::FVector3(-1.0, 1.0, 1.0)));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque, Masked, Translucent, Opaque}), Durin::Math::ScaleMatrix(Durin::FVector3(-1.0, 1.0, 1.0)));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -1172,13 +1172,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 		Durin::FPrimitiveComponentId(90),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			RenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>(4, Translucent)),
+			std::vector<Durin::FMaterialRenderProxy*>(4, Translucent)),
 		Durin::Math::TranslationMatrix(Durin::FVector3(0.0, 0.0, 20.0)));
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(OrderingScene,
 		Durin::FPrimitiveComponentId(80),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			RenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>(4, Translucent)),
+			std::vector<Durin::FMaterialRenderProxy*>(4, Translucent)),
 		Durin::FMatrix(1.0));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(OrderingScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -1241,7 +1241,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			Durin::FPrimitiveComponentId(PrimitiveId),
 			std::make_unique<Durin::FStaticMeshSceneProxy>(
 				RenderData.get(),
-				std::vector<Durin::FMaterialRenderProxyRef>{
+				std::vector<Durin::FMaterialRenderProxy*>{
 					Opaque, OpaqueTwoSided, Opaque, OpaqueTwoSided}),
 			Durin::FMatrix(1.0));
 	};
@@ -1325,7 +1325,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 		Durin::FPrimitiveComponentId(101),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			MultiLODRenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		Durin::FMatrix(1.0));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(MultiLODScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -1508,7 +1508,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 		Durin::FPrimitiveComponentId(101),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			MultiLODRenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		Durin::Math::ScaleMatrix(Durin::FVector3(1.0, 0.5, 2.0)));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(MultiLODScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -1542,13 +1542,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 		Durin::FPrimitiveComponentId(102),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			MultiLODRenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		Durin::Math::ScaleMatrix(Durin::FVector3(0.0, 1.0, 1.0)));
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(DegenerateTransformScene,
 		Durin::FPrimitiveComponentId(103),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			MultiLODRenderData.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		Durin::Math::ScaleMatrix(Durin::FVector3(1.0e-12, 1.0, 1.0)));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(DegenerateTransformScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -1568,7 +1568,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(DegenerateTransformScene, Durin::FPrimitiveComponentId(103));
 	Durin::FlushRenderingCommands();
 
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque}), Durin::FMatrix(1.0));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque, Masked, Translucent, Opaque}), Durin::FMatrix(1.0));
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&Scene](Durin::FRHICommandListImmediate& CommandList) {
@@ -1597,7 +1597,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			Durin::FPreparedStaticMeshView RetainedFrame;
 			{
 				const auto RetainedProxy = std::make_shared<Durin::FStaticMeshSceneProxy>(RenderData.get(),
-					std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque});
+					std::vector<Durin::FMaterialRenderProxy*>{Opaque, Masked, Translucent, Opaque});
 				RetainedProxy->SetFeatureLevel(Scene.GetFeatureLevel());
 				auto RetainedInfo = std::make_unique<Durin::FPrimitiveSceneInfo>(Durin::FPrimitiveComponentId(710), RetainedProxy, Durin::FMatrix(1.0), &Scene);
 				RetainedInfo->AddStaticMeshes();
@@ -1674,7 +1674,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests,
 	PreparesMixedGeometryAcrossRepeatedViews)
 {
 	auto RenderData = MakeRenderData();
-	const std::vector<Durin::FMaterialRenderProxyRef> Materials{
+	const std::vector<Durin::FMaterialRenderProxy*> Materials{
 		MakeMaterial(Durin::EMaterialBlendMode::Opaque),
 		MakeMaterial(Durin::EMaterialBlendMode::Masked),
 		MakeMaterial(Durin::EMaterialBlendMode::Translucent),
@@ -2318,6 +2318,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 	});
 	FlushRenderingCommands();
 	// A forward-only factory skips deferred opaque draws and still participates in translucency and shadows.
+	std::vector<FMaterialRenderProxyOwner> IncompleteMaterials;
 	FSceneTestOwner ForwardOwner;
 	FProceduralGeometry ForwardGeometry;
 	const auto Translucent = MakeMaterial(EMaterialBlendMode::Translucent, true);
@@ -2420,7 +2421,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		else if (Publication != EPublication::Ready)
 		{
 			auto& Slot = Proxy->Materials[bMissingTranslucent ? 1 : 0];
-			Slot = MakeRefCount<FMaterialRenderProxy>();
+			Slot = IncompleteMaterials.emplace_back(FMaterialRenderProxy::Create()).get();
 			EnqueueRenderCommand("InstallIncompleteMaterial",
 				[Slot, Source = bMissingTranslucent ? Translucent : Opaque, bMissingTranslucent, Publication](FRHICommandListImmediate&) {
 					const auto* Material = Source->GetMaterialNoFallback(Source->GetFeatureLevel());
@@ -2463,11 +2464,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 				ASSERT_NE(Default, nullptr);
 				EXPECT_EQ(Shadow.Opaque.front().Command->Material->GetRenderingThreadShaderMap(), Default->GetRenderingThreadShaderMap());
 				EXPECT_EQ(&Shadow.Opaque.front().Command->MaterialRenderProxy->GetUniformExpressionCache(), &DefaultProxy->GetUniformExpressionCache());
-				EXPECT_EQ(Shadow.Opaque.front().Command->MaterialRenderProxy.GetReference(), DefaultProxy);
+				EXPECT_EQ(Shadow.Opaque.front().Command->MaterialRenderProxy, DefaultProxy);
 				if (Publication == EPublication::SharedDefault)
 				{
 					EXPECT_EQ(Prepared.Opaque.front().Command->Material.get(), Default);
-					EXPECT_EQ(Prepared.Opaque.front().Command->MaterialRenderProxy.GetReference(), InstanceProxy.GetReference());
+					EXPECT_EQ(Prepared.Opaque.front().Command->MaterialRenderProxy, InstanceProxy);
 				}
 				else EXPECT_EQ(Shadow.Opaque.front().Command->PipelineKey.Rasterizer.CullMode, ERHICullMode::None);
 			}
@@ -2812,9 +2813,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 					Dynamic.Params.StartScale = Dynamic.Params.EndScale = Scale;
 					Dynamic.LocalBounds = Data->LocalBounds;
 					ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Reference, FPrimitiveComponentId(601),
-						std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector{Material}), StaticTransform));
+						std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), StaticTransform));
 					ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Spline, FPrimitiveComponentId(602),
-						std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector{Material}, Dynamic), World));
+						std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}, Dynamic), World));
 					FlushRenderingCommands();
 					// Exercise the same orientation policy used by base and shadow passes.
 					EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
@@ -2888,9 +2889,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 				FMatrix World = Math::ScaleMatrix(FVector3(0.4));
 				World[3][2] = 0.5;
 				ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Reference, FPrimitiveComponentId(601),
-					std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector{TwoSided->GetRenderProxy()}, Dynamic), World));
+					std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector<Durin::FMaterialRenderProxy*>{TwoSided->GetRenderProxy()}, Dynamic), World));
 				ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Spline, FPrimitiveComponentId(602),
-					std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector{SingleSided->GetRenderProxy()}, Dynamic), World));
+					std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector<Durin::FMaterialRenderProxy*>{SingleSided->GetRenderProxy()}, Dynamic), World));
 				FlushRenderingCommands();
 				EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 					for (const auto Mode : {ERenderPreparationMode::Full, ERenderPreparationMode::ShadowDepth})
@@ -2949,11 +2950,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	});
 	FlushRenderingCommands();
 	FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(501),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), FMatrix(1.0));
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), FMatrix(1.0));
 	FMatrix FarTransform(1.0);
 	FarTransform[3][0] = 2.0;
 	FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(502),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), FarTransform);
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), FarTransform);
 	FHitProxyRenderRequest Request;
 	Request.View.ProjectionMatrix = FMatrix(0.0);
 	Request.View.ProjectionMatrix[1][0] = 0.5;
@@ -3041,19 +3042,19 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	FMatrix SideTransform = FarTransform;
 	SideTransform[3][1] = 2.0;
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(502),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), SideTransform);
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), SideTransform);
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	FHitProxyPixel SidePixel;
 	ASSERT_TRUE(LastMap->ReadPixel(56, 32, SidePixel));
 	EXPECT_EQ(SidePixel.Id.Value, 17u);
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(502),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), FarTransform);
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), FarTransform);
 	// A finite double inverse can overflow the GPU record. Keep the drawable sibling.
 	const std::array Rows{
 		FStaticMeshRenderInstance{9, Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20)), {}},
 		FStaticMeshRenderInstance{3, FMatrix(1.0), {}}};
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
-		std::make_unique<FInstancedStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material},
+		std::make_unique<FInstancedStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material},
 			FStaticMeshRenderInstances::TryCreate(Rows).value()), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	EnqueueRenderCommand("CheckMixedInstanceSubmission", [&](FRHICommandListImmediate& Commands) {
@@ -3071,9 +3072,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	const FVector3 LargeOrigin{1099511627776.0, -1099511627776.0, 1099511627776.0};
 	const FMatrix LargeTranslation = Math::TranslationMatrix(LargeOrigin);
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), LargeTranslation);
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), LargeTranslation);
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(502),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), LargeTranslation * FarTransform);
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), LargeTranslation * FarTransform);
 	Request.View.ViewLocation = LargeOrigin;
 	Request.View.ViewMatrix = Math::TranslationMatrix(-LargeOrigin);
 	Request.View.ViewProjectionMatrix = Request.View.ProjectionMatrix * Request.View.ViewMatrix;
@@ -3081,9 +3082,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_NEAR(CenterDistance, OriginDistance, 1.0e-4f);
 	// Restore the origin for the existing depth, mask, spline, and invalid-output cases.
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), FMatrix(1.0));
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), FMatrix(1.0));
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(502),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}), FarTransform);
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), FarTransform);
 	Request.View.ViewLocation = FVector3(0.0);
 	Request.View.ViewMatrix = FMatrix(1.0);
 	Request.View.ViewProjectionMatrix = Request.View.ProjectionMatrix;
@@ -3126,13 +3127,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_TRUE(Masked->SetStaticProperties(Properties));
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Masked);
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
-		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Masked->GetRenderProxy()}), FMatrix(1.0));
+		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Masked->GetRenderProxy()}), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 17u); // Masked-out fragments reveal the far surface.
 	FSplineMeshRenderDynamicData Spline;
 	Spline.Params.SourceForwardMax = 5.0;
 	Spline.LocalBounds = Data->LocalBounds;
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
-		std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}, Spline), FMatrix(1.0));
+		std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}, Spline), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	const auto BeforeInvalidMap = LastMap;
 	Request.View.ViewRect.Width = 0;
@@ -3333,7 +3334,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	auto Data = MakeMultiLODRenderData();
 	FReleaseMesh ReleaseMesh{*Data};
 	FSceneTestOwner Scene;
-	const FMaterialRenderProxyRef Material = Single->GetRenderProxy();
+	FMaterialRenderProxy* Material = Single->GetRenderProxy();
 	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate& Commands) {
 		ASSERT_TRUE(Data->InitResources(Commands));
 		Data->SetLODReady_RenderThread(2, false);
@@ -3627,7 +3628,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 
 	// Reproduce the Stage 0 bulk update across range boundaries with two materials
 	// and both transform signs. Each source retains both depth variants.
-	const FMaterialRenderProxyRef TwoSided = Double->GetRenderProxy();
+	FMaterialRenderProxy* TwoSided = Double->GetRenderProxy();
 	for (uint32 Index = 0; Index < 8; ++Index)
 	{
 		FMatrix Transform(1.0);
@@ -4079,7 +4080,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					PSOPrecacheValidation::Observe(PSOPrecacheValidation::Track(ValidationData), ValidationNative->GetStateObservation());
 #endif
 
-					auto* Proxy = BindingDraw.Command->MaterialRenderProxy.GetReference();
+					auto* Proxy = BindingDraw.Command->MaterialRenderProxy;
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 				FResolvedStaticMeshView::FMaterialUniform PassMaterial;
 				auto* Cache = &Proxy->GetUniformExpressionCache();

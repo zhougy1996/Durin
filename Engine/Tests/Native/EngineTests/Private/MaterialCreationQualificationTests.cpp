@@ -88,7 +88,7 @@ namespace Durin
 			std::unique_ptr<FSceneTestOwner> Scene;
 			std::unique_ptr<FStaticMeshRenderData> Mesh;
 			DMaterial* Material = nullptr;
-			FMaterialRenderProxyRef Proxy;
+			FMaterialRenderProxy* Proxy = nullptr;
 			FTextureRHIRef Target;
 
 
@@ -188,7 +188,7 @@ namespace Durin
 			Life.Proxy = Life.Material->GetRenderProxy();
 			Life.Scene = std::make_unique<FSceneTestOwner>();
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(**Life.Scene, FPrimitiveComponentId(1),
-				std::make_unique<FStaticMeshSceneProxy>(Life.Mesh.get(), std::vector<FMaterialRenderProxyRef>{Life.Proxy}),
+				std::make_unique<FStaticMeshSceneProxy>(Life.Mesh.get(), std::vector<FMaterialRenderProxy*>{Life.Proxy}),
 				Math::TranslationMatrix(FVector3(0,0,-0.5)) * Math::ScaleMatrix(FVector3(0.75,0.75,1)));
 			FlushRenderingCommands();
 			const auto PrewarmTrigger = VulkanCreationTimestamp();

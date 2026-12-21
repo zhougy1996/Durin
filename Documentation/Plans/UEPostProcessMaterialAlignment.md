@@ -106,9 +106,9 @@ retains its limits. At 64 square, depth then tint gives 0.25 red, reversed
 tie order gives 0.5 and repeated tint gives 0.125 within 0.002. Missing
 Input3 skips a middle writer or falls back to stock during replacement.
 The disabled bloom sample is black. After tonemapping, Input3 restores
-the fixed mapped sample within one sRGB code. View settings carry copied
-priorities and counted proxies. Camera weights enable entries without
-parameter interpolation.
+the fixed mapped sample within one sRGB code. Stage 4 used counted proxies.
+The ownership plan now resolves weak view settings into ordered borrows at
+submission. Camera weights enable entries without parameter interpolation.
 
 ## Goal
 
@@ -268,7 +268,8 @@ the compiled requirements and retain Input0 whenever the shader uses it.
 Preserve per-view submission order for equal priorities.
 Use a single ordered collection of `FPostProcessMaterialNode` values and a
 location-filtered `FPostProcessMaterialChain`. Engine owns scene views and
-material assets. Submitted views carry counted proxy handles and copied values only.
+material assets. Resolve live entries on GT into submission-scoped proxy
+borrows with copied locations and priorities.
 Renderer retains prepared draws through graph execution. Reuse the active
 [material proxy ownership](UEMaterialRenderProxyOwnership.md) contract.
 Keep `FViewportClient::SetPostProcessMaterial` as a zero-or-one adapter to

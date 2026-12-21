@@ -125,7 +125,7 @@ namespace Durin
 	{
 		const auto It = Entries.find(Key);
 		if (It == Entries.end() || It->second.Value->Material.get() != Material
-			|| It->second.Value->MaterialRenderProxy.GetReference() != Proxy
+			|| It->second.Value->MaterialRenderProxy != Proxy
 			|| (Proxy && It->second.Value->SortKey.MaterialUniform.Representation != Proxy->GetUniformExpressionCache().Representation)) return {};
 		It->second.LastAccessFrame = Frame;
 		return It->second.Value;
@@ -216,7 +216,7 @@ namespace Durin
 		const auto Section = Cache.Commands->FindStaticSections(Inputs, Policy);
 		if (!Section || !Section->Command || Section->Command->GeometryOwner != Mesh.GeometryRecord
 			|| Section->Facts->Binding != Mesh.Binding || Section->Command->Material != Inputs->Material
-			|| Section->Command->MaterialRenderProxy.GetReference() != Inputs->MaterialRenderProxy.GetReference())
+			|| Section->Command->MaterialRenderProxy != Inputs->MaterialRenderProxy)
 			return false;
 		// Geometry and factory support were validated when the immutable section was stored.
 		// Bounds, custom values and transforms can change without a new mesh publication.
@@ -1245,7 +1245,7 @@ namespace Durin
 			for (auto* Bucket : {&Result.Opaque, &Result.Masked, &Result.Translucent})
 				for (auto& Draw : *Bucket)
 				{
-					const auto Group = UniformGroups.ResolveMaterial(Draw.Command->MaterialRenderProxy.GetReference());
+					const auto Group = UniformGroups.ResolveMaterial(Draw.Command->MaterialRenderProxy);
 					require(Group.has_value());
 					if (*Group == Result.MaterialUniformGroups.size())
 						Result.MaterialUniformGroups.push_back({Draw.ResolvedIndex});

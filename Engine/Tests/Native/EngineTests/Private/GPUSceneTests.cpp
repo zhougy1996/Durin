@@ -1865,8 +1865,8 @@ namespace
 			auto A = FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer, Shaders);
 			Initializer.VertexDeclaration = new FDeclaration;
 			auto B = FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer, Shaders);
-			auto SourceA = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene->Get());
-			auto SourceB = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene->Get());
+			auto SourceA = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0), Scene->Get());
+			auto SourceB = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0), Scene->Get());
 			SourceA->AddStaticMeshes();
 			SourceB->AddStaticMeshes();
 			FCachedMeshDrawCommandStorage Cache;
@@ -1901,7 +1901,7 @@ namespace
 			EXPECT_FALSE(Cache.FindCachedCommand(Cache.MakeKey(Draw, PrimitiveA, OtherLayout), *SourceA));
 			{
 				auto SourceC = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(3),
-					std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene->Get());
+					std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0), Scene->Get());
 				SourceC->AddStaticMeshes();
 				const auto OtherKey = Cache.MakeKey(Draw, {.StaticMeshes = SourceC->GetStaticMeshes()}, OtherLayout);
 				const auto Other = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC);
@@ -1942,7 +1942,7 @@ namespace
 				{
 					FCachedMeshDrawCommandStorage OtherScene;
 					auto OtherSource = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(3),
-						std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene->Get());
+						std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0), Scene->Get());
 					OtherSource->AddStaticMeshes();
 					auto DifferentGeometry = MakeCommand(A);
 					std::get<FRHIDrawIndexedArguments>(DifferentGeometry.DrawParameters).IndexCount = 6;
@@ -2171,7 +2171,7 @@ namespace
 		auto RenderData = std::make_unique<FStaticMeshRenderData>();
 		RenderData->LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, FPrimitiveComponentId{1},
-			std::make_unique<FStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0));
+			std::make_unique<FStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0));
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
 		std::vector<FStaticMeshRenderInstance> Instances;
 		Instances.push_back({20, Math::TranslationMatrix(FVector3(2.0, 0.0, 0.0)), {}});
@@ -2181,7 +2181,7 @@ namespace
 		EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
 
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(**Scene, FPrimitiveComponentId{1},
-			std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxyRef>{}, FStaticMeshRenderInstances{}), FMatrix(1.0));
+			std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxy*>{}, FStaticMeshRenderInstances{}), FMatrix(1.0));
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
 		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
@@ -2221,7 +2221,7 @@ namespace
 		std::array<FStaticMeshRenderInstance, 2> Rows{{{.Id = 90}, {.Id = 3}}};
 		auto AddProxy = [&] {
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, Id,
-				std::make_unique<FInstancedStaticMeshSceneProxy>(&Mesh, std::vector<FMaterialRenderProxyRef>{},
+				std::make_unique<FInstancedStaticMeshSceneProxy>(&Mesh, std::vector<FMaterialRenderProxy*>{},
 					FStaticMeshRenderInstances::TryCreate(Rows).value()), FMatrix(1.0));
 		};
 		auto Edit = [&](uint32 Key, float Value) {

@@ -77,7 +77,7 @@ namespace Durin
 		FGeometryBufferView Vertices;
 		FGeometryBufferView Indices;
 		std::vector<FGeometryBufferView> InstanceStreams;
-		FMaterialRenderProxyRef MaterialRenderProxy;
+		FMaterialRenderProxy* MaterialRenderProxy = nullptr;
 		FBox LocalBounds;
 		uint32 MaterialSlotIndex = 0;
 	};
@@ -114,8 +114,9 @@ namespace Durin
 		bool bUseForMaterial = true;
 		bool CastShadow = true;
 		std::vector<FMeshBatchElement> Elements;
+		// Proxy borrows expire after collection and recording. Replay retains resolved resources.
 		// Exactly one material per published element. Dynamic batches use Elements.
-		std::vector<FMaterialRenderProxyRef> PublishedMaterials;
+		std::vector<FMaterialRenderProxy*> PublishedMaterials;
 		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
 		// Retained static batches share one geometry segment and one captured material across views.
 		std::shared_ptr<const FStaticMeshBatchInputs> StaticInputs;
@@ -137,11 +138,11 @@ namespace Durin
 			{
 				const auto& Element = GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex];
 				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-					Element.InstanceStreams, StaticInputs ? StaticInputs->MaterialRenderProxy.GetReference() : PublishedMaterials[Index].GetReference(), Element.LocalBounds, Element.MaterialSlotIndex};
+					Element.InstanceStreams, StaticInputs ? StaticInputs->MaterialRenderProxy : PublishedMaterials[Index], Element.LocalBounds, Element.MaterialSlotIndex};
 			}
 			const auto& Element = Elements[Index];
 			return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-				Element.InstanceStreams, Element.MaterialRenderProxy.GetReference(), Element.LocalBounds, Element.MaterialSlotIndex};
+				Element.InstanceStreams, Element.MaterialRenderProxy, Element.LocalBounds, Element.MaterialSlotIndex};
 		}
 	};
 

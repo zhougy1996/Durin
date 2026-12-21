@@ -27,8 +27,8 @@ namespace Durin
 		class FWaterTileSceneProxy final : public FStaticMeshSceneProxy
 		{
 		public:
-			FWaterTileSceneProxy(std::shared_ptr<FStaticMeshRenderData> Data, FMaterialRenderProxyRef Material)
-				: FStaticMeshSceneProxy(Data.get(), std::vector{std::move(Material)}), Owner(std::move(Data)) {}
+			FWaterTileSceneProxy(std::shared_ptr<FStaticMeshRenderData> Data, FMaterialRenderProxy* Material)
+				: FStaticMeshSceneProxy(Data.get(), std::vector{Material}), Owner(std::move(Data)) {}
 		private:
 			std::shared_ptr<FStaticMeshRenderData> Owner;
 		};
@@ -69,8 +69,8 @@ namespace Durin
 	auto DWaterZoneTileComponent::CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		if (!Geometry || !WaterMaterial || !GetRenderScene()) return {};
-		auto Material = WaterMaterial->GetRenderProxy(GetRenderScene()->GetFeatureLevel());
-		return Material ? std::make_unique<FWaterTileSceneProxy>(Geometry, std::move(Material)) : nullptr;
+		auto* Material = WaterMaterial->GetRenderProxy(GetRenderScene()->GetFeatureLevel());
+		return Material ? std::make_unique<FWaterTileSceneProxy>(Geometry, Material) : nullptr;
 	}
 
 	DWaterZoneComponent::DWaterZoneComponent(const FObjectInitializer& Initializer)

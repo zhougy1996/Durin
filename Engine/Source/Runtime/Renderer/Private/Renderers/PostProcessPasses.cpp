@@ -254,7 +254,7 @@ namespace Durin::PostProcess
 
 	static auto PrepareMaterial(FRHICommandListImmediate& Commands, const FPreparedPostProcess& Draw,
 		FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
-		const FViewInfo& View, const FScene* Scene, const std::shared_ptr<FMaterialRenderProxy>& Proxy)
+		const FViewInfo& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;
@@ -357,7 +357,7 @@ namespace Durin::PostProcess
 		if (!HasPostProcessDiagnostic(View, Options))
 		{
 			PrepareBloom(View, Draw);
-			for (const auto& Node : View.Settings.PostProcess.Materials)
+			for (const auto& Node : View.GetPostProcessMaterials())
 				if (Node.Location != EBlendableLocation::BL_SceneColorBeforeBloom &&
 					Node.Location != EBlendableLocation::BL_SceneColorAfterTonemapping &&
 					Node.Location != EBlendableLocation::BL_ReplacingTonemapper)

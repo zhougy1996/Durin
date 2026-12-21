@@ -71,7 +71,7 @@ namespace Durin
 			{
 				FSceneRenderPreparationConfig Config;
 				FRenderResourceGeneration Generation;
-				TRefCountPtr<const FMaterialRenderProxy> DefaultProxy;
+				const FMaterialRenderProxy* DefaultProxy = nullptr;
 				std::shared_ptr<const FMaterial> Default;
 				std::unordered_map<const FUniformExpressionCache*, FUniforms> Uniforms;
 			};
@@ -313,7 +313,7 @@ namespace Durin
 		if (!Requested) return;
 		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer)) return;
 		const auto* Proxy = Element.MaterialRenderProxy;
-		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy.GetReference(),
+		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy,
 			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
 		if (!Selected) return;
 		const auto& Material = *Selected;

@@ -114,7 +114,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	}
 	FSceneTestOwner Scene;
 	std::array<std::shared_ptr<const FMaterialShaderMap>, 4> Maps;
-	std::array<FMaterialRenderProxyRef, 4> Proxies;
+	std::array<FMaterialRenderProxy*, 4> Proxies{};
 	constexpr size_t Parent = 0, Middle = 1, TextureOverride = 2, LowQuality = 3;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/TextureInstance", Path));
@@ -150,7 +150,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_EQ(Static->GetMaterialResource() != Base->GetMaterialResource(), bMiddleOwnsResource);
 	// Low quality has no prepared resource yet. Its proxy must survive the owner's later publication.
 	constexpr auto Low = EMaterialQualityLevel::Low;
-	FMaterialRenderProxyRef LowProxy;
+	FMaterialRenderProxy* LowProxy = nullptr;
 	std::shared_ptr<const FMaterialShaderMap> PublishedLowMap;
 	if (!bSingleSided)
 	{

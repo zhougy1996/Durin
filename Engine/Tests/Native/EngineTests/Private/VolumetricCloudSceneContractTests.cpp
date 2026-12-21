@@ -1,10 +1,9 @@
-#include "EngineTestEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "RenderingThreadTest.h"
+#include "CloudCandidateTestSupport.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "DObject/Package.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -14,17 +13,9 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
 #include "Rendering/VolumetricCloudSceneProxy.h"
-#include "Engine/Engine.h"
-#include "Engine/Level.h"
-#include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
 #include "NativeDObjectTestSupport.h"
-#include "RendererModule.h"
-#include "RenderResource.h"
-#include "RHITextureReference.h"
 #include "Renderers/VolumetricCloudScenePreparation.h"
-#include "RenderingThread.h"
-#include "SceneTestAccess.h"
 
 #include <gtest/gtest.h>
 
@@ -37,88 +28,7 @@ namespace Durin::Testing
 #endif
 }
 
-namespace
-{
-	class FCloudContractEngine final : public Durin::DEngine
-	{
-	public:
-		FCloudContractEngine()
-			: DEngine(Durin::FObjectInitializer::Get())
-		{
-		}
-	};
-
-	struct FCloudObservation
-	{
-		bool bHasActive = false;
-		Durin::FVolumetricCloudSceneSnapshot Active;
-		size_t Count = 0;
-	};
-
-	struct FCloudCandidate
-	{
-		uint64 HistoryKey = 0;
-		Durin::FGuid PersistentId;
-		std::string SelectionKey;
-		Durin::FVolumetricCloudSceneData Data;
-
-		operator Durin::FVolumetricCloudSceneData() &&
-		{
-			return std::move(Data);
-		}
-	};
-
-	class FDeferredReadyCloudTexture final : public Durin::FRHITexture
-	{
-	protected:
-		~FDeferredReadyCloudTexture() override = default;
-	};
-
-	auto ObserveClouds(const Durin::FSceneInterface& SceneInterface)
-		-> FCloudObservation
-	{
-		const auto& Scene = static_cast<const Durin::FScene&>(SceneInterface);
-		auto Result = std::make_shared<FCloudObservation>();
-		Durin::EnqueueRenderCommand("ObserveVolumetricCloud",
-			[&Scene, Result](Durin::FRHICommandListImmediate&) {
-				Result->bHasActive =
-					Scene.GetActiveVolumetricCloud_RenderThread(Result->Active);
-				Result->Count = Scene.GetVolumetricCloudCount_RenderThread();
-			}
-		);
-		Durin::FlushRenderingCommands();
-		return *Result;
-	}
-
-	auto Publish(Durin::FScene& Scene, FCloudCandidate Candidate)
-		-> Durin::FVolumetricCloudSceneProxy*
-	{
-		auto Proxy = std::make_unique<Durin::FVolumetricCloudSceneProxy>(
-			Durin::FVolumetricCloudSceneProxyDesc{
-				.PersistentId = Candidate.PersistentId,
-				.SelectionKey = std::move(Candidate.SelectionKey),
-				.HistoryKey = Candidate.HistoryKey,
-				.Data = std::move(Candidate.Data)});
-		Durin::FVolumetricCloudSceneProxy* Token = Proxy.get();
-		return Durin::FSceneInterfaceTestAccess::TryAddVolumetricCloudProxy(Scene, std::move(Proxy)) ? Token : nullptr;
-	}
-
-	auto MakeCandidate(uint64 HistoryKey, int32 Priority,
-		Durin::FGuid PersistentId, std::string SelectionKey) -> FCloudCandidate
-	{
-		FCloudCandidate Candidate;
-		Candidate.HistoryKey = HistoryKey;
-		Candidate.PersistentId = PersistentId;
-		Candidate.SelectionKey = std::move(SelectionKey);
-		Candidate.Data.Priority = Priority;
-		Candidate.Data.bEligible = true;
-		return Candidate;
-	}
-} // namespace
-
-using FVolumetricCloudSceneContractTests = Durin::Testing::FRenderingThreadTest;
-
-TEST_F(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityAreStable)
+TEST(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityAreStable)
 {
 	const auto* Default = static_cast<const Durin::DVolumetricCloudComponent*>(
 		Durin::DVolumetricCloudComponent::StaticClass()->GetDefaultObject()
@@ -186,7 +96,7 @@ TEST_F(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentit
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFrozenBoundary)
+TEST(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFrozenBoundary)
 {
 	Durin::FVolumetricCloudSceneData Data = MakeCandidate(
 		3, 2, Durin::FGuid(1, 2, 3, 4), "Cloud"
@@ -235,7 +145,7 @@ TEST_F(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveThe
 	EXPECT_EQ(Durin::CalculateVolumetricCloudLightingKey(nullptr), 0u);
 }
 
-TEST_F(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirstFailureOrder)
+TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirstFailureOrder)
 {
 	Durin::FVolumetricCloudSceneData Data = MakeCandidate(
 		3, 2, Durin::FGuid(1, 2, 3, 4), "Cloud"
@@ -285,94 +195,7 @@ TEST_F(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFir
 	EXPECT_TRUE(StatusProperty->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient));
 }
 
-TEST_F(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
-{
-	Durin::FRendererModule Factory;
-	Durin::FScenePtr Owner = Factory.CreateScene();
-	auto& Scene = static_cast<Durin::FScene&>(*Owner);
-
-	EXPECT_EQ(Publish(Scene, MakeCandidate(0, 5, Durin::FGuid(1, 0, 0, 0), "Invalid")), nullptr);
-	auto* Token3 = Publish(Scene,
-		MakeCandidate(1, 2, Durin::FGuid(3, 0, 0, 0), "C"));
-	auto* Token2 = Publish(Scene,
-		MakeCandidate(1, 5, Durin::FGuid(2, 0, 0, 0), "B"));
-	auto* Token1 = Publish(Scene,
-		MakeCandidate(1, 5, Durin::FGuid(1, 0, 0, 0), "A"));
-	auto Observation = ObserveClouds(Scene);
-	ASSERT_TRUE(Observation.bHasActive);
-	EXPECT_EQ(Observation.Count, 3u);
-	EXPECT_EQ(Observation.Active.Desc.PersistentId, Durin::FGuid(1, 0, 0, 0));
-	const uint64 FirstHistoryKey = Observation.Active.Desc.HistoryKey;
-
-	Durin::FSceneInterfaceTestAccess::TryRemoveVolumetricCloudProxy(Scene, Token1);
-	Token1 = Publish(Scene,
-		MakeCandidate(2, 5, Durin::FGuid(1, 0, 0, 0), "A2"));
-	Observation = ObserveClouds(Scene);
-	ASSERT_TRUE(Observation.bHasActive);
-	EXPECT_GT(Observation.Active.Desc.HistoryKey, FirstHistoryKey);
-	EXPECT_EQ(Observation.Active.Desc.SelectionKey, "A2");
-
-	auto Ineligible = MakeCandidate(3, 5, Durin::FGuid(1, 0, 0, 0), "A3");
-	Ineligible.Data.bEligible = false;
-	Durin::FSceneInterfaceTestAccess::TryRemoveVolumetricCloudProxy(Scene, Token1);
-	Token1 = Publish(Scene, std::move(Ineligible));
-	Observation = ObserveClouds(Scene);
-	ASSERT_TRUE(Observation.bHasActive);
-	EXPECT_EQ(Observation.Active.Desc.PersistentId, Durin::FGuid(2, 0, 0, 0));
-	Durin::FSceneInterfaceTestAccess::TryRemoveVolumetricCloudProxy(Scene, Token1);
-	Durin::FSceneInterfaceTestAccess::TryRemoveVolumetricCloudProxy(Scene, Token2);
-	Durin::FSceneInterfaceTestAccess::TryRemoveVolumetricCloudProxy(Scene, Token3);
-	EXPECT_FALSE(ObserveClouds(Scene).bHasActive);
-
-	Durin::FSceneInterfaceTestAccess::ReleaseScene(Owner);
-	Durin::FlushRenderingCommands();
-}
-
-TEST_F(FVolumetricCloudSceneContractTests,
-	SceneSelectsCloudWhenStableTextureReferencesBecomeReady)
-{
-	Durin::FRendererModule Factory;
-	Durin::FScenePtr Owner = Factory.CreateScene();
-	auto& Scene = static_cast<Durin::FScene&>(*Owner);
-	Durin::FRHITextureReference::DefaultTexture = new FDeferredReadyCloudTexture();
-	Durin::FTextureReference BaseReference;
-	Durin::FTextureReference DetailReference;
-	BaseReference.BeginInit_GameThread();
-	DetailReference.BeginInit_GameThread();
-	Durin::FlushRenderingCommands();
-
-	auto Candidate = MakeCandidate(
-		1, 0, Durin::FGuid(1, 0, 0, 0), "DeferredReadyCloud");
-	Candidate.Data.BaseDensityTexture = BaseReference.GetTextureReferenceRHI();
-	Candidate.Data.DetailDensityTexture = DetailReference.GetTextureReferenceRHI();
-	auto* Token = Publish(Scene, std::move(Candidate));
-	EXPECT_FALSE(ObserveClouds(Scene).bHasActive);
-
-	Durin::FTextureRHIRef BaseTexture(new FDeferredReadyCloudTexture());
-	Durin::FTextureRHIRef DetailTexture(new FDeferredReadyCloudTexture());
-	Durin::EnqueueRenderCommand("MakeCloudTexturesReady",
-		[&BaseReference, &DetailReference, BaseTexture, DetailTexture](
-			Durin::FRHICommandListImmediate&) {
-			BaseReference.SetReferencedTexture_RenderThread(BaseTexture);
-			DetailReference.SetReferencedTexture_RenderThread(DetailTexture);
-		});
-	Durin::FlushRenderingCommands();
-
-	const FCloudObservation Observation = ObserveClouds(Scene);
-	ASSERT_TRUE(Observation.bHasActive);
-	EXPECT_EQ(Observation.Active.Desc.PersistentId, Durin::FGuid(1, 0, 0, 0));
-
-	Durin::FSceneInterfaceTestAccess::TryRemoveVolumetricCloudProxy(Scene, Token);
-	BaseReference.BeginRelease_GameThread();
-	DetailReference.BeginRelease_GameThread();
-	Durin::FSceneInterfaceTestAccess::ReleaseScene(Owner);
-	Durin::FlushRenderingCommands();
-	BaseTexture = nullptr;
-	DetailTexture = nullptr;
-	Durin::FRHITextureReference::DefaultTexture = nullptr;
-}
-
-TEST_F(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
+TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
 {
 	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>();
 	auto* Component = Actor->GetVolumetricCloudComponent();
@@ -394,36 +217,5 @@ TEST_F(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntent
 	EXPECT_FLOAT_EQ(LoadedComponent->GetCoverage(), 0.7f);
 	Durin::MarkAsGarbage(Actor);
 	Durin::MarkAsGarbage(Loaded);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST_F(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
-{
-	Durin::FRendererModule Factory;
-	FCloudContractEngine Engine;
-	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
-	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "CloudContractWorld");
-	EXPECT_TRUE(World->InitWorld({.Renderer = &Factory}));
-	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-	Engine.SetWorld(World);
-	auto* Actor = World->SpawnActor<Durin::AVolumetricCloudActor>("Cloud");
-	auto* Component = Actor->GetVolumetricCloudComponent();
-	Component->RegisterComponent();
-	auto Observation = ObserveClouds(*Scene);
-	EXPECT_EQ(Observation.Count, 1u);
-	EXPECT_FALSE(Observation.bHasActive);
-	Component->SetPriority(50);
-	Observation = ObserveClouds(*Scene);
-	EXPECT_EQ(Observation.Count, 1u);
-	Actor->SetActorHiddenInGame(true);
-	EXPECT_EQ(ObserveClouds(*Scene).Count, 1u);
-	Component->UnregisterComponent();
-	EXPECT_EQ(ObserveClouds(*Scene).Count, 0u);
-
-	Engine.SetWorld(nullptr);
-	World->CleanupWorld();
-	Durin::FlushRenderingCommands();
-	EngineEnv.Reset();
-	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

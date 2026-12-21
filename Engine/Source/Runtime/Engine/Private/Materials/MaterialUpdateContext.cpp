@@ -71,7 +71,7 @@ namespace Durin
 	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void
 	{
 		if (Resource) AddResource(Resource);
-		Proxies.emplace_back(FMaterialRenderProxyRef(&Proxy), Resource,
+		Proxies.emplace_back(&Proxy, Resource,
 			Resource ? Owner.BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
 	}
 }

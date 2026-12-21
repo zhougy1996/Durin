@@ -8,7 +8,6 @@
 
 namespace Durin
 {
-	class FMaterialRenderProxy;
 	class DMaterialInterface;
 	class FSceneViewport;
 	struct FSceneViewFamily;
@@ -29,7 +28,7 @@ namespace Durin
 		ENGINE_API virtual auto CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool;
 
 		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material) -> void;
-		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, TRefCountPtr<FMaterialRenderProxy> Proxy) -> void;
+		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> void;
 
 		auto GetViewSettings() const -> const FSceneViewSettings& { return ViewSettings; }
 		ENGINE_API auto SetViewSettings(const FSceneViewSettings& InSettings) -> void;

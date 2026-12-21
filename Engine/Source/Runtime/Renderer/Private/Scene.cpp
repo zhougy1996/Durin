@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "DynamicRHI.h"
 #include "Engine/World.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialInterface.h"
@@ -67,6 +68,7 @@ namespace Durin
 		: FSceneInterface(FeatureLevel), Renderer(InRenderer), Lights(std::make_unique<FLightSceneRegistry>())
 		, VolumetricClouds(std::make_unique<FVolumetricCloudSceneRegistry>())
 	{
+		requiref(GDynamicRHI != nullptr, "Renderer scenes require an active RHI.");
 		GPUScene = CreateRenderResource<FGPUScene>();
 		GActiveSceneCount.fetch_add(1, std::memory_order_relaxed);
 		GAllocatedSceneCount.fetch_add(1, std::memory_order_relaxed);
@@ -413,14 +415,14 @@ namespace Durin
 		-> std::shared_ptr<const FStaticMeshBatchInputs>
 	{
 		CheckRenderingThread();
-		const auto* Proxy = Context.ResolveMaterial(RequestedMaterial.GetReference());
+		const auto* Proxy = Context.ResolveMaterial(RequestedMaterial);
 		const auto* Material = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
 		const auto* Parameters = Proxy ? &Proxy->GetUniformExpressionCache().Representation : nullptr;
 		if (!MaterialInputs || MaterialInputs->Material.get() != Material
-			|| MaterialInputs->MaterialRenderProxy.GetReference() != Proxy
+			|| MaterialInputs->MaterialRenderProxy != Proxy
 			|| (Parameters && MaterialInputs->Parameters != *Parameters))
 			MaterialInputs = std::make_shared<const FStaticMeshBatchInputs>(GeometryRecord, SegmentIndex,
-				Material ? Material->shared_from_this() : nullptr, TRefCountPtr<const FMaterialRenderProxy>(Proxy),
+				Material ? Material->shared_from_this() : nullptr, Proxy,
 				Parameters ? *Parameters : FMaterialRenderRepresentation{});
 		return MaterialInputs;
 	}
@@ -537,10 +539,10 @@ namespace Durin
 		FRDGBuilder::WaitForAsyncExecuteTask();
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
-		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial.GetReference());
+		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial);
 		for (auto* Primitive : Primitives)
 			if (Primitive->GetScene() && (DefaultChanged || std::ranges::any_of(Primitive->GetProxy().GetUsedMaterials(), [&](const auto& Material) {
-				return Materials.size() == 1 ? Material.GetReference() == Materials.front() : Affected.contains(Material.GetReference());
+				return Materials.size() == 1 ? Material == Materials.front() : Affected.contains(Material);
 			})))
 			{
 				Primitive->bNeedsStaticMeshResubmission = true;

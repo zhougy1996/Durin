@@ -26,7 +26,7 @@ namespace Durin
 	{
 		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
 			: FMeshBatch(MeshBatch), RequestedMaterial(Material) {}
-		TRefCountPtr<const FMaterialRenderProxy> RequestedMaterial;
+		const FMaterialRenderProxy* RequestedMaterial;
 		bool bSupportsCachingMeshDrawCommands = false;
 		mutable std::shared_ptr<const FStaticMeshBatchInputs> MaterialInputs;
 		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo, FStaticMeshBatchCaptureContext& Capture) const -> FMeshBatch;

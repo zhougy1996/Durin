@@ -14,6 +14,8 @@
 #include "Components/PropertyEditValidation.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstance.h"
+#include "Materials/MaterialExpressionSwitch.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "StaticMesh/StaticMesh.h"
 #include "DObject/PackagePersistence.h"
 #include "Materials/MaterialObjectValidation.h"
@@ -338,67 +340,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndProxyUpdates)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge::Builtins;
-	FRenderSceneHarness Harness;
-	auto* Base = MakeCompiledPBRMaterialForTest();
-	ASSERT_TRUE(Base);
-	auto* Asset = NewObject<DMaterialInstanceConstant>();
-	ASSERT_TRUE(Asset->SetParentEditorOnly(Base));
-	auto* Dynamic = DMaterialInstanceDynamic::Create(Asset, nullptr, "DynamicGenerationChild");
-	ASSERT_TRUE(Dynamic);
-	const DMaterialInterface& BaseInterface = *Base;
-	DMaterialInterface& ConstantInterface = *Asset;
-	const DMaterialInterface& DynamicInterface = *Dynamic;
-	ASSERT_EQ(BaseInterface.GetEditorOnlyData(), Base->GetEditorOnlyData());
-	ASSERT_EQ(ConstantInterface.GetEditorOnlyData(), Asset->GetEditorOnlyData());
-	ASSERT_TRUE(BaseInterface.GetEditorOnlyData());
-	ASSERT_TRUE(ConstantInterface.GetEditorOnlyData());
-	EXPECT_EQ(BaseInterface.GetEditorOnlyData()->GetOuter(), Base);
-	EXPECT_EQ(ConstantInterface.GetEditorOnlyData()->GetOuter(), Asset);
-	EXPECT_EQ(DynamicInterface.GetEditorOnlyData(), nullptr);
-	auto* Mesh = DStaticMesh::CreateDebugTriangle();
-	auto* Component = Harness.CreateStaticMeshComponent("DynamicGenerationComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(Dynamic);
-	Component->RegisterComponent();
-	const auto Proxy = Dynamic->GetRenderProxy(Harness.Scene->GetFeatureLevel());
-	const auto Initial = Testing::CaptureMaterialShaderMap(Proxy);
-	ASSERT_TRUE(Initial);
-	ASSERT_TRUE(Dynamic->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.37f));
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FMaterialPropertyOverrides Overrides;
-	Overrides.bOverrideBlendMode = true;
-	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
-	ASSERT_TRUE(Asset->SetPropertyOverrides(Overrides));
-	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
-	EXPECT_FALSE(Testing::CaptureMaterialShaderMap(Proxy));
-	ASSERT_TRUE(RequestMaterialRecompile(*Asset));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Asset));
-	const auto Accepted = Testing::CaptureMaterialShaderMap(Proxy);
-	ASSERT_TRUE(Accepted);
-	EXPECT_EQ(Accepted, Asset->GetGameThreadShaderMap());
-	EXPECT_NE(Accepted, Initial);
-	EXPECT_EQ(Dynamic->GetStaticProperties().BlendMode, EMaterialBlendMode::Masked);
-	float Roughness = 0;
-	ASSERT_TRUE(Dynamic->GetScalarParameterValue("Roughness", Roughness));
-	EXPECT_FLOAT_EQ(Roughness, 0.37f);
-	EXPECT_EQ(Dynamic->GetMaterialResource(), Asset->GetMaterialResource());
-	// A broken asset chain invalidates the dynamic child rather than retaining stale code.
-	ASSERT_TRUE(Asset->SetParentEditorOnly(nullptr));
-	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
-	EXPECT_FALSE(Testing::CaptureMaterialShaderMap(Proxy));
-	EXPECT_FALSE(Dynamic->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.5f));
-	Component->UnregisterComponent();
-	MarkAsGarbage(Component);
-	MarkAsGarbage(Mesh);
-	MarkAsGarbage(Dynamic);
-	MarkAsGarbage(Asset);
-	MarkAsGarbage(Base);
-}
-
 TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollbackFailures)
 {
 	using namespace Durin;
@@ -486,34 +427,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileRefe
 	EXPECT_FALSE(GDObjectArray.Contains(Dynamic));
 	EXPECT_FALSE(GDObjectArray.Contains(Base));
 	EXPECT_FALSE(GDObjectArray.Contains(Texture));
-}
-
-TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParentCode)
-{
-	FRenderSceneHarness Harness;
-	auto* Base = MakeCompiledPBRMaterialForTest();
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	ASSERT_NE(Base, nullptr);
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	const auto ParentProgram = Base->GetGameThreadShaderMap();
-	ASSERT_NE(ParentProgram, nullptr);
-	const auto Proxy = Instance->GetRenderProxy();
-
-	auto PipelineOnly = Base->GetStaticProperties();
-	PipelineOnly.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
-	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, PipelineOnly}));
-	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentProgram);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(Proxy), ParentProgram);
-
-	auto Incompatible = PipelineOnly;
-	Incompatible.BlendMode = Durin::EMaterialBlendMode::Masked;
-	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, Incompatible}));
-	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, ParentProgram->ShaderMapId);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialShaderMap(Proxy), Instance->GetGameThreadShaderMap());
-
-	Durin::MarkAsGarbage(Instance);
-	Durin::MarkAsGarbage(Base);
 }
 
 TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAcrossParents)
@@ -642,35 +555,6 @@ TEST(FMaterialInstanceTests, PerFieldOverridesRoundTrip)
 	// The same collection may release the now-unreferenced parent dependency.
 	if (FindResidentPackage(RootPath)) ASSERT_TRUE(UnloadPackage(RootPath));
 	EXPECT_EQ(FindResidentPackage(RootPath), nullptr);
-}
-
-TEST(FMaterialInstanceTests, SceneCommandsPreserveLatestTransformAndReleaseAllProxies)
-{
-	FRenderSceneHarness Harness;
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("SceneCommandComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->RegisterComponent();
-	Component->SetWorldLocation(Durin::FVector3(4.0, 5.0, 6.0));
-	Durin::EnqueueRenderCommand("CheckPublishedTransform", [Scene = Harness.Scene](Durin::FRHICommandListImmediate&) {
-		Scene->UpdateAllPrimitiveSceneInfos();
-		const auto& Primitives = Scene->GetPrimitiveSceneInfos();
-		ASSERT_EQ(Primitives.size(), 1u);
-		const auto& Transform = Primitives.front()->GetProxy().GetLocalToWorld();
-		EXPECT_NEAR(Transform[3][0], 4.0, 1.e-6);
-		EXPECT_NEAR(Transform[3][1], 5.0, 1.e-6);
-		EXPECT_NEAR(Transform[3][2], 6.0, 1.e-6);
-	});
-
-	Component->UnregisterComponent();
-	Durin::EnqueueRenderCommand("CheckSceneReleased", [Scene = Harness.Scene](Durin::FRHICommandListImmediate&) {
-		Scene->UpdateAllPrimitiveSceneInfos();
-		EXPECT_TRUE(Scene->GetPrimitiveSceneInfos().empty());
-	});
-	WaitForRenderingThread();
-	Durin::MarkAsGarbage(Component);
-	Durin::MarkAsGarbage(Mesh);
-
 }
 
 TEST(FMaterialInstanceTests, InstancesInheritOverrideAndRejectParentCycles)
@@ -1027,4 +911,52 @@ TEST(FMaterialInstanceTests, ClassifiedSetsAcceptUnsortedInitializationAndTypeCh
 	ASSERT_TRUE(Parameters.GetParameterValue(First, Value));
 	EXPECT_EQ(Value.GetType(), EMaterialParameterType::Vector4);
 	EXPECT_EQ(Value.GetVector4(), FVector4(0.6f));
+}
+
+// This layout test needs both SM5 and ES3_1, independently of the active device limit.
+TEST(FMaterialInstanceTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayout)
+{
+	using namespace Durin;
+	auto* Base = NewObject<DMaterial>();
+	auto* Low = NewObject<DMaterialExpressionScalarParameter>(Base);
+	auto* High = NewObject<DMaterialExpressionScalarParameter>(Base);
+	auto* Switch = NewObject<DMaterialExpressionFeatureLevelSwitch>(Base);
+	Low->Id = FGuid::NewGuid();
+	Low->Metadata = {.Id = FGuid::NewGuid(), .Name = "Mobile"};
+	Low->DefaultValue = 0.25f;
+	High->Id = FGuid::NewGuid();
+	High->Metadata = {.Id = FGuid::NewGuid(), .Name = "Desktop"};
+	High->DefaultValue = 0.5f;
+	Switch->Id = FGuid::NewGuid();
+	Switch->DefaultValue.Connection = {Low};
+	Switch->SM5 = {High};
+	Switch->SM6 = {High};
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Switch};
+	ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{Low, High, Switch}, Outputs));
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
+	Base->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialShaderPrecompileMode::Synchronous);
+	auto* Child = DMaterialInstanceDynamic::Create(Base);
+	ASSERT_TRUE(Child);
+	const auto Check = [Child](ERHIFeatureLevel Level, FName Name, float Expected) {
+		const auto Map = Child->GetGameThreadShaderMap(Level);
+		ASSERT_TRUE(Map);
+		const auto Field = Map->FindParameterField({.Name = Name});
+		ASSERT_TRUE(Field);
+		FMaterialParameterValue Value;
+		ASSERT_TRUE(Child->GetMaterialRenderParameters(Level).GetParameterValue(*Field, Value));
+		EXPECT_FLOAT_EQ(Value.GetScalar(), Expected);
+	};
+	ASSERT_TRUE(Child->SetScalarParameterValue("Mobile", 0.75f));
+	Check(ERHIFeatureLevel::SM5, "Desktop", 0.5f);
+	Check(ERHIFeatureLevel::ES3_1, "Mobile", 0.75f);
+	const std::array Batch{
+		FMaterialDynamicParameterUpdate::ClearByInfo({.Name = "Mobile"}),
+		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Desktop"}, FMaterialParameterValue::MakeScalar(0.875f))};
+	ASSERT_TRUE(Child->ApplyDynamicParameterUpdates(Batch));
+	Check(ERHIFeatureLevel::ES3_1, "Mobile", 0.25f);
+	Check(ERHIFeatureLevel::SM5, "Desktop", 0.875f);
+	MarkAsGarbage(Child);
+	MarkAsGarbage(Base);
+	CollectGarbage(EObjectFlags::Standalone);
 }

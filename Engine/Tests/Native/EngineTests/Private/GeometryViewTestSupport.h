@@ -157,12 +157,13 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
+			FSceneViewFamily Family(&Scene, View, Capture.Options);
+			for (auto& Submitted : Family.GetViews()) Submitted.ResolvePostProcessMaterials_GameThread();
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				auto Target = std::move(PendingTarget);
 				FGeometryQualificationFrame Frame(Commands);
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				FSceneViewFamily Family(&Scene, View, Capture.Options);
 				Family.StatisticsScope = Capture.Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
 				FRenderResourceAttemptState Preparation;
 				std::optional<FRenderPipelinePreparationScope> Resources;

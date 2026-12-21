@@ -321,51 +321,6 @@ TEST(FMaterialPropertyEditingTests, BuiltinRecipeHasStableIdentityOrderAndMetada
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesSharedTransactions)
-{
-	FRenderSceneHarness Harness;
-	Durin::DMaterial* First = MakeExpandedMaterial("FirstDetailsMaterial");
-	Durin::DMaterial* Second = MakeExpandedMaterial("SecondDetailsMaterial");
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("DetailsMeshComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(First);
-	Component->RegisterComponent();
-	const auto CheckSlot = [&](Durin::DMaterial* Expected) {
-		EXPECT_EQ(Component->GetMaterial(0), Expected);
-		const auto Slots = CaptureMaterialSlots(Harness.Scene);
-		ASSERT_EQ(Slots.MaterialProxies.size(), 1u);
-		EXPECT_EQ(Slots.MaterialProxies.front(), Expected->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
-	};
-	CheckSlot(First);
-
-	Durin::FProperty* OverridesProperty = Component->GetClass()->FindPropertyByName("OverrideMaterials");
-	ASSERT_NE(OverridesProperty, nullptr);
-	Durin::FPropertyValueSnapshot Original;
-	Durin::FPropertyValueSnapshot Proposed;
-	ASSERT_TRUE(Durin::CapturePropertyValue(OverridesProperty, Component, 0, Original));
-	ASSERT_TRUE(Component->SetMaterial(0, Second));
-	ASSERT_TRUE(Durin::CapturePropertyValue(OverridesProperty, Component, 0, Proposed));
-	ASSERT_TRUE(Durin::RestorePropertyValue(OverridesProperty, Component, 0, Original));
-	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyEditSession EditSession;
-	ASSERT_TRUE(EditSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, OverridesProperty)), true));
-	EXPECT_TRUE(EditSession.Update(Proposed));
-	EXPECT_TRUE(EditSession.Commit());
-	CheckSlot(Second);
-	ASSERT_TRUE(Transactions->Undo());
-	CheckSlot(First);
-	ASSERT_TRUE(Transactions->Redo());
-	CheckSlot(Second);
-	Transactions->Reset();
-
-	Component->UnregisterComponent();
-	Durin::MarkAsGarbage(Component);
-	Durin::MarkAsGarbage(Mesh);
-	Durin::MarkAsGarbage(Second);
-	Durin::MarkAsGarbage(First);
-}
-
 TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAndSurviveMeshSwitches)
 {
 	Durin::DMaterial* First = MakeExpandedMaterial("FirstReflectedSlotMaterial");

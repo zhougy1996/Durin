@@ -1,6 +1,6 @@
 # Retained StaticMesh Batch Inputs
 
-Summary: Ordinary StaticMesh retains geometry and material references and shares admitted batches across views of the same submission.
+Summary: Ordinary StaticMesh retains geometry and selected material resources and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
 Last reviewed: 2026-12-20
@@ -52,15 +52,12 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-Each selected static batch retains the selected `FMaterial` and
-`FMaterialRenderProxy` in `FStaticMeshBatchInputs`. Copying the batch for
-a view carries only this selection. The original request stays with the
-static publication so later captures can recover from fallback. Dynamic
-providers retain one proxy per element, in `PublishedMaterials` for published
-geometry or in the element itself for inline geometry. A collected snapshot
-can survive provider replacement. The render thread resolves fallback and evaluates
-parameters before workers read the installed material state. A pass that
-substitutes shaders also selects the corresponding proxy. Shadow substitution
+Each `FStaticMeshBatchInputs` retains the selected `FMaterial` and borrows
+its proxy. A view copies the selection. The scene keeps the original
+request for recapture after fallback. Dynamic providers borrow one proxy
+per element in `PublishedMaterials` or the inline element. The render
+thread resolves fallback and evaluates parameters before worker reads.
+A pass that substitutes shaders also selects the corresponding proxy. Shadow substitution
 preserves the requested material's raster state.
 Both static and dynamic batches use the collector admission and renderer
 capability checks.
@@ -235,10 +232,19 @@ dependent.
 
 ## Lifetime
 
-Collection and worker inputs retain geometry, selected material resources,
-proxies, bindings and RHI inputs. Reference ownership guarantees lifetime.
-The render thread must finish workers before changing the installed map,
-properties or proxy bindings. A later submission resolves the current state.
+A provider exposes its persistent slots through read-only `GetUsedMaterials`.
+Scene attachment registers each occurrence, including duplicates. Detach
+unregisters them even before the first packed scene update. The component
+[recreates render state](SceneRepresentation.md#deferred-primitive-recreation)
+when its bindings change. Test providers without components must remove or
+replace their primitives before dropping a material owner. Retirement
+requires an empty scene reference map. A detached batch cannot be submitted
+again. Missing slots resolve during a fresh selection.
+
+Proxy pointers in collection, preparation and recording are borrows.
+A snapshot may outlive provider replacement within the submission. After
+retirement, only retained geometry, material resources and resolved RHI
+bindings remain usable. Never resolve Uniforms again from an old snapshot.
 Frame-local uniform groups use proxy identity so that instances sharing a
 resource keep their own bindings.
 No asset or scene-proxy pointer is retained in a published batch. Persistent

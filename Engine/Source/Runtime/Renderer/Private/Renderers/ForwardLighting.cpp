@@ -147,7 +147,7 @@ namespace Durin
 
 	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
-		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
 		if (!View.Resolved.Scene.Lighting.NumGridLights)
 		{
 			// Lit permutations still bind a descriptor when the runtime light count is zero.

@@ -8,6 +8,22 @@ durin_add_native_test(RendererSceneContractTests
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 )
 
+durin_add_native_test(RendererSceneVulkanTests
+	${_durin_vulkan_test_options}
+	DOMAINS renderer volumetric-cloud
+	MODULES engine renderer vulkan-rhi
+	BACKENDS vulkan
+	TIMEOUT 600
+	SOURCES
+		Private/RendererSceneVulkanTests.cpp
+		Private/MeshPassSceneVulkanTests.cpp
+		Private/CloudSceneVulkanTests.cpp
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer
+	RUNTIME_ONLY_TARGETS VulkanRHI
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+)
+
 durin_add_native_test(RendererRDGAllocatorTests
 	DOMAINS renderer
 	MODULES renderer

@@ -52,8 +52,12 @@ durin_add_native_test(SplineQualificationTests
 )
 
 durin_add_native_test(SkyBoxTests
+	${_durin_vulkan_test_options}
+	BACKENDS vulkan
+	RUNTIME_ONLY_TARGETS VulkanRHI
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	DOMAINS sky-box
-	MODULES asset-tools engine static-mesh-build level-editor renderer asset-forge-builtins
+	MODULES asset-tools engine static-mesh-build level-editor renderer asset-forge-builtins vulkan-rhi
 	PRIVATE_SOURCE_OWNER LevelEditor
 	SOURCES
 		Private/SkyBoxTests/TestEnvironment.cpp
@@ -62,7 +66,7 @@ durin_add_native_test(SkyBoxTests
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools MeshBuilder AssetForgeBuiltins RenderCore Renderer DurinEd
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools MeshBuilder AssetForgeBuiltins RenderCore Renderer DurinEd ApplicationCore
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private

@@ -81,8 +81,8 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 		const auto Layout = CompileMaterialLayout(Program->CompilationOutput.UniformExpressionSet.ActiveParameters);
 		ASSERT_TRUE(Layout);
 		Program->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
-		std::array<FMaterialRenderProxyRef, 32> Proxies;
-		for (auto& Proxy : Proxies) Proxy = new FMaterialRenderProxy;
+		std::array<FMaterialRenderProxyOwner, 32> Proxies;
+		for (auto& Proxy : Proxies) Proxy = FMaterialRenderProxy::Create();
 		EnqueueRenderCommand("MaterialProxyBaseline", [&](FRHICommandListImmediate&) {
 			uint64 Version = 0;
 			for (uint32 Run = 0; Run < 3; ++Run)

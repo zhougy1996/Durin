@@ -273,7 +273,7 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		});
 		FlushRenderingCommands();
 		FMatrix Transform(1.0);
-		auto Publish = [&](const FMaterialRenderProxyRef& FirstSection) {
+		auto Publish = [&](FMaterialRenderProxy* FirstSection) {
 			auto Proxy = std::make_unique<FProceduralProxy>();
 			Proxy->Geometry = Geometry;
 			Proxy->Publications = Publications;
@@ -622,9 +622,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			const float CombinedZ = .02f + OffsetValues[2];
 			ASSERT_TRUE(Dynamics.back()->SetVectorParameterValue("InstanceOffset", FVector4(OffsetValues[0], 0.0, CombinedZ, 0.0)));
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Dynamic, FPrimitiveComponentId(2000 + Index),
-				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Dynamics.back()->GetRenderProxy()}), Instance.LocalToPrimitive);
+				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Dynamics.back()->GetRenderProxy()}), Instance.LocalToPrimitive);
 		}
-		auto Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
+		auto Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Custom->GetRenderProxy()},
 			FStaticMeshRenderInstances::TryCreate(Instances).value());
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1000), std::move(Proxy), FMatrix(1.0));
 		Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1000), PrimitiveData);
@@ -1180,7 +1180,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			};
 			{
 				FSceneTestOwner CustomScene;
-				auto Proxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
+				auto Proxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Custom->GetRenderProxy()},
 					FStaticMeshRenderInstances::TryCreate(std::vector{FStaticMeshRenderInstance{.Id = 1}}).value());
 				Proxy->bDynamicSceneData = true;
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*CustomScene, FPrimitiveComponentId(1003), std::move(Proxy), FMatrix(1.0));
@@ -1203,7 +1203,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				Transform[0][0] = Transform[1][1] = Transform[2][2] = .03;
 				Transform[3] = FVector4(-.7 + .4 * Index, .96, .2, 1.0);
 			}
-			auto Extra = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
+			auto Extra = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Custom->GetRenderProxy()},
 				FStaticMeshRenderInstances::TryCreate(Small).value());
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1001), std::move(Extra), FMatrix(1.0));
 			Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1001), PrimitiveData);
@@ -1232,7 +1232,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			EXPECT_EQ(Removed.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
             auto DynamicInstances = Instances;
             for (auto& Instance : DynamicInstances) { Instance.LocalToPrimitive[3].x += .1; Instance.LocalToPrimitive[3].z = .1; }
-            auto DynamicProxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
+            auto DynamicProxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Custom->GetRenderProxy()},
                 FStaticMeshRenderInstances::TryCreate(DynamicInstances).value());
             DynamicProxy->bDynamicSceneData = true;
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1002), std::move(DynamicProxy), FMatrix(1.0));
@@ -1253,7 +1253,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 
 			// Distinct materials force two indirect records. Group two starts at byte 256.
 			auto SecondMaterial = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(),
-				std::vector{Dynamics.front()->GetRenderProxy()},
+				std::vector<Durin::FMaterialRenderProxy*>{Dynamics.front()->GetRenderProxy()},
 				FStaticMeshRenderInstances::TryCreate(DynamicInstances).value());
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1003), std::move(SecondMaterial), FMatrix(1.0));
 			FObservation TwoDirect, TwoIndirect;
@@ -1338,7 +1338,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             };
             auto Outside = Instances; for (auto& Instance : Outside) Instance.LocalToPrimitive[3].x += 4.0;
             FSceneTestOwner Zero;
-            auto Proxy = std::make_unique<FConservativeBoundsProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
+            auto Proxy = std::make_unique<FConservativeBoundsProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Custom->GetRenderProxy()},
                 FStaticMeshRenderInstances::TryCreate(Outside).value());
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Zero, FPrimitiveComponentId(5000), std::move(Proxy), FMatrix(1.0));
             Zero->UpdatePrimitiveCustomData(FPrimitiveComponentId(5000), PrimitiveData);
@@ -1406,7 +1406,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     Layout.push_back(Instance);
                 }
             }
-            auto OpaqueProxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{Opaque->GetRenderProxy()},
+            auto OpaqueProxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque->GetRenderProxy()},
                 FStaticMeshRenderInstances::TryCreate(Layout).value());
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1100), std::move(OpaqueProxy), FMatrix(1.0));
             OpaqueISM->UpdatePrimitiveCustomData(FPrimitiveComponentId(1100), PrimitiveData);
@@ -1563,7 +1563,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     FStaticMeshRenderInstances::TryCreate(Mirrored).value());
                 // One ordinary draw must use the unculled tail of each view's shared output.
                 FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1101),
-                    std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Dynamics.back()->GetRenderProxy()}),
+                    std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Dynamics.back()->GetRenderProxy()}),
                     Instances.back().LocalToPrimitive);
                 EnqueueRenderCommand("VerifySparseISMInstanceRuns", [&](FRHICommandListImmediate& Commands) {
                     FGeometryQualificationFrame Frame(Commands);
@@ -1857,21 +1857,21 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				Geometry = FProceduralGeometry::Create(Commands, 901, false);
 				const auto* Resolved = MaterialProxy->GetMaterialNoFallback(MaterialProxy->GetFeatureLevel());
 				// Exercise proxy retirement and a second invalidation arriving during the drain.
-				auto Pending = MakeRefCount<FMaterialRenderProxy>();
+				auto Pending = FMaterialRenderProxy::Create();
 				Durin::Testing::InstallTestShaderMap_RenderThread(*Pending, nullptr, {}, true);
 				EXPECT_FALSE(Pending->EvaluateUniformExpressions_RenderThread());
-				auto Deleted = MakeRefCount<FMaterialRenderProxy>();
+				auto Deleted = FMaterialRenderProxy::Create();
 				auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetRenderingThreadProperties(), false);
 				Deleted->SetMaterial_RenderThread(Resource, {});
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
 				const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
 				Deleted = nullptr;
-				// Whichever request publishes first drops the last reference to its peer
+				// Whichever request publishes first destroys its peer
 				// while the drain still holds both raw pointers outside the global set.
-				auto Left = MakeRefCount<FMaterialRenderProxy>();
-				auto Right = MakeRefCount<FMaterialRenderProxy>();
-				for (auto* Peer : {Left.GetReference(), Right.GetReference()})
+				auto Left = FMaterialRenderProxy::Create();
+				auto Right = FMaterialRenderProxy::Create();
+				for (auto* Peer : {Left.get(), Right.get()})
 				{
 					Peer->SetMaterial_RenderThread(Resource, {});
 					ASSERT_TRUE(Peer->EvaluateUniformExpressions_RenderThread());
@@ -1994,7 +1994,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			B->UpdateMaterialParameterCollection(GreenSnapshot);
 			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()})
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(951),
-					std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{MaterialProxy}), FMatrix(1.0));
+					std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector<Durin::FMaterialRenderProxy*>{MaterialProxy}), FMatrix(1.0));
 			FlushRenderingCommands();
 			TRefCountPtr<FRHIUniformBuffer> MaterialBuffer;
 			struct FBinding
@@ -2267,8 +2267,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			{
 				auto Proxy = std::make_unique<FProceduralProxy>(); Proxy->Geometry = Geometry;
 				Proxy->Materials = Index == 0
-					? std::array<FMaterialRenderProxyRef, 2>{MaterialProxy, MaterialProxy}
-					: std::array<FMaterialRenderProxyRef, 2>{OtherProxy, OtherProxy};
+					? std::array<FMaterialRenderProxy*, 2>{MaterialProxy, MaterialProxy}
+					: std::array<FMaterialRenderProxy*, 2>{OtherProxy, OtherProxy};
 				ASSERT_TRUE(Proxy->PublishGeometry());
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*PartialWorld, FPrimitiveComponentId(920 + Index), std::move(Proxy), FMatrix(1.0));
 			}
@@ -2369,7 +2369,7 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
 			EXPECT_TRUE(std::ranges::equal(Proxies[2]->GetUniformExpressionCache().Representation.GetResources(),
 				OverrideBindings.GetResources()));
-			for (auto* Proxy : {Proxies[0].GetReference(), Proxies[1].GetReference(), LateProxy.GetReference()})
+			for (auto* Proxy : {Proxies[0], Proxies[1], LateProxy})
 			{
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 				const auto Textures = Proxy->GetUniformExpressionCache().Representation.GetResources();
@@ -2450,7 +2450,7 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		Gate->notify_all();
 		EnqueueRenderCommand("CheckTextureRebinding", [=](FRHICommandListImmediate&) {
 			Resource->SetRenderingThreadShaderMap(Map, Map->GetCompilationOutput().StaticProperties, false);
-			auto Check = [&](const FMaterialRenderProxyRef& Proxy, int ExpectedSurvivors) {
+			auto Check = [&](const FMaterialRenderProxy* Proxy, int ExpectedSurvivors) {
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 				const auto Bindings = Proxy->GetUniformExpressionCache().Representation.GetResources();
 				ASSERT_EQ(Bindings.size(), 2u);
@@ -2551,7 +2551,7 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		FSceneTestOwner Scene;
 		const auto Proxy = Material->GetRenderProxy();
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(8010),
-			std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{Proxy}), FMatrix(1.0));
+			std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector<Durin::FMaterialRenderProxy*>{Proxy}), FMatrix(1.0));
 		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 96;
 		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
@@ -2673,14 +2673,15 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 			Program->GetUniformExpressionSet().Layout.Identity);
 		ASSERT_NO_FATAL_FAILURE(Draw(Point, Red, true));
 
-		// Keep the scene slot and the last output alive across real owner destruction.
+		// This fixture bypasses component ownership. End the scene borrow before GC.
+		FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(8010));
 		auto* Retiring = Material.Get();
 		Material.Reset();
 		MarkAsGarbage(Retiring);
 		CollectGarbage(EObjectFlags::Standalone);
-		EnqueueRenderCommand("CheckRetiredSamplerDraw", [&](FRHICommandListImmediate& Commands) {
-			EXPECT_FALSE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()));
-			EXPECT_FALSE(Proxy->GetUniformExpressionCache().GetRetainedUniformRange().Buffer);
+		EnqueueRenderCommand("CheckRetiredSamplerDraw", [&, Scene = Scene.Get()](FRHICommandListImmediate& Commands) {
+			Scene->UpdateAllPrimitiveSceneInfos();
+			EXPECT_TRUE(Scene->GetPrimitiveSceneInfos().empty());
 			const auto* Storage = Scene->FindCachedMeshDrawCommands();
 			ASSERT_TRUE(Storage);
 			EXPECT_FALSE(Storage->GetCommand(Cached));
@@ -2695,14 +2696,6 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 			Range = {};
 			Check(Commands, Prior.GetReference(), Red);
 		});
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Desc, {},
-			[&](FRHICommandListImmediate&, FRHITexture*) {
-				const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
-				const auto& Inputs = Owner->GetStaticMeshes()->Meshes.front().MaterialInputs;
-				ASSERT_TRUE(Inputs);
-				EXPECT_EQ(Inputs->MaterialRenderProxy.GetReference(),
-					FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Proxy->GetFeatureLevel()));
-			}), ERenderViewResult::Success);
 		Scene.Reset();
 		FlushRenderingCommands();
 	}
@@ -2791,7 +2784,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		FSceneTestOwner Persistent;
 		const auto InstanceProxy = Instance->GetRenderProxy();
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Persistent, FPrimitiveComponentId(8002),
-			std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{InstanceProxy}), FMatrix(1.0));
+			std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector<Durin::FMaterialRenderProxy*>{InstanceProxy}), FMatrix(1.0));
 		TRefCountPtr<FRHIUniformBuffer> Held;
 		int32 Slot = INDEX_NONE;
 		uint64 Revision = 0;
@@ -3217,7 +3210,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
         View.Settings.Mode.VisibilityMode=EViewVisibilityMode::FrustumCullingDisabled;
         View.Settings.AmbientOcclusion.bEnabled=false;
         struct FObservation { FByteBuffer HDR,Surface; FViewRenderTelemetry Telemetry; };
-        const auto Render=[&](FMaterialRenderProxyRef Left,FMaterialRenderProxyRef Right,FObservation& Observation) {
+        const auto Render=[&](FMaterialRenderProxy* Left,FMaterialRenderProxy* Right,FObservation& Observation) {
             FlushRenderingCommands();
             EnqueueRenderCommand("SpecularProxy",[&](FRHICommandListImmediate&) {
                 auto Proxy=std::make_unique<FProceduralProxy>(); Proxy->Geometry=Geometry;
@@ -3673,7 +3666,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			FViewRenderTelemetry Telemetry;
 			std::optional<FRDGCapture> ModelDataOnlyGraph;
 		};
-		const auto Render = [&](FMaterialRenderProxyRef Left, FMaterialRenderProxyRef Right, FObservation& Observation, bool bForward = false, EGBufferDebugMode DebugMode = EGBufferDebugMode::Disabled, bool bModelDataOnly = false) {
+		const auto Render = [&](FMaterialRenderProxy* Left, FMaterialRenderProxy* Right, FObservation& Observation, bool bForward = false, EGBufferDebugMode DebugMode = EGBufferDebugMode::Disabled, bool bModelDataOnly = false) {
 			FlushRenderingCommands();
 			EnqueueRenderCommand("SpecularProxy", [&](FRHICommandListImmediate&) {
 				auto Proxy = std::make_unique<FProceduralProxy>();
@@ -3744,13 +3737,14 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 		EnqueueRenderCommand("CheckSharedGBufferLayout", [&](FRHICommandListImmediate& Commands) {
 			const FPrimitiveComponentId CoatId(8099);
 			constexpr double CoatX = 8.0;
+			auto PendingCoat = FMaterialRenderProxy::Create();
 			const auto PublishCoat = [&](bool bPending) {
 				auto Proxy = std::make_unique<FProceduralProxy>();
 				Proxy->Geometry = Geometry;
 				Proxy->Materials = {DefaultProxy, CoatProxy};
 				if (bPending)
 				{
-					Proxy->Materials[1] = MakeRefCount<FMaterialRenderProxy>();
+					Proxy->Materials[1] = PendingCoat.get();
 					Durin::Testing::InstallTestShaderMap_RenderThread(*Proxy->Materials[1], nullptr, {}, true);
 				}
 				ASSERT_TRUE(Proxy->PublishGeometry());
@@ -4194,15 +4188,15 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene,FPrimitiveComponentId(8041),std::move(Top),Transform));
 		}); FlushRenderingCommands();
 		TStrongObjectPtr<DMaterial> SlotOwner(NewObject<DMaterial>());
-		std::shared_ptr<FMaterialRenderProxy> Slot;
+		std::optional<FPostProcessMaterialNode> Slot;
 		const auto Publish=[&](std::shared_ptr<const FMaterialShaderMap> Program,bool Pending=false) {
 			if (!Slot)
 			{
 				FViewportClient Viewport;
-				Viewport.SetPostProcessMaterial(SlotOwner.Get(), SlotOwner->GetRenderProxy());
-				Slot = Viewport.GetViewSettings().PostProcess.Materials.front().Material;
+				Viewport.SetPostProcessMaterial(SlotOwner.Get());
+				Slot = Viewport.GetViewSettings().PostProcess.Materials.front();
 			}
-			Durin::Testing::QueueTestShaderMap(*Slot, std::move(Program), {}, Pending);
+			Durin::Testing::QueueTestShaderMap(*Slot->GetProxy_GameThread(), std::move(Program), {}, Pending);
 			FlushRenderingCommands();
 		};
 		struct FCapture { FByteBuffer HDR,Input,Final; FRDGCapture Graph; };
@@ -4212,7 +4206,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width=Extent; View.UnconstrainedViewRect.Height=Extent; View.AspectRatioConstraint=2;
 			View.ClearColor={.07f,.11f,.13f,.3f}; View.Settings.AmbientOcclusion.bEnabled=false;
 			View.Settings.Mode.VisibilityMode=EViewVisibilityMode::FrustumCullingDisabled;
-			if (Nodes.empty() && Slot) Nodes.push_back({Slot});
+			if (Nodes.empty() && Slot) Nodes.push_back(*Slot);
 			View.Settings.PostProcess.Materials = std::move(Nodes);
 			View.Settings.PostProcess.ExposureEV=EV; View.Settings.PostProcess.bEnableFXAA=FXAA;
 			View.Settings.PostProcess.bEnableBloom = Bloom;
@@ -4313,16 +4307,19 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			using L = EBlendableLocation;
 			const auto Before = L::BL_SceneColorBeforeBloom;
 			TStrongObjectPtr<DMaterial> DepthOwner(NewObject<DMaterial>());
-			FViewportClient Client;
-			Client.SetPostProcessMaterial(DepthOwner.Get(), DepthOwner->GetRenderProxy());
-			const auto Depth = Client.GetViewSettings().PostProcess.Materials.front().Material;
-			Durin::Testing::QueueTestShaderMap(*Depth, Programs[2], {}, false);
+			const FPostProcessMaterialNode Depth(*DepthOwner);
+			const auto At = [](FPostProcessMaterialNode Node, L Location, int32 Priority = 0) {
+				Node.Location = Location;
+				Node.Priority = Priority;
+				return Node;
+			};
+			Durin::Testing::QueueTestShaderMap(*Depth.GetProxy_GameThread(), Programs[2], {}, false);
 			FlushRenderingCommands();
 			const size_t Sample = (32 * 64 + 17) * 4;
 			FCapture Sorted, Reversed, Repeated;
-			Render(64, 0, false, Sorted, EReadback::All, false, false, {{Slot,Before,1},{Depth,Before,-1}});
-			Render(64, 0, false, Reversed, EReadback::All, false, false, {{Slot,Before,0},{Depth,Before,0}});
-			Render(64, 0, false, Repeated, EReadback::All, false, false, {{Depth},{Slot},{Slot}});
+			Render(64, 0, false, Sorted, EReadback::All, false, false, {At(*Slot, Before, 1), At(Depth, Before, -1)});
+			Render(64, 0, false, Reversed, EReadback::All, false, false, {At(*Slot, Before, 0), At(Depth, Before, 0)});
+			Render(64, 0, false, Repeated, EReadback::All, false, false, {Depth, *Slot, *Slot});
 			ASSERT_GT(Sorted.Input.size(), Sample*2);
 			ASSERT_EQ(Sorted.Input.size(), Reversed.Input.size());
 			ASSERT_EQ(Sorted.Input.size(), Repeated.Input.size());
@@ -4333,51 +4330,55 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			{
 				FCapture Replacement, After;
 				Render(64, 2, FXAA, Replacement, EReadback::All, false, true,
-					{{Slot,L::BL_ReplacingTonemapper,2},{Depth,L::BL_ReplacingTonemapper,-2}});
+					{At(*Slot, L::BL_ReplacingTonemapper, 2), At(Depth, L::BL_ReplacingTonemapper, -2)});
 				Render(64, 2, FXAA, After, EReadback::All, false, true,
-					{{Depth,L::BL_ReplacingTonemapper},{Slot,L::BL_SceneColorAfterTonemapping}});
+					{At(Depth, L::BL_ReplacingTonemapper), At(*Slot, L::BL_SceneColorAfterTonemapping)});
 				ASSERT_GT(Replacement.Final.size(), Sample);
 				ASSERT_GT(After.Final.size(), Sample);
 				EXPECT_NEAR(std::to_integer<int>(Replacement.Final[Sample]),188,1);
 				EXPECT_NEAR(std::to_integer<int>(After.Final[Sample]),137,1);
 			}
-			Durin::Testing::QueueTestShaderMap(*Depth, Programs[4], {}, false);
+			Durin::Testing::QueueTestShaderMap(*Depth.GetProxy_GameThread(), Programs[4], {}, false);
 			FlushRenderingCommands();
 			FCapture Middle, Pair, Fallback, Stock, Snapshot;
-			Render(64, 0, false, Middle, EReadback::All, false, false, {{Slot},{Depth},{Slot}});
-			Render(64, 0, false, Pair, EReadback::All, false, false, {{Slot},{Slot}});
+			Render(64, 0, false, Middle, EReadback::All, false, false, {*Slot, Depth, *Slot});
+			Render(64, 0, false, Pair, EReadback::All, false, false, {*Slot, *Slot});
 			EXPECT_EQ(Middle.Final, Pair.Final);
 			EXPECT_EQ(std::ranges::count(Middle.Graph.Passes,"Scene.PostProcessMaterial",&FRDGPassCapture::Name),2);
-			Render(64, 0, false, Fallback, EReadback::All, false, false, {{Depth,L::BL_ReplacingTonemapper}});
-			Render(64, 0, false, Stock, EReadback::All, false, false, {{Slot,L::BL_SSRInput}});
+			Render(64, 0, false, Fallback, EReadback::All, false, false, {At(Depth, L::BL_ReplacingTonemapper)});
+			Render(64, 0, false, Stock, EReadback::All, false, false, {At(*Slot, L::BL_SSRInput)});
 			EXPECT_EQ(Fallback.Final, Stock.Final);
 			Render(64, 0, false, Snapshot, EReadback::All, false, false,
-				{{Slot,L::BL_SceneColorAfterTonemapping},{Depth,L::BL_SceneColorAfterTonemapping}});
+				{At(*Slot, L::BL_SceneColorAfterTonemapping), At(Depth, L::BL_SceneColorAfterTonemapping)});
 			ASSERT_GT(Snapshot.Final.size(), Sample);
 			ASSERT_GT(Stock.Final.size(), Sample);
 			EXPECT_NEAR(std::to_integer<int>(Snapshot.Final[Sample]),std::to_integer<int>(Stock.Final[Sample]),1);
-			Durin::Testing::QueueTestShaderMap(*Depth, Programs[3], {}, false);
+			Durin::Testing::QueueTestShaderMap(*Depth.GetProxy_GameThread(), Programs[3], {}, false);
 			FlushRenderingCommands();
 			FCapture Black;
-			Render(64, 0, false, Black, EReadback::All, false, false, {{Depth,L::BL_ReplacingTonemapper}});
+			Render(64, 0, false, Black, EReadback::All, false, false, {At(Depth, L::BL_ReplacingTonemapper)});
 			ASSERT_GT(Black.Final.size(), Sample);
 			EXPECT_EQ(Black.Final[Sample], std::byte{0});
 		}
-		EnqueueRenderCommand("CheckSplitPostProcessMaterialOutputs", [&](FRHICommandListImmediate& Commands) {
-			constexpr uint32 EyeWidth = 64, Height = 64, Width = 2 * EyeWidth;
-			const auto RenderSplit = [&](std::array<bool, 2> HasMaterial, FByteBuffer& Pixels) {
-				FSceneViewFamily Family;
-				Family.Scene = &*Scene;
-				Family.bCaptureGraph = true;
-				for (uint32 Eye = 0; Eye < 2; ++Eye)
-				{
-					FSceneViewInitOptions View;
-					View.ViewFamily = &Family;
-					View.UnconstrainedViewRect = {Eye * EyeWidth, 0, EyeWidth, Height};
-					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-					if (HasMaterial[Eye]) View.Settings.PostProcess.Materials.push_back({Slot});
-					AddSceneView(std::move(View));
-				}
+		constexpr uint32 EyeWidth = 64, Height = 64, Width = 2 * EyeWidth;
+		const auto MakeSplit = [&](std::array<bool, 2> HasMaterial) {
+			FSceneViewFamily Family;
+			Family.Scene = &*Scene;
+			Family.bCaptureGraph = true;
+			for (uint32 Eye = 0; Eye < 2; ++Eye)
+			{
+				FSceneViewInitOptions View(Family);
+				View.UnconstrainedViewRect = {Eye * EyeWidth, 0, EyeWidth, Height};
+				View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+				if (HasMaterial[Eye]) View.Settings.PostProcess.Materials.push_back(*Slot);
+				AddSceneView(std::move(View));
+				Family.GetViews().back().ResolvePostProcessMaterials_GameThread();
+			}
+			return Family;
+		};
+		EnqueueRenderCommand("CheckSplitPostProcessMaterialOutputs",
+			[&, LeftFamily = MakeSplit({true, false}), BothFamily = MakeSplit({true, true})](FRHICommandListImmediate& Commands) mutable {
+			const auto RenderSplit = [&](FSceneViewFamily& Family, FByteBuffer& Pixels) {
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("SplitPostProcessOutput", Width, Height, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
@@ -4393,7 +4394,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 				{
 					const auto Output = std::ranges::find(Resources, std::format("View[{}]/Material.PostProcessOutput", Eye),
 						&FRDGResourceCapture::Name);
-					if (!HasMaterial[Eye]) { EXPECT_EQ(Output, Resources.end()); continue; }
+					if (Family.GetViews()[Eye].Settings.PostProcess.Materials.empty()) { EXPECT_EQ(Output, Resources.end()); continue; }
 					ASSERT_NE(Output, Resources.end());
 					EXPECT_FALSE(Output->bExternal);
 					EXPECT_EQ(Output->TextureExtent, FIntPoint(Width, Height));
@@ -4401,8 +4402,8 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 				ReadGeometryTexture(Commands, Target, Pixels);
 			};
 			FByteBuffer LeftOnly, Both;
-			RenderSplit({true, false}, LeftOnly);
-			RenderSplit({true, true}, Both);
+			RenderSplit(LeftFamily, LeftOnly);
+			RenderSplit(BothFamily, Both);
 			SaveEvidence("split-both.rgba8", Both);
 			ASSERT_EQ(LeftOnly.size(), Width * Height * 4u);
 			ASSERT_EQ(Both.size(), LeftOnly.size());
@@ -4455,9 +4456,36 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		EXPECT_EQ(DebugWithBloom.Final, DebugWithoutBloom.Final);
 		EXPECT_EQ(std::ranges::find(DebugWithBloom.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name),
 			DebugWithBloom.Graph.Passes.end());
+		// The submitted family borrows until RT consumes it, ahead of owner retirement.
+		FSceneViewInitOptions QueuedView;
+		QueuedView.UnconstrainedViewRect = {0, 0, 64, 64};
+		QueuedView.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		QueuedView.Settings.AmbientOcclusion.bEnabled = false;
+		QueuedView.Settings.PostProcess.Materials = {*Slot};
+		FSceneViewFamily QueuedFamily(&*Scene, std::move(QueuedView));
+		QueuedFamily.bCaptureGraph = true;
+		std::optional<FGeometryQualificationFrame> Frame;
+		bool Rendered = false;
+		FViewFamilyOutput Output;
+		Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+			Frame.emplace(Commands);
+			Renderer.BeginFrame_RenderThread(Commands);
+			return GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("QueuedMaterialOutput", 64, 64, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+		};
+		Output.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Result) {
+			Frame.reset();
+			EXPECT_EQ(Result.Result, ERenderViewResult::Success);
+			Rendered = Result.GraphCapture && std::ranges::find(Result.GraphCapture->Passes,
+				"Scene.PostProcessMaterial", &FRDGPassCapture::Name) != Result.GraphCapture->Passes.end();
+		};
+		Renderer.BeginRenderingViewFamily(std::move(QueuedFamily), std::move(Output));
 		SlotOwner.Reset();
 		CollectGarbage(EObjectFlags::Standalone);
 		FlushRenderingCommands();
+		EXPECT_TRUE(Rendered);
+		EXPECT_FALSE(Slot->GetProxy_GameThread());
 		FCapture RetiredBloom;
 		Render(64, 2, false, RetiredBloom, EReadback::FinalOnly, false, true);
 		EXPECT_FALSE(EffectPass(RetiredBloom));

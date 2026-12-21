@@ -1,3 +1,4 @@
+#include "AssetSceneVulkanTest.h"
 #include <gtest/gtest.h>
 #include "RenderingThread.h"
 #include "Asset/AssetCompilingManager.h"
@@ -17,6 +18,8 @@
 #include "Engine/Actor.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+
+using FMaterialSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
 
 namespace
 {
@@ -40,7 +43,7 @@ namespace
 	}
 }
 
-TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
+TEST_F(FMaterialSceneVulkanTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
 {
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	FMaterialPreviewHarness Harness;
@@ -95,7 +98,7 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
 }
 
-TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
+TEST_F(FMaterialSceneVulkanTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
 {
 	FMaterialPreviewHarness Harness;
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
@@ -123,7 +126,7 @@ TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageColl
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
 }
 
-TEST(FMaterialPreviewTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
+TEST_F(FMaterialSceneVulkanTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountRegistry;
@@ -176,7 +179,7 @@ TEST(FMaterialPreviewTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 	ExpectBindings(Material.Get());
 }
 
-TEST(FMaterialPreviewTests, PostProcessViewKeepsRenderProxyAfterMaterialRelease)
+TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgain)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -188,8 +191,11 @@ TEST(FMaterialPreviewTests, PostProcessViewKeepsRenderProxyAfterMaterialRelease)
 	Assigned = Copy;
 	Copy.SetPostProcessMaterial(nullptr);
 	Assigned.SetPostProcessMaterial(nullptr);
-	auto Snapshot = Owner.GetViewSettings();
-	ASSERT_TRUE(!Snapshot.PostProcess.Materials.empty());
+	FSceneView Snapshot;
+	Snapshot.Settings = Owner.GetViewSettings();
+	Snapshot.ResolvePostProcessMaterials_GameThread();
+	ASSERT_EQ(Snapshot.GetPostProcessMaterials().size(), 1u);
+	EXPECT_EQ(Snapshot.GetPostProcessMaterials().front().Material, Material->GetRenderProxy());
 	const FObjectKey Key(Material.Get());
 	Material.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
@@ -198,12 +204,15 @@ TEST(FMaterialPreviewTests, PostProcessViewKeepsRenderProxyAfterMaterialRelease)
 	CollectGarbage(EObjectFlags::Standalone);
 	FlushRenderingCommands();
 	EXPECT_FALSE(Key.ResolveObjectPtr());
-	EXPECT_TRUE(!Snapshot.PostProcess.Materials.empty());
-	Snapshot.PostProcess.Materials.clear();
-	FlushRenderingCommands();
+	ASSERT_EQ(Snapshot.Settings.PostProcess.Materials.size(), 1u);
+	EXPECT_FALSE(Snapshot.Settings.PostProcess.Materials.front().GetProxy_GameThread());
+	Snapshot.ResolvePostProcessMaterials_GameThread();
+	EXPECT_TRUE(Snapshot.GetPostProcessMaterials().empty());
+	Copy.SetViewSettings(Snapshot.Settings);
+	Copy.SetPostProcessMaterial(nullptr);
 }
 
-TEST(FMaterialPreviewTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
+TEST_F(FMaterialSceneVulkanTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;

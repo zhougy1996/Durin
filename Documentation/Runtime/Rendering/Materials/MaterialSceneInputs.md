@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-21
 
 ## Authoring and Compilation
 
@@ -99,9 +99,22 @@ retirement, and [Material System](MaterialSystem.md) for material publication.
 
 ## Per-view Slot and Preview
 
-`FViewportClient::SetPostProcessMaterial` retains the Engine material and selects
-its counted render proxy. Copied `FSceneViewPostProcessSettings::Material` owns
-only that proxy; RenderCore does not inspect assets or material graphs. Renderer
+`FViewportClient::SetPostProcessMaterial` retains the selected material.
+A reusable `FPostProcessMaterialNode` pairs a weak object identity with
+a process-local ID for the exact default or pinned entry. Compatible
+named reconstruction preserves the object key. The new owner's entries
+have distinct IDs even if storage is reused. Only the game thread looks
+up the ID in the live owner's proxy map. A missing entry contributes no
+pass and cannot change a replacement's compile demand.
+
+`BeginRenderingViewFamily` resolves the final settings after view extensions
+and world updates. Each submission rebuilds its ordered list of borrowed
+proxies, locations and priorities. The queued family runs before any later
+owner retirement command. Direct render-thread callers with material effects
+must call `FSceneView::ResolvePostProcessMaterials_GameThread` on each
+view immediately before enqueueing work and repeat it for every submission.
+An unresolved view supplies no material passes. Never reuse a resolved list
+after its command. Renderer reads only the resolved list and
 queries the requested proxy without surface fallback, accepts only the current PostProcess entry ABI,
 and captures material uniforms, textures, samplers and the resolved
 [collection buffers](MaterialSystem.md#world-scoped-parameter-collections).

@@ -9,7 +9,7 @@ namespace Durin::Testing
 {
 	// The caller keeps the render queue alive across publication and inspection.
 	template<class Read>
-	auto ReadMaterialProxy(const FMaterialRenderProxyRef& Proxy, Read Inspect)
+	auto ReadMaterialProxy(const FMaterialRenderProxy* Proxy, Read Inspect)
 	{
 		decltype(Inspect(*Proxy)) Result{};
 		EnqueueRenderCommand("CapturePublishedMaterialResource", [Proxy, &Result, Inspect](FRHICommandListImmediate&) {
@@ -25,7 +25,7 @@ namespace Durin::Testing
 		return ReadMaterialProxy(Material.GetRenderProxy(), Inspect);
 	}
 
-	inline auto CaptureMaterialShaderMap(const FMaterialRenderProxyRef& Target) -> std::shared_ptr<const FMaterialShaderMap>
+	inline auto CaptureMaterialShaderMap(const FMaterialRenderProxy* Target) -> std::shared_ptr<const FMaterialShaderMap>
 	{
 		return ReadMaterialProxy(Target, [](const FMaterialRenderProxy& Proxy) {
 			const auto* Resource = Proxy.GetMaterialNoFallback(Proxy.GetFeatureLevel());

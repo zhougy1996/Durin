@@ -12,7 +12,7 @@ namespace Durin
 
 	using FPostProcessMaterialChain = std::vector<std::shared_ptr<const FPreparedPostProcessMaterial>>;
 	RENDERER_API auto GetPostProcessMaterialChain(const FSceneView& View, EBlendableLocation Location)
-		-> std::vector<FPostProcessMaterialNode>;
+		-> std::vector<FPostProcessMaterialPass>;
 	RENDERER_API auto AddPostProcessMaterialChain(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		FFullscreenGeometryResources& Geometry, const FSceneView& View, FPostProcessMaterialInputs Inputs,
 		const FPostProcessMaterialChain& Chain) -> FScreenPassTexture;

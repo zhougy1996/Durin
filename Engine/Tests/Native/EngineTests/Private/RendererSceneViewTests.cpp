@@ -484,7 +484,8 @@ namespace Durin
 		FPreparedStaticMeshDraw StaticNear;
 		auto Description = std::make_shared<FMeshDrawDescription>();
 		Description->Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-		Description->MaterialRenderProxy = MakeRefCount<FMaterialRenderProxy>();
+		auto Proxy = FMaterialRenderProxy::Create();
+		Description->MaterialRenderProxy = Proxy.get();
 		StaticNear.Command = std::move(Description);
 		StaticNear.MaterialUniformIndex = 0;
 		StaticNear.TranslucentSortDepth = 10.0;

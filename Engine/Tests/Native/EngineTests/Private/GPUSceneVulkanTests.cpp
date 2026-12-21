@@ -129,10 +129,10 @@ namespace Durin
 				{
 					auto Initial = FStaticMeshRenderInstances::TryCreate(std::array{FStaticMeshRenderInstance{.Id = 10}}).value();
 					Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(
-						&RenderData, std::vector<FMaterialRenderProxyRef>{}, std::move(Initial));
+						&RenderData, std::vector<FMaterialRenderProxy*>{}, std::move(Initial));
 				}
 				else
-					Proxy = std::make_unique<FStaticMeshSceneProxy>(&RenderData, std::vector<FMaterialRenderProxyRef>{});
+					Proxy = std::make_unique<FStaticMeshSceneProxy>(&RenderData, std::vector<FMaterialRenderProxy*>{});
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId{Id}, std::move(Proxy),
 					Math::TranslationMatrix(FVector3(1e12 + Id, 0.0, 0.0)), false);
 			};

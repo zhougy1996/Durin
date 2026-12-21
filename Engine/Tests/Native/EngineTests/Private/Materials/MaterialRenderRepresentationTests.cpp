@@ -194,24 +194,21 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 		EXPECT_EQ(Durin::GEngine, &Host);
 		ASSERT_EQ(Durin::DMaterial::GetDefaultMaterial(), Default);
 	}
-	Durin::FMaterialRenderProxyRef First =
-		Durin::DMaterial::GetDefaultMaterial()->GetRenderProxy();
-	Durin::FMaterialRenderProxyRef Second =
-		Durin::DMaterial::GetDefaultMaterial()->GetRenderProxy();
+	auto* First = Default->GetRenderProxy();
 	ASSERT_TRUE(First);
-	EXPECT_EQ(First.GetReference(), Second.GetReference());
+	EXPECT_EQ(First, Default->GetRenderProxy());
 
 	Durin::EnqueueRenderCommand("CaptureDefaultMaterial",
 		[First](Durin::FRHICommandListImmediate&) {
 			const Durin::FMaterialRenderProxy* Selected = nullptr;
 			const auto& Direct = First->GetMaterialWithFallback(First->GetFeatureLevel(), Selected);
-			ASSERT_EQ(Selected, First.GetReference());
+			ASSERT_EQ(Selected, First);
 			ASSERT_TRUE(Selected->EvaluateUniformExpressions_RenderThread());
 			EXPECT_EQ(Direct.GetShadingModel(), Durin::EMaterialShadingModel::DefaultLit);
 			EXPECT_FALSE(Direct.IsTwoSided());
 			Durin::FStaticMeshBatchCaptureContext Capture;
 			ASSERT_TRUE(Direct.GetRenderingThreadShaderMap());
-			EXPECT_EQ(Capture.ResolveMaterial(nullptr), First.GetReference());
+			EXPECT_EQ(Capture.ResolveMaterial(nullptr), First);
 			for (const auto Level : Durin::SupportedMaterialFeatureLevels)
 			{
 				if (Level > Durin::FSceneInterface::GetDefaultFeatureLevel()) continue;
@@ -221,7 +218,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 				ASSERT_NE(Ready, nullptr);
 				EXPECT_EQ(Ready->GetRenderingThreadShaderMap()->GetCompilationOutput().FeatureLevel, Level);
 				EXPECT_TRUE(Ready->GetRenderingThreadShaderMap()->IsCompleteDefaultSurface());
-				auto Pending = Durin::MakeRefCount<Durin::FMaterialRenderProxy>(Level);
+				auto Pending = Durin::FMaterialRenderProxy::Create(Level);
 				Durin::Testing::InstallTestShaderMap_RenderThread(*Pending, nullptr, {}, true);
 				EXPECT_EQ(Pending->GetFallback(Level), Proxy);
 				EXPECT_EQ(&Pending->GetMaterialWithFallback(Level, Selected), Ready);
@@ -235,8 +232,10 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	WaitForRenderingThread();
 	Defaults.Reset();
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
-	First = {};
-	Second = {};
+	Durin::EnqueueRenderCommand("CheckDefaultMaterialClear", [](Durin::FRHICommandListImmediate&) {
+		for (const auto Level : Durin::SupportedMaterialFeatureLevels)
+			EXPECT_EQ(Durin::FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level), nullptr);
+	});
 	Durin::FPackagePath DefaultPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath));

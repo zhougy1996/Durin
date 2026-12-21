@@ -4,7 +4,7 @@ Summary: Defines reflected global-cloud authoring, deterministic scene selection
 
 Modules: Engine, Renderer, DurinEd
 
-Last reviewed: 2026-09-03
+Last reviewed: 2026-12-22
 
 ## Authoring boundary
 
@@ -105,9 +105,11 @@ transmittance cutoff; current quality policy is defined by
 ## Validation boundary
 
 `VolumetricCloudSceneContractTests` covers defaults, clamping, identity,
-serialization, registration, deterministic selection, ineligible fallback,
-ordered rebuild, exact-pointer removal, history invalidation, and exact parameter translation without GPU
-initialization. `VolumetricCloudSceneVulkanTests` drives the production scene
+serialization, eligibility diagnostics and parameter translation on the CPU.
+`RendererSceneVulkanTests` checks component registration, deterministic
+selection, ordered replacement, removal, history invalidation and texture
+readiness with real Vulkan volume textures.
+`VolumetricCloudSceneVulkanTests` drives the production scene
 path from a real actor and volume assets through offscreen, Present, resize,
 invalid-input, compute, and fragment routes in inline and threaded execution.
 Generic property editing uses the standard transaction system. Cloud Details

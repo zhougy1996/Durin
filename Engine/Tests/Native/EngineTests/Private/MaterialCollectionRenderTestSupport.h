@@ -78,7 +78,7 @@ namespace Durin::Tests
 	};
 
 	inline void AddCollectionGeometry(FScene& Scene, const FProceduralGeometry& Geometry,
-		const FMaterialRenderProxyRef& Material)
+		FMaterialRenderProxy* Material)
 	{
 		auto Proxy = std::make_unique<FProceduralProxy>();
 		Proxy->Geometry = Geometry;

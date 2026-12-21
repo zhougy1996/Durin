@@ -18,7 +18,8 @@ namespace Durin
 	namespace
 	{
 		DMaterial* GDefaultMaterial = nullptr;
-		using FDefaultProxies = std::array<FMaterialRenderProxyRef, SupportedMaterialFeatureLevels.size()>;
+		// The root spans publication through the enqueue of the ordered clear.
+		using FDefaultProxies = std::array<FMaterialRenderProxy*, SupportedMaterialFeatureLevels.size()>;
 		FDefaultProxies GDefaultMaterialProxies_RenderThread;
 
 		auto CheckDefaultMaterialGameThread() -> void
@@ -28,10 +29,9 @@ namespace Durin
 
 		auto PublishDefaultMaterials(FDefaultProxies Proxies) -> void
 		{
-			if (IsRenderingThreadRunning())
-				EnqueueRenderCommand("PublishDefaultMaterials", [Proxies = std::move(Proxies)](FRHICommandListImmediate&) mutable {
-					GDefaultMaterialProxies_RenderThread = std::move(Proxies);
-				});
+			EnqueueRenderCommand("PublishDefaultMaterials", [Proxies](FRHICommandListImmediate&) {
+				GDefaultMaterialProxies_RenderThread = Proxies;
+			});
 		}
 
 	}
@@ -68,7 +68,7 @@ namespace Durin
 		}
 
 		(void)FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		FDefaultProxies Proxies;
+		FDefaultProxies Proxies{};
 		const auto Active = FSceneInterface::GetDefaultFeatureLevel();
 		for (const auto Level : SupportedMaterialFeatureLevels)
 		{
@@ -94,7 +94,7 @@ namespace Durin
 
 		AddToRoot(Material);
 		GDefaultMaterial = Material;
-		PublishDefaultMaterials(std::move(Proxies));
+		if (IsRenderingThreadRunning()) PublishDefaultMaterials(Proxies);
 		return true;
 	}
 
@@ -102,7 +102,8 @@ namespace Durin
 	{
 		CheckDefaultMaterialGameThread();
 		if (!GDefaultMaterial) return;
-		PublishDefaultMaterials({});
+		if (IsRenderingThreadRunning()) PublishDefaultMaterials({});
+		else GDefaultMaterialProxies_RenderThread = {};
 		RemoveFromRoot(std::exchange(GDefaultMaterial, nullptr));
 	}
 
@@ -115,6 +116,6 @@ namespace Durin
 	auto FMaterialRenderProxy::GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*
 	{
 		CheckRenderingThread();
-		return IsSupportedMaterialFeatureLevel(Level) ? GDefaultMaterialProxies_RenderThread[size_t(Level)].GetReference() : nullptr;
+		return IsSupportedMaterialFeatureLevel(Level) ? GDefaultMaterialProxies_RenderThread[size_t(Level)] : nullptr;
 	}
 }

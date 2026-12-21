@@ -488,7 +488,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	auto Translate = [](double X, double Y) {
 		return Durin::Math::TranslationMatrix(Durin::FVector3{X, Y, 0.0});
 	};
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(1), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Material}), Translate(-1.0, -1.0));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(1), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), Translate(-1.0, -1.0));
 	Durin::FSplineMeshRenderDynamicData SplineData{
 		.Params = {},
 		.LocalBounds = Durin::FBox({0.0, 0.0, 0.0}, {1.0, 1.0, 0.0})
@@ -498,7 +498,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	SplineData.Params.EndTangent = {1.0, 0.0, 0.0};
 	SplineData.Params.SourceForwardMin = 0.0;
 	SplineData.Params.SourceForwardMax = 1.0;
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(2), std::make_unique<Durin::FSplineMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Material}, SplineData), Translate(0.0, -1.0));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(2), std::make_unique<Durin::FSplineMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}, SplineData), Translate(0.0, -1.0));
 	Durin::FDirectionalLightSceneData Directional;
 	Directional.Direction = {0.35, 0.2, -1.0};
 	Directional.Color = {1.0f, 1.0f, 1.0f};
@@ -557,7 +557,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 		Durin::FPrimitiveComponentId(200),
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
 			SpecularAAQuad.get(),
-			std::vector<Durin::FMaterialRenderProxyRef>{SpecularAAMaterial}),
+			std::vector<Durin::FMaterialRenderProxy*>{SpecularAAMaterial}),
 		Durin::FMatrix(1.0));
 	Durin::FDirectionalLightSceneData SpecularAADirectional;
 	SpecularAADirectional.Direction = {0.25, 0.0, -1.0};
@@ -1205,7 +1205,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	);
 	RaisedTransform = Durin::Math::Scale(
 		RaisedTransform, Durin::FVector3{0.5, 0.5, 1.0});
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(7), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Material}), RaisedTransform);
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(7), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), RaisedTransform);
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer RaisedContactVisibility;
 	Durin::FByteBuffer RaisedContactFilteredVisibility;
@@ -1252,8 +1252,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	auto TranslucentMaterial =
 		TranslucentMaterialObject->GetRenderProxy();
 	Durin::FlushRenderingCommands();
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(5), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxyRef>{UnlitMaterial}), Translate(-0.55, -0.45));
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(6), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxyRef>{TranslucentMaterial}), Translate(-0.35, -0.25));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(5), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxy*>{UnlitMaterial}), Translate(-0.55, -0.45));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(6), std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxy*>{TranslucentMaterial}), Translate(-0.35, -0.25));
 	Durin::FlushRenderingCommands();
 
 	std::vector<Durin::FGPUTimingQueryRHIRef> ProductionGBufferQueries;
@@ -2061,7 +2061,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(GPUCullingScene,
 			Durin::FPrimitiveComponentId(3'000 + Index),
 			std::make_unique<Durin::FStaticMeshSceneProxy>(StaticQuad.get(),
-				std::vector<Durin::FMaterialRenderProxyRef>{Material}),
+				std::vector<Durin::FMaterialRenderProxy*>{Material}),
 			Translate(bVisible ? -0.5 : 4.0, -0.5));
 	}
 	Durin::FlushRenderingCommands();
@@ -2184,7 +2184,7 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 			* Math::ScaleMatrix(FVector3{2.0 * Size / TimingWidth, 2.0 * Size / TimingHeight, 1.0});
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
 			std::make_unique<FStaticMeshSceneProxy>(Quad.get(),
-				std::vector<FMaterialRenderProxyRef>{Material.GetRenderProxy()}), Transform);
+				std::vector<FMaterialRenderProxy*>{Material.GetRenderProxy()}), Transform);
 	};
 	AddQuad(1, *Emissive, -28.0, -2.0, 3.0);
 	AddQuad(2, *Emissive, 20.0, -2.0, 6.0);

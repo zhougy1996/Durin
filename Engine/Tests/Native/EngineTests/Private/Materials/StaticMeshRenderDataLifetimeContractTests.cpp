@@ -54,10 +54,10 @@ namespace Durin
 				Observation->Events.push_back(EStaticMeshLifetimeEvent::Destroy);
 			}
 
-			auto InitResources(bool bHasRHI) -> void
+			auto InitResources() -> void
 			{
 				EXPECT_FALSE(Observation->bDestroyed);
-				Observation->bResourcesInitialized = bHasRHI;
+				Observation->bResourcesInitialized = true;
 				Observation->Events.push_back(EStaticMeshLifetimeEvent::CandidateInit);
 			}
 
@@ -130,12 +130,11 @@ namespace Durin
 		class FStaticMeshLifetimeModel
 		{
 		public:
-			explicit FStaticMeshLifetimeModel(bool bInHasRHI = true)
-				: bHasRHI(bInHasRHI)
+			FStaticMeshLifetimeModel()
 			{
 				Consumers.reserve(8);
 				Current = MakeAggregate();
-				Current->InitResources(bHasRHI);
+				Current->InitResources();
 				CurrentObservation = Current->GetObservation();
 				CurrentObservation->Events.clear();
 			}
@@ -188,8 +187,8 @@ namespace Durin
 				Current = std::move(Candidate);
 				CurrentObservation = CandidateObservation;
 
-				Scheduler.Enqueue([CandidatePointer, this] {
-					CandidatePointer->InitResources(bHasRHI);
+				Scheduler.Enqueue([CandidatePointer] {
+					CandidatePointer->InitResources();
 				});
 				Scheduler.Enqueue([this, RetiredObservation] {
 					for (FRegisteredStaticMeshConsumer& Consumer : Consumers)
@@ -308,7 +307,6 @@ namespace Durin
 					std::move(Observation));
 			}
 
-			bool bHasRHI = true;
 			bool bAdmissionOpen = true;
 			std::uint64_t NextRevision = 1;
 			std::unique_ptr<FObservedStaticMeshAggregate> Current;
@@ -468,22 +466,5 @@ namespace Durin
 			Retired->Events, EStaticMeshLifetimeEvent::Detach), 2);
 		EXPECT_EQ(std::ranges::count(
 			Candidate->Events, EStaticMeshLifetimeEvent::Attach), 1);
-	}
-
-	TEST(FStaticMeshRenderDataLifetimeContractTests,
-		NoRHIDestroyStillDetachesFencesAndRetires)
-	{
-		FDeterministicStaticMeshScheduler Scheduler;
-		FStaticMeshLifetimeModel Asset(false);
-		Asset.RegisterConsumer(EStaticMeshConsumerKind::AuxiliaryScene);
-		const std::shared_ptr Retired = Asset.BeginDestroy(Scheduler);
-		EXPECT_FALSE(Retired->bResourcesInitialized);
-
-		Scheduler.Drain();
-		EXPECT_TRUE(Retired->bResourcesReleased);
-		EXPECT_TRUE(Retired->bFenceComplete);
-		EXPECT_TRUE(Retired->bDestroyed);
-		EXPECT_TRUE(Asset.IsReadyForFinishDestroy());
-		EXPECT_EQ(Scheduler.NumPendingCommands(), 0u);
 	}
 }

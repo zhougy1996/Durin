@@ -81,9 +81,9 @@ namespace Durin
 				.MaterialSlotIndex = 0, .LocalBounds = FBox({0, -40, -40}, {0, 40, 40})});
 			LOD.LocalBounds = LOD.Sections[0].LocalBounds;
 			Geometry->LODVertexFactories.resize(1); Geometry->RecalculateBounds();
-			auto Material = MakeRefCount<FMaterialRenderProxy>();
-			auto MaskedMaterial = MakeRefCount<FMaterialRenderProxy>();
-			auto InstanceMaterial = MakeRefCount<FMaterialRenderProxy>();
+			auto Material = FMaterialRenderProxy::Create();
+			auto MaskedMaterial = FMaterialRenderProxy::Create();
+			auto InstanceMaterial = FMaterialRenderProxy::Create();
 			EnqueueRenderCommand("InstallCookedSceneResources", [&](FRHICommandListImmediate& Commands) {
 				ASSERT_TRUE(Geometry->InitResources(Commands));
 				Durin::Testing::InstallTestShaderMap_RenderThread(*Material, Program, Properties);
@@ -92,7 +92,7 @@ namespace Durin
 			});
 			FlushRenderingCommands();
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*static_cast<FScene*>(Scene.get()), FPrimitiveComponentId(40001),
-				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{Material}), Math::TranslationMatrix(FVector3{100, 0, 2510})));
+				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Material.get()}), Math::TranslationMatrix(FVector3{100, 0, 2510})));
 			FlushRenderingCommands();
 			FSplineMeshRenderDynamicData Spline;
 			Spline.LocalBounds = LOD.LocalBounds;
@@ -101,13 +101,13 @@ namespace Durin
 			Spline.Params.StartPosition = {0, -40, 0}; Spline.Params.EndPosition = {0, 40, 0};
 			Spline.Params.StartTangent = Spline.Params.EndTangent = {0, 80, 0};
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*static_cast<FScene*>(Scene.get()), FPrimitiveComponentId(40002),
-				std::make_unique<FSplineMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{MaskedMaterial}, Spline),
+				std::make_unique<FSplineMeshSceneProxy>(Geometry.get(), std::vector{MaskedMaterial.get()}, Spline),
 				Math::TranslationMatrix(FVector3{100, 45, 2510})));
 			std::vector<FStaticMeshRenderInstance> Instances;
 			Instances.push_back({.Id = 1});
 			Instances.push_back({.Id = 2, .LocalToPrimitive = Math::TranslationMatrix(FVector3{0, 20, 0})});
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*static_cast<FScene*>(Scene.get()), FPrimitiveComponentId(40003),
-				std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{InstanceMaterial}, FStaticMeshRenderInstances::TryCreate(Instances).value()),
+				std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{InstanceMaterial.get()}, FStaticMeshRenderInstances::TryCreate(Instances).value()),
 				Math::TranslationMatrix(FVector3{100, -45, 2510})));
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryAddLightProxy(*static_cast<FScene*>(Scene.get()),
 				std::make_unique<FDirectionalLightSceneProxy>(FLightComponentId(40004), FDirectionalLightSceneData{.Intensity = 1, .AmbientIntensity = 0.2f})));

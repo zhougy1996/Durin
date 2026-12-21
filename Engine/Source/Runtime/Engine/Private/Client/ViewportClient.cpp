@@ -1,5 +1,4 @@
 #include "Client/ViewportClient.h"
-#include "PostProcessSettings.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Client/SceneViewport.h"
 #include "IRendererModule.h"
@@ -31,9 +30,9 @@ namespace Durin
 	{
 		auto& Current = ViewSettings.PostProcess.Materials;
 		for (const auto& Node : Nodes)
-			if (Node.Material) Node.Material->ActiveBindings.fetch_add(1, std::memory_order_relaxed);
+			if (auto* Proxy = Node.GetProxy_GameThread()) Proxy->ActiveBindings.fetch_add(1, std::memory_order_relaxed);
 		for (const auto& Node : Current)
-			if (Node.Material) Node.Material->ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
+			if (auto* Proxy = Node.GetProxy_GameThread()) Proxy->ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
 		Current = std::move(Nodes);
 	}
 
@@ -41,7 +40,8 @@ namespace Durin
 	{
 		if (&InSettings == &ViewSettings) return;
 		const auto& Nodes = InSettings.PostProcess.Materials;
-		if (!std::ranges::equal(Nodes, ViewSettings.PostProcess.Materials, {}, &FPostProcessMaterialNode::Material, &FPostProcessMaterialNode::Material))
+		const auto Resolve = &FPostProcessMaterialNode::GetProxy_GameThread;
+		if (!std::ranges::equal(Nodes, ViewSettings.PostProcess.Materials, {}, Resolve, Resolve))
 		{
 			SetViewMaterials(Nodes);
 			PostProcessMaterial.Reset();
@@ -51,18 +51,19 @@ namespace Durin
 
 	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material) -> void
 	{
-		SetPostProcessMaterial(Material, {});
+		if (Material)
+		{
+			Material->CacheResourceShadersForRendering();
+			SetViewMaterials({FPostProcessMaterialNode(*Material)});
+		}
+		else SetViewMaterials({});
+		PostProcessMaterial = Material;
 	}
 
-	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material, FMaterialRenderProxyRef Proxy) -> void
+	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> void
 	{
-		if (!Material)
-		{
-			SetViewMaterials({});
-			PostProcessMaterial.Reset();
-			return;
-		}
-		SetViewMaterials({MakePostProcessMaterialNode(*Material, std::move(Proxy))});
+		if (!Material) return SetPostProcessMaterial(nullptr);
+		SetViewMaterials({FPostProcessMaterialNode(*Material, Level, Quality)});
 		PostProcessMaterial = Material;
 	}
 

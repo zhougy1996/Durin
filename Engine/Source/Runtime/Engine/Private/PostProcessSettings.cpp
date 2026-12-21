@@ -4,17 +4,42 @@
 
 namespace Durin
 {
-	auto MakePostProcessMaterialNode(DMaterialInterface& Material, FMaterialRenderProxyRef Proxy) -> FPostProcessMaterialNode
+	FPostProcessMaterialNode::FPostProcessMaterialNode(DMaterialInterface& Material)
+		: FPostProcessMaterialNode(Material, Material.GetRenderProxy()) {}
+
+	FPostProcessMaterialNode::FPostProcessMaterialNode(DMaterialInterface& Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
+		: FPostProcessMaterialNode(Material, Material.GetRenderProxy(Level, Quality)) {}
+
+	FPostProcessMaterialNode::FPostProcessMaterialNode(DMaterialInterface& Material, FMaterialRenderProxy* Proxy)
+		: Owner(&Material)
 	{
-		if (!Proxy)
-		{
-			Material.CacheResourceShadersForRendering();
-			Proxy = Material.GetRenderProxy();
-		}
-		auto* Pointer = Proxy.GetReference();
-		if (!Pointer) return {};
-		// Copies of view settings share one intrusive proxy reference.
-		return {std::shared_ptr<FMaterialRenderProxy>(std::make_shared<FMaterialRenderProxyRef>(std::move(Proxy)), Pointer)};
+		if (!Proxy) return;
+		// Named overwrite preserves the object key and can reuse the proxy address.
+		static uint64 NextBindingId = 1;
+		for (auto& [Pinned, Entry] : Material.RenderProxies)
+			if (Entry.Proxy.get() == Proxy)
+			{
+				if (!Entry.ViewBindingId) Entry.ViewBindingId = NextBindingId++;
+				BindingId = Entry.ViewBindingId;
+				return;
+			}
+	}
+
+	auto FPostProcessMaterialNode::GetProxy_GameThread() const -> FMaterialRenderProxy*
+	{
+		const auto* Material = Cast<DMaterialInterface>(Owner.Get());
+		if (!Material || !BindingId) return nullptr;
+		for (const auto& [Pinned, Entry] : Material->RenderProxies)
+			if (Entry.ViewBindingId == BindingId) return Entry.Proxy.get();
+		return nullptr;
+	}
+
+	void FSceneView::ResolvePostProcessMaterials_GameThread()
+	{
+		PostProcessMaterials.clear();
+		for (const auto& Node : Settings.PostProcess.Materials)
+			if (auto* Proxy = Node.GetProxy_GameThread())
+				PostProcessMaterials.push_back({Proxy, Node.Location, Node.Priority});
 	}
 
 	auto FPostProcessSettings::AddBlendable(DMaterialInterface* Object, float Weight) -> void
@@ -45,8 +70,9 @@ namespace Durin
 			if (!Object || !(Entry.Weight > 0.f) || !std::isfinite(Entry.Weight)) continue;
 			const auto* Base = Object->GetMaterial();
 			if (!Base || Base->GetDomain() != EMaterialDomain::PostProcess) continue;
-			auto Node = MakePostProcessMaterialNode(*Object, {});
-			if (Node.Material) Settings.PostProcess.Materials.push_back(std::move(Node));
+			Object->CacheResourceShadersForRendering();
+			FPostProcessMaterialNode Node(*Object);
+			if (Node.GetProxy_GameThread()) Settings.PostProcess.Materials.push_back(Node);
 		}
 	}
 }

@@ -216,6 +216,13 @@ the object being traversed once. After traversal and before sweep,
 can correct derived state. The span is valid only during the callback.
 Protected references that retain garbage do not trigger this event.
 
+`OnObjectsPendingDestruction()` broadcasts a borrowed span once after
+the collector marks all sweep candidates as garbage and before the first
+`BeginDestroy()`. Compatible named reconstruction broadcasts the old object
+alone before beginning destruction, without a reachability pass. Consumers
+may detach external bindings. They must not retain the span, change
+reachability or rely on the order of the objects within the batch.
+
 The base `DObject::AddReferencedObjects(...)` implementation executes the object's precompiled GC reference schema through `ForEachObjectReference(...)`. A derived type may override it, call the base implementation, and pass additional native object references to `FReferenceCollector`.
 
 `ConstructDClass(...)` and `ConstructDStruct(...)` assemble immutable typed reference schemas after attaching all generated properties. Schemas contain only strong-reference operations: wrapped object pointers, reference-bearing arrays and maps, and nested structs whose own schemas contain references. Raw reflected `DObject*` properties and all non-reference properties emit no operation. Struct schemas are relative to a struct value and are reused from object fields and container elements; class schemas reuse the superclass operations before appending directly declared properties. If generated registration exposed provisional superclass metadata before its properties were finalized, superclass finalization rebuilds already assembled descendant schemas so the flattened inherited operations remain complete.

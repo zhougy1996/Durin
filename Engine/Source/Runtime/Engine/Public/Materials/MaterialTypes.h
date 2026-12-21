@@ -7,7 +7,6 @@
 #include "DObject/ObjectPtr.h"
 #include "Misc/EnumClassFlags.h"
 #include "Misc/Guid.h"
-#include "Templates/RefCounting.h"
 #include "EngineAPI.h"
 #include "Texture/TextureDefines.h"
 #include "RHITextureReference.h"
@@ -21,7 +20,11 @@ namespace Durin
 	class DTextureCube;
 
 	class FMaterialRenderProxy;
-	using FMaterialRenderProxyRef = TRefCountPtr<FMaterialRenderProxy>;
+	struct FMaterialRenderProxyDeleter
+	{
+		ENGINE_API void operator()(FMaterialRenderProxy* Proxy) const;
+	};
+	using FMaterialRenderProxyOwner = std::unique_ptr<FMaterialRenderProxy, FMaterialRenderProxyDeleter>;
 
 	struct FMaterialParameterCollectionLayout;
 	using FMaterialCollectionBindings = std::shared_ptr<const std::vector<FMaterialParameterCollectionLayout>>;

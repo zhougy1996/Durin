@@ -354,14 +354,15 @@ namespace Durin
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialCompileStatus;
 		ENGINE_API auto GetMaterialCompileDiagnostics(ERHIFeatureLevel FeatureLevel,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> std::span<const FMaterialProgramDiagnostic>;
+		// Both overloads borrow from this material. Do not carry the result across owner destruction.
 		ENGINE_API auto GetRenderProxy(ERHIFeatureLevel FeatureLevel,
-			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialRenderProxyRef;
+			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialRenderProxy*;
 		ENGINE_API auto PrecachePSOs(IRendererModule& Renderer, ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
 			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequestIDs,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) -> std::expected<void, std::string>;
 		ENGINE_API auto GetRenderProxy() const
-			-> FMaterialRenderProxyRef;
+			-> FMaterialRenderProxy*;
 		// Refreshes native texture bindings after a referenced texture package was
 		// atomically replaced. Authored material state and dirty flags are unchanged.
 		ENGINE_API auto RefreshReloadedAssetBindings() -> void;
@@ -429,7 +430,7 @@ namespace Durin
 		DPROPERTY(EditorOnly)
 		TObjectPtr<DAssetImportData> AssetImportData;
 #endif
-		auto AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const -> FMaterialRenderProxyRef;
+		auto AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const -> FMaterialRenderProxy*;
 		auto GetActiveRenderConfigurations() const -> std::vector<FMaterialCompilationConfiguration>;
 		auto FindMaterialResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
 
@@ -438,9 +439,11 @@ namespace Durin
 		mutable uint64 ParameterReachabilityProgramRevision = 0;
 		mutable std::vector<FMaterialFunctionOwnerStamp> ParameterReachabilityFunctionOwners;
 		mutable std::weak_ptr<const FMaterialShaderMap> ParameterReachabilityProgram;
+		friend struct FPostProcessMaterialNode;
 		struct FRenderProxyEntry
 		{
-			FMaterialRenderProxyRef Proxy;
+			FMaterialRenderProxyOwner Proxy;
+			uint64 ViewBindingId = 0;
 			std::optional<FMaterialCompilationConfiguration> Published;
 		};
 		void InitializeProxy(FRenderProxyEntry& Entry, const FMaterialCompilationConfiguration& Key) const;

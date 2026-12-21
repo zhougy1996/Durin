@@ -41,7 +41,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 
 	auto RenderData = MakeRenderData();
-	const std::vector<Durin::FMaterialRenderProxyRef> Materials{
+	const std::vector<Durin::FMaterialRenderProxy*> Materials{
 		MakeMaterial(Durin::EMaterialBlendMode::Opaque),
 		MakeMaterial(Durin::EMaterialBlendMode::Masked),
 		MakeMaterial(Durin::EMaterialBlendMode::Translucent),

@@ -84,19 +84,19 @@ TEST(FStaticMeshPreparationTests, MaterialGroupsRespectIdentityAndRevisions)
 		{Scalar, FMaterialParameterValue::MakeScalar(1.0f)},
 		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::White)}}));
 	const FMaterialUniformSortKey FirstSortKey{First};
-	const auto FirstProxy = MakeRefCount<FMaterialRenderProxy>();
-	const auto OtherProxy = MakeRefCount<FMaterialRenderProxy>();
-	const auto FirstIndex = Groups.ResolveMaterial(FirstProxy.GetReference());
+	const auto FirstProxy = FMaterialRenderProxy::Create();
+	const auto OtherProxy = FMaterialRenderProxy::Create();
+	const auto FirstIndex = Groups.ResolveMaterial(FirstProxy.get());
 	ASSERT_TRUE(FirstIndex);
-	const auto Copy = FirstProxy;
-	EXPECT_EQ(Groups.ResolveMaterial(Copy.GetReference()), FirstIndex);
+	const auto* Copy = FirstProxy.get();
+	EXPECT_EQ(Groups.ResolveMaterial(Copy), FirstIndex);
 	FMaterialRenderRepresentation Other;
 	ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Other, {
 		{Scalar, FMaterialParameterValue::MakeScalar(1.0f)},
 		{Texture, FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)}}));
 	const FMaterialUniformSortKey EqualUniformKey{Other};
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);
-	const auto OtherIndex = Groups.ResolveMaterial(OtherProxy.GetReference());
+	const auto OtherIndex = Groups.ResolveMaterial(OtherProxy.get());
 	ASSERT_TRUE(OtherIndex);
 	EXPECT_NE(OtherIndex, FirstIndex);
 	ASSERT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Other, {
@@ -105,7 +105,7 @@ TEST(FStaticMeshPreparationTests, MaterialGroupsRespectIdentityAndRevisions)
 	const FMaterialUniformSortKey ChangedSortKey{Other};
 	EXPECT_NE(FirstSortKey, ChangedSortKey);
 	EXPECT_EQ(FirstSortKey, EqualUniformKey);
-	const auto ChangedIndex = Groups.ResolveMaterial(OtherProxy.GetReference());
+	const auto ChangedIndex = Groups.ResolveMaterial(OtherProxy.get());
 	ASSERT_TRUE(ChangedIndex);
 	EXPECT_EQ(ChangedIndex, OtherIndex);
 	EXPECT_NE(ChangedIndex, FirstIndex);

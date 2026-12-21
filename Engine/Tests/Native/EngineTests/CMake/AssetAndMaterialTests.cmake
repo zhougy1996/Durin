@@ -416,6 +416,37 @@ durin_add_native_test(AssetEditorFamilyTests
 	EDITOR_ONLY
 )
 
+set(_material_interaction_includes
+	${CMAKE_CURRENT_SOURCE_DIR}/Private
+	${_durin_level_editor_private}
+	${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
+	${_durin_material_editor_private}
+	${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
+	${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
+	${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+)
+
+set(_material_interaction_libraries
+	NativeShaderTestDependencies
+	Core
+	CoreDObject
+	Engine
+	ApplicationCore
+	RenderCore
+	Renderer
+	AssetTools
+	AssetForgeBuiltins
+	MonaCore
+	Mona
+	MonaImGui
+	DurinEd
+	MaterialEditor
+	StaticMeshEditor
+	TextureEditor
+	MeshBuilder
+)
+
 durin_add_native_test(MaterialEditorInteractionTests
 	RUNTIME_ONLY_TARGETS TextureCompressor
 	DOMAINS material material-editing material-editor-interaction
@@ -427,43 +458,16 @@ durin_add_native_test(MaterialEditorInteractionTests
 		Private/Materials/MaterialPropertyEditingTests.cpp
 		Private/Materials/MaterialGraphInteractionTests.cpp
 		Private/Materials/MaterialFunctionInteractionTests.cpp
-		Private/Materials/MaterialPreviewTests.cpp
 		Private/MaterialParameterPanelModelTests.cpp
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Graph/MaterialGraphCanvas.cpp
 		${_durin_material_editor_private}/Graph/MaterialGraphTexturePreviews.cpp
 		${_durin_material_editor_private}/Graph/MaterialGraphInputDetails.cpp
 		${_durin_material_editor_private}/Graph/MaterialGraphCreationMenu.cpp
-		${_durin_material_editor_private}/Widgets/MaterialPreview.cpp
 		${_durin_material_editor_private}/Widgets/MaterialParameterPanelModel.cpp
 		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-	LIBRARIES
-		NativeShaderTestDependencies
-		Core
-		CoreDObject
-		Engine
-		ApplicationCore
-		RenderCore
-		Renderer
-		AssetTools
-		AssetForgeBuiltins
-		MonaCore
-		Mona
-		MonaImGui
-		DurinEd
-		MaterialEditor
-		StaticMeshEditor
-		TextureEditor
-		MeshBuilder
+	INCLUDE_DIRECTORIES ${_material_interaction_includes}
+	LIBRARIES ${_material_interaction_libraries}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
 	EDITOR_ONLY
@@ -525,7 +529,6 @@ durin_add_native_test(MaterialRuntimeTests
 	SOURCES
 		Private/MaterialRuntimeTests/TestEnvironment.cpp
 		Private/Materials/MaterialDependencyTests.cpp
-		Private/Materials/MaterialRenderProxyTests.cpp
 		Private/Materials/MaterialInstanceTests.cpp
 		Private/Materials/MeshComponentMaterialTests.cpp
 		Private/Materials/MaterialRenderingTests.cpp
@@ -533,34 +536,33 @@ durin_add_native_test(MaterialRuntimeTests
 		Private/Materials/MaterialProgramPublicationTests.cpp
 		Private/Materials/MaterialParameterCollectionTests.cpp
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-	LIBRARIES
-		NativeShaderTestDependencies
-		Core
-		CoreDObject
-		Engine
-		ApplicationCore
-		RenderCore
-		Renderer
-		AssetTools
-		AssetForgeBuiltins
-		MonaCore
-		Mona
-		MonaImGui
-		DurinEd
-		MaterialEditor
-		StaticMeshEditor
-		TextureEditor
-		MeshBuilder
+	INCLUDE_DIRECTORIES ${_material_interaction_includes}
+	LIBRARIES ${_material_interaction_libraries}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
+	EDITOR_ONLY
+)
+
+durin_add_native_test(MaterialSceneVulkanTests
+	${_durin_vulkan_test_options}
+	DOMAINS material material-runtime material-editor-interaction
+	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build vulkan-rhi
+	PRIVATE_SOURCE_OWNER MaterialEditor
+	BACKENDS vulkan
+	TIMEOUT 600
+	SOURCES
+		Private/Materials/MaterialSceneVulkanEnvironment.cpp
+		Private/Materials/MaterialSceneVulkanTests.cpp
+		Private/Materials/MaterialRenderProxyTests.cpp
+		Private/Materials/MaterialPreviewTests.cpp
+	PRIVATE_SOURCES
+		${_durin_material_editor_private}/Widgets/MaterialPreview.cpp
+		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp
+	RUNTIME_ONLY_TARGETS TextureCompressor VulkanRHI
+	INCLUDE_DIRECTORIES ${_material_interaction_includes}
+	LIBRARIES ${_material_interaction_libraries}
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
+	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	EDITOR_ONLY
 )
 
@@ -782,6 +784,34 @@ durin_add_native_test(MaterialQualificationTests
 	EDITOR_ONLY
 )
 
+set(_static_mesh_test_libraries
+	NativeShaderTestDependencies
+	Core
+	CoreDObject
+	Engine
+	AssetTools
+	MeshBuilder
+	TextureCompressor
+	AssetForgeBuiltins
+	RenderCore
+	Renderer
+	DurinEd
+	StaticMeshEditor
+)
+set(_static_mesh_test_includes
+	"${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private"
+	${CMAKE_CURRENT_SOURCE_DIR}/Private
+	${_durin_level_editor_private}
+	${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
+	${_durin_material_editor_private}
+	${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
+	${_durin_static_mesh_editor_private}
+	${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
+	${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	${CMAKE_SOURCE_DIR}/Engine/Source
+	${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+)
+
 durin_add_native_test(StaticMeshTests
 	DOMAINS static-mesh
 	MODULES asset-tools engine static-mesh-build level-editor static-mesh-editor
@@ -789,39 +819,39 @@ durin_add_native_test(StaticMeshTests
 	SOURCES
 		Private/Materials/StaticMeshImportTests.cpp
 		Private/Materials/StaticMeshRenderDataLifetimeContractTests.cpp
-		Private/Materials/StaticMeshUpdateTests.cpp
 		Private/StaticMeshTests/TestEnvironment.cpp
 		Private/StaticMeshDerivedDataContractTests.cpp
 		Private/StaticMeshDerivedDataCacheTests.cpp
 		Private/StaticMeshPayloadCodecTests.cpp
 		Private/StaticMeshCollisionRoutineTests.cpp
 		Private/StaticMeshEditorTests.cpp
-	LIBRARIES
-		NativeShaderTestDependencies
-		Core
-		CoreDObject
-		Engine
-		AssetTools
-		MeshBuilder
-		TextureCompressor
-		AssetForgeBuiltins
-		RenderCore
-		Renderer
-		DurinEd
-		StaticMeshEditor
-	INCLUDE_DIRECTORIES "${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private"
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${_durin_static_mesh_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+	LIBRARIES ${_static_mesh_test_libraries}
+	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	EDITOR_ONLY
+)
+
+durin_add_native_test(StaticMeshSceneVulkanTests
+	${_durin_vulkan_test_options}
+	DOMAINS static-mesh material material-binding
+	MODULES asset-tools engine renderer static-mesh-build level-editor static-mesh-editor vulkan-rhi
+	PRIVATE_SOURCE_OWNER LevelEditor
+	BACKENDS vulkan
+	TIMEOUT 600
+	SOURCES
+		Private/Materials/StaticMeshUpdateTests.cpp
+		Private/StaticMesh/StaticMeshResourceVulkanTests.cpp
+		Private/Materials/StaticMeshMaterialVulkanTests.cpp
+	PRIVATE_SOURCES
+		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
+		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
+		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
+	LIBRARIES ${_static_mesh_test_libraries} ApplicationCore VulkanRHI Vulkan::Vulkan
+	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
+	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
+	EDITOR_ONLY
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
 durin_add_native_test(StaticMeshMaterialTests
@@ -836,27 +866,8 @@ durin_add_native_test(StaticMeshMaterialTests
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES
-		NativeShaderTestDependencies
-		Core
-		CoreDObject
-		Engine
-		AssetTools
-		MeshBuilder
-		TextureCompressor
-		AssetForgeBuiltins
-		RenderCore
-		Renderer
-		DurinEd
-		StaticMeshEditor
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+	LIBRARIES ${_static_mesh_test_libraries}
+	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 	EDITOR_ONLY

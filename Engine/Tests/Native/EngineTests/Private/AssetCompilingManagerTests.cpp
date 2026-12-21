@@ -9,6 +9,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialInstance.h"
+#include "SceneView.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
@@ -244,9 +245,10 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	ASSERT_TRUE(Retired);
 	// With rendering stopped, overwrite still closes both acquisition paths before compiler callbacks.
 	auto* Original = NewObject<DMaterial>(FirstMaterial, "RetiringMaterial");
-	const auto Previous = Original->GetRenderProxy();
-	ASSERT_TRUE(Previous);
-	RetiredState->OnCancel = [Original] {
+	const FPostProcessMaterialNode Snapshot(*Original);
+	ASSERT_TRUE(Snapshot.GetProxy_GameThread());
+	RetiredState->OnCancel = [Original, Snapshot] {
+		EXPECT_FALSE(Snapshot.GetProxy_GameThread());
 		EXPECT_FALSE(Original->GetRenderProxy());
 		EXPECT_FALSE(Original->GetRenderProxy(ERHIFeatureLevel::SM5, EMaterialQualityLevel::Low));
 	};
@@ -254,7 +256,9 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	ASSERT_EQ(Replacement, Original);
 	EXPECT_TRUE(RetiredState->bCanceled);
 	EXPECT_TRUE(Replacement->GetRenderProxy());
-	EXPECT_NE(Replacement->GetRenderProxy(), Previous);
+	const FPostProcessMaterialNode Rebuilt(*Replacement);
+	ASSERT_EQ(Rebuilt.GetProxy_GameThread(), Replacement->GetRenderProxy());
+	EXPECT_FALSE(Snapshot.GetProxy_GameThread());
 	Aggregate.ProcessAsyncTasks();
 	EXPECT_EQ(RetiredState->ConsumedCompletionCount, 0u);
 	EXPECT_GT(RetiredState->ProcessCount, 0u);

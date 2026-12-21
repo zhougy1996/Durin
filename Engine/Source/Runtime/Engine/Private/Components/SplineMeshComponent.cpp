@@ -371,7 +371,7 @@ namespace Durin
 	}
 
 	auto DSplineMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-		std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
+		std::vector<FMaterialRenderProxy*> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		// A material or PSO refresh can restore the applied deformation during a deferred edit.
 		// A changed mesh source must first publish a matching snapshot.

@@ -799,7 +799,7 @@ TEST_F(FMaterialAsyncCompileTests, UnchangedReloadKeepsInstalledMapsCurrentForDe
 	ASSERT_TRUE(Second->GetGameThreadShaderMap());
 	EXPECT_EQ(Second->GetGameThreadShaderMap(), Initial);
 	FViewportClient Preview;
-	Preview.SetPostProcessMaterial(First, First->GetRenderProxy());
+	Preview.SetPostProcessMaterial(First);
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	EXPECT_TRUE(Second->GetMaterialCompileStatus().IsCurrent());
@@ -1350,7 +1350,7 @@ TEST_F(FMaterialAsyncCompileTests, EditingPreparesOnlyBoundPreviewConfigurations
 	const auto Proxy = Material->GetRenderProxy(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 	ASSERT_TRUE(Proxy);
 	FViewportClient Preview;
-	Preview.SetPostProcessMaterial(Material, Proxy);
+	Preview.SetPostProcessMaterial(Material, ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 	FViewportClient OtherPreview = Preview;
 	Preview.SetPostProcessMaterial(nullptr);
 	const auto Original = Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
@@ -1360,10 +1360,10 @@ TEST_F(FMaterialAsyncCompileTests, EditingPreparesOnlyBoundPreviewConfigurations
 	EXPECT_NE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High), Original);
 	EXPECT_TRUE(Material->GetMaterialCompileStatus(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High).IsCurrent());
 
-	// A retained view and a counted proxy keep the old draw alive without demanding another compile.
+	// A copied setting remembers the pinned selection without demanding another compile.
 	const auto Snapshot = OtherPreview.GetViewSettings();
 	OtherPreview = Preview;
-	ASSERT_EQ(Snapshot.PostProcess.Materials.front().Material.get(), Proxy.GetReference());
+	ASSERT_EQ(Snapshot.PostProcess.Materials.front().GetProxy_GameThread(), Proxy);
 	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.0625f));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());

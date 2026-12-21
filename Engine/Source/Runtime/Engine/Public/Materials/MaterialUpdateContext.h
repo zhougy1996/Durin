@@ -39,7 +39,8 @@ namespace Durin
 		};
 		std::unordered_set<DMaterialInterface*> UpdatedMaterials;
 		using FResources = std::unordered_map<std::shared_ptr<FMaterial>, FPublication>;
-		using FProxy = std::tuple<FMaterialRenderProxyRef, std::shared_ptr<const FMaterial>, FMaterialInstanceParameterSet>;
+		// Submit precedes GC. The owner transfers its entries to a later retirement command.
+		using FProxy = std::tuple<FMaterialRenderProxy*, std::shared_ptr<const FMaterial>, FMaterialInstanceParameterSet>;
 		static void Apply_RenderThread(std::span<FProxy> Items, FResources& Updates);
 		FResources Resources;
 		std::vector<FProxy> Proxies;

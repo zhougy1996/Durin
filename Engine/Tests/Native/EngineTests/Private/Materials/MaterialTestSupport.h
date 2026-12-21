@@ -230,7 +230,7 @@ namespace
 			if (Snapshot.Proxy == nullptr) return;
 			Snapshot.RenderData = Snapshot.Proxy->GetRenderData();
 			for (const auto& Proxy : Snapshot.Proxy->GetUsedMaterials())
-				Snapshot.MaterialProxies.push_back(Proxy.GetReference());
+				Snapshot.MaterialProxies.push_back(Proxy);
 		});
 		WaitForRenderingThread();
 		return Snapshot;

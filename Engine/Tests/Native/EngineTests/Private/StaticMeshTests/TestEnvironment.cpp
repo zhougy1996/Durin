@@ -1,3 +1,3 @@
 #include "StaticMesh/StaticMeshTestEnvironment.h"
 
-static Durin::Testing::FStaticMeshTestEnvironments Environments;
+static Durin::Testing::FStaticMeshAssetTestEnvironments Environments;

@@ -123,7 +123,8 @@ namespace Durin::Tests
 	{
 	public:
 		FProceduralGeometry Geometry;
-		std::array<FMaterialRenderProxyRef, 2> Materials;
+		std::array<FMaterialRenderProxy*, 2> Materials{};
+		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
 		bool bReverse = false;
 		std::optional<EMeshCollectionPurpose> FailedPurpose;
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;

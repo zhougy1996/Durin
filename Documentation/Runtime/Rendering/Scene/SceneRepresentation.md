@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -14,6 +14,17 @@ game-thread object. The concrete `FScene` declaration and its proxy-mutation
 seam are Renderer-private.
 
 ## Ownership Model
+
+Creating a concrete `FScene` requires an active RHI. Keep the device alive
+until queued scene deletion has completed. Scene submission reads capabilities
+from that device. CPU asset processing and mock `FSceneInterface` endpoints
+can run without a device.
+
+The Vulkan fixture runs scene publication and lifetime cases in
+`RendererSceneVulkanTests`, `MaterialSceneVulkanTests`,
+`StaticMeshSceneVulkanTests` and `SkyBoxTests`. Preview suites finish asset
+compilation and collect standalone assets before releasing the device.
+GPUScene and viewport recording tests install their own RHI implementations.
 
 A [rendered World](../../World/WorldSubsystems.md) owns its scene handle.
 Cleanup clears the reverse link and calls `Release()` once on the game
@@ -62,6 +73,19 @@ participation changes. The owning World queues the component once until
 sending instance changes. Rebuilding an ISM consumes the current rows and
 cancels their queued patches. Destroying the render state, including during
 unregistration, cancels pending recreation.
+
+[Reference elimination](../../ObjectSystem/GarbageCollection.md) can clear
+a component override or a mesh default without calling a setter. The World
+listener marks attached components dirty, including users of a changed
+mesh. Compatible overwrite preserves the address, so it checks current
+component assignments before the old object begins destruction.
+
+Before the first asset release, Worlds detach already dirty proxies and
+leave their components queued for recreation. This covers a material
+change followed immediately by collection. Dying primitives detach without
+recreation regardless of sweep order. The normal publication boundary
+then rebuilds surviving components from current overrides and mesh defaults.
+This split keeps proxy creation outside GC and named reconstruction.
 
 Creation checks PSO readiness against the final slots. The owner tick leaves
 pending recreation to the World. A withheld proxy can still be created when

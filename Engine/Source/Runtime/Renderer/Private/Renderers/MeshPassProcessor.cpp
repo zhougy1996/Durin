@@ -133,7 +133,7 @@ namespace Durin::RendererPrivate
 		const auto& Description = *Draw.Command;
 		FKey Key;
 		Key.Mesh = {Primitive.StaticMeshes, Draw.StaticMeshIndex};
-		Key.Bindings = {reinterpret_cast<uint64>(Description.MaterialRenderProxy.GetReference()), reinterpret_cast<uint64>(MaterialUniform)};
+		Key.Bindings = {reinterpret_cast<uint64>(Description.MaterialRenderProxy), reinterpret_cast<uint64>(MaterialUniform)};
 		Key.Pipeline = Pipeline.GetDrawKey();
 		return Key;
 	}

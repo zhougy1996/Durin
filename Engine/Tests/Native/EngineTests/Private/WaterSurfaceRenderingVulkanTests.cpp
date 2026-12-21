@@ -166,7 +166,7 @@ TEST_F(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSel
 		const auto AnimatedProperties = AnimatedInput.StaticProperties, ReferenceProperties = ReferenceInput.StaticProperties;
 		ASSERT_TRUE(ValidateMaterialShaderMap(*Animated));
 		ASSERT_TRUE(ValidateMaterialShaderMap(*Reference));
-		auto AnimatedProxy = MakeRefCount<FMaterialRenderProxy>(), ReferenceProxy = MakeRefCount<FMaterialRenderProxy>();
+		auto AnimatedProxy = FMaterialRenderProxy::Create(), ReferenceProxy = FMaterialRenderProxy::Create();
 		Durin::Testing::QueueTestShaderMap(*AnimatedProxy, Animated, AnimatedProperties);
 		Durin::Testing::QueueTestShaderMap(*ReferenceProxy, Reference, ReferenceProperties);
 		constexpr std::array Times{0., .7};
@@ -187,7 +187,7 @@ TEST_F(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSel
 		FlushRenderingCommands();
 		FSceneTestOwner Water;
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Water, FPrimitiveComponentId(740),
-			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{AnimatedProxy}), FMatrix(1));
+			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{AnimatedProxy.get()}), FMatrix(1));
 		FDirectionalLightSceneData Light; Light.Intensity = 3.f;
 		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Water, FLightComponentId(740), Light), nullptr);
 		std::array<FByteBuffer, Times.size()> Pixels;
@@ -201,7 +201,7 @@ TEST_F(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSel
 		{
 			FSceneTestOwner CPU;
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*CPU, FPrimitiveComponentId(741),
-				std::make_unique<FStaticMeshSceneProxy>(CPUGrids[I].get(), std::vector{ReferenceProxy}), FMatrix(1));
+				std::make_unique<FStaticMeshSceneProxy>(CPUGrids[I].get(), std::vector{ReferenceProxy.get()}), FMatrix(1));
 			ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*CPU, FLightComponentId(741), Light), nullptr);
 			View.MaterialTimeSeconds = Times[I];
 			FByteBuffer Expected;
@@ -293,7 +293,7 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		}
 		const auto Compiled = Testing::CompileMaterial(Input);
 		EXPECT_TRUE(Compiled);
-		auto Proxy = MakeRefCount<FMaterialRenderProxy>();
+		auto Proxy = FMaterialRenderProxy::Create();
 		if (Compiled) Durin::Testing::QueueTestShaderMap(*Proxy, Compiled, Properties);
 		return Proxy;
 	};
@@ -311,7 +311,7 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 	AnimatedInput.IR.GetAttribute(P::MP_Opacity).Literal = {0};
 	const auto AnimatedProgram = Testing::CompileMaterial(AnimatedInput);
 	ASSERT_TRUE(AnimatedProgram);
-	auto Animated = MakeRefCount<FMaterialRenderProxy>();
+	auto Animated = FMaterialRenderProxy::Create();
 	Durin::Testing::QueueTestShaderMap(*Animated, AnimatedProgram, AnimatedInput.StaticProperties);
 	ASSERT_FALSE(HasFailure());
 	auto Grid = MakeWaterPathGrid();
@@ -345,11 +345,11 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		bool bSplit = false;
 	};
 	const auto Render = [&](FVariant Variant, FCapture& Out, bool bCaptureGraph = false,
-		const FMaterialRenderProxyRef& FrontWater = {}, FStaticMeshRenderData* FrontGrid = nullptr) {
+		FMaterialRenderProxy* FrontWater = {}, FStaticMeshRenderData* FrontGrid = nullptr) {
 		SCOPED_TRACE(std::format("overlay={} front={} back={} hole={} swap={} post={}", Variant.bOverlay,
 			Variant.bFront, Variant.bBack, Variant.bHole, Variant.bSwap, Variant.bPost));
 		FSceneTestOwner Scene;
-		const auto Add = [&](uint32 Id, double Z, const FMaterialRenderProxyRef& Proxy,
+		const auto Add = [&](uint32 Id, double Z, FMaterialRenderProxy* Proxy,
 			double ScaleX = 1.0, FStaticMeshRenderData* Mesh = nullptr) {
 			FMatrix Transform(1);
 			Transform[0][0] = ScaleX;
@@ -365,12 +365,12 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 			else Source = std::make_unique<FStaticMeshSceneProxy>(Data, std::vector{Proxy});
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id), std::move(Source), Transform);
 		};
-		Add(700, .8, Variant.bSky ? Sky : Bed);
-		if (Variant.bOverlay) Add(701, Variant.bMixedDepth ? .36 : Variant.bPost ? .25 : .5, Overlay);
+		Add(700, .8, Variant.bSky ? Sky.get() : Bed.get());
+		if (Variant.bOverlay) Add(701, Variant.bMixedDepth ? .36 : Variant.bPost ? .25 : .5, Overlay.get());
 		if (Variant.bFront)
-			Add(Variant.bSwap ? 703 : 702, .35, FrontWater ? FrontWater : (Variant.bHole ? Hole : Water), 1.0, FrontGrid);
-		if (Variant.bBack) Add(Variant.bSwap ? 702 : 703, .65, Water);
-		if (Variant.bPost) Add(704, Variant.bMixedDepth ? .33 : .15, Post, .18);
+			Add(Variant.bSwap ? 703 : 702, .35, FrontWater ? FrontWater : (Variant.bHole ? Hole.get() : Water.get()), 1.0, FrontGrid);
+		if (Variant.bBack) Add(Variant.bSwap ? 702 : 703, .65, Water.get());
+		if (Variant.bPost) Add(704, Variant.bMixedDepth ? .33 : .15, Post.get(), .18);
 		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = 86;
 		View.UnconstrainedViewRect.Height = 64;
@@ -547,13 +547,13 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		Render(Mixed, Flat);
 		auto Split = Mixed;
 		Split.bSplit = true;
-		Render(Split, GPUDisplaced, false, Animated);
+		Render(Split, GPUDisplaced, false, Animated.get());
 		ASSERT_FALSE(HasFailure());
 		FCapture Dynamic;
 		Split.bDynamicWater = true;
-		Render(Split, Dynamic, false, Animated);
+		Render(Split, Dynamic, false, Animated.get());
 		ASSERT_EQ(Dynamic.Pixels, GPUDisplaced.Pixels);
-		Render(Mixed, CPUDisplaced, false, Water, DisplacedGrid.get());
+		Render(Mixed, CPUDisplaced, false, Water.get(), DisplacedGrid.get());
 		ASSERT_FALSE(HasFailure());
 		ASSERT_EQ(GPUDisplaced.Pixels.size(), CPUDisplaced.Pixels.size());
 		uint32 Different = 0;
@@ -580,7 +580,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 	Input.IR.GetAttribute(P::MP_EmissiveColor).Literal = {1, 1, 1};
 	const auto BedProgram = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(BedProgram);
-	auto Bed = MakeRefCount<FMaterialRenderProxy>();
+	auto Bed = FMaterialRenderProxy::Create();
 	Durin::Testing::QueueTestShaderMap(*Bed, BedProgram, Input.StaticProperties);
 
 	Input.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
@@ -590,7 +590,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 	Input.IR.GetAttribute(P::MP_Roughness).Literal = {.1f};
 	Input.IR.GetAttribute(P::MP_Opacity).Literal = {};
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
-	auto Water = MakeRefCount<FMaterialRenderProxy>();
+	auto Water = FMaterialRenderProxy::Create();
 	const auto PublishWater = [&] {
 		const auto Program = Testing::CompileMaterial(Input);
 		ASSERT_TRUE(Program);
@@ -609,9 +609,10 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 	});
 	FlushRenderingCommands();
 	ASSERT_FALSE(HasFailure());
+	auto Foreground = FMaterialRenderProxy::Create();
 	FSceneTestOwner Scene;
 	const auto Add = [&](uint32 Id, double CenterX, double Height, double Width, double Length,
-		const FMaterialRenderProxyRef& Proxy, double CenterY = 0.0) {
+		FMaterialRenderProxy* Proxy, double CenterY = 0.0) {
 		FMatrix Transform(1.0);
 		Transform[0][0] = Width / 1.6;
 		Transform[1][1] = Length / 1.4;
@@ -619,11 +620,11 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
 			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{Proxy}), Transform);
 	};
-	Add(710, -1.0, -.25, 1.0, 6.0, Bed);
-	Add(711, 0.0, -1.0, 1.0, 6.0, Bed);
-	Add(712, 1.0, -2.0, 1.0, 6.0, Bed);
-	Add(713, 0.0, 0.0, 6.0, 6.0, Water);
-	Add(714, 0.0, -.1, 1.0, 1.0, Water);
+	Add(710, -1.0, -.25, 1.0, 6.0, Bed.get());
+	Add(711, 0.0, -1.0, 1.0, 6.0, Bed.get());
+	Add(712, 1.0, -2.0, 1.0, 6.0, Bed.get());
+	Add(713, 0.0, 0.0, 6.0, 6.0, Water.get());
+	Add(714, 0.0, -.1, 1.0, 1.0, Water.get());
 	FSceneViewInitOptions View;
 	View.UnconstrainedViewRect.Width = 320; View.UnconstrainedViewRect.Height = 240;
 	View.ViewLocation = {0, 0, 3};
@@ -703,7 +704,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 	CheckColor(HDR, 160, 195, FVector3f(.75f));
 	Input.IR.GetCustomOutput(SingleLayerWater::ColorScale).Literal = {1.0f, 1.0f, 1.0f};
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
-	Add(715, 0.0, -.00005, .12, 1.0, Bed);
+	Add(715, 0.0, -.00005, .12, 1.0, Bed.get());
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(HasFailure());
@@ -719,10 +720,9 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 	ForegroundInput.IR.GetAttribute(P::MP_EmissiveColor).Literal = {0, 1, 0};
 	const auto ForegroundProgram = Testing::CompileMaterial(ForegroundInput);
 	ASSERT_TRUE(ForegroundProgram);
-	auto Foreground = MakeRefCount<FMaterialRenderProxy>();
 	Durin::Testing::QueueTestShaderMap(*Foreground, ForegroundProgram, ForegroundInput.StaticProperties);
 	const double PostY = double(Offset) * (2.0 / 320.0) * 2.8 / std::sqrt(3.0);
-	Add(716, 0.0, .2, .16, .15, Foreground, PostY);
+	Add(716, 0.0, .2, .16, .15, Foreground.get(), PostY);
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(HasFailure());
@@ -734,14 +734,14 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes
 	// The right-hand tap sees a green 0.25 m bed; the left sees the white 1 m bed.
 	// The same bilinear weights must select both radiance and optical thickness.
 	const double PixelAtBed = 2.0 * 3.25 / (320.0 * std::sqrt(3.0));
-	Add(717, 0.0, -.25, .16, .9 * PixelAtBed, Foreground, 27.5 * PixelAtBed);
+	Add(717, 0.0, -.25, .16, .9 * PixelAtBed, Foreground.get(), 27.5 * PixelAtBed);
 	CaptureHDR(HDR);
 	constexpr float GreenWeight = Offset - 26.0f;
 	CheckColor(HDR, 160, 120, {1.0f - GreenWeight, 1.0f, 1.0f - GreenWeight});
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(717));
 
 	// Track an actual underwater landmark in the shaded HDR image with the camera locked.
-	Add(718, 0.0, -.999, 1.0, .18, Foreground);
+	Add(718, 0.0, -.999, 1.0, .18, Foreground.get());
 	for (uint32 Scale : {1u, 2u})
 	{
 		View.UnconstrainedViewRect.Width = 320 * Scale;
@@ -889,7 +889,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
 	Environment.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Environment.Quality = GetMaterialQualityLevel();
-	auto Water = MakeRefCount<FMaterialRenderProxy>();
+	auto Water = FMaterialRenderProxy::Create();
 	const auto PublishWater = [&](float Roughness, bool bMasked = false) {
 		MIR::FCompilerInput Input{{.StaticProperties = {
 			.BlendMode = bMasked ? EMaterialBlendMode::Masked : EMaterialBlendMode::Opaque,
@@ -913,6 +913,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 	});
 	FlushRenderingCommands();
 	ASSERT_FALSE(HasFailure());
+	auto ForegroundMaterial = FMaterialRenderProxy::Create();
 	FSceneTestOwner Scene;
 	FSceneInterfaceTestAccess::AddSkyLightProxy(*Scene, Sky);
 	const auto Surface = [&](uint32 Id, double Height) {
@@ -920,7 +921,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 		Transform[0][0] = Transform[1][1] = 3.0;
 		Transform[3][2] = Height - .5;
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
-			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{Water}), Transform);
+			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{Water.get()}), Transform);
 	};
 	Surface(720, 0.0);
 	FSceneViewInitOptions View;
@@ -1029,7 +1030,6 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 	Capture(true, MaskedDisabled);
 	PublishWater(.1f);
 	Aim({0, 0, 3});
-	auto ForegroundMaterial = MakeRefCount<FMaterialRenderProxy>();
 	MIR::FCompilerInput ForegroundInput{{.StaticProperties = {
 		.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
 	ForegroundInput.IR.GetAttribute(P::MP_EmissiveColor).Literal = {.3f, .2f, .1f};
@@ -1039,7 +1039,7 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 	FMatrix ForegroundTransform(1.0);
 	ForegroundTransform[3][2] = .2;
 	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(722),
-		std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{ForegroundMaterial}), ForegroundTransform);
+		std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{ForegroundMaterial.get()}), ForegroundTransform);
 	FCapture Foreground, ForegroundDisabled;
 	Capture(false, Foreground);
 	Capture(true, ForegroundDisabled);

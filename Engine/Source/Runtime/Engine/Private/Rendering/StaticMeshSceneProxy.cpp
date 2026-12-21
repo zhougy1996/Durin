@@ -12,7 +12,7 @@ namespace Durin
 {
 	FStaticMeshSceneProxy::FStaticMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData,
-		std::vector<FMaterialRenderProxyRef> InMaterialProxies)
+		std::vector<FMaterialRenderProxy*> InMaterialProxies)
 		: RenderData(InRenderData)
 		, Materials(std::move(InMaterialProxies))
 	{
@@ -36,10 +36,9 @@ namespace Durin
 	}
 
 	auto FStaticMeshSceneProxy::GetMaterialRenderProxy(uint32 SlotIndex) const
-		-> const FMaterialRenderProxyRef&
+		-> FMaterialRenderProxy*
 	{
-		static const FMaterialRenderProxyRef EmptyProxy;
-		return SlotIndex < Materials.size() ? Materials[SlotIndex] : EmptyProxy;
+		return SlotIndex < Materials.size() ? Materials[SlotIndex] : nullptr;
 	}
 
 	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxy* Key) -> const FMaterialRenderProxy*
@@ -74,7 +73,7 @@ namespace Durin
 
 	namespace
 	{
-		auto SupportsUnifiedShadowMesh(const FMaterialRenderProxyRef& MaterialProxy, ERHIFeatureLevel FeatureLevel) -> bool
+		auto SupportsUnifiedShadowMesh(FMaterialRenderProxy* MaterialProxy, ERHIFeatureLevel FeatureLevel) -> bool
 		{
 			if (!MaterialProxy || !MaterialProxy->HasStableOpaqueDepth_RenderThread()) return false;
 			const auto* Material = MaterialProxy->GetMaterialNoFallback(FeatureLevel);
@@ -136,7 +135,7 @@ namespace Durin
 			if (!LOD.IsReadyForRendering() || !LOD.GeometryRecord) continue;
 			auto Submit = [&](const FMeshBatch& Batch) {
 				const auto Slot = Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].MaterialSlotIndex;
-				PDI->DrawMesh(Batch, LOD.ScreenSize, GetMaterialRenderProxy(Slot).GetReference());
+				PDI->DrawMesh(Batch, LOD.ScreenSize, GetMaterialRenderProxy(Slot));
 			};
 			FMeshBatch ShadowMeshBatch;
 			const bool bUseUnifiedMeshForShadow = GetShadowMeshElement(LODIndex, ShadowMeshBatch);

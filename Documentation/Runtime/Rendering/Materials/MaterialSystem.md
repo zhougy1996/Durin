@@ -289,12 +289,12 @@ same resource cache checks.
 The return value covers all selected configurations. Asynchronous failures
 are reported per resource. Proxy publication alone never requests compilation.
 
-A persistent viewport slot contributes one binding even when several
-views share its settings. Engine gives the settings a shared alias to
-one counted proxy reference. RenderCore can copy and destroy that alias
-with only a forward declaration of the proxy. A queued family can outlive
-its originating viewport. Its copies keep the proxy address valid without
-extending asset access or compile demand.
+Each persistent viewport slot contributes one binding, including repeated
+entries. Copying a client adds its bindings. Replacing or clearing slots
+removes their demand. Copying settings or submitting a view adds no demand.
+The viewport adapter retains its selected asset. The
+[per-view submission](MaterialSceneInputs.md#per-view-slot-and-preview)
+borrows proxies in render command order.
 
 `CacheResourceShadersForRendering` supports `None`, `Background`, and
 `Synchronous`. A resident hit installs on the game thread even in background
@@ -610,15 +610,28 @@ ordered render command, or releases them locally when rendering is stopped.
 Only the owner ends asset access. Retirement rejects later updates and
 evaluation, drops borrowed parameters and cancels outstanding Uniform
 demand. It clears the evaluated layout even for CPU-only proxies and
-detaches the installed material after resource release. A retained proxy
-then returns no material. New mesh selection resolves the default and
-post-process skips the slot. Device release alone preserves the installation
-so a live proxy can request work again.
+detaches the installed material after resource release. A rebuilt mesh selects
+its current slot or fallback. Post-process skips the stale slot. Device
+release alone preserves the installation so a live proxy can request work again.
 
-A counted reference keeps the proxy address alive. Its last release must
-also cover standalone CPU requests in the raw deferred set. Initialized
-proxies cancel through `ReleaseRHI`. Storage follows RenderCore deletion
-ordering so a detached drain can safely skip a canceled peer.
+Both `DMaterialInterface::GetRenderProxy` overloads return borrowed pointers.
+The material owns its default and pinned entries. A lookup does not extend
+their lifetime across destruction or named replacement. Structural updates
+finish collection before GC and private parameter changes enter the same
+queue before owner retirement. Their commands borrow those entries until
+RT apply. Rooted default slots borrow through the ordered clear queued
+before unrooting. With rendering stopped, shutdown clears the slots locally.
+
+Each entry owns a single proxy through `FMaterialRenderProxyOwner`.
+Standalone fixtures use the same scoped owner. Destroying the owner on
+GT hands retirement to RT while rendering runs. Before owner retirement,
+component removal waits for scene cache readers and withdraws cached
+commands. Device release waits for recording readers. Scene slot counts and viewport
+demand govern notifications and compilation only. They cannot delay
+deletion. A CPU-only proxy cancels pending Uniform work directly.
+Initialized proxies cancel through `ReleaseRHI`. RenderCore's deferred
+deletion keeps canceled entries safe during a detached Uniform drain.
+Do not enqueue new work through an old address after ownership ends.
 
 Captured mesh inputs and prepared descriptions retain the selected material
 independently. Uniform resolution still needs a current proxy cache. A

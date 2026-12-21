@@ -676,7 +676,7 @@ namespace Durin
 	}
 
 	auto DMaterialInterface::GetRenderProxy() const
-		-> FMaterialRenderProxyRef
+		-> FMaterialRenderProxy*
 	{
 		CheckMaterialQueryThread();
 		return AcquireRenderProxy(std::nullopt);
@@ -684,16 +684,10 @@ namespace Durin
 
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
-		if (!RenderProxies.empty())
-		{
-			auto ReleaseProxies = [Proxies = std::exchange(RenderProxies, {})] {
-				for (const auto& [Pinned, Entry] : Proxies) Entry.Proxy->ReleaseOwner();
-			};
-			if (IsRenderingThreadRunning())
-				EnqueueRenderCommandDeferred("ReleaseMaterialRenderProxies",
-					[Release = std::move(ReleaseProxies)](FRHICommandListImmediate&) { Release(); });
-			else ReleaseProxies();
-		}
+		if (!RenderProxies.empty() && IsRenderingThreadRunning())
+			EnqueueRenderCommandDeferred("ReleaseMaterialRenderProxies",
+				[Proxies = std::exchange(RenderProxies, {})](FRHICommandListImmediate&) mutable { Proxies.clear(); });
+		else RenderProxies.clear();
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
 		ReleaseCompilationResources();
 		FObjectCacheContext Context;

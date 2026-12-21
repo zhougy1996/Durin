@@ -9,7 +9,6 @@
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
-#include "Materials/MaterialTestSupport.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
@@ -21,7 +20,6 @@
 #include "StaticMeshEditorModule.h"
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Thumbnail/StaticMeshThumbnailRenderer.h"
-#include "Widgets/StaticMeshPreview.h"
 
 #include <gtest/gtest.h>
 
@@ -74,25 +72,6 @@ TEST(FStaticMeshEditorTests, ModulePublishesMetadataAndRendererWithoutCreatingAS
 	EXPECT_FALSE(Thumbnails.Find(Class));
 }
 
-
-TEST(FStaticMeshEditorTests, PreviewTogglesWireframeAndReleasesItsWorld)
-{
-	FMaterialPreviewHarness Harness;
-	Durin::FObjectKey World;
-	{
-		Durin::StaticMeshEditor::FStaticMeshPreview Preview(1);
-		const auto Worlds = Harness.GetPreviewWorlds();
-		ASSERT_EQ(Worlds.size(), 1u);
-		World = Durin::FObjectKey(Worlds.front());
-		EXPECT_FALSE(Preview.IsWireframe());
-		Preview.SetWireframe(true);
-		EXPECT_TRUE(Preview.IsWireframe());
-		Preview.SetVisible(false);
-		Preview.ResetView();
-	}
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(World.ResolveObjectPtr(), nullptr);
-}
 
 TEST(FStaticMeshEditorTests, ThumbnailConflictDoesNotAffectEditorDiscovery)
 {

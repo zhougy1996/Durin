@@ -267,6 +267,7 @@ namespace Durin
 		std::vector<FComponentOverlapNotification> PendingOverlapNotifications;
 		auto DispatchOverlapNotifications() -> void;
 		friend class DPrimitiveComponent;
+		static void DetachPendingRenderStates(std::span<DObject* const> Objects);
 		FPhysicsScene PhysicsScene;
 		FWorldSubsystemCollection Subsystems;
 		FTimerManager Timers;

@@ -4,7 +4,7 @@ Summary: Defines production cloud single scattering, self-transmittance, ambient
 
 Modules: Renderer
 
-Last reviewed: 2026-12-11
+Last reviewed: 2026-12-22
 
 ## Selected light and cloud radiance
 
@@ -128,7 +128,8 @@ budgets, distinct from the shared allocator's structural policy.
 Historical measurements and rollout decisions remain in the
 [Cloud Lighting and Shadows plan](../../../Plans/Archive/2026-08/VolumetricCloudLightingAndShadows.md).
 
-`VolumetricCloudSceneContractTests`, `RenderShaderContractTests`,
+`VolumetricCloudSceneContractTests`, `RendererSceneVulkanTests`,
+`RenderShaderContractTests`,
 `VolumetricCloudVulkanTests`, `VolumetricCloudSceneVulkanTests`, and
 `VolumetricCloudQualificationTests` cover selected-light mutation, uniform and
 reflection layout, compute/fragment parity, scene integration, fitted views,

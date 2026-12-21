@@ -4,7 +4,10 @@
 
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
-#include "RHICommandList.h"
+#include "StaticMesh/StaticMeshPayloadFixtures.h"
+#include "StaticMesh/StaticMesh.h"
+#include "DObject/ObjectKey.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Asset/CookedMeshProducts.h"
 #include "Asset/CookedMeshProductsPrivate.h"
 #include "StaticMesh/StaticMeshPayloadPrivate.h"
@@ -28,95 +31,7 @@ namespace
 	using namespace Durin::AssetPrivate;
 
 
-	auto MakeBounds(const FVector3& Minimum, const FVector3& Maximum) -> FBox
-	{
-		return FBox(Minimum, Maximum);
-	}
-
-	auto MakeSingleSectionFixture() -> FStaticMeshPayloadData
-	{
-		FStaticMeshPayloadData Payload;
-		Payload.LocalBounds = MakeBounds(FVector3(0.0, 0.0, 0.0), FVector3(1.0, 1.0, 0.0));
-		Payload.MaterialSlotCount = 1;
-
-		FStaticMeshPayloadLOD& LOD = Payload.LODs.emplace_back();
-		LOD.LocalBounds = Payload.LocalBounds;
-		LOD.Positions = {
-			FVector3f(0.0f, 0.0f, 0.0f),
-			FVector3f(1.0f, 0.0f, 0.0f),
-			FVector3f(0.0f, 1.0f, 0.0f)};
-		LOD.Normals.assign(3, FVector3f(0.0f, 0.0f, 1.0f));
-		LOD.Tangents.assign(3, FVector4f(1.0f, 0.0f, 0.0f, 1.0f));
-		LOD.TexCoords[0] = {
-			FVector2f(0.0f, 0.0f),
-			FVector2f(1.0f, 0.0f),
-			FVector2f(0.0f, 1.0f)};
-		LOD.Indices = {0, 1, 2};
-		LOD.Sections = {{
-			.FirstIndex = 0,
-			.IndexCount = 3,
-			.MinVertexIndex = 0,
-			.MaxVertexIndex = 2,
-			.MaterialSlotIndex = 0,
-			.LocalBounds = Payload.LocalBounds}};
-		LOD.NumTexCoords = 1;
-		return Payload;
-	}
-
-	auto MakeMultiMaterialFixture() -> FStaticMeshPayloadData
-	{
-		FStaticMeshPayloadData Payload;
-		Payload.LocalBounds = MakeBounds(FVector3(-1.0, -1.0, 0.0), FVector3(1.0, 1.0, 0.0));
-		Payload.MaterialSlotCount = 2;
-
-		FStaticMeshPayloadLOD& LOD = Payload.LODs.emplace_back();
-		LOD.LocalBounds = Payload.LocalBounds;
-		LOD.Positions = {
-			FVector3f(-1.0f, -1.0f, 0.0f),
-			FVector3f(0.0f, -1.0f, 0.0f),
-			FVector3f(-1.0f, 1.0f, 0.0f),
-			FVector3f(1.0f, 1.0f, 0.0f)};
-		LOD.Normals.assign(4, FVector3f(0.0f, 0.0f, 1.0f));
-		LOD.Tangents.assign(4, FVector4f(1.0f, 0.0f, 0.0f, -1.0f));
-		LOD.TexCoords[0] = {
-			FVector2f(0.0f, 0.0f), FVector2f(0.5f, 0.0f),
-			FVector2f(0.0f, 1.0f), FVector2f(1.0f, 1.0f)};
-		LOD.TexCoords[1] = {
-			FVector2f(0.1f, 0.2f), FVector2f(0.3f, 0.4f),
-			FVector2f(0.5f, 0.6f), FVector2f(0.7f, 0.8f)};
-		LOD.TexCoords[2] = {
-			FVector2f(1.0f, 1.0f), FVector2f(1.0f, 0.0f),
-			FVector2f(0.0f, 1.0f), FVector2f(0.0f, 0.0f)};
-		LOD.TexCoords[3] = {
-			FVector2f(0.25f, 0.25f), FVector2f(0.5f, 0.25f),
-			FVector2f(0.25f, 0.5f), FVector2f(0.5f, 0.5f)};
-		LOD.Colors = {
-			FVector4f(1.0f, 0.0f, 0.0f, 1.0f),
-			FVector4f(0.0f, 1.0f, 0.0f, 1.0f),
-			FVector4f(0.0f, 0.0f, 1.0f, 1.0f),
-			FVector4f(1.0f, 1.0f, 1.0f, 0.5f)};
-		LOD.Indices = {0, 1, 2, 2, 1, 3};
-		LOD.Sections = {
-			{
-				.FirstIndex = 0,
-				.IndexCount = 3,
-				.MinVertexIndex = 0,
-				.MaxVertexIndex = 2,
-				.MaterialSlotIndex = 0,
-				.LocalBounds = MakeBounds(FVector3(-1.0, -1.0, 0.0), FVector3(0.0, 1.0, 0.0))
-			},
-			{
-				.FirstIndex = 3,
-				.IndexCount = 3,
-				.MinVertexIndex = 1,
-				.MaxVertexIndex = 3,
-				.MaterialSlotIndex = 1,
-				.LocalBounds = MakeBounds(FVector3(-1.0, -1.0, 0.0), FVector3(1.0, 1.0, 0.0))
-			}};
-		LOD.NumTexCoords = 4;
-		LOD.bHasVertexColors = true;
-		return Payload;
-	}
+	using namespace Durin::Tests::MeshPayload;
 
 	auto MakeNoUVFixture() -> FStaticMeshPayloadData
 	{
@@ -222,12 +137,6 @@ namespace
 	auto WriteFloat(Durin::FByteBuffer& Bytes, size_t Offset, float Value) -> void
 	{
 		WriteU32(Bytes, Offset, std::bit_cast<uint32>(Value));
-	}
-
-	auto MakeTestBuffer(
-		const FRHIBufferCreateDesc& Desc) -> FBufferRHIRef
-	{
-		return FBufferRHIRef(new FRHIBuffer(Desc));
 	}
 
 	auto Rehash(Durin::FByteBuffer& Bytes) -> void
@@ -701,107 +610,6 @@ TEST(FStaticMeshPayloadCodecTests,
 		ASSERT_NE(Position, std::string::npos) << Input;
 		Previous = Position + Input.size();
 	}
-}
-
-TEST(FStaticMeshPayloadCodecTests,
-	ResourceReadinessRejectsEmptyMalformedAndPartialLODs)
-{
-	FStaticMeshRenderData Empty;
-	EXPECT_FALSE(Empty.IsReadyForRendering());
-
-	std::unique_ptr<FStaticMeshRenderData> RenderData;
-	ASSERT_TRUE(MakeStaticMeshRenderData(
-		MakeMultiMaterialFixture(), RenderData));
-	ASSERT_NE(RenderData, nullptr);
-	ASSERT_EQ(RenderData->LODResources.size(), 1u);
-	FStaticMeshLODResources& LOD = RenderData->LODResources[0];
-	const uint32 NumVertices = LOD.GetNumVertices();
-
-	const FBufferRHIRef PositionBuffer = MakeTestBuffer(
-		FRHIBufferCreateDesc::CreateVertex(
-			"StaticMeshReadinessPosition",
-			static_cast<uint32>(
-				NumVertices * sizeof(FVector3f))));
-	const FBufferRHIRef TangentsBuffer = MakeTestBuffer(
-		FRHIBufferCreateDesc::CreateVertex(
-			"StaticMeshReadinessTangents",
-			NumVertices * sizeof(FStaticMeshPackedTangentBasis)));
-	const FBufferRHIRef TexCoordBuffer = MakeTestBuffer(
-		FRHIBufferCreateDesc::CreateVertex(
-			"StaticMeshReadinessTexCoords",
-			NumVertices * sizeof(FStaticMeshTexcoordVertex)));
-	const FBufferRHIRef ColorBuffer = MakeTestBuffer(
-		FRHIBufferCreateDesc::CreateVertex(
-			"StaticMeshReadinessColors",
-			NumVertices * sizeof(FStaticMeshColorVertex)));
-	const FBufferRHIRef IndexBuffer = MakeTestBuffer(
-		FRHIBufferCreateDesc::CreateIndex(
-			"StaticMeshReadinessIndices",
-			static_cast<uint32>(
-				LOD.GetNumIndices() * sizeof(uint32)),
-			sizeof(uint32)));
-
-	EnqueueRenderCommand("SetPartialStaticMeshReadinessResources",
-		[&LOD, PositionBuffer](
-			FRHICommandListImmediate&) {
-			LOD.VertexBuffers.PositionVertexBuffer.SetRHI(
-				PositionBuffer);
-		});
-	FlushRenderingCommands();
-	EXPECT_FALSE(RenderData->IsReadyForRendering());
-
-	EnqueueRenderCommand("SetCompleteStaticMeshReadinessResources",
-		[&LOD,
-			TangentsBuffer,
-			TexCoordBuffer,
-			ColorBuffer,
-			IndexBuffer](FRHICommandListImmediate&) {
-			LOD.VertexBuffers.StaticMeshVertexBuffer
-				.TangentsVertexBuffer.SetRHI(TangentsBuffer);
-			LOD.VertexBuffers.StaticMeshVertexBuffer
-				.TexCoordVertexBuffer.SetRHI(TexCoordBuffer);
-			LOD.VertexBuffers.ColorVertexBuffer.SetRHI(
-				ColorBuffer);
-			LOD.IndexBuffer.SetRHI(IndexBuffer);
-		});
-	FlushRenderingCommands();
-	EXPECT_FALSE(RenderData->IsReadyForRendering());
-	RenderData->LODVertexFactories.resize(1);
-	EXPECT_TRUE(RenderData->LODVertexFactories[0].VertexFactory.SetData(
-		LOD.VertexBuffers));
-	EXPECT_FALSE(RenderData->IsReadyForRendering());
-	EXPECT_EQ(
-		LOD.VertexBuffers.PositionVertexBuffer.GetFriendlyName(),
-		"FPositionVertexBuffer");
-	EXPECT_EQ(
-		LOD.VertexBuffers.StaticMeshVertexBuffer
-			.TangentsVertexBuffer.GetStride(),
-		16u);
-	EXPECT_EQ(
-		LOD.VertexBuffers.StaticMeshVertexBuffer
-			.TexCoordVertexBuffer.GetStride(),
-		32u);
-	EXPECT_EQ(
-		LOD.VertexBuffers.ColorVertexBuffer.GetStride(),
-		4u);
-	EXPECT_EQ(LOD.IndexBuffer.GetStride(), 4u);
-
-	auto& Normals =
-		LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer
-			.GetMutableNormals();
-	const std::vector<FVector3f> SavedNormals =
-		std::exchange(Normals, {});
-	EXPECT_FALSE(RenderData->IsReadyForRendering());
-	Normals = SavedNormals;
-	EXPECT_FALSE(RenderData->IsReadyForRendering());
-
-	EnqueueRenderCommand("ReleaseStaticMeshReadinessResources",
-		[RenderDataView = RenderData.get()](
-			FRHICommandListImmediate&) {
-			RenderDataView->ReleaseResources();
-		});
-	FlushRenderingCommands();
-	EXPECT_FALSE(RenderData->IsReadyForRendering());
 }
 
 TEST(FStaticMeshPayloadCodecTests, RejectsEveryTruncationAndChecksumCorruptionTransactionally)
@@ -1641,122 +1449,6 @@ TEST(FStaticMeshPayloadCodecTests, PositionBufferSupportsUEAccessAndDetachesShar
 	EXPECT_FALSE(Buffer.IsInitialized());
 }
 
-namespace
-{
-
-	auto RunPositionBufferCommand(std::function<void(FRHICommandListImmediate&)> Operation) -> void
-	{
-		EnqueueRenderCommand("PositionBufferLifetimeCommand", std::move(Operation));
-		// This CPU backend snapshots creation bytes and has no GPU submission context.
-		FRenderCommandFence Fence;
-		Fence.BeginFence(ERenderCommandFenceMode::RHIThread);
-		Fence.Wait();
-	}
-
-	class FPositionBufferTestDeclaration final : public FRHIVertexDeclaration
-	{
-	public:
-		explicit FPositionBufferTestDeclaration(const FVertexDeclarationElementList& InElements) : Elements(InElements) {}
-		auto GetElements() const -> const FVertexDeclarationElementList& override { return Elements; }
-	private:
-		FVertexDeclarationElementList Elements;
-	};
-
-	// CPU backend snapshots creation bytes so lifetime policy can be tested without a GPU.
-	class FPositionBufferTestRHI final : public FDynamicRHI
-	{
-	public:
-		FPositionBufferTestRHI() : Previous(GDynamicRHI) { GDynamicRHI = this; }
-		~FPositionBufferTestRHI() override { RHIFlushDeferredResources(); GDynamicRHI = Previous; }
-		uint32 Creates = 0;
-		std::vector<std::byte> Uploaded;
-		auto Init(ERHIInitializationMode) -> void override {}
-		auto Shutdown() -> void override {}
-		auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
-		auto RHIEndFrame() -> void override {}
-		auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
-		auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override {}
-		auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override { return {}; }
-		auto RHIGetDefaultContext() -> IRHICommandContext* override { return nullptr; }
-		auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
-		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> FVertexDeclarationRHIRef override
-		{
-			return MakeRefCount<FPositionBufferTestDeclaration>(Elements);
-		}
-		auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }
-		auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
-		{
-			return {};
-		}
-		auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
-		auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
-		auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
-		{
-			++Creates;
-			const auto* Bytes = static_cast<const std::byte*>(Desc.InitialData.Data);
-			Uploaded.assign(Bytes, Bytes + Desc.InitialData.Size);
-			return MakeRefCount<FRHIBuffer>(Desc);
-		}
-	private:
-		FDynamicRHI* Previous;
-	};
-}
-
-TEST(FStaticMeshPayloadCodecTests, PositionBufferDiscardsCPUStorageOnlyAfterSuccessfulUpload)
-{
-	FPositionBufferTestRHI RHI;
-	FPositionVertexBuffer Buffer;
-	std::vector<FVector3f> Positions{{1, 2, 3}, {4, 5, 6}};
-	const auto Expected = std::as_bytes(std::span(Positions));
-	const std::vector<std::byte> ExpectedBytes(Expected.begin(), Expected.end());
-	Buffer.Init(std::move(Positions), false);
-	EXPECT_FALSE(Buffer.IsReady());
-	EXPECT_EQ(Buffer.GetPositions().size(), 2u);
-	EXPECT_GT(Buffer.GetPositionCapacity(), 0u);
-	RunPositionBufferCommand([&](auto& Cmd) { Buffer.InitRHI(Cmd); });
-	EXPECT_EQ(RHI.Uploaded, ExpectedBytes);
-	EXPECT_TRUE(Buffer.IsReady());
-	EXPECT_EQ(Buffer.GetNumVertices(), 2u);
-	EXPECT_EQ(Buffer.GetStride(), sizeof(FVector3f));
-	EXPECT_TRUE(Buffer.GetPositions().empty());
-	EXPECT_EQ(Buffer.GetPositionCapacity(), 0u);
-	EXPECT_EQ(std::as_const(Buffer).GetVertexData(), nullptr);
-	RunPositionBufferCommand([&](auto& Cmd) { Buffer.InitRHI(Cmd); });
-	EXPECT_EQ(RHI.Creates, 1u);
-	RunPositionBufferCommand([&](auto&) { Buffer.ReleaseRHI(); });
-	Buffer.Init(std::vector<FVector3f>{{7, 8, 9}}, true);
-	EXPECT_EQ(Buffer.GetNumVertices(), 1u);
-	RunPositionBufferCommand([&](auto& Cmd) { Buffer.InitRHI(Cmd); });
-	EXPECT_EQ(Buffer.GetPositions().size(), 1u);
-	EXPECT_EQ(std::as_const(Buffer).VertexPosition(0).x, 7);
-}
-
-TEST(FStaticMeshPayloadCodecTests, PositionBufferReleasesSharedOwnerAndPreservesCPUAccessData)
-{
-	FPositionBufferTestRHI RHI;
-	const auto Shared = FSharedByteBuffer::TakeNative(std::vector<FVector3f>{{1, 2, 3}});
-	FPositionVertexBuffer Discarded;
-	ASSERT_TRUE(Discarded.SetSharedPositions(Shared, false));
-	EXPECT_EQ(Discarded.GetNumVertices(), 1u);
-	EXPECT_FALSE(Discarded.SetSharedPositions(FSharedByteBuffer::Copy(Shared.GetBytes()), true));
-	EXPECT_FALSE(Discarded.GetAllowCPUAccess());
-	EXPECT_EQ(Discarded.GetNumVertices(), 1u);
-	RunPositionBufferCommand([&](auto& Cmd) { Discarded.InitRHI(Cmd); });
-	EXPECT_TRUE(Discarded.GetPositions().empty());
-	EXPECT_EQ(Discarded.GetPositionCapacity(), 0u);
-	EXPECT_EQ(Discarded.GetNumVertices(), 1u);
-	EXPECT_EQ((*Shared.GetNativeView<FVector3f>())[0].x, 1);
-	FPositionVertexBuffer Retained;
-	ASSERT_TRUE(Retained.SetSharedPositions(Shared));
-	RunPositionBufferCommand([&](auto& Cmd) { Retained.InitRHI(Cmd); });
-	EXPECT_EQ(Retained.GetPositions().data(), Shared.GetNativeView<FVector3f>()->data());
-	EXPECT_TRUE(Retained.GetAllowCPUAccess());
-	RunPositionBufferCommand([&](auto&) { Retained.ReleaseRHI(); });
-	RunPositionBufferCommand([&](auto& Cmd) { Retained.InitRHI(Cmd); });
-	EXPECT_TRUE(Retained.IsReady());
-	EXPECT_EQ(Retained.GetNumVertices(), 1u);
-}
-
 TEST(FStaticMeshPayloadCodecTests, BoundsRecalculationIncludesAllLODsAndScreenSizeValidationRejectsInvalidPolicy)
 {
 	using namespace Durin;
@@ -1775,23 +1467,14 @@ TEST(FStaticMeshPayloadCodecTests, BoundsRecalculationIncludesAllLODsAndScreenSi
 	EXPECT_FALSE(ValidateStaticMeshRenderData(*Render));
 }
 
-TEST(FStaticMeshPayloadCodecTests, RenderDataInitializationRemainsValidAfterPositionDiscard)
+TEST(FStaticMeshUpdateTests, UnpublishedMeshCanBeCollectedWithoutRendering)
 {
-	FPositionBufferTestRHI RHI;
-	std::unique_ptr<FStaticMeshRenderData> Data;
-	ASSERT_TRUE(MakeStaticMeshRenderData(MakeSingleSectionFixture(), Data));
-	auto& Position = Data->LODResources[0].VertexBuffers.PositionVertexBuffer;
-	Position.Init(std::vector<FVector3f>(Position.GetPositions().begin(), Position.GetPositions().end()), false);
-	bool FirstInit = false, RepeatedInit = false, Ready = false;
-	RunPositionBufferCommand([&](auto& Cmd) {
-		FirstInit = Data->InitResources(Cmd);
-		RepeatedInit = Data->InitResources(Cmd);
-		Ready = Data->IsReadyForRendering();
-		Data->ReleaseResources();
-	});
-	EXPECT_TRUE(FirstInit);
-	EXPECT_TRUE(RepeatedInit);
-	EXPECT_TRUE(Ready);
-	EXPECT_EQ(Position.GetNumVertices(), 3u);
-	EXPECT_TRUE(Position.GetPositions().empty());
+	ASSERT_FALSE(Durin::IsRenderingThreadRunning());
+	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
+	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	const Durin::FObjectKey Handle = Durin::FObjectKey(Mesh);
+
+	Durin::MarkAsGarbage(Mesh);
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
 }

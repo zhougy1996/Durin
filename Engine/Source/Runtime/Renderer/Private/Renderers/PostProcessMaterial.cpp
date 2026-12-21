@@ -79,12 +79,12 @@ namespace Durin
 	}
 
 	auto GetPostProcessMaterialChain(const FSceneView& View, EBlendableLocation Location)
-		-> std::vector<FPostProcessMaterialNode>
+		-> std::vector<FPostProcessMaterialPass>
 	{
-		std::vector<FPostProcessMaterialNode> Nodes;
-		for (const auto& Node : View.Settings.PostProcess.Materials)
+		std::vector<FPostProcessMaterialPass> Nodes;
+		for (const auto& Node : View.GetPostProcessMaterials())
 			if (Node.Location == Location && Node.Material) Nodes.push_back(Node);
-		std::ranges::stable_sort(Nodes, {}, &FPostProcessMaterialNode::Priority);
+		std::ranges::stable_sort(Nodes, {}, &FPostProcessMaterialPass::Priority);
 		return Nodes;
 	}
 

@@ -13,6 +13,10 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Rendering/SceneInterface.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/ObjectDelegates.h"
+#include "Materials/ComponentBindings.h"
+#include "Materials/MaterialInterface.h"
+#include "StaticMesh/StaticMesh.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
@@ -26,9 +30,60 @@
 
 namespace Durin
 {
+	namespace
+	{
+		void MarkChangedBindings(std::span<DObject* const> Owners)
+		{
+			for (auto* Primitive : Private::GetPrimitivesWithChangedBindings(Owners))
+				Primitive->MarkRenderStateDirty();
+		}
+	}
+
+	void DWorld::DetachPendingRenderStates(std::span<DObject* const> Objects)
+	{
+		// A component and its assets can be swept in either order.
+		bool RetiringAssets = false;
+		for (auto* Object : Objects)
+		{
+			if (auto* Primitive = Cast<DPrimitiveComponent>(Object))
+			{
+				if (Primitive->HasSceneProxy()) Primitive->DestroyRenderState();
+			}
+			else if (Object->IsA<DMaterialInterface>() || Object->IsA<DStaticMesh>()) RetiringAssets = true;
+		}
+		if (!RetiringAssets) return;
+
+		if (GDObjectArray.IsReconstructingObjects()) MarkChangedBindings(Objects);
+
+		// Submit the removal half of deferred updates before resource release.
+		// Recreate at the normal frame boundary, outside GC and reconstruction.
+		for (auto* World : GDObjectArray.GetObjectsOfClass<DWorld>(EObjectQueryScope::IncludeUnpublished))
+		{
+			if (World->PendingRenderStateUpdates.empty()) continue;
+			const auto Pending = World->PendingRenderStateUpdates;
+			for (auto* Primitive : Pending)
+				if (Primitive->HasSceneProxy())
+				{
+					Primitive->DestroyRenderState();
+					Primitive->MarkRenderStateDirty();
+				}
+		}
+	}
+
 	DWorld::DWorld(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer), Subsystems(*this), Timers(*this)
 	{
+		struct FRenderStateListener
+		{
+			FDelegateHandle Eliminated = OnObjectReferencesEliminated().AddStatic(&MarkChangedBindings);
+			FDelegateHandle Retiring = OnObjectsPendingDestruction().AddStatic(&DWorld::DetachPendingRenderStates);
+			~FRenderStateListener()
+			{
+				OnObjectReferencesEliminated().Remove(Eliminated);
+				OnObjectsPendingDestruction().Remove(Retiring);
+			}
+		};
+		static FRenderStateListener Listener;
 	}
 
 	auto DWorld::PostInitProperties() -> void

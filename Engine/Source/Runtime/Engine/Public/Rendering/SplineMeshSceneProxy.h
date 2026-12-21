@@ -26,16 +26,16 @@ namespace Durin
 	{
 	public:
 		ENGINE_API FSplineMeshSceneProxy(const FStaticMeshRenderData* InRenderData,
-			std::vector<FMaterialRenderProxyRef> InMaterialProxies,
+			std::vector<FMaterialRenderProxy*> InMaterialProxies,
 			FSplineMeshRenderDynamicData InDynamicData);
-		auto GetUsedMaterials() const -> std::span<const FMaterialRenderProxyRef> override { return Materials; }
+		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::SplineMesh; }
 		auto GetRenderData() const -> const FStaticMeshRenderData* { return RenderData; }
 		auto GetDynamicData() const -> const FSplineMeshRenderDynamicData& { return DynamicData; }
 		auto GetAcceptedDynamicUpdateCount() const -> uint64 { return AcceptedDynamicUpdateCount; }
 		auto GetLocalBounds() const -> FBox override { return DynamicData.LocalBounds; }
 		ENGINE_API auto CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot> override;
-		ENGINE_API auto GetMaterialRenderProxy(uint32 SlotIndex) const -> const FMaterialRenderProxyRef&;
+		ENGINE_API auto GetMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxy*;
 		ENGINE_API void CreateRenderThreadResources(FRHICommandListBase& Commands);
 		ENGINE_API auto UpdateDynamicData_RenderThread(FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> bool;
 		ENGINE_API auto ResolveGeometryRecord_RenderThread(uint32 LODIndex,
@@ -47,7 +47,7 @@ namespace Durin
 
 	private:
 		const FStaticMeshRenderData* RenderData = nullptr;
-		std::vector<FMaterialRenderProxyRef> Materials;
+		std::vector<FMaterialRenderProxy*> Materials;
 
 		FSplineMeshRenderDynamicData DynamicData;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;

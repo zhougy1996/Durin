@@ -1,4 +1,5 @@
 #include "Materials/ObjectCacheContext.h"
+#include "ComponentBindings.h"
 #include "Texture/Texture.h"
 #include "Components/StaticMeshComponent.h"
 #include "DObject/DObjectArray.h"
@@ -79,12 +80,66 @@ namespace Durin
 
 	namespace
 	{
+		void VisitMeshBindings(EObjectQueryScope Scope, auto&& Visit)
+		{
+			for (auto* Component : GDObjectArray.GetObjectsOfClass<DStaticMeshComponent>(Scope))
+				if (auto* Mesh = Component->GetStaticMesh()) Visit(Component, Mesh);
+		}
+
+		void VisitMaterialBindings(EObjectQueryScope Scope, auto&& Visit)
+		{
+			std::vector<DMaterialInterface*> Materials;
+			for (auto* Component : GDObjectArray.GetObjectsOfClass<DPrimitiveComponent>(Scope))
+			{
+				if (Scope == EObjectQueryScope::LiveOnly)
+				{
+					if (!IsValid(Component) || !Component->IsRegistered()) continue;
+					if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()
+						&& !Component->IsPSOPrecaching()) continue;
+				}
+				else if (!Component->HasSceneProxy()) continue;
+				Materials.clear();
+				Component->GetUsedMaterials(Materials);
+				Visit(Component, Materials);
+			}
+		}
+
 		struct FComponentSnapshot
 		{
 			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMeshComponent*>>> ComponentsByMesh;
 			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMesh*>>> CollisionDependents;
 			std::optional<std::unordered_map<const DMaterialInterface*, std::vector<DPrimitiveComponent*>>> PrimitivesByMaterial;
 		};
+	}
+
+	auto Private::GetPrimitivesWithChangedBindings(std::span<DObject* const> Owners) -> std::unordered_set<DPrimitiveComponent*>
+	{
+		// Ordinary cache iterators skip garbage. A published binding still needs
+		// removal even when its component or asset has already been marked.
+		std::unordered_set<DPrimitiveComponent*> Result;
+		std::unordered_set<DStaticMesh*> Meshes;
+		// Only reconstruction replaces a material proxy. Eliminating a texture
+		// or parent on a live material updates its installed proxy in place.
+		const bool Reconstructing = GDObjectArray.IsReconstructingObjects();
+		for (auto* Owner : Owners)
+		{
+			if (auto* Primitive = Cast<DPrimitiveComponent>(Owner))
+			{
+				if (Primitive->HasSceneProxy()) Result.insert(Primitive);
+			}
+			else if (auto* Mesh = Cast<DStaticMesh>(Owner)) Meshes.insert(Mesh);
+			else if (auto* Material = Cast<DMaterialInterface>(Owner); Reconstructing && Material)
+			{
+				VisitMaterialBindings(EObjectQueryScope::IncludeUnpublished, [&](auto* Component, const auto& Used) {
+					if (std::ranges::contains(Used, Material)) Result.insert(Component);
+				});
+			}
+		}
+		if (!Meshes.empty())
+			VisitMeshBindings(EObjectQueryScope::IncludeUnpublished, [&](auto* Component, auto* Mesh) {
+				if (Component->HasSceneProxy() && Meshes.contains(Mesh)) Result.insert(Component);
+			});
+		return Result;
 	}
 
 	struct FObjectCacheContext::FState
@@ -144,10 +199,9 @@ namespace Durin
 		if (!Snapshot.ComponentsByMesh)
 		{
 			auto& Index = Snapshot.ComponentsByMesh.emplace();
-			for (auto* Component : GDObjectArray.GetObjectsOfClass<DStaticMeshComponent>(EObjectQueryScope::LiveOnly))
-			{
-				if (auto* Source = Component->GetStaticMesh()) Index[Source].push_back(Component);
-			}
+			VisitMeshBindings(EObjectQueryScope::LiveOnly, [&](auto* Component, auto* Mesh) {
+				Index[Mesh].push_back(Component);
+			});
 		}
 		const auto It = Snapshot.ComponentsByMesh->find(Mesh);
 		if (It == Snapshot.ComponentsByMesh->end()) return TObjectCacheIterator<DStaticMeshComponent>({});
@@ -182,17 +236,10 @@ namespace Durin
 		if (!Snapshot.PrimitivesByMaterial)
 		{
 			auto& Index = Snapshot.PrimitivesByMaterial.emplace();
-			std::vector<DMaterialInterface*> Materials;
-			for (auto* Component : GDObjectArray.GetObjectsOfClass<DPrimitiveComponent>(EObjectQueryScope::LiveOnly))
-			{
-				if (!IsValid(Component) || !Component->IsRegistered()) continue;
-				if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()
-					&& !Component->IsPSOPrecaching()) continue;
-				Materials.clear();
-				Component->GetUsedMaterials(Materials);
+			VisitMaterialBindings(EObjectQueryScope::LiveOnly, [&](auto* Component, const auto& Materials) {
 				for (auto* Used : Materials)
 					if (Used) Index[Used].push_back(Component);
-			}
+			});
 		}
 		std::unordered_set<DPrimitiveComponent*> Result;
 		for (auto* Affected : GetMaterialsAffectedByMaterial(Material))

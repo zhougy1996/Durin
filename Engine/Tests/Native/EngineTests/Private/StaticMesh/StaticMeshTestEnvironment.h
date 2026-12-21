@@ -8,6 +8,8 @@
 
 namespace Durin::Testing
 {
+	using FStaticMeshAssetTestEnvironments = TAssetBuildTestEnvironments<FTaskEnvironment,
+		FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment>;
 	using FStaticMeshTestEnvironments = TAssetBuildTestEnvironments<FTaskEnvironment,
 		FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment, FRenderingThreadEnvironment>;
 }

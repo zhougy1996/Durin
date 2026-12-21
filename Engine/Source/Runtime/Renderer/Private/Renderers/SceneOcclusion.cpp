@@ -282,7 +282,7 @@ namespace Durin
 		if (!Feedback || !GBuffer.Textures || !GBuffer.bHasDrawCommands) return;
 		const auto X = TileCount(Feedback->Batch->Key.Width), Y = TileCount(Feedback->Batch->Key.Height);
 		const uint32 Bytes = X * Y * sizeof(float);
-		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
 		if (!Caps || Caps->MaxComputeWorkGroupCount[0] < X || Caps->MaxComputeWorkGroupCount[1] < Y || Caps->MaxStorageBufferRange < Bytes) return;
 		const auto Shader = GetGlobalShaderMap().GetShader<FHZBReduceDepthCS>();
 		auto* RHIShader = Shader.GetRHIShader(false);

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
+#include "DObject/WeakObjectPtr.h"
 #include "RHIFeatureLevel.h"
 
 #include "Math/DurinMath.h"
@@ -11,7 +12,9 @@
 
 namespace Durin
 {
+	class DMaterialInterface;
 	class FMaterialRenderProxy;
+	enum class EMaterialQualityLevel : uint8;
 	struct FPostProcessSettings;
 
 	// Selects whether one scene view evaluates material lighting.
@@ -142,7 +145,23 @@ namespace Durin
 
 	struct FPostProcessMaterialNode
 	{
-		std::shared_ptr<FMaterialRenderProxy> Material;
+		FPostProcessMaterialNode() = default;
+		ENGINE_API explicit FPostProcessMaterialNode(DMaterialInterface& Material);
+		ENGINE_API FPostProcessMaterialNode(DMaterialInterface& Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality);
+		ENGINE_API auto GetProxy_GameThread() const -> FMaterialRenderProxy*;
+		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
+		int32 Priority = 0;
+
+	private:
+		FPostProcessMaterialNode(DMaterialInterface& Material, FMaterialRenderProxy* Proxy);
+		FWeakObjectPtr Owner;
+		uint64 BindingId = 0;
+	};
+
+	// A borrow for one ordered submission. Never store this in reusable settings.
+	struct FPostProcessMaterialPass
+	{
+		const FMaterialRenderProxy* Material;
 		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
 		int32 Priority = 0;
 	};
@@ -155,7 +174,6 @@ namespace Durin
 		// Manual display exposure in EV stops. Renderer canonicalizes non-finite
 		// values to zero and clamps authored values to the display contract range.
 		float ExposureEV = 0.0f;
-		// Engine owns the assets. The render snapshot contains counted proxies only.
 		std::vector<FPostProcessMaterialNode> Materials;
 	};
 
@@ -375,6 +393,10 @@ namespace Durin
 		ENGINE_API auto OverridePostProcessSettings(const FPostProcessSettings& Src, float Weight = 1.f,
 			bool bAllowBlendables = true) -> void;
 
+		// Resolve after the last GT edit, immediately before queuing this view.
+		ENGINE_API void ResolvePostProcessMaterials_GameThread();
+		auto GetPostProcessMaterials() const -> std::span<const FPostProcessMaterialPass> { return PostProcessMaterials; }
+
 		FSceneViewStateId ViewStateId;
 		FMatrix ViewProjectionMatrix{1.0};
 		FSceneViewRect UnconstrainedViewRect; // Assigned output region, including aspect-ratio bars.
@@ -402,5 +424,8 @@ namespace Durin
 		{
 			return ProjectionMatrix * GetTranslatedWorldToView();
 		}
+
+	private:
+		std::vector<FPostProcessMaterialPass> PostProcessMaterials;
 	};
 } // namespace Durin

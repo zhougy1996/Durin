@@ -14,6 +14,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
 #include "GCReferenceSchema.h"
 #include "ObjectDestruction.h"
@@ -894,6 +895,7 @@ namespace Durin
 			Overwrite.Active.push_back({Params.Outer, Params.Name, Obj});
 			Overwrite.bEntered = true;
 			PreservedFlags = Obj->GetInternalFlags() & EObjectInternalFlags::RootSet;
+			OnObjectsPendingDestruction().Broadcast(std::span(&Obj, 1));
 			Private::BeginObjectDestroy(Obj);
 			while (!Private::TryFinishObjectDestroy(Obj)) std::this_thread::yield();
 			if (auto* Package = Cast<DPackage>(Obj->GetOuter()); Package && !Obj->IsGarbage())

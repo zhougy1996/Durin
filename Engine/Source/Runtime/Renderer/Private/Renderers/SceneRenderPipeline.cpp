@@ -127,7 +127,7 @@ namespace Durin
 			{
 				if (bCullInstances) ++Stats.GPUCullingRequestedViews;
 				else ++Stats.GPUCullingPolicyDisabledViews;
-				const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+				const auto* Caps = GDynamicRHI->RHIGetCapabilities();
 				if (!Caps || !Caps->bSupportsIndirectDraw) ++Stats.GPUCullingUnsupportedViews;
 				else if (!CullingResources.Prepare_RenderThread()) ++Stats.GPUCullingResourcesUnavailableViews;
 				else
@@ -257,7 +257,7 @@ namespace Durin
 		}
 		// Dynamic providers and post process materials can first appear during view collection.
 		for (const auto& View : Views)
-			for (const auto& Node : View.Settings.PostProcess.Materials)
+			for (const auto& Node : View.GetPostProcessMaterials())
 				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread();
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		// World ticks already service their scene at frame start. Direct draws service

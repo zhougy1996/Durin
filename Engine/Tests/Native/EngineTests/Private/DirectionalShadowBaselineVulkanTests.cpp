@@ -330,7 +330,7 @@ namespace
 	}
 
 	auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, const Durin::FVector3& BaseColor, Durin::EMaterialShadingModel ShadingModel = Durin::EMaterialShadingModel::DefaultLit, const Durin::FVector3& Emissive = Durin::FVector3(0.0), float Opacity = 1.0f, bool bTwoSided = true)
-		-> Durin::FMaterialRenderProxyRef
+		-> Durin::FMaterialRenderProxy*
 	{
 		static uint64 MaterialIndex = 0;
 		++MaterialIndex;
@@ -949,7 +949,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			if (Placement.bSingleSidedBox) Material = SingleSided;
 			Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Index + 1),
 				std::make_unique<Durin::FStaticMeshSceneProxy>(Placement.bSingleSidedBox ? Box.get() : Quad.get(),
-					std::vector<Durin::FMaterialRenderProxyRef>{Material}), MakeTransform(Placement));
+					std::vector<Durin::FMaterialRenderProxy*>{Material}), MakeTransform(Placement));
 		}
 		Durin::FDirectionalLightSceneData Directional;
 		Directional.Direction = Fixture.LightDirection;
@@ -1683,7 +1683,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		const auto WallMaterial = MakeMaterial(EMaterialBlendMode::Opaque, {0.7, 0.3, 0.1});
 		const auto Translucent = MakeMaterial(EMaterialBlendMode::Translucent, {0.7, 0.3, 0.1});
 		const auto WallBindings = [&] {
-			std::vector<FMaterialRenderProxyRef> Bindings(17);
+			std::vector<FMaterialRenderProxy*> Bindings(17);
 			Bindings.back() = WallMaterial;
 			return Bindings;
 		};
@@ -2123,7 +2123,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 			Durin::FPrimitiveComponentId(Index + 1u),
 			std::make_unique<Durin::FStaticMeshSceneProxy>(
 				Quad.get(),
-				std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+				std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 			MakeTransform({.Translation = bBoxes ? Durin::FVector3{24.0 + Index * 3.0, -4.0 + Index * 2.0, 0.0} : Durin::FVector3{100.0, Offset, 0.0},
 				.Scale = bBoxes ? Durin::FVector3{1.0} : Durin::FVector3{100.0, 100.0, 1.0}}));
 	}
@@ -2558,13 +2558,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	auto& Scene = *static_cast<Durin::FScene*>(SkyWorld->GetRenderScene());
 	// Runtime components also register in this scene and receive IDs starting at one.
 	constexpr Durin::FPrimitiveComponentId GroundId{10001}, OccluderId{10002}, WallId{10003};
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
 	// A vertical wall whose visible face is back-facing relative to the light:
 	// the screen-space supplement must NOT self-occlude it. The camera looks
 	// toward -z (projection maps smaller z to nearer), so the floor at negative
 	// z presents its +z face, which faces the light.
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
 	Durin::FDirectionalLightSceneData Directional;
 	Directional.Direction = {0.35, 0.2, -1.0};
 	Directional.Color = {1.0f, 1.0f, 1.0f};
@@ -2857,8 +2857,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 
 	auto Translucent = MakeMaterial(Durin::EMaterialBlendMode::Translucent, {0.1, 0.8, 0.25}, Durin::EMaterialShadingModel::DefaultLit, Durin::FVector3(0.0), 0.45);
 	auto MixedUnlit = MakeMaterial(Durin::EMaterialBlendMode::Opaque, {0.12, 0.18, 0.75}, Durin::EMaterialShadingModel::Unlit, {2.0, 0.25, 0.1});
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Translucent}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{MixedUnlit}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Translucent}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{MixedUnlit}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer MixedForwardOutput;
 	Durin::FByteBuffer MixedForwardHDR;
@@ -2911,7 +2911,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			SCOPED_TRACE(std::format("masked={} inFront={}", bMasked, bInFront));
 			const auto Material = bMasked ? Masked->GetRenderProxy() : MixedUnlit;
 			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId,
-				std::make_unique<FStaticMeshSceneProxy>(Quad.get(), std::vector<FMaterialRenderProxyRef>{Material}),
+				std::make_unique<FStaticMeshSceneProxy>(Quad.get(), std::vector<FMaterialRenderProxy*>{Material}),
 				MakeTransform({.Translation = {0, 0, bInFront ? -0.25 : -0.75}, .Scale = {0.5, 0.5, 1}}));
 			FlushRenderingCommands();
 			FByteBuffer Color, HDR, Surface, Depth;
@@ -2935,8 +2935,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			}
 		}
 	}
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
 	Durin::FlushRenderingCommands();
 
 	const std::array DeferredDebugModes{
@@ -3055,10 +3055,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		CascadeForwardHDR, CascadeDeferredHDR, CascadeSurface
 	);
 
-	auto SetFixtureMaterial = [&](const Durin::FMaterialRenderProxyRef& Material) {
-		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Material}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
-		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Material}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
-		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Material}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
+	auto SetFixtureMaterial = [&](Durin::FMaterialRenderProxy* Material) {
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
 		Durin::FlushRenderingCommands();
 	};
 	auto CaptureDeferredTerm = [&](Durin::FByteBuffer& Forward,
@@ -3510,7 +3510,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 		OccluderId,
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
-			Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		MakeTransform({.Translation = {-0.18, 0.08, -0.485},
 			.Scale = {0.22, 0.18, 1.0}})
 	);
@@ -3541,7 +3541,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 		GroundId,
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
-			Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		MakeTransform({.Translation = {0.0, 0.0, -0.5},
 			.Scale = {0.82, 0.82, 1.0}, .RotationYDegrees = 65.0})
 	);
@@ -3558,7 +3558,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 		OccluderId,
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
-			Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		MakeTransform({.Translation = {0.0136, 0.0, -0.4937},
 			.Scale = {0.22, 0.18, 1.0}, .RotationYDegrees = 65.0})
 	);
@@ -3605,13 +3605,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 		GroundId,
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
-			Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		MakeTransform({.Translation = {0.0, 0.0, -0.5},
 			.Scale = {0.82, 0.82, 1.0}}));
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 		OccluderId,
 		std::make_unique<Durin::FStaticMeshSceneProxy>(
-			Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
+			Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
 		MakeTransform({.Translation = {0.0, 0.0, -0.4},
 			.Scale = {0.30, 0.30, 1.0}, .RotationYDegrees = 89.0}));
 	Directional.Direction = {-0.98, 0.0, -0.20};
@@ -3675,7 +3675,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Durin::EMaterialShadingModel::Unlit,
 		{4.0, 2.0, 0.5}
 	);
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Emissive}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Emissive}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer EmissiveOutput;
 	Durin::FByteBuffer EmissiveHDRScene;
@@ -3692,9 +3692,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		{0.35, 0.22, 0.12},
 		Durin::EMaterialShadingModel::Unlit
 	);
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Unlit}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Unlit}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
-	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxyRef>{Unlit}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Unlit}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, OccluderId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Unlit}), MakeTransform({.Translation = {-0.18, 0.08, -0.4}, .Scale = {0.22, 0.18, 1.0}}));
+	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, WallId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Unlit}), MakeTransform({.Translation = {-0.35, 0.0, -0.45}, .Scale = {0.25, 0.25, 1.0}, .RotationYDegrees = 90.0}));
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer UnlitOff;
 	Durin::FByteBuffer UnlitOn;

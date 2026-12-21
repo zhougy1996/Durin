@@ -50,3 +50,12 @@ namespace Durin::RendererPrivate
         Context.FinalizeCommand(Input, Command);
     }
 }
+
+namespace
+{
+    class FTestMeshDeclaration final : public Durin::FRHIVertexDeclaration
+    {
+        Durin::FVertexDeclarationElementList Elements;
+        auto GetElements() const -> const Durin::FVertexDeclarationElementList& override { return Elements; }
+    };
+}

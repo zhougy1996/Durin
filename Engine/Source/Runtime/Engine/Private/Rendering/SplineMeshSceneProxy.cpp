@@ -52,7 +52,7 @@ namespace Durin
 
 	FSplineMeshSceneProxy::FSplineMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData,
-		std::vector<FMaterialRenderProxyRef> InMaterialProxies,
+		std::vector<FMaterialRenderProxy*> InMaterialProxies,
 		FSplineMeshRenderDynamicData InDynamicData)
 		: RenderData(InRenderData), Materials(std::move(InMaterialProxies)),
 		  DynamicData(std::move(InDynamicData))
@@ -60,10 +60,9 @@ namespace Durin
 	}
 
 	auto FSplineMeshSceneProxy::GetMaterialRenderProxy(uint32 SlotIndex) const
-		-> const FMaterialRenderProxyRef&
+		-> FMaterialRenderProxy*
 	{
-		static const FMaterialRenderProxyRef EmptyProxy;
-		return SlotIndex < Materials.size() ? Materials[SlotIndex] : EmptyProxy;
+		return SlotIndex < Materials.size() ? Materials[SlotIndex] : nullptr;
 	}
 
 	auto FSplineMeshSceneProxy::UpdateDynamicData_RenderThread(

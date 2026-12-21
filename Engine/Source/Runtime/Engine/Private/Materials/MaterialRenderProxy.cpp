@@ -92,41 +92,23 @@ namespace Durin
 		NotifyScenes_RenderThread(true);
 		UniformExpressionCache.ReleaseRHI();
 	}
-	auto FMaterialRenderProxy::AddRef() const -> uint32
+	void FMaterialRenderProxyDeleter::operator()(FMaterialRenderProxy* Proxy) const
 	{
-		const uint32 Previous =
-			ReferenceCount.fetch_add(1, std::memory_order_acquire);
-		check(Previous != std::numeric_limits<uint32>::max());
-		return Previous + 1;
-	}
-
-	auto FMaterialRenderProxy::Release() const -> uint32
-	{
-		const uint32 Previous =
-			ReferenceCount.fetch_sub(1, std::memory_order_release);
-		check(Previous != 0);
-		const uint32 Remaining = Previous - 1;
-		if (Remaining == 0)
-		{
-			std::atomic_thread_fence(std::memory_order_acquire);
-			auto Retire = [Proxy = const_cast<FMaterialRenderProxy*>(this)] {
-				// Initialized proxies cancel in ReleaseRHI. Standalone CPU requests also leave raw queue entries.
-				if (!Proxy->IsInitialized() && Proxy->bUniformsRequested) Proxy->CancelCacheUniformExpressions();
-				DeleteRenderResource(Proxy);
-			};
-			if (IsRenderingThreadRunning() && !IsInRenderingThread())
-				EnqueueRenderCommand("RetireMaterialProxy", [Retire](FRHICommandListImmediate&) { Retire(); });
-			else Retire();
-		}
-		return Remaining;
+		auto Retire = [Proxy] {
+			Proxy->ReleaseOwner();
+			DeleteRenderResource(Proxy);
+		};
+		if (IsRenderingThreadRunning() && !IsInRenderingThread())
+			EnqueueRenderCommand("RetireMaterialProxy", [Retire](FRHICommandListImmediate&) { Retire(); });
+		else Retire();
 	}
 
 	namespace
 	{
-		template<class F> auto QueueMaterialUpdate(FMaterialRenderProxy& Proxy, F Work) -> void
+		template<class F> auto QueueMaterialUpdate(FMaterialRenderProxy* Proxy, F Work) -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
-			EnqueueRenderCommand("UpdateMaterialResource", [Proxy = FMaterialRenderProxyRef(&Proxy), Work = std::move(Work)](FRHICommandListImmediate&) mutable {
+			EnqueueRenderCommand("UpdateMaterialResource", [Proxy, Work = std::move(Work)](FRHICommandListImmediate&) mutable {
 				Work(*Proxy);
 			});
 #if DURIN_WITH_EDITOR
@@ -166,7 +148,7 @@ namespace Durin
 				for (const auto& [Scene, References] : Proxy->SceneReferences)
 				{
 					auto& Materials = Scenes[Scene];
-					if (RetireDraws) Materials.push_back(Proxy.GetReference());
+					if (RetireDraws) Materials.push_back(Proxy);
 				}
 			};
 			const auto& Old = Proxy->MaterialResource;
@@ -178,7 +160,7 @@ namespace Durin
 				{
 					// The old program can evaluate both sides of this value change.
 					Proxy->ReplaceParameters(std::move(Parameters), Collect);
-					Reused.insert(Proxy.GetReference());
+					Reused.insert(Proxy);
 					continue;
 				}
 			}
@@ -195,7 +177,7 @@ namespace Durin
 		{
 			if (Proxy->bOwnerReleased) continue;
 			Proxy->MaterialResource = std::move(Material);
-			if (Reused.contains(Proxy.GetReference())) continue;
+			if (Reused.contains(Proxy)) continue;
 			const auto* Map = Proxy->GetShaderMap_RenderThread();
 			const auto* Layout = Map ? &Map->GetUniformExpressionSet().Layout : nullptr;
 			Proxy->InvalidateUniformExpressionCache_RenderThread();
@@ -224,7 +206,7 @@ namespace Durin
 	auto FMaterialRenderProxy::SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material,
 		FMaterialInstanceParameterSet Parameters) -> void
 	{
-		QueueMaterialUpdate(*this, [Material = std::move(Material), Parameters = std::move(Parameters)](auto& Proxy) mutable {
+		QueueMaterialUpdate(this, [Material = std::move(Material), Parameters = std::move(Parameters)](auto& Proxy) mutable {
 			Proxy.SetMaterial_RenderThread(std::move(Material), std::move(Parameters));
 		});
 	}
@@ -232,7 +214,7 @@ namespace Durin
 	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material,
 		FMaterialInstanceParameterSet Parameters) -> void
 	{
-		FMaterialUpdateContext::FProxy Item{FMaterialRenderProxyRef(this), std::move(Material), std::move(Parameters)};
+		FMaterialUpdateContext::FProxy Item{this, std::move(Material), std::move(Parameters)};
 		FMaterialUpdateContext::FResources Resources;
 		FMaterialUpdateContext::Apply_RenderThread(std::span(&Item, 1), Resources);
 	}
@@ -250,7 +232,7 @@ namespace Durin
 			if (!bOwnerReleased) ParameterValues = std::move(Parameters);
 			return;
 		}
-		QueueMaterialUpdate(*this, [Parameters = std::move(Parameters)](auto& Proxy) mutable {
+		QueueMaterialUpdate(this, [Parameters = std::move(Parameters)](auto& Proxy) mutable {
 			if (Proxy.bOwnerReleased) return;
 			CheckRenderingThread();
 			Proxy.ReplaceParameters(std::move(Parameters), [&](bool RetireDraws) {
@@ -261,7 +243,7 @@ namespace Durin
 
 	auto FMaterialRenderProxy::UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
 	{
-		QueueMaterialUpdate(*this, [FieldIndex, Value](auto& Proxy) {
+		QueueMaterialUpdate(this, [FieldIndex, Value](auto& Proxy) {
 			Proxy.UpdateParameter_RenderThread(FieldIndex, Value);
 		});
 	}
@@ -301,7 +283,7 @@ namespace Durin
 
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_GameThread() -> void
 	{
-		QueueMaterialUpdate(*this, [](auto& Proxy) {
+		QueueMaterialUpdate(this, [](auto& Proxy) {
 			if (Proxy.bOwnerReleased) return;
 			Proxy.InvalidateUniformExpressionCache_RenderThread();
 		});
@@ -384,6 +366,7 @@ namespace Durin
 	{
 		if (bOwnerReleased) return;
 		bOwnerReleased = true;
+		requiref(SceneReferences.empty(), "Remove primitive bindings before retiring their material proxy.");
 		ParameterValues = {};
 		if (IsInitialized()) ReleaseResource();
 		else

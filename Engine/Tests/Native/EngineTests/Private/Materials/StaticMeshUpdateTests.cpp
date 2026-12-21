@@ -1,10 +1,14 @@
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
+#include "VulkanRenderingTest.h"
+#include "StaticMesh/StaticMeshTestEnvironment.h"
+#include "Widgets/StaticMeshPreview.h"
 #include "Components/SplineMeshComponent.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -12,6 +16,8 @@
 #include "StaticMesh/StaticMeshRenderStateRecreateContext.h"
 #include "Asset/AssetCompilingManager.h"
 
+static Durin::Testing::FStaticMeshAssetTestEnvironments Environments;
+using FStaticMeshSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
 
 namespace
 {
@@ -58,7 +64,7 @@ namespace
 				if (Snapshot.Count == 1)
 				{
 					const auto Materials = Scene->GetPrimitiveSceneInfos().front()->GetProxy().GetUsedMaterials();
-					if (!Materials.empty()) Snapshot.FirstMaterial = Materials.front().GetReference();
+					if (!Materials.empty()) Snapshot.FirstMaterial = Materials.front();
 				}
 			});
 		WaitForRenderingThread();
@@ -66,7 +72,7 @@ namespace
 	}
 }
 
-TEST(FObjectCacheContextTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
+TEST_F(FStaticMeshSceneVulkanTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -123,7 +129,7 @@ TEST(FObjectCacheContextTests, FindsMeshComponentsAndDeduplicatesEffectiveMateri
 	MarkAsGarbage(Other);
 }
 
-TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGlobalEngine)
+TEST_F(FStaticMeshSceneVulkanTests, UsesRetainedWorldSceneWithoutGlobalEngine)
 {
 	FRenderSceneHarness Harness;
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -153,7 +159,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGl
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndGarbageComponents)
+TEST_F(FStaticMeshSceneVulkanTests, SkipsUnregisteredReassignedAndGarbageComponents)
 {
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -181,7 +187,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndG
 	Durin::MarkAsGarbage(FirstMesh);
 }
 
-TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGeneration)
+TEST_F(FStaticMeshSceneVulkanTests, RejectsReusedObjectSlotGeneration)
 {
 	FRenderSceneHarness Harness;
 	auto* Owner = Harness.World->SpawnActor<Durin::AActor>("ReplacementOwner");
@@ -213,7 +219,140 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
+TEST_F(FStaticMeshSceneVulkanTests, CollectionDetachesDeferredAndEliminatedBindingsBeforeMaterialRelease)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Base = NewObject<DMaterial>();
+	SetDefaultMaterial(Mesh, 0, Base);
+	auto* Component = Harness.CreateStaticMeshComponent("CollectBindings");
+	Component->SetStaticMesh(Mesh);
+	auto* First = NewObject<DMaterial>();
+	ASSERT_TRUE(Component->SetMaterial(0, First));
+	Component->RegisterComponent();
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).FirstMaterial, First->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
+
+	// Neither a view submission nor an explicit end-of-frame update intervenes.
+	auto* Second = NewObject<DMaterial>();
+	ASSERT_TRUE(Component->SetMaterial(0, Second));
+	const FObjectKey OldMaterial(First);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(OldMaterial.ResolveObjectPtr());
+	EXPECT_FALSE(Component->HasSceneProxy());
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).FirstMaterial, Second->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
+
+	MarkAsGarbage(Second);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Component->HasMaterialOverride(0));
+	EXPECT_FALSE(Component->HasSceneProxy());
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).FirstMaterial, Base->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
+
+	MarkAsGarbage(Base);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Component->HasSceneProxy());
+	EXPECT_FALSE(Component->GetMaterial(0));
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
+	Component->UnregisterComponent();
+}
+
+TEST_F(FStaticMeshSceneVulkanTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	FRendererModule Renderer;
+	auto* World = NewObject<DWorld>();
+	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+	auto* Actor = World->SpawnActor<AActor>("RetiringMeshOwner");
+	ASSERT_TRUE(Actor);
+	auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass(), "Mesh"));
+	ASSERT_TRUE(Component);
+	Component->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
+	auto* Material = NewObject<DMaterial>();
+	ASSERT_TRUE(Component->SetMaterial(0, Material));
+	Component->RegisterComponent();
+	ASSERT_TRUE(Component->HasSceneProxy());
+	const FObjectKey WorldKey(World), MaterialKey(Material);
+	CollectGarbage(EObjectFlags::Standalone);
+	WaitForRenderingThread();
+	EXPECT_FALSE(WorldKey.ResolveObjectPtr());
+	EXPECT_FALSE(MaterialKey.ResolveObjectPtr());
+}
+
+TEST_F(FStaticMeshSceneVulkanTests, NamedMaterialReconstructionDetachesBeforeReusingItsAddress)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Material = NewObject<DMaterial>(GetTransientPackage(), "ReconstructedSlot");
+	SetDefaultMaterial(Mesh, 0, Material);
+	auto* Inherited = Harness.CreateStaticMeshComponent("InheritedBinding");
+	Inherited->SetStaticMesh(Mesh);
+	Inherited->RegisterComponent();
+	auto* Overridden = Harness.CreateStaticMeshComponent("OverriddenBinding");
+	Overridden->SetStaticMesh(Mesh);
+	ASSERT_TRUE(Overridden->SetMaterial(0, NewObject<DMaterial>()));
+	Overridden->RegisterComponent();
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 2u);
+
+	// A live-only cache would lose the old binding before its address is reused.
+	MarkAsGarbage(Material);
+	auto* Replacement = NewObject<DMaterial>(GetTransientPackage(), "ReconstructedSlot");
+	ASSERT_EQ(Replacement, Material);
+	EXPECT_FALSE(Inherited->HasSceneProxy());
+	EXPECT_TRUE(Overridden->HasSceneProxy());
+	const auto Rebuilt = CaptureMaterialSlots(Harness.Scene, Inherited->GetPrimitiveComponentId());
+	ASSERT_EQ(Rebuilt.MaterialProxies.size(), 1u);
+	EXPECT_EQ(Rebuilt.MaterialProxies.front(), Replacement->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
+	Overridden->UnregisterComponent();
+	Inherited->UnregisterComponent();
+}
+
+TEST_F(FStaticMeshSceneVulkanTests, MeshDestructionWaitsForQueuedPrimitiveRemoval)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	ASSERT_TRUE(GDynamicRHI);
+	auto* Component = Harness.CreateStaticMeshComponent("RetiringMesh");
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	const FObjectKey Key(Mesh);
+	Component->SetStaticMesh(Mesh);
+	Component->RegisterComponent();
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
+
+	ASSERT_GT(Mesh->GetRenderData()->GetNumInitializedResources(), 0u);
+	std::atomic<bool> Resume = false;
+	EnqueueRenderCommand("HoldMeshRemoval", [&](FRHICommandListImmediate&) { Resume.wait(false); });
+	MarkAsGarbage(Mesh);
+	CollectGarbage(EObjectFlags::Standalone, false);
+	EXPECT_FALSE(Component->HasSceneProxy());
+	if (GDObjectArray.Resolve(Key) == Mesh) EXPECT_FALSE(Mesh->IsReadyForFinishDestroy());
+	else ADD_FAILURE() << "Mesh storage was freed before primitive removal.";
+	Resume.store(true);
+	Resume.notify_all();
+	IncrementalPurgeGarbage(false);
+	WaitForRenderingThread();
+	EXPECT_FALSE(GDObjectArray.Resolve(Key));
+	Component->UnregisterComponent();
+}
+
+TEST_F(FStaticMeshSceneVulkanTests, NamedMeshReconstructionDetachesItsUsersBeforeReleasingGeometry)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Component = Harness.CreateStaticMeshComponent("ReconstructedMeshBinding");
+	Component->SetStaticMesh(Mesh);
+	Component->RegisterComponent();
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
+	auto* Replacement = NewObject<DStaticMesh>(Mesh->GetOuter(), Mesh->GetFName());
+	ASSERT_EQ(Replacement, Mesh);
+	EXPECT_FALSE(Component->HasSceneProxy());
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 0u);
+	Component->UnregisterComponent();
+}
+
+TEST_F(FStaticMeshSceneVulkanTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
 {
 	FRenderSceneHarness Harness;
 	auto* First = MakeExpandedMaterial("StaticMeshScanFirst");
@@ -231,7 +370,7 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	Component->RegisterComponent();
 	const FMaterialSlotsSnapshot Initial = CaptureMaterialSlots(Harness.Scene);
 	ASSERT_EQ(Initial.MaterialProxies.size(), 1);
-	EXPECT_EQ(Initial.MaterialProxies[0], First->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
+	EXPECT_EQ(Initial.MaterialProxies[0], First->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
 
 	RecreateStaticMeshState(SecondMesh);
 	const FMaterialSlotsSnapshot UnrelatedUpdate = CaptureMaterialSlots(Harness.Scene);
@@ -241,7 +380,7 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	const FMaterialSlotsSnapshot DefaultUpdate = CaptureMaterialSlots(Harness.Scene);
 
 	ASSERT_EQ(DefaultUpdate.MaterialProxies.size(), 1u);
-	EXPECT_EQ(DefaultUpdate.MaterialProxies[0], Second->GetRenderProxy(Harness.Scene->GetFeatureLevel()).GetReference());
+	EXPECT_EQ(DefaultUpdate.MaterialProxies[0], Second->GetRenderProxy(Harness.Scene->GetFeatureLevel()));
 
 	Component->SetStaticMesh(SecondMesh);
 	const FMaterialSlotsSnapshot Reassigned = CaptureMaterialSlots(Harness.Scene);
@@ -265,7 +404,7 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	Durin::MarkAsGarbage(First);
 }
 
-TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
+TEST_F(FStaticMeshSceneVulkanTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
 {
 	FRenderSceneHarness Harness;
 	auto* Material = MakeExpandedMaterial("SplineSlotDefault");
@@ -289,7 +428,7 @@ TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPend
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
 	const auto Bound = CapturePrimitives(Harness.Scene);
 	EXPECT_EQ(Bound.FirstMaterial, Material->GetRenderProxy(Harness.Scene->GetFeatureLevel(),
-		Harness.Scene->GetMaterialQuality()).GetReference());
+		Harness.Scene->GetMaterialQuality()));
 	EXPECT_EQ(Spline->GetDerivedState(), State);
 	EXPECT_EQ(Body->GetRevision(), Revision);
 
@@ -323,7 +462,7 @@ TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPend
 	Durin::MarkAsGarbage(Material);
 }
 
-TEST(FStaticMeshUpdateTests, LoadedComponentScanSkipsGarbageObjects)
+TEST_F(FStaticMeshSceneVulkanTests, LoadedComponentScanSkipsGarbageObjects)
 {
 	FRenderSceneHarness Harness;
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -341,7 +480,7 @@ TEST(FStaticMeshUpdateTests, LoadedComponentScanSkipsGarbageObjects)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST(FStaticMeshUpdateTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
+TEST_F(FStaticMeshSceneVulkanTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
 {
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -382,13 +521,21 @@ TEST(FStaticMeshUpdateTests, LaterScansResolveReusedObjectSlotsByGenerationAndCu
 	Durin::MarkAsGarbage(FirstMesh);
 }
 
-TEST(FStaticMeshUpdateTests, NoRHIStaticMeshDestructionNeedsNoRenderFenceSubmission)
+TEST_F(FStaticMeshSceneVulkanTests, PreviewTogglesWireframeAndReleasesItsWorld)
 {
-	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	const Durin::FObjectKey Handle = Durin::FObjectKey(Mesh);
-
-	Durin::MarkAsGarbage(Mesh);
+	FMaterialPreviewHarness Harness;
+	Durin::FObjectKey World;
+	{
+		Durin::StaticMeshEditor::FStaticMeshPreview Preview(1);
+		const auto Worlds = Harness.GetPreviewWorlds();
+		ASSERT_EQ(Worlds.size(), 1u);
+		World = Durin::FObjectKey(Worlds.front());
+		EXPECT_FALSE(Preview.IsWireframe());
+		Preview.SetWireframe(true);
+		EXPECT_TRUE(Preview.IsWireframe());
+		Preview.SetVisible(false);
+		Preview.ResetView();
+	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+	EXPECT_EQ(World.ResolveObjectPtr(), nullptr);
 }

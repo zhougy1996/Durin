@@ -933,7 +933,7 @@ namespace Durin
 		FlushRenderingCommands();
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
 			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxyRef>{LitMaterial->GetRenderProxy()}),
+				std::vector<FMaterialRenderProxy*>{LitMaterial->GetRenderProxy()}),
 			Math::TranslationMatrix(FVector3{100, -35, 2510}));
 		FlushRenderingCommands();
 
@@ -1025,7 +1025,7 @@ namespace Durin
 		auto SetReceiver = [&](DMaterial* Material) {
 			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
 				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-					std::vector<FMaterialRenderProxyRef>{Material->GetRenderProxy()}),
+					std::vector<FMaterialRenderProxy*>{Material->GetRenderProxy()}),
 				Math::TranslationMatrix(FVector3{100, -35, 2510}));
 			FlushRenderingCommands();
 		};
@@ -1372,15 +1372,15 @@ namespace Durin
 		// so the GBuffer at their seam is independent of material draw order.
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10002),
 			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxyRef>{UnlitMaterial->GetRenderProxy()}),
+				std::vector<FMaterialRenderProxy*>{UnlitMaterial->GetRenderProxy()}),
 			Math::TranslationMatrix(FVector3{99.999, 35, 2510}));
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10003),
 			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxyRef>{MaskedMaterial->GetRenderProxy()}),
+				std::vector<FMaterialRenderProxy*>{MaskedMaterial->GetRenderProxy()}),
 			Math::TranslationMatrix(FVector3{95, -35, 2520}));
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10004),
 			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxyRef>{TranslucentMaterial->GetRenderProxy()}),
+				std::vector<FMaterialRenderProxy*>{TranslucentMaterial->GetRenderProxy()}),
 			Math::TranslationMatrix(FVector3{90, 35, 2510}));
 		FlushRenderingCommands();
 
@@ -1601,7 +1601,7 @@ namespace Durin
 						Instances.push_back({.Id = Index + 1, .LocalToPrimitive = Math::TranslationMatrix(Position)});
 					}
 					EXPECT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Group == 0 ? 10001 : 10003),
-						std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{
+						std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxy*>{
 							(Group == 0 ? LitMaterial : MaskedMaterial)->GetRenderProxy()}, FStaticMeshRenderInstances::TryCreate(Instances).value()), Math::TranslationMatrix(WorldShift)));
 				}
 				FlushRenderingCommands();

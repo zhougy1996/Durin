@@ -12,14 +12,8 @@
 namespace Durin::Tests::Preparation
 {
 	inline auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, bool bTwoSided = false, Durin::EMaterialDepthWritePolicy DepthWrite = Durin::EMaterialDepthWritePolicy::Automatic)
-		-> Durin::FMaterialRenderProxyRef
+		-> Durin::FMaterialRenderProxy*
 	{
-		const char* Name = BlendMode == Durin::EMaterialBlendMode::Masked
-			? "PreparationMaskedMaterial"
-			: (BlendMode == Durin::EMaterialBlendMode::Translucent
-				? "PreparationTranslucentMaterial"
-				: (bTwoSided ? "PreparationTwoSidedMaterial"
-					: "PreparationOpaqueMaterial"));
 		static Durin::FObjectKey RootHandle;
 		auto* Root = Durin::Cast<Durin::DMaterial>(Durin::ResolveObjectKey(RootHandle));
 		if (!Durin::IsValid(Root))
@@ -30,7 +24,7 @@ namespace Durin::Tests::Preparation
 		// Earlier cases may have enabled asynchronous compilation. Capture only
 		// accepted material programs, regardless of the case execution order.
 		Root->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
-		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), Name);
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideOpacityMaskThreshold = true;

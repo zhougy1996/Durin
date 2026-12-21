@@ -411,6 +411,12 @@ namespace Durin
 		});
 	}
 
+	auto OnObjectsPendingDestruction() -> TMulticastDelegate<void(std::span<DObject* const>)>&
+	{
+		static TMulticastDelegate<void(std::span<DObject* const>)> Event;
+		return Event;
+	}
+
 	auto OnObjectReferencesEliminated() -> TMulticastDelegate<void(std::span<DObject* const>)>&
 	{
 		static TMulticastDelegate<void(std::span<DObject* const>)> Event;
@@ -560,6 +566,7 @@ namespace Durin
 			}
 			MarkGarbageInternal(Object);
 		}
+		if (!DestroyOrder.empty()) OnObjectsPendingDestruction().Broadcast(DestroyOrder);
 		for (auto It = DestroyOrder.rbegin(); It != DestroyOrder.rend(); ++It)
 		{
 			DObject* Object = *It;

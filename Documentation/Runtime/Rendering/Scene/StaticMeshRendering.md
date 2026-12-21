@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -155,7 +155,13 @@ component owns its own `FBodyInstance`; render visibility, proxy readiness, LOD
 selection, and editor picking never enable collision or become its geometry
 authority. See [Runtime Collision](../../Physics/Collision.md).
 
-`BeginDestroy()` queues release for initialized resources and starts the
+Scene registration and resource lifetime tests use the Vulkan rendering
+fixture. The RHI is available before the render thread starts and remains
+available until that thread stops. CPU-only asset tests can retire unpublished
+mesh data without starting either subsystem.
+
+For meshes that requested render resources, `BeginDestroy()` queues release
+after ordered primitive removal and starts the
 asset's one destruction fence. `IsReadyForFinishDestroy()` remains false until
 that fence and the normal `DObject` lifecycle are complete; `FinishDestroy()`
 then destroys the aggregate. Engine termination drains ordinary DObject and

@@ -59,7 +59,7 @@ namespace Durin
 	}
 
 	FInstancedStaticMeshSceneProxy::FInstancedStaticMeshSceneProxy(
-		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderProxyRef> InMaterialProxies,
+		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderProxy*> InMaterialProxies,
 		FStaticMeshRenderInstances InInstances)
 		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialProxies))
 	{

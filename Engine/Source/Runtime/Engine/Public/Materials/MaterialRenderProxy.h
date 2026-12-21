@@ -7,7 +7,6 @@
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"
-#include "Templates/RefCounting.h"
 
 namespace Durin
 {
@@ -16,11 +15,14 @@ namespace Durin
 	struct FMaterial;
 	class FMaterialShaderMap;
 
-	// Owns render-thread material state behind one stable counted identity.
+	// The material or a standalone fixture owns storage. Render commands borrow it in order.
 	class FMaterialRenderProxy final : public FRenderResource
 	{
 	public:
-		explicit FMaterialRenderProxy(std::optional<ERHIFeatureLevel> Level = {}) : FeatureLevel(Level) {}
+		static auto Create(std::optional<ERHIFeatureLevel> Level = {}) -> FMaterialRenderProxyOwner
+		{
+			return FMaterialRenderProxyOwner(new FMaterialRenderProxy(Level));
+		}
 		ENGINE_API static auto GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*;
 		ENGINE_API auto AddSceneReference(FSceneInterface& Scene) -> void;
 		ENGINE_API auto RemoveSceneReference(FSceneInterface& Scene) -> void;
@@ -29,13 +31,6 @@ namespace Durin
 		ENGINE_API static void UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
 			const std::function<void(const std::shared_ptr<const FMaterialShaderMap>&, FUniformExpressionCache&)>& Publish);
 		auto GetFriendlyName() const -> std::string override { return "MaterialRenderProxy"; }
-
-		ENGINE_API auto AddRef() const -> uint32;
-		ENGINE_API auto Release() const -> uint32;
-		auto GetRefCount() const -> uint32
-		{
-			return ReferenceCount.load(std::memory_order_relaxed);
-		}
 
 		ENGINE_API auto SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
@@ -56,6 +51,8 @@ namespace Durin
 		ENGINE_API auto GetFeatureLevel() const -> ERHIFeatureLevel;
 
 	private:
+		friend struct FMaterialRenderProxyDeleter;
+		explicit FMaterialRenderProxy(std::optional<ERHIFeatureLevel> Level = {}) : FeatureLevel(Level) {}
 		friend class FMaterialUpdateContext;
 		friend class DMaterialInterface;
 		friend class FViewportClient;
@@ -65,7 +62,7 @@ namespace Durin
 		template<class F> bool ChangeParameters(bool PreserveOcclusion, F&& Write);
 		auto EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool;
 		void CancelCacheUniformExpressions();
-		ENGINE_API void ReleaseOwner();
+		void ReleaseOwner();
 		bool bOwnerReleased = false;
 		~FMaterialRenderProxy() override = default;
 		void RequestUniformExpressions() const;
@@ -73,9 +70,8 @@ namespace Durin
 		mutable bool bUniformsRequested = false;
 
 		// Only attached scenes and persistent viewport slots request shader work.
-		// Render commands and copied view snapshots retain lifetime independently.
+		// Copied view settings never count as persistent bindings.
 		std::atomic<uint32> ActiveBindings = 0;
-		mutable std::atomic<uint32> ReferenceCount = 0;
 		mutable FUniformExpressionCache UniformExpressionCache;
 		std::shared_ptr<const FMaterial> MaterialResource;
 		auto GetShaderMap_RenderThread() const -> const FMaterialShaderMap*;

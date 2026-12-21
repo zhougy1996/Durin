@@ -1,5 +1,5 @@
 #include "EngineTestEnvironment.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "AssetSceneVulkanTest.h"
 #include "DObject/Package.h"
 #include "Texture/TextureCube.h"
 #include "Asset/Load.h"
@@ -12,6 +12,8 @@
 #include "Actors/SkyLightActor.h"
 #include "Engine/Level.h"
 #include "Components/SkyLightComponent.h"
+
+using FSkyBoxSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
 {
@@ -38,9 +40,8 @@ TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfinit
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
+TEST_F(FSkyBoxSceneVulkanTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");

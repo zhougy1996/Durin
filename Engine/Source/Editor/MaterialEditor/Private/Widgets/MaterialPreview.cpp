@@ -1,5 +1,4 @@
 #include "StaticMesh/StaticMeshCompilation.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "Widgets/MaterialPreview.h"
 #include "Widgets/MaterialPreviewFraming.h"
 #include "Graph/MaterialExpressionParameters.h"
@@ -492,8 +491,7 @@ namespace Durin::MaterialEditor
 							WaterBed->SetMaterial(Slot, DMaterial::GetDefaultMaterial());
 					}
 				}
-				ViewportClient->SetPostProcessMaterial(bPostProcess ? Material : nullptr,
-					bPostProcess ? Material->GetRenderProxy(PreviewFeatureLevel, PreviewQuality) : FMaterialRenderProxyRef{});
+				ViewportClient->SetPostProcessMaterial(bPostProcess ? Material : nullptr, PreviewFeatureLevel, PreviewQuality);
 				for (uint32 SlotIndex = 0; SlotIndex < PreviewMesh->GetNumMaterials(); ++SlotIndex)
 					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? DMaterial::GetDefaultMaterial() : Material);
 				PreviewMesh->SetWorldTransform(PreviewTransform);
