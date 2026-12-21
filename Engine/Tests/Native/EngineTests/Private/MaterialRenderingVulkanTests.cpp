@@ -2064,7 +2064,6 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			Picking.View.ProjectionMatrix[3][2] = 0.5;
 			Picking.View.ViewProjectionMatrix = Picking.View.ProjectionMatrix;
 			Picking.Primitives = {{951, {17}}};
-			Picking.Cache = std::make_shared<FHitProxyMapCache>();
 			auto Pick = [&]() -> uint32 {
 				std::shared_ptr<const FHitProxyMap> Map;
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);

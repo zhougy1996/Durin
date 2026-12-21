@@ -123,6 +123,7 @@ namespace Durin
 
 	auto DInstancedStaticMeshComponent::SendRenderInstanceData() -> void
 	{
+		InvalidateHitProxies();
 		auto& Manager = InstanceDataManager;
 		if (Manager.bFullUpdate)
 		{

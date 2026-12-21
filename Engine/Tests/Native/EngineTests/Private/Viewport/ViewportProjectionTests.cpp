@@ -105,8 +105,9 @@ TEST(FSceneViewProjectionTests, ProjectsAndBuildsRayFromSceneView)
 	Durin::FVector3 Origin;
 	Durin::FVector3 Direction;
 	ASSERT_TRUE(Durin::SceneViewProjection::BuildViewportRay(View, ViewportPosition, Origin, Direction));
-	ExpectVectorNear(Origin, {0.0, 0.0, 0.0});
-	ExpectVectorNear(Direction, {0.0, 0.0, 1.0});
+	// With reversed Z the identity projection runs from depth one to zero.
+	ExpectVectorNear(Origin, {0.0, 0.0, 1.0});
+	ExpectVectorNear(Direction, {0.0, 0.0, -1.0});
 	View.ViewProjectionMatrix = Durin::FMatrix(0.0);
 	EXPECT_FALSE(Durin::SceneViewProjection::BuildViewportRay(View, ViewportPosition, Origin, Direction));
 }

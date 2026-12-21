@@ -411,6 +411,7 @@ namespace Durin
 		FSceneInterface* Scene = GetRenderScene();
 		const auto State = GetDerivedState();
 		if (!Scene || !State || !State->IsValid()) return;
+		InvalidateHitProxies();
 		Scene->UpdateSplineMeshDynamicData(GetPrimitiveComponentId(), FSplineMeshRenderDynamicData{
 			.Params = State->Params,
 			.LocalBounds = State->ConservativeLocalBounds});

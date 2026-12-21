@@ -158,7 +158,7 @@ without world-position offset. The write still invalidates the uniform cache.
 Bulk parameter replacement and writes that cannot be validated against the
 resolved layout invalidate occlusion history conservatively.
 An explicit uniform cache refresh does not publish a depth change.
-Occlusion invalidation is independent of HitProxy revisions. Explicit static
+Occlusion invalidation is independent of viewport picking invalidation. Explicit static
 mesh instances use the entire primitive's bounds. A partially exposed group
 continues to per-instance processing.
 Direct draws, CPU merging, GPU compaction and its fallback paths all consume

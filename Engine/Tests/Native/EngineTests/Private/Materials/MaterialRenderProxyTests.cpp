@@ -282,21 +282,18 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	auto A = Parent->GetRenderProxy(Harness.Scene->GetFeatureLevel());
 	auto B = Child->GetRenderProxy(Harness.Scene->GetFeatureLevel());
 	ASSERT_TRUE(A && B && A.GetReference() != B.GetReference());
-	uint64 OcclusionRevision = 0;
-	auto Revision = [&] {
+	auto ReadOcclusionRevision = [&] {
 		uint64 Result = 0;
 		EnqueueRenderCommand("ReadMaterialSceneRevision", [&](FRHICommandListImmediate&) {
 			Harness.Scene->UpdateAllPrimitiveSceneInfos();
-			Result = Harness.Scene->GetHitProxyRevision_RenderThread();
-			OcclusionRevision = Harness.Scene->GetOcclusionRevision_RenderThread();
+			Result = Harness.Scene->GetOcclusionRevision_RenderThread();
 		});
 		WaitForRenderingThread();
 		return Result;
 	};
 	// Switching to an equivalent resource must keep recorded draws valid.
 	ASSERT_TRUE(CanRender(A));
-	const auto CompatibleRevision = Revision();
-	const auto CompatibleOcclusion = OcclusionRevision;
+	const auto CompatibleRevision = ReadOcclusionRevision();
 	auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 	const auto Parameters = Parent->GetMaterialRenderParameters();
 	EnqueueRenderCommand("SwitchEquivalentMaterial", [A, Resource, Parameters](FRHICommandListImmediate&) {
@@ -306,21 +303,18 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 		A->SetMaterial_RenderThread(Resource, Parameters);
 		EXPECT_EQ(A->GetMaterialNoFallback(A->GetFeatureLevel()), Resource.get());
 	});
-	EXPECT_EQ(Revision(), CompatibleRevision);
-	EXPECT_EQ(OcclusionRevision, CompatibleOcclusion);
+	EXPECT_EQ(ReadOcclusionRevision(), CompatibleRevision);
 	ASSERT_TRUE(CanRender(A));
 	EnqueueRenderCommand("ClearInstalledMapInPlace", [A, Resource, Parameters](FRHICommandListImmediate&) {
 		Resource->SetRenderingThreadShaderMap(nullptr, Resource->GetRenderingThreadProperties(), true);
 		A->SetMaterial_RenderThread(Resource, Parameters);
 		EXPECT_FALSE(A->HasStableOpaqueDepth_RenderThread());
 	});
-	EXPECT_EQ(Revision(), CompatibleRevision + 1);
-	EXPECT_EQ(OcclusionRevision, CompatibleOcclusion + 1);
+	EXPECT_EQ(ReadOcclusionRevision(), CompatibleRevision + 1);
 	EXPECT_FALSE(CanRender(A));
 	// The batch must merge the child's history invalidation with the parent retirement.
 	ASSERT_TRUE(Child->SetScalarParameterValue("Metallic", 0.875f));
-	const auto Before = Revision();
-	const auto OcclusionBefore = OcclusionRevision;
+	const auto Before = ReadOcclusionRevision();
 	{
 		FMaterialUpdateContext Updates;
 		Updates.AddMaterialInterface(Child);
@@ -329,25 +323,21 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 		EXPECT_TRUE(First->HasSceneProxy());
 		EXPECT_TRUE(Second->HasSceneProxy());
 	}
-	EXPECT_EQ(Revision(), Before + 1);
-	EXPECT_EQ(OcclusionRevision, OcclusionBefore + 1);
+	EXPECT_EQ(ReadOcclusionRevision(), Before + 1);
 	EXPECT_TRUE(CanRender(A));
 	EXPECT_TRUE(CanRender(B));
 	ASSERT_TRUE(Child->SetScalarParameterValue("Metallic", 0.375f));
-	EXPECT_EQ(Revision(), Before + 1);
 	// An identical Set or missing Clear must not turn a numeric edit into a full rebind.
 	EnqueueRenderCommand("ValidateChildDepth", [B](FRHICommandListImmediate&) {
 		EXPECT_TRUE(B->HasStableOpaqueDepth_RenderThread());
 	});
-	const auto StableRevision = Revision();
-	const auto StableOcclusion = OcclusionRevision;
+	const auto StableRevision = ReadOcclusionRevision();
 	const std::array Mixed{
 		FMaterialDynamicParameterUpdate::ClearByInfo({.Name = "Missing"}),
 		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Metallic"}, FMaterialParameterValue::MakeScalar(0.375f)),
 		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Roughness"}, FMaterialParameterValue::MakeScalar(0.625f))};
 	ASSERT_TRUE(Child->ApplyDynamicParameterUpdates(Mixed));
-	EXPECT_EQ(Revision(), StableRevision);
-	EXPECT_EQ(OcclusionRevision, StableOcclusion);
+	EXPECT_EQ(ReadOcclusionRevision(), StableRevision);
 	ASSERT_TRUE(Parent->SetScalarParameterValue("Metallic", 0.8125f));
 	float Value = 0;
 	ASSERT_TRUE(Child->GetScalarParameterValue("Metallic", Value));
@@ -361,7 +351,6 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	auto Properties = Parent->GetStaticProperties();
 	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
-	EXPECT_EQ(Revision(), Before + 2);
 	EnqueueRenderCommand("CheckDepthPolicy", [A, B](FRHICommandListImmediate&) {
 		for (const auto& Proxy : {A, B})
 		{
@@ -372,11 +361,9 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	});
 	WaitForRenderingThread();
 	Second->UnregisterComponent();
-	const auto Detached = Revision();
 	Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Properties.BlendMode = EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
-	EXPECT_EQ(Revision(), Detached + 1);
 	EXPECT_FALSE(CanRender(A));
 	EXPECT_FALSE(CanRender(B));
 	First->UnregisterComponent();

@@ -380,6 +380,7 @@ namespace Durin
 	{
 		std::atomic_store_explicit(&EvaluationData, PublishedEvaluation, std::memory_order_release);
 		LastSplineChangeFlags = ChangeFlags;
+		if (IsRegistered()) InvalidateHitProxies();
 		bPublishingMutation = true;
 		std::vector<uint64> ListenerIds;
 		ListenerIds.reserve(MutationListeners.size());

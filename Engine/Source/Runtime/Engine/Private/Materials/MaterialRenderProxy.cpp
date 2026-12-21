@@ -1,4 +1,5 @@
 #include "RHICommandList.h"
+#include "EditorSupportDelegates.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/MaterialShaderMap.h"
@@ -128,6 +129,9 @@ namespace Durin
 			EnqueueRenderCommand("UpdateMaterialResource", [Proxy = FMaterialRenderProxyRef(&Proxy), Work = std::move(Work)](FRHICommandListImmediate&) mutable {
 				Work(*Proxy);
 			});
+#if DURIN_WITH_EDITOR
+				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 		}
 	}
 	auto FMaterialUpdateContext::Submit() -> void
@@ -136,6 +140,9 @@ namespace Durin
 		EnqueueRenderCommand("UpdateMaterials", [Items = std::move(Proxies), Updates = std::move(Resources)](FRHICommandListImmediate&) mutable {
 			Apply_RenderThread(Items, Updates);
 		});
+#if DURIN_WITH_EDITOR
+			FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 	}
 
 	void FMaterialUpdateContext::Apply_RenderThread(std::span<FProxy> Items, FResources& Updates)

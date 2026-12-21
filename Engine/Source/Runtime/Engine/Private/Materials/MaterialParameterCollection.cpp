@@ -1,4 +1,5 @@
 #include "MaterialParameterValidation.h"
+#include "EditorSupportDelegates.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "RenderingThread.h"
 #include "RDG/RDG.h"
@@ -40,6 +41,9 @@ namespace Durin
 			if (!Payload.empty()) Entry.Uniform->Update(Commands, Payload);
 			CollectionDefaults[Id] = std::move(Entry);
 		});
+#if DURIN_WITH_EDITOR
+			FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 	}
 
 	void DMaterialParameterCollection::InitDefaultResources(FRHICommandListImmediate& Commands)
@@ -423,6 +427,9 @@ namespace Durin
 			Counters.PayloadBytes += Snapshot->Payload.size();
 			State.Pending = EPendingUpdate::None;
 			Scene.UpdateMaterialParameterCollection(std::move(Snapshot));
+#if DURIN_WITH_EDITOR
+			FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 		}
 	}
 

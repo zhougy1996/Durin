@@ -1,4 +1,5 @@
 #include "Texture/Texture.h"
+#include "EditorSupportDelegates.h"
 #include "Texture/VolumeTexture.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/ObjectCacheContext.h"
@@ -449,5 +450,8 @@ namespace Durin
 		});
 		ResourceFence.BeginFence();
 		if (!Cast<DVolumeTexture>(this)) Updates.Textures.emplace_back(this);
+#if DURIN_WITH_EDITOR
+		FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 	}
 }

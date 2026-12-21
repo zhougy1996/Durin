@@ -53,10 +53,10 @@ namespace Durin
 	public:
 		static auto IsValidExtent(uint64 Width, uint64 Height) -> bool
 		{ return Width && Height && Width <= 8192 && Height <= 8192 && Width * Height <= 8ull * 1024 * 1024; }
-		static auto Create(uint32 Width, uint32 Height, FByteBuffer Pixels) -> std::shared_ptr<const FHitProxyMap>
+		static auto Create(uint32 Width, uint32 Height, FByteBuffer Pixels, bool bFrameDependent = false) -> std::shared_ptr<const FHitProxyMap>
 		{
 			if (!IsValidExtent(Width, Height) || Pixels.size() != uint64(Width) * Height * sizeof(FHitProxyPixel)) return {};
-			return std::shared_ptr<const FHitProxyMap>(new FHitProxyMap(Width, Height, std::move(Pixels)));
+			return std::shared_ptr<const FHitProxyMap>(new FHitProxyMap(Width, Height, std::move(Pixels), bFrameDependent));
 		}
 		auto ReadPixel(uint32 X, uint32 Y, FHitProxyPixel& Out) const -> bool
 		{
@@ -64,51 +64,12 @@ namespace Durin
 			std::memcpy(&Out, Pixels.data() + (uint64(Y) * Width + X) * sizeof(FHitProxyPixel), sizeof(FHitProxyPixel));
 			return true;
 		}
+		const bool bFrameDependent;
 	private:
-		FHitProxyMap(uint32 InWidth, uint32 InHeight, FByteBuffer InPixels)
-			: Width(InWidth), Height(InHeight), Pixels(std::move(InPixels)) {}
+		FHitProxyMap(uint32 InWidth, uint32 InHeight, FByteBuffer InPixels, bool bInFrameDependent)
+			: bFrameDependent(bInFrameDependent), Width(InWidth), Height(InHeight), Pixels(std::move(InPixels)) {}
 		const uint32 Width, Height;
 		const FByteBuffer Pixels;
-	};
-
-	struct FHitProxyMapCacheStatistics
-	{
-		uint64 RenderCount = 0;
-		uint64 ReuseCount = 0;
-	};
-
-	// Entries are owned by the render thread; statistics may be sampled from any thread.
-	class FHitProxyMapCache final
-	{
-	public:
-		auto Find_RenderThread(const FXxHash128& Key) -> std::shared_ptr<const FHitProxyMap>
-		{
-			if (!Entry || Entry->Key != Key) return {};
-			++ReuseCount;
-			return Entry->Map;
-		}
-		auto Publish_RenderThread(FXxHash128 Key, std::shared_ptr<const FHitProxyMap> Map, bool bFrameDependent, std::vector<FTextureRHIRef> TextureLeases) -> void
-		{
-			check(Map);
-			Entry = FEntry{Key, std::move(Map), bFrameDependent, std::move(TextureLeases)};
-			++RenderCount;
-		}
-		auto Invalidate_RenderThread() -> void { Entry.reset(); }
-		auto IsFrameDependent_RenderThread() const -> bool { return Entry && Entry->bFrameDependent; }
-		auto GetStatistics() const -> FHitProxyMapCacheStatistics
-		{ return {RenderCount.load(), ReuseCount.load()}; }
-	private:
-		struct FEntry
-		{
-			FXxHash128 Key;
-			std::shared_ptr<const FHitProxyMap> Map;
-			bool bFrameDependent = false;
-			// Keep cached native identities alive, preventing pointer reuse before invalidation.
-			std::vector<FTextureRHIRef> TextureLeases;
-		};
-		std::optional<FEntry> Entry;
-		std::atomic<uint64> RenderCount = 0;
-		std::atomic<uint64> ReuseCount = 0;
 	};
 
 	// GPU input for a synchronous full-map query. IDs resolve through the caller's weak identity table.
@@ -118,6 +79,5 @@ namespace Durin
 		std::vector<FHitProxyPrimitive> Primitives;
 		std::vector<FHitProxyOverlay> Overlays;
 		bool bSceneGeometry = true;
-		std::shared_ptr<FHitProxyMapCache> Cache;
 	};
 }

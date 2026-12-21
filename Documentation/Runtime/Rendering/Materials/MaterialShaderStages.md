@@ -68,8 +68,8 @@ respective registered types with the canonical `ShadowFragmentMain` entry.
 PostProcess uses the registered `FPostProcessMaterialShader`. Independent
 vertex implementations register their shader types before layout selection.
 The factory partition distinguishes types with matching source entry names. Opaque mask thresholds canonicalize before key comparison.
-HitProxy live-time cache invalidation consumes the coverage and selected vertex
-entry contexts rather than unrelated whole-module surface requirements.
+HitProxy detects live-time dependencies from the coverage and selected vertex
+entry contexts so the viewport can bypass reuse.
 Pixel products remain shared
 across factories.
 All declared passes share the selected geometry entries. The compiler excludes

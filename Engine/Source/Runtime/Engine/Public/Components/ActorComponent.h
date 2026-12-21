@@ -105,6 +105,9 @@ namespace Durin
 
 		ENGINE_API virtual auto OnOwnerVisibilityChanged() -> void;
 
+	protected:
+		auto InvalidateHitProxies() const -> void;
+
 	private:
 		auto DeactivateForRemoval() -> void;
 		auto RegisterComponentInternal(bool bInitialize) -> void;

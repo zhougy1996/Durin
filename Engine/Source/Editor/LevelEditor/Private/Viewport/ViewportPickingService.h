@@ -18,7 +18,7 @@ namespace Durin::LevelEditor
 {
 	class FEditorVisualizationCollector;
 
-	// Resolves a backend token through the request-local weak identity table.
+	// Resolves a backend token through the map's weak identity table.
 	struct FViewportPickingTarget
 	{
 		uint32 Token = 0;
@@ -35,23 +35,35 @@ namespace Durin::LevelEditor
 	public:
 		virtual ~IViewportPickingBackend() = default;
 		virtual auto GetHitProxyMap(FSceneInterface* Scene, FHitProxyRenderRequest Request) -> std::shared_ptr<const FHitProxyMap> = 0;
-		virtual auto Invalidate() -> void {}
 	};
-
-	auto MakeHitProxyPickingBackend() -> std::unique_ptr<IViewportPickingBackend>;
 
 	// Owns the viewport cache scope and resolves immediate tokens through weak identities.
 	class FViewportPickingService final
 	{
 	public:
-		FViewportPickingService();
-		explicit FViewportPickingService(std::unique_ptr<IViewportPickingBackend> InBackend);
+		explicit FViewportPickingService(std::function<void()> InInvalidateOverlays = {});
 		~FViewportPickingService();
 		auto SetLevel(DLevel* Level) -> void;
-		auto Pick(const FViewportPickRequest& Request, const FEditorVisualizationCollector* Visualizations) -> FViewportPickResult;
+		auto Pick(const FViewportPickRequest& Request, const std::function<const FEditorVisualizationCollector&()>& Collect) -> FViewportPickResult;
 		auto SetBackendForTesting(std::unique_ptr<IViewportPickingBackend> InBackend) -> void;
-	private:
 		auto InvalidateHitProxies() -> void;
+	private:
+		struct FPickingView
+		{
+			FSceneViewRect Rect;
+			FMatrix ViewProjection;
+			FVector3 Location;
+			double Time, FadeStart, RenderDistance;
+			EViewVisibilityMode Visibility;
+			EViewLODMode LOD;
+			EViewportPickLayer Layers;
+			auto operator==(const FPickingView&) const -> bool = default;
+		};
+		FPickingView CachedView{};
+		std::shared_ptr<const FHitProxyMap> CachedMap;
+		std::vector<FViewportPickingTarget> CachedTargets;
+		std::function<void()> InvalidateOverlays;
+		FDelegateHandle RedrawHandle, PropertyHandle, CompileHandle;
 		auto Resolve(DLevel* Level, const std::vector<FViewportPickingTarget>& Targets,
 			uint32 Token, double Distance) const -> FViewportPickResult;
 		auto ValidateHit(DLevel* Level, const FViewportPickHit& Hit) const -> bool;

@@ -578,8 +578,7 @@ and retained commands even when it arrives before the next draw.
 CPU readers can retain an immutable snapshot across an update. Mesh preparation
 compares layout identity, uniform bytes and texture bindings. Sorting compares
 uniform bytes only. Uniform upload requires evaluation against the selected
-shader map's layout. The hit proxy cache includes the program, uniform bytes,
-sampling choices and resolved texture allocations in its key.
+shader map's layout. Material publication can invalidate [viewport picks](../../../Editor/Architecture/LevelEditing/ViewportEditing.md#semantic-picking-contract).
 
 Material parameters carry a borrowed [hard pointer](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
 or an external RHI reference. Uniform evaluation reads the current resource

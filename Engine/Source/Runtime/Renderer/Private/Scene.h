@@ -91,7 +91,6 @@ namespace Durin
 		) const -> bool;
 		RENDERER_API auto GetVolumetricCloudCount_RenderThread() const -> size_t;
 
-		auto GetHitProxyRevision_RenderThread() const -> uint64 { return HitProxyRevision; }
 		auto GetOcclusionRevision_RenderThread() const -> uint64 { return OcclusionRevision; }
 		auto InvalidateOcclusionHistory_RenderThread() -> void override;
 		auto OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData& Mesh) -> void override;
@@ -110,7 +109,6 @@ namespace Durin
 		FRendererModule* Renderer = nullptr;
 		TRefCountPtr<FMaterialRenderProxy> DefaultMaterial;
 		RENDERER_API auto GetRendererResources() const -> FRendererResources&;
-		uint64 HitProxyRevision = 1;
 		uint64 OcclusionRevision = 1;
 		// Entries appended after this prefix are evaluated together on the next HZB request.
 		size_t NumOcclusionFlagsReady = 0;

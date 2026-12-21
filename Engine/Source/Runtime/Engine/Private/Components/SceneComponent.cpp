@@ -415,6 +415,7 @@ namespace Durin
 		}
 
 		OnUpdateTransform();
+		if (IsRegistered()) InvalidateHitProxies();
 		for (const TObjectPtr<DSceneComponent>& ChildPtr : AttachChildren)
 		{
 			if (DSceneComponent* Child = ChildPtr.Get(); Child && Child->GetAttachParent() == this)

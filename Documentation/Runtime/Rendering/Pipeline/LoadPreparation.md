@@ -84,7 +84,7 @@ observers non-current and retire obsolete collection requests and view
 history. Newly admitted requests collect immediately with the game-thread
 configuration, even while an earlier render command uses the previous one.
 Configuration identity governs coverage; equal native PSOs can still share the
-device cache across policy changes. HitProxy cache identity includes the version.
+device cache across policy changes.
 
 ### Material requests
 

@@ -1,6 +1,8 @@
 #include "Viewport/ViewportPickingService.h"
 #include "Components/PrimitiveComponent.h"
 #include "EditorSupportDelegates.h"
+#include "Asset/AssetCompilingManager.h"
+#include "DObject/ObjectDelegates.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
@@ -93,33 +95,22 @@ namespace Durin::LevelEditor
 			{
 				auto* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
 				if (!Renderer || (Request.bSceneGeometry && !Scene)) return {};
-				if (auto* World = Scene ? Scene->GetWorld() : nullptr) World->SendAllEndOfFrameUpdates();
-				Request.Cache = Cache;
-				const bool bInvalidate = std::exchange(bInvalidateCache, false);
 				std::shared_ptr<const FHitProxyMap> Map;
-				ENQUEUE_RENDER_COMMAND(ReadViewportHitProxies)([Renderer, Scene, Request = std::move(Request), bInvalidate, &Map](FRHICommandListImmediate& Commands) {
-					if (bInvalidate) Request.Cache->Invalidate_RenderThread();
+				ENQUEUE_RENDER_COMMAND(ReadViewportHitProxies)([Renderer, Scene, Request = std::move(Request), &Map](FRHICommandListImmediate& Commands) {
 					Map = Renderer->RenderHitProxies(Commands, Scene, Request);
 				});
 				FlushRenderingCommands();
 				return Map;
 			}
-			auto Invalidate() -> void override { bInvalidateCache = true; }
-		private:
-			std::shared_ptr<FHitProxyMapCache> Cache = std::make_shared<FHitProxyMapCache>();
-			bool bInvalidateCache = false;
 		};
 	}
 
-	auto MakeHitProxyPickingBackend() -> std::unique_ptr<IViewportPickingBackend>
-	{ return std::make_unique<FHitProxyPickingBackend>(); }
-
-	FViewportPickingService::FViewportPickingService()
-		: FViewportPickingService(MakeHitProxyPickingBackend()) {}
-
-	FViewportPickingService::FViewportPickingService(std::unique_ptr<IViewportPickingBackend> InBackend)
-		: Backend(InBackend ? std::move(InBackend) : MakeHitProxyPickingBackend())
+	FViewportPickingService::FViewportPickingService(std::function<void()> InInvalidateOverlays)
+		: InvalidateOverlays(std::move(InInvalidateOverlays)), Backend(std::make_unique<FHitProxyPickingBackend>())
 	{
+		RedrawHandle = FEditorSupportDelegates::RedrawAllViewports.AddLambda([this] { InvalidateHitProxies(); });
+		PropertyHandle = OnObjectPropertyChanged().AddLambda([this](auto&, const auto&) { InvalidateHitProxies(); });
+		CompileHandle = FAssetCompilingManager::Get().OnAssetPostCompile().AddLambda([this](const auto&) { InvalidateHitProxies(); });
 		InvalidateHitProxiesHandle = FEditorSupportDelegates::InvalidateHitProxies.AddLambda([this](DLevel& Level) {
 			if (CurrentLevel.Get() == &Level) InvalidateHitProxies();
 		});
@@ -127,13 +118,18 @@ namespace Durin::LevelEditor
 
 	FViewportPickingService::~FViewportPickingService()
 	{
+		FAssetCompilingManager::Get().OnAssetPostCompile().Remove(CompileHandle);
+		OnObjectPropertyChanged().Remove(PropertyHandle);
+		FEditorSupportDelegates::RedrawAllViewports.Remove(RedrawHandle);
 		FEditorSupportDelegates::InvalidateHitProxies.Remove(InvalidateHitProxiesHandle);
 	}
 
 	auto FViewportPickingService::InvalidateHitProxies() -> void
 	{
+		if (InvalidateOverlays) InvalidateOverlays();
 		PendingHitProxyReads.request_stop();
-		Backend->Invalidate();
+		CachedMap.reset();
+		CachedTargets.clear();
 	}
 
 	auto FViewportPickingService::SetLevel(DLevel* Level) -> void
@@ -142,7 +138,7 @@ namespace Durin::LevelEditor
 		InvalidateHitProxies();
 	}
 
-	auto FViewportPickingService::Pick(const FViewportPickRequest& Request, const FEditorVisualizationCollector* Visualizations) -> FViewportPickResult
+	auto FViewportPickingService::Pick(const FViewportPickRequest& Request, const std::function<const FEditorVisualizationCollector&()>& Collect) -> FViewportPickResult
 	{
 		DLevel* Level = Request.Level.Get();
 		if (!Level || Level != CurrentLevel.Get()) return {EViewportPickStatus::Invalid};
@@ -150,13 +146,37 @@ namespace Durin::LevelEditor
 		if (!SceneViewProjection::BuildViewportRay(Request.View, Request.ViewportPosition, RayOrigin, RayDirection)
 			|| !Math::IsFinite(RayOrigin) || !Math::IsFinite(RayDirection)) return {EViewportPickStatus::Invalid};
 
+		auto* World = Level->GetWorld();
+		// Deferred scene publication can invalidate the previous map.
+		if (World) World->SendAllEndOfFrameUpdates();
+		if (CurrentLevel.Get() != Level) return {EViewportPickStatus::Invalid};
+		const auto& View = Request.View;
+		const FPickingView Input{View.ViewRect, View.ViewProjectionMatrix, View.ViewLocation,
+			View.MaterialTimeSeconds, View.ViewFadeStart, View.ViewRenderDistance,
+			View.Settings.Mode.VisibilityMode, View.Settings.Mode.LODMode, Request.Layers};
+		const bool bReusable = !View.bDiscardHistory && (!World || (!World->HasBegunPlay() && World->GetWorldType() != EWorldType::PIE));
+		const auto Sample = [&](const FHitProxyMap& Map, const auto& Targets) -> FViewportPickResult {
+			FHitProxyPixel Pixel;
+			if (!Map.ReadPixel(uint32(Request.ViewportPosition.x), uint32(Request.ViewportPosition.y), Pixel)) return {EViewportPickStatus::Failed};
+			if (!Pixel.Id) return {EViewportPickStatus::Completed};
+			return Resolve(Level, Targets, Pixel.Id.Value, double(Pixel.Distance));
+		};
+		if (CachedMap && bReusable && Input == CachedView)
+		{
+			auto Result = Sample(*CachedMap, CachedTargets);
+			if (Result.Status != EViewportPickStatus::Completed) InvalidateHitProxies();
+			return Result;
+		}
+
+		CachedMap.reset();
+		CachedTargets.clear();
 		if (PendingHitProxyReads.stop_requested()) PendingHitProxyReads = std::stop_source{};
 		const auto Read = PendingHitProxyReads.get_token();
 		FHitProxyRenderRequest Render;
-		Render.View = Request.View;
+		Render.View = View;
 		Render.bSceneGeometry = EnumHasAnyFlags(Request.Layers, EViewportPickLayer::SceneGeometry);
 		std::vector<FViewportPickingTarget> Targets;
-		if (EnumHasAnyFlags(Request.Layers, EViewportPickLayer::SceneGeometry))
+		if (Render.bSceneGeometry)
 		{
 			for (const TObjectPtr<AActor>& ActorPtr : Level->GetActors())
 			{
@@ -173,24 +193,27 @@ namespace Durin::LevelEditor
 				}
 			}
 		}
-		std::vector<FHitProxyOverlay> Overlays;
-		if (Visualizations && EnumHasAnyFlags(Request.Layers, EViewportPickLayer::EditorVisualization)
-			&& !BuildHitProxyOverlays(*Visualizations, Request.View, Targets, Overlays)) return {EViewportPickStatus::Failed};
-		if (!EnumHasAnyFlags(Request.Layers, EViewportPickLayer::SceneGeometry) && Overlays.empty()) return {EViewportPickStatus::Completed};
+		if (EnumHasAnyFlags(Request.Layers, EViewportPickLayer::EditorVisualization)
+			&& !BuildHitProxyOverlays(Collect(), View, Targets, Render.Overlays)) return {EViewportPickStatus::Failed};
+		if (!Render.bSceneGeometry && Render.Overlays.empty()) return {EViewportPickStatus::Completed};
 		for (const auto& Target : Targets)
 			if (Target.Kind == EViewportPickHitKind::SceneGeometry) Render.Primitives.push_back({Target.PrimitiveId.Value, FHitProxyId{Target.Token}});
-		Render.Overlays = std::move(Overlays);
-		const auto Map = Backend->GetHitProxyMap(Level->GetWorld() ? Level->GetWorld()->GetRenderScene() : nullptr, std::move(Render));
+		const auto Map = Backend->GetHitProxyMap(World ? World->GetRenderScene() : nullptr, std::move(Render));
 		if (Read.stop_requested() || CurrentLevel.Get() != Level)
 			return {EViewportPickStatus::Invalid};
-		FHitProxyPixel Pixel;
-		if (!Map || !Map->ReadPixel(uint32(Request.ViewportPosition.x), uint32(Request.ViewportPosition.y), Pixel)) return {EViewportPickStatus::Failed};
-		if (!Pixel.Id) return {EViewportPickStatus::Completed};
-		return Resolve(Level, Targets, Pixel.Id.Value, double(Pixel.Distance));
+		if (!Map) return {EViewportPickStatus::Failed};
+		auto Result = Sample(*Map, Targets);
+		if (bReusable && !Map->bFrameDependent && Result.Status == EViewportPickStatus::Completed)
+		{
+			CachedMap = Map;
+			CachedTargets = std::move(Targets);
+			CachedView = Input;
+		}
+		return Result;
 	}
 
 	auto FViewportPickingService::SetBackendForTesting(std::unique_ptr<IViewportPickingBackend> InBackend) -> void
-	{ Backend = InBackend ? std::move(InBackend) : MakeHitProxyPickingBackend(); }
+	{ InvalidateHitProxies(); Backend = InBackend ? std::move(InBackend) : std::make_unique<FHitProxyPickingBackend>(); }
 
 	auto FViewportPickingService::Resolve(DLevel* Level, const std::vector<FViewportPickingTarget>& Targets,
 		uint32 Token, double Distance) const -> FViewportPickResult

@@ -4157,34 +4157,6 @@ TEST_F(FRendererSceneContractTests, RetirementReleasesCompletedWorkDuringCollect
     EXPECT_TRUE(Lease.expired());
 }
 
-TEST_F(FRendererSceneContractTests, HitProxyCacheRetainsTextureIdentityUntilInvalidation)
-{
-    using namespace Durin;
-    EnqueueRenderCommand("RetainHitProxyTextureIdentity", [](FRHICommandListImmediate&) {
-        class FTrackedTexture final : public FRHITexture
-        {
-        public:
-            explicit FTrackedTexture(bool& InDestroyed)
-                : FRHITexture(FRHITextureCreateDesc::Create2D("CachedIdentity", 1, 1, EPixelFormat::RGBA8_UNORM)), Destroyed(InDestroyed) {}
-            ~FTrackedTexture() override { Destroyed = true; }
-        private:
-            bool& Destroyed;
-        };
-        bool bDestroyed = false;
-        FHitProxyMapCache Cache;
-        FTextureRHIRef Texture = MakeRefCount<FTrackedTexture>(bDestroyed);
-        auto* Identity = Texture.GetReference();
-        Cache.Publish_RenderThread({}, FHitProxyMap::Create(1, 1, FByteBuffer(sizeof(FHitProxyPixel))), false, {Texture});
-        Texture = nullptr;
-        EXPECT_EQ(Identity->GetRefCount(), 1u);
-        EXPECT_FALSE(bDestroyed);
-        Cache.Invalidate_RenderThread();
-        RHIFlushDeferredResources();
-        EXPECT_TRUE(bDestroyed);
-    });
-    FlushRenderingCommands();
-}
-
 TEST_F(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasingFailedLeases)
 {
     using namespace Durin;

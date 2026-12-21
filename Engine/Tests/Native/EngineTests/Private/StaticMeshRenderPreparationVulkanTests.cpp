@@ -2959,7 +2959,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 	}
 }
 
-TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundAndCacheInvalidation)
+TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundAndVisibility)
 {
 	using namespace Durin;
 	auto& Renderer = Rendering->GetRenderer();
@@ -2989,10 +2989,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 64;
 	Request.View.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
 	Request.Primitives = {{501, {0xabcdef12}}, {502, {17}}};
-	Request.Cache = std::make_shared<FHitProxyMapCache>();
 	float CenterDistance = 0.0f;
 	bool bSubmitDuplicate = true;
-	std::shared_ptr<const FHitProxyMap> LastMap, DuplicateMap, SameFrameMap;
+	std::shared_ptr<const FHitProxyMap> LastMap, SameFrameMap;
 	const auto CaptureCenter = [&]() -> uint32 {
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		do
@@ -3007,20 +3006,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 					{
 						auto Invalid = Request;
 						Invalid.Overlays.emplace_back().Id = FHitProxyId{};
-						const auto Published = Request.Cache->GetStatistics().RenderCount;
 						EXPECT_FALSE(Renderer.RenderHitProxies(Commands, &Scene, Invalid));
-						EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, Published);
 					}
-					DuplicateMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
-					auto Uncached = Request;
-					Uncached.Cache.reset();
-					SameFrameMap = Renderer.RenderHitProxies(Commands, &Scene, Uncached);
+					SameFrameMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
 				}
 
 				Commands.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
-			if (LastMap && (!bSubmitDuplicate || (DuplicateMap && SameFrameMap))) break;
+			if (LastMap && (!bSubmitDuplicate || SameFrameMap)) break;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
 		if (!LastMap) { ADD_FAILURE() << "Hit proxy preparation or readback timed out"; return 0; }
@@ -3037,48 +3031,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	bSubmitDuplicate = false;
 	const auto InitialMap = LastMap;
-	ASSERT_TRUE(DuplicateMap);
-	EXPECT_EQ(DuplicateMap, InitialMap);
 	ASSERT_TRUE(SameFrameMap); // Further GPU work in this frame remains valid after the blocking readback.
 	EXPECT_NE(SameFrameMap, InitialMap);
 	FHitProxyPixel SameFramePixel;
 	ASSERT_TRUE(SameFrameMap->ReadPixel(32, 32, SameFramePixel));
 	EXPECT_EQ(SameFramePixel.Id.Value, 0xabcdef12u);
-	const auto ReuseCount = Request.Cache->GetStatistics().ReuseCount;
-	const auto RenderCount = Request.Cache->GetStatistics().RenderCount;
-	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_EQ(LastMap, InitialMap);
-	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, RenderCount);
-	EXPECT_EQ(Request.Cache->GetStatistics().ReuseCount, ReuseCount + 1);
-	const auto BeforeTexturePublication = LastMap;
-	const auto UnrelatedMaterial = MakeMaterial(EMaterialBlendMode::Opaque);
-	FlushRenderingCommands();
-	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_EQ(LastMap, BeforeTexturePublication);
-	EnqueueRenderCommand("RepublishIdenticalHitProxyMaterial", [&](FRHICommandListImmediate&) {
-		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-		const auto* Current = Material->GetMaterialNoFallback(Material->GetFeatureLevel());
-		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
-		Material->SetMaterial_RenderThread(std::move(Resource), {});
-	});
-	FlushRenderingCommands();
-	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_EQ(LastMap, BeforeTexturePublication);
-	EnqueueRenderCommand("RepublishUsedHitProxyMaterial", [&](FRHICommandListImmediate&) {
-		const auto* Current = Material->GetMaterialNoFallback(Material->GetFeatureLevel());
-		FMaterialStaticProperties Properties;
-		Properties.bTwoSided = true;
-		// Change published uniform content explicitly; two-sided was already true.
-		Properties.OpacityMaskThreshold = 0.25f;
-		Durin::Testing::InstallTestShaderMap_RenderThread(*Material, Current->GetRenderingThreadShaderMap(), Properties);
-	});
-	FlushRenderingCommands();
-	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_NE(LastMap, BeforeTexturePublication);
 	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 32;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_NE(LastMap, InitialMap);
-	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, RenderCount + 2);
 	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 64;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	const float OriginDistance = CenterDistance;
@@ -3168,7 +3127,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
 		std::make_unique<FSplineMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Material}, Spline), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	const auto BeforeInvalidOutput = Request.Cache->GetStatistics().RenderCount;
 	const auto BeforeInvalidMap = LastMap;
 	Request.View.ViewRect.Width = 0;
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
@@ -3176,17 +3134,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	});
 	FlushRenderingCommands();
 	EXPECT_FALSE(LastMap);
-	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, BeforeInvalidOutput);
 	Request.View.ViewRect.Width = 64;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_EQ(LastMap, BeforeInvalidMap);
-	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
-		Request.Cache->Invalidate_RenderThread();
-	});
-	FlushRenderingCommands();
-	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_NE(LastMap, BeforeInvalidMap);
-	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, BeforeInvalidOutput + 1);
 	FHitProxyPixel RetiredPixel;
 	ASSERT_TRUE(BeforeInvalidMap->ReadPixel(32, 32, RetiredPixel));
 	EXPECT_EQ(RetiredPixel.Id.Value, 0xabcdef12u);
@@ -4439,7 +4388,6 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	{
 		FGPUSceneStatistics Stats;
 		uint32 Offset;
-		uint64 HitRevision;
 		uint64 Occlusion;
 	};
 	const auto CheckInstances = [&](FScene* Target, DInstancedStaticMeshComponent* Component, float Expected) {
@@ -4455,15 +4403,13 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 			EXPECT_EQ(Data->GetInstances().back().Id.Id, Last.Id);
 			EXPECT_EQ(Data->GetInstances().back().CustomData.Values[31], Expected);
 			State = {Target->GPUScene->GetStatistics(), (*Found)->InstanceSceneDataOffset,
-				Target->GetHitProxyRevision_RenderThread(), Target->GetOcclusionRevision_RenderThread()};
+				Target->GetOcclusionRevision_RenderThread()};
 		});
 		FlushRenderingCommands();
 		return State;
 	};
 	const auto CheckPublished = [&](float Expected) { return CheckInstances(Scene, ISM, Expected); };
-	const auto InitialRevision = CheckPublished(7.f).HitRevision;
-	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
-	EXPECT_EQ(CheckPublished(7.f).HitRevision, InitialRevision);
+	CheckPublished(7.f);
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{0.f}));
 	// Recreation consumes the pending row even if the final slot matches the original.
 	auto* OriginalOverride = ISM->GetMaterialOverride(0);
@@ -4542,7 +4488,6 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 			CheckInstances(OtherScene, OtherISM, 0.f);
 			OtherScene->UpdateSkyLighting();
 			CheckInstances(OtherScene, OtherISM, 5.f);
-			EXPECT_GT(After.HitRevision, Before.HitRevision);
 			EXPECT_EQ(After.Occlusion, Before.Occlusion);
 			EXPECT_EQ(After.Offset, Before.Offset);
 			EXPECT_EQ(After.Stats.UploadBytes - Before.Stats.UploadBytes, sizeof(FPrimitiveCustomData));

@@ -44,7 +44,6 @@ namespace
 	struct FPrimitiveSnapshot
 	{
 		size_t Count = 0;
-		uint64 HitProxyRevision = 0;
 		const Durin::FMaterialRenderProxy* FirstMaterial = nullptr;
 	};
 
@@ -56,7 +55,6 @@ namespace
 			[Scene, &Snapshot](Durin::FRHICommandListImmediate&) {
 				Scene->UpdateAllPrimitiveSceneInfos();
 				Snapshot.Count = Scene->GetPrimitiveSceneInfos().size();
-				Snapshot.HitProxyRevision = Scene->GetHitProxyRevision_RenderThread();
 				if (Snapshot.Count == 1)
 				{
 					const auto Materials = Scene->GetPrimitiveSceneInfos().front()->GetProxy().GetUsedMaterials();
@@ -166,16 +164,16 @@ TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndG
 	Unregistered->SetStaticMesh(FirstMesh);
 	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 
-	FPrimitiveSnapshot Reassigned;
+	const Durin::FStaticMeshSceneProxy* Reassigned = nullptr;
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(FirstMesh);
 		EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 0u);
 		Registered->SetStaticMesh(SecondMesh);
-		Reassigned = CapturePrimitives(Harness.Scene);
-		ASSERT_EQ(Reassigned.Count, 1u);
+		Reassigned = CaptureMaterialSlots(Harness.Scene).Proxy;
+		ASSERT_NE(Reassigned, nullptr);
 		Durin::MarkAsGarbage(Unregistered);
 	}
-	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, Reassigned.HitProxyRevision);
+	EXPECT_EQ(CaptureMaterialSlots(Harness.Scene).Proxy, Reassigned);
 
 	Registered->UnregisterComponent();
 	Durin::MarkAsGarbage(Registered);
@@ -195,7 +193,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 	Previous->SetStaticMesh(Mesh);
 	Previous->RegisterComponent();
 	const Durin::FObjectKey OldKey(Previous);
-	FPrimitiveSnapshot BeforeRestore;
+	const Durin::FStaticMeshSceneProxy* BeforeRestore = nullptr;
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(Mesh);
 		Durin::MarkAsGarbage(Previous);
@@ -206,10 +204,10 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 		EXPECT_EQ(OldKey.ResolveObjectPtr(), nullptr);
 		EXPECT_NE(Durin::FObjectKey(Replacement), OldKey);
 		Replacement->SetStaticMesh(Mesh);
-		BeforeRestore = CapturePrimitives(Harness.Scene);
-		ASSERT_EQ(BeforeRestore.Count, 1u);
+		BeforeRestore = CaptureMaterialSlots(Harness.Scene).Proxy;
+		ASSERT_NE(BeforeRestore, nullptr);
 	}
-	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, BeforeRestore.HitProxyRevision);
+	EXPECT_EQ(CaptureMaterialSlots(Harness.Scene).Proxy, BeforeRestore);
 
 	Durin::RemoveFromRoot(Mesh);
 	Durin::MarkAsGarbage(Mesh);
@@ -239,9 +237,7 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	const FMaterialSlotsSnapshot UnrelatedUpdate = CaptureMaterialSlots(Harness.Scene);
 	EXPECT_EQ(UnrelatedUpdate.Proxy, Initial.Proxy);
 
-	const auto BeforeChange = CapturePrimitives(Harness.Scene);
 	FirstMesh->SetMaterialSlotDefaultMaterial(0, Second);
-	EXPECT_GT(CapturePrimitives(Harness.Scene).HitProxyRevision, BeforeChange.HitProxyRevision);
 	const FMaterialSlotsSnapshot DefaultUpdate = CaptureMaterialSlots(Harness.Scene);
 
 	ASSERT_EQ(DefaultUpdate.MaterialProxies.size(), 1u);
@@ -304,7 +300,6 @@ TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPend
 	const auto Cleared = CapturePrimitives(Harness.Scene);
 	EXPECT_EQ(Cleared.Count, 1u);
 	EXPECT_EQ(Cleared.FirstMaterial, Initial.FirstMaterial);
-	EXPECT_GT(Cleared.HitProxyRevision, Bound.HitProxyRevision);
 
 	// Exercise the missing-proxy path used when PSO publication was delayed.
 	Spline->DestroyRenderState();
@@ -321,7 +316,7 @@ TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPend
 	ASSERT_TRUE(Spline->SetMaterial(0, Material));
 	const auto Overridden = CapturePrimitives(Harness.Scene);
 	Mesh->SetMaterialSlotDefaultMaterial(0, nullptr);
-	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, Overridden.HitProxyRevision);
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).FirstMaterial, Overridden.FirstMaterial);
 
 	Spline->UnregisterComponent();
 	Durin::MarkAsGarbage(Mesh);

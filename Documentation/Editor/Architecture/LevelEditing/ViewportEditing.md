@@ -93,13 +93,13 @@ select the Actor; visualization clicks select their exact component or
 sub-element. `FLevelEditorContext`, not the service or backend, performs those
 mutations.
 
-The service captures a request-local table mapping nonzero `FHitProxyId` values
-to weak Actor/component identity, registration generation, and optional typed
+The service captures a table per rendered map mapping nonzero `FHitProxyId` values
+to weak Actor/component identity and optional typed
 sub-element. Zero identifies background. The Renderer receives only numeric
 primitive IDs, view values, and detached overlay geometry; reflected objects
 remain on the game thread. The immediate result verifies weak identity,
 ownership, registration cycle, visibility, and primitive identity before a mode
-applies selection. The identity table is local to the call. The backend accepts
+applies selection. The backend accepts
 only a render-scene pointer and numeric `FHitProxyRenderRequest` values, returning
 the complete immutable CPU map. Pixel sampling, ID/distance decoding, and weak
 identity resolution belong to the picking service; no weak identity table or
@@ -129,21 +129,20 @@ render command and flushes it before returning. On a cache miss,
 `ReadTexture2D` synchronously copies the complete target and waits for that copy's
 GPU completion. The limit is 8,388,608 pixels / 64 MiB, with dimensions no larger
 than 8192; requests exceeding it fail.
-Each viewport backend retains one full-map cache. Ordered render-thread lookup
-checks view/projection and pixel extent, scene publication revision, accepted
-visible material record identities and their actual native textures, renderer
-generation, numeric ID mapping, and overlay geometry/priority. Native texture
-leases prevent address reuse while a cache entry is retained; unrelated material
-or texture publications do not invalidate it. A valid map shares an immutable CPU
-pixel allocation; another query does not render or read back that map again.
-Only successful reads enter the cache, and failed requests can be retried.
-Scene changes retire the reusable map without altering previously returned CPU
-snapshots. Cache lookup, publication, and invalidation are render-thread operations;
-the key, map, and frame-dependence policy form one private entry. Statistics are
-read-only snapshots and remain cumulative across invalidation. Viewport reset or
-Level replacement invalidates the entry before the next map lookup. Live
-view-dependent material programs conservatively expire each render frame unless
-material time is frozen; render-target texture inputs expire each frame.
+The game-thread picking service stores one immutable pixel map with the exact
+weak target table that assigned its IDs. After draining pending world updates,
+another pixel query with the same camera, rectangle, layers and visibility
+settings can skip target enumeration, overlay collection, rendering and readback.
+Hover and picking share interaction geometry until the view or its targets change. Only successful results are reusable.
+Play, discarded history, live material time dependencies and writable texture
+inputs bypass reuse. The renderer draws every request it receives.
+
+Component changes invalidate viewports displaying the affected level. Selection
+changes invalidate the local viewport. Property edits, transaction completion
+or cancellation, undo/redo, asset compilation and shared material or texture
+publication can invalidate all viewports. Invalidation clears the map and table
+together and cancels in-flight reads. Multiple changes require only one new draw
+on the next pick. Level replacement clears stale IDs before input can reuse them.
 Region-only copies and box-selection UI are not implemented.
 
 Visualization lines become screen-expanded quads, and icons/boxes include their

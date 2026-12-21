@@ -1,4 +1,5 @@
 #include "Asset/PackageReload.h"
+#include "EditorSupportDelegates.h"
 #include "Misc/PackageFilePath.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "CoreGlobals.h"
@@ -650,6 +651,9 @@ namespace Durin
 						.Cause = ReleaseResult.error()});
 				}
 				RefreshExternalBindings(ExternalRenderConsumers, bTextures);
+#if DURIN_WITH_EDITOR
+				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 #if DURIN_WITH_EDITORONLY_DATA
 				RefreshMaterialGraphObservers();
 #endif

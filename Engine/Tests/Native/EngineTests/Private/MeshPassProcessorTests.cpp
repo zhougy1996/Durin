@@ -949,9 +949,7 @@ TEST_F(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnly
         const auto Layout = CompileMaterialLayout(Expressions.ActiveParameters);
         ASSERT_TRUE(Layout);
         Expressions.Layout = Layout.Layout;
-        const auto Revision = Scene->GetHitProxyRevision_RenderThread();
         Durin::Testing::InstallTestShaderMap_RenderThread(*A, Program);
-        EXPECT_GT(Scene->GetHitProxyRevision_RenderThread(), Revision);
         EXPECT_FALSE(DrawLists.GetCommand(FirstInfo)); EXPECT_TRUE(DrawLists.GetCommand(OtherInfo));
         EXPECT_EQ(DrawLists.Num(), 1u);
         EXPECT_FALSE(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material.get(), Description->MaterialRenderProxy.GetReference()));

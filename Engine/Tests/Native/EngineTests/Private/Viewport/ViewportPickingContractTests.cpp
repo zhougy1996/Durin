@@ -4,6 +4,10 @@
 #include "Panels/WorldOutlinerRangeSelection.h"
 
 #include "ViewportTestSupport.h"
+#include "EditorSupportDelegates.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Texture/Texture2D.h"
+#include "DObject/PropertyChange.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Components/SplineMeshComponent.h"
 #include "EditorModeManager.h"
@@ -23,7 +27,6 @@ namespace
 		bool bReturnHit = true;
 		double Distance = 3.0;
 		std::optional<uint32> Token;
-		uint32 Invalidations = 0;
 	};
 
 	class FImmediatePickingBackend final : public Durin::LevelEditor::IViewportPickingBackend
@@ -39,7 +42,6 @@ namespace
 			if (State->DuringPick) State->DuringPick();
 			return Map;
 		}
-		auto Invalidate() -> void override { ++State->Invalidations; }
 	private:
 		std::shared_ptr<FFakePickingState> State;
 	};
@@ -107,7 +109,6 @@ TEST(FViewportPickingContractTests, SwitchingPlayLevelsInvalidatesHitsAndKeepsEd
 		return Fixture.Client.PickViewport(Level, Fixture.View, {400.0f, 300.0f});
 	};
 	ASSERT_TRUE(Pick(Fixture.Level).Hit);
-	const auto Before = State->Invalidations;
 	std::string Error;
 	ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Fixture.Level, .GameMode = nullptr}, &Error)) << Error;
 	auto* PlayLevel = Host->GetPlayWorld()->GetCurrentLevel();
@@ -117,13 +118,13 @@ TEST(FViewportPickingContractTests, SwitchingPlayLevelsInvalidatesHitsAndKeepsEd
 	auto PlayHit = Pick(PlayLevel);
 	ASSERT_TRUE(PlayHit.Hit);
 	EXPECT_NE(PlayHit.Hit->PrimitiveId, EditorId);
-	EXPECT_GT(State->Invalidations, Before);
-	const auto During = State->Invalidations;
+	ASSERT_TRUE(Pick(PlayLevel).Hit);
+	EXPECT_EQ(State->Requests.size(), 3u);
 	Host->RequestStopPlaySession();
 	Host->Tick(0.01f, false);
 	auto EditorHit = Pick(Fixture.Level);
 	ASSERT_TRUE(EditorHit.Hit);
-	EXPECT_GT(State->Invalidations, During);
+	EXPECT_EQ(State->Requests.size(), 4u);
 	EXPECT_EQ(EditorHit.Hit->PrimitiveId, EditorId);
 	EXPECT_EQ(EditorHit.Hit->Actor.Get(), Fixture.Actor);
 	EXPECT_EQ(State->Requests.back().Primitives.size(), 1u);
@@ -197,8 +198,6 @@ TEST(FViewportPickingContractTests, ReregisteringSameComponentRejectsOldMapAndRe
 	auto* Component = Fixture.Actor->GetStaticMeshComponent();
 	FirstState->DuringPick = [&] {
 		Component->UnregisterComponent();
-		EXPECT_EQ(FirstState->Invalidations, 1u);
-		EXPECT_EQ(SecondState->Invalidations, 1u);
 		Component->RegisterComponent();
 	};
 	const auto Stale = Pick(Fixture.Client);
@@ -213,8 +212,8 @@ TEST(FViewportPickingContractTests, ReregisteringSameComponentRejectsOldMapAndRe
 		ASSERT_TRUE(Fresh.Hit);
 		EXPECT_EQ(Fresh.Hit->Component.Get(), Component);
 	}
-	EXPECT_EQ(FirstState->Invalidations, 1u);
-	EXPECT_EQ(SecondState->Invalidations, 1u);
+	EXPECT_EQ(FirstState->Requests.size(), 2u);
+	EXPECT_EQ(SecondState->Requests.size(), 2u);
 }
 
 TEST(FViewportPickingContractTests, SwitchingLevelsStopsInvalidationsFromTheOldLevel)
@@ -226,15 +225,13 @@ TEST(FViewportPickingContractTests, SwitchingLevelsStopsInvalidationsFromTheOldL
 	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
 	auto* Other = NewObject<DLevel>(Fixture.World, "OtherPickingLevel");
 	Fixture.Client.InitializeForLevel(Other);
-	ASSERT_EQ(State->Invalidations, 1u);
+	const auto Pick = [&] { return Fixture.Client.PickViewport(Other, Fixture.View, {400.f, 300.f}); };
+	EXPECT_EQ(Pick().Status, EViewportPickStatus::Completed);
 	auto* Component = Fixture.Actor->GetStaticMeshComponent();
 	Component->UnregisterComponent();
 	Component->RegisterComponent();
-	EXPECT_EQ(State->Invalidations, 1u);
-	Fixture.Client.InitializeForLevel(Fixture.Level);
-	ASSERT_EQ(State->Invalidations, 2u);
-	Component->UnregisterComponent();
-	EXPECT_EQ(State->Invalidations, 3u);
+	EXPECT_EQ(Pick().Status, EViewportPickStatus::Completed);
+	EXPECT_EQ(State->Requests.size(), 1u);
 }
 
 TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLocal)
@@ -265,9 +262,16 @@ TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLo
 	EXPECT_NE(Copy, Other);
 	EXPECT_FALSE(Copy->GetRootComponent());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
+	auto State = std::make_shared<FFakePickingState>();
+	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	const auto Pick = [&] { return Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f}); };
+	ASSERT_TRUE(Pick().Hit);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Fixture.Level->ContainsActor(Copy));
+	ASSERT_TRUE(Pick().Hit);
 	ASSERT_TRUE(Transactions->Redo());
+	ASSERT_TRUE(Pick().Hit);
+	EXPECT_EQ(State->Requests.size(), 3u);
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
 	Context.GetMutableSelectionSet().SelectActor(Copy);
 	Input.PressedKeys = {Durin::EKey::Delete};
@@ -376,8 +380,30 @@ TEST(FViewportPickingContractTests, KeepsViewportQueriesAndCacheInvalidationInde
 	EXPECT_FALSE(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Hit);
 	EXPECT_TRUE(SecondClient.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Hit);
 	Fixture.Client.InitializeForLevel(Fixture.Level);
-	EXPECT_EQ(FirstState->Invalidations, 1u);
-	EXPECT_EQ(SecondState->Invalidations, 0u);
+	EXPECT_FALSE(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Hit);
+	EXPECT_TRUE(SecondClient.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Hit);
+	EXPECT_EQ(FirstState->Requests.size(), 2u);
+	EXPECT_EQ(SecondState->Requests.size(), 1u);
+}
+
+TEST(FViewportPickingContractTests, TextureCompletionInvalidatesThePickMadeDuringCompilation)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	FPickingFixture Fixture;
+	auto State = std::make_shared<FFakePickingState>();
+	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
+	const auto Pick = [&] { return Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f}); };
+	auto* Texture = NewObject<DTexture2D>();
+	ASSERT_TRUE(Pick().Hit);
+	Texture->PostEditChangeProperty({.ChangeType = EPropertyChangeType::Interactive});
+	ASSERT_TRUE(Pick().Hit);
+	ASSERT_EQ(State->Requests.size(), 2u);
+	State->bReturnHit = false;
+	FAssetCompilingManager::Get().OnAssetPostCompile().Broadcast({FName("Durin.Texture"), {FWeakObjectPtr(Texture)}});
+	const auto Updated = Pick();
+	EXPECT_EQ(Updated.Status, EViewportPickStatus::Completed);
+	EXPECT_FALSE(Updated.Hit);
 }
 
 TEST(FViewportPickingContractTests, MissingRendererFailsWithoutCpuFallback)
@@ -392,7 +418,8 @@ TEST(FViewportPickingContractTests, ResolvesOverlayElementAndRejectsRetiredHandl
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
 	auto State = std::make_shared<FFakePickingState>();
-	FViewportPickingService Service(std::make_unique<FImmediatePickingBackend>(State));
+	FViewportPickingService Service;
+	Service.SetBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
 	Service.SetLevel(Fixture.Level);
 	FEditorVisualizationBox Box;
 	Box.Actor = Fixture.Actor;
@@ -403,7 +430,8 @@ TEST(FViewportPickingContractTests, ResolvesOverlayElementAndRejectsRetiredHandl
 	Collector.AddBox(Box);
 	const FViewportPickRequest Request{.Level=Fixture.Level, .View=Fixture.View,
 		.ViewportPosition={400.f,300.f}, .Layers=EViewportPickLayer::EditorVisualization};
-	const auto Pick = Service.Pick(Request, &Collector);
+	const auto Collect = [&]() -> const auto& { return Collector; };
+	const auto Pick = Service.Pick(Request, Collect);
 	ASSERT_EQ(Pick.Status, EViewportPickStatus::Completed);
 	ASSERT_TRUE(Pick.Hit);
 	EXPECT_EQ(Pick.Hit->Element, Box.Element);
@@ -413,14 +441,15 @@ TEST(FViewportPickingContractTests, ResolvesOverlayElementAndRejectsRetiredHandl
 	EXPECT_TRUE(Overlay.bForeground);
 	EXPECT_NEAR((Overlay.Vertices[1].ClipPosition.x - Overlay.Vertices[0].ClipPosition.x) * 400.f,
 		Box.SizePixels + 2.f*Box.HitPaddingPixels, 0.01f);
+	Service.InvalidateHitProxies();
 	State->DuringPick = [&] {
 		Fixture.Actor->GetStaticMeshComponent()->UnregisterComponent();
 		Fixture.Actor->GetStaticMeshComponent()->RegisterComponent();
 	};
-	EXPECT_EQ(Service.Pick(Request, &Collector).Status, EViewportPickStatus::Invalid);
+	EXPECT_EQ(Service.Pick(Request, Collect).Status, EViewportPickStatus::Invalid);
 	State->DuringPick = {};
 	Fixture.Actor->GetStaticMeshComponent()->SetSelectable(false);
-	const auto Ignored = Service.Pick(Request, &Collector);
+	const auto Ignored = Service.Pick(Request, Collect);
 	EXPECT_EQ(Ignored.Status, EViewportPickStatus::Completed);
 	EXPECT_FALSE(Ignored.Hit);
 }
@@ -514,4 +543,21 @@ TEST(FViewportPickingContractTests, SamplesRequestedPixelFromWholeMap)
 	const auto Last = Fixture.Client.PickViewport(Fixture.Level, View, {1.f, 1.f}, EViewportPickLayer::SceneGeometry);
 	ASSERT_TRUE(Last.Hit);
 	EXPECT_EQ(Last.Hit->Distance, 4.0);
+	EXPECT_EQ(State->Requests.size(), 1u);
+	Fixture.Actor->GetStaticMeshComponent()->SetWorldLocation({1., 2., 3.});
+	Fixture.Actor->GetStaticMeshComponent()->SetWorldLocation({2., 2., 3.});
+	const auto Pick = [&] { return Fixture.Client.PickViewport(Fixture.Level, View, {0.f, 0.f}, EViewportPickLayer::SceneGeometry); };
+	ASSERT_TRUE(Pick().Hit);
+	ASSERT_TRUE(Pick().Hit);
+	EXPECT_EQ(State->Requests.size(), 2u);
+	View.ViewProjectionMatrix[3][0] += 0.1;
+	ASSERT_TRUE(Pick().Hit);
+	EXPECT_EQ(State->Requests.size(), 3u);
+	FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+	FByteBuffer Dynamic(sizeof(Values));
+	std::memcpy(Dynamic.data(), Values.data(), Dynamic.size());
+	State->Map = FHitProxyMap::Create(2, 2, std::move(Dynamic), true);
+	ASSERT_TRUE(Pick().Hit);
+	ASSERT_TRUE(Pick().Hit);
+	EXPECT_EQ(State->Requests.size(), 5u);
 }

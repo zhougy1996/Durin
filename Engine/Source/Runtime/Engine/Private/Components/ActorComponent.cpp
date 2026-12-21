@@ -137,14 +137,20 @@ namespace Durin
 	auto DActorComponent::OnRegister() -> void
 	{
 		bRegistered = true;
+		InvalidateHitProxies();
 	}
 
 	auto DActorComponent::OnUnregister() -> void
 	{
 		check(bRegistered);
 		bRegistered = false;
+		InvalidateHitProxies();
+	}
+
+	auto DActorComponent::InvalidateHitProxies() const -> void
+	{
 #if DURIN_WITH_EDITOR
-		if (auto* Level = GetOwner() ? Cast<DLevel>(GetOwner()->GetOuter()) : nullptr)
+		if (auto* Level = GetOwner() ? GetOwner()->GetLevel() : nullptr)
 			FEditorSupportDelegates::InvalidateHitProxies.Broadcast(*Level);
 #endif
 	}

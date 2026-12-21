@@ -164,7 +164,7 @@ namespace Durin::LevelEditor
 	};
 
 	FLevelEditorViewportClient::FLevelEditorViewportClient()
-		: PickingService(std::make_unique<FViewportPickingService>())
+		: PickingService(std::make_unique<FViewportPickingService>([this] { VisualizationLevel = nullptr; }))
 	{
 		TransformGizmo = NewObject<DCombinedTransformGizmo>();
 		TransformGizmo->Setup();
@@ -313,12 +313,16 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::SetSelectedComponent(DActorComponent* Component, const std::vector<FEditorSubElementSelection>& Elements) -> void
 	{
+		if (SelectedComponent.Get() == Component && SelectedSubElements == Elements) return;
+		PickingService->InvalidateHitProxies();
 		SelectedComponent = Component;
 		SelectedSubElements = Elements;
 	}
 
 	auto FLevelEditorViewportClient::SetSelectedActors(const std::vector<TObjectPtr<AActor>>& Actors, AActor* PrimaryActor) -> void
 	{
+		if (SelectedActors == Actors && PrimarySelectedActor.Get() == PrimaryActor) return;
+		PickingService->InvalidateHitProxies();
 		SelectedActors = Actors;
 		PrimarySelectedActor = PrimaryActor;
 	}
@@ -521,14 +525,14 @@ namespace Durin::LevelEditor
 		const FVector2f& ViewportPosition, EViewportPickLayer Layers) -> FViewportPickResult
 	{
 		if (Level != CurrentLevel) InitializeForLevel(Level);
-		const auto* Overlays = Level && EnumHasAnyFlags(Layers, EViewportPickLayer::EditorVisualization)
-			? &GetInteractionVisualizations(Level, View) : nullptr;
 		return PickingService->Pick({
 			.Level = Level,
 			.View = View,
 			.ViewportPosition = ViewportPosition,
 			.Layers = Layers,
-		}, Overlays);
+		}, [&]() -> const FEditorVisualizationCollector& {
+			return GetInteractionVisualizations(Level, View);
+		});
 	}
 
 	auto FLevelEditorViewportClient::SetPickingBackendForTesting(std::unique_ptr<IViewportPickingBackend> Backend) -> void

@@ -60,8 +60,8 @@ finds each row using its stable-ID order.
 Unknown IDs, invalid values and unchanged banks leave scene state untouched.
 Individual draws copy the latest bank at collection. Grouped draws read the
 patched GPUScene payload. Prepared work retains the values it captured.
-Masked picking depends on instance channels, so a change advances the hit
-proxy revision. Mesh bounds and winding depend on geometry and transforms.
+Masked picking depends on instance channels, so publishing them invalidates
+viewport picks. Mesh bounds and winding depend on geometry and transforms.
 Stable occluders exclude masked materials and vertex displacement, so a
 channel edit preserves the occlusion revision.
 

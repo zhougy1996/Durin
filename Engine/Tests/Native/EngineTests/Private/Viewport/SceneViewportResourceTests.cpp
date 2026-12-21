@@ -83,8 +83,12 @@ namespace Durin
 			auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return true; }
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 			{
-				++CreationCount;
-				bCreatedOnRenderThread &= IsInRenderingThread();
+				// Count viewport targets independently of rendering-thread startup textures.
+				if (EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::RenderTargetable))
+				{
+					++CreationCount;
+					bCreatedOnRenderThread &= IsInRenderingThread();
+				}
 				// Exercise the same immediate-list lock guard as Vulkan creation.
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {});
 				return FTextureRHIRef(new FViewportTestTexture(Desc));
@@ -116,7 +120,7 @@ namespace Durin
 				for (const auto& Info : Transitions)
 				{
 					RHIValidation::Commit(Info);
-					if (Info.Texture) ++TransitionCount;
+					if (Info.Texture && EnumHasAnyFlags(Info.Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)) ++TransitionCount;
 				}
 			}
 			auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion>) -> void override {}

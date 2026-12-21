@@ -21,6 +21,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"
+#include "EditorSupportDelegates.h"
 #include "Thumbnail/ThumbnailManager.h"
 
 #include "Asset/Mutation.h"
@@ -90,6 +91,12 @@ namespace Durin
 		: Super(ObjectInitializer), EditorSubsystems(*this)
 	{
 		Trans = NewObject<DTransBuffer>(this, "Transactor", EObjectFlags::Transient);
+		Trans->OnTransactionStateChanged().AddLambda([](const auto&, ETransactionStateEventType State) {
+			if (State == ETransactionStateEventType::PostTransactionFinalized
+				|| State == ETransactionStateEventType::UndoRedoFinalized
+				|| State == ETransactionStateEventType::TransactionCanceled)
+				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+		});
 	}
 
 	DEditorEngine::~DEditorEngine()

@@ -1,4 +1,5 @@
 #include "RendererModule.h"
+#include "EditorSupportDelegates.h"
 #include "PSOPrecache.h"
 
 #include "Console/ConsoleCommand.h"
@@ -99,6 +100,9 @@ namespace Durin
 			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
 			Resources.ViewStates.InvalidateAll(ESceneViewDiscontinuity::ManualInvalidation);
 		});
+#if DURIN_WITH_EDITOR
+		FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 		return true;
 	}
 
@@ -154,6 +158,9 @@ namespace Durin
 					[this, Cause](FRHICommandListImmediate& Commands) {
 						ApplyResourceInvalidation_RenderThread(Commands, Cause);
 					});
+#if DURIN_WITH_EDITOR
+				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
+#endif
 			});
 		checkf(
 			bCommandsRegistered,

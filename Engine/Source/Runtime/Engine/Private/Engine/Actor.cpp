@@ -397,6 +397,9 @@ namespace Durin
 
 	auto AActor::NotifyComponentsVisibilityChanged() -> void
 	{
+#if DURIN_WITH_EDITOR
+		if (auto* Level = GetLevel()) FEditorSupportDelegates::InvalidateHitProxies.Broadcast(*Level);
+#endif
 		const std::vector<TObjectPtr<DActorComponent>> Components = GetComponentsSnapshot();
 		for (const TObjectPtr<DActorComponent>& Component : Components)
 		{

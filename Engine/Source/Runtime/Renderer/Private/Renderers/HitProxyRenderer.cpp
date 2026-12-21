@@ -21,7 +21,6 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "CoreGlobals.h"
 
 namespace Durin
 {
@@ -67,53 +66,6 @@ namespace Durin
 		const FGlobalShaderSetRegistration GHitProxyOverlaySet("Renderer", "HitProxy.Overlay",
 			EShaderRequestEligibility::EditorOnly,
 			{&FHitProxyOverlayVertexShader::StaticType(), &FHitProxyOverlayFragmentShader::StaticType()});
-
-		auto MakeHitProxyMapKey(FScene* Scene, const FHitProxyRenderRequest& Request, const FRenderResourceGeneration& RendererGeneration,
-			bool bFrameDependent, FXxHash128 Materials, const FSceneRenderPreparationConfig& Config) -> FXxHash128
-		{
-			FXxHash128Builder Hash;
-			const auto Add = [&]<typename T>(const T& Value) { Hash.UpdateValue(Value); };
-			const auto Matrix = [&](const FMatrix& Value) {
-				for (uint32 Column = 0; Column < 4; ++Column)
-					for (uint32 Row = 0; Row < 4; ++Row) Add(Value[Column][Row]);
-			};
-			Add(reinterpret_cast<uintptr_t>(Scene));
-			Add(Scene ? Scene->GetHitProxyRevision_RenderThread() : 0);
-			Add(Materials);
-			Add(Config.Version);
-			Add(RendererGeneration.Device);
-			if (Request.bSceneGeometry) { Add(RendererGeneration.Shader); Add(RendererGeneration.Manual); }
-			Add(bFrameDependent);
-			if (bFrameDependent) Add(GRenderFrameCounterRenderThread);
-			auto View = Request.View;
-			View.FeatureLevel = Config.FeatureLevel;
-			Matrix(View.ViewMatrix); Matrix(View.ProjectionMatrix); Matrix(View.ViewProjectionMatrix);
-			Add(View.ViewLocation.x); Add(View.ViewLocation.y); Add(View.ViewLocation.z);
-			Add(View.ViewRect.X); Add(View.ViewRect.Y); Add(View.ViewRect.Width); Add(View.ViewRect.Height);
-			Add(View.MaterialTimeSeconds); Add(View.FeatureLevel);
-			Add(View.AspectRatioConstraint); Add(View.bDiscardHistory);
-			Add(View.NearClipDistance); Add(View.FarClipDistance); Add(View.ViewFadeStart); Add(View.ViewRenderDistance);
-			Add(View.Settings.Mode.VisibilityMode); Add(View.Settings.Mode.LODMode);
-			Add(View.Settings.Mode.TranslucentSortPolicy);
-			Add(Request.bSceneGeometry); Add(Request.Primitives.size());
-			for (const auto& Primitive : Request.Primitives) { Add(Primitive.PrimitiveId); Add(Primitive.Id.Value); }
-			Add(Request.Overlays.size());
-			if (!Request.Overlays.empty())
-			{
-				const auto Shader = GetGlobalShaderMap().GetShader<FHitProxyOverlayFragmentShader>();
-				if (Shader) Add(Shader.GetShaderMap()->GetCacheKey());
-			}
-			for (const auto& Overlay : Request.Overlays)
-			{
-				Add(Overlay.Id.Value); Add(Overlay.Priority); Add(Overlay.bForeground);
-				for (const auto& Vertex : Overlay.Vertices)
-				{
-					for (uint32 Axis = 0; Axis < 4; ++Axis) Add(Vertex.ClipPosition[Axis]);
-					Add(Vertex.Distance);
-				}
-			}
-			return Hash.Finalize();
-		}
 
 		BEGIN_RDG_PARAMETERS(FHitProxyPassParameters)
 			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
@@ -166,33 +118,6 @@ namespace Durin
 		const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visibility.SceneInfos, View, ERasterMode::Solid, ERenderPreparationMode::HitProxy);
 		if (Prepared.HasResourceFailure()) return {};
 		SurfaceMaterials.UpdateDeferredMaterials(Commands);
-		FXxHash128Builder MaterialHash;
-		std::vector<FTextureRHIRef> TextureLeases;
-		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {
-			for (const auto& Draw : Bucket)
-			{
-				const auto& Representation = Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation;
-				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
-				if (Program) MaterialHash.UpdateValue(Program->GetShaderMapId().Digest);
-				MaterialHash.UpdateValue(Representation.GetUniformPayload().size());
-				MaterialHash.Update(Representation.GetUniformPayload());
-				MaterialHash.UpdateValue(Representation.GetResources().size());
-				for (const auto& Binding : Representation.GetResources())
-				{
-					FTextureRHIRef Texture = Binding.Reference ? Binding.Reference->GetReferencedTexture_RenderThread() : nullptr;
-					MaterialHash.UpdateValue(Binding.Dimension);
-					MaterialHash.UpdateValue(Binding.Fallback);
-					MaterialHash.UpdateValue(reinterpret_cast<uintptr_t>(Binding.Sampler.GetReference()));
-					MaterialHash.UpdateValue(reinterpret_cast<uintptr_t>(Texture.GetReference()));
-					if (Texture) TextureLeases.push_back(std::move(Texture));
-				}
-			}
-		});
-		const auto MaterialKey = MaterialHash.Finalize();
-		const auto CacheKey = MakeHitProxyMapKey(Scene, Request, Coordinator.GetGeneration_RenderThread(),
-			Request.Cache && Request.Cache->IsFrameDependent_RenderThread(), MaterialKey, Config);
-		if (!View.bDiscardHistory && Request.Cache)
-			if (auto Map = Request.Cache->Find_RenderThread(CacheKey)) return Map;
 		std::unordered_map<uint64, uint32> Ids;
 		for (const auto& Entry : Request.Primitives)
 		{
@@ -373,11 +298,7 @@ namespace Durin
 		if (!DynamicContext.RegisterGraphUse(Graph) || Graph.GetState() != ERDGBuilderState::Recorded || !bReady) return {};
 		FByteBuffer Pixels;
 		if (!Commands.ReadTexture2D(Color, 0, 0, Pixels)) return {};
-		const auto Map = FHitProxyMap::Create(uint32(Width), uint32(Height), std::move(Pixels));
-		if (!Map) return {};
-		if (Request.Cache)
-			Request.Cache->Publish_RenderThread(MakeHitProxyMapKey(Scene, Request, Coordinator.GetGeneration_RenderThread(), bFrameDependent, MaterialKey, Config), Map, bFrameDependent, std::move(TextureLeases));
-		return Map;
+		return FHitProxyMap::Create(uint32(Width), uint32(Height), std::move(Pixels), bFrameDependent);
 	}
 }
 

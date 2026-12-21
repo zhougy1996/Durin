@@ -71,6 +71,7 @@ namespace Durin
 		if (!Candidate.Set(First, Values)) return false;
 		if (Candidate == CustomPrimitiveData) return true;
 		CustomPrimitiveData = Candidate;
+		if (IsRegistered()) InvalidateHitProxies();
 		if (SceneProxy && GetRenderScene())
 			GetRenderScene()->UpdatePrimitiveCustomData(PrimitiveComponentId, Candidate);
 		return true;
@@ -435,6 +436,7 @@ namespace Durin
 	{
 		if (bSelectable == bInSelectable) return;
 		bSelectable = bInSelectable;
+		if (IsRegistered()) InvalidateHitProxies();
 		MarkPackageDirty();
 	}
 
@@ -442,6 +444,7 @@ namespace Durin
 	{
 		if (bVisible == bInVisible) return;
 		bVisible = bInVisible;
+		if (IsRegistered()) InvalidateHitProxies();
 		MarkPackageDirty();
 		MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::Visibility);
 	}
@@ -535,7 +538,11 @@ namespace Durin
 	auto DPrimitiveComponent::CreateRenderState() -> void
 	{
 		if (!IsRegistered()) return;
-		if (FSceneInterface* Scene = GetRenderScene(); Scene && IsPSOPrecacheReadyForProxyCreation()) Scene->AddPrimitive(this);
+		if (FSceneInterface* Scene = GetRenderScene(); Scene && IsPSOPrecacheReadyForProxyCreation())
+		{
+			Scene->AddPrimitive(this);
+			InvalidateHitProxies();
+		}
 	}
 
 	auto DPrimitiveComponent::DestroyRenderState() -> void
@@ -548,6 +555,7 @@ namespace Durin
 		{
 			Scene->GetWorld()->PendingRenderStateUpdates.erase(this);
 			Scene->RemovePrimitive(this);
+			InvalidateHitProxies();
 		}
 	}
 

@@ -231,7 +231,6 @@ namespace Durin
 		EnqueueRenderCommand("PublishMaterialParameterCollection",
 			[this, Snapshot = std::move(Snapshot)](FRHICommandListImmediate&) mutable {
 				CheckRenderingThread();
-				++HitProxyRevision;
 				const auto Id = Snapshot->Layout.CollectionId;
 				auto& Collection = MaterialParameterCollections[Id];
 				if (!Collection.Snapshot || !Collection.Snapshot->Layout.HasCompatibleSchema(Snapshot->Layout)
@@ -252,7 +251,6 @@ namespace Durin
 		if (LifecycleState.load(std::memory_order_acquire) != ELifecycleState::Active) return;
 		EnqueueRenderCommand("RemoveMaterialParameterCollection",
 			[this, CollectionId](FRHICommandListImmediate&) {
-				++HitProxyRevision;
 				CheckRenderingThread();
 				if (!MaterialParameterCollections.contains(CollectionId)) return;
 				InvalidateCollectionBindings(CollectionId);
@@ -304,7 +302,6 @@ namespace Durin
 		ELifecycleState Expected = ELifecycleState::Active;
 		requiref(LifecycleState.compare_exchange_strong(Expected, ELifecycleState::Releasing, std::memory_order_acq_rel), "FScene::Release is a single-use operation.");
 		EnqueueRenderCommand("ReleaseScene", [this](FRHICommandListImmediate& Commands) {
-			++HitProxyRevision;
 			CheckRenderingThread();
 			if (Renderer)
 			{
@@ -573,7 +570,6 @@ namespace Durin
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial.GetReference());
-		bool Updated = false;
 		for (auto* Primitive : Primitives)
 			if (Primitive->GetScene() && (DefaultChanged || std::ranges::any_of(Primitive->GetProxy().GetUsedMaterials(), [&](const auto& Material) {
 				return Materials.size() == 1 ? Material.GetReference() == Materials.front() : Affected.contains(Material.GetReference());
@@ -581,9 +577,7 @@ namespace Durin
 			{
 				Primitive->bNeedsStaticMeshResubmission = true;
 				Primitive->BeginDeferredUpdateStaticMeshes();
-				Updated = true;
 			}
-		if (Updated) ++HitProxyRevision;
 	}
 	auto FPrimitiveSceneInfo::BeginDeferredUpdateStaticMeshes() -> void
 	{
@@ -639,7 +633,6 @@ namespace Durin
 			Info->TransformUpdateIndex = INDEX_NONE;
 			if (!Info->GetScene() || Info->GetProxy().GetLocalToWorld() == Transform) continue;
 			Info->SetTransform(Transform);
-			++HitProxyRevision;
 		}
 		UpdatedTransforms.clear();
 
@@ -833,7 +826,6 @@ namespace Durin
 				Primitive->BeginDeferredUpdateStaticMeshes();
 			}
 		}
-		++HitProxyRevision;
 		InvalidateOcclusionHistory_RenderThread();
 	}
 
@@ -868,7 +860,6 @@ namespace Durin
 		Proxy->SetFeatureLevel(GetFeatureLevel());
 		std::shared_ptr<FPrimitiveSceneProxy> SharedProxy(std::move(Proxy));
 		EnqueueRenderCommand("AddPrimitive", [this, PrimitiveId, SharedProxy = std::move(SharedProxy), Transform, bVisible](FRHICommandListImmediate& Commands) {
-			++HitProxyRevision;
 			CheckRenderingThread();
 			requiref(!PrimitiveInfosById.contains(PrimitiveId), "A primitive scene ID cannot be published twice.");
 			auto Info = std::make_unique<FPrimitiveSceneInfo>(PrimitiveId, SharedProxy, Transform, this);
@@ -888,7 +879,6 @@ namespace Durin
 		RequireActive("UpdatePrimitiveVisibility");
 		if (PrimitiveId == InvalidPrimitiveComponentId) return;
 		EnqueueRenderCommand("UpdatePrimitiveVisibility", [this, PrimitiveId, bVisible](FRHICommandListImmediate&) {
-			++HitProxyRevision;
 			CheckRenderingThread();
 			if (const auto Found = PrimitiveInfosById.find(PrimitiveId);
 				Found != PrimitiveInfosById.end() && Found->second->IsVisible() != bVisible)
@@ -904,7 +894,6 @@ namespace Durin
 		RequireActive("RemovePrimitiveProxy");
 		requiref(PrimitiveId != InvalidPrimitiveComponentId, "RemovePrimitiveProxy requires a valid primitive ID.");
 		EnqueueRenderCommand("RemovePrimitive", [this, PrimitiveId](FRHICommandListImmediate&) {
-			++HitProxyRevision;
 			CheckRenderingThread();
 			const auto Found = PrimitiveInfosById.find(PrimitiveId);
 			if (Found == PrimitiveInfosById.end()) return;
@@ -941,7 +930,6 @@ namespace Durin
 		RequireActive("UpdatePrimitiveCustomData");
 		if (!Data.IsValid()) return;
 		EnqueueRenderCommand("UpdatePrimitiveCustomData", [this, Id, Data](FRHICommandListImmediate& Commands) {
-			++HitProxyRevision;
 			if (const auto Found = PrimitiveInfosById.find(Id); Found != PrimitiveInfosById.end())
 			{
 				Found->second->GetProxy().SetCustomPrimitiveData(Data);
@@ -963,19 +951,15 @@ namespace Durin
 			if (!Proxy) return;
 			if (const auto* Updates = std::get_if<std::vector<FInstanceCustomDataUpdate>>(&Changes))
 			{
-				bool Changed = false;
 				for (const auto& Update : *Updates)
 				{
 					if (!Proxy->UpdateCustomData_RenderThread(Update)) continue;
 					GPUScene->QueueInstancePayload(Primitive, Update.Id);
-					Changed = true;
 				}
-				if (Changed) ++HitProxyRevision; // Masked materials may read instance channels during picking.
 				return;
 			}
 			Proxy->UpdateInstances_RenderThread(std::get<FStaticMeshRenderInstances>(std::move(Changes)));
 
-			++HitProxyRevision;
 			++OcclusionRevision;
 			// ISM collects dynamic batches. Instance changes leave static draw descriptions intact.
 			Primitive.RefreshBounds();
@@ -992,7 +976,6 @@ namespace Durin
 		RequireActive("UpdateSplineMeshDynamicData");
 		if (PrimitiveId == InvalidPrimitiveComponentId || !DynamicData.LocalBounds.bIsValid) return;
 		EnqueueRenderCommand("UpdateSplineMeshDynamicData", [this, PrimitiveId, DynamicData = std::move(DynamicData)](FRHICommandListImmediate&) mutable {
-			++HitProxyRevision;
 			CheckRenderingThread();
 			if (const auto Found = PrimitiveInfosById.find(PrimitiveId);
 				Found != PrimitiveInfosById.end() && Found->second->UpdateSplineMeshDynamicData(std::move(DynamicData)))

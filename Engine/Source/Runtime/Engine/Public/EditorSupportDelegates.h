@@ -12,6 +12,7 @@ namespace Durin
 
 	struct FEditorSupportDelegates
 	{
+		static ENGINE_API TMulticastDelegate<void()> RedrawAllViewports;
 		// Game-thread request for viewports displaying this level to discard cached and pending picks.
 		static ENGINE_API TMulticastDelegate<void(DLevel&)> InvalidateHitProxies;
 		static ENGINE_API TMulticastDelegate<void(DLevel&)> ActorHierarchyChanged;
