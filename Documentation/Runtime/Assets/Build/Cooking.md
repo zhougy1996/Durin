@@ -208,7 +208,8 @@ without redirects or relocation. Reuse requires the current summary version and 
 Primary IDs, bundles and dependencies remain available at runtime.
 See [runtime bootstrap](../Packages/AssetPackages.md#runtime-bootstrap).
 
-The Win64 Release Game measurement below times catalog initialization after
+The following historical measurements include the retired RoadWeaver project.
+The Win64 Release Game measurement times catalog initialization after
 configuration. Each project used 30 fresh processes reading new copies written
 with unbuffered, write-through I/O on a Samsung 870 EVO SSD. Projects alternated
 order. P95 uses nearest rank. File opens were traced in separate, untimed runs.

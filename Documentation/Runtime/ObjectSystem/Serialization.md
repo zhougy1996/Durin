@@ -458,7 +458,7 @@ descendants through native serializers. Only PIE mode accepts this selection.
 A PIE owner can supply a detached reflected field value
 per source object. The writer emits the replacement in the normal field slot
 and the reader follows the ordinary layout. Only actual copies enter the
-counterpart map. Cell instances may share resources in their own PIE package.
+counterpart map. Sharing a PIE package does not exempt a foreign World or its children.
 A soft path never triggers discovery or loading. A resolved path changes
 only when its target has a copy with a representable asset path.
 

@@ -106,7 +106,6 @@ namespace Durin
 		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; ++WorldBindingSerial; }
 #if DURIN_WITH_EDITORONLY_DATA
 		auto FillMissingActorGuids() -> void;
-		auto AssignGeneratedActorGuids(size_t Count) -> void;
 		bool bFillMissingActorGuidsOnLoad = false;
 #endif
 

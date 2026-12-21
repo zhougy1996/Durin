@@ -28,10 +28,10 @@ once from live editor state. The writer sees only persistent actors in the
 Level and an empty partition descriptor array. The editor keeps its original
 arrays, registration and selection throughout startup and rollback.
 
-Each cell gets a session-owned template built from its group and fragment
-providers, including unsaved edits. Streaming creates independent instances
-from that template on each load. Cell actors and generated fragments have no
-editor counterpart for Keep Simulation Changes.
+Each cell gets a session-owned template built from its actors, including
+unsaved edits. Streaming creates independent instances from that template
+on each load. Cell actors have no editor counterpart for Keep Simulation
+Changes.
 
 PIE starts from the parent map even when a child is the editing target.
 The editor World keeps its persistent level, visible placements, current

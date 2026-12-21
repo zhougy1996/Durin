@@ -232,7 +232,7 @@ LUTs, aerial perspective and UE-style general scene capture are outside this pla
   when all consumers use the material-backed route. Keep reusable procedural
   evaluation and capture filtering. Update the owning rendering, material and
   editor contracts after behavior is established.
-- [ ] Run bounded Engine, Sandbox and RoadWeaver consumer builds where shared
+- [ ] Run bounded workspace consumer builds where shared
   interfaces change. Use the SkyBox feature and Vulkan integration targets,
   affected material and shader tests, water rendering, thumbnail and cooked
   coverage. Verify the changed sky and capture paths on supported Vulkan and

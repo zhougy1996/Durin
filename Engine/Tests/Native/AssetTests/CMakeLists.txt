@@ -11,6 +11,7 @@ set(_durin_asset_package_modules engine)
 set(_durin_asset_package_libraries)
 if(DURIN_WITH_EDITOR)
 	set(_durin_asset_package_fixtures MODULE_FIXTURES ShaderBuild)
+	set(_durin_partition_tests Private/WorldPartitionCookTests.cpp)
 	list(APPEND _durin_asset_package_modules asset-maintenance asset-tools durin-ed)
 	list(APPEND _durin_asset_package_libraries AssetMaintenance AssetTools DurinEd)
 endif()
@@ -22,6 +23,7 @@ durin_add_native_test(AssetPackageTests
 	LIBRARIES Core CoreDObject Engine ${_durin_asset_package_libraries}
 	SOURCES
 		Private/AssetPackageTests/TestEnvironment.cpp
+		${_durin_partition_tests}
 		Private/BulkDataTests.cpp Private/PackageTests.cpp Private/PackageCodecErrorTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 )
@@ -66,6 +68,7 @@ else()
 	durin_exclude_native_test_sources(
 		Private/CookFunctionalTests.cpp
 		Private/TargetPlatformTests.cpp
+		Private/WorldPartitionCookTests.cpp
 	)
 endif()
 

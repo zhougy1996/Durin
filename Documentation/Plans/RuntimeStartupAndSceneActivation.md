@@ -720,7 +720,7 @@ shutdown with accepted worker/render work. Verify first-present identity and
 required-scene failure without mistaking shell recovery for smoke success.
 
 For shared API changes, search and migrate consumers across every project in
-`Durin.dworkspace`, including Sandbox and RoadWeaver. Bound stage validation to
+`Durin.dworkspace`. Bound stage validation to
 owning and affected targets. One final incremental `all` Editor build is required
 because startup changes cross Launch, Engine, Core/object lifetime, editor hosts,
 and rendering boundaries; a single module cannot cover that build graph. Build

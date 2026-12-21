@@ -90,7 +90,7 @@ planes or spheres without imposing a permanent surface constraint.
 
 The implemented authority, coordinate system, numerical tolerances, normalized
 station remapping and versioned compatibility are owned by
-[Road Geometry](../../../Runtime/World/RoadGeometry.md). That contract replaces the
+Road Geometry (`RoadGeometry.md` at `2bc816e6c`). That contract replaces the
 previous instance Surface descriptor decisions in this plan. The shared spline
 foundation remains [Spline System](../../../Runtime/World/SplineSystem.md).
 
@@ -158,9 +158,9 @@ Completion: all stage gates pass; no broader completion is inferred from this ch
 
 ## Related Code
 
-- [Road types](../../../../RoadWeaver/Source/Runtime/RoadWeaver/Public/RoadNet/RoadNetTypes.h)
-- [Road validation](../../../../RoadWeaver/Source/Runtime/RoadWeaver/Private/RoadNet/RoadNet.cpp)
-- [Explicit fitting and snapshots](../../../../RoadWeaver/Source/Runtime/RoadWeaver/Private/RoadNet/RoadSurface.cpp)
-- [Scene adapter and migration](../../../../RoadWeaver/Source/Runtime/RoadWeaver/Private/RoadNet/RoadNetActor.cpp)
-- [Creation dialog](../../../../RoadWeaver/Source/Editor/RoadWeaverEditor/Private/Dialogs/RoadNetCreateDialog.cpp)
-- [Road System Evolution](../../../Roadmaps/RoadSystemEvolution.md)
+- Road types (`RoadNetTypes.h` at `2bc816e6c`)
+- Road validation (`RoadNet.cpp` at `2bc816e6c`)
+- Explicit fitting and snapshots (`RoadSurface.cpp` at `2bc816e6c`)
+- Scene adapter and migration (`RoadNetActor.cpp` at `2bc816e6c`)
+- Creation dialog (`RoadNetCreateDialog.cpp` at `2bc816e6c`)
+- Road System Evolution (`RoadSystemEvolution.md` at `2bc816e6c`)

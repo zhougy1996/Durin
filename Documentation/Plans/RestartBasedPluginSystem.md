@@ -1279,7 +1279,7 @@ Dependencies: Stages 1-6, including Stage 3.1 and the management UI.
 
 Status: In progress; Win64 qualification completed on 2026-11-13, native macOS pending.
 
-Modules/tools: All owners above; Engine, Sandbox, and RoadWeaver consumers;
+Modules/tools: All owners above; all workspace consumers;
 documentation and applicable CI jobs.
 
 Outcome: Restart-based plugins are a supported source-engine workflow.

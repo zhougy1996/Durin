@@ -66,8 +66,8 @@ workspace descriptors or cwd. `--project` cannot select a staged project.
 Source Game requires `--source-game --engine-root=<absolute-engine-directory>
 --project=<absolute-dproject>`. Reject mixed source/manifest arguments, absent
 source roots and source flags in a staged invocation. DevTool run supplies these
-for Game only; migrate startup probes and direct-launch documentation in Engine,
-Sandbox and RoadWeaver. Source Editor, Browser and tools retain their existing
+for Game only; migrate startup probes and direct-launch documentation in Engine
+and Sandbox. Source Editor, Browser and tools retain their existing
 host setup and may use current source root discovery. Launch selects mode before
 config/logger/storage access. One immutable Core context is published once;
 Projects fills existing project/mount admission through its existing lifecycle.

@@ -2121,13 +2121,7 @@ namespace Durin
 				if (bForeignWorld) return 0;
 				if (!Parent)
 				{
-					if (GetDuplicateMode() == EDuplicateMode::PIE && Object->IsMapAsset())
-					{
-						// Cell instances can share generated assets owned by their PIE host.
-						const auto* Package = Object->GetPackage();
-						bForeignWorld = !Package || !Package->IsPlayInEditor()
-							|| !Params.DestOuter || Package != Params.DestOuter->GetPackage();
-					}
+					bForeignWorld = GetDuplicateMode() == EDuplicateMode::PIE && Object->IsMapAsset();
 					return 0;
 				}
 				// Constructing a missing Outer can also register this child.

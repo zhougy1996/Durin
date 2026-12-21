@@ -217,7 +217,7 @@ After the rendering handoff, address independent cleanup in small changes.
   object keys. Preserve supported layouts and test removal without mutating
   hashed keys in place. Remove `FKeyCollector` and detached key copies only
   if the remaining supported schemas make them unnecessary.
-- [ ] Search Engine, Sandbox and RoadWeaver source, generated output and
+- [ ] Search Engine and Sandbox source, generated output and
   tests for shared API consumers. Cover CoreObjectTests,
   CoreObjectReplacementTests, CoreTransactionContractTests, EditorObjectTests,
   package persistence, reload and affected project targets. Use the Editor

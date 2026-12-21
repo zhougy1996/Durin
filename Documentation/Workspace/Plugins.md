@@ -502,7 +502,7 @@ notifications report failed plugins. Cook and staged Game admission remain stric
 Python and native tests consume shared read-only Cases.json in
 `Engine/Tests/Native/PluginResolutionTests/Data`, comparing golden canonical
 success manifests and expected error/chain fragments. Python also checks schema
-constraints, existing Engine/Sandbox/RoadWeaver roots, descriptor-reader parity,
+constraints, existing Engine and Sandbox roots, descriptor-reader parity,
 relocation, and fingerprint invalidation. CoreFileSystemTests covers active-project
 override capture and invalid input rejection. Follow the
 [testing workflow](../Agents/Testing.md) for execution.

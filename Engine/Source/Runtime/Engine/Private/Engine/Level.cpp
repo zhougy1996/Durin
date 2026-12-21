@@ -478,12 +478,6 @@ namespace Durin
 			while (!Actor->ActorGuid.IsValid() || !Reserved.insert(Actor->ActorGuid).second);
 		}
 	}
-
-	auto DLevel::AssignGeneratedActorGuids(size_t Count) -> void
-	{
-		// Generated fragments can be recreated on each cook. Their IDs must not perturb the cell reuse key.
-		for (const auto& Actor : std::span(Actors).first(Count)) Actor->ActorGuid = MakeActorGuidFromPath(*Actor);
-	}
 #endif
 
 	auto DLevel::PostLoad() -> void

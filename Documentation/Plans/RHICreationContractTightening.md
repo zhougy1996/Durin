@@ -127,8 +127,8 @@ content, capability and generation ownership; never expose half-created objects.
 
 Owners include RHI, VulkanRHI, MetalRHI, RenderCore, Renderer, Engine and editor
 preview/thumbnail consumers. Search every source/test root declared by
-`Durin.dworkspace`, including Engine, Sandbox and RoadWeaver, when shared APIs or
-contracts change. Preserve GPU-aware retirement and render-resource ownership.
+`Durin.dworkspace` when shared APIs or contracts change.
+Preserve GPU-aware retirement and render-resource ownership.
 
 UE evidence retrieved on 2026-10-31:
 

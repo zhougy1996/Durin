@@ -9,8 +9,7 @@ namespace Durin
 	class AActor;
 	class DWorld;
 
-	// Local bounds select a whole actor's home cell by its center. Fragment providers
-	// may instead contribute geometry to each intersected cell.
+	// The combined world bounds of linked actors determine their shared home cell.
 	DSTRUCT()
 	struct FWorldPartitionActorDesc
 	{

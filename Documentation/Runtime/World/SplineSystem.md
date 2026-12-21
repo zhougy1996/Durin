@@ -26,7 +26,7 @@ Modules: Engine, LevelEditor
   multiply a tangent by its segment key span. `Evaluate({SegmentIndex, T})`
   differentiates against segment-local `T` and preserves that segment's
   endpoint derivative. `EvaluateAtInputKey` differentiates against Key and
-  clamps to the key domain. SplineMesh and RoadWeaver consume segment-local
+  clamps to the key domain. SplineMesh consumes segment-local
   derivatives.
 - Position supports linear, cubic, and constant segments. Constant position
   holds until the next key. Its distance jumps by the endpoint chord at the
@@ -121,10 +121,9 @@ for controls.
 rebuilds non-constant outgoing segments by segment index, including the closed
 seam. It uses parallel-transport frames with seam correction,
 independent of authored rotation and scale. Reconstruction follows
-[Native Actor Construction](NativeConstruction.md) and driven road geometry
-follows [Road Geometry](RoadGeometry.md).
+[Native Actor Construction](NativeConstruction.md).
 
 Use `SplineTests` for production curve, package round-trip, mesh deformation,
 and collision contracts. Use `ViewportTests` for index selection, key-aware
-insertion, previews, picking, and transaction replay. Mesh lifetime and road
-station changes also warrant the relevant World and RoadWeaver tests.
+insertion, previews, picking, and transaction replay. Use World tests for mesh
+lifetime changes.

@@ -209,7 +209,7 @@ Only exact ordinary, non-instanced StaticMesh capture opts in. Carry that
 renderer-owned eligibility through collected/prepared primitive facts; published
 geometry or a local binding alone must not opt custom/dynamic providers in.
 No Engine public API change is required. Renderer-private preparation layouts
-and resource-call signatures change; inspect all Engine/Sandbox/RoadWeaver
+and resource-call signatures change; inspect all workspace
 consumers and validate the affected preparation/scene/dynamic/reload targets.
 
 The entry key is the immutable description owner plus an explicit resource policy

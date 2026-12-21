@@ -756,8 +756,8 @@ references or perform external mutations requiring compensation. Serializers
 modify their target and use the supplied reference bindings. Ordinary construction
 and restoration guard public live operations; ignored guard failures still reject
 the load. `ValidateLoadedObjectGraph` is read-only and runs on fully restored group
-values, with cooked/private context. Family source, slot, material, ownership and
-RoadNet data rejection occurs at this boundary before initialization notifications.
+values, with cooked/private context. Family source, slot, material and ownership
+checks run at this boundary before initialization notifications.
 
 `PostLoad()` is a void, non-transactional initialization notification. Recoverable
 load and publication-preparation gates precede it. Resource compilation/readiness

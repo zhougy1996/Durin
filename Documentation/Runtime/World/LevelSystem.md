@@ -301,19 +301,16 @@ always-loaded actor fails Cook or PIE startup with both object paths.
 
 Durin selects a cell in its flat XY grid using the center of the group's combined
 world bounds. The streaming descriptor covers the full bounds, so either end
-can request the group. A connected actor that normally supplies fragments is
-kept whole to preserve its object identity. Other actors assigned to the same
-cell share that cell's lifetime. Widely separated references can therefore
-increase the resident working set.
+can request the group. All actors assigned to a cell share its lifetime.
+Widely separated references can therefore increase the resident working set.
 
 Cook and PIE select persistent actors in Level order and build a temporary
 descriptor for each occupied cell. Both use the same cell names and actor
-GUID order. Fragments contribute to cell bounds and identity. Only whole
-actors become roots for group duplication. Cook temporarily substitutes the
+GUID order. Each actor belongs to exactly one cell. Cook temporarily substitutes the
 persistent list and hides spatial subtrees during source package capture.
 It restores the original list and flags on success, failure or cancellation.
 
-Cook and PIE copy all whole actors in a cell with one object identity map. Each
+Cook and PIE copy all actors in a cell with one object identity map. Each
 streamed Level instance resolves hard references to its own actors and components.
 Unloading retires the instance together. Reloading creates new objects and
 restores their internal references. Runtime code retaining an observation across

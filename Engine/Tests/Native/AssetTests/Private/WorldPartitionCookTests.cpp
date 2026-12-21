@@ -1,0 +1,275 @@
+#include "Actors/GameMode.h"
+#include "Actors/Pawn.h"
+#include "Actors/PlayerStart.h"
+#include "Asset/Asset.h"
+#include "Asset/Cook.h"
+#include "Asset/Load.h"
+#include "Asset/Mutation.h"
+#include "Asset/PackageInventory.h"
+#include "AssetRegistry/Catalog.h"
+#include "Components/SceneComponent.h"
+#include "DObject/Class.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DObject/Package.h"
+#include "DObject/Property.h"
+#include "DObject/StrongObjectPtr.h"
+#include "DObject/WeakObjectPtr.h"
+#include "Engine/Level.h"
+#include "Engine/StreamableManager.h"
+#include "Engine/World.h"
+#include "Misc/MountPathTestSupport.h"
+#include "NativeAssetRuntimeTestSupport.h"
+#include "NativeCookFixture.h"
+#include "NativeDObjectTestSupport.h"
+#include "NativePackageUnloadTestSupport.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeTestSupport.h"
+#include "WorldPartition/WorldPartitionCook.h"
+
+#include <gtest/gtest.h>
+
+using namespace Durin;
+
+namespace
+{
+	// A persisted actor-to-actor property, registered only in this test executable.
+	class ALinkedMarker final : public APlayerStart
+	{
+	public:
+		using APlayerStart::APlayerStart;
+		TObjectPtr<AActor> Peer;
+		TObjectPtr<AActor> TransientPeer;
+		static auto __DefaultConstructor(const FObjectInitializer& I) -> void { new (I.GetObj()) ALinkedMarker(I); }
+		static auto StaticClassNoRegister() -> DClass*
+		{
+			static DClass* Class = [] {
+				auto* C = new DClass(EC_StaticConstructor, "ALinkedMarker", sizeof(ALinkedMarker), alignof(ALinkedMarker),
+					EObjectFlags::NoFlags, EClassFlags::None, EClassCastFlags::DClass, &InternalConstructor<ALinkedMarker>);
+				C->SetSuperStructBase(APlayerStart::StaticClass());
+				C->Register(DClass::StaticClass, "", "ALinkedMarker");
+				return C;
+			}();
+			return Class;
+		}
+		static auto StaticClass() -> DClass*
+		{
+			using namespace DurinCodeGen;
+			static const auto Property = FObjectPropertyParams::ObjectPtr<AActor>("Peer",
+				EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, Peer), &AActor::StaticClass);
+			static const auto Transient = FObjectPropertyParams::ObjectPtr<AActor>("TransientPeer",
+				EPropertyFlags::Transient, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, TransientPeer), &AActor::StaticClass);
+			static const FPropertyParamsBase* Properties[]{&Property, &Transient};
+			static const FClassParams Params{&StaticClassNoRegister, "ALinkedMarker", "ALinkedMarker", Properties, std::size(Properties)};
+			static DClass* Class = ConstructDClass(Params);
+			return Class;
+		}
+	};
+
+	using FWorldPartitionCookTests = Testing::TTaskTest<2, true>;
+}
+
+TEST_F(FWorldPartitionCookTests, PIECellCannotRetainActorsFromItsHostWorldInTheSamePackage)
+{
+	auto* Package = NewObject<DPackage>(nullptr, "/Temp/PIE/PartitionBoundary", EObjectFlags::Transient);
+	Package->SetPlayInEditor(true);
+	auto* Host = NewObject<DWorld>(Package, "Host");
+	auto* Cell = NewObject<DWorld>(Host, "Cell");
+	auto* Marker = Cell->InitializePersistentLevel()->SpawnActor<ALinkedMarker>("Marker");
+	ASSERT_TRUE(Marker);
+	Marker->Peer = Host->InitializePersistentLevel()->SpawnActor<APlayerStart>("Persistent");
+	ASSERT_TRUE(Marker->Peer);
+	const auto Result = StaticDuplicateObjectEx({.SourceObject = Cell, .DestOuter = Host,
+		.DestName = "Instance", .DuplicateMode = EDuplicateMode::PIE});
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, EObjectGraphError::PropertyWrite);
+	Marker->Peer = Marker;
+	const auto Retry = StaticDuplicateObjectEx({.SourceObject = Cell, .DestOuter = Host,
+		.DestName = "Instance", .DuplicateMode = EDuplicateMode::PIE});
+	ASSERT_TRUE(Retry) << ToString(Retry.error());
+	auto* Copy = Cast<DWorld>(*Retry)->GetPersistentLevel()->FindActorByName("Marker");
+	ASSERT_TRUE(Copy && Copy->IsA(ALinkedMarker::StaticClass()));
+	EXPECT_EQ(static_cast<ALinkedMarker*>(Copy)->Peer.Get(), Copy);
+	MarkObjectHierarchyAsGarbage(Package);
+}
+
+TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoordinates)
+{
+	const auto Root = Testing::CreateTestFixtureDirectory("WholeActorCells");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Spatial", Path));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Partition = Map->CreateWorldPartition();
+	auto* Level = Map->GetPersistentLevel();
+	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PersistentMarker"));
+	for (const auto& [Name, X] : std::initializer_list<std::pair<const char*, double>>{
+		{"Negative", -3.}, {"First", 3.}, {"Second", 8.}})
+	{
+		auto* Marker = Level->SpawnActor<APlayerStart>(Name);
+		ASSERT_TRUE(Marker->SetActorLocation({X, 0, 0}));
+		Partition->ActorDescs.push_back({.Actor = Marker,
+			.LocalMin = {-1.,-1.}, .LocalMax = {1.,1.}});
+	}
+	const auto Original = Level->GetActors();
+	// Reuse every cell so cancellation occurs during source capture, after selection.
+	FCookContext Canceled(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	Canceled.SetCancellationCheck([] { return true; });
+	const auto Failed = FWorldPartitionCook::Capture(*Map, Canceled, [](const FPackagePath&, FXxHash128) { return true; });
+	EXPECT_EQ(Failed.Error.Code, ECookPlanError::Canceled);
+	EXPECT_EQ(Level->GetActors(), Original);
+	EXPECT_TRUE(Map->GetStreamingLevels().empty());
+	for (const auto& Desc : Partition->ActorDescs)
+		EXPECT_FALSE(Desc.Actor->HasAnyObjectFlags(EObjectFlags::Transient));
+
+	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Result = FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; });
+	ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+	EXPECT_EQ(Level->GetActors(), Original);
+	EXPECT_TRUE(Map->GetStreamingLevels().empty());
+	const auto Published = Durin::Testing::PublishCookFixture(Context, Root / "Cook");
+	ASSERT_TRUE(Published);
+	auto Check = [&](const char* Package, const std::set<std::string>& Expected) {
+		FPackagePath Identity;
+		ASSERT_TRUE(FPackagePath::TryCreate("/Game/" + std::filesystem::path(Package).replace_extension().generic_string(), Identity));
+		const auto Inspected = ReadAssetPackageInventory((Root / "Cook/Game" / Package).generic_string(), Identity);
+		ASSERT_TRUE(Inspected) << Inspected.error().ToString();
+		ASSERT_EQ(Inspected->Header.TopLevelAssets.size(), 1u);
+		EXPECT_TRUE(EnumHasAnyFlags(Inspected->Header.PackageFlags, EPackageFlags::ContainsMap));
+		EXPECT_EQ(EnumHasAnyFlags(Inspected->Header.PackageFlags, EPackageFlags::CookGenerated), Identity != Path);
+		EXPECT_TRUE(Inspected->Header.TopLevelAssets.front().TagsAndValues.empty());
+		std::set<std::string> Markers;
+		for (const auto& Object : Inspected->Exports)
+			if (Object.ClassName == "Durin::APlayerStart") Markers.emplace(Object.ObjectName);
+		EXPECT_EQ(Markers, Expected);
+	};
+	Check("Spatial.dmap", {"PersistentMarker"});
+	Check("Spatial_Cells/Cell_-1_0.dasset", {"Negative"});
+	Check("Spatial_Cells/Cell_0_0.dasset", {"First", "Second"});
+	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStreaming)
+{
+	const auto Root = Testing::CreateTestFixtureDirectory("PartitionActorReferences");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Linked", Path));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Level = Map->GetPersistentLevel();
+	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PlayerStart"));
+	auto* Partition = Map->CreateWorldPartition();
+	auto Spatial = [&](const char* Name, double X) {
+		auto* Actor = Level->SpawnActor<ALinkedMarker>(Name);
+		EXPECT_TRUE(Actor->SetActorLocation({X,0,0}));
+		Partition->ActorDescs.push_back({.Actor = Actor});
+		return Actor;
+	};
+	auto* A = Spatial("West", 5);
+	auto* B = Spatial("East", 95);
+	auto* C = Spatial("Middle", 55);
+	const auto Cook = Root / "Cook";
+	auto Capture = [&](std::vector<std::string> Expected, bool Publish) {
+		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		std::vector<std::string> Cells;
+		auto Result = FWorldPartitionCook::Capture(*Map, Context, [&](const FPackagePath& Cell, FXxHash128) {
+			Cells.emplace_back(Cell.GetPackageName());
+			return false;
+		});
+		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+		EXPECT_EQ(Cells, Expected);
+		if (Publish) ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Cook));
+	};
+	A->TransientPeer = B;
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_0_0","Cell_1_0","Cell_2_0"}, false));
+	A->Peer = Level->FindActorByName("PlayerStart");
+	{
+		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		EXPECT_THROW(FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; }), std::runtime_error);
+	}
+	A->Peer = B;
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0"}, false));
+	B->Peer = A;
+	ASSERT_TRUE(C->GetRootComponent()->AttachToComponent(B->GetRootComponent(), EAttachmentTransformRule::KeepWorld));
+	std::ranges::reverse(Partition->ActorDescs);
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0"}, true));
+	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	Testing::RegisterMountPointForTests("/Game/", (Cook / "Game").generic_string() + "/");
+	ASSERT_TRUE(Runtime.RestartCooked(Cook));
+	auto* Source = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Source);
+	const auto Copy = DuplicateObject(Source, GetTransientPackage(), "PartitionRuntime");
+	ASSERT_TRUE(Copy) << ToString(Copy.error());
+	TStrongObjectPtr<DWorld> Host(*Copy);
+	ASSERT_TRUE(Host->InitWorld({.Type = EWorldType::Game}));
+	ASSERT_TRUE(Host->ActivatePersistentLevel());
+	const auto Started = Host->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
+	ASSERT_TRUE(Started) << Started.error();
+	ASSERT_TRUE(Host->GetDefaultPawn());
+	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
+	auto* Cell = Cast<DWorldPartitionCell>(Host->GetStreamingLevels().front().Get());
+	ASSERT_TRUE(Cell);
+	const auto CellPath = Cell->GetWorldAsset().ToSoftObjectPath();
+	auto CheckGenerated = [&] {
+		const auto Query = CaptureAssetQuerySnapshot();
+		const auto* Data = Query.FindPackageExact(CellPath.GetPackagePath());
+		ASSERT_TRUE(Data);
+		EXPECT_EQ(Data->PackageFlags, EPackageFlags::ContainsMap | EPackageFlags::CookGenerated);
+		const auto* Export = Query.FindAssetExact(CellPath.GetAssetPath());
+		ASSERT_TRUE(Export);
+		EXPECT_TRUE(Export->IsMapAsset());
+		EXPECT_FALSE(Export->FindTag("Durin.MapRole"));
+		EXPECT_FALSE(Export->FindTag("Durin.PackageFlags"));
+		FSoftObjectPath SelectedMap;
+		EXPECT_FALSE(ResolveLevelPackage(CellPath.GetPackagePath(), SelectedMap));
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
+	auto* CellSource = LoadObject<DWorld>(CellPath);
+	ASSERT_TRUE(CellSource);
+	EXPECT_TRUE(EnumHasAnyFlags(CellSource->GetPackage()->GetPackageFlags(), EPackageFlags::CookGenerated));
+	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
+	EXPECT_EQ(Cell->ActorIds.size(), 3u);
+	EXPECT_EQ(Cell->BoundsMin.x, 5.);
+	EXPECT_EQ(Cell->BoundsMax.x, 95.);
+	auto Visit = [&](double X, bool Visible) {
+		ASSERT_TRUE(Host->GetDefaultPawn()->SetActorLocation({X,0,0}));
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		do {
+			ProcessAsyncLoading();
+			Host->Tick({.DeltaSeconds = 1.f / 60});
+			if (Cell->GetCurrentState() == DLevelStreaming::ECurrentState::FailedToLoad) FAIL() << Cell->GetLastError();
+			if (Visible ? Cell->IsLevelVisible() : !Cell->IsLevelLoaded()) return;
+		} while (std::chrono::steady_clock::now() < Deadline);
+		FAIL() << "Streaming timeout at " << X;
+	};
+	auto CheckLinks = [&]() {
+		auto* Instance = Cell->GetLoadedLevel();
+		ASSERT_TRUE(Instance);
+		auto* West = Instance->FindActorByName("West");
+		auto* East = Instance->FindActorByName("East");
+		auto* Middle = Instance->FindActorByName("Middle");
+		ASSERT_TRUE(West && East && Middle);
+		ASSERT_TRUE(West->IsA(ALinkedMarker::StaticClass()) && East->IsA(ALinkedMarker::StaticClass()));
+		EXPECT_EQ(static_cast<ALinkedMarker*>(West)->Peer.Get(), East);
+		EXPECT_EQ(static_cast<ALinkedMarker*>(East)->Peer.Get(), West);
+		EXPECT_EQ(Middle->GetRootComponent()->GetAttachParent(), East->GetRootComponent());
+	};
+	ASSERT_NO_FATAL_FAILURE(Visit(5, true));
+	ASSERT_NO_FATAL_FAILURE(CheckLinks());
+	TWeakObjectPtr<AActor> OldWest(Cell->GetLoadedLevel()->FindActorByName("West"));
+	TWeakObjectPtr<AActor> OldEast(Cell->GetLoadedLevel()->FindActorByName("East"));
+	ASSERT_NO_FATAL_FAILURE(Visit(95, true));
+	EXPECT_EQ(OldWest.Get(), Cell->GetLoadedLevel()->FindActorByName("West"));
+	ASSERT_NO_FATAL_FAILURE(Visit(150, false));
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(OldWest.IsValid());
+	EXPECT_FALSE(OldEast.IsValid());
+	ASSERT_NO_FATAL_FAILURE(Visit(95, true));
+	ASSERT_NO_FATAL_FAILURE(CheckLinks());
+	Host->CleanupWorld();
+}

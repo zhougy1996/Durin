@@ -49,7 +49,6 @@ def test_shared_native_and_python_contract(case, tmp_path):
       "TextureEditor", "StaticMeshEditor", "AssetForgeBuiltins", "MeshBuilder", "DerivedDataCache",
       "TextureCompressor", "AssetMaintenance", "GameExport", "ShaderBuild", "TargetPlatform", "DurinMCP"]),
     ("Sandbox", ["Sandbox"], []),
-    ("RoadWeaver", ["RoadWeaver"], ["RoadWeaverEditor"]),
 ])
 def test_existing_project_roots_are_preserved(project, roots, editor):
     path = ROOT / project / (project + ".dproject")
@@ -62,7 +61,7 @@ def test_existing_project_roots_are_preserved(project, roots, editor):
     for variant in ("DurinEditor", "DurinGame"):
         result, _ = resolve_plugins(ROOT / "Engine", path, runtime_variant=variant,
                                     project_files=[ROOT / name / (name + ".dproject")
-                                                   for name in ("Engine", "Sandbox", "RoadWeaver")])
+                                                   for name in ("Engine", "Sandbox")])
         assert isinstance(result["Plugins"], list) and isinstance(result["Modules"], list)
 
 
@@ -77,7 +76,7 @@ def test_engine_water_plugin_is_explicitly_selected(tmp_path, variant, enabled):
         (tmp_path / "Configs").mkdir()
         (tmp_path / "Configs/Plugins.json").write_text(json.dumps({"Plugins": {"Water": enabled}}))
     project.write_text(json.dumps(descriptor), encoding="utf-8")
-    projects = [ROOT / name / (name + ".dproject") for name in ("Engine", "Sandbox", "RoadWeaver")]
+    projects = [ROOT / name / (name + ".dproject") for name in ("Engine", "Sandbox")]
     options = dict(runtime_variant=variant, project_files=projects)
     selection, locations = resolve_plugins(ROOT / "Engine", project, **options)
     catalog, _ = enumerate_plugin_build(ROOT / "Engine", project, **options)
@@ -187,7 +186,7 @@ def test_input_order_and_relocation_do_not_change_selection(tmp_path):
 @pytest.mark.parametrize("variant", ["DurinEditor", "DurinGame"])
 def test_runtime_plugin_can_consume_real_engine_module_graph(tmp_path, variant):
     projects = []
-    for name in ("Engine", "Sandbox", "RoadWeaver"):
+    for name in ("Engine", "Sandbox"):
         relative = Path(name) / (name + ".dproject")
         data = json.loads((ROOT / relative).read_text())
         if name == "Sandbox":
