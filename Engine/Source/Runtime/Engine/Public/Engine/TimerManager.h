@@ -19,7 +19,7 @@ namespace Durin
 		friend auto operator==(const FTimerHandle&, const FTimerHandle&) -> bool = default;
 	};
 
-	// Game-thread-only, non-retaining object bindings and play-scoped gameplay timers.
+	// Game-thread-only, non-retaining object bindings and World-scoped gameplay timers.
 	class FTimerManager
 	{
 	public:
@@ -27,7 +27,7 @@ namespace Durin
 		FTimerManager(const FTimerManager&) = delete;
 		auto operator=(const FTimerManager&) -> FTimerManager& = delete;
 
-		// Returns an invalid handle for invalid input or outside BeginningPlay/Playing.
+		// Registration is allowed before play. Invalid input or a closing World returns an invalid handle.
 		// Delay is finite and nonnegative; Interval == 0 is one-shot, otherwise positive.
 		// New timers never execute in the gameplay frame that registered them.
 		ENGINE_API auto SetTimer(double Delay, TMoveOnlyFunction<void()> Callback, double Interval = 0.0) -> FTimerHandle;

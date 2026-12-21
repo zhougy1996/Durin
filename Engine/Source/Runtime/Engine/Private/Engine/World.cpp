@@ -196,7 +196,6 @@ namespace Durin
 		if (bEnteredBeginPlay)
 		{
 			PendingOverlapNotifications.clear();
-			Timers.Reset();
 			ClearPendingGameplayIntent();
 			// A live-only iterator would skip marked actors during GC of an unhosted World.
 			for (const auto& Level : Levels)

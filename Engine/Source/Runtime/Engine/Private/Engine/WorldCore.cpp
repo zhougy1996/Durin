@@ -167,6 +167,7 @@ namespace Durin
 		requiref(IsIdle(), "Request shutdown through the host during World callbacks.");
 		requiref(PlayState == EWorldPlayState::Stopped, "Call EndPlay before CleanupWorld.");
 		BeginTearingDown();
+		Timers.Reset();
 		// Preview and partially initialized Worlds may never reach the host's streaming flush.
 		if (std::ranges::any_of(StreamingLevels, [](const auto& Entry) {
 			return Entry && Entry->GetCurrentState() != DLevelStreaming::ECurrentState::Unloaded;

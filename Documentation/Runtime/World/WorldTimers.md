@@ -1,25 +1,28 @@
 # World Timers
 
-Summary: Define play-scoped World timers, gameplay time, object bindings, and callback mutation behavior.
+Summary: Define World timers, gameplay time, object bindings, and callback mutation behavior.
 
 Modules: Engine
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-21
 
 ## Ownership And Time
 
 Every `DWorld` directly owns one `FTimerManager`, available through
 `GetTimerManager()`. All manager operations, including queries, are confined to
 the game thread. Timers are transient native state, excluded from serialization
-and PIE duplication. Registration opens with subsystem BeginPlay
-and closes at shutdown. World timers can advance in `WaitingForBeginPlay`,
-so a timer can start Actors on a later frame.
-Failed registration returns a handle with zero generation.
+and PIE duplication. A live World accepts timers before and during startup.
+Teardown closes registration. Failed registration returns a handle with zero
+generation.
 
-`DWorld::EndPlay` clears timers and resets accumulated
-game time. Handles from a retired World cannot operate on timers in its
-replacement. Editor and Preview Worlds can use gameplay timers during explicit play.
-Stopped host ticks do not advance them. There are no background or wall-clock timers.
+The gameplay clock starts advancing on unpaused World ticks after the World
+enters BeginPlay. A timer registered earlier keeps its full delay until then.
+Timers can run in `WaitingForBeginPlay`, so a timer can start Actors on a
+later frame. Editor and Preview Worlds advance timers during explicit play.
+
+`DWorld::CleanupWorld` clears timers and resets accumulated game time, including
+when startup failed or play never began. Handles from a retired World cannot
+operate on timers in its replacement.
 
 `DWorld::SetTimeScale` accepts finite nonnegative values, defaults to one, and
 leaves the old value unchanged on rejection. World Tick captures the multiplier
@@ -118,7 +121,7 @@ by the callback is retired on return.
 Use `ClearTimer` or `ClearAllTimersForObject` to cancel work at an earlier
 boundary. The latter clears exact owner bindings, including paused timers.
 Paused timers can retain captures until cleared, resumed and processed, or
-reset at World EndPlay. Cancellation releases captures immediately except for
+reset during World cleanup. Cancellation releases captures immediately except for
 a currently executing callback, which keeps its captures until it returns.
 
 ## Storage

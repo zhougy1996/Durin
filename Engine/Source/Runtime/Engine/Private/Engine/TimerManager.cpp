@@ -87,7 +87,6 @@ namespace Durin
 		auto& S = *State;
 		if (!Callback || !std::isfinite(Delay) || Delay < 0.0 || !std::isfinite(Interval) || Interval < 0.0
 			|| !std::isfinite(S.Time + Delay) || !S.World.IsLive()
-			|| !S.World.HasEnteredBeginPlay()
 			|| (Owner && !IsValid(Owner))) return {};
 		auto Timer = std::make_shared<FState::FTimer>();
 		uint32 Slot;

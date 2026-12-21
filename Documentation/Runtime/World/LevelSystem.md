@@ -509,7 +509,7 @@ work have returned. It runs these synchronous steps in order.
 | `BeginTearingDown()` | Close admission. This can happen earlier when the host receives a shutdown request. |
 | `FlushLevelStreamingForShutdown()` | Cancel pending loads and retire streaming entries in reverse placement order, including partial visibility changes. |
 | `EndPlay(Reason)` | End remaining gameplay and notify World subsystems. Streaming residency stays unchanged. |
-| `CleanupWorld()` | Detach the persistent level, release subsystems and the render scene, and remove the World context. |
+| `CleanupWorld()` | Reset World timers, detach the persistent level, release subsystems and the render scene, and remove the World context. |
 
 `ETeardown` tracks admission and resource lifetime. A `Live` World accepts work.
 `Closing` blocks new work while the owner finishes shutdown. `Cleaned` prevents

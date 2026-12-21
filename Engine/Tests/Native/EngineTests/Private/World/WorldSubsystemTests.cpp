@@ -86,7 +86,7 @@ namespace Durin
 			EXPECT_EQ(World->GetPlayState(), EWorldPlayState::Starting);
 			EXPECT_FALSE(World->TryStartPlay());
 			EXPECT_TRUE(World->PrepareStartupLevels().value_or(false));
-			EXPECT_EQ(World->GetTimerManager().SetTimerForNextTick([] {}).Generation, 0u);
+			EXPECT_NE(World->GetTimerManager().SetTimerForNextTick([] { ADD_FAILURE(); }).Generation, 0u);
 			StartPlay();
 			EXPECT_FALSE(World->HasBegunPlay());
 			return Super::Login();

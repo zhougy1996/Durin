@@ -257,7 +257,7 @@ TEST_F(FWorldTimerTests, GarbageMarkedTargetsAreRejectedAtRegistrationAndDispatc
 	EXPECT_FALSE(Timers.IsTimerActive(Handle));
 }
 
-TEST_F(FWorldTimerTests, TeardownStopsTimerBatchAndOwnerEndPlayInvalidatesHandles)
+TEST_F(FWorldTimerTests, TeardownStopsTimerBatchAndCleanupInvalidatesHandles)
 {
 	auto& Timers = World->GetTimerManager();
 	int Calls = 0;
@@ -265,14 +265,13 @@ TEST_F(FWorldTimerTests, TeardownStopsTimerBatchAndOwnerEndPlayInvalidatesHandle
 	const auto Old = Timers.SetTimerForNextTick([&] { ++Calls; });
 	Tick();
 	EXPECT_TRUE(World->HasBegunPlay());
-	World->EndPlay();
-	EXPECT_FALSE(World->HasBegunPlay());
-	EXPECT_FALSE(Timers.IsTimerActive(Old));
 	EXPECT_EQ(Timers.SetTimerForNextTick([] {}).Generation, 0u);
-	EXPECT_FALSE(World->TryStartPlay());
-	EXPECT_FALSE(Timers.ClearTimer(Old));
+	World->EndPlay();
 	Tick();
 	EXPECT_EQ(Calls, 0);
+	World->CleanupWorld();
+	EXPECT_FALSE(Timers.IsTimerActive(Old));
+	EXPECT_EQ(Timers.SetTimerForNextTick([] {}).Generation, 0u);
 }
 
 TEST_F(FWorldTimerTests, PausingAndResumingADueSiblingDefersItsOldQueueEntry)
@@ -336,14 +335,19 @@ TEST_F(FWorldTimerTests, PhysicsAndFrameTailObserveTheSameScaledStep)
 	EXPECT_TRUE(bCalled);
 }
 
-TEST(FWorldTimerStartupTests, BeginPlayCanRegisterBoundTimersBeforeTheFirstFrame)
+TEST(FWorldTimerStartupTests, TimersRegisteredBeforeAndDuringBeginPlayWaitForGameplayTick)
 {
 	auto* World = CreateWorld();
 	auto* Actor = World->SpawnActor<Durin::FTimerTestActor>();
 	int Calls = 0;
+	auto& Timers = World->GetTimerManager();
+	const auto Early = Timers.SetTimer(0.5, [&] { ++Calls; });
+	ASSERT_TRUE(Timers.IsTimerActive(Early));
+	World->Tick({.DeltaSeconds = 1});
+	EXPECT_EQ(Timers.GetGameTimeSeconds(), 0.0);
 	Actor->OnBegin = [&]
 	{
-		const auto Handle = World->GetTimerManager().SetTimerForObjectNextTick(Actor,
+		const auto Handle = Timers.SetTimerForObjectNextTick(Actor,
 			[&](Durin::DObject& Target) { EXPECT_EQ(&Target, Actor); ++Calls; });
 		EXPECT_NE(Handle.Generation, 0u);
 	};
@@ -352,8 +356,26 @@ TEST(FWorldTimerStartupTests, BeginPlayCanRegisterBoundTimersBeforeTheFirstFrame
 	EXPECT_EQ(Calls, 0);
 	World->Tick({});
 	EXPECT_EQ(Calls, 1);
+	World->Tick({.DeltaSeconds = 0.5});
+	EXPECT_EQ(Calls, 2);
 	World->EndPlay();
 	World->CleanupWorld();
+	Durin::MarkObjectHierarchyAsGarbage(World);
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldTimerStartupTests, CleanupReleasesTimersWithoutBeginPlay)
+{
+	auto* World = CreateWorld();
+	auto& Timers = World->GetTimerManager();
+	auto Capture = std::make_shared<int>(1);
+	std::weak_ptr<int> Weak = Capture;
+	const auto Handle = Timers.SetTimerForNextTick([Capture] { ADD_FAILURE(); });
+	Capture.reset();
+	ASSERT_FALSE(Weak.expired());
+	World->CleanupWorld();
+	EXPECT_TRUE(Weak.expired());
+	EXPECT_FALSE(Timers.IsTimerActive(Handle));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
