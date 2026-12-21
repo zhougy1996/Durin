@@ -55,8 +55,8 @@ Changes uses its existing explicit mapping back to those objects.
 
 After duplication, PIE reads the same Engine-owned project `Game` settings as
 standalone startup, loads the optional native module, and resolves only the
-configured fully qualified `AGameMode`. It then starts the duplicate with an
-explicit World play request. A configured resolution or bootstrap failure
+configured fully qualified `AGameMode`. It calls `TryStartPlay` on the duplicate
+with the resolved class. A configured resolution or bootstrap failure
 retires the duplicate, clears the object mappings and returns viewport and
 input routing to the editor without publishing Playing.
 
@@ -95,10 +95,12 @@ through the session's source/runtime object map.
 Structural ownership and runtime-only objects are excluded from Apply. During
 Play, Outliner and Details bind to the runtime world in read-only mode.
 
-Native play publishes one local player controller, its possessed pawn, and a
-controller-owned view target. Level Start uses the newly possessed pawn as the
-default view target. Play From Camera creates the existing transient
-`PIE_EditorCamera` and passes it as an explicit bootstrap view-target override.
+The default game mode starts one local player with a possessed pawn. Level
+Start uses that pawn as the controller's default view target. Play From Camera
+creates a transient `PIE_EditorCamera` and makes it the primary camera of the
+play Level. After `TryStartPlay` succeeds, the editor sets the local controller's
+view target to that camera if both still exist. Gameplay sees its own view
+target during BeginPlay. A session without a controller uses camera fallback.
 Rendering can target the embedded scene viewport or a dedicated Mona window;
 the engine retains and restores the editor viewport across the latter session.
 Destroying the target clears it immediately, after which normal camera fallback

@@ -3714,7 +3714,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// bound to forward and deferred consumers, with no direct light contribution.
 	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, DirectionalToken);
 	SetFixtureMaterial(Opaque);
-	ASSERT_TRUE(SkyWorld->ActivatePersistentLevel());
 	Durin::Testing::FSkyMeshFixture Sky;
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	ASSERT_TRUE(Sky.Initialize(*SkyWorld));
@@ -3740,9 +3739,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	CaptureSkyParity();
 	EXPECT_NE(SkyOutput,LitSkyOutput);
 	auto* SkyMesh = Sky.Actor->GetStaticMeshComponent()->GetStaticMesh();
-	EXPECT_TRUE(SkyWorld->DeactivatePersistentLevel());
+	SkyWorld->CleanupWorld();
 	SkyMesh->ReleaseResources();
-	SkyWorld->CleanupWorld(); Durin::RemoveFromRoot(SkyWorld);
+	Durin::RemoveFromRoot(SkyWorld);
 	Durin::MarkObjectHierarchyAsGarbage(SkyWorld);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 

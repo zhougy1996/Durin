@@ -27,8 +27,7 @@ namespace Durin
 		for (uint32 Suffix = 2; !GDObjectArray.IsObjectNameAvailable(GEngine, WorldName); ++Suffix)
 			WorldName = FName(std::format("{}_{}", WorldBase, Suffix));
 		World = NewObject<DWorld>(GEngine, WorldName);
-		Level = World ? World->InitializePersistentLevel() : nullptr;
-		if (World == nullptr || Level == nullptr)
+		if (!World)
 		{
 			Error = "The preview world could not be created.";
 			return;
@@ -39,8 +38,7 @@ namespace Durin
 		{
 			if (!World->InitWorld({.Type = EWorldType::EditorPreview, .Renderer = GEngine->GetRendererModule(), .FeatureLevel = FeatureLevel}))
 				Error = "Preview World or scene initialization failed.";
-			else if (!World->ActivatePersistentLevel())
-				Error = "The preview level could not be attached to its world.";
+			else Level = World->GetPersistentLevel();
 		}
 		catch (...) { ReleaseResources(); throw; }
 		if (!Error.empty()) ReleaseResources();
@@ -75,7 +73,8 @@ namespace Durin
 
 	auto FPreviewScene::BeginPlay() -> void
 	{
-		if (World) World->BeginPlay({});
+		if (!World || World->HasBegunPlay()) return;
+		if (auto Result = World->TryStartPlay(); !Result) Error = Result.error();
 	}
 
 	auto FPreviewScene::Tick(float DeltaSeconds) -> void

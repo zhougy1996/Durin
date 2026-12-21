@@ -1,6 +1,8 @@
 #include "Engine/World.h"
 #include "WorldPartition/WorldPartition.h"
-#include "WorldOperation.h"
+#include "CoreGlobals.h"
+#include "Templates/GuardValue.h"
+#include "Threading/RunnableThread.h"
 
 #include "DObject/Archive.h"
 #include "DObject/ObjectLifecycle.h"
@@ -56,7 +58,7 @@ namespace Durin
 		const auto& Path = Asset.ToSoftObjectPath();
 		if (!Host || !Path.IsTopLevelAsset() || Path.ToString() == Host->GetObjectPath()) return false;
 		if (Asset == WorldAsset) return true;
-		if (Host->Operation == DWorld::EOperation::Streaming || (State != EState::Unloaded && State != EState::FailedToLoad)) return false;
+		if (State != EState::Unloaded && State != EState::FailedToLoad) return false;
 		// Generated IDs and PIE cell content are tied to the original source path.
 		if (Cast<DWorldPartitionCell>(this) && WorldAsset.ToSoftObjectPath().IsTopLevelAsset()) return false;
 		const bool bEditing = BeginPlacementEdit();
@@ -98,7 +100,8 @@ namespace Durin
 			// Undo can restore a different source after the new source was mounted.
 			if (WorldAsset.Get() != InstanceWorld.Get())
 			{
-				DWorld::FOperationScope Scope(*Host, DWorld::EOperation::Streaming);
+				CheckGameThread();
+				TGuardValue Guard(Host->bUpdatingLevels, true);
 				Unload(*Host);
 			}
 			else GetLoadedLevel()->SetInstanceTransform(LevelTransform);
@@ -132,13 +135,10 @@ namespace Durin
 	auto DWorld::PrepareStartupLevels() -> std::expected<bool, std::string>
 	{
 		CheckGameThread();
-		if (Operation != EOperation::Idle || PlayState != EWorldPlayState::Stopped || !IsPersistentLevelActive()
-			|| !CanDispatchSubsystems() || (WorldType != EWorldType::Game && WorldType != EWorldType::PIE))
-			return std::unexpected("Startup requires an active, stopped Game or PIE World.");
+		if (!IsGameWorld() || !CanRun()) return std::unexpected("Startup requires an idle Game or PIE World with an active level.");
 
-		FOperationScope Scope(*this, EOperation::Streaming);
+		TGuardValue Guard(bUpdatingLevels, true);
 		const bool bBlock = WorldType == EWorldType::PIE;
-		uint32 Remaining = UINT32_MAX;
 		auto Required = [](const auto& Entry) {
 			return Entry && Entry->IsRequiredAtStartup() && !Cast<DWorldPartitionCell>(Entry.Get());
 		};
@@ -149,9 +149,9 @@ namespace Durin
 			while (!Entry->IsLevelVisible())
 			{
 				const auto Before = Entry->GetCurrentState();
-				Entry->UpdateStreamingState(*this, Remaining, bBlock);
+				Entry->UpdateStreamingState(*this, false, bBlock);
 				if (Entry->GetCurrentState() == EState::FailedToLoad) return std::unexpected(Entry->GetLastError());
-				if (!CanDispatchSubsystems() || Entry->DetermineTargetState() != ELevelPlacementTarget::Visible
+				if (!IsLive() || Entry->DetermineTargetState() != ELevelPlacementTarget::Visible
 					|| Entry->GetCurrentState() == EState::Unloaded
 					|| (Before == Entry->GetCurrentState() && (bBlock || Before != EState::Loading)))
 					return std::unexpected("Startup activation interrupted for " + Entry->GetWorldAsset().ToSoftObjectPath().ToString());
@@ -172,41 +172,47 @@ namespace Durin
 
 	auto DWorld::UpdateLevelStreaming() -> void
 	{
-		if (StreamingLevels.empty() || !IsPersistentLevelActive() || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
-		if (WorldType != EWorldType::Game && WorldType != EWorldType::PIE) return;
-		FOperationScope Scope(*this, EOperation::Streaming);
-		uint32 Remaining = MaxLevelStreamingWorkPerUpdate;
-		if (WorldPartition) return WorldPartition->UpdateStreamingState(*this, Remaining);
+		require(!GIsGameThreadIdInitialized || IsInGameThread());
+		if (StreamingLevels.empty() || !IsGameWorld() || !CanRun()) return;
+		TGuardValue Guard(bUpdatingLevels, true);
+		AddToWorldTime = RemoveFromWorldTime = 0;
+		if (WorldPartition) return WorldPartition->UpdateStreamingState(*this);
 		const auto Count = StreamingLevels.size();
-		for (size_t Index = 0; Index < Count && CanDispatchSubsystems(); ++Index)
-			if (auto* Entry = StreamingLevels[Index].Get()) Entry->UpdateStreamingState(*this, Remaining);
+		for (size_t Index = 0; Index < Count && IsLive(); ++Index)
+			if (auto* Entry = StreamingLevels[Index].Get()) Entry->UpdateStreamingState(*this);
 	}
 
-	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, uint32& Remaining, bool bBlock) -> void
+	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, bool bConsiderTimeLimit, bool bBlock) -> void
 	{
-		const auto Target = Host.IsEndingPlay() ? ELevelPlacementTarget::LoadedHidden : DetermineTargetState();
 		try
 		{
-			if (State == EState::MakingInvisible || ((State == EState::MakingVisible || IsLevelVisible())
-				&& Target != ELevelPlacementTarget::Visible))
-			{
-				if (Remaining && Hide(Host, Remaining) && !ShouldBeLoaded()) Unload(Host);
-				return;
-			}
-			if (Target == ELevelPlacementTarget::Unloaded)
+			const auto Target = DetermineTargetState();
+			if (Target == ELevelPlacementTarget::Unloaded && !IsLevelVisible())
 			{
 				if (State != EState::Unloaded) Unload(Host);
 				return;
 			}
-			if (State == EState::Unloaded || State == EState::Loading) RequestLevel(Host, bBlock);
-			else if (Remaining && Target == ELevelPlacementTarget::Visible
-				&& (State == EState::LoadedNotVisible || State == EState::MakingVisible))
-				Show(Host, Remaining);
+			if (State == EState::Unloaded || State == EState::Loading) return RequestLevel(Host, bBlock);
+			if (Target == ELevelPlacementTarget::Visible)
+			{
+				if (State != EState::LoadedNotVisible && State != EState::MakingVisible) return;
+				Show(Host, bConsiderTimeLimit);
+				// Registration and shown callbacks can change demand within this update.
+				if (!Host.IsLive() || !IsLevelVisible() || DetermineTargetState() == Target) return;
+			}
+			if (State == EState::MakingInvisible || IsLevelVisible())
+			{
+				Hide(Host, bConsiderTimeLimit);
+				if (State == EState::LoadedNotVisible && !ShouldBeLoaded()) Unload(Host);
+			}
 		}
 		catch (...)
 		{
 			const auto Message = DescribeFailure();
+			const auto FailedAsset = WorldAsset;
 			Unload(Host);
+			// OnLevelUnloaded may have assigned a different map.
+			if (WorldAsset != FailedAsset) return;
 			LastError = std::format("{} ({}): {}", GetObjectPath(), WorldAsset.ToSoftObjectPath().ToString(), Message);
 			State = EState::FailedToLoad;
 			DURIN_WARN("{}", LastError);
@@ -219,13 +225,13 @@ namespace Durin
 		auto* Source = Cell ? Cell->PlayCellSource.Get() : nullptr;
 		if (State == EState::Unloaded)
 		{
+			State = EState::Loading;
 			if (!Source)
 			{
 				auto& Manager = GetStreamableManager();
 				Residency = bBlock ? Manager.RequestSyncLoad(WorldAsset.ToSoftObjectPath(), DWorld::StaticClass())
 					: Manager.RequestAsyncLoad(WorldAsset.ToSoftObjectPath(), {}, DWorld::StaticClass());
 			}
-			State = EState::Loading;
 			return;
 		}
 		// Only the current handle may publish. Canceled requests have no callback into the host.
@@ -259,15 +265,15 @@ namespace Durin
 
 	auto DWorld::MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool
 	{
+		CheckGameThread();
 		auto* Level = Source.GetPersistentLevel();
-		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || !CanDispatchSubsystems()
-			|| !IsPersistentLevelActive() || PlayState != EWorldPlayState::Stopped || !Level || &Source == this
+		if (WorldType != EWorldType::Editor || !CanRun() || !Level || &Source == this
 			|| !Source.GetStreamingLevels().empty() || Entry.GetWorldAsset().Get() != &Source
 			|| !std::ranges::contains(StreamingLevels, &Entry, &TObjectPtr<DLevelStreaming>::Get)) return false;
 		if (Entry.IsLevelVisible()) return Entry.GetLoadedLevel() == Level;
 		if (Level->GetWorld() && Level->GetWorld() != this) return false;
 
-		FOperationScope Scope(*this, EOperation::Streaming);
+		TGuardValue Guard(bUpdatingLevels, true);
 		// One authored level can be edited through one placement at a time.
 		if (Level->GetWorld())
 		{
@@ -280,9 +286,8 @@ namespace Durin
 		try
 		{
 			Entry.SetLoadedWorld(Source);
-			uint32 Remaining = UINT32_MAX;
-			if (CanDispatchSubsystems()) Entry.Show(*this, Remaining);
-			if (Entry.IsLevelVisible() && CanDispatchSubsystems()) return true;
+			if (IsLive()) Entry.Show(*this);
+			if (Entry.IsLevelVisible() && IsLive()) return true;
 		}
 		catch (...)
 		{
@@ -293,68 +298,54 @@ namespace Durin
 		return false;
 	}
 
-	auto DWorld::AddStreamingLevelToWorld(DLevelStreaming& Entry, uint32& Remaining) -> bool
+	auto DLevelStreaming::Show(DWorld& Host, bool bConsiderTimeLimit) -> void
 	{
-		auto* Level = Entry.GetLoadedLevel();
-		if (Level->GetWorld()) return AddToWorld(Level, Remaining, &Entry);
-		Entry.ActivationOrder = ++StreamingActivationOrder;
-		DLevel* Before = nullptr;
-		const auto Placement = std::ranges::find(StreamingLevels, &Entry, &TObjectPtr<DLevelStreaming>::Get);
-		for (auto Next = std::next(Placement); Next != StreamingLevels.end(); ++Next)
-			if (*Next && ((*Next)->IsLevelVisible() || (*Next)->State == EState::MakingVisible))
-			{
-				Before = (*Next)->GetLoadedLevel();
-				break;
-			}
-		return AddToWorld(Level, Remaining, &Entry, Before);
-	}
-
-	auto DLevelStreaming::Show(DWorld& Host, uint32& Remaining) -> void
-	{
+		if (bConsiderTimeLimit && Host.AddToWorldTime >= Host.LevelStreamingActorsUpdateTimeLimit) return;
 		State = EState::MakingVisible;
-		if (!Host.AddStreamingLevelToWorld(*this, Remaining))
-		{
-			if (!Remaining && Host.CanDispatchSubsystems() && DetermineTargetState() == ELevelPlacementTarget::Visible) return;
-			if (Hide(Host, Remaining) && !ShouldBeLoaded()) Unload(Host);
-			return;
-		}
+		auto* Level = GetLoadedLevel();
+		Host.AddToWorld(Level, bConsiderTimeLimit);
+		if (!Level->IsVisible()) return;
 		State = EState::LoadedVisible;
 		Notify(OnLevelShown);
 	}
 
-	auto DLevelStreaming::Hide(DWorld& Host, uint32& Remaining) -> bool
+	auto DLevelStreaming::Hide(DWorld& Host, bool bConsiderTimeLimit) -> void
 	{
-		if (State != EState::MakingInvisible)
-		{
-			bNotifyHidden = IsLevelVisible();
-			State = EState::MakingInvisible;
-		}
+		if (bConsiderTimeLimit && Host.LevelStreamingUnregisterComponentsTimeLimit > 0
+			&& Host.RemoveFromWorldTime >= Host.LevelStreamingUnregisterComponentsTimeLimit) return;
+		// Forced cleanup can withdraw an incomplete addition that never announced visibility.
+		const bool bWasShown = State != EState::MakingVisible;
+		State = EState::MakingInvisible;
+		auto* Level = GetLoadedLevel();
 		std::exception_ptr FirstError;
-		try { if (!Host.RemoveFromWorld(GetLoadedLevel(), Remaining)) return false; }
+		try { Host.RemoveFromWorld(Level, bConsiderTimeLimit); }
 		catch (...) { FirstError = std::current_exception(); }
-		State = EState::LoadedNotVisible;
-		if (std::exchange(bNotifyHidden, false)) Notify(OnLevelHidden);
+		if (!Level->GetWorld())
+		{
+			State = EState::LoadedNotVisible;
+			if (bWasShown) Notify(OnLevelHidden);
+		}
 		if (FirstError) std::rethrow_exception(FirstError);
-		return true;
 	}
 
 	auto DLevelStreaming::Unload(DWorld& Host) -> void
 	{
 		if (State == EState::MakingVisible || State == EState::MakingInvisible || IsLevelVisible())
 		{
-			uint32 Remaining = UINT32_MAX;
-			try { Hide(Host, Remaining); }
+			try { Hide(Host); }
 			catch (...) { DURIN_ERROR("Streaming level teardown failed for {}: {}", GetObjectPath(), DescribeFailure()); }
 		}
 		const bool bWasLoaded = IsLevelLoaded();
 		// The loader can publish the package before the next World tick creates its Level instance.
 		const bool bHadPackage = Residency && Residency->GetLoadedPackage();
-		if (Host.GetWorldType() == EWorldType::Editor && IsLevelLoaded())
+		if (Host.GetWorldType() == EWorldType::Editor && bWasLoaded)
 		{
 			auto* Level = GetLoadedLevel();
 			Level->bStreamingInstance = false;
 			Level->SetInstanceTransform(std::nullopt);
 		}
+		// Only runtime duplicates belong to the placement. Incoming references must not retain an evicted instance.
+		else if (bWasLoaded) MarkObjectHierarchyAsGarbage(InstanceWorld.Get());
 		InstanceWorld = nullptr;
 		if (Residency) Residency->CancelHandle();
 		Residency.reset();
@@ -371,22 +362,12 @@ namespace Durin
 		LastError.clear();
 	}
 
-	auto DWorld::FinishPendingLevelRemovals() -> void
-	{
-		// Detached levels are absent from Levels but can still own scene resources.
-		const auto Entries = StreamingLevels;
-		uint32 Remaining = UINT32_MAX;
-		for (const auto& Entry : Entries)
-			if (Entry && (Entry->State == EState::MakingInvisible
-				|| (IsEndingPlay() && Entry->State == EState::MakingVisible)))
-				Entry->UpdateStreamingState(*this, Remaining);
-	}
-
 	auto DWorld::RetireStreamingLevels() -> void
 	{
-		auto Entries = StreamingLevels;
-		std::ranges::stable_sort(Entries, std::greater{}, [](const auto& Entry) { return Entry ? Entry->ActivationOrder : 0; });
-		for (auto& Entry : Entries)
-			if (Entry) Entry->Retire(*this);
+		if (StreamingLevels.empty()) return;
+		TGuardValue Guard(bUpdatingLevels, true);
+		const auto Count = StreamingLevels.size();
+		for (size_t Index = Count; Index > 0; --Index)
+			if (auto* Entry = StreamingLevels[Index - 1].Get()) Entry->Retire(*this);
 	}
 }

@@ -199,7 +199,7 @@ namespace
     {
         auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld");
         ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-        auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
+        auto* Level = World->GetPersistentLevel();
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         FEditorScriptTargetPolicyRegistration Policy(*Host, *Level, [] { return EEditorScriptTargetAccess::Writable; });
         ASSERT_TRUE(Level->GetActors().empty());

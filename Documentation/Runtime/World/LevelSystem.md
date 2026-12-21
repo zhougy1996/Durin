@@ -31,18 +31,22 @@ membership empty. Maps with no authored entries have an empty streaming list.
 
 Use `GetInstanceId()` for identity. A host rejects duplicate IDs, foreign
 Outers, self references and invalid initial targets. Use `SetWorldAsset` with
-a top-level World path before loading or after unloading. A different valid
+a top-level World path before loading or after unloading. An `OnLevelUnloaded`
+callback can select the next map. A different valid
 path also clears a failed request and its diagnostic. A path can still fail
 to resolve during loading. Generated partition cells keep their original
 source because it determines their ID and PIE content. Set the authored
 default with `SetInitialTarget` while unloaded.
 
 In Game and PIE worlds, `SetShouldBeLoaded` and `SetShouldBeVisible` set independent
-game-thread targets. `DetermineTargetState()` gives load withdrawal priority
+game-thread targets. `DetermineTargetState()` finishes an in-flight visibility change
+first. Otherwise it gives load withdrawal priority
 and preserves visibility intent for a later load. Explicit requests override
-the corresponding authored defaults until retirement. World Tick advances
-the entries at its next structural boundary.
-`UpdateLevelStreaming()` can advance pending work explicitly while the host is idle.
+the corresponding authored defaults until retirement. `DEngine::Tick()` calls
+`UpdateLevelStreaming()` on the same World after `DWorld::Tick()` returns.
+Requests from gameplay can take effect in that pass. Newly visible Actors
+can begin play then and first tick on the next frame. Standalone hosts call
+`UpdateLevelStreaming()` explicitly outside World Tick.
 The World schedules entries and controls scene membership. Each entry advances
 its own state, polls only its current request and retains the transient duplicate
 of the source World. Canceling an unfinished request cannot publish an instance
@@ -54,8 +58,10 @@ newly spawned actors. Source and instance-relative transforms stay local to the 
 
 Hiding retains actor identity and ends that activation interval. It removes the
 instance's ticks, bound timers, physics bodies and render registrations. Showing
-it again reuses the same objects. Unloading releases that entry's request and
-duplicate. Another entry pointing at the same source keeps its own residency.
+it again reuses the same objects. Unloading releases the request and marks
+the runtime duplicate and its owned hierarchy as garbage. GC clears incoming
+reflected references to those objects. Editor mounts use the original map,
+which remains intact. Other placements keep their own instances.
 `GetCurrentState()`, `IsLevelLoaded()`, `IsLevelVisible()` and the loaded, shown,
 hidden and unloaded delegates expose completion. A failed request reports the map
 path and cause through `GetLastError()`. Set the load target again to retry.
@@ -70,8 +76,9 @@ value follows the original three targets. Ordinary `Visible` and `LoadedHidden`
 placements and generated partition cells stay on the regular update path.
 After startup, a required placement responds to normal hide and unload requests.
 
-`DWorld::PrepareStartupLevels()` advances the same streaming entries on a
-stopped World with an active root. Game travel advances requests across frames.
+`DWorld::PrepareStartupLevels()` advances required entries on a live Game or
+PIE World with an active root. It can run during login. Game travel advances
+requests across frames.
 A successful false result means more work remains. PIE uses synchronous loads
 and drains those entries before selecting the play World. Missing sources,
 withdrawn visibility and activation failures reject preparation. Successful
@@ -95,6 +102,10 @@ by `Owner->GetLevel()`, then the current level. Game, PIE and preview hosts use 
 An editor World defaults to its root and may select another attached Level. An owner must be a live member of the
 same host even when an override is supplied. A rejected request returns null
 before adding an actor. `Name` and `NameMode` apply in the chosen level.
+An optional `Transform` sets the native root's world transform before construction
+scripts, registration and BeginPlay. Requesting a transform without a native root
+fails the spawn. If publication or BeginPlay throws, the spawn path retires the actor
+before propagating the exception.
 `Actor->GetLevel()` returns its structural Outer. `Actor->GetOwner()` resolves a
 weak gameplay relationship. Removing a Level cuts ownership across the Level
 boundary in both directions before streaming EndPlay. Actors in the same
@@ -151,19 +162,17 @@ The editor owns attachment snapshots, registration-state restoration, collector
 retention and persistence admission; see
 [Actor structure commands](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 
-The editor activates the authored World. Game travel selects an independent
-runtime copy before activating its root. Each World has at most one persistent level.
-`InitializePersistentLevel()` creates that owned object if absent. Loading
-assets and creating the object leave scene membership unchanged.
-`ActivatePersistentLevel()` initializes it if necessary and attaches it after
-World subsystems are ready. Preview Worlds follow the same path.
-`DeactivatePersistentLevel()` withdraws streamed levels first, then the
-persistent level. The World retains the persistent object, subsystems and
-adopted map residency during suspension. Cleanup retires the host.
+The editor initializes the authored World. Game travel initializes an independent
+runtime copy. `InitializePersistentLevel()` creates the owned level if absent
+without joining a scene. This lets loaders and authoring tools work on map data.
 
-`GetPersistentLevel()` reports structural identity, including during suspension.
-`IsPersistentLevelActive()` checks the first scene member. `GetCurrentLevel()`
-returns null without active membership.
+`InitWorld()` initializes subsystems, attaches the persistent level and registers
+its components synchronously, including in preview Worlds. The root stays
+attached until cleanup, after the host retires streamed levels.
+
+`GetPersistentLevel()` reports structural identity even outside scene membership.
+`GetCurrentLevel()` defaults to the first scene member, or null before
+initialization and after cleanup.
 In an editor World, `SetCurrentLevel` selects an existing scene member for
 placement and current-level iteration. It returns true only for a change.
 Selection preserves scene membership, component registration, and timers.
@@ -190,59 +199,64 @@ See [Tick Scheduling](TickScheduling.md) for ordering and lifetime rules.
 
 ### Scene membership
 
-Root attachment, editor source mounts and runtime placements share
-`DWorld::AddToWorld` and `RemoveFromWorld`. Attachment publishes the final
-membership order and World binding before subsystem callbacks. Registration
-precedes play dispatch for the surviving actors. The streaming entry broadcasts
-shown only after activation succeeds. A root registration exception unwinds
-the failed attachment, leaves the root empty and propagates to the caller.
-The same persistent level can be activated again after registration fails.
+The World publishes membership and ownership before subsystem callbacks.
+The persistent level registers and unregisters synchronously through
+`DLevel::UpdateLevelComponents()` and `ClearLevelComponents()`. It never
+allocates streaming work or consumes the streaming budget. Editor mounts and
+runtime placements use `DWorld::AddToWorld()` and `RemoveFromWorld()`.
+Both operations run synchronously by default. Ordinary updates enable time
+limits. The streaming entry observes `DLevel::IsVisible()` after addition and
+the cleared World binding after removal. It broadcasts shown after registration
+and any required BeginPlay. If root registration throws, initialization
+cleans up the World and propagates the exception. The host discards that World.
 
 Removal first withdraws membership and restores the default editing target.
-Surviving controllers can release departing pawns before streaming EndPlay.
 The departing Level retains its World binding for cleanup. Actor and component
-retirement runs in reverse actor order, clearing bound timers, ticks and
-registrations. After subsystem detachment the World resets the tick registry
-and clears the binding. A previously shown entry then broadcasts hidden.
-Cleanup continues after callback exceptions. The first error is reported
-after detachment. Root teardown logs it so shutdown can continue.
+retirement follows the Level actor array. Actors and components clear their own
+timer bindings during EndPlay. The Level clears registrations before subsystem
+detachment. The World then resets the tick registry and clears the binding.
+A previously shown entry broadcasts hidden. Streaming removal reports the first
+gameplay callback failure after detachment. Unregistration errors are logged
+as they occur so cleanup can continue.
 
 #### Incremental streaming work
 
-`DWorld::MaxLevelStreamingWorkPerUpdate` defaults to 256 slots shared across
-one ordinary `UpdateLevelStreaming()` call. Direct placements run in placement
-order before [partition work](#world-partition-streaming-sources). Zero
-pauses registration, gameplay admission and reverse work. Loading and
-instancing can continue. A fresh call gets a fresh work allowance. Partition
-cell admission has a separate per-tick limit.
+Each ordinary `DWorld::UpdateLevelStreaming()` call resets two elapsed-time
+counters shared by direct placements and [partition work](#world-partition-streaming-sources).
+`LevelStreamingActorsUpdateTimeLimit` defaults to 5 ms for addition, including
+BeginPlay. Zero pauses additions. `LevelStreamingUnregisterComponentsTimeLimit`
+defaults to 1 ms for removal. A nonpositive removal limit makes removal
+synchronous. Loading, instancing and the per-tick cell admission limit are
+independent of these timers.
 
-Registration visits one actor slot for its tick registration, then one slot
-per captured component. Once registration finishes, a playing World visits
-one more slot per actor for BeginPlay. Removal visits actors in reverse order
-and charges one slot per actor and one per component for cleanup. The Level
-stores process-local object keys between calls. Removed entries still consume
-a slot. Actor membership checks verify an index against the ordered array and
-fall back to searching it after edits. Teardown can still resolve matching
-pending-kill objects to release their registrations.
+The Level walks its actor array with separate indices for component updates,
+BeginPlay and unregistration. Erasing actors adjusts the indices. Registration
+starts with the root component. The actor checks time in batches of ten more
+components and skips registered components on resumption. Once the Level has
+registered all actors, a playing World routes BeginPlay in batches of ten
+actors. Removal completes each actor and checks time after the batch exceeds
+five components. After incremental unregistration the World routes EndPlay
+to the departing actors. A callback can re-register components on an earlier
+actor, so `ClearLevelComponents()` checks the whole Level before detachment.
+`AActor::UnregisterAllComponents()` skips the snapshot when none are registered.
 
 | Phase | World queries and gameplay | Render and collision |
 | --- | --- | --- |
 | MakingVisible | All attached actors can be found. Each actor becomes tick eligible after its own BeginPlay. | Components publish as they register. |
 | LoadedVisible | The shown event follows completed registration and any required play dispatch. | Registered components participate normally. |
-| MakingInvisible | Withdrawal immediately excludes the Level from iteration, tick scheduling and bound timer dispatch. EndPlay can span updates. | Resources may remain until each component unregisters. |
+| MakingInvisible | Withdrawal immediately excludes the Level from iteration, tick scheduling and bound timer dispatch. EndPlay follows incremental unregistration. | Resources may remain until each component unregisters. |
 | LoadedNotVisible | The instance retains identity without participating in the host. | Streaming registrations have been released. |
 
-Demand reversal during registration or gameplay routing starts cleanup
-without publishing shown or hidden. Renewed demand during removal finishes
-the reverse pass before a new attachment. EndPlay drains removals and unwinds
-partial additions. Required startup,
-root and editor operations, fault cleanup and mandatory teardown can drain
-work without the ordinary limit.
+Once the World starts an addition, it finishes registration and any required
+BeginPlay before processing changed demand. A withdrawn request can therefore
+produce a shown event followed by a hidden event in the same update if budget
+remains. Removal also finishes before
+renewed demand can reattach the instance. Forced unload after a fault or during
+shutdown drains partial work without announcing visibility for an unfinished
+addition. Startup and editor mounts run without the ordinary limit.
 
-The slot count bounds framework visits. Snapshot construction, relationship
-repair, instance duplication, transform setup and individual callbacks remain
-atomic. Actor callbacks can dispatch component gameplay and trigger further
-mutations. The allowance does not guarantee a wall-clock frame time.
+Callbacks, relationship repair and whole-actor unregistration can exceed a
+time limit. Instance duplication and transform setup run outside these limits.
 
 Each World also owns one synchronous `FPhysicsScene`. Primitive components
 publish and retire query bodies on registration and unregistration, even
@@ -254,7 +268,9 @@ Hosts explicitly initialize [World subsystems](WorldSubsystems.md) before
 Level attachment. Services survive Level changes; attachment notifications
 precede component registration and detachment notifications follow unregistration.
 
-A world starts without an active level. Actor operations safely return empty or fail until a level is activated. The editor supports this empty state: scene panels remain available, while level-dependent editing actions are disabled.
+An initialized empty World has a persistent level with no actors. An editor
+workspace can also have no current World. In that case scene panels remain
+available and level-dependent editing actions are disabled.
 
 Scene persistence stores the actor list, primary camera, component relative transforms, attachment parents, and camera projection settings. Attachment children and world transforms are derived. After package fields are applied, `DLevel::PostLoad` validates ownership and attachment cycles, rebuilds child lists, and recalculates world transforms before the package load is published.
 
@@ -319,8 +335,8 @@ eviction can use a weak pointer to detect retirement.
 ## World Partition streaming sources
 
 World Partition collects one game-thread source snapshot per streaming
-update. The local player controller supplies the possessed pawn's position,
-falling back to its view target. Gameplay code can override
+update. The local player controller supplies its current view target's position.
+Selecting an independent camera moves the source with it. Gameplay code can override
 `IsStreamingSourceEnabled` or turn off `bEnableStreamingSource`.
 
 Attach a `DWorldPartitionStreamingSourceComponent` to an actor for another
@@ -370,13 +386,13 @@ the shortest XY distance from a source requesting the winning target to
 the content bounds wins. Placement order breaks ties. A nearby preload
 cannot raise the priority of a more distant activation. This order controls
 request submission and ready work. Asynchronous loads can finish in any
-order. The World still enumerates active levels in placement order.
+order. The World appends each level when attachment starts. Reattaching a
+level places it after the other active levels.
 
 The scheduler tracks demanded cells and unfinished withdrawal. Stable
 targets skip state advancement. A withdrawn cell continues through the
 same incremental removal path until unloaded. Unrelated unloaded cells
-stay outside the work set. Level membership insertion and the PIE bounds
-overlay can still inspect the placement list.
+stay outside the work set. The PIE bounds overlay can still inspect the placement list.
 
 See [Incremental streaming work](#incremental-streaming-work) for the
 separate work allowance.
@@ -389,11 +405,10 @@ contexts. `GetWorldContexts()` and `GetWorldContextFromWorld()` return
 borrowed views. Reacquire them after registration or removal. Each host
 retains the active World and separate owners retain inactive Worlds.
 
-`InitWorld()` binds the role and host before subsystem callbacks. A callback
-can find the context while another World is still current. `SetWorld()`
-selects the current World and binds it first if necessary. Game travel, editor map preparation and PIE initialize the
-destination before selection. An independent World can
-initialize without a host. See [World subsystems](WorldSubsystems.md#initialization-and-shutdown).
+Game travel selects the destination before `InitWorld()` so scene and subsystem
+callbacks see the new World. Editor map preparation and PIE initialize before
+selection. In both paths the host context exists before subsystem callbacks.
+An independent World can initialize without a host. See [World subsystems](WorldSubsystems.md#initialization-and-shutdown).
 
 A foreign engine Outer, another live host, a closing World or a closing
 host prevents selection. Rejection leaves the current World and scene
@@ -411,9 +426,8 @@ changes. Map publication also advances the viewport generation.
 
 `DEditorEngine::GetEditorWorldContext()` requires an initialized editor World;
 `GetPIEWorldContext()` returns null outside PIE. Context roles do not change the
-single shared editor transaction history. World operation boundaries and render
-fences still govern destruction. The context list also closes World admission
-and checks operation quiescence during engine shutdown. After retiring editor
+single shared editor transaction history. The host closes admission for
+registered Worlds when shutdown is requested and runs exit at a safe point. After retiring editor
 consumers, Engine shuts down any remaining registered Worlds before engine
 subsystems, including initialized Worlds that never became the active World.
 
@@ -422,125 +436,188 @@ subsystems, including initialized Worlds that never became the active World.
 `DWorld` publishes one authoritative game-thread play state:
 
 ```text
-Stopped -> BeginningPlay -> Playing -> EndingPlay -> Stopped
+Stopped (live) -> Starting -> WaitingForBeginPlay -> DispatchingBeginPlay -> Playing
+Any active state -> Stopped (closing)
 ```
 
 The runtime lifecycle is component registration and initialization, World
 BeginPlay, Actor and Component BeginPlay, admitted Tick, Actor and Component
 EndPlay, then component uninitialization and unregistration.
 
-`HasBegunPlay()` is a compatibility query. It is true while beginning or
-playing (after subsystem BeginPlay dispatch) and false while ending, so EndPlay callbacks cannot create a newly
-playing Actor. Spawn is accepted while stopped, beginning, or playing. A Spawn
-while beginning or playing dispatches Actor BeginPlay exactly once through the
-Spawn path. Spawn is rejected before allocation while the World is ending.
-Repeated or recursive BeginPlay is rejected without dispatching gameplay twice. Repeated EndPlay is idempotent.
+`DWorld::HasBegunPlay()` becomes true once the initial Actor pass completes.
+`IsActorPlayActive()` includes the pass itself so nested spawns, overlap
+tracking can participate before the World reaches Playing. A travel request
+inherits play intent even when the current World is waiting for Actors.
+Actors spawned before the pass join it. During the pass and normal play, the
+spawn path dispatches BeginPlay exactly once before returning. Spawn is
+rejected while ending play.
+Each initialized World admits one play lifetime. EndPlay permanently closes
+startup, spawn and tick admission even when play has not begun. Repeated
+EndPlay is idempotent. A stopped World is eligible for initial startup only
+while it is live. Check `IsShutdownRequested()` for teardown.
 
 Actor and component `EndPlay(EEndPlayReason)` callbacks receive the cause
 of the current play interval ending. Overrides forward the reason to their
 base implementation. Explicit destruction sends `Destroyed`. Hiding a
 streamed level sends `RemovedFromWorld`. Showing it again starts another
-play interval on the same objects. Map replacement sends
+play interval on the same objects. After streamed levels leave, actors
+still playing in the persistent level receive the host reason. Map replacement sends
 `LevelTransition`, stopping PIE sends `EndPlayInEditor`, and host shutdown
-sends `Quit`. A plain `World->EndPlay()` also defaults to `Quit`. Deferred
-EndPlay requests preserve the first requested reason through callback unwind.
+sends `Quit`. A plain `World->EndPlay()` also defaults to `Quit`.
 
 `AController::Possess` and `APlayerController::SetViewTarget` are synchronous
 commands. Callers query `GetPawn`, `GetController` and `GetViewTarget`.
-`DWorld::BeginPlay` returns `std::expected<void, std::string>` to pass a
-startup failure directly to the host. Success means the World reached Playing
-after deferred requests settled. No command history is stored.
-Invalid possession or view-target membership preserves the existing association;
-failed gameplay bootstrap retires its newly created actors and leaves the World
-stopped. Durin retains an explicit `FWorldPlayRequest` for lifecycle-only Worlds
-and optional native gameplay bootstrap; UE configures these through its broader
-game-mode and World initialization lifecycle.
+`DWorld::TryStartPlay` returns `std::expected<void, std::string>` to pass a
+startup failure directly to the host. Success means the World completed its
+startup callbacks without a stop request. A game mode may still be waiting
+to start Actors. Use `HasBegunPlay()` to check for completed Actor startup.
+An invalid or recursive call is rejected without disturbing an active operation.
+After startup is admitted, a setup error, exception or stop request closes that
+World. The host reports the error and calls `CleanupWorld()`. Any further PIE
+session or map request creates a fresh World. Startup does not recreate a
+previous World or restore the destination to its pre-play contents.
 
 Process placement of World Tick and the GameThread completion pumps is defined
 by [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 
 ## World Operation Boundaries
 
-World initialization, BeginPlay, Tick, EndPlay, Level changes, player restart
-and shutdown execute on the Game Thread in explicit
-non-reentrant phases. Public entry points reject incompatible synchronous
-operations. Private implementations compose the steps of suspension and
-shutdown without reopening public admission. Play state describes gameplay;
-the operation phase describes the active execution stack.
+On the Game Thread, Tick snapshots the levels whose tick registries it starts.
+The frame ends those registries before timer dispatch, including on early exit.
+`bInTick` prevents recursive frames and teardown of a running registry.
 
-`GetPlayState()` exposes the full play phase, including subsystem BeginPlay while
-`HasBegunPlay()` is still false. `IsShutdownRequested()` exposes the closing
-intent before deferred teardown. Editor structural commands and history replay
-use both queries to reject work throughout those lifecycle boundaries.
+`bUpdatingLevels` prevents same-World reentry during root registration,
+streaming, editor mounts and retirement. An attach callback can spawn Actors,
+which register on publication. A different World can update independently.
+Only streaming work can span frames. Starting play requires an idle World
+because failed startup calls `EndPlay()` synchronously.
 
-The owner chooses the exit path.
+The editor blocks transaction replay during its own map operations, including
+loading a placement's source and selecting the new current Level. Transaction
+replay also has its own recursion guard. Selecting an existing Level requires
+a live editor World and valid membership.
+
+GameMode guards recursive player restart. Deferred Actor BeginPlay uses
+the World play state. Neither needs a World-wide callback scope.
+
+The owner calls `DEngine::ShutdownWorld` after callbacks and tick registry
+work have returned. It runs these synchronous steps in order.
 
 | Call | Effect |
 |---|---|
-| `EndPlay(Reason)` | End the current gameplay interval. A live World can start again. |
-| `BeginTearingDown()` | Close admission immediately. Gameplay and resources stay available for the owner's explicit exit sequence. |
-| `CleanupWorld()` | Close admission, finish any remaining play and release the World once. At idle this is synchronous. During an operation the outer boundary completes it. |
+| `BeginTearingDown()` | Close admission. This can happen earlier when the host receives a shutdown request. |
+| `FlushLevelStreamingForShutdown()` | Cancel pending loads and retire streaming entries in reverse placement order, including partial visibility changes. |
+| `EndPlay(Reason)` | End remaining gameplay and notify World subsystems. Streaming residency stays unchanged. |
+| `CleanupWorld()` | Detach the persistent level, release subsystems and the render scene, and remove the World context. |
 
-Ordinary travel closes admission, ends play with `LevelTransition`, cleans
-up and deselects the old World. EndPlay alone never upgrades a closed
-World to pending cleanup. A callback that needs cleanup at the boundary
-calls `CleanupWorld()`. The host retains the World through that boundary. Engine shutdown closes admission and retires registered
-Worlds in the host exit sequence. An unpublished World whose host closes
-during initialization cleans up at the end of initialization.
+`ETeardown` tracks admission and resource lifetime. A `Live` World accepts work.
+`Closing` blocks new work while the owner finishes shutdown. `Cleaned` prevents
+a second release even after a failed initialization. Subsystem initialization
+alone cannot distinguish a fresh World from one already cleaned.
 
-A pending stop keeps its first reason even when cleanup is also requested.
-The operation finishes admitted subsystem notifications and generic Tickable
-batches. Input, Actor and timer dispatch recheck admission between callbacks.
-Every started tick registry frame ends before deferred stop and cleanup.
-The World stays busy throughout reverse dispatch, including cleanup requested
-from EndPlay. Recursive Tick and BeginPlay remain rejected.
+`TryStartPlay` enters `Starting` before spawning the game mode. This blocks
+recursive startup while creating the player. A failure during this phase
+closes the World and clears role references without sending subsystem EndPlay.
+The World enters `WaitingForBeginPlay` before subsystem callbacks and may
+remain there while idle. Play state becomes `Stopped` before World EndPlay callbacks. Editor
+structural commands and history replay check both play state and shutdown intent.
 
-World exit logs Actor callback failures and continues reverse dispatch,
-session Actor destruction and subsystem notification. A fault before the
-Actor base call still ends remaining components. Individual streaming
-removal retains its failure diagnostic. During final cleanup, pending-kill
-objects skipped by live dispatch receive `Quit` as they detach.
+Gameplay callbacks request PIE stop or host shutdown. The host retains the
+World until it can run the sequence at idle. Closing admission stops forward
+input, Actor and timer dispatch. Admitted subsystem notifications and generic
+Tickable batches finish. World callbacks must not drive synchronous exit.
 
-Persistent activation and deactivation require an idle, stopped World with
-initialized subsystems. Repeating the same command succeeds without replaying
-notifications. Reentrant calls fail. A callback can request EndPlay or teardown
+An unpublished World cleans up after initialization unwinds if its host
+closes or creation fails. GC calls `BeginDestroy()` while the marked graph
+still exists. This also handles unhosted Worlds that still need to end play.
+The host schedules GC after callbacks return. Finish-destroy readiness is
+checked after `BeginDestroy()` and cannot protect a running callback.
+
+World exit logs Actor callback failures and continues dispatch and subsystem
+notification. A fault before the Actor base call still ends remaining
+components. EndPlay includes marked actors and components still present in
+the graph, preserving the original exit reason during GC. Level cleanup
+does not dispatch another EndPlay.
+
+A callback can request host shutdown
 and let the host act after the operation unwinds. Map changes replace the
 World through the host. A Level from a different World can only join via
 the placement lifecycle.
 
 World callbacks request GC without executing it. The host collects only after
-complete operations and their lifecycle-request flush have returned; leaving an
-operation never runs collection. Explicit garbage marking still invalidates
+complete operations have returned. Leaving an operation never runs collection. Explicit garbage marking still invalidates
 objects immediately, so dispatch must continue checking for retired objects. The
 [Runtime Lifecycle](../Application/RuntimeLifecycle.md) owns the process GC boundary.
 
-## Native Gameplay Session
+## Gameplay roles and player restart
 
-`DWorld::BeginPlay(const FWorldPlayRequest&)` is the only World play entry.
-A request without a game-mode class starts the ordinary lifecycle only and
-creates no gameplay Actors. A request with a constructible `AGameMode` class
-transactionally creates one game mode, one local `APlayerController`, and one
-default `APawn` in the attached root. The first live `APlayerStart` in World
-query order supplies the pawn transform, including a start in a visible streamed Level. The World places and possesses the pawn,
-publishes its private gameplay-session roles, and only then dispatches the
-subsystem callbacks followed by the normal forward Actor BeginPlay pass.
+`DWorld::TryStartPlay(DClass* GameModeClass = nullptr)` checks admission
+and reports startup errors to the host. A null class starts the World lifecycle
+without creating gameplay actors. When a class is supplied, startup proceeds
+in this order.
 
-Until publication, a scope owns the newly spawned gameplay Actors.
-Rejected setup and throwing gameplay callbacks roll them back in reverse
-creation order. A secondary detach fault is logged while the original
-diagnostic reaches the caller. Authored membership survives for retry. EndPlay first
-routes the normal reverse Actor pass and then destroys only the session-created
-Actors. `RestartPlayer` preserves the controller, removes the old pawn, and
-uses the same select/place/possess ordering; a failed restart leaves the
-controller alive and unpossessed.
+1. `DWorld::SetGameMode` spawns the authority game mode in the persistent Level.
+2. `DWorld::SpawnPlayActor` calls `AGameMode::Login`. The default implementation
+   spawns a local player controller. An override may reject login with an error.
+3. The World stores a weak reference to the controller before calling
+   `AGameMode::HandleStartingNewPlayer`. By default this calls `RestartPlayer`.
+   A mode can accept the player and defer spawning until after BeginPlay.
 
-`AController` exclusively owns `Possess` and `UnPossess`. Controller and pawn
-hold reciprocal transient pointers, validate live membership in the same World before
-mutation, detach prior pairs before attaching a transfer, and clear the pair on
-EndPlay, destruction, World stop, and Level removal. `DLevel::DestroyActor`
-invokes protected `AActor::OnActorDestroyed()` exactly once after accepting
-destruction and before EndPlay, component teardown, or membership removal, so
-never-begun Actors use the same cleanup path.
+Gameplay calls `AGameMode::RestartPlayer(AController*)` with the controller
+to restart. The mode passes that controller to `ChoosePlayerStart`, spawns
+a pawn if needed and requests possession. The result carries an error message
+on failure. Read `Controller->GetPawn()` for the current pawn.
+By default the first live `APlayerStart` in World query order supplies the
+transform, even in a visible streamed Level. The persistent Level owns the
+spawned pawn and controller.
+
+`DWorld::BeginPlay` notifies World subsystems, then calls `AGameMode::StartPlay`.
+The default implementation calls `DWorld::NotifyBeginPlay`. An override may
+return immediately and call `Super::StartPlay()` later, including from an
+unbound World timer. The host can stop the World while it waits. World
+subsystems and timers run while waiting, but Actor Tick and player input
+wait for the initial Actor pass. Repeated notifications have no effect.
+
+Worlds without a game mode notify Actors directly. The pass uses
+`FActorRange` and leaves partially activated Levels to their own streaming
+work. The World dispatches initial overlap notifications when the pass ends.
+Callbacks may unpossess, replace or destroy the initial pawn. These gameplay
+decisions do not fail startup. Closing admission during startup interrupts the pass.
+
+| When | Pawn lifecycle |
+|---|---|
+| Default initial startup | Spawn at the start transform and possess before the World dispatches BeginPlay. |
+| Restart with a pawn | Keep the current pawn, its transform and the current view target. |
+| Restart without a pawn | Spawn at the selected start. The new pawn receives BeginPlay before possession. |
+
+Pawn BeginPlay must tolerate a missing controller. Possession-dependent logic
+belongs in the possession path. To replace a pawn, gameplay explicitly destroys
+it or releases possession before restart. Unpossessed pawns stay in their Level.
+A failed restart retires only a newly spawned candidate. The Level owns all
+published actors, including those created during partial startup. EndPlay drops
+the World's role references at the end of the operation. World cleanup detaches
+Levels and unregisters components. The host releases the World and its actors together.
+
+`AController::Possess()` and `UnPossess()` maintain both transient references.
+Both actors must belong to the same active World. Possession can precede
+BeginPlay, including across Levels and while a Level is becoming visible.
+Changing controllers releases the previous controller through `UnPossess()`.
+Hiding a Level before either actor enters play preserves the pair. Unloading
+the runtime instance allows GC to clear the remaining actor's reference.
+
+A departing pawn calls `DetachFromControllerPendingDestroy()` during EndPlay
+or from `OnActorDestroyed()` for explicit destruction. `DLevel::DestroyActor()`
+invokes that hook once before EndPlay and component teardown, even when
+the actor never began play. A departing controller releases its pawn through
+the same controller API. Streaming removal routes EndPlay after incremental
+unregistration. Actors that never entered play receive no synthetic EndPlay.
+
+The PlayerController follows a newly possessed pawn. Unpossessing switches
+back to the controller only when the view followed that pawn. An independent
+camera remains selected. `SetViewTarget(nullptr)` selects the controller.
+`GetViewTarget()` checks the weak target against active World membership.
+If the target has left or been destroyed, the controller selects its active
+pawn or itself. Resolving the fallback replaces the old selection.
 
 `APawn` owns a root scene component and accepts at most one finite, clamped
 `FPawnControlIntent` per advancing tick. It consumes that value exactly once
@@ -563,11 +640,9 @@ Only mutation-capable lifecycle and notification boundaries create an explicit
 `GetComponentsSnapshot()`; callers must not retain live-view iterators across
 virtual or externally supplied callbacks.
 
-Ordering is stable:
-
-- World and Component BeginPlay are forward ordered.
-- World and Component EndPlay are reverse ordered.
-- the existing World Actor Tick snapshot is forward ordered.
+World and Actor lifecycle dispatch follow the order of the actor and component
+arrays. Callbacks can destroy later entries before their turn. World Actor
+Tick also visits its snapshot in forward order.
 
 World Tick receives an `FWorldTickContext`. On a tick admitted by pause or
 single-step state, the local player controller translates the optional raw
@@ -577,7 +652,7 @@ semantic state is cleared at pause and possession boundaries.
 
 During World EndPlay, Spawn is rejected before object allocation. An EndPlay
 request during BeginPlay stops further admission and pairs entered callbacks
-on unwind. A stopped World can start another play interval on the same map.
+on unwind. Streaming visibility changes can still restart individual Actors.
 
 ### Actor And Component Dispatch
 
@@ -596,10 +671,10 @@ EndPlay, Component teardown, or Level removal. An Actor destroyed before it has
 begun play receives no synthetic EndPlay.
 
 Component BeginPlay and EndPlay use equivalent engine-owned dispatch and
-destruction states. Actor Component BeginPlay uses a forward snapshot and
-EndPlay uses a reverse snapshot. Owner, membership, registration, retirement,
-and play state are revalidated before publication. Components added while an
-Actor is beginning or playing begin exactly once through the add path.
+destruction states. Both use a forward component snapshot. Owner, membership,
+registration, retirement and play state are revalidated before publication.
+Components added while an Actor is beginning or playing begin exactly once
+through the add path.
 Components added while the Actor is ending remain registered and owned but do
 not begin in that ending lifetime. Self-destruction during Component BeginPlay
 or EndPlay completes after the active callback returns and removes owned and
@@ -624,9 +699,9 @@ replacing the root prevents a stale candidate from being returned.
 Set `bRequireCurrentLevel` to restrict the range to the current root.
 
 A controller can possess a pawn or select a camera target in any participating
-Level of its World. On streaming hide or eviction, surviving controllers release
-departing pawns. The local controller can repossess its original live, unclaimed
-default pawn. A departing view target falls back to the possessed pawn. When
-the view target supplies no camera component, the engine checks the primary
-camera of each participating Level in World order. Hidden Levels contribute
-neither query results nor cameras, even while their packages are resident.
+Level of its World. Gameplay decides whether to possess another pawn after
+removal. See [Gameplay roles and player restart](#gameplay-roles-and-player-restart)
+for view target selection. When the resolved target supplies no camera component,
+the engine checks the primary camera of each participating Level in World
+order. Hidden Levels contribute neither query results nor cameras, even while
+their packages are resident.

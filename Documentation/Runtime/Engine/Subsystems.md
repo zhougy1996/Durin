@@ -116,8 +116,9 @@ and remove them before removing the services they use.
 Initialization is one-shot. Collections expose `IsInitialized()` and
 `IsPopulating()`, without a public lifecycle enum. `IsInitialized()` is set when
 initialization begins; it is not permission to dispatch work while population
-is active. Hosts expose the corresponding `AreSubsystemsInitialized()` or
-`AreEditorSubsystemsInitialized()` query and own dispatch admission.
+is active. Engine and editor queries expose collection initialization.
+`DWorld::AreSubsystemsInitialized()` reports completion of the initial batch.
+Each host controls when work may start.
 Unexpected user callback exceptions clean the failed object and propagate unchanged;
 initial collection setup also cleans previously constructed services and clears
 `IsInitialized()`. There is no generic initialization failure
@@ -153,8 +154,8 @@ The host issues its shutdown notification once, including recursive requests.
 Engine `RequestShutdown()` is a host-local admission request, not a process exit;
 Launch uses the existing `RequestEngineExit()` for process exit. `PreExit()` follows
 the UE owner-driven pre-purge shutdown role. World `BeginTearingDown()` closes
-admission. `CleanupWorld()` runs immediately at idle or requests cleanup
-at the end of an active World operation. Registered Worlds remain available
+admission. At idle the host flushes streaming, calls `EndPlay(Reason)` and
+then releases resources with `CleanupWorld()`. Registered Worlds remain available
 until host exit unless explicitly cleaned. See
 [World Operation Boundaries](../World/LevelSystem.md#world-operation-boundaries).
 

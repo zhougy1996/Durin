@@ -56,7 +56,7 @@ Typed World lookup rejects Engine and Editor subsystem classes.
 
 ## Initialization And Shutdown
 
-Call `DWorld::InitWorld()` once before Level activation. Its
+Call `DWorld::InitWorld()` once per scene World. Its
 `FWorldInitializationValues` supplies the role (Game by default), optional
 host, renderer and optional feature level. Without a renderer the World stays
 scene-free. With one, initialization creates a scene and sets both
@@ -70,10 +70,13 @@ The engine binds a weak context before service callbacks. The role is fixed
 at binding or independent initialization. Context visibility does not imply
 selection or service readiness.
 
-A false result signals rejected binding, scene creation failure or retirement. Never activate a Level
-after failure. Exceptions clean the World and propagate. Duplicate initialization
-and reentrant entry violate the one-shot contract. `AreSubsystemsInitialized()`
-reports collection state. World operation and shutdown gates still apply.
+After subsystem population, initialization attaches the persistent Level.
+A successful return makes the World ready for Tick, gameplay and streaming.
+`AreSubsystemsInitialized()` reports service readiness alone.
+
+Rejected binding, scene creation failure, failed registration or retirement
+returns false. Exceptions during initialization clean up and propagate.
+Duplicate initialization and reentrant entry violate the one-shot contract.
 
 The collection checks creation eligibility per class before construction.
 Dependencies initialize recursively when requested by Initialize; recursive
@@ -87,19 +90,19 @@ then predecessors unwind in reverse order. Collection references
 are released for ordinary GC, and `AreSubsystemsInitialized()` becomes false. A travel host
 releases any selected failed destination. Cleanup and other lifecycle callbacks are `noexcept`.
 
-`BeginTearingDown()` closes admission. Only an explicit `CleanupWorld()`
-requests resource release. It executes immediately at idle or at the end
-of an active World operation. Cleanup ends play,
-unregisters Level components, detaches the Level, deinitializes services in
-reverse order, and clears the render endpoint. Services remain lookup-visible
+`BeginTearingDown()` closes admission. The host waits for idle, flushes
+streaming, ends play and calls `CleanupWorld()` to unregister persistent
+Level components, detach the Level, deinitialize services in reverse order
+and clear the render endpoint. Services remain lookup-visible
 for Actor EndPlay and component unregistration. Completed shutdown is idempotent,
 and shutdown after partial failure is safe. World cleanup completion is tracked
 by the World itself: a collection already cleaned after an initialization
 exception does not skip World resource and context teardown. Reinitialization is not supported.
-The request does not cancel collection initialization. An already-started batch
+Closing admission does not cancel collection initialization. An already-started batch
 finishes normally unless a callback throws, with external admission closed.
-Host shutdown retires registered Worlds during host exit. An unpublished
-World cleans up at the initialization boundary if its host closes. External
+A shutdown request marks every bound World for teardown, including unpublished
+Worlds. Initialization checks the World itself after scene and subsystem
+creation. A retired or garbage-marked World cleans up before returning. External
 consumers validate World retirement and clear their own endpoints.
 Hosts call `CleanupWorld()` explicitly. Component unregistration cancels
 [pending instance changes](../Rendering/Scene/SceneRepresentation.md#deferred-instance-publication).
@@ -120,30 +123,30 @@ unregistration with membership already withdrawn and `Level.GetWorld()`
 still bound. This pairing also applies to a registration failure after the
 attach batch. See [scene membership](LevelSystem.md#scene-membership).
 
-Native gameplay bootstrap first validates and creates/possesses its gameplay
-roles. Failure at this point produces no subsystem play callbacks. Then services
-receive `OnWorldBeginPlay` in initialization order. Actors spawned by those
-callbacks remain stopped until all service callbacks finish; the World then
-snapshots the complete Actor list and dispatches Actor BeginPlay. Each service
-receives one reverse `OnWorldEndPlay`, after Actor EndPlay and removal
-of native session Actors. The same service can observe multiple play lifetimes.
+When a game mode is present, login and player setup precede subsystem play.
+The mode may defer pawn creation. Setup failure produces no subsystem play
+callbacks. Services receive `OnWorldBeginPlay` in initialization order.
+Actors spawned by those callbacks wait for the initial Actor pass. The game
+mode may defer that pass across frames. Worlds without a game mode trigger
+it directly. Each service receives one reverse `OnWorldEndPlay` after any
+Actor EndPlay callbacks, including when play ends before Actors start. The Level retains
+its actors through subsystem notification and detaches during World cleanup.
 
 Begin/End and Attach/Detach notifications are complete batches over fixed
-membership. A callback may request EndPlay or retirement,
+membership. A callback may request host shutdown,
 but cannot interrupt the current batch or destroy its resources. The World
 checks admission after the batch, before starting Actor BeginPlay or component
-registration. An interrupted BeginPlay returns an error and pairs the entire
+registration. An interrupted `TryStartPlay` returns an error and pairs the entire
 Begin batch through reverse End notification. Bootstrap failure before entering
 the Begin batch produces no End notification. World play state and the attached
 Level guarantee pairing; the collection keeps no per-service playing/attached flags.
 An admitted generic Tickable batch also completes
 before owner cleanup; explicitly disabling or unregistering a later Tickable still prevents its callback.
 
-World operations define the non-reentrant execution boundary. Persistent level activation and suspension
-reject operation reentry. EndPlay and cleanup requests stop forward work immediately.
-The World drains those requests after the current operation's work and
-Tick registry cleanup, before returning to idle. Input, Actor, Component, and Subsystem extensions
-inside that operation obey the same rules. Nested synchronous BeginPlay and
+Tick and Level changes exclude each other. Gameplay callbacks such as
+player restart use their own admission checks.
+Closing admission stops forward work. The host ends play and cleans up
+after callbacks and tick registry work have finished. Nested BeginPlay and
 World Tick cannot start a new play lifetime or frame. See
 [World Operation Boundaries](LevelSystem.md#world-operation-boundaries).
 
@@ -151,11 +154,10 @@ Attachment sets the Level's World endpoint and notifies services before
 registering existing components. Detachment unregisters components first,
 notifies all services in reverse order while the old Level is
 still identifiable, then removes its World endpoint. Services release
-Level-derived references on detach and survive World suspension. The World
+Level-derived references on detach before subsystem deinitialization. The World
 retains its persistent level through GC. Callbacks request collection
-for a later safe point; synchronous collection inside the complete World operation
-is diagnosed and Try refuses. This also applies to standalone Worlds without
-EngineLoop: their owner may collect after initialization, Tick or cleanup unwinds.
+for a later safe point. Owners of standalone Worlds follow the same rule and
+run collection only after initialization, Tick or cleanup returns.
 
 ## Tick And Work Retirement
 
@@ -186,8 +188,8 @@ query IsTickable immediately before dispatch, so an earlier callback can change
 a later object's eligibility in the same frame. GetTickableGameObjectWorld
 returns the owning World.
 
-Initialized Game and PIE Worlds tick services even without a Level or BeginPlay,
-and continue after EndPlay. Editor and EditorPreview require
+Initialized Game and PIE Worlds tick services even before BeginPlay.
+EndPlay closes tick admission. Editor and EditorPreview require
 `IsTickableInEditor()` (default false), independently of
 `DoesSupportWorldType()`. Paused gameplay requires `IsTickableWhenPaused()`
 (default false), unless editor-process opt-in independently admits the object; a gameplay single step admits one normal tick. DeltaSeconds is
@@ -196,11 +198,11 @@ that delta only for opted-in services. During PIE the host ticks the editor Worl
 for an explicitly displayed editor view. It resumes regular service ticks on
 return to the editor. See [Tickable objects](../Engine/TickableObjects.md).
 
-Pending EndPlay, World teardown, or host retirement prevents
+World teardown or host retirement prevents
 entry into a new Tickable phase. A request inside an admitted Tickable batch
-does not interrupt its remaining eligible objects. The World operation retains
-resources through the batch and applies cleanup on exit. Subsequent admitted frames can tick retained
-services after EndPlay. Complete lifecycle notification batches retain
+does not interrupt its remaining eligible objects. The owner retains
+resources through the batch until cleanup. Services stay
+available for teardown until deinitialization. Complete lifecycle notification batches retain
 their existing pairing contract. Actor/Component scheduling remains governed by
 [Tick Scheduling](TickScheduling.md).
 

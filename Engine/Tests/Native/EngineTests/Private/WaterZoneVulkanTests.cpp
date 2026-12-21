@@ -152,8 +152,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	});
 	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
-	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	const auto* Water = World->GetSubsystem<DWaterSubsystem>();
 	ASSERT_NE(Water, nullptr);
 	constexpr double Time = .75;

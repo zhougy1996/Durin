@@ -21,6 +21,7 @@ namespace Durin
 		ENGINE_API explicit APawn(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API auto Tick(float DeltaSeconds) -> void override;
 		ENGINE_API auto EndPlay(EEndPlayReason Reason) -> void override;
+		ENGINE_API virtual auto DetachFromControllerPendingDestroy() -> void;
 
 		auto GetController() const -> AController* { return Controller.Get(); }
 		auto GetMovementComponent() const -> DPawnMovementComponent* { return MovementComponent.Get(); }

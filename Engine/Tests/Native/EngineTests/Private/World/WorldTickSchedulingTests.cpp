@@ -102,7 +102,7 @@ TEST(FWorldTickSchedulingTests, TicksOwnerBeforeSameGroupComponentAndKeepsCompon
 	std::vector<std::string> Events;
 	FTickSchedulingTestActor::Callback = [&](FTickSchedulingTestActor&) { Events.emplace_back("Actor"); };
 	FTickSchedulingTestComponent::Callback = [&](FTickSchedulingTestComponent&) { Events.emplace_back("Component"); };
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({.DeltaSeconds = 1.0f / 60.0f});
@@ -131,7 +131,7 @@ TEST(FWorldTickSchedulingTests, SelfDestructionCancelsFutureTicks)
 		++TickCount;
 		EXPECT_TRUE(Actor->DestroyInstanceComponent(Component));
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -158,7 +158,7 @@ TEST(FWorldTickSchedulingTests, SiblingDestructionSkipsTheCancelledQueueSlot)
 		if (&Candidate == Destroyer) EXPECT_TRUE(Actor->DestroyInstanceComponent(Target));
 		if (&Candidate == Target) ++TargetTicks;
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -183,7 +183,7 @@ TEST(FWorldTickSchedulingTests, AddedSameGroupComponentStartsOnTheNextFrame)
 		if (&Candidate == Adder && !Added) Added = AddTickComponent(Actor, "Added");
 		else if (&Candidate == Added) ++AddedTicks;
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -216,7 +216,7 @@ TEST(FWorldTickSchedulingTests, DisableEnableCannotReviveAStaleQueueSlot)
 		}
 		if (&Candidate == Target) ++TargetTicks;
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -249,7 +249,7 @@ TEST(FWorldTickSchedulingTests, UnregisterRegisterCannotReviveAStaleQueueSlot)
 		}
 		if (&Candidate == Target) ++TargetTicks;
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -284,7 +284,7 @@ TEST(FWorldTickSchedulingTests, FutureGroupRegistrationExecutesInTheSameFrame)
 			++PhysicsTicks;
 		}
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -313,7 +313,7 @@ TEST(FWorldTickSchedulingTests, RunsGroupsInSerialOrder)
 		if (&Candidate == Physics) Events.emplace_back("Physics");
 		if (&Candidate == Post) Events.emplace_back("PostPhysics");
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -338,7 +338,7 @@ TEST(FWorldTickSchedulingTests, OwnerDestructionStopsRemainingComponentTicks)
 		if (&Candidate == Destroyer) EXPECT_TRUE(World->DestroyActor(Actor));
 		if (&Candidate == Target) ++TargetTicks;
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
@@ -349,7 +349,7 @@ TEST(FWorldTickSchedulingTests, OwnerDestructionStopsRemainingComponentTicks)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTickSchedulingTests, EndPlayRequestStopsTheActiveGroup)
+TEST(FWorldTickSchedulingTests, TearingDownStopsTheActiveGroup)
 {
 	FTickSchedulingCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
@@ -361,16 +361,17 @@ TEST(FWorldTickSchedulingTests, EndPlayRequestStopsTheActiveGroup)
 	uint32 TargetTicks = 0;
 	FTickSchedulingTestComponent::Callback = [&](FTickSchedulingTestComponent& Candidate)
 	{
-		if (&Candidate == Requester) World->EndPlay();
+		if (&Candidate == Requester) World->BeginTearingDown();
 		if (&Candidate == Target) ++TargetTicks;
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});
 
 	EXPECT_EQ(TargetTicks, 0u);
-	EXPECT_FALSE(World->HasBegunPlay());
+	EXPECT_TRUE(World->HasBegunPlay());
+	World->EndPlay();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -387,7 +388,7 @@ TEST(FWorldTickSchedulingTests, LargeRegisteredSetExecutesExactlyOncePerFrame)
 	}
 	uint32 TickCount = 0;
 	FTickSchedulingTestComponent::Callback = [&](FTickSchedulingTestComponent&) { ++TickCount; };
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
 	World->Tick({});

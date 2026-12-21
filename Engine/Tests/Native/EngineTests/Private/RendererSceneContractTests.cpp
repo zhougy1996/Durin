@@ -2522,8 +2522,7 @@ TEST(FStoppedRenderQueueTests, ComponentPublicationRequiresCommandAdmission)
 		Durin::FRendererModule Factory;
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld({.Renderer = &Factory}));
-		auto* Level = World->InitializePersistentLevel();
-		World->ActivatePersistentLevel();
+		auto* Level = World->GetPersistentLevel();
 		Level->SpawnActor<Durin::ADirectionalLightActor>("RejectedScenePublicationLight"); }, "");
 }
 

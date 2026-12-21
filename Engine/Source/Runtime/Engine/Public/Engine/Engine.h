@@ -135,6 +135,7 @@ namespace Durin
 		ENGINE_API virtual auto PublishWorld(DWorld* World, uint64 Generation) -> void;
 		// Both hosts load Providers first. EngineReady must finish before the content scan.
 		ENGINE_API auto InitializeProject() -> std::expected<void, std::string>;
+		ENGINE_API static auto ShutdownWorld(DWorld& World, EEndPlayReason Reason) -> void;
 		ENGINE_API virtual auto RequestSubsystemDeinitialization() -> void;
 		virtual auto ShutdownHostConsumers() -> void {}
 		ENGINE_API virtual auto AreHostConsumersIdle() -> bool;

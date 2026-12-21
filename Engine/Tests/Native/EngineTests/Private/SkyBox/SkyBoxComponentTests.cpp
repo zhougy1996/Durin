@@ -10,6 +10,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "Math/Operations.h"
 #include "Actors/SkyLightActor.h"
+#include "Engine/Level.h"
 #include "Components/SkyLightComponent.h"
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
@@ -44,11 +45,11 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");
 	Durin::FRendererModule Renderer;
+	auto* First = World->InitializePersistentLevel()->SpawnActor<Durin::ASkyLightActor>("First");
+	First->GetSkyLightComponent()->SetRefreshPolicy(false, 60.0f);
 	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
-	auto* First = World->SpawnActor<Durin::ASkyLightActor>("First");
 	auto* Second = World->SpawnActor<Durin::ASkyLightActor>("Second");
 	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
 	auto* Cube = Durin::NewObject<Durin::DTextureCube>();
@@ -93,21 +94,12 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Selected = Observe();
 	ASSERT_TRUE(Selected);
 	EXPECT_EQ(Selected->PersistentId, A->GetPersistentId());
-	A->SetRefreshPolicy(false, 60.0f);
-	Selected = Observe();
-	const uint64 BeforeFinalCapture = Selected->RequestSerial;
-	auto* Level = World->GetCurrentLevel();
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	ASSERT_TRUE(World->ActivatePersistentLevel());
-	Selected = Observe();
-	ASSERT_TRUE(Selected);
-	EXPECT_GT(Selected->RequestSerial, BeforeFinalCapture)
+	// Only the first light was present for the initial level registration pass.
+	EXPECT_GT(Selected->RequestSerial, Frozen->RequestSerial)
 		<< "Completing level registration requests final lighting even with automatic refresh disabled.";
 	A->SetEnabled(false);
 	EXPECT_FALSE(Observe());
 	EXPECT_TRUE(Frozen->bEligible);
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	EXPECT_FALSE(Observe());
 	Engine.SetWorld(nullptr);
 	World->CleanupWorld();
 	Durin::FlushRenderingCommands();

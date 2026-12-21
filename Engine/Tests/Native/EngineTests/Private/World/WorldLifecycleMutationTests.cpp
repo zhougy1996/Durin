@@ -196,14 +196,17 @@ TEST(FWorldLifecycleMutationTests, BeginPlaySpawnUsesTheSpawnPathExactlyOnce)
 			Events.push_back(EventName(Actor, Event));
 			if (&Actor == Spawner && Event == ETestLifecycleEvent::BeginMutation)
 			{
+				EXPECT_EQ(World->GetPlayState(), Durin::EWorldPlayState::DispatchingBeginPlay);
+				EXPECT_FALSE(World->HasBegunPlay());
 				Spawned = SpawnMutationActor(World, "Spawned");
+				ASSERT_NE(Spawned, nullptr);
+				EXPECT_TRUE(Spawned->HasBegunPlay());
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 
-	ASSERT_NE(Spawned, nullptr);
-	EXPECT_TRUE(Spawned->HasBegunPlay());
+	EXPECT_TRUE(World->HasBegunPlay());
 	EXPECT_EQ(std::ranges::count(Events, "Spawner.BeginEnter"), 1);
 	EXPECT_EQ(std::ranges::count(Events, "Spawned.BeginEnter"), 1);
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -230,39 +233,12 @@ TEST(FWorldLifecycleMutationTests, BeginPlaySkipsAnActorDestroyedBeforeItsTurn)
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 
 	EXPECT_EQ(std::ranges::count(Events, "Target.BeginEnter"), 0);
 	EXPECT_FALSE(World->ContainsActor(Target));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FWorldLifecycleMutationTests, DeferredWorldStopPreservesFirstReasonThroughBeginPlay)
-{
-	using namespace Durin;
-	FMutationCallbackScope CallbackScope;
-	auto* World = CreateWorld();
-	auto* Observer = World->SpawnActor<FEndPlayTestActor>();
-	ASSERT_NE(Observer, nullptr);
-	ASSERT_NE(SpawnMutationActor(World, "Stopper"), nullptr);
-	FActorLifecycleMutationTestActor::Callback = [&](auto&, ETestLifecycleEvent Event) {
-		if (Event == ETestLifecycleEvent::BeginMutation)
-		{
-			World->EndPlay(EEndPlayReason::EndPlayInEditor);
-			World->EndPlay(EEndPlayReason::Quit);
-		}
-	};
-	World->BeginPlay();
-	EXPECT_EQ(Observer->History->Actor, std::vector{EEndPlayReason::EndPlayInEditor});
-	EXPECT_EQ(Observer->History->Component, Observer->History->Actor);
-	FActorLifecycleMutationTestActor::Callback = {};
-	World->BeginPlay();
-	World->EndPlay();
-	EXPECT_EQ(Observer->History->Actor, (std::vector{EEndPlayReason::EndPlayInEditor, EEndPlayReason::Quit}));
-	EXPECT_EQ(Observer->History->Component, Observer->History->Actor);
-	MarkObjectHierarchyAsGarbage(World);
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldLifecycleMutationTests, OwnerRetirementKeepsResourcesThroughEndPlay)
@@ -275,7 +251,7 @@ TEST(FWorldLifecycleMutationTests, OwnerRetirementKeepsResourcesThroughEndPlay)
 	ASSERT_NE(Observer, nullptr);
 	auto History = Observer->History;
 	ASSERT_NE(SpawnMutationActor(World, "EndProbe"), nullptr);
-	ASSERT_TRUE(World->BeginPlay());
+	ASSERT_TRUE(World->TryStartPlay());
 	int Ends = 0;
 	FActorLifecycleMutationTestActor::Callback = [&](auto&, ETestLifecycleEvent Event) {
 		if (Event != ETestLifecycleEvent::EndMutation) return;
@@ -283,7 +259,6 @@ TEST(FWorldLifecycleMutationTests, OwnerRetirementKeepsResourcesThroughEndPlay)
 		EXPECT_TRUE(World->IsShutdownRequested());
 		EXPECT_TRUE(World->AreSubsystemsInitialized());
 		EXPECT_EQ(Level->GetWorld(), World);
-		EXPECT_EQ(World->GetPlayState(), EWorldPlayState::EndingPlay);
 	};
 	World->BeginTearingDown();
 	EXPECT_TRUE(World->HasBegunPlay());
@@ -291,7 +266,7 @@ TEST(FWorldLifecycleMutationTests, OwnerRetirementKeepsResourcesThroughEndPlay)
 	World->EndPlay(EEndPlayReason::LevelTransition);
 	EXPECT_TRUE(World->AreSubsystemsInitialized());
 	EXPECT_EQ(Level->GetWorld(), World);
-	EXPECT_FALSE(World->BeginPlay());
+	EXPECT_FALSE(World->TryStartPlay());
 	World->CleanupWorld();
 	World->CleanupWorld();
 	EXPECT_EQ(Ends, 1);
@@ -303,7 +278,7 @@ TEST(FWorldLifecycleMutationTests, OwnerRetirementKeepsResourcesThroughEndPlay)
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, ExplicitCleanupDuringEndPlayWaitsForAllActors)
+TEST(FWorldLifecycleMutationTests, OwnerCleansUpAfterAllActorsEndPlay)
 {
 	using namespace Durin;
 	FMutationCallbackScope CallbackScope;
@@ -312,20 +287,20 @@ TEST(FWorldLifecycleMutationTests, ExplicitCleanupDuringEndPlayWaitsForAllActors
 	ASSERT_NE(Observer, nullptr);
 	auto History = Observer->History;
 	ASSERT_NE(SpawnMutationActor(World, "Stopper"), nullptr);
-	ASSERT_TRUE(World->BeginPlay());
+	ASSERT_TRUE(World->TryStartPlay());
 	FActorLifecycleMutationTestActor::Callback = [&](auto&, ETestLifecycleEvent Event) {
 		if (Event != ETestLifecycleEvent::EndMutation) return;
-		World->CleanupWorld();
-		World->CleanupWorld();
 		EXPECT_TRUE(World->IsShutdownRequested());
 		EXPECT_TRUE(World->AreSubsystemsInitialized());
-		EXPECT_TRUE(History->Actor.empty());
+		EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::EndPlayInEditor});
 	};
 	World->EndPlay(EEndPlayReason::EndPlayInEditor);
+	EXPECT_TRUE(World->AreSubsystemsInitialized());
+	World->CleanupWorld();
 	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::EndPlayInEditor});
 	EXPECT_EQ(History->Component, History->Actor);
 	EXPECT_FALSE(World->AreSubsystemsInitialized());
-	EXPECT_FALSE(World->IsPersistentLevelActive());
+	EXPECT_FALSE(World->GetCurrentLevel());
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -337,19 +312,55 @@ TEST(FWorldLifecycleMutationTests, MapTravelAndShutdownRouteTheWorldReason)
 	auto* Actor = World->SpawnActor<FEndPlayTestActor>();
 	ASSERT_NE(Actor, nullptr);
 	auto First = Actor->History;
-	World->BeginPlay();
+	EXPECT_TRUE(World->TryStartPlay());
 	World->EndPlay(EEndPlayReason::LevelTransition);
 	EXPECT_EQ(First->Actor, std::vector{EEndPlayReason::LevelTransition});
 	EXPECT_EQ(First->Component, First->Actor);
-	World->BeginPlay();
+	World->CleanupWorld();
+	MarkObjectHierarchyAsGarbage(World);
+	World = CreateWorld();
+	EXPECT_TRUE(World->TryStartPlay());
 	auto* Next = World->SpawnActor<FEndPlayTestActor>();
 	ASSERT_NE(Next, nullptr);
 	auto Second = Next->History;
+	World->EndPlay();
 	World->CleanupWorld();
 	EXPECT_EQ(Second->Actor, std::vector{EEndPlayReason::Quit});
 	EXPECT_EQ(Second->Component, Second->Actor);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldLifecycleMutationTests, MarkedActorsReceiveTheWorldReasonBeforeLevelCleanup)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Actor = World->SpawnActor<FEndPlayTestActor>();
+	ASSERT_TRUE(Actor);
+	const auto History = Actor->History;
+	ASSERT_TRUE(World->TryStartPlay());
+	MarkObjectHierarchyAsGarbage(Actor);
+	World->EndPlay(EEndPlayReason::LevelTransition);
+	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::LevelTransition});
+	EXPECT_EQ(History->Component, History->Actor);
+	World->CleanupWorld();
+	EXPECT_EQ(History->Component.size(), 1u);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldLifecycleMutationTests, GarbageCollectionEndsUnhostedPlayOnce)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Observer = World->SpawnActor<FEndPlayTestActor>();
+	ASSERT_NE(Observer, nullptr);
+	const auto History = Observer->History;
+	ASSERT_TRUE(World->TryStartPlay());
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::Quit});
+	EXPECT_EQ(History->Component, History->Actor);
 }
 
 TEST(FWorldLifecycleMutationTests, BeginPlaySelfDestructionCompletesAfterTheCallbackUnwinds)
@@ -369,7 +380,7 @@ TEST(FWorldLifecycleMutationTests, BeginPlaySelfDestructionCompletesAfterTheCall
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 
 	EXPECT_EQ(Events, (std::vector<std::string>{
 		"Self.BeginEnter",
@@ -390,7 +401,7 @@ TEST(FWorldLifecycleMutationTests, EndPlayRejectsSpawnBeforeAllocation)
 	Durin::DWorld* World = CreateWorld();
 	FActorLifecycleMutationTestActor* Actor = SpawnMutationActor(World, "Actor");
 	ASSERT_NE(Actor, nullptr);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	const size_t ActorCountBeforeEndPlay = World->GetActors().size();
 	FActorLifecycleMutationTestActor* SpawnResult = Actor;
 	FActorLifecycleMutationTestActor::Callback =
@@ -417,7 +428,7 @@ TEST(FWorldLifecycleMutationTests, EndPlayNeverBeginsAnActorRequestedByACallback
 	Durin::DWorld* World = CreateWorld();
 	FActorLifecycleMutationTestActor* Actor = SpawnMutationActor(World, "Actor");
 	ASSERT_NE(Actor, nullptr);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	bool bObservedWorldPlaying = true;
 	FActorLifecycleMutationTestActor* SpawnResult = nullptr;
 	FActorLifecycleMutationTestActor::Callback =
@@ -442,12 +453,12 @@ TEST(FWorldLifecycleMutationTests, EndPlaySkipsASiblingDestroyedBeforeItsTurn)
 {
 	FMutationCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
-	FActorLifecycleMutationTestActor* Target = SpawnMutationActor(World, "Target");
 	FActorLifecycleMutationTestActor* Destroyer = SpawnMutationActor(World, "Destroyer");
+	FActorLifecycleMutationTestActor* Target = SpawnMutationActor(World, "Target");
 	ASSERT_NE(Target, nullptr);
 	ASSERT_NE(Destroyer, nullptr);
 	RetainActorCapacity(World);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	std::vector<std::string> Events;
 	uint32 DestroyRequests = 0;
 	bool bDestroyResult = false;
@@ -478,7 +489,7 @@ TEST(FWorldLifecycleMutationTests, EndPlaySelfDestructionIsIdempotent)
 	Durin::DWorld* World = CreateWorld();
 	FActorLifecycleMutationTestActor* Actor = SpawnMutationActor(World, "Self");
 	ASSERT_NE(Actor, nullptr);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	std::vector<std::string> Events;
 	FActorLifecycleMutationTestActor::Callback =
 		[&](FActorLifecycleMutationTestActor& Candidate, ETestLifecycleEvent Event)
@@ -509,12 +520,12 @@ TEST(FWorldLifecycleMutationTests, RepeatedWorldLifecycleCallsAreIdempotent)
 		[&](FActorLifecycleMutationTestActor& Actor, ETestLifecycleEvent Event)
 		{
 			Events.push_back(EventName(Actor, Event));
-			if (Event == ETestLifecycleEvent::BeginMutation) World->BeginPlay({});
+			if (Event == ETestLifecycleEvent::BeginMutation) EXPECT_FALSE(World->TryStartPlay());
 			if (Event == ETestLifecycleEvent::EndMutation) World->EndPlay();
 		};
 
-	World->BeginPlay({});
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
+	EXPECT_FALSE(World->TryStartPlay());
 	World->EndPlay();
 	World->EndPlay();
 
@@ -524,7 +535,7 @@ TEST(FWorldLifecycleMutationTests, RepeatedWorldLifecycleCallsAreIdempotent)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, EndPlayRejectsDetachAndCompletesBatch)
+TEST(FWorldLifecycleMutationTests, EndPlayKeepsRootAttachedAndCompletesBatch)
 {
 	FMutationCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
@@ -532,7 +543,7 @@ TEST(FWorldLifecycleMutationTests, EndPlayRejectsDetachAndCompletesBatch)
 	FActorLifecycleMutationTestActor* Switcher = SpawnMutationActor(World, "Switcher");
 	ASSERT_NE(Stale, nullptr);
 	ASSERT_NE(Switcher, nullptr);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	std::vector<std::string> Events;
 	FActorLifecycleMutationTestActor::Callback =
 		[&](FActorLifecycleMutationTestActor& Actor, ETestLifecycleEvent Event)
@@ -540,7 +551,7 @@ TEST(FWorldLifecycleMutationTests, EndPlayRejectsDetachAndCompletesBatch)
 			Events.push_back(EventName(Actor, Event));
 			if (&Actor == Switcher && Event == ETestLifecycleEvent::EndMutation)
 			{
-				EXPECT_FALSE(World->DeactivatePersistentLevel());
+				EXPECT_TRUE(World->GetCurrentLevel());
 			}
 		};
 
@@ -570,7 +581,7 @@ TEST(FWorldLifecycleMutationTests, DestroyActorIsIdempotentBeforeAndAfterPlay)
 	EXPECT_TRUE(World->DestroyActor(NotBegun));
 	EXPECT_EQ(std::ranges::count(Events, "NotBegun.EndEnter"), 0);
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	EXPECT_TRUE(World->DestroyActor(Playing));
 	EXPECT_TRUE(World->DestroyActor(Playing));
 	EXPECT_EQ(std::ranges::count(Events, "Playing.EndEnter"), 1);
@@ -595,11 +606,11 @@ TEST(FWorldLifecycleMutationTests, BeginPlayStopRequestPreventsLaterActorAdmissi
 			Events.push_back(EventName(Actor, Event));
 			if (&Actor == Switcher && Event == ETestLifecycleEvent::BeginMutation)
 			{
-				World->EndPlay();
+				World->BeginTearingDown();
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_FALSE(World->TryStartPlay());
 	EXPECT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Stopped);
 	EXPECT_TRUE(World->ContainsActor(Stale));
 	EXPECT_EQ(std::ranges::count(Events, "Stale.BeginEnter"), 0);
@@ -607,7 +618,7 @@ TEST(FWorldLifecycleMutationTests, BeginPlayStopRequestPreventsLaterActorAdmissi
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, BeginPlayStopsWhenACallbackEndsTheWorld)
+TEST(FWorldLifecycleMutationTests, InterruptedStartupEndsAdmittedActors)
 {
 	FMutationCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
@@ -618,30 +629,15 @@ TEST(FWorldLifecycleMutationTests, BeginPlayStopsWhenACallbackEndsTheWorld)
 	FActorLifecycleMutationTestActor::Callback =
 		[&](FActorLifecycleMutationTestActor& Actor, ETestLifecycleEvent Event)
 		{
-			if (&Actor == Stopper && Event == ETestLifecycleEvent::BeginMutation) World->EndPlay();
+			if (&Actor == Stopper && Event == ETestLifecycleEvent::BeginMutation) World->BeginTearingDown();
 		};
 
-	World->BeginPlay({});
+	EXPECT_FALSE(World->TryStartPlay());
 
 	EXPECT_FALSE(World->HasBegunPlay());
 	EXPECT_EQ(std::ranges::count_if(
 		World->GetActors(),
 		[](const Durin::TObjectPtr<Durin::AActor>& Actor) { return Actor && Actor->HasBegunPlay(); }), 0);
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FWorldLifecycleMutationTests, DirectLevelDeactivationIsRejectedWhilePlaying)
-{
-	Durin::DWorld* World = CreateWorld();
-	Durin::DLevel* Original = World->GetCurrentLevel();
-	World->BeginPlay({});
-	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-
-	EXPECT_FALSE(World->DeactivatePersistentLevel());
-	EXPECT_EQ(World->GetCurrentLevel(), Original);
-	EXPECT_TRUE(World->HasBegunPlay());
-	World->EndPlay();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -667,7 +663,7 @@ TEST(FComponentLifecycleMutationTests, BeginPlayAdditionUsesTheAddPathExactlyOnc
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 
 	ASSERT_NE(Added, nullptr);
 	EXPECT_TRUE(Added->HasBegunPlay());
@@ -698,7 +694,7 @@ TEST(FComponentLifecycleMutationTests, BeginPlaySkipsAComponentDestroyedBeforeIt
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 
 	EXPECT_EQ(std::ranges::count(Events, "Target.BeginEnter"), 0);
 	EXPECT_FALSE(Actor->IsInstanceComponent(Target));
@@ -725,7 +721,7 @@ TEST(FComponentLifecycleMutationTests, BeginPlaySelfDestructionCompletesAfterThe
 			}
 		};
 
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 
 	EXPECT_EQ(Events, (std::vector<std::string>{
 		"Self.BeginEnter",
@@ -748,7 +744,7 @@ TEST(FComponentLifecycleMutationTests, EndPlayAdditionDoesNotBegin)
 	FActorLifecycleMutationTestComponent* Adder = AddMutationComponent(Actor, "Adder");
 	ASSERT_NE(Actor, nullptr);
 	ASSERT_NE(Adder, nullptr);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	FActorLifecycleMutationTestComponent* Added = nullptr;
 	FActorLifecycleMutationTestComponent::Callback =
 		[&](FActorLifecycleMutationTestComponent& Component, ETestLifecycleEvent Event)
@@ -772,13 +768,13 @@ TEST(FComponentLifecycleMutationTests, EndPlaySiblingDestructionIsExactlyOnce)
 	FMutationCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
 	Durin::AActor* Actor = World->SpawnActor(Durin::AActor::StaticClass(), "Actor");
-	FActorLifecycleMutationTestComponent* Target = AddMutationComponent(Actor, "Target");
 	FActorLifecycleMutationTestComponent* Destroyer = AddMutationComponent(Actor, "Destroyer");
+	FActorLifecycleMutationTestComponent* Target = AddMutationComponent(Actor, "Target");
 	ASSERT_NE(Actor, nullptr);
 	ASSERT_NE(Target, nullptr);
 	ASSERT_NE(Destroyer, nullptr);
 	RetainComponentCapacity(Actor);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	std::vector<std::string> Events;
 	FActorLifecycleMutationTestComponent::Callback =
 		[&](FActorLifecycleMutationTestComponent& Component, ETestLifecycleEvent Event)
@@ -806,7 +802,7 @@ TEST(FComponentLifecycleMutationTests, EndPlaySelfDestructionIsIdempotent)
 	FActorLifecycleMutationTestComponent* Component = AddMutationComponent(Actor, "Self");
 	ASSERT_NE(Actor, nullptr);
 	ASSERT_NE(Component, nullptr);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	std::vector<std::string> Events;
 	FActorLifecycleMutationTestComponent::Callback =
 		[&](FActorLifecycleMutationTestComponent& Candidate, ETestLifecycleEvent Event)

@@ -48,19 +48,11 @@
 
 namespace
 {
-	auto CreateEmptyWorld(Durin::DObject* Outer = nullptr, Durin::EWorldType Type = Durin::EWorldType::Game,
+	auto CreateWorld(Durin::DObject* Outer = nullptr, Durin::EWorldType Type = Durin::EWorldType::Game,
 		Durin::IRendererModule* Renderer = nullptr) -> Durin::DWorld*
 	{
 		auto* World = Outer ? Durin::NewObject<Durin::DWorld>(Outer, "TestWorld") : Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld({.Type = Type, .Renderer = Renderer}));
-		return World;
-	}
-
-	auto CreateWorld(Durin::DObject* Outer = nullptr, Durin::EWorldType Type = Durin::EWorldType::Game,
-		Durin::IRendererModule* Renderer = nullptr) -> Durin::DWorld*
-	{
-		Durin::DWorld* World = CreateEmptyWorld(Outer, Type, Renderer);
-		EXPECT_TRUE(World->ActivatePersistentLevel());
 		return World;
 	}
 

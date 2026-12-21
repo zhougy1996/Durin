@@ -9,16 +9,18 @@ Modules: Sandbox
 
 `Sandbox/Configs/Project.yaml` selects native module `Sandbox` and exact game
 mode `Durin::Sandbox::ADefaultGameMode`. The game mode selects
-`ADefaultPlayerController` and `APlayerPawn`; the existing World bootstrap
-spawns and possesses them at the first authored `APlayerStart` in stable Actor
+`ADefaultPlayerController` and `APlayerPawn`. It spawns the pawn at the
+first authored `APlayerStart` in stable Actor
 order. `ThirdPersonTest` contains one intentional start at world location
 `(-14, 0, 0)`.
 
 The pawn owns exactly one `DSimpleGroundMovementComponent`, one independent
 `DCapsuleComponent`, one collision-free `DStaticMeshComponent`, and one
-`DCameraComponent`. Restart retains the player
-controller and replaces the pawn through `DWorld`. Stop removes only the
-runtime game mode, controller, and pawn, leaving authored level Actors intact.
+`DCameraComponent`. To respawn after pawn destruction, call
+`World->GetGameMode()->RestartPlayer(Controller)` on the active game mode.
+The new pawn begins play before possession. A controller that still possesses
+a pawn keeps it. Stop ends play for all actors. The host retires the entire
+play World and creates a fresh one for the next session.
 
 ## Controls
 

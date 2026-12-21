@@ -112,7 +112,6 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	using namespace Durin;
 	auto* World = NewObject<DWorld>();
 	World->InitWorld();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = World->SpawnActor<ACameraActor>("Owner");
 	ASSERT_NE(Actor, nullptr);
 	auto* Component = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Box"));

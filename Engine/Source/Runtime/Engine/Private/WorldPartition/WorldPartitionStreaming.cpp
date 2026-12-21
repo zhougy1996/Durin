@@ -114,7 +114,7 @@ namespace Durin
 	DWorldPartition::DWorldPartition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 	DWorldPartition::~DWorldPartition() = default;
 
-	auto DWorldPartition::UpdateStreamingState(DWorld& Host, uint32& Remaining) -> void
+	auto DWorldPartition::UpdateStreamingState(DWorld& Host) -> void
 	{
 		const auto& Entries = Host.GetStreamingLevels();
 		if (!Streaming || Streaming->Count != Entries.size() || Streaming->Origin != GridOrigin || Streaming->Size != CellSize)
@@ -151,11 +151,10 @@ namespace Durin
 			Streaming->Tracked.push_back(Index);
 			if (State == EState::FailedToLoad || (Visible && State == EState::LoadedVisible)
 				|| (!Visible && Loaded && State == EState::LoadedNotVisible)) continue;
-			const bool Removing = !Loaded || State == EState::MakingInvisible
-				|| (!Visible && (State == EState::MakingVisible || State == EState::LoadedVisible));
 			auto Priority = Visible ? EPriority::Activate : EPriority::Preload;
-			if (Removing) Priority = EPriority::Remove;
-			else if (State == EState::MakingVisible) Priority = EPriority::ContinueActivation;
+			if (State == EState::MakingVisible) Priority = EPriority::ContinueActivation;
+			else if (!Loaded || State == EState::MakingInvisible || (!Visible && State == EState::LoadedVisible))
+				Priority = EPriority::Remove;
 			Pending.push_back({Index, Priority, Demand.Distance});
 		}
 		std::ranges::sort(Pending, [](const FWork& A, const FWork& B) {
@@ -164,22 +163,22 @@ namespace Durin
 
 		for (size_t Index : Streaming->Direct)
 		{
-			if (!Host.CanDispatchSubsystems()) return;
-			Entries[Index]->UpdateStreamingState(Host, Remaining);
+			if (!Host.IsLive()) return;
+			Entries[Index]->UpdateStreamingState(Host);
 		}
 		for (const auto& Work : Pending)
 		{
-			if (!Host.CanDispatchSubsystems()) return;
+			if (!Host.IsLive()) return;
 			auto* Cell = Entries[Work.Index].Get();
 			if (Cell->GetCurrentState() == EState::LoadedNotVisible && Cell->DetermineTargetState() == ETarget::Visible)
 			{
-				if (!Remaining || CellActivationsThisFrame >= MaxCellActivationsPerFrame) continue;
+				if (Host.AddToWorldTime >= Host.LevelStreamingActorsUpdateTimeLimit || CellActivationsThisFrame >= MaxCellActivationsPerFrame) continue;
 				++CellActivationsThisFrame;
 			}
 #if DURIN_WITH_EDITOR && DO_CHECK
 			++LastCellAdvances;
 #endif
-			Cell->UpdateStreamingState(Host, Remaining);
+			Cell->UpdateStreamingState(Host);
 		}
 	}
 }

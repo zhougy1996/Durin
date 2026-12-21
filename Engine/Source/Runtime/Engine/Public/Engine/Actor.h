@@ -220,7 +220,9 @@ namespace Durin
 		auto CompleteTransactionRestore(const class FActorTransactionAnnotation* Annotation) -> void;
 		auto ValidateComponentOwnership() const -> void;
 		auto MakeUniqueComponentName(FName RequestedName, const DActorComponent* IgnoredComponent = nullptr) const -> FName;
+		auto IncrementalRegisterComponents(uint32 NumComponentsToRegister, double Deadline = 0) -> bool;
 		auto RegisterTickFunction(DLevel* Level) -> void;
+		auto UnregisterAllComponents() -> void;
 		auto UnregisterTickFunction() -> void;
 
 	protected:

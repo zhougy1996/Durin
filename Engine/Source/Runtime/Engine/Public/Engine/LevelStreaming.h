@@ -51,6 +51,9 @@ namespace Durin
 		ENGINE_API auto GetLoadedLevel() const -> DLevel*;
 		auto DetermineTargetState() const -> ELevelPlacementTarget
 		{
+			// Finish an association already started by the World before reconsidering demand.
+			if (State == ECurrentState::MakingVisible) return ELevelPlacementTarget::Visible;
+			if (State == ECurrentState::MakingInvisible) return ELevelPlacementTarget::LoadedHidden;
 			if (!ShouldBeLoaded()) return ELevelPlacementTarget::Unloaded;
 			return ShouldBeVisible() ? ELevelPlacementTarget::Visible : ELevelPlacementTarget::LoadedHidden;
 		}
@@ -69,19 +72,17 @@ namespace Durin
 		ELevelPlacementTarget InitialTarget = ELevelPlacementTarget::Unloaded;
 
 		auto BeginPlacementEdit() -> bool;
-		auto UpdateStreamingState(DWorld& Host, uint32& Remaining, bool bBlock = false) -> void;
+		auto UpdateStreamingState(DWorld& Host, bool bConsiderTimeLimit = true, bool bBlock = false) -> void;
 		auto RequestLevel(DWorld& Host, bool bBlock) -> void;
 		auto SetLoadedWorld(DWorld& World) -> void;
-		auto Show(DWorld& Host, uint32& Remaining) -> void;
-		auto Hide(DWorld& Host, uint32& Remaining) -> bool;
-		bool bNotifyHidden = false;
+		auto Show(DWorld& Host, bool bConsiderTimeLimit = false) -> void;
+		auto Hide(DWorld& Host, bool bConsiderTimeLimit = false) -> void;
 		auto Unload(DWorld& Host) -> void;
 		auto Retire(DWorld& Host) -> void;
 		std::optional<bool> LoadRequested, VisibilityRequested;
 		ECurrentState State = ECurrentState::Unloaded;
 		std::string LastError;
 		std::shared_ptr<FStreamableHandle> Residency;
-		uint64 ActivationOrder = 0;
 		DPROPERTY(Transient, NonTransactional)
 		TObjectPtr<DWorld> InstanceWorld;
 	};

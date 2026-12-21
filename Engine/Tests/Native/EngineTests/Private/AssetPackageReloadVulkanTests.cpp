@@ -162,7 +162,6 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	TStrongObjectPtr<DWorld> WorldRoot(World);
 	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	ASSERT_NE(World->SpawnActor<ADirectionalLightActor>("Sun"), nullptr);
 	auto* Actor = World->SpawnActor<AVolumetricCloudActor>("Cloud");

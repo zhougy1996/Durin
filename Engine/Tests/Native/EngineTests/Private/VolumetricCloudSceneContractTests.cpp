@@ -405,7 +405,6 @@ TEST_F(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesComplet
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "CloudContractWorld");
 	EXPECT_TRUE(World->InitWorld({.Renderer = &Factory}));
 	auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* Actor = World->SpawnActor<Durin::AVolumetricCloudActor>("Cloud");
 	auto* Component = Actor->GetVolumetricCloudComponent();

@@ -1496,7 +1496,7 @@ TEST(FActorMutationTests, RenameUsesEntryPermissionWhenTransactionStartedChanges
 	EXPECT_FALSE(Editor->RenameActor(*Level, F.Actor, "ReadOnly", Context));
 }
 
-TEST(FActorMutationTests, SpawnRejectsSuspendedTargetLevelAfterConfiguration)
+TEST(FActorMutationTests, SpawnRejectsClosedTargetWorldAfterConfiguration)
 {
 	FComponentFixture F;
 	TStrongObjectPtr<DLevel> Original(F.World->GetCurrentLevel());
@@ -1513,7 +1513,7 @@ TEST(FActorMutationTests, SpawnRejectsSuspendedTargetLevelAfterConfiguration)
 	auto* Spawned = F.Editor.GetActorEditor()->SpawnActor(*Original, AActor::StaticClass(), "Unpublished", {}, {false},
 		[&](AActor& Actor) {
 			Prepared = &Actor;
-			ASSERT_TRUE(F.World->DeactivatePersistentLevel());
+			F.World->CleanupWorld();
 		}, ESpawnActorNameMode::Requested, {}, &Reason);
 	ASSERT_NE(Prepared, nullptr);
 	EXPECT_FALSE(IsValid(Prepared));

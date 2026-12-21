@@ -140,13 +140,11 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 
 	Durin::FRendererModule Renderer;
 	EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_TRUE(LoadedComponent->IsRegistered());
 
 
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	Durin::FlushRenderingCommands();
 	World->CleanupWorld();
+	Durin::FlushRenderingCommands();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EngineEnv.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(
@@ -257,12 +255,10 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 
 	Durin::FRendererModule Renderer;
 	EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_TRUE(LoadedActor->GetStaticMeshComponent()->IsRegistered());
 
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
-	Durin::FlushRenderingCommands();
 	World->CleanupWorld();
+	Durin::FlushRenderingCommands();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EngineEnv.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LevelPath));

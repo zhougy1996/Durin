@@ -1,5 +1,6 @@
 #include "Actors/GameMode.h"
 #include "Actors/Pawn.h"
+#include "Actors/PlayerController.h"
 #include "Actors/PlayerStart.h"
 #include "Asset/Asset.h"
 #include "Asset/Cook.h"
@@ -207,10 +208,10 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	ASSERT_TRUE(Copy) << ToString(Copy.error());
 	TStrongObjectPtr<DWorld> Host(*Copy);
 	ASSERT_TRUE(Host->InitWorld({.Type = EWorldType::Game}));
-	ASSERT_TRUE(Host->ActivatePersistentLevel());
-	const auto Started = Host->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
+	const auto Started = Host->TryStartPlay(AGameMode::StaticClass());
 	ASSERT_TRUE(Started) << Started.error();
-	ASSERT_TRUE(Host->GetDefaultPawn());
+	ASSERT_TRUE(Host->GetLocalPlayerController());
+	ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn());
 	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
 	auto* Cell = Cast<DWorldPartitionCell>(Host->GetStreamingLevels().front().Get());
 	ASSERT_TRUE(Cell);
@@ -237,11 +238,12 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	EXPECT_EQ(Cell->BoundsMin.x, 5.);
 	EXPECT_EQ(Cell->BoundsMax.x, 95.);
 	auto Visit = [&](double X, bool Visible) {
-		ASSERT_TRUE(Host->GetDefaultPawn()->SetActorLocation({X,0,0}));
+		ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn()->SetActorLocation({X,0,0}));
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		do {
 			ProcessAsyncLoading();
 			Host->Tick({.DeltaSeconds = 1.f / 60});
+			Host->UpdateLevelStreaming();
 			if (Cell->GetCurrentState() == DLevelStreaming::ECurrentState::FailedToLoad) FAIL() << Cell->GetLastError();
 			if (Visible ? Cell->IsLevelVisible() : !Cell->IsLevelLoaded()) return;
 		} while (std::chrono::steady_clock::now() < Deadline);
@@ -271,5 +273,8 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	EXPECT_FALSE(OldEast.IsValid());
 	ASSERT_NO_FATAL_FAILURE(Visit(95, true));
 	ASSERT_NO_FATAL_FAILURE(CheckLinks());
+	Host->BeginTearingDown();
+	Host->FlushLevelStreamingForShutdown();
+	Host->EndPlay();
 	Host->CleanupWorld();
 }

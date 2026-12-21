@@ -92,14 +92,14 @@ namespace Durin
 				auto& Delegate = Event.bBegin ? Component->OnComponentBeginOverlap : Component->OnComponentEndOverlap;
 				Delegate.Broadcast(*Component, Other);
 			};
-			if (!CanDispatchSubsystems()) break;
+			if (!IsLive()) break;
 			Notify(Event.First, Event.Second);
-			if (!CanDispatchSubsystems()) break;
+			if (!IsLive()) break;
 			Notify(Event.Second, Event.First);
 			if (Event.FirstActor.IsNull()) continue;
 
 			auto Deliver = [&](TObjectKey<AActor> Self, TObjectKey<AActor> Other, auto Callback) {
-				if (!CanDispatchSubsystems()) return;
+				if (!IsLive()) return;
 				auto* Actor = Self.ResolveObjectPtr();
 				if (!Actor || Actor->IsBeingDestroyed() || !Actor->HasBegunPlay() || Actor->IsEndingPlay()) return;
 				const auto* Level = Cast<DLevel>(Actor->GetOuter());

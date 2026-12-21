@@ -494,12 +494,11 @@ TEST_F(FAssetDeleteModelTests, OpenLevelBlocksPreparationAndCommitUntilClosed)
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(SavePackage(Level->GetPackage()));
 	const std::filesystem::path File = FindPackageExact(Path)->PhysicalPath;
-	ASSERT_TRUE(World->InitWorld());
 	{
 		FAssetDeleteModel Model(std::span<DObject* const>{});
 		auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Model);
 		ASSERT_TRUE(Packages.PreparePackages({Path}));
-		ASSERT_TRUE(World->ActivatePersistentLevel());
+		ASSERT_TRUE(World->InitWorld());
 		const auto Error = Packages.DeletePackages();
 		ASSERT_TRUE(Error);
 		EXPECT_TRUE(Error->Is(AssetWriteErrors::InUse));
@@ -512,7 +511,6 @@ TEST_F(FAssetDeleteModelTests, OpenLevelBlocksPreparationAndCommitUntilClosed)
 	FAssetDeleteModel Retry(std::span<DObject* const>{});
 	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Retry);
 	EXPECT_FALSE(Packages.PreparePackages({Path}));
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	World->CleanupWorld();
 	ASSERT_TRUE(Packages.PreparePackages({Path}));
 	ASSERT_FALSE(Packages.DeletePackages());

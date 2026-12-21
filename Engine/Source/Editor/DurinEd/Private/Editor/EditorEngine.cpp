@@ -1,5 +1,6 @@
 #include "FileHelpers.h"
 #include "TickableEditorObject.h"
+#include "Templates/GuardValue.h"
 #include "Asset/Load.h"
 #include "Asset/PackageCollection.h"
 #include "Asset/PackageSerialization.h"
@@ -32,6 +33,7 @@
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Actors/CameraActor.h"
+#include "Actors/PlayerController.h"
 #include "Components/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Console/ConsoleCommand.h"
@@ -66,12 +68,6 @@ namespace Durin
 			{
 				if (World) { World->CleanupWorld(); MarkObjectHierarchyAsGarbage(World); }
 			}
-		};
-		struct FScopedEditorMapOperation
-		{
-			bool& Active;
-			explicit FScopedEditorMapOperation(bool& InActive) : Active(InActive) { Active = true; }
-			~FScopedEditorMapOperation() { Active = false; }
 		};
 
 		auto CollectMapPackagesForLoad(const DPackage* CurrentLevelPackage) -> std::vector<TWeakObjectPtr<DPackage>>
@@ -133,8 +129,8 @@ namespace Durin
 	}
 	auto DEditorEngine::CanReplayTransactions() const -> bool
 	{
-		return !IsPlaying() && !bPlayHistoryCleanupPending && (!EditorWorld || (!EditorWorld->IsShutdownRequested()
-			&& EditorWorld->GetPlayState() == EWorldPlayState::Stopped));
+		return !bLoadingEditorMap && !IsPlaying() && !bPlayHistoryCleanupPending
+			&& (!EditorWorld || (!EditorWorld->IsShutdownRequested() && EditorWorld->GetPlayState() == EWorldPlayState::Stopped));
 	}
 
 	auto DEditorEngine::CanTransact() const -> bool
@@ -234,13 +230,13 @@ namespace Durin
 		if (!StartupError.empty()) return EHostStartupState::Failed;
 		if (InitialLevelPath.IsValid())
 		{
-			if (!GetWorld() || !GetWorld()->IsPersistentLevelActive() || GetWorld()->GetObjectPath() != InitialLevelPath.ToString())
+			if (!GetWorld() || GetWorld()->GetObjectPath() != InitialLevelPath.ToString())
 			{
 				OutError = "The initial level did not become active or was closed before presentation.";
 				return EHostStartupState::Failed;
 			}
 		}
-		if (GetWorld() && GetWorld()->IsPersistentLevelActive())
+		if (GetWorld())
 		{
 			if (!MainSceneViewport) return EHostStartupState::Pending;
 			const auto Window = StartupWindow.lock();
@@ -291,12 +287,7 @@ namespace Durin
 	{
 		auto* Previous = EditorWorld.Get();
 		BroadcastMapChange(Previous, EMapChangeType::TearDownWorld);
-		if (Previous)
-		{
-			Previous->BeginTearingDown();
-			Previous->EndPlay(EEndPlayReason::LevelTransition);
-			Previous->CleanupWorld();
-		}
+		if (Previous) ShutdownWorld(*Previous, EEndPlayReason::LevelTransition);
 		SetWorld(nullptr);
 		EditorWorld = nullptr;
 		EditedSublevelWorlds.clear();
@@ -329,10 +320,10 @@ namespace Durin
 		CheckGameThread();
 		Error.clear();
 		auto* World = GetEditorWorld();
-		if (!World || !World->IsPersistentLevelActive() || !GetCapabilities().bEditWorld || IsPlaying()
+		if (!World || !GetCapabilities().bEditWorld || IsPlaying()
 			|| bLoadingEditorMap || (Trans && (!Trans->CanTransact() || Trans->IsActive())))
 		{ Error = "Finish the current edit before selecting a level."; return false; }
-		FScopedEditorMapOperation Operation(bLoadingEditorMap);
+		TGuardValue Operation(bLoadingEditorMap, true);
 		auto* Level = World->GetPersistentLevel();
 		if (Placement)
 		{
@@ -415,7 +406,7 @@ namespace Durin
 		Error.clear();
 		if (bShutdownRequested || IsPlaying() || bLoadingEditorMap)
 		{ Error = "Map loading requires an idle editor outside Play in Editor."; return false; }
-		FScopedEditorMapOperation Operation(bLoadingEditorMap);
+		TGuardValue Operation(bLoadingEditorMap, true);
 		// Startup passes the World path already resolved and checked against the project mount.
 		FSoftObjectPath Resolved = Path;
 		if (!bStartupMap)
@@ -471,8 +462,7 @@ namespace Durin
 		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Resolved, nullptr, &LoadError));
 		if (!World || !World->GetPersistentLevel()) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
 		FUnpublishedEditorWorld Unpublished{World.Get()};
-		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule})
-			|| !World->ActivatePersistentLevel())
+		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule}))
 		{ Error = "Map world initialization failed."; return false; }
 		PublishWorld(World.Get(), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
@@ -484,7 +474,7 @@ namespace Durin
 	{
 		CheckGameThread();
 		if (bShutdownRequested || IsPlaying() || bLoadingEditorMap || !RendererModule) return nullptr;
-		FScopedEditorMapOperation Operation(bLoadingEditorMap);
+		TGuardValue Operation(bLoadingEditorMap, true);
 		if (EditorWorld)
 		{
 			if (Trans && !Trans->CanTransact()) return nullptr;
@@ -501,8 +491,7 @@ namespace Durin
 		}
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(this, {}));
 		FUnpublishedEditorWorld Unpublished{World.Get()};
-		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule})
-			|| !World->ActivatePersistentLevel()) return nullptr;
+		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule})) return nullptr;
 		PublishWorld(World.Get(), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
 		BroadcastMapChange(World.Get(), EMapChangeType::NewMap);
@@ -515,7 +504,7 @@ namespace Durin
 		Error.clear();
 		if (bShutdownRequested || IsPlaying() || bLoadingEditorMap)
 		{ Error = "Closing the level requires an idle editor outside Play in Editor."; return false; }
-		if (!EditorWorld || !EditorWorld->IsPersistentLevelActive()) return true;
+		if (!EditorWorld) return true;
 		auto* Package = Cast<DPackage>(EditorWorld->GetOuter());
 		auto DepartingMaps = GetEditedSublevelPackages();
 		if (Package && Package->IsAssetPackage()) DepartingMaps.emplace_back(Package);
@@ -524,7 +513,7 @@ namespace Durin
 			if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
 			{ Error = Admission.error().ToString(); return false; }
 		}
-		const FScopedEditorMapOperation Operation(bLoadingEditorMap);
+		const TGuardValue Operation(bLoadingEditorMap, true);
 		if (Trans && !Trans->CanTransact())
 		{ Error = "Closing the map requires available transaction history."; return false; }
 		if (!PrepareEditorWorldTeardown(Error)) return false;
@@ -561,7 +550,7 @@ namespace Durin
 		CheckGameThread();
 		Error.clear();
 		auto* World = EditorWorld.Get();
-		if (!World || !World->IsPersistentLevelActive() || bShutdownRequested || IsPlaying() || bLoadingEditorMap || World->IsShutdownRequested()
+		if (!World || bShutdownRequested || IsPlaying() || bLoadingEditorMap || World->IsShutdownRequested()
 			|| (Trans && (!Trans->CanTransact() || Trans->IsActive())))
 		{ Error = "Save As requires an idle current level."; return false; }
 		const auto Destination = InspectAssetDestination(Path.GetView());
@@ -570,7 +559,7 @@ namespace Durin
 			|| FilesystemError)
 		{ Error = "The destination level package is invalid or occupied."; return false; }
 
-		const FScopedEditorMapOperation Operation(bLoadingEditorMap);
+		const TGuardValue Operation(bLoadingEditorMap, true);
 		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 		if (!Package) { Error = "The destination level package could not be created."; return false; }
 		const auto Copy = DuplicateObject(World, Package.Get(), FName(Path.GetPackageName()));
@@ -593,12 +582,11 @@ namespace Durin
 		}
 
 		FUnpublishedEditorWorld Unpublished{Saved.Get()};
-		if (!Saved->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule})
-			|| !Saved->ActivatePersistentLevel())
+		if (!Saved->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule}))
 		{ Error = "The saved map could not be activated."; return false; }
 		if (!PrepareEditorWorldTeardown(Error)) return false;
 		BroadcastMapChange(World, EMapChangeType::TearDownWorld);
-		if (bShutdownRequested || IsPlaying() || World->IsShutdownRequested() || !World->IsPersistentLevelActive()
+		if (bShutdownRequested || IsPlaying() || World->IsShutdownRequested()
 			|| (Trans && (!Trans->CanTransact() || Trans->IsActive())))
 		{ Error = "The map was saved but could not be activated."; return false; }
 		if (Trans) Trans->Reset("Save map as");
@@ -658,7 +646,7 @@ namespace Durin
 		if (auto* World = GetWorld())
 		{
 			bAWorldTicked = true;
-			if (World->GetWorldType() == EWorldType::Game || World->GetWorldType() == EWorldType::PIE)
+			if (World->IsGameWorld())
 				TickType = LEVELTICK_All;
 		}
 		DEngine::Tick(DeltaSeconds, bIdleMode);
@@ -723,7 +711,7 @@ namespace Durin
 	{
 		TeardownPlaySession();
 		if (Trans) Trans->Cancel();
-		if (EditorWorld) EditorWorld->CleanupWorld();
+		if (EditorWorld) ShutdownWorld(*EditorWorld, EEndPlayReason::Quit);
 		EditedSublevelWorlds.clear();
 		StartupWindow.reset();
 		InitialLevelPath = {};
@@ -799,7 +787,8 @@ namespace Durin
 			return false;
 		}
 		auto* Root = EditorWorld ? EditorWorld->GetPersistentLevel() : nullptr;
-		if (!Root || !EditorWorld->IsOperationIdle() || !EditorWorld->IsPersistentLevelActive() || !SourceLevel
+		if (!Root || EditorWorld->IsShutdownRequested()
+			|| EditorWorld->GetPlayState() != EWorldPlayState::Stopped || !SourceLevel
 			|| (SourceLevel != Root && SourceLevel != EditorWorld->GetCurrentLevel()))
 		{
 			if (OutError) *OutError = "The current editor level is not available for Play.";
@@ -851,17 +840,6 @@ namespace Durin
 				Editor.ReleaseRetiredPlaySessions();
 			}
 		} InitializationCleanup{*this, NewPlayWorld};
-		if (!NewPlayWorld->InitWorld({.Type = EWorldType::PIE, .Host = this, .Renderer = RendererModule}))
-		{
-			if (OutError) *OutError = "Play World or scene initialization failed.";
-			return false;
-		}
-		DLevel* PlayLevel = NewPlayWorld->GetPersistentLevel();
-		if (!PlayLevel)
-		{
-			if (OutError) *OutError = "The Play World has no PersistentLevel.";
-			return false;
-		}
 		const auto Mode = ResolveWorldGameMode(*NewPlayWorld, Request.GameMode);
 		if (!Mode)
 		{
@@ -871,9 +849,9 @@ namespace Durin
 
 		try
 		{
-			if (!NewPlayWorld->ActivatePersistentLevel())
+			if (!NewPlayWorld->InitWorld({.Type = EWorldType::PIE, .Host = this, .Renderer = RendererModule}))
 			{
-				if (OutError) *OutError = "Could not activate the duplicated Play level.";
+				if (OutError) *OutError = "Play World or scene initialization failed.";
 				return false;
 			}
 			const auto Prepared = NewPlayWorld->PrepareStartupLevels();
@@ -898,14 +876,14 @@ namespace Durin
 		AActor* ViewTargetOverride = nullptr;
 		if (Request.StartLocation == EPlayStartLocation::EditorCamera)
 		{
-			ACameraActor* Camera = PlayLevel->SpawnActor<ACameraActor>("PIE_EditorCamera");
+			ACameraActor* Camera = NewPlayWorld->SpawnActor<ACameraActor>("PIE_EditorCamera");
 			if (!Camera || !Camera->GetCameraComponent())
 			{
 				if (OutError) *OutError = "Could not create the Play From Camera viewpoint.";
 				return false;
 			}
 			Camera->GetCameraComponent()->SetLookAt(Request.CameraLocation, Request.CameraTarget);
-			PlayLevel->SetPrimaryCameraActor(Camera);
+			NewPlayWorld->GetPersistentLevel()->SetPrimaryCameraActor(Camera);
 			ViewTargetOverride = Camera;
 		}
 
@@ -944,13 +922,15 @@ namespace Durin
 		}
 		Trans->SetUndoBarrier();
 		bPlayUndoBarrier = true;
-		const auto Started = NewPlayWorld->BeginPlay({
-			.GameModeClass = Mode.GameModeClass,
-			.ViewTargetOverride = ViewTargetOverride});
+		const auto Started = NewPlayWorld->TryStartPlay(Mode.GameModeClass);
 		if (!Started)
 		{
-			if (OutError) *OutError = "PIE BeginPlay failed: " + Started.error();
+			if (OutError) *OutError = "PIE startup failed: " + Started.error();
 			return false;
+		}
+		if (ViewTargetOverride && NewPlayWorld->ContainsActor(ViewTargetOverride))
+		{
+			if (auto* Player = NewPlayWorld->GetLocalPlayerController()) Player->SetViewTarget(ViewTargetOverride);
 		}
 		InitializationCleanup.World = nullptr;
 		PlayState = EPlayState::Playing;
@@ -971,11 +951,7 @@ namespace Durin
 		ReleasePlayMouseCapture();
 		ClearGameInputWindow();
 		DWorld* WorldToDestroy = PlayWorld.Get();
-		if (WorldToDestroy)
-		{
-			WorldToDestroy->EndPlay(EEndPlayReason::EndPlayInEditor);
-			WorldToDestroy->CleanupWorld();
-		}
+		if (WorldToDestroy) ShutdownWorld(*WorldToDestroy, EEndPlayReason::EndPlayInEditor);
 		if (PlayDestination == EPlayDestination::NewWindow)
 		{
 			SetMainSceneViewport(PreviousSceneViewport);

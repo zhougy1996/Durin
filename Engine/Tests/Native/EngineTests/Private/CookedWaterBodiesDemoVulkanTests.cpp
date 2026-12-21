@@ -68,7 +68,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 	auto* Scene = static_cast<FScene*>(World->GetRenderScene());
 	auto* Level = World->GetPersistentLevel();
-	ASSERT_TRUE(Level && World->ActivatePersistentLevel());
+	ASSERT_TRUE(Level);
 	auto* Ocean = Cast<AOceanActor>(Level->FindActorByName("Ocean"));
 	auto* Lake = Cast<ALakeActor>(Level->FindActorByName("Lake"));
 	auto* River = Cast<ARiverActor>(Level->FindActorByName("River"));

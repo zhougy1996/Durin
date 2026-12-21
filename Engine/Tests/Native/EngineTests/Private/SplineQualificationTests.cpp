@@ -81,8 +81,7 @@ TEST(FSplineMeshActorQualificationTests, FrozenThirtyTwoSegmentEditsMeetCpuAndSt
 {
 	auto* World = NewObject<DWorld>();
 	EXPECT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Mesh = DStaticMesh::CreateDebugTriangle();

@@ -633,8 +633,7 @@ TEST(FSplineMeshComponentTests, SourcePublicationRecoversUnavailableState)
 {
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<AActor>("SplineSourceRecoveryActor");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(
 		DSplineMeshComponent::StaticClass(), "SplineMesh"));
@@ -918,8 +917,7 @@ TEST(FSplineMeshCollisionTests, RegisteredMutationReplacesBodiesWithoutStaleHand
 {
 	auto* World = NewObject<DWorld>();
 	EXPECT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<AActor>("SplineMeshCollisionActor");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(
 		DSplineMeshComponent::StaticClass(), "SplineMesh"));
@@ -1151,8 +1149,7 @@ TEST(FSplineMeshActorTests, ClosedLoopReorderRebuildsIndexedSegments)
 {
 	auto* World = NewObject<DWorld>();
 	EXPECT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
 	Actor->SetPathMesh(DStaticMesh::CreateDebugTriangle());
@@ -1275,7 +1272,7 @@ TEST(FSplineMeshCollisionTests, SphereAndCapsuleUseSliceScaleAndCylinderLengthIn
 TEST(FSplineMeshCollisionTests, CombinedCollisionRoutesWorldQueriesAndRefreshesSourceSettings)
 {
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass(), "Spline"));
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level); Component->SetStaticMesh(Mesh);
@@ -1336,7 +1333,7 @@ TEST(FSplineMeshCollisionTests, CapsulePreservesSourceScaleConventionAndCanColla
 TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeometry)
 {
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level);
 	auto* Source = NewObject<DBodySetup>(Mesh, "Source"); ASSERT_TRUE(Mesh->SetBodySetup(Source));
 	Source->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -1469,7 +1466,7 @@ TEST(FSplineMeshCollisionTests, WorldQueriesDefaultToSimpleAndDebugCapturesPubli
 {
 	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
-	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* Level = World->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass(), "Spline"));
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level); Component->SetStaticMesh(Mesh);

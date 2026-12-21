@@ -108,8 +108,8 @@ namespace Durin
 		RequireTimerThread();
 		auto& S = *State;
 		if (!Callback || !std::isfinite(Delay) || Delay < 0.0 || !std::isfinite(Interval) || Interval < 0.0
-			|| !std::isfinite(S.Time + Delay) || !S.World.CanDispatchSubsystems()
-			|| (S.World.PlayState != EWorldPlayState::BeginningPlay && S.World.PlayState != EWorldPlayState::Playing)
+			|| !std::isfinite(S.Time + Delay) || !S.World.IsLive()
+			|| !S.World.HasEnteredBeginPlay()
 			|| (Owner && !IsTimerOwnerEligible(Owner, S.World))) return {};
 		auto Timer = std::make_shared<FState::FTimer>();
 		uint32 Slot;
@@ -232,7 +232,7 @@ namespace Durin
 		}
 		std::sort(S.Ready.begin(), S.Ready.end(), [](const auto& A, const auto& B) { return FState::Later(B, A); });
 		// Keep unexecuted entries queued even if an exception unwinds this frame.
-		while (!S.Ready.empty() && S.World.CanContinueTicking(S.World.GetPersistentLevel()))
+		while (!S.Ready.empty() && S.World.IsLive())
 		{
 			auto Entry = std::move(S.Ready.front()); S.Ready.pop_front();
 			if (!Entry.IsCurrent()) continue;

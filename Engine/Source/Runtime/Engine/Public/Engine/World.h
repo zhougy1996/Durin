@@ -22,7 +22,6 @@ namespace Durin
 {
 	class AActor;
 	class DWorldPartition;
-	class APawn;
 	class AGameMode;
 	class APlayerController;
 	class DPrimitiveComponent;
@@ -39,6 +38,8 @@ namespace Durin
 		DLevel* OverrideLevel = nullptr;
 		AActor* Owner = nullptr;
 		ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested;
+		// Applied to the native root before construction scripts and BeginPlay.
+		std::optional<FTransform> Transform;
 	};
 
 	// Distinguishes editor, play-session, and standalone game world behavior.
@@ -62,16 +63,10 @@ namespace Durin
 	enum class EWorldPlayState : uint8
 	{
 		Stopped,
-		BeginningPlay,
-		Playing,
-		EndingPlay
-	};
-
-	// Requests either lifecycle-only play or one native local-player gameplay session.
-	struct FWorldPlayRequest
-	{
-		DClass* GameModeClass = nullptr;
-		AActor* ViewTargetOverride = nullptr;
+		Starting, // Creating gameplay roles before the subsystem BeginPlay batch.
+		WaitingForBeginPlay,
+		DispatchingBeginPlay,
+		Playing
 	};
 
 	// Makes per-tick timing and the optional Engine-owned raw input source explicit.
@@ -79,35 +74,6 @@ namespace Durin
 	{
 		float DeltaSeconds = 0.0f;
 		const FGameInputState* GameInput = nullptr;
-	};
-
-	enum class EPlayerRestartError : uint8
-	{
-		None,
-		NoGameplaySession,
-		ControllerUnavailable,
-		GameModeUnavailable,
-		InvalidPawnClass,
-		MissingPlayerStart,
-		PawnSpawnFailed,
-		PawnPlacementFailed,
-		PossessionFailed,
-		ViewTargetRejected,
-		RestartAborted
-	};
-
-	struct FPlayerRestartRequest
-	{
-		AActor* ViewTargetOverride = nullptr;
-	};
-
-	struct FPlayerRestartResult
-	{
-		EPlayerRestartError Error = EPlayerRestartError::None;
-		std::string Message;
-		APawn* Pawn = nullptr;
-
-		explicit operator bool() const { return Error == EPlayerRestartError::None; }
 	};
 
 	// Owns the active level and drives actor lifetime, play state, ticking, and physics policy.
@@ -126,8 +92,10 @@ namespace Durin
 		ENGINE_API auto CreateWorldPartition() -> DWorldPartition*;
 		auto GetWorldPartition() const -> DWorldPartition* { return WorldPartition.Get(); }
 		auto GetPersistentLevel() const -> DLevel* { return PersistentLevel.Get(); }
-		// Shared by all placements per ordinary update. Startup and mandatory teardown drain synchronously.
-		uint32 MaxLevelStreamingWorkPerUpdate = 256;
+		// Milliseconds shared by ordinary streaming updates across all placements in this World.
+		double LevelStreamingActorsUpdateTimeLimit = 5.0;
+		double LevelStreamingUnregisterComponentsTimeLimit = 1.0;
+		// The engine advances Game and PIE streaming after Tick. Standalone hosts call this explicitly.
 		ENGINE_API auto UpdateLevelStreaming() -> void;
 		// Returns false while Game travel is pending. PIE resolves synchronously.
 		ENGINE_API auto PrepareStartupLevels() -> std::expected<bool, std::string>;
@@ -137,20 +105,20 @@ namespace Durin
 		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto InitializePersistentLevel() -> DLevel*;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
-		// Bind the host, role and initial scene before services run. Level activation stays explicit.
+		// Initialize services and attach the persistent level for the lifetime of this World.
 		ENGINE_API auto InitWorld(const FWorldInitializationValues& Values = {}) -> bool;
 		// Closes admission. The owner still chooses when to end play and release resources.
 		ENGINE_API auto BeginTearingDown() -> void;
-		// Idempotent. During a World operation cleanup waits for its outer boundary.
+		ENGINE_API auto FlushLevelStreamingForShutdown() -> void;
+		// Release resources after the owner has ended play.
 		ENGINE_API auto CleanupWorld() -> void;
-		auto AreSubsystemsInitialized() const -> bool { return Subsystems.IsInitialized(); }
+		// Dependencies can be found during population, before the World is ready to tick or attach levels.
+		auto AreSubsystemsInitialized() const -> bool { return Subsystems.IsInitialized() && !Subsystems.IsPopulating(); }
 		template<typename T> requires std::is_base_of_v<DWorldSubsystem, T>
 		auto GetSubsystem() const -> T* { return static_cast<T*>(Subsystems.Find(T::StaticClass())); }
 		auto GetSubsystem(DClass* Type) const -> DWorldSubsystem* { return static_cast<DWorldSubsystem*>(Subsystems.Find(Type)); }
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API auto BeginDestroy() -> void override;
-		auto IsOperationIdle() const -> bool { return Operation == EOperation::Idle; }
-		ENGINE_API auto IsReadyForFinishDestroy() -> bool override;
 		ENGINE_API auto SpawnActor(DClass* ActorClass, FName InName = FName(), ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested) -> AActor*;
 
 		template<typename T>
@@ -170,18 +138,16 @@ namespace Durin
 		ENGINE_API auto ContainsActor(const AActor* Actor) const -> bool;
 		ENGINE_API auto FindActorByName(FName Name) const -> AActor*;
 		ENGINE_API auto GetActors() const -> std::vector<TObjectPtr<AActor>>;
-		// Stopped hosts attach or suspend their own persistent level without replacing it.
-		ENGINE_API auto ActivatePersistentLevel() -> bool;
-		ENGINE_API auto DeactivatePersistentLevel() -> bool;
-		// Reports rejection, callback failure or interruption after lifecycle requests settle.
-		ENGINE_API auto BeginPlay(const FWorldPlayRequest& Request = {}) -> std::expected<void, std::string>;
+		// A null class starts the lifecycle without a game mode or player.
+		// Success starts the World lifecycle. The mode may defer Actor BeginPlay.
+		// After an admitted startup fails the host must retire this World.
+		ENGINE_API auto TryStartPlay(DClass* GameModeClass = nullptr) -> std::expected<void, std::string>;
 		ENGINE_API auto Tick(const FWorldTickContext& Context) -> void;
-		// During an operation, requests a stop; entered callbacks and the Tick frame finish first.
+		// Synchronous. Call from the owner once gameplay callbacks have returned.
 		ENGINE_API auto EndPlay(EEndPlayReason Reason = EEndPlayReason::Quit) -> void;
-		ENGINE_API auto RestartPlayer(const FPlayerRestartRequest& Request = {}) -> FPlayerRestartResult;
-		auto HasBegunPlay() const -> bool { return !bBeginningSubsystemPlay && (PlayState == EWorldPlayState::BeginningPlay || PlayState == EWorldPlayState::Playing); }
-		auto IsEndingPlay() const -> bool { return PlayState == EWorldPlayState::EndingPlay; }
-		// Includes subsystem BeginPlay, before HasBegunPlay becomes true for Actors.
+		// During the initial Actor pass, nested spawns and overlaps already participate in play.
+		auto IsActorPlayActive() const -> bool { return PlayState == EWorldPlayState::DispatchingBeginPlay || HasBegunPlay(); }
+		auto HasBegunPlay() const -> bool { return PlayState == EWorldPlayState::Playing; }
 		auto GetPlayState() const -> EWorldPlayState { return PlayState; }
 		auto IsShutdownRequested() const -> bool { return Teardown != ETeardown::Live; }
 		auto IsPaused() const -> bool { return bPaused; }
@@ -195,17 +161,18 @@ namespace Durin
 		auto IsPhysicsSimulationEnabled() const -> bool { return bPhysicsSimulationEnabled; }
 		auto SetPhysicsSimulationEnabled(bool bEnabled) -> void { bPhysicsSimulationEnabled = bEnabled; }
 		auto GetWorldType() const -> EWorldType { return WorldType; }
+		auto IsGameWorld() const -> bool { return WorldType == EWorldType::Game || WorldType == EWorldType::PIE; }
 		auto GetRenderScene() const -> FSceneInterface* { return RenderScene.get(); }
 		// Game thread. Publish before queuing scene readers. This does not wait for rendering.
 		ENGINE_API auto SendAllEndOfFrameUpdates() -> void;
-		// A world is valid without an active level. Editor and runtime callers must handle nullptr.
-		auto IsPersistentLevelActive() const -> bool { return !Levels.empty() && Levels.front().Get() == PersistentLevel.Get(); }
-		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : (IsPersistentLevelActive() ? GetPersistentLevel() : nullptr); }
+		// Uninitialized assets and cleaned Worlds have no current level.
+		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : (Levels.empty() ? nullptr : Levels.front().Get()); }
+		// Mount an authored placement before selecting its level in an editor World.
+		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
 		// Select an attached level in an editor world. Returns true when the selection changes.
 		ENGINE_API auto SetCurrentLevel(DLevel* Level) -> bool;
 		ENGINE_API auto GetGameMode() const -> AGameMode*;
 		ENGINE_API auto GetLocalPlayerController() const -> APlayerController*;
-		ENGINE_API auto GetDefaultPawn() const -> APawn*;
 		auto GetPhysicsScene() -> FPhysicsScene& { return PhysicsScene; }
 		auto GetPhysicsScene() const -> const FPhysicsScene& { return PhysicsScene; }
 		ENGINE_API auto IsCollisionDebugDrawEnabled() const -> bool;
@@ -238,36 +205,27 @@ namespace Durin
 		friend class DEngine;
 		friend class DLevelStreaming;
 		friend class DWorldPartition;
-		friend class DEditorEngine;
-		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
-		auto AddStreamingLevelToWorld(DLevelStreaming& Entry, uint32& Remaining) -> bool;
-		auto FinishPendingLevelRemovals() -> void;
 		auto RetireStreamingLevels() -> void;
-		uint64 StreamingActivationOrder = 0;
+		// Registration and streaming callbacks can update other Worlds, but cannot reenter this one.
+		bool bUpdatingLevels = false;
 		DPROPERTY()
 		std::vector<TObjectPtr<DLevelStreaming>> StreamingLevels;
 
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DLevel>> Levels;
-		auto AddToWorld(DLevel* Level, uint32& Remaining, DLevelStreaming* Placement = nullptr, DLevel* Before = nullptr) -> bool;
-		auto RemoveFromWorld(DLevel* Level, uint32& Remaining) -> bool;
-		ENGINE_API auto AddLevelMembership(DLevel* Level, DLevel* Before = nullptr) -> void;
+		double AddToWorldTime = 0;
+		double RemoveFromWorldTime = 0;
+		auto AddToWorld(DLevel* Level, bool bConsiderTimeLimit = false) -> void;
+		auto RemoveFromWorld(DLevel* Level, bool bAllowIncrementalRemoval = false) -> void;
+		auto FinishLevelRemoval(DLevel* Level) -> void;
+		ENGINE_API auto AddLevelMembership(DLevel* Level) -> void;
 		ENGINE_API auto RemoveLevelMembership(DLevel* Level) -> void;
 		friend struct FWorldLevelTestAccess;
 		auto ResolveSpawnLevel(const FActorSpawnParameters& Parameters) const -> DLevel*;
-		ENGINE_API auto SpawnActorInternal(DClass* ActorClass, const FActorSpawnParameters& Parameters, bool bDispatchBeginPlay) -> AActor*;
+		friend class AGameMode;
 		TWeakObjectPtr<DEngine> HostEngine;
-		struct FNativeGameplaySession
-		{
-			TObjectPtr<AGameMode> GameMode;
-			TObjectPtr<APlayerController> LocalPlayerController;
-			TObjectPtr<APawn> DefaultPawn;
-			std::vector<TObjectPtr<AActor>> RuntimeActors;
-		};
-
 		auto OnActorDestroyed(AActor* Actor) -> void;
 		auto ClearPendingGameplayIntent() -> void;
-		auto CanContinueTicking(const DLevel* Level) const -> bool;
 
 		// A world may intentionally have no active level during project transitions.
 		DPROPERTY()
@@ -294,7 +252,9 @@ namespace Durin
 		float TimeScale = 1.0f;
 		bool bSingleStepRequested = false;
 		bool bPhysicsSimulationEnabled = true;
-		std::optional<FNativeGameplaySession> GameplaySession;
+		DPROPERTY(Transient, NonTransactional)
+		TObjectPtr<AGameMode> AuthorityGameMode;
+		TWeakObjectPtr<APlayerController> LocalPlayerController;
 		struct FComponentOverlapNotification
 		{
 			TObjectKey<DPrimitiveComponent> First;
@@ -310,19 +270,20 @@ namespace Durin
 		FPhysicsScene PhysicsScene;
 		FWorldSubsystemCollection Subsystems;
 		FTimerManager Timers;
-		// Structural mutation commits only between complete World operations.
-		enum class EOperation : uint8 { Idle, Initializing, BeginningPlay, Ticking, EndingPlay, ChangingLevel, ShuttingDown, RestartingPlayer, Streaming };
-		class FOperationScope;
-		EOperation Operation = EOperation::Idle;
-		enum class ETeardown : uint8 { Live, Closing, CleanupPending, Cleaned };
+		bool bInTick = false;
+		auto IsIdle() const -> bool { return !bInTick && !bUpdatingLevels; }
+		// Explicit garbage marking can precede BeginDestroy and host teardown.
+		auto IsLive() const -> bool { return !IsShutdownRequested() && !IsPendingKill(); }
+		// Only initialized Worlds have scene levels. No work starts during root registration.
+		auto CanRun() const -> bool { return !Levels.empty() && IsLive() && IsIdle(); }
+		auto HasEnteredBeginPlay() const -> bool { return PlayState != EWorldPlayState::Stopped && PlayState != EWorldPlayState::Starting; }
+		enum class ETeardown : uint8 { Live, Closing, Cleaned };
 		ETeardown Teardown = ETeardown::Live;
-		std::optional<EEndPlayReason> PendingEndPlayReason;
-		bool bBeginningSubsystemPlay = false;
-		auto CanDispatchSubsystems() const -> bool;
-		auto FinishOperation() -> void;
-		auto BeginPlayInternal(const FWorldPlayRequest& Request) -> std::expected<void, std::string>;
-		auto EndPlayInternal(EEndPlayReason Reason) -> void;
-		auto DeactivatePersistentLevelInternal() -> void;
+		auto SetGameMode(DClass* GameModeClass) -> std::expected<void, std::string>;
+		auto SpawnPlayActor() -> std::expected<void, std::string>;
+		auto BeginPlay() -> void;
+		auto NotifyBeginPlay() -> void;
+		auto AttachPersistentLevel() -> bool;
 		friend class FWorldSubsystemCollection;
 		friend class FTimerManager;
 

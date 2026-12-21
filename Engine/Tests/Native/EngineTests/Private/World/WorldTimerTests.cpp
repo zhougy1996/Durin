@@ -32,11 +32,12 @@ namespace
 		auto SetUp() -> void override
 		{
 			World = CreateWorld();
-			World->BeginPlay({});
+			EXPECT_TRUE(World->TryStartPlay());
 			ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 		}
 		auto TearDown() -> void override
 		{
+			World->EndPlay();
 			World->CleanupWorld();
 			Durin::MarkObjectHierarchyAsGarbage(World);
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -237,7 +238,7 @@ TEST_F(FWorldTimerTests, GarbageMarkedTargetsAreSkippedAndForeignWorldHandlesRej
 {
 	auto& Timers = World->GetTimerManager();
 	auto* Other = CreateWorld();
-	Other->BeginPlay({});
+	EXPECT_TRUE(Other->TryStartPlay());
 	ASSERT_EQ(Other->GetPlayState(), Durin::EWorldPlayState::Playing);
 	auto* Actor = World->SpawnActor<Durin::AActor>();
 	int Calls = 0;
@@ -248,37 +249,26 @@ TEST_F(FWorldTimerTests, GarbageMarkedTargetsAreSkippedAndForeignWorldHandlesRej
 	Tick();
 	EXPECT_EQ(Calls, 0);
 	EXPECT_FALSE(Timers.IsTimerActive(Handle));
+	Other->EndPlay();
 	Other->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(Other);
 }
 
-TEST_F(FWorldTimerTests, EndPlayCallbackStopsBatchAndNewPlayInvalidatesOldHandles)
+TEST_F(FWorldTimerTests, TeardownStopsTimerBatchAndOwnerEndPlayInvalidatesHandles)
 {
 	auto& Timers = World->GetTimerManager();
 	int Calls = 0;
-	Timers.SetTimerForNextTick([&] { World->EndPlay(); });
+	Timers.SetTimerForNextTick([&] { World->BeginTearingDown(); });
 	const auto Old = Timers.SetTimerForNextTick([&] { ++Calls; });
 	Tick();
+	EXPECT_TRUE(World->HasBegunPlay());
+	World->EndPlay();
 	EXPECT_FALSE(World->HasBegunPlay());
 	EXPECT_FALSE(Timers.IsTimerActive(Old));
 	EXPECT_EQ(Timers.SetTimerForNextTick([] {}).Generation, 0u);
-	World->BeginPlay({});
-	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	const auto Fresh = Timers.SetTimerForNextTick([&] { ++Calls; });
+	EXPECT_FALSE(World->TryStartPlay());
 	EXPECT_FALSE(Timers.ClearTimer(Old));
 	Tick();
-	EXPECT_EQ(Calls, 1);
-	EXPECT_FALSE(Timers.IsTimerActive(Fresh));
-}
-
-TEST_F(FWorldTimerTests, ShutdownFromCallbackStopsForwardDispatch)
-{
-	auto& Timers = World->GetTimerManager();
-	int Calls = 0;
-	Timers.SetTimerForNextTick([&] { World->CleanupWorld(); });
-	Timers.SetTimerForNextTick([&] { ++Calls; });
-	Tick();
-	EXPECT_FALSE(World->AreSubsystemsInitialized());
 	EXPECT_EQ(Calls, 0);
 }
 
@@ -343,9 +333,9 @@ TEST_F(FWorldTimerTests, PhysicsAndFrameTailObserveTheSameScaledStep)
 	EXPECT_TRUE(bCalled);
 }
 
-TEST_F(FWorldTimerTests, BeginPlayCanRegisterBoundTimersBeforeTheFirstFrame)
+TEST(FWorldTimerStartupTests, BeginPlayCanRegisterBoundTimersBeforeTheFirstFrame)
 {
-	World->EndPlay();
+	auto* World = CreateWorld();
 	auto* Actor = World->SpawnActor<Durin::FTimerTestActor>();
 	int Calls = 0;
 	Actor->OnBegin = [&]
@@ -354,11 +344,15 @@ TEST_F(FWorldTimerTests, BeginPlayCanRegisterBoundTimersBeforeTheFirstFrame)
 			[&](Durin::DObject& Target) { EXPECT_EQ(&Target, Actor); ++Calls; });
 		EXPECT_NE(Handle.Generation, 0u);
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	EXPECT_EQ(Calls, 0);
-	Tick();
+	World->Tick({});
 	EXPECT_EQ(Calls, 1);
+	World->EndPlay();
+	World->CleanupWorld();
+	Durin::MarkObjectHierarchyAsGarbage(World);
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST_F(FWorldTimerTests, EndPlayClosesOwnerAdmissionBeforeReleasingTimerCaptures)

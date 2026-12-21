@@ -282,15 +282,6 @@ namespace Durin
 		// The first World must capture the complete admitted provider set.
 		InitializeEngineSubsystems();
 		if (bShutdownRequested) return std::unexpected("Engine retired during service initialization.");
-		auto* World = NewObject<DWorld>(this, "MainWorld");
-		struct FUnpublishedWorld
-		{
-			DWorld* World;
-			~FUnpublishedWorld() { if (World) { World->CleanupWorld(); MarkObjectHierarchyAsGarbage(World); } }
-		} Unpublished{World};
-		if (!World->InitWorld({.Type = GetInitialWorldType(), .Renderer = RendererModule}) || !SetWorld(World))
-			return std::unexpected("World retired during initialization.");
-		Unpublished.World = nullptr;
 		return {};
 	}
 
@@ -298,7 +289,6 @@ namespace Durin
 	{
 		PreExit();
 		ClearGameInputWindow();
-		if (MainWorld) MainWorld->CleanupWorld();
 		AuxiliarySceneViewports.clear();
 		MainSceneViewport.reset();
 		SetWorld(nullptr);
@@ -349,8 +339,11 @@ namespace Durin
 					Controller->GetInputActions().SetDeviceBlocked(Capture.bKeyboard, Capture.bMouse);
 		}
 		// The destination is already current while its required levels are being prepared.
-		if (MainWorld && (!MapChange || MapChange->Phase == EMapChangePhase::Preflight))
-			MainWorld->Tick({.DeltaSeconds = DeltaSeconds, .GameInput = &GameInputState});
+		if (auto* World = MainWorld.Get(); World && (!MapChange || MapChange->Phase == EMapChangePhase::Preflight))
+		{
+			World->Tick({.DeltaSeconds = DeltaSeconds, .GameInput = &GameInputState});
+			if (World == MainWorld.Get()) World->UpdateLevelStreaming();
+		}
 		GameInputState.FinishGameTick();
 
 	}
@@ -367,10 +360,7 @@ namespace Durin
 
 	auto DEngine::AreHostConsumersIdle() -> bool
 	{
-		if (MapChange && MapChange->bAdvancing) return false;
-		for (const auto& Context : WorldContexts)
-			if (auto* World = Context.World(); World && !World->IsOperationIdle()) return false;
-		return !MainWorld || MainWorld->IsOperationIdle();
+		return !MapChange || !MapChange->bAdvancing;
 	}
 
 	auto DEngine::RequestSubsystemDeinitialization() -> void
@@ -399,8 +389,10 @@ namespace Durin
 		RequestShutdown();
 		MapChange.reset();
 		ShutdownHostConsumers();
+		// During GC the weak context may already be invalid. Cleanup removes the live context.
+		if (MainWorld) ShutdownWorld(*MainWorld, EEndPlayReason::Quit);
 		const auto Contexts = WorldContexts;
-		for (const auto& Context : Contexts) if (auto* World = Context.World()) World->CleanupWorld();
+		for (const auto& Context : Contexts) if (auto* World = Context.World()) ShutdownWorld(*World, EEndPlayReason::Quit);
 		if (AssetManager) AssetManager->Shutdown();
 		EngineSubsystems.Deinitialize();
 		if (MainSceneViewport) MainSceneViewport->ReleaseViewState();
@@ -481,7 +473,7 @@ namespace Durin
 	}
 	auto DEngine::OpenLevel(const FSoftObjectPath& Path) -> bool
 	{
-		return OpenLevel(FMapChangeRequest{.Path = Path, .bStartPlay = GetWorld() && GetWorld()->HasBegunPlay()});
+		return OpenLevel(FMapChangeRequest{.Path = Path, .bStartPlay = GetWorld() && GetWorld()->GetPlayState() != EWorldPlayState::Stopped});
 	}
 	auto DEngine::CancelPendingMapChange() -> void
 	{
@@ -511,14 +503,20 @@ namespace Durin
 			catch (...) { DURIN_ERROR("Map change {} completion notification failed: {}", Progress.Id, FMapChangeHandler::DescribeException()); }
 		}
 	}
+	auto DEngine::ShutdownWorld(DWorld& World, EEndPlayReason Reason) -> void
+	{
+		World.BeginTearingDown();
+		World.FlushLevelStreamingForShutdown();
+		World.EndPlay(Reason);
+		World.CleanupWorld();
+	}
+
 	auto DEngine::ReleaseSceneWorld() -> void
 	{
 		TStrongObjectPtr<DWorld> Previous(MainWorld.Get());
 		if (Previous)
 		{
-			Previous->BeginTearingDown();
-			Previous->EndPlay(EEndPlayReason::LevelTransition);
-			Previous->CleanupWorld();
+			ShutdownWorld(*Previous, EEndPlayReason::LevelTransition);
 			SetWorld(nullptr);
 		}
 	}
@@ -564,7 +562,7 @@ namespace Durin
 	auto DEngine::BindWorld(DWorld& World, EWorldType Type) -> bool
 	{
 		CheckGameThread();
-		if (bShutdownRequested || World.IsShutdownRequested() || World.IsPendingKill()) return false;
+		if (bShutdownRequested || !World.IsLive()) return false;
 		if (auto* OuterHost = Cast<DEngine>(World.GetOuter()); OuterHost && OuterHost != this) return false;
 		if (auto* Owner = World.HostEngine.Get(); Owner && Owner != this) return false;
 		if (GetWorldContextFromWorld(&World)) return World.GetWorldType() == Type;
@@ -618,20 +616,10 @@ namespace Durin
 
 	static auto GetWorldCamera(const DWorld* World) -> DCameraComponent*
 	{
-		if (World && World->IsPersistentLevelActive())
+		if (World)
 		{
-			if (APlayerController* Controller = World->GetLocalPlayerController(); Controller
-																					   && World->ContainsActor(Controller))
-			{
-				AActor* Target = Controller->GetViewTarget();
-				if (Target
-					&& !Target->IsPendingKill()
-					&& !Target->IsBeingDestroyed()
-					&& World->ContainsActor(Target))
-				{
-					if (DCameraComponent* Camera = Target->FindComponentByClass<DCameraComponent>()) return Camera;
-				}
-			}
+			if (auto* Controller = World->GetLocalPlayerController(); Controller && World->ContainsActor(Controller))
+				if (auto* Camera = Controller->GetViewTarget()->FindComponentByClass<DCameraComponent>()) return Camera;
 			for (const auto& Level : World->GetLevels())
 				if (auto* Camera = Level->GetPrimaryCameraActor(); Camera && !Camera->IsBeingDestroyed() && !Camera->IsPendingKill())
 					return Camera->GetCameraComponent();

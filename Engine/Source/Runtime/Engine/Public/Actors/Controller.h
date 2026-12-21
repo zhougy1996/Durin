@@ -31,11 +31,9 @@ namespace Durin
 		ENGINE_API auto OnActorDestroyed() -> void override;
 
 	private:
-		static auto DetachPair(AController* Controller, APawn* Pawn) -> void;
+		auto DetachPawn() -> void;
 
 		DPROPERTY(Transient)
 		TObjectPtr<APawn> Pawn;
-
-		friend class APawn;
 	};
 }

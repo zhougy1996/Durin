@@ -206,8 +206,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		} Cleanup{World.Get()};
 		ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 		auto& Scene = *static_cast<FScene*>(World->GetRenderScene());
-		auto* Level = World->InitializePersistentLevel();
-		ASSERT_TRUE(World->ActivatePersistentLevel());
+		auto* Level = World->GetPersistentLevel();
 		auto* Actor = Level->SpawnActor<AActor>(); ASSERT_NE(Actor, nullptr);
 		auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
 		ASSERT_NE(Component, nullptr); Component->SetStaticMesh(Mesh);

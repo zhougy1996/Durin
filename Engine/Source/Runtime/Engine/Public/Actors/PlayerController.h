@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Actors/Controller.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Input/InputActions.h"
 #include "WorldPartition/WorldPartitionStreamingSource.h"
 
@@ -24,7 +25,7 @@ namespace Durin
 		virtual auto IsStreamingSourceEnabled() const -> bool { return bEnableStreamingSource; }
 		ENGINE_API auto GetStreamingSource(FWorldPartitionStreamingSource& OutSource) const -> bool override;
 		ENGINE_API auto SetViewTarget(AActor* Target) -> void;
-		auto GetViewTarget() const -> AActor* { return ViewTarget.Get(); }
+		ENGINE_API auto GetViewTarget() const -> AActor*;
 		auto GetInputActions() -> FInputActionEvaluator& { return InputActions; }
 		auto GetInputActions() const -> const FInputActionEvaluator& { return InputActions; }
 		// Host and World lifecycle boundaries cancel immediately, including while paused.
@@ -40,10 +41,7 @@ namespace Durin
 	private:
 		FInputActionEvaluator InputActions;
 		auto PreparePlayerInput(const FGameInputState& Input) -> void;
-		auto HandleViewTargetDestroyed(AActor* Target) -> void;
-
-		DPROPERTY(Transient)
-		TObjectPtr<AActor> ViewTarget;
+		mutable TWeakObjectPtr<AActor> ViewTarget;
 
 		friend class DWorld;
 	};

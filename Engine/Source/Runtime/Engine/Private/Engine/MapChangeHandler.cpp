@@ -256,7 +256,7 @@ namespace Durin
 			if (GameMode)
 			{
 				SetPhase(EMapChangePhase::StartingPlay);
-				if (auto Result = World->BeginPlay({.GameModeClass = *GameMode}); !Result) return Fail(Result.error());
+				if (auto Result = World->TryStartPlay(*GameMode); !Result) return Fail(Result.error());
 			}
 			SetPhase(EMapChangePhase::Committed);
 			return;
@@ -273,10 +273,9 @@ namespace Durin
 		World->LevelResidency = std::move(Assets);
 		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
+		Host.PublishWorld(World.Get(), Id);
 		if (!World->InitWorld({.Host = &Host, .Renderer = Host.GetRendererModule()}))
 			return Fail("Destination World or scene initialization failed.");
-		Host.PublishWorld(World.Get(), Id);
-		if (!World->ActivatePersistentLevel()) return Fail("Persistent level registration failed.");
 		SetPhase(EMapChangePhase::PreparingLevels);
 	}
 }

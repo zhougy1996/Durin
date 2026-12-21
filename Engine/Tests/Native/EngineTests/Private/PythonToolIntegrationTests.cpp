@@ -235,9 +235,8 @@ print(' imported')
     {
         auto* World = NewObject<DWorld>(Host.Get(), "PythonEditorWorld");
         ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-        auto* Level = World->InitializePersistentLevel();
+        auto* Level = World->GetPersistentLevel();
         ASSERT_NE(nullptr, Level);
-        ASSERT_TRUE(World->ActivatePersistentLevel());
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         ASSERT_EQ(Host->GetEditorWorld()->GetCurrentLevel(), World->GetPersistentLevel());
         auto Result = Wait(Submit(R"PY(

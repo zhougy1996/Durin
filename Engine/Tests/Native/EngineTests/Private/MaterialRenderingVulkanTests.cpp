@@ -3173,8 +3173,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
         TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
         ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
         auto* Scene = static_cast<FScene*>(World->GetRenderScene());
-        struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->DeactivatePersistentLevel(); World->CleanupWorld(); } } WorldCleanup{World.Get()};
-        ASSERT_TRUE(World->ActivatePersistentLevel());
+        struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->CleanupWorld(); } } WorldCleanup{World.Get()};
         auto* SkyLight=World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
         SkyLight->SetEnabled(false); SkyLight->SetRefreshPolicy(false,60.f);
         TStrongObjectPtr<DTextureCube> Sky(NewObject<DTextureCube>());
@@ -3605,11 +3604,9 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			DWorld* World;
 			~FWorldCleanup()
 			{
-				World->DeactivatePersistentLevel();
 				World->CleanupWorld();
 			}
 		} WorldCleanup{World.Get()};
-		ASSERT_TRUE(World->ActivatePersistentLevel());
 		auto* SkyLight = World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
 		SkyLight->SetEnabled(false);
 		SkyLight->SetRefreshPolicy(false, 60.f);

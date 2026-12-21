@@ -43,7 +43,6 @@ namespace Durin
 			return false;
 		}
 		if (bShutdownRequested) return false;
-		EditorWorld = GetWorld();
 		AddRegisteredEditorSubsystems();
 		if (bShutdownRequested) return false;
 		return InitializeWorkspaces();

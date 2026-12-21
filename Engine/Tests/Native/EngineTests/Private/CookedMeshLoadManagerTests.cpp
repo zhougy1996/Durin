@@ -391,7 +391,6 @@ TEST_F(FCookedMeshLoadManagerTests, PublicationRefreshesConsumersOnceAfterRender
 	} Cleanup{World};
 	FWorldSceneTestRenderer Renderer(Scene);
 	ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	const std::vector<FVector3> Positions{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
 	const std::vector<uint32> Indices{0, 1, 2};
 	FPhysicsCollisionPayloadData Collision;

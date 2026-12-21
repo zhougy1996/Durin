@@ -60,7 +60,6 @@ namespace
 	{
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld());
-		EXPECT_TRUE(World->ActivatePersistentLevel());
 		return World;
 	}
 
@@ -688,7 +687,7 @@ TEST(FPhysicsWorldTests, MaintainsSymmetricOverlapPairsAcrossMovementFiltersAndB
 		EXPECT_EQ(B->GetOverlappingComponents().contains(AKey), bExpected);
 	};
 	CheckPair(false);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	CheckPair(true);
 	EXPECT_EQ(AEvents, (std::vector<bool>{true}));
 	EXPECT_EQ(BEvents, AEvents);
@@ -738,11 +737,9 @@ TEST(FPhysicsWorldTests, MaintainsSymmetricOverlapPairsAcrossMovementFiltersAndB
 	CheckPair(true);
 	World->EndPlay();
 	CheckPair(false);
-	World->BeginPlay({});
-	CheckPair(true);
-	EXPECT_EQ(AEvents.size(), 15u);
+	EXPECT_FALSE(World->TryStartPlay());
+	CheckPair(false);
 	EXPECT_EQ(BEvents, AEvents);
-	World->EndPlay();
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -795,7 +792,7 @@ TEST(FPhysicsWorldTests, ActorOverlapTracksFirstAndLastComponentPairUsingActualO
 		EXPECT_EQ(Events, Expected);
 		Events.clear();
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	Trigger->SetWorldLocation({});
 	Check(true, "++AB++");
 	First->SetWorldLocation(Away);
@@ -852,7 +849,7 @@ TEST(FPhysicsWorldTests, SweptMoveDeliversTransientComponentPairsAndOneActorTran
 		EXPECT_EQ(Events, Expected);
 		Events.clear();
 	};
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	DSceneComponent& Component = *Mover;
 	auto MoveTo = [&](double X, bool bSweep) {
 		EXPECT_TRUE(Component.MoveComponent(FVector3(X, 0, 0) - Component.GetWorldLocation(),
@@ -893,7 +890,7 @@ TEST(FPhysicsWorldTests, ComponentSweepIgnoresPublishedSourceForTouchesAndBlocks
 		EXPECT_EQ(Peer.ResolveObjectPtr(), Trigger->GetOwner());
 		Events += 'A';
 	});
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	FHitResult Hit;
 	Mover->SetWorldLocation({12, 0, 0}, true, &Hit);
 	EXPECT_EQ(Hit.Component, Wall);
@@ -928,7 +925,7 @@ TEST(FPhysicsWorldTests, SweptMoveStopsAtBlockAndOnlyReportsEnabledTouchesOnAcce
 		EXPECT_EQ(Peer.ResolveObjectPtr(), Before);
 		Events += '-';
 	});
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	FHitResult Hit;
 	ASSERT_TRUE(Mover->MoveComponent({10, 0, 0}, Mover->GetWorldRotation(), true, &Hit));
 	EXPECT_TRUE(Hit.bBlockingHit);
@@ -986,7 +983,7 @@ TEST(FPhysicsWorldTests, ActorLocationAndWorldOffsetSweepOnlyTheRootAndReconcile
 	};
 	Observe(*Root, RootTrigger, RootEvents);
 	Observe(*Child, ChildEnd, ChildEvents);
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	for (const bool bUseOffset : {false, true})
 	{
 		FHitResult Hit;
@@ -1023,7 +1020,7 @@ TEST(FPhysicsWorldTests, AttachedPrimitiveSweepsWhenSetWorldLocationTargetsItDir
 	ASSERT_EQ(Child->GetAttachParent(), Root);
 	Root->SetWorldRotation(Math::MakeQuaternionFromAxisAngleDegrees(90.0, FVectorConstants::Up));
 	auto* Wall = AddWorldBox(*World, {5, 0, 0}, FVector3(0.5));
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	FHitResult Hit;
 	Child->SetWorldLocation({10, 0, 0}, true, &Hit);
 	EXPECT_EQ(Hit.Component, Wall);
@@ -1063,7 +1060,7 @@ TEST(FPhysicsWorldTests, MovingAttachmentsDoesNotCompareParentEndpointWithChildS
 	int Events = 0;
 	Root->OnComponentBeginOverlap.AddLambda([&](auto&, auto) { ++Events; });
 	Root->OnComponentEndOverlap.AddLambda([&](auto&, auto) { ++Events; });
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	Actor->AddActorWorldOffset({4, 0, 0}, true);
 	EXPECT_EQ(Child->GetWorldLocation(), FVector3(8, 0, 0));
 	World->Tick({.DeltaSeconds = 0.01f});
@@ -1094,7 +1091,7 @@ TEST(FPhysicsWorldTests, ActorBeginListenerCanDestroyPeerBeforeItsDelegateRuns)
 		EXPECT_EQ(Peer.ResolveObjectPtr(), nullptr);
 		Events += 'a';
 	});
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	Trigger->SetWorldLocation(Target->GetWorldLocation());
 	World->Tick({.DeltaSeconds = 0.01f});
 	EXPECT_EQ(Events, "A");
@@ -1129,7 +1126,7 @@ TEST(FPhysicsWorldTests, OverlapListenerCanDestroyPeerWithoutRecursiveOrStaleNot
 		EXPECT_EQ(Peer.ResolveObjectPtr(), nullptr);
 		Events.push_back(false);
 	});
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	A->SetWorldLocation({10.0, 0.0, 0.0});
 	World->Tick({.DeltaSeconds = 0.01f});
 	EXPECT_EQ(Events, (std::vector<bool>{true}));
@@ -1724,7 +1721,7 @@ TEST(FPhysicsWorldTests, CookedStaticMeshComponentsDispatchOverlapWhenEitherPart
 		EXPECT_EQ(Other.ResolveObjectPtr(), Mesh);
 		Events.push_back(false);
 	});
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	EXPECT_TRUE(Events.empty());
 	Mesh->SetWorldLocation({});
 	EXPECT_TRUE(Mesh->GetOverlappingComponents().contains(TObjectKey<DPrimitiveComponent>(Hull)));

@@ -248,7 +248,6 @@ namespace
 			EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 			Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
 			Durin::AddToRoot(World.Get());
-			World->ActivatePersistentLevel();
 			Engine.SetWorld(World.Get());
 		}
 

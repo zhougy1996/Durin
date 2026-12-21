@@ -19,7 +19,7 @@ namespace Durin
 {
 	class AActor;
 	class DActorComponent;
-	struct FLevelActivation;
+	struct FActorSpawnParameters;
 	class ACameraActor;
 	class DEditorActorSubsystem;
 	class DWorld;
@@ -90,18 +90,28 @@ namespace Durin
 		auto GetPrimaryCameraActor() const -> ACameraActor* { return PrimaryCameraActor.Get(); }
 		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
+		auto IsVisible() const -> bool { return bIsVisible; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 
 	private:
-		auto SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode, AActor* Owner) -> AActor*;
+		auto SpawnActorInternal(DClass* ActorClass, const FActorSpawnParameters& Parameters) -> AActor*;
 		auto FinishActorPublication(AActor* Actor) -> void;
 		auto SetInstanceTransform(std::optional<FTransform> Transform) -> void;
 		auto RefreshInstanceTransform(AActor& Actor) -> void;
-		auto ActivateActor(AActor* Actor) -> void;
-		static auto RegisterActorComponent(AActor* Actor, DActorComponent* Component) -> void;
-		std::unique_ptr<FLevelActivation> Activation;
+		auto UpdateLevelComponents() -> void;
+		auto ClearLevelComponents() -> void;
+		auto IncrementalUpdateComponents(uint32 NumComponentsToUpdate, double Deadline = 0) -> void;
+		auto RouteActorInitialize(uint32 NumActorsToProcess) -> bool;
+		auto IncrementalUnregisterComponents(uint32 NumComponentsToUnregister) -> bool;
+		auto EraseActor(AActor* Actor) -> void;
+		size_t CurrentActorIndexForIncrementalUpdate = 0;
+		size_t RouteActorInitializationIndex = 0;
+		size_t CurrentActorIndexForUnregisterComponents = 0;
+		bool bAreComponentsCurrentlyRegistered = false;
+		bool bIsVisible = false;
+		bool bIsBeingRemoved = false;
 		auto CanEditActorMembership(const AActor* Actor) const -> bool;
 		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; ++WorldBindingSerial; }
 #if DURIN_WITH_EDITORONLY_DATA

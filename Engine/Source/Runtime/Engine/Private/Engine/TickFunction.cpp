@@ -260,7 +260,7 @@ namespace Durin
 	auto FTickRegistry::ExecuteQueued(FTickFunction& TickFunction) -> bool
 	{
 		DWorld* World = Level ? Level->GetWorld() : nullptr;
-		if (!World || !World->CanContinueTicking(Level)) return false;
+		if (!World || !World->IsLive()) return false;
 		if (TickFunction.Registry != this
 			|| TickFunction.QueuedFrame != Frame
 			|| TickFunction.ExecutedFrame == Frame
@@ -312,7 +312,7 @@ namespace Durin
 		TickFunction.bExecuting = true;
 		TickFunction.ExecuteTick(DeltaSeconds);
 		TickFunction.bExecuting = false;
-		return World->CanContinueTicking(Level);
+		return World->IsLive();
 	}
 
 	auto FTickRegistry::CheckGameThreadContract() const -> void

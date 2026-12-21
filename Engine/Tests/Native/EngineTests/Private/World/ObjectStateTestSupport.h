@@ -134,7 +134,6 @@ namespace Durin::Tests::ObjectState
 		{
 			World = Durin::TStrongObjectPtr<Durin::DWorld>(Durin::NewObject<Durin::DWorld>());
 			EXPECT_TRUE(World->InitWorld({.Type = Type}));
-			EXPECT_TRUE(World->ActivatePersistentLevel());
 		}
 		Durin::TStrongObjectPtr<Durin::DWorld> World;
 	};

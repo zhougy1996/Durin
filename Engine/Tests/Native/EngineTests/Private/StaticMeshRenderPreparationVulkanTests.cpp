@@ -3694,7 +3694,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(RenderData)));
 	auto AddComponent = [&](DWorld& World) -> DStaticMeshComponent* {
 		auto* Level = World.InitializePersistentLevel();
-		if (!World.ActivatePersistentLevel()) return nullptr;
 		auto* Actor = Level->SpawnActor<AActor>();
 		auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
 		Component->SetStaticMesh(Mesh);
@@ -4383,11 +4382,9 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		DWorld* World;
 		~FWorldCleanup()
 		{
-			World->DeactivatePersistentLevel();
 			World->CleanupWorld();
 		}
 	} WorldCleanup{World};
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	struct FInstanceSnapshot
 	{
 		FGPUSceneStatistics Stats;
@@ -4429,8 +4426,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	ASSERT_TRUE(OtherWorld->InitWorld({.Renderer = &Renderer}));
 	FWorldCleanup OtherCleanup{OtherWorld.Get()};
 	auto* OtherScene = static_cast<FScene*>(OtherWorld->GetRenderScene());
-	auto* OtherLevel = OtherWorld->InitializePersistentLevel();
-	ASSERT_TRUE(OtherWorld->ActivatePersistentLevel());
+	auto* OtherLevel = OtherWorld->GetPersistentLevel();
 	auto* OtherActor = OtherLevel->SpawnActor<AActor>();
 	auto* OtherISM = Cast<DInstancedStaticMeshComponent>(OtherActor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass()));
 	ASSERT_TRUE(OtherISM && OtherISM->IsRegistered());

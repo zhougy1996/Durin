@@ -69,25 +69,20 @@ namespace Durin
 		return true;
 	}
 
+	auto APawn::DetachFromControllerPendingDestroy() -> void
+	{
+		if (auto* Current = GetController(); Current && Current->GetPawn() == this) Current->UnPossess();
+	}
+
 	auto APawn::EndPlay(EEndPlayReason Reason) -> void
 	{
-		if (AController* ExistingController = Controller.Get())
-		{
-			AController::DetachPair(ExistingController, this);
-			ExistingController->OnPossessedPawnChanged(this, nullptr);
-		}
-		ClearPendingControlIntent();
+		if (Reason != EEndPlayReason::Destroyed) DetachFromControllerPendingDestroy();
 		Super::EndPlay(Reason);
 	}
 
 	auto APawn::OnActorDestroyed() -> void
 	{
-		if (AController* ExistingController = Controller.Get())
-		{
-			AController::DetachPair(ExistingController, this);
-			ExistingController->OnPossessedPawnChanged(this, nullptr);
-		}
-		ClearPendingControlIntent();
+		DetachFromControllerPendingDestroy();
 		Super::OnActorDestroyed();
 	}
 }

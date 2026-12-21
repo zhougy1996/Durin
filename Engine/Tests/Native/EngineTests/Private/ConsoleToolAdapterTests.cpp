@@ -381,9 +381,8 @@ namespace Durin::MainFrame
 	{
 		auto* World = NewObject<DWorld>(Host, "ConsoleEditorWorld");
 		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-		auto* Level = World->InitializePersistentLevel();
+		auto* Level = World->GetPersistentLevel();
 		ASSERT_NE(Level, nullptr);
-		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		auto Started = Adapter->Execute("editor.pie/play"); ASSERT_TRUE(Started.bSuccess) << Started.Message;
 		EXPECT_EQ("Play session started.", ResultField(Started, "message")); EXPECT_TRUE(Host->IsPlaying());
@@ -426,9 +425,8 @@ namespace Durin::MainFrame
 
 		auto* World = NewObject<DWorld>(Host, "ReflectedEditorWorld");
 		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-		auto* Level = World->InitializePersistentLevel();
+		auto* Level = World->GetPersistentLevel();
 		ASSERT_NE(Level, nullptr);
-		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		InvokeRequest("EditorRequestBeginPlay");
 		ASSERT_TRUE(InvokeBool("IsInPlayInEditor"));

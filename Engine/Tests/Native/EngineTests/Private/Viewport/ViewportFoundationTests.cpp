@@ -836,40 +836,34 @@ TEST(FLevelDocumentResidencyTests, CloseReleasesWorldAndLoadHandleOwnership)
 	auto LoadHandle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(LoadHandle->IsActive());
 	ASSERT_TRUE(World->InitWorld());
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
-	{
-		ASSERT_TRUE(World->DeactivatePersistentLevel());
-		LoadHandle->ReleaseHandle();
-		EXPECT_EQ(WeakPackage.Get(), Package);
-		EXPECT_FALSE(Package->HasAnyObjectFlags(EObjectFlags::Standalone));
-		EXPECT_FALSE(LoadHandle->IsActive());
-	}
+	LoadHandle->ReleaseHandle();
+	EXPECT_EQ(WeakPackage.Get(), Package);
+	EXPECT_FALSE(Package->HasAnyObjectFlags(EObjectFlags::Standalone));
+	EXPECT_FALSE(LoadHandle->IsActive());
 	World->CleanupWorld();
 	World.Reset();
 	EXPECT_TRUE(TryCollectGarbage(EObjectFlags::NoFlags));
 	EXPECT_EQ(WeakPackage.Get(), nullptr);
 }
 
-TEST(FLevelDocumentResidencyTests, ReactivatedLevelRemainsAliveThroughWorldOwnership)
+TEST(FLevelDocumentResidencyTests, ActiveLevelRemainsAliveThroughWorldOwnership)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountFixture;
 	Testing::RegisterMountPointForTests("/Test/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Test/ReactivatedLevelRetirement", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/Test/ActiveLevelRetirement", Path));
 	DPackage* Package = CreatePackage(Path);
 	ASSERT_NE(Package, nullptr);
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Package, Path.GetPackageName(), EObjectFlags::Public));
 	auto LoadHandle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(LoadHandle->IsActive());
 	ASSERT_TRUE(World->InitWorld());
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
 	LoadHandle->ReleaseHandle();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(WeakPackage.Get(), Package);
-	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	World->CleanupWorld();
 	World.Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);

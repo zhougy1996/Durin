@@ -267,7 +267,8 @@ modules. An unavailable optional plugin alone does not suppress content loading.
 
 For available projects the shared path refreshes the authored asset catalog,
 starts the configured AssetManager, loads default materials and initializes
-Engine subsystems before creating the initial World and its subsystems.
+Engine subsystems. Opening or creating a map supplies the first World and its
+subsystems. A workspace without a map has no current World.
 Material loading, fallback, and render-proxy semantics are defined by
 [Material System](../Rendering/Materials/MaterialSystem.md).
 
@@ -332,7 +333,7 @@ level package. Runtime callers can also request a top-level World object path.
    [Level System](../World/LevelSystem.md#startup-levels). Ordinary World
    ticks and main scene submission wait for travel to finish. Viewports
    with their own scenes can continue rendering.
-5. When requested, `StartingPlay` runs BeginPlay on the selected World.
+5. When requested, `StartingPlay` calls `TryStartPlay` on the selected World.
    `Committed` reports success after required levels and requested play.
    After preflight, failure releases any destination and reports `Failed`
    with the path, phase and cause. No Game World is restored or created as

@@ -119,8 +119,7 @@ namespace
 	{
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld());
-		auto* Level = World->InitializePersistentLevel();
-		EXPECT_TRUE(World->ActivatePersistentLevel());
+		auto* Level = World->GetPersistentLevel();
 		auto* Start = Level->SpawnActor<Durin::APlayerStart>("PlayerStart");
 		EXPECT_NE(Start, nullptr);
 		if (bAddFloor) AddCollisionBox(*World, "Floor", {0.0, 0.0, -0.5}, {100.0, 100.0, 0.5});
@@ -129,9 +128,10 @@ namespace
 
 	auto BeginGameplay(Durin::DWorld& World) -> Durin::Sandbox::APlayerPawn*
 	{
-		World.BeginPlay({.GameModeClass = ResolveSandboxGameMode()});
+		EXPECT_TRUE(World.TryStartPlay(ResolveSandboxGameMode()));
 		EXPECT_EQ(World.GetPlayState(), Durin::EWorldPlayState::Playing);
-		return Durin::Cast<Durin::Sandbox::APlayerPawn>(World.GetDefaultPawn());
+		auto* Controller = World.GetLocalPlayerController();
+		return Controller ? Durin::Cast<Durin::Sandbox::APlayerPawn>(Controller->GetPawn()) : nullptr;
 	}
 
 	auto DestroyWorld(Durin::DWorld* World) -> void
@@ -293,12 +293,17 @@ TEST(FSandboxGameplayBootstrapTests, SelectsOwnsRestartsAndTearsDownConcreteRole
 	EXPECT_EQ(Pawn->GetCameraComponent()->GetAttachParent(), Pawn->GetRootComponent());
 	EXPECT_EQ(Pawn->GetRootComponent()->GetAttachChildren().size(), 2u);
 	EXPECT_EQ(Pawn->FindComponentsByClass<Durin::DPawnMovementComponent>().size(), 1u);
-	const Durin::FPlayerRestartResult Restart = World->RestartPlayer();
-	ASSERT_TRUE(Restart) << Restart.Message;
-	EXPECT_NE(Restart.Pawn, Pawn);
-	EXPECT_EQ(World->GetLocalPlayerController()->GetPawn(), Restart.Pawn);
+	ASSERT_TRUE(World->DestroyActor(Pawn));
+	auto* Controller = World->GetLocalPlayerController();
+	const auto Restart = World->GetGameMode()->RestartPlayer(Controller);
+	ASSERT_TRUE(Restart) << Restart.error();
+	auto* Replacement = Controller->GetPawn();
+	ASSERT_TRUE(Replacement);
+	EXPECT_NE(Replacement, Pawn);
 	World->EndPlay();
-	EXPECT_EQ(World->GetActors().size(), AuthoredActorCount);
+	EXPECT_FALSE(Replacement->HasBegunPlay());
+	EXPECT_FALSE(Replacement->GetController());
+	EXPECT_FALSE(World->TryStartPlay());
 	DestroyWorld(World);
 }
 

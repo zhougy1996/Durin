@@ -14,29 +14,39 @@ namespace Durin
 
 	auto APlayerController::GetStreamingSource(FWorldPartitionStreamingSource& OutSource) const -> bool
 	{
-		const AActor* Target = GetPawn() ? static_cast<AActor*>(GetPawn()) : GetViewTarget();
-		if (!IsStreamingSourceEnabled() || !Target) return false;
-		OutSource = {GetFName(), Target->GetActorTransform().Translation};
+		if (!IsStreamingSourceEnabled()) return false;
+		OutSource = {GetFName(), GetViewTarget()->GetActorTransform().Translation};
 		return true;
+	}
+
+	auto APlayerController::GetViewTarget() const -> AActor*
+	{
+		auto* Level = GetLevel();
+		auto* World = Level ? Level->GetWorld() : nullptr;
+		auto IsActive = [World](AActor* Target) {
+			return Target && !Target->IsBeingDestroyed() && World && World->ContainsActor(Target);
+		};
+		if (auto* Target = ViewTarget.Get(); IsActive(Target)) return Target;
+		// Cache the fallback so showing the old level again does not steal the camera.
+		AActor* Fallback = GetPawn();
+		if (!IsActive(Fallback)) Fallback = const_cast<APlayerController*>(this);
+		ViewTarget = Fallback;
+		return Fallback;
 	}
 
 	auto APlayerController::SetViewTarget(AActor* Target) -> void
 	{
-		if (!Target)
-		{
-			ViewTarget = nullptr;
-			return;
-		}
+		if (!Target) Target = this;
 		if (IsPendingKill() || IsBeingDestroyed()) { DURIN_WARN("The player controller is being destroyed."); return; }
 		if (Target->IsPendingKill() || Target->IsBeingDestroyed()) { DURIN_WARN("The requested view target is being destroyed."); return; }
-		auto* ControllerLevel = Cast<DLevel>(GetOuter());
+		auto* ControllerLevel = GetLevel();
 		DWorld* World = ControllerLevel ? ControllerLevel->GetWorld() : nullptr;
 		if (!World || !World->ContainsActor(this) || !World->ContainsActor(Target))
 		{
 			DURIN_WARN("The view target must be a live actor in the controller's active World.");
 			return;
 		}
-		if (World->IsEndingPlay()) { DURIN_WARN("View targets cannot change while the World is ending play."); return; }
+		if (World->IsShutdownRequested()) { DURIN_WARN("View targets cannot change while the World is ending play."); return; }
 		ViewTarget = Target;
 	}
 
@@ -49,7 +59,8 @@ namespace Durin
 	{
 		CancelPlayerInput();
 		Super::OnPossessedPawnChanged(PreviousPawn, NewPawn);
-		ViewTarget = NewPawn;
+		if (NewPawn) ViewTarget = NewPawn;
+		else if (ViewTarget.Get() == PreviousPawn) ViewTarget = this;
 	}
 
 	auto APlayerController::PreparePlayerInput(const FGameInputState& Input) -> void
@@ -76,10 +87,5 @@ namespace Durin
 		CancelPlayerInput();
 		ViewTarget = nullptr;
 		Super::OnActorDestroyed();
-	}
-
-	auto APlayerController::HandleViewTargetDestroyed(AActor* Target) -> void
-	{
-		if (ViewTarget.Get() == Target) ViewTarget = nullptr;
 	}
 }

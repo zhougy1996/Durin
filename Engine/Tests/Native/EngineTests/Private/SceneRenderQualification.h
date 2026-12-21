@@ -296,7 +296,6 @@ namespace Durin
 		auto* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
 		EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 		auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-		ASSERT_TRUE(World->ActivatePersistentLevel());
 		Engine.SetWorld(World);
 		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
 		ASSERT_NE(Sun, nullptr);

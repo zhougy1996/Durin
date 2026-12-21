@@ -13,6 +13,8 @@
 #include "Engine/ComponentInstanceDataCache.h"
 #include "ScopedSuspendRerunConstructionScripts.h"
 #include "Components/SplineComponent.h"
+#include "Actors/GameMode.h"
+#include "Actors/PlayerController.h"
 #include "Actors/SplineMeshActor.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
@@ -244,9 +246,8 @@ TEST(FWorldActorTests, LevelDuplicationRunsActorConstructionOnceAfterComponents)
 TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentLevel)
 {
 	using namespace Durin;
-	auto* World = CreateEmptyWorld();
-	auto* Root = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* World = CreateWorld();
+	auto* Root = World->GetPersistentLevel();
 	auto* Child = NewObject<DLevel>(World, "StartInstance");
 	FWorldLevelTestAccess::Attach(*World, Child);
 	auto* Start = Child->SpawnActor<APlayerStart>("OnlyStart");
@@ -254,19 +255,21 @@ TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentL
 	FActorRange RootStarts(World, {.ActorClass = APlayerStart::StaticClass(), .bRequireCurrentLevel = true});
 	EXPECT_EQ(RootStarts.begin(), RootStarts.end());
 	EXPECT_EQ(World->FindActorByName("OnlyStart"), Start);
-	World->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
+	EXPECT_TRUE(World->TryStartPlay(AGameMode::StaticClass()));
 	auto* Controller = World->GetLocalPlayerController();
-	auto* Pawn = World->GetDefaultPawn();
-	ASSERT_TRUE(Pawn && Controller);
+	ASSERT_TRUE(Controller);
+	auto* Pawn = Controller->GetPawn();
+	ASSERT_TRUE(Pawn);
 	EXPECT_EQ(Controller->GetLevel(), Root);
 	EXPECT_EQ(Pawn->GetLevel(), Root);
 	EXPECT_EQ(Pawn->GetActorTransform().Translation.x, 85.);
 	ASSERT_TRUE(Start->SetActorLocation({90., 0., 0.}));
-	const auto Restart = World->RestartPlayer();
-	ASSERT_TRUE(Restart) << Restart.Message;
-	EXPECT_EQ(Restart.Pawn->GetLevel(), Root);
-	EXPECT_EQ(Restart.Pawn->GetActorTransform().Translation.x, 90.);
-	EXPECT_EQ(Controller->GetPawn(), Restart.Pawn);
+	ASSERT_TRUE(World->DestroyActor(Pawn));
+	const auto Restart = World->GetGameMode()->RestartPlayer(Controller);
+	ASSERT_TRUE(Restart) << Restart.error();
+	ASSERT_TRUE(Controller->GetPawn());
+	EXPECT_EQ(Controller->GetPawn()->GetLevel(), Root);
+	EXPECT_EQ(Controller->GetPawn()->GetActorTransform().Translation.x, 90.);
 	World->EndPlay();
 	FWorldLevelTestAccess::Detach(*World, Child);
 	MarkObjectHierarchyAsGarbage(World);
@@ -276,15 +279,14 @@ TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentL
 TEST(FWorldTests, EditorSelectionPreservesActiveLevelsAndChangesDefaultSpawnTarget)
 {
 	using namespace Durin;
-	auto* World = CreateEmptyWorld(nullptr, EWorldType::Editor);
-	auto* Root = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
+	auto* World = CreateWorld(nullptr, EWorldType::Editor);
+	auto* Root = World->GetPersistentLevel();
 	auto* Camera = World->SpawnActor<ACameraActor>();
 	ASSERT_NE(Camera, nullptr);
 	auto* Child = NewObject<DLevel>(World, "EditingChild");
 	EXPECT_FALSE(World->SetCurrentLevel(Child));
 	FWorldLevelTestAccess::Attach(*World, Child);
-	World->BeginPlay();
+	EXPECT_TRUE(World->TryStartPlay());
 	const auto Timer = World->GetTimerManager().SetTimerForNextTick([] {});
 	ASSERT_TRUE(World->GetTimerManager().IsTimerActive(Timer));
 	EXPECT_TRUE(World->SetCurrentLevel(Child));
@@ -308,9 +310,8 @@ TEST(FWorldTests, EditorSelectionPreservesActiveLevelsAndChangesDefaultSpawnTarg
 TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 {
 	using namespace Durin;
-	auto* Host = CreateEmptyWorld();
-	auto* Root = Host->InitializePersistentLevel();
-	ASSERT_TRUE(Host->ActivatePersistentLevel());
+	auto* Host = CreateWorld();
+	auto* Root = Host->GetPersistentLevel();
 	auto* Child = NewObject<DLevel>(Host, "RoomInstance");
 	FWorldLevelTestAccess::Attach(*Host, Child);
 	ASSERT_EQ(Host->GetLevels().size(), 2u);
@@ -333,7 +334,7 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	EXPECT_EQ(Host->SpawnActor<AActor>(Params), nullptr);
 	Params.Name = "Reward";
 	Params.OverrideLevel = Root;
-	auto* Reward = FWorldLevelTestAccess::SpawnDeferred(*Host, AActor::StaticClass(), Params);
+	auto* Reward = Host->SpawnActor(AActor::StaticClass(), Params);
 	ASSERT_NE(Reward, nullptr);
 	EXPECT_EQ(Reward->GetLevel(), Root);
 	EXPECT_EQ(Reward->GetOwner(), Owner);
@@ -353,7 +354,7 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	auto* Survivor = Host->SpawnActor<AActor>(Params);
 	ASSERT_NE(Survivor, nullptr);
 	EXPECT_EQ(Survivor->GetOwner(), ChildActor);
-	Params.Name = "Deferred";
+	Params.Name = "Rebound";
 	auto TestClass = MakeNativeConstructionTestClass();
 	FNativeConstructionTestActor::NextConstruction = [Host, Child] {
 		FWorldLevelTestAccess::Detach(*Host, Child);
@@ -361,17 +362,17 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	};
 	Params.Owner = nullptr;
 	Params.OverrideLevel = Child;
-	EXPECT_EQ(FWorldLevelTestAccess::SpawnDeferred(*Host, TestClass.get(), Params), nullptr);
+	EXPECT_EQ(Host->SpawnActor(TestClass.get(), Params), nullptr);
 	EXPECT_EQ(Child->FindActorByName(Params.Name), nullptr);
 	EXPECT_EQ(Survivor->GetOwner(), nullptr);
 	FWorldLevelTestAccess::Detach(*Host, Child);
 	Params.Owner = nullptr;
 	Params.OverrideLevel = Child;
-	EXPECT_EQ(FWorldLevelTestAccess::SpawnDeferred(*Host, AActor::StaticClass(), Params), nullptr);
+	EXPECT_EQ(Host->SpawnActor(AActor::StaticClass(), Params), nullptr);
 	EXPECT_EQ(Child->SpawnActor<AActor>("Retired"), nullptr);
 	EXPECT_EQ(Root->GetActors().size(), 3u);
 	EXPECT_EQ(Child->GetActors().size(), 1u);
-	EXPECT_TRUE(Host->DeactivatePersistentLevel());
+	Host->CleanupWorld();
 	EXPECT_TRUE(Host->GetLevels().empty());
 	MarkObjectHierarchyAsGarbage(Host);
 	MarkObjectHierarchyAsGarbage(Foreign);
@@ -500,7 +501,7 @@ TEST(FNativeConstructionTests, RecreatesComponentsWithImmediateOwnershipAndLiveL
 	const auto Before = Actor->ConstructionCalls; Actor->bRequestAgain = true;
 	ASSERT_TRUE(Actor->RerunConstructionScripts()); EXPECT_EQ(Actor->ConstructionCalls, Before + 2);
 	First = Actor->Acquired[0]; Actor->bReconstructOnBeginPlay = true;
-	World->BeginPlay({});
+	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	EXPECT_TRUE(Actor->bOutputStableDuringBeginPlay);
 	EXPECT_TRUE(First->IsPendingKill());
@@ -964,7 +965,6 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	EXPECT_NEAR(LoadedParent->GetCameraComponent()->GetCustomAspectRatio(), 2.39f, 1.e-6f);
 
 	World->InitWorld();
-	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_EQ(World->GetActors().size(), 2u);
 	EXPECT_EQ(Loaded->GetWorld(), World);
 	World->CleanupWorld();

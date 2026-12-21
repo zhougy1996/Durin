@@ -4,6 +4,7 @@
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
 #include "Logging/LogMacros.h"
+#include "Misc/Time.h"
 
 #include "Components/ActorComponent.h"
 #include "Collision/CollisionTypes.h"
@@ -119,9 +120,7 @@ namespace Durin
 		if (Level && (Level->GetWorld() || Level->PreUndoActors) && !Level->ContainsActor(this))
 		{
 			if (Level->PreUndoActors) std::erase(*Level->PreUndoActors, FObjectKey(this));
-			UnregisterTickFunction();
-			for (const auto& Component : GetComponentsSnapshot())
-				if (Component) Component->UnregisterComponent();
+			UnregisterAllComponents();
 			// Structural absence owns activation. Retain identity and authored data
 			// without reconstructing or registering an Actor outside the Level.
 			Super::PostEditUndo();
@@ -129,7 +128,7 @@ namespace Durin
 		}
 		if (!RerunConstructionScriptsImpl(Annotation)) throw std::runtime_error(NativeConstructionError.empty()
 			? "Actor transaction reconstruction failed." : NativeConstructionError);
-		if (Level) Level->ActivateActor(this);
+		if (Level) IncrementalRegisterComponents(0);
 		if (RootComponent) RootComponent->UpdateComponentToWorld();
 		NotifyComponentsVisibilityChanged();
 		// Keep reconstruction suppressed while the default completion publishes its
@@ -475,12 +474,10 @@ namespace Durin
 	{
 		void EndPlayComponents(AActor& Actor, EEndPlayReason Reason, std::exception_ptr& FirstError)
 		{
-			const auto Components = Actor.GetComponentsSnapshot();
-			for (auto It = Components.rbegin(); It != Components.rend(); ++It)
+			for (const auto& Component : Actor.GetComponentsSnapshot())
 			{
-				auto* Component = It->Get();
-				if (!Component || Component->IsPendingKill() || Component->GetOwner() != &Actor
-					|| !Component->IsOwnedByActor() || Component->IsBeingDestroyed() || !Component->HasBegunPlay()) continue;
+				if (!Component || Component->GetOwner() != &Actor || !Component->IsOwnedByActor()
+					|| Component->IsBeingDestroyed() || !Component->HasBegunPlay()) continue;
 				try { Component->RouteEndPlay(Reason); }
 				catch (...) { if (!FirstError) FirstError = std::current_exception(); }
 			}
@@ -500,13 +497,8 @@ namespace Durin
 		PendingEndPlayReason.reset();
 		PrimaryActorTick.CancelPendingTick();
 		PlayState = EActorPlayState::EndingPlay;
-		if (auto* Level = Cast<DLevel>(GetOuter()); Level && Level->GetWorld())
-		{
-			auto& Timers = Level->GetWorld()->GetTimerManager();
-			Timers.ClearAllTimersForObject(this);
-			for (const auto& Component : GetComponentsSnapshot())
-				if (Component) Timers.ClearAllTimersForObject(Component.Get());
-		}
+		if (auto* Level = GetLevel(); Level && Level->GetWorld())
+			Level->GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
 		std::exception_ptr Failure;
 		try { EndPlay(Reason); }
 		catch (...)
@@ -697,9 +689,48 @@ namespace Durin
 		Super::BeginDestroy();
 	}
 
+	auto AActor::IncrementalRegisterComponents(uint32 NumComponentsToRegister, double Deadline) -> bool
+	{
+		auto* Level = GetLevel();
+		if (!IsValid(this) || IsBeingDestroyed() || !Level || !Level->GetWorld() || !Level->ContainsActor(this)) return true;
+		RegisterTickFunction(Level);
+		if (RootComponent && !RootComponent->IsRegistered()) RootComponent->RegisterComponent();
+		uint32 Registered = 0;
+		for (const auto& Entry : GetComponentsSnapshot())
+		{
+			if (!IsValid(this) || !Level->GetWorld() || Level->GetWorld()->IsShutdownRequested() || !Level->ContainsActor(this)) return true;
+			auto* Component = Entry.Get();
+			if (!IsValid(Component) || Component->GetOwner() != this || !Component->IsOwnedByActor()
+				|| Component->IsBeingDestroyed() || Component->IsRegistered()) continue;
+			if (NumComponentsToRegister && Registered == NumComponentsToRegister)
+			{
+				if (FTime::Seconds() >= Deadline) return false;
+				Registered = 0;
+			}
+			Component->RegisterComponent();
+			++Registered;
+		}
+		return true;
+	}
+
 	auto AActor::RegisterTickFunction(DLevel* Level) -> void
 	{
 		PrimaryActorTick.RegisterTickFunction(Level);
+	}
+
+	auto AActor::UnregisterAllComponents() -> void
+	{
+		UnregisterTickFunction();
+		// The final pass after streaming EndPlay normally has nothing left to snapshot.
+		if (std::ranges::none_of(OwnedComponents, [](const auto& Entry) { return Entry && Entry->IsRegistered(); })) return;
+		std::exception_ptr FirstError;
+		for (const auto& Component : GetComponentsSnapshot())
+		{
+			if (!Component || !Component->IsRegistered() || Component->GetOwner() != this || !Component->IsOwnedByActor()) continue;
+			try { Component->UnregisterComponent(); }
+			catch (...) { if (!FirstError) FirstError = std::current_exception(); }
+		}
+		if (FirstError) std::rethrow_exception(FirstError);
 	}
 
 	auto AActor::UnregisterTickFunction() -> void

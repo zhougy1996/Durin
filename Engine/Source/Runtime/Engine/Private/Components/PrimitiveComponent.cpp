@@ -226,7 +226,7 @@ namespace Durin
 		if (!World->GetPhysicsScene().SweepBody(GetPhysicsActorHandle(), Delta, PhysicsPrivate::MakeObjectID(GetOwner()), &Touches, Block))
 			return false;
 		if (Block.IsHit() && OutHit) OutHit->SetFromPhysicsHit(Block);
-		if (World->HasBegunPlay() && CanGenerateOverlaps())
+		if (World->IsActorPlayActive() && CanGenerateOverlaps())
 		{
 			for (const auto& Touch : Touches)
 			{
@@ -281,7 +281,7 @@ namespace Durin
 		const bool bParticipating = CanGenerateOverlaps();
 		if (!bParticipating && OverlappingComponents.empty()) return;
 		DWorld* World = GetPhysicsWorld();
-		const bool bWorldPlaying = World && World->HasBegunPlay();
+		const bool bWorldPlaying = World && World->IsActorPlayActive();
 		if (bWorldPlaying && bParticipating && FScopedTransformOverlapUpdate::Defer(*this)) return;
 		std::set<TObjectKey<DPrimitiveComponent>> Current;
 		if (bWorldPlaying && bParticipating)

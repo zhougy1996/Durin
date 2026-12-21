@@ -6,7 +6,6 @@
 #include "Logging/LogMacros.h"
 #include "Engine/Level.h"
 #include <exception>
-#include "LevelActivation.h"
 #include "Misc/ITransaction.h"
 
 #include "Actors/CameraActor.h"
@@ -20,6 +19,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
 #include "Engine/World.h"
+#include "Engine/ActorSpawnGuard.h"
 
 namespace Durin
 {
@@ -99,19 +99,19 @@ namespace Durin
 		if (OwningWorld)
 			return OwningWorld->SpawnActor(ActorClass, FActorSpawnParameters{.Name = InName, .OverrideLevel = this, .NameMode = NameMode});
 		if (bStreamingInstance) return nullptr;
-		return SpawnActorInternal(ActorClass, InName, true, NameMode, nullptr);
+		return SpawnActorInternal(ActorClass, {.Name = InName, .NameMode = NameMode});
 	}
 
-	auto DLevel::SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode, AActor* Owner) -> AActor*
+	auto DLevel::SpawnActorInternal(DClass* ActorClass, const FActorSpawnParameters& Parameters) -> AActor*
 	{
 		auto* SpawnWorld = OwningWorld;
 		const uint64 SpawnBinding = WorldBindingSerial;
-		if (OwningWorld && OwningWorld->IsEndingPlay()) return nullptr;
 		if (!CanConstructObjectOfClass(ActorClass, AActor::StaticClass())) return nullptr;
 		DObjectForceRegistration(ActorClass);
+		const FName InName = Parameters.Name;
 		const FName RequestedName = InName.IsNone()
 			? FName(ActorClass->GetDefaultObjectName().empty() ? ActorClass->GetName() : ActorClass->GetDefaultObjectName()) : InName;
-		const FName Name = ResolveActorName(RequestedName, InName.IsNone() ? ESpawnActorNameMode::Requested : NameMode);
+		const FName Name = ResolveActorName(RequestedName, InName.IsNone() ? ESpawnActorNameMode::Requested : Parameters.NameMode);
 		if (Name.IsNone()) return nullptr;
 		EObjectFlags Flags = EObjectFlags::NoFlags;
 #if DURIN_WITH_EDITOR
@@ -119,31 +119,44 @@ namespace Durin
 #endif
 		AActor* Actor = NewObject<AActor>(ActorClass, this, Name, Flags);
 		if (!Actor) return nullptr;
-		Actor->GameplayOwner = Owner;
+		Actor->GameplayOwner = Parameters.Owner;
 		if (InstanceTransform) RefreshInstanceTransform(*Actor);
 		Actor->SetInitialActorLabel(MakeUniqueActorLabel(RequestedName.ToString()));
 		Actor->LevelActorIndex = Actors.size();
 		Actors.emplace_back(Actor);
-		if (!Actor->RerunConstructionScripts()
-			|| (SpawnWorld && (SpawnBinding != WorldBindingSerial || SpawnWorld->ResolveSpawnLevel({.OverrideLevel = this, .Owner = Owner}) != this)))
+		if ((Parameters.Transform && !Actor->SetActorTransform(*Parameters.Transform))
+			|| !Actor->RerunConstructionScripts()
+			|| (SpawnWorld && (SpawnBinding != WorldBindingSerial || SpawnWorld->ResolveSpawnLevel({.OverrideLevel = this, .Owner = Parameters.Owner}) != this)))
 		{
-			Actor->UnregisterTickFunction();
-			for (const auto& Component : Actor->GetComponentsSnapshot())
-				if (Component && Component->IsRegistered()) Component->UnregisterComponent();
-			std::erase_if(Actors, [Actor](const auto& Entry) { return Entry.Get() == Actor; });
+			Actor->UnregisterAllComponents();
+			EraseActor(Actor);
 			MarkObjectHierarchyAsGarbage(Actor);
 			return nullptr;
 		}
+		FActorSpawnGuard Rollback{*this, Actor};
 		FinishActorPublication(Actor);
-		if (bDispatchBeginPlay && OwningWorld && OwningWorld->HasBegunPlay() && ContainsActor(Actor))
+		if (OwningWorld && OwningWorld->IsActorPlayActive() && ContainsActor(Actor))
 			Actor->DispatchBeginPlay();
+		Rollback.Release();
 		return Actor;
+	}
+
+	auto DLevel::EraseActor(AActor* Actor) -> void
+	{
+		const auto It = std::ranges::find(Actors, Actor, &TObjectPtr<AActor>::Get);
+		if (It == Actors.end()) return;
+		// Callbacks can erase an earlier actor, including the one currently being processed.
+		const auto Index = static_cast<size_t>(It - Actors.begin());
+		if (Index < CurrentActorIndexForIncrementalUpdate) --CurrentActorIndexForIncrementalUpdate;
+		if (Index < RouteActorInitializationIndex) --RouteActorInitializationIndex;
+		if (Index < CurrentActorIndexForUnregisterComponents) --CurrentActorIndexForUnregisterComponents;
+		for (auto Next = Actors.erase(It); Next != Actors.end(); ++Next)
+			if (*Next) (*Next)->LevelActorIndex = static_cast<size_t>(Next - Actors.begin());
 	}
 
 	auto DLevel::DestroyActor(AActor* Actor) -> bool
 	{
-		const auto It = std::find_if(Actors.begin(), Actors.end(), [Actor](const TObjectPtr<AActor>& Entry) { return Entry.Get() == Actor; });
-		if (It == Actors.end())
+		if (!ContainsActor(Actor))
 		{
 			return Actor
 				&& Actor->GetOuter() == this
@@ -172,12 +185,7 @@ namespace Durin
 			if (!Component) continue;
 			Component->DestroyComponent();
 		}
-		const auto RemovalIt = std::find_if(Actors.begin(), Actors.end(), [Actor](const TObjectPtr<AActor>& Entry) { return Entry.Get() == Actor; });
-		if (RemovalIt != Actors.end())
-		{
-			for (auto It = Actors.erase(RemovalIt); It != Actors.end(); ++It)
-				if (*It) (*It)->LevelActorIndex = static_cast<size_t>(It - Actors.begin());
-		}
+		EraseActor(Actor);
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif
@@ -252,10 +260,8 @@ namespace Durin
 	auto DLevel::RemoveActor(AActor* Actor) -> bool
 	{
 		if (!CanEditActorMembership(Actor) || !ContainsActor(Actor)) return false;
-		Actor->UnregisterTickFunction();
-		for (const auto& Component : Actor->GetComponentsSnapshot())
-			if (Component) Component->UnregisterComponent();
-		std::erase_if(Actors, [Actor](const auto& Entry) { return Entry.Get() == Actor; });
+		Actor->UnregisterAllComponents();
+		EraseActor(Actor);
 		if (PrimaryCameraActor.Get() == Actor)
 		{
 			PrimaryCameraActor = nullptr;
@@ -387,7 +393,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif
-		ActivateActor(Actor);
+		Actor->IncrementalRegisterComponents(0);
 		MarkPackageDirty();
 	}
 
@@ -406,23 +412,64 @@ namespace Durin
 				Scene->UpdateComponentToWorld();
 	}
 
-	auto DLevel::ActivateActor(AActor* Actor) -> void
+	auto DLevel::IncrementalUnregisterComponents(uint32 NumComponentsToUnregister) -> bool
 	{
-		if (!IsValid(Actor) || !OwningWorld || !ContainsActor(Actor)) return;
-		Actor->RegisterTickFunction(this);
-		const std::vector<TObjectPtr<DActorComponent>> Components = Actor->GetComponentsSnapshot();
-		for (const TObjectPtr<DActorComponent>& Component : Components)
+		auto& Index = CurrentActorIndexForUnregisterComponents;
+		size_t Count = 0;
+		while (Index < Actors.size())
 		{
-			if (!IsValid(Actor) || !OwningWorld || OwningWorld->IsShutdownRequested() || !ContainsActor(Actor)) return;
-			RegisterActorComponent(Actor, Component.Get());
+			if (auto* Actor = Actors[Index++].Get())
+			{
+				Count += Actor->GetComponents().size();
+				try { Actor->UnregisterAllComponents(); }
+				catch (const std::exception& Error) { DURIN_ERROR("Unregister failed for {}: {}", Actor->GetObjectPath(), Error.what()); }
+				catch (...) { DURIN_ERROR("Unregister failed for {}", Actor->GetObjectPath()); }
+				if (NumComponentsToUnregister && Count > NumComponentsToUnregister) break;
+			}
 		}
+		if (Index < Actors.size()) return false;
+		Index = 0;
+		return true;
 	}
 
-	auto DLevel::RegisterActorComponent(AActor* Actor, DActorComponent* Component) -> void
+	auto DLevel::ClearLevelComponents() -> void
 	{
-		if (IsValid(Component) && Component->GetOwner() == Actor && Component->IsOwnedByActor()
-			&& !Component->IsBeingDestroyed() && !Component->IsRegistered())
-			Component->RegisterComponent();
+		// EndPlay can register components even on actors already visited by incremental removal.
+		IncrementalUnregisterComponents(0);
+		CurrentActorIndexForIncrementalUpdate = RouteActorInitializationIndex = 0;
+		bAreComponentsCurrentlyRegistered = false;
+	}
+
+	auto DLevel::UpdateLevelComponents() -> void
+	{
+		IncrementalUpdateComponents(0);
+	}
+
+	auto DLevel::IncrementalUpdateComponents(uint32 NumComponentsToUpdate, double Deadline) -> void
+	{
+		auto& Index = CurrentActorIndexForIncrementalUpdate;
+		while (Index < Actors.size() && OwningWorld->IsLive() && !IsPendingKill())
+		{
+			// Advance before callbacks so EraseActor can repair the cursor even on self-destruction.
+			auto* Actor = Actors[Index++].Get();
+			if (Actor && !Actor->IncrementalRegisterComponents(NumComponentsToUpdate, Deadline)) --Index;
+			if (NumComponentsToUpdate) break;
+		}
+		bAreComponentsCurrentlyRegistered = Index == Actors.size();
+		if (bAreComponentsCurrentlyRegistered) Index = 0;
+	}
+
+	auto DLevel::RouteActorInitialize(uint32 NumActorsToProcess) -> bool
+	{
+		while (RouteActorInitializationIndex < Actors.size())
+		{
+			if (!OwningWorld->IsLive() || IsPendingKill()) return false;
+			if (auto* Actor = Actors[RouteActorInitializationIndex++].Get()) Actor->DispatchBeginPlay();
+			if (NumActorsToProcess && --NumActorsToProcess == 0) break;
+		}
+		if (RouteActorInitializationIndex < Actors.size()) return false;
+		RouteActorInitializationIndex = 0;
+		return true;
 	}
 
 	auto DLevel::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>

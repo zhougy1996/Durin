@@ -323,7 +323,6 @@ namespace
 			ASSERT_TRUE(SavePackage(Level->GetPackage()));
 
 			ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get(), .Renderer = &Renderer}));
-			ASSERT_TRUE(World->ActivatePersistentLevel());
 			ASSERT_TRUE(Component->IsRegistered());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			OriginalWorld = World;
@@ -537,7 +536,7 @@ namespace
 			ASSERT_EQ(Starting, Candidate.Get());
 			ASSERT_NE(Starting->GetRenderScene(), nullptr);
 			EXPECT_EQ(Starting->GetRenderScene()->GetWorld(), Starting);
-			Starting->CleanupWorld();
+			Starting->BeginTearingDown();
 			EXPECT_NE(Starting->GetRenderScene(), nullptr);
 		};
 		EXPECT_FALSE(Candidate->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get(), .Renderer = &Renderer}));
@@ -643,7 +642,9 @@ namespace
 		for (int Pass = 0; Pass < 2; ++Pass)
 		{
 			ASSERT_TRUE(Subsystem->RegisterStreamingSourceProvider(&Source));
-			for (int Step = 0; Step < 4 && !Cell->IsLevelVisible(); ++Step) Play->Tick({});
+			Host->Tick(0.0f, false);
+			EXPECT_EQ(Cell->GetCurrentState(), DLevelStreaming::ECurrentState::Loading);
+			for (int Step = 1; Step < 4 && !Cell->IsLevelVisible(); ++Step) Host->Tick(0.0f, false);
 			ASSERT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Source));
 			ASSERT_TRUE(Cell->IsLevelVisible());
 			auto* Instance = Cell->GetLoadedLevel()->FindActorByName("Spatial");
@@ -653,7 +654,7 @@ namespace
 			EXPECT_EQ(Instance->GetActorLabel(), Spatial->GetActorLabel());
 			Previous = FObjectKey(Instance);
 			ASSERT_TRUE(Instance->SetActorLabel("Runtime only"));
-			Play->Tick({});
+			Host->Tick(0.0f, false);
 			EXPECT_FALSE(Cell->IsLevelLoaded());
 		}
 		Host->RequestStopPlaySession();
@@ -683,7 +684,7 @@ namespace
 		EXPECT_EQ(Host->GetPlayWorld(), nullptr);
 		EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
 		EXPECT_EQ(World->GetCurrentLevel(), Level);
-		EXPECT_TRUE(World->IsPersistentLevelActive());
+		EXPECT_TRUE(World->GetCurrentLevel());
 
 		DWorld* Room = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(RoomPath, Room));
@@ -723,7 +724,7 @@ namespace
 			++Hidden;
 			Host->RequestStopPlaySession();
 			EXPECT_EQ(Host->GetWorld(), Play);
-			EXPECT_TRUE(World->IsPersistentLevelActive());
+			EXPECT_TRUE(World->GetCurrentLevel());
 		});
 		Placement->SetShouldBeVisible(false);
 		Host->Tick(0.01f, false);
@@ -854,6 +855,9 @@ namespace
 		bool Hidden = false;
 		const auto HiddenHandle = Placement->OnLevelHidden.AddLambda([&] {
 			Hidden = true;
+			EXPECT_FALSE(Host->CanReplayTransactions());
+			std::string NestedError;
+			EXPECT_FALSE(Host->MakeLevelCurrent(nullptr, NestedError));
 			EXPECT_EQ(Reloaded->GetCurrentLevel(), Reloaded->GetPersistentLevel());
 			EXPECT_EQ(Child->GetWorld(), nullptr);
 			EXPECT_FALSE(Reloaded->ContainsActor(Saved));
@@ -862,6 +866,7 @@ namespace
 		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels()[1].Get(), Error)) << Error;
 		Placement->OnLevelHidden.Remove(HiddenHandle);
 		EXPECT_TRUE(Hidden);
+		EXPECT_TRUE(Host->CanReplayTransactions());
 		EXPECT_TRUE(Saved->GetRootComponent()->IsRegistered());
 		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("Placed"), Saved);
 		EXPECT_EQ(Saved->GetActorTransform().Translation.x, 42.);
@@ -938,7 +943,7 @@ namespace
 		ExpectPreserved();
 		// A valid mode with no player start fails after publication.
 		ASSERT_FALSE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, AGameMode::StaticClass(), &Error));
-		EXPECT_NE(Error.find("BeginPlay"), std::string::npos) << Error;
+		EXPECT_NE(Error.find("player start"), std::string::npos) << Error;
 		EXPECT_EQ(Host->GetWorld(), World);
 		ExpectPreserved();
 		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, nullptr, &Error)) << Error;
@@ -1730,7 +1735,6 @@ namespace
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			auto* World = NewObject<DWorld>(Host, "LevelEditorWorld");
 			ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-			ASSERT_TRUE(World->ActivatePersistentLevel());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 			ASSERT_TRUE(Module.InitializeLevelEditor(*AssetEditorSubsystem, {}, [] {}));

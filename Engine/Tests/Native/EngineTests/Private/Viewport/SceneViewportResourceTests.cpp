@@ -241,13 +241,13 @@ namespace Durin
 		EXPECT_EQ(Error, "Play viewport creation failed.");
 		EXPECT_EQ(Editor->GetWorld(), World);
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
-		EXPECT_TRUE(World->IsPersistentLevelActive());
+		EXPECT_TRUE(World->GetCurrentLevel());
 		Application.DestroyWindowsImmediately();
 		RHI.bAllowWindow = true;
 		ASSERT_TRUE(Editor->StartPlaySession(Request, &Error)) << Error;
 		ASSERT_TRUE(Editor->IsPlayingInNewWindow());
 		ASSERT_TRUE(Editor->GetMainSceneViewport()->IsWindowBacked());
-		EXPECT_TRUE(World->IsPersistentLevelActive());
+		EXPECT_TRUE(World->GetCurrentLevel());
 		ASSERT_EQ(Application.GetWindows().size(), 1u);
 		Application.RequestDestroyWindow(Application.GetWindows().front());
 		Application.DestroyWindowsImmediately();
@@ -255,7 +255,7 @@ namespace Durin
 		EXPECT_FALSE(Editor->IsPlaying());
 		EXPECT_EQ(Editor->GetWorld(), World);
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
-		EXPECT_TRUE(World->IsPersistentLevelActive());
+		EXPECT_TRUE(World->GetCurrentLevel());
 	}
 
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)

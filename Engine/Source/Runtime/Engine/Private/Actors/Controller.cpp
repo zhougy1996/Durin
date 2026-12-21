@@ -11,40 +11,30 @@ namespace Durin
 	{
 	}
 
-	void AController::DetachPair(AController* Controller, APawn* Pawn)
+	auto AController::DetachPawn() -> void
 	{
-		if (Pawn)
-		{
-			Pawn->ClearPendingControlIntent();
-			if (!Controller || Pawn->Controller.Get() == Controller) Pawn->Controller = nullptr;
-		}
-		if (Controller && (!Pawn || Controller->Pawn.Get() == Pawn)) Controller->Pawn = nullptr;
+		if (!Pawn) return;
+		Pawn->ClearPendingControlIntent();
+		Pawn->Controller = nullptr;
+		Pawn = nullptr;
 	}
 
 	auto AController::Possess(APawn* TargetPawn) -> void
 	{
-		if (!TargetPawn) { DURIN_WARN("Possession requires a pawn."); return; }
-		if (IsPendingKill() || IsBeingDestroyed()) { DURIN_WARN("The controller is being destroyed."); return; }
-		if (TargetPawn->IsPendingKill() || TargetPawn->IsBeingDestroyed()) { DURIN_WARN("The pawn is being destroyed."); return; }
-
-		auto* ControllerLevel = Cast<DLevel>(GetOuter());
+		auto* ControllerLevel = GetLevel();
 		DWorld* World = ControllerLevel ? ControllerLevel->GetWorld() : nullptr;
-		if (!World || !World->ContainsActor(this) || !World->ContainsActor(TargetPawn))
+		if (!World || !World->ContainsActor(this) || !World->ContainsActor(TargetPawn)
+			|| IsBeingDestroyed() || TargetPawn->IsBeingDestroyed())
 		{
 			DURIN_WARN("Controller and pawn must be live actors in the same active World.");
 			return;
 		}
-		if (World->IsEndingPlay()) { DURIN_WARN("Possession is unavailable while the World is ending play."); return; }
-		if (Pawn.Get() == TargetPawn && TargetPawn->Controller.Get() == this) return;
+		if (World->IsShutdownRequested()) { DURIN_WARN("Possession is unavailable while the World is ending play."); return; }
+		if (GetPawn() == TargetPawn) return;
 
 		APawn* PreviousPawn = Pawn.Get();
-		AController* PreviousController = TargetPawn->Controller.Get();
-		DetachPair(this, PreviousPawn);
-		if (PreviousController && PreviousController != this)
-		{
-			DetachPair(PreviousController, TargetPawn);
-			PreviousController->OnPossessedPawnChanged(TargetPawn, nullptr);
-		}
+		DetachPawn();
+		if (auto* PreviousController = TargetPawn->GetController()) PreviousController->UnPossess();
 		Pawn = TargetPawn;
 		TargetPawn->Controller = this;
 		OnPossessedPawnChanged(PreviousPawn, TargetPawn);
@@ -54,7 +44,7 @@ namespace Durin
 	{
 		APawn* PreviousPawn = Pawn.Get();
 		if (!PreviousPawn) return;
-		DetachPair(this, PreviousPawn);
+		DetachPawn();
 		OnPossessedPawnChanged(PreviousPawn, nullptr);
 	}
 

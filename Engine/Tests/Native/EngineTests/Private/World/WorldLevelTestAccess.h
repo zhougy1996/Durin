@@ -14,15 +14,11 @@ namespace Durin
 		static size_t CellAdvances(const DWorldPartition& Grid) { return Grid.LastCellAdvances; }
 		static uint64 TakeMembershipProbes(DLevel& Level) { return std::exchange(Level.MembershipProbes, 0); }
 #endif
-		static void Attach(DWorld& World, DLevel* Level) { World.AddLevelMembership(Level); }
+		static void Attach(DWorld& World, DLevel* Level) { World.AddLevelMembership(Level); Level->bIsVisible = true; }
 		static void Detach(DWorld& World, DLevel* Level)
 		{
 			World.RemoveLevelMembership(Level);
 			Level->SetOwningWorld(nullptr);
-		}
-		static AActor* SpawnDeferred(DWorld& World, DClass* Type, const FActorSpawnParameters& Params)
-		{
-			return World.SpawnActorInternal(Type, Params, false);
 		}
 	};
 }

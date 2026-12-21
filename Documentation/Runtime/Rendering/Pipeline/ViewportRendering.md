@@ -264,10 +264,10 @@ Editor control presentation is defined by
 
 For the main scene viewport, a valid view supplied by its `FViewportClient`
 still has first priority. If it supplies none, Engine resolves the active
-World's local `APlayerController` view target and uses that Actor's live
-`DCameraComponent`. A missing, foreign, pending-destroy, destroyed, or
-camera-less target is ignored. Engine then falls back to the active Level's
-primary `ACameraActor`, followed by the existing identity/no-camera behavior.
+World's local [PlayerController view target](../../World/LevelSystem.md#gameplay-roles-and-player-restart)
+and uses that Actor's live `DCameraComponent`. If the resolved target has
+no camera, Engine checks participating Levels for a primary `ACameraActor`
+in World order, followed by the existing identity/no-camera behavior.
 Auxiliary editor viewports remain explicit and never inherit this fallback.
 
 Viewport policy and view-matrix ownership remain independent on the fallback

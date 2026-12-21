@@ -51,7 +51,7 @@ namespace Durin
 #endif
 		struct FStreamingState;
 		std::unique_ptr<FStreamingState> Streaming;
-		auto UpdateStreamingState(DWorld& Host, uint32& Remaining) -> void;
+		auto UpdateStreamingState(DWorld& Host) -> void;
 		uint32 CellActivationsThisFrame = 0;
 	};
 

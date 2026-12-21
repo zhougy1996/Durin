@@ -11,20 +11,20 @@ Last reviewed: 2026-12-16
 Every `DWorld` directly owns one `FTimerManager`, available through
 `GetTimerManager()`. All manager operations, including queries, are confined to
 the game thread. Timers are transient native state, excluded from serialization
-and PIE duplication. Registration is accepted only during BeginningPlay or
-Playing while World work admission is open. Failed registration returns a
-handle with zero generation.
+and PIE duplication. Registration opens with subsystem BeginPlay
+and closes at shutdown. World timers can advance in `WaitingForBeginPlay`,
+so an unbound timer can start Actors on a later frame. Actor and component
+owners still need their own BeginPlay before registering bound timers.
+Failed registration returns a handle with zero generation.
 
 Timers belong to one play lifetime. EndPlay clears timers and resets accumulated
-game time. Persistent level suspension and World shutdown also clear all state. Handles
-from a previous play lifetime or another World cannot operate on fresh timers.
-The manager survives suspension, but its callbacks do not. Editor and
-Preview Worlds can use gameplay timers during explicit play; stopped host ticks
-do not advance them. There are no background or wall-clock timers.
+game time. Handles from a retired World cannot operate on timers in its
+replacement. Editor and Preview Worlds can use gameplay timers during explicit play.
+Stopped host ticks do not advance them. There are no background or wall-clock timers.
 
 `DWorld::SetTimeScale` accepts finite nonnegative values, defaults to one, and
 leaves the old value unchanged on rejection. World Tick captures the multiplier
-at entry, before streaming, input, or user callbacks. The same scaled float
+at entry, before input or user callbacks. The same scaled float
 delta feeds gameplay subsystems, Actor/Component Tick, and the manager's double
 accumulator. Non-gameplay Editor/Preview subsystem ticks retain the host delta.
 Negative/nonfinite input deltas or a scaled delta outside float range reject
@@ -57,7 +57,7 @@ registered between frames become eligible in the next one. Positive delays
 start at the current gameplay clock; a long next frame may already reach them.
 
 Dispatch runs after all PostPhysics Actor/Component callbacks, inside the
-existing [World operation](LevelSystem.md#world-operation-boundaries). Eligible
+[World Tick](LevelSystem.md#world-operation-boundaries). Eligible
 callbacks are ordered by deadline, then original registration sequence.
 Next-frame callbacks use their registration time as the ordering deadline.
 This is a frame-tail callback boundary, not a new Tick group or prerequisite.
@@ -90,14 +90,13 @@ in the due batch. It does not interrupt an executing callback. Callables execute
 from independent storage: self-cancellation, bulk cancellation, registration
 growth, and slot reuse cannot destroy the active callable underneath its stack.
 Pause/resume revisions invalidate stale queue entries. User exceptions cancel
-the offending timer and propagate; World operation/registry cleanup still runs,
+the offending timer and propagate. Tick registry cleanup still runs,
 and untouched due entries can run on a later admitted frame.
 
-EndPlay and shutdown requests stop further timer
-dispatch after the current callback returns. Recursive World Tick remains
-rejected. A timer can call `CleanupWorld()` to request release at the World
-operation boundary. `BeginTearingDown()` alone only closes admission. Physical
-collection waits for an owner-established GC safe point.
+Closing admission stops timer dispatch after the current callback returns.
+Recursive World Tick remains rejected. A timer can request host shutdown or
+PIE stop. The host ends play and releases resources after Tick returns.
+Physical collection waits for an owner-established GC safe point.
 
 ## Object Bindings
 
@@ -115,10 +114,10 @@ longer owned, or being destroyed. Actor and Component bindings therefore become
 available in their BeginPlay callbacks. Generic nested objects inherit the
 eligibility of their containing hierarchy.
 
-Engine Actor EndPlay/destruction clears directly bound Actor and Component
-timers; Component EndPlay/unregistration clears its bindings. Re-registering or
-restarting the owner cannot revive them. `ClearAllTimersForObject` clears exact
-owner bindings, including paused timers. Generic object garbage marking is
+Actors and Components each clear their own directly bound timers during
+EndPlay. Unregistration alone preserves a timer if the Component registers
+again before dispatch. `ClearAllTimersForObject` clears exact owner bindings,
+including paused timers. Generic object garbage marking is
 checked before invocation; it need not eagerly remove a distant deadline.
 Cancelled callable captures are released immediately except captures needed by
 a currently executing callback, which live until it returns.

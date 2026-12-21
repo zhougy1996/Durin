@@ -84,7 +84,8 @@ namespace Durin
 			if (Config.bBeginPlay)
 			{
 				PreviewScene->BeginPlay();
-				bPlayBegun = true;
+				bPlayBegun = PreviewScene->IsAvailable();
+				if (!bPlayBegun) Error = PreviewScene->GetDiagnostic();
 			}
 		}
 
