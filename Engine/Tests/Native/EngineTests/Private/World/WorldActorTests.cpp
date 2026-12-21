@@ -364,7 +364,7 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	Params.OverrideLevel = Child;
 	EXPECT_EQ(Host->SpawnActor(TestClass.get(), Params), nullptr);
 	EXPECT_EQ(Child->FindActorByName(Params.Name), nullptr);
-	EXPECT_EQ(Survivor->GetOwner(), nullptr);
+	EXPECT_EQ(Survivor->GetOwner(), ChildActor);
 	FWorldLevelTestAccess::Detach(*Host, Child);
 	Params.Owner = nullptr;
 	Params.OverrideLevel = Child;

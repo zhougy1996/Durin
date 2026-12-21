@@ -294,11 +294,6 @@ namespace Durin
 		Level->bIsVisible = false;
 		Timers.ClearAllTimersForObject(Level);
 		if (EditingLevel.Get() == Level) EditingLevel = nullptr;
-		for (const auto& Active : Levels)
-			for (const auto& Actor : Active->GetActors())
-				if (auto* Owner = Actor ? Actor->GetOwner() : nullptr;
-					Owner && (Active.Get() == Level) != (Owner->GetLevel() == Level))
-					Actor->GameplayOwner.Reset();
 		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
 	}
 

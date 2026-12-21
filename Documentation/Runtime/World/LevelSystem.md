@@ -107,10 +107,10 @@ scripts, registration and BeginPlay. Requesting a transform without a native roo
 fails the spawn. If publication or BeginPlay throws, the spawn path retires the actor
 before propagating the exception.
 `Actor->GetLevel()` returns its structural Outer. `Actor->GetOwner()` resolves a
-weak gameplay relationship. Removing a Level cuts ownership across the Level
-boundary in both directions before streaming EndPlay. Actors in the same
-instance retain their live owners through hide and reactivation. Destroying
-an owner invalidates the weak reference. Reloading creates a separate instance.
+weak gameplay relationship. Hiding and showing a level preserves live owners
+across level boundaries in both directions. An owner may therefore be outside
+the active World. Destroying the owner or unloading its runtime instance
+invalidates the weak reference. Reloading creates a separate instance.
 An authored level can still create actors offline. To destroy all actors in a
 particular Level, call `DLevel::DestroyAllActors()` on that Level.
 

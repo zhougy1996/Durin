@@ -2456,8 +2456,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(AwayController->GetPawn(), nullptr);
 	EXPECT_TRUE(EndHistory->HadOwner);
 	EXPECT_EQ(Observer->GetOwner(), A);
-	EXPECT_EQ(Incoming->GetOwner(), nullptr);
-	EXPECT_EQ(Outgoing->GetOwner(), nullptr);
+	EXPECT_EQ(Incoming->GetOwner(), A);
+	EXPECT_EQ(Outgoing->GetOwner(), B);
 	EXPECT_TRUE(B->HasBegunPlay());
 	EXPECT_EQ(EndHistory->Actor, std::vector{EEndPlayReason::RemovedFromWorld});
 	EXPECT_EQ(EndHistory->Component, EndHistory->Actor);
@@ -2501,8 +2501,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(ResidentController->GetViewTarget(), VisitingPawn);
 	Player->SetViewTarget(A);
 	EXPECT_EQ(Observer->GetOwner(), A);
-	EXPECT_EQ(Incoming->GetOwner(), nullptr);
-	EXPECT_EQ(Outgoing->GetOwner(), nullptr);
+	EXPECT_EQ(Incoming->GetOwner(), A);
+	EXPECT_EQ(Outgoing->GetOwner(), B);
 	ASSERT_TRUE(Host->DestroyActor(Observer));
 	EXPECT_EQ(EndHistory->Actor, (std::vector{EEndPlayReason::RemovedFromWorld, EEndPlayReason::Destroyed}));
 	EXPECT_EQ(EndHistory->Component, EndHistory->Actor);
@@ -2517,6 +2517,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	ASSERT_TRUE(East->SetWorldAsset(West->GetWorldAsset()));
 	EXPECT_FALSE(East->IsLevelLoaded());
 	EXPECT_EQ(Hidden, 2);
+	EXPECT_EQ(Incoming->GetOwner(), nullptr);
 	EXPECT_FALSE(ResidentController->GetPawn());
 	EXPECT_FALSE(ResidentPawn->GetController());
 	EXPECT_EQ(Boundaries, (std::vector{EState::LoadedNotVisible, EState::LoadedVisible,
