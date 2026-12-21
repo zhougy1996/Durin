@@ -34,6 +34,9 @@
 #include "NativeAssetTestSupport.h"
 #include "DObject/Class.h"
 #include "Engine/World.h"
+#include "WorldPartition/WorldPartition.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
+#include "DObject/DObjectArray.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/Actor.h"
 #include "Actors/CameraActor.h"
@@ -542,6 +545,119 @@ namespace
 		EXPECT_EQ(Candidate->GetRenderScene(), nullptr);
 		EXPECT_EQ(Renderer.Releases, Releases + 1);
 		EXPECT_EQ(Host->GetMainScene(), ActiveScene);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, PartitionSelectsActorsBeforePlayAndKeepsEditorAttachments)
+	{
+		auto* Partition = World->CreateWorldPartition();
+		auto* Child = World->SpawnActor<AActor>("SpatialChild");
+		ASSERT_TRUE(Child);
+		auto* ChildRoot = Cast<DSceneComponent>(Child->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+		ASSERT_TRUE(ChildRoot && Child->SetRootComponent(ChildRoot));
+		ASSERT_TRUE(ChildRoot->AttachToComponent(Component));
+		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
+		ASSERT_TRUE(Selection);
+		Selection->SelectActor(Actor);
+		const auto Members = Level->GetActors();
+		const FPlayRequest Request{.SourceLevel = Level, .GameMode = nullptr};
+		auto CheckEditor = [&] {
+			EXPECT_EQ(Level->GetActors(), Members);
+			EXPECT_EQ(ChildRoot->GetAttachParent(), Component);
+			EXPECT_TRUE(ChildRoot->IsRegistered() && Component->IsRegistered());
+			EXPECT_TRUE(World->GetPackage()->IsDirty());
+			EXPECT_EQ(Selection->GetPrimarySelectedActor(), Actor);
+		};
+
+		std::string Error;
+		// The child references a component of the other Actor. Neither direction can cross residency.
+		for (AActor* Spatial : std::array<AActor*, 2>{Actor, Child})
+		{
+			Partition->ActorDescs = {{.Actor = Spatial}};
+			ASSERT_FALSE(Host->StartPlaySession(Request, &Error));
+			EXPECT_NE(Error.find("Incompatible spatial loading"), std::string::npos) << Error;
+			EXPECT_EQ(Host->GetPlayWorld(), nullptr);
+			CheckEditor();
+		}
+
+		Partition->ActorDescs = {{.Actor = Actor}, {.Actor = Child}};
+		FMapLifecycleSubsystem::OnAttach = [&](DWorld* Starting) {
+			if (Starting->GetWorldType() == EWorldType::PIE) Host->RequestStopPlaySession();
+		};
+		const bool Started = Host->StartPlaySession(Request, &Error);
+		FMapLifecycleSubsystem::OnAttach = {};
+		ASSERT_TRUE(Started) << Error;
+		auto* Play = Host->GetPlayWorld();
+		ASSERT_TRUE(Play && Play->GetWorldPartition());
+		EXPECT_TRUE(Play->GetWorldPartition()->ActorDescs.empty());
+		// Include retired children to catch copy-then-discard implementations.
+		for (auto* Object : GDObjectArray.GetObjectsWithOuter(Play->GetPersistentLevel(), EObjectQueryScope::IncludeUnpublished, true))
+			EXPECT_FALSE(Cast<AActor>(Object)) << Object->GetObjectPath();
+		ASSERT_EQ(Play->GetStreamingLevels().size(), 1u);
+		auto* Cell = Cast<DWorldPartitionCell>(Play->GetStreamingLevels().front().Get());
+		ASSERT_TRUE(Cell && Cell->PlayCellSource);
+		auto* Template = Cell->PlayCellSource->GetPersistentLevel();
+		auto* ParentCopy = Template->FindActorByName("SavedActor");
+		auto* ChildCopy = Template->FindActorByName("SpatialChild");
+		ASSERT_TRUE(ParentCopy && ChildCopy);
+		EXPECT_EQ(ParentCopy->GetActorLabel(), Actor->GetActorLabel());
+		EXPECT_NE(ParentCopy->GetRootComponent(), Component);
+		EXPECT_EQ(ChildCopy->GetRootComponent()->GetAttachParent(), ParentCopy->GetRootComponent());
+		CheckEditor();
+		Host->Tick(0.0f, false);
+		EXPECT_EQ(Host->GetPlayWorld(), nullptr);
+		CheckEditor();
+	}
+
+	TEST_F(FLevelMapLifecycleTests, PartitionReloadsIndependentInstancesFromUnsavedTemplate)
+	{
+		FModuleManager::Get().LoadModuleChecked("Engine");
+		auto* Spatial = World->SpawnActor<AActor>("Spatial");
+		ASSERT_TRUE(Spatial && Spatial->SetActorLabel("Unsaved spatial label"));
+		World->CreateWorldPartition()->ActorDescs.push_back({.Actor = Spatial});
+		std::string Error;
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
+		auto* Play = Host->GetPlayWorld();
+		auto* Persistent = Play->GetPersistentLevel()->FindActorByName("SavedActor");
+		ASSERT_TRUE(Persistent);
+		ASSERT_EQ(Play->GetStreamingLevels().size(), 1u);
+		auto* Cell = Cast<DWorldPartitionCell>(Play->GetStreamingLevels().front().Get());
+		ASSERT_TRUE(Cell && Cell->PlayCellSource);
+		auto* Template = Cell->PlayCellSource->GetPersistentLevel()->FindActorByName("Spatial");
+		ASSERT_TRUE(Template);
+		ASSERT_TRUE(Host->WithPlaySessionObjects([&](const auto& Copies) {
+			EXPECT_EQ(Copies.at(Persistent), Actor);
+			EXPECT_FALSE(Copies.contains(Template));
+		}));
+
+		struct FSource final : IWorldPartitionStreamingSourceProvider
+		{
+			auto GetStreamingSource(FWorldPartitionStreamingSource& Out) const -> bool override
+			{
+				Out = {"Demand", {0., 0., 0.}, 5.};
+				return true;
+			}
+		} Source;
+		auto* Subsystem = Play->GetSubsystem<DWorldPartitionSubsystem>();
+		ASSERT_TRUE(Subsystem);
+		FObjectKey Previous;
+		for (int Pass = 0; Pass < 2; ++Pass)
+		{
+			ASSERT_TRUE(Subsystem->RegisterStreamingSourceProvider(&Source));
+			for (int Step = 0; Step < 4 && !Cell->IsLevelVisible(); ++Step) Play->Tick({});
+			ASSERT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Source));
+			ASSERT_TRUE(Cell->IsLevelVisible());
+			auto* Instance = Cell->GetLoadedLevel()->FindActorByName("Spatial");
+			ASSERT_TRUE(Instance);
+			EXPECT_NE(Instance, Template);
+			EXPECT_NE(FObjectKey(Instance), Previous);
+			EXPECT_EQ(Instance->GetActorLabel(), Spatial->GetActorLabel());
+			Previous = FObjectKey(Instance);
+			ASSERT_TRUE(Instance->SetActorLabel("Runtime only"));
+			Play->Tick({});
+			EXPECT_FALSE(Cell->IsLevelLoaded());
+		}
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, RequiredPIELevelSuppliesPlayerStartBeforeGameplay)

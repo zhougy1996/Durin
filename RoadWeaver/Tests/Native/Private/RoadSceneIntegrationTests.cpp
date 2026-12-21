@@ -374,10 +374,21 @@ TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoo
 		Partition->ActorDescs.push_back({.Actor = Marker,
 			.LocalMin = {-1.,-1.}, .LocalMax = {1.,1.}});
 	}
+	const auto Original = Level->GetActors();
+	// Reuse every cell so cancellation occurs during source capture, after selection.
+	FCookContext Canceled(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	Canceled.SetCancellationCheck([] { return true; });
+	const auto Failed = FWorldPartitionCook::Capture(*Map, Canceled, [](const FPackagePath&, FXxHash128) { return true; });
+	EXPECT_EQ(Failed.Error.Code, ECookPlanError::Canceled);
+	EXPECT_EQ(Level->GetActors(), Original);
+	EXPECT_TRUE(Map->GetStreamingLevels().empty());
+	for (const auto& Desc : Partition->ActorDescs)
+		EXPECT_FALSE(Desc.Actor->HasAnyObjectFlags(EObjectFlags::Transient));
+
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	auto Result = FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; });
 	ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
-	EXPECT_EQ(Level->GetActors().size(), 4u);
+	EXPECT_EQ(Level->GetActors(), Original);
 	EXPECT_TRUE(Map->GetStreamingLevels().empty());
 	const auto Published = Durin::Testing::PublishCookFixture(Context, Root / "Cook");
 	ASSERT_TRUE(Published);

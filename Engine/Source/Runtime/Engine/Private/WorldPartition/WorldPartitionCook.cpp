@@ -2,6 +2,7 @@
 
 #include "Asset/PackageSerialization.h"
 #include "DObject/ObjectGroupDuplication.h"
+#include "DObject/Class.h"
 #include "DObject/CookLifecycle.h"
 #if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"
@@ -24,6 +25,15 @@ namespace Durin
 			FWorldPartitionFragment Fragment;
 			AActor* WholeActor;
 		};
+		// Generation data only. Fragments contribute to the cell, but only whole actors are duplication roots.
+		struct FCellDesc
+		{
+			std::string Name;
+			std::vector<FContribution> Items;
+			std::vector<DObject*> Roots;
+		};
+		using FCellIndex = std::map<FCoordinate, FCellDesc>;
+
 		auto CheckBounds(FPartitionBounds B) -> void
 		{
 			if (!std::isfinite(B.Min.x) || !std::isfinite(B.Min.y) || !std::isfinite(B.Max.x)
@@ -71,6 +81,27 @@ namespace Durin
 				if (Object) Targets.push_back(Object);
 			}
 		private:
+			// Only skip known leaves. Containers, custom codecs and future property kinds
+			// still pass through the persistent serializer and its editor-only checks.
+			auto OnResolvePropertySaveValue(FProperty& Property, const void*, uint32,
+				FArchivePropertySaveValue&) -> EArchivePropertySaveDisposition override
+			{
+				using enum DurinCodeGen::EPropertyGenFlags;
+				switch (Property.GetKind())
+				{
+				case Bool:
+				case Int8: case Int16: case Int32: case Int64:
+				case UInt8: case UInt16: case UInt32: case UInt64:
+				case Float: case Double:
+				case String: case Enum: case Name: case Guid:
+				case SoftObject: case WeakObject:
+				case Byte: case Blob:
+					return EArchivePropertySaveDisposition::Omit;
+				default:
+					return EArchivePropertySaveDisposition::LiveValue;
+				}
+			}
+
 			uint64 Position = 0;
 		};
 
@@ -80,9 +111,10 @@ namespace Durin
 			size_t Count = 1;
 			FPartitionBounds Bounds;
 		};
-		auto BuildIndex(const DWorldPartition& Partition, DLevel& Level, const ITargetPlatform* CookTarget, bool RetainEditorOnly)
+		auto BuildIndex(const DWorldPartition& Partition, DLevel& Level, const ITargetPlatform* CookTarget,
+			bool RetainEditorOnly, std::vector<TObjectPtr<AActor>>& PersistentActors) -> FCellIndex
 		{
-			std::map<FCoordinate, std::vector<FContribution>> Index;
+			FCellIndex Cells;
 			std::set<FGuid> Ids;
 			std::unordered_map<AActor*, size_t> Actors;
 			std::vector<FGroup> Groups;
@@ -120,8 +152,12 @@ namespace Durin
 			auto Enqueue = [&](DObject* Object, AActor* Owner) {
 				if (Visited.insert(Object).second) Pending.emplace_back(Object, Owner);
 			};
+			PersistentActors.reserve(Level.GetActors().size() - Actors.size());
 			for (const auto& Source : Level.GetActors())
+			{
+				if (!Actors.contains(Source.Get())) PersistentActors.push_back(Source);
 				if (IsObjectIncludedForCook(Source.Get(), CookTarget)) Enqueue(Source.Get(), Source.Get());
+			}
 			while (!Pending.empty())
 			{
 				const auto [Object, Source] = Pending.back();
@@ -186,11 +222,19 @@ namespace Durin
 							Fragment = Provider->Describe(Intersection);
 							if (!Fragment.Populate) continue;
 						}
-						Index[{static_cast<int32>(X), static_cast<int32>(Y)}].push_back(
+						Cells[{static_cast<int32>(X), static_cast<int32>(Y)}].Items.push_back(
 							{Actor->GetActorGuid(), Intersection, std::move(Fragment), Provider ? nullptr : Actor});
 					}
 			}
-			return Index;
+			// Use the same order for cell identity, Cook fingerprints and sibling duplication.
+			for (auto& [Coord, Cell] : Cells)
+			{
+				Cell.Name = std::format("Cell_{}_{}", Coord.first, Coord.second);
+				std::ranges::sort(Cell.Items, {}, &FContribution::Id);
+				for (const auto& Item : Cell.Items)
+					if (Item.WholeActor) Cell.Roots.push_back(Item.WholeActor);
+			}
+			return Cells;
 		}
 
 		FGuid DescribeCell(DWorldPartitionCell& Entry, const std::string& Name, const std::vector<FContribution>& Items)
@@ -213,17 +257,17 @@ namespace Durin
 			return Id;
 		}
 
-		auto PopulateCell(DLevel& Destination, const std::vector<FContribution>& Items, const std::vector<DObject*>& Roots, EDuplicateMode Mode) -> size_t
+		auto PopulateCell(DLevel& Destination, const FCellDesc& Cell, EDuplicateMode Mode) -> size_t
 		{
-			for (const auto& Item : Items)
+			for (const auto& Item : Cell.Items)
 				if (!Item.WholeActor) Item.Fragment.Populate(Destination);
 			const size_t GeneratedCount = Destination.GetActors().size();
-			if (!Roots.empty())
+			if (!Cell.Roots.empty())
 			{
 				std::unordered_map<DObject*, DObject*> Copies;
-				if (auto Copy = DuplicateObjectGroup(Roots, Destination, Copies, Mode); !Copy)
+				if (auto Copy = DuplicateObjectGroup(Cell.Roots, Destination, Copies, Mode); !Copy)
 					throw std::runtime_error("Cannot duplicate partition actors: " + ToString(Copy.error()));
-				for (auto* Actor : Roots)
+				for (auto* Actor : Cell.Roots)
 					if (!Destination.AddActor(Cast<AActor>(Copies.at(Actor)))) throw std::runtime_error("Cannot publish partition actor.");
 			}
 			return GeneratedCount;
@@ -232,39 +276,42 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto FWorldPartitionCook::PreparePlayWorld(DWorld& Source, DWorld& Play, std::unordered_map<DObject*, DObject*>& Copies) -> void
+	auto FWorldPartitionCook::DuplicatePlayWorld(DWorld& Source, DPackage& Destination,
+		std::unordered_map<DObject*, DObject*>& Copies) -> DWorld*
 	{
-		const auto* Partition = Source.GetWorldPartition();
-		if (!Partition || Partition->ActorDescs.empty()) return;
-		auto Index = BuildIndex(*Partition, *Source.GetPersistentLevel(), nullptr, false);
-		const auto* Package = Source.GetPackage();
-		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
-		for (auto& [Coord, Items] : Index)
+		auto* Partition = Source.GetWorldPartition();
+		FCellIndex Cells;
+		std::optional<FPIEDuplicationGraph> Graph;
+		if (Partition && !Partition->ActorDescs.empty())
 		{
-			std::ranges::sort(Items, {}, &FContribution::Id);
-			const auto Leaf = std::format("Cell_{}_{}", Coord.first, Coord.second);
-			auto* Entry = NewObject<DWorldPartitionCell>(&Play, FName(Leaf));
-			Entry->PlayGridCoordinate = Coord;
-			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Leaf, Items);
-			if (!Play.AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Leaf);
-			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
-			std::vector<DObject*> Roots;
-			for (const auto& Item : Items)
-				if (Item.WholeActor) Roots.push_back(Item.WholeActor);
-			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Items, Roots, EDuplicateMode::PIE);
+			auto& Level = *Source.GetPersistentLevel();
+			// Write the filtered list directly into detached storage, without touching editor fields.
+			auto& Actors = Graph.emplace().Replacements[&Level];
+			if (!Actors.DefaultConstruct(DLevel::StaticClass()->FindPropertyByName("Actors"))
+				|| !Graph->Replacements[Partition].DefaultConstruct(DWorldPartition::StaticClass()->FindPropertyByName("ActorDescs")))
+				throw std::runtime_error("Cannot prepare persistent PIE actors.");
+			Cells = BuildIndex(*Partition, Level, nullptr, false, *static_cast<decltype(Level.Actors)*>(Actors.GetValue()));
+			for (const auto& Desc : Partition->ActorDescs) Graph->StreamedRoots.insert(Desc.Actor.Get());
 		}
 
-		// Generated fragments have no one-to-one editor counterpart for Keep Simulation Changes.
-		std::unordered_set<DObject*> SpatialActors;
-		for (const auto& Desc : Partition->ActorDescs) SpatialActors.insert(Copies.at(Desc.Actor.Get()));
-		Play.GetWorldPartition()->ActorDescs.clear();
-		std::erase_if(Play.GetPersistentLevel()->Actors, [&](const auto& Actor) { return SpatialActors.contains(Actor.Get()); });
-		std::erase_if(Copies, [&](const auto& Pair) {
-			for (auto* Object = Pair.second; Object; Object = Object->GetOuter())
-				if (SpatialActors.contains(Object)) return true;
-			return false;
-		});
-		for (auto* Actor : SpatialActors) MarkObjectHierarchyAsGarbage(Actor);
+		const auto Copy = StaticDuplicateObjectEx({.SourceObject = &Source, .DestOuter = &Destination,
+			.DestName = "PlayWorld", .CreatedObjects = &Copies, .DuplicateMode = EDuplicateMode::PIE,
+			.PIEGraph = Graph ? &*Graph : nullptr});
+		if (!Copy) throw std::runtime_error(ToString(Copy.error()));
+		if (Cells.empty()) return static_cast<DWorld*>(*Copy);
+		TStrongObjectPtr<DWorld> Play(static_cast<DWorld*>(*Copy));
+		const auto* Package = Source.GetPackage();
+		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
+		for (const auto& [Coord, Cell] : Cells)
+		{
+			auto* Entry = NewObject<DWorldPartitionCell>(Play.Get(), FName(Cell.Name));
+			Entry->PlayGridCoordinate = Coord;
+			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Cell.Name, Cell.Items);
+			if (!Play->AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Cell.Name);
+			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
+			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Cell, EDuplicateMode::PIE);
+		}
+		return Play.Get();
 	}
 #endif
 
@@ -278,49 +325,41 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		CookTarget = ResolveTargetPlatform(Context.GetTargetPlatform());
 #endif
-		auto Index = BuildIndex(*Partition, Level, CookTarget, Context.IsRetainingEditorOnlyData());
+		decltype(Level.Actors) PersistentActors;
+		const auto Cells = BuildIndex(*Partition, Level, CookTarget, Context.IsRetainingEditorOnlyData(), PersistentActors);
 		auto* Source = World.GetPackage();
-		struct FRestore
+		struct FRestoreStreamingLevels
 		{
 			DWorld& World;
-			DLevel& Level;
-			std::vector<TObjectPtr<AActor>> Actors;
 			size_t OriginalCount;
-			std::vector<AActor*> Hidden;
-			~FRestore()
+			~FRestoreStreamingLevels()
 			{
-				for (auto* Actor : Hidden) Actor->ClearFlags(EObjectFlags::Transient);
-				Level.Actors = std::move(Actors);
 				while (World.StreamingLevels.size() > OriginalCount)
 				{
 					MarkObjectHierarchyAsGarbage(World.StreamingLevels.back().Get());
 					World.StreamingLevels.pop_back();
 				}
 			}
-		} Restore{World, Level, Level.Actors, World.StreamingLevels.size()};
-		for (auto& [Coord, Items] : Index)
+		} RestoreStreamingLevels{World, World.StreamingLevels.size()};
+		for (const auto& Cell : Cells | std::views::values)
 		{
-			std::ranges::sort(Items, {}, &FContribution::Id);
-			const auto Leaf = std::format("Cell_{}_{}", Coord.first, Coord.second);
-			const auto Name = Source->GetPackagePath() + "_Cells/" + Leaf;
+			const auto Name = Source->GetPackagePath() + "_Cells/" + Cell.Name;
 			FPackagePath Path;
 			if (!FPackagePath::TryCreate(Name, Path))
 				throw std::runtime_error("Invalid generated cell path: " + Name);
-			auto* Entry = NewObject<DWorldPartitionCell>(&World, FName(Leaf));
-			Entry->InstanceId = DescribeCell(*Entry, Name, Items);
+			auto* Entry = NewObject<DWorldPartitionCell>(&World, FName(Cell.Name));
+			Entry->InstanceId = DescribeCell(*Entry, Name, Cell.Items);
 			World.StreamingLevels.emplace_back(Entry);
 			Context.GeneratedExports.emplace(Path, std::pair{Entry->GetWorldAsset().ToSoftObjectPath(), DWorld::StaticClass()});
 			FBinaryWriter Key;
 			Key.WriteString("world-partition-cell/1");
 			Key.WriteString(Name);
-			std::vector<DObject*> Roots;
-			for (const auto& Item : Items)
+			for (const auto& Item : Cell.Items)
 			{
 				Key.WriteGuid(Item.Id);
 				Key.WriteHash128(Item.Fragment.ContentKey);
-				if (Item.WholeActor) Roots.push_back(Item.WholeActor);
 			}
-			if (Roots.empty() && TryReuse(Path, FXxHash128::HashBuffer(Key.GetBytes()))) continue;
+			if (Cell.Roots.empty() && TryReuse(Path, FXxHash128::HashBuffer(Key.GetBytes()))) continue;
 			if (FindPackage(Name)) throw std::runtime_error("Generated cell package collision: " + Name);
 			auto* Package = CreatePackage(Path, EPackageFlags::CookGenerated);
 			if (!Package) throw std::runtime_error("Cannot create " + Name);
@@ -333,13 +372,13 @@ namespace Durin
 					Package->RetireGarbageRegistration();
 				}
 			} Release{Package};
-			auto* Cell = NewObject<DWorld>(Package, FName(Leaf), EObjectFlags::Public);
-			auto& CellLevel = *Cell->GetPersistentLevel();
-			[[maybe_unused]] const size_t GeneratedCount = PopulateCell(CellLevel, Items, Roots, EDuplicateMode::Instancing);
+			auto* CellWorld = NewObject<DWorld>(Package, FName(Cell.Name), EObjectFlags::Public);
+			auto& CellLevel = *CellWorld->GetPersistentLevel();
+			[[maybe_unused]] const size_t GeneratedCount = PopulateCell(CellLevel, Cell, EDuplicateMode::Instancing);
 #if DURIN_WITH_EDITORONLY_DATA
 			CellLevel.AssignGeneratedActorGuids(GeneratedCount);
 #endif
-			if (!Roots.empty())
+			if (!Cell.Roots.empty())
 			{
 				// Whole actors can have arbitrary reflected and native state. Key the complete
 				// isolated authoring graph and bulk before invoking platform preparation.
@@ -351,15 +390,26 @@ namespace Durin
 			}
 			if (auto Result = Context.AddPackage(Package); !Result) return Result;
 		}
+		// Package preparation also walks Outer children. Hide spatial subtrees only
+		// while capturing the source, preserving pre-existing transient flags.
+		struct FRestoreActors
+		{
+			DLevel& Level;
+			std::vector<TObjectPtr<AActor>>& Original;
+			std::vector<AActor*> Hidden;
+			~FRestoreActors()
+			{
+				Level.Actors.swap(Original);
+				for (auto* Actor : Hidden) Actor->ClearFlags(EObjectFlags::Transient);
+			}
+		} RestoreActors{Level, PersistentActors};
+		Level.Actors.swap(PersistentActors);
 		for (const auto& Desc : Partition->ActorDescs)
 		{
 			auto* Actor = Desc.Actor.Get();
-			if (!Actor->HasAnyObjectFlags(EObjectFlags::Transient))
-			{
-				Restore.Hidden.push_back(Actor);
-				Actor->SetFlags(EObjectFlags::Transient);
-			}
-			std::erase_if(Level.Actors, [Actor](auto& Ref) { return Ref.Get() == Actor; });
+			if (Actor->HasAnyObjectFlags(EObjectFlags::Transient)) continue;
+			RestoreActors.Hidden.push_back(Actor);
+			Actor->SetFlags(EObjectFlags::Transient);
 		}
 		return Context.AddPackage(Source);
 	}

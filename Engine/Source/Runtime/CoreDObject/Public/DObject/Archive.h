@@ -444,20 +444,21 @@ namespace Durin
 		std::optional<FAuthoredOverrideDiagnostic> OverrideCause;
 	};
 	COREDOBJECT_API auto ToString(const FObjectGraphError& Error) -> std::string;
+	struct FPIEDuplicationGraph;
 	struct FObjectDuplicationParameters
 	{
 		const DObject* SourceObject = nullptr;
 		DObject* DestOuter = nullptr;
 		FName DestName;
-		// The caller routes PostLoad when the complete set of copies is ready.
-		bool bSkipPostLoad = false;
 		std::unordered_map<DObject*, DObject*>* CreatedObjects = nullptr;
 		// Additional flags applied to the duplicate root before construction.
 		EObjectFlags ApplyFlags = EObjectFlags::NoFlags;
 		EDuplicateMode DuplicateMode = EDuplicateMode::Normal;
+		// Optional selection borrowed for this PIE operation only.
+		const FPIEDuplicationGraph* PIEGraph = nullptr;
 	};
 	COREDOBJECT_API auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>;
-	// Duplicates the source Outer tree; failure retires candidates and clears OutDuplicates.
+	// Duplicates the graph discovered by serialization; failure retires candidates and clears OutDuplicates.
 	COREDOBJECT_API auto DuplicateObject(
 		const DObject* SourceObject,
 		DObject* NewOuter,

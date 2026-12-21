@@ -289,12 +289,15 @@ YAML path in place until an explicit settings update or redirector Fix Up.
 
 ## World Partition actor references
 
-Project Cook follows persistent hard object references from registered spatial
-actors and their referenced subobjects. A reference to an actor-owned component
-connects its owning actor. A single directed reference joins both actors into
-one residency group. Chains and cycles share the same group. Transient fields,
-weak pointers and soft paths do not establish residency. A hard edge between a
-spatial actor and an always-loaded actor fails Cook with both object paths.
+Project Cook and PIE startup follow persistent hard object references from
+Level actors and their reachable subobjects. The shared walk skips known
+scalar, byte, blob, soft and weak fields. It still visits containers, nested
+structures and custom serializers under the applicable editor-only filter.
+A reference to an actor-owned component connects its owning actor. A single
+directed reference joins both actors into one residency group. Chains and
+cycles share the same group. Transient fields, weak pointers and soft paths
+do not establish residency. A hard edge between a spatial actor and an
+always-loaded actor fails Cook or PIE startup with both object paths.
 
 Durin selects a cell in its flat XY grid using the center of the group's combined
 world bounds. The streaming descriptor covers the full bounds, so either end
@@ -303,7 +306,14 @@ kept whole to preserve its object identity. Other actors assigned to the same
 cell share that cell's lifetime. Widely separated references can therefore
 increase the resident working set.
 
-Cook copies all whole actors in a cell with one object identity map. Each
+Cook and PIE select persistent actors in Level order and build a temporary
+descriptor for each occupied cell. Both use the same cell names and actor
+GUID order. Fragments contribute to cell bounds and identity. Only whole
+actors become roots for group duplication. Cook temporarily substitutes the
+persistent list and hides spatial subtrees during source package capture.
+It restores the original list and flags on success, failure or cancellation.
+
+Cook and PIE copy all whole actors in a cell with one object identity map. Each
 streamed Level instance resolves hard references to its own actors and components.
 Unloading retires the instance together. Reloading creates new objects and
 restores their internal references. Runtime code retaining an observation across

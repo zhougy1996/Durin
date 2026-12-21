@@ -5003,20 +5003,17 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		EXPECT_EQ(Source->LastDuplicateMode, Durin::EDuplicateMode::Normal);
 		EXPECT_EQ(Duplicate->LastDuplicateMode, Durin::EDuplicateMode::Normal);
+		Duplicates.emplace(External, External);
 		const auto PlayCopy = Durin::StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = NewOuter,
 			.DestName = Durin::FName("PlayCopy"), .CreatedObjects = &Duplicates, .DuplicateMode = Durin::EDuplicateMode::PIE});
 		ASSERT_TRUE(PlayCopy.has_value());
 		EXPECT_EQ(Inner->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 
-		Duplicates.emplace(External, External);
-		const auto Skipped = Durin::StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = NewOuter,
-			.DestName = Durin::FName("SkippedCopy"), .bSkipPostLoad = true, .CreatedObjects = &Duplicates});
-		ASSERT_TRUE(Skipped);
 		EXPECT_EQ(Duplicates.at(External), External);
-		EXPECT_EQ(Duplicates.at(Source), *Skipped);
-		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(*Skipped)->PostLoadCallCount, 0);
-		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->PostLoadCallCount, 0);
+		EXPECT_EQ(Duplicates.at(Source), *PlayCopy);
+		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(*PlayCopy)->PostLoadCallCount, 1);
+		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->PostLoadCallCount, 1);
 
 		Durin::MarkAsGarbage(Source);
 		Durin::MarkAsGarbage(External);
@@ -5109,6 +5106,38 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_LT(Copy(First)->PostLoadOrder, Copy(Second)->PostLoadOrder);
 		MarkObjectHierarchyAsGarbage(Source);
 		MarkObjectHierarchyAsGarbage(Destination);
+	}
+
+	TEST(FCoreDObjectReflectionTests, PIEStreamedSubtreeCannotReenterThroughNativeOrWeakReferences)
+	{
+		using namespace Durin;
+		auto* Source = NewObject<DLifecycleReferenceOwnerForTest>();
+		auto* Streamed = NewObject<DLifecycleReferenceOwnerForTest>(Source, "Streamed");
+		auto* Leaf = NewObject<DObject>(Streamed, "Leaf");
+		auto* Destination = NewObject<DObject>();
+		FPIEDuplicationGraph Graph;
+		Graph.StreamedRoots.insert(Streamed);
+		std::unordered_map<DObject*, DObject*> Copies;
+		const FObjectDuplicationParameters Params{.SourceObject = Source, .DestOuter = Destination,
+			.CreatedObjects = &Copies, .DuplicateMode = EDuplicateMode::PIE, .PIEGraph = &Graph};
+
+		Source->SerializedNativeReference = Leaf;
+		const auto Failure = StaticDuplicateObjectEx(Params);
+		ASSERT_FALSE(Failure);
+		EXPECT_EQ(Failure.error().Code, EObjectGraphError::PropertyWrite);
+		EXPECT_TRUE(Copies.empty());
+
+		Source->SerializedNativeReference = nullptr;
+		Source->WeakNested.Reference = Leaf;
+		const int Before = DLifecycleReferenceOwnerForTest::ConstructionCount;
+		const auto Result = StaticDuplicateObjectEx(Params);
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		EXPECT_EQ(DLifecycleReferenceOwnerForTest::ConstructionCount, Before + 1);
+		EXPECT_EQ(Copies.size(), 1u);
+		EXPECT_EQ(Cast<DLifecycleReferenceOwnerForTest>(*Result)->WeakNested.Reference.Get(), nullptr);
+		EXPECT_EQ(Source->WeakNested.Reference.Get(), Leaf);
+		MarkObjectHierarchyAsGarbage(Destination);
+		MarkObjectHierarchyAsGarbage(Source);
 	}
 
 	TEST(FCoreDObjectReflectionTests, DuplicateGroupRemapsSiblingCyclesAcrossReflectedAndNativeFields)

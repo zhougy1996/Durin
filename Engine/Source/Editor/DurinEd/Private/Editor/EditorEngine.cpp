@@ -813,17 +813,16 @@ namespace Durin
 		TStrongObjectPtr<DPackage> PackageGuard(PlayPackage);
 		PlayPackage->SetPlayInEditor(true);
 		std::unordered_map<DObject*, DObject*> EditorToPlayObjects;
-		const auto Copy = StaticDuplicateObjectEx({.SourceObject = EditorWorld.Get(), .DestOuter = PlayPackage,
-			.DestName = FName("PlayWorld"), .CreatedObjects = &EditorToPlayObjects, .DuplicateMode = EDuplicateMode::PIE});
-		if (!Copy)
+		DWorld* NewPlayWorld = nullptr;
+		try { NewPlayWorld = FWorldPartitionCook::DuplicatePlayWorld(*EditorWorld, *PlayPackage, EditorToPlayObjects); }
+		catch (const std::exception& Error)
 		{
-			if (OutError) *OutError = ToString(Copy.error());
+			if (OutError) *OutError = Error.what();
 			MarkObjectHierarchyAsGarbage(PlayPackage);
 			bPlayStopRequested = false;
 			PlayState = EPlayState::Stopped;
 			return false;
 		}
-		DWorld* NewPlayWorld = static_cast<DWorld*>(*Copy);
 		TStrongObjectPtr<DWorld> ConstructionGuard(NewPlayWorld);
 		struct FInitializationCleanup
 		{
@@ -845,12 +844,6 @@ namespace Durin
 				Editor.ReleaseRetiredPlaySessions();
 			}
 		} InitializationCleanup{*this, NewPlayWorld};
-		try { FWorldPartitionCook::PreparePlayWorld(*EditorWorld, *NewPlayWorld, EditorToPlayObjects); }
-		catch (const std::exception& Error)
-		{
-			if (OutError) *OutError = Error.what();
-			return false;
-		}
 		if (!NewPlayWorld->InitWorld({.Type = EWorldType::PIE, .Host = this, .Renderer = RendererModule}))
 		{
 			if (OutError) *OutError = "Play World or scene initialization failed.";

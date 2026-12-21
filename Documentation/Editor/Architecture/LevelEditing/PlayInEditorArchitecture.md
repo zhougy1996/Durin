@@ -22,12 +22,16 @@ the copied graph override `RequiresConstructionOnPIEDuplicate()`. The Actor
 performs the required rebuild during its own `PostLoad`, before the Level
 restores the final attachment hierarchy.
 
-For a partitioned World, PIE builds session-owned cell templates from the current
-editor objects before activating the play level. It uses the Cook cell grid,
-dependency groups and fragment providers, so unsaved road edits reach streamed
-fragments. The play PersistentLevel retains the non-spatial actors. Streaming
-sources activate and evict cell instances through the usual World lifecycle.
-Generated fragments have no editor actor mapping for Keep Simulation Changes.
+Before copying a partitioned World, PIE computes the
+[residency groups](../../../Runtime/World/LevelSystem.md#world-partition-actor-references)
+once from live editor state. The writer sees only persistent actors in the
+Level and an empty partition descriptor array. The editor keeps its original
+arrays, registration and selection throughout startup and rollback.
+
+Each cell gets a session-owned template built from its group and fragment
+providers, including unsaved edits. Streaming creates independent instances
+from that template on each load. Cell actors and generated fragments have no
+editor counterpart for Keep Simulation Changes.
 
 PIE starts from the parent map even when a child is the editing target.
 The editor World keeps its persistent level, visible placements, current

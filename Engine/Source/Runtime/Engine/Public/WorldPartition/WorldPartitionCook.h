@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "WorldPartition/WorldPartition.h"
 #include "Asset/Cook.h"
 #include "Modules/ModularFeature.h"
@@ -42,7 +43,8 @@ namespace Durin
 	{
 	public:
 #if DURIN_WITH_EDITOR
-		ENGINE_API static auto PreparePlayWorld(DWorld& Source, DWorld& Play, std::unordered_map<DObject*, DObject*>& Copies) -> void;
+		ENGINE_API static auto DuplicatePlayWorld(DWorld& Source, DPackage& Package,
+			std::unordered_map<DObject*, DObject*>& Copies) -> DWorld*;
 #endif
 		using FTryReuse = std::function<bool(const FPackagePath&, FXxHash128)>;
 		ENGINE_API static auto Capture(DWorld& World, FCookContext& Context, const FTryReuse& TryReuse) -> FCookPlanResult;

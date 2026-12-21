@@ -452,7 +452,13 @@ and cannot read into the next entry.
 
 External objects remain shared and expired weak references become null.
 PIE clears weak references into a foreign World and rejects hard escapes
-to it. Cell instances may share resources in their own PIE package.
+to it. The same boundary applies to separately streamed roots supplied via
+`FObjectDuplicationParameters::PIEGraph`, including references to their
+descendants through native serializers. Only PIE mode accepts this selection.
+A PIE owner can supply a detached reflected field value
+per source object. The writer emits the replacement in the normal field slot
+and the reader follows the ordinary layout. Only actual copies enter the
+counterpart map. Cell instances may share resources in their own PIE package.
 A soft path never triggers discovery or loading. A resolved path changes
 only when its target has a copy with a representable asset path.
 
@@ -468,7 +474,7 @@ depth and preserves discovery order within a depth. Components finish
 before Actors and Actors before the Level even when discovery interleaves
 branches. It checks the root and object generation
 before each call. Root retirement fails the group before publication.
-`bSkipPostLoad` suppresses callbacks while preserving validation.
+All live copies complete PostLoad before publication.
 `DuplicateObjectGroup` exposes only atomic sibling duplication. Editor Actor
 commands use [in-memory import](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 

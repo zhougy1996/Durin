@@ -323,7 +323,7 @@ namespace Durin
 			auto* Archive = RequireObjectArchive(InArchive);
 			if (!Archive) return;
 			auto& Ar = *Archive;
-			const bool bResolveSaveValues = Ar.IsSaving() && Ar.GetPurpose() != EArchivePurpose::Duplicate;
+			const bool bResolveSaveValues = Ar.IsSaving();
 			Type.ForEachProperty([&](FProperty* Field) {
 				if (Ar.IsError() || !ShouldSerializeReflectedProperty(Ar, Field)) return;
 
@@ -1996,7 +1996,7 @@ namespace Durin
 		std::span<DObject* const> AdditionalRoots) -> std::expected<DObject*, FObjectGraphError>
 	{
 		auto* RootObject = const_cast<DObject*>(Parameters.SourceObject);
-		if (!RootObject)
+		if (!RootObject || (Parameters.PIEGraph && Parameters.DuplicateMode != EDuplicateMode::PIE))
 			return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
 		if (RootObject->IsTemplateObject())
 			return ObjectGraphFailure({.Code = EObjectGraphError::TemplateRoot, .ObjectName = RootObject->GetObjectPath()});
@@ -2043,6 +2043,8 @@ namespace Durin
 
 			auto Add(DObject* Source, DObject* Outer, FName Name, size_t RootIndex, size_t Depth, DObject* Copy = nullptr) -> size_t
 			{
+				if (Params.PIEGraph && (Depth == 0 || Copy) && Params.PIEGraph->StreamedRoots.contains(Source))
+					return Reject(Source, EObjectGraphError::InvalidRoot);
 				const bool bRoot = Depth == 0;
 				if (!Copy)
 				{
@@ -2081,6 +2083,24 @@ namespace Durin
 			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override { Write(Value.Get(), true); }
 
 		private:
+			const FReflectedValueStorage* Replacement = nullptr;
+
+			auto OnEnterObject(DObject& Object) -> void override
+			{
+				if (!Params.PIEGraph) return;
+				const auto It = Params.PIEGraph->Replacements.find(&Object);
+				Replacement = It == Params.PIEGraph->Replacements.end() ? nullptr : &It->second;
+			}
+
+			auto OnResolvePropertySaveValue(FProperty& Property, const void*, uint32 Index,
+				FArchivePropertySaveValue& Value) -> EArchivePropertySaveDisposition override
+			{
+				if (!Replacement || Replacement->GetProperty() != &Property || Replacement->GetArrayIndex() != Index)
+					return EArchivePropertySaveDisposition::LiveValue;
+				Value = {Replacement->GetContainer(), Index};
+				return EArchivePropertySaveDisposition::ReplacementValue;
+			}
+
 			auto Reject(DObject* Object, EObjectGraphError Code) -> size_t
 			{
 				Error = {.Code = Code, .ObjectName = Object->GetObjectPath()};
@@ -2092,7 +2112,13 @@ namespace Durin
 			{
 				if (!Object) return 0;
 				if (const auto It = Ids.find(Object); It != Ids.end()) return It->second;
+				if (Params.PIEGraph && Params.PIEGraph->StreamedRoots.contains(Object))
+				{
+					bForeignWorld = true;
+					return 0;
+				}
 				const auto Parent = Discover(Object->GetOuter(), bForeignWorld);
+				if (bForeignWorld) return 0;
 				if (!Parent)
 				{
 					if (GetDuplicateMode() == EDuplicateMode::PIE && Object->IsMapAsset())
@@ -2244,24 +2270,21 @@ namespace Durin
 		// Constructor children can precede later roots. Visit the original entries deepest first.
 		auto Retired = [] { return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot,
 			.Message = "Duplicate root retired during PostLoad."}); };
-		if (!Parameters.bSkipPostLoad)
+		// Entries are stable after discovery. Prepend backwards to keep discovery order within a depth.
+		std::vector<FDuplicateEntry*> First(Layers);
+		for (size_t I = Entries.size(); I > 0; --I)
 		{
-			// Entries are stable after discovery. Prepend backwards to keep discovery order within a depth.
-			std::vector<FDuplicateEntry*> First(Layers);
-			for (size_t I = Entries.size(); I > 0; --I)
-			{
-				auto& Entry = Entries[I - 1];
-				Entry.Next = std::exchange(First[Entry.Depth], &Entry);
-			}
-			while (Layers)
-				for (auto* Entry = First[--Layers]; Entry; Entry = Entry->Next)
-				{
-					const auto& Root = RootKeys[Entry->RootIndex];
-					if (!Root.ResolveObjectPtr()) return Retired();
-					if (auto* Object = Entry->Identity.ResolveObjectPtr()) Object->PostLoad();
-					if (!Root.ResolveObjectPtr()) return Retired();
-				}
+			auto& Entry = Entries[I - 1];
+			Entry.Next = std::exchange(First[Entry.Depth], &Entry);
 		}
+		while (Layers)
+			for (auto* Entry = First[--Layers]; Entry; Entry = Entry->Next)
+			{
+				const auto& Root = RootKeys[Entry->RootIndex];
+				if (!Root.ResolveObjectPtr()) return Retired();
+				if (auto* Object = Entry->Identity.ResolveObjectPtr()) Object->PostLoad();
+				if (!Root.ResolveObjectPtr()) return Retired();
+			}
 		if (std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); })) return Retired();
 		if (Parameters.CreatedObjects)
 		{

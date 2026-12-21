@@ -4,12 +4,14 @@ Summary: Discover duplicates during serialization, remove full Outer-tree collec
 
 Last reviewed: 2026-12-21
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-21
 
 ## Current Status
 
-Stage 3 complete. Stage 4 is next. The subsequent
+All six stages complete. The [final measurements and validation](#stage-4-and-5-results)
+cover partition selection, reference collection, lifecycle and rollback.
+The subsequent
 [editor Actor import work](Archive/2026-12/EditorActorImportExport.md#stage-3-results)
 supersedes the deferred dispatch described in Stage 3. CoreDObject now
 completes runtime copies immediately. Actor commands use editor import.
@@ -18,8 +20,8 @@ Stage 0 measurements at
 This independent plan revisits
 the full-tree and immediate replay decisions in the completed
 [property serialization plan](Archive/2026-12/ReflectedPropertySerializationAndDuplication.md).
-The [current duplication contract](../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
-remains the baseline until each change lands.
+See the [duplication contract](../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
+for the implemented behavior.
 
 ## Goal
 
@@ -393,41 +395,147 @@ attachments in Normal and Instancing. Stage 2 timings remain historical.
 
 ### Stage 4: Select persistent and spatial actors before PIE duplication
 
-- [ ] Move the existing [partition analysis](../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
+- [x] Move the existing [partition analysis](../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
   before World duplication. Compute groups once from the live editor state.
   Keep the result local to startup. Leave editor membership, dirty state,
   registration and selection intact on success, cancellation and failure.
-- [ ] Provide only persistent actors through [Level serialization](../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp).
+- [x] Provide only persistent actors through [Level serialization](../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp).
   Prevent [ActorDescs](../../Engine/Source/Runtime/Engine/Public/WorldPartition/WorldPartition.h)
   and indirect component or attachment references from rediscovering excluded
   actors. Exercise both directions of cross-boundary references. Keep the
   existing [residency rules](../Runtime/World/LevelSystem.md#world-partition-actor-references).
-- [ ] Build each cell template from its group or fragment provider once.
+- [x] Build each cell template from its group or fragment provider once.
   Preserve unsaved edits, component links inside a group, repeated streaming
   instances and independent reload. Keep generated fragments out of editor
   counterpart mappings. Verify the main copy contains zero spatial actor copies.
-- [ ] Delete the spatial copy set, descriptor clearing, actor erasure, mapping
+- [x] Delete the spatial copy set, descriptor clearing, actor erasure, mapping
   ancestry sweep and garbage marking of redundant copies in `PreparePlayWorld`.
   Compare plain, mounted and partitioned Worlds. Keep streaming teardown and
   failure cleanup for genuine runtime objects.
 
 ### Stage 5: Narrow reference collection and verify the result
 
-- [ ] Measure the remaining `BuildIndex` hard-reference walk separately.
+- [x] Measure the remaining `BuildIndex` hard-reference walk separately.
   UE consumes actor descriptor references in `WorldPartitionStreamingGeneration.cpp`.
   Reuse existing field information to skip proven reference-free values if
   beneficial. Preserve custom serializers, nested types, editor-only filtering
   and Cook reachability. GC reachability alone cannot replace this walk.
   Keep the shared implementation if a replacement needs another graph or cache.
-- [ ] Run affected suites following the [build](../Agents/BuildAndRun.md) and
+- [x] Run affected suites following the [build](../Agents/BuildAndRun.md) and
   [testing](../Agents/Testing.md) workflows. Cover changed API consumers across
   workspace projects, object duplication, material editing, actor operations,
   PIE startup and rollback, travel, partition streaming, Cook and fragment
   providers. Reuse passing results for unchanged relevant inputs.
-- [ ] Compare final results with Stage 0, investigate repeatable regressions
+- [x] Compare final results with Stage 0, investigate repeatable regressions
   and record peak memory costs of buffering the complete graph. Remove temporary
   instrumentation. Update the serialization, level and [PIE](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md)
   contracts, record tested revisions and close only with evidence for each gate.
+
+### Stage 4 and 5 results
+
+The PIE owner runs the shared Cook grouping pass once before copying.
+Detached values for `Actors` and `ActorDescs` preserve Level serialization
+and editor state. The writer also checks the Outer chain, so a native
+reference to a component cannot reintroduce a streamed actor. The main copy
+contains zero spatial actors. The eight cell templates have separate identity
+maps. No post-copy removal or counterpart sweep remains.
+
+**Measurement decision.** The reference walk alone took 7.14 [6.81–8.73] ms
+before filtering and 4.33 [4.22–4.75] ms after filtering on the test renderer
+(`before.stats` and `after.stats`, last 22 walks, successful starts after
+warmup). The first invocation also reported a separate test setup failure
+because a primary camera was used as a spatial actor. The benchmark completed
+all cycles. The corrected test uses an ordinary attached actor. Only fields
+known to have no hard edges are skipped. The remaining traversal needs live
+custom serialization and current edits. Reusing the existing descriptors
+would require tracking changes to referenced components and native state.
+Keep the shared traversal without a second dependency graph or cache.
+
+**Win64 Debug DurinEditor.** Production sources at `0d2cb5aa1` compared
+with that revision plus this change (source identities below). Same local
+test renderer and headless Vulkan (GTX 1060 6 GB), one warmup then ten cycles
+per map and backend. Each fixture has 64 root actors with scene components.
+Child places a 16-actor map twice with an unsaved label. Partition assigns
+32 actors to eight cells. A missing placement is unloaded for normal starts
+and required for failed starts. Stop includes the host tick, GC includes
+render drains. Times are median [min–max] ms. The two final runs bracket the
+matched base run. Stop, rollback and GC below use the second final run.
+
+| Map | Matched base start | First final start | Second final start | Stop | Failed start | GC |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU plain | 13.46 [13.20–14.23] | 13.76 [13.13–14.40] | 13.51 [12.96–14.89] | 1.59 [1.53–1.73] | 15.41 [13.90–20.13] | 4.36 [4.23–5.04] |
+| Vulkan plain | 13.91 [13.19–16.19] | 13.51 [12.74–14.88] | 14.17 [13.35–17.61] | 1.37 [1.30–1.73] | 15.68 [14.43–16.68] | 5.18 [4.82–6.13] |
+| CPU child | 22.09 [20.90–23.44] | 21.59 [20.72–28.14] | 22.43 [22.10–26.43] | 2.47 [2.33–3.94] | 23.74 [21.87–27.03] | 6.25 [6.07–7.19] |
+| Vulkan child | 22.11 [20.84–29.06] | 22.69 [21.33–29.76] | 22.51 [20.57–24.76] | 2.07 [1.94–2.64] | 24.23 [22.67–40.42] | 7.13 [6.68–8.70] |
+| CPU partition | 31.74 [30.60–32.63] | 21.13 [20.67–22.64] | 22.25 [20.97–25.53] | 1.25 [1.16–3.98] | 22.79 [21.67–24.54] | 5.33 [5.03–7.16] |
+| Vulkan partition | 31.73 [30.65–35.34] | 24.26 [21.99–32.35] | 24.04 [22.55–26.06] | 0.90 [0.88–1.25] | 25.39 [22.94–28.35] | 6.13 [5.70–6.98] |
+
+The historical Stage 0 partition starts were 28.34 / 24.24 ms and child
+starts were 20.46 / 20.36 ms (CPU / Vulkan). The original local fixture was
+absent here. The reconstructed child has 133 + 2 × 34 objects versus
+134 + 2 × 36 historically. Its higher absolute times also occur on the
+matched base. Both final partition runs improve on the matched base.
+Plain and child ranges overlap the base. The first Vulkan child rollback
+median of 26.39 ms returned to 24.23 ms against 24.18 ms on the base.
+Plain World Normal / Instancing controls took 14.74 / 15.21 ms on the base,
+14.64 / 14.53 and 14.96 / 14.94 ms on the final runs. These are local
+diagnostic comparisons without a cross-machine timing threshold.
+
+Separate probe runs sum phases per successful start before taking medians.
+Setup constructs roots and matches defaults. Write includes discovery and
+construction of newly reached objects. Walk covers hard-reference traversal
+and union operations only. Each copied object receives one PostLoad.
+
+| Map | Setup | Write | Read | Ledger | Validate | PostLoad | Publish | Walk |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU plain | 0.10 [0.08–0.25] | 7.29 [6.90–9.40] | 3.95 [3.86–5.23] | 0.16 [0.16–0.19] | 0.19 [0.18–0.27] | 0.80 [0.77–1.44] | 0.09 [0.08–0.15] | — |
+| Vulkan plain | 0.10 [0.09–0.15] | 7.43 [6.91–8.52] | 4.04 [3.83–5.67] | 0.17 [0.16–0.18] | 0.20 [0.17–0.32] | 0.80 [0.78–0.91] | 0.09 [0.09–0.10] | — |
+| CPU child | 0.28 [0.25–0.37] | 11.12 [10.66–13.19] | 7.04 [6.13–7.83] | 0.26 [0.26–0.33] | 0.32 [0.28–0.36] | 1.27 [1.23–1.64] | 0.09 [0.08–0.09] | — |
+| Vulkan child | 0.27 [0.24–0.44] | 11.53 [10.95–13.33] | 6.73 [6.08–10.41] | 0.27 [0.26–0.36] | 0.32 [0.29–0.39] | 1.26 [1.24–1.70] | 0.09 [0.08–0.16] | — |
+| CPU partition | 0.81 [0.73–1.25] | 7.35 [6.95–8.53] | 4.24 [4.07–4.45] | 0.19 [0.19–0.26] | 0.12 [0.11–0.16] | 0.91 [0.86–1.51] | 0.12 [0.11–0.24] | 4.45 [4.16–9.12] |
+| Vulkan partition | 0.83 [0.76–1.08] | 7.69 [7.12–8.82] | 4.44 [4.15–4.86] | 0.20 [0.18–0.29] | 0.14 [0.13–0.17] | 0.95 [0.87–1.08] | 0.12 [0.11–0.15] | 4.50 [4.20–6.35] |
+
+Debug CRT allocation probes count normal allocation and reallocation requests
+on the duplication thread. Both backends agree. Payload and capacity are bytes.
+The peak is the largest single operation's buffer, excluding objects and maps.
+
+| Map | Copies and callbacks | Requests | Requested bytes | Total payload | Largest payload | Peak capacity |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain | 131 | 8,803 | 543,030 | 12,565 | 12,565 | 12,921 |
+| Child | 133 + 2 × 34 | 13,673 | 835,332 | 19,175 | 12,865 | 12,921 |
+| Partition | 68 + 8 × 8 | 9,280 | 557,967 | 12,345 | 6,434 | 8,614 |
+
+Whole-graph buffering costs more peak capacity than Stage 0's per-object
+757 / 1,702 bytes. No measured cycle retained additional live Worlds, attached
+Scenes, objects, RHI live bytes or pending retirements after GC. Vulkan stayed
+at 8,396,880 live bytes and zero pending. Consecutive pre-start normal heap
+deltas had median zero with no sustained growth.
+
+Raw data in ignored `Build/PIE5/` uses `head-*` for the base, `end-*` and
+`end2-*` for uninstrumented runs, `time-*.stats` for phases and
+`alloc-*.stats` for traffic. CSV durations and probe phases are ns.
+`summary.py` reproduces ranges. The temporary fixture, dependencies and
+probes were removed before native suite validation.
+
+**Validation.** Win64 Debug passed CoreObjectTests, WorldTests,
+LevelMutationTests, EditorOperationTests, MaterialGraphEditingTests,
+MaterialEditingPersistenceTests, RoadSceneIntegrationTests,
+RoadEditorIntegrationTests, SplineTests, AssetCookTests, CookFunctionalTests
+and SandboxGameplayTests together. EditorHostToolTests passed in full after
+loading Engine in the new reload test to register the streaming subsystem.
+Only that test source changed after the combined run. The same runtime
+sources were used for both uninstrumented measurements and suite validation.
+The other twelve targets retain their original passing results.
+
+Tested Git blobs relative to `0d2cb5aa1` in the commit completing this plan:
+
+- `Archive.cpp` — `15d5d866370d`
+- `WorldPartitionCook.cpp` — `263dccfc5410`
+- `ObjectGroupDuplication.h` — `e38ca7eb31f5`
+- `WorldPartitionCook.h` — `5a1d681524c1`
+- `EditorEngine.cpp` — `33b0ce50473a`
+- `ReflectionTypeTests.cpp` — `f6028a11b972`
+- `LevelAssetEditorTests.cpp` — `35fc9a9a29f6`
 
 ## Measurement and acceptance
 
