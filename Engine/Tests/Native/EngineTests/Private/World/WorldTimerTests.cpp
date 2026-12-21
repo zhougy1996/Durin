@@ -67,7 +67,8 @@ TEST_F(FWorldTimerTests, UniqueCapturesSurviveRepeatsAndReleaseOnClear)
 	EXPECT_EQ(0, Destroyed);
 	Tick(1.0f);
 	EXPECT_EQ(2, Calls);
-	EXPECT_TRUE(Timers.ClearTimer(Repeating));
+	Timers.ClearTimer(Repeating);
+	EXPECT_FALSE(Repeating.IsValid());
 	EXPECT_EQ(1, Destroyed);
 	Tick(1.0f);
 	EXPECT_EQ(2, Calls);
@@ -148,7 +149,7 @@ TEST_F(FWorldTimerTests, PostPhysicsUsesSnapshotDeltaAndDefersNewTimers)
 	EXPECT_EQ(Timers.GetGameTimeSeconds(), 3.5);
 }
 
-TEST_F(FWorldTimerTests, MutationCancelsReadyEntriesAndDoesNotReviveReusedSlots)
+TEST_F(FWorldTimerTests, MutationCancelsDueTimersAndDoesNotReviveReusedSlots)
 {
 	auto& Timers = World->GetTimerManager();
 	std::vector<int> Events;
@@ -156,10 +157,14 @@ TEST_F(FWorldTimerTests, MutationCancelsReadyEntriesAndDoesNotReviveReusedSlots)
 	First = Timers.SetTimer(0.0, [&]
 	{
 		Events.push_back(1);
-		EXPECT_TRUE(Timers.ClearTimer(First));
-		EXPECT_TRUE(Timers.ClearTimer(Second));
+		auto Stale = First;
+		Timers.ClearTimer(First);
+		Timers.ClearTimer(Second);
 		Replacement = Timers.SetTimer(0.0, [&] { Events.push_back(3); });
-		EXPECT_FALSE(Timers.ClearTimer(Second));
+		EXPECT_TRUE(Stale.IsValid());
+		EXPECT_FALSE(Timers.IsTimerActive(Stale));
+		Timers.ClearTimer(Stale);
+		EXPECT_FALSE(Stale.IsValid());
 		// Grow backing storage while the current callback remains on the stack.
 		for (int Index = 0; Index < 256; ++Index) Timers.SetTimer(100.0, [] {});
 	}, 1.0);
@@ -187,6 +192,7 @@ TEST_F(FWorldTimerTests, PauseResumePreservesRemainingAndSelfPauseUsesNextPeriod
 	Tick(1.5f);
 	EXPECT_EQ(Calls, 1);
 	EXPECT_TRUE(Timers.IsTimerPaused(Handle));
+	EXPECT_FALSE(Timers.IsTimerActive(Handle));
 	EXPECT_EQ(Timers.GetTimerRemaining(Handle), 2.0);
 	Timers.UnpauseTimer(Handle);
 	Tick(1.0f);
@@ -238,7 +244,15 @@ TEST_F(FWorldTimerTests, HandlesAreWorldLocalButLiveTargetsCanBelongToAnotherWor
 	ASSERT_FALSE(Actor->HasBegunPlay());
 	int Calls = 0;
 	const auto Handle = Timers.SetTimerForObjectNextTick(Actor, [&](Durin::DObject& Target) { EXPECT_EQ(&Target, Actor); ++Calls; });
-	EXPECT_FALSE(Other->GetTimerManager().ClearTimer(Handle));
+	auto& OtherTimers = Other->GetTimerManager();
+	const auto OtherHandle = OtherTimers.SetTimerForNextTick([] {});
+	ASSERT_TRUE(OtherHandle.IsValid());
+	EXPECT_NE(Handle, OtherHandle);
+	auto Foreign = Handle;
+	OtherTimers.ClearTimer(Foreign);
+	EXPECT_FALSE(Foreign.IsValid());
+	EXPECT_TRUE(Timers.IsTimerActive(Handle));
+	EXPECT_TRUE(OtherTimers.IsTimerActive(OtherHandle));
 	Tick();
 	EXPECT_EQ(Calls, 1);
 	Other->CleanupWorld();
@@ -252,7 +266,7 @@ TEST_F(FWorldTimerTests, GarbageMarkedTargetsAreRejectedAtRegistrationAndDispatc
 	const auto Handle = Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) { ADD_FAILURE(); });
 	ASSERT_TRUE(Timers.IsTimerActive(Handle));
 	Durin::MarkAsGarbage(Actor);
-	EXPECT_EQ(Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).Generation, 0u);
+	EXPECT_FALSE(Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).IsValid());
 	Tick();
 	EXPECT_FALSE(Timers.IsTimerActive(Handle));
 }
@@ -265,16 +279,53 @@ TEST_F(FWorldTimerTests, TeardownStopsTimerBatchAndCleanupInvalidatesHandles)
 	const auto Old = Timers.SetTimerForNextTick([&] { ++Calls; });
 	Tick();
 	EXPECT_TRUE(World->HasBegunPlay());
-	EXPECT_EQ(Timers.SetTimerForNextTick([] {}).Generation, 0u);
+	EXPECT_FALSE(Timers.SetTimerForNextTick([] {}).IsValid());
 	World->EndPlay();
 	Tick();
 	EXPECT_EQ(Calls, 0);
 	World->CleanupWorld();
 	EXPECT_FALSE(Timers.IsTimerActive(Old));
-	EXPECT_EQ(Timers.SetTimerForNextTick([] {}).Generation, 0u);
+	EXPECT_FALSE(Timers.SetTimerForNextTick([] {}).IsValid());
 }
 
-TEST_F(FWorldTimerTests, PausingAndResumingADueSiblingDefersItsOldQueueEntry)
+TEST_F(FWorldTimerTests, ResumingInsideLoopCallbackSchedulesOneNextPeriod)
+{
+	auto& Timers = World->GetTimerManager();
+	Durin::FTimerHandle Handle;
+	int Calls = 0;
+	Handle = Timers.SetTimer(0.0, [&] {
+		++Calls;
+		EXPECT_TRUE(Timers.PauseTimer(Handle));
+		EXPECT_TRUE(Timers.UnpauseTimer(Handle));
+	}, 1.0);
+	Tick();
+	Tick(1.0f);
+	EXPECT_EQ(Calls, 2);
+	Timers.ClearTimer(Handle);
+	Tick(1.0f);
+	EXPECT_EQ(Calls, 2);
+}
+
+TEST_F(FWorldTimerTests, ThrowingCallbackPreservesReplacementAndOtherDueTimers)
+{
+	auto& Timers = World->GetTimerManager();
+	Durin::FTimerHandle First, Replacement;
+	int Calls = 0;
+	First = Timers.SetTimerForNextTick([&] {
+		Timers.ClearTimer(First);
+		Replacement = Timers.SetTimerForNextTick([&] { ++Calls; });
+		throw std::runtime_error("Timer failed");
+	});
+	Timers.SetTimerForNextTick([&] { ++Calls; });
+	EXPECT_THROW(Tick(), std::runtime_error);
+	EXPECT_FALSE(Timers.IsTimerActive(First));
+	EXPECT_TRUE(Timers.IsTimerActive(Replacement));
+	EXPECT_EQ(Calls, 0);
+	Tick();
+	EXPECT_EQ(Calls, 2);
+}
+
+TEST_F(FWorldTimerTests, PausingAndResumingADueSiblingDefersItUntilNextFrame)
 {
 	auto& Timers = World->GetTimerManager();
 	Durin::FTimerHandle Sibling;
@@ -352,7 +403,7 @@ TEST(FWorldTimerStartupTests, TimersAdvanceBeforeBeginPlayWithoutTickingActors)
 	{
 		const auto Handle = Timers.SetTimerForObjectNextTick(Actor,
 			[&](Durin::DObject& Target) { EXPECT_EQ(&Target, Actor); ++Calls; });
-		EXPECT_NE(Handle.Generation, 0u);
+		EXPECT_TRUE(Handle.IsValid());
 	};
 	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);

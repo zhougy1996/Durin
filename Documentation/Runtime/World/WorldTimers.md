@@ -12,8 +12,7 @@ Every `DWorld` directly owns one `FTimerManager`, available through
 `GetTimerManager()`. All manager operations, including queries, are confined to
 the game thread. Timers are transient native state, excluded from serialization
 and PIE duplication. A live World accepts timers before and during startup.
-Teardown closes registration. Failed registration returns a handle with zero
-generation.
+Teardown closes registration. Failed registration returns an invalid handle.
 
 Each unpaused World tick advances the timer clock, including before BeginPlay
 and in Editor and EditorPreview Worlds. A World that the host does not tick
@@ -73,12 +72,16 @@ every fixed step.
 
 ## Cancellation, Pause, And Mutation
 
-Handles contain World identity, slot, and generation. Cancellation never revives
-an old handle when storage is reused. `ClearTimer` returns true only when it
-actually retires an active timer; repeated clears are harmless and return false.
-`IsTimerActive` includes individually paused timers. `GetTimerRemaining` returns
-empty for inactive handles, zero for next-frame timers, and nonnegative remaining
-game seconds otherwise.
+An `FTimerHandle` packs a 24-bit slot index and a 40-bit serial number into
+one 64-bit value. All World managers share the game-thread serial counter.
+Lookup checks the full handle so a reused slot or another World cannot match
+an old serial. `IsValid()` tests whether a handle is nonzero. Expiration leaves
+copies unchanged. `ClearTimer` invalidates the supplied handle even if the
+timer has already expired.
+
+`IsTimerActive` excludes paused timers. `GetTimerRemaining` returns empty for
+stale handles, the frozen duration for paused timers, and nonnegative
+remaining game seconds otherwise.
 
 `PauseTimer` freezes the remaining duration. `UnpauseTimer` restores that duration
 relative to the current gameplay clock and defers eligibility until a later
@@ -87,13 +90,11 @@ state. A looping callback observes its next deadline, so pausing itself retains
 the next period's remainder. Pausing a one-shot already executing cannot undo
 its invocation or turn it into a repeating timer.
 
-Cancellation immediately prevents an unstarted callback, including one already
-in the due batch. It does not interrupt an executing callback. Callables execute
-from independent storage: self-cancellation, bulk cancellation, registration
-growth, and slot reuse cannot destroy the active callable underneath its stack.
-Pause/resume revisions invalidate stale queue entries. User exceptions cancel
-the offending timer and propagate. Tick registry cleanup still runs,
-and untouched due entries can run on a later admitted frame.
+Cancellation prevents any later invocation. A callback runs outside the slot
+array. After it returns, the manager looks up the original handle again because
+the callback may have grown the array, cleared itself or reused its slot.
+Exceptions retire the throwing timer and propagate. Other due timers remain
+in the heap for the next unpaused tick.
 
 Closing admission stops timer dispatch after the current callback returns.
 Recursive World Tick remains rejected. A timer can request host shutdown or
@@ -126,10 +127,13 @@ a currently executing callback, which keeps its captures until it returns.
 
 ## Storage
 
-Reusable slots hold stable timer records. A deadline min-heap avoids scanning
-all active timers every frame; next-frame candidates and pending admissions use
-separate queues. Queue records snapshot revisions and deadlines, allowing stale
-entries to be rejected without mutating a callback's active storage. Stale heap
-and pending records are periodically compacted relative to allocated slot
-capacity. Due callbacks require deterministic sorting; bulk owner cancellation
-scans slots and is intended for lifecycle boundaries.
+Reusable slots own the timer records. The pending set and active deadline
+min-heap store handles. Frame start moves pending handles into the heap.
+Dispatch pops one due timer at a time. Pausing removes its handle from
+scheduling and stores the remaining time in place of its deadline. Resuming
+queues it for the next frame.
+
+Clearing an active timer releases its callback and marks the slot for removal.
+The heap still needs its deadline for ordering, so dispatch frees the slot
+when it reaches the top. Clearing a pending, executing or paused timer frees
+its slot immediately. Bulk cancellation by owner scans the slots.
