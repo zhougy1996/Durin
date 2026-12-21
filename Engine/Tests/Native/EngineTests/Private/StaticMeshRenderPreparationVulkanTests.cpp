@@ -1527,10 +1527,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 					Durin::ERasterMode::Solid);
 			ASSERT_EQ(Nonuniform.Primitives.size(), 1u);
 			EXPECT_EQ(Nonuniform.Primitives[0].SelectedLODIndex, 1u);
-			const auto NormalToWorld = Durin::RendererPrivate::BuildFallbackPrimitiveUniform(Nonuniform.Primitives[0]).value().NormalToWorld;
-			EXPECT_FLOAT_EQ(NormalToWorld[0][0], 1.0f);
-			EXPECT_FLOAT_EQ(NormalToWorld[1][1], 2.0f);
-			EXPECT_FLOAT_EQ(NormalToWorld[2][2], 0.5f);
 		}
 	);
 	Durin::FlushRenderingCommands();
@@ -1881,36 +1877,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		PublishedProxy->Materials = {Opaque, Masked};
 		PublishedProxy->bReverse = true;
 		ASSERT_TRUE(PublishedProxy->PublishGeometry());
-		// Retained sections share the proxy buffer. A transform update changes its contents before binding.
-		struct FRetainedProxy final : FPrimitiveSceneProxy
-		{
-			FMeshGeometryRecord::FRef Record;
-			Durin::FBox GetLocalBounds() const override { return Durin::FBox({-1,-1,0}, {1,1,1}); }
-			void DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const override
-			{
-				FMeshBatch Batch;
-				Batch.GeometryRecord = Record;
-				Batch.FactoryKey = Record->GetBinding()->GetFactoryKey();
-				Batch.SegmentIndex = 0;
-				PDI->DrawMesh(Batch, 1.f, nullptr);
-			}
-		};
-		auto Retained = std::make_shared<FRetainedProxy>();
-		Retained->Record = PublishedProxy->Publications.front();
-		FPrimitiveSceneInfo RetainedInfo(FPrimitiveComponentId(102), Retained, FMatrix(1.0));
-		RetainedInfo.AddStaticMeshes();
-		const auto Initial = RetainedInfo.GetPrimitiveUniformBuffer();
-		ASSERT_TRUE(Initial.Buffer);
-		EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Initial.Buffer)->GetLifetimeUsage(), ERHIBufferLifetimeUsage::MultiFrame);
-		const auto BeforeMove = CommandList.WaitAndGetNumRecordedCommands();
-		FMatrix Moved(1.0);
-		Moved[3].x = 0.25;
-		RetainedInfo.SetTransform(Moved);
-		EXPECT_GT(CommandList.WaitAndGetNumRecordedCommands(), BeforeMove);
-		const auto AfterMove = CommandList.WaitAndGetNumRecordedCommands();
-		RetainedInfo.SetTransform(Moved);
-		EXPECT_EQ(RetainedInfo.GetPrimitiveUniformBuffer().Buffer, Initial.Buffer);
-		EXPECT_EQ(CommandList.WaitAndGetNumRecordedCommands(), AfterMove);
 		FPrimitiveSceneInfo PublishedInfo(FPrimitiveComponentId(101), PublishedProxy, FMatrix(1.0));
 		const std::array<const FPrimitiveSceneInfo*, 1> PublishedInfos{&PublishedInfo};
 		const auto CapturedPublished = CollectStaticMeshView_RenderThread(CommandList, PublishedInfos, View, ERasterMode::Solid);
@@ -1922,12 +1888,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		FrozenInput = ResolveCollectedStaticMeshView_RenderThread(CommandList, CapturedPublished, &FrozenCache);
 		const auto PublishedView = PrepareStaticMeshInputs(*FrozenInput);
 		ASSERT_EQ(PublishedView.Primitives.size(), 2u);
-		for (const auto& Batch : PublishedView.Primitives)
-		{
-			ASSERT_TRUE(Batch.PrimitiveUniform.ResourceOwner);
-			EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Batch.PrimitiveUniform.Buffer)->GetLifetimeUsage(), ERHIBufferLifetimeUsage::SingleFrame);
-		}
-		EXPECT_NE(PublishedView.Primitives.front().PrimitiveUniform.Buffer, PublishedView.Primitives.back().PrimitiveUniform.Buffer);
+		for (const auto& Batch : PublishedView.Primitives) EXPECT_GT(Batch.GPUSceneInstanceCount, 0u);
 		FrozenExpected = PublishedView;
 		EXPECT_EQ(FQualificationFactory::SupportQueries.load(std::memory_order_relaxed), QueriesBeforeReplay);
 		ASSERT_GT(QueriesBeforeReplay, 0u);
@@ -3356,7 +3317,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			EXPECT_EQ(List.Sections[LOD].LOD, LOD);
 			EXPECT_EQ(List.Sections[LOD].First, LOD);
 			EXPECT_EQ(List.Sections[LOD].Count, 1u);
-			EXPECT_EQ(List.Meshes[LOD].GPUSceneInstanceCount, 1u);
 			EXPECT_TRUE(List.Meshes[LOD].bSupportsCachingMeshDrawCommands);
 		}
 		const auto* Storage = Scene->FindCachedMeshDrawCommands();

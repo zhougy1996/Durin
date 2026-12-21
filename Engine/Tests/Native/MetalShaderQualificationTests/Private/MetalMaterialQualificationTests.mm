@@ -2,6 +2,8 @@
 #import <Metal/Metal.h>
 
 #include "../../MaterialTestCompilation.h"
+#include "InstanceUniformShaderParameters.h"
+#include "PrimitiveSceneShaderData.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -115,8 +117,8 @@ namespace
 			Result = spvc_compiler_install_compiler_options(Compiler, Options);
 		if (Result == SPVC_SUCCESS && Shader.Frequency == Durin::EShaderFrequency::Vertex)
 		{
-			// Keep the current view/primitive uniforms separate from vertex stream slot 2.
-			unsigned NextBuffer = 3, NextTexture = 0, NextSampler = 0;
+			// Reserve the view, scene data, vertex stream and instance selection slots.
+			unsigned NextBuffer = 7, NextTexture = 0, NextSampler = 0;
 			for (const auto& Resource : Shader.Reflection.ResourceBindings)
 			{
 				spvc_msl_resource_binding_2 Binding;
@@ -136,7 +138,11 @@ namespace
 					NextSampler += Binding.count;
 				}
 				else if (Resource.Name == "MaterialView") Binding.msl_buffer = 0;
-				else if (Resource.Name == "MaterialPrimitive") Binding.msl_buffer = 1;
+				else if (Resource.Name == "GPUScenePrimitiveSceneData") Binding.msl_buffer = 1;
+				else if (Resource.Name == "GPUSceneInstanceSceneData") Binding.msl_buffer = 3;
+				else if (Resource.Name == "GPUSceneInstancePayloadData") Binding.msl_buffer = 4;
+				else if (Resource.Name == "GPUSceneInstanceIds") Binding.msl_buffer = 5;
+				else if (Resource.Name == "InstanceCullingDrawOffset") Binding.msl_buffer = 6;
 				else
 				{
 					Binding.msl_buffer = NextBuffer;
@@ -393,23 +399,16 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 				Vertex.Tangent[3] = 1;
 				Vertex.Color[0] = Vertex.Color[1] = Vertex.Color[2] = Vertex.Color[3] = 1;
 			}
-			struct FPrimitive
-			{
-				float Matrices[3][16];
-				float Bounds[4], Transform[4];
-				float WorldOrigin[2][4], CustomData[2][8][4];
-			};
-			static_assert(sizeof(FPrimitive) == 512);
-			FPrimitive Primitive = {};
-			for (auto& Matrix : Primitive.Matrices)
-				for (int Index = 0; Index < 4; ++Index) Matrix[Index * 5] = 1;
-			Primitive.Transform[0] = 1;
+			const auto Primitive = Durin::FPrimitiveUniformShaderParametersBuilder()
+				.InstanceSceneData(0, 1).Build(Durin::FMatrix(1.0));
+			ASSERT_TRUE(Primitive);
+			const auto Instance = Durin::FInstanceSceneShaderData::FromPrimitive(*Primitive, 0, 0);
+			const Durin::FPrimitiveCustomData Payload{};
+			const uint32_t InstanceId = 0;
+			const uint32_t DrawOffset[4] = {};
 			id<MTLBuffer> VertexBuffer = [Device newBufferWithBytes:Vertices
 				length:sizeof(Vertices) options:MTLResourceStorageModeShared];
-			id<MTLBuffer> PrimitiveBuffer = [Device newBufferWithBytes:&Primitive
-				length:sizeof(Primitive) options:MTLResourceStorageModeShared];
 			ASSERT_NE(VertexBuffer, nil);
-			ASSERT_NE(PrimitiveBuffer, nil);
 			MTLTextureDescriptor* TargetDesc = [MTLTextureDescriptor
 				texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
 				width:1 height:1 mipmapped:NO];
@@ -452,8 +451,12 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			[Encoder setRenderPipelineState:Pipeline];
 			[Encoder setFrontFacingWinding:MTLWindingCounterClockwise];
 			[Encoder setVertexBuffer:ViewBuffer offset:0 atIndex:0];
-			[Encoder setVertexBuffer:PrimitiveBuffer offset:0 atIndex:1];
+			[Encoder setVertexBytes:&*Primitive length:sizeof(*Primitive) atIndex:1];
 			[Encoder setVertexBuffer:VertexBuffer offset:0 atIndex:2];
+			[Encoder setVertexBytes:&Instance length:sizeof(Instance) atIndex:3];
+			[Encoder setVertexBytes:&Payload length:sizeof(Payload) atIndex:4];
+			[Encoder setVertexBytes:&InstanceId length:sizeof(InstanceId) atIndex:5];
+			[Encoder setVertexBytes:DrawOffset length:sizeof(DrawOffset) atIndex:6];
 			[Encoder setFragmentBuffer:ViewBuffer offset:0 atIndex:0];
 			[Encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 			[Encoder endEncoding];

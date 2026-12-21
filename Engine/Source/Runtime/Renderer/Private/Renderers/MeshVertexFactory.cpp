@@ -20,7 +20,6 @@ namespace Durin::RendererPrivate
 				if constexpr (bSpline) return FSplineMeshBatchBinding{}.GetLayoutKey();
 				else return FStaticMeshBatchBinding{}.GetLayoutKey();
 			}
-			auto SupportsGPUScene() const -> bool override { return true; }
 			auto SupportsCachingMeshDrawCommands() const -> bool override { return !bSpline; }
 			auto GetShaderType(uint32 Pass) const -> FShaderType* override
 			{

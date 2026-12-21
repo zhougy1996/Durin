@@ -54,24 +54,6 @@ namespace Durin::ShaderSharedOutput
 		constexpr uint64 MaximumStringBytes = 32768;
 		constexpr uint64 MaximumMetadataBytes = 4 + 8 + MaximumStringBytes + 4 * 4 + 16
 			+ 32 * (2 * (8 + MaximumStringBytes) + 8 + 16 + 12);
-		auto WriteTarget(FBinaryWriter& Writer, const FShaderTargetIdentity& Target) -> void
-		{
-			Writer.WriteU32(uint32(Target.Platform)); Writer.WriteU32(uint32(Target.Backend));
-			Writer.WriteU32(uint32(Target.IntermediateFormat)); Writer.WriteU32(uint32(Target.OutputFormat));
-			Writer.WriteU64(Target.SettingsDigest.HashLow); Writer.WriteU64(Target.SettingsDigest.HashHigh);
-		}
-		auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool
-		{
-			uint32 Platform = 0, Backend = 0, Intermediate = 0, Output = 0;
-			if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Backend)
-				|| !Reader.ReadU32(Intermediate) || !Reader.ReadU32(Output)
-				|| !Reader.ReadU64(Target.SettingsDigest.HashLow)
-				|| !Reader.ReadU64(Target.SettingsDigest.HashHigh)) return false;
-			Target.Platform = EShaderTargetPlatform(Platform); Target.Backend = EShaderRuntimeBackend(Backend);
-			Target.IntermediateFormat = EShaderCodeFormat(Intermediate);
-			Target.OutputFormat = EShaderCodeFormat(Output);
-			return true;
-		}
 		auto ValidFlags(uint32 Flags) -> bool
 		{
 			constexpr uint32 Mask = uint32(EShaderStageFlags::Vertex) | uint32(EShaderStageFlags::Fragment)
@@ -187,7 +169,7 @@ namespace Durin::ShaderSharedOutput
 			FBinaryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
 			uint32 Count = 0; std::string VirtualShaderPath; FShaderTargetIdentity Target;
 			if (!Reader.ReadU32(Count) || !Reader.ReadString(VirtualShaderPath, MaximumStringBytes)
-				|| !ReadTarget(Reader, Target) || Target != Options.Target
+				|| !ShaderCompiledOutput::ReadTarget(Reader, Target) || Target != Options.Target
 				|| VirtualShaderPath != Options.VirtualShaderPath
 				|| Count != Options.EntryPoints.size() || Output.GetValues().size() != Count * 2)
 				return std::unexpected(std::string("Shader payload header is incompatible or malformed."));
@@ -238,7 +220,7 @@ namespace Durin::ShaderSharedOutput
 		uint64 DataBytes = 0;
 		FBinaryWriter Metadata({.MaximumTotalBytes = MaximumMetadataBytes});
 		Metadata.WriteU32(uint32(Product.CompiledShaders.size())); Metadata.WriteString(Options.VirtualShaderPath);
-		WriteTarget(Metadata, Options.Target);
+		ShaderCompiledOutput::WriteTarget(Metadata, Options.Target);
 		for (size_t Index = 0; Index < Product.CompiledShaders.size(); ++Index)
 		{
 			if (Context.IsCanceled()) return;

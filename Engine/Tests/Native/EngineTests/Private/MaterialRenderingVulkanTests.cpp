@@ -382,7 +382,6 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 			}
 			else if (Frame == 0 || Frame == 1 || Frame == 3 || Frame == 7 || Frame == 9 || Frame == 11)
 			{
-				EXPECT_EQ(Telemetry.StaticMesh.PrimitiveUniformUploads, 0u) << Frame;
 				if (Frame != 0) EXPECT_EQ(Pixels[Frame], Pixels[Frame == 9 ? 7 : Frame - 1]) << Frame;
 			}
 			else
@@ -391,7 +390,6 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 				else if (Frame != 0) EXPECT_NE(Pixels[Frame], Pixels[Frame - 1]) << Frame;
 			}
 			EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmPSOs) << Frame;
-			if (Frame == 6) EXPECT_EQ(Telemetry.StaticMesh.PrimitiveUniformUploads, 0u);
 		}
 		Transform = FMatrix(1.0);
 		Publish(BrightProxy);
@@ -1017,8 +1015,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				EXPECT_EQ(Grouped.MaterialGroups, 1u); EXPECT_EQ(Baseline.MaterialGroups, 64u);
 				std::cout << "[CustomData] dynamic_draws=" << Baseline.Telemetry.GBuffer.GBufferSuccessfulDraws
 					<< " direct_draws=" << Direct.Telemetry.GBuffer.GBufferSuccessfulDraws
-					<< " grouped_indirect_draws=" << Grouped.Telemetry.GBuffer.GPUCullingIndirectDraws
-					<< " fallback_uniform_abi_bytes=" << sizeof(RendererPrivate::FMeshFallbackPrimitiveUniform) << '\n';
+					<< " grouped_indirect_draws=" << Grouped.Telemetry.GBuffer.GPUCullingIndirectDraws << '\n';
 			}
 		}
 		if (bProfileDefault)
@@ -1702,7 +1699,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             };
                             ASSERT_TRUE(Observed.RasterTime); ASSERT_TRUE(Observed.ShadowTime);
                             EXPECT_EQ(Observed.Telemetry.DirectionalShadow.ShadowCascadeCount, Work.Cascades ? 3u : 1u);
-                            EXPECT_EQ(Observed.Telemetry.StaticMesh.PrimitiveUniformUploads, 0u);
                             const auto Upload = After.UploadBytes - Before.UploadBytes;
                             if (Iteration >= Warmups)
                             {

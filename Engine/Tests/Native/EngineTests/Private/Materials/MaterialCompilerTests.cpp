@@ -262,13 +262,13 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
     EXPECT_FALSE(std::ranges::contains(Runtime->GetParameterBindings(), std::string("M15Offset"), &FShaderParameterBinding::Name));
     FM15Binding Element;
     std::vector<FRHIShaderParameterResource> Submitted;
-    ASSERT_FALSE(Runtime->GetElementShaderBindings({}, Element, Submitted));
+    ASSERT_FALSE(Runtime->GetElementShaderBindings(Element, Submitted));
     Element.FactoryKey = GetM15TestFactory()->GetStableKey();
     for (uint32 ByteOffset : {16u, 32u})
     {
         Element.Offset = {Buffer.GetReference(), ByteOffset, 16};
         Submitted.clear();
-        ASSERT_TRUE(Runtime->GetElementShaderBindings({}, Element, Submitted));
+        ASSERT_TRUE(Runtime->GetElementShaderBindings(Element, Submitted));
         ASSERT_EQ(Submitted.size(), 1u);
         EXPECT_EQ(Submitted[0].Resource, Buffer.GetReference());
         EXPECT_EQ(Submitted[0].SetIndex, Offset->SetIndex);

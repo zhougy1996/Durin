@@ -17,10 +17,9 @@ Each viewport, preview, and capture prepares its own translated uniforms.
 `Translation(-origin) * LocalToWorld`; their inverses use
 `WorldToLocal * Translation(origin)`. World-to-view uses
 `ViewMatrix * Translation(origin)` and world-to-clip composes projection with
-that translated view matrix. Narrow only after these operations. Cached CPU
-inverse transforms remain double and view-independent. Direct and GPU-instanced
-mesh draws share primitive uniform construction; GPU culling bounds and its
-view-projection matrix use the same translated space.
+that translated view matrix. Narrow only after these operations.
+Direct and instanced mesh draws use the same [GPUScene](GPUScene.md) records.
+GPU culling bounds and the view-projection matrix use the same translated space.
 
 Directions, normals, scales, and World Position Offset are translation-invariant.
 CPU projected simple elements and gizmos may compose their complete projection

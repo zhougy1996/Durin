@@ -154,7 +154,6 @@ namespace Durin
 		Telemetry.StaticMesh.StaticMeshRejectedDraws = Resolved.Observations.RejectedDraws;
 		Telemetry.StaticMesh.PersistentCommandHits = Resolved.Observations.PersistentCommandHits;
 		Telemetry.StaticMesh.PersistentCommandMisses = Resolved.Observations.PersistentCommandMisses;
-		Telemetry.StaticMesh.PrimitiveUniformUploads = Resolved.Observations.PrimitiveUniformUploads;
 	}
 
 	static auto ReduceShadowTelemetry(std::span<const FResolvedStaticMeshView> Cascades,
@@ -165,8 +164,6 @@ namespace Durin
 			const auto& Observations = Cascades[CascadeIndex].Observations;
 			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
 			if (!bDetailed) continue;
-			Telemetry.DirectionalShadow.ShadowPrimitiveUniformUploads += Observations.PrimitiveUniformUploads;
-			Telemetry.DirectionalShadow.ShadowPrimitiveUniformReuses += Observations.PrimitiveUniformReuses;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
 			auto& CascadeTelemetry = Telemetry.DirectionalShadow.ShadowCascades[CascadeIndex];

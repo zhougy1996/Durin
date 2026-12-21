@@ -322,9 +322,7 @@ namespace Durin::RendererPrivate
 		Entry->Info.CommandIndex = Index;
 		Entry->Info.MeshPass = Key.Pipeline.Selection.Pass;
 		TraceMeshSelection(nullptr, Entry->Info.MeshPass, "static_publish");
-		const auto Factory = FindMeshVertexFactory(Key.Pipeline.Selection.FactoryKey);
-		const bool bShare = Factory && Factory->SupportsGPUScene()
-			&& std::visit([](const auto& Args) { return Args.InstanceCount == 1; }, Command.DrawParameters)
+		const bool bShare = std::visit([](const auto& Args) { return Args.InstanceCount == 1; }, Command.DrawParameters)
 			&& std::ranges::none_of(Command.CachedPipelineId->VertexDeclaration->GetElements(),
 				[](const auto& Element) { return Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance; });
 		if (bShare)
@@ -447,7 +445,8 @@ namespace Durin::RendererPrivate
 		if (!SceneArgs.VertexPushConstants.empty())
 			Commands.PushConstants(EShaderStageFlags::Vertex, 0, static_cast<uint32>(SceneArgs.VertexPushConstants.size()), SceneArgs.VertexPushConstants.data());
 		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
-		if (Commands.UsesGraphicsStaticSlot(Slot))
+		const bool bStaticSlot = Commands.UsesGraphicsStaticSlot(Slot);
+		if (bStaticSlot)
 		{
 			if (!SceneArgs.InstanceIdUniform.operator->() || !Cache.SelectInstanceIdUniform(Commands, SceneArgs.InstanceIdUniform)) return false;
 			const auto* View = SceneArgs.InstanceIdUniform->GPUSceneInstanceIds;
@@ -481,9 +480,13 @@ namespace Durin::RendererPrivate
 			if (Geometry.IndexBuffer) Commands.DrawIndexedIndirect(ArgsBuffer, ArgsOffset);
 			else Commands.DrawIndirect(ArgsBuffer, ArgsOffset);
 		}
-		else if (const auto* Indexed = std::get_if<FRHIDrawIndexedArguments>(&Geometry.DrawParameters))
-		{ auto Args = *Indexed; if (SceneArgs.PrimitiveIdOffset != INDEX_NONE_U32) Args.FirstInstance = SceneArgs.PrimitiveIdOffset; if (SceneArgs.NumInstances) Args.InstanceCount = SceneArgs.NumInstances; Commands.DrawIndexed(Args); }
-		else { auto Args = std::get<FRHIDrawArguments>(Geometry.DrawParameters); if (SceneArgs.PrimitiveIdOffset != INDEX_NONE_U32) Args.FirstInstance = SceneArgs.PrimitiveIdOffset; if (SceneArgs.NumInstances) Args.InstanceCount = SceneArgs.NumInstances; Commands.Draw(Args); }
+		else std::visit([&](auto Args) {
+			// The static slot already selects the scene IDs. FirstInstance addresses the geometry stream.
+			if (!bStaticSlot && SceneArgs.PrimitiveIdOffset != INDEX_NONE_U32) Args.FirstInstance = SceneArgs.PrimitiveIdOffset;
+			if (SceneArgs.NumInstances) Args.InstanceCount = SceneArgs.NumInstances;
+			if constexpr (std::is_same_v<decltype(Args), FRHIDrawIndexedArguments>) Commands.DrawIndexed(Args);
+			else Commands.Draw(Args);
+		}, Geometry.DrawParameters);
 		++Cache.DrawCalls;
 #if PSO_PRECACHING_VALIDATE
 		if (bValidate)
@@ -627,7 +630,7 @@ namespace Durin::RendererPrivate
 		{ return FShaderCompletion::Failure("Mesh command binding context does not match the selected pass and admitted batch."); }
 		const auto* Vertex = Pipeline.MaterialShaders.GetMeshShader(EShaderFrequency::Vertex);
 		const auto* Fragment = Pipeline.MaterialShaders.GetMeshShader(EShaderFrequency::Fragment);
-		if (!Vertex || !Fragment || (!Batch.Factory.SupportsGPUScene() && !Primitive.PrimitiveUniform.Buffer))
+		if (!Vertex || !Fragment)
 		{ return FShaderCompletion::Failure("Mesh command binding requires prepared native resources."); }
 		if (Elements.empty()) Elements = {&Draw, 1};
 		if (bCached && Elements.size() != 1)
@@ -651,7 +654,7 @@ namespace Durin::RendererPrivate
 		const auto& FragmentLayout = Fragment->GetMaterialBindingLayout();
 		if (!FragmentLayout.GetEntries().empty() && !PrepareCompiledSurfaceMaterial(Pipeline.GetState().FragmentShader,
 			FragmentLayout, Input.Material.Uniform,
-			{}, Input.HitProxy, {}, Primitive.PrimitiveUniform, Input.Material.CollectionUniforms, Shared.FragmentBindings, ESurfaceBindingMode::MeshDrawCommand))
+			{}, Input.HitProxy, {}, Input.Material.CollectionUniforms, Shared.FragmentBindings, ESurfaceBindingMode::MeshDrawCommand))
 			return FShaderCompletion::Failure("Mesh stable fragment binding collection failed.");
 
 		for (const auto& Element : Elements)
@@ -663,9 +666,9 @@ namespace Durin::RendererPrivate
 			if (!Command.SetDrawParameters(Primitive, Element))
 				return FShaderCompletion::Failure("Mesh command geometry finalization failed.");
 			if (!bCached && GetPass() == EMeshPipelinePass::ShadowDepth && Element.RasterBias) Command.DepthBias = *Element.RasterBias;
-			if (!Vertex->GetElementShaderBindings(Primitive.PrimitiveUniform, *Primitive.CollectedBinding, Command.VertexBindings.Parameters))
+			if (!Vertex->GetElementShaderBindings(*Primitive.CollectedBinding, Command.VertexBindings.Parameters))
 				return FShaderCompletion::Failure("Mesh vertex factory element binding failed.");
-			if (!Fragment->GetElementShaderBindings(Primitive.PrimitiveUniform, *Primitive.CollectedBinding, Command.FragmentBindings.Parameters))
+			if (!Fragment->GetElementShaderBindings(*Primitive.CollectedBinding, Command.FragmentBindings.Parameters))
 				return FShaderCompletion::Failure("Mesh fragment factory element binding failed.");
 			if (!Command.FragmentBindings.Parameters.empty()) Command.FragmentBindings.Shader = Pipeline.GetState().FragmentShader;
 			DrawListContext->FinalizeCommand({Primitive, Element, Pipeline, Input.Material, Input.HitProxy, Input.InstanceIdOffset}, Command);

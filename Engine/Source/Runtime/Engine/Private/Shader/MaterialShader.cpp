@@ -93,12 +93,12 @@ namespace Durin
 		if (Count != Fields.size()) FactoryParameters.reset();
 	}
 
-	auto FMeshMaterialShader::GetElementShaderBindings(const FRHIUniformBufferRange& Primitive,
+	auto FMeshMaterialShader::GetElementShaderBindings(
 		const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 	{
 		if (Binding.GetFactoryKey() != Factory->GetStableKey()) return false;
 		const auto& Parameters = *FactoryParameters;
-		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), Parameters, Primitive, Binding, Out);
+		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), Parameters, Binding, Out);
 	}
 
 	static auto MaterialPolicies() -> std::map<std::string_view, const FMaterialShaderPolicy*>&

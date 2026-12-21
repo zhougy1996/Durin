@@ -487,7 +487,7 @@ namespace Durin::RendererPrivate
 			if (Item.InstanceIdStream == FInstanceCullingDrawParams::Visible) continue;
 			const auto Group = std::span(Sources).subspan(Item.SourceDrawIndex, Item.NumSourceDraws);
 			const auto& Source = Group.front();
-			if (!Source.SceneData) continue;
+			if (!Source.SceneData) return false;
 			auto& Data = Primitives[Source.Draw->PrimitiveIndex];
 			const bool bSharedOffset = Item.NumSourceDraws == 1 && Source.Draw->Command->Geometry.InstanceCount <= 1;
 			if (bSharedOffset && Data.InstanceIdOffset != INDEX_NONE_U32)

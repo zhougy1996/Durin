@@ -37,7 +37,6 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 #include "Material/HitProxyParameters.inl"
 			END_SHADER_PARAMETERS();
@@ -173,12 +172,9 @@ namespace Durin
 					break;
 				}
 				FMeshDrawCommandBuildInput Input{*Item.Primitive, Draw, Item.ShaderBindings, Item.Material, Item.Id};
-				if (Factory->SupportsGPUScene())
-				{
-					const auto& GPU = SceneData.GPUScenePrimitives.Records[Draw.PrimitiveIndex];
-					if (!GPU.HasInstanceId()) { bReady = false; break; }
-					Input.InstanceIdOffset = GPU.InstanceIdOffset;
-				}
+				const auto& GPU = SceneData.GPUScenePrimitives.Records[Draw.PrimitiveIndex];
+				if (!GPU.HasInstanceId()) { bReady = false; break; }
+				Input.InstanceIdOffset = GPU.InstanceIdOffset;
 				if (!LocalProcessor->BuildMeshDrawCommands(Batch, Input)) { bReady = false; break; }
 				Draws.push_back(std::move(Item));
 			}

@@ -82,7 +82,6 @@ namespace Durin
 				uint64 Revision;
 				std::shared_ptr<const FStaticMeshBatchList> List;
 				FPrimitiveRenderParticipation Participation;
-				FRHIUniformBufferRange Uniform;
 				std::vector<FMeshBatch> Meshes;
 				struct FElementSupport
 				{
@@ -160,7 +159,7 @@ namespace Durin
 				const auto& Proxy = Info->GetProxy();
 				auto& Source = Ranges.back().Context->Primitives.emplace_back(Info->GetSceneInfoRef(), Info->GetId(),
 					Info->GetStaticMeshCommandRevision(), List,
-					Proxy.GetRenderParticipation(), Info->GetPrimitiveUniformBuffer());
+					Proxy.GetRenderParticipation());
 				Source.Meshes.reserve(List->Meshes.size());
 				for (const auto& Mesh : List->Meshes)
 				{
@@ -323,7 +322,6 @@ namespace Durin
 			.PersistentPrimitiveIndex = Source.Owner.Handle.PersistentPrimitiveIndex, .InstanceSceneDataId = Batch.InstanceSceneDataId,
 			.RequestedLODIndex = Batch.RequestedLOD, .SelectedLODIndex = Batch.SelectedLOD, .CollectedBinding = Binding,
 			.GeometryRecord = Batch.GeometryRecord, .WorldBounds = Batch.WorldBounds,
-			.BoundsCenter = Batch.WorldBounds.GetCenter(),
 			.StaticMeshes = Source.List, .SceneInfo = Source.Owner};
 		FMeshDrawDescription Description;
 		Description.Material = Proxy == Element.MaterialRenderProxy ? Requested : Inputs.Default;
@@ -344,11 +342,6 @@ namespace Durin
 		const auto Found = Inputs.Uniforms.find(&Description.MaterialRenderProxy->GetUniformExpressionCache());
 		if (Found == Inputs.Uniforms.end()) return;
 		const auto& Uniforms = Found->second;
-		if (!Factory->SupportsGPUScene())
-		{
-			Primitive.PrimitiveUniform = Source.Uniform;
-			if (!Primitive.PrimitiveUniform.Buffer) return;
-		}
 
 		// Shader types depend on the material, factory and pass, not depth or MRT count.
 		FMeshPassProcessorBatch PassBatch{Material.GetRenderingThreadProperties(), *Factory, {},
@@ -433,14 +426,8 @@ namespace Durin
 			}
 			ResolvedView.MaterialUniforms[Group].Uniform = Cache.GetRetainedUniformRange();
 		}
-		for (const auto& Primitive : PreparedView.Primitives)
-		{
-			if (!Primitive.PrimitiveUniform.Buffer) continue;
-			if (Primitive.StaticMeshes) ++ResolvedView.Observations.PrimitiveUniformReuses;
-			else ++ResolvedView.Observations.PrimitiveUniformUploads;
-		}
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("primitives={} material_groups={} primitive_uploads={}",
-			PreparedView.Primitives.size(), PreparedView.MaterialUniformGroups.size(), ResolvedView.Observations.PrimitiveUniformUploads));
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("primitives={} material_groups={}",
+			PreparedView.Primitives.size(), PreparedView.MaterialUniformGroups.size()));
 		return Result;
 	}
 

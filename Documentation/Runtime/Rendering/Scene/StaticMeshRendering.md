@@ -280,7 +280,7 @@ increment their named fallback counters; finite fully outside bounds never
 reach StaticMesh preparation or a base-pass draw.
 
 The selected LOD addresses the [published section ranges](StaticMeshBatchPublication.md#publication-boundary).
-A section's geometry and factory, GPUScene demand and cached pass variants
+A section's geometry, factory and cached pass variants
 are stable until invalidation. Shadow bias and current instance IDs remain view decisions.
 
 Each `FViewInfo` owns the visibility and relevance maps. Collection merges
@@ -314,9 +314,9 @@ than copying stable payloads. The description cache retains unused entries
 across visibility changes and evicts unused entries when it exceeds 512;
 descriptions selected by the current submission remain owned independently.
 
-Built-in Local/Spline factories read scene-owned Primitive/Instance records for
-view-independent transforms, bounds, determinant parity and split high/low origins.
-Unsupported factories retain sparse fallback Primitive uniforms; see [GPUScene](GPUScene.md). Pass set 0 contains camera/cascade
+Mesh vertex factories read [GPUScene](GPUScene.md) records for view-independent
+transforms, bounds, determinant parity and split high/low origins.
+Pass set 0 contains camera/cascade
 projection, translated view matrices, camera origin, viewport, and material
 time. `Material.MeshUniforms` reconstructs translated primitive coordinates in
 the shader by subtracting high origin parts before adding low parts. The
@@ -436,9 +436,9 @@ Texture resources use role-specific white, black, or flat-normal fallbacks;
 environment irradiance, prefilter, and BRDF-LUT resources are shared by the
 scene renderer and fall back together to black.
 
-After selecting the family pipeline and geometry streams, built-in factories
-bind selected GPUScene IDs and optional spline deformation uniforms. Unsupported
-factories explicitly prepare `FMeshFallbackPrimitiveUniform`. The shared executor
+After selecting the family pipeline and geometry streams, mesh passes bind
+selected GPUScene IDs and any factory-specific deformation uniforms.
+The shared executor
 preserves pipeline/vertex-before-fragment ordering; pass-local overrides select
 direct, ordered CPU-instanced or indirect arguments:
 opaque shadow takes the zero-material fast path, masked shadow binds only the

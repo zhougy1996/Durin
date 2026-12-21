@@ -41,7 +41,7 @@ namespace Durin::RendererPrivate
 		END_SHADER_PARAMETERS();
 		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
 		{ return GetShaderParametersMetadataOrNull<FSplineMeshVertexFactoryShaderParameters>(); }
-		static auto GetElementShaderBindings(const FRHIUniformBufferRange&, const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
+		static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
 		{
 			const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
 			if (!Spline || !Spline->UniformBuffer) return false;
@@ -95,7 +95,7 @@ namespace Durin::RendererPrivate
 		if (Layout.GetEntries().empty()) return Bindings;
 		FMeshDrawShaderBindings Additional;
 		if (!PrepareCompiledSurfaceMaterial(Bindings.Shader, Layout, Uniform,
-			{}, {}, {}, {}, Collections, Additional, ESurfaceBindingMode::MeshDrawCommand)) return {};
+			{}, {}, {}, Collections, Additional, ESurfaceBindingMode::MeshDrawCommand)) return {};
 		Bindings.Parameters.insert(Bindings.Parameters.end(), Additional.Parameters.begin(), Additional.Parameters.end());
 		Bindings.StaticBindings = std::move(Additional.StaticBindings);
 		return Bindings;

@@ -394,7 +394,6 @@ namespace Durin::LevelEditor
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.DrawToolkit");
 		if (!IsEditorOpen() || !Context) return false;
-		bWasActive = bActive;
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
 		const bool bLevelDirty = !GetUnsavedChanges().empty();
 		const FEditorTabWindowState RootWindowState = RootWindow.Begin({

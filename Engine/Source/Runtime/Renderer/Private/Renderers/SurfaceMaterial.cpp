@@ -117,14 +117,14 @@ namespace Durin::RendererPrivate
     auto PrepareCompiledSurfaceMaterial(FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
         const FRHIUniformBufferRange& MaterialBuffer,
         const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
-        const FRHIUniformBufferRange& View, const FRHIUniformBufferRange& Primitive,
+        const FRHIUniformBufferRange& View,
         std::span<const FRHIUniformBufferRange> Collections,
         FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode) -> bool
     {
         OutBindings = {};
         if (!Shader || !Layout.IsValid()) return false;
         FSurfaceParameterProviders::FParameters Values;
-        Values.Material = MaterialBuffer; Values.MaterialView = View; Values.MaterialPrimitive = Primitive;
+        Values.Material = MaterialBuffer; Values.MaterialView = View;
         Values.Lighting = Lighting; Values.HitProxy = HitProxy;
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer
             ? static_cast<const FRHIUniformBuffer*>(MaterialBuffer.Buffer) : nullptr;
@@ -185,11 +185,10 @@ namespace Durin::RendererPrivate
 		const FRHIUniformBufferRange& Lighting,
 		const FRHIUniformBufferRange& HitProxy,
 		const FRHIUniformBufferRange& View,
-		const FRHIUniformBufferRange& Primitive,
 		FMeshDrawShaderBindings& OutBindings) -> bool
 	{
 		return PrepareCompiledSurfaceMaterial(Shader, Layout,
-			MaterialBuffer, Lighting, HitProxy, View, Primitive, {}, OutBindings);
+			MaterialBuffer, Lighting, HitProxy, View, {}, OutBindings);
 	}
 
 	auto FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(const FScene* Scene,

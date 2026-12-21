@@ -28,7 +28,6 @@ namespace Durin
                 MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/SplineParameters.inl"
 #include "Material/HitProxyParameters.inl"
 #include "Material/SceneTexturesParameters.inl"
@@ -51,7 +50,6 @@ namespace Durin
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
@@ -72,7 +70,6 @@ namespace Durin
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 #include "Material/SingleLayerWaterParameters.inl"
 			END_SHADER_PARAMETERS();
@@ -92,7 +89,6 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FSingleLayerWaterDepthFragmentShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
@@ -122,7 +118,6 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FSurfaceMaskedShadowFragmentShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
@@ -161,7 +156,6 @@ namespace Durin
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& HitProxy,
 			const FRHIUniformBufferRange& View,
-			const FRHIUniformBufferRange& Primitive,
 			std::span<const FRHIUniformBufferRange> Collections,
 			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
@@ -170,7 +164,6 @@ namespace Durin
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& HitProxy,
 			const FRHIUniformBufferRange& View,
-			const FRHIUniformBufferRange& Primitive,
 			FMeshDrawShaderBindings& OutBindings) -> bool;
 
 		class FSurfaceMaterialResources final

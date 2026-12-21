@@ -209,17 +209,15 @@ namespace Durin::Tests
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexFactoryShaderParameters)
-			MATERIAL_PARAMETER(VertexFactory, Transform, ConstantBuffer<MaterialPrimitiveUniform>, UniformBuffer, UniformBufferDynamic, false, Draw);
 			MATERIAL_PARAMETER(VertexFactory, Deformation, ConstantBuffer<DeformationData>, UniformBuffer, UniformBufferDynamic, false, Draw);
 		END_SHADER_PARAMETERS();
 		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
 		{ return GetShaderParametersMetadataOrNull<FQualificationVertexFactoryShaderParameters>(); }
-		static auto GetElementShaderBindings(const FRHIUniformBufferRange& Primitive, const FVertexFactoryBinding& Binding,
+		static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding,
 			FParameters& Out) -> bool
 		{
 			const auto* Element = dynamic_cast<const FProceduralBinding*>(&Binding);
 			if (!Element || !Element->DeformationUniform) return false;
-			Out.Transform = Primitive;
 			Out.Deformation = Element->DeformationUniform->GetRange();
 			return true;
 		}
@@ -261,6 +259,7 @@ namespace Durin::Tests
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
 			MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
+#include "Material/GPUSceneParameters.inl"
 		END_SHADER_PARAMETERS();
 		static auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& Options) -> void
 		{

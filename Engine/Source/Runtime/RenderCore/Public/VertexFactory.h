@@ -54,7 +54,7 @@ namespace Durin
 		std::string_view MaterialEntryInclude;
 		FShouldCompilePermutationFunction ShouldCompile = nullptr;
 		FModifyCompilationEnvironmentFunction ModifyEnvironment = nullptr;
-		using FBindElement = bool (*)(const FVertexFactoryShaderParameters&, const FRHIUniformBufferRange&,
+		using FBindElement = bool (*)(const FVertexFactoryShaderParameters&,
 			const FVertexFactoryBinding&, std::vector<FRHIShaderParameterResource>&);
 		std::array<const FShaderParametersMetadata*, size_t(EShaderFrequency::Count)> ParameterLayouts{};
 		std::array<FBindElement, size_t(EShaderFrequency::Count)> ElementBindings{};
@@ -65,10 +65,10 @@ namespace Durin
 			using Owner = typename TVertexFactoryParameterTraits<Frequency, FactoryClass>::ParameterClass;
 			ParameterLayouts[size_t(Frequency)] = Owner::GetParametersMetadata();
 			ElementBindings[size_t(Frequency)] = [](const FVertexFactoryShaderParameters& Parameters,
-				const FRHIUniformBufferRange& Primitive, const FVertexFactoryBinding& Binding,
+				const FVertexFactoryBinding& Binding,
 				std::vector<FRHIShaderParameterResource>& Out) {
 				typename Owner::FParameters Values{};
-				if (!Owner::GetElementShaderBindings(Primitive, Binding, Values)) return false;
+				if (!Owner::GetElementShaderBindings(Binding, Values)) return false;
 				auto Resources = ResolveShaderParameterResources(*Owner::GetParametersMetadata(), Parameters.Fields, &Values);
 				if (std::ranges::any_of(Resources, [](const auto& Resource) { return !Resource.Resource; })) return false;
 				if (Out.empty()) Out = std::move(Resources);
@@ -89,10 +89,10 @@ namespace Durin
 		auto GetShaderParameterLayout(EShaderFrequency Frequency) const -> const FShaderParametersMetadata*
 		{ return ShaderDescription.ParameterLayouts[size_t(Frequency)]; }
 		auto GetShaderParameterElementShaderBindings(EShaderFrequency Frequency, const FVertexFactoryShaderParameters& Parameters,
-			const FRHIUniformBufferRange& Primitive, const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
+			const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 		{
 			const auto Bind = ShaderDescription.ElementBindings[size_t(Frequency)];
-			return !Bind || Bind(Parameters, Primitive, Binding, Out);
+			return !Bind || Bind(Parameters, Binding, Out);
 		}
 		RENDERCORE_API auto CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
 			-> std::optional<FVertexFactoryShaderParameters>;

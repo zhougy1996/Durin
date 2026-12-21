@@ -68,7 +68,6 @@ namespace Durin
 		size_t StaticMeshRejectedDraws = 0;
 		size_t PersistentCommandHits = 0;
 		size_t PersistentCommandMisses = 0;
-		size_t PrimitiveUniformUploads = 0;
 	};
 
 	struct FSplineMeshRenderTelemetry
@@ -109,8 +108,6 @@ namespace Durin
 		uint64 ShadowLogicalPreparationNanoseconds = 0;
 		uint64 ShadowResourcePreparationNanoseconds = 0;
 		size_t ShadowNativeDrawSubmissions = 0;
-		size_t ShadowPrimitiveUniformUploads = 0;
-		size_t ShadowPrimitiveUniformReuses = 0;
 		size_t ShadowPersistentCommandHits = 0;
 		size_t ShadowPersistentCommandMisses = 0;
 		size_t ShadowPreparedStaticMeshCasters = 0;

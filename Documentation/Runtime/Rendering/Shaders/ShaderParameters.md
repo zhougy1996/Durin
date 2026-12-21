@@ -156,11 +156,10 @@ capabilities and nullable resource handling belong to
 
 ## Scene resource bindings
 
-Local/Spline graphics bind named Primitive/Instance/payload/selected-ID storage
-ranges at accepted locations. Attributes belong to scene/submission owners; IDs
-belong to draw domains. Cached commands never retain graph handles. Unsupported
-vertex factories retain the explicit `MaterialPrimitive` uniform path. Scene
-packing, draw parameters and retirement belong to [GPUScene](../Scene/GPUScene.md).
+Mesh vertex factories bind Primitive, Instance, payload and selected-ID storage
+ranges at accepted locations. The scene and submission own the attributes.
+Draw domains own the IDs. Cached commands never retain graph handles.
+See [GPUScene](../Scene/GPUScene.md) for packing, draw parameters and retirement.
 
 ## Backend and Material Boundaries
 

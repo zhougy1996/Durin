@@ -56,7 +56,7 @@ namespace Durin
 		auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool
 		{
 			if (Context) return Context == &Expected;
-			return std::ranges::none_of(Records, &FGPUScenePrimitiveData::HasInstanceId);
+			return Records.empty();
 		}
 
 		RENDERER_API static auto Collect(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext,

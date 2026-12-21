@@ -311,6 +311,26 @@ namespace Durin
 		EXPECT_TRUE(Admitted->Output.HasError());
 	}
 
+	TEST(ShaderTargetEncoding, PreservesFieldOrderAndRejectsTruncation)
+	{
+		auto Target = MetalLibraryShaderTarget;
+		Target.SettingsDigest.HashLow = 0x0706050403020100ull;
+		Target.SettingsDigest.HashHigh = 0x0f0e0d0c0b0a0908ull;
+		FBinaryWriter Writer;
+		ShaderCompiledOutput::WriteTarget(Writer, Target);
+		const FByteView Bytes = Writer.GetBytes();
+		EXPECT_EQ(ToHex(Bytes), "02000000020000000100000003000000000102030405060708090a0b0c0d0e0f");
+		FShaderTargetIdentity Decoded;
+		for (size_t Size = 0; Size < Bytes.size(); ++Size)
+		{
+			FBinaryReader Short(Bytes.first(Size));
+			EXPECT_FALSE(ShaderCompiledOutput::ReadTarget(Short, Decoded)) << Size;
+		}
+		EXPECT_EQ(Decoded, VulkanShaderTarget);
+		FBinaryReader Reader(Bytes);
+		ASSERT_TRUE(ShaderCompiledOutput::ReadTarget(Reader, Decoded));
+		EXPECT_EQ(Decoded, Target);
+	}
 	TEST_F(FShaderDerivedDataTests, SingleStagePayloadMatchesGoldenBytes)
 	{
 		FShaderCompileOptions Options = MakeOptions();

@@ -439,8 +439,6 @@ namespace Durin
 		struct FBatchingSPDI final : FStaticPrimitiveDrawInterface
 		{
 			FStaticMeshBatchList List;
-			bool bNeedsUniform = false;
-			bool bGPUScene = false;
 			bool bCacheCommands = false;
 			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void override
 			{
@@ -448,9 +446,7 @@ namespace Durin
 				if (List.Meshes.empty() || List.Meshes.back().FactoryKey != Mesh.FactoryKey)
 				{
 					const auto Factory = RendererPrivate::FindMeshVertexFactory(Mesh.FactoryKey);
-					bGPUScene = Factory && Factory->SupportsGPUScene();
 					bCacheCommands = Factory && Factory->SupportsCachingMeshDrawCommands();
-					bNeedsUniform |= Factory && !bGPUScene;
 				}
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
 				List.LODs[Mesh.SelectedLOD].ScreenSize = ScreenSize;
@@ -461,20 +457,11 @@ namespace Durin
 				++List.Sections.back().Count;
 				auto& Static = List.Meshes.emplace_back(Mesh, Material);
 				Static.bSupportsCachingMeshDrawCommands = bCacheCommands && Mesh.GetNumElements() == 1;
-				if (bGPUScene)
-					Static.GPUSceneInstanceCount = std::max(1u, Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].Draw.InstanceCount);
 			}
 		} PDI;
 		Proxy->DrawStaticElements(&PDI);
 		if (StaticMeshes || !PDI.List.Meshes.empty()) RemoveCachedMeshDrawCommands();
 		StaticMeshRelevances.resize(PDI.List.Meshes.size());
-		// CaptureMeshBatch supplies the same proxy transform and custom data to every retained section.
-		if (!PDI.bNeedsUniform) PrimitiveUniformBuffer.reset();
-		else
-		{
-			if (!PrimitiveUniformBuffer) PrimitiveUniformBuffer = FUniformBuffer::Create();
-			UpdateUniformBuffer(FRHICommandListImmediate::Get());
-		}
 		if (PDI.List.Meshes.empty()) StaticMeshes.reset();
 		else
 		{
@@ -489,23 +476,6 @@ namespace Durin
 			Flags.bCanBeOccluded = Previous.bCanBeOccluded;
 			Flags.bHasStableDepth = Previous.bHasStableDepth;
 		}
-	}
-
-	void FPrimitiveSceneInfo::UpdateUniformBuffer(FRHICommandListBase& Commands)
-	{
-		if (!PrimitiveUniformBuffer) return;
-		const auto Data = RendererPrivate::BuildFallbackPrimitiveUniform({
-			.CustomPrimitiveData = Proxy->GetCustomPrimitiveData(), .CustomInstanceData = Proxy->GetDefaultInstanceCustomData(),
-			.LocalToWorld = Proxy->GetLocalToWorld(), .BoundsCenter = WorldBounds.GetCenter()});
-			if (Data) PrimitiveUniformBuffer->Update(Commands, std::as_bytes(std::span(&*Data, 1)));
-	}
-
-	auto FPrimitiveSceneInfo::GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange
-	{
-		if (!PrimitiveUniformBuffer) return {};
-		auto Range = PrimitiveUniformBuffer->GetRange();
-		Range.ResourceOwner = Range.Buffer;
-		return Range;
 	}
 
 	FPrimitiveSceneInfo::FPrimitiveSceneInfo(FPrimitiveComponentId InId,
@@ -599,7 +569,6 @@ namespace Durin
 			{
 				if (Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
 					Info->GetSplineMeshProxy().CreateRenderThreadResources(Commands);
-				Info->UpdateUniformBuffer(Commands);
 			}
 		}
 		else if (!bCollectionsDirty) return;
@@ -709,7 +678,6 @@ namespace Durin
 		if (Proxy->GetWinding() != Previous)
 			BeginDeferredUpdateStaticMeshes();
 		UpdateWorldBounds();
-		if (PrimitiveUniformBuffer) UpdateUniformBuffer(FRHICommandListImmediate::Get());
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Transform);
 	}
 
@@ -927,17 +895,10 @@ namespace Durin
 		require(IsInGameThread());
 		RequireActive("UpdatePrimitiveCustomData");
 		if (!Data.IsValid()) return;
-		EnqueueRenderCommand("UpdatePrimitiveCustomData", [this, Id, Data](FRHICommandListImmediate& Commands) {
+		EnqueueRenderCommand("UpdatePrimitiveCustomData", [this, Id, Data](FRHICommandListImmediate&) {
 			if (const auto Found = PrimitiveInfosById.find(Id); Found != PrimitiveInfosById.end())
 			{
 				Found->second->GetProxy().CustomPrimitiveData = Data;
-				if (const auto& Buffer = Found->second->PrimitiveUniformBuffer; Buffer && !Buffer->GetData().empty())
-				{
-					RendererPrivate::FMeshFallbackPrimitiveUniform Uniform;
-					std::memcpy(&Uniform, Buffer->GetData().data(), sizeof(Uniform));
-					Uniform.CustomPrimitiveData = Data;
-					Buffer->Update(Commands, std::as_bytes(std::span(&Uniform, 1)));
-				}
 				Found->second->RequestGPUSceneUpdate(EGPUSceneDirtyState::PrimitiveCustomData);
 			}
 		});
@@ -1028,9 +989,7 @@ namespace Durin
 
 	auto FLightSceneRegistry::Add(std::shared_ptr<FLightSceneProxy> Proxy) -> void
 	{
-		check(Proxy != nullptr && Proxy->GetDesc().IsValid());
 		FLightSceneProxy* RawProxy = Proxy.get();
-		check(!InfosByProxy.contains(RawProxy));
 		check(Lights.size() < UINT32_MAX);
 		auto Info = std::make_unique<FLightSceneInfo>(std::move(Proxy), static_cast<uint32>(Lights.size()));
 		FLightSceneInfo* RawInfo = Info.get();
@@ -1090,9 +1049,7 @@ namespace Durin
 	auto FVolumetricCloudSceneRegistry::Add(
 		std::shared_ptr<FVolumetricCloudSceneProxy> Proxy) -> void
 	{
-		check(Proxy != nullptr && Proxy->GetDesc().IsValid());
 		FVolumetricCloudSceneProxy* RawProxy = Proxy.get();
-		check(!InfosByProxy.contains(RawProxy));
 		auto Info = std::make_unique<FVolumetricCloudSceneInfo>(std::move(Proxy));
 		FVolumetricCloudSceneInfo* RawInfo = Info.get();
 		const auto [It, bInserted] = InfosByProxy.emplace(RawProxy, std::move(Info));

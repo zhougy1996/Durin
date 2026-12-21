@@ -19,7 +19,7 @@ namespace
         END_SHADER_PARAMETERS();
         static auto GetParametersMetadata() -> const FShaderParametersMetadata*
         { return GetShaderParametersMetadataOrNull<FM15VFParameterOwner>(); }
-        static auto GetElementShaderBindings(const FRHIUniformBufferRange&, const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
+        static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
         {
             const auto* Element = dynamic_cast<const FM15Binding*>(&Binding);
             if (!Element) return false;

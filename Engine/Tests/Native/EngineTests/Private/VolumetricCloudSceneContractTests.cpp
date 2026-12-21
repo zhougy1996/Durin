@@ -291,6 +291,7 @@ TEST_F(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentity
 	Durin::FScenePtr Owner = Factory.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*Owner);
 
+	EXPECT_EQ(Publish(Scene, MakeCandidate(0, 5, Durin::FGuid(1, 0, 0, 0), "Invalid")), nullptr);
 	auto* Token3 = Publish(Scene,
 		MakeCandidate(1, 2, Durin::FGuid(3, 0, 0, 0), "C"));
 	auto* Token2 = Publish(Scene,

@@ -434,6 +434,9 @@ namespace
 		ASSERT_TRUE(Instance.Build(17, 0, 24, {}, Transform, Bounds));
 		EXPECT_EQ(DefaultInstance.Data, Instance.Data);
 		EXPECT_FLOAT_EQ(Primitive.Data[4].x, -0.5f);
+		EXPECT_FLOAT_EQ(Primitive.Data[8].x, -0.5f);
+		EXPECT_FLOAT_EQ(Primitive.Data[9].y, 0.25f);
+		EXPECT_FLOAT_EQ(Primitive.Data[10].z, 2.f);
 		EXPECT_FLOAT_EQ(Primitive.Data[15].w, -1.f);
 		EXPECT_FLOAT_EQ(Primitive.Data.back().w, -3.5f);
 		EXPECT_EQ(FInstanceSceneShaderData::FromPrimitive({}, 17, 24).Data, FInstanceSceneShaderData{}.Data);
@@ -789,23 +792,17 @@ namespace
 			const auto& Packed = static_cast<FSceneBuffer*>(Scoped.Context->GetGPUScene().GetResourceBuffers()[1].GetReference())->Bytes;
 			FInstanceSceneShaderData Instance; std::memcpy(&Instance, Packed.data(), sizeof(Instance));
 			EXPECT_FLOAT_EQ(Instance.Data[12].x, 13.f);
-			Prepared.Primitives[0].GPUSceneInstanceCount = 0;
-			FGPUSceneDynamicContext UnsupportedContext;
-			auto Unsupported = PrepareStaticGPUScene(Prepared, UnsupportedContext);
-			ASSERT_EQ(Unsupported.Records.size(), 1u); EXPECT_FALSE(Unsupported.Context);
 		});
 		FlushRenderingCommands();
 		EXPECT_EQ(Run().UploadBytes, 0u);
 	}
 
-	TEST_F(FGPUSceneTests, MixedCollectionBorrowsSubmissionAndCopiesOnlyRecords)
+	TEST_F(FGPUSceneTests, CollectionBorrowsSubmissionAndCopiesOnlyRecords)
 	{
 		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
 			FPreparedStaticMeshView Prepared;
 			AddGPUSceneDraw(Prepared);
 			AddGPUSceneDraw(Prepared);
-			Prepared.Opaque[1].Command = std::make_shared<FMeshDrawDescription>();
-			Prepared.Primitives[1].GPUSceneInstanceCount = 0;
 			AddGPUSceneDraw(Prepared);
 			for (uint32 Index = 0; Index < 3; ++Index) Prepared.Opaque[Index].ResolvedIndex = Index;
 
@@ -819,13 +816,13 @@ namespace
 			EXPECT_EQ(Collection.Context, &Context);
 			const auto Records = Collection.Records;
 			EXPECT_TRUE(Records[0].HasInstanceId());
-			EXPECT_FALSE(Records[1].HasInstanceId());
+			EXPECT_TRUE(Records[1].HasInstanceId());
 			EXPECT_TRUE(Records[2].HasInstanceId());
 			{
 				const auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Prepared, View);
 				ASSERT_EQ(Sources.size(), 3u);
 				EXPECT_EQ(Sources[0].SceneData, &Collection.Records[0]);
-				EXPECT_FALSE(Sources[1].SceneData);
+				EXPECT_EQ(Sources[1].SceneData, &Collection.Records[1]);
 				EXPECT_EQ(Sources[2].SceneData, &Collection.Records[2]);
 			}
 			Collection = {};
@@ -1478,7 +1475,7 @@ namespace
                 {
                     const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(Frequency, FXxHash128{}));
                     FMeshDrawShaderBindings Bindings;
-                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader, Layout, {}, {}, {}, {}, {}, {}, Bindings,
+                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader, Layout, {}, {}, {}, {}, {}, Bindings,
                         ESurfaceBindingMode::MeshDrawCommand));
                     EXPECT_TRUE(Bindings.GetResources().empty());
                     ASSERT_EQ(Bindings.StaticBindings.size(), 3u);
@@ -1649,7 +1646,7 @@ namespace
             MissingOwner.GPUScenePrimitives.Records = Resolved.GPUScenePrimitives.Records;
             EXPECT_FALSE(SetupMeshDrawCommands(DomainGraph, Prepared, MissingOwner, *Submission, false, 1));
             MissingOwner.GPUScenePrimitives.Records.front() = {};
-            EXPECT_TRUE(MissingOwner.GPUScenePrimitives.MatchesSubmission(*Submission));
+            EXPECT_FALSE(MissingOwner.GPUScenePrimitives.MatchesSubmission(*Submission));
             EXPECT_TRUE(FGPUScenePrimitiveCollector{}.MatchesSubmission(*Submission));
         });
         FlushRenderingCommands();

@@ -2479,6 +2479,8 @@ TEST_F(FRendererSceneContractTests, DirectionalLightProxyOutlivesPublisherAndUse
 {
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
+	EXPECT_EQ(PublishLightForTest<Durin::FDirectionalLightSceneProxy>(
+		Scene, Durin::InvalidLightComponentId, Durin::FDirectionalLightSceneData{}), nullptr);
 	const Durin::FLightComponentId Id(7);
 	Durin::FLightSceneProxy* FirstToken = nullptr;
 	{

@@ -4,7 +4,7 @@ Summary: Define authored ShaderBuild caching and compiler-free cooked Shader del
 
 Modules: Engine, RenderCore, ShaderBuild, DerivedDataCache, RHI
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-21
 
 ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
 dependency manifests, DDC orchestration, and cooked-library production.
@@ -101,7 +101,7 @@ immutable bytecode. Slang adopts its copied blob buffer; its reflection word
 conversion remains a separate recipe cost. Package decoding adopts decoded
 bytes without changing the package format.
 
-ShaderBuild also provides the private `Shader.Output` schema-8 representation.
+ShaderBuild also provides the private `Shader.Output` representation.
 Bounded metadata describes ordered source/binary entries, frequencies and hashes;
 `Entry/<n>/Code` retains code storage and `Entry/<n>/Reflection` holds canonical
 binding and push-constant descriptors, including resource dimensions and bounded
@@ -129,16 +129,22 @@ memory-cache identities include the composed build identity.
 
 The session carries a named 64-bit `BuilderVersion` constant and verifies it
 against the compiler service before decoding recipe options. Adapter function
-version 5, constants schema 3 and `Shader.Output` schema 8 have independent
+version 6, constants schema 4 and `Shader.Output` schema 9 have independent
 ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
 Material fingerprints separately from the build identity. One descriptor supplies
 registration and test action construction.
-The explicit `Options` byte constant has a 1 MiB bound and schema 3: version,
-root virtual path, compiler environment, target/backend/code formats and opaque
-settings-profile digest, generated-source flag, ordered entry-point/frequency
+The `Options` byte constant has a 1 MiB bound. It stores the version, instance
+culling static layout ID, root virtual path, compiler environment, target
+identity, generated-source flag, ordered entry-point/frequency
 pairs, normalized macro name/value-presence/value triples, and ordered virtual
 search roots. Counts and integers are fixed-width little endian; strings are
 length-prefixed. Force policy remains outside production identity.
+
+`Options`, `Shader.Output` and `DSHD` use the same 32-byte target identity.
+`ShaderCompiledOutput::WriteTarget` and `ReadTarget` encode four 32-bit tags
+(platform, backend, intermediate format, output format) followed by the low
+and high 64-bit halves of the settings digest. Each container checks its own
+schema and allowed target.
 
 Generated Shader roots add the generated source-content hash to the portable
 source-tree signature. Imported files still use sorted registered virtual paths
@@ -158,7 +164,7 @@ base compiler-environment closure.
 
 ## Package compiled-output payload
 
-The separate `DSHD` schema-7 little-endian package codec contains the complete
+The separate `DSHD` schema-8 little-endian package codec contains the complete
 ordered `FShaderCompilerOutput`. The header contains magic, schema,
 endianness marker, a zero reserved field, target/profile, and entry count.
 Each `FShaderCode` entry stores source/binary entry points, stage/format/group

@@ -162,7 +162,6 @@ namespace Durin::LevelEditor
 		FDetailsPanel* DetailsPanel = nullptr;
 		FEditorTabWindow RootWindow;
 		bool bResetLayoutRequested = false;
-		bool bWasActive = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;
 		std::string EditorError;
 		bool bViewportPreparedForClose = false;

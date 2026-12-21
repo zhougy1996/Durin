@@ -96,13 +96,9 @@ remain shareable. Once published, instance updates obey scene
 command queue order. Setter order alone does not place them ahead of an
 independently submitted transform or material update.
 
-`MaterialPrimitiveUniform` remains a 512-byte semantic adapter: a 256-byte
-transform/origin prefix followed by 128 Primitive and 128 Instance bytes.
-Built-in Local/Spline, shadow and HitProxy vertices construct it from selected
-[GPUScene records](../Scene/GPUScene.md#shader-access-and-submission). Unsupported
-factories retain the explicit `FMeshFallbackPrimitiveUniform` ABI. Only those
-factories populate sparse `FallbackPrimitiveUniforms`; ordinary scene meshes
-allocate no per-view Primitive uniform array. Generated flat varyings carry only referenced
+Mesh shaders construct a local `MaterialPrimitiveUniform` value from selected
+[GPUScene records](../Scene/GPUScene.md#shader-access-and-submission).
+Generated flat varyings carry only referenced
 four-component slots to fragments; object-space pixel expressions load the
 selected Instance ID. A grouped fragment never depends on the representative
 draw's numeric channels.

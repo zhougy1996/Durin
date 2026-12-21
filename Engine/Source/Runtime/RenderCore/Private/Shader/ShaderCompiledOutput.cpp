@@ -14,25 +14,6 @@ namespace Durin::ShaderCompiledOutput
 		constexpr uint32 GMaximumDescriptorIndex = 65535;
 		constexpr uint32 GMaximumPushConstantBytes = 65536;
 		constexpr uint64 GMaximumStringBytes = 32768;
-		auto WriteTarget(FBinaryWriter& Writer, const FShaderTargetIdentity& Target) -> void
-		{
-			Writer.WriteU32(uint32(Target.Platform)); Writer.WriteU32(uint32(Target.Backend));
-			Writer.WriteU32(uint32(Target.IntermediateFormat)); Writer.WriteU32(uint32(Target.OutputFormat));
-			Writer.WriteU64(Target.SettingsDigest.HashLow); Writer.WriteU64(Target.SettingsDigest.HashHigh);
-		}
-		auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool
-		{
-			uint32 Platform = 0, Backend = 0, Intermediate = 0, Output = 0;
-			if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Backend)
-				|| !Reader.ReadU32(Intermediate) || !Reader.ReadU32(Output)
-				|| !Reader.ReadU64(Target.SettingsDigest.HashLow)
-				|| !Reader.ReadU64(Target.SettingsDigest.HashHigh)) return false;
-			Target.Platform = EShaderTargetPlatform(Platform); Target.Backend = EShaderRuntimeBackend(Backend);
-			Target.IntermediateFormat = EShaderCodeFormat(Intermediate);
-			Target.OutputFormat = EShaderCodeFormat(Output);
-			return true;
-		}
-
 		auto IsValidFrequency(uint32 Value) -> bool
 		{
 			return Value < static_cast<uint32>(EShaderFrequency::Count);
@@ -73,6 +54,17 @@ namespace Durin::ShaderCompiledOutput
 
 	}
 
+	auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool
+	{
+		uint32 Platform, Backend, Intermediate, Output;
+		FXxHash128 Digest;
+		if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Backend)
+			|| !Reader.ReadU32(Intermediate) || !Reader.ReadU32(Output)
+			|| !Reader.ReadU64(Digest.HashLow) || !Reader.ReadU64(Digest.HashHigh)) return false;
+		Target = {EShaderTargetPlatform(Platform), EShaderRuntimeBackend(Backend),
+			EShaderCodeFormat(Intermediate), EShaderCodeFormat(Output), Digest};
+		return true;
+	}
 	auto Encode(
 		const FShaderCompileOptions& Options,
 		const FShaderCompilerOutput& Output,

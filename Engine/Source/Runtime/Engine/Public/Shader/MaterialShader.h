@@ -140,7 +140,7 @@ namespace Durin
 		ENGINE_API FMeshMaterialShader(CompiledShaderInitializerType&& Initializer, FMaterialShaderBindingLayout::FResolve Resolve);
 		auto HasCompleteBindings() const -> bool { return FMaterialShader::HasCompleteBindings() && FactoryParameters.has_value(); }
 		auto GetVertexFactoryParameters() const -> std::span<const FShaderParameterBinding> { return FactoryParameters->Fields; }
-		ENGINE_API auto GetElementShaderBindings(const FRHIUniformBufferRange& Primitive, const FVertexFactoryBinding& Binding,
+		ENGINE_API auto GetElementShaderBindings(const FVertexFactoryBinding& Binding,
 			std::vector<FRHIShaderParameterResource>& Out) const -> bool;
 	private:
 		FMeshMaterialShader(CompiledShaderInitializerType&& Initializer, FMaterialShaderBindingLayout::FResolve Resolve,

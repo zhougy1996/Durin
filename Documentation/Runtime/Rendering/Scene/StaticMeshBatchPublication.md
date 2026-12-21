@@ -23,9 +23,9 @@ A mesh eligible for Forward, GBuffer and ShadowDepth occupies three slots.
 The batch list groups consecutive sections of each LOD into ranges.
 A view visits every matching range in submission order, including repeated
 runs of one LOD. Each section retains its geometry segment and factory
-binding. Its GPUScene demand is zero for a factory without GPUScene and
-otherwise at least one, derived from the segment draw. View collection
-still resolves the current persistent instance mapping. Proxies that submit no static meshes use
+binding. View preparation derives the required instance ID count from the
+largest selected draw in each batch. Collection resolves the current persistent
+instance mapping. Proxies that submit no static meshes use
 `CollectMeshBatches`, including explicit render instances.
 
 A prepared static draw carries its index in the submitted list. The primitive
@@ -222,8 +222,8 @@ batches carry their own matrix by value for sorting and independent submissions.
 Parallel preparation can finish after the proxy changes without retaining the
 instance array. Collection checks bounds and channels without inverting matrices.
 
-[GPUScene packing](GPUScene.md#values-and-packing) and fallback uniforms use
-the same origin-relative inverse calculation, preserving shear. Inactive rows
+[GPUScene packing](GPUScene.md#values-and-packing) computes the origin-relative
+inverse, preserving shear. Inactive rows
 disable grouped draws for that primitive. Collection skips those rows while
 keeping valid siblings.
 

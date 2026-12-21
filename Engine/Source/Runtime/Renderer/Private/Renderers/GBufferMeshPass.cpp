@@ -29,7 +29,6 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FGBufferFragmentShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_MESH_MATERIAL_SHADER(FGBufferFragmentShader, RendererPrivate::ResolveSurfaceBinding,

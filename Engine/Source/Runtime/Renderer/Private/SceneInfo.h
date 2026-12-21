@@ -15,7 +15,6 @@
 namespace Durin
 {
 	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
-	class FUniformBuffer;
 	class FVertexFactoryInputBinding;
 	class FScene;
 	struct FViewInfo;
@@ -28,8 +27,6 @@ namespace Durin
 		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
 			: FMeshBatch(MeshBatch), RequestedMaterial(Material) {}
 		TRefCountPtr<const FMaterialRenderProxy> RequestedMaterial;
-		// Zero means this factory does not consume GPUScene instances.
-		uint32 GPUSceneInstanceCount = 0;
 		bool bSupportsCachingMeshDrawCommands = false;
 		mutable std::shared_ptr<const FStaticMeshBatchInputs> MaterialInputs;
 		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo, FStaticMeshBatchCaptureContext& Capture) const -> FMeshBatch;
@@ -81,7 +78,6 @@ namespace Durin
 		bool bHasInactiveInstances = false;
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
-		RENDERER_API auto GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
@@ -109,8 +105,6 @@ namespace Durin
 		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
 		std::vector<int32> StaticMeshCommandInfos;
-		void UpdateUniformBuffer(FRHICommandListBase& Commands);
-		std::shared_ptr<FUniformBuffer> PrimitiveUniformBuffer;
 		FScene* Scene = nullptr;
 		auto UpdateWorldBounds() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.

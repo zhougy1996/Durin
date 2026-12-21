@@ -7,11 +7,10 @@ Last reviewed: 2026-12-20
 ## Scope and Ownership
 
 `FScene` owns one `FGPUScene`, registered as a render resource. Membership,
-CPU mirrors and dirty requests are independent of view visibility. Built-in Local and Spline factories consume these records in direct and indirect
-Forward, GBuffer, shadow and HitProxy drawing. GPU culling is independent of
-scene-data access. Unsupported factories retain the explicit `FMeshFallbackPrimitiveUniform`
-contract through sparse `FallbackPrimitiveUniforms`; supported scene meshes
-allocate no per-view Primitive uniform array. CPU command merging uses ordered compatible runs. Pass-local GPU culling reads the same packed attributes directly.
+CPU mirrors and dirty requests are independent of view visibility. Every mesh
+vertex factory reads GPUScene data for direct and indirect draws, including
+Forward, GBuffer, shadow and HitProxy passes. CPU command merging and GPU
+culling are independent of this requirement.
 
 `FPrimitiveSceneInfo` stores `GPUSceneHandle`, `GetPersistentIndex()`,
 `InstanceSceneDataOffset`, `NumInstanceSceneDataEntries` and
@@ -180,13 +179,12 @@ The submission calls `RegisterGraphUse` to finalize pending uploads and account 
 
 `FResolvedStaticMeshView` accesses GPUScene through its
 `FGPUScenePrimitiveCollector`. The collector borrows the submission context
-when it contains GPUScene instances. A record contains indices, offsets and ranges.
-`INDEX_NONE_U32` in `InstanceId` marks a primitive without GPUScene data,
-including unsupported factories in a mixed view. Copying a collector does
+for each nonempty view. Every prepared primitive has a record with an instance
+ID, offsets and any instance ranges. Copying a collector does
 not retain the allocation. Binding and draw setup compare the borrowed context
 with the expected context supplied independently by the renderer or
 capture. Different contexts sharing a GPUScene are distinct submissions.
-A null context is valid only when no record has an instance ID.
+A null context is valid only for an empty collection.
 The view owns one graph-local direct ID stream.
 
 Draw preparation borrows the records. After setup the
@@ -241,10 +239,9 @@ successful recording. Forward and fallback passes also consume graph-local
 IDs directly. Identical lists in later graphs upload again. RDG manages physical storage reuse and GPU
 completion independently of ID contents.
 
-During emission each prepared primitive accumulates the maximum GPUScene
-instance demand of its successful elements. Use published mesh relevance
-when it matches or the captured factory capability otherwise. Collection
-does not rescan sections or look up factories.
+During emission each prepared primitive accumulates the maximum instance
+count of its admitted elements. Static and dynamic batches use the same draw
+arguments. Collection does not rescan sections or look up factories.
 
 `FGPUScenePrimitiveCollector::Collect` resolves published scene instances into
 the prepared primitive order. It validates scene ownership and generation for
@@ -272,10 +269,9 @@ can be destroyed before upload. The submission context tracks one allocation
 per successful dynamic batch because ranges can be disjoint. It returns all
 ranges when its scope ends.
 
-Factories opt in through `SupportsGPUScene`; unsupported factories retain uniform access.
-`InstanceIdOffset` overrides emitted `FirstInstance`. Source draw
-arguments stay unchanged. Both direct and indirect vertices index the ID list
-with `SV_InstanceID + SV_StartInstanceLocation`. Fragments needing object-space
+RDG draws select the ID list through the instance-culling static slot. Direct
+draws preserve `FirstInstance` for the geometry stream. Native draws without the
+slot use `FirstInstance` as the ID offset. Fragments needing object-space
 data receive a flat selected Instance ID; referenced custom channels can remain
 flat slot varyings. HitProxy retains its per-draw picking uniform.
 
@@ -398,10 +394,8 @@ The cache task finishes publication before the family resolves commands.
 Final selection resolves each cache hit to a borrowed command pointer. The pass
 stores it directly in `FVisibleMeshDrawCommand` for compaction and recording.
 An explicit pass exclusion skips selection. Other misses can build a frame
-command. Only scene changes request republication. A retained section supplies
-its published GPUScene instance demand when its geometry and factory match.
-Dynamic sections still derive demand from the draw. Both paths reduce by
-maximum per prepared primitive and resolve current instance IDs per view.
+command. Only scene changes request republication. Views resolve current
+instance IDs independently of command reuse.
 Resource preparation and nested sky capture also borrow published commands. The render
 thread joins parallel recording before processing the next scene update or
 releasing the cache.

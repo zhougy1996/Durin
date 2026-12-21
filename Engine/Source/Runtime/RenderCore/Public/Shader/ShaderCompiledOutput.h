@@ -6,12 +6,28 @@
 
 #include "Shader/ShaderCompilerCore.h"
 
+namespace Durin { class FBinaryReader; }
+
 namespace Durin::ShaderCompiledOutput
 {
 	inline constexpr uint32 PayloadMagic = 0x44485344;
 	inline constexpr uint32 PayloadSchemaVersion = 8;
 	inline constexpr uint32 MaximumEntryPoints = 32;
 	inline constexpr uint64 MaximumValueBytes = 256ull * 1024ull * 1024ull;
+
+	// Session options, shared outputs and cooked payloads share this field order.
+	template<class TWriter>
+	auto WriteTarget(TWriter& Writer, const FShaderTargetIdentity& Target) -> void
+	{
+		Writer.WriteU32(uint32(Target.Platform));
+		Writer.WriteU32(uint32(Target.Backend));
+		Writer.WriteU32(uint32(Target.IntermediateFormat));
+		Writer.WriteU32(uint32(Target.OutputFormat));
+		Writer.WriteU64(Target.SettingsDigest.HashLow);
+		Writer.WriteU64(Target.SettingsDigest.HashHigh);
+	}
+	RENDERCORE_API auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool;
+
 	RENDERCORE_API auto Encode(
 		const FShaderCompileOptions& Options,
 		const FShaderCompilerOutput& Output,

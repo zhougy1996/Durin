@@ -225,12 +225,11 @@ namespace Durin
 		if (!ValidateMeshBatchValues(Primitive.WorldBounds, PrimitiveData, InstanceData)) return false;
 		auto& Captured = Primitive.Batches.emplace_back();
 		Captured.Source = FCollectedStaticMeshView::FBatch::FRetainedReceiver{
-			&Mesh, {Section->Command, true}, Mesh.GPUSceneInstanceCount ? FRHIUniformBufferRange{} : Info.GetPrimitiveUniformBuffer(),
+			&Mesh, {Section->Command, true},
 			PrimitiveData, InstanceData};
 		Captured.StaticFacts = Section->Facts;
 		Captured.InputBinding = Section->Facts->Binding;
 		Captured.bFactoryCompatible = true;
-		Captured.bSupportsGPUScene = Mesh.GPUSceneInstanceCount != 0;
 		return true;
 	}
 
@@ -277,7 +276,6 @@ namespace Durin
 			{
 				Captured.InputBinding = Captured.StaticFacts->Binding;
 				Captured.bFactoryCompatible = Captured.StaticFacts->bFactoryCompatible;
-				Captured.bSupportsGPUScene = Captured.StaticFacts->Factory->SupportsGPUScene();
 				continue;
 			}
 			Captured.InputBinding = std::dynamic_pointer_cast<const FVertexFactoryInputBinding>(Batch.Binding);
@@ -285,7 +283,6 @@ namespace Durin
 			const auto Factory = FindMeshVertexFactory(Batch.FactoryKey);
 			Captured.bFactoryCompatible = Factory && Factory->GetLayoutKey() == Batch.LayoutKey;
 			if (!Captured.bFactoryCompatible) continue;
-			Captured.bSupportsGPUScene = Factory->SupportsGPUScene();
 			Captured.Elements.resize(Batch.GetNumElements());
 			if (!Batch.GeometryRecord)
 			{
@@ -693,7 +690,6 @@ namespace Durin
 				if (StableSections)
 				{
 					FrozenBatch.StaticElement = {StableSections->Command, true};
-					if (!Captured.bSupportsGPUScene && Owner) FrozenBatch.PrimitiveUniform = Owner->GetPrimitiveUniformBuffer();
 					if (ShadowEntry)
 					{
 						ShadowEntry->RasterMode = RasterMode;
@@ -703,23 +699,6 @@ namespace Durin
 					continue;
 				}
 				const auto Factory = Captured.StaticFacts ? Captured.StaticFacts->Factory : FindMeshVertexFactory(Batch.FactoryKey);
-				if (Factory && !Captured.bSupportsGPUScene)
-				{
-					if (Primitive.StaticMeshes)
-					{
-						if (Owner) FrozenBatch.PrimitiveUniform = Owner->GetPrimitiveUniformBuffer();
-					}
-					else
-					{
-						// Dynamic batches may override the proxy transform and custom data independently.
-						const auto& LocalToWorld = std::get<FDynamicMeshBatch>(Captured.Source).LocalToWorld;
-						const auto Uniform = BuildFallbackPrimitiveUniform({
-							.CustomPrimitiveData = Batch.CustomPrimitiveData, .CustomInstanceData = Batch.CustomInstanceData,
-							.LocalToWorld = LocalToWorld, .BoundsCenter = Batch.WorldBounds.GetCenter()});
-						if (!Uniform) continue;
-						FrozenBatch.PrimitiveUniform = CommandList.CreateUniformBufferRange(&*Uniform, sizeof(*Uniform));
-					}
-				}
 				if (DefaultLevel != Primitive.FeatureLevel)
 				{
 					DefaultLevel = Primitive.FeatureLevel;
@@ -940,9 +919,7 @@ namespace Durin
 						.GeometryRecord = Batch.GeometryRecord,
 						.WorldBounds = Bounds,
 						.LocalToWorld = LocalToWorld,
-						.BoundsCenter = BoundsCenter,
-						.StaticMeshes = Primitive.StaticMeshes, .SceneInfo = Primitive.SceneInfo,
-						.PrimitiveUniform = Receiver ? Receiver->PrimitiveUniform : FrozenBatch->PrimitiveUniform});
+						.StaticMeshes = Primitive.StaticMeshes, .SceneInfo = Primitive.SceneInfo});
 				}
 				const size_t FirstSectionCount = Result.GetNumSections();
 				const size_t FirstTriangleCount = Result.SelectedTriangles;
@@ -1022,10 +999,7 @@ namespace Durin
 					}
 					}
 					auto& Demand = Result.Primitives[PrimitiveIndex].GPUSceneInstanceCount;
-					if (Primitive.StaticMeshes && Captured.StaticMeshIndex < Primitive.StaticMeshes->Meshes.size())
-						Demand = std::max(Demand, Primitive.StaticMeshes->Meshes[Captured.StaticMeshIndex].GPUSceneInstanceCount);
-					else if (Captured.bSupportsGPUScene)
-						Demand = std::max({Demand, 1u, Element.Draw.InstanceCount});
+					Demand = std::max(Demand, Element.Draw.InstanceCount);
 					Result.SelectedTriangles += TriangleCount;
 				}
 
@@ -1118,7 +1092,6 @@ namespace Durin
 		for (uint32 Index = 0; Index < Prepared.Primitives.size(); ++Index)
 		{
 			const auto& Primitive = Prepared.Primitives[Index];
-			if (!Primitive.GPUSceneInstanceCount) continue;
 			NumIds += Primitive.GPUSceneInstanceCount;
 			if (InContext.IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
 			{
@@ -1140,7 +1113,6 @@ namespace Durin
 			for (size_t Index = 0; Index < Results.Records.size(); ++Index)
 			{
 				const auto Count = Prepared.Primitives[Index].GPUSceneInstanceCount;
-				if (!Count) continue;
 				auto& Result = Results.Records[Index];
 				Result.InstanceIdOffset = static_cast<uint32>(DirectIds->size());
 				DirectIds->insert(DirectIds->end(), Count, Result.InstanceId);
@@ -1487,29 +1459,3 @@ namespace Durin
 		return std::move(*Work.AsyncOutput);
 	}
 } // namespace Durin
-
-namespace Durin::RendererPrivate
-{
-	auto BuildFallbackPrimitiveUniform(
-		const FPreparedStaticMeshPrimitive& Primitive) -> std::optional<FMeshFallbackPrimitiveUniform>
-	{
-		FMeshFallbackPrimitiveUniform TransformUniform;
-		TransformUniform.CustomPrimitiveData = Primitive.CustomPrimitiveData;
-		TransformUniform.CustomInstanceData = Primitive.CustomInstanceData;
-		const auto Packed = FPrimitiveUniformShaderParametersBuilder().Build(Primitive.LocalToWorld);
-		if (!Packed) return {};
-		const auto& Data = Packed->Data;
-		for (uint32 Row = 0; Row < 4; ++Row)
-		{
-			TransformUniform.LocalToWorld[Row] = Data[Row];
-			TransformUniform.WorldToLocal[Row] = Data[4 + Row];
-			TransformUniform.NormalToWorld[Row] = Data[8 + Row];
-		}
-		TransformUniform.BoundsCenter = FVector4f(FVector3f(Primitive.BoundsCenter - FVector3(Primitive.LocalToWorld[3])), 1.0f);
-		TransformUniform.WorldOriginHigh = Data[12];
-		TransformUniform.WorldOriginLow = Data[13];
-		TransformUniform.TransformParams.x = Data[15].w;
-		return TransformUniform;
-	}
-
-}

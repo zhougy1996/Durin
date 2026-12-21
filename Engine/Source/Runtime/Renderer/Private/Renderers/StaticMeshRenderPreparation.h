@@ -37,22 +37,6 @@ namespace Durin
 		struct FParallelMeshDrawCommandPass;
 
 		class FMeshVertexFactoryImplementation;
-		struct FMeshFallbackPrimitiveUniform
-		{
-			FMatrix4f LocalToWorld{1.0f};
-			FMatrix4f NormalToWorld{1.0f};
-			FMatrix4f WorldToLocal{1.0f};
-			FVector4f BoundsCenter{0.0f};
-			FVector4f TransformParams{1.0f, 0.0f, 0.0f, 0.0f};
-			FVector4f WorldOriginHigh{0.0f};
-			FVector4f WorldOriginLow{0.0f};
-			FPrimitiveCustomData CustomPrimitiveData;
-			FPrimitiveCustomData CustomInstanceData;
-		};
-		static_assert(sizeof(FMeshFallbackPrimitiveUniform) == 512);
-		static_assert(offsetof(FMeshFallbackPrimitiveUniform, CustomPrimitiveData) == 256);
-		static_assert(offsetof(FMeshFallbackPrimitiveUniform, CustomInstanceData) == 384);
-
 	}
 	struct FMeshDrawDescription;
 	struct FStaticMeshSectionFact
@@ -85,7 +69,6 @@ namespace Durin
 	class FMeshDrawDescriptionCache;
 	struct FResolvedStaticMeshBatch
 	{
-		FRHIUniformBufferRange PrimitiveUniform;
 		std::vector<FResolvedStaticMeshSection> Elements;
 		FResolvedStaticMeshSection StaticElement;
 		auto GetElement(size_t Index) const -> const FResolvedStaticMeshSection&
@@ -197,12 +180,10 @@ namespace Durin
 		std::shared_ptr<const FMeshGeometryRecord> GeometryRecord;
 		FBox WorldBounds;
 		FMatrix LocalToWorld{1.0};
-		FVector3 BoundsCenter{0.0};
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		FPrimitiveSceneInfoRef SceneInfo;
-		FRHIUniformBufferRange PrimitiveUniform;
 
-		uint32 GPUSceneInstanceCount = 0;
+		uint32 GPUSceneInstanceCount = 1;
 
 		// Primitive visibility covers the entire ISM proxy, including individually emitted instances.
 		auto NeedsInstanceCulling() const -> bool { return InstanceSceneDataId.IsValid() || InstanceRuns; }
@@ -376,8 +357,6 @@ namespace Durin
 
 	struct FStaticMeshRenderObservations
 	{
-		size_t PrimitiveUniformUploads = 0;
-		size_t PrimitiveUniformReuses = 0;
 		size_t PersistentCommandHits = 0;
 		size_t PersistentCommandMisses = 0;
 		size_t ResourcePreparationAttemptedDraws = 0;
@@ -484,7 +463,6 @@ namespace Durin
 			{
 				const FMeshBatch* Mesh;
 				FResolvedStaticMeshSection Section;
-				FRHIUniformBufferRange PrimitiveUniform;
 				FPrimitiveCustomData CustomPrimitiveData;
 				FPrimitiveCustomData CustomInstanceData;
 			};
@@ -500,7 +478,6 @@ namespace Durin
 			}
 			std::shared_ptr<const FVertexFactoryInputBinding> InputBinding;
 			bool bFactoryCompatible = false;
-			bool bSupportsGPUScene = false;
 			bool bReverseSplineWinding = false;
 			bool bSplineChangesOrientation = false;
 			std::vector<FElementFacts> Elements;
@@ -656,8 +633,6 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	RENDERER_API auto BuildFallbackPrimitiveUniform(const FPreparedStaticMeshPrimitive& Primitive) -> std::optional<FMeshFallbackPrimitiveUniform>;
-
 	template<typename TPreparedView>
 	auto GetBasePassBucket(
 		TPreparedView& PreparedView,

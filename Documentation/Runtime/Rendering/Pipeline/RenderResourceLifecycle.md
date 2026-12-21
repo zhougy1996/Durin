@@ -7,8 +7,7 @@ Modules: RenderCore, Engine, Renderer, MonaImGui
 Last reviewed: 2026-12-20
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
-recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md). This owner
-coexists with source-associated Primitive uniforms for unsupported factories only.
+recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md).
 
 `FRenderResource` owns registry membership and the rendering-thread
 initialization, update, and release state machine. This contract covers generic
@@ -114,17 +113,16 @@ Layout compatibility is checked against the last published layout even
 after the CPU record has been discarded.
 Standalone material representations own an expression cache too. Scene owns live
 collection buffers. Renderer surface resources own [shared collection defaults](../Materials/MaterialSystem.md#world-scoped-parameter-collections).
-Primitive scene information owns source cache associations and optional unsupported-factory
-uniform buffers. Scene-owned GPUScene retains the authoritative attribute buffers;
-source invalidation never turns cached command memory into resource ownership. Vertex-factory input bindings own deformation
+GPUScene owns the attribute buffers. Cached commands borrow those resources.
+Vertex-factory input bindings own deformation
 buffers. HitProxy request storage owns temporary pipelines. Scene cache entries
 and hit-proxy requests retain their direct collection ranges. Cached
 `FMeshDrawCommand` values borrow these resources directly and
 store non-owning `FMeshDrawShaderBindings`. Each pass owns its dynamic commands by value.
 Scene cache state buckets own shared draws until their last source is removed.
 Each source entry owns its unshared draw directly.
-The scene cache handles cache-wide RHI invalidation. `FPrimitiveSceneInfo` keeps slot locations and optional fallback
-uniforms without another render-resource wrapper. Primitive updates retire their
+The scene cache handles cache-wide RHI invalidation. `FPrimitiveSceneInfo`
+keeps command slot locations. Primitive updates retire their
 entries before replacing sources. After static command updates, the view family
 borrows scene commands through graph execution, including joined parallel tasks.
 Resource preparation and sky capture use the same published commands.

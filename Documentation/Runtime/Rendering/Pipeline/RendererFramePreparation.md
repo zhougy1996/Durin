@@ -299,7 +299,7 @@ and zero for inline preparation.
   before draw binding. The material group retains the published uniform and
   scene-specific collection ranges once for all passes. Static command
   construction and draw binding only read those resources.
-- Persistent material, Primitive and Collection uniforms update in command order.
+- Persistent material and Collection uniforms update in command order.
   View/pass values have frame owners. Same-layout updates preserve command identity.
   Layout, shader or buffer replacement invalidates affected source slots.
 - Primitive removal/rebinding invalidates its own cached locations. Static
@@ -312,19 +312,13 @@ and zero for inline preparation.
 - Recorded RHI payloads retain resources through replay; backend retirement retains
   native allocations through GPU completion independently of scene cache lifetime.
 
-GPUScene owns supported Primitive/Instance attributes; dirty uploads precede mesh
+GPUScene owns Primitive and Instance attributes. Dirty uploads precede mesh
 binding resolution. Every drawing graph declares its exact reads and registers
 terminal completion for retirement. Pass-owned visible lists, CPU/GPU compaction,
 source lookup and optional statistics follow [GPUScene](../Scene/GPUScene.md#cpu-dynamic-instancing).
-That contract is the authority for mesh submission; this document does not duplicate
-its command-storage or culling tables. For factories without GPUScene support,
-the scene info updates one multi-frame primitive buffer for retained sections
-on publication and changes to transform or custom data. Dynamic batches can
-supply their own transform and custom data, so collection resolves a separate
-single-frame range for each. The prepared primitive retains that range.
-Spline proxies publish a shared deformation buffer across LODs and update it
-when accepting new parameters. Scene device recovery restores both persistent
-buffer types before drawing. The spline shader still uses the buffer on desktop.
+Dynamic batches can supply independent transforms and custom data through
+the same scene-data layout. Spline proxies share one deformation buffer across
+LODs and restore it during device recovery.
 
 GBuffer recording can schedule from the admitted draw count before setup
 finishes. Recording tasks depend on pass setup and partition the compacted

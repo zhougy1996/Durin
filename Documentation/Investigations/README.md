@@ -1,7 +1,5 @@
 # Engineering Investigations
 
-- [Engine code complexity](EngineCodeComplexity.md) — unused editor state,
-  shader target encoding and repeated water, light and cloud checks.
 - [RDG and RHI test complexity](RDGAndRHITestComplexity.md) — mock backend scope,
   device lifecycle conflicts and repeated resource setup in native tests.
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —

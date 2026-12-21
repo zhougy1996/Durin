@@ -70,15 +70,7 @@ namespace Durin
 				|| !Reader.ReadU64(StaticLayoutId) || StaticLayoutId != FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId()
 				|| !Reader.ReadString(Path, ShaderCaptureLimits::MaximumPathBytes) || Path.empty()
 				|| !Reader.ReadString(Environment, 32768)) return {};
-			uint32 Platform = 0, Backend = 0, Intermediate = 0, Output = 0;
-			if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Backend)
-				|| !Reader.ReadU32(Intermediate) || !Reader.ReadU32(Output)
-				|| !Reader.ReadU64(Target.SettingsDigest.HashLow)
-				|| !Reader.ReadU64(Target.SettingsDigest.HashHigh)) return {};
-			Target.Platform = EShaderTargetPlatform(Platform);
-			Target.Backend = EShaderRuntimeBackend(Backend);
-			Target.IntermediateFormat = EShaderCodeFormat(Intermediate);
-			Target.OutputFormat = EShaderCodeFormat(Output);
+			if (!ShaderCompiledOutput::ReadTarget(Reader, Target)) return {};
 			FOptions Result{FShaderCompileOptions(Target)};
 			Result.Value.VirtualShaderPath = std::move(Path);
 			Result.Value.CompilerEnvironment = std::move(Environment);
@@ -258,9 +250,7 @@ namespace Durin
 			Writer.WriteU32(ShaderCompileConstantsSchemaVersion);
 			Writer.WriteU64(FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
 			Writer.WriteString(Options.VirtualShaderPath); Writer.WriteString(Options.CompilerEnvironment);
-			Writer.WriteU32(uint32(Options.Target.Platform)); Writer.WriteU32(uint32(Options.Target.Backend));
-			Writer.WriteU32(uint32(Options.Target.IntermediateFormat)); Writer.WriteU32(uint32(Options.Target.OutputFormat));
-			Writer.WriteU64(Options.Target.SettingsDigest.HashLow); Writer.WriteU64(Options.Target.SettingsDigest.HashHigh);
+			ShaderCompiledOutput::WriteTarget(Writer, Options.Target);
 			Writer.WriteU32(Generated); Writer.WriteU32(uint32(Options.EntryPoints.size()));
 			for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
 			{ Writer.WriteString(Options.EntryPoints[Index]); Writer.WriteU32(uint32(Options.Frequencies[Index])); }

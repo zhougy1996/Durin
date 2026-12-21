@@ -303,14 +303,21 @@ namespace
     }
 }
 
+namespace
+{
+    class FTestMeshDeclaration final : public Durin::FRHIVertexDeclaration
+    {
+        Durin::FVertexDeclarationElementList Elements;
+        auto GetElements() const -> const Durin::FVertexDeclarationElementList& override { return Elements; }
+    };
+}
 TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments)
 {
 	using namespace Durin;
 	FPreparedStaticMeshView Prepared;
 	Prepared.Primitives.push_back({
 		.VertexDomain = EVertexDeformationDomain::Local,
-		.WorldBounds = FBox(FVector3(-2.0), FVector3(2.0)),
-		.BoundsCenter = FVector3(3.0, 4.0, 5.0)});
+		.WorldBounds = FBox(FVector3(-2.0), FVector3(2.0))});
 	Prepared.Primitives[0].LocalToWorld = Math::ScaleMatrix(FVector3(0.5, 1.0, 1.0));
 	auto Command = std::make_shared<FMeshDrawDescription>();
 	Command->bSupportsGBuffer = true;
@@ -326,11 +333,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 	const auto FragmentShader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 	GPUCommand->FragmentBindings.Shader = FragmentShader.GetReference();
 	RendererPrivate::FGraphicsMinimalPipelineStateInitializer PipelineInitializer;
-	class FDeclaration final : public FRHIVertexDeclaration {
-        FVertexDeclarationElementList Elements;
-        auto GetElements() const -> const FVertexDeclarationElementList& override { return Elements; }
-    };
-    PipelineInitializer.VertexDeclaration = new FDeclaration;
+    PipelineInitializer.VertexDeclaration = new FTestMeshDeclaration;
     auto Pipeline = RendererPrivate::FMeshPassShaderBindings(RendererPrivate::EMeshPipelinePass::GBuffer, std::move(PipelineInitializer));
     const auto IndexBuffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("CullingIndices", 256, 4, EBufferUsageFlags::IndexBuffer));
     GPUCommand->IndexBuffer = IndexBuffer; GPUCommand->DrawParameters = Command->Geometry.GetIndexedDrawArguments();
@@ -414,7 +417,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Prepared, Ready);
         std::vector<RendererPrivate::FMeshDrawCommand> Commands(Visible.size(), *Visible.front().Command);
         for (size_t Index = 0; Index < Visible.size(); ++Index) {
-            RendererPrivate::FGraphicsMinimalPipelineStateInitializer Initializer{.VertexDeclaration = new FDeclaration};
+            RendererPrivate::FGraphicsMinimalPipelineStateInitializer Initializer{.VertexDeclaration = new FTestMeshDeclaration};
             Commands[Index].CachedPipelineId = RendererPrivate::FMeshPassShaderBindings(Pipeline.GetPass(), std::move(Initializer)).GetPipelineId(); Visible[Index].Command = &Commands[Index];
         }
         auto Context = Manager.CreateContext(Manager.RegisterView(View), Pipeline.GetPass());
@@ -550,7 +553,6 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 		Primitive.VertexDomain = EVertexDeformationDomain::Local;
 		Primitive.WorldBounds.Min += View.ViewLocation;
 		Primitive.WorldBounds.Max += View.ViewLocation;
-		Primitive.BoundsCenter += View.ViewLocation;
 		Primitive.LocalToWorld = Math::TranslationMatrix(View.ViewLocation) * Primitive.LocalToWorld;
 	}
 	const auto TranslatedPlan = BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View);
@@ -656,27 +658,27 @@ TEST_F(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadO
 		"PreparedSurface", 64, 16, EBufferUsageFlags::UniformBuffer));
 	const FRHIUniformBufferRange Range{Buffer.GetReference(), 16, 32};
 	ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
-		Range, {}, {}, {}, {}, Bindings));
+		Range, {}, {}, {}, Bindings));
 	ASSERT_EQ(Bindings.GetResources().size(), 1u);
 	EXPECT_EQ(Bindings.GetResources()[0].SetIndex, 2u);
 	EXPECT_EQ(Bindings.GetResources()[0].BindingIndex, 11u);
 	EXPECT_EQ(Bindings.GetResources()[0].Offset, 16u);
 	EXPECT_EQ(Bindings.GetResources()[0].Resource, Buffer.GetReference());
 	EXPECT_FALSE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
-		{Buffer.GetReference(), 48, 32}, {}, {}, {}, {}, Bindings));
+		{Buffer.GetReference(), 48, 32}, {}, {}, {}, Bindings));
 	EXPECT_EQ(Bindings.GetShader(), nullptr);
 	EXPECT_TRUE(Bindings.GetResources().empty());
 	FRHICommandList Commands;
 	const auto Uniform = Commands.CreateUniformBuffer({64}, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(64));
 	ASSERT_TRUE(Uniform);
 	ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
-		{Uniform.GetReference(), 16, 32}, {}, {}, {}, {}, Bindings));
+		{Uniform.GetReference(), 16, 32}, {}, {}, {}, Bindings));
 	ASSERT_EQ(Bindings.GetResources().size(), 1u);
 	EXPECT_EQ(Bindings.GetResources()[0].Resource, Uniform.GetReference());
 	EXPECT_EQ(Bindings.GetResources()[0].Offset, 16u);
 	EXPECT_EQ(Bindings.GetResources()[0].Size, 32u);
 	EXPECT_FALSE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
-		{Uniform.GetReference(), 48, 32}, {}, {}, {}, {}, Bindings));
+		{Uniform.GetReference(), 48, 32}, {}, {}, {}, Bindings));
 	EXPECT_EQ(Bindings.GetShader(), nullptr);
 	EXPECT_TRUE(Bindings.GetResources().empty());
 }
@@ -689,7 +691,7 @@ namespace
         Durin::RendererPrivate::FMeshPassShaderBindings Pipeline;
         Durin::FPreparedStaticMeshDraw Draw{.Command = std::make_shared<Durin::FMeshDrawDescription>(), .StaticMeshIndex = 0};
         explicit FStoredCommandSource(Durin::RendererPrivate::EMeshPipelinePass Pass)
-            : Pipeline(Pass) {}
+            : Pipeline(Pass, {.VertexDeclaration = new FTestMeshDeclaration}) {}
         auto Key(const Durin::FPrimitiveSceneInfo& Owner) const -> Durin::RendererPrivate::FCachedMeshDrawCommandStorage::FKey
         { return Durin::RendererPrivate::FCachedMeshDrawCommandStorage::MakeKey(Draw, {.StaticMeshes = Owner.GetStaticMeshes()}, Pipeline); }
         auto MakeCommand() const -> Durin::RendererPrivate::FMeshDrawCommand
@@ -810,7 +812,6 @@ TEST_F(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedB
     EnqueueRenderCommand("RepublishStaticMeshes", [&](FRHICommandListImmediate& Commands) {
         auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene.Get());
         Source->AddStaticMeshes();
-        ASSERT_FALSE(Source->GetPrimitiveUniformBuffer().Buffer);
         auto Storage = FUniformBuffer::Create();
         auto& Uniform = *Storage;
         Uniform.Update(Commands, FByteBuffer(16));
