@@ -13,8 +13,7 @@ Every `DWorld` directly owns one `FTimerManager`, available through
 the game thread. Timers are transient native state, excluded from serialization
 and PIE duplication. Registration opens with subsystem BeginPlay
 and closes at shutdown. World timers can advance in `WaitingForBeginPlay`,
-so an unbound timer can start Actors on a later frame. Actor and component
-owners still need their own BeginPlay before registering bound timers.
+so a timer can start Actors on a later frame.
 Failed registration returns a handle with zero generation.
 
 `DWorld::EndPlay` clears timers and resets accumulated
@@ -106,18 +105,15 @@ it immediately before invocation, and never report it as a GC root. Ordinary
 lambda captures are opaque to the collector; use the supplied callback argument
 instead of capturing an unguarded object pointer.
 
-Owners must belong to the current World: a World-owned native object, the
-current Level hierarchy, or a live Actor/Component in that Level. Registration
-and invocation reject garbage objects, foreign membership, Actors outside play
-or being destroyed, and Components that are unregistered, outside play, no
-longer owned, or being destroyed. Actor and Component bindings therefore become
-available in their BeginPlay callbacks. Generic nested objects inherit the
-eligibility of their containing hierarchy.
+A valid object can bind before BeginPlay or from another World. The manager
+that creates the timer owns its handle and supplies its clock. A callback can
+run after Actor or Component EndPlay, while a component is unregistered, or
+while its level is hidden. To limit work to a play interval, cancel it in
+the owner's EndPlay.
 
-Level removal, Actor or Component EndPlay and component unregistration leave
-bindings intact. Dispatch drops a due timer if its owner is then ineligible.
-If the same object becomes eligible again before dispatch, the callback can run.
-A looping timer whose owner is destroyed by the callback is retired on return.
+Registration rejects null or garbage owners. Dispatch drops a due timer when
+its weak owner no longer resolves. A looping timer whose owner is destroyed
+by the callback is retired on return.
 
 Use `ClearTimer` or `ClearAllTimersForObject` to cancel work at an earlier
 boundary. The latter clears exact owner bindings, including paused timers.

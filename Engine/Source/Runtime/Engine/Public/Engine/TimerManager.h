@@ -32,7 +32,7 @@ namespace Durin
 		// New timers never execute in the gameplay frame that registered them.
 		ENGINE_API auto SetTimer(double Delay, TMoveOnlyFunction<void()> Callback, double Interval = 0.0) -> FTimerHandle;
 		ENGINE_API auto SetTimerForNextTick(TMoveOnlyFunction<void()> Callback) -> FTimerHandle;
-		// Owner is resolved and lifecycle-checked immediately before invocation, without GC retention.
+		// Only the weak owner must resolve at dispatch. Its play state and World are independent of this timer.
 		ENGINE_API auto SetTimerForObject(DObject* Owner, double Delay,
 			TMoveOnlyFunction<void(DObject&)> Callback, double Interval = 0.0) -> FTimerHandle;
 		ENGINE_API auto SetTimerForObjectNextTick(DObject* Owner, TMoveOnlyFunction<void(DObject&)> Callback) -> FTimerHandle;

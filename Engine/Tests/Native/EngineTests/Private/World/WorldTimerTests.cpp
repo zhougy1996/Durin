@@ -215,42 +215,46 @@ TEST_F(FWorldTimerTests, ObjectDestructionCancelsBoundWorkAndReleasesCaptures)
 	EXPECT_TRUE(Weak.expired());
 }
 
-TEST_F(FWorldTimerTests, DispatchDropsActorAndComponentTimersOutsidePlay)
+TEST_F(FWorldTimerTests, LiveBindingsRunAfterEndPlayAndComponentUnregistration)
 {
 	auto& Timers = World->GetTimerManager();
 	auto* Actor = World->SpawnActor<Durin::AActor>();
 	auto* Component = Actor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "TimerOwner");
 	int Calls = 0;
-	const auto C = Timers.SetTimerForObjectNextTick(Component, [&](Durin::DObject&) { ++Calls; });
-	Component->UnregisterComponent();
-	Component->RegisterComponent();
-	EXPECT_TRUE(Timers.IsTimerActive(C));
-	const auto A = Timers.SetTimerForObjectNextTick(Actor, [&](Durin::DObject&) { ++Calls; });
 	Actor->RouteEndPlay(Durin::EEndPlayReason::RemovedFromWorld);
+	Component->UnregisterComponent();
+	Timers.SetTimerForObjectNextTick(Component, [&](Durin::DObject& Target) { EXPECT_EQ(&Target, Component); ++Calls; });
+	Timers.SetTimerForObject(Actor, 0.0, [&](Durin::DObject& Target) { EXPECT_EQ(&Target, Actor); ++Calls; });
 	Tick();
-	EXPECT_FALSE(Timers.IsTimerActive(C));
-	EXPECT_FALSE(Timers.IsTimerActive(A));
-	EXPECT_EQ(Calls, 0);
+	EXPECT_EQ(Calls, 2);
 }
 
-TEST_F(FWorldTimerTests, GarbageMarkedTargetsAreSkippedAndForeignWorldHandlesRejected)
+TEST_F(FWorldTimerTests, HandlesAreWorldLocalButLiveTargetsCanBelongToAnotherWorld)
 {
 	auto& Timers = World->GetTimerManager();
 	auto* Other = CreateWorld();
-	EXPECT_TRUE(Other->TryStartPlay());
-	ASSERT_EQ(Other->GetPlayState(), Durin::EWorldPlayState::Playing);
-	auto* Actor = World->SpawnActor<Durin::AActor>();
+	auto* Actor = Other->SpawnActor<Durin::AActor>();
+	ASSERT_NE(Actor, nullptr);
+	ASSERT_FALSE(Actor->HasBegunPlay());
 	int Calls = 0;
-	const auto Handle = Timers.SetTimerForObjectNextTick(Actor, [&](Durin::DObject&) { ++Calls; });
+	const auto Handle = Timers.SetTimerForObjectNextTick(Actor, [&](Durin::DObject& Target) { EXPECT_EQ(&Target, Actor); ++Calls; });
 	EXPECT_FALSE(Other->GetTimerManager().ClearTimer(Handle));
-	EXPECT_EQ(Other->GetTimerManager().SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).Generation, 0u);
-	Durin::MarkAsGarbage(Actor);
 	Tick();
-	EXPECT_EQ(Calls, 0);
-	EXPECT_FALSE(Timers.IsTimerActive(Handle));
-	Other->EndPlay();
+	EXPECT_EQ(Calls, 1);
 	Other->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(Other);
+}
+
+TEST_F(FWorldTimerTests, GarbageMarkedTargetsAreRejectedAtRegistrationAndDispatch)
+{
+	auto& Timers = World->GetTimerManager();
+	auto* Actor = World->SpawnActor<Durin::AActor>();
+	const auto Handle = Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) { ADD_FAILURE(); });
+	ASSERT_TRUE(Timers.IsTimerActive(Handle));
+	Durin::MarkAsGarbage(Actor);
+	EXPECT_EQ(Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).Generation, 0u);
+	Tick();
+	EXPECT_FALSE(Timers.IsTimerActive(Handle));
 }
 
 TEST_F(FWorldTimerTests, TeardownStopsTimerBatchAndOwnerEndPlayInvalidatesHandles)
@@ -365,7 +369,6 @@ TEST_F(FWorldTimerTests, ExplicitClearReleasesPausedCapturesAfterEndPlay)
 	ASSERT_TRUE(Timers.PauseTimer(Handle));
 	Actor->RouteEndPlay(Durin::EEndPlayReason::RemovedFromWorld);
 	EXPECT_FALSE(Weak.expired());
-	EXPECT_EQ(Timers.SetTimerForObjectNextTick(Actor, [](Durin::DObject&) {}).Generation, 0u);
 	Timers.ClearAllTimersForObject(Actor);
 	EXPECT_TRUE(Weak.expired());
 }

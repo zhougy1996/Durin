@@ -245,7 +245,7 @@ actor, so `ClearLevelComponents()` checks the whole Level before detachment.
 | --- | --- | --- |
 | MakingVisible | All attached actors can be found. Each actor becomes tick eligible after its own BeginPlay. | Components publish as they register. |
 | LoadedVisible | The shown event follows completed registration and any required play dispatch. | Registered components participate normally. |
-| MakingInvisible | Withdrawal immediately excludes the Level from iteration, tick scheduling and bound timer dispatch. EndPlay follows incremental unregistration. | Resources may remain until each component unregisters. |
+| MakingInvisible | Withdrawal excludes the Level from iteration and tick scheduling. Timers can still run on live objects. EndPlay follows incremental unregistration. | Resources may remain until each component unregisters. |
 | LoadedNotVisible | The instance retains identity without participating in the host. | Streaming registrations have been released. |
 
 Once the World starts an addition, it finishes registration and any required

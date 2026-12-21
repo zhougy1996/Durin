@@ -1,7 +1,7 @@
 #include "Engine/TimerManager.h"
 #include "Engine/World.h"
-#include "Engine/Actor.h"
-#include "Components/ActorComponent.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DObject/WeakObjectPtr.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -10,28 +10,6 @@ namespace Durin
 	namespace
 	{
 		auto RequireTimerThread() -> void { require(!GIsGameThreadIdInitialized || IsInGameThread()); }
-
-		auto IsTimerOwnerEligible(DObject* Object, DWorld& World) -> bool
-		{
-			if (!Object) return false;
-			for (DObject* Current = Object; Current; Current = Current->GetOuter())
-			{
-				if (Current->IsPendingKill()) return false;
-				if (Current == &World) return true;
-				if (auto* Component = Cast<DActorComponent>(Current))
-				{
-					if (!Component->IsRegistered() || !Component->HasBegunPlay()
-						|| Component->IsEndingPlay() || Component->IsBeingDestroyed()
-						|| !Component->GetOwner() || !Component->IsOwnedByActor()) return false;
-				}
-				if (auto* Actor = Cast<AActor>(Current))
-					return World.ContainsActor(Actor) && Actor->HasBegunPlay()
-						&& !Actor->IsEndingPlay() && !Actor->IsBeingDestroyed();
-				if (auto* Level = Cast<DLevel>(Current))
-					return Level->GetWorld() == &World && std::ranges::contains(World.GetLevels(), Level, &TObjectPtr<DLevel>::Get);
-			}
-			return false;
-		}
 	}
 
 	struct FTimerManager::FState
@@ -110,7 +88,7 @@ namespace Durin
 		if (!Callback || !std::isfinite(Delay) || Delay < 0.0 || !std::isfinite(Interval) || Interval < 0.0
 			|| !std::isfinite(S.Time + Delay) || !S.World.IsLive()
 			|| !S.World.HasEnteredBeginPlay()
-			|| (Owner && !IsTimerOwnerEligible(Owner, S.World))) return {};
+			|| (Owner && !IsValid(Owner))) return {};
 		auto Timer = std::make_shared<FState::FTimer>();
 		uint32 Slot;
 		if (S.FreeSlots.empty()) { Slot = static_cast<uint32>(S.Slots.size()); S.Slots.push_back({}); }
@@ -238,7 +216,7 @@ namespace Durin
 			if (!Entry.IsCurrent()) continue;
 			auto Timer = Entry.Timer;
 			DObject* Owner = Timer->Owner.Get();
-			if (!Timer->Owner.GetKey().IsNull() && !IsTimerOwnerEligible(Owner, S.World)) { S.Remove(Timer); continue; }
+			if (!Owner && !Timer->Owner.GetKey().IsNull()) { S.Remove(Timer); continue; }
 			if (Timer->Interval > 0.0)
 			{
 				// Publish the next period before user code so self-pause preserves that remainder.
