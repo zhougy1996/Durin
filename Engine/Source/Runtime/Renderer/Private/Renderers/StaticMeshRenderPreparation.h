@@ -16,7 +16,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/PrimitiveCustomData.h"
-#include "Rendering/PrimitiveSceneTransform.h"
 #include "RHIResources.h"
 #include "UniformBuffer.h"
 #include "Scene.h"
@@ -87,7 +86,6 @@ namespace Durin
 	struct FResolvedStaticMeshBatch
 	{
 		FRHIUniformBufferRange PrimitiveUniform;
-		FPrimitiveSceneTransform Transform;
 		std::vector<FResolvedStaticMeshSection> Elements;
 		FResolvedStaticMeshSection StaticElement;
 		auto GetElement(size_t Index) const -> const FResolvedStaticMeshSection&
@@ -127,19 +125,14 @@ namespace Durin
 	{
 		FMeshDrawDescriptionCache* Commands = nullptr;
 		bool bAllowInstanceRanges = false;
-		struct FStaticBatchSnapshot
-		{
-			FMeshBatch Batch;
-			FPrimitiveSceneTransform Transform;
-		};
 		struct FAdmittedBatch
 		{
-			std::shared_ptr<const FStaticBatchSnapshot> Snapshot;
+			std::shared_ptr<const FMeshBatch> Snapshot;
 			size_t Index;
 		};
 		struct FStaticBatchEntry
 		{
-			std::shared_ptr<const FStaticBatchSnapshot> Snapshot;
+			std::shared_ptr<const FMeshBatch> Snapshot;
 			ERasterMode RasterMode{};
 			std::shared_ptr<const FStaticMeshSectionFacts> ShadowFacts;
 			std::shared_ptr<const FResolvedStaticMeshBatch> ResolvedShadow;
@@ -156,7 +149,6 @@ namespace Durin
 			std::vector<FStaticBatchEntry> Batches;
 			std::unordered_map<const FPrimitiveSceneInfo*, FStaticPrimitive> Primitives;
 		} StaticCollection;
-		FMeshBatchValidationCache Admission;
 	};
 
 	// Assigned once in final draw order, including mixed retained and frame-built draws.
@@ -205,9 +197,6 @@ namespace Durin
 		std::shared_ptr<const FMeshGeometryRecord> GeometryRecord;
 		FBox WorldBounds;
 		FMatrix LocalToWorld{1.0};
-		// Validated inverse-transpose in shader uniform storage order.
-		FMatrix4f NormalToWorld{1.0f};
-		FMatrix WorldToLocal{1.0};
 		FVector3 BoundsCenter{0.0};
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		FPrimitiveSceneInfoRef SceneInfo;
@@ -496,19 +485,18 @@ namespace Durin
 				const FMeshBatch* Mesh;
 				FResolvedStaticMeshSection Section;
 				FRHIUniformBufferRange PrimitiveUniform;
-				FPrimitiveSceneTransform Transform;
 				FPrimitiveCustomData CustomPrimitiveData;
 				FPrimitiveCustomData CustomInstanceData;
 			};
-			std::variant<FStaticMeshPreparationCache::FAdmittedBatch, FMeshBatch, FRetainedReceiver> Source;
+			std::variant<FStaticMeshPreparationCache::FAdmittedBatch, FDynamicMeshBatch, FRetainedReceiver> Source;
 			uint32 StaticMeshIndex = INDEX_NONE_U32;
 			// Views can request different LODs and select the same admitted fallback.
 			uint32 RequestedLOD = 0;
 			auto GetBatch() const -> const FMeshBatch&
 			{
 				if (auto* Receiver = std::get_if<FRetainedReceiver>(&Source)) return *Receiver->Mesh;
-				if (auto* Dynamic = std::get_if<FMeshBatch>(&Source)) return *Dynamic;
-				return std::get<FStaticMeshPreparationCache::FAdmittedBatch>(Source).Snapshot->Batch;
+				if (auto* Dynamic = std::get_if<FDynamicMeshBatch>(&Source)) return *Dynamic;
+				return *std::get<FStaticMeshPreparationCache::FAdmittedBatch>(Source).Snapshot;
 			}
 			std::shared_ptr<const FVertexFactoryInputBinding> InputBinding;
 			bool bFactoryCompatible = false;
@@ -543,6 +531,7 @@ namespace Durin
 			// Empty when projection can run on the immutable preparation snapshot after admission.
 			std::optional<EProjectedScreenSizeStatus> ProjectionStatus = EProjectedScreenSizeStatus::Valid;
 			FBox WorldBounds;
+			FMatrix LocalToWorld{1.0};
 			decltype(FPreparedStaticMeshView::SubmissionOutcomes) Outcomes{};
 			std::vector<FBatch> Batches;
 		};
@@ -667,7 +656,7 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	RENDERER_API auto BuildFallbackPrimitiveUniform(const FPreparedStaticMeshPrimitive& Primitive) -> FMeshFallbackPrimitiveUniform;
+	RENDERER_API auto BuildFallbackPrimitiveUniform(const FPreparedStaticMeshPrimitive& Primitive) -> std::optional<FMeshFallbackPrimitiveUniform>;
 
 	template<typename TPreparedView>
 	auto GetBasePassBucket(

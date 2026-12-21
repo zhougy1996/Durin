@@ -27,7 +27,7 @@ namespace Durin
 			FMatrix Inverse;
 			const auto& Transform = Instance.LocalToPrimitive;
 			if (Instance.Id == 0 || !Index.emplace(Instance.Id, Index.size()).second || !Instance.CustomData.IsValid()
-				|| !Math::IsFinite(Transform) || !Math::TryInverse(Transform, Inverse)
+				|| !Math::TryInverse(Transform, Inverse)
 				|| Transform[0][3] != 0.0 || Transform[1][3] != 0.0 || Transform[2][3] != 0.0
 				|| Transform[3][3] != 1.0) return {};
 		}

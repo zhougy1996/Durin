@@ -167,7 +167,7 @@ namespace Durin::Tests
 					Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
 					continue;
 				}
-				FMeshBatch Batch;
+				FDynamicMeshBatch Batch;
 				Batch.PrimitiveId = Context.PrimitiveId;
 				Batch.BatchId = (uint64{1} << 40) + Index;
 				Batch.LocalToWorld = Context.LocalToWorld;

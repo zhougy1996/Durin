@@ -110,7 +110,7 @@ namespace Durin
 		const AActor* Owner = Primitive->GetOwner();
 		const bool bVisible = Primitive->IsVisible() && (Owner == nullptr || !Owner->IsHidden());
 		FPrimitiveSceneProxy* Token = Proxy.get();
-		Proxy->SetCustomPrimitiveData(Primitive->GetCustomPrimitiveData());
+		Proxy->CustomPrimitiveData = Primitive->GetCustomPrimitiveData();
 		Proxy->SetRenderParticipation(Primitive->GetRenderParticipation());
 		AddPrimitiveProxy(Id, std::move(Proxy), Primitive->GetRenderMatrix(), bVisible);
 		Primitive->SceneProxy = Token;
@@ -404,7 +404,7 @@ namespace Durin
 		Batch.PrimitiveId = SceneInfo.GetId();
 		Batch.CustomPrimitiveData = SceneInfo.GetProxy().GetCustomPrimitiveData();
 		Batch.CustomInstanceData = SceneInfo.GetProxy().GetDefaultInstanceCustomData();
-		Batch.LocalToWorld = SceneInfo.GetProxy().GetLocalToWorld();
+		Batch.Winding = SceneInfo.GetProxy().GetWinding();
 		Batch.WorldBounds = SceneInfo.GetWorldBounds();
 		return Batch;
 	}
@@ -493,13 +493,11 @@ namespace Durin
 
 	void FPrimitiveSceneInfo::UpdateUniformBuffer(FRHICommandListBase& Commands)
 	{
-		const auto& Transform = Proxy->GetPrimitiveSceneTransform();
-		if (!PrimitiveUniformBuffer || !Transform.bValid) return;
+		if (!PrimitiveUniformBuffer) return;
 		const auto Data = RendererPrivate::BuildFallbackPrimitiveUniform({
 			.CustomPrimitiveData = Proxy->GetCustomPrimitiveData(), .CustomInstanceData = Proxy->GetDefaultInstanceCustomData(),
-			.LocalToWorld = Proxy->GetLocalToWorld(), .NormalToWorld = Transform.NormalToWorld,
-			.WorldToLocal = Transform.WorldToLocal, .BoundsCenter = WorldBounds.GetCenter()});
-		PrimitiveUniformBuffer->Update(Commands, std::as_bytes(std::span(&Data, 1)));
+			.LocalToWorld = Proxy->GetLocalToWorld(), .BoundsCenter = WorldBounds.GetCenter()});
+			if (Data) PrimitiveUniformBuffer->Update(Commands, std::as_bytes(std::span(&*Data, 1)));
 	}
 
 	auto FPrimitiveSceneInfo::GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange
@@ -704,11 +702,11 @@ namespace Durin
 
 	auto FPrimitiveSceneInfo::SetTransform(const FMatrix& InTransform) -> void
 	{
-		if (Scene && Proxy->GetLocalToWorld() != InTransform) ++Scene->OcclusionRevision;
-		const auto Previous = Proxy->GetPrimitiveSceneTransform();
+		if (Proxy->GetLocalToWorld() == InTransform) return;
+		if (Scene) ++Scene->OcclusionRevision;
+		const auto Previous = Proxy->GetWinding();
 		Proxy->SetTransform(InTransform);
-		const auto& Current = Proxy->GetPrimitiveSceneTransform();
-		if (Current.bValid != Previous.bValid || (Current.Determinant < 0) != (Previous.Determinant < 0))
+		if (Proxy->GetWinding() != Previous)
 			BeginDeferredUpdateStaticMeshes();
 		UpdateWorldBounds();
 		if (PrimitiveUniformBuffer) UpdateUniformBuffer(FRHICommandListImmediate::Get());
@@ -932,8 +930,14 @@ namespace Durin
 		EnqueueRenderCommand("UpdatePrimitiveCustomData", [this, Id, Data](FRHICommandListImmediate& Commands) {
 			if (const auto Found = PrimitiveInfosById.find(Id); Found != PrimitiveInfosById.end())
 			{
-				Found->second->GetProxy().SetCustomPrimitiveData(Data);
-				Found->second->UpdateUniformBuffer(Commands);
+				Found->second->GetProxy().CustomPrimitiveData = Data;
+				if (const auto& Buffer = Found->second->PrimitiveUniformBuffer; Buffer && !Buffer->GetData().empty())
+				{
+					RendererPrivate::FMeshFallbackPrimitiveUniform Uniform;
+					std::memcpy(&Uniform, Buffer->GetData().data(), sizeof(Uniform));
+					Uniform.CustomPrimitiveData = Data;
+					Buffer->Update(Commands, std::as_bytes(std::span(&Uniform, 1)));
+				}
 				Found->second->RequestGPUSceneUpdate(EGPUSceneDirtyState::PrimitiveCustomData);
 			}
 		});

@@ -210,39 +210,28 @@ frame builds until scene update republishes the commands. Draw binding
 does not reject a whole view because the previous storage was stale.
 A prepared draw cannot survive device teardown.
 
-## Primitive transforms and command-local instance validation
+## Primitive and instance transforms
 
-The render-thread primitive proxy owns its local-to-world matrix. On a matrix
-change it computes the inverse, normal matrix and determinant. Ordinary static
-batches capture these values with the admitted batch. A subsequent proxy update
-cannot change an earlier capture. Instance and custom batches may supply their
-own matrices and validate them through the command-local cache.
+The proxy stores its forward matrix and winding. On attachment, movement or
+instance replacement, the instance buffer composes the forward matrices and
+updates bounds in place. Channel edits leave these rows intact. Winding is
+negative or positive for drawable transforms and zero for degenerate inputs.
 
-`FStaticMeshPreparationCache` owns an `FMeshBatchValidationCache` shared by
-collector admission and transform preparation for the receiver and cascades.
-It is used serially on the render thread and discarded with the preparation
-command. Worker snapshots copy the resolved transform; they never access the
-mutable cache. Standalone collectors can omit the cache and retain direct checks.
+Static sections share one forward matrix captured per primitive. Dynamic
+batches carry their own matrix by value for sorting and independent submissions.
+Parallel preparation can finish after the proxy changes without retaining the
+instance array. Collection checks bounds and channels without inverting matrices.
 
-Entries use a command-local hash table keyed by primitive and batch IDs; key
-equality resolves hash collisions. Entries are never consumed in table order.
-Node storage preserves references to resolved transforms when the table grows.
-Every use compares the current matrix, bounds and custom numeric data against
-the cached values; changed values are checked again, including transitions into
-and out of invalid states. Only the custom-data float arrays use byte comparisons,
-without comparing structure padding. Bounds and matrices use component value
-equality. Inversion,
-normal-matrix preparation, determinant and numeric-validity results can therefore
-be reused across views without trusting a provider-supplied validation flag.
-Admission requires a finite invertible double matrix; rendering separately
-requires a finite linear determinant and representable normal matrix.
+[GPUScene packing](GPUScene.md#values-and-packing) and fallback uniforms use
+the same origin-relative inverse calculation, preserving shear. Inactive rows
+disable grouped draws for that primitive. Collection skips those rows while
+keeping valid siblings.
 
 Purpose masks, publication/geometry/binding coherence, nonempty elements, IDs,
 LOD ranges, current factory/layout keys, duplicate batches and dynamic element
 validation still run for each submission. LOD selection, readiness, visibility,
 material/resource resolution, sorting and shadow bias remain view/submission
-dependent. This cache does not relax publication capture/update lifetime rules
-or retain instance facts across commands or frames.
+dependent.
 
 ## Lifetime
 
@@ -313,8 +302,9 @@ profiling, comparison controls and test cases were removed after validation.
 
 ### Admission and transform reuse observation
 
-The follow-up against baseline `e6ee124a0` shares command-local instance checks
-between collection and transform preparation. A temporary reference comparison
+The historical comparison against baseline `e6ee124a0` included both
+transform and value caching. Its timings do not isolate the benefit of
+transform reuse or measure the current publication path. A temporary reference comparison
 covered 1,024 input transitions, including mirrored/singular/nonfinite matrices,
 normal-matrix overflow, invalid/restored bounds and custom data, LOD/binding
 changes, duplicate batches and changing dynamic geometry. Cached and uncached

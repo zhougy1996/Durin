@@ -43,14 +43,23 @@ namespace Durin
 	class FInstanceSceneDataBuffers
 	{
 	public:
+		struct FWorldInstance
+		{
+			FMatrix LocalToWorld{1.0};
+			int8 Winding = 1;
+			FBox Bounds;
+		};
+		ENGINE_API auto UpdateTransforms(const FMatrix& LocalToWorld) -> void;
 		ENGINE_API static auto TryCreate(std::span<const FInstanceSceneData> Instances)
 			-> std::optional<FInstanceSceneDataBuffers>;
 		auto GetInstances() const -> std::span<const FInstanceSceneData> { return Rows; }
 		auto GetByRelativeId(size_t RelativeId) const -> const FInstanceSceneData& { return Rows[Order[RelativeId]]; }
+		auto GetWorldByRelativeId(size_t RelativeId) const -> const FWorldInstance& { return World[Order[RelativeId]]; }
 
 	private:
 		friend class FInstancedStaticMeshSceneProxy;
 		auto BuildOrder() -> void;
+		std::vector<FWorldInstance> World;
 		std::vector<FInstanceSceneData> Rows;
 		std::vector<uint32> Order;
 	};

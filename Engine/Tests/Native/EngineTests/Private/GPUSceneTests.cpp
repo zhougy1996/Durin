@@ -244,6 +244,7 @@ namespace
 	public:
 		std::optional<FInstanceSceneDataBuffers> Source;
 		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-1.0), FVector3(1.0)); }
+		auto OnTransformChanged() -> void override { if (Source) Source->UpdateTransforms(GetLocalToWorld()); }
 		auto GetInstanceSceneDataBuffers() const -> const FInstanceSceneDataBuffers* override { return Source ? &*Source : nullptr; }
 	};
 
@@ -412,8 +413,8 @@ namespace
 		const FBox Bounds(Origin - FVector3(2.0), Origin + FVector3(2.0));
 		FPrimitiveCustomData Custom;
 		Custom.Values.back() = -3.5f;
-		const auto Packed = FPrimitiveUniformShaderParametersBuilder().LocalToWorld(Transform).CustomPrimitiveData(Custom)
-			.WorldBounds(Bounds).InstanceSceneData(7, 3).Build();
+		const auto Packed = FPrimitiveUniformShaderParametersBuilder().CustomPrimitiveData(Custom)
+			.WorldBounds(Bounds).InstanceSceneData(7, 3).Build(Transform);
 		ASSERT_TRUE(Packed);
 		const auto& Primitive = *Packed;
 		EXPECT_EQ(std::bit_cast<uint32>(Primitive.Data[16].x), 7u);
@@ -437,8 +438,10 @@ namespace
 		EXPECT_FLOAT_EQ(Primitive.Data.back().w, -3.5f);
 		EXPECT_EQ(FInstanceSceneShaderData::FromPrimitive({}, 17, 24).Data, FInstanceSceneShaderData{}.Data);
 		Custom.Values.back() = std::numeric_limits<float>::quiet_NaN();
-		EXPECT_FALSE(FPrimitiveUniformShaderParametersBuilder().CustomPrimitiveData(Custom).Build());
-		EXPECT_FALSE(FPrimitiveUniformShaderParametersBuilder().LocalToWorld(FMatrix(0.0)).Build());
+		EXPECT_FALSE(FPrimitiveUniformShaderParametersBuilder().CustomPrimitiveData(Custom).Build(Transform));
+		EXPECT_FALSE(FPrimitiveUniformShaderParametersBuilder().Build(FMatrix(0.0)));
+		const auto Wide = Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20));
+		EXPECT_FALSE(FPrimitiveUniformShaderParametersBuilder().Build(Wide));
 	}
 
 	TEST_F(FGPUSceneTests, PublishesHiddenOrdinaryEmptyAndStableInstances)
@@ -731,7 +734,7 @@ namespace
 			Primitive.PrimitiveId = FPrimitiveComponentId{1}; Primitive.BatchId = 901;
 			Primitive.PrimitiveIdMode = EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo;
 			Primitive.PersistentPrimitiveIndex = Info().GetPersistentIndex();
-			Primitive.LocalToWorld = FMatrix(1.0); Primitive.WorldBounds = Info().GetWorldBounds();
+			Primitive.WorldBounds = Info().GetWorldBounds();
 			Prepared.Primitives.push_back(Primitive);
 			auto Description = std::make_shared<FMeshDrawDescription>();
 			Description->PipelineKey.FactoryKey = FStaticMeshBatchBinding{}.GetFactoryKey();
@@ -2143,6 +2146,9 @@ namespace
 		Rows[1].LocalToPrimitive = FMatrix(0.0);
 		EXPECT_FALSE(FStaticMeshRenderInstances::TryCreate(Rows));
 		Rows[1].LocalToPrimitive = FMatrix(1.0);
+		Rows[1].LocalToPrimitive[3][0] = std::numeric_limits<double>::infinity();
+		EXPECT_FALSE(FStaticMeshRenderInstances::TryCreate(Rows));
+		Rows[1].LocalToPrimitive = FMatrix(1.0);
 		Rows[1].CustomData.Values[2] = 42.f;
 		auto Packet = FStaticMeshRenderInstances::TryCreate(Rows);
 		ASSERT_TRUE(Packet);
@@ -2184,6 +2190,15 @@ namespace
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
 		const auto Offset = Info().InstanceSceneDataOffset;
 		EXPECT_EQ(Info().GetLocalBounds().Max.x, 3.0);
+		const auto Parent = Math::TranslationMatrix(FVector3(10.0, 0.0, 0.0)) * Math::ScaleMatrix(FVector3(-2.0, 1.0, 1.0));
+		(*Scene)->UpdatePrimitiveTransform(FPrimitiveComponentId{1}, Parent);
+		Run();
+		// GPU rows are in stable ID order, even when the authored rows are reversed.
+		const auto Packed = (*Scene)->GPUScene->GetInstanceSceneData();
+		EXPECT_FLOAT_EQ(Packed[Offset].Data[12].x, 10.f);
+		EXPECT_FLOAT_EQ(Packed[Offset + 1].Data[12].x, 6.f);
+		EXPECT_FLOAT_EQ(Packed[Offset + 1].Data[4].x, -0.5f);
+		EXPECT_FLOAT_EQ(Packed[Offset + 1].Data[15].w, -1.f);
 		std::ranges::reverse(Instances);
 		(*Scene)->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 		EXPECT_EQ(Run().UploadBytes, 0u);
@@ -2322,11 +2337,18 @@ namespace
 		Add(1); Run();
 		(*Scene)->UpdatePrimitiveTransform(FPrimitiveComponentId{1}, Math::TranslationMatrix(FVector3(12.0, 0.0, 0.0)));
 		EXPECT_EQ(Run().UploadBytes, sizeof(FPrimitiveSceneShaderData) + sizeof(FInstanceSceneShaderData));
+		const auto Before = (*Scene)->GPUScene->GetPrimitiveSceneData()[Info().GetPersistentIndex().Index];
 		FPrimitiveCustomData Custom; Custom.Values[3] = 9.f;
 		(*Scene)->UpdatePrimitiveCustomData(FPrimitiveComponentId{1}, Custom);
 		EXPECT_EQ(Run().UploadBytes, sizeof(FPrimitiveSceneShaderData));
-		EXPECT_EQ((*Scene)->GPUScene->GetPrimitiveSceneData()[Info().GetPersistentIndex().Index].Data[17].w, 9.f);
+		const auto& After = (*Scene)->GPUScene->GetPrimitiveSceneData()[Info().GetPersistentIndex().Index];
+		EXPECT_EQ(After.Data[17].w, 9.f);
+		EXPECT_TRUE(std::ranges::equal(std::span(Before.Data).first(FPrimitiveSceneShaderData::CustomDataOffset),
+			std::span(After.Data).first(FPrimitiveSceneShaderData::CustomDataOffset)));
+		Custom.Values[3] = std::numeric_limits<float>::quiet_NaN();
+		(*Scene)->UpdatePrimitiveCustomData(FPrimitiveComponentId{1}, Custom);
 		EXPECT_EQ(Run().UploadBytes, 0u);
+		EXPECT_EQ(Info().GetProxy().GetCustomPrimitiveData().Values[3], 9.f);
 	}
 
 	TEST_F(FGPUSceneTests, FailedAndAbandonedGraphsRetryWithoutAcknowledgingDirtyData)
@@ -2474,7 +2496,7 @@ namespace
 		std::weak_ptr<FGPUScene> Lifetime;
 		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
 			FPreparedStaticMeshView Prepared;
-			FPreparedStaticMeshPrimitive Primitive; Primitive.LocalToWorld = FMatrix(1.0); Primitive.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
+			FPreparedStaticMeshPrimitive Primitive; Primitive.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
 			Primitive.GPUSceneInstanceCount = 1;
 			Primitive.PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData; Prepared.Primitives.push_back(Primitive);
 			auto Description = std::make_shared<FMeshDrawDescription>(); Description->PipelineKey.FactoryKey = FStaticMeshBatchBinding{}.GetFactoryKey();

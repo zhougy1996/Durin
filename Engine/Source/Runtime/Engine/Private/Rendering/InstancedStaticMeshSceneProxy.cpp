@@ -2,7 +2,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialInterface.h"
 #include "InstanceUniformShaderParameters.h"
-#include "Rendering/PrimitiveSceneTransform.h"
+#include "PrimitiveSceneShaderData.h"
 #include "Rendering/StaticMeshBatchCollection.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Threading/RunnableThread.h"
@@ -27,6 +27,19 @@ namespace Durin
 		std::ranges::sort(Order, {}, [&](uint32 Index) { return Rows[Index].Id.Id; });
 	}
 
+	auto FInstanceSceneDataBuffers::UpdateTransforms(const FMatrix& LocalToWorld) -> void
+	{
+		World.resize(Rows.size());
+		for (size_t Index = 0; Index < Rows.size(); ++Index)
+		{
+			const auto& Row = Rows[Index];
+			auto& Instance = World[Index];
+			Instance.LocalToWorld = LocalToWorld * Row.LocalToPrimitive;
+			Instance.Winding = GetMeshWinding(Instance.LocalToWorld);
+			Instance.Bounds = TransformPrimitiveBounds(Row.LocalBounds, Instance.LocalToWorld);
+		}
+	}
+
 	auto FInstanceSceneDataBuffers::TryCreate(std::span<const FInstanceSceneData> Instances)
 		-> std::optional<FInstanceSceneDataBuffers>
 	{
@@ -41,6 +54,7 @@ namespace Durin
 			if (Row.Id.Id == Previous || !Row.CustomData.IsValid()) return {};
 			Previous = Row.Id.Id;
 		}
+		Result.UpdateTransforms(FMatrix(1.0));
 		return Result;
 	}
 
@@ -56,6 +70,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		SetRenderInstances(std::move(InInstances));
+		OnTransformChanged();
 	}
 
 	auto FInstancedStaticMeshSceneProxy::UpdateCustomData_RenderThread(const FInstanceCustomDataUpdate& Update) -> bool
@@ -87,16 +102,20 @@ namespace Durin
 				LocalBounds.AddPoint(Box.Max);
 			}
 		}
+	}
 
+	auto FInstancedStaticMeshSceneProxy::OnTransformChanged() -> void
+	{
+		InstanceSceneData.UpdateTransforms(GetLocalToWorld());
 		InstanceGroups = {};
 		std::array<FMeshInstanceRuns, 2> Groups;
 		std::optional<bool> PreviousReversed;
 		for (uint32 Index : InstanceSceneData.Order)
 		{
 			const auto& Instance = InstanceSceneData.Rows[Index];
-			const FPrimitiveSceneTransform Transform(Instance.LocalToPrimitive);
-			if (!Transform.bValid) return;
-			const bool bReversed = Transform.Determinant < 0.0;
+			const auto Winding = InstanceSceneData.World[Index].Winding;
+			if (!Winding) return;
+			const bool bReversed = Winding < 0;
 			auto& Group = Groups[bReversed];
 			if (Group.Runs.empty()) InstanceGroups[bReversed].Representative = Index;
 			if (PreviousReversed != bReversed) Group.Runs.push_back({Instance.Id, 0});
@@ -123,7 +142,8 @@ namespace Durin
 		FMeshBatchCollector& Collector) const -> void
 	{
 		const auto* RenderData = GetRenderData();
-		if (!RenderData) return;
+		// Scene attachment supplies the parent transform for the first publication.
+		if (!RenderData || InstanceSceneData.World.empty()) return;
 		if (Context.bAllowInstanceRanges && Context.PreparedLOD && Context.WorldBounds.bIsValid
 			&& Context.PreparedLOD->Selected < RenderData->LODResources.size()
 			&& std::ranges::any_of(InstanceGroups, [](const auto& Group) { return Group.Runs && Group.Runs->NumInstances > 1; }))
@@ -146,21 +166,26 @@ namespace Durin
 					auto GroupContext = Context;
 					GroupContext.BatchId = Instance.Id.Id;
 					GroupContext.InstanceSceneDataId = Instance.Id;
-					GroupContext.LocalToWorld = Context.LocalToWorld * Instance.LocalToPrimitive;
+					const auto& World = InstanceSceneData.World[Group.Representative];
+					GroupContext.LocalToWorld = World.LocalToWorld;
+					GroupContext.Winding = World.Winding;
 					GroupContext.InstanceRuns = Group.Runs;
 					CollectStaticMeshAssetBatches(*this, RenderData, GroupContext, Collector);
 				}
 				return;
 			}
 		}
-		for (const auto& Instance : InstanceSceneData.Rows)
+		for (size_t Index = 0; Index < InstanceSceneData.Rows.size(); ++Index)
 		{
+			const auto& Instance = InstanceSceneData.Rows[Index];
 			auto InstanceContext = Context;
 			InstanceContext.BatchId = Instance.Id.Id;
 			InstanceContext.InstanceSceneDataId = Instance.Id;
 			InstanceContext.CustomInstanceData = Instance.CustomData;
-			InstanceContext.LocalToWorld = Context.LocalToWorld * Instance.LocalToPrimitive;
-			InstanceContext.WorldBounds = TransformPrimitiveBounds(RenderData->LocalBounds, InstanceContext.LocalToWorld);
+			const auto& World = InstanceSceneData.World[Index];
+			InstanceContext.LocalToWorld = World.LocalToWorld;
+			InstanceContext.Winding = World.Winding;
+			InstanceContext.WorldBounds = World.Bounds;
 			CollectStaticMeshAssetBatches(*this, RenderData, InstanceContext, Collector);
 		}
 	}

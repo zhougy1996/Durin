@@ -7,10 +7,9 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Math/Operations.h"
 #include "Rendering/PrimitiveComponentId.h"
-#include "Rendering/PrimitiveSceneTransform.h"
+#include "PrimitiveSceneShaderData.h"
 #include "Rendering/PrimitiveRenderParticipation.h"
 #include "Rendering/PrimitiveCustomData.h"
-#include "Rendering/MeshBatchValidationCache.h"
 #include "VertexFactory.h"
 #include "Rendering/MeshGeometryRecord.h"
 #include "Rendering/StaticMeshBatchPublication.h"
@@ -59,6 +58,7 @@ namespace Durin
 		FPrimitiveCustomData CustomInstanceData;
 		FPrimitiveComponentId PrimitiveId = InvalidPrimitiveComponentId;
 		FMatrix LocalToWorld{1.0};
+		int8 Winding = 1;
 		FBox WorldBounds;
 		float NormalizedScreenSize = 1.0f;
 		EMeshCollectionProjectionStatus ProjectionStatus = EMeshCollectionProjectionStatus::InvalidView;
@@ -105,7 +105,7 @@ namespace Durin
 		uint32 SegmentIndex = INDEX_NONE_U32;
 		EPrimitiveIdMode PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
 		FPrimitiveInstanceId InstanceSceneDataId;
-		FMatrix LocalToWorld{1.0};
+		int8 Winding = 1;
 		FBox WorldBounds;
 		FXxHash64 FactoryKey;
 		FXxHash64 LayoutKey;
@@ -145,6 +145,12 @@ namespace Durin
 		}
 	};
 
+	// Only dynamic submissions need their own matrix. Static sections share their primitive's capture.
+	struct FDynamicMeshBatch : FMeshBatch
+	{
+		FMatrix LocalToWorld{1.0};
+	};
+
 	// Scene registration collects static batches and their LOD screen sizes.
 	class FStaticPrimitiveDrawInterface
 	{
@@ -153,16 +159,24 @@ namespace Durin
 		virtual auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void = 0;
 	};
 
+	inline auto ValidateMeshBatchValues(const FBox& Bounds, const FPrimitiveCustomData& PrimitiveData,
+		const FPrimitiveCustomData& InstanceData) -> bool
+	{
+		return Bounds.bIsValid && Math::IsFinite(Bounds.Min) && Math::IsFinite(Bounds.Max)
+			&& Bounds.Min.x <= Bounds.Max.x && Bounds.Min.y <= Bounds.Max.y && Bounds.Min.z <= Bounds.Max.z
+			&& PrimitiveData.IsValid() && InstanceData.IsValid();
+	}
+
 	// Owns admitted snapshots. A rejected batch cannot partially enter the frame.
 	class FMeshBatchCollector
 	{
 	public:
-		explicit FMeshBatchCollector(EMeshCollectionPurpose InPurpose,
-			FMeshBatchValidationCache* InValidationCache = nullptr)
-			: Purpose(InPurpose), ValidationCache(InValidationCache) {}
+		explicit FMeshBatchCollector(EMeshCollectionPurpose InPurpose) : Purpose(InPurpose) {}
 
-		auto Add(FMeshBatch Batch) -> EGeometrySubmissionOutcome
+		auto Add(FDynamicMeshBatch Batch) -> EGeometrySubmissionOutcome
 		{
+			if (Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData)
+				Batch.Winding = GetMeshWinding(Batch.LocalToWorld);
 			const auto Outcome = Validate(Batch);
 			if (Outcome == EGeometrySubmissionOutcome::Submitted)
 				Batches.push_back(std::move(Batch));
@@ -178,12 +192,12 @@ namespace Durin
 		{
 			return OutcomeCounts[static_cast<size_t>(Outcome)];
 		}
-		auto GetBatches() const -> std::span<const FMeshBatch> { return Batches; }
+		auto GetBatches() const -> std::span<const FDynamicMeshBatch> { return Batches; }
 		// Transfers checked snapshots to the frame builder without copying materials.
-		auto TakeBatches() && -> std::vector<FMeshBatch> { return std::move(Batches); }
+		auto TakeBatches() && -> std::vector<FDynamicMeshBatch> { return std::move(Batches); }
 
 		// Check admission against the collected batches without taking ownership.
-		auto Validate(const FMeshBatch& Batch, const FPrimitiveSceneTransform* PrimitiveTransform = nullptr) const -> EGeometrySubmissionOutcome
+		auto Validate(const FMeshBatch& Batch) const -> EGeometrySubmissionOutcome
 		{
 			if ((Purpose == EMeshCollectionPurpose::Receiver && !Batch.bUseForMaterial)
 				|| (Purpose == EMeshCollectionPurpose::Shadow && !Batch.CastShadow))
@@ -199,31 +213,15 @@ namespace Durin
 				|| (!Batch.GeometryRecord && !Batch.PublishedMaterials.empty()))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
 			if (Batch.GetNumElements() == 0) return EGeometrySubmissionOutcome::Empty;
-			if (ValidationCache
-					? !ValidationCache->ValidateValues(Batch.PrimitiveId, Batch.BatchId, Batch.WorldBounds,
-						  Batch.CustomPrimitiveData, Batch.CustomInstanceData)
-					: (!Batch.CustomPrimitiveData.IsValid() || !Batch.CustomInstanceData.IsValid()
-						  || !Batch.WorldBounds.bIsValid || !Math::IsFinite(Batch.WorldBounds.Min)
-						  || !Math::IsFinite(Batch.WorldBounds.Max) || Batch.WorldBounds.Min.x > Batch.WorldBounds.Max.x
-						  || Batch.WorldBounds.Min.y > Batch.WorldBounds.Max.y
-						  || Batch.WorldBounds.Min.z > Batch.WorldBounds.Max.z))
+			if (!ValidateMeshBatchValues(Batch.WorldBounds, Batch.CustomPrimitiveData, Batch.CustomInstanceData))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
 			if (Batch.PrimitiveId == InvalidPrimitiveComponentId
+				|| !Batch.Winding
 				|| Batch.LODCount == 0 || Batch.RequestedLOD >= Batch.LODCount
 				|| Batch.SelectedLOD >= Batch.LODCount
 				|| !Batch.Binding || Batch.FactoryKey.IsZero() || Batch.LayoutKey.IsZero()
 				|| Batch.FactoryKey != Batch.Binding->GetFactoryKey()
 				|| Batch.LayoutKey != Batch.Binding->GetLayoutKey())
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			FMatrix WorldToLocal;
-			if (PrimitiveTransform && PrimitiveTransform->LocalToWorld == Batch.LocalToWorld)
-			{
-				if (!PrimitiveTransform->bAdmissible) return EGeometrySubmissionOutcome::InvalidSubmission;
-			}
-			else if (ValidationCache
-					? !ValidationCache->ResolveTransform(Batch.PrimitiveId, Batch.BatchId, Batch.LocalToWorld)
-						  .bAdmissible
-					: (!Math::IsFinite(Batch.LocalToWorld) || !Math::TryInverse(Batch.LocalToWorld, WorldToLocal)))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
 			if (std::ranges::any_of(Batches, [&](const FMeshBatch& Existing) {
 				return Existing.PrimitiveId == Batch.PrimitiveId && Existing.BatchId == Batch.BatchId;
@@ -248,7 +246,6 @@ namespace Durin
 	private:
 		std::array<size_t, 6> OutcomeCounts{};
 		EMeshCollectionPurpose Purpose;
-		FMeshBatchValidationCache* ValidationCache = nullptr;
-		std::vector<FMeshBatch> Batches;
+		std::vector<FDynamicMeshBatch> Batches;
 	};
 }

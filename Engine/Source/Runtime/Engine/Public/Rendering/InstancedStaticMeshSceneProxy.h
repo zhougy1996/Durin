@@ -23,6 +23,7 @@ namespace Durin
 		ENGINE_API auto CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector& Collector) const -> void override;
 
 	private:
+		ENGINE_API auto OnTransformChanged() -> void override;
 		auto SetRenderInstances(FStaticMeshRenderInstances InInstances) -> void;
 
 		struct FInstanceGroup

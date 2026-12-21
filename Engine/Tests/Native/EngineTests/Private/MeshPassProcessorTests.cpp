@@ -311,7 +311,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 		.VertexDomain = EVertexDeformationDomain::Local,
 		.WorldBounds = FBox(FVector3(-2.0), FVector3(2.0)),
 		.BoundsCenter = FVector3(3.0, 4.0, 5.0)});
-	Prepared.Primitives[0].WorldToLocal[0][0] = 2.0f;
+	Prepared.Primitives[0].LocalToWorld = Math::ScaleMatrix(FVector3(0.5, 1.0, 1.0));
 	auto Command = std::make_shared<FMeshDrawDescription>();
 	Command->bSupportsGBuffer = true;
 	Command->Geometry = {.bIndexed = true, .ElementCount = 36,
@@ -552,7 +552,6 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 		Primitive.WorldBounds.Max += View.ViewLocation;
 		Primitive.BoundsCenter += View.ViewLocation;
 		Primitive.LocalToWorld = Math::TranslationMatrix(View.ViewLocation) * Primitive.LocalToWorld;
-		Primitive.WorldToLocal = Primitive.WorldToLocal * Math::TranslationMatrix(-View.ViewLocation);
 	}
 	const auto TranslatedPlan = BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(TranslatedPlan);

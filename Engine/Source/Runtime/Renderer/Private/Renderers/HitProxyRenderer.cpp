@@ -123,7 +123,7 @@ namespace Durin
 		{
 			if (!Entry.Id || !Entry.PrimitiveId || !Ids.emplace(Entry.PrimitiveId, Entry.Id.Value).second) { return {}; }
 		}
-		FGPUSceneDynamicContext DynamicContext;
+		FGPUSceneDynamicContext DynamicContext(Scene ? Scene->GPUScene : nullptr);
 		FResolvedStaticMeshView SceneData;
 		std::vector<uint32> DirectIds;
 		SceneData.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, DynamicContext, &DirectIds);

@@ -2956,14 +2956,13 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 	int Destructions = 0;
 	{
 		auto Binding = std::make_shared<const FTestBinding>(Destructions);
-		FMeshBatch Batch{
+		FDynamicMeshBatch Batch{{
 			.PrimitiveId = FPrimitiveComponentId(77),
 			.BatchId = 5,
-			.LocalToWorld = FMatrix(1.0),
 			.WorldBounds = FBox({-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}),
 			.FactoryKey = Binding->GetFactoryKey(),
 			.LayoutKey = Binding->GetLayoutKey(),
-			.Binding = Binding};
+			.Binding = Binding}};
 		FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Empty);
 		EXPECT_EQ(Collector.GetOutcomeCount(EGeometrySubmissionOutcome::Empty), 1u);
@@ -2976,7 +2975,16 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 		Batch.Elements.push_back(Element);
 		Batch.Elements.push_back(Element);
 		Batch.Elements.back().ElementId = 9;
-		EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::Submitted);
+		ASSERT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::Submitted);
+		Batch.WorldBounds.Min.x = 2.0;
+		EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+		Batch.WorldBounds.Min.x = -1.0;
+		for (auto* Data : {&Batch.CustomPrimitiveData, &Batch.CustomInstanceData})
+		{
+			Data->Values.back() = std::numeric_limits<float>::quiet_NaN();
+			EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+			Data->Values.back() = 0.f;
+		}
 		EXPECT_TRUE(Collector.GetBatches().empty());
 		EXPECT_EQ(Collector.GetOutcomeCount(EGeometrySubmissionOutcome::Submitted), 0u);
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Submitted);
@@ -3098,7 +3106,7 @@ TEST_F(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMism
 	FGeometryPublicationFixture Fixture;
 	auto Published = FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Fixture.Element});
 	ASSERT_TRUE(Published);
-	FMeshBatch Batch;
+	FDynamicMeshBatch Batch;
 	Batch.PrimitiveId = FPrimitiveComponentId(81);
 	Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
 	Batch.GeometryRecord = *Published;

@@ -151,14 +151,15 @@ namespace Durin
 		auto Refresh(FPrimitiveSceneInfo& Info, uint8 Dirty) -> void
 		{
 			const uint32 PrimitiveIndex = Info.GetPersistentIndex().Index;
-			auto RefreshPrimitive = [&] {
-				const auto Primitive = FPrimitiveUniformShaderParametersBuilder().LocalToWorld(Info.GetProxy().GetLocalToWorld())
-					.WorldBounds(Info.GetWorldBounds()).CustomPrimitiveData(Info.GetProxy().GetCustomPrimitiveData())
-					.InstanceSceneData(Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries).Build();
-				Store(Primitives, PrimitiveDirty, PrimitiveIndex, Primitive.value_or(FPrimitiveSceneShaderData{}));
-			};
-			if (Dirty == static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData)) { RefreshPrimitive(); return; }
-			const auto* Source = Info.GetProxy().GetInstanceSceneDataBuffers();
+			const auto& Proxy = Info.GetProxy();
+			if (Dirty == static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData))
+			{
+				auto Updated = Primitives[PrimitiveIndex];
+				if (Updated.IsActive()) Updated.SetCustomData(Proxy.GetCustomPrimitiveData());
+				Store(Primitives, PrimitiveDirty, PrimitiveIndex, Updated);
+				return;
+			}
+			const auto* Source = Proxy.GetInstanceSceneDataBuffers();
 			const uint32 Count = Source ? static_cast<uint32>(Source->GetInstances().size()) : 1u;
 			auto& SourceIds = Entries[PrimitiveIndex].InstanceIds;
 			SourceIds.resize(Count);
@@ -178,7 +179,11 @@ namespace Durin
 					Info.NumInstanceSceneDataEntries = Count;
 				}
 			}
-			RefreshPrimitive();
+			const auto Primitive = FPrimitiveUniformShaderParametersBuilder()
+				.WorldBounds(Info.GetWorldBounds()).CustomPrimitiveData(Proxy.GetCustomPrimitiveData())
+				.InstanceSceneData(Info.InstanceSceneDataOffset, Count).Build(Proxy.GetLocalToWorld());
+			Store(Primitives, PrimitiveDirty, PrimitiveIndex, Primitive.value_or(FPrimitiveSceneShaderData{}));
+			Info.bHasInactiveInstances = false;
 			for (uint32 RelativeId = 0; RelativeId < Count; ++RelativeId)
 			{
 				const uint32 Index = Info.InstanceSceneDataOffset + RelativeId;
@@ -189,16 +194,16 @@ namespace Durin
 					const auto& Item = Source->GetByRelativeId(RelativeId);
 					SourceIds[RelativeId] = Item.Id.Id;
 					Store(Payload, PayloadDirty, Index, Item.CustomData);
-					const auto Transform = Info.GetProxy().GetLocalToWorld() * Item.LocalToPrimitive;
-					Packed.Build(PrimitiveIndex, RelativeId, PayloadOffset, Item.Id,
-						Transform, TransformPrimitiveBounds(Item.LocalBounds, Transform));
+					const auto& World = Source->GetWorldByRelativeId(RelativeId);
+					Packed.Build(PrimitiveIndex, RelativeId, PayloadOffset, Item.Id, World.LocalToWorld, World.Bounds);
 				}
 				else
 				{
 					SourceIds[RelativeId] = 0;
-					Store(Payload, PayloadDirty, Index, Info.GetProxy().GetDefaultInstanceCustomData());
+					Store(Payload, PayloadDirty, Index, Proxy.GetDefaultInstanceCustomData());
 					Packed = FInstanceSceneShaderData::FromPrimitive(Primitives[PrimitiveIndex], PrimitiveIndex, PayloadOffset);
 				}
+				Info.bHasInactiveInstances |= !Packed.IsActive();
 				Store(Instances, InstanceDirty, Index, Packed);
 			}
 		}
@@ -240,8 +245,8 @@ namespace Durin
 		if (Found == State->DynamicAllocations.end() || Index >= Found->second.Count || !InstanceData.IsValid()) return false;
 		const auto& Range = Found->second;
 		const auto PrimitiveId = Range.PrimitiveOffset + Index, InstanceId = Range.InstanceOffset + Index;
-		const auto Primitive = FPrimitiveUniformShaderParametersBuilder().LocalToWorld(Transform).WorldBounds(Bounds)
-			.CustomPrimitiveData(PrimitiveData).InstanceSceneData(InstanceId, 1).Build();
+		const auto Primitive = FPrimitiveUniformShaderParametersBuilder().WorldBounds(Bounds)
+		.CustomPrimitiveData(PrimitiveData).InstanceSceneData(InstanceId, 1).Build(Transform);
 		if (!Primitive) return false;
 		const auto Packed = FInstanceSceneShaderData::FromPrimitive(*Primitive, PrimitiveId, InstanceId * (PrimitiveCustomDataFloatCount / 4));
 		FState::Store(State->Primitives, State->PrimitiveDirty, PrimitiveId, *Primitive);

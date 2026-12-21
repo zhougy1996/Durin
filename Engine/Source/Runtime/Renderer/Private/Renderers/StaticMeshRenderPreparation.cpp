@@ -210,11 +210,9 @@ namespace Durin
 	{
 		if (!Mesh.bUseForMaterial || !Mesh.bSupportsCachingMeshDrawCommands || Primitive.bSplineMesh) return false;
 		const auto& Proxy = Info.GetProxy();
-		const auto& Transform = Proxy.GetPrimitiveSceneTransform();
-		if (!Transform.bValid || !Transform.bAdmissible) return false;
 		const auto& Inputs = Mesh.CaptureMaterialInputs(Cache.StaticCollection.Capture);
 		const auto Policy = MeshSectionPolicy(ERasterMode::Solid, ERenderPreparationMode::Full,
-			bDeferred, Transform.Determinant < 0, false, false);
+			bDeferred, Proxy.GetWinding() < 0, false, false);
 		const auto Section = Cache.Commands->FindStaticSections(Inputs, Policy);
 		if (!Section || !Section->Command || Section->Command->GeometryOwner != Mesh.GeometryRecord
 			|| Section->Facts->Binding != Mesh.Binding || Section->Command->Material != Inputs->Material
@@ -222,12 +220,13 @@ namespace Durin
 			return false;
 		// Geometry and factory support were validated when the immutable section was stored.
 		// Bounds, custom values and transforms can change without a new mesh publication.
-		if (!Cache.Admission.ValidateValues(Info.GetId(), Mesh.BatchId, Primitive.WorldBounds,
-			Proxy.GetCustomPrimitiveData(), Proxy.GetDefaultInstanceCustomData())) return false;
+		const auto& PrimitiveData = Proxy.GetCustomPrimitiveData();
+		const auto InstanceData = Proxy.GetDefaultInstanceCustomData();
+		if (!ValidateMeshBatchValues(Primitive.WorldBounds, PrimitiveData, InstanceData)) return false;
 		auto& Captured = Primitive.Batches.emplace_back();
 		Captured.Source = FCollectedStaticMeshView::FBatch::FRetainedReceiver{
 			&Mesh, {Section->Command, true}, Mesh.GPUSceneInstanceCount ? FRHIUniformBufferRange{} : Info.GetPrimitiveUniformBuffer(),
-			Transform, Proxy.GetCustomPrimitiveData(), Proxy.GetDefaultInstanceCustomData()};
+			PrimitiveData, InstanceData};
 		Captured.StaticFacts = Section->Facts;
 		Captured.InputBinding = Section->Facts->Binding;
 		Captured.bFactoryCompatible = true;
@@ -237,8 +236,8 @@ namespace Durin
 
 	static auto GetAdmittedStaticBatch(FStaticMeshPreparationCache::FStaticCollection& Collection,
 		FStaticMeshPreparationCache::FStaticPrimitive& Primitive,
-		const FPrimitiveSceneInfo& SceneInfo, size_t MeshIndex, EMeshCollectionPurpose Purpose,
-		FMeshBatchValidationCache* Validation) -> std::expected<FStaticMeshPreparationCache::FAdmittedBatch, EGeometrySubmissionOutcome>
+		const FPrimitiveSceneInfo& SceneInfo, size_t MeshIndex, EMeshCollectionPurpose Purpose)
+		-> std::expected<FStaticMeshPreparationCache::FAdmittedBatch, EGeometrySubmissionOutcome>
 	{
 		const auto& StaticMesh = Primitive.Publication->Meshes[MeshIndex];
 		if (Purpose == EMeshCollectionPurpose::Shadow ? !StaticMesh.CastShadow : !StaticMesh.bUseForMaterial)
@@ -254,14 +253,12 @@ namespace Durin
 			++Counts->Captures;
 			if (Purpose == EMeshCollectionPurpose::Receiver) ++Counts->ReceiverCaptures;
 		}
-		const FMeshBatchCollector Collector(Purpose, Validation);
-		const auto& Transform = SceneInfo.GetProxy().GetPrimitiveSceneTransform();
-		const auto Outcome = Collector.Validate(Batch, &Transform);
+		const auto Outcome = FMeshBatchCollector(Purpose).Validate(Batch);
 		if (auto* Counts = GetMeshWorkCounts()) ++Counts->Validations;
 		if (Outcome != EGeometrySubmissionOutcome::Submitted) return std::unexpected(Outcome);
 		const auto Index = Collection.Batches.size();
 		auto& Entry = Collection.Batches.emplace_back();
-		Entry.Snapshot = std::make_shared<const FStaticMeshPreparationCache::FStaticBatchSnapshot>(std::move(Batch), Transform);
+		Entry.Snapshot = std::make_shared<const FMeshBatch>(std::move(Batch));
 		AdmittedIndex = Index;
 		return FStaticMeshPreparationCache::FAdmittedBatch{Entry.Snapshot, Index};
 	}
@@ -327,9 +324,9 @@ namespace Durin
 
 	static void CollectDynamicPrimitive(const FPrimitiveSceneInfo* SceneInfo, const FSceneView& View,
 		const FMeshViewPreparationFact* ViewFact, EMeshCollectionPurpose Purpose, bool bAllowInstanceRanges,
-		FMeshBatchValidationCache* Validation, FCollectedStaticMeshView::FPrimitive& Primitive)
+		FCollectedStaticMeshView::FPrimitive& Primitive)
 	{
-		FMeshBatchCollector Collector(Purpose, Validation);
+		FMeshBatchCollector Collector(Purpose);
 		FMeshCollectionContext Context;
 		const auto& ProjectedSize = ViewFact->Projected;
 		Context.PreparedLOD = ViewFact->LOD;
@@ -337,6 +334,7 @@ namespace Durin
 		Context.CustomPrimitiveData = SceneInfo->GetProxy().GetCustomPrimitiveData();
 		Context.CustomInstanceData = SceneInfo->GetProxy().GetDefaultInstanceCustomData();
 		Context.LocalToWorld = SceneInfo->GetProxy().GetLocalToWorld();
+		Context.Winding = SceneInfo->GetProxy().GetWinding();
 		Context.WorldBounds = SceneInfo->GetWorldBounds();
 		Context.NormalizedScreenSize = ProjectedSize.NormalizedScreenSize;
 		switch (ProjectedSize.Status)
@@ -348,7 +346,7 @@ namespace Durin
 		}
 		Context.bForceLOD0 = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
 		Context.Purpose = Purpose;
-		Context.bAllowInstanceRanges = bAllowInstanceRanges;
+		Context.bAllowInstanceRanges = bAllowInstanceRanges && !SceneInfo->bHasInactiveInstances;
 		SceneInfo->GetProxy().CollectMeshBatches(Context, Collector);
 		for (size_t I = 0; I < Primitive.Outcomes.size(); ++I)
 			Primitive.Outcomes[I] = Collector.GetOutcomeCount(static_cast<EGeometrySubmissionOutcome>(I));
@@ -356,6 +354,14 @@ namespace Durin
 		Primitive.Batches.reserve(Batches.size());
 		for (auto& Batch : Batches)
 		{
+			if (SceneInfo->bHasInactiveInstances && Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
+			{
+				const auto* Scene = SceneInfo->GetScene();
+				if (!Scene) continue;
+				const auto& GPUScene = *Scene->GPUScene;
+				const auto Id = GPUScene.FindInstanceId(SceneInfo->GetPersistentIndex(), Batch.InstanceSceneDataId);
+				if (!Id || !GPUScene.GetInstanceSceneData()[*Id].IsActive()) continue;
+			}
 			auto& Captured = Primitive.Batches.emplace_back();
 			Captured.RequestedLOD = Batch.RequestedLOD;
 			Captured.Source = std::move(Batch);
@@ -372,7 +378,7 @@ namespace Durin
 	{
 		auto Output = std::make_shared<FDynamicMeshElements>();
 		CollectDynamicPrimitive(&Info, View, &Relevance.ViewFact, Purpose,
-			bAllowInstanceRanges, nullptr, Output->Primitive);
+			bAllowInstanceRanges, Output->Primitive);
 		const auto Mode = Purpose == EMeshCollectionPurpose::Shadow
 			? ERenderPreparationMode::ShadowDepth : ERenderPreparationMode::Full;
 		CaptureInputFacts(Output->Primitive, Mode, nullptr);
@@ -524,6 +530,8 @@ namespace Durin
 			Primitive.StaticMeshes = Publication;
 			if (Primitive.StaticMeshes)
 			{
+				Primitive.LocalToWorld = SceneInfo->GetProxy().GetLocalToWorld();
+				if (!SceneInfo->GetProxy().GetWinding() || SceneInfo->bHasInactiveInstances) continue;
 				const bool bRetained = SharedCache && SharedCache->Commands
 					&& Mode == ERenderPreparationMode::Full && RasterMode == ERasterMode::Solid;
 				const auto AddMesh = [&](size_t MeshIndex, uint32 RequestedLOD) {
@@ -533,8 +541,7 @@ namespace Durin
 					{
 						auto& Static = Collection.Primitives[SceneInfo];
 						if (Static.Publication != Publication) Static = {.Publication = Publication};
-						auto Batch = GetAdmittedStaticBatch(Collection, Static, *SceneInfo, MeshIndex, Purpose,
-							SharedCache ? &SharedCache->Admission : nullptr);
+						auto Batch = GetAdmittedStaticBatch(Collection, Static, *SceneInfo, MeshIndex, Purpose);
 						if (!Batch)
 						{
 							++Primitive.Outcomes[static_cast<size_t>(Batch.error())];
@@ -574,8 +581,7 @@ namespace Durin
 			else
 			{
 				CollectDynamicPrimitive(SceneInfo, View, ViewFact, Purpose,
-					SharedCache && SharedCache->bAllowInstanceRanges && Mode == ERenderPreparationMode::Full,
-					SharedCache ? &SharedCache->Admission : nullptr, Primitive);
+					SharedCache && SharedCache->bAllowInstanceRanges && Mode == ERenderPreparationMode::Full, Primitive);
 			}
 			CaptureInputFacts(Primitive, Mode, SharedCache);
 		}
@@ -676,12 +682,7 @@ namespace Durin
 				const auto& Batch = Captured.GetBatch();
 				const auto& Binding = Captured.InputBinding;
 				if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Captured.bFactoryCompatible) continue;
-				if (const auto* Static = std::get_if<FStaticMeshPreparationCache::FAdmittedBatch>(&Captured.Source))
-					FrozenBatch.Transform = Static->Snapshot->Transform;
-				else
-					FrozenBatch.Transform = Cache.Admission.ResolveTransform(Primitive.Id, Batch.BatchId, Batch.LocalToWorld);
-				if (!FrozenBatch.Transform.bValid) continue;
-				const bool bReverseCulling = (FrozenBatch.Transform.Determinant < 0.0) != Captured.bReverseSplineWinding;
+				const bool bReverseCulling = (Batch.Winding < 0) != Captured.bReverseSplineWinding;
 				const bool bSplineChangesOrientation = Captured.bSplineChangesOrientation;
 				const auto Policy = MeshSectionPolicy(RasterMode, Mode, bDeferred,
 					bReverseCulling, bSplineMesh, bSplineChangesOrientation);
@@ -711,12 +712,12 @@ namespace Durin
 					else
 					{
 						// Dynamic batches may override the proxy transform and custom data independently.
+						const auto& LocalToWorld = std::get<FDynamicMeshBatch>(Captured.Source).LocalToWorld;
 						const auto Uniform = BuildFallbackPrimitiveUniform({
 							.CustomPrimitiveData = Batch.CustomPrimitiveData, .CustomInstanceData = Batch.CustomInstanceData,
-							.LocalToWorld = Batch.LocalToWorld, .NormalToWorld = FrozenBatch.Transform.NormalToWorld,
-							.WorldToLocal = FrozenBatch.Transform.WorldToLocal,
-							.BoundsCenter = Batch.WorldBounds.bIsValid ? Batch.WorldBounds.GetCenter() : FVector3(Batch.LocalToWorld[3])});
-						FrozenBatch.PrimitiveUniform = CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+							.LocalToWorld = LocalToWorld, .BoundsCenter = Batch.WorldBounds.GetCenter()});
+						if (!Uniform) continue;
+						FrozenBatch.PrimitiveUniform = CommandList.CreateUniformBufferRange(&*Uniform, sizeof(*Uniform));
 					}
 				}
 				if (DefaultLevel != Primitive.FeatureLevel)
@@ -906,12 +907,9 @@ namespace Durin
 				const uint32 RequestedLODIndex = Captured.RequestedLOD;
 				const uint32 SelectedLODIndex = Batch.SelectedLOD;
 
-				const auto& Transform = Receiver ? Receiver->Transform : FrozenBatch->Transform;
-				const auto& LocalToWorld = Transform.LocalToWorld;
+				const auto* Dynamic = std::get_if<FDynamicMeshBatch>(&Captured.Source);
+				const auto& LocalToWorld = Dynamic ? Dynamic->LocalToWorld : Primitive.LocalToWorld;
 				const auto& Bounds = Receiver ? Primitive.WorldBounds : Batch.WorldBounds;
-				if (!Transform.bValid) return;
-				const auto& NormalToWorld = Transform.NormalToWorld;
-				const auto& WorldToLocal = Transform.WorldToLocal;
 				FVector3 BoundsCenter;
 				if (Bounds.bIsValid && Math::IsFinite(Bounds.Min) && Math::IsFinite(Bounds.Max))
 					BoundsCenter = Bounds.GetCenter();
@@ -942,8 +940,6 @@ namespace Durin
 						.GeometryRecord = Batch.GeometryRecord,
 						.WorldBounds = Bounds,
 						.LocalToWorld = LocalToWorld,
-						.NormalToWorld = NormalToWorld,
-						.WorldToLocal = WorldToLocal,
 						.BoundsCenter = BoundsCenter,
 						.StaticMeshes = Primitive.StaticMeshes, .SceneInfo = Primitive.SceneInfo,
 						.PrimitiveUniform = Receiver ? Receiver->PrimitiveUniform : FrozenBatch->PrimitiveUniform});
@@ -1495,23 +1491,24 @@ namespace Durin
 namespace Durin::RendererPrivate
 {
 	auto BuildFallbackPrimitiveUniform(
-		const FPreparedStaticMeshPrimitive& Primitive) -> FMeshFallbackPrimitiveUniform
+		const FPreparedStaticMeshPrimitive& Primitive) -> std::optional<FMeshFallbackPrimitiveUniform>
 	{
 		FMeshFallbackPrimitiveUniform TransformUniform;
 		TransformUniform.CustomPrimitiveData = Primitive.CustomPrimitiveData;
 		TransformUniform.CustomInstanceData = Primitive.CustomInstanceData;
-		const FVector3 Origin(Primitive.LocalToWorld[3]);
-		FMatrix LocalToWorld = Primitive.LocalToWorld;
-		LocalToWorld[3] = FVector4(0.0, 0.0, 0.0, 1.0);
-		TransformUniform.LocalToWorld = Math::TransposeToFloat(LocalToWorld);
-		TransformUniform.NormalToWorld = Primitive.NormalToWorld;
-		TransformUniform.WorldToLocal = Math::TransposeToFloat(
-			Primitive.WorldToLocal * Math::TranslationMatrix(Origin));
-		TransformUniform.BoundsCenter = FVector4f(FVector3f(Primitive.BoundsCenter - Origin), 1.0f);
-		const FVector3f OriginHigh(Origin);
-		TransformUniform.WorldOriginHigh = FVector4f(OriginHigh, 0.0f);
-		TransformUniform.WorldOriginLow = FVector4f(FVector3f(Origin - FVector3(OriginHigh)), 0.0f);
-		TransformUniform.TransformParams.x = Math::LinearDeterminant(Primitive.LocalToWorld) < 0.0 ? -1.0f : 1.0f;
+		const auto Packed = FPrimitiveUniformShaderParametersBuilder().Build(Primitive.LocalToWorld);
+		if (!Packed) return {};
+		const auto& Data = Packed->Data;
+		for (uint32 Row = 0; Row < 4; ++Row)
+		{
+			TransformUniform.LocalToWorld[Row] = Data[Row];
+			TransformUniform.WorldToLocal[Row] = Data[4 + Row];
+			TransformUniform.NormalToWorld[Row] = Data[8 + Row];
+		}
+		TransformUniform.BoundsCenter = FVector4f(FVector3f(Primitive.BoundsCenter - FVector3(Primitive.LocalToWorld[3])), 1.0f);
+		TransformUniform.WorldOriginHigh = Data[12];
+		TransformUniform.WorldOriginLow = Data[13];
+		TransformUniform.TransformParams.x = Data[15].w;
 		return TransformUniform;
 	}
 

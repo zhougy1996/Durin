@@ -65,27 +65,12 @@ TEST(FStaticMeshPreparationTests, SchedulerShutdownDrainsAdmittedMeshPreparation
 	EXPECT_TRUE(Lifetime.expired());
 }
 
-TEST(FStaticMeshPreparationTests, TransformAndMaterialCachesRespectIdentityAndRevisions)
+TEST(FStaticMeshPreparationTests, MaterialGroupsRespectIdentityAndRevisions)
 {
 	using namespace Durin;
-	FStaticMeshPreparationCache Cache;
 	FMeshMaterialGroups Groups;
 	EXPECT_FALSE(Groups.ResolveMaterial(nullptr));
 	EXPECT_TRUE(Groups.MaterialIndices.empty());
-
-	const FPrimitiveComponentId Id(1);
-	const FMatrix Transform = Math::ScaleMatrix(FVector3(-2.0, 3.0, 4.0));
-	EXPECT_TRUE(Cache.Admission.ResolveTransform(Id, 1, Transform).bValid);
-	EXPECT_LT(Cache.Admission.ResolveTransform(Id, 1, Transform).Determinant, 0.0);
-	EXPECT_EQ(Cache.Admission.GetTransformBuilds(), 1u);
-	EXPECT_TRUE(Cache.Admission.ResolveTransform(Id, 2, FMatrix(1.0)).bValid);
-	EXPECT_EQ(Cache.Admission.GetTransformBuilds(), 2u);
-	EXPECT_FALSE(Cache.Admission.ResolveTransform(Id, 1, Math::ScaleMatrix(FVector3(0.0))).bValid);
-	EXPECT_TRUE(Cache.Admission.ResolveTransform(Id, 1, Transform).bValid);
-	EXPECT_EQ(Cache.Admission.GetTransformBuilds(), 4u);
-	const auto& WideInverse = Cache.Admission.ResolveTransform(Id, 1, Math::ScaleMatrix(FVector3(1e-40, 1e40, 1.0)));
-	EXPECT_TRUE(WideInverse.bAdmissible);
-	EXPECT_FALSE(WideInverse.bValid);
 
 	const FGuid Scalar = FGuid::NewGuid();
 	const FGuid Texture = FGuid::NewGuid();

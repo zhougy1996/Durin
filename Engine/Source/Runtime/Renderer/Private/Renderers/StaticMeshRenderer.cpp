@@ -81,7 +81,6 @@ namespace Durin
 				FPrimitiveComponentId Id;
 				uint64 Revision;
 				std::shared_ptr<const FStaticMeshBatchList> List;
-				FPrimitiveSceneTransform Transform;
 				FPrimitiveRenderParticipation Participation;
 				FRHIUniformBufferRange Uniform;
 				std::vector<FMeshBatch> Meshes;
@@ -160,7 +159,7 @@ namespace Durin
 					Ranges.emplace_back().Context->Inputs = Inputs;
 				const auto& Proxy = Info->GetProxy();
 				auto& Source = Ranges.back().Context->Primitives.emplace_back(Info->GetSceneInfoRef(), Info->GetId(),
-					Info->GetStaticMeshCommandRevision(), List, Proxy.GetPrimitiveSceneTransform(),
+					Info->GetStaticMeshCommandRevision(), List,
 					Proxy.GetRenderParticipation(), Info->GetPrimitiveUniformBuffer());
 				Source.Meshes.reserve(List->Meshes.size());
 				for (const auto& Mesh : List->Meshes)
@@ -293,8 +292,7 @@ namespace Durin
 		const auto& Batch = MeshBatch;
 		const bool bGBuffer = GetVertexFactoryPass() == MaterialMeshPassGBuffer;
 		if (!(BatchElementMask & 1)) return;
-		const auto& Transform = Source.Transform;
-		if (!Transform.bValid || FMeshBatchCollector(Purpose).Validate(Batch, &Transform) != EGeometrySubmissionOutcome::Submitted) return;
+		if (FMeshBatchCollector(Purpose).Validate(Batch) != EGeometrySubmissionOutcome::Submitted) return;
 		const auto Element = Batch.GetElement(0);
 		auto& Support = Source.Support[StaticMeshId];
 		if (!Support.Factory)
@@ -324,8 +322,8 @@ namespace Durin
 			.PrimitiveId = Batch.PrimitiveId, .BatchId = Batch.BatchId, .PrimitiveIdMode = Batch.PrimitiveIdMode,
 			.PersistentPrimitiveIndex = Source.Owner.Handle.PersistentPrimitiveIndex, .InstanceSceneDataId = Batch.InstanceSceneDataId,
 			.RequestedLODIndex = Batch.RequestedLOD, .SelectedLODIndex = Batch.SelectedLOD, .CollectedBinding = Binding,
-			.GeometryRecord = Batch.GeometryRecord, .WorldBounds = Batch.WorldBounds, .LocalToWorld = Batch.LocalToWorld,
-			.NormalToWorld = Transform.NormalToWorld, .WorldToLocal = Transform.WorldToLocal, .BoundsCenter = Batch.WorldBounds.GetCenter(),
+			.GeometryRecord = Batch.GeometryRecord, .WorldBounds = Batch.WorldBounds,
+			.BoundsCenter = Batch.WorldBounds.GetCenter(),
 			.StaticMeshes = Source.List, .SceneInfo = Source.Owner};
 		FMeshDrawDescription Description;
 		Description.Material = Proxy == Element.MaterialRenderProxy ? Requested : Inputs.Default;
@@ -359,7 +357,7 @@ namespace Durin
 		if (!PrepareShaders(PassBatch, Material.GetRenderingThreadShaderMap(), Shaders)) return;
 		auto& State = PassBatch.PipelineState;
 		const auto& RasterMaterial = GetPass() == EMeshPipelinePass::ShadowDepth ? *Requested : Material;
-		State = MakeMeshPipelineState(RasterMaterial.GetRenderingThreadProperties(), {.bReverseCulling = Transform.Determinant < 0});
+		State = MakeMeshPipelineState(RasterMaterial.GetRenderingThreadProperties(), {.bReverseCulling = Batch.Winding < 0});
 		PipelineKey.Rasterizer = State.Rasterizer;
 		PipelineKey.Depth = State.Depth;
 		PipelineKey.ColorBlend = State.ColorBlend;

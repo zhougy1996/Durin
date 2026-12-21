@@ -13,6 +13,10 @@ contiguous range. Empty ranges, out-of-range indices and nonfinite values reject
 the entire update. Signed zero is canonicalized. Unchanged updates publish no
 new state. These APIs belong to the game thread.
 
+Scene initializes the proxy from the component's private data. Direct scene
+updates validate the full array before queuing a copy. The render thread
+assigns that copy to the live proxy and updates the uniform and GPUScene data.
+
 `DMaterialExpressionPrimitiveCustomData` and
 `DMaterialExpressionInstanceCustomData` expose `DataIndex` and `ResultType`.
 Float, Float2, Float3 and Float4 reads consume consecutive channels; the complete

@@ -54,9 +54,10 @@ Packing still checks composed transforms and shader representation.
 
 ## Values and Packing
 
-`FPrimitiveUniformShaderParametersBuilder` validates affine finite transforms,
-invertibility, finite float transport and custom channels. Its result is the
-packed `FPrimitiveSceneShaderData` upload record. Default instances and
+The parameter builder checks the affine layout, splits the origin and inverts
+the translation-free matrix in double precision. It checks finite float
+transport and custom channels before returning the packed primitive.
+Default instances and
 single-instance dynamic writes copy its 16 transform and bounds words and write
 their own instance headers. Explicit instances pack their own composed transform
 and bounds through `FInstanceSceneShaderData::Build`. Invalid transforms
@@ -85,8 +86,10 @@ records. Packing types own explicit word/stride constants, not C++ semantic layo
 The render owner sorts one index array by stable ID per replacement. GPUScene
 reads rows through `GetByRelativeId` in that order and records IDs alongside
 packing for later range lookup. Reordering alone preserves offsets and causes
-no uploads. Changed channels patch their own payload. Component transforms can
-dirty all composed instances. Split origins, normal/inverse semantics, aggregate
+no uploads. Instance channel changes patch their payload. Primitive channel
+changes patch the custom words in the CPU record without rebuilding the
+transform. Component transforms can dirty all composed instances. Split origins,
+normal/inverse semantics, aggregate
 component LOD and conservative authored WPO bounds remain unchanged.
 
 ## Update Transactions
@@ -217,8 +220,7 @@ independent of the source cache's `BatchId`. Providers opting into persistent
 access must publish the same transform, bounds and custom channels in their scene
 snapshot. Submission resolves that reference after scene update; missing records
 fail admission rather than inferring dynamic data. There is no per-view attribute
-repacking/comparison or ComponentId lookup map. Standalone HitProxy explicitly
-supplies no scene and uses scoped records.
+repacking or ComponentId lookup map.
 
 `FGPUSceneDynamicContext` allocates dynamic Primitive/Instance ranges in the same
 GPUScene as persistent records. A submission commits updates with an explicit
@@ -231,9 +233,9 @@ identity before preparing uniforms. It never collects or uploads missing
 GPUScene data. Shadow depth passes supply no placeholder lighting uniform.
 After grouping, each resolved draw list uploads its remaining CPU IDs through
 the collection's context.
-Standalone HitProxy queues scene attributes, direct instance IDs and overlay
-vertices in the graph that records the picking pass. The pass reads the
-standalone scene and ID stream through `FInstanceCullingDrawParams` and declares
+HitProxy uses the scene's persistent GPUScene and commits pending uploads
+in its picking graph. Repeated picks upload direct IDs and overlay vertices
+as needed. The pass reads the scene and IDs through `FInstanceCullingDrawParams` and declares
 the overlay vertex range separately. Only the color target is read back after
 successful recording. Forward and fallback passes also consume graph-local
 IDs directly. Identical lists in later graphs upload again. RDG manages physical storage reuse and GPU
@@ -275,8 +277,7 @@ Factories opt in through `SupportsGPUScene`; unsupported factories retain unifor
 arguments stay unchanged. Both direct and indirect vertices index the ID list
 with `SV_InstanceID + SV_StartInstanceLocation`. Fragments needing object-space
 data receive a flat selected Instance ID; referenced custom channels can remain
-flat slot varyings. Standalone HitProxy uses scoped records and retains its
-per-draw picking uniform.
+flat slot varyings. HitProxy retains its per-draw picking uniform.
 
 ## CPU Dynamic Instancing
 

@@ -7,7 +7,7 @@
 #include "Math/Box.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
 #include "Rendering/PrimitiveCustomData.h"
-#include "Rendering/PrimitiveSceneTransform.h"
+#include "PrimitiveSceneShaderData.h"
 #include "Rendering/PrimitiveRenderParticipation.h"
 
 namespace Durin
@@ -29,20 +29,14 @@ namespace Durin
 	class FPrimitiveSceneProxy
 	{
 	public:
-		auto GetLocalToWorld() const -> const FMatrix& { return Transform.LocalToWorld; }
-		auto GetPrimitiveSceneTransform() const -> const FPrimitiveSceneTransform& { return Transform; }
+		auto GetLocalToWorld() const -> const FMatrix& { return LocalToWorld; }
+		auto GetWinding() const -> int8 { return Winding; }
 		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
 		auto SetFeatureLevel(ERHIFeatureLevel Value) -> void { FeatureLevel = Value; }
 		auto GetRenderParticipation() const -> const FPrimitiveRenderParticipation& { return RenderParticipation; }
 		auto SetRenderParticipation(FPrimitiveRenderParticipation Value) -> void { RenderParticipation = Value; }
 		ENGINE_API virtual ~FPrimitiveSceneProxy() = default;
 		auto GetCustomPrimitiveData() const -> const FPrimitiveCustomData& { return CustomPrimitiveData; }
-		auto SetCustomPrimitiveData(const FPrimitiveCustomData& Value) -> bool
-		{
-			if (!Value.IsValid()) return false;
-			CustomPrimitiveData = Value;
-			return true;
-		}
 		// Materials used by retained batches; Scene tracks structural updates through this list.
 		virtual auto GetUsedMaterials() const -> std::span<const TRefCountPtr<FMaterialRenderProxy>> { return {}; }
 		virtual auto GetKind() const -> EPrimitiveSceneProxyKind { return EPrimitiveSceneProxyKind::Generic; }
@@ -61,13 +55,17 @@ namespace Durin
 		virtual auto CollectMeshBatches(
 			const FMeshCollectionContext&, FMeshBatchCollector&) const -> void {}
 	private:
+		friend class FScene;
 		friend class FPrimitiveSceneInfo;
-		auto SetTransform(const FMatrix& LocalToWorld) -> void
+		auto SetTransform(const FMatrix& InLocalToWorld) -> void
 		{
-			if (LocalToWorld != Transform.LocalToWorld)
-				Transform = FPrimitiveSceneTransform(LocalToWorld);
+			LocalToWorld = InLocalToWorld;
+			Winding = GetMeshWinding(LocalToWorld);
+			OnTransformChanged();
 		}
-		FPrimitiveSceneTransform Transform{FMatrix(1.0)};
+		virtual auto OnTransformChanged() -> void {}
+		FMatrix LocalToWorld{1.0};
+		int8 Winding = 1;
 		FPrimitiveCustomData CustomPrimitiveData;
 		FPrimitiveRenderParticipation RenderParticipation;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;

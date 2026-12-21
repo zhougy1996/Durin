@@ -9,13 +9,12 @@ namespace Durin
 
 		auto PackTransform(std::span<FVector4f, 16> Data, const FMatrix& Transform, const FBox& Bounds) -> bool
 		{
-			FMatrix Inverse;
-			if (!Math::IsFinite(Transform) || !Math::TryInverse(Transform, Inverse)
-				|| Transform[0][3] != 0.0 || Transform[1][3] != 0.0 || Transform[2][3] != 0.0 || Transform[3][3] != 1.0) return false;
+			if (Transform[0][3] != 0.0 || Transform[1][3] != 0.0 || Transform[2][3] != 0.0 || Transform[3][3] != 1.0) return false;
 			const FVector3 Origin(Transform[3]);
 			FMatrix Relative = Transform;
 			Relative[3] = FVector4(0.0, 0.0, 0.0, 1.0);
-			const FMatrix RelativeInverse = Inverse * Math::TranslationMatrix(Origin);
+			FMatrix RelativeInverse;
+			if (!Math::TryInverse(Relative, RelativeInverse)) return false;
 			const auto LocalToWorld = Math::TransposeToFloat(Relative);
 			const auto WorldToLocal = Math::TransposeToFloat(RelativeInverse);
 			// Normal matrix is the inverse transpose of the translation-free matrix.
@@ -36,16 +35,19 @@ namespace Durin
 		}
 	}
 
-	auto FPrimitiveUniformShaderParametersBuilder::Build() const -> std::optional<FPrimitiveSceneShaderData>
+	auto FPrimitiveUniformShaderParametersBuilder::Build(const FMatrix& Transform) const -> std::optional<FPrimitiveSceneShaderData>
 	{
 		FPrimitiveSceneShaderData Result;
 		if (!CustomData.IsValid() || !PackTransform(std::span(Result.Data).first<FPrimitiveSceneShaderData::HeaderOffset>(), Transform, Bounds))
 			return {};
 		Result.Data[FPrimitiveSceneShaderData::HeaderOffset] = PackUint4(InstanceOffset, InstanceCount, 1, 0);
-		for (uint32 Index = 0; Index < PrimitiveCustomDataFloatCount / 4; ++Index)
-			for (uint32 Channel = 0; Channel < 4; ++Channel)
-				Result.Data[FPrimitiveSceneShaderData::CustomDataOffset + Index][Channel] = CustomData.Values[Index * 4 + Channel];
+		Result.SetCustomData(CustomData);
 		return Result;
+	}
+
+	auto FPrimitiveSceneShaderData::SetCustomData(const FPrimitiveCustomData& CustomData) -> void
+	{
+		std::memcpy(Data.data() + CustomDataOffset, CustomData.Values.data(), sizeof(CustomData.Values));
 	}
 
 	auto FInstanceSceneShaderData::FromPrimitive(const FPrimitiveSceneShaderData& Primitive,
@@ -53,7 +55,7 @@ namespace Durin
 	{
 		static_assert(HeaderOffset == FPrimitiveSceneShaderData::HeaderOffset);
 		FInstanceSceneShaderData Result;
-		if (std::bit_cast<uint32>(Primitive.Data[HeaderOffset].z) == 0) return Result;
+		if (!Primitive.IsActive()) return Result;
 		std::ranges::copy(std::span(Primitive.Data).first<HeaderOffset>(), Result.Data.begin());
 		Result.Data[HeaderOffset] = PackUint4(PrimitiveId, 0, 1, InstancePayloadDataOffset);
 		Result.Data[PayloadOffset] = PackUint4(PrimitiveCustomDataFloatCount, 0, 0, 0);
@@ -62,10 +64,10 @@ namespace Durin
 
 	auto FInstanceSceneShaderData::Build(uint32 PrimitiveId, uint32 InstanceRelativeId,
 		uint32 InstancePayloadDataOffset, FPrimitiveInstanceId StableId,
-		const FMatrix& LocalToWorld, const FBox& WorldBounds) -> bool
+		const FMatrix& Transform, const FBox& WorldBounds) -> bool
 	{
 		Data = {};
-		if (!PackTransform(std::span<FVector4f, 16>(Data.data(), 16), LocalToWorld, WorldBounds)) { Data = {}; return false; }
+		if (!PackTransform(std::span<FVector4f, 16>(Data.data(), 16), Transform, WorldBounds)) { Data = {}; return false; }
 		Data[HeaderOffset] = PackUint4(PrimitiveId, InstanceRelativeId, 1, InstancePayloadDataOffset);
 		Data[PayloadOffset] = PackUint4(PrimitiveCustomDataFloatCount, StableId.Id, 0, 0);
 		return true;

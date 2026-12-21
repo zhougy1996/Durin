@@ -52,7 +52,7 @@ namespace Durin
 			}
 		}
 		const auto& Inputs = Record->GetBinding();
-		FMeshBatch Batch;
+		FDynamicMeshBatch Batch;
 		Batch.PrimitiveId = Context.PrimitiveId;
 		Batch.BatchId = Context.BatchId;
 		Batch.PrimitiveIdMode = EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo;
@@ -61,6 +61,7 @@ namespace Durin
 		Batch.CustomPrimitiveData = Context.CustomPrimitiveData;
 		Batch.CustomInstanceData = Context.CustomInstanceData;
 		Batch.LocalToWorld = Context.LocalToWorld;
+		Batch.Winding = Context.Winding;
 		Batch.WorldBounds = Context.WorldBounds;
 		Batch.FactoryKey = Inputs->GetFactoryKey();
 		Batch.LayoutKey = Inputs->GetLayoutKey();

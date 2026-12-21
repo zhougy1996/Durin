@@ -6,7 +6,7 @@
 
 ## Scope And Verdict
 
-The remaining findings are P2 and P3. The smallest independent cleanup is
+Only P3 findings remain. The smallest independent cleanup is
 the unread level editor field. [Deferred primitive recreation](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-primitive-recreation)
 removed the incremental slot setter that retired commands before rejecting
 a binding. [World collection publication](../Runtime/Rendering/Materials/MaterialSystem.md#world-scoped-parameter-collections)
@@ -48,6 +48,18 @@ in `46001df83`. The [ISM migration](../Plans/Archive/2026-12/InstanceDataPipelin
 in `dbf438e21` addressed both repeated full-batch validation and structural
 replacement for single-channel edits. The old three-pass inverse count no
 longer describes component publication.
+
+[Instance publication](../../Engine/Source/Runtime/Engine/Private/Rendering/InstancedStaticMeshSceneProxy.cpp)
+composes world transforms and bounds when the parent or instance data changes.
+[Mesh collection](../../Engine/Source/Runtime/Engine/Public/Rendering/MeshBatch.h)
+and [GPU packing](../../Engine/Source/Runtime/RenderCore/Private/PrimitiveSceneShaderData.cpp)
+reuse the [published transforms](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#primitive-and-instance-transforms).
+Only forward matrices and winding remain in the CPU transform rows. Parameter
+packing computes the origin-relative inverse and checks float transport.
+[Picking](../../Engine/Source/Runtime/Renderer/Private/Renderers/HitProxyRenderer.cpp)
+shares the persistent GPUScene with ordinary and shadow draws. Primitive
+channel changes patch packed data directly. The historical timing comparison
+does not measure the new layout or preparation cost.
 
 This is a static survey using the [code quality principles](../Development/Standards/CodeQuality.md).
 The inventory covers tracked engine files at `5a622ad1e`. Only selected candidates received
@@ -154,7 +166,7 @@ ordering. They do not establish frame cost, cache miss frequency or visual bugs.
 | Input | Where changes collapse | What survives to the render side |
 | --- | --- | --- |
 | Component transform | Scene.cpp 909–923 overwrites the pending matrix per scene info. Lines 631–649 skip detached or unchanged entries before attachment. | World bounds, uniform and GPU transform update. Validity or winding changes also retire commands. |
-| Primitive custom floats | [PrimitiveComponent.cpp](../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp) 69–77 skips equal values. Direct scene calls bypass this comparison. | Each delivered write updates the proxy and attempts a fallback uniform update. A pure primitive-data dirty mask skips instance work. |
+| Primitive custom floats | [PrimitiveComponent.cpp](../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp) 68–78 skips equal values. Direct scene calls bypass this comparison. | Each delivered write updates the proxy and attempts a fallback uniform update. A pure primitive-data dirty mask skips instance work. |
 | ISM custom floats | [Deferred publication](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication) gathers final values for touched rows. Structural changes supersede patches. | Scene.cpp 942–966 queues payload updates by stable ID for accepted patches. Only full replacement refreshes bounds here. |
 | Spline deformation | [SplineMeshComponent.cpp](../../Engine/Source/Runtime/Engine/Private/Components/SplineMeshComponent.cpp) 407–417 submits parameters with conservative bounds. | Each accepted write updates the spline uniform, clears geometry bindings and refreshes bounds. Submission order matters. |
 | Material slot | [Component assignment](../../Engine/Source/Runtime/Engine/Private/Components/MeshComponent.cpp) skips identical overrides. The World coalesces proxy recreation. | A new proxy resolves all slots at publication. Existing material parameter updates remain independent. |
@@ -166,29 +178,7 @@ drain (Scene.cpp 892–907, 631–649). A replacement can reuse the ID. The old
 transform points to the old info. GPUScene additionally stamps queued work
 with a slot generation and checks it during queue processing at 282 and 348–352. Keep both protections.
 [GPUSceneTests.cpp](../../Engine/Tests/Native/EngineTests/Private/GPUSceneTests.cpp)
-2278–2319 exercises coalescing, removal and reuse.
-
-### P2 — Some value checks repeat while others strengthen admission
-
-- [Instance validation](../../Engine/Source/Runtime/RenderCore/Public/Rendering/InstancedStaticMeshRenderData.h)
-  checks matrix finiteness immediately before [TryInverse](../../Engine/Source/Runtime/Core/Public/Math/Operations.h)
-  324–335 checks it again. This local predicate is a narrow removal candidate.
-  The [scene transform](../../Engine/Source/Runtime/Engine/Public/Rendering/PrimitiveSceneTransform.h)
-  20–28 also checks float representability. Failure at [proxy grouping](../../Engine/Source/Runtime/Engine/Private/Rendering/InstancedStaticMeshSceneProxy.cpp) lines 97–98
-  suppresses grouping while keeping individual collection available.
-  Compare singular, nonfinite and double-invertible but float-invalid inputs.
-- [Primitive custom data](../../Engine/Source/Runtime/RenderCore/Public/Rendering/PrimitiveCustomData.h)
-  validates the written span. Direct callers can still supply arbitrary
-  arrays. Scene.cpp 931 checks all 32 floats, captures by value, then
-  ignores the proxy setter's repeated validation result at 935. Consider
-  simplifying this handoff only if other setter callers remain protected.
-  Compare nonfinite direct calls, partial edits and initial proxy creation.
-- [MeshBatch.h](../../Engine/Source/Runtime/Engine/Public/Rendering/MeshBatch.h)
-  203–211 and [MeshBatchValidationCache.h](../../Engine/Source/Runtime/Engine/Public/Rendering/MeshBatchValidationCache.h)
-  17–35 duplicate bounds and channel predicates in alternative branches.
-  Share the predicate if practical. Keep the cache's exact value comparisons.
-  Repeat a batch ID with changed bounds or nonfinite channels and compare
-  cached and uncached rejection. These branches do not run in series.
+2281–2322 exercises coalescing, removal and reuse.
 
 ### P3 — Light and cloud registries repeat admission under assertions
 

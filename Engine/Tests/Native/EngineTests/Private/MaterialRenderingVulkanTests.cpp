@@ -616,8 +616,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		}
 		auto Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
 			FStaticMeshRenderInstances::TryCreate(Instances).value());
-		ASSERT_TRUE(Proxy->SetCustomPrimitiveData(PrimitiveData));
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1000), std::move(Proxy), FMatrix(1.0));
+		Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1000), PrimitiveData);
 		for (auto* Scene : {Instanced.Get(), Dynamic.Get()})
 		{
 			FDirectionalLightSceneData Light; Light.Intensity = 3.f;
@@ -1196,8 +1196,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			}
 			auto Extra = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
 				FStaticMeshRenderInstances::TryCreate(Small).value());
-			ASSERT_TRUE(Extra->SetCustomPrimitiveData(PrimitiveData));
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1001), std::move(Extra), FMatrix(1.0));
+			Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1001), PrimitiveData);
 			FObservation D, CPU, Mixed;
 			bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
 			bDynamicInstancing = true; Render(Instanced.Get(), false, ERenderMode::Lit, CPU);
@@ -1226,8 +1226,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             auto DynamicProxy = std::make_unique<FIndependentBindingProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
                 FStaticMeshRenderInstances::TryCreate(DynamicInstances).value());
             DynamicProxy->bDynamicSceneData = true;
-            ASSERT_TRUE(DynamicProxy->SetCustomPrimitiveData(PrimitiveData));
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1002), std::move(DynamicProxy), FMatrix(1.0));
+            Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1002), PrimitiveData);
             FObservation DualDirect, DualGPU;
             bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, DualDirect);
             FInstanceCullingCapture Capture;
@@ -1331,8 +1331,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             FSceneTestOwner Zero;
             auto Proxy = std::make_unique<FConservativeBoundsProxy>(Geometry.get(), std::vector{Custom->GetRenderProxy()},
                 FStaticMeshRenderInstances::TryCreate(Outside).value());
-            ASSERT_TRUE(Proxy->SetCustomPrimitiveData(PrimitiveData));
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Zero, FPrimitiveComponentId(5000), std::move(Proxy), FMatrix(1.0));
+            Zero->UpdatePrimitiveCustomData(FPrimitiveComponentId(5000), PrimitiveData);
             VisibilityMode = EViewVisibilityMode::Normal;
             FObservation D, G;
             bDynamicInstancing = false; Render(Zero.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
@@ -1399,8 +1399,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             }
             auto OpaqueProxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{Opaque->GetRenderProxy()},
                 FStaticMeshRenderInstances::TryCreate(Layout).value());
-            ASSERT_TRUE(OpaqueProxy->SetCustomPrimitiveData(PrimitiveData));
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1100), std::move(OpaqueProxy), FMatrix(1.0));
+            OpaqueISM->UpdatePrimitiveCustomData(FPrimitiveComponentId(1100), PrimitiveData);
             FDirectionalLightSceneData FamilyLight;
             FamilyLight.Intensity = 3.f;
             ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*OpaqueISM, FLightComponentId(1100), FamilyLight), nullptr);
