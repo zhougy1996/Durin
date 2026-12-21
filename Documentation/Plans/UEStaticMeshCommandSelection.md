@@ -2,7 +2,7 @@
 
 Summary: Select retained static mesh draw commands during pass relevance and bypass redundant resource preparation for receiver and directional shadow hits.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-21
 
 Status: Active
 Completed:
@@ -42,7 +42,11 @@ prepared mesh passes. The comparison switches are gone. A smaller selection
 trace remains. [Shadow preparation](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
 owns the shared-caster proof. Stage 2 receiver implementation and Win64
 qualification are complete. One platform check remains open for Metal MRT
-readback on macOS. The next implementation work is Stage 3.
+readback on macOS. Stage 3 has adopted common lookup. Stage 4 timing remains open.
+At `1c47fdbfc`, warmup and interactive rendering use the same family entry.
+Water depth and shading use independent pass admission under the
+[GBuffer contract](../Runtime/Rendering/Pipeline/GBuffer.md). The Win64
+Stage 4 correctness checks below passed, including the dynamic path.
 
 Stages 0 and 1 are complete. See the [Release baseline and budgets](#release-baseline-and-budgets),
 [UE comparison](#ue-58-contract-comparison) and [selection evidence](#stage-1-validation).
@@ -1119,13 +1123,37 @@ Depends on Stages 2 and 3. Preserve ordered updates for every submission.
 - [x] SingleLayerWaterRendering.cpp replaced `DrawWaterSurfaces` with
   prepared depth and shading command passes. RDG supplies current view,
   instance, base pass and water inputs before the draw loops.
-- [ ] Check current material collection, texture, custom data and time changes
+- [x] Check current material collection, texture, custom data and time changes
   with retained commands. Rebuild only affected sources on structural changes.
   Verify water depth, coverage, shading and reflection with multiple views,
   reflections disabled and dynamic fallback. Compare images and pass counts.
-- [ ] Confirm recording performs no layout discovery and cached commands
-  contain no previous-frame bindings. Report water recording time separately
-  from preparation and identify any remaining dynamic costs.
+- [x] Confirm recording consumes prepared layouts and current view bindings.
+- [ ] Report water recording time separately from preparation and identify
+  remaining dynamic costs.
+
+**Stage 4 correctness (2026-12-21)**
+
+On `1c47fdbfc` plus this change, Win64-Debug-DurinEditor, Windows MSVC,
+RTX 3090 Vulkan, the default run passed 300 cases in
+`Build/p56-final.xml`. RendererSceneContractTests (190) covers loss of
+either water variant followed by loss of both. The first failure preserves
+the sibling pass and the second withholds the draw once. Recording keeps
+the existing per-draw skip policy. Shader layout selection occurs in
+MeshPassProcessor.cpp during preparation. Water records only the selected
+commands with RDG instance and view parameters.
+
+WaterSurfaceRenderingVulkanTests (4) and WaterZoneVulkanTests (1) cover
+depth, masked coverage, reflection on/off and time-dependent displacement.
+Two views swap material times across consecutive frames. Both halves match
+their distinct single-view references pixel for pixel, with one depth and
+one shading pass per view. A proxy with no static publication repeats the
+same check and matches the retained result. MaterialRenderingVulkanTests
+(12) covers parameter collection changes, custom data, time, textures,
+samplers and material replacement. StaticMeshRenderPreparationVulkanTests
+(14), StaticMeshPreparationTests (3) and EditorRenderingTests (76) cover
+publication, resource replacement, admission and editor consumers.
+See the [cascade verification](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+for the shared workload. This receipt makes no Release timing claim.
 
 ### Stage 5: Qualify and retire superseded preparation
 

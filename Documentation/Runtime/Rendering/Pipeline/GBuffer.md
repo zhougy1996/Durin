@@ -57,7 +57,10 @@ supports above-water rendering and sky environment reflections.
 Graph construction forwards the shaded water color and depth when the reflection
 pipeline, environment inputs, lighting uniform or reflection view uniform is
 unavailable. Depth and shading select opaque or masked water materials and batch
-their commands independently. Each pass skips rejected commands and continues
+their commands independently. Failure to build one variant removes only its
+pass bit while the other remains eligible. Both passes read the current view
+and instance bindings from RDG. The shading pass also reads the current water
+snapshot. Each pass skips rejected commands and continues
 drawing. A depth-only surface can occlude later geometry. Sky reflection requires
 a written shading record, identified by the alpha channel of the cleared
 normal/roughness attachment. Later passes consume the scene attachments directly.

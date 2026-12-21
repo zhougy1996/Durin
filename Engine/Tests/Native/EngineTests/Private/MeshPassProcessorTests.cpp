@@ -719,6 +719,48 @@ TEST_F(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedPasses)
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::GBuffer), 7);
 }
 
+TEST_F(FRendererSceneContractTests, WaterBuildFailurePreservesOnlyTheSurvivingPass)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    using EPass = EMeshPipelinePass;
+    EnqueueRenderCommand("RejectWaterPass", [](FRHICommandListImmediate&) {
+        const auto Binding = std::make_shared<FStaticMeshBatchBinding>();
+        const auto Factory = FindMeshVertexFactory(Binding->GetFactoryKey());
+        ASSERT_TRUE(Factory);
+        const FMaterialStaticProperties Water{.ShadingModel = EMaterialShadingModel::SingleLayerWater};
+        const FMeshPassProcessorBatch Batch{Water, *Factory, {}, EGeometryTopology::TriangleList, {}};
+        FResolvedStaticMeshView::FMaterialUniform Material;
+        for (const auto First : {EPass::SingleLayerWater, EPass::SingleLayerWaterDepth})
+        {
+            const auto Other = First == EPass::SingleLayerWater ? EPass::SingleLayerWaterDepth : EPass::SingleLayerWater;
+            FPreparedStaticMeshView Prepared;
+            auto& Primitive = Prepared.Primitives.emplace_back();
+            Primitive.CollectedBinding = Binding;
+            Prepared.Opaque.emplace_back();
+            FResolvedStaticMeshView Resolved;
+            auto& Record = Resolved.Draws.emplace_back();
+            Record.bReady = true;
+            Record.AddPass(First);
+            Record.AddPass(Other);
+            Resolved.Observations.ResourcePreparationSuccessfulDraws = 1;
+            // No vertex declaration or shader map. Each request fails independently.
+            const FDynamicMeshCommandBuildRequest Request{Primitive, Prepared.Opaque, 1, Batch, {}, Material};
+            Resolved.GetMeshDrawCommandPass(First).DispatchDynamicMeshDrawCommands({Request});
+            EXPECT_EQ(AdmitStaticMeshDraws(Prepared, Resolved), 0u);
+            ASSERT_EQ(Prepared.Opaque.size(), 1u);
+            EXPECT_TRUE(Record.bReady);
+            EXPECT_FALSE(Record.HasPass(First));
+            EXPECT_TRUE(Record.HasPass(Other));
+            Resolved.GetMeshDrawCommandPass(Other).DispatchDynamicMeshDrawCommands({Request});
+            EXPECT_EQ(AdmitStaticMeshDraws(Prepared, Resolved), 1u);
+            EXPECT_TRUE(Prepared.Opaque.empty());
+            EXPECT_FALSE(Record.bReady);
+            EXPECT_EQ(Resolved.Observations.ResourcePreparationRejectedDraws, 1u);
+        }
+    });
+    FlushRenderingCommands();
+}
+
 TEST_F(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFirst)
 {
     using namespace Durin; using namespace RendererPrivate;

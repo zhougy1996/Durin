@@ -341,6 +341,8 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		bool bPost = false;
 		bool bMixedDepth = false;
 		bool bSky = false;
+		bool bDynamicWater = false;
+		bool bSplit = false;
 	};
 	const auto Render = [&](FVariant Variant, FCapture& Out, bool bCaptureGraph = false,
 		const FMaterialRenderProxyRef& FrontWater = {}, FStaticMeshRenderData* FrontGrid = nullptr) {
@@ -352,8 +354,16 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 			FMatrix Transform(1);
 			Transform[0][0] = ScaleX;
 			Transform[3][2] = Z - .5;
-			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
-				std::make_unique<FStaticMeshSceneProxy>(Mesh ? Mesh : Grid.get(), std::vector{Proxy}), Transform);
+			struct FDynamicGrid final : FStaticMeshSceneProxy
+			{
+				using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+				void DrawStaticElements(FStaticPrimitiveDrawInterface*) const override {}
+			};
+			auto* Data = Mesh ? Mesh : Grid.get();
+			std::unique_ptr<FStaticMeshSceneProxy> Source;
+			if (Variant.bDynamicWater && Id == 702) Source = std::make_unique<FDynamicGrid>(Data, std::vector{Proxy});
+			else Source = std::make_unique<FStaticMeshSceneProxy>(Data, std::vector{Proxy});
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id), std::move(Source), Transform);
 		};
 		Add(700, .8, Variant.bSky ? Sky : Bed);
 		if (Variant.bOverlay) Add(701, Variant.bMixedDepth ? .36 : Variant.bPost ? .25 : .5, Overlay);
@@ -378,7 +388,59 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
 			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
 			{}, bCaptureGraph ? &Out.Graph : nullptr);
-		EXPECT_EQ(Result, ERenderViewResult::Success);
+		ASSERT_EQ(Result, ERenderViewResult::Success);
+		if (!Variant.bSplit) return;
+		auto ZeroView = View;
+		ZeroView.MaterialTimeSeconds = 0.;
+		FByteBuffer Zero;
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, ZeroView, Target, {},
+			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Zero); }),
+			ERenderViewResult::Success);
+		ASSERT_EQ(Zero.size(), 86u * 64 * 4);
+		ASSERT_EQ(Zero.size(), Out.Pixels.size());
+		ASSERT_NE(Zero, Out.Pixels);
+		EnqueueRenderCommand("WaterSplitViews", [&](FRHICommandListImmediate& Commands) {
+			const auto Split = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("WaterSplit", 172, 64, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+			ASSERT_TRUE(Split);
+			for (uint32 FrameIndex = 0; FrameIndex < 2; ++FrameIndex)
+			{
+				FGeometryQualificationFrame Frame(Commands);
+				FSceneViewFamily Family;
+				Family.Scene = Scene.Get();
+				Family.bCaptureGraph = true;
+				Family.Options.bEnableWaterReflections = false;
+				for (uint32 Eye = 0; Eye < 2; ++Eye)
+				{
+					auto EyeView = View;
+					EyeView.ViewFamily = &Family;
+					EyeView.UnconstrainedViewRect = {Eye * 86, 0, 86, 64};
+					EyeView.MaterialTimeSeconds = Eye == FrameIndex ? .7 : 0.;
+					AddSceneView(std::move(EyeView));
+				}
+				const auto Output = Renderer.RenderViewFamily_RenderThread(Commands, Family, Split);
+				ASSERT_EQ(Output.Result, ERenderViewResult::Success);
+				ASSERT_TRUE(Output.GraphCapture);
+				const auto& Passes = Output.GraphCapture->Passes;
+				for (const auto* Name : {"Water.NearestDepth", "Water.Shading"})
+					EXPECT_EQ(std::ranges::count_if(Passes, [&](const auto& Pass) { return Pass.Name.ends_with(Name); }), 2);
+				FByteBuffer Pixels;
+				ReadWaterPixels(Commands, Split, Pixels);
+				ASSERT_EQ(Pixels.size(), 172u * 64 * 4);
+				for (uint32 Eye = 0; Eye < 2; ++Eye)
+				{
+					const auto& Expected = Eye == FrameIndex ? Out.Pixels : Zero;
+					for (uint32 Row = 0; Row < 64; ++Row)
+					{
+						const auto Start = (Row * 172 + Eye * 86) * 4;
+						ASSERT_TRUE(std::ranges::equal(std::span(Pixels).subspan(Start, 86 * 4),
+							std::span(Expected).subspan(Row * 86 * 4, 86 * 4))) << Eye << " row " << Row;
+					}
+				}
+			}
+		});
+		FlushRenderingCommands();
 	};
 	{
 		FCapture BedOnly, NoWater, Front, Back, HoleAtFront, Swapped, PostOnly, PostAndWater;
@@ -483,7 +545,14 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		const FVariant Mixed{.bOverlay = true, .bFront = true, .bPost = true, .bMixedDepth = true};
 		FCapture Flat, GPUDisplaced, CPUDisplaced;
 		Render(Mixed, Flat);
-		Render(Mixed, GPUDisplaced, false, Animated);
+		auto Split = Mixed;
+		Split.bSplit = true;
+		Render(Split, GPUDisplaced, false, Animated);
+		ASSERT_FALSE(HasFailure());
+		FCapture Dynamic;
+		Split.bDynamicWater = true;
+		Render(Split, Dynamic, false, Animated);
+		ASSERT_EQ(Dynamic.Pixels, GPUDisplaced.Pixels);
 		Render(Mixed, CPUDisplaced, false, Water, DisplacedGrid.get());
 		ASSERT_FALSE(HasFailure());
 		ASSERT_EQ(GPUDisplaced.Pixels.size(), CPUDisplaced.Pixels.size());
