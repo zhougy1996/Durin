@@ -20,7 +20,7 @@ namespace Durin
 
 	auto APawn::AdmitControlIntent(const FPawnControlIntent& Intent) -> bool
 	{
-		if (bHasPendingControlIntent
+		if (!HasBegunPlay() || bHasPendingControlIntent
 			|| !std::isfinite(Intent.Move.x)
 			|| !std::isfinite(Intent.Move.y)
 			|| !std::isfinite(Intent.Look.x)

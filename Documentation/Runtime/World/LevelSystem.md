@@ -483,7 +483,9 @@ by [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 
 ## World Operation Boundaries
 
-On the Game Thread, Tick snapshots the levels whose tick registries it starts.
+On the Game Thread, an unpaused World tick advances timers before input
+preparation, even before play. Once the World has begun play, the same tick
+snapshots the levels whose tick registries it starts.
 The frame ends those registries before timer dispatch, including on early exit.
 `bInTick` prevents recursive frames and teardown of a running registry.
 
@@ -576,8 +578,9 @@ spawned pawn and controller.
 The default implementation calls `DWorld::NotifyBeginPlay`. An override may
 return immediately and call `Super::StartPlay()` later, including from an
 unbound World timer. The host can stop the World while it waits. World
-subsystems and timers run while waiting, but Actor Tick and player input
-wait for the initial Actor pass. Repeated notifications have no effect.
+subsystems and timers run while waiting. The local player controller processes
+input before Actor Tick starts. A Pawn accepts control intent only once it
+enters play. Repeated notifications have no effect.
 
 Worlds without a game mode notify Actors directly. The pass uses
 `FActorRange` and leaves partially activated Levels to their own streaming

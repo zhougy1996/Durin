@@ -304,6 +304,7 @@ namespace
 	{
 	public:
 		using AGameMode::AGameMode;
+		auto GetPlayerControllerClass() const -> Durin::DClass* override { return IntentControllerClass(); }
 		auto GetDefaultPawnClass() const -> Durin::DClass* override { return IntentPawnClass(); }
 		auto StartPlay() -> void override {}
 		void BeginActors() { AGameMode::StartPlay(); }
@@ -906,7 +907,12 @@ TEST(FNativeGameplayBootstrapTests, GameModeCanBeginActorsFromATimerAfterWorldSt
 	EXPECT_FALSE(World->TryStartPlay());
 	auto* Late = World->SpawnActor<AActor>();
 	ASSERT_TRUE(Late);
-	World->Tick({.DeltaSeconds = 0.01f});
+	auto* Controller = static_cast<FIntentPlayerController*>(World->GetLocalPlayerController());
+	ASSERT_TRUE(Controller && Controller->GetPawn());
+	FGameInputState Input;
+	World->Tick({.DeltaSeconds = 0.01f, .GameInput = &Input});
+	EXPECT_EQ(Controller->GetBuildCount(), 1u);
+	EXPECT_FALSE(Controller->GetPawn()->HasPendingControlIntent());
 	EXPECT_FALSE(Start->HasBegunPlay());
 	EXPECT_FALSE(Late->HasBegunPlay());
 	EXPECT_EQ(Begins, 0);

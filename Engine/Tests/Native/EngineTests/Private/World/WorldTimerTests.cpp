@@ -335,16 +335,19 @@ TEST_F(FWorldTimerTests, PhysicsAndFrameTailObserveTheSameScaledStep)
 	EXPECT_TRUE(bCalled);
 }
 
-TEST(FWorldTimerStartupTests, TimersRegisteredBeforeAndDuringBeginPlayWaitForGameplayTick)
+TEST(FWorldTimerStartupTests, TimersAdvanceBeforeBeginPlayWithoutTickingActors)
 {
 	auto* World = CreateWorld();
 	auto* Actor = World->SpawnActor<Durin::FTimerTestActor>();
 	int Calls = 0;
 	auto& Timers = World->GetTimerManager();
-	const auto Early = Timers.SetTimer(0.5, [&] { ++Calls; });
-	ASSERT_TRUE(Timers.IsTimerActive(Early));
-	World->Tick({.DeltaSeconds = 1});
-	EXPECT_EQ(Timers.GetGameTimeSeconds(), 0.0);
+	int ActorTicks = 0;
+	Actor->Callback = [&](float) { ++ActorTicks; };
+	Timers.SetTimer(0.5, [&] { ++Calls; });
+	World->Tick({.DeltaSeconds = 0.5f});
+	EXPECT_EQ(Timers.GetGameTimeSeconds(), 0.5);
+	EXPECT_EQ(Calls, 1);
+	EXPECT_EQ(ActorTicks, 0);
 	Actor->OnBegin = [&]
 	{
 		const auto Handle = Timers.SetTimerForObjectNextTick(Actor,
@@ -353,15 +356,39 @@ TEST(FWorldTimerStartupTests, TimersRegisteredBeforeAndDuringBeginPlayWaitForGam
 	};
 	EXPECT_TRUE(World->TryStartPlay());
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	EXPECT_EQ(Calls, 0);
-	World->Tick({});
 	EXPECT_EQ(Calls, 1);
-	World->Tick({.DeltaSeconds = 0.5});
+	World->Tick({.DeltaSeconds = 0.5f});
+	EXPECT_EQ(Timers.GetGameTimeSeconds(), 1.0);
 	EXPECT_EQ(Calls, 2);
+	EXPECT_EQ(ActorTicks, 1);
 	World->EndPlay();
 	World->CleanupWorld();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldTimerStartupTests, PauseAndSingleStepApplyBeforePlayAcrossWorldTypes)
+{
+	using namespace Durin;
+	for (auto Type : {EWorldType::Game, EWorldType::PIE, EWorldType::Editor, EWorldType::EditorPreview})
+	{
+		auto* World = CreateWorld(nullptr, Type);
+		auto& Timers = World->GetTimerManager();
+		ASSERT_TRUE(World->SetTimeScale(0.5f));
+		World->SetPaused(true);
+		int Calls = 0;
+		Timers.SetTimerForNextTick([&] { ++Calls; });
+		World->Tick({.DeltaSeconds = 1});
+		EXPECT_EQ(Calls, 0);
+		World->RequestSingleStep();
+		World->Tick({.DeltaSeconds = 1});
+		EXPECT_EQ(Calls, 1);
+		World->Tick({.DeltaSeconds = 1});
+		EXPECT_EQ(Timers.GetGameTimeSeconds(), 0.5);
+		World->CleanupWorld();
+		MarkObjectHierarchyAsGarbage(World);
+	}
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldTimerStartupTests, CleanupReleasesTimersWithoutBeginPlay)

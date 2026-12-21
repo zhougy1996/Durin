@@ -15,10 +15,10 @@ and PIE duplication. A live World accepts timers before and during startup.
 Teardown closes registration. Failed registration returns a handle with zero
 generation.
 
-The gameplay clock starts advancing on unpaused World ticks after the World
-enters BeginPlay. A timer registered earlier keeps its full delay until then.
-Timers can run in `WaitingForBeginPlay`, so a timer can start Actors on a
-later frame. Editor and Preview Worlds advance timers during explicit play.
+Each unpaused World tick advances the timer clock, including before BeginPlay
+and in Editor and EditorPreview Worlds. A World that the host does not tick
+accumulates no time. Starting play preserves elapsed time and pending timers.
+A timer can start Actors while the World waits in `WaitingForBeginPlay`.
 
 `DWorld::CleanupWorld` clears timers and resets accumulated game time, including
 when startup failed or play never began. Handles from a retired World cannot
@@ -28,14 +28,14 @@ operate on timers in its replacement.
 leaves the old value unchanged on rejection. World Tick captures the multiplier
 at entry, before input or user callbacks. The same scaled float
 delta feeds gameplay subsystems, Actor/Component Tick, and the manager's double
-accumulator. Non-gameplay Editor/Preview subsystem ticks retain the host delta.
+accumulator, including for Editor and EditorPreview World timers.
 Negative/nonfinite input deltas or a scaled delta outside float range reject
 the entire Tick without consuming a single-step request.
 
-World pause suppresses gameplay frame admission and time advancement. A single
-step admits one frame with that call's scaled delta. Scale zero is distinct:
-it admits frames with zero elapsed gameplay time, so next-frame and zero-delay
-callbacks may execute while positive-duration timers remain pending.
+World pause stops the timer clock and dispatch. A single step advances one
+frame with that call's scaled delta, even before play. At zero time scale,
+unpaused ticks still dispatch next-frame and zero-delay timers while
+positive-duration timers remain pending.
 
 ## API And Scheduling
 
@@ -43,7 +43,7 @@ callbacks may execute while positive-duration timers remain pending.
 auto& Timers = World.GetTimerManager();
 auto Delayed = Timers.SetTimer(2.0, [] { /* once after two game seconds */ });
 auto Repeating = Timers.SetTimer(0.5, [] { /* periodic check */ }, 0.5);
-auto NextFrame = Timers.SetTimerForNextTick([] { /* next admitted game frame */ });
+auto NextFrame = Timers.SetTimerForNextTick([] { /* next unpaused World tick */ });
 Timers.ClearTimer(Repeating);
 ```
 
@@ -54,7 +54,7 @@ Changing an existing timer means clearing its handle and registering a new one.
 
 World admits pending timers and advances time before input preparation. Timers
 registered or resumed after that admission, including during any Tick group or
-timer callback, wait until at least the next admitted gameplay frame. Timers
+timer callback, wait until at least the next unpaused World tick. Timers
 registered between frames become eligible in the next one. Positive delays
 start at the current gameplay clock; a long next frame may already reach them.
 

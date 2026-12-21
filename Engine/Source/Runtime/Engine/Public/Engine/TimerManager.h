@@ -29,7 +29,7 @@ namespace Durin
 
 		// Registration is allowed before play. Invalid input or a closing World returns an invalid handle.
 		// Delay is finite and nonnegative; Interval == 0 is one-shot, otherwise positive.
-		// New timers never execute in the gameplay frame that registered them.
+		// New timers never execute in the World tick that registered them.
 		ENGINE_API auto SetTimer(double Delay, TMoveOnlyFunction<void()> Callback, double Interval = 0.0) -> FTimerHandle;
 		ENGINE_API auto SetTimerForNextTick(TMoveOnlyFunction<void()> Callback) -> FTimerHandle;
 		// Only the weak owner must resolve at dispatch. Its play state and World are independent of this timer.
@@ -39,7 +39,7 @@ namespace Durin
 		ENGINE_API auto ClearTimer(FTimerHandle Handle) -> bool;
 		ENGINE_API auto ClearAllTimersForObject(const DObject* Owner) -> void;
 		ENGINE_API auto PauseTimer(FTimerHandle Handle) -> bool;
-		// Resuming retains remaining time and waits until at least the next gameplay frame.
+		// Resuming retains remaining time and waits until at least the next unpaused World tick.
 		ENGINE_API auto UnpauseTimer(FTimerHandle Handle) -> bool;
 		ENGINE_API auto IsTimerActive(FTimerHandle Handle) const -> bool;
 		ENGINE_API auto IsTimerPaused(FTimerHandle Handle) const -> bool;

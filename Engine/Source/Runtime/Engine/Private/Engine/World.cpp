@@ -135,15 +135,12 @@ namespace Durin
 		const float GameplayDelta = static_cast<float>(ScaledDelta);
 		if (WorldPartition) WorldPartition->CellActivationsThisFrame = 0;
 		TGuardValue TickGuard(bInTick, true);
-		const bool bStarted = HasEnteredBeginPlay();
-		const bool bPausedThisFrame = bPaused && !(bStarted && std::exchange(bSingleStepRequested, false));
-		const bool bAdvanceTime = bStarted && !bPausedThisFrame;
-		const bool bGameplay = bAdvanceTime && HasBegunPlay();
-		if (bStarted && bPausedThisFrame) ClearPendingGameplayIntent();
-		if (bAdvanceTime) Timers.StartFrame(GameplayDelta);
+		const bool bPausedThisFrame = bPaused && !std::exchange(bSingleStepRequested, false);
+		if (bPausedThisFrame) ClearPendingGameplayIntent();
+		else Timers.StartFrame(GameplayDelta);
 		if (auto* Controller = GetLocalPlayerController(); Controller && Context.GameInput)
 		{
-			if (bGameplay) Controller->PreparePlayerInput(*Context.GameInput);
+			if (!bPausedThisFrame) Controller->PreparePlayerInput(*Context.GameInput);
 			else
 			{
 				// Observe releases during pause so held-source suppression can retire.
@@ -153,7 +150,7 @@ namespace Durin
 			}
 		}
 		if (!IsLive()) return;
-		if (bGameplay)
+		if (!bPausedThisFrame && HasBegunPlay())
 		{
 			struct FTickFrame
 			{
@@ -176,7 +173,7 @@ namespace Durin
 				}
 			}
 		}
-		if (bAdvanceTime)
+		if (!bPausedThisFrame)
 		{
 			Timers.Dispatch();
 			if (!IsLive()) return;
