@@ -42,7 +42,8 @@ namespace Durin
 	{
 		if (StaticMesh) StaticMesh->RequestRenderDataAndResources();
 
-		MarkRenderStateDirty();
+		// Retire the borrowed geometry before the previous mesh can release it.
+		HandleStaticMeshRenderDataChanged();
 		RecreatePhysicsState();
 	}
 
@@ -155,6 +156,7 @@ namespace Durin
 
 	auto DStaticMeshComponent::HandleStaticMeshRenderDataChanged() -> void
 	{
-		MarkRenderStateDirty();
+		if (IsRegistered()) RecreateRenderState();
+		else PrecachePSOs();
 	}
 }

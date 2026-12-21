@@ -25,6 +25,7 @@ namespace Durin
 	class APawn;
 	class AGameMode;
 	class APlayerController;
+	class DPrimitiveComponent;
 	class DInstancedStaticMeshComponent;
 	class FSceneInterface;
 	class IRendererModule;
@@ -285,6 +286,7 @@ namespace Durin
 		FScenePtr RenderScene;
 		friend class DInstancedStaticMeshComponent;
 		// Non-owning. Components cancel before unregistering or rebuilding their proxy.
+		std::unordered_set<DPrimitiveComponent*> PendingRenderStateUpdates;
 		std::unordered_set<DInstancedStaticMeshComponent*> PendingInstanceUpdates;
 		EWorldType WorldType = EWorldType::Game;
 		EWorldPlayState PlayState = EWorldPlayState::Stopped;

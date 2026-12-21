@@ -94,6 +94,7 @@ TEST(FMaterialRenderProxyTests, SceneBindingRequestsTheInheritedPermutation)
 	Component->SetStaticMesh(Mesh);
 	Component->SetMaterial(0, Child);
 	Component->RegisterComponent();
+	Harness.World->SendAllEndOfFrameUpdates();
 	WaitForRenderingThread();
 	ASSERT_TRUE(RequestMaterialRecompile(*Parent));
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -277,6 +278,7 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	Second->SetMaterial(0, Child);
 	First->RegisterComponent();
 	Second->RegisterComponent();
+	Harness.World->SendAllEndOfFrameUpdates();
 	auto A = Parent->GetRenderProxy(Harness.Scene->GetFeatureLevel());
 	auto B = Child->GetRenderProxy(Harness.Scene->GetFeatureLevel());
 	ASSERT_TRUE(A && B && A.GetReference() != B.GetReference());

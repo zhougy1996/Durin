@@ -78,7 +78,7 @@ do not guarantee iteration order.
   delayed work. Render state restoration retains generation-bearing keys only.
 - `GetPrimitivesAffectedByMaterial(Material)` includes the material and its
   descendants, including dynamic instances. Registered primitives qualify with
-  a scene proxy or a PSO request while waiting for one. It returns each matching primitive
+  a scene proxy, pending PSO submission or recorded PSO requests. It returns each matching primitive
   once, even when several slots match. `GetUsedMaterials` reports game-thread bindings.
   Mesh slots resolve overrides, asset defaults, then the engine fallback.
   Components with non-slot bindings such as water tiles report them directly.

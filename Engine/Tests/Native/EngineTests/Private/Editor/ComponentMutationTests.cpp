@@ -132,7 +132,6 @@ namespace
 		auto UpdateSkyLighting() -> void override {}
 		auto UpdatePrimitiveTransform(FPrimitiveComponentId, const FMatrix&) -> void override {}
 		auto UpdatePrimitiveVisibility(FPrimitiveComponentId, bool) -> void override {}
-		auto UpdatePrimitiveMaterialBinding(FPrimitiveComponentId, const FMaterialRenderProxyBindingUpdate&) -> void override {}
 		auto UpdateMaterialParameterCollection(std::shared_ptr<const FMaterialParameterCollectionSnapshot>) -> void override {}
 		auto RemoveMaterialParameterCollection(FGuid) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId, FPrimitiveCustomData) -> void override {}

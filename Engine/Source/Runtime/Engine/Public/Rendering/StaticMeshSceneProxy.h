@@ -28,8 +28,6 @@ namespace Durin
 
 		ENGINE_API auto GetMaterialRenderProxy(uint32 SlotIndex) const
 			-> const FMaterialRenderProxyRef&;
-		ENGINE_API auto UpdateMaterialBinding_RenderThread(
-			const FMaterialRenderProxyBindingUpdate& Update) -> bool override;
 
 		ENGINE_API auto CollectMeshBatches(const FMeshCollectionContext& Context,
 			FMeshBatchCollector& Collector) const -> void override;

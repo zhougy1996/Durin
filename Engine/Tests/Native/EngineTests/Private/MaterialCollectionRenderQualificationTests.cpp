@@ -90,10 +90,9 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State,
 			EMaterialCompileState::Ready);
 
-		auto MakeSnapshot = [&](FVector4 ColorValue, float MaskValue, uint64 Version) {
+		auto MakeSnapshot = [&](FVector4 ColorValue, float MaskValue) {
 			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
 			Snapshot->Layout = *Layout;
-			Snapshot->Version = Version;
 			Snapshot->Payload = Layout->DefaultPayload;
 			auto Write = [&](FGuid Id, const FVector4& Value) {
 				const auto Field = std::ranges::find(
@@ -118,9 +117,9 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 		FSceneTestOwner RedWorld;
 		FSceneTestOwner GreenWorld;
 		RedWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(1.0, 0.0, 0.0, 0.0), 1.0f, 1));
+			MakeSnapshot(FVector4(1.0, 0.0, 0.0, 0.0), 1.0f));
 		GreenWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 1.0f, 1));
+			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 1.0f));
 		const auto MaterialProxy = Material->GetRenderProxy();
 		FProceduralGeometry Geometry;
 		EnqueueRenderCommand("CaptureMaterialCollectionView",

@@ -722,17 +722,6 @@ namespace Durin
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Transform);
 	}
 
-	auto FPrimitiveSceneInfo::UpdateMaterialBinding(const FMaterialRenderProxyBindingUpdate& Update) -> bool
-	{
-		BeginDeferredUpdateStaticMeshes();
-		if (Scene) for (const auto& Material : Proxy->GetUsedMaterials()) if (Material) Material->RemoveSceneReference(*Scene);
-		const bool Updated = Proxy->UpdateMaterialBinding_RenderThread(Update);
-		if (Updated && IsIndexValid()) AddStaticMeshes();
-		if (Scene) for (const auto& Material : Proxy->GetUsedMaterials()) if (Material) Material->AddSceneReference(*Scene);
-		if (Updated && Scene) Scene->InvalidateOcclusionHistory_RenderThread();
-		return Updated;
-	}
-
 	auto FPrimitiveSceneInfo::UpdateSplineMeshDynamicData(
 		FSplineMeshRenderDynamicData DynamicData
 	) -> bool
@@ -991,20 +980,6 @@ namespace Durin
 			// ISM collects dynamic batches. Instance changes leave static draw descriptions intact.
 			Primitive.RefreshBounds();
 			Primitive.RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
-		});
-	}
-
-	auto FScene::UpdatePrimitiveMaterialBinding(FPrimitiveComponentId PrimitiveId, const FMaterialRenderProxyBindingUpdate& Update) -> void
-	{
-		requiref(IsInGameThread(), "Material bindings must be submitted on the game thread.");
-		RequireActive("UpdatePrimitiveMaterialBinding");
-		// Add/remove and binding commands execute in submission order. A binding
-		// targets the publication alive at this point in that ordered lifecycle.
-		if (PrimitiveId == InvalidPrimitiveComponentId) return;
-		EnqueueRenderCommand("UpdatePrimitiveMaterialBinding", [this, PrimitiveId, Update](FRHICommandListImmediate&) {
-			++HitProxyRevision;
-			CheckRenderingThread();
-			if (const auto Found = PrimitiveInfosById.find(PrimitiveId); Found != PrimitiveInfosById.end()) Found->second->UpdateMaterialBinding(Update);
 		});
 	}
 

@@ -16,27 +16,6 @@ namespace Durin
 	struct FMaterial;
 	class FMaterialShaderMap;
 
-	// Rebind one slot or the complete slot array in one scene update.
-	// Submit immediately on the game thread through the scene, in proxy lifecycle order;
-	// this value is not a deferred/asynchronous result or a replayable command.
-	struct FMaterialRenderProxyBindingUpdate
-	{
-		FMaterialRenderProxyBindingUpdate(uint32 Index, FMaterialRenderProxyRef Proxy)
-			: Binding(FSlot{Index, std::move(Proxy)}) {}
-		explicit FMaterialRenderProxyBindingUpdate(std::vector<FMaterialRenderProxyRef> Proxies)
-			: Binding(std::move(Proxies)) {}
-
-		auto ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool;
-
-	private:
-		struct FSlot
-		{
-			uint32 Index;
-			FMaterialRenderProxyRef Proxy;
-		};
-		std::variant<FSlot, std::vector<FMaterialRenderProxyRef>> Binding;
-	};
-
 	// Owns render-thread material state behind one stable counted identity.
 	class FMaterialRenderProxy final : public FRenderResource
 	{

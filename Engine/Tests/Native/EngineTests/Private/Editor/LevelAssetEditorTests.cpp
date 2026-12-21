@@ -237,7 +237,6 @@ namespace
 		~FReloadTestScene() override { EXPECT_TRUE(Released); }
 		auto UpdatePrimitiveTransform( FPrimitiveComponentId PrimitiveId, const FMatrix& Transform ) -> void override {}
 		auto UpdatePrimitiveVisibility( FPrimitiveComponentId PrimitiveId, bool bVisible ) -> void override {}
-		auto UpdatePrimitiveMaterialBinding( FPrimitiveComponentId PrimitiveId, const FMaterialRenderProxyBindingUpdate& Update ) -> void override {}
 		auto UpdateMaterialParameterCollection( std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void override {}
 		auto UpdatePrimitiveInstances(FPrimitiveComponentId Id, FInstanceUpdateChangeSet Changes) -> void override {}

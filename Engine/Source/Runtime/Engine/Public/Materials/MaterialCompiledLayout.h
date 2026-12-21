@@ -119,7 +119,6 @@ namespace Durin
 	struct FMaterialParameterCollectionSnapshot
 	{
 		FMaterialParameterCollectionLayout Layout;
-		uint64 Version = 0;
 		FByteBuffer Payload;
 	};
 

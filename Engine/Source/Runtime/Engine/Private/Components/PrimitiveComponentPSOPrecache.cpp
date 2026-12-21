@@ -5,6 +5,7 @@
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/Actor.h"
+#include "Engine/World.h"
 #include "IRendererModule.h"
 #include "Materials/MaterialInterface.h"
 #include "Rendering/SceneInterface.h"
@@ -206,6 +207,9 @@ namespace Durin
 			if (!Component || Component->IsPendingKill()) { GPrecacheComponentOwners.erase(Key); continue; }
 			if (World && Component->GetPhysicsWorld() && Component->GetPhysicsWorld() != World)
 			{ GPendingPrecacheComponents.insert(Key); continue; }
+			// Pending recreation will collect the final material set at publication.
+			if (auto* Scene = Component->GetRenderScene();
+				Scene && Scene->GetWorld()->PendingRenderStateUpdates.contains(Component)) continue;
 			if (Component->ResetPSOPrecacheIfDisabled())
 			{
 				if (Component->IsRegistered() && !Component->SceneProxy) Component->CreateRenderState();

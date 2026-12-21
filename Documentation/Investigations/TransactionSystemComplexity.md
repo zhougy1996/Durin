@@ -2,7 +2,7 @@
 
 **Status:** Open
 
-**Last reviewed:** 2026-12-02
+**Last reviewed:** 2026-12-21
 
 ## Scope And Verdict
 
@@ -19,6 +19,8 @@ F1 has the highest review priority because history access depends on the callbac
 UE explicitly permits temporarily opening transactions during `PreTransactionFinalized` (`Runtime/Core/Public/Misc/ITransaction.h:25`). Its `UTransBuffer::End` broadcasts, decrements the current depth, and checks the current `GUndo` before finalizing. It does not compare the recording's identity before and after the broadcast (`Editor/UnrealEd/Private/EditorTransaction.cpp:1312`). Balanced nesting fits that contract. Canceling or replacing the recording is a distinct case.
 
 Durin follows this ordering. Listeners preserve the enclosing recording and balance temporary scopes before returning. Replay sets `CurrentTransaction` around operation callbacks. Queue removal publishes the new cursor and barriers before releasing records whose destructors may inspect history. These sites have different requirements. [End and replay implementation](../../Engine/Source/Editor/DurinEd/Private/Transactions/Transactor.cpp)
+
+At `0d2cb5aa1`, `FTransactionToken::IsRecording` checks the owner and operation identity. `GetTransactionCallback` separately exposes the matching start or pre-finalization event during its synchronous broadcast. [Property edit sessions](../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyEditSession.cpp) use that event to allow edits during an active drag and to reject a callback-bound writer outside its phase. A matching token alone cannot answer whether a writer may publish. Compare a nested edit during the broadcast with an attempted write after it returns, while the enclosing recording is still active.
 
 Replay and reload validation use `CanAccessReplayHistory`, which requires writable history, an inactive buffer, and no global recording. Reinstancing uses `IsHistoryIdle`, which permits another buffer to own the recording. `CanInspectReplayHistory` permits some read-only states and separately tests the current replay transaction. Computing one access state before a reentrant broadcast could leave the caller with stale permissions. A refactor would need to preserve the answers at each callback boundary. The history tests cover callback visibility and balanced nesting. [Access predicates](../../Engine/Source/Editor/DurinEd/Public/Transactions/Transactor.h) · [History tests](../../Engine/Tests/Native/EngineTests/Private/Editor/TransactionHistoryTests.cpp)
 
@@ -78,4 +80,4 @@ The [transactor contract](../Editor/Architecture/Transactions/Transactors.md) al
 
 ## Validation Gaps
 
-The UE comparison and the F1–F8 review are static. Existing test cases identify intended behavior; the review did not rerun them. The CoreDObject build validated the isolated F8 deletion. No runtime measurements rank diffing, accounting or identity lookup. Timing a representative capture and budget preflight would distinguish an optimization opportunity from a maintenance concern. The Python binding, material edit sessions and package reload participant remain outside this comparison.
+The 2026-12-21 review checked Durin against the earlier static UE comparison. The UE source was not rechecked. Existing test cases identify intended behavior; the review did not rerun them. The CoreDObject build validated the isolated F8 deletion. No runtime measurements rank diffing, accounting or identity lookup. Timing a representative capture and budget preflight would distinguish an optimization opportunity from a maintenance concern. The Python binding, material edit sessions and package reload participant remain outside this comparison.

@@ -1,5 +1,4 @@
 #include "Components/PrimitiveComponent.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "Components/ScopedTransformOverlapUpdate.h"
 
 #include "Engine/Actor.h"
@@ -545,7 +544,11 @@ namespace Durin
 		PSOPrecacheComponentData.Reset();
 		bPSOPrecacheSubmissionPending = false;
 		if (!IsRegistered()) return;
-		if (FSceneInterface* Scene = GetRenderScene()) Scene->RemovePrimitive(this);
+		if (FSceneInterface* Scene = GetRenderScene())
+		{
+			Scene->GetWorld()->PendingRenderStateUpdates.erase(this);
+			Scene->RemovePrimitive(this);
+		}
 	}
 
 	auto DPrimitiveComponent::RecreateRenderState() -> void
@@ -557,35 +560,16 @@ namespace Durin
 
 	auto DPrimitiveComponent::MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags DirtyFlags) -> void
 	{
-		MarkRenderStateDirtyInternal(DirtyFlags, std::nullopt);
-	}
-
-	auto DPrimitiveComponent::MarkMaterialBindingDirty(uint32 SlotIndex) -> void
-	{
-		MarkRenderStateDirtyInternal(EPrimitiveRenderStateDirtyFlags::MaterialBinding, SlotIndex);
-	}
-
-	auto DPrimitiveComponent::MarkRenderStateDirtyInternal(
-		EPrimitiveRenderStateDirtyFlags DirtyFlags, std::optional<uint32> MaterialSlot) -> void
-	{
-		const bool bPrecacheChanged = EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::Proxy | EPrimitiveRenderStateDirtyFlags::MaterialBinding);
-		if (bPrecacheChanged) { PSOPrecacheComponentData.Reset(); PrecachePSOs(); }
-		if (!IsRegistered()) return;
-		FSceneInterface* Scene = GetRenderScene();
-		if (Scene == nullptr) return;
+		auto* Scene = GetRenderScene();
 		if (EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::Proxy))
 		{
-			RecreateRenderState();
+			if (IsRegistered() && Scene)
+				Scene->GetWorld()->PendingRenderStateUpdates.insert(this);
+			else
+				PrecachePSOs();
 			return;
 		}
-		if (bPrecacheChanged && !IsPSOPrecacheReadyForProxyCreation())
-		{
-			Scene->RemovePrimitive(this);
-			return;
-		}
-		if (SceneProxy == nullptr && bPrecacheChanged) { CreateRenderState(); return; }
-		if (SceneProxy == nullptr) return;
-
+		if (!IsRegistered() || !Scene || !SceneProxy) return;
 		const FPrimitiveComponentId SceneId = EnsurePrimitiveComponentId();
 		const AActor* Owner = GetOwner();
 		const bool bPrimitiveVisible = bVisible && (Owner == nullptr || !Owner->IsHidden());
@@ -598,11 +582,6 @@ namespace Durin
 		{
 			Scene->UpdatePrimitiveTransform(SceneId, GetRenderMatrix());
 		}
-		if (EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::MaterialBinding))
-		{
-			if (auto Update = BuildMaterialRenderProxyBindingUpdate(MaterialSlot))
-				Scene->UpdatePrimitiveMaterialBinding(SceneId, *Update);
-		}
 	}
 
 	auto DPrimitiveComponent::OnComponentPendingKill() -> void
@@ -611,12 +590,6 @@ namespace Durin
 		PSOPrecacheComponentData.Reset();
 		bPSOPrecacheSubmissionPending = false;
 		Super::OnComponentPendingKill();
-	}
-
-	auto DPrimitiveComponent::BuildMaterialRenderProxyBindingUpdate(std::optional<uint32>) const
-		-> std::optional<FMaterialRenderProxyBindingUpdate>
-	{
-		return std::nullopt;
 	}
 
 	auto DPrimitiveComponent::EnsurePrimitiveComponentId() -> FPrimitiveComponentId

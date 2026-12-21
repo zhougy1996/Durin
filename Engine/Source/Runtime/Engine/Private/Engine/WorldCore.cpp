@@ -10,8 +10,10 @@
 #include "Actors/PlayerController.h"
 #include "Components/ActorComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "IRendererModule.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Rendering/SceneInterface.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/DObjectArray.h"
@@ -130,8 +132,18 @@ namespace Durin
 	auto DWorld::SendAllEndOfFrameUpdates() -> void
 	{
 		CheckGameThread();
+		// A fresh ISM proxy consumes all authored rows and cancels pending patches.
+		while (!PendingRenderStateUpdates.empty())
+		{
+			auto* Component = *PendingRenderStateUpdates.begin();
+			PendingRenderStateUpdates.erase(Component);
+			Component->RecreateRenderState();
+		}
 		for (auto* Component : PendingInstanceUpdates) Component->SendRenderInstanceData();
 		PendingInstanceUpdates.clear();
+		if (RenderScene)
+			if (auto* Collections = GetSubsystem<DMaterialParameterCollectionSubsystem>())
+				Collections->FlushDeferredUpdates(*RenderScene);
 	}
 
 	auto DWorld::AddReferencedObjects(FReferenceCollector& Collector) -> void
@@ -176,7 +188,7 @@ namespace Durin
 			LevelResidency.reset();
 			PackageWorldResidency.Reset();
 			Subsystems.Deinitialize();
-			check(PendingInstanceUpdates.empty());
+			check(PendingRenderStateUpdates.empty() && PendingInstanceUpdates.empty());
 			if (RenderScene)
 			{
 				RenderScene->OwningWorld = nullptr;

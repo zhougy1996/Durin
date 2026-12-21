@@ -1870,10 +1870,9 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State,
 			EMaterialCompileState::Ready);
 
-		auto MakeSnapshot = [&](FVector4 ColorValue, float MaskValue, uint64 Version) {
+		auto MakeSnapshot = [&](FVector4 ColorValue, float MaskValue) {
 			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
 			Snapshot->Layout = *Layout;
-			Snapshot->Version = Version;
 			Snapshot->Payload = Layout->DefaultPayload;
 			auto Write = [&](FGuid Id, const FVector4& Value) {
 				const auto Field = std::ranges::find(
@@ -1898,9 +1897,9 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		FSceneTestOwner RedWorld;
 		FSceneTestOwner GreenWorld;
 		RedWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(1.0, 0.0, 0.0, 0.0), 1.0f, 1));
+			MakeSnapshot(FVector4(1.0, 0.0, 0.0, 0.0), 1.0f));
 		GreenWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 1.0f, 1));
+			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 1.0f));
 		const auto MaterialProxy = Material->GetRenderProxy();
 		FProceduralGeometry Geometry;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -2067,8 +2066,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			});
 			FlushRenderingCommands();
 			FSceneTestOwner A, B, Defaults;
-			A->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(1,0,0,0), 1.0f, 1));
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 1));
+			A->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(1,0,0,0), 1.0f));
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
 			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()})
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(951),
 					std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{MaterialProxy}), FMatrix(1.0));
@@ -2122,7 +2121,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			Observe(Defaults.Get(), Current);
 			EXPECT_EQ(Current, First);
 			EXPECT_NE(First, Second);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f, 2));
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f));
 			const auto Edited = Observe(B.Get(), Current);
 			EXPECT_NE(Current, Second);
 			EXPECT_EQ(Edited.Collection.Buffer, InitialB.Collection.Buffer);
@@ -2135,15 +2134,15 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			EXPECT_FALSE(Fallback.Collection.Buffer);
 			EXPECT_GT(Fallback.Revision, Edited.Revision);
 			EXPECT_EQ(Current, First);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 3));
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
 			const auto Restored = Observe(B.Get(), Current);
 			EXPECT_GT(Restored.Revision, Fallback.Revision);
 			EXPECT_EQ(Current, Second);
-			auto Invalid = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 4);
+			auto Invalid = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
 			++Invalid->Layout.SchemaVersion;
 			B->UpdateMaterialParameterCollection(Invalid);
 			EXPECT_EQ(MeasureCollection(B.Get(), Current).StaticMeshSuccessfulDraws, 0u);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 5));
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
 			Observe(B.Get(), Current);
 			EXPECT_EQ(Current, Second);
 
@@ -2170,7 +2169,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				return Pixel.Id.Value;
 			};
 			EXPECT_EQ(Pick(), 17u);
-			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 0.0f, 6));
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 0.0f));
 			EXPECT_EQ(Pick(), 0u);
 
 			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()}) PreparedCollectionScenes.erase(Scene);
@@ -2203,14 +2202,14 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			EXPECT_EQ(Stats.PersistentCommandHits, 0u);
 			EXPECT_EQ(Repeated, Scene == RedWorld.Get() ? Red : Green);
 		}
-		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f, 2));
+		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f));
 		EXPECT_EQ(MeasureCollection(GreenWorld.Get(), Blue).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_NE(Blue, Green);
 		EXPECT_EQ(MeasureCollection(GreenWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_EQ(Repeated, Blue);
 		RenderCollection(RedWorld.Get(), Repeated);
 		EXPECT_EQ(Repeated, Red);
-		auto Incompatible = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 3);
+		auto Incompatible = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
 		++Incompatible->Layout.SchemaVersion;
 		GreenWorld->UpdateMaterialParameterCollection(Incompatible);
 		const auto Rejected = MeasureCollection(GreenWorld.Get(), Repeated);
@@ -2218,7 +2217,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		GreenWorld->RemoveMaterialParameterCollection(Layout->CollectionId);
 		RenderCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Repeated, Red);
-		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 1));
+		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f));
 		RenderCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Repeated, Green);
 
@@ -2313,7 +2312,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		FlushRenderingCommands();
 
 		GreenWorld->UpdateMaterialParameterCollection(
-			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 0.0f, 2));
+			MakeSnapshot(FVector4(0.0, 1.0, 0.0, 0.0), 0.0f));
 		FlushRenderingCommands();
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
@@ -2384,7 +2383,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		};
 		EXPECT_GT(CountDominant(MixedPixels, 0), 100u);
 		EXPECT_GT(CountDominant(MixedPixels, 2), 100u);
-		auto Broken = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 4);
+		auto Broken = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
 		++Broken->Layout.SchemaVersion;
 		MixedWorld->UpdateMaterialParameterCollection(Broken);
 		const auto Partial = MeasureCollection(MixedWorld.Get(), Repeated);
@@ -2417,7 +2416,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		RenderCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_EQ(Repeated, MixedPixels);
-		auto OtherSnapshot = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 1);
+		auto OtherSnapshot = MakeSnapshot(FVector4(0,1,0,0), 1.0f);
 		OtherSnapshot->Layout = *OtherLayout;
 		MixedWorld->UpdateMaterialParameterCollection(OtherSnapshot);
 		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);

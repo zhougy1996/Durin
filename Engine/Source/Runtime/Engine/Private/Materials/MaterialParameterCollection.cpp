@@ -382,8 +382,6 @@ namespace Durin
 		-> std::expected<FState*, FMaterialParameterCollectionError>
 	{
 		check(IsInGameThread());
-		auto Layout = Collection.BuildLayout();
-		if (!Layout) return std::unexpected(Layout.error());
 		if (auto Existing = States.find(Collection.GetCollectionId());
 			Existing != States.end())
 		{
@@ -391,17 +389,10 @@ namespace Durin
 				return Error(
 					EMaterialParameterCollectionError::InvalidCollection, 0, {},
 					"Two live collections use the same persistent identity.");
-			if (!Existing->second.Layout.HasCompatibleSchema(*Layout))
-			{
-				Existing->second.Layout = std::move(*Layout);
-				for (auto Override = Existing->second.Overrides.begin();
-					Override != Existing->second.Overrides.end();)
-					Override = Collection.FindDeclaration(Override->first)
-						? std::next(Override) : Existing->second.Overrides.erase(Override);
-			}
-			else Existing->second.Layout.DefaultPayload = std::move(Layout->DefaultPayload);
 			return &Existing->second;
 		}
+		auto Layout = Collection.BuildLayout();
+		if (!Layout) return std::unexpected(Layout.error());
 		FState State{.Collection = &Collection, .Layout = std::move(*Layout)};
 		auto [Inserted, bInserted] = States.emplace(Collection.GetCollectionId(),
 			std::move(State));
@@ -409,45 +400,30 @@ namespace Durin
 		return &Inserted->second;
 	}
 
-	auto DMaterialParameterCollectionSubsystem::BuildSnapshot(const FState& State,
-		const std::unordered_map<FGuid, FVector4>& Overrides, uint64 Version) const
-		-> std::expected<std::shared_ptr<const FMaterialParameterCollectionSnapshot>,
-			FMaterialParameterCollectionError>
+	auto DMaterialParameterCollectionSubsystem::FlushDeferredUpdates(FSceneInterface& Scene) -> void
 	{
-		auto Payload = State.Layout.DefaultPayload;
-		for (const auto& [Id, Value] : Overrides)
+		for (auto& [Id, State] : States)
 		{
-			const auto Field = std::ranges::find(State.Layout.UniformLayout.Fields,
-				Id, &FMaterialRenderField::ParameterId);
-			if (Field == State.Layout.UniformLayout.Fields.end())
-				return Error(EMaterialParameterCollectionError::InvalidState, 0,
-					Id, "A runtime override no longer matches the collection schema.");
-			const std::array<float, 4> Components{
-				static_cast<float>(Value.x), static_cast<float>(Value.y),
-				static_cast<float>(Value.z), static_cast<float>(Value.w)};
-			std::memcpy(Payload.data() + Field->Offset, Components.data(), Field->Size);
+			if (State.Pending == EPendingUpdate::None) continue;
+			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
+			Snapshot->Layout = State.Layout;
+			Snapshot->Payload = State.Layout.DefaultPayload;
+			for (const auto& Field : State.Layout.UniformLayout.Fields)
+			{
+				const auto Override = State.Overrides.find(Field.ParameterId.GetCollectionMemberId());
+				if (Override == State.Overrides.end()) continue;
+				const auto& Value = Override->second;
+				const std::array<float, 4> Components{
+					static_cast<float>(Value.x), static_cast<float>(Value.y),
+					static_cast<float>(Value.z), static_cast<float>(Value.w)};
+				std::memcpy(Snapshot->Payload.data() + Field.Offset, Components.data(), Field.Size);
+			}
+			++Counters.Publications;
+			if (State.Pending == EPendingUpdate::Asset) ++Counters.AssetRefreshPublications;
+			Counters.PayloadBytes += Snapshot->Payload.size();
+			State.Pending = EPendingUpdate::None;
+			Scene.UpdateMaterialParameterCollection(std::move(Snapshot));
 		}
-		auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
-		Snapshot->Layout = State.Layout;
-		Snapshot->Version = Version;
-		Snapshot->Payload = std::move(Payload);
-		return Snapshot;
-	}
-
-	auto DMaterialParameterCollectionSubsystem::Publish(FState& State,
-		std::unordered_map<FGuid, FVector4> Overrides)
-		-> std::expected<void, FMaterialParameterCollectionError>
-	{
-		auto Snapshot = BuildSnapshot(State, Overrides, State.Version + 1);
-		if (!Snapshot) return std::unexpected(Snapshot.error());
-		State.Overrides = std::move(Overrides);
-		State.Version = (*Snapshot)->Version;
-		State.Snapshot = std::move(*Snapshot);
-		++Counters.Publications;
-		Counters.PayloadBytes += State.Snapshot->Payload.size();
-		if (auto* World = GetWorld(); World && World->GetRenderScene())
-			World->GetRenderScene()->UpdateMaterialParameterCollection(State.Snapshot);
-		return {};
 	}
 
 	auto DMaterialParameterCollectionSubsystem::ApplyUpdates(
@@ -512,11 +488,8 @@ namespace Durin
 			++Counters.NoOpCommits;
 			return {};
 		}
-		if (auto Published = Publish(*State, std::move(Candidate)); !Published)
-		{
-			++Counters.RejectedCommits;
-			return Published;
-		}
+		State->Overrides = std::move(Candidate);
+		State->Pending = EPendingUpdate::Override;
 		++Counters.ChangedCommits;
 		return {};
 	}
@@ -556,32 +529,23 @@ namespace Durin
 		return true;
 	}
 
-	auto DMaterialParameterCollectionSubsystem::GetSnapshot(
-		const DMaterialParameterCollection& Collection) const
-		-> std::shared_ptr<const FMaterialParameterCollectionSnapshot>
-	{
-		check(IsInGameThread());
-		const auto State = States.find(Collection.GetCollectionId());
-		return State == States.end() ? nullptr : State->second.Snapshot;
-	}
-
 	auto DMaterialParameterCollectionSubsystem::RefreshCollection(
 		DMaterialParameterCollection& Collection)
 		-> std::expected<void, FMaterialParameterCollectionError>
 	{
 		check(IsInGameThread());
-		if (!States.contains(Collection.GetCollectionId())) return {};
-		auto StateResult = FindOrCreateState(Collection);
-		if (!StateResult) return std::unexpected(StateResult.error());
-		auto* State = *StateResult;
-		auto Candidate = BuildSnapshot(*State, State->Overrides, State->Version + 1);
-		if (!Candidate) return std::unexpected(Candidate.error());
-		if (State->Snapshot
-			&& State->Snapshot->Layout.HasCompatibleSchema((*Candidate)->Layout)
-			&& State->Snapshot->Payload == (*Candidate)->Payload) return {};
-		if (auto Published = Publish(*State, State->Overrides); !Published)
-			return Published;
-		++Counters.AssetRefreshPublications;
+		const auto Existing = States.find(Collection.GetCollectionId());
+		if (Existing == States.end()) return {};
+		auto& State = Existing->second;
+		if (State.Collection.Get() != &Collection)
+			return Error(EMaterialParameterCollectionError::InvalidCollection, 0, {},
+				"Two live collections use the same persistent identity.");
+		auto Layout = Collection.BuildLayout();
+		if (!Layout) return std::unexpected(Layout.error());
+		if (!State.Layout.HasCompatibleSchema(*Layout))
+			std::erase_if(State.Overrides, [&](const auto& Pair) { return !Collection.FindDeclaration(Pair.first); });
+		State.Layout = std::move(*Layout);
+		State.Pending = EPendingUpdate::Asset;
 		return {};
 	}
 

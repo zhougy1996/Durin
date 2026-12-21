@@ -641,9 +641,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_EQ(&Original.GetElement(1).Draw, &Original.GeometryRecord->GetElements()[1].Draw);
 			EXPECT_EQ(Original.GetElement(1).Draw.FirstElement, 3u);
 			EXPECT_EQ(Original.GetElement(1).MaterialRenderProxy->GetMaterialNoFallback(FSceneInterface::GetDefaultFeatureLevel())->GetBlendMode(), EMaterialBlendMode::Masked);
-			StaticProxy.UpdateMaterialBinding_RenderThread({0, Translucent});
+			FStaticMeshSceneProxy Replacement(RenderData.get(), {Translucent, Masked, Translucent, Opaque});
 			FMeshBatchCollector After(EMeshCollectionPurpose::Receiver);
-			StaticProxy.CollectMeshBatches(Context, After);
+			Replacement.CollectMeshBatches(Context, After);
 			ASSERT_EQ(After.GetBatches().size(), 1u);
 			EXPECT_EQ(Original.GeometryRecord, After.GetBatches()[0].GeometryRecord);
 			EXPECT_EQ(Original.Binding, After.GetBatches()[0].Binding);
@@ -4465,6 +4465,10 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{7.f}));
 	EXPECT_EQ(CheckPublished(7.f).HitRevision, InitialRevision);
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{0.f}));
+	// Recreation consumes the pending row even if the final slot matches the original.
+	auto* OriginalOverride = ISM->GetMaterialOverride(0);
+	ASSERT_TRUE(ISM->SetMaterial(0, OriginalOverride ? nullptr : DMaterial::GetDefaultMaterial()));
+	ASSERT_TRUE(ISM->SetMaterial(0, OriginalOverride));
 	// Synchronizing already queued work leaves unpublished component changes alone.
 	FlushRenderingCommands();
 	CheckPublished(7.f);

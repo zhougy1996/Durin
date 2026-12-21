@@ -113,6 +113,8 @@ namespace Durin
 	}
 	auto FThumbnailPreviewScene::PreparePrimitive(DPrimitiveComponent& Primitive, FThumbnailDrawContext& Context) -> std::expected<bool, std::string>
 	{
+		// Publish the bound material before retaining this job's PSO requests.
+		if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
 		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
 		const auto& Data = Primitive.GetPSOPrecacheComponentData();
 		const auto Requests = Data.GetMaterialPSOPrecacheRequestIDs();

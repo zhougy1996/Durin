@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -53,6 +53,21 @@ retain their existing ownership rules. StaticMesh render data remains a non-owni
 bounded by the component render-state and asset-release fence protocol.
 SplineMesh retains copied normalized deformation values and bounds while
 borrowing the source StaticMesh render data under the same retirement fence. Material proxies retain counted references.
+
+## Deferred primitive recreation
+
+A registered primitive marks its proxy dirty when a material slot or render
+participation changes. The owning World queues the component once until
+`SendAllEndOfFrameUpdates()`. Publication recreates dirty proxies before
+sending instance changes. Rebuilding an ISM consumes the current rows and
+cancels their queued patches. Destroying the render state, including during
+unregistration, cancels pending recreation.
+
+Creation checks PSO readiness against the final slots. The owner tick leaves
+pending recreation to the World. A withheld proxy can still be created when
+its requests complete. Mesh source changes and render data replacement use
+explicit lifecycle calls so old proxies cannot outlive borrowed geometry.
+Transform and visibility updates retain their independent commands.
 
 ## Deferred instance publication
 
@@ -158,13 +173,12 @@ interface. SplineMesh visibility and preparation counters
 separate visible, prepared, rejected, section/triangle, accepted dynamic-update,
 and retained-deformation values and conserve candidates against outcomes.
 
-Material binding updates dispatch through the base primitive-proxy contract.
-Mesh slot edits pass the changed index directly. A general `MaterialBinding`
-refresh, including package reload, resolves every current slot and publishes
-one complete snapshot. Both paths check PSO readiness before updating a live
-proxy. StaticMesh and SplineMesh proxies reject out-of-range indices and
-snapshots whose size differs from the live slot count before changing any
-binding. Slot layout changes require proxy recreation.
+A mesh proxy receives its complete material list at creation. Slot assignment
+uses [deferred recreation](#deferred-primitive-recreation). Reload discovers
+[affected users](../Materials/MaterialQueries.md#component-queries) before
+reference replacement and schedules surviving registered components after
+commit. Parameter changes on an already bound material still update the
+material resource independently.
 
 Scene attachment and batch republication snapshot main-pass and shadow
 intent from the proxy and record whether it published static batches.

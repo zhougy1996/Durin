@@ -125,7 +125,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 		Component->SetMaterialPSOPrecacheData(Dynamic, [&] { ++Completions; });
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().Poll(), EMaterialPSOPrecacheState::Ready);
 		EXPECT_EQ(Completions, 1u);
-		Component->MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
+		Component->MarkRenderStateDirty();
 		EXPECT_TRUE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 		EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().empty());
 		EXPECT_EQ(Root[0].GetProgress().State, EMaterialPSOPrecacheState::Ready);
@@ -233,6 +233,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		};
 		EXPECT_EQ(Count(), OldRequests.front().GetProgress().bRequiredReady ? 1u : 0u);
 		auto Pump = [&](size_t Expected) {
+			World->SendAllEndOfFrameUpdates();
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			do {
 				EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) { ++GRenderFrameCounterRenderThread; Renderer.BeginFrame_RenderThread(Commands); });
@@ -248,14 +249,21 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		// Rebinding one slot must leave requests for the other slots intact.
 		TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());
 		ASSERT_TRUE(Child->SetParentEditorOnly(Material.Get()));
+		const auto PriorJobs = Component->GetPSOPrecacheComponentData().GetLatestJobSet();
 		ASSERT_TRUE(Component->SetMaterial(0, Child.Get()));
+		ASSERT_TRUE(Component->SetMaterial(0, Material.Get()));
+		ASSERT_TRUE(Component->SetMaterial(0, Child.Get()));
+		DPrimitiveComponent::ProcessPSOPrecacheRequests(World.Get());
+		EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetLatestJobSet(), PriorJobs);
 		Pump(1);
+		EXPECT_GT(Component->GetPSOPrecacheComponentData().GetLatestJobSet(), PriorJobs);
 		TStrongObjectPtr<DMaterial> OtherParent(NewObject<DMaterial>());
 		ASSERT_TRUE(OtherParent->SetStaticProperties(Properties));
 		ASSERT_TRUE(OtherParent->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*OtherParent);
 		ASSERT_TRUE(OtherParent->GetGameThreadShaderMap());
 		ASSERT_TRUE(Child->SetParentEditorOnly(OtherParent.Get()));
+		World->SendAllEndOfFrameUpdates();
 		// The other parent can immediately reuse the same native PSOs.
 		const auto Rebound = Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs();
 		ASSERT_EQ(Rebound.size(), 2u);
@@ -323,6 +331,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		Pump(1);
 		TStrongObjectPtr<DMaterial> AddedMaterial(NewObject<DMaterial>());
 		ASSERT_TRUE(Component->SetMaterial(0, AddedMaterial.Get()));
+		World->SendAllEndOfFrameUpdates();
 		EXPECT_TRUE(Component->IsPSOPrecaching()); EXPECT_EQ(Count(), 0u);
 		Component->SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy::AlwaysCreate);
 		EXPECT_EQ(Count(), 1u); EXPECT_TRUE(Component->IsPSOPrecaching());

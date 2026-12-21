@@ -1,6 +1,8 @@
 #include "NativeDObjectTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "DObject/Package.h"
+#include "DObject/Archive.h"
+#include "DObject/ObjectGraphReplacement.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "NativeTestEnvironmentVariable.h"
@@ -216,17 +218,50 @@ TEST_F(FMaterialParameterCollectionTests,
 	ASSERT_TRUE(First->ClearValue(*Collection, Value.Name));
 	ASSERT_TRUE(First->GetValue(*Collection, Value.Name, Read));
 	EXPECT_EQ(Read, Value.DefaultValue);
-	const auto BeforeDefaultEdit = First->GetSnapshot(*Collection);
-	ASSERT_TRUE(BeforeDefaultEdit);
 	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id,
 		FVector4(4.0, 3.0, 2.0, 1.0)));
-	const auto AfterDefaultEdit = First->GetSnapshot(*Collection);
-	ASSERT_TRUE(AfterDefaultEdit);
-	EXPECT_GT(AfterDefaultEdit->Version, BeforeDefaultEdit->Version);
-	EXPECT_NE(AfterDefaultEdit->Payload, BeforeDefaultEdit->Payload);
+	ASSERT_TRUE(First->GetValue(*Collection, Value.Name, Read));
+	EXPECT_EQ(Read, FVector4(4.0, 3.0, 2.0, 1.0));
 	ASSERT_TRUE(Second->GetValue(*Collection, Value.Name, Read));
 	EXPECT_EQ(Read, FVector4(4.0, 3.0, 2.0, 1.0));
 
+}
+
+TEST_F(FMaterialParameterCollectionTests, ReplacementStartsWithDefaultsEvenWithPendingWrites)
+{
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/CollectionSwap/", Testing::GetTestWorkDirectory().generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CollectionSwap/Values", Path));
+	auto* Current = CreatePackage(Path);
+	auto* Candidate = CreatePreparedPackage(Path);
+	ASSERT_TRUE(Current && Candidate);
+	auto* Old = NewObject<DMaterialParameterCollection>(Current, "Values", EObjectFlags::Public);
+	const auto Value = MakeDeclaration("Value", EMaterialParameterType::Scalar, FVector4(3.0));
+	ASSERT_TRUE(Old->SetDeclarations(std::array{Value}));
+	const auto Copy = DuplicateObject(Old, Candidate, "Values");
+	ASSERT_TRUE(Copy);
+	auto* Replacement = *Copy;
+	Current->ClearDirty();
+	auto* State = MakeWorld("CollectionSwapWorld")->GetSubsystem<DMaterialParameterCollectionSubsystem>();
+	ASSERT_NE(State, nullptr);
+	ASSERT_TRUE(State->SetValue(*Old, Value.Name, FVector4(5.0)));
+	FObjectGraphReplacement Swap;
+	const std::array Pairs{FObjectReplacementPackagePair{Current, Candidate}};
+	const std::array Participants{MakeMaterialReferenceReplacementParticipant()};
+	const auto Prepared = Swap.Prepare(Pairs, Participants);
+	ASSERT_TRUE(Prepared) << ToString(Prepared.error());
+	ASSERT_TRUE(State->SetValue(*Old, Value.Name, FVector4(8.0)));
+	const auto Committed = Swap.TryCommit();
+	ASSERT_TRUE(Committed) << ToString(Committed.error());
+	ASSERT_TRUE(Swap.Retire());
+	Objects.emplace_back(Candidate);
+	FVector4 Read;
+	ASSERT_TRUE(State->GetValue(*Replacement, Value.Name, Read));
+	EXPECT_EQ(Read.x, 3.0);
+	ASSERT_TRUE(State->SetValue(*Replacement, Value.Name, FVector4(9.0)));
+	ASSERT_TRUE(State->GetValue(*Replacement, Value.Name, Read));
+	EXPECT_EQ(Read.x, 9.0);
 }
 
 TEST_F(FMaterialParameterCollectionTests,

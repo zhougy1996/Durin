@@ -383,32 +383,16 @@ TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOver
 	ASSERT_NE(Other, nullptr);
 	ASSERT_TRUE(Component->SetMaterial(2, Other));
 	Component->RegisterComponent();
-	// Observe this primitive only. One accepted update changing both shared slots
-	// distinguishes a whole-slot refresh from a sequence of individual edits.
-	struct FReloadProxy final : FStaticMeshSceneProxy
-	{
-		using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
-		uint32 Updates = 0;
-
-		auto UpdateMaterialBinding_RenderThread(const FMaterialRenderProxyBindingUpdate& Update) -> bool override
-		{
-			++Updates;
-			return FStaticMeshSceneProxy::UpdateMaterialBinding_RenderThread(Update);
-		}
-	};
-	auto Initial = Component->CreateSceneProxy();
-	ASSERT_NE(Initial, nullptr);
-	const auto Slots = Initial->GetUsedMaterials();
-	auto Recording = std::make_unique<FReloadProxy>(Mesh->GetRenderData(),
-		std::vector<FMaterialRenderProxyRef>(Slots.begin(), Slots.end()));
-	auto* Observer = Recording.get();
-	ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Harness.Scene,
-		Component->GetPrimitiveComponentId(), std::move(Recording), FMatrix(1.0f)));
-	Initial.reset();
-	const auto Before = CaptureMaterialSlots(Harness.Scene);
+	auto* Unrelated = Harness.CreateStaticMeshComponent("Unrelated");
+	Unrelated->SetStaticMesh(Mesh);
+	ASSERT_TRUE(Unrelated->SetMaterial(0, Other));
+	Unrelated->RegisterComponent();
+	const auto OtherId = Unrelated->GetPrimitiveComponentId();
+	const auto Unchanged = CaptureMaterialSlots(Harness.Scene, OtherId);
+	ASSERT_TRUE(Unchanged.Proxy);
+	const auto Before = CaptureMaterialSlots(Harness.Scene, Component->GetPrimitiveComponentId());
 	ASSERT_EQ(Before.MaterialProxies.size(), 3u);
 	EXPECT_EQ(Before.MaterialProxies[0], Before.MaterialProxies[1]);
-	ASSERT_EQ(Before.Proxy, Observer);
 
 	FPackageReloadRequest Request{.Packages = {Shared->GetPackage()}};
 	ASSERT_TRUE(ReloadPackages(Request).Wait().Succeeded());
@@ -416,21 +400,22 @@ TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOver
 	ASSERT_NE(Reloaded, nullptr);
 	EXPECT_EQ(Component->GetMaterial(1), Reloaded);
 	const auto Expected = Reloaded->GetRenderProxy(Harness.Scene->GetFeatureLevel(), Harness.Scene->GetMaterialQuality());
-	const auto After = CaptureMaterialSlots(Harness.Scene);
+	const auto After = CaptureMaterialSlots(Harness.Scene, Component->GetPrimitiveComponentId());
 	ASSERT_EQ(After.MaterialProxies.size(), 3u);
-	ASSERT_EQ(After.Proxy, Before.Proxy);
-	EXPECT_EQ(Observer->Updates, 1u);
+	EXPECT_EQ(CaptureMaterialSlots(Harness.Scene, OtherId).Proxy, Unchanged.Proxy);
 	EXPECT_NE(Expected.GetReference(), Before.MaterialProxies[0]);
 	EXPECT_EQ(After.MaterialProxies[0], Expected.GetReference());
 	EXPECT_EQ(After.MaterialProxies[1], Expected.GetReference());
 	EXPECT_EQ(After.MaterialProxies[2], Before.MaterialProxies[2]);
+	Unrelated->UnregisterComponent();
+	MarkAsGarbage(Unrelated);
 	Component->UnregisterComponent();
 	MarkAsGarbage(Component);
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Other);
 }
 
-TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLifetimes)
+TEST(FMaterialRenderingTests, SlotEditsCoalesceAndUnregisterCancelsPendingRecreation)
 {
 	FRenderSceneHarness Harness;
 	auto* First = MakeCompiledPBRMaterialForTest();
@@ -453,19 +438,19 @@ TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLife
 	EXPECT_EQ(Initial.MaterialProxies[0], First->GetRenderProxy(Level, Quality).GetReference());
 	EXPECT_EQ(Initial.MaterialProxies[1], Second->GetRenderProxy(Level, Quality).GetReference());
 
-	Component->SetMaterial(0, Replacement);
+	ASSERT_TRUE(Component->SetMaterial(0, Second));
+	ASSERT_TRUE(Component->SetMaterial(0, Replacement));
 	const FMaterialSlotsSnapshot Rebound = CaptureMaterialSlots(Harness.Scene);
-	EXPECT_EQ(Rebound.Proxy, Initial.Proxy);
 
 	ASSERT_EQ(Rebound.MaterialProxies.size(), 2u);
 	EXPECT_EQ(Rebound.MaterialProxies[1], Initial.MaterialProxies[1]);
 	EXPECT_EQ(Rebound.MaterialProxies[0], Replacement->GetRenderProxy(Level, Quality).GetReference());
 
-	// Bindings and proxy lifecycle commands share the game-thread ordered queue.
-	// Do not flush between mutations: an old publication must retire before the new one.
+	// Unregister before publication. No queued recreation may resurrect this proxy.
 	Component->SetMaterial(0, First);
 	Component->SetMaterial(1, Replacement);
 	Component->UnregisterComponent();
+	EXPECT_FALSE(CaptureMaterialSlots(Harness.Scene).Proxy);
 	Component->SetMaterial(0, Replacement);
 	Component->SetMaterial(1, First);
 	Component->RegisterComponent();

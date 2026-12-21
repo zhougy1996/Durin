@@ -283,7 +283,14 @@ namespace Durin
 			if (bMaterials)
 			{
 				Gather(DMaterialInterface::StaticClass());
-				Gather(DPrimitiveComponent::StaticClass());
+				// Discover against the old bindings before replacement rewrites references.
+				FObjectCacheContext Context;
+				std::unordered_set<DPrimitiveComponent*> Affected;
+				for (auto* Object : OldObjects)
+					if (auto* Material = Cast<DMaterialInterface>(Object))
+						for (auto* Primitive : Context.GetPrimitivesAffectedByMaterial(Material))
+							if (!Replaced.contains(Primitive) && Affected.insert(Primitive).second)
+								Consumers.emplace_back(Primitive);
 			}
 			else if (bTextures)
 			{
@@ -310,8 +317,8 @@ namespace Durin
 					// Rewritten parent references require retained parameter rows to reread their values.
 					else Material->GetParameterChanges().Broadcast();
 				}
-				else if (auto* Primitive = Cast<DPrimitiveComponent>(Object))
-					Primitive->MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
+				else if (auto* Primitive = Cast<DPrimitiveComponent>(Object); Primitive && Primitive->IsRegistered())
+					Primitive->MarkRenderStateDirty();
 				else if (auto* Cloud = Cast<DVolumetricCloudComponent>(Object))
 					Cloud->RefreshReloadedAssetBindings();
 				else if (auto* SkyLight = Cast<DSkyLightComponent>(Object))

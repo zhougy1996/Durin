@@ -691,7 +691,7 @@ namespace Durin
 		for (auto* Component : Objects.GetStaticMeshComponents(this))
 		{
 			if (Component->IsRegistered() && Component->GetStaticMesh() == this && !Component->HasMaterialOverride(SlotIndex))
-				Component->MarkMaterialBindingDirty(SlotIndex);
+				Component->MarkRenderStateDirty();
 		}
 	}
 

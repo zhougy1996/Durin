@@ -20,7 +20,6 @@ namespace Durin
 	class DPrimitiveComponent;
 	class DSkyLightComponent;
 	class DVolumetricCloudComponent;
-	struct FMaterialRenderProxyBindingUpdate;
 	struct FMaterialParameterCollectionSnapshot;
 	struct FSplineMeshRenderDynamicData;
 	struct FStaticMeshRenderData;
@@ -71,10 +70,6 @@ namespace Durin
 			bool bVisible
 		) -> void = 0;
 
-		virtual auto UpdatePrimitiveMaterialBinding(
-			FPrimitiveComponentId PrimitiveId,
-			const FMaterialRenderProxyBindingUpdate& Update
-		) -> void = 0;
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;
 		virtual auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void = 0;

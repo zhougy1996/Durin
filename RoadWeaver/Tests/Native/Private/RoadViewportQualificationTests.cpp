@@ -193,6 +193,7 @@ namespace
 				ProcessThreadUntilIdle();
 				FAssetCompilingManager::Get().ProcessAsyncTasks();
 				DPrimitiveComponent::ProcessPSOPrecacheRequests(Engine->GetWorld());
+				Engine->GetWorld()->SendAllEndOfFrameUpdates();
 				ENQUEUE_RENDER_COMMAND(RenderRoadAcceptance)([&](FRHICommandListImmediate& Commands) {
 					auto Target = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("RoadAcceptance", 256, 192, EPixelFormat::SRGBA8_UNORM)

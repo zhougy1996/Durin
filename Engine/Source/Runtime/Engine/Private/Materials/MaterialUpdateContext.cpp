@@ -54,7 +54,7 @@ namespace Durin
 			for (auto* Root : Roots)
 				for (auto* Primitive : Objects.GetPrimitivesAffectedByMaterial(Root))
 					if (Primitive->GetPSOPrecacheComponentData().IsPSOPrecacheCalled())
-						Primitive->MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
+						Primitive->MarkRenderStateDirty();
 		if (Notify)
 		{
 			Objects.EndDiscovery();

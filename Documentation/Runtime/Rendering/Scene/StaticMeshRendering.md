@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-21
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -411,10 +411,10 @@ exact v3 layout identified by `MaterialRenderLayoutV3Id`; it decodes the compact
 transforms, per-role sampler states, and eight texture roles through the
 version-matched binding decoder.
 
-Changing an existing slot's default material updates only that binding on
-registered StaticMesh and SplineMesh components that inherit the slot.
-The update follows the component's PSO precache policy and leaves spline
-deformation, collision, and pending edits intact.
+Changing a slot's default material schedules [proxy recreation](SceneRepresentation.md#deferred-primitive-recreation)
+only for registered mesh components that inherit the slot. The new proxy
+resolves all slots together under the component's PSO policy. Spline
+components retain their applied deformation, collision and pending edits.
 
 The draw path does not perform parameter GUID or `FName` lookup and does not
 read reflected material objects or legacy fixed material fields. Dynamic

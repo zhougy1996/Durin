@@ -121,17 +121,12 @@ namespace
 		{
 		}
 
-		auto UpdatePrimitiveMaterialBinding(
-			Durin::FPrimitiveComponentId,
-			const Durin::FMaterialRenderProxyBindingUpdate&
-		) -> void override
-		{
-		}
-
+		uint32 CollectionUpdates = 0;
 		std::shared_ptr<const Durin::FMaterialParameterCollectionSnapshot> Collection;
 		auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const Durin::FMaterialParameterCollectionSnapshot> Snapshot) -> void override
 		{
+			++CollectionUpdates;
 			Collection = std::move(Snapshot);
 		}
 		auto RemoveMaterialParameterCollection(Durin::FGuid) -> void override { Collection.reset(); }
@@ -667,6 +662,7 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 	Scene.InstanceUpdates.clear();
 
 	ASSERT_TRUE(ISM->SetInstanceCustomData(99, 0, std::array{4.f}));
+	ISM->MarkRenderStateDirty();
 	World->CleanupWorld();
 	World->SendAllEndOfFrameUpdates();
 	EXPECT_TRUE(Scene.InstanceUpdates.empty());
@@ -686,6 +682,13 @@ TEST(FWorldTests, ComponentIdsRemainStableAcrossRenderStateAndRegistrationChange
 	ASSERT_TRUE(PrimitiveId.IsValid());
 	ASSERT_TRUE(LightId.IsValid());
 
+	const auto Before = Scene.RemovePrimitiveCount;
+	Mesh->SetCastShadow(false);
+	Mesh->SetRenderInMainPass(false);
+	EXPECT_EQ(Scene.RemovePrimitiveCount, Before);
+	World->SendAllEndOfFrameUpdates();
+	World->SendAllEndOfFrameUpdates();
+	EXPECT_EQ(Scene.RemovePrimitiveCount, Before + 1);
 	Mesh->RecreateRenderState();
 	Light->SetIntensity(2.0f);
 	EXPECT_EQ(Mesh->GetPrimitiveComponentId(), PrimitiveId);
@@ -859,8 +862,24 @@ TEST(FWorldTests, EditorAndPlayPublishTheSameCollectionToSeparateScenes)
 	{
 		auto* State = World->GetSubsystem<DMaterialParameterCollectionSubsystem>();
 		ASSERT_NE(State, nullptr);
-		ASSERT_TRUE(State->SetValue(*Collection, Value.Name, FVector4(World == Editor ? 1.0 : 2.0, 0, 0, 0)));
-		EXPECT_EQ(static_cast<FWorldSceneLifecycleTestScene*>(World->GetRenderScene())->Collection, State->GetSnapshot(*Collection));
+		auto* Scene = static_cast<FWorldSceneLifecycleTestScene*>(World->GetRenderScene());
+		const float Final = World == Editor ? 1.0f : 2.0f;
+		ASSERT_TRUE(State->SetValue(*Collection, Value.Name, FVector4(5.0)));
+		ASSERT_TRUE(State->SetValue(*Collection, Value.Name, FVector4(Final)));
+		EXPECT_EQ(Scene->CollectionUpdates, 0u);
+		World->SendAllEndOfFrameUpdates();
+		ASSERT_EQ(Scene->CollectionUpdates, 1u);
+		ASSERT_TRUE(Scene->Collection);
+		const auto& Fields = Scene->Collection->Layout.UniformLayout.Fields;
+		ASSERT_EQ(Fields.size(), 1u);
+		const auto Offset = Fields.front().Offset;
+		ASSERT_GE(Scene->Collection->Payload.size(), Offset + sizeof(float));
+		float Packed;
+		std::memcpy(&Packed, Scene->Collection->Payload.data() + Offset, sizeof(Packed));
+		EXPECT_EQ(Packed, Final);
+		ASSERT_TRUE(State->SetValue(*Collection, Value.Name, FVector4(Final)));
+		World->SendAllEndOfFrameUpdates();
+		EXPECT_EQ(Scene->CollectionUpdates, 1u);
 	}
 	const auto EditorSnapshot = static_cast<FWorldSceneLifecycleTestScene*>(Editor->GetRenderScene())->Collection;
 	const auto PlaySnapshot = static_cast<FWorldSceneLifecycleTestScene*>(Play->GetRenderScene())->Collection;
@@ -868,6 +887,17 @@ TEST(FWorldTests, EditorAndPlayPublishTheSameCollectionToSeparateScenes)
 	EXPECT_NE(EditorSnapshot->Payload, PlaySnapshot->Payload);
 	Play->CleanupWorld();
 	EXPECT_EQ(static_cast<FWorldSceneLifecycleTestScene*>(Editor->GetRenderScene())->Collection, EditorSnapshot);
+	auto* State = Editor->GetSubsystem<DMaterialParameterCollectionSubsystem>();
+	ASSERT_TRUE(State->ClearValue(*Collection, Value.Name));
+	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id, FVector4(3.0)));
+	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id, FVector4(4.0)));
+	auto* Scene = static_cast<FWorldSceneLifecycleTestScene*>(Editor->GetRenderScene());
+	EXPECT_EQ(Scene->CollectionUpdates, 1u);
+	Editor->SendAllEndOfFrameUpdates();
+	EXPECT_EQ(Scene->CollectionUpdates, 2u);
+	const auto Defaults = Collection->BuildDefaultPayload();
+	ASSERT_TRUE(Defaults);
+	EXPECT_EQ(Scene->Collection->Payload, *Defaults);
 	Editor->CleanupWorld();
 	MarkObjectHierarchyAsGarbage(Editor);
 	MarkObjectHierarchyAsGarbage(Play);

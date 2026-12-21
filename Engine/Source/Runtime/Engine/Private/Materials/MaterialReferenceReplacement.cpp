@@ -22,10 +22,8 @@ namespace Durin
 			TStrongObjectPtr<DMaterialParameterCollectionSubsystem> Owner;
 			FGuid Id;
 			DMaterialParameterCollection* Before;
-			DMaterialParameterCollection* After;
-			uint64 Version;
+			DMaterialParameterCollectionSubsystem::FState After;
 			size_t StateCount;
-			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot;
 		};
 		std::vector<FCollectionWrite> CollectionWrites;
 		bool bCommitted = false;
@@ -53,9 +51,14 @@ namespace Durin
 					if (const auto* Entry = Map.Find(State.Collection.Get()))
 					{
 						auto* Replacement = Cast<DMaterialParameterCollection>(Entry->Replacement);
-						if (!Replacement || Replacement->GetCollectionId() != Id || !Replacement->BuildLayout())
+						if (!Replacement || Replacement->GetCollectionId() != Id)
 							return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-						CollectionWrites.push_back({Subsystem, Id, State.Collection.Get(), Replacement, State.Version, Subsystem->States.size(), State.Snapshot});
+						auto Layout = Replacement->BuildLayout();
+						if (!Layout) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
+						CollectionWrites.push_back({Subsystem, Id, State.Collection.Get(),
+							{.Collection = Replacement, .Layout = std::move(*Layout),
+								.Pending = DMaterialParameterCollectionSubsystem::EPendingUpdate::Asset},
+							Subsystem->States.size()});
 					}
 			}
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterial>(EObjectQueryScope::IncludeUnpublished))
@@ -87,8 +90,7 @@ namespace Durin
 			}) && std::ranges::all_of(CollectionWrites, [](const auto& Write) {
 				if (!Write.Owner.Get() || Write.Owner->States.size() != Write.StateCount) return false;
 				const auto State = Write.Owner->States.find(Write.Id);
-				return State != Write.Owner->States.end() && State->second.Collection.Get() == Write.Before
-					&& State->second.Version == Write.Version && State->second.Snapshot == Write.Snapshot;
+				return State != Write.Owner->States.end() && State->second.Collection.Get() == Write.Before;
 			});
 		}
 		auto CoversNativeReferences(const DObject& Owner) const -> bool override
@@ -100,7 +102,7 @@ namespace Durin
 		auto Commit() noexcept -> void override
 		{
 			for (auto& Write : Writes) Write.Owner->ParameterSchema.swap(Write.After);
-			for (auto& Write : CollectionWrites) Write.Owner->States.find(Write.Id)->second.Collection = Write.After;
+			for (auto& Write : CollectionWrites) Write.Owner->States.find(Write.Id)->second = std::move(Write.After);
 			std::swap(Private::GetMaterialDependencyIndex(), *PreparedDependencies);
 			bCommitted = true;
 		}

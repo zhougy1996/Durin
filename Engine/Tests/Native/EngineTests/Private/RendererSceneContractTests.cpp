@@ -4237,9 +4237,9 @@ TEST_F(FRendererSceneContractTests, CollectionSnapshotsDoNotMergeAcrossConsumers
     auto& Scene = *SceneOwner;
     const FGuid Id(5, 6, 7, 8);
     auto First = std::make_shared<FMaterialParameterCollectionSnapshot>();
-    First->Layout.CollectionId = Id; First->Version = 1;
+    First->Layout.CollectionId = Id;
     auto Second = std::make_shared<FMaterialParameterCollectionSnapshot>(*First);
-    Second->Version = 2;
+    Second->Payload.resize(sizeof(float));
     std::promise<void> Started, Release;
     auto StartedEvent = Started.get_future();
     auto ReleaseEvent = Release.get_future().share();

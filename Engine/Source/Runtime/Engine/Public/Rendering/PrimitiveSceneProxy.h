@@ -13,7 +13,6 @@
 namespace Durin
 {
 	class FMaterialRenderProxy;
-	struct FMaterialRenderProxyBindingUpdate;
 	struct FMeshCollectionContext;
 	class FStaticPrimitiveDrawInterface;
 	class FInstanceSceneDataBuffers;
@@ -61,8 +60,6 @@ namespace Durin
 		// Called on the rendering thread; an empty default emits no geometry.
 		virtual auto CollectMeshBatches(
 			const FMeshCollectionContext&, FMeshBatchCollector&) const -> void {}
-		virtual auto UpdateMaterialBinding_RenderThread(
-			const FMaterialRenderProxyBindingUpdate&) -> bool { return false; }
 	private:
 		friend class FPrimitiveSceneInfo;
 		auto SetTransform(const FMatrix& LocalToWorld) -> void

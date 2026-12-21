@@ -97,8 +97,6 @@ namespace Durin
 			LocalBounds = Proxy->GetLocalBounds();
 			UpdateWorldBounds();
 		}
-		RENDERER_API auto UpdateMaterialBinding(
-			const FMaterialRenderProxyBindingUpdate& Update) -> bool;
 		RENDERER_API auto UpdateSplineMeshDynamicData(
 			FSplineMeshRenderDynamicData DynamicData) -> bool;
 

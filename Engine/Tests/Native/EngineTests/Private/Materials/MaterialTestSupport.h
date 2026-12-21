@@ -217,13 +217,16 @@ namespace
 		std::vector<const Durin::FMaterialRenderProxy*> MaterialProxies;
 	};
 
-	auto CaptureMaterialSlots(Durin::FScene* Scene) -> FMaterialSlotsSnapshot
+	auto CaptureMaterialSlots(Durin::FScene* Scene, FPrimitiveComponentId Id = InvalidPrimitiveComponentId) -> FMaterialSlotsSnapshot
 	{
 		FMaterialSlotsSnapshot Snapshot;
-		Durin::EnqueueRenderCommand("CaptureMaterialSlots", [Scene, &Snapshot](Durin::FRHICommandListImmediate&) {
+		if (auto* World = Scene->GetWorld()) World->SendAllEndOfFrameUpdates();
+		Durin::EnqueueRenderCommand("CaptureMaterialSlots", [Scene, Id, &Snapshot](Durin::FRHICommandListImmediate&) {
 			Scene->UpdateAllPrimitiveSceneInfos();
-			if (Scene->GetPrimitiveSceneInfos().empty()) return;
-			Snapshot.Proxy = dynamic_cast<Durin::FStaticMeshSceneProxy*>(&Scene->GetPrimitiveSceneInfos().front()->GetProxy());
+			const auto& Infos = Scene->GetPrimitiveSceneInfos();
+			const auto Found = Id == InvalidPrimitiveComponentId ? Infos.begin() : std::ranges::find(Infos, Id, &FPrimitiveSceneInfo::GetId);
+			if (Found == Infos.end()) return;
+			Snapshot.Proxy = dynamic_cast<Durin::FStaticMeshSceneProxy*>(&(*Found)->GetProxy());
 			if (Snapshot.Proxy == nullptr) return;
 			Snapshot.RenderData = Snapshot.Proxy->GetRenderData();
 			for (const auto& Proxy : Snapshot.Proxy->GetUsedMaterials())

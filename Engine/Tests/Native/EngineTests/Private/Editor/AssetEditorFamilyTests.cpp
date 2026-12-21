@@ -474,7 +474,7 @@ namespace
 		ASSERT_NE(nullptr, Replacement);
 		FVector4 Override;
 		EXPECT_TRUE(WorldState->GetValue(*Replacement, Declaration.Name, Override));
-		EXPECT_EQ(FVector4(8, 0, 0, 0), Override);
+		EXPECT_EQ(FVector4(1, 0, 0, 0), Override);
 		EXPECT_TRUE(WorldState->SetValue(*Replacement, Declaration.Name, FVector4(9)));
 	}
 

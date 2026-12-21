@@ -42,12 +42,6 @@ namespace Durin
 		return SlotIndex < Materials.size() ? Materials[SlotIndex] : EmptyProxy;
 	}
 
-	auto FStaticMeshSceneProxy::UpdateMaterialBinding_RenderThread(
-		const FMaterialRenderProxyBindingUpdate& Update) -> bool
-	{
-		return Update.ApplyTo(Materials);
-	}
-
 	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxy* Key) -> const FMaterialRenderProxy*
 	{
 		CheckRenderingThread();

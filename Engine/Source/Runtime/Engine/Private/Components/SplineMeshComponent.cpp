@@ -190,7 +190,8 @@ namespace Durin
 		bRecreateRenderState |= !Previous || !Current || Previous->IsValid() != Current->IsValid();
 		if (bRecreateRenderState)
 		{
-			MarkRenderStateDirty();
+			if (IsRegistered()) RecreateRenderState();
+			else PrecachePSOs();
 		}
 		else if (bRebuildDeformation)
 		{

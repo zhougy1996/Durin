@@ -186,7 +186,8 @@ namespace Durin
 			for (auto* Component : GDObjectArray.GetObjectsOfClass<DPrimitiveComponent>(EObjectQueryScope::LiveOnly))
 			{
 				if (!IsValid(Component) || !Component->IsRegistered()) continue;
-				if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()) continue;
+				if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()
+					&& !Component->IsPSOPrecaching()) continue;
 				Materials.clear();
 				Component->GetUsedMaterials(Materials);
 				for (auto* Used : Materials)

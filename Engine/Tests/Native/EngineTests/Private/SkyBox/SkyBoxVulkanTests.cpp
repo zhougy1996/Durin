@@ -1484,6 +1484,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             World->Tick({.DeltaSeconds=0.02f});
             OtherWorld->Tick({.DeltaSeconds=0.02f});
         }
+        World->SendAllEndOfFrameUpdates();
+        OtherWorld->SendAllEndOfFrameUpdates();
         EnqueueRenderCommand("EndSkyTick",[&](FRHICommandListImmediate& Cmd) {
             Renderer.BeginFrame_RenderThread(Cmd);
             Ready=bool(Scene.SkyLighting->Published);

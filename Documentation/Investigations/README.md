@@ -1,8 +1,7 @@
 # Engineering Investigations
 
-- [Engine code complexity](EngineCodeComplexity.md) — repeated instance validation,
-  duplicated rules, and redundant state across engine code, tools, and tests.
-
+- [Engine code complexity](EngineCodeComplexity.md) — hit-test invalidation,
+  repeated rendering rules and unused editor state.
 - [RDG and RHI test complexity](RDGAndRHITestComplexity.md) — mock backend scope,
   device lifecycle conflicts and repeated resource setup in native tests.
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —

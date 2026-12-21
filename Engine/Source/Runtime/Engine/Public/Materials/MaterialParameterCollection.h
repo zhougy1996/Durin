@@ -10,6 +10,7 @@
 
 namespace Durin
 {
+	class FSceneInterface;
 	class FRHICommandListImmediate;
 	struct FRHIUniformBufferRange;
 
@@ -168,6 +169,7 @@ namespace Durin
 	{
 		GENERATED_BODY()
 		friend class FMaterialReferenceReplacementParticipant;
+		friend class DWorld;
 	public:
 		auto DoesSupportWorldType(EWorldType) const -> bool override { return true; }
 		ENGINE_API explicit DMaterialParameterCollectionSubsystem(
@@ -182,8 +184,6 @@ namespace Durin
 			FName ParameterName) -> std::expected<void, FMaterialParameterCollectionError>;
 		ENGINE_API auto GetValue(const DMaterialParameterCollection& Collection,
 			FName ParameterName, FVector4& OutValue) const -> bool;
-		ENGINE_API auto GetSnapshot(const DMaterialParameterCollection& Collection) const
-			-> std::shared_ptr<const FMaterialParameterCollectionSnapshot>;
 		// Refreshes an already-instantiated world state after an authored schema or
 		// default edit. Unreferenced collections remain lazy.
 		ENGINE_API auto RefreshCollection(DMaterialParameterCollection& Collection)
@@ -193,23 +193,17 @@ namespace Durin
 		ENGINE_API auto Deinitialize() noexcept -> void override;
 
 	private:
+		enum class EPendingUpdate : uint8 { None, Override, Asset };
 		struct FState
 		{
 			TObjectPtr<DMaterialParameterCollection> Collection;
 			FMaterialParameterCollectionLayout Layout;
 			std::unordered_map<FGuid, FVector4> Overrides;
-			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot;
-			uint64 Version = 0;
+			EPendingUpdate Pending = EPendingUpdate::None;
 		};
-		ENGINE_API auto FindOrCreateState(DMaterialParameterCollection& Collection)
+		auto FindOrCreateState(DMaterialParameterCollection& Collection)
 			-> std::expected<FState*, FMaterialParameterCollectionError>;
-		ENGINE_API auto BuildSnapshot(const FState& State,
-			const std::unordered_map<FGuid, FVector4>& Overrides, uint64 Version) const
-			-> std::expected<std::shared_ptr<const FMaterialParameterCollectionSnapshot>,
-				FMaterialParameterCollectionError>;
-		ENGINE_API auto Publish(FState& State,
-			std::unordered_map<FGuid, FVector4> Overrides)
-			-> std::expected<void, FMaterialParameterCollectionError>;
+		auto FlushDeferredUpdates(FSceneInterface& Scene) -> void;
 
 		std::unordered_map<FGuid, FState> States;
 		FMaterialParameterCollectionCounters Counters;

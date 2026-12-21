@@ -66,23 +66,6 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialRenderProxyBindingUpdate::ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool
-	{
-		CheckRenderingThread();
-		if (const auto* Slot = std::get_if<FSlot>(&Binding))
-		{
-			if (Slot->Index >= Materials.size()) return false;
-			Materials[Slot->Index] = Slot->Proxy;
-		}
-		else
-		{
-			const auto& All = std::get<std::vector<FMaterialRenderProxyRef>>(Binding);
-			if (All.size() != Materials.size()) return false;
-			std::ranges::copy(All, Materials.begin());
-		}
-		return true;
-	}
-
 	auto FMaterialRenderProxy::AddSceneReference(FSceneInterface& Scene) -> void
 	{
 		CheckRenderingThread();

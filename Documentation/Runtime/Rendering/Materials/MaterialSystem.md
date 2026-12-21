@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -96,9 +96,18 @@ For numeric variation while sharing a material, use
 
 `DMaterialParameterCollection` owns numeric declarations, stable member GUIDs, and
 defaults. Each world has its own `DMaterialParameterCollectionSubsystem`.
-World updates resolve names to member IDs and publish one validated immutable
-payload for the batch. Members without overrides use the asset defaults, and
-renaming a member preserves the override associated with its GUID.
+World updates resolve names to member IDs and validate the entire batch before
+changing overrides. Game-thread reads see the new values immediately. Members
+without overrides use asset defaults. Renaming a member on the same asset
+preserves the override associated with its GUID. Replacing the asset object
+starts the world instance from the replacement's defaults and discards pending
+writes to the old object.
+
+At [world publication](../../../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp),
+`SendAllEndOfFrameUpdates` packs each dirty collection once for the target
+scene. Repeated writes before that point share one immutable render payload.
+Direct scene readers must publish first. Waiting for queued commands alone
+does not publish world changes. World teardown discards unpublished values.
 
 Collection layout changes invalidate dependent material configurations. Default
 and per-world value changes update the collection buffers without rebuilding

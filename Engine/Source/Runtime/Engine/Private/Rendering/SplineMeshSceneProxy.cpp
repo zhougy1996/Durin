@@ -66,12 +66,6 @@ namespace Durin
 		return SlotIndex < Materials.size() ? Materials[SlotIndex] : EmptyProxy;
 	}
 
-	auto FSplineMeshSceneProxy::UpdateMaterialBinding_RenderThread(
-		const FMaterialRenderProxyBindingUpdate& Update) -> bool
-	{
-		return Update.ApplyTo(Materials);
-	}
-
 	auto FSplineMeshSceneProxy::UpdateDynamicData_RenderThread(
 		FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> bool
 	{
