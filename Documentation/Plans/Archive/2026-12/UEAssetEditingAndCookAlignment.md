@@ -4,7 +4,7 @@ Summary: Use AssetManager for Cook policy, project settings for configuration re
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -435,10 +435,10 @@ has a concrete consumer. Close the plan only after validation passes.
 
 ## Validation and handoff
 
-Use the [build workflow](../Agents/BuildAndRun.md) and
-[test workflow](../Agents/Testing.md). Confirm registered targets at execution
+Use the [build workflow](../../../Agents/BuildAndRun.md) and
+[test workflow](../../../Agents/Testing.md). Confirm registered targets at execution
 time. Batch compatible targets and reuse passing results for unchanged inputs
-under the [result reuse policy](../Agents/Testing.md#choose-execution).
+under the [result reuse policy](../../../Agents/Testing.md#choose-execution).
 
 | Change | Initial coverage |
 | --- | --- |
@@ -451,8 +451,8 @@ under the [result reuse policy](../Agents/Testing.md#choose-execution).
 Build uncovered editor, tool and game consumers separately. Check RoadWeaver
 for new users at each shared API change. Expand to a broad build or test gate
 only if the affected graph or ABI cannot be bounded, documenting the risk.
-Update [Cooking](../Runtime/Assets/Build/Cooking.md),
-[Primary Asset Management](../Runtime/Assets/Packages/PrimaryAssetManagement.md),
-[Asset Catalog and Mutation](../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
-and [Workspace Projects](../Workspace/WorkspaceProjects.md) as their behavior
-changes. Follow the [documentation workflow](../Agents/Documentation.md).
+Update [Cooking](../../../Runtime/Assets/Build/Cooking.md),
+[Primary Asset Management](../../../Runtime/Assets/Packages/PrimaryAssetManagement.md),
+[Asset Catalog and Mutation](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
+and [Workspace Projects](../../../Workspace/WorkspaceProjects.md) as their behavior
+changes. Follow the [documentation workflow](../../../Agents/Documentation.md).

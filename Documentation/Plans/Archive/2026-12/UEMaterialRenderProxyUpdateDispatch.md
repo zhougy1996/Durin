@@ -4,7 +4,7 @@ Summary: Separate structural installation, parameter writes and texture recachin
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -13,7 +13,7 @@ Stages 0–6 are complete. Stages 0–3 started from Durin `fc9c0afa2`.
 The [completed Uniform cleanup](UEMaterialRenderProxyAndUniformCleanup.md#current-status)
 provides the baseline. The comparison uses UE 5.8.2 (CL 56702186).
 Pointer, collector and object index work stays in the
-[proxy lifetime plan](UEMaterialProxyLifetimeCleanup.md#implementation-stages).
+[proxy lifetime plan](../../UEMaterialProxyLifetimeCleanup.md#implementation-stages).
 
 ### Stage 6 implementation
 
@@ -353,8 +353,8 @@ cannot lose demand or resurrect a released owner.
 
 ### Stage 6: Retire unused context options and verify the final path
 
-Depends on Stages 1–5. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Reuse evidence covering unchanged
+Depends on Stages 1–5. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Reuse evidence covering unchanged
 inputs and record the exact remaining exceptions.
 
 - [x] Recheck all context construction, including default arguments and
@@ -377,9 +377,9 @@ inputs and record the exact remaining exceptions.
   layouts. Cover texture completion, rejected package reload, incremental
   GC and bounded startup and shutdown. Verify Game preparation and draws
   with a fresh material cook when runtime or cooked inputs changed.
-- [x] Update [Material System](../Runtime/Rendering/Materials/MaterialSystem.md#renderer-boundary)
-  and affected [resource lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
-  and [texture](../Runtime/Assets/Families/TextureSystem.md) guidance.
+- [x] Update [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md#renderer-boundary)
+  and affected [resource lifecycle](../../../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
+  and [texture](../../../Runtime/Assets/Families/TextureSystem.md) guidance.
   Record revision, inputs, reports, deleted contracts, retained exceptions
   and backend gaps in Current Status. Require samples for performance claims.
 

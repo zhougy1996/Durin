@@ -4,7 +4,7 @@ Summary: Reduce whole-module conversion work for isolated edits while keeping th
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -204,8 +204,8 @@ All unchanged public outputs retained their timestamps between adjacent runs.
 
 Keep one private, checksummed JSON bundle per phase and module. Export owns
 source records. Reflection owns generated text and cleanup. Preserve the
-[build contract](../Development/Build/BuildSystem.md#generated-metadata-flow)
-and [reflection semantics](../Development/Tooling/ReflectionGeneration.md).
+[build contract](../../../Development/Build/BuildSystem.md#generated-metadata-flow)
+and [reflection semantics](../../../Development/Tooling/ReflectionGeneration.md).
 Keep the public export format, Ninja commands and single-process scheduling.
 
 Reuse unchanged serialized values during Export. Construct source objects
@@ -217,13 +217,13 @@ Avoid per-header files, secondary serialized projections and new dependencies.
 
 ## Validation
 
-Run the [DHT benchmark](../../Engine/Source/Programs/DurinHeaderTool/benchmarks/lightweight_export.py)
+Run the [DHT benchmark](../../../../Engine/Source/Programs/DurinHeaderTool/benchmarks/lightweight_export.py)
 from the checkout root with the DHT Python environment. Use fresh directories
 under `Build/DHTSourceCache/Stage<N>/`. Run `pipeline <dir>/Pipeline --rounds 3`
 for CoreDObject, Engine and DurinEd. Compare public bytes, raw projections,
 work lists, conversion counts and output timestamps. Retain raw timing samples
 under Build. Timings are informational across machines and CPU loads.
-Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Run the DHT suite for each production change and targeted tests
 for the changed boundaries. Execute stages in order.
 

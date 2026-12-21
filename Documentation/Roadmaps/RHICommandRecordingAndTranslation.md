@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-P0–P14 are complete. [P15 attribution](../Plans/RHIRecordingOverlapTuning.md#stage-1-results)
+P0–P14 are complete. [P15 attribution](../Plans/Archive/2026-12/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
 only. P15 closed without adopting optional tuning. Renderer P4–P6 own
 the former P21 preparation work. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
@@ -17,18 +17,18 @@ replaced the temporary sink and retained Tracy. P16 verified resolved
 transition inputs, correlated texture gates with declared ranges and
 isolated Vulkan barrier encoding. Serial replay now validates complete
 batches and publishes after recording.
-P16 and [P17 Stage 4](../Plans/RHIParallelTranslation.md#stage-4-results)
+P16 and [P17 Stage 4](../Plans/Archive/2026-12/RHIParallelTranslation.md#stage-4-results)
 are complete on Win64. Manual transitions require whole resources.
 RDG records exact barriers and publishes one access and pipeline mask
 per surviving resource. RHI owns tracked access and optional logical
 validation. Upload and readback interfaces no longer carry source access.
 Vulkan keeps physical ownership and lifetime checks.
-[P17 Stage 5](../Plans/RHIParallelTranslation.md#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
+[P17 Stage 5](../Plans/Archive/2026-12/RHIParallelTranslation.md#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
 introduced exact internal barriers with buffer copies or a single
 raster pass on the graphics queue. Primary and child bindings check
-physical ownership at ordered handoff. [5D](../Plans/RHIParallelTranslation.md#progress-and-retirement-results)
+physical ownership at ordered handoff. [5D](../Plans/Archive/2026-12/RHIParallelTranslation.md#progress-and-retirement-results)
 covers late recording, cold PSOs, failed handoff and GPU retirement.
-[Win64 builds and tracing](../Plans/RHIParallelTranslation.md#win64-build-and-translation-measurements)
+[Win64 builds and tracing](../Plans/Archive/2026-12/RHIParallelTranslation.md#win64-build-and-translation-measurements)
 show overlapping primary replay and a remaining whole-call penalty.
 P17 closed on the Win64 evidence. Metal qualification and candidate-driver
 retesting of the independently reproduced Vulkan shutdown race were deferred.
@@ -80,7 +80,7 @@ distinguish worker participation from overlap and whole-call gain.
 
 ### Required alignment
 
-- [x] P15: [Recording and translation attribution](../Plans/RHIRecordingOverlapTuning.md).
+- [x] P15: [Recording and translation attribution](../Plans/Archive/2026-12/RHIRecordingOverlapTuning.md).
   Recorded diagnostic controls and deferred optional tuning. P18 covered
   grouping. Renderer P7 owns the remaining recording waits.
 - [x] P15.5: [RenderTracing](../Plans/Archive/2026-12/RenderTracing.md). Bounded RDG and
@@ -89,7 +89,7 @@ distinguish worker participation from overlap and whole-call gain.
 - [x] P16: [Resource state planning](../Plans/Archive/2026-12/RHIResourceStatePlanning.md).
   Value-only Vulkan encoding and ordered validation passed serial qualification.
   Discard-capable split batches resolve the current backing at End.
-- [x] P17: [RHI validation and parallel translation](../Plans/RHIParallelTranslation.md).
+- [x] P17: [RHI validation and parallel translation](../Plans/Archive/2026-12/RHIParallelTranslation.md).
   After P16, align dynamic buffer replacement, graph final access,
   texture transfers and discard on reuse with UE. Require a single RHI
   source of published access and pipelines. Correct execution must be

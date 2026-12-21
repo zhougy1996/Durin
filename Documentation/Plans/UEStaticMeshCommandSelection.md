@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[UE Texture Samplers and Material Uniform Updates](UETextureSamplersAndMaterialUniformUpdates.md)
+[UE Texture Samplers and Material Uniform Updates](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md)
 owns default resource borrowing, sampler ownership and texture-driven
 Uniform recaching. The Stage 2 proxy results below describe the baseline
 before that migration. P5 retains command selection and reuse coverage.
@@ -33,7 +33,7 @@ publishes LOD section ranges, GPUScene demand
 and a compact command array per primitive. P3 supplies pass inputs.
 P4 selects mesh indices during relevance. P5 ranks variants in scene storage
 by mesh pass. Preserve
-the [split-view case](UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
+the [split-view case](Archive/2026-12/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
 when measuring the remaining per-view capture and binding costs.
 The late lookup below describes the intermediate implementation.
 
@@ -288,7 +288,7 @@ maximum minus minimum across runs. Rows have different scopes.
 Runs 1–3 already showed a 560.65 µs spread in overlap logical medians.
 The repeated spread rules out treating that phase as a stable pass/fail
 signal. Use the submission interval for its CPU budget. Also retain the
-[P4 split-view control](UE58VisibilityAndInitViews.md#release-results)
+[P4 split-view control](Archive/2026-12/UE58VisibilityAndInitViews.md#release-results)
 at the same production revision. Its three warm InitViews medians ranged
 from 9656.65 to 11056.50 µs. Reproduce both views for final comparisons.
 
@@ -740,7 +740,7 @@ Scene cache acquisition checks the
 resource generation before selection. Teardown releases the scene cache.
 No per-section epoch or cross-device survival contract is required.
 
-The [InitViews receipt](UE58VisibilityAndInitViews.md#stage-0-static-command-follow-up-2026-12-16)
+The [InitViews receipt](Archive/2026-12/UE58VisibilityAndInitViews.md#stage-0-static-command-follow-up-2026-12-16)
 covers all 720 static samples and a mixed control. The initial migration at
 `5b5dd3ec9` passed 234 cases. Its uninstrumented
 Win64 Release Editor build covered renderer scene contracts,
@@ -800,7 +800,7 @@ owner count immediately before and after each visible command insertion.
 It stayed unchanged. Local evidence is in `Build/BorrowVerify/`. This
 measures work and retained ownership, not elapsed time.
 
-The [group request measurements](UE58VisibilityAndInitViews.md#stage-0-material-group-follow-up-2026-12-16)
+The [group request measurements](Archive/2026-12/UE58VisibilityAndInitViews.md#stage-0-material-group-follow-up-2026-12-16)
 compare the combined traversal against `d9e71be74`. Like UE 5.8
 `FRelevancePacket::ComputeRelevance`, the renderer produces dependent work
 while deciding passes. Durin still resolves requested uniform groups in
@@ -1088,7 +1088,7 @@ TextureCube.cpp:549 expose it on the same resource types as real uploads.
   replacement of the cube proxy without rebuilding the material binding.
 
 At the P5 handoff, proxies borrowed a RenderCore allocation. The
-[texture sampler plan](UETextureSamplersAndMaterialUniformUpdates.md)
+[texture sampler plan](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md)
 supersedes that implementation for both authored and cooked asynchronous
 loads.
 

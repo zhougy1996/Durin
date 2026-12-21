@@ -4,7 +4,7 @@ Summary: Remove test-only production state and callbacks while preserving determ
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -36,7 +36,7 @@ for a separate fixture review. No new privileges were added.
 
 The existing save, binding and thumbnail behavior remains in force. The
 qualification log column removal is recorded in Stage 3. The duplicate
-attribute-conversion finding in [Engine code complexity](../Investigations/EngineCodeComplexity.md)
+attribute-conversion finding in [Engine code complexity](../../../Investigations/EngineCodeComplexity.md)
 was addressed by `ef1005863`.
 
 ### Stage 4 evidence
@@ -142,8 +142,8 @@ record the precise gap and revisit the decision before closing that item.
 - [x] Map each candidate below to production readers, tests and surviving
   guarantees. Search Engine, Sandbox, RoadWeaver, plugins and reporting scripts
   before changing shared APIs or measurement output. Check concurrent
-  [proxy lifetime](UEMaterialProxyLifetimeCleanup.md) and
-  [ownership](UEMaterialRenderProxyOwnership.md) work for overlap.
+  [proxy lifetime](../../UEMaterialProxyLifetimeCleanup.md) and
+  [ownership](../../UEMaterialRenderProxyOwnership.md) work for overlap.
 - [x] Establish focused passing baselines for affected cases. Resolve the
   following choices with small fixture experiments before migrating each area.
   Record the result and any changed decision in Current Status.
@@ -161,7 +161,7 @@ record the precise gap and revisit the decision before closing that item.
 
 ### Stage 1: Move Content Browser scheduling into test providers
 
-Depends on Stage 0. Keep the [provider contract](../Editor/Architecture/Assets/ContentBrowserData.md)
+Depends on Stage 0. Keep the [provider contract](../../../Editor/Architecture/Assets/ContentBrowserData.md)
 independent of filesystem probes.
 
 - [x] Reuse `FVirtualBrowserQuerySource` and its compiled capture in
@@ -186,7 +186,7 @@ independent of filesystem probes.
 
 ### Stage 2: Exercise real package save admission
 
-Depends on Stage 0. Follow the [save ownership contract](../Runtime/ObjectSystem/PackagePersistence.md).
+Depends on Stage 0. Follow the [save ownership contract](../../../Runtime/ObjectSystem/PackagePersistence.md).
 
 - [x] Use small distinct packages and destinations with the real 64-operation
   limit. Wait for disk writes without ticking retirement. Verify the next
@@ -209,8 +209,8 @@ Depends on Stage 0. Follow the [save ownership contract](../Runtime/ObjectSystem
 
 ### Stage 3: Remove redundant material proxy instrumentation
 
-Depends on Stage 0. Preserve the [scene binding contract](../Runtime/Rendering/Scene/SceneRepresentation.md)
-and [material measurement commitments](../Roadmaps/MaterialSystem.md).
+Depends on Stage 0. Preserve the [scene binding contract](../../../Runtime/Rendering/Scene/SceneRepresentation.md)
+and [material measurement commitments](../../../Roadmaps/MaterialSystem.md).
 
 - [x] Observe updates for the target primitive through the existing scene or
   proxy interface. Apply the received update on the render thread to distinct
@@ -268,11 +268,11 @@ Depends on Stage 0. Recheck shared query changes if Stage 1 has landed.
   every retained test dependency with its concrete regression, cost and
   reason a test-side replacement failed. Confirm deleted hooks did not
   reappear as renamed callbacks, flags, counters, locks or conditional builds.
-- [x] Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Follow [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   guidance. Validate owning modules and affected consumers across all workspace
   projects. Reuse applicable results and rerun affected selections after
   shared changes. Record tested revision, configuration, environment, targets,
   negative controls and outstanding gates. Keep raw reports under `Build/`.
-- [x] Review the diff against [observable behavior](../Development/Standards/CodeQuality.md#test-observable-behavior).
+- [x] Review the diff against [observable behavior](../../../Development/Standards/CodeQuality.md#test-observable-behavior).
   Update changed long-lived contracts in their owning documents, validate
   documentation and close only evidence-backed checks. No line-count quota.

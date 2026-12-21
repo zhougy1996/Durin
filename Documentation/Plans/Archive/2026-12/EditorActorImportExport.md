@@ -4,7 +4,7 @@ Summary: Share one Actor import path across Duplicate and Copy/Paste, retire edi
 
 Last reviewed: 2026-12-21
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-21
 
 ## Current Status
@@ -18,7 +18,7 @@ recorded in Stage 2 remain outside the focused gate. See
 [Stage 3 results](#stage-3-results) for costs and limitations.
 
 This plan supersedes the editor deferral decision in
-[object duplication Stage 3](SerializationDrivenObjectDuplication.md#stage-3-remove-duplicate-lifecycle-and-editor-bookkeeping).
+[object duplication Stage 3](../../SerializationDrivenObjectDuplication.md#stage-3-remove-duplicate-lifecycle-and-editor-bookkeeping).
 It can land before partition selection changes. PIE, streaming, cooked cell
 groups, asset duplication and individual component duplication remain on
 the runtime path. Their reference and validation rules stay in force.
@@ -67,9 +67,9 @@ destroyed by a callback.
 
 ### Stage 0: Trace the smallest viable import path
 
-- [x] Trace [viewport](../../Engine/Source/Editor/LevelEditor/Private/Viewport/LevelEditorViewportEditing.cpp),
-  [Outliner](../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerPanel.cpp)
-  and [script](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorScriptBindings.cpp)
+- [x] Trace [viewport](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/LevelEditorViewportEditing.cpp),
+  [Outliner](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerPanel.cpp)
+  and [script](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorScriptBindings.cpp)
   entry points through `PrepareActor`, `DLevel::AddActor`, registration,
   selection and undo. Identify which existing edit guards and name, label
   and GUID helpers can be reused without publishing half-applied state.
@@ -79,7 +79,7 @@ destroyed by a callback.
   references and derived state back to their actual producers. Record
   what each type needs after import. Include an Actor without a root.
 - [x] Prove the smallest in-memory round trip with existing
-  [object archives](../Runtime/ObjectSystem/Serialization.md) before adding
+  [object archives](../../../Runtime/ObjectSystem/Serialization.md) before adding
   storage. Check reflected and native values, constructor defaults,
   missing external references and source deletion followed by GC.
   Property snapshots alone only capture selected values and may retain
@@ -104,13 +104,13 @@ reentrancy and target checks and `ValidateEditTarget` before publication.
 Keep the active Level, PIE, read-only and history guards. Copy must not
 open a transaction. Paste and Duplicate share one edit scope.
 
-[PrepareActor](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorMutations.cpp)
+[PrepareActor](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorMutations.cpp)
 already resolves names, holds an unpublished transient Actor and cleans up
 on rejection. Its current spawn path runs construction **before** configuration.
 Extract only allocation and rejection cleanup if needed. Do not call the
 whole spawn path and construct again. Reserve labels within the batch.
 Use `Level.Modify(false)` once and reuse
-[AddActor](../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp)
+[AddActor](../../../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp)
 for the absent state in history, membership and component registration.
 Check actual membership after callbacks. Do not bypass this via SpawnActor.
 
@@ -212,8 +212,8 @@ switch must remove the queue and its test together.
   Reuse the current non-root external detach rule. Check parent-first and
   child-first input, missing parents and an unselected original parent.
 - [x] Share necessary initialization with existing owners. Inspect
-  [Actor](../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp),
-  [spline](../../Engine/Source/Runtime/Engine/Private/Components/SplineComponent.cpp),
+  [Actor](../../../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp),
+  [spline](../../../../Engine/Source/Runtime/Engine/Private/Components/SplineComponent.cpp),
   mesh overrides, spline meshes and RoadWeaver schema handling.
   Reuse targeted rebuild functions and the existing editor change path.
   Avoid firing both a full property change and a second construction pass.
@@ -229,9 +229,9 @@ hierarchy or second object discovery service.
 
 - Removed the editor selection set and explicit skip flag. The old group
   call still enforces root uniqueness and defers PostLoad until Stage 2.
-- [FActorCopy](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorCopy.h)
+- [FActorCopy](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorCopy.h)
   is defined in DurinEd Private. Only its incomplete nested name appears
-  in the subsystem header. Its [implementation](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorCopy.cpp)
+  in the subsystem header. Its [implementation](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorCopy.cpp)
   uses one EditableCopy byte stream. The selection starts the work list.
   Native components and serialized references extend it within each owner.
   Slots and byte ends support cycles and bounded native reads. Asset paths
@@ -242,7 +242,7 @@ hierarchy or second object discovery service.
   Spline notifications run under construction suspension. One explicit
   construction pass then uses the existing Actor logic, including
   RoadWeaver asset binding and schema checks. No import hook or PostLoad.
-- [Three importer tests](../../Engine/Tests/Native/EngineTests/Private/Editor/ComponentMutationTests.cpp)
+- [Three importer tests](../../../../Engine/Tests/Native/EngineTests/Private/Editor/ComponentMutationTests.cpp)
   cover native cycles after GC, generated spline output, shared mesh,
   forced overrides, fresh identity, registration, undo, both input orders,
   unselected and missing parents, required references, foreign inners and
@@ -269,12 +269,12 @@ hierarchy or second object discovery service.
 - [x] In the same cutover remove the selection call to `DuplicateObjectGroup`,
   the editor's source-to-copy repair loop, pending callback handling and
   any parent or label bookkeeping subsumed by the importer. Keep
-  [component duplication](../../Engine/Source/Editor/DurinEd/Private/Components/ComponentMutations.cpp)
+  [component duplication](../../../../Engine/Source/Editor/DurinEd/Private/Components/ComponentMutations.cpp)
   independent.
 - [x] Delete `FDuplicatePostLoad`, its public output parameter, `FPending`,
   `ByDepth`, `KeepAlive`, `Run` and the dual dispatch policy from
-  [ObjectGroupDuplication.h](../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectGroupDuplication.h)
-  and [Archive.cpp](../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp).
+  [ObjectGroupDuplication.h](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectGroupDuplication.h)
+  and [Archive.cpp](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp).
   Make the shared implementation private when the parameterized overload
   loses its last external caller. Preserve the atomic sibling API and
   ordinary `bSkipPostLoad` semantics. Do not replace the queue with another
@@ -285,7 +285,7 @@ hierarchy or second object discovery service.
   ordering before removing any remaining depth information. Do not assume
   reverse discovery is sufficient.
 
-- [x] Review [ComponentMutationTests.cpp](../../Engine/Tests/Native/EngineTests/Private/Editor/ComponentMutationTests.cpp)
+- [x] Review [ComponentMutationTests.cpp](../../../../Engine/Tests/Native/EngineTests/Private/Editor/ComponentMutationTests.cpp)
   against the table below. Merge equivalent coverage into the fewest
   outcome-based cases. Remove unused probes and counters only after
   checking their other lifecycle tests.
@@ -306,7 +306,7 @@ duplication queue. Remove the superseded tests in the same change.
 
 #### Stage 2 results
 
-- [ActorCopy](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorCopy.cpp)
+- [ActorCopy](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorCopy.cpp)
   owns the three operations. The viewport and Outliner share selection
   handling. Python Duplicate calls the same native method. Copy, edit,
   Duplicate of another selection, repeated Paste, missing references,
@@ -329,29 +329,29 @@ duplication queue. Remove the superseded tests in the same change.
 ### Stage 3: Verify the remaining boundaries
 
 - [x] Verify runtime duplication separately in
-  [ReflectionTypeTests.cpp](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp)
-  and [WorldActorTests.cpp](../../Engine/Tests/Native/EngineTests/Private/World/WorldActorTests.cpp).
+  [ReflectionTypeTests.cpp](../../../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp)
+  and [WorldActorTests.cpp](../../../../Engine/Tests/Native/EngineTests/Private/World/WorldActorTests.cpp).
   Retain PIE and instancing construction counts, internal and external
   references, validation, root retirement and group failure isolation.
-- [x] Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Follow [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   guidance. Cover CoreObjectTests, LevelMutationTests, WorldTests,
   SplineTests, EditorHostToolTests and the affected viewport and scripting
   cases. Run RoadSceneIntegrationTests and RoadEditorIntegrationTests for
   native data and partition PIE. Include affected material and asset
   consumers if runtime completion changes. Check shared API consumers
   across all workspace projects.
-- [x] Update [viewport editing](../Editor/Architecture/LevelEditing/ViewportEditing.md),
-  [serialization](../Runtime/ObjectSystem/Serialization.md) and
-  [Level behavior](../Runtime/World/LevelSystem.md) where the implemented
+- [x] Update [viewport editing](../../../Editor/Architecture/LevelEditing/ViewportEditing.md),
+  [serialization](../../../Runtime/ObjectSystem/Serialization.md) and
+  [Level behavior](../../../Runtime/World/LevelSystem.md) where the implemented
   contracts change. Record tested revisions, coverage, deleted paths
-  and remaining limitations. Apply the [result reuse policy](../Agents/Testing.md#choose-execution)
+  and remaining limitations. Apply the [result reuse policy](../../../Agents/Testing.md#choose-execution)
   and complete the plan only after the gates pass.
 
 #### Stage 3 results
 
 Base `1329a33ba`, Win64 Debug DurinEditor. UE 5.8 completes the serialized
 list directly in `UObjectGlobals.cpp:3130–3187`. Durin keeps its
-[component, Actor and Level order](../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation).
+[component, Actor and Level order](../../../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation).
 Walking the existing entries backwards once links peers in discovery order.
 One head per depth replaces the repeated full scans. Scheduling takes
 O(objects + depths) time. On Win64 the cost is one extra 8-byte link per
@@ -397,5 +397,5 @@ cleanup and late attachment checks remain necessary.
 - Engine, Sandbox and RoadWeaver source and test searches found no removed
   queue symbols. The public sibling call remains in WorldPartitionCook.
   RoadWeaver exercises runtime duplication directly. Sandbox has no direct
-  consumer. [Level behavior](../Runtime/World/LevelSystem.md) already
+  consumer. [Level behavior](../../../Runtime/World/LevelSystem.md) already
   distinguishes runtime duplication from editor import.

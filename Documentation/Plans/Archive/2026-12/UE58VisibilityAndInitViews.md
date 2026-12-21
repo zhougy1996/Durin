@@ -4,7 +4,7 @@ Summary: Give each view indexed visibility and relevance, launch work from scene
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -27,7 +27,7 @@ exited with an access violation. The verbose run stopped during
 `QualifiesIndependentMultiBatchGeometryAndFactory`, which passed in isolation.
 The cause remains open. No source changes separated these runs.
 
-This structural check does not measure a speedup. [P0](Archive/2026-12/UE58ShaderArchitectureAlignment.md)
+This structural check does not measure a speedup. [P0](UE58ShaderArchitectureAlignment.md)
 has moved layout creation into constructors and gates P1 scheduling.
 Recheck work counts with the final P3 inputs. P1 owns static
 publication, P2 recording lifetime and P3 pass setup and instance demand.
@@ -73,10 +73,10 @@ Local reference `D:/Programs/UE_5.8`, 5.8.2 CL 56702186 from
 | `SceneVisibility.cpp`, `GetViewRelevance`, `FDrawCommandRelevancePacket::AddCommandsForMesh` | Compute view participation once. Emit cached command references and dynamic build requests by pass. |
 | `ProcessRenderThreadTasks`, `FinishGatherDynamicMeshElements`, `SetupMeshPasses`, `Finish` | Service owner-thread work, submit completed dynamic data, schedule setup, then retire borrowed storage at last use. UE also waits at real consumers. |
 
-P1 owns the single [command publisher](Archive/2026-12/SceneStaticMeshCommandPublication.md).
+P1 owns the single [command publisher](SceneStaticMeshCommandPublication.md).
 P2 and P3 own recording joins and pass setup. P4 supplies their inputs. P5 owns
-[receiver command consumption](UEStaticMeshCommandSelection.md) and P6 owns
-remaining pass migration, including [cascade reuse](ShadowPreparationOptimization.md).
+[receiver command consumption](../../UEStaticMeshCommandSelection.md) and P6 owns
+remaining pass migration, including [cascade reuse](../../ShadowPreparationOptimization.md).
 P4 changes scheduling and relevance for those consumers without adding a
 second static selector, recording mechanism or command cache.
 
@@ -161,7 +161,7 @@ a `MinimalPipelineStatePassSet` in `Renderer/Private/MeshDrawCommands.h`
 the pass set. GetPersistentId has a separate lifetime. Durin uses the
 same split while retaining existing immutable shared handles. An ID
 comparison alone cannot reject equivalent commands across tables.
-[GPUScene](../Runtime/Rendering/Scene/GPUScene.md) defines the matching
+[GPUScene](../../../Runtime/Rendering/Scene/GPUScene.md) defines the matching
 and lifetime contract. Pipeline binding still applies the current targets.
 
 **Dependency check.** UE SceneVisibility.cpp (3826, 4504) feeds the scene
@@ -298,7 +298,7 @@ Diagnostic only. Win64-Release-DurinEditor, MSVC 19.44.35228.0, Tracy off
 driver 616.64, Vulkan 1.4.351, SDK 1.4.357.0. No explicit validation
 override. GPU utilization was already 64–84% before testing. GPU exclusivity
 and layer state were not independently certified. Apply the
-[comparison protocol](../Development/Build/RenderingPerformanceBaseline.md#authority-and-comparison)
+[comparison protocol](../../../Development/Build/RenderingPerformanceBaseline.md#authority-and-comparison)
 before making any budget decision.
 
 Local evidence at `Build/VisibilityStage0/` includes temporary instrumentation
@@ -540,7 +540,7 @@ feedback analysis still applies. Neither check sets a performance gate.
    select the validated cached command and its retained bindings after the
    target layout is known, before per-section shader lookup. Preserve
    generation, layout, declaration, material and readiness checks. Keep the
-   [static selection gates](UEStaticMeshCommandSelection.md) for stale and
+   [static selection gates](../../UEStaticMeshCommandSelection.md) for stale and
    missing variants. Do not turn the diagnostic switch into a default.
 3. For misses, measure reuse of immutable shader selection and merged layout
    by exact shader stages, permutations and parameter overrides. Keep dynamic
@@ -736,7 +736,7 @@ are in microseconds. After removing all probes, the stock Release
 
 #### Stage 0 pipeline layout follow-up, 2026-12-16
 
-The [material shader contract](../Runtime/Rendering/Materials/MaterialShaderStages.md#atomic-admission)
+The [material shader contract](../../../Runtime/Rendering/Materials/MaterialShaderStages.md#atomic-admission)
 now separates stage lookup from graphics pipeline preparation. Shader-owned
 CPU binding data supplies identity and lifetime for layout reuse. This
 supersedes the proposed explicit device-generation tracking. The descriptor
@@ -775,7 +775,7 @@ PSO precache and feature-level selection. Metal execution remains unverified.
 
 #### Stage 0 static command follow-up, 2026-12-16
 
-The [static command migration](UEStaticMeshCommandSelection.md#stage-2-consume-retained-receiver-commands)
+The [static command migration](../../UEStaticMeshCommandSelection.md#stage-2-consume-retained-receiver-commands)
 changes command consumption on top of `f0952aa9f`. The same Release Vulkan
 fixture ran three times with 512 static meshes. Temporary render-thread
 counters covered `FMaterialShaderMap::TryGetShaders` and
@@ -971,7 +971,7 @@ with three cascades. A separate static run recorded 3,584 constructions
 during first publication (8.432 ms in that run) and none in warm frames.
 This is shader parameter metadata, distinct from the RHI pipeline layout.
 
-**Follow-up ownership.** The [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md#milestones)
+**Follow-up ownership.** The [renderer roadmap](../../../Roadmaps/UE58RendererArchitecture.md#milestones)
 owns sequencing. Recheck the mixed and cold work counts after vertex layout
 preparation changes. Compare persistent and dynamic instance mapping under
 dirty transforms, partial failures and low shadow overlap after P3. Measure
@@ -1156,7 +1156,7 @@ were zero. The final policy allows a static camera to cross pending
 copies within the ring only for continuously tested IDs and compatible
 view and scene keys. A moving camera still requires the preceding
 submission. A gap, failed copy or unsafe depth forces conservative
-visibility. See [persistent view state](../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history).
+visibility. See [persistent view state](../../../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history).
 
 Deterministic tests cover reordered, disappearing and returning IDs,
 static and moving cameras, independent views, invalid projections,
@@ -1367,17 +1367,17 @@ Depends on Stage 5.
 - [x] Run the qualification matrix. Compare with the applicable Stage 0
   baseline. Resolve regressions and verify actual overlap in traces.
 - [x] Audit all workspace callers for obsolete helpers, flags and duplicated
-  paths. Update [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md),
-  [persistent view state](../Runtime/Rendering/Scene/PersistentViewState.md),
-  [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
-  and [static mesh rendering](../Runtime/Rendering/Scene/StaticMeshRendering.md).
+  paths. Update [scene representation](../../../Runtime/Rendering/Scene/SceneRepresentation.md),
+  [persistent view state](../../../Runtime/Rendering/Scene/PersistentViewState.md),
+  [frame preparation](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
+  and [static mesh rendering](../../../Runtime/Rendering/Scene/StaticMeshRendering.md).
 - [x] Record evidence, remaining P5/P6 consumers and the P4 outcome in the
   roadmap. Close only after the required gates pass.
 
 ## Qualification matrix
 
-Follow [build selection](../Agents/BuildAndRun.md), [test selection](../Agents/Testing.md)
-and the [performance protocol](../Development/Build/RenderingPerformanceBaseline.md).
+Follow [build selection](../../../Agents/BuildAndRun.md), [test selection](../../../Agents/Testing.md)
+and the [performance protocol](../../../Development/Build/RenderingPerformanceBaseline.md).
 Search all projects declared by `Durin.dworkspace` for changed contracts.
 Validate owners and affected consumers. Reuse passing results for unchanged
 inputs. Record revision, settings, selection, raw artifact location and

@@ -4,7 +4,7 @@ Summary: Simplify DuplicateRoots by sharing the reflected field walk and limitin
 
 Last reviewed: 2026-12-21
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-21
 
 ## Current Status
@@ -26,7 +26,7 @@ for the original write and read breakdown.
 Keep one virtual `Serialize` entry and one reflected value implementation.
 Give a normal field one selection decision, resolve its effective value only
 when needed, and construct only the metadata its archive consumes. Preserve
-the [graph contract](../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
+the [graph contract](../../../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
 while removing work that serves no observable purpose.
 
 Limit changes to the shared reflected walk and in-process duplication.
@@ -42,23 +42,23 @@ Use the symbols to recheck the reference when moving to a new revision.
 
 | UE path and decision | Consequence for Durin |
 | --- | --- |
-| `Engine/Private/World.cpp` sets both `EDuplicateMode::PIE` and `PPF_DuplicateForPIE`. In `CoreUObject/Private/Serialization/DuplicateDataWriter.cpp` and `DuplicateDataReader.cpp` the archives set `PPF_Duplicate` and select unversioned properties only outside PIE. `StaticDuplicateObjectEx` also forces tagged serialization when the destination class differs. | Keep mode visible to native [Actor](../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) and [Level](../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp) serializers. Do not infer a universal binary fast path from ordinary UE duplication. |
+| `Engine/Private/World.cpp` sets both `EDuplicateMode::PIE` and `PPF_DuplicateForPIE`. In `CoreUObject/Private/Serialization/DuplicateDataWriter.cpp` and `DuplicateDataReader.cpp` the archives set `PPF_Duplicate` and select unversioned properties only outside PIE. `StaticDuplicateObjectEx` also forces tagged serialization when the destination class differs. | Keep mode visible to native [Actor](../../../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) and [Level](../../../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp) serializers. Do not infer a universal binary fast path from ordinary UE duplication. |
 | `CoreUObject/Private/UObject/Obj.cpp` routes ordinary PIE script properties through `SerializeTaggedProperties`. In `Class.cpp`, `UStruct::SerializeVersionedTaggedProperties` filters through `FProperty::ShouldSerializeValue`, considers defaults and overrides when applicable, then constructs `FPropertyTag` for emitted values. `Property.cpp` distinguishes transient, duplicate-only, PIE and transaction rules. | UE has a consumer for tags. Durin replays values in traversal order. Retain its selection rules and skip unused metadata. Adding default deltas would require compatible initialization and an omission protocol on both ends. Exclude that change here. |
 | `CoreUObject/Private/UObject/UObjectGlobals.cpp` uses one memory stream, a source-to-copy annotation, default subobject matching and a worklist. It writes sources before reading destinations. Object pointer operators write a source pointer and resolve the annotation on read. | Reuse storage and keep one authoritative remap. Durin gathers Outer trees up front, supports sibling roots, and bounds each immediately replayed payload. Preserve those semantics. UE's process-local pointer representation does not justify accepting arbitrary pointer bytes. |
 
 ## Deletion decisions
 
-The main implementation is [Archive.cpp](../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp).
-Check the public [archive interfaces](../../Engine/Source/Runtime/CoreDObject/Public/DObject/Archive.h)
-and [field contracts](../Runtime/ObjectSystem/Serialization.md#object-state-and-field-selection)
+The main implementation is [Archive.cpp](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp).
+Check the public [archive interfaces](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/Archive.h)
+and [field contracts](../../../Runtime/ObjectSystem/Serialization.md#object-state-and-field-selection)
 before changing what native serializers can observe.
 
 | Current work | Decision and boundary |
 | --- | --- |
 | `SerializeDObjectProperties` and the reflected Struct fallback repeat filtering, field entry, value resolution and fixed-array iteration. | Share the loop body. Keep object base marking, Struct omission reporting, native Struct serialization and PostDeserialize at their current owners. Preserve inherited order and error paths. |
-| Element zero is resolved before field entry and again inside the loop. The Duplicate writer uses the default live value. | Remove both policy queries from ordinary duplication. Preserve omission before opening a field, replacements and partial-array rejection for [package capture](../../Engine/Source/Runtime/CoreDObject/Private/DObject/PackageCapture.cpp) and [transactions](../../Engine/Source/Runtime/CoreDObject/Private/DObject/TransactionSerialization.cpp). Check scope-dependent overrides before reusing element zero outside Duplicate. |
-| `MakeFieldDescriptor` builds recursive logical types, including shared allocations for containers. The property chain copies the descriptor. | Keep declaring type, field name and container indices for diagnostics. Audit full descriptor observers including native callbacks, [default planning](../../Engine/Source/Runtime/CoreDObject/Private/DObject/DefaultDeltaPlan.cpp), transaction schema and [package loading](../../Engine/Source/Runtime/Engine/Private/Asset/AssetPackageLoadArchive.cpp). Remove eager type construction only where unused. Do not expose a fabricated partial descriptor. |
-| `RegisterField` interns paths into `NodeIds` and `ActiveNodes` on each pass. | Stage 0 found an extra guarantee on both passes. Retire it for Duplicate in Stage 1. Preserve base-call and scope balance checks and useful failure paths. The test named `DuplicateWriter` in [ReflectionTypeTests](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp) uses the default ObjectGraph purpose. Keep that coverage. |
+| Element zero is resolved before field entry and again inside the loop. The Duplicate writer uses the default live value. | Remove both policy queries from ordinary duplication. Preserve omission before opening a field, replacements and partial-array rejection for [package capture](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/PackageCapture.cpp) and [transactions](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/TransactionSerialization.cpp). Check scope-dependent overrides before reusing element zero outside Duplicate. |
+| `MakeFieldDescriptor` builds recursive logical types, including shared allocations for containers. The property chain copies the descriptor. | Keep declaring type, field name and container indices for diagnostics. Audit full descriptor observers including native callbacks, [default planning](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/DefaultDeltaPlan.cpp), transaction schema and [package loading](../../../../Engine/Source/Runtime/Engine/Private/Asset/AssetPackageLoadArchive.cpp). Remove eager type construction only where unused. Do not expose a fabricated partial descriptor. |
+| `RegisterField` interns paths into `NodeIds` and `ActiveNodes` on each pass. | Stage 0 found an extra guarantee on both passes. Retire it for Duplicate in Stage 1. Preserve base-call and scope balance checks and useful failure paths. The test named `DuplicateWriter` in [ReflectionTypeTests](../../../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp) uses the default ObjectGraph purpose. Keep that coverage. |
 | Each source allocates a byte buffer. External hard references use a growing linear search. | Clear and reuse one invocation-local buffer after each reader finishes. External token uniqueness has no known caller. First try appending external references by occurrence and clearing the table with each payload. Measure peak storage for repeated references. |
 | `Sources`, `Duplicates`, `SourceIds`, `DuplicateById` and `ExternalReferences` overlap. | Preserve ordered traversal, destination identity and bounded decoding. Remove redundant lookup tables only if the replacement is smaller and maintains invalid-token rejection. Never give weak-only external references ownership. |
 | Map normalization and weak property filtering | Duplicate already skips canonical Map ordering. Leave it off. Keep the transient weak exception, including nested values that must remap. Measure the recursive type walk before considering changes. |
@@ -318,8 +318,8 @@ existing reflected property. The borrowed view also accepts explicit native
 descriptors. Only schema consumers request a full descriptor. The chain
 keeps names and selectors so checked paths can outlive the callback without
 borrowing reflection metadata. No schema cache or extra validation pass.
-The [serialization](../Runtime/ObjectSystem/Serialization.md) and
-[visitor](../Runtime/ObjectSystem/PropertyOverrides.md) contracts describe
+The [serialization](../../../Runtime/ObjectSystem/Serialization.md) and
+[visitor](../../../Runtime/ObjectSystem/PropertyOverrides.md) contracts describe
 the API change. Stage 1 and Stage 2 fault reports matched byte for byte.
 
 ### Cost per World copy
@@ -528,7 +528,7 @@ total, paired and abcore scripts and test logs.
 - [x] Exit with tests for the chosen Duplicate contract, unchanged diagnostics
   for retained failures, and unchanged schema and path behavior for other
   archives. Document any intentionally retired guarantee in the owning
-  [serialization contract](../Runtime/ObjectSystem/Serialization.md).
+  [serialization contract](../../../Runtime/ObjectSystem/Serialization.md).
 
 ### Stage 3: Simplify reference remapping and close the comparison
 
@@ -547,7 +547,7 @@ total, paired and abcore scripts and test logs.
 
 ## Measurement and acceptance
 
-Follow the [build](../Agents/BuildAndRun.md) and [testing](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [testing](../../../Agents/Testing.md)
 workflows. Keep samples and diagnostic sources under ignored `Build/`.
 
 1. Isolate same-class normal, PIE and instancing copies with scalar-heavy

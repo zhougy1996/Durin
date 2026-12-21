@@ -4,7 +4,7 @@ Summary: Introduce .dmap for authored maps, centralize physical package resoluti
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -30,7 +30,7 @@ as a Game-target Cook root. Both deliveries contained DefaultMaterial.dasset.
 Validation covers Win64 Debug on this development host. Release, clean-machine
 and other platform exports remain unverified. Subsequent v17 cleanup retired
 offline migration and legacy map filenames after the repository migration.
-See the [current package contract](../Runtime/Assets/Packages/AssetPackages.md#paths-and-mounts).
+See the [current package contract](../../../Runtime/Assets/Packages/AssetPackages.md#paths-and-mounts).
 
 On `031b7420b` plus Stage 4, Win64-Debug-DurinEditor built the asset
 tool and project plugin inventories. Previewed and applied `--migrate-maps`
@@ -83,8 +83,8 @@ The literal audit found 34 Engine source files across persistence, Registry,
 Engine, editor, maintenance and CLI, one RoadWeaver asset dialog, 44 Engine
 and two RoadWeaver test files, two DevTool audit fixtures and no Sandbox
 code or separate staging script. Update `.gitattributes` alongside discovery.
-See [package paths](../Runtime/Assets/Packages/AssetPackages.md#paths-and-mounts)
-and [levels](../Runtime/World/LevelSystem.md).
+See [package paths](../../../Runtime/Assets/Packages/AssetPackages.md#paths-and-mounts)
+and [levels](../../../Runtime/World/LevelSystem.md).
 
 | Package role | New source | Cook output | ContainsMap | Map lookup |
 | --- | --- | --- | --- | --- |
@@ -148,7 +148,7 @@ changing any reader or writer.
   source and cooked extensions, map flags, openability and invalid combinations.
   Preserve explicit object addressing where package-only lookup is ambiguous.
 - [x] Select the DAST version transition and Registry cache invalidation rule
-  under the [version policy](../Runtime/ObjectSystem/Versioning.md#archive-version-context).
+  under the [version policy](../../../Runtime/ObjectSystem/Versioning.md#archive-version-context).
   Define legacy classification when a class is unavailable and how current
   legacy-name saves remain distinguishable from mismatched files.
 
@@ -217,7 +217,7 @@ verified Registry delta before discarding the backup. Require unloaded packages
 to avoid invalidating resident disk digests. Explicitly recover interrupted
 file replacements from their deterministic backups.
 
-Depends on Stage 3. Extend [canonical resave](../Runtime/Assets/Packages/AssetPackages.md#compatibility-and-canonical-resave)
+Depends on Stage 3. Extend [canonical resave](../../../Runtime/Assets/Packages/AssetPackages.md#compatibility-and-canonical-resave)
 with an explicit map-extension operation.
 
 - [x] Provide a read-only preview listing old and new paths, selected roles,
@@ -239,18 +239,18 @@ no further changes for that selection and rollback tests preserve original bytes
 
 ### Stage 5: Verify integration and publish contracts
 
-Depends on Stage 4. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows throughout. Validate affected owners and
+Depends on Stage 4. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows throughout. Validate affected owners and
 consumers across all projects declared in `Durin.dworkspace`.
 
 - [x] Exercise editor startup, map selection, Save As, PIE, travel, streaming,
   partitioned Cook and staged runtime startup with mixed legacy and new content.
   Confirm generated cells stay out of authored map selection.
 - [x] Record tested revisions, selections, results and remaining limitations
-  here. Reuse applicable evidence under the [test execution policy](../Agents/Testing.md#choose-execution).
+  here. Reuse applicable evidence under the [test execution policy](../../../Agents/Testing.md#choose-execution).
 - [x] Update the owning package, object persistence, Registry, level, Cook and
-  [resave guide](../Editor/Guides/CanonicalResave.md) documents. Validate the
-  changed documentation and complete the plan under the [plan rules](AGENTS.md).
+  [resave guide](../../../Editor/Guides/CanonicalResave.md) documents. Validate the
+  changed documentation and complete the plan under the [plan rules](../../AGENTS.md).
 
 Exit when the compatibility table has passing evidence, the migration procedure
 is reproducible and no implementation or documentation gates remain open.

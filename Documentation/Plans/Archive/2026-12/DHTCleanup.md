@@ -4,7 +4,7 @@ Summary: Simplify DurinHeaderTool generation, cache handling, file publication a
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -76,13 +76,13 @@ covered both missing and damaged module sources without reparsing.
 ## Goal
 
 Keep Export and Reflection as separate single-process commands scheduled by
-Ninja. Preserve the [build and cache contract](../Development/Build/BuildSystem.md#generated-metadata-flow)
-and [reflection grammar](../Development/Tooling/ReflectionGeneration.md).
+Ninja. Preserve the [build and cache contract](../../../Development/Build/BuildSystem.md#generated-metadata-flow)
+and [reflection grammar](../../../Development/Tooling/ReflectionGeneration.md).
 Keep output locks, conservative dependency invalidation, cached reconstruction,
 atomic file replacement and retryable cleanup of obsolete files. Use small
 functions for shared work and keep phase-specific decisions local.
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Use the DHT Python suite for each stage. Compare the
 `benchmarks/lightweight_export.py` workspace and diagnostics captures with
 the baseline whenever parsing or output changes. DurinEditor and DurinGame

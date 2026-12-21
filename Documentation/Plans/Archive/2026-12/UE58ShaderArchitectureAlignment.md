@@ -71,7 +71,7 @@ PSO parity and ready-first-lookup checks when removing the fixed owner.
 
 Win64 Debug DurinEditor on Windows MSVC x64 passed RenderShaderContractTests
 (91), RenderShaderCookIntegrationTests (1) and MaterialShaderReloadTests (1).
-Reuse the same revision's [scene and Vulkan receipt](../../UE58VisibilityAndInitViews.md#current-status)
+Reuse the same revision's [scene and Vulkan receipt](UE58VisibilityAndInitViews.md#current-status)
 for RendererSceneContractTests (186) and StaticMeshRenderPreparationVulkanTests
 (33, GTX 1060, including independent geometry and PSO). Two earlier access
 violations remain unexplained. No timing or Metal claim. Use the

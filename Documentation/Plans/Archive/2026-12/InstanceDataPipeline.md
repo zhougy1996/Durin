@@ -4,7 +4,7 @@ Summary: Separate ISM authoring, change tracking and render storage so custom da
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -12,7 +12,7 @@ Completed: 2026-12-20
 Stage 4 completed the ISM migration on 2026-12-20. One publication gathers
 the final values of the touched rows per component. A structural change
 supersedes those patches. The
-[publication contract](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication)
+[publication contract](../../../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication)
 separates submitting component data from waiting on render commands.
 
 ### Deferred publication and UE alignment
@@ -25,7 +25,7 @@ publish before enqueuing a proxy read. No RenderCore hook or global scan.
 
 The original measurements below used a scene-owned set. With independent
 [editor and PIE scenes](WorldSceneAndPIELifecycle.md), each World now owns
-the set. Game-thread readers use the [target scene's World](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication)
+the set. Game-thread readers use the [target scene's World](../../../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication)
 to publish. Cancellation and fresh proxy construction still cover detach
 and registration.
 
@@ -141,7 +141,7 @@ overhead limit timing conclusions. These numbers do not measure frame time.
 The move-only full update is the replacement alternative. The proxy
 adopts its storage and builds one index for winding runs and GPU packing.
 No reader needs a second proxy row store or an independently sorted GPUScene
-input. The [runtime contract](../Runtime/Rendering/Scene/GPUScene.md#scope-and-ownership)
+input. The [runtime contract](../../../Runtime/Rendering/Scene/GPUScene.md#scope-and-ownership)
 describes admission and synchronous borrowing.
 
 Stage 2 evidence on `fca36cb91` plus this stage's changes, MSVC
@@ -203,17 +203,17 @@ and `FGPUSceneTests.InstancedProxyUpdatesPreserveTypedAndEmptySnapshots` passed
 on Win64-Debug-DurinEditor.
 
 Source review at `5d92e3fd9` traced a changed float on a registered ISM through
-[the component](../../Engine/Source/Runtime/Engine/Private/Components/InstancedStaticMeshComponent.cpp),
-[Scene](../../Engine/Source/Runtime/Renderer/Private/Scene.cpp),
-[the proxy](../../Engine/Source/Runtime/Engine/Private/Rendering/InstancedStaticMeshSceneProxy.cpp)
-and [GPUScene](../../Engine/Source/Runtime/Renderer/Private/GPUScene.cpp).
+[the component](../../../../Engine/Source/Runtime/Engine/Private/Components/InstancedStaticMeshComponent.cpp),
+[Scene](../../../../Engine/Source/Runtime/Renderer/Private/Scene.cpp),
+[the proxy](../../../../Engine/Source/Runtime/Engine/Private/Rendering/InstancedStaticMeshSceneProxy.cpp)
+and [GPUScene](../../../../Engine/Source/Runtime/Renderer/Private/GPUScene.cpp).
 The original setter copied the array, republished it and rebuilt reflected
 records. Three boundaries validated all transforms. The proxy sorted indices
 and built winding runs. Scene refreshed bounds and invalidated drawing state.
 GPUScene copied and sorted records again during refresh and packed every
 transform. Multiple commands could share a GPUScene refresh.
 
-[GPUSceneTests](../../Engine/Tests/Native/EngineTests/Private/GPUSceneTests.cpp)
+[GPUSceneTests](../../../../Engine/Tests/Native/EngineTests/Private/GPUSceneTests.cpp)
 already checks one payload upload in
 `ReorderIsFreeAndSingleInstancePayloadIsOnePatch` using a replacement snapshot.
 That test cannot detect the CPU work above.
@@ -259,8 +259,8 @@ Completed against the original implementation before changing APIs.
   `Durin.dworkspace` for snapshot readers, direct Scene/proxy inputs, reflected
   writes and consumers retaining scene data beyond collection. Record required
   lifetimes, including render commands, prepared batches and editor undo/load.
-  Check [custom data](../Runtime/Rendering/Materials/MaterialCustomData.md)
-  and [GPUScene](../Runtime/Rendering/Scene/GPUScene.md) against those callers.
+  Check [custom data](../../../Runtime/Rendering/Materials/MaterialCustomData.md)
+  and [GPUScene](../../../Runtime/Rendering/Scene/GPUScene.md) against those callers.
 - [x] Identify which preparation, hit testing and occlusion results depend on
   channel values. Trace grouped opaque draws and individual fallback draws.
   Record the earliest required observation point for each scene submission,
@@ -327,7 +327,7 @@ rows across the five stores before packing. The upload result hides this work.
 | Before changing storage | Find the ID first. Apply `FPrimitiveCustomData::Set` to a local row and compare it before copying the array. Unknown IDs, invalid ranges, nonfinite inputs and identical values need no candidate or whole-set validation. Preserve false on invalid input and true on equality. |
 | Before changing storage | Drop redundant null branches on the component's private `RenderInstances` after confirming construction and all assignments create non-null owners. Keep the separate Scene/proxy null-as-empty contract. Reuse `FPrimitiveSceneTransform::Determinant` instead of evaluating it twice while building runs. Its float-normal validity test is stricter than double-precision admission. |
 | Existing ISM updates | Remove `AddStaticMeshes` and `RequestStaticMeshUpdate` from the instance update command for dynamic-only ISM proxies. `DrawStaticElements` emits nothing, participation is unchanged and requests return on null static lists. Recheck derived proxies and preserve initial registration and material changes. |
-| Existing ISM updates | Remove the scene-wide `InvalidateMeshPreparation` for instance-only changes. The [description cache](../../Engine/Source/Runtime/Renderer/Private/Renderers/StaticMeshRenderPreparation.cpp) holds geometry/material templates and retained static sections. ISM collects fresh dynamic batches. Test warm-cache fallback and grouped draws, including reorder. |
+| Existing ISM updates | Remove the scene-wide `InvalidateMeshPreparation` for instance-only changes. The [description cache](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/StaticMeshRenderPreparation.cpp) holds geometry/material templates and retained static sections. ISM collects fresh dynamic batches. Test warm-cache fallback and grouped draws, including reorder. |
 | After ownership changes | Eliminate full equality scans on local writes, mirror conversion, duplicate validation and the second sort. Keep full replacement equality, input admission and independent producer checks until their guarantees have owners. |
 | After isolating custom edits | Skip winding, bounds and transform work. `RefreshBounds` currently calls `SetTransform` with the same matrix and schedules Transform in addition to InstanceData. For structural edits update local/world bounds and request instance refresh once. Keep real transform changes separate. |
 
@@ -338,7 +338,7 @@ rows across the five stores before packing. The upload result hides this work.
   on rejection) and `StaticMeshRenderPreparationVulkanTests` (immediate bounds
   inspection). Export an owned copy for retained reads. Avoid adding a general
   snapshot cache. No project-specific direct reflected writes were found.
-  [Transaction restore](../../Engine/Source/Runtime/CoreDObject/Private/DObject/TransactionSerialization.cpp)
+  [Transaction restore](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/TransactionSerialization.cpp)
   calls object serialization. Load and undo must rebuild lookup and publish
   validated state without dirtying the package. Preserve trimmed channels,
   authored order, empty ISM and ordinary mesh implicit-instance semantics.
@@ -353,15 +353,15 @@ rows across the five stores before packing. The upload result hides this work.
 - Grouped opaque draws resolve stable runs against GPUScene. Fallback batches
   copy instance channels into prepared primitives, dynamic data and uniforms.
   Update both sources before collection. The submission-local validation cache
-  checks exact values. Keep hit-map revision changes because [masked hit shaders](../../Engine/Shaders/Slang/Material/SurfacePasses.slang)
+  checks exact values. Keep hit-map revision changes because [masked hit shaders](../../../../Engine/Shaders/Slang/Material/SurfacePasses.slang)
   can discard pixels using channel-dependent opacity. For custom-only updates
-  stable opaque depth is unchanged and [occlusion](../../Engine/Source/Runtime/Renderer/Private/Renderers/SceneOcclusion.cpp)
+  stable opaque depth is unchanged and [occlusion](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/SceneOcclusion.cpp)
   rejects untrusted depth ranges. Skip the occlusion revision only while these
   guarantees hold. Structural changes still invalidate occlusion.
 - Component reads observe the edit on return. Preserve render queue order
-  before the next [view family](../../Engine/Source/Runtime/Engine/Private/SceneViewFamily.cpp)
+  before the next [view family](../../../../Engine/Source/Runtime/Engine/Private/SceneViewFamily.cpp)
   including editor viewports and thumbnail targets, before sky capture
-  (`CaptureSkyMeshes`), and before [picking](../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPickingService.cpp)
+  (`CaptureSkyMeshes`), and before [picking](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPickingService.cpp)
   queues its synchronous read. Stage 0 direct reads relied on immediate enqueue.
   Stage 4 requires explicit publication before queuing such reads. GPU upload occurs at the next GPUScene update.
   A single end-of-tick boundary cannot cover all these readers. Stages 0–3
@@ -384,7 +384,7 @@ Requires Stage 0. Keep the existing full publication path working during migrati
   Reject malformed archives through the archive error path.
 - [x] Remove the component's stored `RenderInstances` and candidate copy.
   Replace historical snapshot reads with explicit owned export where needed.
-  Migrate [snapshot tests](../../Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp)
+  Migrate [snapshot tests](../../../../Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp)
   to check retained values and unchanged state on failure. Retire pointer
   identity assertions only after checking consumers. Keep full transfer data
   independently owned across threads.
@@ -457,7 +457,7 @@ thread synchronization. Identify the target World through the reader's scene.
 
 ## Validation and evidence
 
-Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 guidance. At each stage cover changed owners and affected consumers across
 the workspace. Include component persistence, world lifetime, Scene test
 doubles, GPUScene updates and Vulkan grouped/fallback rendering in the final
@@ -466,5 +466,5 @@ the comparison traces so refactoring private helpers remains possible.
 
 Record tested revision, target and case selection, preset, backend, workload,
 sample locations and outstanding risks in Current Status. Keep raw traces under
-`Build/` or in CI artifacts. Apply [result reuse](../Agents/Testing.md#choose-execution)
+`Build/` or in CI artifacts. Apply [result reuse](../../../Agents/Testing.md#choose-execution)
 to unchanged inputs and validate changed documentation and plan lifecycle.

@@ -10,7 +10,7 @@ Completed: 2026-12-16
 ## Current Status
 
 P15.5 of the [recording and translation roadmap](../../../Roadmaps/RHICommandRecordingAndTranslation.md).
-[P15 Stage 1](../../RHIRecordingOverlapTuning.md#stage-1-results) at `6c34ea5eb`
+[P15 Stage 1](RHIRecordingOverlapTuning.md#stage-1-results) at `6c34ea5eb`
 is the baseline. Verified the retained `Build/P15/final/` calls and events
 SHA-256 prefixes `d8f3c797cb83e5e6` and `5756b11d60850b3e` before removal.
 Implementation follows the plan at `3bead69e4`. Reproduce the results at
@@ -180,7 +180,7 @@ Reject invalid sizes, unknown versions and truncation before analysis.
 
 ### Stage 0: Freeze the comparison and deletion list
 
-- [x] Pin the [P15 receipt](../../RHIRecordingOverlapTuning.md#stage-1-results)
+- [x] Pin the [P15 receipt](RHIRecordingOverlapTuning.md#stage-1-results)
   and its `calls.csv` and `events.csv` hashes. If local artifacts are
   missing, repeat the old fixture at `6c34ea5eb` before removing its sink.
   Preserve results under ignored `Build/` or CI. No permanent legacy decoder.
@@ -261,7 +261,7 @@ Depends on Stage 2.
   Cover delayed publication, reverse completion, held handoff, parent begin,
   unrelated-buffer mutation, already-signalled and unused fences. Confirm
   the reader identifies the deliberately held edge and rejects lost data.
-- [x] Repeat the paired and split [P15 protocol](../../RHIRecordingOverlapTuning.md#measurement-contract)
+- [x] Repeat the paired and split [P15 protocol](RHIRecordingOverlapTuning.md#measurement-contract)
   with the same scene, workers, readbacks and output checks. Keep first-ready
   separate. Verify grouping, texture gate provenance, child dependencies
   and submit counts. Explain drift from the reference below. Check a

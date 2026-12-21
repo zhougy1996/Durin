@@ -4,7 +4,7 @@ Summary: Give Durin objects one identity initialization path, remove redundant c
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -36,15 +36,15 @@ Follow symbols if the local version differs.
 
 | Boundary | UE 5.8 reference | Durin decision |
 | --- | --- | --- |
-| Allocation | `Private/UObject/UObjectGlobals.cpp`, `StaticAllocateObject` constructs a lightweight `UObjectBase`. `StaticConstructObject_Internal` invokes the class constructor. | [DObjectGlobals.cpp](../../Engine/Source/Runtime/CoreDObject/Private/DObject/DObjectGlobals.cpp) constructs a complete temporary `DObject` only for fresh storage. Named overwrite destroys the old object and proceeds directly to the class constructor. Converge on one placement construction. |
-| Identity | `Private/UObject/UObjectBase.cpp`, `UObjectBase::UObjectBase` calls `AddObject`. `Public/UObject/UObjectBase.h` uses `NoInit` for fields established before the class constructor. | [Object.cpp](../../Engine/Source/Runtime/CoreDObject/Private/DObject/Object.cpp) already initializes identity from `FObjectInitializer`. Prefer an ordinary native base constructor in the same C++ lifetime. Avoid reading header bytes left by an ended lifetime. |
-| Publication | Inspect UE `UObjectBase::AddObject`, `FUObjectArray` and `Public/UObject/ObjectMacros.h` together to see what exists during construction. | [ObjectMacros.h](../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectMacros.h) constructs the requested class. Durin then adds it to the array and eligible package exports before `PostInitProperties`. Preserve this order through Stage 2. Decide early visibility separately. |
-| Destruction | Trace `UObjectBase::~UObjectBase` and UE `Private/UObject/GarbageCollection.cpp` through final deletion. | [ObjectLifecycle.cpp](../../Engine/Source/Runtime/CoreDObject/Private/DObject/ObjectLifecycle.cpp) owns GC routing. [DObjectArray.cpp](../../Engine/Source/Runtime/CoreDObject/Private/DObject/DObjectArray.cpp) owns slot identity, indices and serial reuse. Keep one owner for each operation. A base destructor must never repeat registry removal or virtual teardown. |
+| Allocation | `Private/UObject/UObjectGlobals.cpp`, `StaticAllocateObject` constructs a lightweight `UObjectBase`. `StaticConstructObject_Internal` invokes the class constructor. | [DObjectGlobals.cpp](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/DObjectGlobals.cpp) constructs a complete temporary `DObject` only for fresh storage. Named overwrite destroys the old object and proceeds directly to the class constructor. Converge on one placement construction. |
+| Identity | `Private/UObject/UObjectBase.cpp`, `UObjectBase::UObjectBase` calls `AddObject`. `Public/UObject/UObjectBase.h` uses `NoInit` for fields established before the class constructor. | [Object.cpp](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/Object.cpp) already initializes identity from `FObjectInitializer`. Prefer an ordinary native base constructor in the same C++ lifetime. Avoid reading header bytes left by an ended lifetime. |
+| Publication | Inspect UE `UObjectBase::AddObject`, `FUObjectArray` and `Public/UObject/ObjectMacros.h` together to see what exists during construction. | [ObjectMacros.h](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectMacros.h) constructs the requested class. Durin then adds it to the array and eligible package exports before `PostInitProperties`. Preserve this order through Stage 2. Decide early visibility separately. |
+| Destruction | Trace `UObjectBase::~UObjectBase` and UE `Private/UObject/GarbageCollection.cpp` through final deletion. | [ObjectLifecycle.cpp](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/ObjectLifecycle.cpp) owns GC routing. [DObjectArray.cpp](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/DObjectArray.cpp) owns slot identity, indices and serial reuse. Keep one owner for each operation. A base destructor must never repeat registry removal or virtual teardown. |
 
 ### Minimal design
 
 - If extraction passes the Stage 2 decision, move the single copies of name, class, Outer, object flags and internal
-  flags from [Object.h](../../Engine/Source/Runtime/CoreDObject/Public/DObject/Object.h)
+  flags from [Object.h](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/Object.h)
   into a native base. Keep construction purpose with the code that consumes
   it. Use one initializer for resolved identity and purpose-derived flags.
   Keep deferred static class registration explicit where the class is unknown.
@@ -161,8 +161,8 @@ Requires Stage 2. Default to publication after successful native construction.
 
 ### Stage 4: Verify costs and cross-project compatibility
 
-Requires the final registration decision. Follow the [build](../Agents/BuildAndRun.md)
-and [native test](../Agents/Testing.md) workflows and reuse applicable results.
+Requires the final registration decision. Follow the [build](../../../Agents/BuildAndRun.md)
+and [native test](../../../Agents/Testing.md) workflows and reuse applicable results.
 
 - [x] Run a full Editor build for the reflected root layout and generated
   ABI shared by Engine, Sandbox and RoadWeaver. Validate a Game consumer
@@ -172,8 +172,8 @@ and [native test](../Agents/Testing.md) workflows and reuse applicable results.
 - [x] Run the contract tests and repeat matched allocation and PIE workloads.
   Compare baseline, Stage 1 and final results. Report removed code paths,
   remaining exceptions, size, allocations, timing and any regression.
-- [x] Update [reflection](../Runtime/ObjectSystem/ReflectionSystem.md) and
-  [GC](../Runtime/ObjectSystem/GarbageCollection.md#safe-point-and-lifetime-contract)
+- [x] Update [reflection](../../../Runtime/ObjectSystem/ReflectionSystem.md) and
+  [GC](../../../Runtime/ObjectSystem/GarbageCollection.md#safe-point-and-lifetime-contract)
   documentation for the resulting contracts. Close only after every
   selected path passes and every remaining allocation delta is explained.
 
@@ -181,12 +181,12 @@ and [native test](../Agents/Testing.md) workflows and reuse applicable results.
 
 | Area | Evidence required |
 | --- | --- |
-| Construction and identity | Extend `CoreObjectTests` around [ReflectionTypeTests.cpp](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp) and [ReflectionRegressionTests.cpp](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionRegressionTests.cpp). Capture base, derived and post-init observations. Exercise named and unnamed creation, nested children, CDO, templates, bootstrap, generated objects and over-aligned virtual deletion. |
+| Construction and identity | Extend `CoreObjectTests` around [ReflectionTypeTests.cpp](../../../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp) and [ReflectionRegressionTests.cpp](../../../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionRegressionTests.cpp). Capture base, derived and post-init observations. Exercise named and unnamed creation, nested children, CDO, templates, bootstrap, generated objects and over-aligned virtual deletion. |
 | Overwrite and failure | Extend `NamedOverwriteRunsDestructionAndKeepsTheRegisteredSlot`. Verify address, key and serial continuity on success, root preservation, child Outer, class indices and readiness polling. Reject incompatible classes and recursive overwrite. Inject native constructor failure after child creation and post-init failure separately for fresh and reused storage. Check both key and weak resolution across the retry boundaries below. |
 | GC and indexing | Test rooted and unreachable graphs, delayed readiness, weak invalidation, exactly one destructor and no stale class, Outer or package entries. Exercise `CoreObjectReplacementTests` and `CoreTransactionContractTests` for replacement, undo and identity restoration. |
 | Persistence and integration | Exercise `PackageLinkerContractTests`, `PackagePersistenceTests`, `WorldTests`, `EditorHostToolTests`, `SandboxGameplayTests` and affected RoadWeaver consumers. Cover save, reload, duplicate, failed PIE startup and repeated stop with GC. |
 
-Follow the [name occupancy contract](../Runtime/ObjectSystem/GarbageCollection.md).
+Follow the [name occupancy contract](../../../Runtime/ObjectSystem/GarbageCollection.md).
 Native failure releases a reserved slot and retires its serial immediately.
 Post-init failure keeps the registered ordinary object pending GC. Its handles
 resolve to null while garbage. Compatible same-name reconstruction before
@@ -423,8 +423,8 @@ base would move fields without eliminating any initialization on either path.
 
 ## Stage 3 results
 
-Retain [registration after native construction](../Runtime/ObjectSystem/GarbageCollection.md#object-initialization)
-and the [metadata boundaries](../Runtime/ObjectSystem/ReflectionSystem.md#runtime-type-data).
+Retain [registration after native construction](../../../Runtime/ObjectSystem/GarbageCollection.md#object-initialization)
+and the [metadata boundaries](../../../Runtime/ObjectSystem/ReflectionSystem.md#runtime-type-data).
 UE 5.8 allocates an index and hashes the object in `UObjectBase::AddObject`
 before invoking the class constructor. The Stage 0 callers only need local
 identity and nested creation. Earlier lookup would expose unfinished objects
@@ -434,7 +434,7 @@ justified that change.
 UE's overwrite waits for readiness, while its GC retries deferred objects
 and releases indices before native destruction. Durin now shares the Begin
 and ready-to-Finish transitions while keeping the two scheduling policies
-separate. [GC](../Runtime/ObjectSystem/GarbageCollection.md#sweep-and-destruction)
+separate. [GC](../../../Runtime/ObjectSystem/GarbageCollection.md#sweep-and-destruction)
 no longer polls after Finish or removes exports a second time at deletion.
 The array owns original alignment across overwrites and clears it on slot
 release. Failed construction and final deletion of overwritten storage share

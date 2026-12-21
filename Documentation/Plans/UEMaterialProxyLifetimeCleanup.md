@@ -13,7 +13,7 @@ Stage 3 complete. The rendering handoff is ready for sampler selection.
 Stages 4 and 5 remain open for independent object cleanup.
 
 The next change to this binding path belongs to
-[texture sampler Stage 4](UETextureSamplersAndMaterialUniformUpdates.md#stage-4-select-sampler-sources-and-migrate-content).
+[texture sampler Stage 4](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md#stage-4-select-sampler-sources-and-migrate-content).
 That plan owns sampler selection, import, serialization and content migration.
 The later object cleanup here is independent of sampler selection.
 

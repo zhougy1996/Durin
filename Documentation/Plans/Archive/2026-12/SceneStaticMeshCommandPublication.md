@@ -13,7 +13,7 @@ All stages are complete for P1 of the [renderer roadmap](../../../Roadmaps/UE58R
 One cache setup task publishes compact per-primitive command indices and
 stable pass decisions before consumers read them. See
 [Stage 4](#stage-4-implementation-and-measurements) for work counts,
-timing limits and validation. The [visibility plan](../../UE58VisibilityAndInitViews.md)
+timing limits and validation. The [visibility plan](UE58VisibilityAndInitViews.md)
 owns the dependency from relevance packets. The separate Sandbox Cook
 issue in [Stage 3](#stage-3-implementation) remains open.
 

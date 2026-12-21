@@ -10,7 +10,7 @@ Completed:
 ## Current Status
 
 Planned against Durin `4b5ae5c0d` and local UE 5.8.2 (CL 56702186).
-Stages 0–4 complete. Stage 5 is next. The [dispatch cleanup](UEMaterialRenderProxyUpdateDispatch.md#current-status)
+Stages 0–4 complete. Stage 5 is next. The [dispatch cleanup](Archive/2026-12/UEMaterialRenderProxyUpdateDispatch.md#current-status)
 established ordered installation and independent Uniform demand.
 [Material proxy lifetime Stages 0–3](UEMaterialProxyLifetimeCleanup.md#implementation-stages)
 established texture borrow and GC ordering. Its remaining pointer, collector

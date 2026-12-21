@@ -31,7 +31,7 @@ moved occlusion decisions into visibility ranges using completed feedback
 by component ID. Stage 4 computes receiver relevance and gathers immutable
 dynamic providers in those ranges. Stage 5 gathers independent shadow
 packets alongside receiver preparation and publishes mesh results directly
-to view plans. [Stage 6](../Plans/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
+to view plans. [Stage 6](../Plans/Archive/2026-12/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
 verified overlap and closed P4. Warm static preparation improved on the
 qualification host. First publication and ordered multi-view collection
 remain costly. P5 owns receiver command consumption. P6 owns projection
@@ -114,7 +114,7 @@ and migrate callers together when existing APIs force earlier waits.
   Spline instance payload extensions can proceed independently of P1.
   Preserve proxy-owned bindings until the GPUScene capability path replaces
   them for eligible platforms.
-- [x] P4: [Visibility and Relevance Tasks](../Plans/UE58VisibilityAndInitViews.md).
+- [x] P4: [Visibility and Relevance Tasks](../Plans/Archive/2026-12/UE58VisibilityAndInitViews.md).
   Bounds classification can overlap command caching. Exit when
   relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.

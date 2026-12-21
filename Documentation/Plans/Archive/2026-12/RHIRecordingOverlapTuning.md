@@ -4,7 +4,7 @@ Summary: Trace recording, translation and ordered handoff dependencies on an unc
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -12,9 +12,9 @@ Completed: 2026-12-19
 P15 closed with [diagnostic attribution](#stage-1-results) and a
 [no-change decision](#stage-2-test-the-smallest-supported-change).
 The noisy controls support no speedup claim. Any future tuning needs a
-fresh quiet baseline. [RenderTracing](Archive/2026-12/RenderTracing.md)
+fresh quiet baseline. [RenderTracing](RenderTracing.md)
 replaced the temporary probes. [P17](RHIParallelTranslation.md) and
-[P18](Archive/2026-12/RDGParallelPassSets.md) own the subsequent structural changes.
+[P18](RDGParallelPassSets.md) own the subsequent structural changes.
 
 ## Goal
 
@@ -22,18 +22,18 @@ Explain when ready work can actually run and which delays reach the
 two-view renderer call. Separate production, eligibility, chain grouping,
 state dependencies, ordered collection and backend costs. Attribution is
 required. Tuning is optional and cannot veto architectural work on the
-[roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md).
+[roadmap](../../../Roadmaps/RHICommandRecordingAndTranslation.md).
 
 ## Evidence and reference points
 
-The [P8 receipt](../Development/Build/RenderingPerformanceBaselineReceipt20261215P8.md)
+The [P8 receipt](../../../Development/Build/RenderingPerformanceBaselineReceipt20261215P8.md)
 measured **ordinary replay against other ordinary replay** in 357 of 360
 automatic calls, covering 13.51% of active replay time. It reported ten
 primary contexts, 24 descriptor pools, 282 native descriptor allocations
 and seven native submits per call. Whole-call timing included readbacks
 and varied substantially. These are diagnostic reference values. They do
 not measure recording overlap or establish a speedup threshold.
-[P6](../Development/Build/RenderingPerformanceBaselineReceipt20261215.md)
+[P6](../../../Development/Build/RenderingPerformanceBaselineReceipt20261215.md)
 also found insufficient evidence for context pooling.
 
 Local UE 5.8 under `Engine/Source/Runtime` (CL 53629095) separates
@@ -65,8 +65,8 @@ Keep editor frame observations separate from the two-view fixture.
 
 ## Measurement contract
 
-Follow the [rendering baseline](../Development/Build/RenderingPerformanceBaseline.md)
-and [quiet-lane rules](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
+Follow the [rendering baseline](../../../Development/Build/RenderingPerformanceBaseline.md)
+and [quiet-lane rules](../../../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
 Use Win64 Release DurinEditor, threaded Vulkan, eight workers, graphics-only
 queue policy, warm caches, validation and capture off. Record the actual
 adapter, driver, SDK, build flags, compiler, revision, execution options
@@ -212,7 +212,7 @@ threshold, speedup, regression or production tuning decision follows.
 UE 5.8 `RHI/Public/RenderTracing.h` and `RHI/Private/RHITracing.cpp`
 use typed events, RDG/list/translation/submission channel masks and a
 compile-time exclusion for Shipping. For current measurements use the
-[RenderTracing fixture and reader](../Development/Build/Profiling.md#rendertracing).
+[RenderTracing fixture and reader](../../../Development/Build/Profiling.md#rendertracing).
 The commands below reproduce the retired fixture only at `6c34ea5eb`.
 Both original arms paid the inactive sink checks and storage costs.
 The light/detailed comparison measures capture overhead only.
@@ -359,13 +359,13 @@ two compute dispatches per call alone did not establish exposed compute cost.
 ### Stage 2: Test the smallest supported change
 
 - [x] Defer optional tuning. No candidate justified a P15 production change.
-  The [P18 comparison](Archive/2026-12/RDGParallelPassSets.md#release-comparison)
+  The [P18 comparison](RDGParallelPassSets.md#release-comparison)
   already covers compatible short passes. Grouping reduced list count
   without a consistent timing gain. Avoid repeating that experiment.
 - [x] Leave private pools and contexts exclusive. Inclusive creation costs
   did not establish exposed cost after nested work and overlap. Revisit
   only with measured critical-path impact and safe GPU retirement.
-- [x] Hand recording waits to [Renderer P7](../Roadmaps/UE58RendererArchitecture.md#milestones).
+- [x] Hand recording waits to [Renderer P7](../../../Roadmaps/UE58RendererArchitecture.md#milestones).
   Ordered collection and compute remain conditional RHI P19/P20 work.
 
 For any later trial, freeze quiet A/A noise first. Require a median gain
@@ -378,9 +378,9 @@ bounded p95 and retained bytes, and confirmation with detailed probes off.
   [Release controls](#joins-allocation-and-follow-up) for attribution.
   These cover the diagnostic revision only. No new runtime change or
   backend qualification is claimed at closure.
-- [x] Use the [current fixture](../Development/Build/Profiling.md#rendertracing)
+- [x] Use the [current fixture](../../../Development/Build/Profiling.md#rendertracing)
   for new measurements. Keep the historical CSV reader at its pinned revision.
-  Record the disposition on the [RHI roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md).
+  Record the disposition on the [RHI roadmap](../../../Roadmaps/RHICommandRecordingAndTranslation.md).
 
 Exit with reproducible evidence, a linked handoff and no unowned diagnostics.
 Keep any remaining platform limitations visible.

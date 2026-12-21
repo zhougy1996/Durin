@@ -4,7 +4,7 @@ Summary: Give project references one parser, restrict external rewrites to provi
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -190,7 +190,7 @@ independent runtime reference.
   queries for thumbnails and streaming independent of Cook policy.
 - Defer Cook result redesign, async loading, DDC, GC and package format changes.
   Coordinate overlapping coordinator edits with the
-  [game export plan](GameExportPipeline.md#stage-4-make-cook-roots-and-target-configuration-declarative).
+  [game export plan](../../GameExportPipeline.md#stage-4-make-cook-roots-and-target-configuration-declarative).
 
 ### UE 5.8 comparison
 
@@ -208,8 +208,8 @@ Use these ownership examples without importing UE configuration or delegate APIs
 ### Stage 0: Characterize current consumers and failure behavior
 
 Dependencies: none. Establish what can be removed and which assertions must
-survive. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows for every implementation stage.
+survive. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows for every implementation stage.
 
 - [x] Search source and tests of every project in `Durin.dworkspace` for
   `IAssetReferenceStore`, `FAssetReferenceRewrite`, `PackageRewrites`,
@@ -360,16 +360,16 @@ Depends on Stages 1–4.
 - [x] Validate affected AssetTests and EngineTests coverage plus discovered
   consumers in Engine, Sandbox and RoadWeaver. Batch compatible targets and
   build uncovered host, tool or game consumers separately where needed.
-  Use the [result reuse policy](../Agents/Testing.md#choose-execution).
+  Use the [result reuse policy](../../../Agents/Testing.md#choose-execution).
 - [x] Exercise one end-to-end fixture through rename, fix-up, editor reopen,
   headless Cook and a second unchanged Cook. Confirm exact object identity,
   no editor-only root leakage, expected plugin inclusion and no obsolete alias.
   Include a failed fix-up followed by retry.
-- [x] Update [Cooking](../Runtime/Assets/Build/Cooking.md),
-  [catalog and mutation](../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
-  and [project settings](../Workspace/WorkspaceProjects.md) with implemented
+- [x] Update [Cooking](../../../Runtime/Assets/Build/Cooking.md),
+  [catalog and mutation](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
+  and [project settings](../../../Workspace/WorkspaceProjects.md) with implemented
   behavior. Remove obsolete helper guidance as its code lands. Follow the
-  [documentation workflow](../Agents/Documentation.md).
+  [documentation workflow](../../../Agents/Documentation.md).
 - [x] Record tested revisions, selections, environment, evidence applicability,
   removed symbols and any outstanding failures here. Close only after all
   checks pass. No broad build or full test suite is implied by this plan.

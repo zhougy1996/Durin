@@ -4,7 +4,7 @@ Summary: Share source declarations between Export and Reflection so dependency c
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -125,8 +125,8 @@ interfaces, the export schema and build dependencies stayed unchanged.
 Parse each changed header once per source and configuration. Represent declarations
 without consulting exported symbols. Resolve each phase against its current
 dependencies. Keep the two existing Ninja commands, single-process execution,
-output locks and the [generated metadata flow](../Development/Build/BuildSystem.md#generated-metadata-flow).
-Keep the [reflection contract](../Development/Tooling/ReflectionGeneration.md)
+output locks and the [generated metadata flow](../../../Development/Build/BuildSystem.md#generated-metadata-flow).
+Keep the [reflection contract](../../../Development/Tooling/ReflectionGeneration.md)
 for type lookup, diagnostics and generated code.
 
 ## Design and validation
@@ -144,7 +144,7 @@ for type lookup, diagnostics and generated code.
   spellings, declaration order and locations needed to reproduce diagnostics.
   Retain the existing phase that reports each error. Defer Reflection-only
   errors even if the common reader encounters their source during Export.
-- Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Each stage depends on the preceding stage. Run focused tests for
   changed behavior and the DHT suite for parser, generator or cache changes.
   Compare captures whenever their inputs are affected. Explain intentional

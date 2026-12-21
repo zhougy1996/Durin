@@ -4,7 +4,7 @@ Summary: Replace libclang in DHT Reflection with shared source readers and compi
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
@@ -13,9 +13,9 @@ All eight stages passed on 2026-12-19. Win64 Debug Editor and Game built
 successfully and all 12 selected native test targets passed. The final DHT
 suite passed 811 tests with two Windows symlink permission skips. DHT setup,
 configuration, generation and cache validation no longer require Clang.
-The [source contract](../Development/Tooling/ReflectionGeneration.md),
-[build and cache rules](../Development/Build/BuildSystem.md) and
-[setup guide](../Development/Build/BuildAndRun.md) own ongoing behavior.
+The [source contract](../../../Development/Tooling/ReflectionGeneration.md),
+[build and cache rules](../../../Development/Build/BuildSystem.md) and
+[setup guide](../../../Development/Build/BuildAndRun.md) own ongoing behavior.
 
 ## Goal
 
@@ -46,8 +46,8 @@ constant evaluation and layout. This scope leaves the native toolchain alone.
   case. Record any contract change and migration before removing coverage.
 - Keep the old implementation as a baseline at its recorded revision. Avoid
   a permanent second parser, runtime fallback or dual cache. Update
-  [Reflection Generation](../Development/Tooling/ReflectionGeneration.md)
-  and [Build System](../Development/Build/BuildSystem.md) as behavior changes.
+  [Reflection Generation](../../../Development/Tooling/ReflectionGeneration.md)
+  and [Build System](../../../Development/Build/BuildSystem.md) as behavior changes.
 
 ## Implementation Stages
 
@@ -162,7 +162,7 @@ same-line and inline namespace owners, inactive invalid annotations, intrinsic
 mirrors and unknown macro calls. The shared reader no longer needs Clang
 skipped ranges or cursor-based body searches. Remaining constraints include
 line continuations and conditions outside the DHT flag grammar. See the
-[shared branch rules](../Development/Tooling/ReflectionGeneration.md#parsing-scope-and-generated-file-naming).
+[shared branch rules](../../../Development/Tooling/ReflectionGeneration.md#parsing-scope-and-generated-file-naming).
 
 ### Stage 3: Resolve reflected fields from source
 
@@ -316,8 +316,8 @@ standalone tool version is 39.
 - [x] Repeat the DHT suite, both workspace captures, diagnostics and edit
   scenarios on final inputs. Explain all differences. Check simplified code
   ownership, redundant scans and same-machine timing samples. No speed gate.
-- [x] Follow the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows. Build all for Win64 Debug Editor
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) workflows. Build all for Win64 Debug Editor
   and Game because generated declarations and registration code cross module
   boundaries and conditional branches. Run affected native object-system,
   serialization, function and editor consumers to verify runtime identity,

@@ -123,7 +123,7 @@ visibility integration cases before closing this stage.
 - [x] VulkanContext.cpp obtains a secondary context per child, transfers
   allocations on finalization and keeps attachment execution on the parent.
   VulkanPublicRHIConformanceTests.cpp exercises `SecondaryDraws`.
-- [x] [P17](RHIParallelTranslation.md) and [P18](Archive/2026-12/RDGParallelPassSets.md)
+- [x] [P17](Archive/2026-12/RHIParallelTranslation.md) and [P18](Archive/2026-12/RDGParallelPassSets.md)
   cover eligible primary translation and raster grouping. RHICommandList.cpp
   schedules `RHI.TranslateJob` and collects through the ordered submit pipe.
   Reuse the failure, cancellation, PSO and retirement controls for unchanged paths.

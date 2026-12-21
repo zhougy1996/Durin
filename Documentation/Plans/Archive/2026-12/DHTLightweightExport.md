@@ -4,7 +4,7 @@ Summary: Reduce DHT Export parsing cost through direct declaration extraction, s
 
 Last reviewed: 2026-12-18
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-18
 
 ## Current Status
@@ -23,8 +23,8 @@ Final acceptance required parity, safe fallback and cache isolation.
 
 Reduce cold and incremental DHT wall time by avoiding translation units during
 Export where the scanner can account for the entire header. Keep Clang for full
-Reflection. Preserve the [export and cache contracts](../Development/Tooling/ReflectionGeneration.md#export-files)
-and the [function inheritance rules](../Runtime/ObjectSystem/FunctionReflection.md).
+Reflection. Preserve the [export and cache contracts](../../../Development/Tooling/ReflectionGeneration.md#export-files)
+and the [function inheritance rules](../../../Runtime/ObjectSystem/FunctionReflection.md).
 Keep CoreDObject, generated C++ interfaces and the export schema unchanged.
 
 ## Design
@@ -42,7 +42,7 @@ Keep CoreDObject, generated C++ interfaces and the export schema unchanged.
   branches whose complete condition is known from the existing DHT inputs.
   Leave general expressions, macro expansion and complex C++ grammar to Clang.
   Preserve preprocessor dependency diagnostics and the shared cache path.
-- Follow the [current phase boundary](../Development/Tooling/ReflectionGeneration.md#export-files).
+- Follow the [current phase boundary](../../../Development/Tooling/ReflectionGeneration.md#export-files).
   Both Export paths check declaration structure, inheritance and signatures.
   Reflection owns field and metadata validation and runtime defaults. Earlier
   diagnostic inventories describe the revisions measured at those stages.
@@ -74,7 +74,7 @@ Keep CoreDObject, generated C++ interfaces and the export schema unchanged.
 #### Stage 0 evidence and reproduction
 
 Use the repository Python from the checkout root with
-[`benchmarks/lightweight_export.py`](../../Engine/Source/Programs/DurinHeaderTool/benchmarks/lightweight_export.py).
+[`benchmarks/lightweight_export.py`](../../../../Engine/Source/Programs/DurinHeaderTool/benchmarks/lightweight_export.py).
 Each invocation requires a new output directory. Baseline arguments were
 `serial Build/DHTLightweight/serial --rounds 3`,
 `pipeline Build/DHTLightweight/parallel --rounds 5` and
@@ -191,7 +191,7 @@ to parallel generation is assumed.
 
 ### Stage 2: Support reflected function declarations
 
-Depends on Stage 1. Use the completed [DFUNCTION simplification](Archive/2026-12/DFunctionSimplification.md)
+Depends on Stage 1. Use the completed [DFUNCTION simplification](DFunctionSimplification.md)
 as background for the current signature and inheritance behavior.
 
 - [x] Read supported DFUNCTION declarations and preserve name, source line,
@@ -270,10 +270,10 @@ and together against the Stage 0 baseline.
   direct extraction by default only after parity and performance gates pass.
   If it falls short, retain the simpler Clang path and remove unused production
   code. Keep `export_mode` while any supported header needs Clang fallback.
-- [x] Update [Reflection generation](../Development/Tooling/ReflectionGeneration.md)
+- [x] Update [Reflection generation](../../../Development/Tooling/ReflectionGeneration.md)
   with the accepted behavior. Record final evidence and remaining limitations
-  here using the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows for affected consumers.
+  here using the [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) workflows for affected consumers.
 
 #### Stage 4 evidence
 
@@ -359,7 +359,7 @@ directory symlink cases in build configuration and plugin discovery skipped
 because the Windows user lacks link privileges, including on isolated retry
 outside the sandbox. No native build was needed given unchanged generated
 bytes, public schema and runtime code. The implemented rules are in
-[Reflection generation](../Development/Tooling/ReflectionGeneration.md).
+[Reflection generation](../../../Development/Tooling/ReflectionGeneration.md).
 
 ### Stage 5: Select supported conditional branches during Export
 
@@ -491,7 +491,7 @@ The old uppercase token pattern overlooked the mixed-case suffix of
 `DECLARE_MULTICAST_DELEGATE_OneParam`. This now triggers fallback in
 `MaterialFunctionInterface.h` and inside the editor's `MaterialGraph.h`.
 The net gain is four direct reads in each workspace. See
-[Reflection generation](../Development/Tooling/ReflectionGeneration.md#export-files)
+[Reflection generation](../../../Development/Tooling/ReflectionGeneration.md#export-files)
 for the supported forms.
 
 Validated Win64 at `b0259a14e` plus Stage 6. The DHT suite passed 712 tests
@@ -533,7 +533,7 @@ multiple class bases. Source lookup now uses the record boundary instead
 of a six-line window. Clang can omit an unresolved first base during error
 recovery. Preserve its written name so the resolver diagnoses it even if
 a later base is reflected. Parser context v24 invalidates older projections.
-See [Reflection generation](../Development/Tooling/ReflectionGeneration.md#export-files).
+See [Reflection generation](../../../Development/Tooling/ReflectionGeneration.md#export-files).
 
 `StaticMesh.h` also needed the balanced body of `GetNormalizedSize`.
 The reader reuses member scanning for inline definitions. It skips comments
@@ -588,7 +588,7 @@ Stage 6 recovery behavior for those calls.
 - [x] Run the DHT suite, lexical benchmark, both workspace variants and paired
   timing matrix on final inputs. Verify serial and parallel determinism,
   safe cache behavior on failure and downstream invalidation. Summarize net
-  benefits and limitations, update [Reflection generation](../Development/Tooling/ReflectionGeneration.md)
+  benefits and limitations, update [Reflection generation](../../../Development/Tooling/ReflectionGeneration.md)
   and close the plan after the applicable gates pass.
 
 #### Standalone macro verification
@@ -627,7 +627,7 @@ fixtures require specific diagnostics for static methods, templates,
 anonymous namespaces and unattached annotations. Removing Clang would
 narrow the supported contract. The standalone generator still imports
 Clang bindings and uses the native library fingerprint in its cache.
-[Reflection generation](../Development/Tooling/ReflectionGeneration.md#export-files)
+[Reflection generation](../../../Development/Tooling/ReflectionGeneration.md#export-files)
 owns the implemented rules.
 
 The final Win64 DHT Python suite passed 739 tests with two Windows

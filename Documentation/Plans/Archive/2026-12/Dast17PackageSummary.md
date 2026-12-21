@@ -4,7 +4,7 @@ Summary: Move persistent package flags into the fixed summary and migrate the ch
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -39,7 +39,7 @@ Write the persistent mask as a little-endian uint32 at byte 44. Keep the
 preceding offsets in place, start Names at byte 112 and cover flags with
 the header hash. Keep a single source of truth in the summary. Reject v16
 and invalid masks on all readers. Preserve ordinary tags and bulk bytes.
-Follow the [baseline policy](../Runtime/ObjectSystem/Versioning.md#early-development-compatibility).
+Follow the [baseline policy](../../../Runtime/ObjectSystem/Versioning.md#early-development-compatibility).
 
 ## Implementation Stages
 
@@ -49,7 +49,7 @@ Follow the [baseline policy](../Runtime/ObjectSystem/Versioning.md#early-develop
   new round trips, references and external bulk. Remove conversion code.
 - [x] Update readers, writers, projections and Cook reuse. Exercise version,
   mask, hash and Registry boundaries. Refresh the owning documentation.
-- [x] [Build](../Agents/BuildAndRun.md) all non-test targets for the shared
-  summary ABI. [Test](../Agents/Testing.md) package and asset consumers,
+- [x] [Build](../../../Agents/BuildAndRun.md) all non-test targets for the shared
+  summary ABI. [Test](../../../Agents/Testing.md) package and asset consumers,
   cooked textures, World Partition and project startup across the workspace.
   Verify a fresh staged game and both project catalogs after restart.

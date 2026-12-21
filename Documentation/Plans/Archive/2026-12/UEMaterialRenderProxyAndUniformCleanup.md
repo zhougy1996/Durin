@@ -4,7 +4,7 @@ Summary: Simplify material Uniform evaluation and publication, unify render prox
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -12,7 +12,7 @@ Completed: 2026-12-20
 Stages 0 through 6 are complete. The completed
 [sampler plan](UETextureSamplersAndMaterialUniformUpdates.md#stage-5-verify-ordered-draws-and-retire-obsolete-contracts)
 provides the ordered draw baseline. Preserve the
-[owner release ordering](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff).
+[owner release ordering](../../UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff).
 Pointer, collector and object index work remains in that plan and does
 not block this one.
 
@@ -313,8 +313,8 @@ cannot expose a retired texture.
 
 ### Stage 6: Retire test protocols and verify the final path
 
-Depends on Stages 1–5. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows and reuse applicable evidence.
+Depends on Stages 1–5. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows and reuse applicable evidence.
 
 - [x] Replace assertions about setter counts with binding, draw and
   lifecycle checks. Delete per-proxy publication and resolution counters
@@ -329,9 +329,9 @@ Depends on Stages 1–5. Follow the [build](../Agents/BuildAndRun.md) and
   edits, shared clamp, layout change, GC and bounded startup and shutdown.
   Use a fresh material cook and Game draws to verify runtime layout
   reconstruction without editor validation. Record backend gaps.
-- [x] Update [Material System](../Runtime/Rendering/Materials/MaterialSystem.md),
-  [Texture System](../Runtime/Assets/Families/TextureSystem.md) and
-  [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
+- [x] Update [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md),
+  [Texture System](../../../Runtime/Assets/Families/TextureSystem.md) and
+  [Render Resource Lifecycle](../../../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
   Record tested revision, inputs, reports, deletions and justified
   exceptions in Current Status. Claim performance gains only with samples.
 

@@ -4,7 +4,7 @@ Summary: Align local hard references and material proxy retirement with UE 5.8 s
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -179,8 +179,8 @@ and its lock, and Stage 1 and 2 guarantees hold with direct pointers.
 
 ### Stage 4: Verify integration and document the final model
 
-Depends on Stage 3. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows and reuse applicable passing evidence.
+Depends on Stage 3. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows and reuse applicable passing evidence.
 
 - [x] Validate final affected consumers across all workspace projects.
   Cover CoreObjectTests, CoreObjectReplacementTests, CoreTransactionContractTests,
@@ -190,10 +190,10 @@ Depends on Stage 3. Follow the [build](../Agents/BuildAndRun.md) and
 - [x] Inspect the final resolved access and Uniform paths. Record the tested
   revision, configurations, reports and untested platforms. Support any
   performance claim with comparable captures under the same workload.
-- [x] Update [Garbage Collection](../Runtime/ObjectSystem/GarbageCollection.md),
-  [Transactions](../Runtime/ObjectSystem/Transactions.md),
-  [Texture System](../Runtime/Assets/Families/TextureSystem.md) and
-  [Material System](../Runtime/Rendering/Materials/MaterialSystem.md).
+- [x] Update [Garbage Collection](../../../Runtime/ObjectSystem/GarbageCollection.md),
+  [Transactions](../../../Runtime/ObjectSystem/Transactions.md),
+  [Texture System](../../../Runtime/Assets/Families/TextureSystem.md) and
+  [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md).
   Reconcile the sampler plan's status and document remaining UE differences.
 
 Exit with verified consumer coverage and a clear handoff to sampler selection.

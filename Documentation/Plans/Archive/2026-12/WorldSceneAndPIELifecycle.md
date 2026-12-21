@@ -4,7 +4,7 @@ Summary: Give each rendered World its own scene so Play In Editor can switch vie
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -35,7 +35,7 @@ streaming levels, so the entire startup time is not recoverable.
 | When | Delete or simplify | Keep |
 | --- | --- | --- |
 | Stage 1, with exclusive binding | Remove the engine-owned scene slot and scene argument from host adoption. Delete both `SetRenderScene` calls from selection. Remove the per-component reregister walk if all production scenes bind at initialization. | Host validation, map teardown, input and camera changes, generation publication and view-history reset. |
-| Stage 1, after migrating injected scenes | Remove `RenderSceneChanged` dispatch and scene-swap overrides if in-place scene replacement has no caller. The two production overrides republish [material collections](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialParameterCollection.cpp) and invalidate [water](../../Engine/Plugins/Water/Source/Water/Private/WaterSubsystem.cpp). | Initial publication and deinitialization while the owning scene is valid. Test identical collection IDs with different values in both Worlds. |
+| Stage 1, after migrating injected scenes | Remove `RenderSceneChanged` dispatch and scene-swap overrides if in-place scene replacement has no caller. The two production overrides republish [material collections](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialParameterCollection.cpp) and invalidate [water](../../../../Engine/Plugins/Water/Source/Water/Private/WaterSubsystem.cpp). | Initial publication and deinitialization while the owning scene is valid. Test identical collection IDs with different values in both Worlds. |
 | Stage 2, once editor registration survives PIE | Delete the visible-placement scan, `FEditorPlacementBeforePlay`, `EditorPlacementsBeforePlay`, editor deactivation and its failure branch, and the activation/remount loop in `RestoreEditorLevelsAfterPlay`. Select the preserved editor World on stop unless shutting down. | `EditedSublevelWorlds` retains unsaved source assets. Keep normal mount/unmount, explicit level changes, partition preparation and play object mappings. |
 | Stage 3 | Move the pending ISM set to its World and remove scene friendship. | One publication per dirty component, explicit reader ordering and cancellation at real detach. |
 
@@ -47,17 +47,17 @@ matches. The measured churn comes from suspension and restoration.
 
 ### What editor deactivation does
 
-[WorldCore.cpp](../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp)
+[WorldCore.cpp](../../../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp)
 requires an idle stopped World. It resets timers, retires streaming entries in
 reverse activation order, then removes the persistent level.
 
 | Path | Non-rendering effects | Decision for PIE |
 | --- | --- | --- |
-| [Streaming retirement](../../Engine/Source/Runtime/Engine/Private/Engine/LevelStreaming.cpp) | Hide removes membership, then notifies hidden. Unload clears the instance transform, cancels residency, removes the loaded World, notifies unloaded and clears requests/errors. Only one placement of an authored source can be mounted for editing at once. | Leave the current placement and transform intact. Two placements of one source still produce separate gameplay instances. Do not manufacture hide/show events. |
-| `RemoveLevelMembership` and `RemoveFromWorld` | Clear the departing editing target and cross-level gameplay owner links. Repair controller possession/view targets, route EndPlay, unregister ticks, clear object timers and reset the level tick registry. | Preserve editor relationships. [Actor](../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) and [component](../../Engine/Source/Runtime/Engine/Private/Components/ActorComponent.cpp) EndPlay already skip never-started objects. Keep real play teardown and removal order. |
-| Component unregister | Removes [physics bodies and refreshes overlaps](../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp), clears PSO requests, unregisters [water bodies](../../Engine/Plugins/Water/Source/Water/Private/WaterBodyComponent.cpp), drops render state and broadcasts hit-map invalidation. | Keep editor query bodies in their own physics scene. Verify no cross-World overlaps. Invalidate picking at view switches even when registration is stable. |
-| Subsystem detach | Clears the [collision debug hit](../../Engine/Source/Runtime/Engine/Private/Collision/CollisionDebugSubsystem.cpp) for the departing level before clearing its World pointer. RoadWeaver listens for gameplay cell visibility and unload. | Leave editor debug state local. Keep gameplay cell events. No synthetic level-detached notification. |
-| [Editor context](../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorContext.cpp) | Changes the active World and level, renews script edit policy and clears selection when either changes. | Keep the context switch, edit lock, outliner, picking cache and [Keep Simulation Changes](../../Engine/Source/Editor/LevelEditor/Private/KeepSimulationChanges.cpp) transaction. An editing target and an actor selection have different lifetimes. |
+| [Streaming retirement](../../../../Engine/Source/Runtime/Engine/Private/Engine/LevelStreaming.cpp) | Hide removes membership, then notifies hidden. Unload clears the instance transform, cancels residency, removes the loaded World, notifies unloaded and clears requests/errors. Only one placement of an authored source can be mounted for editing at once. | Leave the current placement and transform intact. Two placements of one source still produce separate gameplay instances. Do not manufacture hide/show events. |
+| `RemoveLevelMembership` and `RemoveFromWorld` | Clear the departing editing target and cross-level gameplay owner links. Repair controller possession/view targets, route EndPlay, unregister ticks, clear object timers and reset the level tick registry. | Preserve editor relationships. [Actor](../../../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) and [component](../../../../Engine/Source/Runtime/Engine/Private/Components/ActorComponent.cpp) EndPlay already skip never-started objects. Keep real play teardown and removal order. |
+| Component unregister | Removes [physics bodies and refreshes overlaps](../../../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp), clears PSO requests, unregisters [water bodies](../../../../Engine/Plugins/Water/Source/Water/Private/WaterBodyComponent.cpp), drops render state and broadcasts hit-map invalidation. | Keep editor query bodies in their own physics scene. Verify no cross-World overlaps. Invalidate picking at view switches even when registration is stable. |
+| Subsystem detach | Clears the [collision debug hit](../../../../Engine/Source/Runtime/Engine/Private/Collision/CollisionDebugSubsystem.cpp) for the departing level before clearing its World pointer. RoadWeaver listens for gameplay cell visibility and unload. | Leave editor debug state local. Keep gameplay cell events. No synthetic level-detached notification. |
+| [Editor context](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorContext.cpp) | Changes the active World and level, renews script edit policy and clears selection when either changes. | Keep the context switch, edit lock, outliner, picking cache and [Keep Simulation Changes](../../../../Engine/Source/Editor/LevelEditor/Private/KeepSimulationChanges.cpp) transaction. An editing target and an actor selection have different lifetimes. |
 
 ### Tick policy
 
@@ -66,7 +66,7 @@ by viewport visibility and immersive play, uses viewport-only or time-only
 ticks, and skips editor streaming previs during play. Durin can use a smaller
 rule based on whether a view actually consumes the editor scene.
 
-- Keep [editor Tick](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp)
+- Keep [editor Tick](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp)
   running editor objects, tools, scripts, retirement, window-close checks and
   deferred stop at host idle. Keep the existing single worldless dispatch after
   World work. Keep the active play tick, pause, single step and input in
@@ -76,12 +76,12 @@ rule based on whether a view actually consumes the editor scene.
   its existing viewport-only tick. Use the existing view route, without a
   second scheduler. Resume on return. Verify hidden editor PSO completion
   can wait until the next editor tick and a visible water zone still refreshes.
-- [World Tick](../../Engine/Source/Runtime/Engine/Private/Engine/World.cpp)
+- [World Tick](../../../../Engine/Source/Runtime/Engine/Private/Engine/World.cpp)
   already gates actor/component tick groups, physics, overlap dispatch and
   gameplay timers on play state. Runtime streaming accepts Game and PIE only.
-  [Tickable objects](../../Engine/Source/Runtime/Engine/Private/Tickable.cpp)
+  [Tickable objects](../../../../Engine/Source/Runtime/Engine/Private/Tickable.cpp)
   filter by World and editor opt-in. Water opts in. Sky updates and
-  [PSO processing](../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponentPSOPrecache.cpp)
+  [PSO processing](../../../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponentPSOPrecache.cpp)
   can still run without gameplay. The current background editor tick loses
   its scene during PIE. Keeping both scenes bound without the view guard
   would allow a second sky request. Test per-World counts with both destinations.
@@ -90,10 +90,10 @@ rule based on whether a view actually consumes the editor scene.
 
 | Boundary | Current owner and exit paths | Stage 1 gate |
 | --- | --- | --- |
-| [Engine](../../Engine/Source/Runtime/Engine/Private/Engine/Engine.cpp) and [World](../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp) | Renderer startup creates `MainScene` before the initial World. The World borrows it before subsystem initialization. Admission rejection leaves the host in charge. Exceptions and retirement request World cleanup. The unpublished guard cleans the initial object graph. Scene-free tests initialize without a renderer. | Bind before callbacks, release once on aborted initialization and leave headless, package and template Worlds scene-free. Keep weak World contexts separate from ownership. |
-| [Travel](../../Engine/Source/Runtime/Engine/Private/Engine/MapChangeHandler.cpp) | Cancel is preflight-only. Preflight failure preserves the current map. Travel retires the source, duplicates the destination, creates a scene, explicitly releases on shutdown, transfers residency and adopts before initialization. Later failure or caught exception calls `ReleaseSceneWorld`. | Keep cancellation, publication generation and residency behavior. Cover exceptions between acquisition and handoff, and failure after adoption. |
-| [Editor maps](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp) | Load and New can retire the old map before constructing a candidate. Save As writes first, then prepares a candidate while the source remains live. A veto or busy transaction can reject it after activation. `FUnpublishedEditorWorld` cleans the World only. A local active scene can reach its deleter on rejection or unwind without `Release()`. | Prioritize this failure path. Give the World the handle before fallible callbacks. Keep saved-file status separate from map adoption. Preserve real map teardown and its existing synchronization. |
-| [Preview](../../Engine/Source/Editor/DurinEd/Private/Preview/PreviewScene.cpp) | The wrapper allocates first, roots the World, lends the scene and owns release/reset before unrooting. Initialization exceptions call `ReleaseResources`. Activation is outside that catch. A throwing constructor cannot rely on the wrapper destructor. | Cover rejected creation, activation failure and unwind, feature level and explicit viewport override. |
+| [Engine](../../../../Engine/Source/Runtime/Engine/Private/Engine/Engine.cpp) and [World](../../../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp) | Renderer startup creates `MainScene` before the initial World. The World borrows it before subsystem initialization. Admission rejection leaves the host in charge. Exceptions and retirement request World cleanup. The unpublished guard cleans the initial object graph. Scene-free tests initialize without a renderer. | Bind before callbacks, release once on aborted initialization and leave headless, package and template Worlds scene-free. Keep weak World contexts separate from ownership. |
+| [Travel](../../../../Engine/Source/Runtime/Engine/Private/Engine/MapChangeHandler.cpp) | Cancel is preflight-only. Preflight failure preserves the current map. Travel retires the source, duplicates the destination, creates a scene, explicitly releases on shutdown, transfers residency and adopts before initialization. Later failure or caught exception calls `ReleaseSceneWorld`. | Keep cancellation, publication generation and residency behavior. Cover exceptions between acquisition and handoff, and failure after adoption. |
+| [Editor maps](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp) | Load and New can retire the old map before constructing a candidate. Save As writes first, then prepares a candidate while the source remains live. A veto or busy transaction can reject it after activation. `FUnpublishedEditorWorld` cleans the World only. A local active scene can reach its deleter on rejection or unwind without `Release()`. | Prioritize this failure path. Give the World the handle before fallible callbacks. Keep saved-file status separate from map adoption. Preserve real map teardown and its existing synchronization. |
+| [Preview](../../../../Engine/Source/Editor/DurinEd/Private/Preview/PreviewScene.cpp) | The wrapper allocates first, roots the World, lends the scene and owns release/reset before unrooting. Initialization exceptions call `ReleaseResources`. Activation is outside that catch. A throwing constructor cannot rely on the wrapper destructor. | Cover rejected creation, activation failure and unwind, feature level and explicit viewport override. |
 | PIE before selection | A transient package owns the duplicated graph. Duplication failure clears mappings. Partition preparation, initialization, mode resolution and startup levels can fail before `PlayWorld` is set. The early cleanup branch retires with an empty fence even after possible registrations. | Retire any queued scene work before collecting sources regardless of `PlayWorld` assignment. Do not add a synchronous wait. |
 | PIE after selection | Camera, new-window creation, transaction admission or BeginPlay failure use normal session teardown. Stop cleans play, fences queued removal, restores viewport/input and defers graph collection until history and fence permit it. | Keep the shared failure/stop path and undo barrier. Cancel early without touching editor levels. |
 | Shutdown | Host admission closes, idle teardown stops play and previews, cleans Worlds and releases view states. Base `BeginDestroy` queues scene release and starts a fence checked by `IsReadyForFinishDestroy`. Editor then calls `ReleaseRetiredPlaySessions(true)`. | Starting a fence does not imply completion. Verify the forced retirement branch keeps every queued source alive through actual completion. Skip editor restoration during shutdown. |
@@ -118,7 +118,7 @@ renderer boundaries above. No direct Sandbox match.
 
 MSVC `Win64-Debug-DurinEditor`, one warmup then five measured cycles in one
 fresh process per workload and configuration. Temporary
-[editor fixture](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp)
+[editor fixture](../../../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp)
 `FLevelMapLifecycleTests.StageZeroPIE` explicitly installed a scene because
 the default fixture only installs a renderer. Each cycle starts embedded
 play with no GameMode, requests stop and ticks the host once at zero delta,
@@ -178,7 +178,7 @@ The two-scene replay peaks at two renderer scenes and returns to one.
 After a further host tick and GC, no live PIE World remained, live object
 counts returned to 554 and 516 respectively, and Vulkan pending deletions
 were zero. An earlier run without end-frame processing accumulated six
-deferred deletions per iteration. [Vulkan end frame](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanDynamicRHI.cpp)
+deferred deletions per iteration. [Vulkan end frame](../../../../Engine/Source/Runtime/VulkanRHI/Private/VulkanDynamicRHI.cpp)
 polls and releases them. A render fence alone cannot establish GPU retirement.
 No fixed PIE memory ceiling was found in the reviewed contracts. The measured
 extra GPUScene storage of 102 KiB and 25.5 KiB does not block Stage 1. Measure
@@ -190,9 +190,9 @@ with identical growth in the shared and two-scene replays.
 A separate test-renderer allocation trace of the last start/stop plus failure
 cycle found 417 and 447 groups of six surviving allocations (232 bytes per
 group in this Debug build), totaling 96,744 and 103,704 bytes. Their stacks
-include [StaticAllocateObject](../../Engine/Source/Runtime/CoreDObject/Private/DObject/DObjectGlobals.cpp)
+include [StaticAllocateObject](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/DObjectGlobals.cpp)
 constructing a preliminary `DObject` with container members, followed by
-[placement construction](../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectMacros.h)
+[placement construction](../../../../Engine/Source/Runtime/CoreDObject/Public/DObject/ObjectMacros.h)
 of the requested class over the same storage. Investigate removing the
 preliminary construction separately with constructor, overwrite and failure
 tests. Attribution covers captured allocations only. Do not hide growth by
@@ -252,11 +252,11 @@ rules below. Durin already has its own rendering and object lifetime APIs.
 
 | Current path | Consequence | Target |
 | --- | --- | --- |
-| [Engine startup and selection](../../Engine/Source/Runtime/Engine/Private/Engine/Engine.cpp) creates `MainScene` before the World. `SetWorld` detaches the previous World and attaches the new one. | [SetRenderScene](../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp) can reregister every component. | Derive `GetMainScene()` from the selected World. Keep camera, input and view-history changes in selection. Remove scene rebinding from it. |
-| [PIE startup and stop](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp) pass `GetMainScene()` into the duplicate, save placements, deactivate the editor level and later remount each source. | Failure handling can touch editor registration and selection. Restoration depends on placement order and source availability. | Allocate separately before play activation. Delete `FEditorPlacementBeforePlay`, `EditorPlacementsBeforePlay` and `RestoreEditorLevelsAfterPlay` once retention passes. |
-| [Travel](../../Engine/Source/Runtime/Engine/Private/Engine/MapChangeHandler.cpp) adopts before initialization. Editor load, New and Save As initialize before adoption. [Previews](../../Engine/Source/Editor/DurinEd/Private/Preview/PreviewScene.cpp) hold a separate handle. | Creation, cleanup and unpublished failures have several owners. | Transfer ownership exactly once during World initialization. Keep publication, residency and failed-map policies specific to each host. |
-| [RenderCore ownership](../../Engine/Source/Runtime/RenderCore/Public/SceneOwnership.h) routes deletion to [FScene](../../Engine/Source/Runtime/Renderer/Private/Scene.cpp). The deleter requires an earlier `Release()`. | Dropping an active local handle on an early return violates the contract. | Close admission, unregister, detach, release once and reset. Keep the existing deferred deletion and source-lifetime fence. |
-| [ISM publication](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication) uses the scene as the game-thread queue owner because Worlds overlap. | The scene tracks live component pointers. | Let the World own the set. Render code sees only detached changes. |
+| [Engine startup and selection](../../../../Engine/Source/Runtime/Engine/Private/Engine/Engine.cpp) creates `MainScene` before the World. `SetWorld` detaches the previous World and attaches the new one. | [SetRenderScene](../../../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp) can reregister every component. | Derive `GetMainScene()` from the selected World. Keep camera, input and view-history changes in selection. Remove scene rebinding from it. |
+| [PIE startup and stop](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp) pass `GetMainScene()` into the duplicate, save placements, deactivate the editor level and later remount each source. | Failure handling can touch editor registration and selection. Restoration depends on placement order and source availability. | Allocate separately before play activation. Delete `FEditorPlacementBeforePlay`, `EditorPlacementsBeforePlay` and `RestoreEditorLevelsAfterPlay` once retention passes. |
+| [Travel](../../../../Engine/Source/Runtime/Engine/Private/Engine/MapChangeHandler.cpp) adopts before initialization. Editor load, New and Save As initialize before adoption. [Previews](../../../../Engine/Source/Editor/DurinEd/Private/Preview/PreviewScene.cpp) hold a separate handle. | Creation, cleanup and unpublished failures have several owners. | Transfer ownership exactly once during World initialization. Keep publication, residency and failed-map policies specific to each host. |
+| [RenderCore ownership](../../../../Engine/Source/Runtime/RenderCore/Public/SceneOwnership.h) routes deletion to [FScene](../../../../Engine/Source/Runtime/Renderer/Private/Scene.cpp). The deleter requires an earlier `Release()`. | Dropping an active local handle on an early return violates the contract. | Close admission, unregister, detach, release once and reset. Keep the existing deferred deletion and source-lifetime fence. |
+| [ISM publication](../../../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication) uses the scene as the game-thread queue owner because Worlds overlap. | The scene tracks live component pointers. | Let the World own the set. Render code sees only detached changes. |
 
 ### Lifetime rules
 
@@ -296,7 +296,7 @@ rules below. Durin already has its own rendering and object lifetime APIs.
   `FWorldInitializationValues` and `CreateScene` across Engine, Sandbox and
   RoadWeaver sources and tests. Identify direct scene injection in fixtures.
 - [x] Trace the two World ticks in `DEditorEngine::Tick` and
-  [DWorld::Tick](../../Engine/Source/Runtime/Engine/Private/Engine/World.cpp).
+  [DWorld::Tick](../../../../Engine/Source/Runtime/Engine/Private/Engine/World.cpp).
   Identify editor services that must continue during play, including tools,
   streaming and worldless tickables. Check listeners relying on editor
   level hide/show, component detach, physics removal or selection reset.
@@ -389,7 +389,7 @@ Requires Stage 1. This stage removes the suspension and restoration machinery.
   receipts and temporal history. Preserve the map-operation generation contract.
   Reject late results from the previous view without inventing an extra
   generation counter if the existing viewport mechanism suffices.
-- [x] Update [editor lifecycle tests](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp)
+- [x] Update [editor lifecycle tests](../../../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp)
   that currently expect an inactive editor level. Assert stable editor scene,
   proxy and placement identities, current level and unsaved edits, with zero
   play-induced editor unregister/register or hide/show pairs. Verify a play-only
@@ -397,9 +397,9 @@ Requires Stage 1. This stage removes the suspension and restoration machinery.
 
 **Stage 2 results (2026-12-20).** The editor root, placement membership,
 component registration and query bodies survive PIE. No suspension snapshot
-or remount runs, including on failed startup. See [play isolation](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#world-isolation),
-[dispatch](../Runtime/Engine/TickableObjects.md#dispatch-and-mutation) and
-[viewport ownership](../Runtime/Rendering/Pipeline/ViewportRendering.md#ownership).
+or remount runs, including on failed startup. See [play isolation](../../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#world-isolation),
+[dispatch](../../../Runtime/Engine/TickableObjects.md#dispatch-and-mutation) and
+[viewport ownership](../../../Runtime/Rendering/Pipeline/ViewportRendering.md#ownership).
 The host still pumps global PSO completions. A hidden editor scene receives
 no extra World Tick. An explicit editor view opts in through the preceding
 redraw's display demand. The map generation stays fixed across PIE, while
@@ -472,7 +472,7 @@ Stage 3 evidence (Win64 Debug, 2026-12-20)
 
 - View families, sky lighting and picking resolve the target scene's owner on
   the game thread. Standalone scenes skip publication. No active World lookup,
-  per-frame scan or render wait is needed. See the [publication contract](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication).
+  per-frame scan or render wait is needed. See the [publication contract](../../../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-instance-publication).
 - `FInstancedLevelTests` edits the same ID in two registered Worlds. A view
   family publishes 9 in the first proxy while the second still reads 0.
   Sky lighting then publishes 5 in the second. A wait alone still leaves
@@ -497,9 +497,9 @@ Requires Stage 3.
   pending scene work or a new blocking render flush. Document any regression.
 - [x] Remove remaining transitional ownership APIs and stale test helpers.
   Preserve the renderer's single-use release checks and deferred destruction.
-  Update [PIE architecture](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md),
-  [level lifecycle](../Runtime/World/LevelSystem.md), [World subsystems](../Runtime/World/WorldSubsystems.md)
-  and [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md).
+  Update [PIE architecture](../../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md),
+  [level lifecycle](../../../Runtime/World/LevelSystem.md), [World subsystems](../../../Runtime/World/WorldSubsystems.md)
+  and [scene representation](../../../Runtime/Rendering/Scene/SceneRepresentation.md).
 - [x] Close only after the acceptance matrix passes and the status records
   revision, preset, backend, workload, results, local evidence and limitations.
 
@@ -605,12 +605,12 @@ overlap before and after on both maps. Runs were sequential and the original
 Stage 4 measurements came from a different session. The paired workloads
 show no consistent improvement in latency.
 
-A separate five-cycle Vulkan diagnostic timed [DuplicateRoots](../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp)
+A separate five-cycle Vulkan diagnostic timed [DuplicateRoots](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp)
 inside each startup phase. Median write plus read loop times were 19.54 of
 22.27 ms for the child World and 15.54 of 17.54 ms for the partition World.
 The corresponding construction loops took 1.34 and 0.97 ms. The two child
 instances processed 72 objects. Eight cell groups processed 32 roots and
-64 objects before the [partition preparation code](../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
+64 objects before the [partition preparation code](../../../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
 discarded the spatial actors in the initial World copy. Profile reflected
 field handling across both maps first. Then evaluate excluding those actors
 from the initial copy while preserving references and editor mappings.
@@ -624,14 +624,14 @@ and `WorldTests` together (`restored.log`).
 
 ## Acceptance matrix
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Resolve exact cases from the current registry. Run focused gates
-as their owners change and [reuse applicable results](../Agents/Testing.md#choose-execution).
+as their owners change and [reuse applicable results](../../../Agents/Testing.md#choose-execution).
 
 | Risk | Required evidence |
 | --- | --- |
 | Ownership, GC and travel | WorldTests and map-change cases for scene-free and rendered Worlds, host rejection, cleanup in callbacks, failed initialization, travel cancellation and host shutdown. |
 | Editor isolation and recovery | EditorHostToolTests including map lifecycle, PIE tools, undo barriers and failure injection. Exercise both viewport destinations and stop with work in flight. |
 | Rendering and resource isolation | RendererSceneContractTests, targeted ViewportTests, preview/thumbnail coverage and a real Vulkan two-scene draw with distinct geometry, picking and delayed retirement. Use the ISM registered-component and GPUScene tests for Stage 3. |
-| Consumer migration | Build affected Engine, Sandbox and RoadWeaver consumers. Exercise Sandbox gameplay startup and RoadWeaver scene/editor integration. Migrate [RoadViewportQualificationTests](../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) where the fixture owns `MainScene` directly. |
+| Consumer migration | Build affected Engine, Sandbox and RoadWeaver consumers. Exercise Sandbox gameplay startup and RoadWeaver scene/editor integration. Migrate [RoadViewportQualificationTests](../../../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) where the fixture owns `MainScene` directly. |
 | Outstanding baseline | [ISM Stage 4](InstanceDataPipeline.md#stage-4-validation) recorded three pre-existing viewport failures. Recheck relevant failures against the starting revision and isolate any new regression. |

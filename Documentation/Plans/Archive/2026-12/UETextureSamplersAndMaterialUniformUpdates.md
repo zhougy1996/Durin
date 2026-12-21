@@ -4,7 +4,7 @@ Summary: Give texture resources ownership of sampler selection and recache affec
 
 Last reviewed: 2026-12-20
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-20
 
 ## Current Status
@@ -14,12 +14,12 @@ by default. Shared wrap and clamp remain explicit parameter choices.
 Compatible changes preserve recorded draws and retained commands.
 [Stage 5](#stage-5-verify-ordered-draws-and-retire-obsolete-contracts)
 records the final validation and platform coverage.
-The [proxy lifetime handoff](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
+The [proxy lifetime handoff](../../UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
 is complete. Owner updates replace texture-side borrower discovery.
 
-See [Texture System](../Runtime/Assets/Families/TextureSystem.md),
-[Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
-[Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
+See [Texture System](../../../Runtime/Assets/Families/TextureSystem.md),
+[Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md) and
+[Render Resource Lifecycle](../../../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
 
 Stage 3 texture lifetime validation on 2026-12-19 used `ca7176cd2` plus
 these changes on Win64 Release Vulkan with Tracy OFF. The Editor all
@@ -277,8 +277,8 @@ WaterBodiesDemo Cook wrote 15 packages under `Sampler4Water`.
 
 ### Stage 5: Verify ordered draws and retire obsolete contracts
 
-Depends on Stage 4. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Reuse applicable evidence.
+Depends on Stage 4. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Reuse applicable evidence.
 
 - [x] Use deterministic 2D and cube inputs. Choose UVs or filter footprints
   that distinguish the proxy sampler from the real sampler even with the
@@ -295,9 +295,9 @@ Depends on Stage 4. Follow the [build](../Agents/BuildAndRun.md) and
   MaterialRuntimeTests, MaterialRenderingVulkanTests, SceneImportVulkanTests,
   AssetPackageReloadVulkanTests and MaterialCookGameDrawTests. Include changed
   editor, thumbnail and backend owners. Record platform gaps and tested inputs.
-- [x] Update [Texture System](../Runtime/Assets/Families/TextureSystem.md),
-  [Material System](../Runtime/Rendering/Materials/MaterialSystem.md) and
-  [Render Resource Lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
+- [x] Update [Texture System](../../../Runtime/Assets/Families/TextureSystem.md),
+  [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md) and
+  [Render Resource Lifecycle](../../../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md).
   Close with evidence that no alternate publication or lookup path remains.
 
 The ordered draw test uses an 8 by 8 red and blue image at U=0.49.

@@ -11,7 +11,7 @@ Completed:
 
 This plan owns the [Renderer P6](../Roadmaps/UE58RendererArchitecture.md#milestones)
 caster reuse checks, including the shared-caster proof formerly tracked
-in static selection. [P4](UE58VisibilityAndInitViews.md) owns packet
+in static selection. [P4](Archive/2026-12/UE58VisibilityAndInitViews.md) owns packet
 scheduling and consumer waits. At `3384ede11`, SceneRenderPreparation.cpp
 shares caster discovery but still begins a mesh view per cascade and calls
 `FinishStaticMeshView` for pending work. Shared discovery alone cannot
@@ -997,7 +997,7 @@ durable contracts, retrievable evidence and no temporary comparison machinery.
 - [ ] Alternate reference/new paths in matched small/high-overlap fixtures with
   three rounds of warm-up and samples; report median/P95, phase boundaries and
   aggregate cost. Confirm the result in the selected optimized configuration.
-- [ ] If task behavior changes, reuse the [P4 workload](UE58VisibilityAndInitViews.md)
+- [ ] If task behavior changes, reuse the [P4 workload](Archive/2026-12/UE58VisibilityAndInitViews.md)
   with more than 256 candidates. Verify caster membership and draws at both
   scales and report worker work and waits separately from wall time.
 - [ ] Remove temporary tests, reference switches and detailed probes, restore the

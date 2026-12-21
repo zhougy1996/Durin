@@ -10,7 +10,7 @@ Completed: 2026-12-17
 ## Current Status
 
 P18 of the [recording roadmap](../../../Roadmaps/RHICommandRecordingAndTranslation.md).
-Win64 completed both stages after [P17's measurements](../../RHIParallelTranslation.md#win64-build-and-translation-measurements).
+Win64 completed both stages after [P17's measurements](RHIParallelTranslation.md#win64-build-and-translation-measurements).
 Ordinary raster prologues now stay with their consumer. Parallel pass sets
 reuse multi-pass primary lists and preserve submission boundaries. The
 [Release comparison](#release-comparison) shows fewer recording tasks and

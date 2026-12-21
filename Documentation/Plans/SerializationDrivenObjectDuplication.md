@@ -10,14 +10,14 @@ Completed:
 ## Current Status
 
 Stage 3 complete. Stage 4 is next. The subsequent
-[editor Actor import work](EditorActorImportExport.md#stage-3-results)
+[editor Actor import work](Archive/2026-12/EditorActorImportExport.md#stage-3-results)
 supersedes the deferred dispatch described in Stage 3. CoreDObject now
 completes runtime copies immediately. Actor commands use editor import.
 Stage 0 measurements at
 `b5684d8a0` remain the comparison baseline.
 This independent plan revisits
 the full-tree and immediate replay decisions in the completed
-[property serialization plan](ReflectedPropertySerializationAndDuplication.md).
+[property serialization plan](Archive/2026-12/ReflectedPropertySerializationAndDuplication.md).
 The [current duplication contract](../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
 remains the baseline until each change lands.
 
@@ -431,7 +431,7 @@ attachments in Normal and Instancing. Stage 2 timings remain historical.
 
 ## Measurement and acceptance
 
-Use the [previous comparison](ReflectedPropertySerializationAndDuplication.md#stage-3-results)
+Use the [previous comparison](Archive/2026-12/ReflectedPropertySerializationAndDuplication.md#stage-3-results)
 and the local Win64 Debug investigation at `9c70fe681` as context. The Vulkan
 fixture copied 134 objects plus two 36-object placements, or 133 objects plus
 eight groups of eight for 32 spatial actors. These are historical observations,

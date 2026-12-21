@@ -4,12 +4,12 @@ Summary: Align context validation, resource state and mutation fences with UE 5.
 
 Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-19
 
 ## Current Status
 
-P17 of the [recording and translation roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md)
+P17 of the [recording and translation roadmap](../../../Roadmaps/RHICommandRecordingAndTranslation.md)
 closed on the recorded Win64 implementation, correctness and tracing evidence.
 The closure decision defers the remaining device and stability checks
 to follow-up work. No additional test runs were made at closure.
@@ -28,7 +28,7 @@ confirm primary overlap. Automatic translation still costs more than
 forced serial replay on this fixture. macOS Metal remains unverified.
 The [Vulkan shutdown race](#vulkan-shutdown-race)
 was reproduced independently of Durin. Candidate-driver stability remains unverified.
-[P16](Archive/2026-12/RHIResourceStatePlanning.md#stage-4-results) established
+[P16](RHIResourceStatePlanning.md#stage-4-results) established
 serial correctness and value-based encoding. The first parallel slice
 includes a real copy consumer alongside its barriers.
 
@@ -137,7 +137,7 @@ Depends on Stage 0. Keep translation eligibility unchanged during migration.
 Exit when ordinary encoding and its consumers need no shared mutable
 tracker on a recording context. Later owner operations must observe the
 same state with validation disabled. Document changed contracts in
-[resource transitions](../Runtime/Rendering/RHI/RHIResourceTransitions.md).
+[resource transitions](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md).
 
 #### Stage 1 results
 
@@ -151,8 +151,8 @@ these cases and its split, alias and release/acquire boundaries.
 UE finalizes its optional tracker before returning the context and
 consumes operations before platform submission. Durin's corresponding
 point is ordered enqueue because a serial suffix can read the state
-before the GPU submission closes. See [command execution](../Runtime/Rendering/RHI/RHICommandExecution.md)
-and [Vulkan state authority](../Runtime/Rendering/RHI/RHIResourceTransitions.md#vulkan-state-authority).
+before the GPU submission closes. See [command execution](../../../Runtime/Rendering/RHI/RHICommandExecution.md)
+and [Vulkan state authority](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md#vulkan-state-authority).
 
 Stage 1 used a temporary Vulkan operation list to preserve the order of
 uses and effects. Stage 2 removed it. The independent transition test at
@@ -904,7 +904,7 @@ resources (`VulkanSubmission.cpp` 639–649).
 5E compared `3c9317da1` with P16 Stage 4 (`9edf85e59`) in a separate
 checkout. Both used Release Editor, Tracy enabled and disconnected for
 timing, threaded Vulkan 1.4.351, eight scheduler workers, i7-12700 and
-RTX 3090 (616.64). Follow the [fixture](../Development/Build/Profiling.md#rendertracing).
+RTX 3090 (616.64). Follow the [fixture](../../../Development/Build/Profiling.md#rendertracing).
 A call includes two renders and readbacks. This measures neither editor
 frame rate nor GPU execution time.
 
@@ -1026,8 +1026,8 @@ Keep lock fences and stop collection at the first unfinished job.
   queue waits, late recording and cold PSO progress, failed A, canceled B,
   delayed GPU retirement and drain. Use deterministic gates and a binding-heavy
   pass. Do not infer independence from elapsed time.
-- Original qualification matrix for future verification. Follow the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows. Cover RHICommandListTests,
+- Original qualification matrix for future verification. Follow the [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) workflows. Cover RHICommandListTests,
   RHIThreadTests, RHIResourceTransitionValidationTests, RenderContractTests,
   RDGQualificationTests, VulkanRHIIntegrationTests and validation-enabled
   VulkanQueueQualificationTests inline and threaded. Build affected Release
@@ -1035,12 +1035,12 @@ Keep lock fences and stop collection at the first unfinished job.
   dependencies on optional checks. For shared changes migrate Engine,
   Sandbox and RoadWeaver consumers and qualify affected Metal behavior on
   macOS. Record unavailable device gates explicitly.
-- [x] Repeat the [RenderTracing fixture](../Development/Build/Profiling.md#rendertracing)
+- [x] Repeat the [RenderTracing fixture](../../../Development/Build/Profiling.md#rendertracing)
   separately against P16 Stage 4. Retain Tracy for CPU context. Compare
   pixels, GBuffer, ranges, job prerequisites, handoff order, native submits,
   storage and retained bytes.
   Explain changed counts. Record revision, hardware, selections, exclusions
-  and ignored Build artifacts. Update [command execution](../Runtime/Rendering/RHI/RHICommandExecution.md),
+  and ignored Build artifacts. Update [command execution](../../../Runtime/Rendering/RHI/RHICommandExecution.md),
   the roadmap and plan lifecycle. Pass remaining RDG placement evidence to P18.
 
 Exit when production lists containing transitions and consumers translate
