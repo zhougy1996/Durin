@@ -4,7 +4,7 @@ Summary: Discover duplicates during serialization, remove full Outer-tree collec
 
 Last reviewed: 2026-12-21
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-21
 
 ## Current Status
@@ -12,15 +12,15 @@ Completed: 2026-12-21
 All six stages complete. The [final measurements and validation](#stage-4-and-5-results)
 cover partition selection, reference collection, lifecycle and rollback.
 The subsequent
-[editor Actor import work](Archive/2026-12/EditorActorImportExport.md#stage-3-results)
+[editor Actor import work](EditorActorImportExport.md#stage-3-results)
 supersedes the deferred dispatch described in Stage 3. CoreDObject now
 completes runtime copies immediately. Actor commands use editor import.
 Stage 0 measurements at
 `b5684d8a0` remain the comparison baseline.
 This independent plan revisits
 the full-tree and immediate replay decisions in the completed
-[property serialization plan](Archive/2026-12/ReflectedPropertySerializationAndDuplication.md).
-See the [duplication contract](../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
+[property serialization plan](ReflectedPropertySerializationAndDuplication.md).
+See the [duplication contract](../../../Runtime/ObjectSystem/Serialization.md#duplication-and-graph-validation)
 for the implemented behavior.
 
 ## Goal
@@ -96,12 +96,12 @@ owner reconstruction. The following cases determine the migration order.
 
 | Owner | Contract and disposition |
 | --- | --- |
-| [Default graph](../../Engine/Source/Runtime/CoreDObject/Private/DObject/DefaultObjectGraph.cpp) and [Actor defaults](../../Engine/Source/Runtime/Engine/Public/Engine/Actor.h) | CDO children carry default identity. Ordinary `CreateDefaultComponent` uses the instance construction purpose. Match under the mapped parent by template name and exact class. Reuse these identity rules without building a full default graph per copy. Only remove the claim set after proving unique pairing, including nested defaults. |
-| [Actor](../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) and [construction](../../Engine/Source/Runtime/Engine/Private/Engine/ActorConstruction.cpp) | Root and instance fields are serialized. Owned membership is transient and generated records are native. Follow UE Actor.cpp 966 by visiting non-transient owned components for PIE. Keep owner restoration, instance order, generated keys and reconstruction for generated or opted-in actors. `ResetOwnedComponents` examines existing destination children and remains necessary. Preserve component → Actor → Level completion for attachments. |
-| [Actor edits](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorMutations.cpp) and [component edits](../../Engine/Source/Editor/DurinEd/Private/Components/ComponentMutations.cpp) | Defer Actor callbacks until selected forward references and attachment transforms are resolved. Replace the second Outer walk with recorded completion order. Component copies complete before registration. Keep independent editor outcomes. A parent retiring in PostLoad fails an immediate copy but a prepared child may still succeed and undo. Do not impose atomic sibling failure on this editor command. |
-| [Materials](../../Engine/Source/Runtime/Engine/Public/Materials/MaterialInterface.h) and [expression ownership](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialExpressionOwnership.cpp) | Editing copies depend on EditorOnlyData → ExpressionCollection → Expressions and native serialization. Preserve editor-only fields in editing mode. Drop nonmember scratch children. Keep undo ownership repair and graph clipboard link restoration until their separate semantics are covered. Asset Tools explicitly copies package siblings. A sibling is never implied by an asset root. |
-| [Travel](../../Engine/Source/Runtime/Engine/Private/Engine/MapChangeHandler.cpp), Save As and [streaming](../../Engine/Source/Runtime/Engine/Private/Engine/LevelStreaming.cpp) | PersistentLevel, StreamingLevels and actor membership provide the edges. Preserve normal editing data, independent instance transforms, the unsaved child camera and separate runtime instances. No seed or blanket editor-only filter. |
-| [Cell groups](../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp) and road fragments (retired after this plan) | Whole actors in one group share an identity map. A component edge joins its owner. Keep connected providers whole and generate unconnected fragments from live edits. Preserve cooked reload and RoadPartitionPIE unsaved edit and return-trip cases. |
+| [Default graph](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/DefaultObjectGraph.cpp) and [Actor defaults](../../../../Engine/Source/Runtime/Engine/Public/Engine/Actor.h) | CDO children carry default identity. Ordinary `CreateDefaultComponent` uses the instance construction purpose. Match under the mapped parent by template name and exact class. Reuse these identity rules without building a full default graph per copy. Only remove the claim set after proving unique pairing, including nested defaults. |
+| [Actor](../../../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp) and [construction](../../../../Engine/Source/Runtime/Engine/Private/Engine/ActorConstruction.cpp) | Root and instance fields are serialized. Owned membership is transient and generated records are native. Follow UE Actor.cpp 966 by visiting non-transient owned components for PIE. Keep owner restoration, instance order, generated keys and reconstruction for generated or opted-in actors. `ResetOwnedComponents` examines existing destination children and remains necessary. Preserve component → Actor → Level completion for attachments. |
+| [Actor edits](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorMutations.cpp) and [component edits](../../../../Engine/Source/Editor/DurinEd/Private/Components/ComponentMutations.cpp) | Defer Actor callbacks until selected forward references and attachment transforms are resolved. Replace the second Outer walk with recorded completion order. Component copies complete before registration. Keep independent editor outcomes. A parent retiring in PostLoad fails an immediate copy but a prepared child may still succeed and undo. Do not impose atomic sibling failure on this editor command. |
+| [Materials](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialInterface.h) and [expression ownership](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialExpressionOwnership.cpp) | Editing copies depend on EditorOnlyData → ExpressionCollection → Expressions and native serialization. Preserve editor-only fields in editing mode. Drop nonmember scratch children. Keep undo ownership repair and graph clipboard link restoration until their separate semantics are covered. Asset Tools explicitly copies package siblings. A sibling is never implied by an asset root. |
+| [Travel](../../../../Engine/Source/Runtime/Engine/Private/Engine/MapChangeHandler.cpp), Save As and [streaming](../../../../Engine/Source/Runtime/Engine/Private/Engine/LevelStreaming.cpp) | PersistentLevel, StreamingLevels and actor membership provide the edges. Preserve normal editing data, independent instance transforms, the unsaved child camera and separate runtime instances. No seed or blanket editor-only filter. |
+| [Cell groups](../../../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp) and road fragments (retired after this plan) | Whole actors in one group share an identity map. A component edge joins its owner. Keep connected providers whole and generate unconnected fragments from live edits. Preserve cooked reload and RoadPartitionPIE unsaved edit and return-trip cases. |
 
 **Boundary decisions.** An object flag and a field flag have different
 effects. Skip transient owned components in the explicit PIE list. Do not
@@ -205,7 +205,7 @@ RoadWeaver and Cook were source-audited only. Their integration gates remain.
   Record which unreferenced inners can disappear and which owners must explicitly
   serialize them. Include materials, editor actor operations, travel, streamed
   levels, partition Cook and RoadWeaver fragments.
-- [x] Use [reflection tests](../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp)
+- [x] Use [reflection tests](../../../../Engine/Tests/Native/CoreDObjectTests/Private/ReflectionTypeTests.cpp)
   to distinguish a truly unreachable inner from the weak-only nested leaf in
   the sibling cycle test. Record changes to external weak nulling, transient
   object versus property handling, PIE attachment and editor isolation.
@@ -228,7 +228,7 @@ RoadWeaver and Cook were source-audited only. Their integration gates remain.
   A constructor-created instance need not carry the CDO template flag.
   Register each pair once and fail ambiguous matches before publication.
   Remove the generic constructed-inner claim set once uniqueness is proven.
-- [x] In [Actor serialization](../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp),
+- [x] In [Actor serialization](../../../../Engine/Source/Runtime/Engine/Private/Engine/Actor.cpp),
   visit non-transient owned components during PIE even when no reflected
   field names them. Keep the live ownership list transient. Cover unreferenced
   native components, generated components, attachments and reconstruction.
@@ -236,7 +236,7 @@ RoadWeaver and Cook were source-audited only. Their integration gates remain.
 - [x] Migrate other proven implicit owners at their serialization boundary.
   Land these prerequisites before removing traversal, or together with Stage 2
   when only the new discovery policy makes the difference observable.
-- [x] In [EditorEngine](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp)
+- [x] In [EditorEngine](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp)
   limit the forward mapping to startup and remove repeated clears. Keep the
   keys required by Keep Simulation Changes. Verify stop, failed start and GC.
 
@@ -257,7 +257,7 @@ and EditorHostToolTests passed on Win64 Debug.
 
 ### Stage 2: Replace Outer traversal with writer-driven discovery
 
-- [x] In [DuplicateObjectGroup](../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp)
+- [x] In [DuplicateObjectGroup](../../../../Engine/Source/Runtime/CoreDObject/Private/DObject/Archive.cpp)
   validate and register all explicit roots before the first write, including
   siblings with cycles. Reuse one source lookup and stable entry IDs. Resolve
   missing ancestors up to a mapped owner. Share unrelated external objects.
@@ -368,7 +368,7 @@ hard references fail. Cook remains a later integration gate.
 - [x] Share the same operation for sibling groups and single roots. Keep all
   group members as work items. A seed only substitutes an identity. Preserve
   independent destination names, reference cycles and atomic failure.
-- [x] In [ActorMutations](../../Engine/Source/Editor/DurinEd/Private/Actors/ActorMutations.cpp)
+- [x] In [ActorMutations](../../../../Engine/Source/Editor/DurinEd/Private/Actors/ActorMutations.cpp)
   remove `GatherDuplicatePostLoad` and the second source-tree walk. Use the
   operation's ordered results for deferred callbacks. Remove property repair
   only where group remapping covers it. Verify external attachment transforms,
@@ -395,15 +395,15 @@ attachments in Normal and Instancing. Stage 2 timings remain historical.
 
 ### Stage 4: Select persistent and spatial actors before PIE duplication
 
-- [x] Move the existing [partition analysis](../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
+- [x] Move the existing [partition analysis](../../../../Engine/Source/Runtime/Engine/Private/WorldPartition/WorldPartitionCook.cpp)
   before World duplication. Compute groups once from the live editor state.
   Keep the result local to startup. Leave editor membership, dirty state,
   registration and selection intact on success, cancellation and failure.
-- [x] Provide only persistent actors through [Level serialization](../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp).
-  Prevent [ActorDescs](../../Engine/Source/Runtime/Engine/Public/WorldPartition/WorldPartition.h)
+- [x] Provide only persistent actors through [Level serialization](../../../../Engine/Source/Runtime/Engine/Private/Engine/Level.cpp).
+  Prevent [ActorDescs](../../../../Engine/Source/Runtime/Engine/Public/WorldPartition/WorldPartition.h)
   and indirect component or attachment references from rediscovering excluded
   actors. Exercise both directions of cross-boundary references. Keep the
-  existing [residency rules](../Runtime/World/LevelSystem.md#world-partition-actor-references).
+  existing [residency rules](../../../Runtime/World/LevelSystem.md#world-partition-actor-references).
 - [x] Build each cell template from its group or fragment provider once.
   Preserve unsaved edits, component links inside a group, repeated streaming
   instances and independent reload. Keep generated fragments out of editor
@@ -421,14 +421,14 @@ attachments in Normal and Instancing. Stage 2 timings remain historical.
   beneficial. Preserve custom serializers, nested types, editor-only filtering
   and Cook reachability. GC reachability alone cannot replace this walk.
   Keep the shared implementation if a replacement needs another graph or cache.
-- [x] Run affected suites following the [build](../Agents/BuildAndRun.md) and
-  [testing](../Agents/Testing.md) workflows. Cover changed API consumers across
+- [x] Run affected suites following the [build](../../../Agents/BuildAndRun.md) and
+  [testing](../../../Agents/Testing.md) workflows. Cover changed API consumers across
   workspace projects, object duplication, material editing, actor operations,
   PIE startup and rollback, travel, partition streaming, Cook and fragment
   providers. Reuse passing results for unchanged relevant inputs.
 - [x] Compare final results with Stage 0, investigate repeatable regressions
   and record peak memory costs of buffering the complete graph. Remove temporary
-  instrumentation. Update the serialization, level and [PIE](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md)
+  instrumentation. Update the serialization, level and [PIE](../../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md)
   contracts, record tested revisions and close only with evidence for each gate.
 
 ### Stage 4 and 5 results
@@ -539,7 +539,7 @@ Tested Git blobs relative to `0d2cb5aa1` in the commit completing this plan:
 
 ## Measurement and acceptance
 
-Use the [previous comparison](Archive/2026-12/ReflectedPropertySerializationAndDuplication.md#stage-3-results)
+Use the [previous comparison](ReflectedPropertySerializationAndDuplication.md#stage-3-results)
 and the local Win64 Debug investigation at `9c70fe681` as context. The Vulkan
 fixture copied 134 objects plus two 36-object placements, or 133 objects plus
 eight groups of eight for 32 spatial actors. These are historical observations,

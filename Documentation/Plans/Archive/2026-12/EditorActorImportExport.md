@@ -18,7 +18,7 @@ recorded in Stage 2 remain outside the focused gate. See
 [Stage 3 results](#stage-3-results) for costs and limitations.
 
 This plan supersedes the editor deferral decision in
-[object duplication Stage 3](../../SerializationDrivenObjectDuplication.md#stage-3-remove-duplicate-lifecycle-and-editor-bookkeeping).
+[object duplication Stage 3](SerializationDrivenObjectDuplication.md#stage-3-remove-duplicate-lifecycle-and-editor-bookkeeping).
 It can land before partition selection changes. PIE, streaming, cooked cell
 groups, asset duplication and individual component duplication remain on
 the runtime path. Their reference and validation rules stay in force.
