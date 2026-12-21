@@ -10,7 +10,7 @@ namespace Durin::RendererPrivate
 	{
 		uint64 Frame;
 		size_t ReceiverCaptures, ReceiverSectionArrays, ReceiverMaterialSelections;
-		size_t StaticHits, DynamicBuilds, ShaderSelections, Bindings, Pipelines;
+		size_t StaticHits, DynamicBuilds, ShaderSelections, Bindings, Pipelines, FactHits, MaterialChecks;
 	};
 
 	// Read on the render thread immediately after a measured family.
@@ -20,7 +20,7 @@ namespace Durin::RendererPrivate
 	// shader-owned objects only for the duration of this observation.
 	struct FMeshWorkCounts
 	{
-		std::atomic<size_t> Captures{}, Validations{}, InputChecks{}, FactHits{}, Sections{};
+		std::atomic<size_t> Captures{}, Validations{}, InputChecks{}, FactHits{}, Sections{}, MaterialChecks{};
 		// Static receiver work before pass admission. Count arrays once even when
 		// multiple passes or primitives subsequently share the resolved sections.
 		std::atomic<size_t> ReceiverCaptures{}, ReceiverSectionArrays{}, ReceiverMaterialSelections{};
@@ -41,13 +41,13 @@ namespace Durin::RendererPrivate
 			std::lock_guard Lock(Mutex);
 			Last = {GRenderFrameCounterRenderThread, ReceiverCaptures.exchange(0), ReceiverSectionArrays.exchange(0),
 				ReceiverMaterialSelections.exchange(0), StaticHits.exchange(0), DynamicBuilds.exchange(0),
-				ShaderSelections.exchange(0), Bindings.exchange(0), Pipelines.exchange(0)};
+				ShaderSelections.exchange(0), Bindings.exchange(0), Pipelines.exchange(0), FactHits.exchange(0), MaterialChecks.exchange(0)};
 			DURIN_INFO("MeshWork frame={} captures={} validations={} input_checks={} facts={} sections={} hits={} builds={} shaders={} bindings={} layouts={}"
-				" receiver_captures={} receiver_section_arrays={} receiver_material_selections={} pipelines={}",
+				" receiver_captures={} receiver_section_arrays={} receiver_material_selections={} pipelines={} material_checks={}",
 				GRenderFrameCounterRenderThread, Captures.exchange(0), Validations.exchange(0), InputChecks.exchange(0),
-				FactHits.exchange(0), Sections.exchange(0), Last.StaticHits, Last.DynamicBuilds, Last.ShaderSelections,
+				Last.FactHits, Sections.exchange(0), Last.StaticHits, Last.DynamicBuilds, Last.ShaderSelections,
 				Last.Bindings, VertexLayouts.size(), Last.ReceiverCaptures, Last.ReceiverSectionArrays, Last.ReceiverMaterialSelections,
-				Last.Pipelines);
+				Last.Pipelines, Last.MaterialChecks);
 			VertexLayouts.clear();
 		}
 	};

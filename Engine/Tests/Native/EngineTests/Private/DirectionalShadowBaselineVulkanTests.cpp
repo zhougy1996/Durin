@@ -20,6 +20,7 @@
 #include "CoreGlobals.h"
 #include "Components/SkyLightComponent.h"
 #include "SkyMeshTestSupport.h"
+#include "EngineTestEnvironment.h"
 #include "Actors/SkyLightActor.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
@@ -2200,6 +2201,9 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 						{
 							EXPECT_EQ(Work->Frame, Durin::GRenderFrameCounterRenderThread);
 							EXPECT_GE(Work->StaticHits, PrimitiveCount);
+							EXPECT_LE(Work->FactHits, PrimitiveCount);
+							EXPECT_GT(Work->MaterialChecks, 0u);
+							EXPECT_LT(Work->MaterialChecks, PrimitiveCount);
 							EXPECT_EQ(Work->ReceiverCaptures, 0u);
 							EXPECT_EQ(Work->ReceiverSectionArrays, 0u);
 							EXPECT_EQ(Work->ReceiverMaterialSelections, 0u);
@@ -3714,6 +3718,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// bound to forward and deferred consumers, with no direct light contribution.
 	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, DirectionalToken);
 	SetFixtureMaterial(Opaque);
+	// Registering the sky mesh publishes its default slot before the override.
+	Durin::Testing::FEngineTestEnvironment EngineEnv;
+	ASSERT_TRUE(EngineEnv.InitDefaultMaterials());
 	Durin::Testing::FSkyMeshFixture Sky;
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	ASSERT_TRUE(Sky.Initialize(*SkyWorld));
@@ -3722,6 +3729,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	SkyLight->SetSource(Durin::ESkyLightSourceMode::CapturedSky,nullptr);
 	Durin::FByteBuffer SkyOutput, SkyForward, SkyDeferred, SkySurface;
 	const auto CaptureSkyParity = [&]() {
+		SkyWorld->SendAllEndOfFrameUpdates();
 		RenderFrame({}, false,false,SkyOutput,false,&SkyForward,nullptr,nullptr,&SkySurface,
 			Durin::EGBufferDebugMode::Disabled,nullptr,nullptr,Durin::ERenderMode::Lit,
 			Durin::EDeferredDirectionalDebugMode::Final,&SkyDeferred);
@@ -3746,6 +3754,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
 	Durin::SetViewRenderTelemetrySink(nullptr);
+	EngineEnv.Reset();
 	Rendering.ReleaseRenderer();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate&) { Quad->ReleaseResources(); }

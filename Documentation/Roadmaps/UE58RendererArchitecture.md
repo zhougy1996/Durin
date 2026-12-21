@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-22
 
 Status: Active
 Completed:
@@ -34,8 +34,11 @@ packets alongside receiver preparation and publishes mesh results directly
 to view plans. [Stage 6](../Plans/Archive/2026-12/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
 verified overlap and closed P4. Warm static preparation improved on the
 qualification host. First publication and ordered multi-view collection
-remain costly. P5 owns receiver command consumption. P6 owns projection
-reuse and remaining mesh passes. Carry the split-view case into both.
+remain costly. P5 still owns receiver qualification, including the split-view
+and water recording budgets. [P6 acceptance](../Plans/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
+verified shared caster inputs, per-pass bindings, hit proxies and resource
+recovery against the current receiver implementation. Its Release comparison
+passed with a single shadow draw scan. P5's separate gates remain open.
 P7 owns the remaining RDG recording waits. This incorporates the renderer
 work from RHI P21 without a separate scheduling experiment.
 
@@ -122,7 +125,7 @@ and migrate callers together when existing APIs force earlier waits.
   Integrate P4 with the static selection baseline gates. Exit when eligible warm hits require no batch
   recapture, resolved section arrays or full material resolution. Verify dynamic
   requests and use one selection path across interactive and prepare-only views.
-- [ ] P6: [Shadow and Remaining Mesh Passes](../Plans/ShadowPreparationOptimization.md).
+- [x] P6: [Shadow and Remaining Mesh Passes](../Plans/ShadowPreparationOptimization.md).
   After P5, migrate directional cascades, forward, water, translucency
   and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,

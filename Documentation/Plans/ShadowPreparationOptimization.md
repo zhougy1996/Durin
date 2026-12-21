@@ -2,20 +2,27 @@
 
 Summary: Reduce repeated StaticMesh collection, resource resolution and command-hit work across directional shadow cascades while preserving dynamic validation and resource lifetime.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-22
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-22
 
 ## Current Status
 
-This plan owns the [Renderer P6](../Roadmaps/UE58RendererArchitecture.md#milestones)
-caster reuse checks, including the shared-caster proof formerly tracked
-in static selection. [P4](Archive/2026-12/UE58VisibilityAndInitViews.md) owns packet
-scheduling and consumer waits. At `3384ede11`, SceneRenderPreparation.cpp
-shares caster discovery but still begins a mesh view per cascade and calls
-`FinishStaticMeshView` for pending work. Shared discovery alone cannot
-establish reuse of the selected command or its validation.
+[Renderer P6](../Roadmaps/UE58RendererArchitecture.md#milestones) passed
+[final acceptance](#stage-4-final-acceptance-and-handoff) on 2026-12-22.
+Retain the submission-local shadow facts, flat admission indices, borrowed
+bindings and per-view material checks. Shadow depth has one pass for all
+draws, so uniform preparation can validate the groups directly and queue
+draws in one scan. The existing Stage 3 projection specialization stays in
+place. [P4](Archive/2026-12/UE58VisibilityAndInitViews.md) owns task scheduling.
+
+The [quiet Release comparison](#quiet-release-qualification) reduced
+three-cascade resource preparation by 9.71–10.34% in each round. The
+median paired reductions in total preparation and its P95 were 3.48%
+and 3.86%. The normal Release build passed 381 tests and reproduced 130
+images and the metrics file exactly. Debug task and inline runs each
+passed 36 tests. The earlier results below describe intermediate builds.
 
 Retained draw selection uses the submitted batch index and the pass variant. Replacing the list retires its command slots before the new indices become visible. Win64 Debug validation passed 180 scene contract cases, 29 isolated Vulkan preparation cases, five water rendering cases and the directional shadow baseline. The preparation regression covers independent sections, simultaneous depth variants and reuse of a numeric mesh index after list replacement.
 
@@ -72,30 +79,10 @@ byte-identical. Stage 1 is complete: ordinary StaticMesh now reuses stable Secti
 resource preparation within a command and across cascades. Dependency comparison,
 matched Release CPU diagnostics, final regression and source cleanup passed.
 
-Stages 0 and 1 are complete. Stage 2 is partially implemented. The profile put logical collection/preparation ahead
-of resources; narrow the next measurements before implementing another stage.
-The Stage 1 follow-up simplifies redundant resource keys/owners and resource
-policy parameters. The logical-stage reprofile is complete and selects collector
-admission/snapshot insertion as the next logical target, with repeated material
-currentness checks as a separate resource target. Temporary measurement code has
-been removed and final regression passed. The Stage 2 follow-up separates
-Collector.Add checks, moves and insertion, and replaces the command-local
-validation cache's ordered lookup with hash lookup. Current-value comparisons,
-invalidation and per-submission checks remain intact. Broader Batch
-materialization and resource-currentness changes remain pending.
-The post-hash reprofile now separates receiver and shadow costs: current-value
-and transform checks remain the largest admission subranges, but resource
-currentness/command-hit work and projected-size calculation rank ahead as next
-optimization targets. No additional runtime optimization is implemented by this
-measurement follow-up.
-Formal timing qualification still requires an exclusive quiet lane; the recorded
-CPU comparisons are diagnostic evidence, not a GPU/FPS acceptance claim.
-
 The existing implementation contract remains
 [retained StaticMesh batch inputs](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
-The previous work already reuses stable Section descriptions and command-local
-admission/transform facts. This plan first extends reuse into the subsequent
-resource-preparation path.
+The [directional shadow contract](../Runtime/Rendering/Features/DirectionalShadows.md)
+describes submission and view lifetimes for shared inputs.
 
 ## Goal
 
@@ -925,18 +912,215 @@ appropriate primitive/material boundary and views reference compact frame facts.
   same list for cache construction, receivers and shadows.
 - [x] Index retained command variants through per-batch relevance and reject draws from replaced batch lists.
 - [x] Submit ordinary static mesh sections individually and combine compatible LOD shadow ranges into one shadow-only batch. Keep mesh element construction on the proxy and range merging in LOD resource publication.
-- [ ] Separate current primitive-state validation from shared material/resource
+- [x] Separate current primitive-state validation from shared material/resource
   validation; reuse each within a command without losing current-value checks.
-- [ ] Reduce repeated complete Batch/Record construction, owner copies and small
+- [x] Reduce repeated complete Batch/Record construction, owner copies and small
   containers where measured; use immutable frame instance facts plus view references.
-- [ ] Verify shared command identity across compatible cascades without
-  repeated static resolution. Cover mixed LODs, changed, removed and restored
-  casters, purpose masks, IDs, binding coherence and duplicate geometry.
-  Check same-frame and next-frame collection, texture, custom data,
-  transform, bounds and winding changes, proxy removal and dynamic fallback.
-  Use the Stage 4 image and overlap runs for this proof.
+- [x] Verify shared command identity and resolved batch reuse across compatible
+  cascades, with an intervening different LOD and independent view data.
+- [x] Complete the Stage 4 combined invalidation matrix for changed, removed
+  and restored casters, purpose masks, IDs, binding coherence and duplicate
+  geometry. Check same-frame and next-frame collection, texture, custom data,
+  transform, bounds and winding changes, proxy removal and dynamic fallback
+  with the final image and overlap runs.
 - [x] Re-measure collection, hit probes, result transfer and aggregate preparation;
   reject unproven allocation/copy attribution and regressions outside guardrails.
+- [x] Run an alternating Release comparison and check whether additional
+  projection work is justified.
+- [x] Repeat under exclusive quiet conditions and verify the Stage 0 noise,
+  resource and aggregate limits before accepting the Stage 2 performance gate.
+
+**Cross-cascade verification (2026-12-21)**
+
+At `1c47fdbfc` plus this change, the new far/near/far regression in
+`HiddenStaticMeshPublishesReadyLODsBeforeVisibility` initially found
+different resolved batches for the same far LOD despite identical published
+commands. Earlier reuse depended on a persistent section hit. Default
+shadow material substitution deliberately bypasses that table. The
+submission now shares the successful single-element result directly.
+The immutable batch retains its first build status and subsequent views
+count a reuse. Nothing extends the lifetime of the substitution across
+submissions. The test checks one draw per cascade, two admitted snapshots,
+shared batch and command identity for LOD 2 and a distinct slot and command
+for LOD 0. The wireframe and replaced-list controls remain in place.
+
+The [P5 run](UEStaticMeshCommandSelection.md#stage-4-separate-material-and-water-pass-bindings)
+covers the final production inputs. The directional shadow fixture now
+initializes default materials before registering the sky dome and sends
+world updates before sky captures so the material override and light toggle
+reach the scene. The existing pixel-difference assertion remains required.
+
+Both Win64-Debug-DurinEditor runs on RTX 3090 Vulkan used
+`DURIN_MESH_WORK_COUNTS=1`. The pairs of `DURIN_MESH_PREPARATION` and
+`DURIN_RHI_EXECUTION` were `tasks` / `threaded` and `inline` / `inline`.
+Each passed StaticMeshRenderPreparationVulkanTests (14),
+WaterSurfaceRenderingVulkanTests (4) and DirectionalShadowBaselineVulkanTests
+(6). Only ProfilesOccludedAndExposedMainViews skipped because the exclusive
+occlusion timing run was not requested. Reports are `Build/p56-tasks.xml`
+and `Build/p56-inline.xml`, with work counts in `Build/p56-tasks-CTest.log`
+and `Build/p56-inline-CTest.log`.
+
+Both modes recorded 512 captures and 512 validations per warm family for
+512 overlapping quads with either one or three cascades. Total static hits
+rose from 1,024 to 2,048. The three-cascade run reported 1,536 caster
+memberships and 1,536 shadow command hits with zero misses. Five boxes
+produced 10 memberships and 10 hits. The warm overlap samples had no
+section arrays, dynamic builds, shader selections, binding builds or
+pipeline preparations. These are correctness and work counts only.
+
+**Resource checks and combined invalidation (2026-12-21)**
+
+Compared with `f81746370` on the same Debug Vulkan setup, the warm 512-quad
+three-cascade family reduced static fact cache hits from 1,536 to 512.
+Each admitted mesh retains successful shadow facts. Failed captures retry.
+Static bindings borrow the facts' owner. One array with publication-specific
+offsets replaces a separate index vector per primitive. A changed publication
+gets a fresh range. Prepared draws and GPUScene instances remain view-local.
+
+Both execution modes recorded 512 captures, 512 validations and 1,536
+shadow command hits without misses. Shader readiness checks in draw
+preparation totalled four per family (receiver plus three cascades), two
+with one cascade and three for five boxes with two populated cascades.
+The group compares the actual material owner before sharing readiness.
+Pass bindings, collection uniforms, scene ownership and instance IDs
+still undergo their own checks. These counts establish less repeated
+work. Aggregate CPU time and allocator cost require separate measurements.
+
+- `VerifyCasterUpdates` in the hidden-LOD test prepares one receiver and
+  two cascades per submission with a persistent description cache. It
+  checks same-frame and next-frame custom values, mirrored winding,
+  bounds and transform, removal, dynamic replacement and static restoration
+  under the same ID. Each view checks draw count, LOD buffers and binding.
+  The shadow-only publication in the same fixture rejects receiver passes.
+- Material Vulkan readbacks compare two families within one render frame
+  and the following frame after a texture-reference change and a collection
+  edit. The collection case also checks persistent command identity.
+  Directional image and overlap tests ran alongside these cases.
+
+Run `DevTool.bat test StaticMeshRenderPreparationVulkanTests WaterSurfaceRenderingVulkanTests MaterialRenderingVulkanTests DirectionalShadowBaselineVulkanTests`
+with the two environment pairs above and work counts enabled. Each passed
+36 tests with the same exclusive timing skip. See `Build/p6-{tasks,inline}.xml`
+and matching `-CTest.log` files. The default run replaced the directional
+target with RendererSceneContractTests, StaticMeshPreparationTests,
+EditorRenderingTests and WaterZoneVulkanTests (300 passed, `Build/p6-final.xml`).
+Both mode runs include the final additional next-frame and removal assertions.
+
+#### Stage 2 Release comparison (2026-12-22)
+
+A used `f81746370`, B used `110cb4df5`. The same checkout switched the five
+changed renderer files and the directional fixture between revisions.
+The last build and source tree used B. Win64 Release DurinEditor, MSVC,
+Vulkan RTX 3090, 1920x1080, default automatic mesh preparation and threaded
+RHI. The two fixtures ran serially, without work counters or overlap logging
+in the primary runs. Set `DURIN_TEST_KEEP_WORK=1` and run
+
+```powershell
+.\DevTool.bat test DirectionalShadowBaselineVulkanTests "FDirectionalShadowBaselineVulkanTests.ProfilesFrozenHighOverlapPreparationFixture:FDirectionalShadowBaselineVulkanTests.ProfilesFiveBoxesWithPersistentDrawCommands" --preset Win64-Release-DurinEditor --test-jobs 1
+```
+
+Order B1/A1, A2/B2, B3/A3, A4/B4. Each run used 30 warm-up and 120 measured
+frames per fixture and configuration. All eight runs passed both tests.
+Every three-cascade summary reported 384 hits for 128 overlapping casters
+and 10 hits for five boxes, matching membership with zero misses.
+
+Values are ms, median of four run medians / median of four run P95s per
+revision. Each run uses sorted sample indices 60 and 113 (zero-based).
+Combined adds logical and resource durations **per frame**. Discovery and
+static mesh preparation are included in logical. Submission measures elapsed
+time around the view family render through end-frame submission, including
+possible waits. It is a separate scope.
+
+| Fixture and scope | A median / P95 | B median / P95 |
+| --- | ---: | ---: |
+| 128, three cascades, logical | 0.26440 / 0.47240 | 0.26315 / 0.47775 |
+| 128, three cascades, resources | 0.02805 / 0.06360 | 0.02890 / 0.06250 |
+| 128, three cascades, combined | 0.29275 / 0.51975 | 0.29300 / 0.53015 |
+| 128, three cascades, submission | 9.44960 / 10.83635 | 7.04570 / 8.98755 |
+| 128, single map, combined | 0.16045 / 0.26800 | 0.14515 / 0.24210 |
+| 5, three cascades, combined | 0.03920 / 0.05960 | 0.04375 / 0.07000 |
+| 5, single map, combined | 0.02110 / 0.03455 | 0.02090 / 0.03385 |
+
+For 128 casters with three cascades, paired B/A combined median/P95 changes
+were +3.5/+10.5%, +30.0/+23.5%, −1.3/−0.7% and −9.0/−17.2%.
+Resource medians changed +6.5%, +72.2%, −0.4% and −16.9%. Only the last
+round reached the required 5% reduction. The median paired resource P95
+ratio was 1.042. The first two rounds exceeded the combined P95 allowance.
+
+**Diagnostic only.** GPU utilization was 37–70% before the initial build.
+Adjacent A1/A2 combined medians and P95s differed by 6.7% and 12.7%,
+exceeding the 3% and 10% noise limits. B2/B3 differed by 28.6% and 30.6%.
+All rounds are retained. Shadow GPU medians moved from 9.092 to 6.684 ms
+alongside the submission change. No causal speedup or regression can be
+assigned under these conditions.
+
+**Stage 3 decision.** Keep the existing unit-w projection and boundary
+fallback. Separate `DURIN_SHADOW_OVERLAP=1` probes before B1, A1, B2, A3
+and B4 used 512 casters, each with 1,536 hits and zero misses. Across the
+three B runs the median asynchronous gather took 34.7–43.2 µs per cascade.
+Summed overlap with receiver preparation divided by summed gather time was
+95.93–98.44% over the final 360 packets per run. Gather includes projection,
+LOD selection and traversal. Overlap measures concurrent intervals, not
+worker cost saved. No evidence here warrants another projection change.
+
+Local evidence under `Build/P6Release110cb/` includes per-run XML, CTest
+logs, input CSVs, GPU snapshots, `summary.csv`, `results.txt`, `results.py`
+and `gathers.py`. The initial smoke run (`prime`) is excluded.
+
+#### Quiet Release qualification
+
+On 2026-12-22, use the same two filtered cases and Release preset as above.
+The first six separate-process controls (`N1`–`N6`) differed by 9.4% in
+three-cascade combined medians across alternating groups. Even same-process
+120-frame controls (`aa`) showed unstable resource medians. The i7-14700KF
+has two CPU core classes. Pin only the fixture render thread to logical
+processor 8 (performance core), restore its affinity on exit and expand
+sampling. Exclude the early desktop-load runs from acceptance. Before the
+quiet sequence five host GPU samples showed 0–3% utilization and no other
+active GPU client. Final paired run starts showed 1–3% on the RTX 3090.
+
+Use one temporary binary per experiment, with frame order ABBA, BAAB and
+ABBA in successive runs. For each fixture and map configuration, discard
+60 warm-up frames and measure 1,200 frames (600 per path). Assign controls
+the same labels with both paths executing A. Use sorted indices 300 and 569
+per arm. Compute combined logical plus resource time per frame, then compare
+B/A within each run. Report the median of three paired ratios separately
+from the medians of each arm's run summaries. Keep submission separate.
+
+- A uses the renderer behavior at `f81746370`. The first quiet comparison
+  (`qb1`–`qb3`) against `110cb4df5` reduced combined median/P95 by
+  3.10/3.52% but reduced resource medians by only 1.54/2.55/2.29%.
+  Isolating batch reuse (`qc`) reduced combined medians in all three rounds.
+  Adding material grouping (`qd`) reduced resource medians in all three.
+  Keep both changes. The five-box single-map A/A resource median moved
+  between 1.5 and 1.6 µs. The additional control reproduced equal medians.
+- Final B uses `b709f5aa2` plus the renderer changes in this commit.
+  Initializing the common shadow mask eliminates a separate relevance scan.
+  Shader readiness and current uniforms resolve together per group.
+  The queue checks each material owner before any command lookup.
+  The comparison includes a shared temporary layout for both admission
+  strategies. The final build removes the old vector and selector.
+- In the final three unchanged-path controls (`ca1`–`ca3`), each fixture's
+  combined, resource and submission median/P95 differences stayed within
+  3/10%. For 128 casters and three cascades, the largest absolute combined
+  differences were 0.67/3.25% and resource differences were 0.74/1.95%.
+
+Final comparisons (`ce1`–`ce3`), ms. The last column gives paired percentage
+changes in median / P95. A negative change is faster.
+
+| Scope | A median / P95 | B median / P95 | Paired change |
+| --- | ---: | ---: | ---: |
+| 128, three cascades, logical | 0.51730 / 0.82870 | 0.49370 / 0.80340 | −2.80 / −3.28% |
+| 128, three cascades, resources | 0.04340 / 0.06650 | 0.03900 / 0.05990 | −10.14 / −9.92% |
+| 128, three cascades, combined | 0.56040 / 0.89820 | 0.53330 / 0.86970 | −3.48 / −3.86% |
+| 128, three cascades, submission | 3.84200 / 5.84140 | 3.84790 / 5.84100 | +0.17 / +0.57% |
+| 128, single map, combined | 0.10760 / 0.11700 | 0.10490 / 0.11530 | −2.51 / −1.76% |
+| 5, three cascades, combined | 0.03080 / 0.03360 | 0.03060 / 0.03330 | −0.65 / −0.30% |
+| 5, single map, combined | 0.01570 / 0.01760 | 0.01560 / 0.01760 | −0.64 / −0.56% |
+
+Resource medians fell 10.34%, 9.71% and 10.14% in the primary fixture.
+The median paired resource P95 ratio was 0.9008. Each round met the
+small-fixture and aggregate CPU limits. The result supports a preparation
+improvement only. Whole-family elapsed time was essentially unchanged.
 
 Completion: reference outcomes agree, dynamic checks remain effective, and
 measured hit/collection work decreases without duplicate persistent caches.
@@ -984,28 +1168,65 @@ Raw run summaries and the removed probe are under ignored
 Depends on all retained implementation stages. Outcome: validated final sources,
 durable contracts, retrievable evidence and no temporary comparison machinery.
 
-- [ ] Follow [build selection](../Agents/BuildAndRun.md) and
+- [x] Follow [build selection](../Agents/BuildAndRun.md) and
   [test/result reuse](../Agents/Testing.md). Validate owning modules and affected
   consumers; require one incremental `all` build when public layout/ABI or
   foundational changes prevent reliable bounded consumer coverage.
-- [ ] Run focused StaticMesh preparation, renderer scene contracts, Spline and
+- [x] Run focused StaticMesh preparation, renderer scene contracts, Spline and
   resource-reload coverage. Include opaque/masked materials, LOD/resource changes,
   shader/device reset, dynamic inputs and in-flight snapshot lifetime.
-- [ ] Run directional shadow qualification for changed preparation behavior;
+- [x] Run directional shadow qualification for changed preparation behavior;
   preserve reference outcomes and compare baseline images/metrics. Explain any
   intentional diagnostic-only difference rather than weakening assertions.
-- [ ] Alternate reference/new paths in matched small/high-overlap fixtures with
+- [x] Alternate reference/new paths in matched small/high-overlap fixtures with
   three rounds of warm-up and samples; report median/P95, phase boundaries and
   aggregate cost. Confirm the result in the selected optimized configuration.
-- [ ] If task behavior changes, reuse the [P4 workload](Archive/2026-12/UE58VisibilityAndInitViews.md)
+- [x] If task behavior changes, reuse the [P4 workload](Archive/2026-12/UE58VisibilityAndInitViews.md)
   with more than 256 candidates. Verify caster membership and draws at both
   scales and report worker work and waits separately from wall time.
-- [ ] Remove temporary tests, reference switches and detailed probes, restore the
+- [x] Remove temporary tests, reference switches and detailed probes, restore the
   normal build, and validate final relevant inputs. Retain raw data under `Build/`
   or CI artifacts and record the tested revision/configuration/commands here.
-- [ ] Update the owning Runtime contract, validate documentation, and commit
+- [x] Update the owning Runtime contract, validate documentation, and commit
   isolated implementation/status changes with the exact Plan and Stage trailers.
 
 Completion: all retained stages and acceptance checks have evidence, temporary
 machinery is gone, lasting rules live in the Runtime contract, and the plan can
 be marked Completed following the plan lifecycle rules.
+
+#### Final validation record
+
+Tested `b709f5aa2` with the private StaticMeshRenderer changes in this
+commit, Windows MSVC, Vulkan RTX 3090. The normal build has no comparison
+switch, thread pin, instrumentation added for this study or changed test
+sample count. Task scheduling and published ABI are unchanged. The P4
+rescheduling gate does not apply. Both modes still exercised 512 casters.
+
+Run `DevTool.bat test` with the following selections. Evidence is under
+`Build/P6Stage4-b709f5aa2/` including JUnit XML, CTest logs, per-frame CSV,
+`ca.txt`, `ce.txt`, `longmatch.py`, GPU snapshots and image hash manifests.
+
+- Win64-Release-DurinEditor, DirectionalShadowBaselineVulkanTests,
+  `--test-jobs 1`, `DURIN_TEST_KEEP_WORK=1` and `DURIN_OCCLUSION_CSV`
+  pointing at `occlusion.csv`. All seven passed (`final.xml`), with 1,440
+  occlusion samples. SHA-256 matched the `f81746370` reference (`ref.xml`)
+  for 111 directional images, 11 GBuffer parity images, eight contact images
+  and `baseline-metrics.json`. Only a shader cache manifest differed in the
+  temporary dependency path and write time. Both runs reported 384 and
+  10 shadow hits for the two fixtures with zero misses.
+- Same Release preset, `coverage.xml`, 374 passed across
+  StaticMeshRenderPreparationVulkanTests, StaticMeshPreparationTests,
+  RendererSceneContractTests, SplineTests, MaterialShaderReloadTests,
+  RendererResourceReloadVulkanTests, EditorRenderingTests,
+  MaterialRenderingVulkanTests, WaterSurfaceRenderingVulkanTests and
+  WaterZoneVulkanTests. Coverage includes mirrored splines, hit proxies,
+  mixed LODs, shader map replacement, device resource release, reload,
+  pending recording and dynamic fallback.
+- Win64-Debug-DurinEditor, `DURIN_MESH_WORK_COUNTS=1`, preparation/RHI
+  pairs `tasks/threaded` and `inline/inline`, `tasks.xml` and `inline.xml`.
+  StaticMeshRenderPreparationVulkanTests, MaterialRenderingVulkanTests,
+  WaterSurfaceRenderingVulkanTests and DirectionalShadowBaselineVulkanTests
+  passed 36 cases per mode. Only the separately passed Release occlusion
+  timing case skipped. Both modes reported 512 captures, validations and
+  static fact hits, four readiness checks, 1,536 caster memberships and
+  1,536 shadow hits without misses in the warm three-cascade fixture.

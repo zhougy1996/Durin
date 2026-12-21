@@ -372,25 +372,30 @@ namespace Durin
 		check(IsInRenderingThread() && !Commands.IsInsideRenderPass());
 		const bool bShadow = Passes == EViewPasses::Shadow;
 		TraceMeshView(&Resolved, bShadow ? "cascade" : "receiver");
-		Resolved.Draws.assign(Prepared.GetNumSections(), {});
+		// Shadow draws all request one pass. Only receivers need a per-draw relevance scan.
+		FResolvedMeshDrawRecord Initial;
+		if (bShadow) Initial.AddPass(EMeshPipelinePass::ShadowDepth);
+		Resolved.Draws.assign(Prepared.GetNumSections(), Initial);
 		Resolved.MeshDrawCommandPasses = {};
-		if (bShadow && Prepared.GetNumSections())
-			Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth).ReserveCachedCommands(Prepared.GetNumSections());
-
-		// Collect group requests alongside pass relevance. No command is borrowed across uniform updates.
-		std::vector<EMaterialGroup> Groups(Prepared.MaterialUniformGroups.size());
-		for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
+		std::vector<FMaterialGroup> Groups(Prepared.MaterialUniformGroups.size(), FMaterialGroup{.bRequested = bShadow});
+		if (bShadow)
 		{
-			const auto& Draw = Prepared.GetDraw(Index);
-			auto& Record = Resolved.Draws[Draw.ResolvedIndex];
-			const auto Pass = bShadow ? EMeshPipelinePass::ShadowDepth : Draw.Command->PipelinePass;
-			Record.bReady = Draw.Command->Material && Draw.Command->Material->IsRenderingThreadShaderMapComplete();
-			if (!Record.bReady) continue;
-			if (Pass != EMeshPipelinePass::GBuffer) Record.AddPass(Pass);
-			if (Pass == EMeshPipelinePass::SingleLayerWater) Record.AddPass(EMeshPipelinePass::SingleLayerWaterDepth);
-			if (Passes == EViewPasses::ReceiverWithGBuffer && (Pass == EMeshPipelinePass::GBuffer || Pass == EMeshPipelinePass::Forward))
-				Record.AddPass(EMeshPipelinePass::GBuffer);
-			if (Record.PassMask) Groups[Draw.MaterialUniformIndex] = EMaterialGroup::Requested;
+			if (Prepared.GetNumSections())
+				Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth).ReserveCachedCommands(Prepared.GetNumSections());
+		}
+		else
+		{
+			for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
+			{
+				const auto& Draw = Prepared.GetDraw(Index);
+				auto& Record = Resolved.Draws[Draw.ResolvedIndex];
+				const auto Pass = Draw.Command->PipelinePass;
+				if (Pass != EMeshPipelinePass::GBuffer) Record.AddPass(Pass);
+				if (Pass == EMeshPipelinePass::SingleLayerWater) Record.AddPass(EMeshPipelinePass::SingleLayerWaterDepth);
+				if (Passes == EViewPasses::ReceiverWithGBuffer && (Pass == EMeshPipelinePass::GBuffer || Pass == EMeshPipelinePass::Forward))
+					Record.AddPass(EMeshPipelinePass::GBuffer);
+				if (Record.PassMask) Groups[Draw.MaterialUniformIndex].bRequested = true;
+			}
 		}
 		auto& Stats = Resolved.Observations;
 		Stats.ResourcePreparationAttemptedDraws = Resolved.Draws.size();
@@ -402,7 +407,7 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::PrepareUniforms_RenderThread(FScene* Scene,
-		const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView, std::span<EMaterialGroup> Groups) -> EUniformPreparation
+		const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView, std::span<FMaterialGroup> Groups) -> EUniformPreparation
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareMeshUniformGroups");
 		TraceMeshView(&ResolvedView, "groups", PreparedView.MaterialUniformGroups.size());
@@ -413,14 +418,18 @@ namespace Durin
 		auto Result = EUniformPreparation::Complete;
 		for (uint32 Group = 0; Group < Groups.size(); ++Group)
 		{
-			if (Groups[Group] != EMaterialGroup::Requested) continue;
 			const auto& Command = *PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw).Command;
+			auto& State = Groups[Group];
+			if (auto* Counts = GetMeshWorkCounts()) ++Counts->MaterialChecks;
+			if (!Command.Material || !Command.Material->IsRenderingThreadShaderMapComplete()) continue;
+			State.ReadyMaterial = Command.Material.get();
+			if (!State.bRequested) continue;
 			const auto& Cache = Command.MaterialRenderProxy->GetUniformExpressionCache();
 			const auto& Map = Command.Material->GetRenderingThreadShaderMap();
 			if (!Cache.IsUpToDate(Map.get())
 				|| !SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Map, ResolvedView.MaterialUniforms[Group].CollectionUniforms))
 			{
-				Groups[Group] = EMaterialGroup::Failed;
+				State.ReadyMaterial = nullptr;
 				Result = EUniformPreparation::Partial;
 				continue;
 			}
@@ -433,7 +442,7 @@ namespace Durin
 
 	auto FStaticMeshRenderer::QueueDrawPasses_RenderThread(FScene* Scene,
 		const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-		std::span<const EMaterialGroup> Groups) -> void
+		std::span<const FMaterialGroup> Groups) -> void
 	{
 		check(IsInRenderingThread());
 		const auto* DrawLists = Scene ? Scene->FindCachedMeshDrawCommands() : nullptr;
@@ -445,13 +454,15 @@ namespace Durin
 		{
 			const auto& Draw = PreparedView.GetDraw(Index);
 			auto& Record = ResolvedView.Draws[Draw.ResolvedIndex];
-			if (!Record.bReady) continue;
-			const auto* Primitive = PreparedView.GetPrimitive(Draw);
-			if (Groups[Draw.MaterialUniformIndex] == EMaterialGroup::Failed || !Primitive || !Primitive->CollectedBinding)
+			const auto* ReadyMaterial = Groups[Draw.MaterialUniformIndex].ReadyMaterial;
+			if (!ReadyMaterial || ReadyMaterial != Draw.Command->Material.get())
 			{
-				Record.bReady = false;
+				Record.PassMask = 0;
 				continue;
 			}
+			const auto* Primitive = PreparedView.GetPrimitive(Draw);
+			if (!Primitive || !Primitive->CollectedBinding) continue;
+			Record.bReady = true;
 			const auto* Owner = Primitive->SceneInfo.Resolve();
 			// A missing slot can be rebuilt. A retired publication cannot supply
 			// current geometry for either a cached command or a frame build.

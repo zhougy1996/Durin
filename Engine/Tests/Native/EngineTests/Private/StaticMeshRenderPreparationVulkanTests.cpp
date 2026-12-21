@@ -200,6 +200,21 @@ namespace
 {
 	using namespace Durin::Tests::Preparation;
 
+	auto MakeOrthographicView(double HalfExtent) -> Durin::FSceneView
+	{
+		Durin::FSceneView View;
+		View.ProjectionMatrix = Durin::FMatrix(0.0);
+		View.ProjectionMatrix[1][0] = 1.0 / HalfExtent;
+		View.ProjectionMatrix[2][1] = -1.0 / HalfExtent;
+		View.ProjectionMatrix[0][2] = -0.1;
+		View.ProjectionMatrix[3][2] = 1.1;
+		View.ProjectionMatrix[3][3] = 1.0;
+		View.ViewProjectionMatrix = View.ProjectionMatrix;
+		View.ViewRect.Width = 800;
+		View.ViewRect.Height = 800;
+		return View;
+	}
+
 	auto MakeMultiLODRenderData()
 		-> std::unique_ptr<Durin::FStaticMeshRenderData>
 	{
@@ -1094,17 +1109,17 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			const auto FirstCascade = ResolveShadow(FirstView, Durin::ERasterMode::Solid);
 			const auto SecondCascade = ResolveShadow(SecondView, Durin::ERasterMode::Solid);
 			const auto WireCascade = ResolveShadow(SecondView, Durin::ERasterMode::Wireframe);
-			const auto& SolidBatch = FirstCascade->GetBatch(0, 0);
+			const auto& SolidBatch = *FirstCascade->GetBatch(0, 0).Batch;
 			ASSERT_TRUE(SolidBatch.Elements.empty());
 			ASSERT_TRUE(SolidBatch.StaticElement.Command);
-			EXPECT_EQ(&SolidBatch, &SecondCascade->GetBatch(0, 0));
-			EXPECT_NE(&SolidBatch, &WireCascade->GetBatch(0, 0));
+			EXPECT_EQ(&SolidBatch, SecondCascade->GetBatch(0, 0).Batch);
+			EXPECT_NE(&SolidBatch, WireCascade->GetBatch(0, 0).Batch);
 			const auto PreparedWire = Durin::PrepareStaticMeshInputs(*WireCascade);
 			ASSERT_FALSE(PreparedWire.Opaque.empty());
 			EXPECT_EQ(PreparedWire.Opaque.front().Command->PipelineKey.Rasterizer.PolygonMode, Durin::ERHIPolygonMode::Line);
 			EXPECT_TRUE(PreparedWire.Translucent.empty());
 			ASSERT_EQ(SharedFacts.StaticCollection.Primitives.size(), 1u);
-			const auto& AdmittedBatchIndices = SharedFacts.StaticCollection.Primitives.at(SceneInfos.front()).AdmittedBatchIndices;
+			const auto& AdmittedBatchIndices = SharedFacts.StaticCollection.AdmittedBatchIndices;
 			ASSERT_EQ(AdmittedBatchIndices.size(), 4u);
 			EXPECT_EQ(SharedFacts.StaticCollection.Batches[AdmittedBatchIndices.front()].Snapshot.get(), &Collected->Primitives.front().Batches.front().GetBatch());
 
@@ -1316,19 +1331,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&MultiLODScene, &MultiLODRenderData](
 			Durin::FRHICommandListImmediate& CommandList) {
-			auto MakeOrthographicView = [](double HalfExtent) {
-				Durin::FSceneView View;
-				View.ProjectionMatrix = Durin::FMatrix(0.0);
-				View.ProjectionMatrix[1][0] = 1.0 / HalfExtent;
-				View.ProjectionMatrix[2][1] = -1.0 / HalfExtent;
-				View.ProjectionMatrix[0][2] = -0.1;
-				View.ProjectionMatrix[3][2] = 1.1;
-				View.ProjectionMatrix[3][3] = 1.0;
-				View.ViewProjectionMatrix = View.ProjectionMatrix;
-				View.ViewRect.Width = 800;
-				View.ViewRect.Height = 800;
-				return View;
-			};
 			auto MakePerspectiveView = [](
 				double CameraX, uint32 Width, uint32 Height) {
 				Durin::FSceneView View;
@@ -1476,7 +1478,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 				EXPECT_EQ(SameSelectedLOD.Primitives.front().SelectedLODIndex, 2u);
 				EXPECT_EQ(SameSelectedLOD.ResourceFallbacks, 0u);
 				EXPECT_EQ(NearCascade.Primitives[0].SelectedLODIndex, 0u);
-				EXPECT_EQ(Shared.StaticCollection.Primitives.at(MultiLODScene.GetPrimitiveSceneInfos().front()).AdmittedBatchIndices.size(), 2u);
+				EXPECT_EQ(Shared.StaticCollection.Batches.size(), 2u);
 				Templates.EndSubmission();
 			}
 			MultiLODRenderData->LODVertexFactories[0]
@@ -3210,6 +3212,102 @@ namespace
 	};
 }
 
+static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, const Durin::FMaterialRenderProxyRef& Material,
+	const Durin::FMaterialRenderProxyRef& Replacement)
+{
+	using namespace Durin;
+	using namespace RendererPrivate;
+	struct FDynamicProxy final : FStaticMeshSceneProxy
+	{
+		using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+		auto DrawStaticElements(FStaticPrimitiveDrawInterface*) const -> void override {}
+	};
+	FSceneTestOwner Scene;
+	const FPrimitiveComponentId Id(832);
+	const FMatrix Identity(1.0);
+	const auto Mirrored = Math::ScaleMatrix(FVector3(1.0, -2.0, 1.0));
+	FMeshDrawDescriptionCache Templates;
+	FPreparedStaticMeshView Original;
+	FPrimitiveCustomData Custom;
+	Custom.Values[0] = 0.75f;
+	const auto CheckCaster = [&](const FMatrix& Transform, const FPrimitiveCustomData& Expected, bool bDynamic) {
+		FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
+		EnqueueRenderCommand("VerifyCasterUpdates", [&](FRHICommandListImmediate& Commands) {
+			const auto& Owners = Scene->GetPrimitiveSceneInfos();
+			ASSERT_EQ(Owners.size(), 1u);
+			FStaticMeshPreparationCache Shared;
+			Shared.Commands = &Templates;
+			Templates.BeginSubmission();
+			for (const auto Mode : {ERenderPreparationMode::Full, ERenderPreparationMode::ShadowDepth, ERenderPreparationMode::ShadowDepth})
+			{
+				auto Collected = CollectStaticMeshView_RenderThread(Commands, Owners, MakeOrthographicView(2.0),
+					ERasterMode::Solid, Mode, &Shared);
+				auto Inputs = ResolveCollectedStaticMeshView_RenderThread(Commands, std::move(Collected), &Shared);
+				auto Prepared = PrepareStaticMeshInputs(*Inputs);
+				ASSERT_EQ(Prepared.GetNumSections(), 1u);
+				ASSERT_EQ(Prepared.Primitives.size(), 1u);
+				const auto& Instance = Prepared.Primitives.front();
+				EXPECT_EQ(Instance.PrimitiveId, Id);
+				EXPECT_EQ(Instance.SceneInfo.Resolve(), Owners.front());
+				EXPECT_EQ(bool(Instance.StaticMeshes), !bDynamic);
+				EXPECT_EQ(Instance.CustomPrimitiveData, Expected);
+				EXPECT_EQ(Instance.LocalToWorld, Transform);
+				EXPECT_EQ(Instance.WorldBounds.Min, Owners.front()->GetWorldBounds().Min);
+				EXPECT_EQ(Instance.WorldBounds.Max, Owners.front()->GetWorldBounds().Max);
+				ASSERT_TRUE(Instance.CollectedBinding);
+				EXPECT_EQ(Instance.CollectedBinding->Declaration, Data.LODVertexFactories[0].VertexFactory.GetDeclaration());
+				const auto& Draw = Prepared.GetDraw(0);
+				EXPECT_EQ(Draw.Command->Indices.Buffer, Data.LODResources[0].IndexBuffer.GetRHI());
+				EXPECT_EQ(Draw.StaticMeshIndex == INDEX_NONE_U32, bDynamic);
+				if (Mode == ERenderPreparationMode::Full)
+					EXPECT_EQ(Draw.Command->MaterialRenderProxy.GetReference(), (bDynamic ? Replacement : Material).GetReference());
+				if (Mode != ERenderPreparationMode::ShadowDepth) continue;
+				if (Original.Primitives.empty()) Original = Prepared;
+				if (Transform[1][1] < 0)
+				{
+					EXPECT_EQ(Original.RenderFrame, Prepared.RenderFrame);
+					EXPECT_NE(Instance.WorldBounds.Max.y, Original.Primitives.front().WorldBounds.Max.y);
+					EXPECT_NE(Draw.Command->PipelineKey.Rasterizer.FrontFace, Original.GetDraw(0).Command->PipelineKey.Rasterizer.FrontFace);
+				}
+			}
+			EXPECT_EQ(Shared.StaticCollection.Batches.size(), bDynamic ? 0u : 1u);
+			Templates.EndSubmission();
+		});
+		FlushRenderingCommands();
+	};
+	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, Id,
+		std::make_unique<FStaticMeshSceneProxy>(&Data, std::vector{Material}), Identity);
+	CheckCaster(Identity, {}, false);
+	Scene->UpdatePrimitiveTransform(Id, Mirrored);
+	Scene->UpdatePrimitiveCustomData(Id, Custom);
+	CheckCaster(Mirrored, Custom, false);
+	EnqueueRenderCommand("AdvanceCasterFrame", [&](FRHICommandListImmediate& Commands) {
+		FGeometryQualificationFrame Frame(Commands);
+		EXPECT_GT(GRenderFrameCounterRenderThread, Original.RenderFrame);
+	});
+	Scene->UpdatePrimitiveTransform(Id, Identity);
+	Custom.Values[0] = 0.25f;
+	Scene->UpdatePrimitiveCustomData(Id, Custom);
+	CheckCaster(Identity, Custom, false);
+	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, Id);
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
+	EnqueueRenderCommand("VerifyRetiredCaster", [&](FRHICommandListImmediate& Commands) {
+		ASSERT_EQ(Original.Primitives.size(), 1u);
+		EXPECT_FALSE(Original.Primitives.front().SceneInfo.Resolve());
+		EXPECT_TRUE(Scene->GetPrimitiveSceneInfos().empty());
+		auto Empty = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
+			MakeOrthographicView(2.0), ERasterMode::Solid, ERenderPreparationMode::ShadowDepth);
+		EXPECT_EQ(Empty.GetNumSections(), 0u);
+	});
+	FlushRenderingCommands();
+	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, Id,
+		std::make_unique<FDynamicProxy>(&Data, std::vector{Replacement}), Identity);
+	CheckCaster(Identity, {}, true);
+	ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, Id,
+		std::make_unique<FStaticMeshSceneProxy>(&Data, std::vector{Material}), Identity));
+	CheckCaster(Identity, {}, false);
+}
+
 TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODsBeforeVisibility)
 {
 	using namespace Durin;
@@ -3456,6 +3554,62 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	SetLastLODReady(true);
 	const auto ThreeLODs = RenderHidden(3 * PerLOD);
 	ASSERT_EQ(ThreeLODs, 3 * PerLOD);
+	EnqueueRenderCommand("VerifyCascadeCommandReuse", [&](FRHICommandListImmediate& Commands) {
+		using namespace RendererPrivate;
+		const auto& Owners = Scene->GetPrimitiveSceneInfos();
+		ASSERT_EQ(Owners.size(), 1u);
+		auto& Owner = *Owners.front();
+		const auto& Storage = *Scene->FindCachedMeshDrawCommands();
+		FStaticMeshPreparationCache Shared;
+		FMeshDrawDescriptionCache Templates;
+		Templates.BeginSubmission();
+		Shared.Commands = &Templates;
+		const auto Resolve = [&](double Extent) {
+			auto Collected = CollectStaticMeshView_RenderThread(Commands, Owners, MakeOrthographicView(Extent),
+				ERasterMode::Solid, ERenderPreparationMode::ShadowDepth, &Shared);
+			return ResolveCollectedStaticMeshView_RenderThread(Commands, std::move(Collected), &Shared);
+		};
+		// The first cascade builds the description. Later cascades can borrow its published section.
+		const auto Initial = Resolve(5.0);
+		const auto Cold = PrepareStaticMeshInputs(*Initial);
+		ASSERT_EQ(Cold.GetNumSections(), 1u);
+		ASSERT_EQ(Cold.GetDraw(0).StaticMeshIndex, 2u);
+		EXPECT_EQ(Cold.DrawDescriptionBuilds, 1u);
+		const auto Far = Resolve(5.0);
+		const auto Near = Resolve(2.0);
+		const auto Again = Resolve(6.0);
+		const auto A = PrepareStaticMeshInputs(*Far);
+		const auto B = PrepareStaticMeshInputs(*Near);
+		const auto C = PrepareStaticMeshInputs(*Again);
+		for (const auto* View : {&A, &B, &C})
+		{
+			ASSERT_EQ(View->GetNumSections(), 1u);
+			ASSERT_EQ(View->Primitives.size(), 1u);
+		}
+		EXPECT_EQ(Initial->GetBatch(0, 0).Batch, Far->GetBatch(0, 0).Batch);
+		EXPECT_EQ(Far->GetBatch(0, 0).Batch, Again->GetBatch(0, 0).Batch);
+		EXPECT_NE(Far->GetBatch(0, 0).Batch, Near->GetBatch(0, 0).Batch);
+		EXPECT_EQ(Shared.StaticCollection.Batches.size(), 2u);
+		EXPECT_EQ(A.GetDraw(0).Command, Cold.GetDraw(0).Command);
+		EXPECT_EQ(A.GetDraw(0).Command, C.GetDraw(0).Command);
+		EXPECT_EQ(C.DrawDescriptionBuilds, 0u);
+		EXPECT_EQ(C.DrawDescriptionReuses, 1u);
+		const auto Select = [&](const FPreparedStaticMeshView& Prepared) {
+			const auto& Draw = Prepared.GetDraw(0);
+			return Storage.SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), Draw.StaticMeshIndex,
+				EMeshPipelinePass::ShadowDepth, Prepared.GetPrimitive(Draw)->CollectedBinding.get());
+		};
+		const auto First = Select(A), OtherLOD = Select(B), Last = Select(C);
+		ASSERT_TRUE(First.Command && OtherLOD.Command && Last.Command);
+		EXPECT_EQ(First.Source, Last.Source);
+		EXPECT_EQ(First.Command, Last.Command);
+		EXPECT_NE(First.Source, OtherLOD.Source);
+		EXPECT_NE(First.Command, OtherLOD.Command);
+		EXPECT_EQ(B.GetDraw(0).StaticMeshIndex, 0u);
+		Templates.EndSubmission();
+	});
+	FlushRenderingCommands();
+	VerifyCasterUpdates(*Data, Material, Double->GetRenderProxy());
 	SetLastLODReady(false);
 	const auto Restored = RenderHidden(TwoLODs);
 	EXPECT_EQ(Restored * 3, ThreeLODs * 2);

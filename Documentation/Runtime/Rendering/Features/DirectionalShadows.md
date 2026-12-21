@@ -79,6 +79,28 @@ cascade owns its instance overlay and LOD selection. Each cascade gathers
 immutable providers independently of siblings and camera collection.
 Spline and explicit instance callbacks remain on the render thread.
 
+Within one receiver and shadow submission, each static publication has
+its own range of admission indices. Compatible cascades reuse successful
+shadow input facts and the resolved batch from the first successful static
+selection. Failed input capture can retry on a later cascade. Reuse requires
+the same admitted snapshot, static section facts and raster mode. A different
+LOD selects its own mesh index. An opaque caster using the default shadow
+material can share that selection within the submission. This does not
+publish the substitution into the persistent section cache. Each cascade
+still supplies its own visibility, projection and depth bias.
+
+All selected shadow draws request ShadowDepth. Initialize that pass mask
+and request every shadow material group together. Receivers still derive
+their masks per draw, including the separate water depth pass.
+
+Uniform preparation checks shader readiness once per material proxy group
+in each view. The representative command owns the material during queueing.
+A group with no ready material rejects its draws. Each draw must match the
+representative material before scene ownership, publication, input binding
+and instance checks. The borrowed material pointer expires when preparation
+returns. Collection and texture changes can take effect between view families
+in the same render frame.
+
 ## Pass and material contract
 
 Opaque and masked static and spline meshes cast shadows. Exclude translucent

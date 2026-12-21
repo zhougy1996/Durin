@@ -14,6 +14,7 @@ namespace Durin
 	class FGPUSceneDynamicContext;
 	class FInstanceCullingContext;
 	class FScene;
+	class FMaterial;
 	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FRHICommandList;
@@ -58,11 +59,15 @@ namespace Durin
 			-> EUniformPreparation;
 
 	private:
-		enum class EMaterialGroup : uint8 { Unused, Requested, Failed };
+		struct FMaterialGroup
+		{
+			const FMaterial* ReadyMaterial = nullptr;
+			bool bRequested = false;
+		};
 		auto PrepareUniforms_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::span<EMaterialGroup> Groups) -> EUniformPreparation;
+			FResolvedStaticMeshView& ResolvedView, std::span<FMaterialGroup> Groups) -> EUniformPreparation;
 		auto QueueDrawPasses_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::span<const EMaterialGroup> Groups) -> void;
+			FResolvedStaticMeshView& ResolvedView, std::span<const FMaterialGroup> Groups) -> void;
 
 		RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials;
 	};

@@ -228,8 +228,6 @@ namespace Durin
 			&Mesh, {Section->Command, true},
 			PrimitiveData, InstanceData};
 		Captured.StaticFacts = Section->Facts;
-		Captured.InputBinding = Section->Facts->Binding;
-		Captured.bFactoryCompatible = true;
 		return true;
 	}
 
@@ -241,9 +239,7 @@ namespace Durin
 		const auto& StaticMesh = Primitive.Publication->Meshes[MeshIndex];
 		if (Purpose == EMeshCollectionPurpose::Shadow ? !StaticMesh.CastShadow : !StaticMesh.bUseForMaterial)
 			return std::unexpected(EGeometrySubmissionOutcome::Excluded);
-		if (Primitive.AdmittedBatchIndices.empty())
-			Primitive.AdmittedBatchIndices.resize(Primitive.Publication->Meshes.size(), SIZE_MAX);
-		auto& AdmittedIndex = Primitive.AdmittedBatchIndices[MeshIndex];
+		auto& AdmittedIndex = Collection.AdmittedBatchIndices[Primitive.FirstBatchIndex + MeshIndex];
 		if (AdmittedIndex != SIZE_MAX)
 			return FStaticMeshPreparationCache::FAdmittedBatch{Collection.Batches[AdmittedIndex].Snapshot, AdmittedIndex};
 		FMeshBatch Batch = StaticMesh.CaptureMeshBatch(SceneInfo, Collection.Capture);
@@ -267,14 +263,21 @@ namespace Durin
 	{
 		for (auto& Captured : Primitive.Batches)
 		{
-			if (Captured.StaticFacts) continue;
 			const auto& Batch = Captured.GetBatch();
-			if (Batch.StaticInputs && SharedCache && SharedCache->Commands)
-				Captured.StaticFacts = SharedCache->Commands->CaptureStaticFacts(
-					Batch.StaticInputs, Mode == ERenderPreparationMode::ShadowDepth);
+			if (!Captured.StaticFacts && Batch.StaticInputs && SharedCache && SharedCache->Commands)
+			{
+				const bool bShadow = Mode == ERenderPreparationMode::ShadowDepth;
+				const auto* Handle = std::get_if<FStaticMeshPreparationCache::FAdmittedBatch>(&Captured.Source);
+				if (bShadow && Handle)
+				{
+					auto& Facts = SharedCache->StaticCollection.Batches[Handle->Index].ShadowFacts;
+					if (!Facts) Facts = SharedCache->Commands->CaptureStaticFacts(Batch.StaticInputs, true);
+					Captured.StaticFacts = Facts;
+				}
+				else Captured.StaticFacts = SharedCache->Commands->CaptureStaticFacts(Batch.StaticInputs, bShadow);
+			}
 			if (Captured.StaticFacts)
 			{
-				Captured.InputBinding = Captured.StaticFacts->Binding;
 				Captured.bFactoryCompatible = Captured.StaticFacts->bFactoryCompatible;
 				continue;
 			}
@@ -537,7 +540,13 @@ namespace Durin
 					if (!bHit)
 					{
 						auto& Static = Collection.Primitives[SceneInfo];
-						if (Static.Publication != Publication) Static = {.Publication = Publication};
+						if (Static.Publication != Publication)
+						{
+							auto& Indices = Collection.AdmittedBatchIndices;
+							if (Indices.empty()) Indices.reserve(SceneInfos.size());
+							Static = {.Publication = Publication, .FirstBatchIndex = Indices.size()};
+							Indices.resize(Indices.size() + Publication->Meshes.size(), SIZE_MAX);
+						}
 						auto Batch = GetAdmittedStaticBatch(Collection, Static, *SceneInfo, MeshIndex, Purpose);
 						if (!Batch)
 						{
@@ -659,7 +668,7 @@ namespace Durin
 					if (ShadowEntry && ShadowEntry->ResolvedShadow && ShadowEntry->RasterMode == RasterMode
 						&& ShadowEntry->ShadowFacts == Captured.StaticFacts)
 					{
-						Resolved->SharedShadowBatches.push_back(ShadowEntry->ResolvedShadow);
+						Resolved->SharedShadowBatches.push_back({ShadowEntry->ResolvedShadow, true});
 						continue;
 					}
 					if (!ShadowStorage)
@@ -673,11 +682,11 @@ namespace Durin
 						ShadowStorage->reserve(Capacity);
 					}
 					ShadowBatch = &ShadowStorage->emplace_back();
-					Resolved->SharedShadowBatches.emplace_back(ShadowStorage, ShadowBatch);
+					Resolved->SharedShadowBatches.push_back({{ShadowStorage, ShadowBatch}});
 				}
 				auto& FrozenBatch = ShadowBatch ? *ShadowBatch : FrozenPrimitive.Batches.emplace_back();
 				const auto& Batch = Captured.GetBatch();
-				const auto& Binding = Captured.InputBinding;
+				const auto& Binding = Captured.GetInputBinding();
 				if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Captured.bFactoryCompatible) continue;
 				const bool bReverseCulling = (Batch.Winding < 0) != Captured.bReverseSplineWinding;
 				const bool bSplineChangesOrientation = Captured.bSplineChangesOrientation;
@@ -687,15 +696,16 @@ namespace Durin
 				const auto StableSections = Captured.StaticFacts && Cache.Commands
 												? Cache.Commands->FindStaticSections(Batch.StaticInputs, Policy)
 												: nullptr;
+				const auto ShareShadowBatch = [&] {
+					if (!ShadowEntry) return;
+					ShadowEntry->RasterMode = RasterMode;
+					ShadowEntry->ShadowFacts = Captured.StaticFacts;
+					ShadowEntry->ResolvedShadow = Resolved->SharedShadowBatches.back().Batch;
+				};
 				if (StableSections)
 				{
 					FrozenBatch.StaticElement = {StableSections->Command, true};
-					if (ShadowEntry)
-					{
-						ShadowEntry->RasterMode = RasterMode;
-						ShadowEntry->ShadowFacts = Captured.StaticFacts;
-						ShadowEntry->ResolvedShadow = Resolved->SharedShadowBatches.back();
-					}
+					ShareShadowBatch();
 					continue;
 				}
 				const auto Factory = Captured.StaticFacts ? Captured.StaticFacts->Factory : FindMeshVertexFactory(Batch.FactoryKey);
@@ -706,7 +716,9 @@ namespace Durin
 					Fallback = Default && CapturedMaterials.ResolveMaterial(Default) ? Default->GetMaterialNoFallback(*DefaultLevel) : nullptr;
 				}
 				bool bStableMaterials = true;
-				FrozenBatch.Elements.resize(Batch.GetNumElements());
+				const bool bStaticElement = ShadowEntry != nullptr;
+				if (bStaticElement) { check(Batch.GetNumElements() == 1); }
+				else FrozenBatch.Elements.resize(Batch.GetNumElements());
 				if (Primitive.StaticMeshes && !FrozenBatch.Elements.empty())
 				{
 					if (auto* Counts = GetMeshWorkCounts()) ++Counts->Sections;
@@ -718,7 +730,7 @@ namespace Durin
 					if (Facts.InputOutcome != EGeometrySubmissionOutcome::Submitted || !Facts.SupportsAnyPass()) continue;
 					const auto Element = Batch.GetElement(ElementIndex);
 					const auto SectionIndex = Element.ElementId;
-					auto& Item = FrozenBatch.Elements[ElementIndex];
+					auto& Item = bStaticElement ? FrozenBatch.StaticElement : FrozenBatch.Elements[ElementIndex];
 					auto Pass = EMeshPipelinePass::Forward;
 					const auto* RequestedProxy = Batch.StaticInputs ? Element.MaterialRenderProxy :
 						CapturedMaterials.ResolveMaterial(Element.MaterialRenderProxy);
@@ -788,12 +800,16 @@ namespace Durin
 						if (Batch.GeometryRecord && Cache.Commands) Cache.Commands->Store(Key, Item.Command);
 					}
 				}
+				// A default shadow material is stable for this submission even when
+				// its substitution prevents retaining the section across frames.
+				if (ShadowEntry && FrozenBatch.StaticElement.Command)
+					ShareShadowBatch();
 				if (Captured.StaticFacts && Cache.Commands && bStableMaterials)
 				{
 					auto Sections = std::make_shared<FStaticMeshPassSections>();
 					Sections->Facts = Captured.StaticFacts;
-					check(FrozenBatch.Elements.size() == 1);
-					Sections->Command = FrozenBatch.Elements.front().Command;
+					check(Batch.GetNumElements() == 1);
+					Sections->Command = FrozenBatch.GetElement(0).Command;
 					Cache.Commands->StoreStaticSections(Policy, std::move(Sections));
 				}
 			}
@@ -869,10 +885,10 @@ namespace Durin
 			size_t NextResolvedBatch = 0;
 			auto PrepareBatch = [&](const FCollectedStaticMeshView::FBatch& Captured) {
 				const auto* Receiver = std::get_if<FCollectedStaticMeshView::FBatch::FRetainedReceiver>(&Captured.Source);
-				const auto* FrozenBatch = Receiver ? nullptr :
-					&Resolved.GetBatch(&Primitive - Collected.Primitives.data(), NextResolvedBatch++);
+				const auto Frozen = Receiver ? FStaticMeshPreparationInputs::FBatchView{} :
+					Resolved.GetBatch(&Primitive - Collected.Primitives.data(), NextResolvedBatch++);
 				const auto& Batch = Captured.GetBatch();
-				const auto& Binding = Captured.InputBinding;
+				const auto& Binding = Captured.GetInputBinding();
 				if (!Binding || !Binding->Declaration || Binding->Streams.empty())
 				{
 					++Result.SubmissionOutcomes[static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)];
@@ -947,7 +963,7 @@ namespace Durin
 					const uint64 SectionIndex = Element.ElementId;
 					++Result.SharedSectionFactBuilds;
 					FPreparedStaticMeshDraw Item;
-					const auto& FrozenElement = Receiver ? Receiver->Section : FrozenBatch->GetElement(ElementIndex);
+					const auto& FrozenElement = Receiver ? Receiver->Section : Frozen.Batch->GetElement(ElementIndex);
 					if (!FrozenElement.Command)
 					{
 						if (FrozenElement.bMaterialUnavailable)
@@ -961,7 +977,7 @@ namespace Durin
 					Item.RasterBias = Collected.RasterBias;
 					Item.StaticMeshIndex = Captured.StaticMeshIndex;
 					Item.BatchElementIndex = static_cast<uint32>(ElementIndex);
-					if (FrozenElement.bTemplateReused) ++Result.DrawDescriptionReuses;
+					if (Frozen.bReused || FrozenElement.bTemplateReused) ++Result.DrawDescriptionReuses;
 					else ++Result.DrawDescriptionBuilds;
 					Item.SortKey.State = {Item.Command, &Item.Command->SortKey};
 					Item.PrimitiveIndex = PrimitiveIndex;

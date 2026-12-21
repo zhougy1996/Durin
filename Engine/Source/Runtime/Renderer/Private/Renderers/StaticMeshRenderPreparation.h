@@ -123,13 +123,14 @@ namespace Durin
 		struct FStaticPrimitive
 		{
 			std::shared_ptr<const FStaticMeshBatchList> Publication;
-			std::vector<size_t> AdmittedBatchIndices;
+			size_t FirstBatchIndex = 0;
 		};
 		// Scene/proxy inputs are stable for this single receiver/cascade submission.
 		struct FStaticCollection
 		{
 			FStaticMeshBatchCaptureContext Capture;
 			std::vector<FStaticBatchEntry> Batches;
+			std::vector<size_t> AdmittedBatchIndices;
 			std::unordered_map<const FPrimitiveSceneInfo*, FStaticPrimitive> Primitives;
 		} StaticCollection;
 	};
@@ -482,6 +483,10 @@ namespace Durin
 			bool bSplineChangesOrientation = false;
 			std::vector<FElementFacts> Elements;
 			std::shared_ptr<const FStaticMeshSectionFacts> StaticFacts;
+			auto GetInputBinding() const -> const std::shared_ptr<const FVertexFactoryInputBinding>&
+			{
+				return StaticFacts ? StaticFacts->Binding : InputBinding;
+			}
 			auto GetElement(size_t Index) const -> FMeshBatchElementView
 			{
 				const auto* Receiver = std::get_if<FRetainedReceiver>(&Source);
@@ -542,12 +547,23 @@ namespace Durin
 			size_t FirstSharedShadowBatch = SIZE_MAX;
 		};
 		std::vector<FPrimitive> Primitives;
-		std::vector<std::shared_ptr<const FBatch>> SharedShadowBatches;
-		auto GetBatch(size_t PrimitiveIndex, size_t BatchIndex) const -> const FBatch&
+		struct FShadowBatch
+		{
+			std::shared_ptr<const FBatch> Batch;
+			bool bReused = false;
+		};
+		std::vector<FShadowBatch> SharedShadowBatches;
+		struct FBatchView
+		{
+			const FBatch* Batch = nullptr;
+			bool bReused = false;
+		};
+		auto GetBatch(size_t PrimitiveIndex, size_t BatchIndex) const -> FBatchView
 		{
 			const auto& Primitive = Primitives[PrimitiveIndex];
-			return Primitive.FirstSharedShadowBatch == SIZE_MAX ? Primitive.Batches[BatchIndex]
-				: *SharedShadowBatches[Primitive.FirstSharedShadowBatch + BatchIndex];
+			if (Primitive.FirstSharedShadowBatch == SIZE_MAX) return {&Primitive.Batches[BatchIndex]};
+			const auto& Shared = SharedShadowBatches[Primitive.FirstSharedShadowBatch + BatchIndex];
+			return {Shared.Batch.get(), Shared.bReused};
 		}
 	};
 

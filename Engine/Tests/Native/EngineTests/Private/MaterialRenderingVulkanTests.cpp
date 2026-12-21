@@ -298,16 +298,19 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 
 		const auto WarmPSOs = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
 		static FViewRenderTelemetry Telemetry;
-		const auto Draw = [&](FRHICommandListImmediate& Commands, FByteBuffer& Output) {
+		const auto DrawFamily = [&](FRHICommandListImmediate& Commands, FByteBuffer& Output) {
 			const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 				FRHITextureCreateDesc::Create2D("EarlyCommandOutput", 192, 108, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 			SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
-			FGeometryQualificationFrame FrameScope(Commands);
 			const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&*Owner, View), Target).Result;
 			SetViewRenderTelemetrySink(nullptr);
 			ASSERT_EQ(Result, ERenderViewResult::Success);
 			ReadGeometryTexture(Commands, Target, Output);
+		};
+		const auto Draw = [&](FRHICommandListImmediate& Commands, FByteBuffer& Output) {
+			FGeometryQualificationFrame FrameScope(Commands);
+			DrawFamily(Commands, Output);
 		};
 		for (size_t Frame = 0; Frame < Pixels.size(); ++Frame)
 		{
@@ -341,7 +344,16 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 				Publish(MaterialProxy);
 			}
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
-				if (Frame == 2) Reference.SetReferencedTexture_RenderThread(Textures[1]);
+				if (Frame == 2)
+				{
+					FGeometryQualificationFrame FrameScope(Commands);
+					FByteBuffer Before;
+					DrawFamily(Commands, Before);
+					EXPECT_EQ(Before, Pixels[1]);
+					Reference.SetReferencedTexture_RenderThread(Textures[1]);
+					DrawFamily(Commands, Pixels[Frame]);
+					return;
+				}
 				if (Frame == 4)
 				{
 					Reference.ResetToFallback_RenderThread();
@@ -1935,6 +1947,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		FlushRenderingCommands();
 
 		std::unordered_set<FScene*> PreparedCollectionScenes;
+		std::optional<FGeometryQualificationFrame> SharedFrame;
 		const auto View = CollectionView();
 		auto RenderCollection = [&](FScene* Scene, FByteBuffer& Pixels) -> FStaticMeshRenderTelemetry {
 			FStaticMeshRenderTelemetry Mesh;
@@ -1955,7 +1968,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				static FStaticMeshRenderTelemetry* Sink = nullptr;
 				Sink = &Mesh;
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { *Sink = Value.StaticMesh; });
-				FGeometryQualificationFrame FrameScope(Commands);
+				std::optional<FGeometryQualificationFrame> FrameScope;
+				if (!SharedFrame) FrameScope.emplace(Commands);
 				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Target).Result;
 				SetViewRenderTelemetrySink(nullptr);
 				Sink = nullptr;
@@ -2031,9 +2045,18 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			Observe(Defaults.Get(), Current);
 			EXPECT_EQ(Current, First);
 			EXPECT_NE(First, Second);
+			// Publish through the game thread between two families in one render frame.
+			EnqueueRenderCommand("BeginCollectionEdit", [&](FRHICommandListImmediate& Commands) { SharedFrame.emplace(Commands); });
+			Observe(B.Get(), Current);
+			EXPECT_EQ(Current, Second);
 			B->UpdateMaterialParameterCollection(BlueSnapshot);
 			const auto Edited = Observe(B.Get(), Current);
+			EnqueueRenderCommand("EndCollectionEdit", [&](FRHICommandListImmediate&) { SharedFrame.reset(); });
+			FlushRenderingCommands();
 			EXPECT_NE(Current, Second);
+			FByteBuffer Next;
+			Observe(B.Get(), Next);
+			EXPECT_EQ(Current, Next);
 			EXPECT_EQ(Edited.Collection.Buffer, InitialB.Collection.Buffer);
 			EXPECT_EQ(Edited.Slot, InitialB.Slot);
 			EXPECT_EQ(Edited.Revision, InitialB.Revision);
