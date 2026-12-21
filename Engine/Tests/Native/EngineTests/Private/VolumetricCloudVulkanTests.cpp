@@ -488,9 +488,13 @@ namespace Durin
 					FPSOPrecacheDataArray Initializers;
 					Clouds.PrepareRoute_RenderThread(Commands, Input, true, false, &Initializers);
 					Clouds.PrepareRoute_RenderThread(Commands, Input, false, true, &Initializers);
+					const FVolumetricCloudShadowRenderer::FRenderInput Shadow{
+						.bRequested = true, .View = &View, .Width = FVolumetricCloudShadowRenderer::MapResolution,
+						.Height = FVolumetricCloudShadowRenderer::MapResolution};
+					CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, true, false, &Initializers);
+					CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, false, true, &Initializers);
 					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
 						Clouds.CollectCompositePSOInitializers(Initializers);
-					EXPECT_EQ(Initializers.size(), 3u);
 					for (const auto& Initializer : Initializers)
 					{
 						std::shared_ptr<FPipelineState> Pipeline;
@@ -508,18 +512,17 @@ namespace Durin
 				return Pipelines;
 			};
 			const auto Original = PreparePipelines();
-			ASSERT_EQ(Original.size(), 3u); // Spatial fragment, spatial compute, and composite.
+			ASSERT_EQ(Original.size(), 5u); // Spatial and shadow routes, then composite.
 			EXPECT_EQ(PreparePipelines(), Original);
 
-			const auto ShaderPath = Source / "VolumetricCloud.slang";
+			const auto ShaderPath = Source / "VolumetricCloudDensity.inl";
 			std::ifstream Input(ShaderPath, std::ios::binary);
 			ASSERT_TRUE(Input);
 			std::string Code{std::istreambuf_iterator<char>(Input), {}};
 			Input.close();
-			const std::string OriginalColor = "return float4(radiance, transmittance);";
-			const auto Color = Code.find(OriginalColor);
-			ASSERT_NE(Color, std::string::npos);
-			Code.replace(Color, OriginalColor.size(), "return float4(0.5 * radiance, transmittance);");
+			const auto Profile = Code.find("0.15");
+			ASSERT_NE(Profile, std::string::npos);
+			Code.replace(Profile, 4, "0.25");
 			auto Reload = [&](const std::string& Text) {
 				std::ofstream Output(ShaderPath, std::ios::binary | std::ios::trunc);
 				Output << Text;
@@ -531,15 +534,16 @@ namespace Durin
 			Reload(Code);
 			const auto Updated = PreparePipelines();
 			ASSERT_EQ(Updated.size(), Original.size());
-			EXPECT_NE(Updated[0], Original[0]);
-			EXPECT_NE(Updated[1], Original[1]);
-			EXPECT_EQ(Updated[2], Original[2]);
+			for (size_t Index = 0; Index < 4; ++Index)
+				EXPECT_NE(Updated[Index], Original[Index]) << Index;
+			EXPECT_EQ(Updated.back(), Original.back());
 			Reload(Code + "\n#error intentional cloud reload failure\n");
 			EXPECT_EQ(PreparePipelines(), Updated);
 		};
 		CheckReload();
 		EnqueueRenderCommand("ReleaseCloudPSOs", [&](FRHICommandListImmediate&) {
 			Clouds.ReleaseResources_RenderThread();
+			CloudShadows.ReleaseResources_RenderThread();
 			FullscreenGeometry.ReleaseResources_RenderThread();
 			GetGlobalShaderMap().Shutdown_RenderThread();
 		});

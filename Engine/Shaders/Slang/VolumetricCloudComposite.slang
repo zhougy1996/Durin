@@ -8,8 +8,7 @@ static const int CloudDebugTransmittance = 2;
 static const int CloudDebugTemporalStatus = 3;
 static const int CloudDebugShadowVisibility = 4;
 
-struct VSInput { float2 pos : POSITION; float2 uv : TEXCOORD; };
-struct VSOutput { float4 pos : SV_Position; float2 uv : TEXCOORD; };
+#include "VolumetricCloudVertex.inl"
 
 Texture2D<float4> SceneColorTexture;
 Texture2D<float4> CloudTexture;
@@ -23,15 +22,6 @@ struct VolumetricCloudCompositeUniform
 	float4 Debug; // mode.x, temporal status.y (-1 unavailable), shadow available.z
 };
 ConstantBuffer<VolumetricCloudCompositeUniform> Params;
-
-[shader("vertex")]
-VSOutput VertexMain(VSInput input)
-{
-    VSOutput output;
-    output.pos = float4(input.pos, 0.0, 1.0);
-    output.uv = input.uv;
-    return output;
-}
 
 // Ping-pong composition preserves scene alpha and applies the frozen
 // radiance/transmittance algebra in linear space.

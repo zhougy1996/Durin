@@ -1,7 +1,8 @@
 module VolumetricCloudTemporal;
 
-struct VSInput { float2 pos : POSITION; float2 uv : TEXCOORD; };
-struct VSOutput { float4 pos : SV_Position; float2 uv : TEXCOORD; };
+import VolumetricCloudRay;
+
+#include "VolumetricCloudVertex.inl"
 
 struct VolumetricCloudTemporalUniform
 {
@@ -18,36 +19,6 @@ Texture2D<float4> PreviousCloud;
 SamplerState HistorySampler;
 ConstantBuffer<VolumetricCloudTemporalUniform> Params;
 
-[shader("vertex")]
-VSOutput VertexMain(VSInput input)
-{
-	VSOutput output;
-	output.pos = float4(input.pos, 0.0, 1.0);
-	output.uv = input.uv;
-	return output;
-}
-
-float3 ReconstructWorld(float2 localUV, float deviceDepth)
-{
-	float4 worldH = mul(Params.InverseViewProjection,
-		float4(localUV * 2.0 - 1.0, deviceDepth, 1.0));
-	return worldH.xyz / worldH.w;
-}
-
-bool IntersectLayer(float3 origin, float3 direction,
-	out float nearDistance, out float farDistance)
-{
-	nearDistance = 0.0;
-	farDistance = Params.Layer.z;
-	if (abs(direction.z) <= 1.0e-7)
-		return origin.z >= Params.Layer.x && origin.z <= Params.Layer.y;
-	float first = (Params.Layer.x - origin.z) / direction.z;
-	float second = (Params.Layer.y - origin.z) / direction.z;
-	nearDistance = max(0.0, min(first, second));
-	farDistance = min(Params.Layer.z, max(first, second));
-	return farDistance > nearDistance;
-}
-
 [shader("fragment")]
 float4 FragmentMain(VSOutput input) : SV_Target0
 {
@@ -58,15 +29,10 @@ float4 FragmentMain(VSOutput input) : SV_Target0
 
 	float2 localUV = (float2(pixel) + 0.5 - Params.Viewport.xy)
 		/ Params.Viewport.zw;
-	float nearDeviceDepth = 1.0;
-	float farDeviceDepth = 1.0 - nearDeviceDepth;
-	float3 nearWorld = ReconstructWorld(localUV, nearDeviceDepth);
-	float3 farWorld = ReconstructWorld(localUV, farDeviceDepth);
-	float3 direction = normalize(farWorld - nearWorld);
-	float nearDistance;
-	float farDistance;
-	if (!IntersectLayer(Params.CameraPosition.xyz, direction,
-		nearDistance, farDistance))
+	float3 direction;
+	float nearDistance, farDistance;
+	if (!IntersectCloudLayer(Params.InverseViewProjection, localUV, Params.CameraPosition.z,
+		Params.Layer.xyz, direction, nearDistance, farDistance))
 		return current;
 	float3 representative = Params.CameraPosition.xyz + direction
 		* (nearDistance + farDistance) * 0.5;

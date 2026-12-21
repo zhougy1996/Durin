@@ -1,7 +1,8 @@
 module VolumetricCloud;
 
-struct VSInput { float2 pos : POSITION; float2 uv : TEXCOORD; };
-struct VSOutput { float4 pos : SV_Position; float2 uv : TEXCOORD; };
+import VolumetricCloudRay;
+
+#include "VolumetricCloudVertex.inl"
 
 struct VolumetricCloudUniform
 {
@@ -33,77 +34,18 @@ ConstantBuffer<VolumetricCloudUniform> Params;
 [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> CloudOutput;
 
-[shader("vertex")]
-VSOutput VertexMain(VSInput input)
-{
-    VSOutput output;
-    output.pos = float4(input.pos, 0.0, 1.0);
-    output.uv = input.uv;
-    return output;
-}
-
-float3 ReconstructWorld(float2 localUV, float deviceDepth)
-{
-    float4 worldH = mul(Params.InverseViewProjection,
-        float4(localUV * 2.0 - 1.0, deviceDepth, 1.0));
-    return worldH.xyz / worldH.w;
-}
-
-bool IntersectLayer(float3 origin, float3 direction,
-    out float nearDistance, out float farDistance)
-{
-    nearDistance = 0.0;
-    farDistance = Params.Layer.z;
-    if (abs(direction.z) <= 1.0e-7)
-        return origin.z >= Params.Layer.x && origin.z <= Params.Layer.y;
-    float first = (Params.Layer.x - origin.z) / direction.z;
-    float second = (Params.Layer.y - origin.z) / direction.z;
-    nearDistance = max(0.0, min(first, second));
-    farDistance = min(Params.Layer.z, max(first, second));
-    return farDistance > nearDistance;
-}
-
-float SampleBase(float3 position)
-{
-    return saturate(BaseDensity.SampleLevel(DensitySampler,
-        frac(position * Params.BaseFrequency.xyz + Params.BasePhase.xyz), 0.0));
-}
-
-float SampleDensity(float3 position)
-{
-    float layerHeight = max(Params.Layer.y - Params.Layer.x, 1.0e-4);
-    float height = saturate((position.z - Params.Layer.x) / layerHeight);
-    float heightProfile = saturate(min(height / 0.15,
-        (1.0 - height) / 0.20));
-    float base = SampleBase(position);
-    float detail = saturate(DetailDensity.SampleLevel(DensitySampler,
-        frac(position * Params.DetailFrequency.xyz
-            + Params.DetailPhase.xyz), 0.0));
-    float weather = saturate(WeatherTexture.SampleLevel(DensitySampler,
-        frac(position.xy * Params.Weather.xy + Params.Weather.zw), 0.0));
-    float coverage = saturate(Params.Density.x * weather);
-    float shape = coverage > 0.0
-        ? saturate((base - (1.0 - coverage)) / max(coverage, 1.0e-4))
-        : 0.0;
-    return saturate(shape - detail * Params.Density.y) * heightProfile;
-}
+#include "VolumetricCloudDensity.inl"
 
 float4 IntegrateCloud(int2 pixel)
 {
-    int2 viewportOrigin = int2(Params.Viewport.zw);
-    int2 viewportSize = max(int2(round(rcp(Params.Viewport.xy))), int2(1));
     float2 localUV = (float2(pixel) + 0.5 + Params.Jitter.xy
         - Params.Viewport.zw)
         * Params.Viewport.xy;
-    float nearDeviceDepth = 1.0;
-    float farDeviceDepth = 1.0 - nearDeviceDepth;
-    float3 nearWorld = ReconstructWorld(localUV, nearDeviceDepth);
-    float3 farWorld = ReconstructWorld(localUV, farDeviceDepth);
     float3 origin = Params.CameraPosition.xyz;
-    float3 direction = normalize(farWorld - nearWorld);
-    float nearDistance;
-    float farDistance;
-    if (!IntersectLayer(origin, direction, nearDistance, farDistance))
+    float3 direction;
+    float nearDistance, farDistance;
+    if (!IntersectCloudLayer(Params.InverseViewProjection, localUV, origin.z,
+        Params.Layer.xyz, direction, nearDistance, farDistance))
         return float4(0.0, 0.0, 0.0, 1.0);
 
     int2 outputPixel = int2(clamp(
@@ -113,7 +55,7 @@ float4 IntegrateCloud(int2 pixel)
     bool sceneValid = deviceDepth > 0.001;
     if (sceneValid)
     {
-        float3 opaqueWorld = ReconstructWorld(localUV, deviceDepth);
+        float3 opaqueWorld = ReconstructCloudWorld(Params.InverseViewProjection, localUV, deviceDepth);
         farDistance = min(farDistance, length(opaqueWorld - origin));
     }
     if (farDistance <= nearDistance)

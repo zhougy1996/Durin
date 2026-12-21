@@ -1,7 +1,6 @@
 module VolumetricCloudShadow;
 
-struct VSInput { float2 pos : POSITION; float2 uv : TEXCOORD; };
-struct VSOutput { float4 pos : SV_Position; float2 uv : TEXCOORD; };
+#include "VolumetricCloudVertex.inl"
 
 struct CloudShadowUniform
 {
@@ -26,32 +25,7 @@ ConstantBuffer<CloudShadowUniform> Params;
 [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> CloudVisibilityOutput;
 
-[shader("vertex")]
-VSOutput VertexMain(VSInput input)
-{
-    VSOutput output;
-    output.pos = float4(input.pos, 0.0, 1.0);
-    output.uv = input.uv;
-    return output;
-}
-
-float SampleDensity(float3 position)
-{
-    float layerHeight = max(Params.Layer.y - Params.Layer.x, 1.0e-4);
-    float height = saturate((position.z - Params.Layer.x) / layerHeight);
-    float heightProfile = saturate(min(height / 0.15, (1.0 - height) / 0.20));
-    float base = saturate(BaseDensity.SampleLevel(DensitySampler,
-        frac(position * Params.BaseFrequency.xyz + Params.BasePhase.xyz), 0.0));
-    float detail = saturate(DetailDensity.SampleLevel(DensitySampler,
-        frac(position * Params.DetailFrequency.xyz
-            + Params.DetailPhase.xyz), 0.0));
-    float weather = saturate(WeatherTexture.SampleLevel(DensitySampler,
-        frac(position.xy * Params.Weather.xy + Params.Weather.zw), 0.0));
-    float coverage = saturate(Params.Density.x * weather);
-    float shape = coverage > 0.0
-        ? saturate((base - (1.0 - coverage)) / max(coverage, 1.0e-4)) : 0.0;
-    return saturate(shape - detail * Params.Density.y) * heightProfile;
-}
+#include "VolumetricCloudDensity.inl"
 
 float4 TraceCloudShadow(int2 pixel)
 {

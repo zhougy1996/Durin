@@ -69,9 +69,12 @@ The per-reconstruction context carries only the previous view-projection matrix,
 current output size, sequence, and validity diagnostics. No generic renderer
 cache or Engine object owns these resources.
 
-Temporal reconstruction intersects the current ray with the cloud slab,
-projects its representative midpoint through the previous view-projection
-matrix, samples the last committed history, clamps that value to the current
+Spatial and temporal passes share [camera ray reconstruction and layer
+intersection](../../../../Engine/Shaders/Slang/VolumetricCloudRay.slang).
+The spatial pass applies jitter and clips the interval to opaque depth.
+Temporal reconstruction uses the unjittered ray and projects the midpoint
+of the layer interval through the previous view-projection
+matrix. It samples the last committed history, clamps that value to the current
 center-plus-four-axis neighborhood, and blends with the tier's bounded weight. Missing or
 rejected history produces a spatial-only candidate.
 

@@ -23,6 +23,12 @@ now checks the rendered transmission for cameras below, inside and above
 the layer. See [qualification](../Runtime/Rendering/Features/VolumetricCloudLightingAndShadows.md#qualification)
 for timing and memory coverage.
 
+The cloud passes now share [density sampling](../../Engine/Shaders/Slang/VolumetricCloudDensity.inl),
+[camera ray reconstruction and clipping](../../Engine/Shaders/Slang/VolumetricCloudRay.slang)
+and the [fullscreen vertex stage](../../Engine/Shaders/Slang/VolumetricCloudVertex.inl).
+Shadow rays keep their signed light-space interval. Spatial and temporal
+passes still choose their own sample positions and history policy.
+
 The asset tool removed `stage-info` in `c457aa9b8`. The two import dialogs
 share material editing and submission through `SceneImportDialogState`
 in `46001df83`. The [ISM migration](../Plans/Archive/2026-12/InstanceDataPipeline.md)
@@ -77,30 +83,6 @@ of investigating a change, independent of its implementation cost. P1 covers
 repeated work on a traced path or observed disagreement. P2 covers repeated
 maintenance of a shared rule. P3 covers small cleanup or uncertain payoff.
 The alternatives and verification examples below remain proposals.
-
-### P2 — Cloud passes encode the same intersection rules
-
-[Spatial](../../Engine/Shaders/Slang/VolumetricCloud.slang) lines 45–63 and
-[temporal](../../Engine/Shaders/Slang/VolumetricCloudTemporal.slang) lines
-30–48 repeat world reconstruction and layer intersection. Both use the
-same near-horizontal threshold, inclusive height bounds and distance clamp.
-The first pass samples the volume and the second uses the interval for
-[temporal reconstruction](../Runtime/Rendering/Features/VolumetricCloudTemporalReconstruction.md).
-Changing only one could produce different eligibility near the horizon.
-No visual mismatch was established.
-
-**Candidate.** Consider sharing just the math with explicit matrix and layer
-inputs. Compare rays on both layer boundaries, either side of the threshold,
-and beyond the distance limit across shader variants. Keep each pass's
-resource bindings and history policy separate.
-
-### P2 — Cloud body and shadow duplicate the density model
-
-[Spatial](../../Engine/Shaders/Slang/VolumetricCloud.slang) and
-[shadow](../../Engine/Shaders/Slang/VolumetricCloudShadow.slang) separately
-compute height falloff, coverage and detail erosion. Share the density
-calculation while keeping the camera and orthographic ray intervals separate.
-Check visible density and receiver occlusion with the same weather inputs.
 
 ### P2 — Material rendering tests duplicate scene setup
 

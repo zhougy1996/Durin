@@ -23,9 +23,9 @@ relative to isotropic with `g = 0.35`:
 
 For each view-ray step, direct radiance is
 `Tview * (1-Tstep) * P * Tlight * LightRadiance`; ambient radiance is
-`Tview * (1-Tstep) * Ambient * AmbientRadiance`. The nested light ray samples
-the same base, detail, weather, height, coverage, and erosion density field as
-the primary ray. RGB remains premultiplied scene-linear radiance, alpha remains
+`Tview * (1-Tstep) * Ambient * AmbientRadiance`. The view ray, nested light ray and cloud shadow map use
+[one density function](../../../../Engine/Shaders/Slang/VolumetricCloudDensity.inl)
+for height falloff, base and detail textures, weather, coverage and erosion. RGB remains premultiplied scene-linear radiance, alpha remains
 transmittance, and composition remains
 `Cloud.rgb + Cloud.a * Scene.rgb`.
 
