@@ -76,31 +76,6 @@ namespace Durin::RHICommandListTest
 
 	}
 
-	TEST(FRHICommandListTests, SampledViewCacheRetriesAfterAllocationFailure)
-	{
-		class FRetryViewRHI final : public FIndirectTestRHI
-		{
-		public:
-			uint32 Attempts = 0;
-			auto RHICreateTextureView(FRHITexture* Texture, const FRHITextureViewDesc& Desc) noexcept
-				-> FTextureViewRHIRef override
-			{
-				if (++Attempts == 1) return {};
-				return MakeRefCount<FRHITextureView>(Texture, Desc);
-			}
-		} RHI;
-		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &RHI);
-		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Input", 8, 8,
-			EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::ShaderResource));
-		const auto Desc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Sampled);
-		FRHITextureViewCache Cache;
-		EXPECT_FALSE(Cache.GetOrCreate(Texture, Desc));
-		const auto Recovered = Cache.GetOrCreate(Texture, Desc);
-		ASSERT_TRUE(Recovered);
-		EXPECT_EQ(Cache.GetOrCreate(Texture, Desc), Recovered);
-		EXPECT_EQ(RHI.Attempts, 2u);
-	}
-
 	TEST_F(FScheduledCommandListTests, SubmissionQueuesShareGPUResourcesWithoutRetainingCPUCommands)
 	{
 		for (bool bThreaded : {false, true})

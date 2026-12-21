@@ -35,12 +35,9 @@ namespace Durin
 	};
 
 	class FMaterialShaderMap;
-	class FPostProcessMaterialFallbackShader;
 	struct FPreparedPostProcessMaterial
 	{
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-		TShaderMapRef<FPostProcessMaterialFallbackShader> FallbackShader;
-		FGraphicsPipelineStateInitializer FallbackPipeline;
 		FShaderRHIRef Fragment;
 		FShaderRHIRef Vertex;
 		FVertexDeclarationRHIRef PipelineVertexDeclaration;

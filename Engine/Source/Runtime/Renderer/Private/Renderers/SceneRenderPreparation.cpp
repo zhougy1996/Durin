@@ -464,7 +464,6 @@ namespace Durin
 		FPerViewPipelineState Plan;
 		const bool bProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
 		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, bProductionDeferred);
-		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
 		Plan.bNeedsGBuffer = bProductionDeferred || View.Logical.Requirements.bIsolatedDeferred;
 		Plan.ContactShadowRequest = AnalyzeContactShadowRequest(View,
 			PreparedView.DirectionalShadows.empty() ? nullptr : &PreparedView.DirectionalShadows.front(), bProductionDeferred);

@@ -39,7 +39,6 @@ namespace Durin
 		FSceneRenderTelemetry& Telemetry;
 		FRDGTextureRef Output = nullptr;
 		FSceneTextureExtent Extent;
-		bool bGBufferDebug;
 		std::span<const FSceneViewExtensionRef> Extensions;
 		FPreparedPostProcess&& Draw;
 	};

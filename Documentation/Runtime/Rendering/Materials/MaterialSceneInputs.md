@@ -85,13 +85,10 @@ target. The raster pass clears the target to the view background and draws into
 the constrained rectangle. Display mapping owns the HDR-to-output conversion.
 The material slot takes a single-sample 2D input and has no override destination.
 
-During recording, the material binds the graph-prepared Input0 and optional
-depth SRVs through `GetRHI()`.
-Metal can return a null sampled view. At this point Bloom and display already
-reference the material target. The reserved copy pipeline loads Input0 across
-the unconstrained view rectangle, including alpha and letterbox pixels. It loads mip zero from the
-declared Input0 backing, so the copy can run when the Input0 SRV is unavailable.
-RDG backing acquisition and fatal RHI failures follow their usual failure contract.
+During recording, the material binds the declared Input0 and optional depth
+SRVs through `GetRHI()`. Native view creation follows the
+[required-success RHI contract](../RHI/RHICommandExecution.md#required-success-resource-creation).
+The output selected during graph construction remains fixed.
 
 Set 0 reserves binding 40 for scene uniforms, 41 for Input0, 42 for depth,
 and 43/44 for Point/Linear. MaterialView and set-1 material/collection bindings
@@ -118,7 +115,7 @@ AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect
 An admitted slot adds one full-resolution target (8 bytes/pixel).
 The pass selects the material fragment shader through `FMaterialShaderMap::TryGetShaders`
 with no vertex factory. It pairs that shader with the global full-screen vertex
-shader and uses the RHI pipeline cache for both the effect and its copy fallback.
+shader and uses the RHI pipeline cache.
 Pending compilation uses an intact accepted generation when available.
 A missing or terminally failed accepted program bypasses the effect with a
 diagnostic. Compiler diagnostics remain attached to the material.

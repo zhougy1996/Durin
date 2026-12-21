@@ -167,11 +167,17 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			auto MissingProvider = Parameters->Scene;
 			MissingProvider.PostProcessInput0 = {};
 			EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
+			if (Depth)
+			{
+				MissingProvider = Parameters->Scene;
+				MissingProvider.SceneDepth = {};
+				EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
+			}
 			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				std::vector<FRHIShaderParameterResource> Bindings;
-				ASSERT_TRUE(ResolveMaterialSceneTextureViews(*SceneBindings, P.Scene, Bindings));
+				ResolveMaterialSceneTextureViews(*SceneBindings, P.Scene, Bindings);
 				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
 				if (ViewBinding != Accepted.end())
 					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->RuntimeType,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});

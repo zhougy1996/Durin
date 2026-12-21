@@ -42,7 +42,6 @@ namespace Durin
 		if (Map.ContainsParameterAllocation("MaterialSceneTextures"))
 		{
 			Result.Uniform = Commands.CreateUniformBufferRange(&Scene.Uniform, sizeof(Scene.Uniform));
-			if (!Result.Uniform.Buffer) return std::unexpected("Scene uniform allocation failed");
 			Values.MaterialSceneTextures = Result.Uniform;
 		}
 		for (uint32 I = 0; I < 2; ++I)
@@ -52,7 +51,6 @@ namespace Durin
 			auto Desc = FRHISamplerDesc::PointClamp();
 			if (I == 1) Desc.MinFilter = Desc.MagFilter = ESamplerFilter::Linear;
 			Result.Samplers[I] = GDynamicRHI->RHICreateSampler(Desc);
-			if (!Result.Samplers[I]) return std::unexpected("Scene sampler allocation failed");
 		}
 		Values.MaterialScenePointSampler = Result.Samplers[0];
 		Values.MaterialSceneLinearSampler = Result.Samplers[1];
@@ -71,7 +69,7 @@ namespace Durin
 
 	auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
 		const FMaterialSceneTexturePassParameters& Scene,
-		std::vector<FRHIShaderParameterResource>& Parameters) -> bool
+		std::vector<FRHIShaderParameterResource>& Parameters) -> void
 	{
 		const size_t Start = Parameters.size();
 		Parameters.insert(Parameters.end(), Bindings.Parameters.begin(), Bindings.Parameters.end());
@@ -79,11 +77,10 @@ namespace Durin
 		{
 			if (!Bindings.TextureIndices[I]) continue;
 			const auto* Field = I == 0 ? Scene.PostProcessInput0 : Scene.SceneDepth;
-			auto* Resource = Field ? Field->GetRHI() : nullptr;
-			if (!Resource) return false;
+			auto* Resource = Field->GetRHI();
+			require(Resource);
 			Parameters[Start + *Bindings.TextureIndices[I]].Resource = Resource;
 		}
-		return true;
 	}
 
 	auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph, const FMaterialShaderEntryRequest& Entry,

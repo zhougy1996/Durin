@@ -2,7 +2,6 @@
 #include "RenderResourcePreparation.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
-#include "Renderers/GBufferDebugRendering.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/InstanceCulling.h"
 #include "GPUScene.h"
@@ -446,7 +445,7 @@ namespace Durin
 	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
 	{
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
-		auto& FeaturePlan = ViewInfo.PipelineState;
+		const auto& FeaturePlan = ViewInfo.PipelineState;
 		auto& ResolvedSceneResources = ViewInfo.Resolved.Scene;
 		auto& StaticMeshRenderer = SharedResources.StaticMeshRenderer;
 		auto& EditorAssistanceRenderer = SharedResources.EditorAssistanceRenderer;
@@ -493,11 +492,6 @@ namespace Durin
 			}
 			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,
 				SharedResources.FullscreenGeometry, FeaturePlan.AmbientOcclusionRequest);
-			if (FeaturePlan.bGBufferDebug
-				&& !PrepareGBufferDebug_RenderThread(CommandList, SharedResources.FullscreenGeometry))
-			{
-				FeaturePlan.bGBufferDebug = false;
-			}
 		}
 		return ERenderViewResult::Success;
 	}

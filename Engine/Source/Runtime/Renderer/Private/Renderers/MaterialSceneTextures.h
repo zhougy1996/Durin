@@ -62,5 +62,5 @@ namespace Durin
 		-> std::expected<FMaterialSceneTextureBindings, std::string>;
 	RENDERER_API auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
 		const FMaterialSceneTexturePassParameters& Scene,
-		std::vector<FRHIShaderParameterResource>& Parameters) -> bool;
+		std::vector<FRHIShaderParameterResource>& Parameters) -> void;
 }

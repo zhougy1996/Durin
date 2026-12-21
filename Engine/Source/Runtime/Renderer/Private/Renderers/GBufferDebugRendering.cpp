@@ -133,12 +133,6 @@ namespace Durin
 		return Candidate;
 	}
 
-	auto PrepareGBufferDebug_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry) -> bool
-	{
-		return BuildGBufferDebugDraw(Commands, FullscreenGeometry).has_value();
-	}
-
 	auto AddVisualizeGBufferPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		FFullscreenGeometryResources& FullscreenGeometry, std::string_view Name,
 		const FGBufferDebugPassInputs& Inputs) -> FRDGTextureRef

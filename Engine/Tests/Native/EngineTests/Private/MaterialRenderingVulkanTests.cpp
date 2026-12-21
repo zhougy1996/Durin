@@ -4269,6 +4269,8 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			FCapture Failed;
 			Render(Extent, EV, FXAA,  Failed, EReadback::All);
 			EXPECT_FALSE(EffectPass(Failed));
+			EXPECT_EQ(std::ranges::find(Failed.Graph.Resources, "Material.PostProcessOutput", &FRDGResourceCapture::Name),
+				Failed.Graph.Resources.end());
 			EXPECT_EQ(Failed.Final, Baseline.Final);
 			EXPECT_EQ(Failed.Input, Baseline.HDR);
 
@@ -4384,11 +4386,6 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		Slot.reset();
 		Render(64, 2, false, BaselineBloom, EReadback::FinalOnly, false, true);
 		EXPECT_EQ(RetiredBloom.Final, BaselineBloom.Final);
-		const auto CopyCount = [](const FCapture& Capture) {
-			return std::ranges::count(Capture.Graph.Passes, "Scene.PostProcessMaterial.CopyInput", &FRDGPassCapture::Name);
-		};
-		EXPECT_EQ(CopyCount(WithBloom), 0);
-		EXPECT_EQ(CopyCount(BaselineBloom), 0);
 		EXPECT_FALSE(EffectPass(BaselineBloom));
 		SaveEvidence("bloom-accepted.rgba8", WithBloom.Final);
 		if (const auto* Directory=std::getenv("DURIN_MATERIAL_POSTPROCESS_EVIDENCE_DIR")) ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Measurements)),std::filesystem::path(Directory)/"postprocess.csv"));

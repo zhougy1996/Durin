@@ -55,17 +55,6 @@ namespace Durin
 			"CopyFragmentMain");
 	};
 
-	class FPostProcessMaterialFallbackShader final : public FGlobalShader
-	{
-	public:
-		BEGIN_SHADER_PARAMETERS(FPostProcessMaterialFallbackShader)
-			SHADER_PARAMETER_TEXTURE(SceneColor);
-		END_SHADER_PARAMETERS();
-		DURIN_DECLARE_GLOBAL_SHADER(FPostProcessMaterialFallbackShader, FGlobalShader, "/Engine/PostProcess",
-			EShaderFrequency::Fragment, "MaterialFallbackMain");
-	};
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FPostProcessMaterialFallbackShader);
-
 	class FFXAAFragmentShader : public FGlobalShader
 	{
 	public:
@@ -131,8 +120,6 @@ namespace Durin
 		const FGlobalShaderSetRegistration GSceneRectClearShaderSet(
 			"Renderer", "Scene.ClearRect", EShaderRequestEligibility::GameAndEditor,
 			{&FPostProcessVertexShader::StaticType(), &FSceneRectClearShader::StaticType()});
-		const FGlobalShaderSetRegistration GPostProcessMaterialFallbackShaderSet("Renderer", "PostProcess.MaterialFallback",
-			EShaderRequestEligibility::GameAndEditor, {&FPostProcessMaterialFallbackShader::StaticType()});
 		const FGlobalShaderSetRegistration GPostProcessCopyShaderSet(
 			"Renderer", "PostProcess.Copy",
 			EShaderRequestEligibility::GameAndEditor,
@@ -307,14 +294,6 @@ namespace Durin::PostProcess
 			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		MaterialDraw->PipelineInitializer = CreateScreenPassPipeline(MaterialDraw->Vertex, MaterialDraw->Fragment,
 			Draw.VertexDeclaration, **PipelineLayout, Targets);
-		MaterialDraw->FallbackShader = GetGlobalShaderMap().GetShader<FPostProcessMaterialFallbackShader>();
-		auto* FallbackFragment = MaterialDraw->FallbackShader.GetRHIShader(false);
-		if (!FallbackFragment) return {};
-		MaterialDraw->FallbackPipeline = MaterialDraw->PipelineInitializer;
-		MaterialDraw->FallbackPipeline.BoundShaders.FragmentShader = FallbackFragment;
-		const auto FallbackLayout = MaterialDraw->FallbackShader.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
-		if (!FallbackLayout) return {};
-		MaterialDraw->FallbackPipeline.PipelineLayout = **FallbackLayout;
 		const auto& Cache = Proxy->GetUniformExpressionCache();
 		if (!Cache.IsUpToDate(Program.get())) return {};
 		const auto Uniform = Cache.GetRetainedUniformRange();
@@ -345,7 +324,6 @@ namespace Durin::PostProcess
 		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		if (!Resources.SceneColorSampler)
 			Resources.SceneColorSampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
-		if (!Resources.SceneColorSampler) return false;
 
 		const auto& Map = GetGlobalShaderMap();
 		FPreparedPostProcess Draw;
@@ -502,21 +480,8 @@ namespace Durin::PostProcess
 		const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View, const FMaterialSceneTextureBindings& SceneBindings,
 		const FMaterialSceneTexturePassParameters& SceneInputs) -> void
 	{
-		const auto& Input0 = SceneInputs.PostProcessInput0;
-		check(Input0);
-		const auto DrawFallback = [&] {
-			FPostProcessMaterialFallbackShader::FParameters Parameters;
-			// The copy loads mip zero directly, including when a sampled view could not be created.
-			Parameters.SceneColor = Input0->GetParentRHI();
-			const auto Extent = Input0->Texture->Desc.Extent;
-			const auto Rect = View.UnconstrainedViewRect.Width ? View.UnconstrainedViewRect
-				: FSceneViewRect{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)};
-			RendererPrivate::DrawScreenPass(Commands, FullscreenGeometry, Rect, MaterialDraw.FallbackPipeline,
-				[&] { SetShaderParameters(Commands, MaterialDraw.FallbackShader, Parameters); });
-		};
 		auto Bindings = MaterialDraw.Bindings;
-		if (!ResolveMaterialSceneTextureViews(SceneBindings, SceneInputs, Bindings))
-			return DrawFallback();
+		ResolveMaterialSceneTextureViews(SceneBindings, SceneInputs, Bindings);
 		RendererPrivate::DrawScreenPass(Commands, FullscreenGeometry, View.ViewRect, MaterialDraw.PipelineInitializer,
 			[&] { Commands.SetShaderParameters(MaterialDraw.Fragment, Bindings); });
 	}

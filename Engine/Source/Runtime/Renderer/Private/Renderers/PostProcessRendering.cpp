@@ -83,7 +83,7 @@ namespace Durin
 		const auto& Attachment = Draw.PipelineInitializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 		Parameters->RenderTargets[0] = {Inputs.Output, ColorRange, Attachment.LoadAction, Attachment.StoreAction};
 		const bool bBaseDebugRequested = Inputs.GBuffer.Textures && UsesBasePassDebugColor(DebugMode);
-		const bool bLateDebugRequested = Inputs.bGBufferDebug && !bBaseDebugRequested;
+		const bool bLateDebugRequested = DebugMode != EGBufferDebugMode::Disabled && !bBaseDebugRequested;
 		auto Debug = Inputs.GBuffer.BasePassDebug;
 		if (bLateDebugRequested)
 		{

@@ -227,7 +227,7 @@ namespace Durin
 		}
 		FTextureViewRHIRef View = GDynamicRHI ? GDynamicRHI->RHICreateTextureView(Resource, Desc)
 			: FTextureViewRHIRef(new FRHITextureView(Resource, Desc));
-		if (View) Views.push_back(View);
+		Views.push_back(View);
 		return View;
 	}
 

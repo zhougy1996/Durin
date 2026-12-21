@@ -345,7 +345,6 @@ namespace Durin
 			.Telemetry = View.Observation.Telemetry,
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
-			.bGBufferDebug = View.PipelineState.bGBufferDebug,
 			.Extensions = Family.GetViewExtensions(),
 			.Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,

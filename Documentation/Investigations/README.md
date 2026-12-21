@@ -3,7 +3,7 @@
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —
   serialized GPU targets still dominate
   the projected cost of recent RHI verification sets.
-- [Rendering fallback contracts](RenderingFallbackContracts.md) — candidate changes in post-process materials, clouds, water reflections, and diagnostic output selection.
+- [Rendering fallback contracts](RenderingFallbackContracts.md) — diagnostic display priority and per-view cloud resource readiness.
 
 - [Native Vulkan presentation pacing on Windows](NativeVulkanPresentationPacing.md) —
   readiness, completion and UE-style synchronization probes retain native desktop

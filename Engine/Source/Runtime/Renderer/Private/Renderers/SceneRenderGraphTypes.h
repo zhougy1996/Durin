@@ -53,7 +53,6 @@ namespace Durin
 		bool bNeedsGBuffer = false;
 		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusionRequest;
 		std::optional<FContactShadowRequest> ContactShadowRequest;
-		bool bGBufferDebug = false;
 	};
 
 	struct FResolvedSceneResources

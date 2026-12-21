@@ -24,8 +24,9 @@ A rejected draw leaves display mapping on its ordinary input and creates no
 isolated target.
 `GBufferDebugMode` visualizes attachments produced by the current view. Emissive
 and material-input visualization sample the base-pass color before later lighting.
-Other modes can publish a late debug texture. Post processing reads the selected
-RDG texture. A missing channel publishes a solid magenta target. When debug
+Other modes can publish a late debug texture. Each visualization prepares its
+draw once when adding the pass. Post processing reads the selected RDG
+texture. A missing channel publishes a solid magenta target without a draw. When debug
 resources cannot be prepared, the pass publishes no texture and post processing
 retains its eligible input. Enabling visualization leaves mesh pass selection
 and the GBuffer layout unchanged, including for Forward wireframe views.

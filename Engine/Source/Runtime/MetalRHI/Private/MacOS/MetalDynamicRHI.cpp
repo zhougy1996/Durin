@@ -495,10 +495,8 @@ namespace Durin
 					auto View = MakeMetalTextureView(
 						static_cast<FMetalTexture*>(Texture)->GetHandle(), Desc
 					);
-					return View ? TRefCountPtr<FRHITextureView>(
-									  new FMetalTextureView(Texture, Desc, std::move(View))
-								  ) :
-								  nullptr;
+					if (!View) RHITerminateOnFailure("Metal texture view", "native creation failed");
+					return new FMetalTextureView(Texture, Desc, std::move(View));
 				}
 				if (Desc.Usage == ERHITextureViewUsage::ColorAttachment
 					&& (!EnumHasAnyFlags(Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)
