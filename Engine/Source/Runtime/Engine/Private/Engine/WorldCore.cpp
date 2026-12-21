@@ -292,7 +292,6 @@ namespace Durin
 	auto DWorld::RemoveLevelMembership(DLevel* Level) -> void
 	{
 		Level->bIsVisible = false;
-		Timers.ClearAllTimersForObject(Level);
 		if (EditingLevel.Get() == Level) EditingLevel = nullptr;
 		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
 	}

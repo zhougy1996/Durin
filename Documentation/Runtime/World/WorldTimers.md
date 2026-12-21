@@ -114,6 +114,11 @@ longer owned, or being destroyed. Actor and Component bindings therefore become
 available in their BeginPlay callbacks. Generic nested objects inherit the
 eligibility of their containing hierarchy.
 
+Removing a Level from the World does not cancel timers bound directly to it.
+Dispatch drops a timer if the Level is still detached or has been unloaded.
+A timer can fire if the same Level rejoins before dispatch. Paused timers keep
+their captures until cleared, resumed and processed, or reset at World EndPlay.
+
 Actors and Components each clear their own directly bound timers during
 EndPlay. Unregistration alone preserves a timer if the Component registers
 again before dispatch. `ClearAllTimersForObject` clears exact owner bindings,
