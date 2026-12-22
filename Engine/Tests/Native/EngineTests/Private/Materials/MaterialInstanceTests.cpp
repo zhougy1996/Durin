@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "DObject/DObjectArray.h"
 #include "NativeDObjectTestSupport.h"
 #include <gtest/gtest.h>
 #include "Asset/AssetImportData.h"
@@ -464,18 +465,21 @@ TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileRefe
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicLifetimeChild");
 	ASSERT_TRUE(Dynamic);
 	auto* Texture = NewObject<DTexture2D>();
+	const Durin::FObjectKey DynamicKey(Dynamic);
+	const Durin::FObjectKey BaseKey(Base);
+	const Durin::FObjectKey TextureKey(Texture);
 	ASSERT_TRUE(Dynamic->SetTextureParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture));
 	AddToRoot(Dynamic);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_TRUE(GDObjectArray.Contains(Dynamic));
-	EXPECT_TRUE(GDObjectArray.Contains(Base));
-	EXPECT_TRUE(GDObjectArray.Contains(Texture));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(DynamicKey), Dynamic);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(BaseKey), Base);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(TextureKey), Texture);
 	RemoveFromRoot(Dynamic);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
-	EXPECT_FALSE(GDObjectArray.Contains(Dynamic));
-	EXPECT_FALSE(GDObjectArray.Contains(Base));
-	EXPECT_FALSE(GDObjectArray.Contains(Texture));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(DynamicKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(BaseKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(TextureKey), nullptr);
 }
 
 TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAcrossParents)
@@ -868,18 +872,20 @@ TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 {
 	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
+	const Durin::FObjectKey MaterialKey(Material);
+	const Durin::FObjectKey TextureKey(Texture);
 	Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture);
 	Durin::AddToRoot(Material);
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_TRUE(Durin::GDObjectArray.Contains(Material));
-	EXPECT_TRUE(Durin::GDObjectArray.Contains(Texture));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(MaterialKey), Material);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(TextureKey), Texture);
 
 	Durin::RemoveFromRoot(Material);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Material));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Texture));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(MaterialKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(TextureKey), nullptr);
 }
 
 TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachable)
@@ -887,21 +893,24 @@ TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachabl
 	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
+	const Durin::FObjectKey InstanceKey(Instance);
+	const Durin::FObjectKey BaseKey(Base);
+	const Durin::FObjectKey TextureKey(Texture);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture));
 	Durin::AddToRoot(Instance);
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_TRUE(Durin::GDObjectArray.Contains(Instance));
-	EXPECT_TRUE(Durin::GDObjectArray.Contains(Base));
-	EXPECT_TRUE(Durin::GDObjectArray.Contains(Texture));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(InstanceKey), Instance);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(BaseKey), Base);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(TextureKey), Texture);
 
 	Durin::RemoveFromRoot(Instance);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Instance));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Base));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Texture));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(InstanceKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(BaseKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(TextureKey), nullptr);
 }
 
 TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent)

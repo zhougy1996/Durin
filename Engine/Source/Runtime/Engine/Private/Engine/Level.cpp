@@ -213,8 +213,7 @@ namespace Durin
 			// Actors whose own snapshots did not remove them.
 			for (const auto& Entry : *PreUndoActors)
 			{
-				auto* Object = Entry.ResolveObjectPtr();
-				auto* Actor = IsValid(Object) ? Cast<AActor>(Object) : nullptr;
+				auto* Actor = Cast<AActor>(Entry.ResolveObjectPtr());
 				if (Actor && Actor->GetOuter() == this && !ContainsActor(Actor) && !Actor->EditConstructionSuspension)
 					Actors.emplace_back(Actor);
 			}
@@ -264,10 +263,14 @@ namespace Durin
 
 	auto DLevel::DestroyAllActors() -> void
 	{
-		const std::vector<TObjectPtr<AActor>> Snapshot = Actors;
+		// Destruction callbacks can remove other actors before their turn.
+		// Include marked actors while they still occupy a level slot.
+		std::vector<FObjectKey> Snapshot;
+		Snapshot.reserve(Actors.size());
+		for (const auto& Actor : Actors) Snapshot.emplace_back(Actor.Get());
 		for (auto It = Snapshot.rbegin(); It != Snapshot.rend(); ++It)
 		{
-			if (*It) DestroyActor(It->Get());
+			if (auto* Actor = Cast<AActor>(GDObjectArray.Resolve(*It))) DestroyActor(Actor);
 		}
 	}
 

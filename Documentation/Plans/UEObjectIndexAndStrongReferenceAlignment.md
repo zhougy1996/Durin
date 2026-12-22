@@ -9,9 +9,10 @@ Completed:
 
 ## Current Status
 
-Stage 0 is open. The [Stage 5 decisions](UEObjectPointerAndGCReferenceCleanup.md#stage-5-decide-whether-object-indexing-needs-separate-work)
-select the direction. The [current GC contract](../Runtime/ObjectSystem/GarbageCollection.md)
-still applies until each migration lands.
+Stages 0 and 1 are complete. The [object registry](../Runtime/ObjectSystem/GarbageCollection.md#object-registry-and-outer-index)
+now uses `DObject::InternalIndex`. Stage 2 addresses physical retention.
+The [Stage 5 decisions](UEObjectPointerAndGCReferenceCleanup.md#stage-5-decide-whether-object-indexing-needs-separate-work)
+explain the storage changes. Strong ownership semantics remain unchanged.
 
 ## Goal
 
@@ -24,23 +25,70 @@ testable. Follow the [build](../Agents/BuildAndRun.md) and
 
 ### Stage 0: Migrate stale address callers
 
-- [ ] Trace Engine and Sandbox callers of membership, raw validity, root
+- [x] Trace Engine and Sandbox callers of membership, raw validity, root
   operations, key capture and delayed destruction. Require readable storage
   for raw operations. Capture keys before GC, callbacks or queued work.
-- [ ] Replace post-purge address assertions with exact generation checks.
+- [x] Replace post-purge address assertions with exact generation checks.
   Test actor removal, class defaults, materials, undo and stale slot reuse.
   Keep the reverse map until every remaining raw caller has a lifetime proof.
+
+#### Lifetime audit and validation on 2026-12-22
+
+UE 5.8 `UObjectArray.cpp` reads the index from readable storage and
+`LevelActor.cpp` checks the actor before handling repeated destruction.
+Durin keeps `ObjectToSlot` through Stage 0. The remaining direct membership
+queries in Engine and Sandbox have these boundaries.
+
+| Callers | Storage guarantee |
+| --- | --- |
+| Construction, `SetOuterPrivate`, registration and key capture | The caller holds a live allocation. Construction before registration must still yield a null key. Only the constructor test probes membership directly. |
+| Raw validity, root and hierarchy operations | Callers borrow through the current safe point. Engine exit, default material and preview teardown release roots while their owners still hold storage. Package roots are established during creation. |
+| GC marking, sweep and delayed destruction | Traced slots and native collectors supply readable references. Sweep ordering runs without callbacks. The purge queues own pending allocations through finish and deletion. A new scan drains prior work first. |
+| World and Level membership | Actor callbacks can request GC. The host collects after dispatch. Bulk destruction snapshots keys and resolves registered generations, including marked actors. Iterators and timer owners already use weak handles. |
+
+After migration, 12 production calls to `GDObjectArray.Contains` remain and
+one test inspects `this` before publication. Post-purge tests use exact keys.
+Undo tests distinguish retained garbage from restored live objects. The
+actor cases cover removal during callbacks, new spawns and stale candidates
+after collection. Stage 1 must preserve these checks when replacing the map.
+
+Win64 Debug DurinEditor at `b46542f61` plus this change passed all 13 targets
+in `Build/.agent-state/logs/20261222-230138-336079-44932-ctest.log`. Coverage included
+CoreObjectTests, CoreObjectReplacementTests, CorePropertyValueSnapshotTests,
+CoreTransactionContractTests, AssetPackageTests, EditorObjectTests,
+EditorOperationTests, LevelMutationTests, MaterialRuntimeTests,
+MaterialSceneVulkanTests, WorldTests, SandboxGameplayTests and
+EngineGarbageCollectionTests. No shared layout changed.
 
 ### Stage 1: Store the slot index on DObject
 
 Depends on Stage 0.
 
-- [ ] Replace `ObjectToSlot` with an invalid-by-default index. Verify slot
+- [x] Replace `ObjectToSlot` with an invalid-by-default index. Verify slot
   ownership, registration, detachment, bucket swaps and failed construction.
   Preserve index and serial on successful overwrite. Advance serial on release.
-- [ ] Verify reconstruction, GC, replacement, transactions, persistence and
+- [x] Verify reconstruction, GC, replacement, transactions, persistence and
   reload. Build Editor `all` for the base layout change and test affected
   Engine and Sandbox consumers. Update the object registry contract.
+
+#### Index migration and validation on 2026-12-22
+
+Like UE 5.8 `FUObjectArray`, registration checks for an invalid index,
+binds both sides and verifies ownership before detachment. Durin uses
+the existing unsigned key index width with its maximum value reserved.
+The slot serial and weak key representation are unchanged. Engine and
+Sandbox source, tests and Editor generated code have no remaining
+`ObjectToSlot` references.
+
+Win64 Debug DurinEditor at `be27f7a72` plus this change passed `all` and
+the 13 Stage 0 targets together with PackagePersistenceTests,
+AssetPackageReloadTests, PackageLinkerContractTests and PackageWriterContractTests.
+The batch log is `Build/.agent-state/logs/20261222-231040-258073-36052-ctest.log`.
+After strengthening the Outer bucket removal assertion, CoreObjectTests
+passed again in `Build/.agent-state/logs/20261222-231152-680821-40828-ctest.log`.
+Only that target's fixture changed after the batch. Coverage includes
+detachment before destruction, native constructor failure, same-slot
+overwrite, swap removal and physical collection. No timing claim was made.
 
 ### Stage 2: Make strong owners prevent physical destruction
 

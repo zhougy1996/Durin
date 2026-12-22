@@ -249,6 +249,9 @@ namespace Durin
 		DClass* ClassPrivate = nullptr;
 
 		EObjectInternalFlags InternalFlags = EObjectInternalFlags::None;
+		// Registry slot only. Its serial number belongs to FDObjectArray.
+		static constexpr uint32 InvalidInternalIndex = std::numeric_limits<uint32>::max();
+		uint32 InternalIndex = InvalidInternalIndex;
 
 		std::shared_ptr<const FOverriddenPropertySet> OverriddenProperties;
 		friend class FOverridableManager;

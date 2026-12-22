@@ -1,4 +1,5 @@
 #include "PropertyEditor/PropertyEditSession.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -149,6 +150,7 @@ TEST(FReflectedPropertyEditSessionTests, KeepsTargetAliveForTheSession)
 	auto Property = MakeValueProperty();
 	FValueContainer Container{4};
 	Durin::DObject* Object = Durin::NewObject<Durin::DObject>(Durin::GetTransientPackage(), Durin::FName("PropertyEditTarget"));
+	const Durin::FObjectKey ObjectKey(Object);
 	Durin::FPropertyEditTarget Target;
 	Target.Object = Object;
 	Target.MemberProperty = Property.get();
@@ -160,10 +162,10 @@ TEST(FReflectedPropertyEditSessionTests, KeepsTargetAliveForTheSession)
 	Durin::PropertyEditor::FPropertyEditSession Session;
 	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(Durin::GDObjectArray.Contains(Object));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
 	ASSERT_TRUE(Session.Cancel());
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Object));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 }
 
 TEST(FReflectedPropertyEditSessionTests, RejectsACollectedTargetBeforeReadingItsSnapshotStorage)
@@ -656,6 +658,7 @@ TEST(FReflectedPropertyEditSessionTests, NoOpCreatesNoHistoryAndInterruptedDragI
 TEST(FReflectedPropertyEditSessionTests, TransactionHistoryKeepsTargetAlive)
 {
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
+	const Durin::FObjectKey ObjectKey(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
 	Object->Value = 4;
 	const auto Target = Durin::FPropertyEditTarget::ForMember(Object, Property);
@@ -670,12 +673,12 @@ TEST(FReflectedPropertyEditSessionTests, TransactionHistoryKeepsTargetAlive)
 	ASSERT_TRUE(Session.Commit());
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(Durin::GDObjectArray.Contains(Object));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object->Value, 4);
 	Transactions.Get()->Reset();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Object));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 }
 
 TEST(FReflectedPropertyEditSessionTests, TransactionSnapshotsKeepObjectValuesAlive)
@@ -684,6 +687,9 @@ TEST(FReflectedPropertyEditSessionTests, TransactionSnapshotsKeepObjectValuesAli
 	auto* Property = DReflectedTransactionTestObject::FindProperty("ObjectValue");
 	Durin::DObject* Before = Durin::NewObject<Durin::DObject>();
 	Durin::DObject* After = Durin::NewObject<Durin::DObject>();
+	const Durin::FObjectKey OwnerKey(Owner);
+	const Durin::FObjectKey BeforeKey(Before);
+	const Durin::FObjectKey AfterKey(After);
 	Owner->ObjectValue = After;
 	Durin::FPropertyValueSnapshot Proposed;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, Owner, 0, Proposed));
@@ -696,9 +702,9 @@ TEST(FReflectedPropertyEditSessionTests, TransactionSnapshotsKeepObjectValuesAli
 	ASSERT_TRUE(Session.Commit());
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(Durin::GDObjectArray.Contains(Owner));
-	ASSERT_TRUE(Durin::GDObjectArray.Contains(Before));
-	ASSERT_TRUE(Durin::GDObjectArray.Contains(After));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), Owner);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(BeforeKey), Before);
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(AfterKey), After);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Owner->ObjectValue.Get(), Before);
 	ASSERT_TRUE(Transactions.Get()->Redo());
@@ -708,9 +714,9 @@ TEST(FReflectedPropertyEditSessionTests, TransactionSnapshotsKeepObjectValuesAli
 	Owner->ObjectValue = nullptr;
 	Proposed = {};
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Owner));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Before));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(After));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(BeforeKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(AfterKey), nullptr);
 }
 
 TEST(FReflectedPropertyEditSessionTests, RejectedRecordingKeepsOnlyTransactionStartedEdits)

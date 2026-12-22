@@ -1,4 +1,5 @@
 #include "Editor/TransactionRecordTestSupport.h"
+#include "DObject/DObjectArray.h"
 
 using namespace Durin::Tests::ObjectState;
 
@@ -11,6 +12,9 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObject
 	auto* Sibling = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("TransactionRecordSibling"));
 	auto* Hard = Durin::NewObject<Durin::DObject>();
 	auto* Weak = Durin::NewObject<Durin::DObject>();
+	const Durin::FObjectKey TargetKey(Target);
+	const Durin::FObjectKey OuterKey(Outer);
+	const Durin::FObjectKey HardKey(Hard);
 	const Durin::FObjectKey SiblingHandle = Durin::FObjectKey(Sibling);
 	const Durin::FObjectKey WeakHandle = Durin::FObjectKey(Weak);
 	Target->Hard = Hard;
@@ -29,20 +33,17 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObject
 	Target->Weak = nullptr;
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_TRUE(Contains(Target));
-	EXPECT_TRUE(Contains(Outer));
-	EXPECT_TRUE(Contains(Hard));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(TargetKey), Target);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), Outer);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(HardKey), Hard);
 	EXPECT_EQ(SiblingHandle.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), Weak);
 
-	const Durin::FObjectKey TargetHandle = Durin::FObjectKey(Target);
-	const Durin::FObjectKey OuterHandle = Durin::FObjectKey(Outer);
-	const Durin::FObjectKey HardHandle = Durin::FObjectKey(Hard);
 	Owner->Records.clear();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(TargetHandle.ResolveObjectPtr(), nullptr);
-	EXPECT_EQ(OuterHandle.ResolveObjectPtr(), nullptr);
-	EXPECT_EQ(HardHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(TargetKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(HardKey), nullptr);
 	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), nullptr);
 }
 

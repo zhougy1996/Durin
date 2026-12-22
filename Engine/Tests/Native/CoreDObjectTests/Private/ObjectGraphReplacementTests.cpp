@@ -366,10 +366,11 @@ TEST_F(FObjectGraphReplacementTests, IsolatesCandidateAndAtomicallyRebindsRefere
 	EXPECT_EQ(FindPackage(Path.GetView()), Current);
 	const auto Visible = GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates);
 	EXPECT_EQ(std::ranges::find(Visible, New), Visible.end());
+	const FObjectKey NewHandle(New);
 	const auto Result = Prepare();
 	ASSERT_TRUE(Result) << ToString(Result.error());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_TRUE(IsValid(New));
+	ASSERT_EQ(NewHandle.ResolveObjectPtr(), New);
 	// GC with no membership changes preserves a prepared graph.
 	ASSERT_TRUE(Operation->TryCommit());
 	EXPECT_EQ(FindPackage(Path.GetView()), Prepared);

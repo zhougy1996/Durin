@@ -1,6 +1,7 @@
 #include "WorldTestSupport.h"
 
 #include "Engine/ActorIterator.h"
+#include "DObject/DObjectArray.h"
 
 static_assert(std::forward_iterator<Durin::FActorIterator>);
 static_assert(std::ranges::forward_range<Durin::FActorRange>);
@@ -82,12 +83,18 @@ TEST(FActorIteratorTests, DestroyedCurrentAndNextCandidatesAreNotRepublished)
 	ASSERT_NE(It, Actors.end());
 	EXPECT_EQ(*It, First);
 
+	const Durin::FObjectKey FirstKey(First);
+	const Durin::FObjectKey SecondKey(Second);
 	EXPECT_TRUE(World->DestroyActor(First));
 	EXPECT_TRUE(World->DestroyActor(Second));
+	EXPECT_EQ(FirstKey.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(FirstKey), First);
 	Durin::AddToRoot(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::RemoveFromRoot(World);
 	ASSERT_NE(World->SpawnActor(Durin::AActor::StaticClass(), "Replacement"), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(FirstKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(SecondKey), nullptr);
 	++It;
 
 	ASSERT_NE(It, Actors.end());

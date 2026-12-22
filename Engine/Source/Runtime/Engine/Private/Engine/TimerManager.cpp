@@ -127,7 +127,7 @@ namespace Durin
 	{
 		RequireTimerThread();
 		if (!Owner) return;
-		const auto Identity = FObjectKey(const_cast<DObject*>(Owner));
+		const FObjectKey Identity(Owner);
 		std::vector<FTimerHandle> Handles;
 		for (const auto& Timer : State->Slots)
 			if (Timer.Handle.IsValid() && Timer.Owner.GetKey() == Identity) Handles.push_back(Timer.Handle);

@@ -6230,7 +6230,7 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	DPackage* Failed = nullptr;
+	FObjectKey FailedKey;
 	DPackage* Replacement = nullptr;
 	TStrongObjectPtr<DPackage> ReplacementOwner;
 	struct FReset { ~FReset() { GAuthoredLoadProbe = {}; } } Reset;
@@ -6238,13 +6238,14 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 		std::optional<Durin::UnifiedError::FError> RejectedError;
 		std::optional<Durin::UnifiedError::FError> RetriedError;
 		GAuthoredLoadProbe = [&](DObject& Object, FArchive& Ar) {
-			Failed = Object.GetPackage();
+			FailedKey = FObjectKey(Object.GetPackage());
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Rejected deferred generation");
 		};
 		const auto Rejected = LoadPackage(Path, nullptr, &RejectedError);
 		ASSERT_FALSE(Rejected);
 		ASSERT_TRUE(RejectedError);
 		EXPECT_TRUE(RejectedError->Is(PackageReadErrors::CorruptFile));
+		auto* Failed = static_cast<DPackage*>(GDObjectArray.Resolve(FailedKey));
 		ASSERT_NE(Failed, nullptr);
 		EXPECT_TRUE(Failed->IsGarbage());
 		EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
@@ -6254,6 +6255,7 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 		ASSERT_TRUE(Retried) << (*RetriedError);
 		Replacement = Retried;
 		ReplacementOwner = Replacement;
+		ASSERT_EQ(GDObjectArray.Resolve(FailedKey), Failed);
 		EXPECT_NE(Replacement, Failed);
 		EXPECT_EQ(FindPackage(Path.GetView()), Replacement);
 		// A stale generation cannot withdraw the replacement's path registration.
@@ -6261,7 +6263,7 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 		EXPECT_EQ(FindPackage(Path.GetView()), Replacement);
 	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(GDObjectArray.Contains(Failed));
+	EXPECT_EQ(GDObjectArray.Resolve(FailedKey), nullptr);
 	EXPECT_EQ(FindPackage(Path.GetView()), Replacement);
 	ReplacementOwner.Reset();
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));

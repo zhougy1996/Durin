@@ -266,13 +266,14 @@ TEST(FActorMutationTests, EveryConstructibleActorClassRetainsIdentityAcrossUndoR
 		const auto Added = F.Editor.GetActorEditor()->SpawnActor(*Level, Class, FName(), FTransform{}, {false});
 		ASSERT_TRUE(Added);
 		auto* Actor = Added;
+		const FObjectKey ActorKey(Actor);
 		const auto Components = Actor->GetComponentsSnapshot();
 		ASSERT_TRUE(F.Transactions->Undo());
 		EXPECT_FALSE(Level->ContainsActor(Actor));
 		EXPECT_TRUE(IsPackageCaptureObjectOmitted(Actor));
 		for (const auto& Component : Components) EXPECT_FALSE(Component->IsRegistered());
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_TRUE(IsValid(Actor));
+		ASSERT_EQ(ActorKey.ResolveObjectPtr(), Actor);
 		ASSERT_TRUE(F.Transactions->Redo());
 		EXPECT_TRUE(Level->ContainsActor(Actor));
 		EXPECT_EQ(Actor->GetComponentsSnapshot(), Components);
@@ -897,6 +898,7 @@ TEST(FComponentMutationTests, AdditionUndoRedoBalancesLifecycleAndSceneMembershi
 	const auto Added = F.Editor.GetActorEditor()->AddComponent(*F.Actor, FStructuralTestLight::StaticClass(), F.Actor->GetRootComponent(), {false});
 	ASSERT_TRUE(Added);
 	auto* Light = static_cast<FStructuralTestLight*>(Added);
+	const FObjectKey LightKey(Light);
 	EXPECT_EQ(Light->Created, 1u);
 	EXPECT_EQ(Light->Registered, 1u);
 	EXPECT_EQ(Light->Initialized, 1u);
@@ -915,7 +917,7 @@ TEST(FComponentMutationTests, AdditionUndoRedoBalancesLifecycleAndSceneMembershi
 		EXPECT_EQ(Light->Uninitialized, Repeat + 1);
 		EXPECT_TRUE(IsPackageCaptureObjectOmitted(Light));
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_TRUE(IsValid(Light));
+		ASSERT_EQ(LightKey.ResolveObjectPtr(), Light);
 		ASSERT_TRUE(F.Transactions->Redo());
 		EXPECT_TRUE(F.Actor->IsInstanceComponent(Light));
 		EXPECT_EQ(Light->Created, Repeat + 2);
@@ -1889,10 +1891,11 @@ TEST(FActorMutationTests, OversizedActorEditsStillPublishUndoableIdentity)
 	const auto Added = Editor->SpawnActor(*F.World->GetCurrentLevel(), AStaticMeshActor::StaticClass(), "Oversized", {}, {false});
 	ASSERT_TRUE(Added);
 	auto* Actor = Added;
+	const FObjectKey ActorKey(Actor);
 	EXPECT_TRUE(F.World->GetCurrentLevel()->ContainsActor(Actor));
 	ASSERT_TRUE(F.Transactions->Undo());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_TRUE(IsValid(Actor));
+	ASSERT_EQ(ActorKey.ResolveObjectPtr(), Actor);
 	ASSERT_TRUE(F.Transactions->Redo());
 	EXPECT_EQ(F.World->GetCurrentLevel()->FindActorByName("Oversized"), Actor);
 }

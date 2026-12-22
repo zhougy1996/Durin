@@ -247,11 +247,6 @@ namespace
 		FNestedGuid Nested;
 	};
 
-	auto ContainsObject(const Durin::DObject* Object) -> bool
-	{
-		return Durin::GDObjectArray.Contains(Object);
-	}
-
 	TEST(FPropertyValueSnapshotTests, RestoresScalarStringAndNameValues)
 	{
 		std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
@@ -460,6 +455,8 @@ namespace
 
 		Durin::DObject* First = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Second = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey FirstKey(First);
+		const Durin::FObjectKey SecondKey(Second);
 		FSnapshotOwner Owner;
 		Owner.References = {First, Second, First};
 		Durin::FPropertyValueSnapshot Snapshot;
@@ -477,8 +474,8 @@ namespace
 
 		Owner.References.clear();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_TRUE(ContainsObject(First));
-		ASSERT_TRUE(ContainsObject(Second));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(FirstKey), First);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(SecondKey), Second);
 		ASSERT_TRUE((SnapshotResult = Durin::RestorePropertyValue(&ReferencesProperty, &Owner, 0, SnapshotCopy))) << Durin::ToString(SnapshotResult.error());
 		ASSERT_EQ(Owner.References.size(), 3u);
 		EXPECT_EQ(Owner.References[0].Get(), First);
@@ -488,8 +485,8 @@ namespace
 		Owner.References.clear();
 		SnapshotCopy = {};
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ContainsObject(First));
-		EXPECT_FALSE(ContainsObject(Second));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(FirstKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(SecondKey), nullptr);
 	}
 
 	TEST(FPropertyValueSnapshotTests, RetentionNeutralPayloadDoesNotRootHardReferences)
@@ -1155,6 +1152,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 			Durin::EPropertyFlags::None, 1, 0, &Struct
 		);
 		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey ReferencedKey(Referenced);
 		FHiddenReference Value{Referenced};
 		Durin::TDStructOpsTraits<FHiddenReference>::CollectCount = 0;
 		Durin::FPropertyValueSnapshot Snapshot;
@@ -1166,11 +1164,11 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(Durin::TDStructOpsTraits<FHiddenReference>::CollectCount, 1);
 		Value.Hidden.Reset();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(ContainsObject(Referenced));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ReferencedKey), Referenced);
 
 		Snapshot = {};
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ContainsObject(Referenced));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ReferencedKey), nullptr);
 	}
 
 	TEST(FReflectedStructConsumerTests, ArchiveStructDispatchIsTransactionalAndSticky)

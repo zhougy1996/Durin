@@ -24,14 +24,24 @@ namespace Durin
 		return Object && !Object->IsPendingKill() ? Object : nullptr;
 	}
 
+	auto FDObjectArray::Contains(const DObject* Object) const -> bool
+	{
+		return Object && Object->InternalIndex < Slots.size() && Slots[Object->InternalIndex].Object == Object;
+	}
+
+	auto FDObjectArray::GetSlotChecked(const DObject* Object) -> FObjectSlot&
+	{
+		require(Contains(Object));
+		return Slots[Object->InternalIndex];
+	}
+
 	auto FDObjectArray::MakeKey(const DObject* Object) const -> FObjectKey
 	{
 		FObjectKey Key;
-		const auto It = ObjectToSlot.find(Object);
-		if (It != ObjectToSlot.end())
+		if (Contains(Object))
 		{
-			Key.ObjectIndex = It->second;
-			Key.ObjectSerialNumber = Slots[It->second].ObjectSerialNumber;
+			Key.ObjectIndex = Object->InternalIndex;
+			Key.ObjectSerialNumber = Slots[Key.ObjectIndex].ObjectSerialNumber;
 		}
 		return Key;
 	}
@@ -45,13 +55,17 @@ namespace Durin
 
 	auto FDObjectArray::Add(DObject* ObjToAdd, std::optional<uint32> ExistingSlot) -> void
 	{
-		check(ObjToAdd);
-		check(!Contains(ObjToAdd));
+		require(ObjToAdd && ObjToAdd->InternalIndex == DObject::InvalidInternalIndex);
 
 		uint32 SlotIndex;
-		if (ExistingSlot) SlotIndex = *ExistingSlot;
+		if (ExistingSlot)
+		{
+			SlotIndex = *ExistingSlot;
+			require(SlotIndex < Slots.size());
+		}
 		else if (FreeSlots.empty())
 		{
+			require(Slots.size() < DObject::InvalidInternalIndex);
 			SlotIndex = static_cast<uint32>(Slots.size());
 			Slots.emplace_back();
 		}
@@ -62,12 +76,12 @@ namespace Durin
 		}
 
 		FObjectSlot& Slot = Slots[SlotIndex];
-		check(!Slot.Object);
+		require(!Slot.Object);
 		Slot.Object = ObjToAdd;
+		ObjToAdd->InternalIndex = SlotIndex;
 		Slot.DenseIndex = static_cast<uint32>(Objects.size());
 		Objects.push_back(ObjToAdd);
-		ObjectToSlot.emplace(ObjToAdd, SlotIndex);
-		AddToOuterIndex(ObjToAdd, ObjToAdd->GetOuter());
+		AddToOuterIndex(ObjToAdd, Slot);
 		HashOuter.emplace(FOuterName{ObjToAdd->GetOuter(), ObjToAdd->GetFName()}, ObjToAdd);
 		auto& Instances = ClassToObjects[ObjToAdd->GetClass()];
 		Slot.ClassIndex = static_cast<uint32>(Instances.size());
@@ -77,13 +91,9 @@ namespace Durin
 
 	auto FDObjectArray::DetachFromSlot(DObject* ObjToRemove) -> uint32
 	{
-		auto It = ObjectToSlot.find(ObjToRemove);
-		check(It != ObjectToSlot.end());
-
-		const uint32 SlotIndex = It->second;
-		FObjectSlot& Slot = Slots[SlotIndex];
+		FObjectSlot& Slot = GetSlotChecked(ObjToRemove);
 		ExtractNameEntry(ObjToRemove);
-		RemoveFromOuterIndex(ObjToRemove, ObjToRemove->GetOuter());
+		RemoveFromOuterIndex(ObjToRemove, Slot);
 		auto ClassIt = ClassToObjects.find(ObjToRemove->GetClass());
 		check(ClassIt != ClassToObjects.end());
 		RemoveFromBucket(ClassIt->second, ObjToRemove, &FObjectSlot::ClassIndex, Slot);
@@ -96,10 +106,9 @@ namespace Durin
 			--GarbageObjectCount;
 		}
 
-		ObjectToSlot.erase(It);
 		Slot.Object = nullptr;
 		++Revision;
-		return SlotIndex;
+		return std::exchange(ObjToRemove->InternalIndex, DObject::InvalidInternalIndex);
 	}
 
 	auto FDObjectArray::DetachForOverwrite(DObject* Object) -> uint32
@@ -132,11 +141,6 @@ namespace Durin
 		}
 		Object->~DObject();
 		Private::FreeObjectStorage(Object, Alignment);
-	}
-
-	auto FDObjectArray::Contains(const DObject* Object) const -> bool
-	{
-		return Object != nullptr && ObjectToSlot.contains(Object);
 	}
 
 	namespace
@@ -271,9 +275,10 @@ namespace Durin
 		auto Entry = ExtractNameEntry(Object);
 		if (Object->OuterPrivate != NewOuter)
 		{
-			RemoveFromOuterIndex(Object, Object->OuterPrivate);
+			auto& Slot = GetSlotChecked(Object);
+			RemoveFromOuterIndex(Object, Slot);
 			Object->OuterPrivate = NewOuter;
-			AddToOuterIndex(Object, NewOuter);
+			AddToOuterIndex(Object, Slot);
 			++Revision;
 		}
 		Object->NamePrivate = NewName;
@@ -281,25 +286,18 @@ namespace Durin
 		HashOuter.insert(std::move(Entry));
 	}
 
-	auto FDObjectArray::AddToOuterIndex(DObject* Object, const DObject* Outer) -> void
+	auto FDObjectArray::AddToOuterIndex(DObject* Object, FObjectSlot& Slot) -> void
 	{
-		check(Object);
-		auto& ObjectsWithOuter = OuterToObjects[Outer];
-		auto SlotIt = ObjectToSlot.find(Object);
-		check(SlotIt != ObjectToSlot.end());
-		FObjectSlot& Slot = Slots[SlotIt->second];
+		auto& ObjectsWithOuter = OuterToObjects[Object->GetOuter()];
 		check(Slot.OuterIndex == std::numeric_limits<uint32>::max());
 		Slot.OuterIndex = static_cast<uint32>(ObjectsWithOuter.size());
 		ObjectsWithOuter.push_back(Object);
 	}
 
-	auto FDObjectArray::RemoveFromOuterIndex(DObject* Object, const DObject* Outer) -> void
+	auto FDObjectArray::RemoveFromOuterIndex(DObject* Object, FObjectSlot& Slot) -> void
 	{
-		auto It = OuterToObjects.find(Outer);
+		auto It = OuterToObjects.find(Object->GetOuter());
 		check(It != OuterToObjects.end());
-		auto SlotIt = ObjectToSlot.find(Object);
-		check(SlotIt != ObjectToSlot.end());
-		FObjectSlot& Slot = Slots[SlotIt->second];
 		RemoveFromBucket(It->second, Object, &FObjectSlot::OuterIndex, Slot);
 		if (It->second.empty()) OuterToObjects.erase(It);
 	}
@@ -314,7 +312,7 @@ namespace Durin
 		Bucket.pop_back();
 		Slot.*Index = std::numeric_limits<uint32>::max();
 		if (Moved != Object)
-			Slots[ObjectToSlot.at(Moved)].*Index = Position;
+			GetSlotChecked(Moved).*Index = Position;
 	}
 
 	auto FDObjectArray::NotifyObjectMarkedGarbage() -> void

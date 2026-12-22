@@ -1,4 +1,5 @@
 #include "AssetSceneVulkanTest.h"
+#include "DObject/DObjectArray.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include <gtest/gtest.h>
 #include "AssetRegistry/Scan.h"
@@ -544,6 +545,9 @@ TEST_F(FMaterialSceneVulkanTests, DuplicateRetiresProxyAfterQueuedDrawPreparatio
 		Durin::DuplicateObject(
 			Source, Durin::GetTransientPackage(), "ProxyLifetimeDuplicate").value());
 	ASSERT_NE(Duplicate, nullptr);
+	const Durin::FObjectKey DuplicateKey(Duplicate);
+	const Durin::FObjectKey SourceKey(Source);
+	const Durin::FObjectKey BaseKey(Base);
 	const Durin::FPostProcessMaterialNode Binding(*Duplicate);
 	auto* DuplicateProxy = Binding.GetProxy_GameThread();
 	Durin::EnqueueRenderCommand("PrepareDuplicateBeforeRetirement", [DuplicateProxy](Durin::FRHICommandListImmediate&) {
@@ -554,9 +558,9 @@ TEST_F(FMaterialSceneVulkanTests, DuplicateRetiresProxyAfterQueuedDrawPreparatio
 	Durin::MarkAsGarbage(Source);
 	Durin::MarkAsGarbage(Base);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Duplicate));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Source));
-	EXPECT_FALSE(Durin::GDObjectArray.Contains(Base));
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(DuplicateKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(SourceKey), nullptr);
+	EXPECT_EQ(Durin::GDObjectArray.Resolve(BaseKey), nullptr);
 
 	EXPECT_FALSE(Binding.GetProxy_GameThread());
 }

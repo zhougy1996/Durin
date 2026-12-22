@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "DObject/DObjectArray.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
@@ -26,6 +27,7 @@ TEST(FMaterialDependencyTests, ScopedResultsSurviveLaterQueriesAndFilterRetiredM
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	const Durin::FObjectKey LeafKey(Leaf);
 	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Child));
 	const auto Family = ExpectedKeys({Base, Child, Leaf});
@@ -41,7 +43,7 @@ TEST(FMaterialDependencyTests, ScopedResultsSurviveLaterQueriesAndFilterRetiredM
 		Durin::MarkAsGarbage(Leaf);
 		Durin::RequestGarbageCollection();
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
-		EXPECT_TRUE(Durin::GDObjectArray.Contains(Leaf));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(LeafKey), Leaf);
 		EXPECT_EQ(MaterialKeys(First), ExpectedKeys({Base, Child}));
 	}
 	Durin::MarkAsGarbage(Child);
@@ -312,6 +314,7 @@ TEST(FMaterialDependencyTests, ReentrantParentEditUsesFreshBatchAndCompletesSync
 	Other->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	const Durin::FObjectKey LeafKey(Leaf);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Instance));
 	uint32 LeafNotifications = 0;
@@ -321,7 +324,7 @@ TEST(FMaterialDependencyTests, ReentrantParentEditUsesFreshBatchAndCompletesSync
 		EXPECT_EQ(Leaf->GetParent(), Other);
 		Durin::RequestGarbageCollection();
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
-		EXPECT_TRUE(Durin::GDObjectArray.Contains(Leaf));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(LeafKey), Leaf);
 	});
 	Instance->PostEditChangeProperty({});
 	EXPECT_EQ(LeafNotifications, 2u); // Nested publication, then the outer prepared notification.
@@ -351,7 +354,7 @@ TEST(FMaterialDependencyTests, NotificationMayRetireLaterRecipientWithoutDanglin
 		Durin::MarkAsGarbage(Leaf);
 		Durin::RequestGarbageCollection();
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
-		EXPECT_TRUE(Durin::GDObjectArray.Contains(Leaf));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(LeafKey), Leaf);
 	});
 	Instance->PostEditChangeProperty({});
 	EXPECT_EQ(LeafNotifications, 0u);

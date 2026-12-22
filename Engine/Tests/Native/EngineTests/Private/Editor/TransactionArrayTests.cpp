@@ -1,4 +1,5 @@
 #include "Editor/TransactionRecordTestSupport.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
 
 #include "Components/SplineComponent.h"
@@ -154,6 +155,7 @@ TEST(FTransactionArrayTests, WholeObjectCapturesArrayEditAndDeletion)
 {
 	Tests::FTestTransactorOwner Buffer;
 	auto* Object = NewObject<DTransactionRecordParticipant>();
+	const FObjectKey ObjectKey(Object);
 	Object->Numbers = {1, 2};
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit array and delete owner"});
@@ -166,7 +168,7 @@ TEST(FTransactionArrayTests, WholeObjectCapturesArrayEditAndDeletion)
 	{
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_TRUE(Buffer->Undo());
-		ASSERT_TRUE(IsValid(Object));
+		ASSERT_EQ(ObjectKey.ResolveObjectPtr(), Object);
 		EXPECT_EQ(Object->Numbers, (std::vector<int32>{1, 2}));
 		ASSERT_TRUE(Buffer->Redo());
 		EXPECT_TRUE(Object->IsGarbage());

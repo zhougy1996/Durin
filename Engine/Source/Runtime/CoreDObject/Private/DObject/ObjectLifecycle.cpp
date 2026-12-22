@@ -104,8 +104,9 @@ namespace Durin
 
 			std::vector<DObject*> Order;
 			std::vector<FStackEntry> Stack;
-			const std::unordered_set<DObject*> CandidateSet(Candidates.begin(), Candidates.end());
-			std::unordered_set<DObject*> Added;
+			// Sweep selected registered, non-permanent objects. No callbacks or
+			// physical removals intervene while ordering this snapshot.
+			std::unordered_set<DObject*> Remaining(Candidates.begin(), Candidates.end());
 			Stack.reserve(Candidates.size());
 			for (DObject* Candidate : Candidates) Stack.push_back({Candidate, false});
 
@@ -114,19 +115,17 @@ namespace Durin
 				const FStackEntry Entry = Stack.back();
 				Stack.pop_back();
 				DObject* Object = Entry.Object;
-				if (!Object || !CandidateSet.contains(Object) || !GDObjectArray.Contains(Object) || IsPermanentObject(Object)) continue;
-
 				if (Entry.bExpanded)
 				{
 					Order.push_back(Object);
 					continue;
 				}
-				if (!Added.insert(Object).second) continue;
+				if (!Remaining.erase(Object)) continue;
 
 				Stack.push_back({Object, true});
 				for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::IncludeUnpublished, true))
 				{
-					if (CandidateSet.contains(Inner)) Stack.push_back({Inner, false});
+					if (Remaining.contains(Inner)) Stack.push_back({Inner, false});
 				}
 			}
 			return Order;
@@ -271,8 +270,7 @@ namespace Durin
 			}
 			while (Current != RootObject)
 			{
-				const auto Slot = GDObjectArray.ObjectToSlot.find(Current);
-				const auto NextIndex = static_cast<size_t>(GDObjectArray.Slots[Slot->second].OuterIndex) + 1;
+				const auto NextIndex = static_cast<size_t>(GDObjectArray.GetSlotChecked(Current).OuterIndex) + 1;
 				Current = Current->GetOuter();
 				const auto& Siblings = GDObjectArray.OuterToObjects.find(Current)->second;
 				if (NextIndex < Siblings.size())

@@ -489,11 +489,6 @@ namespace Durin::Tests::ObjectState
 		return DTransactionRecordParticipant::StaticClass()->FindPropertyByName(Durin::FName(Name));
 	}
 
-	inline auto Contains(const Durin::DObject* Object) -> bool
-	{
-		return Durin::GDObjectArray.Contains(Object);
-	}
-
 	inline auto MakeSoftPath() -> Durin::FSoftObjectPath
 	{
 		static const bool bMounted = [] {

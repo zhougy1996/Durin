@@ -52,6 +52,11 @@ namespace
 			}
 			bConstructed = true;
 		}
+		~DPostInitProbe() override
+		{
+			// Both overwrite and final purge detach the slot before native destruction.
+			EXPECT_TRUE(FObjectKey(this).IsNull());
+		}
 		static void __DefaultConstructor(const FObjectInitializer& Initializer) { new (Initializer.GetObj()) DPostInitProbe(Initializer); }
 		static auto StaticClass() -> DClass*
 		{
@@ -177,6 +182,7 @@ TEST(FCoreDObjectReflectionRegressionTests, NativeFailureRetiresReservedIdentity
 		EXPECT_EQ(DPostInitProbe::ChildKey.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(GDObjectArray.Resolve(Before), nullptr);
 		auto* Retry = NewObject<DPostInitProbe>(Outer.Get(), Name);
+		EXPECT_EQ(FObjectKey(Retry).ResolveObjectPtr(), Retry);
 		EXPECT_NE(FObjectKey(Retry), Before);
 		EXPECT_EQ(Before.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(Weak.Get(), nullptr);

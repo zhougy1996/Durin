@@ -25,6 +25,7 @@ namespace Durin
 	{
 	public:
 		auto DeleteObject(DObject* Object) -> void;
+		// Non-null raw inputs require readable storage. Capture a key before collection.
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
 		COREDOBJECT_API auto MakeKey(const DObject* Object) const -> FObjectKey;
 		COREDOBJECT_API auto Resolve(FObjectKey Key) const -> DObject*;
@@ -85,6 +86,7 @@ namespace Durin
 			DObject* Object;
 		};
 		std::vector<FReconstruction> Reconstructing;
+		auto GetSlotChecked(const DObject* Object) -> FObjectSlot&;
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
 		auto DetachForOverwrite(DObject* Object) -> uint32;
@@ -94,7 +96,6 @@ namespace Durin
 		std::vector<FObjectSlot> Slots;
 		std::vector<uint32> FreeSlots;
 		std::vector<DObject*> Objects;
-		std::unordered_map<const DObject*, uint32> ObjectToSlot;
 		// This is a non-owning query index. OuterPrivate remains the hierarchy source
 		// of truth, including for top-level objects indexed under nullptr.
 		std::unordered_map<const DObject*, std::vector<DObject*>> OuterToObjects;
@@ -120,8 +121,8 @@ namespace Durin
 		FNameIndex HashOuter;
 		auto ExtractNameEntry(DObject* Object) -> FNameIndex::node_type;
 		auto UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void;
-		auto AddToOuterIndex(DObject* Object, const DObject* Outer) -> void;
-		auto RemoveFromOuterIndex(DObject* Object, const DObject* Outer) -> void;
+		auto AddToOuterIndex(DObject* Object, FObjectSlot& Slot) -> void;
+		auto RemoveFromOuterIndex(DObject* Object, FObjectSlot& Slot) -> void;
 
 		friend class DObject;
 		friend class DPackage;

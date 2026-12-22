@@ -1,4 +1,5 @@
 #include "PropertyEditor/PropertyEditSession.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "Editor/TransactionRecordTestSupport.h"
 
@@ -1435,11 +1436,11 @@ TEST(FTransBufferTests, CancellationEvictionAndDestructionReleaseCollectorEdges)
 	Commit(Evicted, "Evicted");
 	auto* Retained = MakeTarget("RetainedTarget");
 	Durin::TStrongObjectPtr<Durin::DObject> RetainedRoot(Retained);
+	const auto RetainedHandle = RetainedRoot.GetKey();
 	Commit(Retained, "Retained");
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(EvictedHandle.ResolveObjectPtr(), nullptr);
 
-	const auto RetainedHandle = Durin::FObjectKey(Retained);
 	RetainedRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
 	Buffer->BeginDestroy();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -1475,6 +1476,7 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 
 	auto* Second = Durin::NewObject<DTransactionRecordParticipant>();
 	Durin::TStrongObjectPtr<Durin::DObject> SecondRoot(Second);
+	const auto SecondHandle = SecondRoot.GetKey();
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer, {"test", "Branch GC"});
 		(void)Second->Modify();
@@ -1486,7 +1488,6 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), nullptr);
 	Buffer->Reset();
 	SecondRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
-	const auto SecondHandle = Durin::FObjectKey(Second);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(SecondHandle.ResolveObjectPtr(), nullptr);
 }
@@ -1652,6 +1653,7 @@ TEST(FTransBufferTests, SnapshotOfRetainedGarbageReplaysWithoutResurrectingIt)
 	ASSERT_TRUE(FPackagePath::TryCreate("/TransactionTests/SnapshotRetry", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 	auto* Missing = NewObject<DTransactionRecordParticipant>(Package.Get(), "MissingSnapshot");
+	const Durin::FObjectKey MissingKey(Missing);
 	auto* Live = NewObject<DTransactionRecordParticipant>(Package.Get(), "SurvivingSnapshot");
 	int Value = 1;
 	Package->ClearDirty();
@@ -1666,7 +1668,7 @@ TEST(FTransBufferTests, SnapshotOfRetainedGarbageReplaysWithoutResurrectingIt)
 	Live->Hard = Missing;
 	Missing->MarkAsGarbage();
 	CollectGarbage(EObjectFlags::Standalone);
-	ASSERT_TRUE(GDObjectArray.Contains(Missing));
+	ASSERT_EQ(Durin::GDObjectArray.Resolve(MissingKey), Missing);
 	EXPECT_EQ(Live->Hard.Get(), nullptr);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_TRUE(Missing->IsGarbage());

@@ -19,6 +19,18 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 - a non-owning index of instances by exact reflected class
 - the current count of objects marked as garbage
 
+Each `DObject` starts with an invalid private `InternalIndex`. Registration
+binds it to a slot. Membership and key capture check the index bounds and
+verify that the slot points back to the object. The slot owns the serial
+number. Swapping entries in dense, class or Outer buckets changes only their
+bucket positions, leaving object keys stable.
+
+Detachment clears the slot pointer and invalidates the object's index before
+native destruction. Successful overwrite rebinds the reserved slot without
+changing its serial. Final removal or a failed native overwrite advances the
+serial before the slot becomes reusable. A failure after registration follows
+normal garbage retirement.
+
 `DObject::OuterPrivate` is the only source of truth for the hierarchy. Registration, `SetOuterPrivate(...)`, detachment, and physical removal update the Outer index in the same operation. Root packages are indexed under `nullptr`, and reparenting rejects any change that would create an Outer cycle.
 
 `GetTransientPackage()` supplies the process-wide rooted package `/Engine/Transient`. Its children use normal GC ownership. It has no asset exports or package dirty checkpoints. Omitting the Outer in `NewObject<T>()` selects this package. Only a root `DPackage` with an explicit name accepts a null construction Outer. Callers creating independent temporary objects omit the Outer or pass the transient package. Passing `NAME_None` requests an available class-based name before the native constructor runs. Use an explicit name for intentional same-name reconstruction. Typed callers use `NewObject<T>(Outer, Name, Flags)`. Native construction that propagates a special purpose supplies it after the flags.
@@ -358,6 +370,16 @@ Incremental GC retains its [bounded retry policy](#pending-destruction).
 The Outer index is used only to order independently selected candidates so children are physically removed before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
 
 ## Pointer And Handle Semantics
+
+Non-null raw inputs to registry membership, `IsValid`, root operations,
+destruction requests and key capture require readable object storage.
+An object under construction can be readable before registration. A lookup
+by a freed address could match an unrelated object after address reuse.
+Capture `FObjectKey` while the intended object is registered, before a
+collection, callback or queued operation can invalidate the borrow.
+Resolve it at use. For lifetime diagnostics and retained garbage,
+`GDObjectArray.Resolve(Key)` checks the exact registered generation even
+after garbage marking. Its result carries no ownership.
 
 `FObjectPtr` stores a direct local `DObject*`. Reading `TObjectPtr<T>`
 requires no registry lookup, lock or generation check. Only use `IsValid()`

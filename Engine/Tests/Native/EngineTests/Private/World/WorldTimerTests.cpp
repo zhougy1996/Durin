@@ -210,7 +210,9 @@ TEST_F(FWorldTimerTests, ObjectDestructionCancelsBoundWorkAndReleasesCaptures)
 	int Calls = 0;
 	auto Capture = std::make_shared<int>(1);
 	std::weak_ptr<int> Weak = Capture;
-	Timers.SetTimerForNextTick([&] { World->DestroyActor(Actor); });
+	Timers.SetTimerForNextTick([this, Key = Durin::TObjectKey<Durin::AActor>(Actor)] {
+		if (auto* Target = Key.ResolveObjectPtr()) World->DestroyActor(Target);
+	});
 	const auto A = Timers.SetTimerForObject(Actor, 0.0, [&, Capture](Durin::DObject&) { ++Calls; });
 	const auto C = Timers.SetTimerForObject(Component, 0.0, [&](Durin::DObject&) { ++Calls; });
 	Capture.reset();

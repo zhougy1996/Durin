@@ -2484,12 +2484,6 @@ namespace
 		(void)bMounted;
 	}
 
-	auto ObjectArrayContains(Durin::DObject* Object) -> bool
-	{
-		std::vector<Durin::DObject*> Objects = Durin::GDObjectArray.GetAll(Durin::EObjectQueryScope::IncludeTemplates);
-		return std::find(Objects.begin(), Objects.end(), Object) != Objects.end();
-	}
-
 	TEST(FCoreDObjectReflectionTests, IntrinsicTypesUseTypeAndStructBaseHierarchy)
 	{
 		EXPECT_TRUE(Durin::IsFNameInitialized());
@@ -2673,6 +2667,7 @@ namespace
 		ASSERT_EQ(Class->GetDefaultObjectState(), Durin::EClassDefaultObjectState::Ready);
 		auto* DefaultObject = static_cast<const DLifecycleTestObject*>(Class->GetDefaultObject());
 		ASSERT_NE(DefaultObject, nullptr);
+		const Durin::FObjectKey DefaultObjectKey(DefaultObject);
 		EXPECT_EQ(DefaultObject->GetOuter(), Class);
 		EXPECT_EQ(DefaultObject->GetName(), "Default__DLifecycleTestObject");
 		EXPECT_TRUE(DefaultObject->IsClassDefaultObject());
@@ -2702,14 +2697,14 @@ namespace
 		EXPECT_FALSE(Durin::DuplicateObject(
 			MutableDefault, Durin::GetTransientPackage(), Durin::FName("RejectedDefaultDuplicate")));
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(Durin::GDObjectArray.Contains(DefaultObject));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(DefaultObjectKey), DefaultObject);
 		EXPECT_EQ(Class->GetDefaultObject(), DefaultObject);
 
 		DLifecycleTestObject::ResetLifecycleCounts();
 		Durin::Private::ReleaseClassDefaultObjectForTests(Class);
 		EXPECT_EQ(Class->GetDefaultObject(), nullptr);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(Durin::GDObjectArray.Contains(DefaultObject));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(DefaultObjectKey), nullptr);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
@@ -3514,6 +3509,8 @@ namespace
 		EXPECT_EQ(GOrderedDefaultConstruction[1], "DOrderedDefaultDerivedForTest");
 		const Durin::DObject* BaseDefault = BaseClass->GetDefaultObject();
 		const Durin::DObject* DerivedDefault = DerivedClass->GetDefaultObject();
+		const Durin::FObjectKey BaseDefaultKey(BaseDefault);
+		const Durin::FObjectKey DerivedDefaultKey(DerivedDefault);
 
 		const std::array ForwardBatch{BaseClass, DerivedClass};
 		EXPECT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(ForwardBatch));
@@ -3536,12 +3533,12 @@ namespace
 			Durin::FName("LateDefaultModuleForTest")));
 		EXPECT_EQ(BaseClass->GetDefaultObjectState(), Durin::EClassDefaultObjectState::Uninitialized);
 		EXPECT_EQ(DerivedClass->GetDefaultObjectState(), Durin::EClassDefaultObjectState::Uninitialized);
-		EXPECT_TRUE(Durin::GDObjectArray.Contains(BaseDefault));
-		EXPECT_FALSE(Durin::GDObjectArray.Contains(DerivedDefault));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(BaseDefaultKey), BaseDefault);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(DerivedDefaultKey), nullptr);
 		DeferredDefault->bReadyForFinishDestroy = true;
 		EXPECT_TRUE(Durin::ReleaseClassDefaultObjectsForModule(
 			Durin::FName("LateDefaultModuleForTest")));
-		EXPECT_FALSE(Durin::GDObjectArray.Contains(BaseDefault));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(BaseDefaultKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, DeferredRegistrationOwnsTemporaryNames)
@@ -3634,16 +3631,25 @@ namespace
 		CheckIndex(DObject::StaticClass(), EObjectQueryScope::IncludeTemplates, true);
 		EXPECT_TRUE(std::ranges::contains(GetDerivedClasses(Base), Derived));
 		const FObjectKey Key(First);
+		const FObjectKey LastKey(Last);
 		auto* Replacement = NewObject<DGCReferenceSchemaBaseForTest>(Outer, "ClassIndexFirst");
+		// Overwrite swaps Last into First's dense, class and Outer positions.
+		EXPECT_EQ(FObjectKey(Last), LastKey);
+		EXPECT_EQ(LastKey.ResolveObjectPtr(), Last);
+		EXPECT_EQ(FObjectKey(Replacement), Key);
 		EXPECT_EQ(Key.ResolveObjectPtr(), Replacement);
 		CheckIndex(Base, EObjectQueryScope::LiveOnly, false);
 		CheckIndex(Derived, EObjectQueryScope::LiveOnly, false);
 		MarkAsGarbage(Last);
+		EXPECT_EQ(FObjectKey(Last), LastKey);
+		EXPECT_EQ(GDObjectArray.Resolve(LastKey), Last);
+		EXPECT_EQ(LastKey.ResolveObjectPtr(), nullptr);
 		CheckIndex(Base, EObjectQueryScope::LiveOnly, true);
 		CheckIndex(Derived, EObjectQueryScope::IncludeUnpublished, false);
 		MarkAsGarbage(Replacement);
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
+		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+		EXPECT_EQ(GDObjectArray.Resolve(LastKey), nullptr);
 		CheckIndex(Base, EObjectQueryScope::IncludeUnpublished, true);
 	}
 
@@ -3665,8 +3671,12 @@ namespace
 		MiddleChild->Rename(Durin::FName("OuterIndexRenamedChild"));
 		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(FirstOuter, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
 
-		// Removing the middle swaps LastChild into its slot and must update that back-pointer.
+		// The swapped sibling changes bucket position but retains its object identity.
+		const Durin::FObjectKey LastKey(LastChild);
+		const Durin::FObjectKey MiddleKey(MiddleChild);
 		MiddleChild->SetOuterPrivate(SecondOuter);
+		EXPECT_EQ(Durin::FObjectKey(LastChild), LastKey);
+		EXPECT_EQ(Durin::FObjectKey(MiddleChild), MiddleKey);
 		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(FirstOuter, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
 		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(SecondOuter, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
 
@@ -3677,16 +3687,20 @@ namespace
 
 		MiddleChild->SetOuterPrivate(nullptr);
 		EXPECT_EQ(MiddleChild->GetOuter(), SecondOuter);
-		MiddleChild->SetOuterPrivate(Durin::GetTransientPackage());
+		Durin::TStrongObjectPtr<Durin::DObject> RetainedOuter(FirstOuter);
+		MiddleChild->SetOuterPrivate(RetainedOuter.Get());
 		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(SecondOuter, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
-		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly), MiddleChild));
+		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(RetainedOuter.Get(), Durin::EObjectQueryScope::LiveOnly), MiddleChild));
 
 		Durin::MarkAsGarbage(MiddleChild);
-		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly), MiddleChild));
-		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
+		EXPECT_TRUE(Durin::GDObjectArray.GetObjectsWithOuter(RetainedOuter.Get(), Durin::EObjectQueryScope::LiveOnly).empty());
+		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(RetainedOuter.Get(), Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
+		ASSERT_TRUE(RetainedOuter);
+		EXPECT_TRUE(Durin::GDObjectArray.GetObjectsWithOuter(RetainedOuter.Get(), Durin::EObjectQueryScope::LiveOnly, true).empty());
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(MiddleKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(LastKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, HierarchyGarbageMarkingVisitsPrivateDeepAndReorderedChildren)
@@ -3737,8 +3751,9 @@ namespace
 		EXPECT_EQ(GetGarbageObjectCount(), After);
 		RemoveFromRoot(Outside);
 		MarkObjectHierarchyAsGarbage(Outside);
+		const std::vector<FObjectKey> Keys(Expected.begin(), Expected.end());
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		for (auto* Object : Expected) EXPECT_FALSE(GDObjectArray.Contains(Object));
+		for (const auto& Key : Keys) EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, DestroyingWideOuterDetachesAllReachableChildren)
@@ -3747,22 +3762,24 @@ namespace
 		constexpr size_t ChildCount = 1024;
 		Durin::TStrongObjectPtr<Durin::DObject> OccupiedRoot(Durin::NewObject<Durin::DObject>(Durin::GetTransientPackage(), "WideOuterChild_0"));
 		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
-		std::vector<Durin::DObject*> Children;
+		const Durin::FObjectKey OuterKey(Outer);
+		std::vector<Durin::TObjectKey<Durin::DObject>> Children;
 		Children.reserve(ChildCount);
 		for (size_t Index = 0; Index < ChildCount; ++Index)
 		{
 			auto* Child = Durin::NewObject<Durin::DObject>(Outer, Durin::FName(std::format("WideOuterChild_{}", Index)));
 			Durin::AddToRoot(Child);
-			Children.push_back(Child);
+			Children.emplace_back(Child);
 		}
 
 		Durin::MarkAsGarbage(Outer);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(Outer));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), nullptr);
 		std::unordered_set<Durin::FName> RootNames{OccupiedRoot->GetFName()};
-		for (Durin::DObject* Child : Children)
+		for (const auto& Key : Children)
 		{
-			EXPECT_TRUE(ObjectArrayContains(Child));
+			auto* Child = Key.ResolveObjectPtr();
+			ASSERT_NE(Child, nullptr);
 			EXPECT_EQ(Child->GetOuter(), Durin::GetTransientPackage());
 			EXPECT_TRUE(RootNames.insert(Child->GetFName()).second);
 			Durin::RemoveFromRoot(Child);
@@ -4033,21 +4050,23 @@ namespace
 			Durin::DObject::StaticClass(), Durin::GetTransientPackage(), Durin::NAME_None,
 			Durin::EObjectFlags::Public | Durin::EObjectFlags::Standalone);
 		ASSERT_NE(Object, nullptr);
+		const Durin::FObjectKey ObjectKey(Object);
 		EXPECT_TRUE(Object->HasAnyObjectFlags(Durin::EObjectFlags::Public));
 		EXPECT_TRUE(Object->HasAnyObjectFlags(Durin::EObjectFlags::Standalone));
 		EXPECT_FALSE(Object->HasAnyInternalFlags(Durin::EObjectInternalFlags::RootSet));
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(ObjectArrayContains(Object));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
 		Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
-		EXPECT_FALSE(ObjectArrayContains(Object));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 
 		Durin::DObject* ExplicitGarbage = Durin::NewObject(
 			Durin::DObject::StaticClass(), Durin::GetTransientPackage(), Durin::NAME_None,
 			Durin::EObjectFlags::Standalone);
+		const Durin::FObjectKey ExplicitGarbageKey(ExplicitGarbage);
 		Durin::MarkAsGarbage(ExplicitGarbage);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(ExplicitGarbage));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ExplicitGarbageKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, CppPackagesOwnReflectedTypesAndAreStableRoots)
@@ -4073,13 +4092,15 @@ namespace
 		EXPECT_EQ(CorePackage->GetCppModuleName(), Durin::FName("CoreDObject"));
 
 		Durin::DPackage* OtherPackage = Durin::FindOrCreateCppPackage("CoreDObjectTests");
+		const Durin::FObjectKey CorePackageKey(CorePackage);
+		const Durin::FObjectKey OtherPackageKey(OtherPackage);
 		ASSERT_NE(OtherPackage, nullptr);
 		EXPECT_NE(OtherPackage, CorePackage);
 		EXPECT_EQ(Durin::FindPackage("/Cpp/CoreDObjectTests"), OtherPackage);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(ObjectArrayContains(CorePackage));
-		EXPECT_TRUE(ObjectArrayContains(OtherPackage));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(CorePackageKey), CorePackage);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OtherPackageKey), OtherPackage);
 	}
 
 	TEST(FCoreDObjectReflectionTests, MarkAsGarbageDefersPhysicalDestructionUntilGarbageCollection)
@@ -4088,12 +4109,11 @@ namespace
 
 		auto* Object = Durin::NewObject<DLifecycleTestObject>();
 		const Durin::FObjectKey Handle = Durin::FObjectKey(Object);
-		ASSERT_TRUE(ObjectArrayContains(Object));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(Handle), Object);
 
 		Durin::MarkAsGarbage(Object);
 
 		EXPECT_FALSE(Durin::IsValid(Object));
-		EXPECT_TRUE(ObjectArrayContains(Object));
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(Handle), Object);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 0u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
@@ -4101,7 +4121,7 @@ namespace
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_FALSE(ObjectArrayContains(Object));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(Handle), nullptr);
 		EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
@@ -4140,7 +4160,7 @@ namespace
 		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
-		EXPECT_TRUE(ObjectArrayContains(Object));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), Object);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().CandidateObjectCount, 1u);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().SweptObjectCount, 0u);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 1u);
@@ -4156,7 +4176,6 @@ namespace
 
 		Object->bReadyForFinishDestroy = true;
 		Durin::IncrementalPurgeGarbage();
-		EXPECT_FALSE(ObjectArrayContains(Object));
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), nullptr);
 		EXPECT_TRUE(Package->GetTopLevelAssets().empty());
 		EXPECT_TRUE(Durin::GDObjectArray.IsObjectNameAvailable(Package.Get(), "Deferred"));
@@ -4173,18 +4192,19 @@ namespace
 		DLifecycleTestObject::ResetLifecycleCounts();
 		FShutdownDestroyScheduler Scheduler;
 		auto* Object = Durin::NewObject<DLifecycleTestObject>();
+		const Durin::FObjectKey ObjectKey(Object);
 		Object->ShutdownDestroyScheduler = &Scheduler;
 		Durin::MarkAsGarbage(Object);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
-		EXPECT_TRUE(ObjectArrayContains(Object));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
 
 		Scheduler.bFenceComplete = true;
 		Durin::IncrementalPurgeGarbage();
-		EXPECT_FALSE(ObjectArrayContains(Object));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 0u);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
@@ -4197,12 +4217,14 @@ namespace
 
 		Durin::DObject* RootedObject = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* UnreachableObject = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey RootedObjectKey(RootedObject);
+		const Durin::FObjectKey UnreachableObjectKey(UnreachableObject);
 		Durin::AddToRoot(RootedObject);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_TRUE(ObjectArrayContains(RootedObject));
-		EXPECT_FALSE(ObjectArrayContains(UnreachableObject));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(RootedObjectKey), RootedObject);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(UnreachableObjectKey), nullptr);
 
 		Durin::RemoveFromRoot(RootedObject);
 		Durin::MarkAsGarbage(RootedObject);
@@ -4215,7 +4237,7 @@ namespace
 		Durin::AddToRoot(Object);
 		Durin::MarkAsGarbage(Object);
 
-		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
 		EXPECT_EQ(ObjectKey.ResolveObjectPtr(), nullptr);
 		EXPECT_FALSE(Durin::IsValid(Object));
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -4228,15 +4250,18 @@ namespace
 		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* ObjectPtrReferencedObject = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey OwnerKey(Owner);
+		const Durin::FObjectKey ReferencedObjectKey(ReferencedObject);
+		const Durin::FObjectKey ObjectPtrReferencedObjectKey(ObjectPtrReferencedObject);
 		Owner->Reference = ReferencedObject;
 		Owner->ObjectPtrReference = ObjectPtrReferencedObject;
 		Durin::AddToRoot(Owner);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_TRUE(ObjectArrayContains(Owner));
-		EXPECT_FALSE(ObjectArrayContains(ReferencedObject));
-		EXPECT_TRUE(ObjectArrayContains(ObjectPtrReferencedObject));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), Owner);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ReferencedObjectKey), nullptr);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectPtrReferencedObjectKey), ObjectPtrReferencedObject);
 
 		Durin::RemoveFromRoot(Owner);
 		Durin::MarkAsGarbage(Owner);
@@ -4247,12 +4272,14 @@ namespace
 
 		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		auto* Inner = Durin::NewObject<DLifecycleTestObject>(Outer, Durin::FName("GCInnerObject"));
+		const Durin::FObjectKey OuterKey(Outer);
+		const Durin::FObjectKey InnerKey(Inner);
 		Durin::AddToRoot(Outer);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_TRUE(ObjectArrayContains(Outer));
-		EXPECT_FALSE(ObjectArrayContains(Inner));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OuterKey), Outer);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(InnerKey), nullptr);
 
 		Durin::RemoveFromRoot(Outer);
 		Durin::MarkAsGarbage(Outer);
@@ -4264,10 +4291,12 @@ namespace
 
 		auto* Outer = Durin::NewObject<DLifecycleTestObject>();
 		auto* Inner = Durin::NewObject<DLifecycleTestObject>(Outer, Durin::FName("GCUnreachableInner"));
+		const Durin::FObjectKey OuterKey(Outer);
+		const Durin::FObjectKey InnerKey(Inner);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_FALSE(ObjectArrayContains(Outer));
-		EXPECT_FALSE(ObjectArrayContains(Inner));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(InnerKey), nullptr);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 2u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 2u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 2u);
@@ -4279,18 +4308,21 @@ namespace
 		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Inner = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("GCReverseInner"));
 		Durin::DObject* Sibling = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("GCReverseSibling"));
+		const Durin::FObjectKey OuterKey(Outer);
+		const Durin::FObjectKey InnerKey(Inner);
+		const Durin::FObjectKey SiblingKey(Sibling);
 		Durin::AddToRoot(Inner);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(ObjectArrayContains(Outer));
-		EXPECT_TRUE(ObjectArrayContains(Inner));
-		EXPECT_FALSE(ObjectArrayContains(Sibling));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OuterKey), Outer);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(InnerKey), Inner);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(SiblingKey), nullptr);
 
 		Durin::RemoveFromRoot(Inner);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(Outer));
-		EXPECT_FALSE(ObjectArrayContains(Inner));
-		EXPECT_FALSE(ObjectArrayContains(Sibling));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(InnerKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(SiblingKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, ExplicitNativeReferenceKeepsObjectReachable)
@@ -4298,13 +4330,15 @@ namespace
 
 		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey OwnerKey(Owner);
+		const Durin::FObjectKey ReferencedObjectKey(ReferencedObject);
 		Owner->NativeReference = ReferencedObject;
 		Durin::AddToRoot(Owner);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_TRUE(ObjectArrayContains(Owner));
-		EXPECT_TRUE(ObjectArrayContains(ReferencedObject));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), Owner);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ReferencedObjectKey), ReferencedObject);
 
 		Durin::RemoveFromRoot(Owner);
 		Durin::MarkAsGarbage(Owner);
@@ -4316,16 +4350,18 @@ namespace
 
 		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Inner = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("GCExplicitInner"));
+		const Durin::FObjectKey OuterKey(Outer);
+		const Durin::FObjectKey InnerKey(Inner);
 		Durin::AddToRoot(Inner);
 		Durin::MarkAsGarbage(Outer);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_FALSE(ObjectArrayContains(Outer));
-		EXPECT_TRUE(ObjectArrayContains(Inner));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), nullptr);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(InnerKey), Inner);
 		EXPECT_EQ(Inner->GetOuter(), Durin::GetTransientPackage());
 		Durin::RemoveFromRoot(Inner);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(Inner));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(InnerKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, HierarchyGarbageMarkingUsesCurrentOuterTreeAndHonorsReparenting)
@@ -4336,6 +4372,11 @@ namespace
 		Durin::DObject* DoomedGrandchild = Durin::NewObject<Durin::DObject>(DoomedChild, Durin::FName("HierarchyDoomedGrandchild"));
 		Durin::DObject* NewOuter = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* ReparentedChild = Durin::NewObject<Durin::DObject>(OriginalOuter, Durin::FName("HierarchyReparentedChild"));
+		const Durin::FObjectKey OriginalOuterKey(OriginalOuter);
+		const Durin::FObjectKey DoomedChildKey(DoomedChild);
+		const Durin::FObjectKey DoomedGrandchildKey(DoomedGrandchild);
+		const Durin::FObjectKey NewOuterKey(NewOuter);
+		const Durin::FObjectKey ReparentedChildKey(ReparentedChild);
 		ReparentedChild->SetOuterPrivate(NewOuter);
 		Durin::AddToRoot(ReparentedChild);
 
@@ -4349,11 +4390,11 @@ namespace
 		EXPECT_EQ(ReparentedChild->GetOuter(), NewOuter);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(OriginalOuter));
-		EXPECT_FALSE(ObjectArrayContains(DoomedChild));
-		EXPECT_FALSE(ObjectArrayContains(DoomedGrandchild));
-		EXPECT_TRUE(ObjectArrayContains(NewOuter));
-		EXPECT_TRUE(ObjectArrayContains(ReparentedChild));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OriginalOuterKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(DoomedChildKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(DoomedGrandchildKey), nullptr);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(NewOuterKey), NewOuter);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ReparentedChildKey), ReparentedChild);
 
 		Durin::RemoveFromRoot(ReparentedChild);
 		Durin::MarkObjectHierarchyAsGarbage(NewOuter);
@@ -4382,13 +4423,15 @@ namespace
 
 		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Child = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("AutomaticHierarchyChild"));
+		const Durin::FObjectKey OuterKey(Outer);
+		const Durin::FObjectKey ChildKey(Child);
 		Durin::MarkObjectHierarchyAsGarbage(Outer);
 
-		EXPECT_TRUE(ObjectArrayContains(Outer));
-		EXPECT_TRUE(ObjectArrayContains(Child));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OuterKey), Outer);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ChildKey), Child);
 		EXPECT_TRUE(Durin::TryCollectGarbage(Durin::EObjectFlags::Standalone));
-		EXPECT_FALSE(ObjectArrayContains(Outer));
-		EXPECT_FALSE(ObjectArrayContains(Child));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OuterKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ChildKey), nullptr);
 
 	}
 
@@ -4420,12 +4463,13 @@ namespace
 	TEST(FCoreDObjectReflectionTests, RootSetIsIdempotentAndStrongPointersAreComposable)
 	{
 		Durin::DObject* RootedObject = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey RootedObjectKey(RootedObject);
 
 		Durin::AddToRoot(RootedObject);
 		Durin::AddToRoot(RootedObject);
 		Durin::RemoveFromRoot(RootedObject);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(RootedObject));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(RootedObjectKey), nullptr);
 
 		Durin::DObject* StrongObject = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectKey StrongHandle = Durin::FObjectKey(StrongObject);
@@ -4436,11 +4480,11 @@ namespace
 			Durin::TStrongObjectPtr<Durin::DObject> Moved(std::move(First));
 			Second.Reset();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			EXPECT_TRUE(ObjectArrayContains(StrongObject));
+			EXPECT_EQ(Durin::GDObjectArray.Resolve(StrongHandle), StrongObject);
 		}
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(StrongObject));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(StrongHandle), nullptr);
 		EXPECT_FALSE(Durin::TStrongObjectPtr<Durin::DObject>(StrongHandle));
 	}
 
@@ -4484,15 +4528,17 @@ namespace
 			Innermost = Durin::NewObject<Durin::DObject>(Innermost, Durin::FName("GCDeepOuter"));
 		}
 		Durin::AddToRoot(Innermost);
+		const Durin::FObjectKey OutermostKey(Outermost);
+		const Durin::FObjectKey InnermostKey(Innermost);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(ObjectArrayContains(Outermost));
-		EXPECT_TRUE(ObjectArrayContains(Innermost));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OutermostKey), Outermost);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(InnermostKey), Innermost);
 
 		Durin::RemoveFromRoot(Innermost);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(Outermost));
-		EXPECT_FALSE(ObjectArrayContains(Innermost));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OutermostKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(InnermostKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, VectorTObjectPtrPropertiesKeepElementsReachable)
@@ -4502,6 +4548,10 @@ namespace
 		Durin::DObject* RawReferencedObject = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* ObjectPtrReferencedObjectA = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* ObjectPtrReferencedObjectB = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey OwnerKey(Owner);
+		const Durin::FObjectKey RawReferencedObjectKey(RawReferencedObject);
+		const Durin::FObjectKey ObjectPtrReferencedObjectAKey(ObjectPtrReferencedObjectA);
+		const Durin::FObjectKey ObjectPtrReferencedObjectBKey(ObjectPtrReferencedObjectB);
 		Owner->RawReferences.push_back(RawReferencedObject);
 		Owner->ObjectPtrReferences.push_back(ObjectPtrReferencedObjectA);
 		Owner->ObjectPtrReferences.push_back(ObjectPtrReferencedObjectB);
@@ -4509,10 +4559,10 @@ namespace
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_TRUE(ObjectArrayContains(Owner));
-		EXPECT_FALSE(ObjectArrayContains(RawReferencedObject));
-		EXPECT_TRUE(ObjectArrayContains(ObjectPtrReferencedObjectA));
-		EXPECT_TRUE(ObjectArrayContains(ObjectPtrReferencedObjectB));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), Owner);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(RawReferencedObjectKey), nullptr);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectPtrReferencedObjectAKey), ObjectPtrReferencedObjectA);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectPtrReferencedObjectBKey), ObjectPtrReferencedObjectB);
 
 		Durin::RemoveFromRoot(Owner);
 		Durin::MarkAsGarbage(Owner);
@@ -4589,6 +4639,18 @@ namespace
 		Durin::DPackage* SoftPackage = Durin::CreatePackage(SoftAssetPath);
 		Durin::DObject* SoftReference =
 			Durin::NewObject<Durin::DObject>(SoftPackage, Durin::FName("GCSchemaSoft"));
+		const Durin::FObjectKey OwnerKey(Owner);
+		const Durin::FObjectKey SharedReferenceKey(SharedReference);
+		const Durin::FObjectKey RawReferenceKey(RawReference);
+		const Durin::FObjectKey NestedReferenceKey(NestedReference);
+		const Durin::FObjectKey StaticReferenceAKey(StaticReferenceA);
+		const Durin::FObjectKey StaticReferenceBKey(StaticReferenceB);
+		const Durin::FObjectKey StructArrayReferenceKey(StructArrayReference);
+		const Durin::FObjectKey NestedArrayReferenceKey(NestedArrayReference);
+		const Durin::FObjectKey DirectMapReferenceKey(DirectMapReference);
+		const Durin::FObjectKey ArrayMapReferenceKey(ArrayMapReference);
+		const Durin::FObjectKey SoftPackageKey(SoftPackage);
+		const Durin::FObjectKey SoftReferenceKey(SoftReference);
 
 		Owner->BaseReference = SharedReference;
 		Owner->DuplicateReference = SharedReference;
@@ -4608,24 +4670,24 @@ namespace
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		EXPECT_TRUE(ObjectArrayContains(Owner));
-		EXPECT_TRUE(ObjectArrayContains(SharedReference));
-		EXPECT_FALSE(ObjectArrayContains(RawReference));
-		EXPECT_TRUE(ObjectArrayContains(NestedReference));
-		EXPECT_TRUE(ObjectArrayContains(StaticReferenceA));
-		EXPECT_TRUE(ObjectArrayContains(StaticReferenceB));
-		EXPECT_TRUE(ObjectArrayContains(StructArrayReference));
-		EXPECT_TRUE(ObjectArrayContains(NestedArrayReference));
-		EXPECT_TRUE(ObjectArrayContains(DirectMapReference));
-		EXPECT_TRUE(ObjectArrayContains(ArrayMapReference));
-		EXPECT_FALSE(ObjectArrayContains(SoftReference));
-		EXPECT_FALSE(ObjectArrayContains(SoftPackage));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), Owner);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(SharedReferenceKey), SharedReference);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(RawReferenceKey), nullptr);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(NestedReferenceKey), NestedReference);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(StaticReferenceAKey), StaticReferenceA);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(StaticReferenceBKey), StaticReferenceB);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(StructArrayReferenceKey), StructArrayReference);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(NestedArrayReferenceKey), NestedArrayReference);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(DirectMapReferenceKey), DirectMapReference);
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(ArrayMapReferenceKey), ArrayMapReference);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(SoftReferenceKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(SoftPackageKey), nullptr);
 
 		Durin::RemoveFromRoot(Owner);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(Owner));
-		EXPECT_FALSE(ObjectArrayContains(SharedReference));
-		EXPECT_FALSE(ObjectArrayContains(ArrayMapReference));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(OwnerKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(SharedReferenceKey), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(ArrayMapReferenceKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, MapPropertySupportsEditorMutationOperations)
@@ -5900,13 +5962,14 @@ namespace
 	{
 		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		Durin::DObject* Target = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey TargetKey(Target);
 		Owner->WeakReference = Target;
 		Owner->WeakReferences.emplace_back(Target);
 		Owner->WeakMap.emplace("Target", Target);
 		Durin::AddToRoot(Owner);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(ObjectArrayContains(Target));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(TargetKey), nullptr);
 		EXPECT_EQ(Owner->WeakReference.Get(), nullptr);
 		ASSERT_EQ(Owner->WeakReferences.size(), 1u);
 		EXPECT_EQ(Owner->WeakReferences[0].Get(), nullptr);
@@ -5940,6 +6003,7 @@ namespace
 		const uint64 InitialCount = Durin::GDObjectArray.GetNum();
 		Durin::DObject* A = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* B = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectKey BKey(B);
 		EXPECT_EQ(Durin::GDObjectArray.GetNum(), InitialCount + 2);
 		EXPECT_EQ(Durin::GetGarbageObjectCount(), 0u);
 
@@ -5953,7 +6017,7 @@ namespace
 		EXPECT_EQ(Durin::GDObjectArray.GetNum(), InitialCount);
 		EXPECT_EQ(Durin::GetGarbageObjectCount(), 0u);
 
-		EXPECT_FALSE(ObjectArrayContains(B));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(BKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, ConstructDEnumCreatesRuntimeEnumMetadata)
@@ -7054,10 +7118,11 @@ namespace
 		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
 		for (Durin::DObject* Object : StructOpsTest::SideEffectObjects)
 			EXPECT_TRUE(Object->IsGarbage());
+		const std::vector<Durin::FObjectKey> Keys(StructOpsTest::SideEffectObjects.begin(), StructOpsTest::SideEffectObjects.end());
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_LE(Durin::GDObjectArray.GetNum(), ObjectCountBefore);
-		for (Durin::DObject* Object : StructOpsTest::SideEffectObjects)
-			EXPECT_FALSE(Durin::GDObjectArray.Contains(Object));
+		for (const auto& Key : Keys)
+			EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), nullptr);
 		StructOpsTest::SideEffectObjects.clear();
 	}
 
@@ -7065,6 +7130,7 @@ namespace
 	{
 		StructOpsTest::DefaultReferenceTarget = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Target = StructOpsTest::DefaultReferenceTarget;
+		const Durin::FObjectKey TargetKey(Target);
 
 		static Durin::FDStructOps ReferenceOps;
 		ReferenceOps.Flags = Durin::EDStructOpsFlags::DefaultConstruct
@@ -7101,12 +7167,12 @@ namespace
 		ASSERT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Ready);
 		StructOpsTest::DefaultReferenceTarget = nullptr;
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(Durin::GDObjectArray.Contains(Target));
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(TargetKey), Target);
 
 		Durin::ReleaseDStructDefaultsForModule(Durin::FName("StructDefaultLifecycleTest"));
 		EXPECT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Released);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(Durin::GDObjectArray.Contains(Target));
+		EXPECT_EQ(Durin::GDObjectArray.Resolve(TargetKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, StructDefaultEligibilityReportsStableReasons)

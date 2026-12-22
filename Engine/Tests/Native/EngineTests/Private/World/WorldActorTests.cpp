@@ -832,6 +832,32 @@ TEST(FWorldTests, RenamesActorsWithUniqueNames)
 
 #if DURIN_WITH_EDITOR
 
+TEST(FWorldTests, DestroyAllActorsKeepsActorsSpawnedByRemovalCallbacks)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Level = World->GetCurrentLevel();
+	const TObjectKey<AActor> First(World->SpawnActor<AActor>("First"));
+	const TObjectKey<AActor> Last(World->SpawnActor<AActor>("Last"));
+	ASSERT_TRUE(First.ResolveObjectPtr());
+	ASSERT_TRUE(Last.ResolveObjectPtr());
+	bool bHandled = false;
+	const auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed) {
+		if (&Changed != Level || bHandled) return;
+		bHandled = true;
+		EXPECT_TRUE(World->DestroyActor(First.ResolveObjectPtr()));
+		EXPECT_NE(World->SpawnActor<AActor>("Replacement"), nullptr);
+	});
+	Level->DestroyAllActors();
+	FEditorSupportDelegates::ActorHierarchyChanged.Remove(Handle);
+	EXPECT_TRUE(bHandled);
+	EXPECT_EQ(First.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(Last.ResolveObjectPtr(), nullptr);
+	EXPECT_NE(Level->FindActorByName("Replacement"), nullptr);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FWorldTests, NotifiesEditorWhenActorHierarchyChanges)
 {
 	Durin::DWorld* World = CreateWorld();
