@@ -72,8 +72,9 @@ namespace Durin
 		struct FSimpleStyleUniform
 		{
 			float AlphaScale = 1.0f;
-			FVector3f Padding{0.0f};
+			float Padding[3]{};
 		};
+		static_assert(sizeof(FSimpleStyleUniform) == 16);
 
 		auto MakePipelineKey(const FSimpleElementBatchKey& Key,
 			EPixelFormat OutputFormat)

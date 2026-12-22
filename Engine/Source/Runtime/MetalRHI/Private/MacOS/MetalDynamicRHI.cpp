@@ -31,7 +31,7 @@ namespace Durin
 		{
 			const auto CanonicalAccess = GetMetalCanonicalBufferAccess(Desc.Usage);
 			const auto Access = CanonicalAccess == ERHIAccess::None ? ERHIAccess::HostWrite : CanonicalAccess;
-			if (RHIValidation::IsEnabled()) GetValidationState().Apply(0, Desc.InitialData.Size, Access);
+			RHIValidation::SetAccess({this, 0, Desc.InitialData.Size}, Access);
 			if (Desc.InitialData.Size == Desc.Size) SetTrackedAccess({Access, ERHIPipeline::Graphics});
 		}
 	}
@@ -316,8 +316,10 @@ namespace Durin
 			{
 				return CreateMetalComputePipeline(Device.get(), Initializer);
 			}
-			auto RHIGetDefaultContext() -> IRHICommandContext* override
+		private:
+			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override
 			{ return CommandContext.get(); }
+		public:
 			auto RHIGetViewportBackBuffer(FRHIViewport* Viewport)
 			-> TRefCountPtr<FRHITexture> override
 			{

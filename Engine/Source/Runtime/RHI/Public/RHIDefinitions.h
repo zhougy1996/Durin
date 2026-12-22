@@ -3,6 +3,11 @@
 #include "CoreMinimal.h"
 #include "Misc/TargetIdentity.h"
 
+// Must be identical across all modules that share RHI types.
+#ifndef ENABLE_RHI_VALIDATION
+	#define ENABLE_RHI_VALIDATION (DURIN_BUILD_DEBUG || DURIN_BUILD_RELEASE)
+#endif
+
 namespace Durin
 {
 	enum class EShaderRuntimeBackend : uint32 { Vulkan = 1, Metal = 2 };

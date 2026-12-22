@@ -1,6 +1,6 @@
 # Native Test RHI Consolidation Plan
 
-Summary: Remove unnecessary device dependencies, merge queue-only test devices and keep hardware behavior on real backends.
+Summary: Introduce an independent runtime FValidationContext and retire only test coverage proven redundant.
 
 Last reviewed: 2026-12-22
 
@@ -9,12 +9,15 @@ Completed:
 
 ## Current Status
 
-Design revision against `c1c2be26a`. No test implementation has changed.
-This supersedes the earlier proposal to introduce FTestDynamicRHIBase.
-That proposal counted repeated methods before checking which callers actually
-need a device. Start by removing fixture dependencies. Keep a small number
-of observable test doubles where the stimulus or outcome is unavailable on
-a normal device. No target count or line reduction is an acceptance gate.
+Runtime design at `d9ce99aab` following the audit at `9851c960e`.
+Stages 0 through 3.6 passed on Win64-Debug-DurinEditor. Metal source and
+fixtures migrated, with macOS build and runtime verification outstanding.
+This is the single plan for validation
+parity and test device decisions. It supersedes
+the FTestDynamicRHIBase proposal and revises the device-removal sequence.
+[Native Test Maintainability](NativeTestMaintainability.md) retains its
+completed work and remaining rendering test organization. Coordinate shared
+fixtures there without repeating the device work.
 
 The source inventory covers Engine and Sandbox. Following inheritance from
 FDynamicRHI through named and local classes found 22 device declarations
@@ -25,6 +28,10 @@ to this revision. This is static evidence. Runtime equivalence remains to be
 verified during implementation.
 
 ## Goal
+
+Catch invalid commands during normal editor and game execution on supported
+validation builds. Centralize interception across Vulkan and Metal. Keep
+FDynamicRHI concrete and retain one ordered stream of validation operations.
 
 For each assertion, identify the production behavior, the smallest necessary
 input and the observable failure. Prefer an existing test at the owning layer.
@@ -48,7 +55,164 @@ This observation does not establish Epic's internal coverage.
   permits no-output execution. It cannot certify pixel or completion results.
 - `Source/Runtime/RHI/Public/RHIValidation.h` validates and forwards calls
   to another device. Retain Durin's existing validation and death tests.
-  A second validation backend would add another interface maintenance surface.
+  Its wrapper requires an underlying backend even when validation is enabled.
+
+## Validation audit
+
+Compared the installed UE source above with Durin at `9851c960e`.
+UE locations below are in Source/Runtime/RHI. V is Private/RHIValidation.cpp,
+C is Public/RHIValidationContext.h and T is Public/RHIValidationCommon.h.
+Durin paths are relative to Engine/Source/Runtime. Backend filenames refer
+to VulkanRHI/Private or MetalRHI/Private/MacOS. A gap means no equivalent
+was identified on the inspected path. This is a source comparison, including
+Metal, without a runtime parity claim.
+
+| Contract | UE 5.8 evidence | Durin evidence and decision |
+| --- | --- | --- |
+| Device selection and bypass | FValidationRHI wraps the device and exposes GetNonValidationRHI in Public/RHIValidation.h | RHIDefinitions.h and RHITransition.cpp guard optional tracking with ENABLE_RHI_VALIDATION and DURIN_RHI_VALIDATION. No transparent device wrapper. Keep mandatory checks independent of this switch. |
+| Context lifetime | V:597–750 wraps default, parallel and compute contexts and handles finalization and submission | RHI/Public/RHIContext.h plus VulkanContext.cpp:212,312 attach recording to contexts and batches. Keep tracker ownership there under the outer context. Check cancellation and replay separately from immediate execution. |
+| Resource creation and views | Public/RHIValidation.h initialization, V:1071–1093,1184 view and descriptor checks | RHI/Public/Backend/RHIValidation.h:272 and RHI/Private/RHIResources.cpp validate descriptions and ranges. Reuse these rules. Native format support remains device-specific. |
+| Pipelines and pass attachments | V:788 and C render-pass and pipeline checks | RHI pipeline creation checks plus VulkanContext.cpp:102 and MetalCommandContext.cpp:210 validate attachments. Keep native compatibility checks. Attachment coverage alone does not establish shader access. |
+| Buffer and texture state | T resource identities and V:830 transitions | RHI/Public/Backend/RHIValidation.h:11–54 and RHI/Private/RHITransition.cpp:185–240 track byte intervals, aspects, mips and layers. Retain the distinction between compatible reads and exact transition sources. |
+| Split barriers and pipelines | T pipeline operations and V:830 | RHI/Private/RHICommandList.cpp:1074,1098 and FOperation::Validate check open splits and executing pipeline. Keep ordered publication and native ownership checks separate. |
+| Copies | C:1196–1213 asserts whole source and destination identities. Preserve Durin's finer ranges. | VulkanContext.cpp:601,631,671,707 checks transfer access. MetalCommandContext.cpp:543,565,597,628 validates shape but lacks equivalent tracked uses in the four paths. First parity pilot. |
+| Lock and update | V:1020,1093 lock checks | MetalCommandContext.cpp:680 applies update state. A state update does not prove matching lock lifetimes. Audit only exposed map or update contracts before adding bookkeeping. |
+| Binding updates | C:301 shader parameter validation and V:1393 uniform checks | RHIResources.cpp:403–440 and MetalCommandContext.cpp:1045–1100 check stage, slot, kind, array and completeness. Preserve whole-batch preflight. VulkanPendingState.cpp:410 has a separate full descriptor validation switch. |
+| Shader resource use | C binding tracker checks resources used by draw or dispatch | VulkanPendingState.cpp:55,76 validates texture and buffer uses. No corresponding Metal tracked check located for bound resources. Check effective views at consumption, including unchanged bindings after transitions. |
+| Uniform ABI | V:1393 checks layout hashes and required bindings | RHICommandList.cpp:119 checks physical ranges. RenderCore schema checks depend on declared metadata. A physically valid dynamic range can be smaller than the shader requires. Close this at the reflection boundary. |
+| Draw inputs | C draw and indirect operations, V:1483,1494 | VulkanContext.cpp:1272,1312,1332,1352 checks vertex, index and argument reads. MetalCommandContext.cpp:1175–1247 checks streams and arguments. No equivalent tracked reads located there. Use consumed bytes only. |
+| Dispatch | Public/RHIValidation.h group and indirect validation | RHICommandList.cpp:3299–3376 and RHIValidation.h:215 cover argument legality. Compare Metal indirect access with VulkanContext.cpp:1219 independently of ABI checks. |
+| Transient resource aliasing | V:584,830,3583 and T model acquisition, overlap and discard | RHIContext.h:27–60 FUse describes buffer or texture access. No equivalent allocator event stream identified. Leave physical reuse with allocator and backend tests until RHI owns an alias contract. |
+| Explicit UAV overlap | T:191–210,577 onward models overlap scopes | No equivalent public scope identified. Do not infer permission from a writable binding or add a new public feature for parity. |
+| Diagnostics | V:750,1281–1333 carries breadcrumbs and deduplicates failures | RHITransition.cpp reports resource, range, expected and tracked state. Add operation kind and available region or batch location to deferred failures. Preserve the first failure and avoid per-use string allocation. |
+
+Do not count UE features without a matching Durin command as missing tests.
+Keep platform debug layers separate from portable RHI validation. See
+[resource transitions](../Runtime/Rendering/RHI/RHIResourceTransitions.md)
+and [diagnostics](../Runtime/Rendering/RHI/RHIDiagnosticsAndConformance.md).
+
+### Runtime validation architecture
+
+Select an independent `FValidationContext final : IRHICommandContext` in
+RHI/Private, backed by the existing validation library. Intercept execution
+on the thread consuming the command, including direct context calls. Keep
+record-time admission and snapshots in the command list. Do not validate
+deferred work against global state at producer recording time.
+
+```text
+Editor / game / GPU tests
+    RDG or direct RHI command list
+        replay or immediate context call
+            FValidationContext (when enabled)
+                portable preflight and access requirements
+                inner IRHICommandContext (Vulkan or Metal)
+                    native ownership, barriers, descriptors and encoding
+            existing ordered tracker, batch and submission path
+```
+
+UE 5.8 uses FValidationRHI as the factory. V:597–671 reuses the highest
+default context, creates independent graphics and compute wrappers and
+seeds a parallel child with the enclosing pass. C:447 and C:1310 link the
+inner context to its wrapper and tracker. V:677–750 closes validation work
+before context reuse and carries it to submission. Adopt those invariants
+with the following adaptations.
+
+| Boundary in Durin | Proposed ownership and behavior |
+| --- | --- |
+| [FDynamicRHI](../../Engine/Source/Runtime/RHI/Public/DynamicRHI.h#L267) | Keep GDynamicRHI concrete. Make RHIGetDefaultContext, RHIGetCommandContext, RHIGetParallelCommandContext and RHIFinalizeContexts nonvirtual public entry points calling protected backend implementations. Preserve return types, nulls and noexcept. This moves UE's factory responsibility to four existing boundaries. Rename overrides across all projects, including doubles. |
+| Default and physical queues | Give each native serial context one stable borrowed wrapper owned by that context under the validation build guard. Link on the execution owner before publication. RHIGetQueueContext calls the inner selector once for its side effects, then returns the selected outer identity, including self. Never key by logical pipeline alone. Drain work and unlink before native teardown. |
+| [Resolution and overrides](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp#L284) | Audit ResolveContext, SelectQueue, FEncoderState, frame fallback and explicit graphics overrides. Store only outer pointers in active, submission and translated slots. Normalize an explicit borrowed override exactly once and preserve its lifetime. Direct backend-internal operations need an explicit native boundary and risk review. |
+| [Pipeline binding](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp#L252) | BindContext writes ExecutingPipeline directly and GetPipeline is nonvirtual. Centralize activation so outer and inner agree before every use, including async on a shared queue and restoration. Forward replay storage ownership. |
+| Independent recording | One owned wrapper holds one unique inner context per acquired encoder. Graphics and async both return IRHICommandContext in Durin. Share one wrapper class and enforce pipeline restrictions. Never attach a borrowed wrapper to an owned encoder. |
+| Parallel pass | Capture immutable pass compatibility data at RHIBeginParallelRenderPass and propagate it to child acquisition without exposing a wrapped state to native casts. Start each child with fresh bindings. Keep the parent alive until join. Do not issue a second native begin or end. |
+| Finalize and cancel | At RHICommandList.cpp:1651–1661 detach each owned inner exactly once before backend finalization. Preserve empty slots and bRenderPassChild. Leave the tracker with the inner until the existing finalizer drains it. Destruction without finalization drops pending uses without publication. No wrapper reference may outlive its context. |
+| Serial submit and present | Forward local, pending, viewport, present and end-frame finalizers plus RHIGetCommandSubmission. Preserve empty batches and the existing coordinator. IRHICommandContext::RHISubmitCommands is nonvirtual and relies on these virtual calls. Do not add a second submission or validation queue. |
+| Native escape | Provide a narrow internal lowest-context accessor for operations such as VulkanBuffer.cpp:131,186 mapped writes. Restrict its use to audited native consumers. Verify backend identity before a concrete cast. Public command execution must stay on the outer context. |
+
+**One ordered stream.** Unlike UE's outer tracker storage, keep Durin's
+existing inner ValidationTracker. Grant the wrapper narrow internal access
+to the inner ValidateAccess path. Calling its own inherited ValidateAccess
+would replay immediately on an empty tracker. Preserve VulkanContext.cpp:883
+Barrier.PriorUses, child finalization at 284, batch finalization at 312–319
+and replay at 557. A single list-wide flush would reorder uses around
+barriers. Preflight complete batches before side effects. Immediate checks
+reject before forwarding. Deferred state checks reject at ordered replay
+before native submission, even if encoding already happened.
+
+**Split policy from physical effects.** VulkanContext.cpp:853–871 combines
+UseBufferRange, ClaimOwnership, RecordedAccess and optional validation.
+Keep the first three in Vulkan. Move only portable access requirements to
+the wrapper. Resolve backing identity at the same instant as native use
+(including active mapped writes), using a narrow backend resolver if needed.
+For checks dependent on native resolution, keep the inner check until
+logical and physical results match. Assign one emitter per use, including
+when a backend implements a public operation through another operation.
+
+**Coverage and rollout.** Explicitly override all 58 context virtual
+declarations, including the 27 with defaults. Forward unsupported operations
+to their existing implementation. Audit future additions with a declaration
+comparison in review or build tooling, including inherited defaults. No
+per-method call-count test suite. Use ENABLE_RHI_VALIDATION independently of DO_CHECK and retain the
+process-start DURIN_RHI_VALIDATION=off switch. Disabled builds and runs
+return raw contexts with no wrapper allocation. Mandatory legality, queue
+ownership and resource lifetime rules remain active. Keep native debug
+layers independently selectable.
+
+| Phase | Checks on the real execution path | Proof before removing old checks |
+| --- | --- | --- |
+| Forwarding | All methods, including queries, readback, storage, lifecycle and diagnostics | Same output, queue selection, submission count, resource retirement and teardown with validation on and off |
+| Copy | All four directions, exact bytes and subresources, source and destination, region index | Fault each side and a late region separately. Verify valid neighboring ranges and readback. Observe exactly one use per required range. |
+| Pass and binding | Attachment ranges, pipeline compatibility, stage, partial updates, arrays, required slots and dynamic offsets | Invalidate on incompatible pipeline or pass changes. Recheck effective access at consumption even on descriptor cache hits. Keep native descriptor and ownership work. |
+| Draw and dispatch | Direct and indirect calls, vertex and index streams, arguments, shader resources and executing pipeline | Exercise compute, shared and distinct queues, changed backing and unchanged bindings after transitions. Do not infer indirect counts unavailable on CPU. |
+| Diagnostics | Operation, available pass or region, pipeline, resource, exact range, expected and actual state | In a real editor or GPU test path omit one transition locally and require the diagnostic at the correct operation. Restore the transition and verify output. Retain compact identifiers across replay. |
+
+The context cannot intercept device-only creation, shader reflection,
+allocator alias decisions, RDG declarations or GPU results. Keep their
+existing owners. Reopen full FValidationRHI only for a named device-level
+gap that cannot be closed at existing entry points.
+
+### Cost and alternatives
+
+Context decoration is a high-cost change. It replaces the prior helper-only
+direction because the same portable rule is already missing on one backend.
+Helpers remain useful inside the wrapper. Factory migration affects tests
+as well as production code. A text search for the four entry points in
+Engine/Tests/Native found 38 lines in 12 files, including callers and overrides.
+Recheck all workspace consumers before changing the interface.
+
+Counting virtual declarations in the four Durin class bodies, excluding
+destructors and inherited declarations, gives FDynamicRHI 47 (15 pure),
+IRHIComputeContext 33 (15), IRHICommandContext 25 additional (16) and
+IRHICommandSubmission 2 (1). These 107 declarations, 47 pure, measure
+review scope, not the number of required overrides. Inherited defaults
+can bypass forwarding. The six UE RHI validation files span 7,476 lines
+in this installation, which is not an estimate of Durin implementation size.
+
+- [DynamicRHI.h](../../Engine/Source/Runtime/RHI/Public/DynamicRHI.h#L230)
+  exposes nonvirtual device state and typed casts through GDynamicRHI.
+  RHIGlobals.cpp:184 accesses the pipeline cache during teardown.
+  FVulkanDynamicRHI::Get expects concrete identity. A wrapper must preserve
+  one capabilities snapshot, cache and shutdown owner.
+- VulkanContext.cpp:279,297 and VulkanBuffer.cpp:131,186 assume concrete
+  contexts. Unwrap only at native boundaries. Verify a child or submission
+  cannot escape validation or be closed twice.
+
+### Uniform range regression
+
+The TextureCube preview previously supplied 48 bytes for a 64-byte layout.
+A transition tracker cannot infer this from access flags. Trace
+SlangShaderCompiler.cpp:434 (ConstantBufferSize), ShaderParameterMap.cpp:103,168
+(array allocation), ShaderParameterSchema.cpp:208 (optional layout checks)
+and ShaderParameters.cpp:76–79 (uniform ranges). Verify the minimum survives
+cooking and reload. Prefer checking each effective range at the first
+RenderCore binding point with both reflection and range data. If needed,
+carry the minimum explicitly, separate from array length. Do not guess a
+size when reflection is absent. Exercise undersized, exact and larger legal
+ranges, dynamic offsets, arrays and typed layout mismatches. Keep the real
+thumbnail comparison for color and sampling regressions. UE's layout checks
+alone do not establish that it would catch this specific input.
+
+## Test ownership
 
 ### Routing rules
 
@@ -64,6 +228,66 @@ A CPU test may construct an RHI descriptor or CPU resource object. Count it
 as device-free only if no device is installed or required. Report commands
 recorded on an explicit context separately from pure value tests. Never call
 an injected FStubDynamicRHI a runtime NullRHI.
+
+### Validation test disposition
+
+Zero whole cases are proven redundant from enabling validation. Runtime
+checks need negative tests for their own wiring. The following moves are
+possible today without a decorator. Move from
+[VulkanRHIIntegrationTests](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanResourceTransitionTests.cpp#L320)
+to [RHIResourceTransitionValidationTests](../../Engine/Tests/Native/RHITests/Private/RHIResourceTransitionValidationTests.cpp).
+Keep the first three case names under FRHIResourceTransitionValidationTests.
+
+| FVulkanResourceTransitionTests case | Remove from Vulkan after verification | Evidence to retain |
+| --- | --- | --- |
+| BufferIntervalsSplitAndMergeDeterministically | Whole registration | Exact split intervals, discard handling and adjacent merge |
+| DrawAccessValidationIgnoresUnusedBufferCapacity | Whole registration | Index read succeeds for 48 bytes and fails for 64. This is independent of the thumbnail ABI issue. |
+| TextureStateDoesNotBleedAcrossPlanesMipsOrLayers | Whole registration | Independent aspect, mip and layer and rejection of a wider range |
+| DualUseTextureDescriptorLayoutFollowsBindingAndExactTrackedRange | FTextureState assertions only | Move binding access and subrange checks. Keep Vulkan storage and sampled image layout mapping. |
+| MergedReadsSatisfyBindingsButTransitionsRequireExactSource | FTextureState and FBufferState assertions only | Move merged reads, exact sources and sampled depth checks. Keep Vulkan depth layout and both native access bits. |
+
+Preserve these guarantees even when their owning selector changes.
+
+- RHICommandListTests covers ValidationTrackerRetainsUsesUntilOrderedReplayOrCancellation,
+  ValidationUseRequiresExecutingPipelineAndPublicationRequiresExactMask and
+  PublicationAndSplitChecksUseAcceptedLogicalAccess. A valid GPU frame
+  cannot establish negative behavior or the timing of release.
+- ReflectedBindingArraysValidateUpdateAndCompleteness and
+  BindingCompletenessUsesOneOrderedLinearWalk distinguish legality from
+  traversal cost. IndirectArgumentABIAndValidationAreExact and
+  IndirectCommandsReplayExactBufferAndOffset distinguish admission from replay.
+- Preserve failing element indices in transfer tests, Vulkan
+  RejectedTailPreservesAccessAndOwnership and Metal
+  ExactRangesAndRejectedBatchesPreserveState. A generic check may reject
+  earlier and hide a backend mutation. Exercise the original boundary.
+- Keep the TextureCube pixel regression, queue failures, controlled completion
+  and resource accounting. Validation cannot generate those inputs or
+  observe their outcomes. Only IDs 14 and 20 below are proposed class
+  removals through queue consolidation. Count them separately.
+
+### What runtime validation can replace
+
+A positive run only exercises the commands reached by that workload.
+For each deletion record the old selector, replacement selector, triggering
+input, rejection point and independent observation. Disable the relevant
+check locally and verify the replacement fails, then restore it. A failure
+from an earlier unrelated check does not qualify. Do not trade a CPU-only
+negative gate for an optional hardware run.
+
+| Existing RHICommandListTests case | Decision after context rollout |
+| --- | --- |
+| ValidationTrackerRetainsUsesUntilOrderedReplayOrCancellation | Candidate to retire as a standalone registration only if a context-driven CPU case proves retained references, cancellation, single drain, rejection during an open split, successful replay and no publication. Keep any unobservable tracker invariant at unit level. |
+| ValidationUseRequiresExecutingPipelineAndPublicationRequiresExactMask | Move the buffer and image pipeline matrix to a context-driven case only if it distinguishes graphics-only from shared access on async execution. Preserve the explicit publication failure independently. |
+| CopyCommandsOwnBatchesAndReplayAllDirections | Keep. Mutating region arrays after recording detects a lost snapshot even when both sets of arguments are legal. Record-time graphics admission is separate. |
+| PreparedDeferredViewsValidateBindingKindsAndDynamicRanges | Keep. The batch factory can fail before a context exists. |
+| IndirectArgumentABIAndValidationAreExact and IndirectCommandsReplayExactBufferAndOffset | Keep both. A different aligned offset can still pass runtime validation. |
+
+Some explicit recording fixtures use synthetic resources with no published
+access. For execution tests supply legal transitions. If an
+existing test exercises only serialization below the public boundary,
+label that coverage accordingly. Never infer
+an exemption from a backend name or silently disable validation globally.
+Keep a validated override case to prevent a production bypass.
 
 ## Device inventory and decisions
 
@@ -197,18 +421,280 @@ Use [quality rules](../Development/Standards/CodeQuality.md#test-observable-beha
 to decide which layer owns a check. Coordinate overlapping fixture edits
 with [Native Test Maintainability](NativeTestMaintainability.md).
 
-### Stage 0: Freeze coverage and remove incidental setup
+### Stage 0: Establish runtime baselines and audit bypasses
 
-- [ ] Record discovered selectors, results, skips and device dependencies for
+- [x] Record discovered selectors, results, skips and device dependencies for
   RHICommandListTests, RHIInitializationTests, RenderContractTests,
   RendererRDGAllocatorTests, RendererSceneContractTests and ViewportTests.
-  Refresh the inventory for both projects and identify external filters.
+  Include RHIResourceTransitionValidationTests, RHITransferValidationTests
+  and affected Vulkan and Metal integrations. Identify external filters.
+- [x] Map factory callers, overrides, native casts and direct context entry
+  points across every project in Durin.dworkspace. Classify each of the 58
+  methods as checked or forwarded. Record serial, async and child support
+  per backend. Capture a repeatable editor scene and thumbnail baseline
+  with output, diagnostics, frame CPU time and allocations in both modes.
+
+Baseline at `5855cc432` on Win64-Debug-DurinEditor. The eight CPU targets
+above plus RHIThreadTests, RHIPipelineCreationTests, RHIResourceViewValidationTests,
+VulkanRHIIntegrationTests and ThumbnailVulkanTests passed 1,062 cases in
+each of two processes per target (default and DURIN_RHI_VALIDATION=off).
+No skips or external case filters were used. Compare the sorted discovery
+lists and logs in Build/NativeAudit/ctxBefore and ctxBaseOff (.json and .log).
+The two GPU targets require Vulkan. Metal is unavailable on Windows.
+
+A temporary timing probe measured Sandbox default scene ticks 31–130
+of a 135-tick editor run after warming the cache. Mean TickPostEventFrame
+elapsed time excluding platform wait was 11.57 ms enabled and 11.14 ms
+disabled. Both had zero new RHI memory allocations in the sample. This
+includes host waits inside the frame and excludes CPU heap allocations.
+These Debug observations are smoke checks, not timing qualification.
+
+The architecture table above records the bypass audit. No Sandbox override
+was found. Stage 1 forwards all 58 operations with existing checks intact,
+normalizing the queue result. Vulkan provides serial, queue, independent
+and child contexts. Metal inherits serial queue selection and does not
+advertise independent or child translation. Explicit executors and Vulkan
+mapped writes and test access require adaptation outside the four factories.
+
+### Stage 1: Install the context and prove transparent forwarding
+
+- [x] Implement the four factory boundaries, borrowed and owned links,
+  queue normalization, pipeline propagation, override routing, native
+  unwrapping and destruction. Preserve existing validation during forwarding.
+  Migrate every consumer. Validate affected engine and application builds
+  and test targets, including explicit recording fixtures.
+- [x] Trace one command through each supported route. Prove outer identity,
+  one forwarding call, preserved return values and native identity at casts.
+  Exercise inline and threaded execution, parallel children, cancellation,
+  viewport and shutdown. Test same-queue and independent queue selection.
+  A backend without parallel support must keep its capability result.
+- [x] Compare the Stage 0 workload with validation on and off in separate
+  processes. Reject output differences, duplicate submission, additional
+  disabled-path allocations or lost optional operations before moving rules.
+
+Win64-Debug-DurinEditor at `ae16746a2` plus this stage's code. The
+[context implementation](../../Engine/Source/Runtime/RHI/Private/RHIValidationContext.cpp)
+forwards all 58 methods. A declaration and call comparison checked every
+method name and argument order. SerialListsUseDeviceContextsAcrossPipelineChanges
+now verifies outer identity, stable queue selection and matching pipeline
+state. PrimaryAndChildUsesClaimAtHandoffAndRetainUntilRetirement verifies
+Vulkan primary and child identity and cancellation before finalization in
+both execution modes. Existing publication, ordering, viewport, readback
+and thumbnail cases remained registered.
+
+The same 13 targets passed all 1,062 cases with validation enabled and
+disabled, with no reported skips. Both ctxAfter and ctxAfterOff inventories
+match both Stage 0 inventories byte for byte. Receipts and CtxFrames.csv
+are under Build/NativeAudit. The second warm sample measured 11.31 ms
+enabled and 11.13 ms disabled with no new RHI memory allocations in either.
+No timing acceptance claim. After removing the temporary probe, build all
+and both 135-tick Sandbox runs passed. VulkanCreationQualificationTests
+and VulkanQueueQualificationTests compiled only. Metal requires macOS.
+
+### Stage 2: Validate copies and preserve barrier order
+
+- [x] Implement the four copy paths in the wrapper. Separate Vulkan ownership
+  from optional validation. Preserve mandatory preflight even when disabled.
+  Use GraphicsPrimariesEncodeInterleavedBarriersAndCopiesInEitherOrder and
+  PrimaryAndChildUsesClaimAtHandoffAndRetainUntilRetirement as ordering controls.
+- [x] Run the copy faults and valid controls above on Vulkan.
+  Include a bad final region, padding, adjacent mips, cancellation and
+  reverse worker completion. Verify no partial publication. For deferred
+  checks verify failure before native submission. Require a deliberate
+  wrapper bypass to fail the new wiring test. Restore it before commit.
+- [x] Remove duplicate inner validation emissions only for proven paths.
+  Run RHITransferValidationTests and affected real targets. Keep Metal
+  pending until tested on macOS. Never count an unsupported path as passed.
+
+- [ ] On macOS, run MetalRHIHeadlessTests with validation enabled and
+  disabled. Check source and destination faults as well as valid readbacks
+  on Metal. Keep this gate open until both modes have hardware evidence.
+
+Win64-Debug-DurinEditor at `371f2dc20` plus this stage's code. The four
+copy methods share the inner validation tracker. Five native Vulkan upload
+and readback sites now re-enter the wrapper. Queue claims remain in Vulkan.
+See the [copy contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#portable-copy-contract).
+
+The Stage 1 selection plus GPUSceneVulkanTests and MaterialSceneTexturesVulkanTests
+passed 1,067 cases across 15 targets in each mode with no reported skips.
+All 1,062 original selectors remain. The three additions are
+CopyValidationPreflightsTheBatchBeforeCheckingAccess,
+CopyValidationTracksExactUsesUntilOrderedReplay and
+CopyChecksRunAtOrderedHandoffBeforeSubmission. The access-only negative
+checks apply only when enabled. Bypassing the wrapper on the recording
+fixture failed the ordered test with zero uses instead of ten. Restored
+before both final runs. The Vulkan test rejects a bad second source or
+destination at enqueue. Existing barrier-order and cancellation cases passed.
+Local receipts are Build/NativeAudit/copyMutation.txt, copyFinal and
+copyFinalOff (.log and .json). Build all and 135-tick Sandbox editor runs
+in both modes passed. Vulkan creation and queue qualification compiled only.
+
+#### Fixture adjustments and retirement candidates
+
+No existing test requires a validation exemption or deletion.
+
+| Tests | Adjustment and remaining reason to keep |
+| --- | --- |
+| PrimaryAndChildTranslationUseSeparateBackendCapabilities and OrdinaryPrimaryJobsCloseBeforeSerialBoundaries | Seed legal buffer states in the recorder. Preserve capability combinations, worker overlap and serial boundaries. |
+| FrameReplayPreservesEventOrderAndThreadAffinity and CopyCommandsOwnBatchesAndReplayAllDirections | The recorder observes transitions without applying them. Supply the preconditions directly and retain thread, payload and lifetime assertions. |
+| Metal buffer upload, pool drain and delayed GPU completion | Explicitly transition copy destinations and the compute output. Keep native object lifetime and completion evidence. |
+| Metal texture round trips, row pitch, required formats, cube faces, array layers, volume mips and pitched volume readback | Supply explicit write and read transitions. Keep byte, layer and depth comparisons. Consolidate only repeated setup after macOS verification. |
+
+### Stage 3: Validate passes, bindings, draws and dispatches
+
+- [x] Exercise the old preview size at the reflection boundary. Verify
+  cooked data and reload before changing metadata. Run affected shader
+  and RenderCore tests and ThumbnailVulkanTests.
+- [x] Apply the pass, binding, draw, dispatch and diagnostics gates above.
+  Compare editor and GPU workloads against Stage 0. Include validation
+  on and off, inline and threaded replay and independent native debug
+  settings. Report measured cost and any remaining direct native paths.
+- [x] Document any device-only gap before considering FValidationRHI.
+
+#### Stage 3 evidence and remaining boundaries
+
+Win64-Debug-DurinEditor at b6582f16e plus this stage's code. The compiled
+and shared payloads already preserve ConstantBufferSize. Existing round
+trips now compare nonzero sizes, including a 64-byte cooked View. No cache
+or pipeline layout format change. Validation retains the minimum separately
+from array length on FRHIShader. The execution context checks the resolved
+parameter batch before native writes, including direct RHI callers.
+
+- Restoring the old 48-byte input locally stopped TextureCubePreviewDisplay
+  at View, set 1, binding 5, required 64 and provided 48. Omitting the color
+  transition stopped BeginRenderPass in DeferredVersions at mip 0, layer 0,
+  expected 256 and tracked 0 on pipeline 1. Both mutations were reverted.
+  The original pixel and binding-version checks passed.
+- Sandbox exposed a second mismatch in Scene.EditorAssistance. Slang aligned
+  float3 after AlphaScale to byte 16, making IconStyle 32 bytes. Icon and
+  line shaders now share a 16-byte scalar layout checked against the CPU
+  size. EditorGridVulkanTests exercises the overlay.
+- Default and physical queue wrappers link on acquisition. The five Vulkan
+  staging and readback copies only query GetHighestLevelContext. Owned
+  contexts link at acquisition and detach before native finalization.
+  Parallel children inherit the pass name and target layout. Operation and
+  pass survive ordered access replay. Indirect reads use the exact ABI size.
+- Attachment resolution, descriptor completeness, partial updates, cache
+  hits and stream backing selection stay with the native encoder. Vulkan
+  still handles queue ownership and pipelines inherited across passes.
+  Metal checks effective views, buffers and direct streams at consumption.
+  Logical uniform allocations have no independent tracked buffer on Metal.
+  Graphics writable storage needs RDG access information. GPU-selected
+  indices and indirect counts do not supply exact CPU byte ranges.
+- Direct Vulkan command-buffer integration, native staging barriers and raw
+  API tests remain outside public command interception. Device creation and
+  allocator aliasing retain their existing owners. No new device-only gap
+  justifies FValidationRHI.
+
+All 1,067 Stage 2 selectors remain. The same 15 targets now have 1,069
+cases, adding ReflectedUniformMinimumUsesTheBoundRange and
+ValidationReportsThePassAtExecution. The RDG indirect recorder applies
+the barriers it observes. Metal fixtures declare compute and argument
+transitions. No test was retired. With shader, reload, post-process,
+Metal binding plan and editor grid coverage, 25 targets passed 1,246 cases
+per mode without skips, including inline and threaded Vulkan, independent
+native validation settings and shared and separate queue selection in the
+recorder. Separate physical queue availability remains hardware dependent.
+
+Build all and 135-tick Sandbox runs passed with validation on and off.
+Two warm samples using the Stage 0 probe measured 10.97 and 11.88 ms
+enabled, 12.85 and 14.87 ms disabled, zero new RHI memory allocations
+in each. Variance exceeds the Stage 0 difference. These observations
+cannot establish a speedup or a stable validation cost. The probe was
+removed before final build and smoke checks. Local receipts are under
+Build/NativeAudit (s3Fault, s3Omit, s3Probe0, Stage3Frames.csv,
+s3Verified and s3VerifiedOff). Metal execution remains a separate gate.
+
+### Stage 3.5: Separate RHI validation from general checks
+
+- [x] Compile optional validation independently of DO_CHECK. Keep ordinary
+  assertions, mandatory legality, ownership and native diagnostics independent.
+- [x] Centralize linking, error reporting and binding layout checks. Preserve
+  ordering at native barriers, cancellation and finalization.
+- [x] Compare the Stage 3 inventory with validation enabled, disabled at
+  startup and compiled out. Verify editor and native GPU paths.
+
+#### Stage 3.5 evidence and decisions
+
+Win64-Debug-DurinEditor at a4dc4d6b9 plus this stage's code. Follow UE 5.8
+Core/Public/Misc/Build.h and RHI/Public/RHIValidationContext.h for the
+independent compile policy and context linkage. Durin keeps the default in
+RHIDefinitions.h, scoped to RHI consumers. Apply any override to every
+consumer. Debug and Release still default on, Shipping defaults off and
+DURIN_RHI_VALIDATION=off remains a process-start opt-out. Vulkan diagnostics
+and ordinary assertions are separate.
+
+- LinkToContext and UnlinkFromContext cover borrowed and owned encoders,
+  cancellation and finalization. GetHighestLevelContext only follows an
+  existing link. Keep the tracker on the encoder because the backend drains
+  it after unwrapping. Ordered validation replay precedes ownership commit.
+  Compiling out the validation operations preserves ownership and barriers.
+- The validation context retains immutable graphics and compute layouts.
+  Parameter preflight checks stage, binding type, arrays and reflected
+  ranges. Native snapshots still determine completeness and actual access.
+  RHI_VALIDATION_CHECK and RHI_VALIDATION_CHECKF route failures through
+  ReportValidationFailure with source location and fatal assertion behavior.
+- Keep the existing factories and single context type until a device-only
+  rule or a distinct compute contract requires a separate wrapper. Revisit
+  native snapshot sharing before duplicating descriptor state.
+
+The 25 Stage 3 targets retained all 1,246 selectors and added
+ParameterValidationFollowsTheBoundPipelineLayout. Each of three runs passed
+1,247 cases with zero reported skips. Validation-only assertions execute
+only when that capability is active. The compiled-out run temporarily
+forced ENABLE_RHI_VALIDATION to zero with a compile assertion that DO_CHECK
+remained enabled. Restored defaults for the enabled and runtime-off runs.
+The RHI DLL exports for resource validation state and operation replay
+disappeared in the stripped build. Both builds retained default context
+acquisition and passed build all and 135-tick Sandbox smoke checks.
+Vulkan creation and queue qualification targets were compiled only. Metal
+requires separate macOS validation. Compare Build/NativeAudit/s35Stripped,
+s35On and s35Off (.json and .log) and the s35CutExports and s35OnExports
+tables locally.
+
+### Stage 3.6: Centralize validation activation in RHI
+
+- [x] Keep the startup policy in RHI. Use the linked context for native
+  diagnostics and allocate deferred tracking only when linking an encoder.
+- [x] Publish initial access, renames and CPU or staging writes through the
+  same range update as transition commits. Preserve native ownership checks
+  and DO_CHECK fallbacks without an associated wrapper.
+- [x] Compare enabled, startup-off and compiled-out coverage with Stage 3.5.
+
+#### Stage 3.6 evidence and decisions
+
+UE 5.8 RHI/Private/RHIValidation.cpp links acquired encoders and
+RHI/Public/RHIValidationContext.h installs the wrapping context and tracker
+together. Durin keeps its process-start choice and uses the wrapper link for
+command checks. Serial checks replay immediately. Deferred Vulkan trackers
+are allocated on link and remain with the native encoder for finalization
+after unlink. The ordered copy test also checks allocation with validation
+on and off. Native queue claims and shader identity checks remain mandatory.
+
+Direct IsEnabled calls in VulkanRHI fell from 19 to zero and in MetalRHI
+from six to zero. RHI retains activation checks for context acquisition and
+finalization, shader metadata, range state, split transitions and publication.
+SetAccess covers writes that can precede any encoder. No live toggle or
+additional device wrapper is required.
+
+Win64-Debug-DurinEditor passed the same 1,247 selectors across 25 targets
+as Stage 3.5 in all three modes, with no skips. Compare Build/NativeAudit/
+s36On, s36Off and s36Stripped (.json and .log) against s35 locally.
+The temporary compiled-out override asserted DO_CHECK and was removed
+before the default runs. Both builds passed build all and compiled the
+Vulkan creation and queue qualification targets without running those
+suites. Sandbox passed 135 ticks in each mode. Metal requires macOS.
+
+### Stage 4: Move portable cases and remove incidental devices
+
+- [ ] Map the five Vulkan cases above, update filters and compare discovery
+  and results. Verify the portable cases need no device and that deliberate
+  interval, aspect and read-mask faults still fail. Keep native mappings.
+  Apply the retirement criteria to existing validation cases.
+
 - [ ] Pilot the first three value cases above. Verify no installed device
   in isolation and no leaked state in their whole targets. Record any name
   changes and compare negative input assertions before continuing.
-
-### Stage 1: Narrow scene and pipeline fixtures
-
 - [ ] Try the four remaining scene and recording candidates, then the two
   validation cache cases. Record each retained dependency with a call site.
   Exercise the validation-enabled cases and distinguish a skipped configuration.
@@ -216,7 +702,7 @@ with [Native Test Maintainability](NativeTestMaintainability.md).
   zero-creation check and run RendererRDGAllocatorTests if its helper changes.
   Retain 05's bypass failures and verify failed, canceled and pending results.
 
-### Stage 2: Consolidate queue descriptions
+### Stage 5: Consolidate queue descriptions
 
 - [ ] Migrate 13, 14 and 20–22 as one change. Delete 14 and 20 only when all
   consumers have moved. Remove unused indirect support options after checking
@@ -225,13 +711,13 @@ with [Native Test Maintainability](NativeTestMaintainability.md).
   and independent queues, rejection, worker order, transfer ranges and
   submission identity. Recheck all other stub consumers if the header changes.
 
-### Stage 3: Verify hardware boundaries and retire proven duplicates
+### Stage 6: Verify hardware boundaries and retire proven duplicates
 
 - [ ] For each proposed hardware move record the source assertion, destination
   selector and a failure it detects. Run affected real targets on the required
   backend. Keep the original until the replacement catches the same defect.
   Report missing hardware or unsupported paths without converting them to passes.
-- [ ] Reconcile the six target inventories against Stage 0 and reuse unchanged
+- [ ] Reconcile all affected inventories against their baselines and reuse unchanged
   results. Report eliminated device installations, retained probes, removed
   classes and any new GPU requirement. Preserve lifecycle ordering, real
   qualification gates and application-host opt-in. Record the tested revision

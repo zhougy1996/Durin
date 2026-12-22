@@ -253,7 +253,13 @@ namespace Durin
 	{
 		ActivePipeline = Pipeline;
 		ActiveContext = Context;
-		if (Context) Context->ExecutingPipeline = Pipeline;
+		if (Context)
+		{
+			Context->ExecutingPipeline = Pipeline;
+#if ENABLE_RHI_VALIDATION
+			Context->GetLowestLevelContext().ExecutingPipeline = Pipeline;
+#endif
+		}
 	}
 
 	auto FRHICommandListBase::GetContext() const -> IRHICommandContext&
@@ -2327,7 +2333,7 @@ namespace Durin
 		explicit FState(
 			IRHICommandContext* GraphicsContext = nullptr,
 			FRHIThread* InRHIThread = nullptr)
-			: Immediate{.Override = GraphicsContext}
+			: Immediate{.Override = RHIValidation::WrapBorrowedContext(GraphicsContext)}
 			, RHIThread(InRHIThread)
 		{
 		}

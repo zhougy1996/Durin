@@ -65,7 +65,7 @@ namespace Durin
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
 			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
 			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
-			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
+			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return this; }
 			bool bAllowWindow = false;
 			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override
 			{

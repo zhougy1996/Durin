@@ -264,13 +264,9 @@ namespace Durin
 		virtual auto RHICreateGraphicsPipelineState(FName DebugName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> = 0;
 		// Pipeline compilation may return null; OOM, device faults and unexpected exceptions are terminal.
 		RHI_API virtual auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
-		virtual auto RHIGetDefaultContext() -> IRHICommandContext* = 0;
+		RHI_API auto RHIGetDefaultContext() -> IRHICommandContext*;
 		// Independent translation owns its encoders. Serial replay uses the device contexts.
-		virtual auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>
-		{
-			require(false);
-			return {};
-		}
+		RHI_API auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>;
 
 		struct FRHIFinalizeContextsArgs
 		{
@@ -291,11 +287,7 @@ namespace Durin
 			std::unique_ptr<IRHIPlatformRenderPassChild> RenderPassChild;
 		};
 		// Consume every active context once on the translating thread. Results outlive the encoders.
-		virtual auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult
-		{
-			require(false);
-			return {};
-		}
+		RHI_API auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult;
 
 		virtual auto RHISupportsParallelTranslate() const -> bool { return false; }
 		virtual auto RHISupportsParallelRenderPasses() const -> bool { return false; }
@@ -303,8 +295,8 @@ namespace Durin
 		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
 		// The job acquires its child context on first replay and finalizes it once.
 		// The parent keeps the parallel pass alive until all children have joined.
-		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
-			-> std::unique_ptr<IRHICommandContext> { return {}; }
+		RHI_API auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
+			-> std::unique_ptr<IRHICommandContext>;
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;
@@ -357,6 +349,20 @@ namespace Durin
 		RHI_API auto RHIGetPipelineStateCache() -> FRHIPipelineStateCache*;
 		RHI_API auto RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics;
 	protected:
+		virtual auto RHIGetDefaultContextImpl() -> IRHICommandContext* = 0;
+		virtual auto RHIGetCommandContextImpl(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>
+		{
+			require(false);
+			return {};
+		}
+		virtual auto RHIFinalizeContextsImpl(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult
+		{
+			require(false);
+			return {};
+		}
+		virtual auto RHIGetParallelCommandContextImpl(const FRHIParallelRenderPassState&) noexcept
+			-> std::unique_ptr<IRHICommandContext> { return {}; }
+
 		RHI_API auto InitializePipelineStateCache(const FRHICapabilities& DeviceCapabilities, FRHIPipelineCompileBackend Backend) -> void;
 		RHI_API auto PublishCapabilities(FRHICapabilities InCapabilities) -> void;
 		RHI_API auto ClearCapabilities() -> void;

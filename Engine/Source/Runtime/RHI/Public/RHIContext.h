@@ -22,6 +22,9 @@ namespace Durin
 
 	namespace RHIValidation
 	{
+#if !ENABLE_RHI_VALIDATION
+		inline constexpr bool IsEnabled() { return false; }
+#else
 		RHI_API bool IsEnabled();
 
 		struct FBufferUse
@@ -39,10 +42,17 @@ namespace Durin
 			EAccessCheck Mode = EAccessCheck::Exact;
 		};
 		using FUse = std::variant<FBufferUse, FTextureUse>;
+		struct FDiagnostic
+		{
+			const char* Operation = nullptr; // Static command name, safe across deferred replay.
+			FName Pass;
+		};
 		struct FOperation
 		{
 			FUse Use;
 			ERHIPipeline Pipeline;
+			uint32 CopyRegion = UINT32_MAX;
+			FDiagnostic Diagnostic{};
 			RHI_API auto Validate() const -> std::expected<void, std::string>;
 			RHI_API void Replay() const;
 		};
@@ -57,21 +67,33 @@ namespace Durin
 		};
 
 		RHI_API void Replay(std::vector<FOperation>& Ops);
+#endif
 	}
 
 	// Per-execution platform data shared by the begin, child translation and end.
-	struct FRHIParallelRenderPassState { virtual ~FRHIParallelRenderPassState() = default; };
+	struct FRHIParallelRenderPassState
+	{
+		virtual ~FRHIParallelRenderPassState() = default;
+#if ENABLE_RHI_VALIDATION
+		FName ValidationPassName;
+		FRHIRenderTargetLayout ValidationLayout;
+#endif
+	};
 	struct IRHIPlatformRenderPassChild
 	{
 		virtual ~IRHIPlatformRenderPassChild() = default;
+#if ENABLE_RHI_VALIDATION
 		std::vector<RHIValidation::FOperation> Validation;
+#endif
 	};
 
 	// Owns a sealed prefix of queue work, including waits, signals and native storage.
 	struct IRHIPlatformCommandBatch
 	{
 		virtual ~IRHIPlatformCommandBatch() = default;
+#if ENABLE_RHI_VALIDATION
 		std::vector<RHIValidation::FOperation> Validation;
+#endif
 	};
 
 	// Device-owned ordered consumer. Submit takes only the detached prefix it receives.
@@ -89,8 +111,11 @@ namespace Durin
 		friend class FRHICommandListBase;
 	protected:
 		ERHIPipeline ExecutingPipeline = ERHIPipeline::Graphics;
+#if ENABLE_RHI_VALIDATION
 		std::unique_ptr<RHIValidation::FTracker> ValidationTracker;
-		RHI_API void ValidateAccess(RHIValidation::FUse Use);
+		RHIValidation::FDiagnostic ValidationDiagnostic;
+		RHI_API void ValidateAccess(RHIValidation::FUse Use, uint32 CopyRegion = UINT32_MAX);
+#endif
 		static void PublishTrackedAccess(const FRHITrackedAccessInfo& Info) { Info.Resource->SetTrackedAccess(Info); }
 	public:
 		auto GetPipeline() const -> ERHIPipeline { return ExecutingPipeline; }
@@ -162,7 +187,64 @@ namespace Durin
 
 	class IRHICommandContext : public IRHIComputeContext
 	{
+#if ENABLE_RHI_VALIDATION
+		friend class FValidationContext;
+		// Serial contexts own their wrapper. Independent wrappers own their encoder.
+		IRHICommandContext* WrappedContext = nullptr;
+		IRHICommandContext* WrappingContext = nullptr;
+		// Destroy the serial wrapper while its link is still alive.
+		std::unique_ptr<IRHICommandContext> ValidationContext;
+#endif
+	protected:
+		bool HasValidationContext() const
+		{
+			return &GetHighestLevelContext() != this;
+		}
+
+#if ENABLE_RHI_VALIDATION
+		// The native encoder drains its tracker after the wrapper is detached.
+		bool bDeferValidation = false;
+
+		void ValidateBufferAccess(const FRHIBuffer* Buffer, uint64 Offset, uint64 Size, ERHIAccess Access,
+			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact, uint32 CopyRegion = UINT32_MAX)
+		{
+			if (HasValidationContext())
+				ValidateAccess(RHIValidation::FBufferUse{TRefCountPtr<const FRHIBuffer>(Buffer->GetValidationBacking()),
+					Offset, Size, Access, Mode}, CopyRegion);
+		}
+
+		void ValidateTextureAccess(const FRHITexture* Texture, FRHITextureSubresourceRange Range, ERHIAccess Access,
+			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact, uint32 CopyRegion = UINT32_MAX)
+		{
+			if (HasValidationContext())
+				ValidateAccess(RHIValidation::FTextureUse{TRefCountPtr<const FRHITexture>(Texture),
+					Range, Access, Mode}, CopyRegion);
+		}
+#endif
 	public:
+		// Native helpers may submit another public operation through the existing chain.
+		auto GetHighestLevelContext() -> IRHICommandContext&
+		{
+			return const_cast<IRHICommandContext&>(std::as_const(*this).GetHighestLevelContext());
+		}
+
+		auto GetHighestLevelContext() const -> const IRHICommandContext&
+		{
+#if ENABLE_RHI_VALIDATION
+			if (WrappingContext) return *WrappingContext;
+#endif
+			return *this;
+		}
+
+		// Native consumers only. Command execution stays on the outer context.
+		auto GetLowestLevelContext() -> IRHICommandContext&
+		{
+#if ENABLE_RHI_VALIDATION
+			if (WrappedContext) return *WrappedContext;
+#endif
+			return *this;
+		}
+
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.
 		virtual auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* { return this; }

@@ -139,11 +139,14 @@ namespace Durin
 		CanonicalBytesRoundTripCompleteOutputAndRequiredClosure)
 	{
 		const FShaderRuntimeRequest Request = MakeRequest();
-		const FShaderCookedLibraryRecord Record{
+		FShaderCookedLibraryRecord Record{
 			.Request = Request,
 			.ProductionIdentity = {17, 29},
 			.Output = MakeOutput(),
 		};
+		Record.Output.CompiledShaders.front().Reflection.ResourceBindings.push_back({
+			.Name = "View", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 1, .BindingIndex = 5,
+			.Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 64});
 		Durin::FByteBuffer First;
 		Durin::FByteBuffer Second;
 		FShaderOperationResult Error;
@@ -163,6 +166,8 @@ namespace Durin
 		ASSERT_TRUE((Error = Library.Load(Request, Loaded))) << std::string(Error.error());
 		ASSERT_EQ(Loaded.CompiledShaders.size(), 2u);
 		EXPECT_EQ(Loaded.CompiledShaders[0].SourceEntryPoint, "FragmentMain");
+		EXPECT_EQ(Loaded.CompiledShaders[0].Reflection.ResourceBindings,
+			Record.Output.CompiledShaders[0].Reflection.ResourceBindings);
 		EXPECT_EQ(Loaded.CompiledShaders[1].SourceEntryPoint, "VertexMain");
 		EXPECT_TRUE(std::ranges::equal(Loaded.CompiledShaders[0].Code.GetBytes(),
 			Record.Output.CompiledShaders[0].Code.GetBytes()));

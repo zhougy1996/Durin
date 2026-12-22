@@ -505,8 +505,7 @@ namespace Durin::VulkanRHI
 		auto* Mapped = Staging.GetMappedPointer();
 		CopyTextureUploadData(*Layout, SourceData, {Mapped, DataSize});
 		Staging.Flush();
-		if (RHIValidation::IsEnabled()) StagingBuffer->GetValidationState().Apply(
-			Staging.GetOffset(), DataSize, ERHIAccess::HostWrite);
+		RHIValidation::SetAccess({StagingBuffer, Staging.GetOffset(), DataSize}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, Staging.GetOffset(), DataSize,
 			ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
@@ -521,7 +520,7 @@ namespace Durin::VulkanRHI
 			.TextureOffset = {static_cast<int32>(UpdateRegion.DestX),
 				static_cast<int32>(UpdateRegion.DestY), 0},
 			.TextureExtent = {UpdateRegion.Width, UpdateRegion.Height, 1}}};
-		Context.RHICopyBufferToTexture(StagingBuffer, VulkanTexture, CopyRegions);
+		Context.GetHighestLevelContext().RHICopyBufferToTexture(StagingBuffer, VulkanTexture, CopyRegions);
 
 		Staging.Retire();
 	}
@@ -561,8 +560,7 @@ namespace Durin::VulkanRHI
 		auto* Mapped = Staging.GetMappedPointer();
 		CopyTextureUploadData(*Layout, SourceData, {Mapped, DataSize});
 		Staging.Flush();
-		if (RHIValidation::IsEnabled()) StagingBuffer->GetValidationState().Apply(
-			Staging.GetOffset(), DataSize, ERHIAccess::HostWrite);
+		RHIValidation::SetAccess({StagingBuffer, Staging.GetOffset(), DataSize}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, Staging.GetOffset(), DataSize,
 			ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
@@ -577,7 +575,7 @@ namespace Durin::VulkanRHI
 			.TextureOffset = {static_cast<int32>(UpdateRegion.DestX),
 				static_cast<int32>(UpdateRegion.DestY), static_cast<int32>(UpdateRegion.DestZ)},
 			.TextureExtent = {UpdateRegion.Width, UpdateRegion.Height, UpdateRegion.Depth}}};
-		Context.RHICopyBufferToTexture(StagingBuffer, VulkanTexture, CopyRegions);
+		Context.GetHighestLevelContext().RHICopyBufferToTexture(StagingBuffer, VulkanTexture, CopyRegions);
 		Staging.Retire();
 	}
 
@@ -655,7 +653,7 @@ namespace Durin::VulkanRHI
 			.TextureFirstArrayLayer = ArraySlice,
 			.TextureNumArrayLayers = 1,
 			.TextureExtent = {Width, Height, 1}}};
-		Context.RHICopyTextureToBuffer(VulkanTexture, ReadbackBuffer, CopyRegions);
+		Context.GetHighestLevelContext().RHICopyTextureToBuffer(VulkanTexture, ReadbackBuffer, CopyRegions);
 
 		const std::array PostCopyTransition{FRHITransitionInfo{
 			VulkanTexture, TransitionRange, ERHIAccess::TransferRead, OldAccess}};

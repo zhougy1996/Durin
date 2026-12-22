@@ -45,7 +45,6 @@ namespace Durin::VulkanRHI
 		DynamicOffsets.clear();
 		const auto Read = Compute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
 		const auto Write = Compute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
-		const auto Uniform = Compute ? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
 		for (const auto& Resource : Resources)
 		{
 			if (Resource.Type == ERHIBindingType::Sampler) continue;
@@ -66,15 +65,10 @@ namespace Durin::VulkanRHI
 				Offset += Resource.Offset;
 				DynamicOffsets.push_back(Resource.Offset);
 			}
-			const bool Storage = Resource.Type == ERHIBindingType::StorageBuffer;
-			const bool Writable = Storage && EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::UnorderedAccess);
-			// Raster SRVs and UAVs share one descriptor type. RDG knows the pass access,
-			// but the descriptor alone cannot distinguish a read from a write.
-			if (!Compute && Writable)
-				Context.UseBufferRange(Buffer, Offset, Range.Size);
+			if (auto Access = ShaderBufferAccess(Resource.Type, *Buffer, Compute))
+				Context.AssertAccess(Buffer, Offset, Range.Size, *Access, RHIValidation::EAccessCheck::Binding);
 			else
-				Context.AssertAccess(Buffer, Offset, Range.Size, Writable ? Write : Storage ? Read : Uniform,
-					RHIValidation::EAccessCheck::Binding);
+				Context.UseBufferRange(Buffer, Offset, Range.Size);
 		}
 	}
 
@@ -230,12 +224,6 @@ namespace Durin::VulkanRHI
 		const FComputePipelineStateKey& Key = CurrentPipelineState->GetKey();
 		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
 			"Shader parameter update does not belong to the active compute pipeline.");
-#if DO_CHECK
-		const auto ValidationResult = ValidateShaderParameterUpdate(*Key.PipelineLayout,
-			EShaderStageFlags::Compute, InResourceParameters);
-		checkf(ValidationResult,
-			"Invalid compute shader parameter update: {}", ToString(ValidationResult.error()));
-#endif
 		std::vector<FTextureViewRHIRef> ResolvedViews;
 		for (auto Parameter : InResourceParameters)
 		{
@@ -454,14 +442,6 @@ namespace Durin::VulkanRHI
 		const FGraphicsPipelineStateKey& Key = CurrentPipelineState->GetKey();
 		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
 			"Shader parameter update does not belong to the active graphics pipeline.");
-#if DO_CHECK
-		const auto ShaderStage = InShader->GetFrequency() == EShaderFrequency::Vertex
-			? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
-		const auto ValidationResult = ValidateShaderParameterUpdate(*Key.PipelineLayout, ShaderStage,
-			InResourceParameters);
-		checkf(ValidationResult,
-			"Invalid shader parameter update: {}", ToString(ValidationResult.error()));
-#endif
 		CurrentDescriptorState->SetShaderParameters(InResourceParameters);
 	}
 

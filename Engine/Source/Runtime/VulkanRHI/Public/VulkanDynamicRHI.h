@@ -84,10 +84,12 @@ namespace Durin::VulkanRHI
 		auto RHISupportsParallelTranslate() const -> bool override { return true; }
 		auto RHISupportsParallelRenderPasses() const -> bool override { return true; }
 		auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool override;
-		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> std::unique_ptr<IRHICommandContext> override;
-		auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext> override;
-		auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override;
-		auto RHIGetDefaultContext() -> IRHICommandContext* override;
+	private:
+		auto RHIGetParallelCommandContextImpl(const FRHIParallelRenderPassState& Pass) noexcept -> std::unique_ptr<IRHICommandContext> override;
+		auto RHIGetCommandContextImpl(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext> override;
+		auto RHIFinalizeContextsImpl(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override;
+		auto RHIGetDefaultContextImpl() -> IRHICommandContext* override;
+	public:
 		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;
 
 		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override;

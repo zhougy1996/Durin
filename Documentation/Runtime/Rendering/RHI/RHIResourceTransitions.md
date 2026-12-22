@@ -223,12 +223,22 @@ without native commands. Replay follows child or submission order before
 native forwarding. Cancellation releases the references. Transition
 preflight, split markers and publication stay on the ordered owner.
 
-Debug and Release enable diagnostics by default. Set
-`DURIN_RHI_VALIDATION=off` before startup to disable them. Shipping skips
-the same checks. No deferred logical uses or intermediate validation ranges
-are created in that mode. Descriptor shape, lifetime, queue ownership,
-source resolution, publication and native Vulkan validation are independent
-of this setting. Preserved image ranges must have a single source layout.
+`ENABLE_RHI_VALIDATION` in RHIDefinitions.h defaults to one in Debug and
+Release and zero in Shipping. A build override must be identical across
+modules because it changes public RHI types. Zero removes context links,
+shader validation metadata, per-resource states and deferred use lists.
+The standalone range algorithms remain available for CPU conformance tests.
+
+When compiled in, validation is on unless `DURIN_RHI_VALIDATION=off` is set
+before startup. RHI caches this decision for the process. Disabling validation
+skips wrapper and tracker allocation without changing type layout. Backends
+report initial ranges, discard resets and host or staging writes through
+`RHIValidation::SetAccess`, which also handles transition commits. These
+updates can precede context acquisition and use the physical backing range.
+General assertions still follow `DO_CHECK`.
+Mandatory legality, lifetime, queue ownership, source resolution and
+publication remain independent. Native Vulkan diagnostics use their own
+setting. Preserved image ranges must have a single source layout.
 
 Color and resolve targets require `ColorAttachmentReadWrite`. The pass declares
 `DepthStencilAccess` for depth/stencil targets, including read-only and sampled

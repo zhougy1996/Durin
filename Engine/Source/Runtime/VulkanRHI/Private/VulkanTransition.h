@@ -39,7 +39,9 @@ namespace Durin::VulkanRHI
 	{
 		struct FBarrier
 		{
+#if ENABLE_RHI_VALIDATION
 			std::vector<RHIValidation::FOperation> PriorUses;
+#endif
 			std::vector<FRHITransitionInfo> Infos;
 		};
 		struct FBufferRange
@@ -56,7 +58,10 @@ namespace Durin::VulkanRHI
 		std::vector<FBufferRange> Buffers;
 		std::vector<FImageRange> Images;
 		VULKANRHI_API auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
-		void Replay(uint32 Family, std::vector<RHIValidation::FOperation>& Tail);
+#if ENABLE_RHI_VALIDATION
+		void ReplayValidation(std::vector<RHIValidation::FOperation>& Tail);
+#endif
+		void CommitOwnership(uint32 Family);
 	};
 
 	class FVulkanTransition final : public FRHITransition

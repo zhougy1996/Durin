@@ -6,13 +6,46 @@
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
 
+namespace Durin { class IRHICommandContext; }
+
 namespace Durin::RHIValidation
 {
+	// Acquisition only. Native helpers query GetHighestLevelContext() without creating wrappers.
+	RHI_API auto WrapBorrowedContext(IRHICommandContext* Context) -> IRHICommandContext*;
+
+#if ENABLE_RHI_VALIDATION
+	template<typename... Args>
+	[[noreturn]] void ReportValidationFailure(std::string_view Expression, std::source_location Location,
+		std::format_string<Args...> Format, Args&&... Arguments) noexcept
+	{
+		::Durin::Private::ReportFormattedAssertionFailure(Expression, Location, Format, std::forward<Args>(Arguments)...);
+	}
+
+	#define RHI_VALIDATION_CHECK(Expression) RHI_VALIDATION_CHECKF(Expression, "{}", #Expression)
+	#define RHI_VALIDATION_CHECKF(Expression, ...) \
+		do { \
+			if (!(Expression)) \
+				::Durin::RHIValidation::ReportValidationFailure("RHI validation: " #Expression, std::source_location::current(), __VA_ARGS__); \
+		} while (false)
+
 	RHI_API auto CheckTransition(const FRHITransitionInfo& Info, ERHIPipeline Pipelines = ERHIPipeline::None) -> std::expected<void, std::string>;
+	RHI_API void SetAccess(const FRHIResourceRange& Resource, ERHIAccess Access, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
 	RHI_API void Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
 	RHI_API void BeginSplit(std::span<const FRHITransitionInfo> Infos);
 	RHI_API void EndSplit(std::span<const FRHITransitionInfo> Infos);
+#else
+	#define RHI_VALIDATION_CHECK(Expression) ((void)0)
+	#define RHI_VALIDATION_CHECKF(Expression, ...) ((void)0)
 
+	inline auto CheckTransition(const FRHITransitionInfo&, ERHIPipeline = ERHIPipeline::None)
+		-> std::expected<void, std::string> { return {}; }
+	inline void SetAccess(const FRHIResourceRange&, ERHIAccess, ERHIPipeline = ERHIPipeline::Graphics) {}
+	inline void Commit(const FRHITransitionInfo&, ERHIPipeline = ERHIPipeline::Graphics) {}
+	inline void BeginSplit(std::span<const FRHITransitionInfo>) {}
+	inline void EndSplit(std::span<const FRHITransitionInfo>) {}
+#endif
+
+	// Value-only range algorithms are also used independently by conformance tests.
 	class RHI_API FBufferState
 	{
 	public:

@@ -58,7 +58,18 @@ namespace Durin
 		: FRHIShader(Desc, Desc.CodeOwner ? FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection) : FRHIShaderStaticSlotLayout{})
 	{
 		EntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
-		if (Desc.CodeOwner) ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
+		if (!Desc.CodeOwner) return;
+		ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		ValidationEntryPoint = Desc.CodeOwner->SourceEntryPoint.empty() ? EntryPoint : Desc.CodeOwner->SourceEntryPoint;
+		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
+		{
+			if (Binding.Type == ERHIBindingType::UniformBuffer || Binding.Type == ERHIBindingType::UniformBufferDynamic)
+				UniformRequirements.push_back({Binding.Name, Binding.SetIndex, Binding.BindingIndex,
+					Binding.ArraySize, Binding.ConstantBufferSize});
+		}
+#endif
 	}
 
 	auto FRHIShaderStaticSlotLayout::ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64
@@ -1019,11 +1030,13 @@ namespace Durin
 
 	FRHITexture::~FRHITexture() = default;
 
+#if ENABLE_RHI_VALIDATION
 	auto FRHITexture::GetValidationState() const -> RHIValidation::FTextureState&
 	{
 		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FTextureState>(NumMips, ArraySize);
 		return *ValidationState;
 	}
+#endif
 
 	FRHIBuffer::FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc)
 		: FRHIViewableResource(ERHIResourceType::Buffer)
@@ -1033,11 +1046,13 @@ namespace Durin
 
 	FRHIBuffer::~FRHIBuffer() = default;
 
+#if ENABLE_RHI_VALIDATION
 	auto FRHIBuffer::GetValidationState() const -> RHIValidation::FBufferState&
 	{
 		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FBufferState>(GetSize());
 		return *ValidationState;
 	}
+#endif
 
 	auto FRHITransitionInfo::Whole(FRHIBuffer* Buffer, ERHIAccess ExpectedBefore,
 		ERHIAccess RequiredAfter) -> FRHITransitionInfo

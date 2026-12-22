@@ -74,7 +74,10 @@ namespace Durin::VulkanRHI
 	{
 		const auto Valid = RecordedAccess.ValidateOwnership(Family);
 		requiref(Valid, "{}", Valid.error());
-		RecordedAccess.Replay(Family, Validation);
+#if ENABLE_RHI_VALIDATION
+		RecordedAccess.ReplayValidation(Validation);
+#endif
+		RecordedAccess.CommitOwnership(Family);
 	}
 
 	auto FVulkanSubmissionCoordinator::Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void

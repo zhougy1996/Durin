@@ -294,6 +294,8 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
                 .BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo::Whole(Buffer.GetReference(),
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite)});
 			Commands.SetComputePipelineState(*Pipeline);
 			Commands.SetShaderParameters(Shader.GetReference(), std::span(&Parameter, 1));
 			Commands.Dispatch(1, 1, 1);
@@ -986,11 +988,15 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			const auto GpuIndirectSignal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo::Whole(GpuArgs.GetReference(),
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite)});
 			Commands.SetComputePipelineState(*ArgsPipeline);
 			Commands.SetShaderParameters(ArgsShader.GetReference(),
 				std::span(&GpuArgsParameter, 1));
 			Commands.Dispatch(1, 1, 1);
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo::Whole(GpuArgs.GetReference(),
+				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::IndirectArgumentRead)});
 			Commands.BeginRenderPass(Pass, "MetalGpuAuthoredIndirectTriangle");
 			Commands.SetGraphicsPipelineState(*Pipeline);
 			Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);

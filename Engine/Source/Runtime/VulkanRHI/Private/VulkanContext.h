@@ -41,6 +41,14 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue);
 
 		~FVulkanCommandListContext() override;
+
+		static auto FromContext(IRHICommandContext& Context) -> FVulkanCommandListContext&
+		{
+			auto& Native = Context.GetLowestLevelContext();
+			check(dynamic_cast<FVulkanCommandListContext*>(&Native));
+			return static_cast<FVulkanCommandListContext&>(Native);
+		}
+
 		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override;
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override;
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override;
@@ -171,6 +179,7 @@ namespace Durin::VulkanRHI
 		auto AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
+		void UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range);
 		void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
 		VULKANRHI_API void AssertAccess(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size,
 			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
@@ -207,6 +216,9 @@ namespace Durin::VulkanRHI
 		FVulkanRecordedAccess RecordedAccess;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
+#if ENABLE_RHI_VALIDATION
+		bool bIncompatibleInheritedPipeline = false;
+#endif
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;
 		struct FPushConstantWord
 		{

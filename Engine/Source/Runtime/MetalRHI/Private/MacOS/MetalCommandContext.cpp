@@ -207,9 +207,9 @@ namespace Durin
 					require(Texture && (!View || View->GetTexture() == Target));
 					const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Target, Usage);
 					require(Desc.Usage == Usage && IsTextureViewDescValid(Target, Desc));
-					if (RHIValidation::IsEnabled())
-						ValidateAccess(RHIValidation::FTextureUse{TRefCountPtr<const FRHITexture>(Texture),
-							Desc.Range, Expected});
+#if ENABLE_RHI_VALIDATION
+					ValidateTextureAccess(Texture, Desc.Range, Expected);
+#endif
 					return Desc.Range;
 				};
 				const auto Extent = [](FRHITexture* Texture, FRHITextureView* View) {
@@ -508,6 +508,9 @@ namespace Durin
 					"Metal vertex buffer has no native allocation.");
 				RenderEncoder->setVertexBuffer(Buffer->GetHandle(), Offset, Stream);
 				BoundVertexStreams |= uint16(1u << Stream);
+#if ENABLE_RHI_VALIDATION
+				Streams[Stream] = {Resource, Offset};
+#endif
 				Active->NativeResources.push_back(NS::RetainPtr(Buffer->GetHandle()));
 				Active->ResourceOwners.emplace_back(Buffer);
 			}
@@ -677,7 +680,7 @@ namespace Durin
 				requiref(static_cast<bool>(Encoder), "Metal buffer upload encoder creation failed.");
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.size());
 				Encoder->endEncoding();
-				if (RHIValidation::IsEnabled()) Target->GetValidationState().Apply(Offset, Data.size(), ERHIAccess::TransferWrite);
+				RHIValidation::SetAccess({Target, Offset, Data.size()}, ERHIAccess::TransferWrite);
 				Active->NativeResources.push_back(NS::RetainPtr(Staging));
 				Active->NativeResources.push_back(NS::RetainPtr(Target->GetHandle()));
 				Active->ResourceOwners.emplace_back(Buffer);
@@ -1115,6 +1118,9 @@ namespace Durin
 				for (const auto& Operation : ComputeParameters.OperationsForSubmission())
 				{
 					const auto& Parameter = ComputeParameters.Get(Operation.ParameterIndex);
+#if ENABLE_RHI_VALIDATION
+					ValidateParameterAccess(Parameter, true);
+#endif
 					const uint32 Slot = Operation.NativeSlot;
 					if (Parameter.Type == ERHIBindingType::StorageBuffer
 						|| Parameter.Type == ERHIBindingType::UniformBuffer
@@ -1180,6 +1186,9 @@ namespace Durin
 						& GraphicsPipeline->GetRequiredVertexStreams())
 						== GraphicsPipeline->GetRequiredVertexStreams(),
 					"Metal draw requires a render pipeline and nonempty arguments.");
+#if ENABLE_RHI_VALIDATION
+				ValidateStreams(Args.FirstVertex, Args.VertexCount, Args.FirstInstance, Args.InstanceCount);
+#endif
 				BindGraphicsParameters();
 				RenderEncoder->drawPrimitives(
 					GraphicsPipeline->GetPrimitiveType(),
@@ -1204,6 +1213,12 @@ namespace Durin
 					&& uint64(Args.IndexCount) * IndexBuffer->GetStride()
 						<= IndexBuffer->GetSize() - ByteOffset,
 					"Metal indexed draw exceeds its index buffer.");
+#if ENABLE_RHI_VALIDATION
+				// Indices are GPU data. Match Vulkan's first-element check for per-vertex streams.
+				ValidateStreams(0, 1, Args.FirstInstance, Args.InstanceCount);
+				ValidateBufferAccess(IndexBuffer.GetReference(), ByteOffset, uint64(Args.IndexCount) * IndexBuffer->GetStride(),
+					ERHIAccess::IndexBufferRead, RHIValidation::EAccessCheck::Binding);
+#endif
 				BindGraphicsParameters();
 				RenderEncoder->drawIndexedPrimitives(GraphicsPipeline->GetPrimitiveType(), Args.IndexCount, IndexBuffer->GetStride() == 2
 						? MTL::IndexTypeUInt16 : MTL::IndexTypeUInt32, static_cast<FMetalBuffer*>(
@@ -1324,6 +1339,56 @@ namespace Durin
 				return {Buffer->GetHandle(), Offset};
 			}
 
+#if ENABLE_RHI_VALIDATION
+			void ValidateStreams(uint32 FirstVertex, uint32 VertexCount, uint32 FirstInstance, uint32 InstanceCount)
+			{
+				if (!HasValidationContext()) return;
+				uint16 Checked = 0;
+				for (const auto& Element : GraphicsPipeline->GetVertexElements())
+				{
+					if (Element.Type == EVertexElementType::None) break;
+					const auto Mask = uint16(1u << Element.StreamIndex);
+					if (Checked & Mask) continue;
+					Checked |= Mask;
+					const auto [Buffer, Offset] = Streams[Element.StreamIndex];
+					const bool Instance = Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance;
+					const uint64 First = Instance ? FirstInstance : FirstVertex;
+					const uint64 Count = Instance ? InstanceCount : VertexCount;
+					requiref(Element.Stride && (!Buffer->GetStride() || Buffer->GetStride() == Element.Stride)
+						&& Offset % Element.Stride == 0 && Offset <= Buffer->GetSize()
+						&& First + Count <= (Buffer->GetSize() - Offset) / Element.Stride,
+						"Invalid vertex range on stream {}", Element.StreamIndex);
+					ValidateBufferAccess(Buffer, Offset + First * Element.Stride, Count * Element.Stride,
+						ERHIAccess::VertexBufferRead, RHIValidation::EAccessCheck::Binding);
+				}
+			}
+
+			void ValidateParameterAccess(const FRHIShaderParameterResource& Parameter, bool Compute)
+			{
+				if (!HasValidationContext() || Parameter.Type == ERHIBindingType::Sampler
+					|| Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer) return;
+				if (Parameter.Type == ERHIBindingType::Texture || Parameter.Type == ERHIBindingType::StorageImage)
+				{
+					const bool Sampled = Parameter.Type == ERHIBindingType::Texture;
+					const auto Usage = Sampled ? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
+					auto* View = dynamic_cast<FRHITextureView*>(Parameter.Resource);
+					auto* Texture = View ? View->GetTexture() : dynamic_cast<FRHITexture*>(Parameter.Resource);
+					require(Texture);
+					const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
+					const auto Read = Compute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
+					const auto Write = Compute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
+					ValidateTextureAccess(Texture, Desc.Range, Sampled ? Read : Write, RHIValidation::EAccessCheck::Binding);
+					return;
+				}
+				const auto [Buffer, Range] = ResolveShaderBufferBinding(Parameter);
+				if (auto Access = ShaderBufferAccess(Parameter.Type, *Buffer, Compute))
+				{
+					const uint64 Dynamic = Parameter.Type == ERHIBindingType::UniformBufferDynamic ? Parameter.Offset : 0;
+					ValidateBufferAccess(Buffer, Range.Offset + Dynamic, Range.Size, *Access, RHIValidation::EAccessCheck::Binding);
+				}
+			}
+#endif
+
 			auto BindGraphicsParameters() -> void
 			{
 				requiref(GraphicsParameters.IsComplete(), "Metal graphics shader bindings are incomplete.");
@@ -1343,6 +1408,9 @@ namespace Durin
 				for (const auto& Operation : GraphicsParameters.OperationsForSubmission())
 				{
 					const auto& Parameter = GraphicsParameters.Get(Operation.ParameterIndex);
+#if ENABLE_RHI_VALIDATION
+					ValidateParameterAccess(Parameter, false);
+#endif
 					const auto Stage = Operation.Stage;
 					const uint32 Slot = Operation.NativeSlot;
 					if (Parameter.Type == ERHIBindingType::Texture
@@ -1439,6 +1507,11 @@ namespace Durin
 			uint32 RenderHeight = 0;
 			TRefCountPtr<FMetalGraphicsPipelineState> GraphicsPipeline;
 			uint16 BoundVertexStreams = 0;
+#if ENABLE_RHI_VALIDATION
+			// Active owns these buffers. BoundVertexStreams gates access across encoder resets.
+			struct FStream { FRHIBuffer* Buffer; uint32 Offset; };
+			std::array<FStream, 16> Streams{};
+#endif
 			FBufferRHIRef IndexBuffer;
 			uint32 IndexBufferOffset = 0;
 			FMetalParameterState GraphicsParameters;

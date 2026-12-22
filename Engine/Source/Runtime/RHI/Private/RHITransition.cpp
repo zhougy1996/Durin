@@ -6,15 +6,16 @@
 
 namespace Durin
 {
+#if ENABLE_RHI_VALIDATION
 	bool RHIValidation::IsEnabled()
 	{
-		if constexpr (!DO_CHECK) return false;
 		static const bool Enabled = [] {
 			const char* Setting = std::getenv("DURIN_RHI_VALIDATION");
 			return !Setting || std::string_view(Setting) != "off";
 		}();
 		return Enabled;
 	}
+#endif
 
 	FRHITransition::FRHITransition(FRHITransitionDesc Desc)
 		: Infos(std::move(Desc.Infos))
@@ -157,6 +158,7 @@ namespace Durin::RHIValidation
 		});
 	}
 
+#if ENABLE_RHI_VALIDATION
 	static auto Pending(const FRHIResourceRange& Resource) -> std::vector<FRHIResourceRange>&
 	{
 		return Resource.Buffer ? Resource.Buffer->GetValidationState().PendingSplits
@@ -171,14 +173,14 @@ namespace Durin::RHIValidation
 	void BeginSplit(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (!IsEnabled()) return;
-		for (const auto& Info : Infos) require(!IsPending(Info));
+		for (const auto& Info : Infos) RHI_VALIDATION_CHECK(!IsPending(Info));
 		for (const auto& Info : Infos) Pending(Info).push_back(Info);
 	}
 
 	void EndSplit(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (!IsEnabled()) return;
-		for (const auto& Info : Infos) require(std::ranges::contains(Pending(Info), static_cast<const FRHIResourceRange&>(Info)));
+		for (const auto& Info : Infos) RHI_VALIDATION_CHECK(std::ranges::contains(Pending(Info), static_cast<const FRHIResourceRange&>(Info)));
 		for (const auto& Info : Infos) std::erase(Pending(Info), static_cast<const FRHIResourceRange&>(Info));
 	}
 
@@ -222,7 +224,15 @@ namespace Durin::RHIValidation
 	void FOperation::Replay() const
 	{
 		const auto Result = Validate();
-		requiref(Result, "{}", Result.error());
+		if (!Result && CopyRegion != UINT32_MAX)
+		{
+			const auto Access = std::visit([](const auto& Entry) { return Entry.Access; }, Use);
+			RHI_VALIDATION_CHECKF(false, "Copy {} region {}: {}", Access == ERHIAccess::TransferRead ? "source" : "destination",
+				CopyRegion, Result.error());
+		}
+		if (!Result && Diagnostic.Operation)
+			RHI_VALIDATION_CHECKF(false, "{} pass={}: {}", Diagnostic.Operation, Diagnostic.Pass.ToString(), Result.error());
+		RHI_VALIDATION_CHECKF(Result, "{}", Result.error());
 	}
 
 	void Replay(std::vector<FOperation>& Ops)
@@ -230,16 +240,20 @@ namespace Durin::RHIValidation
 		for (const auto& Op : Ops) Op.Replay();
 		Ops.clear();
 	}
+#endif
 }
 
 namespace Durin
 {
-	void IRHIComputeContext::ValidateAccess(RHIValidation::FUse Use)
+#if ENABLE_RHI_VALIDATION
+	void IRHIComputeContext::ValidateAccess(RHIValidation::FUse Use, uint32 CopyRegion)
 	{
-		RHIValidation::FOperation Op{std::move(Use), GetPipeline()};
+		RHIValidation::FOperation Op{std::move(Use), GetPipeline(), CopyRegion};
+		Op.Diagnostic = ValidationDiagnostic;
 		if (ValidationTracker) ValidationTracker->AddOp(std::move(Op));
 		else Op.Replay();
 	}
+#endif
 
 	auto RHIPrivate::ResolveTransition(FRHITransitionInfo Info) -> FRHITransitionInfo
 	{
@@ -269,6 +283,7 @@ namespace Durin
 		return Resolved;
 	}
 
+#if ENABLE_RHI_VALIDATION
 	auto RHIValidation::CheckTransition(const FRHITransitionInfo& Info, ERHIPipeline Pipelines) -> std::expected<void, std::string>
 	{
 		if (!IsEnabled()) return {};
@@ -288,28 +303,36 @@ namespace Durin
 		return {};
 	}
 
-	void RHIValidation::Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline)
+	void RHIValidation::SetAccess(const FRHIResourceRange& Resource, ERHIAccess Access, ERHIPipeline Pipeline)
 	{
 		if (!IsEnabled()) return;
-		if (Info.Buffer) Info.Buffer->GetValidationState().Apply(Info.Offset, Info.Size, Info.RequiredAfter, Pipeline);
-		else Info.Texture->GetValidationState().Apply(Info.Range, Info.RequiredAfter, Pipeline);
+		if (Resource.Buffer) Resource.Buffer->GetValidationState().Apply(Resource.Offset, Resource.Size, Access, Pipeline);
+		else Resource.Texture->GetValidationState().Apply(Resource.Range, Access, Pipeline);
 	}
+
+	void RHIValidation::Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline)
+	{
+		SetAccess(Info, Info.RequiredAfter, Pipeline);
+	}
+#endif
 
 	void IRHIComputeContext::RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos)
 	{
+#if ENABLE_RHI_VALIDATION
 		if (RHIValidation::IsEnabled())
 		{
 			for (const auto& Info : Infos)
 			{
-				requiref(IsSingleRHIPipeline(Info.Pipelines) || Info.Pipelines == ERHIPipeline::All,
+				RHI_VALIDATION_CHECKF(IsSingleRHIPipeline(Info.Pipelines) || Info.Pipelines == ERHIPipeline::All,
 					"Invalid access publication pipeline mask.");
 				const auto Whole = Info.Resource->GetResourceType() == ERHIResourceType::Buffer
 					? FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Info.Resource), Info.Access, Info.Access)
 					: FRHITransitionInfo::Whole(static_cast<FRHITexture*>(Info.Resource), Info.Access, Info.Access);
 				const auto Result = RHIValidation::CheckTransition(Whole, Info.Pipelines);
-				requiref(Result, "Invalid access publication (access={}, pipelines={}): {}", uint32(Info.Access), uint32(Info.Pipelines), Result.error());
+				RHI_VALIDATION_CHECKF(Result, "Invalid access publication (access={}, pipelines={}): {}", uint32(Info.Access), uint32(Info.Pipelines), Result.error());
 			}
 		}
+#endif
 		for (const auto& Info : Infos) PublishTrackedAccess(Info);
 	}
 }

@@ -528,9 +528,10 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Buffer->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 				FDynamicRHI::FRHIFinalizeContextsArgs Uses;
 				Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
-				static_cast<FVulkanCommandListContext&>(*Uses.Graphics).AssertAccess(Bytes, 0, 16, Read);
+				FVulkanCommandListContext::FromContext(*Uses.Graphics).AssertAccess(Bytes, 0, 16, Read);
 				auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
 				ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
+#if ENABLE_RHI_VALIDATION
 				if (Checks.Graphics)
 				{
 					ASSERT_FALSE(Checks.Graphics->Validation.empty());
@@ -540,6 +541,7 @@ namespace Durin::VulkanRHI
 					EXPECT_FALSE(WrongRange.Validate());
 					GDynamicRHI->RHIGetDefaultContext()->RHIGetCommandSubmission().Enqueue(std::move(Checks.Graphics));
 				}
+#endif
 				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
 			});
 			Commands.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 0, 16, Read, Write}});
@@ -567,7 +569,17 @@ namespace Durin::VulkanRHI
 				std::array<std::weak_ptr<int>, 3> Leases;
 				Commands.EnqueueLambda([&] {
 					auto* Parent = GDynamicRHI->RHIGetDefaultContext();
-					const auto Family = static_cast<FVulkanCommandListContext*>(Parent)->GetQueue()->GetFamilyIndex();
+					EXPECT_EQ(Parent != &Parent->GetLowestLevelContext(), RHIValidation::IsEnabled());
+					// Abandon an encoder before finalization. Its replay lease must not
+					// escape into the parent or wait for a future submission.
+					auto Owner = std::make_shared<int>(0);
+					std::weak_ptr<int> CancelledLease = Owner;
+					auto Cancelled = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+					Cancelled->RHISetReplayStorageOwner(std::move(Owner));
+					EXPECT_FALSE(CancelledLease.expired());
+					Cancelled.reset();
+					EXPECT_TRUE(CancelledLease.expired());
+					const auto Family = FVulkanCommandListContext::FromContext(*Parent).GetQueue()->GetFamilyIndex();
 					const auto Other = Family + 1;
 					auto* Bytes = FVulkanBuffer::Cast(Buffer.GetReference());
 					auto* Texture = static_cast<FVulkanTexture*>(Image.GetReference());
@@ -580,13 +592,16 @@ namespace Durin::VulkanRHI
 						Args.bRenderPassChild = Pass != nullptr;
 						Args.Graphics = Pass ? GDynamicRHI->RHIGetParallelCommandContext(*Pass)
 							: GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
-						auto& Context = static_cast<FVulkanCommandListContext&>(*Args.Graphics);
+						auto& Context = FVulkanCommandListContext::FromContext(*Args.Graphics);
+						EXPECT_EQ(&Context != Args.Graphics.get(), RHIValidation::IsEnabled());
 						const uint32 Offset = Index * 16;
+#if ENABLE_RHI_VALIDATION
 						if (RHIValidation::IsEnabled())
 						{
 							Bytes->GetValidationState().Apply(Offset, 16, ERHIAccess::VertexBufferRead);
 							Texture->GetValidationState().Apply(Range(Index), ERHIAccess::GraphicsShaderRead);
 						}
+#endif
 						auto Lease = std::make_shared<int>(Index);
 						Leases[Index] = Lease;
 						Args.Graphics->RHISetReplayStorageOwner(Lease);
@@ -636,6 +651,40 @@ namespace Durin::VulkanRHI
 		}
 	}
 
+	TEST_F(FVulkanInlineResourceTransitionTests, CopyChecksRunAtOrderedHandoffBeforeSubmission)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		auto Replay = [](bool bWrongSource) {
+			RunVulkanTestFrame([&] {
+				auto Source = RHICreateBuffer(FRHIBufferCreateDesc::Create(
+					"CopySource", 64, 4, EBufferUsageFlags::SourceCopy));
+				auto Destination = RHICreateBuffer(FRHIBufferCreateDesc::Create(
+					"CopyDestination", 64, 4, EBufferUsageFlags::DestinationCopy));
+				ASSERT_TRUE(Source && Destination);
+				auto& Commands = FRHICommandListImmediate::Get();
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				Commands.EnqueueLambda([&] {
+					FDynamicRHI::FRHIFinalizeContextsArgs Args;
+					Args.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+					const std::array Regions{FRHIBufferCopyRegion{0, 0, 16}, FRHIBufferCopyRegion{32, 32, 16}};
+					Args.Graphics->RHICopyBuffer(Source, Destination, Regions);
+					auto Batch = GDynamicRHI->RHIFinalizeContexts(std::move(Args)).Graphics;
+					ASSERT_TRUE(Batch);
+					ASSERT_EQ(Batch->Validation.size(), 4u);
+					// Only the second region is invalid. No payload may enter the native queue.
+					Source->GetValidationState().Apply(0, bWrongSource ? 16 : 48, ERHIAccess::TransferRead);
+					Destination->GetValidationState().Apply(0, bWrongSource ? 48 : 16, ERHIAccess::TransferWrite);
+					GDynamicRHI->RHIGetDefaultContext()->RHIGetCommandSubmission().Enqueue(std::move(Batch));
+				});
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			});
+		};
+		EXPECT_DEATH(Replay(true), "Copy source region 1");
+		EXPECT_DEATH(Replay(false), "Copy destination region 1");
+#endif
+	}
+
 	TEST_F(FVulkanInlineResourceTransitionTests, RejectedTailPreservesAccessAndOwnership)
 	{
 		RunVulkanTestFrame([&] {
@@ -645,18 +694,22 @@ namespace Durin::VulkanRHI
 			auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D(
 				"BatchTexture", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource));
 			ASSERT_TRUE(Buffer && Texture);
+#if ENABLE_RHI_VALIDATION
 			auto& Bytes = Buffer->GetValidationState();
 			auto& Image = Texture->GetValidationState();
+#endif
 			auto& Ownership = static_cast<FVulkanTexture*>(Texture.GetReference())->GetStateTracker();
 			constexpr auto Reads = ERHIAccess::VertexBufferRead | ERHIAccess::GraphicsShaderRead;
 			constexpr auto Write = ERHIAccess::TransferWrite;
 			constexpr FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
 			constexpr FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 0, 1};
+#if ENABLE_RHI_VALIDATION
 			Bytes.Apply(0, 32, Reads);
 			Bytes.Apply(32, 32, Write);
 			Image.Apply(First, Write);
 			Image.Apply(Last, Write);
 			const auto Prefix = Bytes.GetIntervals();
+#endif
 			std::array Infos{
 				FRHITransitionInfo{Buffer, 0, 16, Reads, Write},
 				FRHITransitionInfo{Buffer, 32, 16, ERHIAccess::VertexBufferRead, Reads},
@@ -664,11 +717,15 @@ namespace Durin::VulkanRHI
 				FRHITransitionInfo{Texture, Last, ERHIAccess::GraphicsShaderRead, Write}};
 			const FVulkanTransitionBatch Batch{Infos};
 			auto CheckPrefix = [&] {
+#if ENABLE_RHI_VALIDATION
 				EXPECT_EQ(Bytes.GetIntervals(), Prefix);
+#endif
 				EXPECT_TRUE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(0, 64, 1));
 				EXPECT_TRUE(Ownership.CanUseOwnership(First, 1));
+#if ENABLE_RHI_VALIDATION
 				EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 0, 0), Write);
 				EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 1, 0), Write);
+#endif
 			};
 			if (RHIValidation::IsEnabled())
 			{
@@ -690,8 +747,8 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Ownership.ReleaseOwnership(Last, 0, 1, 42));
 			EXPECT_FALSE(Batch.Validate(0));
 			FVulkanRecordedAccess Chain;
-			Chain.Barriers.push_back({{}, {Infos[0]}});
-			Chain.Barriers.push_back({{}, {Infos.back()}});
+			Chain.Barriers.push_back({.Infos = {Infos[0]}});
+			Chain.Barriers.push_back({.Infos = {Infos.back()}});
 			EXPECT_FALSE(Chain.ValidateOwnership(0));
 			CheckPrefix();
 			Chain.Barriers.pop_back();
@@ -746,10 +803,12 @@ namespace Durin::VulkanRHI
 			Commands.BindVertexBuffer(0, nullptr, 0);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 			EXPECT_EQ(Buffer->GetTrackedAccess().Access, Vertex);
+#if ENABLE_RHI_VALIDATION
 			if (!RHIValidation::IsEnabled()) return;
 			const auto& Tracker = Buffer->GetValidationState();
 			EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
 				{0, 32, Vertex}, {32, 32, ERHIAccess::TransferRead}}));
+#endif
 		});
 	}
 
@@ -888,11 +947,13 @@ namespace Durin::VulkanRHI
 			auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture.GetReference());
 			EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::VertexBufferRead);
 			EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::None);
+#if ENABLE_RHI_VALIDATION
 			if (RHIValidation::IsEnabled())
 			{
 				EXPECT_EQ(VulkanTexture->GetValidationState().Get(ERHITextureAspect::Color, 1, 0), ERHIAccess::GraphicsShaderRead);
 				EXPECT_EQ(VulkanTexture->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
 			}
+#endif
 		});
 	}
 

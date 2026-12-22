@@ -383,14 +383,14 @@ namespace Durin::RHICommandListTest
 		{
 			FThreadEvent Closing, Release;
 			auto RHISupportsParallelTranslate() const -> bool override { return true; }
-			auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext> override
+			auto RHIGetCommandContextImpl(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext> override
 			{
 				EXPECT_TRUE(IsInWorkerThread());
 				EXPECT_TRUE(IsExecutingRHICommands());
 				EXPECT_EQ(Pipeline, ERHIPipeline::Graphics);
 				return std::make_unique<FRecordingCommandContext>();
 			}
-			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+			auto RHIFinalizeContextsImpl(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
 			{
 				EXPECT_TRUE(IsInWorkerThread());
 				auto& Primary = static_cast<FRecordingCommandContext&>(*Args.Graphics);
@@ -511,7 +511,7 @@ namespace Durin::RHICommandListTest
 		{
 			FRecordingCommandContext Context;
 			std::function<void()> ObserveShutdown;
-			auto RHIGetDefaultContext() -> IRHICommandContext* override { return &Context; }
+			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return &Context; }
 			auto Shutdown() -> void override
 			{
 				ObserveShutdown();

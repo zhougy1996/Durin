@@ -146,7 +146,7 @@ namespace Durin
 			auto RHICreateGraphicsPipelineState(
 				FName, const FGraphicsPipelineStateInitializer&
 			) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override { return {}; }
-			auto RHIGetDefaultContext() -> IRHICommandContext* override
+			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override
 			{
 				return &CommandContext;
 			}

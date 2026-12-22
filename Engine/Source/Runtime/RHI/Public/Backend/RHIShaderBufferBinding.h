@@ -13,6 +13,19 @@ namespace Durin
 		FRHIBufferViewDesc Range;
 	};
 
+	// Raster SRVs and UAVs share a descriptor type. Only the pass knows
+	// whether a writable graphics storage buffer is read or written.
+	inline auto ShaderBufferAccess(ERHIBindingType Type, const FRHIBuffer& Buffer, bool Compute)
+		-> std::optional<ERHIAccess>
+	{
+		if (Type != ERHIBindingType::StorageBuffer)
+			return Compute ? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
+		if (!EnumHasAnyFlags(Buffer.GetUsage(), EBufferUsageFlags::UnorderedAccess))
+			return Compute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
+		if (Compute) return ERHIAccess::ComputeShaderReadWrite;
+		return std::nullopt;
+	}
+
 	// Dynamic offsets are supplied at bind time and are excluded from descriptor identity.
 	inline auto ResolveShaderBufferBinding(const FRHIShaderParameterResource& Parameter) -> FRHIShaderBufferBinding
 	{

@@ -355,6 +355,7 @@ namespace Durin
 		{
 			auto& Reflection = Shader.Reflection;
 			Reflection.ResourceBindings.front().Name = "InstanceCullingDrawOffset";
+			Reflection.ResourceBindings.front().ConstantBufferSize = 16;
 			Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Reflection);
 			EXPECT_EQ(Reflection.StaticSlotLayoutId, Expected);
 		}
@@ -369,6 +370,9 @@ namespace Durin
 		{
 			EXPECT_EQ(Decoded.CompiledShaders.at(Stage).Reflection.StaticSlotLayoutId, Expected);
 			EXPECT_EQ(Restored.CompiledShaders.at(Stage).Reflection.StaticSlotLayoutId, Expected);
+			const auto& Bindings = Product.CompiledShaders.at(Stage).Reflection.ResourceBindings;
+			EXPECT_EQ(Decoded.CompiledShaders.at(Stage).Reflection.ResourceBindings, Bindings);
+			EXPECT_EQ(Restored.CompiledShaders.at(Stage).Reflection.ResourceBindings, Bindings);
 		}
 		auto& Shader = Product.CompiledShaders.front();
 		const auto Identity = ShaderFormat::ComputeShaderIdentity(Shader);

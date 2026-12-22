@@ -12,6 +12,11 @@ Completed:
 Audit complete at `ac7229b01`. Stages 0 through 2 complete. The original proposal
 affects 42 declarations in 20 configured targets and retires zero cases.
 
+Stages 3 and 4 retain rendering test organization and outcome review.
+[Native Test RHI Consolidation](NativeTestRHIConsolidation.md) owns validation
+parity, device removal and movement of portable RHI assertions. Coordinate
+shared fixture edits and reconcile selector changes across both plans.
+
 The original checkout could not compile VerifyCasterUpdates. Prerequisite
 `558a09955` retains proxy identity checks with the current pointer API.
 On Win64-Debug-DurinEditor this baseline passed seven ordinary targets and

@@ -104,8 +104,10 @@ namespace Durin::VulkanRHI
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				EXPECT_NE(Logical->GetBackingBuffer(), Logical);
 				ERHIAccess Tracked = ERHIAccess::None;
+#if ENABLE_RHI_VALIDATION
 				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
 				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(32, 1, ERHIAccess::TransferWrite, Tracked));
+#endif
 			});
 			EXPECT_FALSE(std::static_pointer_cast<FVulkanTransition>(Transition)->GetEvent());
 		});

@@ -37,6 +37,9 @@ namespace Durin
 	class FMetalComputePipelineState final : public FRHIComputePipelineState
 	{
 	public:
+#if ENABLE_RHI_VALIDATION
+		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+#endif
 		FMetalComputePipelineState(FRHIShader* InShader,
 			std::shared_ptr<const FPipelineLayoutDesc> InLayout, NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
@@ -96,6 +99,13 @@ namespace Durin
 		}
 
 		auto GetPipeline() const -> MTL::RenderPipelineState* { return Pipeline.get(); }
+#if ENABLE_RHI_VALIDATION
+		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
+		{
+			return RenderTargets == Targets;
+		}
+#endif
 		auto GetRenderTargets() const -> const FRHIRenderTargetLayout&
 			{ return RenderTargets; }
 		auto GetRasterizer() const -> const FRasterizerStateInitializerRHI&
@@ -107,6 +117,7 @@ namespace Durin
 		auto GetFragmentShader() const -> FMetalShader* { return static_cast<FMetalShader*>(Fragment.GetReference()); }
 		auto GetDepthStencil() const -> MTL::DepthStencilState*
 			{ return DepthStencil.get(); }
+		auto GetVertexElements() const -> const FVertexDeclarationElementList& { return Declaration->GetElements(); }
 		auto GetRequiredVertexStreams() const -> uint16
 		{
 			uint16 Streams = 0;

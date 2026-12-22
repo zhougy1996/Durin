@@ -76,8 +76,11 @@ namespace Durin::VulkanRHI
 
 		auto Write(FVulkanCommandListContext& Context, uint32 Offset, FByteView Data) -> void;
 
+#if ENABLE_RHI_VALIDATION
+		auto GetValidationBacking() const -> const FRHIBuffer* override { return GetBackingBuffer(); }
 		auto GetValidationState() const -> RHIValidation::FBufferState& override
 		{ return GetBackingBuffer()->FRHIBuffer::GetValidationState(); }
+#endif
 		auto GetStateTracker() -> FVulkanQueueOwnershipTracker& { return GetBackingBuffer()->StateTracker; }
 		auto GetStateTracker() const -> const FVulkanQueueOwnershipTracker& { return GetBackingBuffer()->StateTracker; }
 

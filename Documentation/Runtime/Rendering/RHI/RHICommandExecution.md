@@ -555,7 +555,35 @@ Queue operations, uploads and diagnostics can still request
 an encoder directly for their physical queue. Replay routes ownership releases
 to the source queue and acquires to the destination.
 
-Vulkan's `RHIGetDefaultContext()` always returns the device immediate context.
+The public FDynamicRHI context factories return execution contexts. When
+RHI validation is enabled, FValidationContext forwards to the native encoder.
+A serial encoder owns a stable wrapper shared by default, explicit override
+and physical queue lookup. Each independent primary or child wrapper instead
+owns its encoder until RHIFinalizeContexts hands it to the backend or
+cancellation destroys it. Backends implement the protected Impl hooks.
+The executing pipeline is synchronized on both layers. Native access checks
+use the linked wrapper to determine whether to validate. Serial checks run
+immediately. Independent Vulkan encoders request deferred validation at
+construction. Linking allocates their tracker, which stays on the native
+encoder through unlink so finalization can drain the ordered tail after
+the last barrier. Default and queue acquisition link the wrapper on first use. Independent
+acquisition links the wrapper before returning it and unlinks it before
+native finalization. Use GetLowestLevelContext only at native integration
+boundaries. Backend-generated public commands such as staging copies call
+GetHighestLevelContext on the acquired encoder. This lookup returns its
+existing wrapper or the encoder itself and never allocates.
+With validation disabled the factories return the native contexts directly.
+
+FValidationContext keeps separate immutable graphics and compute layouts.
+Each pipeline bind replaces the corresponding layout. The wrapper validates
+stage, set, binding type, array index and uniform size before forwarding
+updates. It never retains native pipelines or descriptor resources.
+Completeness and access checks use the effective native snapshot at draw
+or dispatch. The native tracker stays alive through backend finalization
+after the outer context unlinks. Optional failures use the RHI validation
+reporter and terminate through the core assertion path.
+
+Vulkan's default context targets the device immediate encoder.
 Serial AsyncCompute uses the device's separate compute queue context.
 Outside an explicit GPU submission, leaving AsyncCompute hands pending work
 back to Graphics even when the next pipeline is `None`. Both

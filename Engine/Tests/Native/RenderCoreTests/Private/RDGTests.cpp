@@ -3,6 +3,7 @@
 #include "RDGParameterTestSupport.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
+#include "Backend/RHIValidation.h"
 #include "RHIQueueTransfer.h"
 #include "Templates/GuardValue.h"
 #include "Tasks/TaskScheduler.h"
@@ -473,6 +474,11 @@ namespace Durin
 		public:
 			std::vector<std::string> Operations;
 			std::vector<std::pair<FRHIBuffer*, uint64>> IndirectOperations;
+			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			{
+				FBarrierRecordingContext::RHITransition(Infos);
+				for (const auto& Info : Infos) RHIValidation::Commit(Info, GetPipeline());
+			}
 			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override
 			{ Operations.emplace_back("GraphicsPipeline"); }
 			auto RHISetComputePipelineState(FRHIComputePipelineState&) -> void override

@@ -351,6 +351,16 @@ namespace Durin
 			: FRHIResource(ERHIResourceType::Shader), Frequency(Desc.Frequency), ComputeThreadGroupSize(Desc.ComputeThreadGroupSize),
 			  Hash(Desc.Hash), Target(Desc.Target), CodeFormat(Desc.CodeFormat), ShaderIdentity(Desc.ShaderIdentity), StaticSlotLayout(Layout) {}
 		const FRHIShaderStaticSlotLayout StaticSlotLayout;
+#if ENABLE_RHI_VALIDATION
+		friend class FValidationContext;
+		struct FUniformRequirement
+		{
+			std::string Name;
+			uint32 SetIndex, BindingIndex, ArraySize, MinimumSize;
+		};
+		std::string ValidationEntryPoint;
+		std::vector<FUniformRequirement> UniformRequirements;
+#endif
 	};
 
 	// Selects which clear-value representation is valid for an attachment.
@@ -635,7 +645,9 @@ namespace Durin
 		RHI_API FRHITexture();
 		RHI_API explicit FRHITexture(const FRHITextureDesc& InDesc);
 		RHI_API ~FRHITexture() override;
+#if ENABLE_RHI_VALIDATION
 		RHI_API auto GetValidationState() const -> RHIValidation::FTextureState&;
+#endif
 
 		auto GetDimension() const -> ETextureDimension { return Dimension; }
 		auto GetSizeX() const -> uint32 { return SizeX; }
@@ -665,9 +677,13 @@ namespace Durin
 		void SwapAccess(FRHITexture& Other)
 		{
 			std::swap(TrackedAccess, Other.TrackedAccess);
+#if ENABLE_RHI_VALIDATION
 			ValidationState.swap(Other.ValidationState);
+#endif
 		}
+#if ENABLE_RHI_VALIDATION
 		mutable std::unique_ptr<RHIValidation::FTextureState> ValidationState;
+#endif
 	};
 
 	// Represents a window presentation surface and its backend swapchain state.
@@ -1678,7 +1694,11 @@ namespace Durin
 	public:
 		RHI_API explicit FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc);
 		RHI_API ~FRHIBuffer() override;
+#if ENABLE_RHI_VALIDATION
+		// Deferred uses must retain the backing selected at encoding, even after a discard write.
+		virtual auto GetValidationBacking() const -> const FRHIBuffer* { return this; }
 		virtual RHI_API auto GetValidationState() const -> RHIValidation::FBufferState&;
+#endif
 
 		auto GetDesc() const -> FRHIBufferDesc const& { return Desc; }
 
@@ -1699,7 +1719,9 @@ namespace Durin
 
 	protected:
 		FRHIBufferDesc Desc;
+#if ENABLE_RHI_VALIDATION
 		mutable std::unique_ptr<RHIValidation::FBufferState> ValidationState;
+#endif
 	};
 
 	// Layout-defined shader parameters. Native backends own the current allocation;
@@ -1922,6 +1944,10 @@ namespace Durin
 		{
 		}
 		auto GetShaders() const -> const auto& { return Shaders; }
+#if ENABLE_RHI_VALIDATION
+		virtual auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return {}; }
+		virtual auto IsCompatibleWithPass(const FRHIRenderTargetLayout&) const -> bool { return true; }
+#endif
 	private:
 		const std::array<TRefCountPtr<FRHIShader>, 2> Shaders;
 	};
@@ -1930,6 +1956,9 @@ namespace Durin
 	class FRHIComputePipelineState : public FRHIResource
 	{
 	public:
+#if ENABLE_RHI_VALIDATION
+		virtual auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return {}; }
+#endif
 		FRHIComputePipelineState()
 			: FRHIResource(ERHIResourceType::PipelineState)
 		{

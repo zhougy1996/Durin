@@ -23,9 +23,8 @@ namespace Durin::VulkanRHI
 	{
 		FVulkanDevice* Device = nullptr;
 		auto ReadDevice = [&] {
-			auto* Context = static_cast<FVulkanCommandListContext*>(
-				static_cast<FDynamicRHI&>(RHI).RHIGetDefaultContext());
-			Device = Context ? &Context->GetQueue()->GetDevice() : nullptr;
+			auto* Context = RHI.RHIGetDefaultContext();
+			Device = Context ? &FVulkanCommandListContext::FromContext(*Context).GetQueue()->GetDevice() : nullptr;
 		};
 		if (GRHIThread && !IsInRHIThread())
 			GCommandListExecutor.ExecuteSynchronousOperation(false, ReadDevice);

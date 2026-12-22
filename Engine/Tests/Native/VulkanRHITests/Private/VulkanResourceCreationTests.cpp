@@ -235,7 +235,9 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Bytes[15], std::byte{7});
 				EXPECT_EQ(Bytes[32], std::byte{9});
 				ERHIAccess Tracked = ERHIAccess::None;
+#if ENABLE_RHI_VALIDATION
 				if (RHIValidation::IsEnabled()) EXPECT_TRUE(A->GetValidationState().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
+#endif
 				EXPECT_EQ(static_cast<const std::byte*>(B->GetMappedPointer())[0], std::byte{7});
 			});
 			// Two renames while bound must not recycle a slice retained by earlier commands.

@@ -46,14 +46,17 @@ struct LineVSOutput
     float2 pattern : TEXCOORD;
 };
 
-struct LineStyleUniform
+struct SimpleStyleUniform
 {
     float AlphaScale;
-    float3 Padding;
+    // A float3 would start at byte 16 in std140. Match the CPU's 16-byte style.
+    float Padding0;
+    float Padding1;
+    float Padding2;
 };
 
 // Module-level resources need distinct bindings so per-entry-point reflection can identify the one actually used.
-ConstantBuffer<LineStyleUniform> Style;
+ConstantBuffer<SimpleStyleUniform> Style;
 
 [shader("vertex")]
 LineVSOutput LineVertexMain(LineVSInput input)
@@ -89,15 +92,9 @@ struct IconVSOutput
     float4 color : COLOR;
 };
 
-struct IconStyleUniform
-{
-    float AlphaScale;
-    float3 Padding;
-};
-
 Texture2D<float4> Atlas;
 SamplerState AtlasSampler;
-ConstantBuffer<IconStyleUniform> IconStyle;
+ConstantBuffer<SimpleStyleUniform> IconStyle;
 
 [shader("vertex")]
 IconVSOutput IconVertexMain(IconVSInput input)

@@ -69,6 +69,15 @@ The creator list may be discarded before another list consumes the resource.
 Ordered update replay replaces the current allocation, preserving any versions
 already captured by bindings.
 
+In validation builds each shader keeps reflected uniform minima by set and
+binding while RHI validation is enabled. SetShaderParameters checks each
+updated array element before forwarding the batch. A logical uniform or raw
+buffer supplies the explicit range or the remaining bytes at its offset.
+A view supplies its own size and base offset. Dynamic offsets move that range
+without enlarging it. Each range must fit its backing and cover the reflected
+constant bytes. Missing reflection supplies no extra minimum. A larger pool
+allocation cannot make an undersized binding valid.
+
 Structured and byte-address shader data use ordinary `FRHIBuffer` resources
 created through `RHICreateBuffer` with
 `FRHIBufferCreateDesc`. Usage flags select supported operations; buffer views
@@ -204,6 +213,20 @@ resources. Inline and threaded replay therefore observe the same ordering,
 payload, and lifetime. Copy replay never infers a transition: every exact
 source range must already be `TransferRead`, and every exact destination range
 must already be `TransferWrite`, under the common transition authority.
+
+With RHI validation enabled, FValidationContext checks the complete batch
+before emitting one source and one destination use per region. A buffer
+use retains the backing selected at encoding. Buffer/texture uses include
+the padded footprint. Texture uses select only the named aspect, mip and
+layers. Failures report the side and zero-based region index. The inner
+encoder checks immediate uses before forwarding or retains deferred uses
+in its existing ordered stream. Barrier prefixes and the final tail replay
+before native submission. Cancelling a batch releases the uses.
+
+Vulkan staging uploads and readbacks enter through the same wrapper.
+Physical queue ownership, retention and native encoding remain backend
+responsibilities independent of optional access validation. Disabling
+validation preserves command admission and backend legality checks.
 
 ## Vulkan Lowering and Convenience Paths
 

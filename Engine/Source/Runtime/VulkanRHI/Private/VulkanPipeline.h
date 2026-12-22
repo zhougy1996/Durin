@@ -41,6 +41,9 @@ namespace Durin::VulkanRHI
 			const FVulkanComputePipelineInputs& Inputs, FComputePipelineStateKey InKey,
 			FVulkanPipelineDependencies Dependencies, vk::Result& OutResult);
 	public:
+#if ENABLE_RHI_VALIDATION
+		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
+#endif
 		~FVulkanComputePipelineState() override;
 
 		auto Bind(FVulkanCommandBuffer& InCmdBuffer) -> void;
@@ -77,6 +80,16 @@ namespace Durin::VulkanRHI
 
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout&;
 		auto GetKey() const -> const FGraphicsPipelineStateKey& { return Key; }
+#if ENABLE_RHI_VALIDATION
+		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
+		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
+		{
+			const auto Samples = Targets.NumColorRenderTargets
+				? Targets.ColorAttachments[0].RenderTarget.NumSamples : Targets.DepthStencilAttachment.NumSamples;
+			return Key.RenderTargets == FGraphicsPipelineRenderTargets(Targets)
+				&& Key.MultisampleState.RasterSamples == Samples;
+		}
+#endif
 		auto PushConstants(FVulkanCommandListContext& InContext, EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* pValues) const -> void;
 
 	protected:
