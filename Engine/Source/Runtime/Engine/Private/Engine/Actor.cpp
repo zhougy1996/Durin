@@ -83,6 +83,7 @@ namespace Durin
 	{
 		Super::PreEditUndo();
 		if (IsTemplateObject()) return;
+		if (auto* Level = GetLevel()) Level->InvalidateActorLabels();
 		if (!EditConstructionSuspension) EditConstructionSuspension = std::make_unique<FScopedSuspendRerunConstructionScripts>(*this, false);
 	}
 	auto AActor::PostEditUndo() -> void { CompleteTransactionRestore(nullptr); }
@@ -642,9 +643,11 @@ namespace Durin
 
 	auto AActor::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
+		const bool bLabel = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ActorLabel");
+		if (!Event.MemberProperty || bLabel)
+			if (auto* Level = GetLevel()) Level->InvalidateActorLabels();
 		Super::PostEditChangeProperty(Event);
 		if (IsTemplateObject()) return;
-		const bool bLabel = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ActorLabel");
 #if DURIN_WITH_EDITOR
 		if (!Event.MemberProperty || bLabel)
 			if (auto* Level = Cast<DLevel>(GetOuter()); Level && Level->ContainsActor(this)) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level);

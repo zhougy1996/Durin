@@ -119,6 +119,15 @@ namespace Durin
 		DPROPERTY()
 		std::vector<TObjectPtr<AActor>> Actors;
 
+		// Appends extend the indexed prefix lazily. Duplicate display labels are legal.
+		mutable std::unordered_map<std::string, size_t> ActorLabelCounts;
+		mutable size_t IndexedActorCount = 0;
+		void InvalidateActorLabels()
+		{
+			ActorLabelCounts.clear();
+			IndexedActorCount = 0;
+		}
+
 		DPROPERTY(EditorOnly)
 		std::vector<FActorFolder> ActorFolders;
 

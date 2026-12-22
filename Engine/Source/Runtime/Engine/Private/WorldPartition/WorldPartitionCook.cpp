@@ -156,10 +156,12 @@ namespace Durin
 			~FRestoreActors()
 			{
 				Level.Actors.swap(Original);
+				Level.InvalidateActorLabels();
 				for (auto* Actor : Hidden) Actor->ClearFlags(EObjectFlags::Transient);
 			}
 		} RestoreActors{Level, PersistentActors};
 		Level.Actors.swap(PersistentActors);
+		Level.InvalidateActorLabels();
 		for (const auto& Desc : Partition->ActorDescs)
 		{
 			auto* Actor = Desc.Actor.Get();

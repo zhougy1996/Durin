@@ -28,6 +28,14 @@ set(_durin_world_test_sources
 	Private/World/WorldLifetimeTests.cpp
 	Private/World/NativeGameplayCoreTests.cpp
 )
+durin_add_native_test(WorldPartitionQualificationTests
+	KIND qualification
+	DOMAINS world
+	MODULES engine
+	SOURCES Private/World/WorldPartitionQualificationTests.cpp
+	LIBRARIES Core CoreDObject Engine
+)
+
 durin_add_native_test(WorldTests
 	MODULE_FIXTURES WorldSubsystemFixtureProvider ${_water_fixture}
 	EDITOR_ONLY

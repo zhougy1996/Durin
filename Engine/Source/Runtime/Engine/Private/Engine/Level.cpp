@@ -120,7 +120,8 @@ namespace Durin
 		if (!Actor) return nullptr;
 		Actor->GameplayOwner = Parameters.Owner;
 		if (InstanceTransform) RefreshInstanceTransform(*Actor);
-		Actor->SetInitialActorLabel(MakeUniqueActorLabel(RequestedName.ToString()));
+		// This freshly constructed Actor has not been published yet.
+		Actor->ActorLabel = MakeUniqueActorLabel(RequestedName.ToString());
 		Actor->LevelActorIndex = Actors.size();
 		Actors.emplace_back(Actor);
 		if ((Parameters.Transform && !Actor->SetActorTransform(*Parameters.Transform))
@@ -144,6 +145,7 @@ namespace Durin
 	{
 		const auto It = std::ranges::find(Actors, Actor, &TObjectPtr<AActor>::Get);
 		if (It == Actors.end()) return;
+		InvalidateActorLabels();
 		// Callbacks can erase an earlier actor, including the one currently being processed.
 		const auto Index = static_cast<size_t>(It - Actors.begin());
 		if (Index < CurrentActorIndexForIncrementalUpdate) --CurrentActorIndexForIncrementalUpdate;
@@ -196,6 +198,7 @@ namespace Durin
 	auto DLevel::PreEditUndo() -> void
 	{
 		Super::PreEditUndo();
+		InvalidateActorLabels();
 		PreUndoActors.emplace();
 		PreUndoActors->reserve(Actors.size());
 		for (const auto& Actor : Actors) PreUndoActors->emplace_back(Actor.Get());
@@ -352,9 +355,15 @@ namespace Durin
 	auto DLevel::MakeUniqueActorLabel(const std::string& RequestedLabel, const AActor* IgnoredActor,
 		std::span<const std::string> ReservedLabels) const -> std::string
 	{
+		for (; IndexedActorCount < Actors.size(); ++IndexedActorCount)
+			if (auto* Actor = Actors[IndexedActorCount].Get())
+				++ActorLabelCounts[Actor->GetActorLabel()];
+
 		const auto Occupied = [&](const std::string& Label) {
-			return std::ranges::find(ReservedLabels, Label) != ReservedLabels.end()
-				|| std::ranges::any_of(Actors, [&](const auto& Actor) { return Actor && Actor.Get() != IgnoredActor && Actor->GetActorLabel() == Label; });
+			if (std::ranges::contains(ReservedLabels, Label)) return true;
+			const auto It = ActorLabelCounts.find(Label);
+			if (It == ActorLabelCounts.end()) return false;
+			return It->second > 1 || !IgnoredActor || !ContainsActor(IgnoredActor) || IgnoredActor->GetActorLabel() != Label;
 		};
 		std::string Label = RequestedLabel;
 		for (uint32 Suffix = 2; Occupied(Label); ++Suffix) Label = std::format("{}_{}", RequestedLabel, Suffix);
@@ -476,6 +485,7 @@ namespace Durin
 	{
 		Super::Serialize(Ar);
 		if (!Ar.IsLoading()) return;
+		InvalidateActorLabels();
 		bPendingDuplicatePostLoad = Ar.GetPurpose() == EArchivePurpose::Duplicate;
 #if DURIN_WITH_EDITORONLY_DATA
 		bFillMissingActorGuidsOnLoad = Ar.GetPurpose() == EArchivePurpose::AuthoredPackage;
@@ -504,6 +514,7 @@ namespace Durin
 	auto DLevel::PostLoad() -> void
 	{
 		Super::PostLoad();
+		InvalidateActorLabels();
 		std::erase_if(Actors, [&](const TObjectPtr<AActor>& Actor) {
 			if (Actor && Actor->GetOuter() == this) return false;
 			DURIN_ERROR("PostLoad '{}': removing an actor outside its object graph.", GetObjectPath());

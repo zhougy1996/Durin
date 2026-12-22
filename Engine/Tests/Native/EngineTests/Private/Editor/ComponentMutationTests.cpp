@@ -1944,6 +1944,31 @@ TEST(FActorMutationTests, LabelsReuseVisibleNamesAfterUndoWithoutReusingObjectId
     EXPECT_EQ(Runtime->GetActorLabel(), "Example_2");
 }
 
+TEST(FActorMutationTests, LabelLookupTracksEditsReservationsAndRemovedActors)
+{
+    Durin::Tests::FActorEditorFixture F;
+    auto* Level = F.GetWorld()->GetCurrentLevel();
+    auto* First = Level->SpawnActor<AActor>("FirstLabel");
+    auto* Second = Level->SpawnActor<AActor>("SecondLabel");
+    ASSERT_TRUE(First && Second);
+    EXPECT_EQ(Level->MakeUniqueActorLabel("FirstLabel"), "FirstLabel_2");
+    ASSERT_TRUE(F.GetActorEditor()->SetActorLabel(*Level, First, "Shared", {false}));
+    EXPECT_EQ(Level->MakeUniqueActorLabel("FirstLabel"), "FirstLabel");
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared", First), "Shared");
+    ASSERT_TRUE(F.GetTransactions()->Undo());
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared"), "Shared");
+    ASSERT_TRUE(F.GetTransactions()->Redo());
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared"), "Shared_2");
+    ASSERT_TRUE(Second->SetActorLabel("Shared"));
+    const std::array<std::string, 1> Reserved{"Shared_2"};
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared", First, Reserved), "Shared_3");
+    ASSERT_TRUE(Level->RemoveActor(Second));
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared", First), "Shared");
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared", Second), "Shared_2");
+    ASSERT_TRUE(Level->AddActor(Second));
+    EXPECT_EQ(Level->MakeUniqueActorLabel("Shared", First), "Shared_2");
+}
+
 TEST(FActorMutationTests, LabelEditsAndDuplicationPreserveNamesAndReplayExactLabels)
 {
     Durin::Tests::FActorEditorFixture F;

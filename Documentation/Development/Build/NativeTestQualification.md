@@ -44,6 +44,18 @@ matrix is recorded in the [multi-queue plan](../../Plans/Archive/2026-10/RdgRhiM
 
 ## Performance Qualification and Concurrent Agents
 
+Run `./DevTool test WorldPartitionQualificationTests --report` for the CPU
+LHGrid baseline. On Windows use `.\DevTool.bat`. Search the JUnit output for
+`[LHGrid]`. The fixture places 16,384 single-actor groups across four floors.
+The setup time includes `SpawnActor` with distinct names and bounds creation.
+Placement and primary index construction exclude actor and cell creation.
+Each query mode reports the first call separately from 128 moving-source
+samples, including median and p95 latency, exact bounds
+checks and hits. The first forced XY query builds the projected index. The
+160 m 3D query exercises the current 256-bucket fallback. Results are checked
+against a full scan outside the timed interval. Compare runs on the same host
+and preset. The test has no latency threshold and excludes streaming I/O.
+
 `TextureCompressionQualificationTests` is an explicit CPU qualification target:
 run `./DevTool test TextureCompressionQualificationTests`.
 It compares serial and bounded parallel compression of deterministic 1024x1024
