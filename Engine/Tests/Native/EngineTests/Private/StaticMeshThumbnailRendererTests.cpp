@@ -23,6 +23,7 @@
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
 #include "DObject/Class.h"
+#include "DObject/StrongObjectPtr.h"
 #include "DObject/Package.h"
 #include "MaterialEditorModule.h"
 #include "Materials/Material.h"
@@ -277,38 +278,49 @@ TEST(FStaticMeshThumbnailRendererTests,
 	Cache.CancelPendingRequests();
 }
 
+namespace
+{
+	struct FPersistentMeshThumbnail
+	{
+		Durin::Testing::FScopedRenderingThread RenderQueue;
+		Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
+		Durin::FThumbnailRendererRegistrationHandle Registration;
+		Durin::FPackagePath StaticMeshPath;
+		Durin::FAssetData AssetData;
+		Durin::TStrongObjectPtr<Durin::StaticMeshEditor::DStaticMeshThumbnailRenderer> Renderer;
+		std::string CacheKey;
+
+		auto Initialize() -> void
+		{
+			std::string Error;
+			ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error)) << Error;
+			Registration = RegisterStaticMeshThumbnailRenderer();
+			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
+				Durin::Tests::FAssetThumbnailFixtureSet::StaticMeshPath, StaticMeshPath));
+			const auto Data = Durin::FindPackageExact(StaticMeshPath);
+			ASSERT_NE(Data, nullptr);
+			AssetData = Data->TopLevelAssets.front();
+			Renderer = Durin::MakeThumbnailRenderer<Durin::StaticMeshEditor::DStaticMeshThumbnailRenderer>();
+			CacheKey = CaptureKey(*Renderer, AssetData, Error);
+			ASSERT_FALSE(CacheKey.empty()) << Error;
+		}
+	};
+}
+
 TEST(FStaticMeshThumbnailRendererTests,
 	WarmPersistentHitDoesNotLoadStaticMeshOrCreatePreviewScene)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
-	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
-	std::string Error;
-	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error))
-		<< Error;
-	auto RendererRegistration = RegisterStaticMeshThumbnailRenderer();
-	Durin::FPackagePath StaticMeshPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		Durin::Tests::FAssetThumbnailFixtureSet::StaticMeshPath,
-		StaticMeshPath));
-	const Durin::FPackageCatalogEntry Data =
-		Durin::FindPackageExact(StaticMeshPath);
-	ASSERT_NE(Data, nullptr);
-	const Durin::FAssetData AssetData = Data->TopLevelAssets.front();
-	auto RendererOwner = Durin::MakeThumbnailRenderer<Durin::StaticMeshEditor::DStaticMeshThumbnailRenderer>();
-	auto& Renderer = *RendererOwner;
-
-	const std::string CacheKey =
-		CaptureKey(Renderer, AssetData, Error);
-	ASSERT_FALSE(CacheKey.empty()) << Error;
+	FPersistentMeshThumbnail Mesh;
+	ASSERT_NO_FATAL_FAILURE(Mesh.Initialize());
 	const std::filesystem::path CacheRoot = MakeCacheRoot("WarmHit");
 	{
 		Durin::FThumbnailObjectStore Store({
 			.CacheRoot = CacheRoot,
 			.ObjectExtension = ".png"});
-		ASSERT_TRUE(Store.Store(CacheKey, MakeThumbnailPngBytes(Durin::FAssetThumbnailOutputSettings{}.Width, Durin::FAssetThumbnailOutputSettings{}.Height)));
+		ASSERT_TRUE(Store.Store(Mesh.CacheKey, MakeThumbnailPngBytes(Durin::FAssetThumbnailOutputSettings{}.Width, Durin::FAssetThumbnailOutputSettings{}.Height)));
 	}
-	ASSERT_TRUE(Durin::UnloadPackage(StaticMeshPath));
-	ASSERT_EQ(Durin::FindResidentPackage(StaticMeshPath), nullptr);
+	ASSERT_TRUE(Durin::UnloadPackage(Mesh.StaticMeshPath));
+	ASSERT_EQ(Durin::FindResidentPackage(Mesh.StaticMeshPath), nullptr);
 
 	{
 		Durin::FAssetThumbnailPool Cache({}, {
@@ -316,7 +328,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 			.ObjectExtension = ".png"});
 		Durin::ProcessAsyncLoading();
 
-		Cache.AccessTexture(AssetData, Durin::EAssetThumbnailPriority::Visible);
+		Cache.AccessTexture(Mesh.AssetData, Durin::EAssetThumbnailPriority::Visible);
 		Cache.Tick();
 		ASSERT_TRUE(AdvanceCacheUntil(Cache, [&] { return Cache.GetStats().UploadsQueued == 1; }));
 		const Durin::FAssetThumbnailPoolStats Stats = Cache.GetStats();
@@ -327,13 +339,13 @@ TEST(FStaticMeshThumbnailRendererTests,
 		EXPECT_EQ(Stats.CaptureOutputCreations, 0u);
 		EXPECT_EQ(Stats.CapturesStarted, 0u);
 		EXPECT_EQ(Stats.UploadsQueued, 1u);
-		EXPECT_EQ(Durin::FindResidentPackage(StaticMeshPath), nullptr);
+		EXPECT_EQ(Durin::FindResidentPackage(Mesh.StaticMeshPath), nullptr);
 		Cache.CancelPendingRequests();
 		Durin::FlushRenderingCommands();
 		Durin::ProcessAsyncLoading();
 
 		EXPECT_EQ(
-			Cache.Find(MakeAssetPath(StaticMeshPath)).State,
+			Cache.Find(MakeAssetPath(Mesh.StaticMeshPath)).State,
 			Durin::EAssetThumbnailState::None);
 		EXPECT_EQ(Cache.GetStats().TexturesPublished, 0u);
 		EXPECT_EQ(Cache.GetStats().LiveGpuTextures, 0u);
@@ -345,33 +357,15 @@ TEST(FStaticMeshThumbnailRendererTests,
 TEST(FStaticMeshThumbnailRendererTests,
 	CorruptPersistentHitIsInvalidatedAndRetriedThroughColdPath)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
-	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
-	std::string Error;
-	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error))
-		<< Error;
-	auto RendererRegistration = RegisterStaticMeshThumbnailRenderer();
-	Durin::FPackagePath StaticMeshPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		Durin::Tests::FAssetThumbnailFixtureSet::StaticMeshPath,
-		StaticMeshPath));
-	const Durin::FPackageCatalogEntry Data =
-		Durin::FindPackageExact(StaticMeshPath);
-	ASSERT_NE(Data, nullptr);
-	const Durin::FAssetData AssetData = Data->TopLevelAssets.front();
-	auto RendererOwner = Durin::MakeThumbnailRenderer<Durin::StaticMeshEditor::DStaticMeshThumbnailRenderer>();
-	auto& Renderer = *RendererOwner;
-
-	const std::string CacheKey =
-		CaptureKey(Renderer, AssetData, Error);
-	ASSERT_FALSE(CacheKey.empty()) << Error;
+	FPersistentMeshThumbnail Mesh;
+	ASSERT_NO_FATAL_FAILURE(Mesh.Initialize());
 	const std::filesystem::path CacheRoot = MakeCacheRoot("CorruptRecovery");
 	{
 		const std::array<uint8, 8> Corrupt = {0, 1, 2, 3, 4, 5, 6, 7};
 		Durin::FThumbnailObjectStore Store({
 			.CacheRoot = CacheRoot,
 			.ObjectExtension = ".png"});
-		ASSERT_TRUE(Store.Store(CacheKey, std::as_bytes(std::span{Corrupt})));
+		ASSERT_TRUE(Store.Store(Mesh.CacheKey, std::as_bytes(std::span{Corrupt})));
 	}
 	{
 		Durin::FAssetThumbnailPool Cache({}, {
@@ -379,26 +373,26 @@ TEST(FStaticMeshThumbnailRendererTests,
 			.ObjectExtension = ".png"});
 		Durin::ProcessAsyncLoading();
 
-		Cache.AccessTexture(AssetData, Durin::EAssetThumbnailPriority::Visible);
+		Cache.AccessTexture(Mesh.AssetData, Durin::EAssetThumbnailPriority::Visible);
 		Cache.Tick();
 		ASSERT_TRUE(AdvanceCacheUntil(Cache, [&] { return Cache.GetStats().Generation.Retries == 1; }));
 		EXPECT_EQ(Cache.GetStats().Generation.DiskHits, 0u);
 		EXPECT_EQ(Cache.GetStats().Generation.Retries, 1u);
 		EXPECT_EQ(Cache.GetStats().Generation.Loads, 1u);
-		EXPECT_NE(Durin::FindResidentPackage(StaticMeshPath), nullptr);
+		EXPECT_NE(Durin::FindResidentPackage(Mesh.StaticMeshPath), nullptr);
 		{
 			Durin::FThumbnailObjectStore Store({
 				.CacheRoot = CacheRoot,
 				.ObjectExtension = ".png"});
 			Durin::FByteBuffer Encoded;
 			EXPECT_EQ(
-				Store.Load(CacheKey, Encoded),
+				Store.Load(Mesh.CacheKey, Encoded),
 				Durin::EThumbnailObjectLoadResult::Miss);
 		}
 		Cache.Clear();
 	}
 	Durin::FlushRenderingCommands();
-	ASSERT_TRUE(Durin::UnloadPackage(StaticMeshPath));
+	ASSERT_TRUE(Durin::UnloadPackage(Mesh.StaticMeshPath));
 }
 
 TEST(FStaticMeshThumbnailRendererTests,
@@ -531,12 +525,10 @@ TEST(FStaticMeshThumbnailRendererTests,
 	EXPECT_FALSE(ThumbnailManager.Find(TextureCubeClass));
 	EXPECT_TRUE(ThumbnailManager.Find(MaterialClass));
 	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
-	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
 
 	MaterialHarness.Shutdown();
 	EXPECT_FALSE(ThumbnailManager.Find(MaterialClass));
 	EXPECT_FALSE(ThumbnailManager.Find(MaterialInstanceClass));
-	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
 	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
 
 	Cache.CancelPendingRequests();

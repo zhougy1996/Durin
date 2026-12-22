@@ -1764,7 +1764,6 @@ TEST_F(FWorldSubsystemTests, ActorPreparationCannotPublishAfterItsHostClosesAdmi
 		Host->RequestShutdown();
 	});
 	EXPECT_FALSE(Result);
-	EXPECT_FALSE(Result);
 	EXPECT_FALSE(IsValid(Prepared));
 	EXPECT_FALSE(Level->FindActorByName("RetiringPreparation"));
 }

@@ -7,6 +7,7 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
+#include "MixedGeometryPreparationTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 #include "QualificationViewPreparation.h"
@@ -41,44 +42,11 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 
 	auto RenderData = MakeRenderData();
-	const std::vector<Durin::FMaterialRenderProxy*> Materials{
-		MakeMaterial(Durin::EMaterialBlendMode::Opaque),
-		MakeMaterial(Durin::EMaterialBlendMode::Masked),
-		MakeMaterial(Durin::EMaterialBlendMode::Translucent),
-		MakeMaterial(Durin::EMaterialBlendMode::Opaque, true)};
+	const auto Materials = MakeMixedGeometryMaterials();
 	Durin::FSceneTestOwner SceneOwner;
 	auto& Scene = *SceneOwner;
-	Durin::EnqueueRenderCommand("InitializePreparedStaticMeshResources",
-		[&](Durin::FRHICommandListImmediate& CommandList) {
-			ASSERT_TRUE(RenderData->InitResources(CommandList));
-		});
-	Durin::FlushRenderingCommands();
-
 	constexpr size_t PrimitiveCount = 64;
-	for (size_t Index = 0; Index < PrimitiveCount; ++Index)
-	{
-		std::unique_ptr<Durin::FPrimitiveSceneProxy> Proxy;
-		if (Index % 2 == 0)
-		{
-			Proxy = std::make_unique<Durin::FStaticMeshSceneProxy>(
-				RenderData.get(), Materials);
-		}
-		else
-		{
-			Durin::FSplineMeshRenderDynamicData Dynamic{
-				.Params = {},
-				.LocalBounds = Durin::FBox({-2.0, -2.0, -1.0}, {120.0, 40.0, 20.0})};
-			Dynamic.Params.EndPosition = {100.0, 30.0, 10.0};
-			Dynamic.Params.EndTangent = {80.0, 0.0, 10.0};
-			Dynamic.Params.SourceForwardMin = -1.0;
-			Dynamic.Params.SourceForwardMax = 1.0;
-			Proxy = std::make_unique<Durin::FSplineMeshSceneProxy>(
-				RenderData.get(), Materials, Dynamic);
-		}
-		Durin::FSceneInterfaceTestAccess::AddPrimitiveProxy(
-			Scene, Durin::FPrimitiveComponentId(1000 + Index), std::move(Proxy),
-			Durin::FMatrix(1.0));
-	}
+	AddMixedGeometry(Scene, *RenderData, Materials, PrimitiveCount);
 	Durin::FlushRenderingCommands();
 
 	constexpr size_t WarmupFrames = 30;

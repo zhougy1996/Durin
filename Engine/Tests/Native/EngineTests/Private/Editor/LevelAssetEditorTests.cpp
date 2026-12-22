@@ -1230,7 +1230,6 @@ namespace
 		Host->MapChanged.Remove(FailureHandle);
 		if (std::filesystem::exists(HeldFile)) std::filesystem::rename(HeldFile, MapFile);
 		EXPECT_FALSE(Diagnostic.empty());
-		EXPECT_FALSE(Diagnostic.empty());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
 		EXPECT_EQ(Host->GetPackage(), Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());

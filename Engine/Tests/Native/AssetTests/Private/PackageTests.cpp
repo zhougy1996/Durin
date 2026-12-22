@@ -7267,7 +7267,6 @@ TEST_F(FPackageAssetTests, HeaderReaderStopsBeforeLargeObjectPayload)
 	EXPECT_EQ(Header.TopLevelAssets.front().AssetClassName, "Tests::DPackageAssetForTest");
 	EXPECT_EQ(Header.FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	EXPECT_FALSE(Header.TopLevelAssets.front().IsRedirector());
-	EXPECT_FALSE(Header.TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Header.ObjectCount, 2u);
 	EXPECT_LT(Header.BytesRead, 1024u);
 	EXPECT_EQ(Header.FileBytesRead, Header.BytesRead);
@@ -8288,20 +8287,34 @@ TEST_F(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
 	EXPECT_EQ(Tag->Value.Bytes, Payload);
 }
 
+namespace
+{
+	auto MakeCookSourceMounts(const std::filesystem::path& CookRoot)
+	{
+		std::filesystem::create_directories(CookRoot / "Game");
+		return std::array{Durin::FMountPoint{
+			.VirtualRoot = "/Game/",
+			.Owner = Durin::EMountOwner::Test,
+			.Root = CookRoot.parent_path() / (CookRoot.filename().string() + "Source"),
+			.ContentPath = ".",
+			.bAutoScan = false}};
+	}
+
+	auto SetDetachedCookedBulk(DAuthoredArchiveAssetForTest& Source, Durin::FByteView Bytes) -> void
+	{
+		auto Value = Durin::FBulkData::TryCreateDetached(Bytes);
+		ASSERT_TRUE(Value);
+		Source.CookedBulk = std::move(*Value);
+	}
+}
+
 TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
 	InitializeAssetTests();
 	const auto CookRoot = std::filesystem::absolute(
 		Durin::Testing::GetTestWorkDirectory() / "CookedRawPlatformData");
-	const auto GameRoot = CookRoot / "Game";
-	std::filesystem::create_directories(GameRoot);
-	const std::array MountDefinitions{Durin::FMountPoint{
-		.VirtualRoot = "/Game/",
-		.Owner = Durin::EMountOwner::Test,
-		.Root = CookRoot.parent_path() / (CookRoot.filename().string() + "Source"),
-		.ContentPath = ".",
-		.bAutoScan = false}};
+	const auto MountDefinitions = MakeCookSourceMounts(CookRoot);
 	Durin::Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	Durin::FPackagePath Path;
@@ -8312,11 +8325,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 		static_cast<size_t>(Durin::EditorBulkDataExternalThreshold + 1),
 		std::byte{0x5a});
 	std::string Error;
-	{
-		auto ValueResult = Durin::FBulkData::TryCreateDetached(BulkBytes);
-		ASSERT_TRUE(ValueResult);
-		Source->CookedBulk = std::move(*ValueResult);
-	}
+	ASSERT_NO_FATAL_FAILURE(SetDetachedCookedBulk(*Source, BulkBytes));
 	Durin::FCookContext Context(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
 	ASSERT_TRUE(Context.AddPackage(Source->GetPackage())) << Error;
@@ -8361,7 +8370,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto RuntimeMountDefinitions = MountDefinitions;
-	RuntimeMountDefinitions.front().Root = GameRoot;
+	RuntimeMountDefinitions.front().Root = CookRoot / "Game";
 	Durin::Testing::FScopedMountRegistryFixture RuntimeMounts(RuntimeMountDefinitions);
 	ASSERT_TRUE(RuntimeMounts.IsValid()) << RuntimeMounts.GetError();
 	auto Runtime = Durin::FAssetRuntimeConfiguration::Authored();
@@ -8426,14 +8435,7 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	InitializeAssetTests();
 	const auto CookRoot = std::filesystem::absolute(
 		Durin::Testing::GetTestWorkDirectory() / "CookedInlineOnlyProjection");
-	const auto GameRoot = CookRoot / "Game";
-	std::filesystem::create_directories(GameRoot);
-	const std::array MountDefinitions{Durin::FMountPoint{
-		.VirtualRoot = "/Game/",
-		.Owner = Durin::EMountOwner::Test,
-		.Root = CookRoot.parent_path() / (CookRoot.filename().string() + "Source"),
-		.ContentPath = ".",
-		.bAutoScan = false}};
+	const auto MountDefinitions = MakeCookSourceMounts(CookRoot);
 	Durin::Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	Durin::FPackagePath Path;
@@ -8443,11 +8445,7 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	Source->NativeValue = 41;
 	const std::array InlineBytes{std::byte{2}, std::byte{4}, std::byte{6}};
 	std::string Error;
-	{
-		auto ValueResult = Durin::FBulkData::TryCreateDetached(InlineBytes);
-		ASSERT_TRUE(ValueResult);
-		Source->CookedBulk = std::move(*ValueResult);
-	}
+	ASSERT_NO_FATAL_FAILURE(SetDetachedCookedBulk(*Source, InlineBytes));
 	Durin::FCookContext Context(Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
 	ASSERT_TRUE(Context.AddPackage(Source->GetPackage())) << Error;
@@ -8472,7 +8470,7 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto RuntimeMountDefinitions = MountDefinitions;
-	RuntimeMountDefinitions.front().Root = GameRoot;
+	RuntimeMountDefinitions.front().Root = CookRoot / "Game";
 	Durin::Testing::FScopedMountRegistryFixture RuntimeMounts(RuntimeMountDefinitions);
 	ASSERT_TRUE(RuntimeMounts.IsValid()) << RuntimeMounts.GetError();
 	auto Runtime = Durin::FAssetRuntimeConfiguration::Authored();
@@ -8897,7 +8895,6 @@ TEST_F(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforeP
 	Owner = nullptr;
 	const auto Result = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	Owner = Result;
-	EXPECT_FALSE(Result);
 	EXPECT_FALSE(Result);
 
 	EXPECT_EQ(Owner, nullptr);
@@ -11085,7 +11082,6 @@ TEST_F(FPackageAssetTests, RejectsTruncatedPackagesWithoutCachingPartialObjects)
 	Durin::DObject* Loaded = nullptr;
 	const auto Result = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	Loaded = Result;
-	EXPECT_FALSE(Result);
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Loaded, nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);

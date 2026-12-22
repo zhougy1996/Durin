@@ -770,19 +770,29 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	EXPECT_NE(NoLights, MainOnly);
 }
 
+namespace
+{
+	auto MakeThumbnailTetrahedron() -> Durin::FMeshDescription
+	{
+		using namespace Durin;
+		FMeshDescription Geometry;
+		Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
+		auto& Section = Geometry.Sections.emplace_back();
+		Section.Name = "Tetrahedron";
+		Section.Positions = {FVector3f(-0.6f, -0.5f, -0.4f), FVector3f(0.7f, -0.4f, -0.3f),
+			FVector3f(0.0f, 0.8f, -0.2f), FVector3f(0.1f, 0.0f, 0.9f)};
+		Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+		return Geometry;
+	}
+}
+
 TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 {
 	using namespace Durin;
 	DStaticMesh* Mesh = nullptr;
 	const auto MeshPath = Package("SM_MaterialPublication");
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MeshPath, Mesh));
-	FMeshDescription Geometry;
-	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
-	auto& Section = Geometry.Sections.emplace_back();
-	Section.Name = "Tetrahedron";
-	Section.Positions = {FVector3f(-0.6f, -0.5f, -0.4f), FVector3f(0.7f, -0.4f, -0.3f),
-		FVector3f(0.0f, 0.8f, -0.2f), FVector3f(0.1f, 0.0f, 0.9f)};
-	Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+	auto Geometry = MakeThumbnailTetrahedron();
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
 	Mesh->RequestRenderDataAndResources();
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -1948,14 +1958,9 @@ TEST_F(FThumbnailVulkanTests, SceneCaptureRequiresEverySelectedMeshSection)
 	const auto PackagePath = Package("SM_CompleteSections");
 	DStaticMesh* Mesh = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Mesh));
-	FMeshDescription Geometry;
-	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
-	auto& Section = Geometry.Sections.emplace_back();
-	Section.Name = "Tetrahedron";
-	Section.Positions = {FVector3f(-0.6f, -0.5f, -0.4f), FVector3f(0.7f, -0.4f, -0.3f),
-		FVector3f(0.0f, 0.8f, -0.2f), FVector3f(0.1f, 0.0f, 0.9f)};
-	Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+	auto Geometry = MakeThumbnailTetrahedron();
 	Geometry.PolygonGroups.push_back({.Name = "Second", .SourceMaterialIndex = 1, .SourceName = "Second"});
+	auto& Section = Geometry.Sections.front();
 	auto Other = Section;
 	Other.Name = "SecondTetrahedron";
 	Other.SourceMaterialIndex = 1;
@@ -2054,13 +2059,7 @@ TEST_F(FThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFirstRea
 	const auto PackagePath = Package("SM_IndependentPools");
 	DStaticMesh* Mesh = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Mesh));
-	FMeshDescription Geometry;
-	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
-	auto& Section = Geometry.Sections.emplace_back();
-	Section.Name = "Tetrahedron";
-	Section.Positions = {FVector3f(-0.6f, -0.5f, -0.4f), FVector3f(0.7f, -0.4f, -0.3f),
-		FVector3f(0.0f, 0.8f, -0.2f), FVector3f(0.1f, 0.0f, 0.9f)};
-	Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+	auto Geometry = MakeThumbnailTetrahedron();
 	DStaticMesh* MeshB = nullptr;
 	const auto PathB = Package("SM_IndependentPoolsTall");
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PathB, MeshB));

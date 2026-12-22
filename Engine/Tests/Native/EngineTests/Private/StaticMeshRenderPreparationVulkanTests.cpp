@@ -39,6 +39,7 @@
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
+#include "MixedGeometryPreparationTestSupport.h"
 #include "StaticMeshTestAccess.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
@@ -1674,44 +1675,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests,
 	PreparesMixedGeometryAcrossRepeatedViews)
 {
 	auto RenderData = MakeRenderData();
-	const std::vector<Durin::FMaterialRenderProxy*> Materials{
-		MakeMaterial(Durin::EMaterialBlendMode::Opaque),
-		MakeMaterial(Durin::EMaterialBlendMode::Masked),
-		MakeMaterial(Durin::EMaterialBlendMode::Translucent),
-		MakeMaterial(Durin::EMaterialBlendMode::Opaque, true)};
+	const auto Materials = MakeMixedGeometryMaterials();
 	Durin::FSceneTestOwner SceneOwner;
 	auto& Scene = *SceneOwner;
-	Durin::EnqueueRenderCommand("InitializePreparedStaticMeshResources",
-		[&](Durin::FRHICommandListImmediate& CommandList) {
-			ASSERT_TRUE(RenderData->InitResources(CommandList));
-		});
-	Durin::FlushRenderingCommands();
-
 	constexpr size_t PrimitiveCount = 4;
-	for (size_t Index = 0; Index < PrimitiveCount; ++Index)
-	{
-		std::unique_ptr<Durin::FPrimitiveSceneProxy> Proxy;
-		if (Index % 2 == 0)
-		{
-			Proxy = std::make_unique<Durin::FStaticMeshSceneProxy>(
-				RenderData.get(), Materials);
-		}
-		else
-		{
-			Durin::FSplineMeshRenderDynamicData Dynamic{
-				.Params = {},
-				.LocalBounds = Durin::FBox({-2.0, -2.0, -1.0}, {120.0, 40.0, 20.0})};
-			Dynamic.Params.EndPosition = {100.0, 30.0, 10.0};
-			Dynamic.Params.EndTangent = {80.0, 0.0, 10.0};
-			Dynamic.Params.SourceForwardMin = -1.0;
-			Dynamic.Params.SourceForwardMax = 1.0;
-			Proxy = std::make_unique<Durin::FSplineMeshSceneProxy>(
-				RenderData.get(), Materials, Dynamic);
-		}
-		Durin::FSceneInterfaceTestAccess::AddPrimitiveProxy(
-			Scene, Durin::FPrimitiveComponentId(1000 + Index), std::move(Proxy),
-			Durin::FMatrix(1.0));
-	}
+	AddMixedGeometry(Scene, *RenderData, Materials, PrimitiveCount);
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -3213,8 +3181,8 @@ namespace
 	};
 }
 
-static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, const Durin::FMaterialRenderProxyRef& Material,
-	const Durin::FMaterialRenderProxyRef& Replacement)
+static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, Durin::FMaterialRenderProxy* Material,
+	Durin::FMaterialRenderProxy* Replacement)
 {
 	using namespace Durin;
 	using namespace RendererPrivate;
@@ -3261,7 +3229,7 @@ static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, const Durin:
 				EXPECT_EQ(Draw.Command->Indices.Buffer, Data.LODResources[0].IndexBuffer.GetRHI());
 				EXPECT_EQ(Draw.StaticMeshIndex == INDEX_NONE_U32, bDynamic);
 				if (Mode == ERenderPreparationMode::Full)
-					EXPECT_EQ(Draw.Command->MaterialRenderProxy.GetReference(), (bDynamic ? Replacement : Material).GetReference());
+					EXPECT_EQ(Draw.Command->MaterialRenderProxy, bDynamic ? Replacement : Material);
 				if (Mode != ERenderPreparationMode::ShadowDepth) continue;
 				if (Original.Primitives.empty()) Original = Prepared;
 				if (Transform[1][1] < 0)

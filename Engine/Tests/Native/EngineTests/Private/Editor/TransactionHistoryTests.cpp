@@ -1541,7 +1541,6 @@ TEST(FTransBufferTests, SynchronousChangesJoinNestedRecordingAndPreserveOuterCon
 	const auto Joined = Durin::Tests::RecordTestEdit(*Buffer, std::move(First));
 	ASSERT_TRUE(Joined);
 	EXPECT_EQ(Joined, Outer.TransactionId);
-	EXPECT_EQ(Joined, Outer.TransactionId);
 	EXPECT_EQ(Value, 2);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	ASSERT_TRUE(Buffer->End());

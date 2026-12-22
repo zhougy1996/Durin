@@ -45,7 +45,6 @@ TEST(FAssetThumbnailFixtureTests, CreatesVersionedRenderedAssetFixtures)
 	ASSERT_TRUE(Fixtures.DirectionalCube->GetSource().IsValid());
 	ASSERT_NE(Fixtures.DirectionalCube->GetPlatformData(), nullptr);
 	EXPECT_TRUE(Fixtures.DirectionalCube->HasPlatformData());
-	EXPECT_TRUE(Fixtures.DirectionalCube->HasPlatformData());
 	EXPECT_TRUE(Fixtures.StaticMesh->GetLOD0LocalBounds().has_value());
 }
 
