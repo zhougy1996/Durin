@@ -9,9 +9,5 @@
         "AssetRegistry",
         "AssetTools",
         "Engine"
-    ],
-    "ReflectHeaders": [
-        "Public/ContentBrowserFileDataSource.h",
-        "Public/ContentBrowserFileProviderSubsystem.h"
     ]
 }

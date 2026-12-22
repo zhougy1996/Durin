@@ -128,6 +128,12 @@ def generate_module_cmake_file(module_name: str) -> None:
     output_path = utils.get_module_cmake_file_path(module_name)
     utils.generate_file(output_path, content)
     module = configs.get_module_config(module_name)
+    if not module.has_export_file():
+        # No reflection rule remains to retire the last outputs. Preparation
+        # holds the module lock and DHT owns this generated directory.
+        output_dir = utils.get_module_dht_output_dir(module_name)
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
     if module.owning_plugin:
         utils.generate_file(output_path.parent / f"{module_name}API.h",
             f'#pragma once\n#include "HAL/Platform.h"\n#if defined({module_name.upper()}_EXPORTS)\n#define {module.api_macro} DLLEXPORT\n#else\n#define {module.api_macro} DLLIMPORT\n#endif\n')

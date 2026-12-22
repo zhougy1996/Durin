@@ -6,6 +6,7 @@ from pathlib import Path
 def add_common_arguments(parser: argparse.ArgumentParser, *, require_project_files: bool = False):
     from durin_header_tool.model.reflection_info import TOOL_VERSION
 
+    parser.add_argument("--discovery", type=Path, help="Reflection manifest for this CMake tree.")
     parser.add_argument("-a","--arch", help="The target architecture (e.g., Win64, Linux, MacOS).", default="Win64", choices=["Win64", "Linux", "MacOS"])
     parser.add_argument("--runtime-variant", help="The workspace runtime variant.", default="DurinEditor")
     parser.add_argument(
@@ -39,11 +40,13 @@ def _project_output_lock_paths(project):
     ]
 
 
-def _prepare_projects(project_files, operation):
+def _prepare_projects(project_files, operation, manifest):
+    from durin_header_tool.discovery import discover, enabled_modules
     from durin_header_tool.generators.project_cmake_file_generator import generate_project_cmake_file
     from durin_header_tool.generators.module_cmake_file_generator import generate_all_module_cmake_files_for_project
     from durin_header_tool import config as configs, io as utils
 
+    discover(enabled_modules(), manifest)
     projects = {project.config_file_path: project for project in configs.project_config.PROJECT_CONFIGS.values()}
     for path in dict.fromkeys(path.resolve() for path in project_files):
         project = projects[path]
@@ -54,12 +57,20 @@ def _prepare_projects(project_files, operation):
             generate_all_module_cmake_files_for_project(project.project_name)
 
 
+def check_discovery(args):
+    from durin_header_tool.discovery import discover, enabled_modules
+
+    if not args.discovery:
+        raise ValueError("check_discovery requires --discovery")
+    discover(enabled_modules(), args.discovery, check=True)
+
+
 def prepare_project_build(args):
-    _prepare_projects([args.project], args.function)
+    _prepare_projects([args.project], args.function, args.discovery)
 
 
 def prepare_workspace_build(args):
-    _prepare_projects(args.project_file, args.function)
+    _prepare_projects(args.project_file, args.function, args.discovery)
 
 
 def generate_module_export_file(args):
@@ -76,6 +87,10 @@ def generate_reflection_files(args):
 
 def setup_parser(parser: argparse.ArgumentParser):
     subparsers = parser.add_subparsers(dest="function", required=True)
+
+    check = subparsers.add_parser("check_discovery", help="Refresh Ninja reflection membership dependencies.")
+    add_common_arguments(check, require_project_files=True)
+    check.set_defaults(execute=check_discovery)
 
     prepare_project_parser = subparsers.add_parser(
         "prepare_project_build",

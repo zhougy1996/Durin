@@ -4,9 +4,5 @@
     "PCH": "SharedPCH_Core",
     "PublicDependencies": [
         "Core"
-    ],
-    "ReflectHeaders": [
-        "Public/DObject/MirrorExportTypes.h",
-        "Public/DObject/Package.h"
     ]
 }

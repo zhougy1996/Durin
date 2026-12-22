@@ -7,9 +7,5 @@
         "CoreDObject",
         "DurinEd"
     ],
-    "PrivateDependencies": [],
-    "ReflectHeaders": [
-        "Public/ContentBrowserDataSource.h",
-        "Public/ContentBrowserDataSubsystem.h"
-    ]
+    "PrivateDependencies": []
 }

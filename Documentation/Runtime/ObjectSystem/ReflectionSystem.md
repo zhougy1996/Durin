@@ -8,8 +8,8 @@ Last reviewed: 2026-12-21
 
 ## Overview
 
-DurinHeaderTool extracts selected C++ headers listed in a module's `.dmodule`
-`ReflectHeaders` field. Generated registration publishes qualified type identities
+DurinHeaderTool [discovers reflected headers](../../Development/Tooling/ReflectionGeneration.md#parsing-scope-and-generated-file-naming)
+in enabled modules. Generated registration publishes qualified type identities
 and immutable runtime descriptors: `DClass` for `DCLASS`, `DStruct` for `DSTRUCT`,
 and `DEnum` for `DENUM`. Classes and structs use `GENERATED_BODY()`.
 

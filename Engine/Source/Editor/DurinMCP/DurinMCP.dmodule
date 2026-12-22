@@ -11,8 +11,5 @@
         "DurinEd"
     ],
     "OptionalPrivateDependencies": [],
-    "OptionalPublicDependencies": [],
-    "ReflectHeaders": [
-        "Public/MCPServerSubsystem.h"
-    ]
+    "OptionalPublicDependencies": []
 }

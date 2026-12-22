@@ -1,11 +1,14 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "Misc/Build.h"
+
+#if DURIN_WITH_EDITORONLY_DATA
 #include "Asset/AssetImportData.h"
 #include "SceneAssetImportData.gen.h"
 
 namespace Durin
 {
-#if DURIN_WITH_EDITORONLY_DATA
 	// Retains readable scene-output provenance; this receipt does not authorize
 	// source reimport. Family source metadata remains in the common base receipt.
 	DCLASS()
@@ -23,5 +26,5 @@ namespace Durin
 		DPROPERTY()
 		std::string OutputIdentity;
 	};
-#endif
 }
+#endif

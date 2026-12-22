@@ -3,6 +3,5 @@
   "PCH": "SharedPCH_DObject",
   "PublicDependencies": [
     "PluginFixtureConsumer"
-  ],
-  "ReflectHeaders": ["Public/FixtureEditorAsset.h"]
+  ]
 }

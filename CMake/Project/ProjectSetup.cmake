@@ -37,6 +37,22 @@ set(DURIN_DHT_CONTEXT_ARGS
 	--tool-fingerprint ${DURIN_DHT_TOOL_FINGERPRINT}
 )
 
+# Ninja updates this input to RERUN_CMAKE before it schedules native targets.
+# DHT preserves the manifest timestamp when only declaration contents changed.
+function(durin_watch_reflection manifest)
+	get_filename_component(_dir "${manifest}" DIRECTORY)
+	add_custom_command(
+		OUTPUT "${manifest}"
+		COMMAND ${DHT_MAIN} check_discovery ${ARGN}
+		DEPENDS "${_dir}/DHTDiscovery.inputs" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}"
+		DEPFILE "${_dir}/DHTDiscovery.d"
+		COMMENT "[DHT] Checking reflection headers"
+		VERBATIM
+	)
+	add_custom_target(DurinDiscovery_${PROJECT_NAME} DEPENDS "${manifest}")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+endfunction()
+
 function(durin_project_log project_name)
 	message(STATUS "[${project_name}] Project: ${project_name}")
 endfunction()
@@ -52,6 +68,9 @@ function(add_durin_project project_name)
 	set(_durin_project_file "${CMAKE_CURRENT_SOURCE_DIR}/${project_name}.dproject")
 	if(NOT _durin_project_file IN_LIST DURIN_WORKSPACE_PROJECT_FILES)
 		# Standalone test fixtures prepare their own metadata.
+		set(_manifest "${CMAKE_CURRENT_BINARY_DIR}/DHTDiscovery.json")
+		list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${_manifest}")
+		durin_watch_reflection("${_manifest}" ${DURIN_DHT_CONTEXT_ARGS} --project-file "${_durin_project_file}")
 		execute_process(
 			COMMAND ${DHT_MAIN} prepare_project_build -p "${_durin_project_file}" ${DURIN_DHT_CONTEXT_ARGS}
 			RESULT_VARIABLE _durin_prepare_project_build_result

@@ -42,14 +42,6 @@
       "$ref": "#/$defs/identifierList",
       "default": []
     },
-    "ReflectHeaders": {
-      "type": "array",
-      "uniqueItems": true,
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/nonEmptyString"
-      }
-    },
     "DynamicDependencies": {
       "type": "object",
       "additionalProperties": false,

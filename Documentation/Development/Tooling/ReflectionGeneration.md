@@ -6,7 +6,11 @@ Last reviewed: 2026-12-19
 
 ## Parsing Scope And Generated-File Naming
 
-Write reflection markers directly in configured headers. DurinHeaderTool
+Write reflection markers directly in `.h` or `.hpp` files under an enabled
+module's `Public` or `Private` directory. Discovery selects headers containing
+active `DCLASS`, `DSTRUCT` or `DENUM` markers, including `DCLASS(ExportOnly)`.
+It skips foreign platform directories. Guard the generated include with the
+same condition when all reflected types in a file are conditional. DurinHeaderTool
 (DHT) reads active declarations, skips ordinary includes and does not expand
 macros. Unmarked declarations and standalone macro calls need no registration.
 Macros cannot wrap reflected declarations or change their scope. The native

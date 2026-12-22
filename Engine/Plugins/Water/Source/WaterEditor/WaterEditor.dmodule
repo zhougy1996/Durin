@@ -2,6 +2,5 @@
   "ModuleName": "WaterEditor",
   "LinkType": "Shared",
   "PCH": "SharedPCH_Core",
-  "PrivateDependencies": ["AssetTools", "ContentBrowser", "Core", "DurinEd", "Water"],
-  "ReflectHeaders": ["Private/WaterWavesAssetDefinition.h"]
+  "PrivateDependencies": ["AssetTools", "ContentBrowser", "Core", "DurinEd", "Water"]
 }

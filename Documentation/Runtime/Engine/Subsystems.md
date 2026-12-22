@@ -36,8 +36,8 @@ A provider retains an explicit registration token from module startup until
 module shutdown. `FEngineSubsystemRegistration` accepts an `FSubsystemDescriptor`
 with concrete Type and Provider. Production
 providers use their actual `FModuleStartup::GetModuleName()`; an empty Provider
-is reserved for statically linked fixtures. Add new reflected headers to the
-owning module's `ReflectHeaders` manifest.
+is reserved for statically linked fixtures. Place reflected subsystem declarations in
+`Public` or `Private` headers of the owning module.
 
 For a concrete reflected `DMetricsSubsystem : DEngineSubsystem`, module startup
 and a host consumer use:

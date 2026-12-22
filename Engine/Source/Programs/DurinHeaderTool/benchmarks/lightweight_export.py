@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from durin_header_tool import config, io
+from durin_header_tool.discovery import candidates, discover, enabled_modules
 from durin_header_tool.cache.phase_state import (
     canonical_json_bytes, export_state_path, load_export_phase_state, reflection_state_path,
 )
@@ -55,6 +56,7 @@ def classify(source):
 
 def serial(root, rounds):
     config.init_configs()
+    discover(MODULES)
     headers = {}
     manifest = {}
     for module in MODULES:
@@ -105,11 +107,11 @@ def prepare_project(engine):
         descriptor = source / relative
         copy(descriptor)
         if name in MODULES:
-            module = config.DurinModuleConfig.from_file(descriptor)
-            for header in module.reflect_headers:
-                copy(module.module_dir / header)
+            for header in candidates(descriptor.parent):
+                copy(header)
     config.environment.DURIN_ENGINE_PROJECT_DIR = engine
     config.init_configs()
+    discover(MODULES)
     if config.get_project_config("Engine").project_dir != engine:
         raise ValueError("Benchmark must use the isolated project")
 
@@ -362,14 +364,13 @@ def workspace(root, variant):
     from durin_header_tool.generators import module_reflection_files_generator as reflection
     from graphlib import TopologicalSorter
     import json
-    from durin_header_tool.config.project_config import PROJECT_CONFIGS
     from durin_header_tool.io import path_helper
 
     config.RUNTIME_VARIANT = variant
     files = json.loads((config.DURIN_ROOT_DIR / "Durin.dworkspace").read_bytes())["Projects"]
     config.init_configs([config.DURIN_ROOT_DIR / path for path in files])
-    enabled = set().union(*(config.collect_enabled_modules_for_project(project, variant)
-                            for project in PROJECT_CONFIGS))
+    enabled = enabled_modules()
+    discover(enabled)
     graph = {}
     for module in sorted(enabled):
         if config.get_module_config(module).has_export_file():

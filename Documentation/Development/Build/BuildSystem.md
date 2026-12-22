@@ -73,11 +73,23 @@ enforced by Setup and DurinDevTool; see
 
 ## Generated Metadata Flow
 
-`add_durin_project(...)` invokes DurinHeaderTool (DHT) and imports project
-metadata before adding module subdirectories. Metadata lives under
+`add_durin_workspace()` invokes DurinHeaderTool (DHT) to discover reflected
+headers across enabled modules before emitting project and module metadata.
+Standalone projects use the same discovery phase. `add_durin_project(...)`
+imports project metadata before adding module subdirectories. Metadata lives under
 `<Project>/Intermediate/Build/<Platform>/<RuntimeVariant>/`. Debug, Release
 and Shipping share DHT files within a worktree for the same platform and
 runtime variant. DurinEditor and DurinGame use separate directories.
+
+Each CMake tree owns `DHTDiscovery.json`. Ninja checks this configure input
+before building targets. A depfile tracks edits to candidate headers, including
+ordinary headers. The existing source globs detect additions and removals.
+Discovery reuses file size and modification time for unchanged candidates
+within the same tool, platform and parser configuration. It updates the
+manifest timestamp only when membership changes, so editing an existing
+reflected declaration leaves the graph intact. Both generation commands read
+the same manifest. When the last reflected header disappears, preparation
+retires the module's generated DHT directory under the module lock.
 
 Ninja schedules two single-process commands per reflected module under the
 global job limit. Reflection waits for the module's Export and required

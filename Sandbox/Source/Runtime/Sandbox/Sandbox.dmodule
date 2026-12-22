@@ -5,12 +5,5 @@
     "PrivateDependencies": [
         "Core",
         "Engine"
-    ],
-    "ReflectHeaders": [
-        "Public/DefaultGameMode.h",
-        "Public/DefaultPlayerController.h",
-        "Public/PlayerPawn.h",
-        "Public/SimpleGroundMovementComponent.h",
-        "Public/PlayerPawnDefaults.h"
     ]
 }

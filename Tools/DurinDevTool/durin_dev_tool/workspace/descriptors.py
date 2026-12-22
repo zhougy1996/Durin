@@ -50,7 +50,6 @@ class ModuleDescriptor:
     optional_public_dependencies: tuple[str, ...] = ()
     dynamic_dependencies: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     runtime_files: tuple[Mapping[str, str], ...] = ()
-    reflect_headers: tuple[str, ...] = ()
 
     @property
     def dependencies(self) -> tuple[str, ...]:
@@ -247,7 +246,6 @@ def load_module_descriptor(
         optional_public_dependencies=dependencies["OptionalPublicDependencies"],
         dynamic_dependencies={k: tuple(v) for k,v in data.get("DynamicDependencies", {}).items()},
         runtime_files=tuple(data.get("RuntimeFiles", [])),
-        reflect_headers=_string_list(data, "ReflectHeaders", resolved),
     )
 
 

@@ -6,8 +6,5 @@
     "PublicDependencies": [
         "Core",
         "DurinEd"
-    ],
-    "ReflectHeaders": [
-        "Public/PythonEditorSubsystem.h"
     ]
 }

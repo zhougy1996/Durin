@@ -10,8 +10,5 @@
         "Engine",
         "Core",
         "CoreDObject"
-    ],
-    "ReflectHeaders": [
-        "Public/PackageTools.h"
     ]
 }

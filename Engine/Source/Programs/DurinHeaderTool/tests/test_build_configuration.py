@@ -25,6 +25,7 @@ from durin_header_tool.cli.command import (
     prepare_workspace_build,
     setup_parser,
 )
+from durin_header_tool.discovery import discover
 from durin_header_tool.cli.main import _get_output_lock_paths, init_logging
 from durin_header_tool.generators import module_cmake_file_generator
 from durin_header_tool.generators import project_cmake_file_generator
@@ -38,6 +39,7 @@ def initialized_configs():
         configs.TOOL_FINGERPRINT,
     )
     configs.init_configs()
+    discover(["DurinEd", "Engine", "CoreDObject"])
     yield
     (
         configs.ARCH,
@@ -95,7 +97,6 @@ class TestModuleDependency:
                     "PublicDependencies": ["ExampleRuntime"],
                     "OptionalPrivateDependencies": ["DurinEd"],
                     "OptionalPublicDependencies": ["MonaImGui"],
-                    "ReflectHeaders": ["Public/Fixture.h"],
                 }
             ),
             encoding="utf-8",
@@ -134,7 +135,7 @@ class TestModuleDependency:
         assert module_config.public_dependencies == ["ExampleRuntime"]
         assert module_config.optional_private_dependencies == ["DurinEd"]
         assert module_config.optional_public_dependencies == ["MonaImGui"]
-        assert module_config.reflect_headers == ["Public/Fixture.h"]
+        assert module_config.reflect_headers == []
         assert module_config.api_macro == "FIXTURE_API"
         assert module_config.config_file_path == module_path.resolve()
         assert module_config.module_dir == tmp_path.resolve()
@@ -155,6 +156,11 @@ class TestModuleDependency:
             (
                 "Invalid.dmodule",
                 {"ModuleName": "Invalid", "ConfigFilePath": "injected"},
+                "Additional properties are not allowed",
+            ),
+            (
+                "Invalid.dmodule",
+                {"ModuleName": "Invalid", "ReflectHeaders": []},
                 "Additional properties are not allowed",
             ),
             (
@@ -405,10 +411,10 @@ class TestIntermediateLayout:
         module_dir.mkdir(parents=True)
         descriptor = module_dir / "Fixture.dmodule"
         descriptor.write_text(json.dumps({
-            "ModuleName": "Fixture", "ReflectHeaders": ["Public/Fixture.h"],
+            "ModuleName": "Fixture",
         }), encoding="utf-8")
         (module_dir / "Public").mkdir()
-        (module_dir / "Public/Fixture.h").touch()
+        (module_dir / "Public/Fixture.h").write_text("DSTRUCT() struct FFixture {};", encoding="utf-8")
         cmake_source_dir = module_dir
         if use_symlink:
             alias = tmp_path / "alias"
@@ -424,6 +430,7 @@ class TestIntermediateLayout:
             mock.patch.object(utils, "get_module_dht_output_dir", return_value=tmp_path / "DHT"),
             mock.patch.object(utils, "get_module_export_file_path", return_value=tmp_path / "DHT/Fixture.export.json"),
         ):
+            discover(["Fixture"])
             module_cmake_file_generator._append_module_paths_to_cmake_content(content, "Fixture")
             module_cmake_file_generator._append_module_configs_to_cmake_content(content, "Fixture")
         script = tmp_path / "check.cmake"

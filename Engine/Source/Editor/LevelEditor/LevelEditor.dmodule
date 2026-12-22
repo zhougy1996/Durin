@@ -6,16 +6,6 @@
         "DurinEd",
         "Projects"
     ],
-    "ReflectHeaders": [
-        "Public/LevelEditorSubsystem.h",
-        "Private/Workspace/LevelEditorSelectionState.h",
-        "Private/LevelAssetEditor.h",
-        "Private/Viewport/SelectEdMode.h",
-        "Private/Viewport/TransformGizmoStateTarget.h",
-        "Public/Viewport/TransformProxy.h",
-        "Public/Viewport/InteractiveGizmo.h",
-        "Public/Viewport/CombinedTransformGizmo.h"
-    ],
     "PrivateDependencies": [
         "AssetTools",
         "Core",

@@ -28,13 +28,11 @@ def test_cli_resolves_external_project_dependencies(tmp_path: Path):
         encoding="utf-8",
     )
     (producer_dir / f"{producer}.dmodule").write_text(
-        json.dumps({"ModuleName": producer, "ReflectHeaders": ["Public/Item.h"]}), encoding="utf-8",
+        json.dumps({"ModuleName": producer}), encoding="utf-8",
     )
 
-    headers = []
     for index in range(8):
         header = f"Public/ExternalType{index}.h"
-        headers.append(header)
         (module_dir / header).write_text(
             f"""#pragma once
 
@@ -55,7 +53,6 @@ namespace External
         json.dumps(
             {
                 "ModuleName": module_name,
-                "ReflectHeaders": headers,
                 "PublicDependencies": [producer],
             }
         ),
@@ -90,6 +87,8 @@ namespace External
     previous_enabled_modules = dict(configs.module_config.ENABLED_MODULES)
     try:
         configs.init_configs((project_file,))
+        from durin_header_tool.discovery import discover
+        discover([producer, module_name])
         output = utils.get_module_dht_output_dir(module_name)
         export_info = load_module_export_file(utils.get_module_export_file_path(module_name))
         assert set(export_info.Symbols) == {

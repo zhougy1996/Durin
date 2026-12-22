@@ -34,6 +34,13 @@ def main():
         project_files.append(args.project)
     configs.init_configs(project_files)
 
+    if args.function in {"generate_module_export_file", "generate_reflection_files"}:
+        from durin_header_tool.discovery import discover, load_manifest
+        if args.discovery:
+            load_manifest(args.discovery)
+        else:
+            discover(configs.collect_all_dependent_modules(args.module) | {args.module})
+
     with ExitStack() as lock_stack:
         for lock_path in _get_output_lock_paths(args):
             lock_stack.enter_context(utils.acquire_output_lock(lock_path, args.function))

@@ -1,0 +1,125 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from durin_header_tool import config
+from durin_header_tool.discovery import discover
+
+
+def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
+    module = config.DurinModuleConfig(module_name="Fixture", module_dir=tmp_path)
+    monkeypatch.setattr(config, "get_module_config", lambda name: module)
+    monkeypatch.setattr(config, "ARCH", "Win64")
+    monkeypatch.setattr(config, "RUNTIME_VARIANT", "DurinEditor")
+    manifest = tmp_path / "Discovery.json"
+    for name, content in {
+        "Public/Types.h": "#ifdef _DHT_PARSER\nDCLASS(ExportOnly) class DType {};\n#endif",
+        "Private/Editor.hpp": "#if DURIN_WITH_EDITOR\nDENUM() enum E {};\n#endif",
+        "Public/Strings.h": '// DCLASS()\nconst char* s = "DSTRUCT()";',
+        "Public/Macros.h": "#define DCLASS(...)\n#define DECLARE DCLASS()",
+        "Public/Inactive.h": "#if 0\nDENUM()\n#endif",
+        "Private/Linux/Foreign.h": "DCLASS()",
+        "Tests/Outside.h": "DCLASS()",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    discover(["Fixture"], manifest)
+    assert module.reflect_headers == ["Private/Editor.hpp", "Public/Types.h"]
+    before = manifest.stat().st_mtime_ns
+    discover(["Fixture"], manifest, check=True)
+    assert manifest.stat().st_mtime_ns == before
+    manifest.with_suffix(".cache").write_text("truncated", encoding="utf-8")
+    discover(["Fixture"], manifest)
+    assert module.reflect_headers == ["Private/Editor.hpp", "Public/Types.h"]
+    monkeypatch.setattr(config, "RUNTIME_VARIANT", "DurinGame")
+    discover(["Fixture"], manifest)
+    assert module.reflect_headers == ["Public/Types.h"]
+    (tmp_path / "Private/Types.hpp").write_text("DENUM() enum E {};", encoding="utf-8")
+    with pytest.raises(ValueError, match="basenames must be unique"):
+        discover(["Fixture"], manifest)
+    assert json.loads(manifest.read_bytes()) == {"Fixture": ["Public/Types.h"]}
+
+
+def test_ninja_refreshes_graph_in_one_build(tmp_path):
+    cmake, ninja = shutil.which("cmake"), shutil.which("ninja")
+    if not cmake or not ninja:
+        pytest.skip("This integration test requires CMake and Ninja")
+    project = tmp_path / "test project"
+    build = tmp_path / "build tree"
+    public = project / "Fixture/Public"
+    public.mkdir(parents=True)
+    header = public / "Item.h"
+    header.write_text("// ordinary", encoding="utf-8")
+    (project / "Engine.dproject").write_text(json.dumps({
+        "ProjectName": "Engine", "ModuleDirs": {"Fixture": "Fixture"},
+    }), encoding="utf-8")
+    (project / "Fixture/Fixture.dmodule").write_text('{"ModuleName":"Fixture"}', encoding="utf-8")
+    (project / "dht.py").write_text(f"""
+from pathlib import Path
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+from durin_header_tool import config
+from durin_header_tool.cli.main import main
+config.environment.DURIN_ENGINE_PROJECT_DIR = Path(__file__).parent
+main()
+""", encoding="utf-8")
+    (project / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.24)
+project(Fixture NONE)
+set(DURIN_WORKSPACE_DIR "{ROOT.parents[3].as_posix()}")
+set(DURIN_TARGET_PLATFORM Win64)
+set(DURIN_RUNTIME_VARIANT DurinEditor)
+include("${{DURIN_WORKSPACE_DIR}}/CMake/Project/ProjectSetup.cmake")
+set(DHT_MAIN "{Path(sys.executable).as_posix()}" "${{CMAKE_SOURCE_DIR}}/dht.py")
+set(manifest "${{CMAKE_BINARY_DIR}}/DHTDiscovery.json")
+list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${{manifest}}" --project-file "${{CMAKE_SOURCE_DIR}}/Engine.dproject")
+durin_watch_reflection("${{manifest}}" ${{DURIN_DHT_CONTEXT_ARGS}})
+execute_process(COMMAND ${{DHT_MAIN}} prepare_workspace_build ${{DURIN_DHT_CONTEXT_ARGS}} COMMAND_ERROR_IS_FATAL ANY)
+file(GLOB headers CONFIGURE_DEPENDS "Fixture/Public/*.h")
+include("Intermediate/Build/Win64/DurinEditor/Fixture/Fixture.module.cmake")
+file(WRITE "${{CMAKE_BINARY_DIR}}/sources" "${{module_generated_srcs}}")
+if(module_generated_srcs)
+    add_custom_target(generate ALL
+        COMMAND ${{DHT_MAIN}} generate_module_export_file -m Fixture ${{DURIN_DHT_CONTEXT_ARGS}}
+        COMMAND ${{DHT_MAIN}} generate_reflection_files -m Fixture ${{DURIN_DHT_CONTEXT_ARGS}}
+        VERBATIM)
+endif()
+""", encoding="utf-8")
+    subprocess.run([cmake, "-G", "Ninja", "-S", project, "-B", build], check=True)
+
+    def run():
+        subprocess.run([ninja, "-C", build], check=True)
+        return (build / "sources").read_text(encoding="utf-8")
+
+    assert not run()
+    configured = (build / "sources").stat().st_mtime_ns
+    header.write_text("// still ordinary", encoding="utf-8")
+    assert not run()
+    assert (build / "sources").stat().st_mtime_ns == configured
+    declaration = "DSTRUCT() struct FItem { GENERATED_BODY() };"
+    header.write_text(declaration, encoding="utf-8")
+    assert "Item.gen.cpp" in run()
+    output = project / "Intermediate/Build/Win64/DurinEditor/Fixture/DHT"
+    assert (output / "Item.gen.cpp").exists()
+    configured = (build / "sources").stat().st_mtime_ns
+    header.write_text("\n" + declaration, encoding="utf-8")
+    assert "Item.gen.cpp" in run()
+    assert (build / "sources").stat().st_mtime_ns == configured
+    header.write_text("// ordinary again", encoding="utf-8")
+    assert not run()
+    assert not output.exists()
+    added = public / "Added.h"
+    added.write_text("// added", encoding="utf-8")
+    assert not run()
+    added.write_text(declaration, encoding="utf-8")
+    assert "Added.gen.cpp" in run()
+    added.unlink()
+    assert not run()

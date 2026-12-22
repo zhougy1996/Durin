@@ -19,9 +19,5 @@
     "PublicDependencies": [
         "DurinEd",
         "Projects"
-    ],
-    "ReflectHeaders": [
-        "Private/StaticMeshAssetDefinitions.h",
-        "Public/Thumbnail/StaticMeshThumbnailRenderer.h"
     ]
 }

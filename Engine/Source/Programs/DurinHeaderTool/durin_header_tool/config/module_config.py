@@ -51,7 +51,6 @@ class DurinModuleConfig:
             ),
             dynamic_dependencies=raw_json_data.get("DynamicDependencies", {}),
             runtime_files=raw_json_data.get("RuntimeFiles", []),
-            reflect_headers=list(raw_json_data.get("ReflectHeaders", [])),
         )
         instance.config_file_path = module_config_file_path
         instance.module_dir = instance.config_file_path.parent
