@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from durin_header_tool import config
-from durin_header_tool.discovery import discover
+from durin_header_tool.discovery import check_manifest, discover
 
 
 def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
@@ -34,7 +34,7 @@ def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
     discover(["Fixture"], manifest)
     assert module.reflect_headers == ["Private/Editor.hpp", "Public/Types.h"]
     before = manifest.stat().st_mtime_ns
-    discover(["Fixture"], manifest, check=True)
+    check_manifest(manifest)
     assert manifest.stat().st_mtime_ns == before
     manifest.with_suffix(".cache").write_text("truncated", encoding="utf-8")
     discover(["Fixture"], manifest)
@@ -46,6 +46,27 @@ def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="basenames must be unique"):
         discover(["Fixture"], manifest)
     assert json.loads(manifest.read_bytes()) == {"Fixture": ["Public/Types.h"]}
+
+
+def test_check_uses_configured_roots_without_loading_projects(tmp_path, monkeypatch):
+    folder = tmp_path / "module with spaces"
+    header = folder / "Private/Nested/Type.hpp"
+    header.parent.mkdir(parents=True)
+    header.write_text("// ordinary", encoding="utf-8")
+    module = config.DurinModuleConfig(module_name="Fixture", module_dir=folder)
+    monkeypatch.setattr(config, "get_module_config", lambda name: module)
+    monkeypatch.setattr(config, "ARCH", "Win64")
+    monkeypatch.setattr(config, "RUNTIME_VARIANT", "DurinGame")
+    manifest = tmp_path / "Discovery.json"
+    discover(["Fixture"], manifest)
+    header.write_text("#if !DURIN_WITH_EDITOR\nDENUM() enum E {};\n#endif", encoding="utf-8")
+    # No project descriptors or third-party packages are available to this check.
+    command = [sys.executable, "-S", str(ROOT / "durin_header_tool/__main__.py"),
+               "check_discovery", "--discovery", str(manifest), "--runtime-variant", "DurinGame",
+               "--tool-fingerprint", config.TOOL_FINGERPRINT]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    assert json.loads(manifest.read_bytes()) == {"Fixture": ["Private/Nested/Type.hpp"]}
+    assert "Nested/Type.hpp" in manifest.with_suffix(".d").read_text(encoding="utf-8")
 
 
 def test_ninja_refreshes_graph_in_one_build(tmp_path):
@@ -99,6 +120,11 @@ endif()
         subprocess.run([ninja, "-C", build], check=True)
         return (build / "sources").read_text(encoding="utf-8")
 
+    # An existing tree may have an older path-only input list when Ninja
+    # updates its configure dependencies for the first time after an upgrade.
+    (build / "DHTDiscovery.inputs").write_text(json.dumps([header.as_posix()]), encoding="utf-8")
+    assert not run()
+    subprocess.run([cmake, "-S", project, "-B", build], check=True)
     assert not run()
     configured = (build / "sources").stat().st_mtime_ns
     header.write_text("// still ordinary", encoding="utf-8")

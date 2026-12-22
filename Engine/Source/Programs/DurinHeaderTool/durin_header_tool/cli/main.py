@@ -27,8 +27,14 @@ def main():
 
     configs.ARCH = args.arch
     configs.RUNTIME_VARIANT = args.runtime_variant
+    if args.tool_fingerprint is None:
+        from durin_header_tool.model.reflection_info import TOOL_VERSION
+        args.tool_fingerprint = TOOL_VERSION
     configs.TOOL_FINGERPRINT = args.tool_fingerprint
     init_logging(args.log, quiet=args.quiet)
+    if args.function == "check_discovery":
+        return args.execute(args)
+
     project_files = list(args.project_file)
     if args.function == "prepare_project_build":
         project_files.append(args.project)

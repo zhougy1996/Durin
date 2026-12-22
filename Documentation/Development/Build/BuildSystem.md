@@ -81,7 +81,11 @@ imports project metadata before adding module subdirectories. Metadata lives und
 and Shipping share DHT files within a worktree for the same platform and
 runtime variant. DurinEditor and DurinGame use separate directories.
 
-Each CMake tree owns `DHTDiscovery.json`. Ninja checks this configure input
+Each CMake tree owns `DHTDiscovery.json`. Preparation saves enabled module
+directories and a digest of candidate paths in `DHTDiscovery.inputs`.
+Incremental checks reuse those directories without loading project or plugin
+descriptors. The digest refreshes the depfile when an ordinary header joins
+or leaves the tree. Ninja checks the reflection manifest as a configure input
 before building targets. A depfile tracks edits to candidate headers, including
 ordinary headers. The existing source globs detect additions and removals.
 Discovery reuses file size and modification time for unchanged candidates

@@ -108,7 +108,7 @@ def prepare_project(engine):
         copy(descriptor)
         if name in MODULES:
             for header in candidates(descriptor.parent):
-                copy(header)
+                copy(Path(header))
     config.environment.DURIN_ENGINE_PROJECT_DIR = engine
     config.init_configs()
     discover(MODULES)

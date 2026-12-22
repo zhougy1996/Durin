@@ -3,8 +3,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from jsonschema import validators
-
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schemas"
 
@@ -36,6 +34,8 @@ def _json_path(parts: list[Any]) -> str:
 
 @lru_cache(maxsize=None)
 def _load_schema_validator(schema_file_name: str):
+    from jsonschema import validators
+
     if Path(schema_file_name).name != schema_file_name:
         raise ValueError(f'Invalid descriptor schema name "{schema_file_name}".')
     schema_path = SCHEMA_DIR / schema_file_name

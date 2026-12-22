@@ -1,5 +1,7 @@
 """Discover the reflection inputs needed to construct the native build graph."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
@@ -36,12 +38,20 @@ def is_reflected(path: Path) -> bool:
 def candidates(module_dir: Path):
     platform = "Windows" if config.ARCH == "Win64" else config.ARCH
     excluded = {"Windows", "MacOS", "Linux"} - {platform}
+
+    def walk(directory):
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name not in excluded:
+                        yield from walk(entry.path)
+                elif entry.name.lower().endswith((".h", ".hpp")) and entry.is_file():
+                    yield entry
+
     for folder in ("Public", "Private"):
-        for path in (module_dir / folder).rglob("*"):
-            if path.suffix.lower() not in {".h", ".hpp"} or not path.is_file():
-                continue
-            if not excluded.intersection(path.relative_to(module_dir).parts):
-                yield path
+        directory = module_dir / folder
+        if directory.is_dir():
+            yield from walk(directory)
 
 
 def enabled_modules():
@@ -61,13 +71,13 @@ def _cached_files(cache: Path, context: list) -> dict:
     return {}
 
 
-def _classify(path: Path, record) -> list:
-    stat = path.stat()
+def _classify(entry: os.DirEntry, record) -> list:
+    stat = entry.stat()
     stamp = [stat.st_mtime_ns, stat.st_size]
     if (isinstance(record, list) and len(record) == 3 and record[:2] == stamp
             and isinstance(record[2], bool)):
         return record
-    return [*stamp, is_reflected(path)]
+    return [*stamp, is_reflected(Path(entry))]
 
 
 def _write_depfile(manifest: Path, files: dict):
@@ -79,25 +89,24 @@ def _write_depfile(manifest: Path, files: dict):
     io.generate_file(manifest.with_suffix(".d"), f"{escape(manifest.as_posix())}: {deps}\n")
 
 
-def discover(modules, manifest: Path | None = None, *, check=False):
-    """Populate every module before any consumer resolves export dependencies."""
+def _scan(roots: dict[str, str], manifest: Path | None, *, check: bool):
     context = [config.TOOL_FINGERPRINT, config.ARCH, config.RUNTIME_VARIANT, parser_definitions()]
     previous = _cached_files(manifest.with_suffix(".cache"), context) if manifest else {}
     files = {}
     result = {}
-    for name in modules:
-        module = config.get_module_config(name)
+    for name, root in roots.items():
+        module_dir = Path(root)
         headers = []
-        for path in candidates(module.module_dir):
-            key = path.as_posix()
-            files[key] = _classify(path, previous.get(key))
+        for entry in candidates(module_dir):
+            key = entry.path.replace(os.sep, "/")
+            files[key] = _classify(entry, previous.get(key))
             if files[key][2]:
-                header = path.relative_to(module.module_dir).as_posix()
+                header = Path(entry).relative_to(module_dir).as_posix()
                 if any(c in header for c in '";$\r\n'):
-                    raise ValueError(f"Unsupported character in reflected header path: {path}")
+                    raise ValueError(f"Unsupported character in reflected header path: {key}")
                 headers.append(header)
         validate_unique_reflected_header_stems(headers)
-        result[name] = module.reflect_headers = sorted(headers)
+        result[name] = sorted(headers)
 
     if manifest:
         state = json.dumps({"context": context, "files": files}, sort_keys=True)
@@ -106,8 +115,34 @@ def discover(modules, manifest: Path | None = None, *, check=False):
             _write_depfile(manifest, files)
         else:
             # Refresh Ninja's depfile after a glob change even for ordinary headers.
-            io.generate_file(manifest.with_suffix(".inputs"), json.dumps(sorted(files)))
+            digest = hashlib.sha256(json.dumps(sorted(files)).encode()).hexdigest()
+            inputs = {"modules": roots, "candidates": digest}
+            io.generate_file(manifest.with_suffix(".inputs"), json.dumps(inputs, sort_keys=True))
         io.generate_file(manifest, json.dumps(result, sort_keys=True, indent=2) + "\n")
+    return result
+
+
+def _module_roots(modules):
+    return {name: config.get_module_config(name).module_dir.as_posix() for name in modules}
+
+
+def discover(modules, manifest: Path | None = None):
+    """Populate every module before any consumer resolves export dependencies."""
+    roots = _module_roots(modules)
+    for name, headers in _scan(roots, manifest, check=False).items():
+        config.get_module_config(name).reflect_headers = headers
+
+
+def check_manifest(manifest: Path, project_files=()):
+    """Use the module selection already resolved by CMake preparation."""
+    inputs = json.loads(manifest.with_suffix(".inputs").read_bytes())
+    if isinstance(inputs, list):
+        # Ninja may run the previous tree's check before CMake regenerates it.
+        config.init_configs(project_files)
+        roots = _module_roots(enabled_modules())
+    else:
+        roots = inputs["modules"]
+    _scan(roots, manifest, check=True)
 
 
 def load_manifest(path: Path):

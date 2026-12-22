@@ -4,15 +4,12 @@ from pathlib import Path
 
 
 def add_common_arguments(parser: argparse.ArgumentParser, *, require_project_files: bool = False):
-    from durin_header_tool.model.reflection_info import TOOL_VERSION
-
     parser.add_argument("--discovery", type=Path, help="Reflection manifest for this CMake tree.")
     parser.add_argument("-a","--arch", help="The target architecture (e.g., Win64, Linux, MacOS).", default="Win64", choices=["Win64", "Linux", "MacOS"])
     parser.add_argument("--runtime-variant", help="The workspace runtime variant.", default="DurinEditor")
     parser.add_argument(
         "--tool-fingerprint",
         help="Fingerprint of the DHT implementation used to invalidate generated caches.",
-        default=TOOL_VERSION,
     )
     parser.add_argument("-l", "--log", help="Set the logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).", default="INFO", required=False, choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
     parser.add_argument(
@@ -58,11 +55,11 @@ def _prepare_projects(project_files, operation, manifest):
 
 
 def check_discovery(args):
-    from durin_header_tool.discovery import discover, enabled_modules
+    from durin_header_tool.discovery import check_manifest
 
     if not args.discovery:
         raise ValueError("check_discovery requires --discovery")
-    discover(enabled_modules(), args.discovery, check=True)
+    check_manifest(args.discovery, args.project_file)
 
 
 def prepare_project_build(args):
@@ -89,7 +86,7 @@ def setup_parser(parser: argparse.ArgumentParser):
     subparsers = parser.add_subparsers(dest="function", required=True)
 
     check = subparsers.add_parser("check_discovery", help="Refresh Ninja reflection membership dependencies.")
-    add_common_arguments(check, require_project_files=True)
+    add_common_arguments(check)
     check.set_defaults(execute=check_discovery)
 
     prepare_project_parser = subparsers.add_parser(
