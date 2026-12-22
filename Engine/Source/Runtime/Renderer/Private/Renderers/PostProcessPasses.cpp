@@ -3,7 +3,6 @@
 #include "Materials/MaterialInterface.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessPasses.h"
-#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/ScreenPass.h"
 #include "Renderers/ViewInfo.h"
@@ -353,10 +352,11 @@ namespace Durin::PostProcess
 		Draw.SceneColorSampler = Resources.SceneColorSampler;
 		Draw.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		if (!ConfigureDisplay(Draw, bEnableFXAA, OutputFormat, LoadAction)) return false;
-		Draw.Visualization.resize(View.GetBufferVisualizationTargets().size());
-		for (size_t Slot = 0; Slot < Draw.Visualization.size(); ++Slot)
-			if (const auto* Material = GetActiveBufferVisualizationMaterial(View, Slot))
-				Draw.Visualization[Slot] = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Material);
+		const auto& Materials = View.GetBufferVisualizationSettings().Materials;
+		Draw.Visualization.resize(Materials.size());
+		for (size_t Index = 0; Index < Materials.size(); ++Index)
+			if (const auto* Material = Materials[Index].Material)
+				Draw.Visualization[Index] = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Material);
 		if (!HasPostProcessDiagnostic(View))
 		{
 			PrepareBloom(View, Draw);

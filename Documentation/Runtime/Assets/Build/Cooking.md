@@ -146,6 +146,13 @@ bundle paths declared by primary assets in that package, as in UE's
 These management edges are not serialized hard/soft reference edges and do not
 make ordinary runtime loads recursively expand soft references.
 
+`AssetManager.DirectoriesToAlwaysCook` in `Project.yaml` accepts mounted
+package directories. `ModifyCook` adds every registered package below each
+directory as a root, including packages without a primary asset ID. The
+directory boundary excludes sibling names that merely share a prefix.
+The setting applies to every Cook using that project configuration.
+A conflicting NeverCook rule fails the Cook like any other required root.
+
 Rules use the same project defaults, non-default type fields and explicit per-ID
 overrides as [Primary Asset Management](../Packages/PrimaryAssetManagement.md).
 Representative content qualification must add non-default examples as explicit

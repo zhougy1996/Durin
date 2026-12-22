@@ -12,7 +12,6 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	struct FGBufferGraphOutput;
 	struct FPreparedPostProcess;
-	struct FVisualizeBufferContext;
 
 	template<typename P, typename T>
 	constexpr auto MakePostProcessSRVMetadata(const char* Name, uint32 Offset)
@@ -35,7 +34,7 @@ namespace Durin
 		FFullscreenGeometryResources& FullscreenGeometry;
 		FRDGTextureRef Output = nullptr;
 		std::span<const FSceneViewExtensionRef> Extensions;
-		FVisualizeBufferContext& Visualization;
+		uint32 ViewIndex = 0;
 		FPreparedPostProcess&& Draw;
 	};
 

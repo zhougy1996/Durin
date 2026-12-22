@@ -18,12 +18,9 @@ Unlit views neither allocate nor sample GTAO. Editor controls are defined by
 The local half-resolution sequence is GBuffer/D32, representative selector,
 raw GTAO, horizontal/vertical bilateral filtering, then full-resolution resolve.
 Production lighting reads only resolved visibility, with white as fallback.
-GTAO visualization selects raw, filtered, resolved and selector SRVs.
-The half-resolution route binds the full-size resolve and the representative selector. The full-resolution route
-reuses the filtered SRV for resolved visibility and binds white to the selector.
-Raw visualization uses the retained raw diagnostic SRV when present and the
-filtered SRV otherwise. These texture dependencies order the producer and
-consumer in the
+In half resolution, the representative selector guides filtering and resolve.
+In full resolution, lighting reads the filtered texture directly. Both paths
+reuse the raw texture for the vertical filter output. Dependencies follow the
 [frame schedule](../Pipeline/RendererFramePreparation.md#render-graph-frame-schedule).
 
 In scene lighting, only one call consumes resolved visibility, the deferred
@@ -86,23 +83,15 @@ output regardless of prior view order.
 
 ## Diagnostics and failure
 
-Development modes visualize native-domain Raw visibility, bilateral Confidence
-classes, native-domain Filtered visibility, and the full-resolution FinalFactor
-product of material AO and resolved GTAO. These isolated outputs share the
-view's evaluation. A Raw request keeps the first R8 result and gives the
-vertical filter a separate native-size R8 target. This adds one byte per
-native pixel only while Raw is requested. Other views reuse the raw target.
+Buffer Visualization samples production results through post-process
+materials. `AmbientOcclusion` reads resolved visibility or white when
+disabled. `MaterialAO` reads the independent material value. Inspection
+does not enable GTAO or retain intermediate textures.
 
-The AmbientOcclusion material reads resolved visibility alone. Disabled
-production AO returns white even when a GTAO diagnostic requests evaluation.
-The four GTAO diagnostics retain their receiver mask and use the shared
-visualization compositor. Select them by catalog name.
-
-Per-view counters report attempted, enabled, selected half/full quality,
-unavailable, raw-pass failure, filter-pass failure, resolve-pass failure,
-diagnostic, active bytes, and retained bytes. Capture seams expose native raw
-and filtered R8 results. GPU timing seams expose raw, combined bilateral,
-resolve, and complete-feature intervals.
+Per-view counters report attempted and enabled views, half/full quality,
+unavailability, raw, filter and resolve failures, active bytes and retained
+bytes. GPU timing covers raw, combined bilateral, resolve and complete
+feature intervals.
 
 Target, shader, pipeline, uniform, sampler, selector, render, filter, or resolve
 failure disables GTAO only for the affected view. It never silently falls back

@@ -17,6 +17,7 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/FileHelper.h"
+#include "Yaml/Yaml.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -37,6 +38,7 @@
 #include "LightSceneTestSupport.h"
 #include "WaterRenderingTestSupport.h"
 #include "InspectionMaterialTestSupport.h"
+#include "BufferVisualizationData.h"
 #include "Windows/WindowsPlatform.h"
 
 enum class ECookedInstanceVariant { Inherited, StaticSwitch, SingleSided, Masked, NoDepthWrite };
@@ -124,6 +126,15 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Inspection::FFixture Fixture;
 		ASSERT_NO_FATAL_FAILURE(Fixture.Init());
 		ASSERT_NO_FATAL_FAILURE(Inspection::Verify(Renderer, Fixture));
+		struct FCatalogScope { ~FCatalogScope() { GetBufferVisualizationData().Shutdown(); } } CatalogScope;
+		auto& Data = GetBufferVisualizationData();
+		FYamlDocument Config;
+		ASSERT_TRUE(Config.Parse("Engine.BufferVisualizationMaterials: {}"));
+		EXPECT_FALSE(Data.Initialize(Config.GetRootView()));
+		ASSERT_TRUE(Config.LoadFromFile(Output.parent_path() / "Project.yaml"));
+		ASSERT_TRUE(Data.Initialize(Config.GetRootView()));
+		EXPECT_FALSE(Data.GetMaterial("Outside"));
+		ASSERT_NO_FATAL_FAILURE(Inspection::VerifyProject(Renderer, Fixture));
 		EXPECT_FALSE(Effect->GetStaticProperties().bIsBlendable);
 		FPackagePath MapPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Volumes", MapPath));

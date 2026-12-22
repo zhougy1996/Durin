@@ -1,7 +1,8 @@
 #include "BufferVisualizationData.h"
 #include "BufferVisualizationCapture.h"
-
 #include "Asset/Load.h"
+#include "Plugins/PluginResources.h"
+#include "Project/Project.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/Paths.h"
@@ -19,6 +20,13 @@ namespace Durin
 				Text.substr(First, Text.find_last_not_of(" \t\r\n") - First + 1);
 		}
 
+		bool AllowDebugViewmodes(const FYamlNodeView& Config)
+		{
+			const auto Force = Config.GetView("r.ForceDebugViewModes").GetInt();
+			if (Force == 1 || Force == 2) return Force == 1;
+			return !GetAssetRuntimeConfiguration().IsCooked();
+		}
+
 		bool IsOverview(FName Name)
 		{
 			return Name.IsNone() || Name == "None" || Name == "Overview";
@@ -33,20 +41,44 @@ namespace Durin
 
 	bool FBufferVisualizationData::Initialize()
 	{
-		if (bInitialized) return true;
-		FYamlDocument Document;
-		const auto Path = std::filesystem::path(FPaths::EngineDir()) / "Configs/BufferVisualization.yaml";
-		if (auto Result = Document.LoadFromFile(Path); !Result)
+		return bInitialized || Reload();
+	}
+
+	bool FBufferVisualizationData::Reload()
+	{
+		const auto* Project = GetCurrentProject();
+		if (!Project && GetAssetRuntimeConfiguration().IsCooked()) return false;
+		const auto File = Project ? GetProjectConfigPath(*Project) :
+			std::filesystem::path(FPaths::EngineDir()) / "Configs/Project.yaml";
+		const auto Document = LoadProjectConfig(File);
+		if (!Document)
 		{
-			DURIN_WARN("Cannot read buffer visualization settings: {}", Result.error().ToString());
+			DURIN_WARN("Cannot load project configuration: {}", Document.error().Message);
 			return false;
 		}
-		return Initialize(Document.GetRootView());
+		const auto Config = (*Document)->GetRootView();
+		FBufferVisualizationData Next;
+		if (!Next.Initialize(Config))
+		{
+			if (!AllowDebugViewmodes(Config)) Shutdown();
+			return false;
+		}
+		*this = std::move(Next);
+		return true;
+	}
+
+	bool FBufferVisualizationData::IsSupported(DMaterialInterface* Material)
+	{
+		if (!Material || !Material->GetMaterial() || Material->GetMaterial()->GetDomain() != EMaterialDomain::PostProcess)
+			return false;
+		const auto Location = Material->GetStaticProperties().BlendableLocation;
+		return Location == EBlendableLocation::BL_SceneColorBeforeBloom || Location == EBlendableLocation::BL_SceneColorAfterTonemapping;
 	}
 
 	bool FBufferVisualizationData::Initialize(const FYamlNodeView& Config)
 	{
 		if (bInitialized) return true;
+		if (!AllowDebugViewmodes(Config)) return false;
 		const auto Section = Config.GetView("Engine.BufferVisualizationMaterials");
 		if (!Section.IsMap()) return false;
 		for (size_t I = 0; I < Section.Num(); ++I)
@@ -56,35 +88,27 @@ namespace Durin
 			if (Display.IsValid() && !Display.GetBool(Config.GetView(Display.GetString()).GetBool(true))) continue;
 			const FName Key(TrimTarget(Item.GetKey()));
 			FSoftObjectPath Path;
-			if (IsOverview(Key) || GetRecord(Key) ||
-				!FSoftObjectPath::TryCreate(Item.GetView("Material").GetString(), Path))
+			if (IsOverview(Key) ||
+				!FSoftObjectPath::TryCreate(Item.GetView("Material").GetString(), Path) || !Path.IsTopLevelAsset())
 			{
-				DURIN_WARN("Invalid or duplicate buffer visualization entry '{}'", Item.GetKey());
+				DURIN_WARN("Invalid buffer visualization entry '{}'", Item.GetKey());
 				continue;
 			}
+			if (GetRecord(Key)) continue;
 			DMaterialInterface* Material = LoadObject<DMaterialInterface>(Path);
-			if (!Material || !Material->GetMaterial() || Material->GetMaterial()->GetDomain() != EMaterialDomain::PostProcess ||
-				(Material->GetStaticProperties().BlendableLocation != EBlendableLocation::BL_SceneColorBeforeBloom &&
-				 Material->GetStaticProperties().BlendableLocation != EBlendableLocation::BL_SceneColorAfterTonemapping) ||
-				IsOverview(Material->GetFName()) || GetRecord(Material->GetFName()))
+			if (!IsSupported(Material) || IsOverview(Material->GetFName()) || GetRecord(Material->GetFName()))
 			{
 				DURIN_WARN("Unavailable, unsupported or ambiguous buffer visualization material for '{}'", Item.GetKey());
 				continue;
 			}
 			Records.push_back({Key, Material, Item.GetView("Name").GetString(Key.ToString()),
-				Item.GetView("ApplyAutoExposure").GetBool(), Item.GetView("EnableOnMobile").GetBool(true)});
+				Item.GetView("ApplyAutoExposure").GetBool(), Item.GetView("EnableOnMobile").GetBool(true),
+				FName(Item.GetView("InspectionTarget").GetString(Key.ToString())),
+				Item.GetView("Units").GetString(), Item.GetView("DecodeNormal").GetBool()});
 		}
-		// Native products are registered only when no scene texture semantic can express them.
-		using A = EGroundTruthAmbientOcclusionDebugMode;
-		const auto Add = [&](FName Name, const char* Label, A Mode) {
-			if (!GetRecord(Name)) Records.push_back({Name, {}, Label, false, false, Mode});
-		};
-		Add("GTAORaw", "GTAO Raw", A::Raw);
-		Add("GTAOConfidence", "GTAO Confidence", A::Confidence);
-		Add("GTAOFiltered", "GTAO Filtered", A::Filtered);
-		Add("GTAOFinalFactor", "GTAO Final Factor", A::FinalFactor);
 		bInitialized = true;
-		SetCurrentOverviewMaterialNames(Config.GetView("r.BufferVisualizationOverviewTargets").GetString());
+		if (const auto Names = Config.GetView("r.BufferVisualizationOverviewTargets"); Names.IsValid())
+			SetCurrentOverviewMaterialNames(Names.GetString());
 		return true;
 	}
 
@@ -132,10 +156,8 @@ namespace Durin
 	std::string_view FBufferVisualizationData::GetUnavailableReason(const FSceneViewSettings& Settings) const
 	{
 		if (!Settings.bVisualizeBuffer || Settings.CurrentBufferVisualizationMode.IsNone()) return {};
-		const auto* Entry = GetRecord(Settings.CurrentBufferVisualizationMode);
+		const auto* Material = GetMaterial(Settings.CurrentBufferVisualizationMode);
 		constexpr std::string_view DeferredOnly = "Deferred scene textures unavailable. Select Lit and Solid to inspect this channel.";
-		if (Entry && Entry->Occlusion != EGroundTruthAmbientOcclusionDebugMode::Disabled) return Settings.Mode.UsesDeferredSceneColor() ? std::string_view{} : DeferredOnly;
-		const auto* Material = Entry ? Entry->Material.Get() : nullptr;
 		if (!Material) return "Material unavailable";
 		const auto Map = Material->GetGameThreadShaderMap();
 		if (!Map || Map->GetCompilationOutput().Entries.empty()) return "Material shader unavailable or compiling";
@@ -180,9 +202,10 @@ namespace Durin
 
 	void FSceneView::ConfigureBufferVisualizationSettings()
 	{
-		BufferVisualizationTargets.clear();
-		BufferCaptureSlots.clear();
-		BufferDisplayCount = 0;
+		auto& [Materials, Overview, Outputs] = BufferVisualization;
+		Materials.clear();
+		Overview.clear();
+		Outputs.clear();
 		const auto& Capture = Settings.BufferCapture;
 		const bool bCapture = Capture && Capture->GetState() == EBufferCaptureState::Requested;
 		if (!Settings.bVisualizeBuffer && !bCapture) return;
@@ -196,20 +219,12 @@ namespace Durin
 			Mode = {};
 			return;
 		}
-		const auto Append = [&](FName Name) {
-			for (const auto& Existing : BufferVisualizationTargets)
-				if (Existing.Name == Name)
-				{
-					BufferVisualizationTargets.push_back(Existing);
-					return;
-				}
-			auto& Target = BufferVisualizationTargets.emplace_back();
-			Target.SourceSlot = static_cast<uint8>(BufferVisualizationTargets.size() - 1);
+		const auto Resolve = [&](FName Name) {
 			const auto* Record = Data.GetRecord(Name);
-			if (!Record) return;
+			if (!Record || std::ranges::contains(Materials, Record->Name, &FBufferVisualizationMaterial::Name)) return;
+			auto& Target = Materials.emplace_back();
 			Target.Name = Record->Name;
 			Target.bApplyAutoExposure = Record->bApplyAutoExposure;
-			Target.Occlusion = Record->Occlusion;
 			auto* Material = Record->Material.Get();
 			if (!Material) return;
 			Target.Location = Material->GetStaticProperties().BlendableLocation;
@@ -229,36 +244,28 @@ namespace Durin
 			if (IsOverview(Mode))
 			{
 				Mode = {};
-				for (auto Name : Data.GetOverviewMaterials()) Append(Name);
+				const auto Slots = Data.GetOverviewMaterials();
+				Overview.assign(Slots.begin(), Slots.end());
+				for (FName Name : Overview)
+					if (!Name.IsNone()) Resolve(Name);
 			}
 			else
 			{
-				Append(Mode);
-				Mode = BufferVisualizationTargets.front().Name;
+				Mode = Data.GetRecord(Mode)->Name;
+				Resolve(Mode);
 			}
-			BufferDisplayCount = BufferVisualizationTargets.size();
 		}
 		if (!bCapture) return;
-		for (auto Name : Capture->Request.Targets)
+		for (FName Name : Capture->Request.Targets)
 		{
 			const auto* Record = Data.GetRecord(Name);
 			if (!Record)
 			{
-				Capture->Fail(std::format("Unknown buffer '{}'", Name.ToString()));
-				return;
+				Outputs.clear();
+				return Capture->Fail(std::format("Unknown buffer '{}'", Name.ToString()));
 			}
+			Outputs.push_back(Record->Name);
 		}
-		for (auto Name : Capture->Request.Targets)
-		{
-			const auto Canonical = Data.GetRecord(Name)->Name;
-			auto It = std::ranges::find(BufferVisualizationTargets, Canonical, &FBufferVisualizationTarget::Name);
-			if (It == BufferVisualizationTargets.end())
-			{
-				Append(Canonical);
-				It = BufferVisualizationTargets.end() - 1;
-			}
-			It->bCapture = true;
-			BufferCaptureSlots.push_back(It->SourceSlot);
-		}
+		for (FName Name : Outputs) Resolve(Name);
 	}
 }

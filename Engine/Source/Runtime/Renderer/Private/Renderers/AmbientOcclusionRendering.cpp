@@ -3,9 +3,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GBufferRendering.h"
-#include "Renderers/DeferredLighting.h"
-#include "Renderers/PostProcessVisualizeBuffer.h"
-#include "Renderers/ViewInfo.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -170,34 +167,27 @@ namespace Durin
 
 	auto AnalyzeAmbientOcclusionRequest(const FSceneView& View,
 		bool bProductionDeferred)
-		-> std::optional<FAmbientOcclusionPassSettings>
+		-> std::optional<EGroundTruthAmbientOcclusionQuality>
 	{
 		const auto& Settings = View.Settings.AmbientOcclusion;
-		FAmbientOcclusionPassSettings Request{.Quality = Settings.Quality};
-		if (!bProductionDeferred) return std::nullopt;
-		for (const auto& Target : View.GetBufferVisualizationTargets())
-		{
-			Request.bDiagnostic |= Target.Occlusion != EGroundTruthAmbientOcclusionDebugMode::Disabled;
-			Request.bKeepRaw |= Target.Occlusion == EGroundTruthAmbientOcclusionDebugMode::Raw;
-		}
-		if (!Request.bDiagnostic && !Settings.bEnabled) return std::nullopt;
-		return Request;
+		if (!bProductionDeferred || !Settings.bEnabled) return std::nullopt;
+		return Settings.Quality;
 	}
 
 	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
 		FFullscreenGeometryResources& FullscreenGeometry,
-		const std::optional<FAmbientOcclusionPassSettings>& Request)
-		-> std::optional<FAmbientOcclusionPassSettings>
+		const std::optional<EGroundTruthAmbientOcclusionQuality>& Request)
+		-> std::optional<EGroundTruthAmbientOcclusionQuality>
 	{
 		if (!Request) return std::nullopt;
 		FullscreenGeometry.EnsureResources_RenderThread(Commands);
 		const auto& Rasterizer = FullscreenGeometry.GetRasterizerState_RenderThread();
 		const auto& Map = GetGlobalShaderMap();
 		if (!Rasterizer || !Map.GetShader<FGTAOVertexShader>().GetRHIShader(false)) return std::nullopt;
-		const bool bFullReady = Request->Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution
+		const bool bFullReady = *Request == EGroundTruthAmbientOcclusionQuality::HalfResolution
 			|| (Map.GetShader<FGTAORawFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOFilterFragmentShader>().GetRHIShader(false));
-		const bool bHalfReady = Request->Quality == EGroundTruthAmbientOcclusionQuality::FullResolution
+		const bool bHalfReady = *Request == EGroundTruthAmbientOcclusionQuality::FullResolution
 			|| (Map.GetShader<FGTAOSelectorFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOHalfRawFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOHalfFilterFragmentShader>().GetRHIShader(false)
@@ -281,9 +271,8 @@ namespace Durin
 		const auto& View = Inputs.View;
 		auto& Geometry = Inputs.FullscreenGeometry;
 		const auto [Width, Height] = Inputs.Extent;
-		const auto Quality = Inputs.Prepared->Quality;
+		const auto Quality = *Inputs.Prepared;
 		const bool bHalf = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution;
-		const bool bDiagnostic = Inputs.Prepared->bDiagnostic;
 		const GTAO::FRectangle FullRect{View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height};
 		const auto HalfRect = GTAO::MapFullRectangleToHalf(FullRect);
 		const auto DrawRect = bHalf ? HalfRect : FullRect;
@@ -374,10 +363,8 @@ namespace Durin
 		FRDGTextureRef Resolved = nullptr;
 		FAmbientOcclusionGraphOutput Lighting;
 		const auto RawView = Graph.CreateSRV(Raw, GTAOColorRange);
-		const bool bKeepRaw = Inputs.Prepared->bKeepRaw;
-		const auto Filtered = bKeepRaw ? CreateTarget("Scene.AmbientOcclusion.Filtered", NativeWidth, NativeHeight, 1.f) : Raw;
-		Lighting.Filtered = bKeepRaw ? Graph.CreateSRV(Filtered, GTAOColorRange) : RawView;
-		if (bKeepRaw) Lighting.RawDiagnostic = RawView;
+		// The vertical filter can overwrite the raw input after the horizontal pass.
+		Lighting.Filtered = RawView;
 		const auto ScratchView = Graph.CreateSRV(Scratch, GTAOColorRange);
 		if (bHalf)
 		{
@@ -410,7 +397,7 @@ namespace Durin
 			}
 			Graph.AddRasterPass(Name, Parameters,
 				[&Geometry, Timing, Pixel, Pipeline, OutputRect,
-				 Stage, bReport, bHalf, Quality, Width, Height, bDiagnostic, bKeepRaw, NativeWidth, NativeHeight,
+				 Stage, bReport, bHalf, Quality, Width, Height,
 				 &Stats = Inputs.Telemetry.View.AmbientOcclusion, &Allocator = Inputs.Allocator](
 					FRHICommandListImmediate& PassCommands, const typename Shader::FParameters& Params) {
 					if (Timing) Timing->Begin(PassCommands, Stage);
@@ -426,8 +413,6 @@ namespace Durin
 						if (bHalf) ++Stats.GroundTruthAmbientOcclusionHalfResolutionViews;
 						else ++Stats.GroundTruthAmbientOcclusionFullResolutionViews;
 						Stats.GroundTruthAmbientOcclusionActiveBytes = GTAO::CalculateTargetBytes(Width, Height, Quality);
-						if (bKeepRaw) Stats.GroundTruthAmbientOcclusionActiveBytes += uint64(NativeWidth) * NativeHeight;
-						if (bDiagnostic) ++Stats.GroundTruthAmbientOcclusionDebugViews;
 					}
 				}, Options);
 		};
@@ -465,7 +450,7 @@ namespace Durin
 			AddFilter.template operator()<FGTAOHalfFilterFragmentShader>(
 				"Scene.AmbientOcclusion.FilterHorizontal", EGTAOStage::Horizontal, RawView, Scratch, HorizontalBuffer);
 			AddFilter.template operator()<FGTAOHalfFilterFragmentShader>(
-				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, ScratchView, Filtered, VerticalBuffer);
+				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, ScratchView, Raw, VerticalBuffer);
 			AddFilter.template operator()<FGTAOResolveFragmentShader>(
 				"Scene.AmbientOcclusion.Resolve", EGTAOStage::Resolve, Lighting.Filtered, Resolved, ResolveBuffer);
 		}
@@ -476,75 +461,9 @@ namespace Durin
 			AddFilter.template operator()<FGTAOFilterFragmentShader>(
 				"Scene.AmbientOcclusion.FilterHorizontal", EGTAOStage::Horizontal, RawView, Scratch, HorizontalBuffer);
 			AddFilter.template operator()<FGTAOFilterFragmentShader>(
-				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, ScratchView, Filtered, VerticalBuffer);
+				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, ScratchView, Raw, VerticalBuffer);
 		}
 
 		return Lighting;
-	}
-
-	class FVisualizeGTAOVS final : public FGlobalShader
-	{
-	public:
-		DURIN_DECLARE_GLOBAL_SHADER(FVisualizeGTAOVS, FGlobalShader, "/Engine/VisualizeGTAO", EShaderFrequency::Vertex, "VertexMain");
-	};
-
-	class FVisualizeGTAOPS final : public FGlobalShader
-	{
-	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FVisualizeGTAOPS, "FVisualizeGTAOParameters", ERDGPassType::Graphics)
-			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Visualization)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionRaw, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionFiltered, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionSelector, "Texture2D<float>")
-			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
-		DURIN_DECLARE_GLOBAL_SHADER(FVisualizeGTAOPS, FGlobalShader, "/Engine/VisualizeGTAO", EShaderFrequency::Fragment, "FragmentMain");
-	};
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FVisualizeGTAOVS);
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FVisualizeGTAOPS);
-	const FGlobalShaderSetRegistration GVisualizeGTAOShaderSet("Renderer", "VisualizeGTAO",
-		EShaderRequestEligibility::GameAndEditor, {&FVisualizeGTAOVS::StaticType(), &FVisualizeGTAOPS::StaticType()});
-
-	void AddGTAOVisualizationPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FViewInfo& View, const FAmbientOcclusionGraphOutput& AO, FFullscreenGeometryResources& Geometry, FSceneTextureExtent Extent)
-	{
-		const auto Targets = View.GetBufferVisualizationTargets();
-		const auto& Map = GetGlobalShaderMap();
-		const auto VS = Map.GetShader<FVisualizeGTAOVS>();
-		const auto PS = Map.GetShader<FVisualizeGTAOPS>();
-		if (!AO.Filtered || !VS.GetRHIShader(false) || !PS.GetRHIShader(false))
-			return;
-		const auto Declaration = Geometry.GetVertexDeclaration_RenderThread();
-		RendererPrivate::TPreparedFullscreenPass<FVisualizeGTAOPS, FVisualizeGTAOVS> Draw{VS, PS, Declaration,
-			RendererPrivate::CreateScreenPassPipeline(VS.GetRHIShader(false), PS.GetRHIShader(false), Declaration,
-				PS.GetPipelineLayout(), {})};
-		const auto& Lighting = View.DeferredLightingInputs;
-		const auto Rect = View.ViewRect;
-		for (size_t Slot = 0; Slot < Targets.size(); ++Slot)
-		{
-			const auto& Target = Targets[Slot];
-			if (Target.SourceSlot != Slot || Target.Occlusion == EGroundTruthAmbientOcclusionDebugMode::Disabled) continue;
-			const auto Format = GetVisualizationOutputFormat(View, Target);
-			Draw.Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeScenePostProcessOutput(Format);
-			auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				"GTAOVisualization", Extent.Width, Extent.Height, Format)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, "Scene.GTAOVisualization");
-			auto Params = Graph.AllocParameters<FVisualizeGTAOPS::FParameters>();
-			const uint32 Uniform[4]{uint32(Target.Occlusion), AO.Resolved ? 2u : 1u};
-			Params->View = View.GetShaderParameters();
-			Params->Visualization = Commands.CreateUniformBufferRange(Uniform, sizeof(Uniform));
-			Params->GBuffer = Lighting.Composition.GBuffer;
-			Params->GroundTruthAmbientOcclusionRaw = AO.RawDiagnostic ? AO.RawDiagnostic : AO.Filtered;
-			Params->GroundTruthAmbientOcclusionFiltered = AO.Filtered;
-			Params->GroundTruthAmbientOcclusionResolved = AO.Resolved ? AO.Resolved : AO.Filtered;
-			Params->GroundTruthAmbientOcclusionSelector = AO.Selector ? AO.Selector : Lighting.White;
-			Params->RenderTargets[0] = {Output, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-			RendererPrivate::AddFullscreenPass(Graph, "Scene.VisualizeGTAO", Params, Geometry, Draw, Rect);
-			AddVisualizeBufferResult(Graph, Commands, View, View.Visualization, Slot,
-				{Output, {int32(Rect.X), int32(Rect.Y)}, {int32(Rect.Width), int32(Rect.Height)}});
-		}
 	}
 } // namespace Durin

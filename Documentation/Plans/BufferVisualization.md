@@ -41,7 +41,7 @@ the actual base-pass attachments where needed. GTAO uses GTAORaw,
 GTAOConfidence, GTAOFiltered and GTAOFinalFactor.
 
 ViewportPresentation and SceneViewportPanel own UI and ImGui labels.
-Engine reads the named section in Configs/BufferVisualization.yaml with
+Stage 0 originally read the named section in Configs/BufferVisualization.yaml with
 FYamlDocument, accepts the target as typed per-view input and the overview
 as a CSV setting. Use the mounted Engine asset registry and explicitly
 cooked leaf packages for development builds. Limit this stage to pre-bloom
@@ -111,18 +111,12 @@ and hit testing using the same integer edges.
 Stage 4 integrated the resolved AmbientOcclusion material and native
 diagnostics. The initial migration receipt below predates removal of the
 seven component lighting outputs and the family lighting and AO adapters.
-The retained GTAO intermediates are Durin extensions. They use the same
-visualization context, reductions and final display as materials.
-
-The mixed Overview test requests Raw twice, Confidence, Filtered, FinalFactor,
-AmbientOcclusion and WorldNormal. It asserts one GBuffer pass, one GTAO
-evaluation, four visualization passes, two materials and six reductions.
-With production AO disabled the material stayed white and the pre-display
-RGBA16F bytes matched.
-Shadow and cloud debug requests survived on the source view. Raw
-retention costs one additional native R8 surface only when requested.
-The separate GTAOFinalFactor includes receiver masking and material AO.
-The standard AmbientOcclusion material samples resolved visibility alone.
+That migration temporarily exposed four native GTAO outputs. The original
+mixed Overview test evaluated GTAO once and shared reductions across
+repeated slots. With production AO disabled, the AmbientOcclusion material
+stayed white and the pre-display RGBA16F bytes matched. Shadow and cloud
+debug requests survived on the source view. The follow-up below retires
+the native outputs.
 
 Win64 Debug Vulkan migration captures in Build/bvstage4{0..25}.bin
 matched all 26 Stage 0 byte streams including 22 family diagnostics
@@ -167,7 +161,48 @@ polling and reports a failed view submission. The Win64 Debug all build
 passed (`Build/p0all.log`). Fifteen native targets passed
 (`Build/p0full2.log`), including a Vulkan snapshot over 64 MiB with eleven
 additional rectangles and source reuse. No editor launch, Metal run or cook.
-Stage 6 is next.
+Stage 5 follow-up on 35d30ed3b separated canonical material evaluation,
+Overview layout and ordered capture. The visualization context now lives
+inside post-processing. All channels use materials. Removing the four GTAO
+diagnostics also removed forced AO evaluation and the extra raw surface.
+Inspection reads catalog metadata and defaults to RGBA for custom entries.
+The Win64 Debug all build passed (`Build/p1all.log`). Ten native targets
+passed (`Build/p1run.log`). No editor launch, Metal run or cook.
+
+Stage 6 qualified a temporary project catalog on Win64 Debug Vulkan.
+Two PostProcess graphs combine point-sampled Roughness and Specular before
+bloom and after tone mapping. Authored and cooked tests compare single views,
+occupied Overview tiles and float32 pipe output to a shared isolated pass.
+The authored test queues a view before package replacement and repeats the
+comparison afterwards. It covers rejected configuration reload, removal,
+shutdown and missing records. The shader-map failure fixture checks that a
+failed slot leaves other tiles intact. No menu or renderer dispatch changed.
+
+The 64x64 comparison allows two sRGB code values for display pixels
+and 0.001 for linear RGB against the half-float reference. Export must
+retain a difference beyond half precision. Reproduce with
+`DURIN_MATERIAL_GAME_CORPUS_DIR` pointing to an absolute writable directory
+(`Build/BufferVisualization-Stage6` here). Run `MaterialCookTests` under
+Win64-Debug-DurinEditor, then `MaterialCookGameDrawTests` under
+Win64-Debug-DurinGame with the same corpus. The producer passed in
+`Build/bv6cook7.log`. The updated authored fixture passed separately in
+`Build/bv6render2.log` and cooked replay passed in `Build/bv6game.log`.
+Six regression targets and the all build passed in `Build/bv6regression.log`
+and `Build/bv6all.log`. No editor launch, Metal or Release run.
+
+The Stage 6 follow-up to 50ab40126 separates registration from packaging.
+The original gate coupled every Debug Game Cook to renderer configuration.
+Use the effective Project.yaml and explicit AssetManager directory roots
+instead. The paired Game test supplies the effective project file alongside
+the Cook to exercise the same data without launching GameExport.
+Win64 Debug passed ten native targets across `Build/bvacook.log`,
+`Build/bvagame.log` and `Build/bvaconfig.log`, plus `Build/bvaall.log`.
+The shared corpus is `Build/BufferVisualization-ProjectConfig`. The Cook
+retained a hidden material in the selected directory and excluded a
+registered material in a sibling directory. Cooked replay verified default
+disablement and explicit opt-in. No editor launch, Metal or Release run.
+
+Stage 7 is next.
 
 The original native-first sequence would duplicate decoding and defer asset
 integration. Standard targets now use registered post-process materials from
@@ -225,7 +260,7 @@ UE checkout at runtime.
   `GetMaterialApplyAutoExposure(FName)`, `GetMaterialEnableOnMobile(FName)`,
   `IterateOverAvailableMaterials`, `GetOverviewMaterials`
   and `GetVisualizationTargetConsoleCommandName()` using Durin types.
-  Use `GetRecord(FName)` for existence. A native record has no material.
+  Use `GetRecord(FName)` for existence. Every entry requires a material.
   Keep `SetCurrentOverviewMaterialNames` and
   `IsDifferentToCurrentOverviewMaterialNames` on the parsed-list cache.
   Use the same enumeration for editor commands and name validation.
@@ -267,19 +302,14 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
 1. Freeze named targets on the submitted view. Mask competing shadow,
    contact and cloud diagnostics only for that view. Preserve the family
    scene route and do not request extra geometry or lighting passes.
-2. Keep `FVisualizeBufferContext` local to a view and graph. Store the
-   single `Buffer`, indexed `OverviewBuffers` and requested capture outputs
-   as [FScreenPassTexture](../../Engine/Source/Runtime/Renderer/Private/Renderers/ScreenPassTexture.h)
-   values. Deduplicate identical target, location and format requests.
-   Feature code declares exact RDG reads and produces its own result.
-3. In Renderer private `PostProcessVisualizeBuffer.{h,cpp}`, implement
-   `GetActiveBufferVisualizationMaterial`, `IsVisualizeGBufferEnabled`,
-   `IsVisualizeGBufferOverviewEnabled`,
+2. Freeze one `FBufferVisualizationSettings` per view. Resolve each material
+   once by canonical name. Keep the active name, Overview slots and output
+   order independent. A local `FVisualizeBufferContext` collects results in
+   post-processing. Repeated slots share the same reduced texture.
+3. In Renderer private `PostProcessVisualizeBuffer.{h,cpp}`, use
    `AddVisualizeBufferMaterialPass`, `AddVisualizeGBufferPass` and
-   `AddVisualizeBufferPass` using Durin graph, view and command types.
-   Rename the existing GBuffer-only `AddVisualizeGBufferPass` to a private
-   channel producer before assigning the UE name to final orchestration.
-   At each supported blendable location, follow UE's `ApplyPostProcessMaterials`
+   `AddVisualizeBufferPass` for material evaluation, single-view selection
+   and Overview composition. At each supported blendable location, follow UE's `ApplyPostProcessMaterials`
    order. Invoke `AddVisualizeBufferMaterialPass` before the ordinary chain,
    even when that chain is empty. Match the asset's `BlendableLocation`.
    Copy `FPostProcessMaterialInputs` for each material, clear any production
@@ -315,7 +345,6 @@ from `/Engine/BufferVisualization/M_PP_<Key>` under their names without the
 `M_PP_` prefix. Retain the same pre-bloom inputs for every draw and set
 `bAllowSceneColorInputAsOutput = false`. Author
 further expressible channels as materials using the same semantic nodes.
-Native producers supply GTAO intermediates unavailable to materials.
 Keep GBuffer decode in the shared scene texture implementation.
 
 | Target | Source and display rule |
@@ -327,7 +356,7 @@ Keep GBuffer decode in the shared scene texture implementation.
 | `SceneDepth`, `SceneDepthWorldUnits`, `DeviceDepth` | Generic SceneDepth supplies linear view Z in world units. Only `M_PP_SceneDepth` divides by its display range. Inspect unscaled Z through SceneDepthWorldUnits. DeviceDepth alone shows raw D32. Label units, range and invalid values. |
 | `SceneColor`, `FinalImage` | Read PostProcessInput0 at the first HDR location for SceneColor. Never request PPI_SceneColor from a post-process material. Capture FinalImage after the ordinary chain and before visualization or editor labels. |
 | `PreTonemapHDRColor`, `PostTonemapHDRColor` | Use fixed inputs 2 and 3 at the after-tonemapping location. The latter precedes FXAA. Keep both separate from the evolving Input0. |
-| `AmbientOcclusion`, `GTAORaw`, `GTAOConfidence`, `GTAOFiltered`, `GTAOFinalFactor` | Resolved visibility, intermediate GTAO products and masked material AO × visibility. Share AO work and preserve raw precision for inspection. |
+| `AmbientOcclusion` | Read resolved production visibility. Disabled AO returns white. Keep intermediates private to GTAO. |
 
 Use this initial Overview order, preserving UE positions for common channels.
 The final AO slot becomes available in Stage 4. A blank is an intentional gap.
@@ -433,11 +462,9 @@ Depends on Stage 3. Keep production lighting independent of inspection.
   readback, and the per-view lighting requirements adapter. Select lights
   and shadows from the view mode and explicit shadow diagnostics.
 - [x] Register an AmbientOcclusion material using the prerequisite's final
-  AO semantic. Publish requested intermediates from `AmbientOcclusionRendering.cpp`
-  before their last use. Keep existing diagnostic opt-in behavior explicit.
-  Avoid rerunning GTAO per tile or feeding diagnostic factors into production.
-- [x] Test simultaneous GTAO intermediates and GBuffer channels, AO-off,
-  unsupported routes and shadow or cloud diagnostic conflicts.
+  AO semantic. Keep GTAO evaluation independent of inspection.
+- [x] Test simultaneous AO and GBuffer channels, AO-off, unsupported routes
+  and shadow or cloud diagnostic conflicts.
 - [x] Record migration parity before retiring legacy options. Keep production
   SceneColor and history coverage without requiring removed outputs.
 
@@ -464,16 +491,16 @@ GPU synchronization.
 Depends on Stage 5. Prove that a project can extend the Engine catalog
 using the same registration and execution path as the six built-in assets.
 
-- [ ] Register a project material combining two decoded channels, with a
+- [x] Register a project material combining two decoded channels, with a
   config key different from the asset name. Verify key and alias selection,
-  display gating, stable slot order and cook discovery from configuration.
-- [ ] Compare single, Overview and export against the shared pass's isolated
+  display gating, stable slot order and explicit directory-based packaging.
+- [x] Compare single, Overview and export against the shared pass's isolated
   result. Verify data views bypass creative transforms and display-referred
   materials receive no second transfer. Check 32-bit capture precision.
-- [ ] Run materials at supported pre/post display locations with independent
+- [x] Run materials at supported pre/post display locations with independent
   inputs. Test missing packages, compilation failures, replacement during
   queued rendering, reload and shutdown. Keep a failed record isolated.
-- [ ] Gate on adding a named material without editing C++ menu or dispatch,
+- [x] Gate on adding a named material without editing C++ menu or dispatch,
   matching reference pixels in both single and Overview modes,
   and loading the same asset in a cooked development build. Remove redundant
   native paths only after their remaining consumers and parity are verified.

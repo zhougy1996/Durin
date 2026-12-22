@@ -280,9 +280,8 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::InspectBuffer(FName Name, FIntPoint Pixel) -> std::shared_ptr<FBufferVisualizationCapture>
 	{
 		if (PendingCapture) return {};
-		InspectedBuffer = Name;
-		// The SceneDepth preview clamps its normalized output. Read the unscaled material for inspection.
-		if (Name == "SceneDepth") Name = "SceneDepthWorldUnits";
+		if (const auto* Entry = GetBufferVisualizationData().GetRecord(Name))
+			Name = Entry->InspectionTarget;
 		PendingCapture = std::make_shared<FBufferVisualizationCapture>(FBufferCaptureRequest{.Targets = {Name}, .Pixel = Pixel});
 		CaptureStatus = "Reading pixel...";
 		return PendingCapture;
@@ -298,11 +297,9 @@ namespace Durin::LevelEditor
 	void FLevelEditorViewportClient::UpdateBufferCapture(uint32 Width, uint32 Height)
 	{
 		const FIntPoint Extent{int32(Width), int32(Height)};
-		if (Extent != CaptureExtent || !GetViewSettings().bVisualizeBuffer)
-		{
-			if (CaptureExtent.x || !GetViewSettings().bVisualizeBuffer) CancelBufferCapture();
-			CaptureExtent = Extent;
-		}
+		if ((CaptureExtent.x && Extent != CaptureExtent) || !GetViewSettings().bVisualizeBuffer)
+			CancelBufferCapture();
+		CaptureExtent = Extent;
 		if (!PendingCapture) return;
 		const auto State = PendingCapture->GetState();
 		if (State == EBufferCaptureState::Requested || State == EBufferCaptureState::Processing)
@@ -316,24 +313,16 @@ namespace Durin::LevelEditor
 		else
 		{
 			const auto& Image = Result.Images.front();
-			float Value[4];
-			std::memcpy(Value, Image.Pixels.data(), sizeof(Value));
-			const char* Units = "linear RGB";
-			if (Image.Name == "WorldNormal" || Image.Name == "GeometricNormal")
-			{
-				for (int I = 0; I < 3; ++I) Value[I] = 2.f * Value[I] - 1.f;
-				Units = "world XYZ";
-			}
-			else if (Image.Name == "SceneDepthWorldUnits") Units = "world units";
-			else if (Image.Name == "DeviceDepth") Units = "reversed Z";
-			else if (Image.Name == "Roughness" || Image.Name == "Metallic" || Image.Name == "Specular" ||
-				Image.Name == "AmbientOcclusion" || Image.Name == "MaterialAO" || Image.Name == "GTAORaw" ||
-				Image.Name == "GTAOFiltered" || Image.Name == "GTAOFinalFactor") Units = "unitless";
-			else if (Image.Name == "ShadingModel" || Image.Name == "GTAOConfidence") Units = "encoded RGB";
+			FVector4f Value;
+			std::memcpy(&Value, Image.Pixels.data(), sizeof(Value));
+			const auto* Entry = GetBufferVisualizationData().GetRecord(Image.Name);
+			if (Entry) Value = Entry->DecodePixel(Value);
+			const auto Text = Entry && !Entry->Units.empty()
+				? std::format("{:.6g}, {:.6g}, {:.6g} {}", Value.x, Value.y, Value.z, Entry->Units)
+				: std::format("{:.6g}, {:.6g}, {:.6g}, {:.6g} RGBA", Value.x, Value.y, Value.z, Value.w);
 			const auto Range = GetViewSettings().BufferVisualizationRange;
-			CaptureStatus = std::format("{} ({}, {}) | {:.6g}, {:.6g}, {:.6g} {} | display [{:g}, {:g}] | frame {}",
-				InspectedBuffer.ToString(), Request.Pixel->x, Request.Pixel->y, Value[0], Value[1], Value[2], Units,
-				Range.x, Range.y, Result.Frame);
+			CaptureStatus = std::format("{} ({}, {}) | {} | display [{:g}, {:g}] | frame {}",
+				Image.Name.ToString(), Request.Pixel->x, Request.Pixel->y, Text, Range.x, Range.y, Result.Frame);
 		}
 		PendingCapture.reset();
 	}

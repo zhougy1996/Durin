@@ -82,8 +82,9 @@ namespace Durin
 		const auto& View = Inputs.View;
 		auto Parameters = Graph.AllocParameters<FPostProcessPassResources>();
 		auto CurrentColor = Inputs.SceneColor.Color;
-		auto& Visualization = Inputs.Visualization;
-		const auto Targets = View.GetBufferVisualizationTargets();
+		FVisualizeBufferContext Visualization;
+		const auto& Targets = View.GetBufferVisualizationSettings().Materials;
+		if (!Targets.empty()) BeginVisualizeBuffer(Graph, Visualization, Inputs);
 		const auto AfterTone = [](const auto& Target) {
 			return Target.Location == EBlendableLocation::BL_SceneColorAfterTonemapping;
 		};
@@ -181,6 +182,8 @@ namespace Durin
 				Timing.Commit();
 			}, Raster);
 		for (const auto Pass : BeforeDisplay) Graph.AddPassDependency(Pass, Display);
+		if (!View.GetBufferVisualizationSettings().OutputMaterials.empty())
+			FinalizeBufferCapture(View, Inputs.ViewIndex, Visualization);
 		if (Visualization.Inputs && !Visualization.OverviewBuffers.empty())
 			AddVisualizeBufferPass(Graph, Commands, OutputRect, Visualization);
 	}

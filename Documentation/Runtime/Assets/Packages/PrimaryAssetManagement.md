@@ -75,7 +75,8 @@ NeverCook and AlwaysCook; distribution-specific values fail settings admission.
 These are policy inputs; Cook enforcement is not part of the loading API.
 The Cook coordinator consumes these same resolved rules through ModifyCook and
 ModifyCookReferences. To require extra content from an enabled plugin, use
-primary asset rules or the project's configured AssetManager.Class. A native
+primary asset rules, `AssetManager.DirectoriesToAlwaysCook` for whole
+directories, or the project's configured AssetManager.Class. A native
 ModifyCook override should call the base policy, propagate failures and validate
 typed object selections before appending package paths. ExplainCookRules calls
 that same override once. Use ModifyCookReferences for dependencies of a retained

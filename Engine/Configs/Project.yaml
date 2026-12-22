@@ -1,49 +1,67 @@
+# Project defaults. Cooked targets opt in with r.ForceDebugViewModes and packaging rules.
 Engine.BufferVisualizationMaterials:
   BaseColor:
     Material: /Engine/BufferVisualization/M_PP_BaseColor.M_PP_BaseColor
     Name: Base Color
+    Units: linear RGB
   WorldNormal:
     Material: /Engine/BufferVisualization/M_PP_WorldNormal.M_PP_WorldNormal
     Name: World Normal
+    Units: world XYZ
+    DecodeNormal: true
   Roughness:
     Material: /Engine/BufferVisualization/M_PP_Roughness.M_PP_Roughness
     Name: Roughness
+    Units: unitless
   Metallic:
     Material: /Engine/BufferVisualization/M_PP_Metallic.M_PP_Metallic
     Name: Metallic
+    Units: unitless
   SceneDepth:
     Material: /Engine/BufferVisualization/M_PP_SceneDepth.M_PP_SceneDepth
     Name: Scene Depth
+    InspectionTarget: SceneDepthWorldUnits
   MaterialAO:
     Material: /Engine/BufferVisualization/M_PP_MaterialAO.M_PP_MaterialAO
     Name: Material AO
+    Units: unitless
   Specular:
     Material: /Engine/BufferVisualization/M_PP_Specular.M_PP_Specular
     Name: Specular
+    Units: unitless
   GeometricNormal:
     Material: /Engine/BufferVisualization/M_PP_GeometricNormal.M_PP_GeometricNormal
     Name: Geometric Normal
+    Units: world XYZ
+    DecodeNormal: true
   ShadingModel:
     Material: /Engine/BufferVisualization/M_PP_ShadingModel.M_PP_ShadingModel
     Name: Shading Model
+    Units: encoded RGB
   SceneDepthWorldUnits:
     Material: /Engine/BufferVisualization/M_PP_SceneDepthWorldUnits.M_PP_SceneDepthWorldUnits
     Name: Scene Depth (world units)
+    Units: world units
   DeviceDepth:
     Material: /Engine/BufferVisualization/M_PP_DeviceDepth.M_PP_DeviceDepth
     Name: Device Depth
+    Units: reversed Z
   SceneColor:
     Material: /Engine/BufferVisualization/M_PP_SceneColor.M_PP_SceneColor
     Name: Scene Color
+    Units: linear RGB
     ApplyAutoExposure: true
   PreTonemapHDRColor:
     Material: /Engine/BufferVisualization/M_PP_PreTonemapHDRColor.M_PP_PreTonemapHDRColor
     Name: Pre-Tonemap HDR Color
+    Units: linear RGB
     ApplyAutoExposure: true
   PostTonemapHDRColor:
     Material: /Engine/BufferVisualization/M_PP_PostTonemapHDRColor.M_PP_PostTonemapHDRColor
     Name: Post-Tonemap HDR Color
+    Units: linear RGB
   AmbientOcclusion:
     Material: /Engine/BufferVisualization/M_PP_AmbientOcclusion.M_PP_AmbientOcclusion
     Name: Ambient Occlusion
+    Units: unitless
 r.BufferVisualizationOverviewTargets: "BaseColor,Specular,MaterialAO,WorldNormal,,GeometricNormal,,,SceneColor,AmbientOcclusion,,,SceneDepth,Roughness,Metallic,ShadingModel"

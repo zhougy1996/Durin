@@ -5,8 +5,9 @@
 #include "Engine/World.h"
 #include "PostProcessFadeTestSupport.h"
 #include "NativePackageTestSupport.h"
-#include "InspectionMaterials.h"
+#include "CustomVisualizationTestSupport.h"
 #include "Misc/Paths.h"
+#include "Plugins/PluginResources.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
@@ -505,27 +506,37 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	const auto Relative = std::filesystem::path("BufferVisualization");
 	std::filesystem::copy(std::filesystem::path(FPaths::EngineContentDir()) / Relative, Root / "Engine" / Relative,
 		std::filesystem::copy_options::recursive);
+	Tests::FVisualizationProject Project;
+	ASSERT_NO_FATAL_FAILURE(Project.Create(Root));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	auto WithDefault = Request;
+	WithDefault.TargetGame.emplace().Identity.Configuration = "Debug";
 	// Loading shipped graphs may collect previously cooked, unreferenced package exports.
 	TStrongObjectPtr<DMaterialInstanceConstant> KeepLeaf(TextureInstance);
-	for (const auto* Name : Tests::InspectionMaterials)
-	{
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(Name, Path));
-		WithDefault.ExplicitRoots.push_back(Path);
-	}
 	WithDefault.ExplicitRoots.push_back(MapPath);
 	WithDefault.ExplicitRoots.push_back(EffectPath);
-	WithDefault.ExplicitRoots.push_back(DefaultPath);
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 12u + Tests::InspectionMaterials.size());
+	for (const auto Name : {"M_Mix", "M_After", "M_Hidden", "M_Outside"})
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(Tests::FVisualizationProject::PackageName(Name), Path));
+		EXPECT_EQ(std::ranges::contains(Result.Packages, Path, &FCookPackageResult::PackagePath),
+			std::string_view(Name) != "M_Outside") << Name;
+	}
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(EffectPath, true));
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
 	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
 	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
+	// This paired test runs without GameExport. Supply its effective project file alongside the Cook.
+	if (Export)
+	{
+		const auto Config = LoadProjectConfig(Project.Config);
+		ASSERT_TRUE(Config);
+		const auto Text = (*Config)->ToString();
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Text)), Output.parent_path() / "Project.yaml"));
+	}
 
 	KeepLeaf.Reset();
 	Graph.Expressions.clear();

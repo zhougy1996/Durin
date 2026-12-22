@@ -206,7 +206,6 @@ namespace Durin
 		size_t GroundTruthAmbientOcclusionRawPassFailures = 0;
 		size_t GroundTruthAmbientOcclusionFilterPassFailures = 0;
 		size_t GroundTruthAmbientOcclusionResolvePassFailures = 0;
-		size_t GroundTruthAmbientOcclusionDebugViews = 0;
 		size_t GroundTruthAmbientOcclusionActiveBytes = 0;
 		size_t GroundTruthAmbientOcclusionRetainedBytes = 0;
 	};

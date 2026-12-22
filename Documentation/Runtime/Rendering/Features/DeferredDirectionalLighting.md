@@ -183,8 +183,9 @@ invalid records and background depth. Sorted translucency follows lighting.
 ## Diagnostics and lifecycle
 
 Per-view counters report production availability. Qualification reads HDR
-SceneColor before display mapping. Buffer Visualization can request GTAO
-intermediates without changing light visibility, shadow setup or grid selection.
+SceneColor before display mapping. Buffer Visualization reads production
+AO through the material path and leaves light visibility, shadow setup
+and grid selection unchanged.
 
 Injected shader, pipeline, and target failures plus GBuffer unavailability,
 missing-environment fallback, missing/disabled-shadow fallback, resize, reload,

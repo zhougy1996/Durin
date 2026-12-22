@@ -32,7 +32,7 @@ namespace Durin
 			Context.Buffer = {};
 			return Production;
 		}
-		Draw.bDisplayReferred = Context.bUnavailable || !Inputs.View.GetBufferVisualizationTargets().front().bApplyAutoExposure;
+		Draw.bDisplayReferred = Context.bUnavailable || !Context.bApplyAutoExposure;
 		if (!Context.bUnavailable) Draw.DisplayRange = DisplayRange(Inputs.View);
 		Bloom = nullptr;
 		return Context.Buffer.Texture;
@@ -54,17 +54,21 @@ namespace Durin
 
 	struct FVisualizeBufferInputs
 	{
-		std::span<const FBufferVisualizationTarget> Targets;
 		FFullscreenGeometryResources& FullscreenGeometry;
 		FSamplerRHIRef Sampler;
 		FRDGTextureRef Output;
 		RendererPrivate::TPreparedFullscreenPass<FVisualizeBufferPS> Draw;
 	};
 
-	void BeginVisualizeBuffer(FVisualizeBufferContext& Context, const FSceneView& View,
-		const FPreparedPostProcess& Draw, FFullscreenGeometryResources& Geometry, FRDGTextureRef Output)
+	void BeginVisualizeBuffer(FRDGBuilder& Graph, FVisualizeBufferContext& Context, const FPostProcessFeatureInputs& Inputs)
 	{
-		if (IsVisualizeGBufferOverviewEnabled(View)) Context.OverviewBuffers.resize(View.GetBufferDisplayCount());
+		const auto& View = Inputs.View;
+		const auto& Draw = Inputs.Draw;
+		const auto& Overview = View.GetBufferVisualizationSettings().OverviewMaterials;
+		const bool bPNG = IsVisualizeGBufferDumpToFileEnabled(View) &&
+			View.Settings.BufferCapture->Request.Output == EBufferCaptureOutput::PNG;
+		if (Overview.empty() && !bPNG) return;
+		Context.OverviewBuffers.resize(Overview.size());
 		auto PS = GetGlobalShaderMap().GetShader<FVisualizeBufferPS>();
 		auto* Fragment = PS.GetRHIShader(false);
 		if (!Fragment) return;
@@ -72,8 +76,8 @@ namespace Durin
 			Draw.VertexShader, PS, Draw.VertexDeclaration,
 			RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
 				Draw.VertexDeclaration, PS.GetPipelineLayout(), {})};
-		Context.Inputs = std::make_shared<FVisualizeBufferInputs>(View.GetBufferVisualizationTargets(),
-			Geometry, Draw.SceneColorSampler, Output, std::move(TileDraw));
+		Context.Inputs = Graph.AllocObject<FVisualizeBufferInputs>(
+			Inputs.FullscreenGeometry, Draw.SceneColorSampler, Inputs.Output, std::move(TileDraw));
 	}
 
 	namespace
@@ -131,8 +135,8 @@ namespace Durin
 
 	// Snapshot each unique output at its last full-resolution use, before tile reduction.
 	static void AddDumpPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FSceneView& View, FVisualizeBufferContext& Context, const FBufferVisualizationTarget& Target,
-		FScreenPassTexture Source)
+		const FSceneView& View, FVisualizeBufferContext& Context, const FBufferVisualizationMaterial& Target,
+		FScreenPassTexture Source, size_t OutputCount)
 	{
 		const auto& Capture = View.Settings.BufferCapture;
 		if (!Capture || Capture->GetState() != EBufferCaptureState::Requested) return;
@@ -161,20 +165,20 @@ namespace Durin
 		AddReadbackTexturePass(Graph, RDG_EVENT_NAME("Scene.BufferReadback"), Source.Texture,
 			{Source.ViewMin.x, Source.ViewMin.y, 0}, {Width, Height, 1},
 			[Capture, Name = Target.Name](FByteBuffer Data) { Capture->Receive(Name, std::move(Data)); });
-		++Context.DumpCount;
+		Context.DumpCount += OutputCount;
 	}
 
 	void FinalizeBufferCapture(const FSceneView& View, uint32 ViewIndex, const FVisualizeBufferContext& Context)
 	{
 		const auto& Capture = View.Settings.BufferCapture;
 		if (!Capture || Capture->GetState() != EBufferCaptureState::Requested) return;
-		const auto Targets = View.GetBufferVisualizationTargets();
-		if (Context.DumpCount != std::ranges::count(Targets, true, &FBufferVisualizationTarget::bCapture))
+		const auto& Outputs = View.GetBufferVisualizationSettings().OutputMaterials;
+		if (Context.DumpCount != Outputs.size())
 			return Capture->Fail("One or more requested buffers are unavailable.");
 		const bool Pixel = Capture->Request.Pixel.has_value();
 		FBufferCaptureResult Result{.Frame = GRenderFrameCounterRenderThread, .ViewIndex = ViewIndex,
 			.Width = Pixel ? 1u : View.ViewRect.Width, .Height = Pixel ? 1u : View.ViewRect.Height};
-		for (auto Slot : View.GetBufferCaptureSlots()) Result.Images.push_back({Targets[Slot].Name});
+		for (FName Name : Outputs) Result.Images.push_back({Name});
 		Capture->Begin(std::move(Result));
 	}
 
@@ -183,7 +187,7 @@ namespace Durin
 	{
 		for (size_t Slot = 0; Slot < Context.OverviewBuffers.size(); ++Slot)
 		{
-			const auto& Tile = Context.OverviewBuffers[Context.Inputs->Targets[Slot].SourceSlot];
+			const auto& Tile = Context.OverviewBuffers[Slot];
 			const auto Rect = GetBufferVisualizationTileRect(OutputRect, Slot);
 			if (Tile.Texture && Rect.Width && Rect.Height)
 				AddTilePass(Graph, Commands, *Context.Inputs, Tile, Context.Inputs->Output, Rect, "Scene.VisualizeBuffer");
@@ -195,24 +199,23 @@ namespace Durin
 		FVisualizeBufferContext& Context)
 	{
 		const auto& View = Inputs.View;
-		const auto Targets = View.GetBufferVisualizationTargets();
+		const auto& [Materials, Overview, Outputs] = View.GetBufferVisualizationSettings();
+		const bool bDump = IsVisualizeGBufferDumpToFileEnabled(View) || IsVisualizeGBufferDumpToPipeEnabled(View);
 		MaterialInputs.OverrideOutput = {};
 		MaterialInputs.bAllowSceneColorInputAsOutput = false;
-		for (size_t Slot = 0; Slot < Targets.size(); ++Slot)
+		for (size_t Index = 0; Index < Materials.size(); ++Index)
 		{
-			const auto& Target = Targets[Slot];
-			if (Target.SourceSlot != Slot || Target.Name.IsNone() ||
-				(Target.Location == EBlendableLocation::BL_SceneColorAfterTonemapping)
+			const auto& Target = Materials[Index];
+			auto& Material = Inputs.Draw.Visualization[Index];
+			if (!Material || (Target.Location == EBlendableLocation::BL_SceneColorAfterTonemapping)
 				!= (MaterialInputs.Context == EPostProcessMaterialInputContext::AfterTonemap)) continue;
-			if (Slot >= View.GetBufferDisplayCount() && !IsVisualizeGBufferDumpToFileEnabled(View) &&
-				!IsVisualizeGBufferDumpToPipeEnabled(View)) continue;
-			auto& Material = Inputs.Draw.Visualization[Slot];
-			const bool bNative = Target.Occlusion != EGroundTruthAmbientOcclusionDebugMode::Disabled;
-			if (bNative && View.Settings.Mode.UsesDeferredSceneColor()) continue;
-			if (!bNative && !Material) continue;
+			const bool bActive = View.Settings.bVisualizeBuffer && Target.Name == View.Settings.CurrentBufferVisualizationMode;
+			const bool bOverview = Context.Inputs && std::ranges::contains(Overview, Target.Name);
+			const size_t OutputCount = bDump ? std::ranges::count(Outputs, Target.Name) : 0;
+			if (!bActive && !bOverview && !OutputCount) continue;
 			FScreenPassTexture Buffer;
-			const bool bUnavailable = bNative || (!View.Settings.Mode.UsesDeferredSceneColor() &&
-				Material->ShaderMap->GetCompilationOutput().Entries.front().Requirements.RequiresDeferredSceneTextures());
+			const bool bUnavailable = !View.Settings.Mode.UsesDeferredSceneColor() &&
+				Material->ShaderMap->GetCompilationOutput().Entries.front().Requirements.RequiresDeferredSceneTextures();
 			if (bUnavailable)
 			{
 				Buffer = MaterialInputs.GetSceneColorOutput();
@@ -228,7 +231,8 @@ namespace Durin
 			}
 			else
 			{
-				MaterialInputs.OutputFormat = GetVisualizationOutputFormat(View, Target);
+				MaterialInputs.OutputFormat = OutputCount && View.Settings.BufferCapture->Request.Output != EBufferCaptureOutput::PNG
+					? EPixelFormat::RGBA32_FLOAT : EPixelFormat::RGBA16_FLOAT;
 				auto Result = AddPostProcessMaterialPass(Graph, Commands, Inputs.FullscreenGeometry,
 					View, MaterialInputs, std::move(Material));
 				if (!Result)
@@ -238,29 +242,24 @@ namespace Durin
 				}
 				Buffer = *Result;
 			}
-			AddVisualizeBufferResult(Graph, Commands, View, Context, Slot, Buffer, bUnavailable);
+			if (OutputCount && !bUnavailable)
+				AddDumpPass(Graph, Commands, View, Context, Target, Buffer, OutputCount);
+			if (bActive)
+			{
+				Context.Buffer = Buffer;
+				Context.bUnavailable = bUnavailable;
+				Context.bApplyAutoExposure = Target.bApplyAutoExposure;
+			}
+			if (bOverview)
+			{
+				const float Exposure = Target.bApplyAutoExposure && !bUnavailable
+					? DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV) : 0.f;
+				auto Half = Downsample(Graph, Commands, *Context.Inputs, Buffer, "Scene.MaterialHalfSize", Exposure,
+					bUnavailable ? FVector2f{0.f, 1.f} : DisplayRange(View));
+				auto Quarter = Downsample(Graph, Commands, *Context.Inputs, Half, "Scene.MaterialQuarterSize");
+				for (size_t Slot = 0; Slot < Overview.size(); ++Slot)
+					if (Overview[Slot] == Target.Name) Context.OverviewBuffers[Slot] = Quarter;
+			}
 		}
-	}
-
-	void AddVisualizeBufferResult(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FSceneView& View, FVisualizeBufferContext& Context, size_t Slot, FScreenPassTexture Buffer, bool bUnavailable)
-	{
-		if (!Buffer.Texture) return;
-		const auto& Target = View.GetBufferVisualizationTargets()[Slot];
-		if (!bUnavailable && Target.bCapture)
-			AddDumpPass(Graph, Commands, View, Context, Target, Buffer);
-		if (Slot >= View.GetBufferDisplayCount()) return;
-		Context.bUnavailable |= bUnavailable;
-		if (!IsVisualizeGBufferOverviewEnabled(View))
-		{
-			Context.Buffer = Buffer;
-			return;
-		}
-		if (!Context.Inputs) return;
-		const float Exposure = Target.bApplyAutoExposure && !bUnavailable
-			? DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV) : 0.f;
-		auto Half = Downsample(Graph, Commands, *Context.Inputs, Buffer, "Scene.MaterialHalfSize", Exposure,
-			bUnavailable ? FVector2f{0.f, 1.f} : DisplayRange(View));
-		Context.OverviewBuffers[Slot] = Downsample(Graph, Commands, *Context.Inputs, Half, "Scene.MaterialQuarterSize");
 	}
 }

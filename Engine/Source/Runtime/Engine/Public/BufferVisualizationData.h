@@ -10,7 +10,7 @@ namespace Durin
 	class DMaterialInterface;
 	class FYamlNodeView;
 
-	// Game-thread catalog. Record addresses remain stable until shutdown.
+	// Game-thread catalog. Record addresses remain stable until successful reload or shutdown.
 	class FBufferVisualizationData
 	{
 	public:
@@ -21,10 +21,21 @@ namespace Durin
 			std::string DisplayName;
 			bool bApplyAutoExposure = false;
 			bool bEnableOnMobile = true;
-			EGroundTruthAmbientOcclusionDebugMode Occlusion = EGroundTruthAmbientOcclusionDebugMode::Disabled;
+			FName InspectionTarget;
+			std::string Units;
+			bool bDecodeNormal = false;
+
+			auto DecodePixel(FVector4f Value) const -> FVector4f
+			{
+				if (bDecodeNormal)
+					for (int I = 0; I < 3; ++I) Value[I] = 2.f * Value[I] - 1.f;
+				return Value;
+			}
 		};
 
 		ENGINE_API bool Initialize();
+		// Rebuild from the effective project configuration. A parse error retains the current catalog.
+		ENGINE_API bool Reload();
 		ENGINE_API bool Initialize(const FYamlNodeView& Config);
 		ENGINE_API void Shutdown();
 		bool IsInitialized() const { return bInitialized; }
@@ -50,6 +61,8 @@ namespace Durin
 		auto GetOverviewMaterials() const -> std::span<const FName> { return Overview; }
 
 	private:
+		friend class FMaterialReferenceReplacementParticipant;
+		static bool IsSupported(DMaterialInterface* Material);
 		bool bInitialized = false;
 		std::vector<FRecord> Records;
 		std::string OverviewNames;

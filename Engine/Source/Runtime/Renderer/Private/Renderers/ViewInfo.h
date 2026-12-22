@@ -11,7 +11,6 @@
 #include "Renderers/DeferredLighting.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/PostProcessRendering.h"
-#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/MeshDrawCommandStats.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
@@ -141,7 +140,6 @@ namespace Durin
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;
 		FDeferredDirectionalLightingPassResources DeferredLightingInputs;
-		FVisualizeBufferContext Visualization;
 	};
 
 } // namespace Durin

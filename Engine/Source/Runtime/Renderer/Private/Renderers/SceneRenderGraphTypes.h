@@ -40,7 +40,7 @@ namespace Durin
 	// Feature choices collected for the current view.
 	struct FPerViewPipelineState final
 	{
-		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusionRequest;
+		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusionRequest;
 		std::optional<FContactShadowRequest> ContactShadowRequest;
 	};
 
@@ -49,7 +49,7 @@ namespace Durin
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		FPreparedPostProcess PostProcess;
 		FInstanceCullingDrawParams GBufferInstanceCulling;
-		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusion;
+		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusion;
 		std::shared_ptr<const FPreparedContactShadow> ContactShadow;
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;

@@ -7,7 +7,6 @@
 #include "RDG/RDG.h"
 
 #include "Renderers/AmbientOcclusionRendering.h"
-#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
@@ -168,9 +167,7 @@ namespace Durin
 			SetViewScope(Index);
 			auto& View = Views[Index];
 			if (View.SceneResult != ERenderViewResult::Success) continue;
-			AddOutputPasses(Graph, Commands, View);
-			if (!View.GetBufferCaptureSlots().empty())
-				FinalizeBufferCapture(View, static_cast<uint32>(Index), View.Visualization);
+			AddOutputPasses(Graph, Commands, View, static_cast<uint32>(Index));
 			for (const auto& Extension : Extensions) Extension->PostRenderView_RenderThread(Graph, View, OutputTexture);
 		}
 		Graph.SetDrawCounter(nullptr);
@@ -271,10 +268,6 @@ namespace Durin
 			}
 		}
 		SetupSharedBasePassParameters(Graph, Commands, View, SharedResources, bDeferredSceneColor);
-		if (IsVisualizeGBufferOverviewEnabled(View) || (IsVisualizeGBufferDumpToFileEnabled(View) &&
-			View.Settings.BufferCapture->Request.Output == EBufferCaptureOutput::PNG))
-			BeginVisualizeBuffer(View.Visualization, View, Resolved.Scene.PostProcess,
-				SharedResources.FullscreenGeometry, GetOutputTexture());
 		// A failed view must not leave partial scene color passes in the family graph.
 		if (bDeferredSceneColor)
 		{
@@ -284,8 +277,6 @@ namespace Durin
 				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
 				return;
 			}
-			if (View.PipelineState.AmbientOcclusionRequest && View.PipelineState.AmbientOcclusionRequest->bDiagnostic)
-				AddGTAOVisualizationPasses(Graph, Commands, View, AmbientOcclusionOutput, SharedResources.FullscreenGeometry, SceneTextures.Extent);
 			View.Observation.SceneColorTiming.SetupDeferred();
 		}
 		const FSceneGeometryRecordInputs GeometryInputs{View, PreparedView.Receiver};
@@ -322,7 +313,7 @@ namespace Durin
 			.bDeferredSceneColor = bDeferredSceneColor});
 	}
 
-	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
+	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex) -> void
 	{
 		auto SceneColor = View.SceneColorOutput;
 		for (const auto& Extension : Family.GetViewExtensions())
@@ -343,7 +334,7 @@ namespace Durin
 			.FullscreenGeometry = SharedResources.FullscreenGeometry,
 			.Output = GetOutputTexture(),
 			.Extensions = Family.GetViewExtensions(),
-			.Visualization = View.Visualization, .Draw = std::move(View.Resolved.Scene.PostProcess)});
+			.ViewIndex = ViewIndex, .Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = View.Logical.EditorAssistance, .Output = GetOutputTexture(),
 			.Renderer = SharedResources.EditorAssistanceRenderer,

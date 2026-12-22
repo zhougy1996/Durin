@@ -12,7 +12,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderer.h"
-#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
@@ -252,9 +251,8 @@ namespace Durin
 		{
 			for (const auto& Node : View.GetPostProcessMaterials())
 				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread();
-			for (size_t Slot = 0; Slot < View.GetBufferVisualizationTargets().size(); ++Slot)
-				if (const auto* Material = GetActiveBufferVisualizationMaterial(View, Slot))
-					Material->EvaluateUniformExpressions_RenderThread();
+			for (const auto& Entry : View.GetBufferVisualizationSettings().Materials)
+				if (Entry.Material) Entry.Material->EvaluateUniformExpressions_RenderThread();
 		}
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		// World ticks already service their scene at frame start. Direct draws service

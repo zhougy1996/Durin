@@ -234,16 +234,6 @@ namespace Durin
 		FSceneViewVolumetricCloudSettings VolumetricCloud;
 	};
 
-	enum class EGroundTruthAmbientOcclusionDebugMode : uint8
-	{
-		Disabled,
-		Raw,
-		Confidence,
-		Filtered,
-		FinalFactor,
-		Count,
-	};
-
 	struct FSceneViewRenderOptions
 	{
 		// Explicit per-view opt-in for production async-compute scheduling.
@@ -347,15 +337,20 @@ namespace Durin
 		std::optional<FMatrix> ViewProjectionMatrixOverride;
 	};
 
-	struct FBufferVisualizationTarget
+	struct FBufferVisualizationMaterial
 	{
 		FName Name;
 		const FMaterialRenderProxy* Material = nullptr;
 		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
 		bool bApplyAutoExposure = false;
-		EGroundTruthAmbientOcclusionDebugMode Occlusion = EGroundTruthAmbientOcclusionDebugMode::Disabled;
-		uint8 SourceSlot = 0;
-		bool bCapture = false;
+	};
+
+	// One evaluation per canonical name. Layout and output consumers keep their own order.
+	struct FBufferVisualizationSettings
+	{
+		std::vector<FBufferVisualizationMaterial> Materials;
+		std::vector<FName> OverviewMaterials;
+		std::vector<FName> OutputMaterials;
 	};
 
 	struct FSceneView : FSceneViewParameters
@@ -370,9 +365,7 @@ namespace Durin
 		// Resolve after the last GT edit, immediately before queuing this view.
 		ENGINE_API void ResolvePostProcessMaterials_GameThread();
 		ENGINE_API void ConfigureBufferVisualizationSettings();
-		auto GetBufferCaptureSlots() const -> std::span<const uint8> { return BufferCaptureSlots; }
-		auto GetBufferDisplayCount() const { return BufferDisplayCount; }
-		auto GetBufferVisualizationTargets() const -> std::span<const FBufferVisualizationTarget> { return BufferVisualizationTargets; }
+		auto GetBufferVisualizationSettings() const -> const FBufferVisualizationSettings& { return BufferVisualization; }
 		auto GetPostProcessMaterials() const -> std::span<const FPostProcessMaterialPass> { return PostProcessMaterials; }
 
 		// Borrow through enqueue or synchronous rendering only. Never replay a copy after owner destruction.
@@ -408,9 +401,7 @@ namespace Durin
 		friend class DMaterialInterface;
 		void ApplyPostProcessing(const FSceneViewInitOptions& Options);
 		bool bApplyingPostProcessing = false;
-		std::vector<FBufferVisualizationTarget> BufferVisualizationTargets;
-		std::vector<uint8> BufferCaptureSlots;
-		size_t BufferDisplayCount = 0;
+		FBufferVisualizationSettings BufferVisualization;
 		std::vector<FPostProcessMaterialPass> PostProcessMaterials;
 	};
 } // namespace Durin

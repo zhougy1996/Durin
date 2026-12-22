@@ -206,19 +206,48 @@ leaves a visible studio input, with existing editor diagnostics.
 
 ## Independent inspection materials
 
-The Engine ships fourteen PostProcess graphs in `Engine/Content/BufferVisualization/`.
-Resolve each package by its leaf object name. Load and retain the requested
-assets explicitly and include them as cook roots when the consuming feature
-is enabled. Ordinary views do not preload or schedule them.
+The Engine ships fifteen PostProcess graphs in `Engine/Content/BufferVisualization/`.
+Resolve each package by its leaf object name. Ordinary views do not schedule
+these materials. On the game thread, initialize `GetBufferVisualizationData()`
+before enumeration or selection. It reads the effective project configuration
+with defaults in [Project.yaml](../../../../Engine/Configs/Project.yaml).
+Project and plugin layers can add entries or override individual fields.
 
-On the game thread, initialize `GetBufferVisualizationData()` before
-enumeration or selection. The catalog reads
-[BufferVisualization.yaml](../../../../Engine/Configs/BufferVisualization.yaml).
+Authored runtimes enable debug views by default. Cooked runtimes disable
+them by default. Set `r.ForceDebugViewModes` to 1 to enable or 2 to disable.
+The following project settings also opt into [directory packaging](../../Assets/Build/Cooking.md)
+for cooked inspection. Use them only for builds that should ship these
+assets. Registration and display gates have no effect on Cook roots.
+
+```yaml
+r.ForceDebugViewModes: 1
+AssetManager:
+  DirectoriesToAlwaysCook: [/Engine/BufferVisualization, /Game/Debug]
+Engine.BufferVisualizationMaterials:
+  SurfaceMix: {Material: /Game/Debug/M_Mix.M_Mix, Name: Surface Mix}
+r.BufferVisualizationOverviewTargets: "SurfaceMix,,M_Mix"
+```
+
+Use point sampling for decoded Roughness and Specular scene textures.
+Select Before Bloom or After Tonemapping on the material. The project
+slot list replaces the Engine list when supplied.
+
 Each ordered `Engine.BufferVisualizationMaterials` entry supplies a material
 object path and a display name. `Display` accepts a Boolean or the name of
-a Boolean setting in the same document. Missing gates default to enabled.
+a Boolean setting in the effective configuration. Missing gates default to enabled.
 The first valid key or object alias wins. Both names identify one record.
-Engine keeps strong references through catalog shutdown at engine teardown.
+The catalog owns strong references. Package replacement updates those
+references on commit, leaving submitted views to finish with their captured
+proxies. After a configuration edit, call `GetBufferVisualizationData().Reload()`
+on the game thread. All layers publish together. An invalid document keeps
+the previous catalog, while a missing material only skips its own entry.
+Reacquire record pointers after reload. Shutdown releases the catalog.
+
+Optional `InspectionTarget` selects another registered output for pixel
+inspection, such as unclamped world depth. The sampled record supplies
+`Units` for RGB readouts and `DecodeNormal` for mapping encoded XYZ to
+signed components. With no metadata the inspector displays raw RGBA.
+These hints have no effect on file or pipe output.
 
 Use `SetVisualizationTarget(Settings, Target)` for the
 `r.BufferVisualizationTarget` input. Unknown names preserve the previous
@@ -251,8 +280,9 @@ display mapping. `EnableOnMobile` is catalog metadata.
 
 A view may attach a one-shot `std::shared_ptr<FBufferVisualizationCapture>` to
 `Settings.BufferCapture` before submission. Supply ordered catalog names in
-`FBufferCaptureRequest::Targets`. The engine resolves aliases, reuses display
-slots and appends capture-only materials without selecting them for display.
+`FBufferCaptureRequest::Targets`. The submitted view holds distinct canonical materials, ordered Overview
+names with gaps, and ordered output names. Output-only requests leave the
+active selection and Overview layout unchanged.
 Each request belongs to one view. Supply a new request to capture another
 frame. A pixel coordinate is relative to the fitted view and selects one
 source texel before downsampling. Omit it for a full image.
@@ -278,11 +308,6 @@ copies only the requested texel. PNG uses a separate display conversion.
 Repeated names share GPU work and encoding. File outputs can complete in
 any order. Results retain request order. The task scheduler handles encoding
 when available. Ordinary display queues no readback.
-
-The catalog also registers native records without a material. Their typed
-request travels with each frozen slot. The [GTAO producer](../Features/GroundTruthAmbientOcclusion.md)
-publishes requested intermediates into the same per-view context as material
-results. These data targets require Lit and Solid and keep the scene route unchanged.
 
 | Package | Linear RGB before display conversion |
 | --- | --- |

@@ -914,10 +914,9 @@ namespace Durin
 		FlushRenderingCommands();
 		for (bool bHalf : {true, false})
 		{
-			const std::optional Request{FAmbientOcclusionPassSettings{
-				.Quality = bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution : EGroundTruthAmbientOcclusionQuality::FullResolution,
-				.bDiagnostic = bHalf, .bKeepRaw = bHalf}};
-			std::optional<FAmbientOcclusionPassSettings> Prepared;
+			const std::optional Request{bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution
+				: EGroundTruthAmbientOcclusionQuality::FullResolution};
+			std::optional<EGroundTruthAmbientOcclusionQuality> Prepared;
 			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				Prepared = PrepareAmbientOcclusion_RenderThread(Commands, FullscreenGeometry, Request);
 				return Prepared.has_value();
@@ -967,13 +966,12 @@ namespace Durin
 					}
 				}
 				EXPECT_EQ(Stats.GroundTruthAmbientOcclusionEnabledViews, 1u);
-				EXPECT_EQ(Stats.GroundTruthAmbientOcclusionDebugViews, bHalf ? 1u : 0u);
 				FRDGBuilder MissingInputs;
 				FSceneRenderTelemetry FailedTelemetry;
 				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
 					{.View = View, .GBuffer = {}, .Allocator = Allocator,
 					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = FailedTelemetry, .Extent = {65, 33}, .Prepared = Prepared});
-				EXPECT_FALSE(Failed.Filtered || Failed.RawDiagnostic || Failed.Resolved || Failed.Selector);
+				EXPECT_FALSE(Failed.Filtered || Failed.Resolved || Failed.Selector);
 				MissingInputs.Execute(Commands, &Allocator);
 				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
 				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionUnavailableViews, 1u);

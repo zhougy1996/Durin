@@ -546,9 +546,7 @@ TEST_F(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequ
 
 	const auto Production = AnalyzeAmbientOcclusionRequest(View, true);
 	ASSERT_TRUE(Production);
-	EXPECT_EQ(Production->Quality, EGroundTruthAmbientOcclusionQuality::HalfResolution);
-	EXPECT_FALSE(Production->bDiagnostic);
-	EXPECT_FALSE(Production->bKeepRaw);
+	EXPECT_EQ(*Production, EGroundTruthAmbientOcclusionQuality::HalfResolution);
 
 	View.Settings.AmbientOcclusion.bEnabled = false;
 	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, true));

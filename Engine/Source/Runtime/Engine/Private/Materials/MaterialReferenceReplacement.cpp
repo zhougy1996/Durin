@@ -1,4 +1,5 @@
 #include "Materials/Material.h"
+#include "BufferVisualizationData.h"
 #include "Texture/Texture.h"
 #include "MaterialDependencyIndex.h"
 #include "DObject/DObjectArray.h"
@@ -17,6 +18,13 @@ namespace Durin
 			std::vector<FMaterialParameterDefinition> After;
 		};
 		std::vector<FSchemaWrite> Writes;
+		struct FVisualizationWrite
+		{
+			size_t Index;
+			DMaterialInterface* Before;
+			TStrongObjectPtr<DMaterialInterface> After;
+		};
+		std::vector<FVisualizationWrite> VisualizationWrites;
 		struct FCollectionWrite
 		{
 			TStrongObjectPtr<DMaterialParameterCollectionSubsystem> Owner;
@@ -33,10 +41,23 @@ namespace Durin
 		auto Prepare(const FObjectReplacementMap& Map) -> std::expected<void, FObjectReplacementError> override
 		{
 			Writes.clear();
+			VisualizationWrites.clear();
 			CollectionWrites.clear();
 			bCommitted = false;
 			DependencyRevision = Private::GetMaterialDependencyIndex().Revision;
 			PreparedDependencies = Private::PrepareMaterialDependencyReplacement(Map);
+			const auto& Records = GetBufferVisualizationData().Records;
+			for (size_t I = 0; I < Records.size(); ++I)
+			{
+				auto* Before = Records[I].Material.Get();
+				if (const auto* Entry = Map.Find(Before))
+				{
+					auto* After = Cast<DMaterialInterface>(Entry->Replacement);
+					if (!FBufferVisualizationData::IsSupported(After))
+						return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
+					VisualizationWrites.push_back({I, Before, After});
+				}
+			}
 			for (const auto& Entry : Map.GetEntries())
 				if (const auto* Before = Cast<DMaterialParameterCollection>(Entry.Previous))
 				{
@@ -85,6 +106,9 @@ namespace Durin
 		}
 		auto Validate() const -> bool override
 		{
+			const auto& Records = GetBufferVisualizationData().Records;
+			for (const auto& Write : VisualizationWrites)
+				if (Write.Index >= Records.size() || Records[Write.Index].Material.Get() != Write.Before) return false;
 			return Private::GetMaterialDependencyIndex().Revision == DependencyRevision && std::ranges::all_of(Writes, [](const auto& Write) {
 				return Write.Owner.Get() && Write.Owner->ParameterSchema == Write.Before;
 			}) && std::ranges::all_of(CollectionWrites, [](const auto& Write) {
@@ -98,15 +122,20 @@ namespace Durin
 			return std::ranges::any_of(Writes, [&](const auto& Write) { return Write.Owner.Get() == &Owner; })
 				|| std::ranges::any_of(CollectionWrites, [&](const auto& Write) { return Write.Owner.Get() == &Owner; });
 		}
-		auto GetStrongReferenceCount(const DObject&) const -> uint32 override { return 0; }
+		auto GetStrongReferenceCount(const DObject& Object) const -> uint32 override
+		{
+			return static_cast<uint32>(std::ranges::count(VisualizationWrites, &Object, &FVisualizationWrite::Before));
+		}
 		auto Commit() noexcept -> void override
 		{
+			for (auto& Write : VisualizationWrites)
+				GetBufferVisualizationData().Records[Write.Index].Material = std::move(Write.After);
 			for (auto& Write : Writes) Write.Owner->ParameterSchema.swap(Write.After);
 			for (auto& Write : CollectionWrites) Write.Owner->States.find(Write.Id)->second = std::move(Write.After);
 			std::swap(Private::GetMaterialDependencyIndex(), *PreparedDependencies);
 			bCommitted = true;
 		}
-		auto Abort() noexcept -> void override { Writes.clear(); CollectionWrites.clear(); PreparedDependencies.reset(); }
+		auto Abort() noexcept -> void override { Writes.clear(); VisualizationWrites.clear(); CollectionWrites.clear(); PreparedDependencies.reset(); }
 		auto CanRetire() const -> bool override { return bCommitted; }
 	};
 

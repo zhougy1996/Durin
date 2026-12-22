@@ -334,6 +334,18 @@ namespace Durin
 					Selected->Id.ToString(), Priority));
 			(Selected->Rules.CookRule == EPrimaryAssetCookRule::AlwaysCook ? Always : Never).push_back(Path);
 		}
+		// Directory roots also cover ordinary packages without a primary asset ID.
+		for (const auto& Directory : State->Settings.DirectoriesToAlwaysCook)
+		{
+			const auto Prefix = Directory + "/";
+			for (const auto& [Path, Package] : Snapshot.Catalog.Assets)
+			{
+				if (!Path.GetView().starts_with(Prefix)) continue;
+				Always.push_back(Path);
+				if (State->CookRuleSources)
+					State->CookRuleSources->try_emplace(Path, "AssetManager.DirectoriesToAlwaysCook " + Directory);
+			}
+		}
 		PackagesToCook.insert(PackagesToCook.end(), Always.begin(), Always.end());
 		PackagesToNeverCook.insert(PackagesToNeverCook.end(), Never.begin(), Never.end());
 		return {};

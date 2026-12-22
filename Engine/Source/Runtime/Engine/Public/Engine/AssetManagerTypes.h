@@ -48,6 +48,7 @@ namespace Durin
 		FName AssetManagerClass;
 		FPrimaryAssetRules DefaultRules;
 		std::vector<FPrimaryAssetTypeInfo> PrimaryAssetTypesToScan;
+		std::vector<std::string> DirectoriesToAlwaysCook;
 		std::unordered_map<FPrimaryAssetType, FPrimaryAssetType> PrimaryAssetTypeRedirects;
 		std::unordered_map<FPrimaryAssetId, FPrimaryAssetId> PrimaryAssetIdRedirects;
 		std::unordered_map<FPrimaryAssetId, FPrimaryAssetRulesOverride> PrimaryAssetRules;

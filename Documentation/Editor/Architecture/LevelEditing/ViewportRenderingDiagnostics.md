@@ -32,7 +32,8 @@ yellow outline are viewport overlays.
 
 **Ctrl+click** a pixel in a single view or Overview to inspect its full-resolution
 source. The readout shows the target, zero-based coordinates within the fitted
-view, values, units, display range and frame. Tile borders, label strips and
+view, values, display range and frame. Custom channels show raw RGBA
+unless the sampled material specifies units. Tile borders, label strips and
 empty slots do not select pixels. SceneDepth uses SceneDepthWorldUnits for
 the readout so the preview clamp does not hide distant surfaces. Normal
 readouts convert encoded RGB to signed world-space XYZ.
@@ -47,12 +48,9 @@ directory in `BufferVisualization`. The viewport reports completion or an
 error. Use **Cancel capture** or Escape to stop a pending request. A resize,
 selection change or closed viewport also cancels it. Completed files remain.
 
-Use Lit and Solid to inspect GTAO.
-**Ambient Occlusion** shows the resolved screen-space visibility used by
-the scene. **Material AO** shows the authored material value. **GTAO Final
-Factor** multiplies the two on receivers. Requesting a GTAO diagnostic
-evaluates the feature even when scene AO is off. The scene keeps its
-original AO setting.
+Use Lit and Solid to inspect occlusion. **Ambient Occlusion** shows the
+scene's resolved visibility, or white when GTAO is disabled. **Material AO**
+shows the authored material value. Neither option enables GTAO.
 
 `FLevelEditorViewportClient` owns the selection in its view settings. The
 menu enumerates the [Engine catalog](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)

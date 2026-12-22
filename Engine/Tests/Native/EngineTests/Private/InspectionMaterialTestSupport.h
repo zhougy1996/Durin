@@ -1,6 +1,9 @@
 #pragma once
 
 #include "InspectionMaterials.h"
+#include "BufferVisualizationData.h"
+#include "BufferVisualizationCapture.h"
+#include "QualificationViewPreparation.h"
 #include "Asset/Load.h"
 #include "DObject/StrongObjectPtr.h"
 #include "GBufferContract.h"
@@ -130,7 +133,7 @@ namespace Durin::Tests::Inspection
 
 	// Keep every output alive simultaneously, as a later overview compositor would.
 	inline void AddInspectionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FFixture& Fixture, const FPreDisplayInputs& Display, FPostProcessMaterialInputs Inputs, FOutputs* Readbacks)
+		FFixture& Fixture, const FPreDisplayInputs& Display, FPostProcessMaterialInputs Inputs, FOutputs* Readbacks, FMaterialRenderProxy* Custom)
 	{
 		auto& Geometry = Fixture.Geometry;
 		const auto& View = Display.View;
@@ -144,7 +147,7 @@ namespace Durin::Tests::Inspection
 		for (size_t I = 0; I < Sources.size(); ++I)
 		{
 			SCOPED_TRACE(InspectionMaterials[I]);
-			auto Draw = PostProcess::PrepareMaterial(Commands, Geometry, Fixture.Resources, View, Fixture.Scene.Get(), Fixture.Proxies[I]);
+			auto Draw = PostProcess::PrepareMaterial(Commands, Geometry, Fixture.Resources, View, Fixture.Scene.Get(), I == 0 && Custom ? Custom : Fixture.Proxies[I]);
 			ASSERT_TRUE(Draw);
 			auto Result = AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Inputs, std::move(Draw));
 			ASSERT_TRUE(Result) << Result.error();
@@ -179,7 +182,7 @@ namespace Durin::Tests::Inspection
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	}
 
-	inline void AttachInspection(FSceneViewFamily& Family, FRHICommandListImmediate& Commands, FFixture& Fixture, FInputs* Readbacks)
+	inline void AttachInspection(FSceneViewFamily& Family, FRHICommandListImmediate& Commands, FFixture& Fixture, FInputs* Readbacks, FMaterialRenderProxy* Custom = nullptr)
 	{
 		auto Capture = std::make_shared<FPassCapture>();
 		auto Inputs = std::make_shared<FPostProcessMaterialInputs>();
@@ -193,8 +196,8 @@ namespace Durin::Tests::Inspection
 			if (Readbacks) AddGBufferReadbackPass(Graph, Output,
 				{&Readbacks->Packed[0], &Readbacks->Packed[1], &Readbacks->Packed[2], nullptr});
 		};
-		Capture->PreDisplay = [&, Inputs, Readbacks](FRDGBuilder& Graph, const FPreDisplayInputs& Display) {
-			AddInspectionPasses(Graph, Commands, Fixture, Display, *Inputs, Readbacks ? &Readbacks->Outputs : nullptr);
+		Capture->PreDisplay = [&, Inputs, Readbacks, Custom](FRDGBuilder& Graph, const FPreDisplayInputs& Display) {
+			AddInspectionPasses(Graph, Commands, Fixture, Display, *Inputs, Readbacks ? &Readbacks->Outputs : nullptr, Custom);
 			return Readbacks ? AddPreDisplayReadbackPass(Graph, Display, &Readbacks->HDR) : FRDGPassHandle{};
 		};
 		Family.AddViewExtension(Capture);
@@ -226,5 +229,137 @@ namespace Durin::Tests::Inspection
 		ASSERT_FALSE(Baseline.empty());
 		EXPECT_EQ(Final, Baseline);
 		CheckSamples(Data);
+	}
+
+	inline auto Wait(const std::shared_ptr<FBufferVisualizationCapture>& Capture)
+	{
+		for (int I = 0; I < 1000; ++I)
+		{
+			const auto State = Capture->GetState();
+			if (State == EBufferCaptureState::Processing)
+			{
+				EnqueueRenderCommand("PollInspection", [](FRHICommandListImmediate& Commands) { Commands.PollReadbacks(); });
+				FRenderCommandFence Fence;
+				Fence.BeginFence(ERenderCommandFenceMode::RHIThread);
+				Fence.Wait();
+			}
+			else return State;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return Capture->GetState();
+	}
+
+	inline void VerifyProject(FRendererModule& Renderer, FFixture& Fixture)
+	{
+		auto& Data = GetBufferVisualizationData();
+		ASSERT_TRUE(Data.Initialize());
+		ASSERT_TRUE(Data.GetMaterial("SurfaceMix"));
+		EXPECT_EQ(Data.GetMaterial("SurfaceMix"), Data.GetMaterial("M_Mix"));
+		EXPECT_FALSE(Data.GetRecord("Hidden"));
+		EXPECT_FALSE(Data.GetRecord("Missing"));
+		const FName Slots[] = {"SurfaceMix", {}, "AfterMix", {}, "SurfaceMix"};
+		ASSERT_TRUE(std::ranges::equal(Data.GetOverviewMaterials(), Slots));
+		const auto Level = Fixture.Scene->GetFeatureLevel();
+		const auto Quality = EMaterialQualityLevel::High;
+		for (auto Name : {"SurfaceMix", "AfterMix"})
+		{
+			auto* Material = Data.GetMaterial(Name);
+			ASSERT_TRUE(Material);
+			Material->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
+			const auto Map = Material->GetGameThreadShaderMap(Level, Quality);
+			ASSERT_TRUE(Map);
+#if !DURIN_WITH_EDITOR
+			EXPECT_FALSE(Map->HasAuthoredTranslation());
+#endif
+		}
+
+		FInputs Reference;
+		const auto Render = [&](const char* Name, FByteBuffer& Out, std::shared_ptr<FBufferVisualizationCapture> Pipe = {}) {
+			auto View = MakeView(64, 64);
+			View.FeatureLevel = Level;
+			if (Name)
+			{
+				ASSERT_TRUE(Data.SetVisualizationTarget(View.Settings, Name));
+				View.Settings.PostProcess.ExposureEV = 3.f;
+				View.Settings.PostProcess.bEnableBloom = View.Settings.PostProcess.bEnableFXAA = true;
+			}
+			FSceneViewFamily Family(&*Fixture.Scene, View, {});
+			auto& Submitted = Family.GetViews().front();
+			Submitted.MaterialQualityOverride = Quality;
+			Submitted.Settings.BufferCapture = Pipe;
+			Submitted.ResolvePostProcessMaterials_GameThread();
+			const auto& Visualization = Submitted.GetBufferVisualizationSettings();
+			if (Pipe) { ASSERT_EQ(Visualization.OutputMaterials.size(), 2u); }
+			for (const auto& Entry : Visualization.Materials)
+				ASSERT_EQ(Entry.Material, Data.GetMaterial(Entry.Name)->GetRenderProxy(Level, Quality));
+			auto* Proxy = Data.GetMaterial("SurfaceMix")->GetRenderProxy(Level, Quality);
+			EnqueueRenderCommand("ProjectVisualization", [&](FRHICommandListImmediate& Commands) {
+				auto Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc(64, 64));
+				ASSERT_TRUE(Target);
+				Submitted.Settings.BufferCapture.reset();
+				ASSERT_TRUE(PrepareQualificationView(Renderer, Commands, Family, Target));
+				Submitted.Settings.BufferCapture = Pipe;
+				Water::FGeometryQualificationFrame Frame(Commands);
+				if (!Name)
+				{
+					ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+					AttachInspection(Family, Commands, Fixture, &Reference, Proxy);
+				}
+				auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+				ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+				Water::ReadWaterPixels(Commands, Target, Out);
+			});
+			FlushRenderingCommands();
+			ASSERT_EQ(Out.size(), 64u * 64 * 4);
+		};
+		FByteBuffer Plain, Single, After, Grid;
+		ASSERT_NO_FATAL_FAILURE(Render("M_Mix", Single));
+		ASSERT_NO_FATAL_FAILURE(Render(nullptr, Plain));
+		ASSERT_NO_FATAL_FAILURE(Render("AfterMix", After));
+		auto Pipe = std::make_shared<FBufferVisualizationCapture>(FBufferCaptureRequest{.Targets = {"SurfaceMix", "M_After"}});
+		ASSERT_NO_FATAL_FAILURE(Render("Overview", Grid, Pipe));
+		ASSERT_EQ(Wait(Pipe), EBufferCaptureState::Complete) << Pipe->GetResult().Error;
+		const auto& Images = Pipe->GetResult().Images;
+		ASSERT_EQ(Images.size(), 2u);
+		for (const auto& Image : Images) ASSERT_EQ(Image.Pixels.size(), 64u * 64 * 16);
+		ASSERT_EQ(Reference.Outputs[0].size(), 64u * 64 * 8);
+		const auto Linear = [&](int I) {
+			uint16 Value;
+			std::memcpy(&Value, Reference.Outputs[0].data() + I * 2, 2);
+			return glm::unpackHalf2x16(Value).x;
+		};
+		const auto SRGB = [](float V) {
+			return 255 * (V <= .0031308f ? V * 12.92f : 1.055f * std::pow(V, 1.f / 2.4f) - .055f);
+		};
+		bool ExtraPrecision = false;
+		for (int I = 0; I < 64 * 64 * 4; ++I)
+		{
+			if (I % 4 == 3) continue;
+			const float V = Linear(I);
+			ASSERT_NEAR(std::to_integer<int>(Single[I]), SRGB(V), 2) << I;
+			ASSERT_NEAR(std::to_integer<int>(After[I]), SRGB(V), 2) << I;
+			for (const auto& Image : Images)
+			{
+				float Raw;
+				std::memcpy(&Raw, Image.Pixels.data() + I * 4, 4);
+				ASSERT_NEAR(Raw, V, .001f);
+				ExtraPrecision |= std::abs(Raw - V) > 1e-6f;
+			}
+		}
+		EXPECT_TRUE(ExtraPrecision);
+		for (int Y = 1; Y < 15; ++Y)
+			for (int X = 1; X < 15; ++X)
+				for (int C = 0; C < 3; ++C)
+				{
+					float Sum = 0;
+					for (int J = 0; J < 4; ++J)
+						for (int I = 0; I < 4; ++I)
+							Sum += Linear(((4 * Y + J) * 64 + 4 * X + I) * 4 + C);
+					for (int Slot : {0, 2, 4})
+					{
+						const int Offset = ((Slot / 4 * 16 + Y) * 64 + Slot % 4 * 16 + X) * 4 + C;
+						ASSERT_NEAR(std::to_integer<int>(Grid[Offset]), SRGB(Sum / 16), 2) << Slot;
+					}
+				}
 	}
 }

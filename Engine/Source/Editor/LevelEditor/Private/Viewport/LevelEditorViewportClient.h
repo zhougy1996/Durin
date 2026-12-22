@@ -98,7 +98,6 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FBufferVisualizationCapture> PendingCapture;
 		FIntPoint CaptureExtent{};
 		std::string CaptureStatus;
-		FName InspectedBuffer;
 		class FOverlayExtension;
 		std::shared_ptr<FOverlayExtension> OverlayExtension;
 		auto AppendEditorOverlays(FSceneView& View) const -> void;

@@ -99,6 +99,17 @@ namespace Durin
 		FPrimaryAssetRulesOverride DefaultRules;
 		if (!ReadRules(Section.GetView("DefaultRules"), DefaultRules)) return Invalid();
 		DefaultRules.Apply(Settings.DefaultRules);
+		const auto ReadDirectories = [](FYamlNodeView Node, std::vector<std::string>& Directories) {
+			if (!Strings(Node, Directories)) return false;
+			for (auto& Directory : Directories)
+			{
+				while (Directory.size() > 1 && Directory.back() == '/') Directory.pop_back();
+				FPackagePath Validation;
+				if (!FPackagePath::TryCreate(Directory + "/_Scan", Validation)) return false;
+			}
+			return true;
+		};
+		if (!ReadDirectories(Section.GetView("DirectoriesToAlwaysCook"), Settings.DirectoriesToAlwaysCook)) return Invalid();
 		if (const auto Types = Section.GetView("Types"); Types.IsValid())
 		{
 			if (!Types.IsSequence()) return Invalid();
@@ -114,13 +125,7 @@ namespace Durin
 				if (auto Field = Node.GetView("BlueprintClasses"); Field.IsValid() && (!Field.GetValue(Type.bHasBlueprintClasses) || Type.bHasBlueprintClasses)) return Invalid();
 				if (auto Field = Node.GetView("EditorOnly"); Field.IsValid() && !Field.GetValue(Type.bIsEditorOnly)) return Invalid();
 				std::vector<std::string> Assets;
-				if (!Strings(Node.GetView("Directories"), Type.Directories) || !Strings(Node.GetView("Assets"), Assets)) return Invalid();
-				for (auto& Directory : Type.Directories)
-				{
-					while (Directory.size() > 1 && Directory.back() == '/') Directory.pop_back();
-					FPackagePath Validation;
-					if (!FPackagePath::TryCreate(Directory + "/_Scan", Validation)) return Invalid();
-				}
+				if (!ReadDirectories(Node.GetView("Directories"), Type.Directories) || !Strings(Node.GetView("Assets"), Assets)) return Invalid();
 				for (const auto& Text : Assets)
 				{
 					FTopLevelAssetPath Path;

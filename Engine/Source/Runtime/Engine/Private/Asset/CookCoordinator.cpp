@@ -533,7 +533,7 @@ namespace Durin
 		};
 		uint64 ReusedHeaderBytes = 0;
 		std::vector<FCookAuxiliaryOutput> AuxiliaryOutputs;
-        uint64 RetainedOutputBytes = PluginSnapshot.size();
+		uint64 RetainedOutputBytes = 0;
         if (!PluginSnapshot.empty())
         {
             const auto Bytes=std::as_bytes(std::span(PluginSnapshot.data(),PluginSnapshot.size()));
@@ -541,7 +541,6 @@ namespace Durin
             std::string RuntimeSnapshot;
             if (!MakeRuntimeCookSnapshot(PluginSnapshot,RuntimeSnapshot,OutResult.ShaderDiagnostic)) return PolicyFailure(OutResult.ShaderDiagnostic);
             const auto RuntimeBytes=std::as_bytes(std::span(RuntimeSnapshot.data(),RuntimeSnapshot.size()));
-            RetainedOutputBytes+=RuntimeBytes.size();
             AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,"RuntimeCook.json",FByteBuffer(RuntimeBytes.begin(),RuntimeBytes.end()),FXxHash128::HashBuffer(RuntimeBytes)});
         }
 		FAssetCompilingManager::Get().FinishAllCompilation();
@@ -577,6 +576,9 @@ namespace Durin
 				OutResult.PeakRetainedBytes = std::max(OutResult.PeakRetainedBytes, RetainedOutputBytes + Inputs.GetRetainedBytes());
 				return true;
 			};
+			for (const auto& Output : AuxiliaryOutputs)
+				if (!RetainOutput(Output.Bytes.size(), 0))
+					return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 			uint64 MaterialCodeBytes = 0;
 			auto RetainMaterialCode = [&](FXxHash128 Hash, FSharedByteBuffer Code) -> bool {
 				if (MaterialCode.contains(Hash)) return true;

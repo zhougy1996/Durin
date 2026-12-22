@@ -48,7 +48,7 @@ namespace Durin
 			const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 			const FSortedLightSetSceneInfo& SortedLightSet) -> void;
-		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
+		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
 		RENDERER_API auto LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool;
