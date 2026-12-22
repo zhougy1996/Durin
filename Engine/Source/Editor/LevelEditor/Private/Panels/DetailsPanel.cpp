@@ -70,10 +70,12 @@ namespace Durin::LevelEditor
 		}
 	} // namespace
 
-	FDetailsPanel::FDetailsPanel(ILevelEditor& InEditor, FLevelEditorWorkspaceSettings& InWorkspaceSettings, FDetailsAssetActions InAssetActions)
+	FDetailsPanel::FDetailsPanel(ILevelEditor& InEditor, FLevelEditorWorkspaceSettings& InWorkspaceSettings, FDetailsAssetActions InAssetActions,
+		std::function<bool()> InPrepareDelete)
 		: Editor(InEditor)
 		, WorkspaceSettings(InWorkspaceSettings)
 		, AssetActions(std::move(InAssetActions))
+		, ComponentTree(std::move(InPrepareDelete))
 		, ComponentPaneRatio(InWorkspaceSettings.GetDetailsPaneRatio())
 	{
 	}

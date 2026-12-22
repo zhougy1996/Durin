@@ -29,6 +29,7 @@
 #include "Widgets/MonaImGuiWidgets.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "Panels/DetailsPanel.h"
+#include "Panels/MonaDetails.h"
 #include "Panels/LevelEditorPanel.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Panels/RenderingDiagnosticsPanel.h"
@@ -65,6 +66,8 @@ namespace Durin::LevelEditor
 	{
 		if (bReleased) return;
 		bReleased = true;
+		if (MonaDetails) MonaDetails->Close();
+		MonaDetails.reset();
 		FBaseAssetToolkit::OnClose();
 		ViewportSettingsPage = {};
 		if (auto* Editor = EditorOwner.Get(); Editor && MapChangedHandle.IsValid())
@@ -201,7 +204,8 @@ namespace Durin::LevelEditor
 			Error = "The loaded asset could not be opened.";
 			return false;
 		};
-		auto Details = std::make_unique<FDetailsPanel>(*this, WorkspaceSettings, std::move(AssetActions));
+		auto Details = std::make_unique<FDetailsPanel>(*this, WorkspaceSettings, std::move(AssetActions),
+			[this] { return RequestDeactivate(); });
 		DetailsPanel = Details.get();
 		Panels.emplace_back(std::move(Details));
 	}
@@ -212,6 +216,11 @@ namespace Durin::LevelEditor
 		{
 			MapChangedHandle = Editor->MapChanged.AddLambda([this](DWorld*, EMapChangeType Type) { HandleMapChanged(Type); });
 			Editor->OnPrepareMapTeardown.BindLambda([this](std::string& Error) {
+				if (MonaDetails && !MonaDetails->Settle(false))
+				{
+					Error = "Unable to finish the Mona Details edit.";
+					return false;
+				}
 				return SceneViewportPanel->PrepareForLevelChange(Error);
 			});
 		}
@@ -315,7 +324,8 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::RequestDeactivate() -> bool
 	{
-		return !Context || !DetailsPanel || DetailsPanel->RequestDeactivate();
+		return (!MonaDetails || MonaDetails->Settle(false))
+			&& (!Context || !DetailsPanel || DetailsPanel->RequestDeactivate());
 	}
 
 	auto FLevelEditorToolkit::OnRequestClose(EAssetEditorCloseReason) -> bool
@@ -394,6 +404,7 @@ namespace Durin::LevelEditor
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.DrawToolkit");
 		if (!IsEditorOpen() || !Context) return false;
+		if (MonaDetails) MonaDetails->Refresh();
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
 		const bool bLevelDirty = !GetUnsavedChanges().empty();
 		const FEditorTabWindowState RootWindowState = RootWindow.Begin({
@@ -497,12 +508,12 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::OnUndo() -> bool
 	{
-		return CanUndo() && Context->EditorHost->GetTransactor()->Undo();
+		return (!MonaDetails || MonaDetails->Settle(false)) && CanUndo() && Context->EditorHost->GetTransactor()->Undo();
 	}
 
 	auto FLevelEditorToolkit::OnRedo() -> bool
 	{
-		return CanRedo() && Context->EditorHost->GetTransactor()->Redo();
+		return (!MonaDetails || MonaDetails->Settle(false)) && CanRedo() && Context->EditorHost->GetTransactor()->Redo();
 	}
 
 	auto FLevelEditorToolkit::SetRootGameMode(DClass* GameMode) -> bool
@@ -609,6 +620,21 @@ namespace Durin::LevelEditor
 					Panel->SetOpen(bPanelOpen);
 				}
 			}
+#if defined(_WIN32)
+			if (ImGui::MenuItem("Mona Details") && Context && Context->EditorHost && RequestDeactivate())
+			{
+				if (!MonaDetails)
+				{
+					MonaDetails = std::make_shared<FMonaDetails>(*this,
+						[this] { return DetailsPanel && DetailsPanel->RequestDeactivate(); },
+						[this](bool bRedo) {
+							if (!RequestDeactivate()) return;
+							if (bRedo) Redo(); else Undo();
+						});
+				}
+				if (auto* History = Context->EditorHost->GetTransactor()) MonaDetails->Open(*History);
+			}
+#endif
 			ImGui::EndMenu();
 		}
 	}

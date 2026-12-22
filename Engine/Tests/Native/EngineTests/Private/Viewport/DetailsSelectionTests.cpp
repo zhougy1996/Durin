@@ -1,4 +1,11 @@
 #include "Panels/DetailsPanelTargeting.h"
+#include "Panels/MonaDetails.h"
+#include "PropertyEditor/PropertyHandle.h"
+#include "Editor/EditorTransactionTestSupport.h"
+#include "LevelEditorModeTestHost.h"
+#include "Components/CameraComponent.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MWindow.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
@@ -16,6 +23,118 @@
 #include "DObject/DObjectGlobals.h"
 
 #include <gtest/gtest.h>
+
+TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLifetime)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "RetainedDetailsWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("CameraOwner");
+	ASSERT_TRUE(Actor);
+	auto* Camera = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "PreviewCamera"));
+	ASSERT_TRUE(Camera);
+	auto* Replacement = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Replacement"));
+	ASSERT_TRUE(Replacement);
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Selection.SelectComponent(Camera);
+	int Prepared = 0;
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, [&] { return ++Prepared > 1; }, [](bool) {});
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Initial = Root.Update();
+	Details->Refresh();
+	EXPECT_EQ(Root.Update(), Initial);
+	auto Tab = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}); };
+	ASSERT_TRUE(Tab());
+	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X);
+	// A refused handoff must leave both controls and history untouched.
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
+	EXPECT_EQ(X->GetNumber(), 0);
+	EXPECT_EQ(History.Get()->GetQueueLength(), 0u);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
+	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
+	EXPECT_EQ(Prepared, 2);
+	ASSERT_TRUE(History.Get()->Undo());
+	Details->Refresh();
+	EXPECT_EQ(X->GetNumber(), 0);
+	ASSERT_TRUE(History.Get()->Redo());
+	Details->Refresh();
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
+	auto OtherView = PropertyEditor::MakePropertyHandle(*Camera, "RelativeLocation");
+	for (double Value : {-2.125, 0.1})
+	{
+		ASSERT_EQ(OtherView->SetValue(FVector3(Value, 0, 0), PropertyEditor::EPropertyValueSetFlags::NotTransactable),
+			PropertyEditor::FPropertyAccess::Success);
+		Details->Refresh();
+		EXPECT_DOUBLE_EQ(X->GetNumber(), Value);
+	}
+	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
+	ASSERT_TRUE(Tab() && Tab() && Tab());
+	const float Original = Camera->GetFieldOfViewDegrees();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
+	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), Original + 0.1f);
+
+	auto StartDrag = [&] {
+		for (int Y = 0; Y < 600; ++Y)
+		{
+			if (Root.Pick({10, float(Y)}) != X) continue;
+			Root.Dispatch({EMonaInput::Down, {10, float(Y)}});
+			Root.Dispatch({EMonaInput::Move, {50, float(Y)}});
+			return Root.GetCapture() == X;
+		}
+		return false;
+	};
+	ASSERT_TRUE(StartDrag());
+	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
+	// Change the target between the last preview and release, before the next UI tick.
+	Selection.SelectComponent(Replacement);
+	Root.Dispatch({EMonaInput::Up, {90, 20}});
+	EXPECT_EQ(Replacement->GetRelativeLocation(), FVector3(0));
+	Details->Refresh();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
+	Root.Dispatch({EMonaInput::Up, {80, 20}});
+	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
+	Selection.SelectComponent(Camera);
+	Details->Refresh();
+	ASSERT_TRUE(Tab());
+	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X && StartDrag());
+	Window->RequestCloseWindow();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
+	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
+	Details->Attach(Window, *History.Get());
+	ASSERT_TRUE(Tab());
+	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X && StartDrag());
+	ASSERT_TRUE(Details->Settle(true));
+	Details->Refresh();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
+	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
+	ASSERT_TRUE(Tab());
+	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X && StartDrag());
+	ASSERT_TRUE(Details->Settle(false));
+	ASSERT_TRUE(Actor->DestroyInstanceComponent(Camera));
+	Selection.SelectComponent(nullptr);
+	Details->Refresh();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FALSE(Tab());
+	Root.Dispatch({EMonaInput::Up, {90, 20}});
+	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
+	Details->Close();
+}
 
 TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 {

@@ -316,7 +316,7 @@ namespace Durin::LevelEditor
 			ImGui::Text("Delete component '%s'?", PendingDeleteComponent ? PendingDeleteComponent->GetName().c_str() : "");
 			ImGui::TextDisabled("Its scene children will remain on the actor and keep their world transforms.");
 			ImGui::TextDisabled("This action can be undone.");
-			if (ImGui::Button("Delete"))
+			if (ImGui::Button("Delete") && PrepareDelete())
 			{
 				DActorComponent* Component = PendingDeleteComponent.Get();
 				const auto Result = (Editor.GetActorEditor() ? Editor.GetActorEditor()->DeleteComponent(*Actor, Component, {Editor.IsReadOnly()}) : false);

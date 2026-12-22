@@ -1,8 +1,133 @@
 #include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/ComponentNumberEdit.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "PropertyEditor/PropertyView.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "NativeDObjectTestSupport.h"
+#include "DObject/ObjectDelegates.h"
+#include "DObject/PropertyChange.h"
+
+TEST(FReflectedPropertyEditSessionTests, ComponentNumericBindingPublishesAndReadsHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	FComponentNumberEdit X(*Camera.Get(), EComponentNumber::X);
+	FComponentNumberEdit Fov(*Camera.Get(), EComponentNumber::FieldOfView);
+	std::string Error;
+	ASSERT_TRUE(X.Begin(Error)) << Error;
+	ASSERT_TRUE(X.Preview(-3.125, Error)) << Error;
+	Camera->SetRelativeLocation({-3.125, 12, 0});
+	ASSERT_TRUE(X.Preview(-3.75, Error)) << Error;
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(-3.75, 12, 0));
+	ASSERT_TRUE(X.Finish(false, Error)) << Error;
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(0, 12, 0));
+	EXPECT_FALSE(X.Preview(2, Error));
+	ASSERT_TRUE(X.Begin(Error));
+	ASSERT_TRUE(X.Preview(1, Error));
+	ASSERT_TRUE(X.Preview(0, Error));
+	ASSERT_TRUE(X.Finish(true, Error));
+	EXPECT_EQ(History.Get()->GetQueueLength(), 0u);
+	ASSERT_TRUE(X.Begin(Error));
+	ASSERT_TRUE(X.Preview(100.125, Error));
+	ASSERT_TRUE(X.Finish(true, Error));
+	ASSERT_EQ(History.Get()->GetQueueLength(), 1u);
+	ASSERT_TRUE(History.Get()->Undo());
+	EXPECT_EQ(X.Read(), 0);
+	ASSERT_TRUE(History.Get()->Redo());
+	EXPECT_EQ(X.Read(), 100.125);
+	const auto Original = Fov.Read();
+	ASSERT_TRUE(Fov.Begin(Error)) << Error;
+	ASSERT_TRUE(Fov.Preview(75.5, Error)) << Error;
+	ASSERT_TRUE(Fov.Preview(80.25, Error)) << Error;
+	ASSERT_TRUE(Fov.Finish(true, Error)) << Error;
+	ASSERT_EQ(History.Get()->GetQueueLength(), 2u);
+	ASSERT_TRUE(History.Get()->Undo());
+	EXPECT_EQ(Fov.Read(), Original);
+	ASSERT_TRUE(History.Get()->Redo());
+	EXPECT_EQ(Fov.Read(), 80.25);
+	{
+		FComponentNumberEdit Closing(*Camera.Get(), EComponentNumber::Y);
+		ASSERT_TRUE(Closing.Begin(Error));
+		ASSERT_TRUE(Closing.Preview(63, Error));
+	}
+	EXPECT_EQ(Camera->GetRelativeLocation().y, 12);
+	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
+}
+
+TEST(FReflectedPropertyEditSessionTests, NumericNotificationsDeferReentrantCancellationAndKeepOuterHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	FComponentNumberEdit Edit(*Camera.Get(), EComponentNumber::X);
+	std::string Error;
+	std::vector<EPropertyChangeType::Type> Changes;
+	bool bAbort = false;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+		if (&Owner != Camera.Get() || Event.LeafProperty != Edit.GetLeaf()) return;
+		Changes.push_back(Event.ChangeType);
+		if (std::exchange(bAbort, false)) EXPECT_FALSE(Edit.Finish(false, Error));
+	});
+	{
+		FScopedTransaction Outer("Component batch");
+		EXPECT_TRUE(Edit.Begin(Error));
+		EXPECT_TRUE(Edit.Preview(2, Error));
+		EXPECT_TRUE(Edit.Preview(3, Error));
+		EXPECT_TRUE(Edit.Finish(true, Error));
+		EXPECT_TRUE(Outer.IsRecording());
+	}
+	EXPECT_EQ(Changes, (std::vector<EPropertyChangeType::Type>{
+		EPropertyChangeType::Interactive, EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	EXPECT_TRUE(Edit.Begin(Error));
+	bAbort = true;
+	EXPECT_FALSE(Edit.Preview(7, Error));
+	OnObjectPropertyChanged().Remove(Listener);
+	EXPECT_FALSE(Edit.IsActive());
+	EXPECT_EQ(Edit.Read(), 3);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+}
+
+TEST(FReflectedPropertyEditSessionTests, CameraPreviewRestoresOnlyTheBoundCoordinate)
+{
+	using namespace Durin;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	auto* Projection = static_cast<FStructProperty*>(Camera->GetClass()->FindPropertyByName("ProjectionSettings"));
+	auto* Location = static_cast<FStructProperty*>(Camera->GetClass()->FindPropertyByName("RelativeLocation"));
+	ASSERT_TRUE(Projection && Location);
+	const auto Fov = FPropertyEditTarget::ForMember(Camera.Get(), Projection)
+		.ForStructMember(Projection->GetStruct()->FindPropertyByName("FieldOfViewDegrees"));
+	const auto X = FPropertyEditTarget::ForMember(Camera.Get(), Location)
+		.ForStructMember(Location->GetStruct()->FindPropertyByName("x"));
+	PropertyEditor::FPropertyEditSession Session;
+	const float Start = Camera->GetFieldOfViewDegrees();
+	ASSERT_TRUE(Session.Begin(PropertyEditor::MakePropertyHandle(Fov), true, true));
+	ASSERT_TRUE(Session.Update(65.5f));
+	ASSERT_TRUE(Session.Update(70.5f));
+	EXPECT_EQ(Camera->GetFieldOfViewDegrees(), 70.5f);
+	ASSERT_TRUE(Session.Commit());
+	ASSERT_EQ(History.Get()->GetQueueLength(), 1u);
+	ASSERT_TRUE(History.Get()->Undo());
+	EXPECT_EQ(Camera->GetFieldOfViewDegrees(), Start);
+	ASSERT_TRUE(History.Get()->Redo());
+	EXPECT_EQ(Camera->GetFieldOfViewDegrees(), 70.5f);
+
+	TStrongObjectPtr<DCameraComponent> Proposal(NewObject<DCameraComponent>());
+	Proposal->SetRelativeLocation({12.125, 0, 0});
+	FPropertyValueSnapshot Position;
+	ASSERT_TRUE(CapturePropertyValue(Location, Proposal.Get(), 0, Position));
+	ASSERT_TRUE(Session.Begin(PropertyEditor::MakePropertyHandle(X), true, true));
+	ASSERT_TRUE(Session.Update(Position));
+	EXPECT_EQ(Camera->GetRelativeLocation().x, 12.125);
+	Camera->SetRelativeLocation({12.125, 42, 0});
+	ASSERT_TRUE(Session.Cancel());
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(0, 42, 0));
+	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
+}
 
 TEST(FReflectedPropertyEditSessionTests, CommitsAndUndoRedoesGuidValues)
 {

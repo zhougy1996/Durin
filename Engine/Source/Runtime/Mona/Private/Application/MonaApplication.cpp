@@ -411,7 +411,8 @@ namespace Durin::Mona
 	auto FMonaApplication::DrawWindows() -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Mona.DrawWindows");
-		for (const std::shared_ptr<MWindow>& Window : Windows)
+		// A menu callback may register another top-level window.
+		for (auto Snapshot = Windows; const auto& Window : Snapshot)
 		{
 			if (Window != nullptr)
 			{

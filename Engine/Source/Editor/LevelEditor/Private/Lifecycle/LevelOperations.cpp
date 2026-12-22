@@ -9,6 +9,7 @@
 #include "Engine/World.h"
 #include "FileHelpers.h"
 #include "Panels/SceneViewportPanel.h"
+#include "Panels/MonaDetails.h"
 #include "Project/Project.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Transactions/Transactor.h"
@@ -283,6 +284,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::SaveCurrentLevel() -> bool
 	{
+		if (MonaDetails && !MonaDetails->Settle(true)) return false;
 		EditorError.clear();
 		const auto* World = GetCurrentLevelAsset();
 		if (!World || !CanEditCurrentLevel())

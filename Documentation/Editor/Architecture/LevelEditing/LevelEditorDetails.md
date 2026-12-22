@@ -2,9 +2,9 @@
 
 Summary: Define Actor/Component inspection targets, component aggregation, generated-component admission, and material-slot editing.
 
-Modules: LevelEditor, DurinEd, Engine
+Modules: LevelEditor, DurinEd, Engine, Mona
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-12-22
 
 ## Host Ownership
 
@@ -12,6 +12,14 @@ Level Editor owns selection, search, and identity controls. Its shared
 `IDetailsView` owns property interaction state. `FLevelDetailHostContext`
 supplies scene services and per-layout `ComponentDetailsTargets` during
 [layout construction](../PropertyEditing/PropertyDetailsViews.md#object-view-customization).
+
+## Retained component pilot
+
+In the Windows Level Editor, **Window → Panels → Mona Details** opens or focuses a [native companion](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) owned by the main editor window. The existing Details panel remains the default. Explicitly select a single authored scene component in its component tree. An actor alone, multiple actors, generated components and read-only worlds provide no editable rows.
+
+The companion shows relative location and, on cameras, the field of view from ProjectionSettings. Its [numeric bindings](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/ComponentNumberEdit.cpp) settle immediate input before opening a [preview session](../PropertyEditing/ReflectedPropertyEditing.md#edit-session-lifecycle). A location proposal updates one coordinate in a fresh detached vector. The handle targets the reflected coordinate so cancelling restores just that axis. Display precision never defines the undo boundary.
+
+Object changes and history replay mark values for silent refresh. Selection and access changes replace the rows. A generation check rejects callbacks from retired rows. On release the accepted net change joins the current transaction or creates one independent record. Escape, capture loss, deactivation and companion close cancel the preview. The level toolkit settles edits before component deletion and map teardown. Saving the current level requests commit on a still-current target. The companion's Undo and Redo buttons use the toolkit history commands.
 
 ## Actor And Component Targets
 

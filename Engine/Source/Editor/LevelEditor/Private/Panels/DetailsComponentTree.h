@@ -20,10 +20,12 @@ namespace Durin::LevelEditor
 	class FDetailsComponentTree final
 	{
 	public:
+		explicit FDetailsComponentTree(std::function<bool()> InPrepareDelete) : PrepareDelete(std::move(InPrepareDelete)) {}
 		auto Draw(ILevelEditor& Editor, AActor* Actor) -> void;
 		auto ResetRenameState() -> void;
 
 	private:
+		std::function<bool()> PrepareDelete;
 		std::array<char, 128> ComponentTypeSearchText{};
 		TObjectPtr<DActorComponent> PendingDeleteComponent;
 		TObjectPtr<DSceneComponent> AddComponentParent;

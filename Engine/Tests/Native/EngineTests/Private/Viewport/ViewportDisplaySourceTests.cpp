@@ -18,6 +18,26 @@
 #include "Widgets/MonaWidgetRoot.h"
 
 #if defined(_WIN32)
+TEST(FMonaControls, NumericLabelPaintsIndependentlyOfRangeBar)
+{
+	using namespace Durin;
+	for (auto Format : {FMonaNumber{}, FMonaNumber{.Minimum = -5}, FMonaNumber{.Maximum = 5},
+		FMonaNumber{.Minimum = 0, .Maximum = 0}, FMonaNumber{.Minimum = -5, .Maximum = 5}})
+	{
+		Format.Caption = "X     ";
+		Format.Precision = 3;
+		auto Row = std::make_shared<MNumericDrag>(0., Format, MNumericDrag::FNumericEdit{});
+		FMonaWidgetRoot Root;
+		Root.SetSurface({380, 40}, 1);
+		ASSERT_TRUE(Root.SetContent(Row));
+		auto Paint = Root.Update();
+		const bool bBar = Format.Minimum && Format.Maximum && *Format.Maximum > *Format.Minimum;
+		ASSERT_EQ(Paint->size(), bBar ? 3u : 2u);
+		ASSERT_TRUE(Paint->back().Text);
+		EXPECT_TRUE(std::ranges::any_of(Paint->back().Text->Pixels, [](uint32 Pixel) { return Pixel >> 24; }));
+	}
+}
+
 TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 {
 	using namespace Durin;
@@ -91,6 +111,36 @@ TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 	Root.Dispatch({EMonaInput::Wheel, {5, 5}, EKey::None, -4});
 	Root.Dispatch({EMonaInput::Up, {5, 5}});
 	EXPECT_EQ(Clicks, 2);
+}
+
+TEST(FMonaControls, FractionalDragKeepsPrecisionAndReleasesOnRejection)
+{
+	using namespace Durin;
+	int Begins = 0, Commits = 0, Cancels = 0;
+	auto Drag = std::make_shared<MNumericDrag>(-1.125, FMonaNumber{.Maximum = 1, .Step = 0.1, .Precision = 1},
+		[&](EMonaEdit Phase, double Value) -> std::optional<double> {
+			if (Phase == EMonaEdit::Begin) ++Begins;
+			if (Phase == EMonaEdit::Commit) ++Commits;
+			if (Phase == EMonaEdit::Cancel) ++Cancels;
+			if (Phase == EMonaEdit::Preview && Value == 1) return {};
+			return Value;
+		});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({150, 40}, 1);
+	Root.SetContent(Drag);
+	Root.Dispatch({EMonaInput::Down, {4, 4}});
+	Root.Dispatch({EMonaInput::Up, {12, 4}});
+	EXPECT_DOUBLE_EQ(Drag->GetNumber(), -0.925);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left});
+	EXPECT_DOUBLE_EQ(Drag->GetNumber(), -1.025);
+	Drag->SetNumber(-2.12345);
+	Root.Dispatch({EMonaInput::Down, {4, 4}});
+	Root.Dispatch({EMonaInput::Move, {200, 4}});
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_DOUBLE_EQ(Drag->GetNumber(), -2.12345);
+	EXPECT_EQ(Begins, 3);
+	EXPECT_EQ(Commits, 2);
+	EXPECT_EQ(Cancels, 1);
 }
 
 TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)

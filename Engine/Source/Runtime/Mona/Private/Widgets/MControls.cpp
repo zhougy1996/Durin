@@ -47,30 +47,59 @@ namespace Durin
 	}
 
 	MNumericDrag::MNumericDrag(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle InStyle)
-		: MLabel({}, std::move(InStyle)), Minimum(std::min(Min, Max)), Maximum(std::max(Min, Max)),
-		  Value(std::clamp(Initial, Minimum, Maximum)), Edit(std::move(OnEdit))
+		: MNumericDrag(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max},
+			[Handler = std::move(OnEdit)](EMonaEdit Phase, double Next) {
+				if (Handler) Handler(Phase, static_cast<int32>(Next));
+				return Next;
+			}, std::move(InStyle)) {}
+
+	MNumericDrag::MNumericDrag(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit, FMonaStyle InStyle)
+		: MLabel({}, std::move(InStyle)), Format(std::move(InFormat)), Edit(std::move(OnEdit))
 	{
-		SetText(std::to_string(Value));
+		if (Format.Minimum && !std::isfinite(*Format.Minimum)) Format.Minimum.reset();
+		if (Format.Maximum && !std::isfinite(*Format.Maximum)) Format.Maximum.reset();
+		if (Format.Minimum && Format.Maximum && *Format.Minimum > *Format.Maximum)
+			std::swap(Format.Minimum, Format.Maximum);
+		if (!std::isfinite(Format.Step) || Format.Step <= 0) Format.Step = 1;
+		Format.Precision = std::clamp(Format.Precision, 0, 15);
+		Display(std::isfinite(Initial) ? Initial : 0);
 	}
 
-	auto MNumericDrag::SetValue(int32 NewValue) -> void
+	auto MNumericDrag::GetValue() const -> int32
 	{
-		if (!CanChange() || bEditing) return;
-		Value = std::clamp(NewValue, Minimum, Maximum);
-		SetText(std::to_string(Value));
+		return static_cast<int32>(std::clamp<double>(Value, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
 	}
 
-	auto MNumericDrag::Preview(int32 Next) -> void
+	auto MNumericDrag::SetValue(int32 NewValue) -> void { SetNumber(NewValue); }
+
+	auto MNumericDrag::SetNumber(double NewValue) -> void
 	{
-		if (Next == Value) return;
+		if (CanChange() && !bEditing && std::isfinite(NewValue) && Value != NewValue) Display(NewValue);
+	}
+
+	auto MNumericDrag::Display(double Next) -> void
+	{
+		if (Format.Minimum) Next = std::max(*Format.Minimum, Next);
+		if (Format.Maximum) Next = std::min(*Format.Maximum, Next);
+		Value = Next;
+		SetText(std::format("{}{:.{}f}{}", Format.Caption, Value, Format.Precision, Format.Units));
+	}
+
+	auto MNumericDrag::Preview(double Next) -> void
+	{
+		if (!std::isfinite(Next)) return;
+		if (Format.Minimum) Next = std::max(*Format.Minimum, Next);
+		if (Format.Maximum) Next = std::min(*Format.Maximum, Next);
+		if (Next == Proposed) return;
 		if (!bChanged)
 		{
+			if (Edit && !Edit(EMonaEdit::Begin, Original)) return Finish(false);
 			bChanged = true;
-			if (Edit) Edit(EMonaEdit::Begin, Original);
 		}
-		Value = Next;
-		SetText(std::to_string(Value));
-		if (Edit) Edit(EMonaEdit::Preview, Value);
+		Proposed = Next;
+		const auto Accepted = Edit ? Edit(EMonaEdit::Preview, Next) : std::optional(Next);
+		if (!Accepted || !std::isfinite(*Accepted)) return Finish(false);
+		Display(*Accepted);
 	}
 
 	auto MNumericDrag::Finish(bool bAccept) -> void
@@ -79,15 +108,17 @@ namespace Durin
 		Invalidate(EMonaDirty::Paint);
 		if (!std::exchange(bChanged, false)) return;
 		const bool bCommit = bAccept && Value != Original;
-		if (!bCommit) SetValue(Original);
-		if (Edit) Edit(bCommit ? EMonaEdit::Commit : EMonaEdit::Cancel, Value);
+		const auto Phase = bCommit ? EMonaEdit::Commit : EMonaEdit::Cancel;
+		const double Next = bCommit ? Value : Original;
+		const auto Accepted = Edit ? Edit(Phase, Next) : std::optional(Next);
+		Display(Accepted && std::isfinite(*Accepted) ? *Accepted : Original);
 	}
 
 	auto MNumericDrag::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (!bEditing && Event.Type == EMonaInput::Down)
 		{
-			Original = Value;
+			Proposed = Original = Value;
 			Origin = Event.Position.x;
 			bEditing = true;
 			Invalidate(EMonaDirty::Paint);
@@ -98,9 +129,9 @@ namespace Durin
 			if (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)
 			{
 				const double Delta = std::round((double(Event.Position.x) - Origin) / 4.0);
-				if (std::isfinite(Delta)) Preview(static_cast<int32>(std::clamp<double>(Original + Delta, Minimum, Maximum)));
-				if (Event.Type == EMonaInput::Up) Finish(true);
-				return {.bHandled = true};
+				Preview(Original + Delta * Format.Step);
+				if (bEditing && Event.Type == EMonaInput::Up) Finish(true);
+				return {.bHandled = true, .bRelease = !bEditing};
 			}
 			if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
 				|| (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape))
@@ -112,11 +143,10 @@ namespace Durin
 		}
 		if (Event.Type == EMonaInput::KeyDown && (Event.Key == EKey::Left || Event.Key == EKey::Right))
 		{
-			Original = Value;
+			Proposed = Original = Value;
 			bEditing = true;
-			if (Event.Key == EKey::Left && Value > Minimum) Preview(Value - 1);
-			if (Event.Key == EKey::Right && Value < Maximum) Preview(Value + 1);
-			Finish(true);
+			Preview(Value + (Event.Key == EKey::Left ? -Format.Step : Format.Step));
+			if (bEditing) Finish(true);
 			return {.bHandled = true};
 		}
 		return {};
@@ -125,11 +155,14 @@ namespace Durin
 	auto MNumericDrag::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		PaintControl(Out, Bounds, Clip, GetStyle(), HasFocus(), bEditing);
-		const float Ratio = Maximum == Minimum ? 0.f : static_cast<float>((double(Value) - Minimum) / (double(Maximum) - Minimum));
-		FMonaRect Bar = Bounds;
-		Bar.Min.y = Bar.Max.y - 2;
-		Bar.Max.x = Bar.Min.x + (Bar.Max.x - Bar.Min.x) * Ratio;
-		if (Ratio > 0) Out.push_back({Bar, Clip, GetStyle().Focus});
+		if (Format.Minimum && Format.Maximum && *Format.Maximum > *Format.Minimum)
+		{
+			const float Ratio = static_cast<float>((Value - *Format.Minimum) / (*Format.Maximum - *Format.Minimum));
+			FMonaRect Bar = Bounds;
+			Bar.Min.y = Bar.Max.y - 2;
+			Bar.Max.x = Bar.Min.x + (Bar.Max.x - Bar.Min.x) * Ratio;
+			if (Ratio > 0) Out.push_back({Bar, Clip, GetStyle().Focus});
+		}
 		MLabel::OnPaint(Out, Bounds, Clip);
 	}
 

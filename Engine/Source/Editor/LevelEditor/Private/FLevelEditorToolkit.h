@@ -35,6 +35,7 @@ namespace Durin::LevelEditor
 	class FRenderingDiagnosticsPanel;
 	class FSceneImportDialog;
 	class FDetailsPanel;
+	class FMonaDetails;
 	struct FLevelEditorContext;
 
 	// Hosts the active level, panels, play controls, and project settings.
@@ -161,6 +162,7 @@ namespace Durin::LevelEditor
 		FSceneViewportPanel* SceneViewportPanel = nullptr;
 		FRenderingDiagnosticsPanel* RenderingDiagnosticsPanel = nullptr;
 		FDetailsPanel* DetailsPanel = nullptr;
+		std::shared_ptr<FMonaDetails> MonaDetails;
 		FEditorTabWindow RootWindow;
 		bool bResetLayoutRequested = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;

@@ -31,7 +31,8 @@ namespace Durin::LevelEditor
 	class FDetailsPanel final : public ILevelEditorPanel
 	{
 	public:
-		FDetailsPanel(ILevelEditor& InEditor, FLevelEditorWorkspaceSettings& InWorkspaceSettings, FDetailsAssetActions InAssetActions);
+		FDetailsPanel(ILevelEditor& InEditor, FLevelEditorWorkspaceSettings& InWorkspaceSettings, FDetailsAssetActions InAssetActions,
+			std::function<bool()> InPrepareDelete);
 		~FDetailsPanel() override;
 		auto GetWindowName() const -> const char* override { return "Details"; }
 		auto Draw(FLevelEditorContext&) -> void override;

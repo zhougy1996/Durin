@@ -118,6 +118,7 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Lifecycle/LevelSaveDialogs.cpp
 	${_durin_level_editor_private}/Operations/ActorFactoryStaticMesh.cpp
 	${_durin_level_editor_private}/Panels/DetailsPanelTargeting.cpp
+	${_durin_level_editor_private}/Panels/MonaDetails.cpp
 	${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
 	${_durin_level_editor_private}/Viewport/CameraPreviewViewportClient.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp

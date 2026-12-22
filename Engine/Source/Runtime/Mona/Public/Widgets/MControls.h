@@ -54,12 +54,27 @@ namespace Durin
 
 	enum class EMonaEdit { Begin, Preview, Commit, Cancel };
 
+	struct FMonaNumber
+	{
+		std::optional<double> Minimum;
+		std::optional<double> Maximum;
+		double Step = 1;
+		int Precision = 0;
+		std::string Caption;
+		std::string Units;
+	};
+
 	class MNumericDrag final : public MLabel
 	{
 	public:
 		using FEdit = std::function<void(EMonaEdit, int32)>;
 		MONA_API MNumericDrag(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle InStyle = {});
-		auto GetValue() const -> int32 { return Value; }
+		// Return the accepted value after validation, or nullopt to abort the gesture.
+		using FNumericEdit = std::function<std::optional<double>(EMonaEdit, double)>;
+		MONA_API MNumericDrag(double Initial, FMonaNumber Format, FNumericEdit OnEdit, FMonaStyle InStyle = {});
+		auto GetNumber() const -> double { return Value; }
+		MONA_API auto SetNumber(double NewValue) -> void;
+		MONA_API auto GetValue() const -> int32;
 		MONA_API auto SetValue(int32 NewValue) -> void;
 
 	protected:
@@ -68,16 +83,17 @@ namespace Durin
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
-		auto Preview(int32 Next) -> void;
+		auto Display(double Next) -> void;
+		auto Preview(double Next) -> void;
 		auto Finish(bool bAccept) -> void;
-		int32 Minimum;
-		int32 Maximum;
-		int32 Value;
-		int32 Original = 0;
+		FMonaNumber Format;
+		double Value = 0;
+		double Original = 0;
+		double Proposed = 0;
 		float Origin = 0;
 		bool bEditing = false;
 		bool bChanged = false;
-		FEdit Edit;
+		FNumericEdit Edit;
 	};
 
 	class MScrollBox final : public MVerticalBox
