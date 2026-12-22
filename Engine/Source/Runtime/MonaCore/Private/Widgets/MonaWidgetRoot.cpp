@@ -51,6 +51,8 @@ namespace Durin
 			{std::min(Bounds.Max.x, ParentClip.Max.x), std::min(Bounds.Max.y, ParentClip.Max.y)}
 		};
 		if (Clip.Min.x >= Clip.Max.x || Clip.Min.y >= Clip.Max.y) return;
+		Widget.ArrangedBounds = Bounds;
+		Widget.ArrangedClip = Clip;
 		Entries.push_back({&Widget, Bounds, Clip});
 		Widget.OnArrangeChildren(Bounds, [&](MWidget& Child, FMonaRect ChildBounds) {
 			if (Child.GetParent().get() == &Widget) Arrange(Child, ChildBounds, Clip);
@@ -61,6 +63,8 @@ namespace Durin
 	{
 		if (!bLayout) return;
 		bTraversing = true;
+		// A captured control may scroll fully out of the arrangement before release.
+		if (auto Captor = GetCapture()) Captor->ArrangedClip = {};
 		Entries.clear();
 		if (Content)
 		{
@@ -130,6 +134,7 @@ namespace Durin
 		Take(Requester);
 		auto Captor = Take(Capture);
 		auto Focused = Take(Focus);
+		if (Focused) bPaint = true;
 		bDispatch = true;
 		if (Captor) Captor->OnInput({EMonaInput::CaptureLost});
 		if (Focused) Focused->OnInput({EMonaInput::FocusLost});
@@ -155,6 +160,31 @@ namespace Durin
 		RefreshLayout();
 		Event.Position /= Scale;
 		const bool bKey = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp;
+		if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Tab && Content && !GetCapture())
+		{
+			std::vector<MWidget*> Order;
+			auto Collect = [&](auto& Self, MWidget& Widget) -> void {
+				if (Widget.IsCollapsed()) return;
+				if (Widget.SupportsKeyboardFocus()) Order.push_back(&Widget);
+				for (const auto& Child : Widget.Children) Self(Self, *Child);
+			};
+			Collect(Collect, *Content);
+			if (Order.empty()) return false;
+			if (Event.bShift) std::ranges::reverse(Order);
+			auto Previous = GetFocus();
+			auto It = std::ranges::find(Order, Previous.get());
+			if (It == Order.end() || ++It == Order.end()) It = Order.begin();
+			auto Next = (*It)->shared_from_this();
+			bDispatch = true;
+			Focus = Next;
+			bPaint = true;
+			for (auto Child = Next; auto Parent = Child->GetParent(); Child = Parent)
+				Parent->RevealChild(*Child);
+			if (Previous && Previous != Next) Previous->OnInput({EMonaInput::FocusLost});
+			bDispatch = false;
+			FlushEdits();
+			return true;
+		}
 		auto Target = bKey ? GetFocus() : GetCapture();
 		if (!Target && !bKey) Target = Hit(Event.Position);
 
@@ -186,6 +216,7 @@ namespace Durin
 		{
 			auto Previous = GetFocus();
 			Focus = Target;
+			bPaint = true;
 			if (Previous) Previous->OnInput({EMonaInput::FocusLost});
 		}
 		if (Target && Reply.bCapture && Event.Type != EMonaInput::Up && Target != GetCapture())

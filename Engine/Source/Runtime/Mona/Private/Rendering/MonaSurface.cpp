@@ -33,9 +33,10 @@ namespace Durin::Mona
 			}
 
 			if (Packet.Batches.empty() || Packet.Batches.back().Scissor != Clip
-				|| Packet.Batches.back().Texture != Texture || Packet.Batches.back().Receipt != Receipt)
+				|| Packet.Batches.back().Texture != Texture || Packet.Batches.back().Receipt != Receipt
+				|| Packet.Batches.back().Text != Box.Text)
 			{
-				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt});
+				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt, Box.Text});
 			}
 			Packet.Batches.back().Count += 6;
 			const auto A = Box.Bounds.Min / Logical * 2.f - 1.f;

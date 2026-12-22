@@ -595,7 +595,8 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Root.Dispatch({EMonaInput::KeyDown, {}, Key});
+			Surface->Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0,
+				(Mods & EKeyModFlags::Shift) != EKeyModFlags::None, IsRepeat});
 			return true;
 		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnKeyDown(InPlatformWindow, Key, Mods, IsRepeat);
@@ -688,6 +689,8 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
+			Surface->Root.Dispatch({EMonaInput::Wheel, FVector2f(InPlatformWindow->GetCursorPosition()),
+				EKey::None, static_cast<float>(DeltaY)});
 			return true;
 		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseWheel(InPlatformWindow, DeltaX, DeltaY);

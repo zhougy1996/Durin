@@ -12,9 +12,120 @@
 #include "Rendering/MonaSurface.h"
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
+#include "Widgets/MControls.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
+
+#if defined(_WIN32)
+TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	FMonaStyle Style;
+	auto Label = std::make_shared<MLabel>("Display 显示");
+	ASSERT_TRUE(Root.SetSurface({500, 100}, 1));
+	ASSERT_TRUE(Root.SetContent(Label));
+	auto Paint = Root.Update();
+	ASSERT_EQ(Paint->size(), 1u);
+	auto Mask = Paint->front().Text;
+	ASSERT_TRUE(Mask);
+	EXPECT_TRUE(std::ranges::any_of(Mask->Pixels, [](uint32 Pixel) { return Pixel >> 24; }));
+	EXPECT_LT(Mask->Width, 300u);
+	EXPECT_LT(Mask->Height, 80u);
+	EXPECT_EQ(Paint->front().Bounds.Max - Paint->front().Bounds.Min, FVector2f(Mask->Width, Mask->Height));
+	EXPECT_EQ(Label->GetCachedDesiredSize().x, Mask->Width + 2 * Style.Padding);
+	auto Packet = Mona::PrepareSurfacePacket(*Paint, {500, 100}, {750, 150});
+	ASSERT_EQ(Packet.Batches.size(), 1u);
+	EXPECT_EQ(Packet.Batches.front().Text, Mask);
+	Label->SetText("Display 显示");
+	Label->SetStyle(Style);
+	EXPECT_EQ(Root.Update(), Paint);
+	Style.Foreground = 0xffabcdef;
+	Label->SetStyle(Style);
+	auto Repaint = Root.Update();
+	ASSERT_EQ(Repaint->size(), 1u);
+	EXPECT_EQ(Repaint->front().Text, Mask);
+	EXPECT_EQ(Repaint->front().Color, Style.Foreground);
+	Style.FontSize *= 2;
+	Label->SetStyle(Style);
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_GT(Root.GetSnapshot()->front().Text->Height, Mask->Height);
+}
+#endif
+
+TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
+{
+	using namespace Durin;
+	int Clicks = 0;
+	auto Stack = std::make_shared<MScrollBox>();
+	auto First = std::make_shared<MButton>("First", [&] { ++Clicks; });
+	auto Last = std::make_shared<MButton>("Last", [&] { ++Clicks; });
+	Stack->AddChild(First);
+	Stack->AddChild(std::make_shared<MBox>(FVector2f{20, 100}, 0));
+	Stack->AddChild(Last);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({200, 60}, 1);
+	Root.SetContent(Stack);
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(Root.GetFocus(), First);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter, 0, false, true});
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+	EXPECT_EQ(Root.GetFocus(), Last);
+	EXPECT_GT(Stack->GetOffset(), 0);
+	EXPECT_EQ(Root.Pick({5, 59}), Last);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, true});
+	EXPECT_EQ(Root.GetFocus(), First);
+	EXPECT_EQ(Stack->GetOffset(), 0);
+	Root.Dispatch({EMonaInput::Down, {5, 5}});
+	Root.Dispatch({EMonaInput::Up, {210, 5}});
+	EXPECT_EQ(Clicks, 1);
+	Root.Dispatch({EMonaInput::Down, {5, 5}});
+	Root.Dispatch({EMonaInput::Up, {5, 5}});
+	EXPECT_EQ(Clicks, 2);
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::Wheel, {5, 5}, EKey::None, -1}));
+	EXPECT_EQ(Stack->GetOffset(), 36);
+	Stack->ScrollBy(-36);
+	Root.Dispatch({EMonaInput::Down, {5, 5}});
+	Root.Dispatch({EMonaInput::Wheel, {5, 5}, EKey::None, -4});
+	Root.Dispatch({EMonaInput::Up, {5, 5}});
+	EXPECT_EQ(Clicks, 2);
+}
+
+TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
+{
+	using namespace Durin;
+	std::vector<EMonaEdit> Events;
+	auto Drag = std::make_shared<MNumericDrag>(5, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(Drag);
+	Root.Dispatch({EMonaInput::Down, {8, 4}});
+	Root.Dispatch({EMonaInput::Up, {8, 4}});
+	EXPECT_TRUE(Events.empty());
+	for (int Case = 0; Case < 3; ++Case)
+	{
+		Events.clear();
+		Root.Dispatch({EMonaInput::Down, {8, 4}});
+		Root.Dispatch({EMonaInput::Move, {120, 4}});
+		EXPECT_EQ(Drag->GetValue(), 10);
+		if (Case == 0) Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
+		if (Case == 1) Root.CancelInteraction();
+		if (Case == 2) Root.Dispatch({EMonaInput::Up, {8, 4}});
+		EXPECT_EQ(Drag->GetValue(), 5);
+		EXPECT_EQ(std::ranges::count(Events, EMonaEdit::Cancel), 1);
+		EXPECT_EQ(std::ranges::count(Events, EMonaEdit::Commit), 0);
+		EXPECT_FALSE(Root.GetCapture());
+	}
+	Events.clear();
+	Root.Dispatch({EMonaInput::Down, {8, 4}});
+	Root.Dispatch({EMonaInput::Up, {16, 4}});
+	EXPECT_EQ(Drag->GetValue(), 7);
+	EXPECT_EQ(Events, (std::vector{EMonaEdit::Begin, EMonaEdit::Preview, EMonaEdit::Commit}));
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left});
+	EXPECT_EQ(Drag->GetValue(), 6);
+}
 
 TEST(FMonaWindowTests, ImmediateCallbackKeepsStateAndCanClearItself)
 {

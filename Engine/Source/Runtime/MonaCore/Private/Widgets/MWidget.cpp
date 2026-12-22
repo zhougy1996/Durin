@@ -85,6 +85,11 @@ namespace Durin
 		Root->bPaint = true;
 	}
 
+	auto MWidget::HasFocus() const -> bool
+	{
+		return Root && Root->GetFocus().get() == this;
+	}
+
 	auto MWidget::Measure() -> void
 	{
 		if (bCollapsed)

@@ -102,10 +102,35 @@ namespace Durin::Mona
 		return R;
 	}
 
+	// Keep only runs referenced by the latest submission. In-flight draws retain their RHI resources.
+	static auto ResolveText(FRHICommandListImmediate& Cmd, FSurfaceBuffers& Buffers, FSurfacePacket& Packet) -> void
+	{
+		for (auto& Pair : Buffers.Textures) Pair.second.bVisible = false;
+		for (auto& Batch : Packet.Batches)
+		{
+			if (!Batch.Text) continue;
+			auto& Run = Buffers.Textures[Batch.Text];
+			if (!Run.Texture)
+			{
+				const auto& Mask = *Batch.Text;
+				auto Desc = FRHITextureCreateDesc::Create2D("MonaText", Mask.Width, Mask.Height, EPixelFormat::RGBA8_UNORM);
+				Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
+				Run.Texture = RHICreateTexture(Desc);
+				Cmd.UpdateTexture2D(Run.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask.Width, Mask.Height),
+					Mask.Width * 4, std::as_bytes(std::span(Mask.Pixels)));
+				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Run.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+			}
+			Run.bVisible = true;
+			Batch.Texture = Run.Texture;
+		}
+		std::erase_if(Buffers.Textures, [](const auto& Pair) { return !Pair.second.bVisible; });
+	}
+
 	auto SubmitSurface(std::shared_ptr<FSurfaceResources> R, std::shared_ptr<FSurfaceBuffers> Buffers, FViewportRHIRef Target, FSurfacePacket Packet) -> void
 	{
-		ENQUEUE_RENDER_COMMAND(MonaSurface)([R, Buffers, Target, Packet = std::move(Packet)](FRHICommandListImmediate& Cmd) {
+		ENQUEUE_RENDER_COMMAND(MonaSurface)([R, Buffers, Target, Packet = std::move(Packet)](FRHICommandListImmediate& Cmd) mutable {
 			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
+			ResolveText(Cmd, *Buffers, Packet);
 			Cmd.BeginDrawingViewport(Target, nullptr);
 			auto Back = GDynamicRHI->RHIGetViewportBackBuffer(Target);
 			if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y)

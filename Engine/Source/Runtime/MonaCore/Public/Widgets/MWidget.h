@@ -23,6 +23,14 @@ namespace Durin
 
 	class IViewportDisplaySource;
 
+	// Immutable coverage shared by paint snapshots and render commands.
+	struct FMonaTextMask
+	{
+		uint32 Width;
+		uint32 Height;
+		std::vector<uint32> Pixels;
+	};
+
 	struct FMonaBox
 	{
 		FMonaRect Bounds;
@@ -31,16 +39,20 @@ namespace Durin
 		// An expired image skips drawing. An absent slot denotes a solid box.
 		std::optional<std::weak_ptr<IViewportDisplaySource>> Image{};
 		FMonaRect UV{{0, 0}, {1, 1}};
+		std::shared_ptr<const FMonaTextMask> Text{};
 	};
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, CaptureLost, FocusLost };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Wheel, CaptureLost, FocusLost };
 	struct FMonaInput
 	{
 		EMonaInput Type;
 		FVector2f Position{}; // Logical surface coordinates
 		EKey Key = EKey::None;
+		float WheelDelta = 0;
+		bool bShift = false;
+		bool bRepeat = false;
 	};
 
 	struct FMonaReply
@@ -72,6 +84,11 @@ namespace Durin
 
 	protected:
 		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
+		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
+		virtual auto RevealChild(const MWidget&) -> void {}
+		MONACORE_API auto HasFocus() const -> bool;
+		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }
+		auto GetArrangedBounds() const -> FMonaRect { return ArrangedBounds; }
 		virtual auto CanMount() const -> bool { return true; }
 		auto IsMounted() const -> bool { return Root != nullptr; }
 		MONACORE_API auto CanChange() const -> bool;
@@ -96,6 +113,8 @@ namespace Durin
 		std::weak_ptr<MWidget> ParentWidget;
 		std::vector<std::shared_ptr<MWidget>> Children;
 		FMonaWidgetRoot* Root = nullptr;
+		FMonaRect ArrangedClip{};
+		FMonaRect ArrangedBounds{};
 		FVector2f Desired{};
 		bool bCollapsed = false;
 	};

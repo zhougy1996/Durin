@@ -22,6 +22,7 @@ namespace Durin::Mona
 		std::array<int32, 4> Scissor;
 		FTextureRHIRef Texture;
 		std::shared_ptr<FViewportOutputReceipt> Receipt;
+		std::shared_ptr<const FMonaTextMask> Text{};
 	};
 
 	// Only resolved resources and values cross the render command boundary.

@@ -7,6 +7,7 @@
 #include "Engine/EngineGlobals.h"
 #include "EngineFrame.h"
 #include "Mona.h"
+#include "Widgets/MControls.h"
 #include "RenderingThread.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -100,7 +101,7 @@ namespace Durin::MonaSample
 		struct FSample
 		{
 			FSampleClient Client;
-			std::shared_ptr<FCornerImage> Image = std::make_shared<FCornerImage>();
+			std::shared_ptr<FCornerImage> Image;
 			std::shared_ptr<FSceneViewport> Scene;
 			std::weak_ptr<MWindow> Window;
 			bool bReported = false;
@@ -108,30 +109,100 @@ namespace Durin::MonaSample
 		std::unique_ptr<FSample> Sample;
 		std::weak_ptr<MWindow> PendingOwner;
 
-		auto Open(const std::shared_ptr<MWindow>& Owner, bool bScene) -> std::shared_ptr<MWindow>
+		auto BuildSettings() -> std::shared_ptr<MScrollBox>
+		{
+			auto Form = std::make_shared<MScrollBox>();
+			FMonaStyle Title;
+			Title.FontSize = 24;
+			Title.Padding = 14;
+			FMonaStyle Caption;
+			Caption.Foreground = 0xffe6c087;
+			Caption.Padding = 12;
+			FMonaStyle Row;
+			Row.Padding = 12;
+			FMonaStyle Action = Row;
+			Action.Background = 0xff695128;
+
+			Form->AddChild(std::make_shared<MLabel>("文字设置   Typography", Title));
+			Form->AddChild(std::make_shared<MLabel>("拖动或按 ← → 调整    Tab 切换控件", Caption));
+			auto Preview = std::make_shared<MLabel>("山间日出   Sunrise 06:30", Title);
+			Form->AddChild(Preview);
+			struct FSettings
+			{
+				int32 Size = 24;
+				int32 Opacity = 90;
+			};
+			auto Settings = std::make_shared<FSettings>();
+			auto Refresh = [Settings, Preview, Title] {
+				auto Style = Title;
+				Style.FontSize = static_cast<float>(Settings->Size);
+				Style.Foreground = 0x00ffffffu | (static_cast<uint32>(Settings->Opacity * 255 / 100) << 24);
+				Preview->SetStyle(std::move(Style));
+			};
+			Refresh();
+			auto Size = std::make_shared<MNumericDrag>(Settings->Size, 12, 32,
+				[Settings, Refresh](EMonaEdit, int32 Value) {
+					Settings->Size = Value;
+					Refresh();
+				}, Row);
+			auto Opacity = std::make_shared<MNumericDrag>(Settings->Opacity, 20, 100,
+				[Settings, Refresh](EMonaEdit, int32 Value) {
+					Settings->Opacity = Value;
+					Refresh();
+				}, Row);
+			Form->AddChild(std::make_shared<MLabel>("字号   Font size", Caption));
+			Form->AddChild(Size);
+			Form->AddChild(std::make_shared<MLabel>("不透明度   Opacity (%)", Caption));
+			Form->AddChild(Opacity);
+			Form->AddChild(std::make_shared<MBox>(FVector2f{1, 16}, 0));
+			Form->AddChild(std::make_shared<MButton>("恢复默认   Reset",
+				[Settings, Size, Opacity, Refresh] {
+					*Settings = {};
+					Size->SetValue(Settings->Size);
+					Opacity->SetValue(Settings->Opacity);
+					Refresh();
+				}, Action));
+			Form->AddChild(std::make_shared<MLabel>("Esc 取消拖动   •   Enter 确认按钮", Caption));
+			return Form;
+		}
+
+		enum class ESample { Probe, Scene, Controls };
+		ESample PendingMode = ESample::Scene;
+
+		auto Open(const std::shared_ptr<MWindow>& Owner, ESample Mode) -> std::shared_ptr<MWindow>
 		{
 			Sample = std::make_unique<FSample>();
 			auto Window = std::make_shared<MWindow>();
-			Window->SetTitle("Mona Native Surface");
-			Window->ReshapeWindow({90, 90}, {480, 408});
-			auto Stack = std::make_shared<MVerticalBox>();
-			Stack->AddChild(std::make_shared<MValueBar>());
-			if (bScene)
+			if (Mode == ESample::Controls)
 			{
-				Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client);
-				auto Main = GEngine->GetMainSceneViewport();
-				Sample->Scene->SetSceneGeneration(Main ? std::max<uint64>(1, Main->GetSceneGeneration()) : 1);
-				GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
-				auto View = std::make_shared<MViewport>();
-				View->SetDesiredSize({480, 240});
-				View->SetDisplaySource(Sample->Scene);
-				Stack->AddChild(View);
+				Window->SetTitle("Mona Settings");
+				Window->ReshapeWindow({90, 90}, {420, 464});
+				Window->SetContent(BuildSettings());
 			}
-			auto Image = std::make_shared<MViewport>();
-			Image->SetDesiredSize({480, 144});
-			Image->SetDisplaySource(Sample->Image);
-			Stack->AddChild(Image);
-			Window->SetContent(Stack);
+			else
+			{
+				Window->SetTitle("Mona Native Surface");
+				Window->ReshapeWindow({90, 90}, {480, 408});
+				auto Stack = std::make_shared<MVerticalBox>();
+				Stack->AddChild(std::make_shared<MValueBar>());
+				if (Mode == ESample::Scene)
+				{
+					Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client);
+					auto Main = GEngine->GetMainSceneViewport();
+					Sample->Scene->SetSceneGeneration(Main ? std::max<uint64>(1, Main->GetSceneGeneration()) : 1);
+					GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
+					auto View = std::make_shared<MViewport>();
+					View->SetDesiredSize({480, 240});
+					View->SetDisplaySource(Sample->Scene);
+					Stack->AddChild(View);
+				}
+				Sample->Image = std::make_shared<FCornerImage>();
+				auto Image = std::make_shared<MViewport>();
+				Image->SetDesiredSize({480, 144});
+				Image->SetDisplaySource(Sample->Image);
+				Stack->AddChild(Image);
+				Window->SetContent(Stack);
+			}
 			const bool bAdded = Mona::FMonaApplication::Get().AddNativeWindow(Window,
 				[](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
 					auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(GetRuntimeShaderTarget()));
@@ -155,9 +226,10 @@ namespace Durin::MonaSample
 		const auto* Mode = std::getenv("DURIN_MONA_SAMPLE");
 		if (!Mode) return true;
 		const bool bVerify = std::string_view(Mode) == "verify";
-		if (bVerify || std::string_view(Mode) == "1") PendingOwner = Owner;
+		PendingMode = std::string_view(Mode) == "controls" ? ESample::Controls : ESample::Scene;
+		if (bVerify || PendingMode == ESample::Controls || std::string_view(Mode) == "1") PendingOwner = Owner;
 		if (!bVerify) return true;
-		auto Window = Open(Owner, false);
+		auto Window = Open(Owner, ESample::Probe);
 		if (!Window || Mona::GetActiveUIBackend()) return false;
 		auto& App = Mona::FMonaApplication::Get();
 		for (int Frame = 0; Frame < 3; ++Frame) RenderEngineFrame();
@@ -175,12 +247,22 @@ namespace Durin::MonaSample
 		if (auto Owner = PendingOwner.lock())
 		{
 			PendingOwner.reset();
-			if (!Open(Owner, true)) DURIN_ERROR(STR("Could not open Mona sample"));
+			if (!Open(Owner, PendingMode)) DURIN_ERROR(STR("Could not open Mona sample"));
 		}
 		if (!Sample) return;
 		auto Window = Sample->Window.lock();
 		if (!Window) return Shutdown();
-		if (!Sample->bReported && Sample->Scene->QueryPresentation(Sample->Scene->GetSceneGeneration(),
+		if (Sample->bReported) return;
+		if (!Sample->Scene)
+		{
+			if (Mona::FMonaApplication::Get().GetRenderer()->IsWindowPresented(*Window))
+			{
+				Sample->bReported = true;
+				DURIN_INFO(STR("Mona settings presentation verified"));
+			}
+			return;
+		}
+		if (Sample->Scene->QueryPresentation(Sample->Scene->GetSceneGeneration(),
 			Window.get()) == EScenePresentationState::Presented)
 		{
 			Sample->bReported = true;
