@@ -4,7 +4,7 @@
 
 namespace Durin
 {
-	// Generation and spatial queries share the same floor and projection rules.
+	// Generation uses grid coordinates. Runtime queries measure distance to cell bounds in XY or XYZ.
 	struct FWorldPartitionGrid
 	{
 		using FCoordinate = std::array<int32, 3>;
@@ -12,8 +12,6 @@ namespace Durin
 		FVector3 Origin;
 		double Size;
 		bool bIs2D;
-
-		auto operator==(const FWorldPartitionGrid&) const -> bool = default;
 
 		auto Coordinate(const FVector3& Position) const -> std::optional<FCoordinate>
 		{

@@ -2069,7 +2069,7 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	EXPECT_TRUE(Near->IsLevelVisible());
 	EXPECT_FALSE(Far->IsLevelVisible());
 	// Rebuilding the index must not replenish the current tick's activation budget.
-	Grid->GridOrigin.z = 3.;
+	Add(3000., 3010.);
 	Host->UpdateLevelStreaming();
 	EXPECT_FALSE(Far->IsLevelVisible());
 	Step();
@@ -2170,7 +2170,7 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	EXPECT_TRUE(Far->ShouldBeLoaded());
 	EXPECT_FALSE(Far->ShouldBeVisible());
 	EXPECT_TRUE(Near->ShouldBeVisible());
-	// A new entry must be visible to both indices after a projected query.
+	// A new entry must be visible to both query modes after a projected query.
 	auto* Added = Add(2000., 2010.);
 	Provider.Sources = {{"Above", {2000., 0., 500.}, 0., ETarget::Loaded, true}};
 	Compare();

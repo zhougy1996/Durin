@@ -80,6 +80,7 @@ durin_add_native_test(CoreUtilityTests
 		Private/ProfilingTests.cpp
 		Private/StringHelperTests.cpp
 		Private/StartupCommandTests.cpp
+		Private/StaticSpatialIndexTests.cpp
 		Private/TimeTests.cpp
 		Private/TransformTests.cpp
 		Private/UnifiedErrorTests.cpp

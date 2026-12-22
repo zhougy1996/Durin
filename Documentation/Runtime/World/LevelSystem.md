@@ -425,27 +425,25 @@ enabled or disabled at runtime. Custom providers implement
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
-Generation and lookup use `FWorldPartitionGrid` for coordinate conversion.
+Generation uses `FWorldPartitionGrid` for coordinate conversion.
 PIE duplicates the authored partition settings. In PIE and cooked Worlds,
-the runtime hash builds a transient spatial index from cell content bounds.
-The partition creates its transient `DWorldPartitionStreamingPolicy` on
-the first streaming update with placements. Each index entry covers all
-buckets touched by its bounds, including the far edge of a cross-cell actor
-group. Runtime placement additions and grid changes rebuild the index on
-the next update. Regenerate cells to change their membership. A runtime
-index rebuild preserves generated bounds and actor groups.
+the runtime hash uses Core's `TStaticSpatialIndexRTree<size_t>` from
+`Math/StaticSpatialIndex.h` to index cell content bounds by placement index.
+Core owns packing and traversal. The runtime hash supplies the box intersection
+test and computes exact distances for the selected projection.
+Each placement appears once, including groups that span many grid cells.
+Leaves hold up to 64 placements in XY Hilbert order. Internal nodes group up
+to 16 children and store their combined XYZ bounds. Appending placements
+rebuilds the tree on the next update. Regenerate cells to change their
+membership. The partition creates its transient `DWorldPartitionStreamingPolicy`
+on the first streaming update with placements.
 
 In 2D, the source disk intersects the cell's XY rectangle. In 3D, the source
 sphere intersects its XYZ box. Touching counts in both modes. Set `bForce2D`
-on a source or its component to query all heights in a 3D partition. Its first
-use builds a separate XY index shared by projected sources. Other sources
-continue to use XYZ. The index deduplicates candidates per source before
-exact distance checks. Nonfinite positions and nonfinite or negative radii
-are ignored.
-An entry spanning more than 256 buckets is tested separately. A source
-spanning more than 256 buckets scans the cells. Unrepresentable grid ranges
-use the same fallbacks. These limits bound grid traversal, without clipping
-the source radius or excluding large groups.
+on a source or its component to query all heights in a 3D partition.
+Both modes traverse the same tree. The query skips branches and placements
+outside the source's bounding box before computing exact distances.
+Nonfinite positions and nonfinite or negative radii are ignored.
 
 `DWorldPartitionRuntimeHash::ForEachStreamingCellsSources` reports each
 matching placement, target state and distance once per source.

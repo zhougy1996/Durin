@@ -6,12 +6,13 @@
 
 namespace Durin
 {
-	auto DWorldPartitionStreamingPolicy::Schedule(FEntries Entries, FTargets Targets) -> std::vector<FWork>
+	auto DWorldPartitionStreamingPolicy::BuildPending(FEntries Entries, FTargets Targets) -> std::vector<FWork>
 	{
 		// A withdrawn cell stays in the work set until incremental removal finishes.
 		for (size_t Index : Tracked) Targets.try_emplace(Index);
 		Tracked.clear();
 		std::vector<FWork> Pending;
+		Pending.reserve(Targets.size());
 		for (const auto& [Index, Demand] : Targets)
 		{
 			auto* Cell = Entries[Index].Get();
@@ -30,17 +31,23 @@ namespace Durin
 				Priority = EPriority::Remove;
 			Pending.push_back({Index, Priority, Demand.Distance});
 		}
-		std::ranges::sort(Pending, [](const FWork& A, const FWork& B) {
-			return std::tie(A.Priority, A.Distance, A.Index) < std::tie(B.Priority, B.Distance, B.Index);
-		});
 		return Pending;
+	}
+
+	void DWorldPartitionStreamingPolicy::SortPending(std::vector<FWork>& Pending)
+	{
+		std::ranges::sort(Pending, [](const FWork& A, const FWork& B) {
+			if (A.Priority != B.Priority) return A.Priority < B.Priority;
+			if (A.Distance != B.Distance) return A.Distance < B.Distance;
+			return A.Index < B.Index;
+		});
 	}
 
 	void DWorldPartitionStreamingPolicy::UpdateStreamingState(DWorld& Host, DWorldPartition& Partition,
 		DWorldPartitionRuntimeHash& RuntimeHash, std::span<const FWorldPartitionStreamingSource> Sources)
 	{
 		const auto& Entries = Host.GetStreamingLevels();
-		// Placements are appended during play. Grid edits only invalidate the hash.
+		// Placements are append-only during play, so only new entries need classification.
 		for (; EntryCount < Entries.size(); ++EntryCount)
 		{
 			auto* Entry = Entries[EntryCount].Get();
@@ -50,15 +57,13 @@ namespace Durin
 				Tracked.push_back(EntryCount);
 		}
 
-		FTargets Targets;
+		auto Targets = MakeTargets();
 		[[maybe_unused]] const size_t Checks = RuntimeHash.ForEachStreamingCellsSources(Entries, Sources,
 			[&](size_t Index, EStreamingSourceTargetState State, double Distance) {
-				const auto Target = State == EStreamingSourceTargetState::Activated ? ETarget::Visible : ETarget::LoadedHidden;
-				auto& Demand = Targets[Index];
-				if (Target > Demand.Target || (Target == Demand.Target && Distance < Demand.Distance))
-					Demand = {Target, Distance};
+				Targets[Index].Merge(State, Distance);
 			});
-		const auto Pending = Schedule(Entries, std::move(Targets));
+		auto Pending = BuildPending(Entries, std::move(Targets));
+		SortPending(Pending);
 #if DURIN_WITH_EDITOR && DO_CHECK
 		Partition.LastBoundsChecks = Checks;
 		Partition.LastCellAdvances = 0;
