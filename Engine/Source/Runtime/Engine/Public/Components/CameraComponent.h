@@ -65,12 +65,31 @@ namespace Durin
 		auto operator==(const FViewDistanceSettings&) const -> bool = default;
 	};
 
+	class DCameraComponent;
+	struct FSceneViewInitOptions;
+
+	// One view sample. The optional camera supplies post-processing and history identity.
+	struct FMinimalViewInfo
+	{
+		FVector3 Location{0.};
+		FQuat Rotation{1., 0., 0., 0.};
+		FCameraProjectionSettings Projection;
+		FViewDistanceSettings ViewDistance;
+		const DCameraComponent* Camera = nullptr;
+
+		ENGINE_API auto ApplyTo(FSceneViewInitOptions& View, uint32 Width, uint32 Height) const -> void;
+	};
+
 	// Provides a scene transform plus validated perspective projection and view matrices.
 	DCLASS()
 	class DCameraComponent : public DSceneComponent
 	{
 		GENERATED_BODY()
 	public:
+		DPROPERTY(Edit, Category = "Camera")
+		bool bActive = true;
+		ENGINE_API virtual auto GetCameraView() const -> FMinimalViewInfo;
+
 		DPROPERTY(Edit, Category = "Post Process")
 		FPostProcessSettings PostProcessSettings;
 		DPROPERTY(Edit, Category = "Post Process", ClampMin = "0", ClampMax = "1")

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/Actor.h"
 #include "WorldPartition.gen.h"
@@ -8,6 +9,7 @@ namespace Durin
 {
 	class AActor;
 	class DWorld;
+	struct FSceneViewInitOptions;
 
 	// The combined world bounds of linked actors determine their shared home cell.
 	DSTRUCT()
@@ -18,9 +20,9 @@ namespace Durin
 		DPROPERTY()
 		TObjectPtr<AActor> Actor;
 		DPROPERTY(Edit)
-		FVector2 LocalMin{0.};
+		FVector3 LocalMin{0.};
 		DPROPERTY(Edit)
-		FVector2 LocalMax{0.};
+		FVector3 LocalMax{0.};
 	};
 
 	DCLASS()
@@ -32,13 +34,19 @@ namespace Durin
 		ENGINE_API ~DWorldPartition() override;
 		DPROPERTY(Edit)
 		double CellSize = 40.;
+		// Project onto XY for placement and streaming, preserving full content bounds.
 		DPROPERTY(Edit)
-		FVector2 GridOrigin{0., -20.};
+		bool bIs2D = true;
+		DPROPERTY(Edit)
+		FVector3 GridOrigin{0.};
+		DPROPERTY(Edit)
+		double LoadingRange = 80.;
 		// Maximum hidden-to-visible cell transitions started per World tick. Zero pauses activation.
 		DPROPERTY(Edit)
 		uint32 MaxCellActivationsPerFrame = 1;
 #if DURIN_WITH_EDITOR
-		bool bShowPlayCellBounds = true;
+		bool bShowPlayCellBounds = false;
+		static auto DrawPlayCellBounds(const DWorld& World, FSceneViewInitOptions& View) -> void;
 #endif
 		DPROPERTY(EditorOnly)
 		std::vector<FWorldPartitionActorDesc> ActorDescs;
@@ -62,14 +70,11 @@ namespace Durin
 	public:
 		explicit DWorldPartitionCell(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		DPROPERTY()
-		FVector2 BoundsMin{0.};
+		FVector3 BoundsMin{0.};
 		DPROPERTY()
-		FVector2 BoundsMax{0.};
+		FVector3 BoundsMax{0.};
 		DPROPERTY()
 		std::vector<FGuid> ActorIds;
-#if DURIN_WITH_EDITOR
-		std::optional<std::pair<int32, int32>> PlayGridCoordinate;
-#endif
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> PlayCellSource;
 	};

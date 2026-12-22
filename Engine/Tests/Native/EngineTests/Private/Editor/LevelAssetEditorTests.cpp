@@ -607,10 +607,58 @@ namespace
 		CheckEditor();
 	}
 
+	TEST_F(FLevelMapLifecycleTests, PartitionProjectsOnlyTheGridWhenGeneratingPlayCells)
+	{
+		FModuleManager::Get().LoadModuleChecked("Engine");
+		auto* Partition = World->CreateWorldPartition();
+		Partition->GridOrigin.z = 10.;
+		for (double Z : {0., 90.})
+		{
+			auto* Marker = World->SpawnActor<APlayerStart>();
+			ASSERT_TRUE(Marker && Marker->SetActorLocation({3., 0., Z}));
+			Partition->ActorDescs.push_back({.Actor = Marker, .LocalMin = {-1., -1., -2.}, .LocalMax = {1., 1., 2.}});
+		}
+		for (bool Is2D : {true, false})
+		{
+			Partition->bIs2D = Is2D;
+			std::string Error;
+			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
+			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
+			ASSERT_EQ(Entries.size(), Is2D ? 1u : 2u);
+			auto* Lower = Cast<DWorldPartitionCell>(Entries.front().Get());
+			auto* Upper = Cast<DWorldPartitionCell>(Entries.back().Get());
+			ASSERT_TRUE(Lower && Upper);
+			EXPECT_EQ(Lower->GetFName(), FName(Is2D ? "Cell_0_0" : "Cell_0_0_-1"));
+			EXPECT_EQ(Upper->GetFName(), FName(Is2D ? "Cell_0_0" : "Cell_0_0_2"));
+			EXPECT_EQ(Lower->BoundsMin.z, -2.);
+			EXPECT_EQ(Lower->BoundsMax.z, Is2D ? 92. : 2.);
+			EXPECT_EQ(Upper->BoundsMax.z, 92.);
+			Host->RequestStopPlaySession();
+			Host->Tick(0.0f, false);
+		}
+	}
+
+	TEST_F(FLevelMapLifecycleTests, PlayFromCameraWithoutAPlayerUsesTheRequestedPreview)
+	{
+		auto* Camera = World->SpawnActor<ACameraActor>("AutoCamera");
+		ASSERT_TRUE(Camera);
+		Camera->bAutoActivateForPlayer = true;
+		const auto EditorLocation = FEditorEngineTestAccess::BuildMainSceneView(*Host, 640, 480).ViewLocation;
+		FPlayRequest Request{.SourceLevel = Level, .StartLocation = EPlayStartLocation::EditorCamera,
+			.CameraLocation = {11., 12., 13.}, .CameraTarget = {12., 12., 13.}, .GameMode = nullptr};
+		std::string Error;
+		ASSERT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
+		EXPECT_EQ(Host->GetPlayWorld()->GetLocalPlayerController(), nullptr);
+		EXPECT_EQ(FEditorEngineTestAccess::BuildMainSceneView(*Host, 640, 480).ViewLocation, Request.CameraLocation);
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
+		EXPECT_EQ(FEditorEngineTestAccess::BuildMainSceneView(*Host, 640, 480).ViewLocation, EditorLocation);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, PartitionReloadsIndependentInstancesFromUnsavedTemplate)
 	{
 		FModuleManager::Get().LoadModuleChecked("Engine");
-		auto* Spatial = World->SpawnActor<AActor>("Spatial");
+		auto* Spatial = World->SpawnActor<ACameraActor>("Spatial");
 		ASSERT_TRUE(Spatial && Spatial->SetActorLabel("Unsaved spatial label"));
 		World->CreateWorldPartition()->ActorDescs.push_back({.Actor = Spatial});
 		std::string Error;

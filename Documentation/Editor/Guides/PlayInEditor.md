@@ -11,12 +11,13 @@ Use the **Play** menu or these shortcuts:
 - `F7`: advance one frame while paused
 
 The Play menu also offers **Play From Camera**, the equivalent start modes in a
-separate game window, and a physics toggle. Play From Start uses the level's
-primary camera. Play From Camera creates a transient camera at the current editor
-view and never adds that camera to the editor level.
+separate game window, and a physics toggle. Play From Start normally follows the pawn.
+To start with a placed camera, enable `bAutoActivateForPlayer` on a Camera Actor
+in the persistent level. Play From Camera creates a transient camera at the
+current editor view and never adds that camera to the editor level.
 
-Play creates a transient copy of the current level, switches the scene viewport to
-the copied level's primary camera, and begins the world/actor/component runtime
+Play creates a transient copy of the current level, switches to the play
+view and begins the world/actor/component runtime
 lifecycle. Unsaved editor changes are included in the copy. Runtime changes are
 discarded when Play stops.
 

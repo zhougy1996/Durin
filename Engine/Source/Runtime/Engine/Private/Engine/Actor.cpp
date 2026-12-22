@@ -7,6 +7,7 @@
 #include "Misc/Time.h"
 
 #include "Components/ActorComponent.h"
+#include "Components/CameraComponent.h"
 #include "Collision/CollisionTypes.h"
 #include "Components/SceneComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -349,6 +350,25 @@ namespace Durin
 	auto AActor::GetComponentsSnapshot() const -> std::vector<TObjectPtr<DActorComponent>>
 	{
 		return OwnedComponents;
+	}
+
+	auto AActor::GetActorEyesViewPoint(FVector3& Location, FQuat& Rotation) const -> void
+	{
+		const auto Transform = GetActorTransform();
+		Location = Transform.Translation;
+		Rotation = Transform.Rotation;
+	}
+
+	auto AActor::CalcCamera() const -> FMinimalViewInfo
+	{
+		for (const auto& Component : GetComponents())
+			if (auto* Camera = Cast<DCameraComponent>(Component.Get()); Camera && Camera->bActive
+				&& !Camera->IsBeingDestroyed() && !Camera->IsPendingKill())
+				return Camera->GetCameraView();
+
+		FMinimalViewInfo View;
+		GetActorEyesViewPoint(View.Location, View.Rotation);
+		return View;
 	}
 
 	auto AActor::GetActorTransform() const -> FTransform

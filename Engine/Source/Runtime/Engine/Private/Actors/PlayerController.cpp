@@ -1,6 +1,8 @@
 #include "Actors/PlayerController.h"
 
 #include "Actors/Pawn.h"
+#include "Actors/CameraActor.h"
+#include "Components/CameraComponent.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Input/GameInputState.h"
@@ -12,10 +14,26 @@ namespace Durin
 	{
 	}
 
+	auto APlayerController::GetPlayerViewPoint() const -> FMinimalViewInfo
+	{
+		return GetViewTarget()->CalcCamera();
+	}
+
+	auto APlayerController::GetStreamingSourceLocationAndRotation(FVector3& Location, FQuat& Rotation) const -> void
+	{
+		if (!bUseCameraAsStreamingSource)
+			return GetViewTarget()->GetActorEyesViewPoint(Location, Rotation);
+		const auto View = GetPlayerViewPoint();
+		Location = View.Location;
+		Rotation = View.Rotation;
+	}
+
 	auto APlayerController::GetStreamingSource(FWorldPartitionStreamingSource& OutSource) const -> bool
 	{
 		if (!IsStreamingSourceEnabled()) return false;
-		OutSource = {GetFName(), GetViewTarget()->GetActorTransform().Translation};
+		OutSource = {GetFName()};
+		FQuat Rotation;
+		GetStreamingSourceLocationAndRotation(OutSource.Location, Rotation);
 		return true;
 	}
 
@@ -59,7 +77,14 @@ namespace Durin
 	{
 		CancelPlayerInput();
 		Super::OnPossessedPawnChanged(PreviousPawn, NewPawn);
-		if (NewPawn) ViewTarget = NewPawn;
+		if (NewPawn)
+		{
+			ViewTarget = NewPawn;
+			auto* Level = GetLevel();
+			auto* World = Level ? Level->GetWorld() : nullptr;
+			if (World && World->GetLocalPlayerController() == this)
+				if (auto* Camera = ACameraActor::FindAutoActivateCamera(*World)) ViewTarget = Camera;
+		}
 		else if (ViewTarget.Get() == PreviousPawn) ViewTarget = this;
 	}
 

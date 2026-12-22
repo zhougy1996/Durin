@@ -2,6 +2,12 @@
 
 #include "Actors/PlayerController.h"
 #include "Engine/World.h"
+#include "Hash/XxHash.h"
+#include "Math/Operations.h"
+#if DURIN_WITH_EDITOR
+#include "Rendering/PrimitiveDrawInterface.h"
+#include "SceneView.h"
+#endif
 #include "WorldPartition/WorldPartitionSubsystem.h"
 
 namespace Durin
@@ -12,39 +18,128 @@ namespace Durin
 		using ETarget = ELevelPlacementTarget;
 		using FEntries = std::vector<TObjectPtr<DLevelStreaming>>;
 
-		// Cap both index expansion for long actor groups and empty bucket probes
-		// for large sources. The caller uses an exact bounds test on overflow.
-		template<typename F>
-		bool VisitBuckets(FVector2 Min, FVector2 Max, FVector2 Origin, double Size, F Visit)
+		using FBucket = std::array<int32, 3>;
+		struct FBucketHash
 		{
-			if (!std::isfinite(Size) || Size <= 0.) return false;
-			const auto First = glm::floor((Min - Origin) / Size);
-			const auto Last = glm::floor((Max - Origin) / Size);
-			for (int Axis = 0; Axis < 2; ++Axis)
-				if (!(First[Axis] >= INT32_MIN && First[Axis] <= Last[Axis] && Last[Axis] <= INT32_MAX)) return false;
-			if ((Last.x - First.x + 1.) * (Last.y - First.y + 1.) > 256.) return false;
-			for (int64 X = static_cast<int64>(First.x); X <= Last.x; ++X)
-				for (int64 Y = static_cast<int64>(First.y); Y <= Last.y; ++Y)
-					Visit((static_cast<uint64>(X) << 32) | static_cast<uint32>(Y));
-			return true;
+			auto operator()(const FBucket& Key) const noexcept -> size_t
+			{
+				return FXxHash64::HashBuffer(Key.data(), Key.size() * sizeof(int32)).HashValue;
+			}
+		};
+
+		auto DistanceToCell(const FVector3& Position, const DWorldPartitionCell& Cell, bool bIs2D) -> double
+		{
+			const auto Delta = Position - glm::clamp(Position, Cell.BoundsMin, Cell.BoundsMax);
+			return bIs2D ? std::hypot(Delta.x, Delta.y) : std::hypot(Delta.x, Delta.y, Delta.z);
+		}
+
+		struct FSpatialIndex
+		{
+			FVector3 Origin;
+			double Size;
+			bool bIs2D;
+			std::unordered_map<FBucket, std::vector<size_t>, FBucketHash> Buckets;
+			std::vector<size_t> Oversized;
+
+			// Limit both bucket expansion and empty probes. Overflow uses an exact scan.
+			template<typename F>
+			bool VisitBuckets(FVector3 Min, FVector3 Max, F Visit) const
+			{
+				if (!std::isfinite(Size) || Size <= 0.) return false;
+				auto First = glm::floor((Min - Origin) / Size);
+				auto Last = glm::floor((Max - Origin) / Size);
+				if (bIs2D) First.z = Last.z = 0.;
+				double Count = 1.;
+				for (int Axis = 0; Axis < 3; ++Axis)
+				{
+					if (!(First[Axis] >= INT32_MIN && First[Axis] <= Last[Axis] && Last[Axis] <= INT32_MAX)) return false;
+					Count *= Last[Axis] - First[Axis] + 1.;
+				}
+				if (Count > 256.) return false;
+				for (int64 X = static_cast<int64>(First.x); X <= Last.x; ++X)
+					for (int64 Y = static_cast<int64>(First.y); Y <= Last.y; ++Y)
+						for (int64 Z = static_cast<int64>(First.z); Z <= Last.z; ++Z)
+							Visit(FBucket{int32(X), int32(Y), int32(Z)});
+				return true;
+			}
+
+			void Add(const DWorldPartitionCell& Cell, size_t Index)
+			{
+				if (!VisitBuckets(Cell.BoundsMin, Cell.BoundsMax, [&](const FBucket& Key) { Buckets[Key].push_back(Index); }))
+					Oversized.push_back(Index);
+			}
+		};
+	}
+
+#if DURIN_WITH_EDITOR
+	void DWorldPartition::DrawPlayCellBounds(const DWorld& World, FSceneViewInitOptions& View)
+	{
+		const auto* Partition = World.GetWorldPartition();
+		if (World.GetWorldType() != EWorldType::PIE || !Partition || !Partition->bShowPlayCellBounds)
+			return;
+		FViewPrimitiveDrawInterface Draw(View);
+		for (const auto& Entry : World.GetStreamingLevels())
+		{
+			const auto* Cell = Cast<DWorldPartitionCell>(Entry.Get());
+			if (!Cell) continue;
+			auto Min = Cell->BoundsMin;
+			auto Max = Cell->BoundsMax;
+			if (DistanceToCell(View.ViewLocation, *Cell, Partition->bIs2D) > View.ViewRenderDistance) continue;
+
+			FVector4f Color{1.f};
+			FSimpleElementLineStyle Style{.WidthPixels = 2.f};
+			switch (Cell->GetCurrentState())
+			{
+			case EState::Unloaded: Color = {.55f, .55f, .55f, 1.f}; Style.Pattern = ESimpleElementLinePattern::Dashed; break;
+			case EState::Loading: Color = {1.f, .55f, .04f, 1.f}; break;
+			case EState::LoadedNotVisible: Color = {.05f, .65f, 1.f, 1.f}; break;
+			case EState::MakingVisible: Color = {1.f, .95f, .05f, 1.f}; break;
+			case EState::LoadedVisible: Color = {.1f, 1.f, .2f, 1.f}; break;
+			case EState::MakingInvisible: Color = {.75f, .25f, 1.f, 1.f}; break;
+			case EState::FailedToLoad: Color = {1.f, .05f, .05f, 1.f}; break;
+			}
+			if (Partition->bIs2D) Min.z = Max.z = .5 * Min.z + .5 * Max.z;
+			if (Min == Max)
+			{
+				Draw.DrawPoint(Min, Color, 6.f, ESceneDepthPriorityGroup::Foreground);
+				continue;
+			}
+			// Draw each non-degenerate edge once, including flat and linear bounds.
+			for (int Axis = 0; Axis < 3; ++Axis)
+			{
+				if (Min[Axis] == Max[Axis]) continue;
+				const int U = (Axis + 1) % 3, V = (Axis + 2) % 3;
+				const int Rows = Min[U] == Max[U] ? 1 : 2;
+				const int Columns = Min[V] == Max[V] ? 1 : 2;
+				for (int I = 0; I < Rows; ++I)
+					for (int J = 0; J < Columns; ++J)
+					{
+						auto Start = Min;
+						if (I) Start[U] = Max[U];
+						if (J) Start[V] = Max[V];
+						auto End = Start;
+						End[Axis] = Max[Axis];
+						Draw.DrawLine(Start, End, Color, ESceneDepthPriorityGroup::Foreground, Style);
+					}
+			}
 		}
 	}
+#endif
 
 	struct DWorldPartition::FStreamingState
 	{
 		// Runtime placements are append-only. Indices survive vector growth and
 		// do not own cells or their loaded Worlds.
 		size_t Count = 0;
-		FVector2 Origin;
-		double Size;
-		std::unordered_map<uint64, std::vector<size_t>> Buckets;
-		std::vector<size_t> Cells, Oversized, Direct, Tracked;
+		FSpatialIndex Grid;
+		std::optional<FSpatialIndex> Projected;
+		std::vector<size_t> Cells, Direct, Tracked;
 #if DURIN_WITH_EDITOR && DO_CHECK
 		size_t BoundsChecks = 0;
 #endif
 
-		FStreamingState(const FEntries& Entries, FVector2 InOrigin, double InSize)
-			: Count(Entries.size()), Origin(InOrigin), Size(InSize)
+		FStreamingState(const FEntries& Entries, const DWorldPartition& Partition)
+			: Count(Entries.size()), Grid{Partition.GridOrigin, Partition.CellSize, Partition.bIs2D}
 		{
 			for (size_t Index = 0; Index < Count; ++Index)
 			{
@@ -57,13 +152,23 @@ namespace Durin
 				if (Cell->GetCurrentState() != EState::Unloaded || Cell->ShouldBeLoaded() || Cell->ShouldBeVisible())
 					Tracked.push_back(Index);
 				Cells.push_back(Index);
-				if (!VisitBuckets(Cell->BoundsMin, Cell->BoundsMax, Origin, Size,
-					[&](uint64 Key) { Buckets[Key].push_back(Index); }))
-					Oversized.push_back(Index);
+				Grid.Add(*Cell, Index);
 			}
 		}
 
-		auto Query(const FEntries& Entries, std::span<const FWorldPartitionStreamingSource> Sources)
+		const FSpatialIndex& GetIndex(const FEntries& Entries, bool bForce2D)
+		{
+			if (Grid.bIs2D || !bForce2D) return Grid;
+			if (!Projected)
+			{
+				Projected.emplace(FSpatialIndex{Grid.Origin, Grid.Size, true});
+				for (size_t Index : Cells)
+					Projected->Add(*static_cast<DWorldPartitionCell*>(Entries[Index].Get()), Index);
+			}
+			return *Projected;
+		}
+
+		auto Query(const FEntries& Entries, std::span<const FWorldPartitionStreamingSource> Sources, double LoadingRange)
 		{
 #if DURIN_WITH_EDITOR && DO_CHECK
 			BoundsChecks = 0;
@@ -77,12 +182,13 @@ namespace Durin
 			std::vector<size_t> Candidates;
 			for (const auto& Source : Sources)
 			{
-				const FVector2 Position(Source.Location);
-				if (!std::isfinite(Position.x) || !std::isfinite(Position.y)
-					|| !std::isfinite(Source.Radius) || Source.Radius < 0.) continue;
-				Candidates = Oversized;
-				if (VisitBuckets(Position - Source.Radius, Position + Source.Radius, Origin, Size, [&](uint64 Key) {
-					if (auto It = Buckets.find(Key); It != Buckets.end())
+				const auto& Position = Source.Location;
+				const double Radius = Source.Radius.value_or(LoadingRange);
+				if (!Math::IsFinite(Position) || !std::isfinite(Radius) || Radius < 0.) continue;
+				const auto& Spatial = GetIndex(Entries, Source.bForce2D);
+				Candidates = Spatial.Oversized;
+				if (Spatial.VisitBuckets(Position - Radius, Position + Radius, [&](const FBucket& Key) {
+					if (auto It = Spatial.Buckets.find(Key); It != Spatial.Buckets.end())
 						Candidates.insert(Candidates.end(), It->second.begin(), It->second.end());
 				}))
 				{
@@ -97,9 +203,8 @@ namespace Durin
 #if DURIN_WITH_EDITOR && DO_CHECK
 					++BoundsChecks;
 #endif
-					const auto Delta = Position - glm::clamp(Position, Cell->BoundsMin, Cell->BoundsMax);
-					const auto Distance = std::hypot(Delta.x, Delta.y);
-					if (!(Distance <= Source.Radius)) continue;
+					const auto Distance = DistanceToCell(Position, *Cell, Spatial.bIs2D);
+					if (!(Distance <= Radius)) continue;
 					const auto Target = Source.TargetState == EStreamingSourceTargetState::Activated
 						? ETarget::Visible : ETarget::LoadedHidden;
 					auto& Demand = Targets[Index];
@@ -117,13 +222,14 @@ namespace Durin
 	auto DWorldPartition::UpdateStreamingState(DWorld& Host) -> void
 	{
 		const auto& Entries = Host.GetStreamingLevels();
-		if (!Streaming || Streaming->Count != Entries.size() || Streaming->Origin != GridOrigin || Streaming->Size != CellSize)
-			Streaming = std::make_unique<FStreamingState>(Entries, GridOrigin, CellSize);
+		if (!Streaming || Streaming->Count != Entries.size() || Streaming->Grid.Origin != GridOrigin
+			|| Streaming->Grid.Size != CellSize || Streaming->Grid.bIs2D != bIs2D)
+			Streaming = std::make_unique<FStreamingState>(Entries, *this);
 
 		std::vector<FWorldPartitionStreamingSource> Sources;
 		if (const auto* Subsystem = Host.GetSubsystem<DWorldPartitionSubsystem>()) Subsystem->GetStreamingSources(Sources);
 		else if (const auto* Controller = Host.GetLocalPlayerController()) Controller->GetStreamingSources(Sources);
-		auto Targets = Streaming->Query(Entries, Sources);
+		auto Targets = Streaming->Query(Entries, Sources, LoadingRange);
 #if DURIN_WITH_EDITOR && DO_CHECK
 		LastBoundsChecks = Streaming->BoundsChecks;
 		LastCellAdvances = 0;

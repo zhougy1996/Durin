@@ -10,14 +10,17 @@
 namespace Durin
 {
 	class DCameraComponent;
+	class DWorld;
 
-	// Provides an actor-owned camera component for level camera selection.
 	DCLASS()
 	class ACameraActor : public AActor
 	{
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit ACameraActor(const FObjectInitializer& ObjectInitializer);
+		DPROPERTY(Edit, Category = "Camera")
+		bool bAutoActivateForPlayer = false;
+		ENGINE_API static auto FindAutoActivateCamera(const DWorld& World) -> ACameraActor*;
 		ENGINE_API auto GetCameraComponent() const -> DCameraComponent*;
 
 	private:

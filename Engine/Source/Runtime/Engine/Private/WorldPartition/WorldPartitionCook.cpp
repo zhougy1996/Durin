@@ -10,40 +10,29 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Engine/World.h"
+#include "Math/Box.h"
 #include "Serialization/BinaryFormat.h"
-#include "Actors/CameraActor.h"
 
 namespace Durin
 {
 	namespace
 	{
-		using FCoordinate = std::pair<int32, int32>;
-		struct FPartitionBounds
-		{
-			FVector2 Min;
-			FVector2 Max;
+		using FCoordinate = std::array<int32, 3>;
 
-			void Include(const FPartitionBounds& Other)
-			{
-				Min = glm::min(Min, Other.Min);
-				Max = glm::max(Max, Other.Max);
-			}
-		};
+		void Include(FBox& Bounds, const FBox& Other)
+		{
+			Bounds.AddPoint(Other.Min);
+			Bounds.AddPoint(Other.Max);
+		}
 
 		struct FCellDesc
 		{
 			std::string Name;
-			FPartitionBounds Bounds;
+			FBox Bounds;
 			std::vector<DObject*> Actors;
 		};
 		using FCellIndex = std::map<FCoordinate, FCellDesc>;
 
-		auto CheckBounds(FPartitionBounds B) -> void
-		{
-			if (!std::isfinite(B.Min.x) || !std::isfinite(B.Min.y) || !std::isfinite(B.Max.x)
-				|| !std::isfinite(B.Max.y) || B.Min.x > B.Max.x || B.Min.y > B.Max.y)
-				throw std::runtime_error("Invalid World Partition actor bounds.");
-		}
 		auto CellAxis(double Value, double Origin, double Size) -> int32
 		{
 			const double GridPosition = (Value - Origin) / Size;
@@ -52,18 +41,21 @@ namespace Durin
 				throw std::runtime_error("World Partition coordinate is out of range.");
 			return static_cast<int32>(Index);
 		}
-		auto WorldBounds(const FWorldPartitionActorDesc& Desc) -> FPartitionBounds
+		auto WorldBounds(const FWorldPartitionActorDesc& Desc) -> FBox
 		{
-			CheckBounds({Desc.LocalMin, Desc.LocalMax});
+			const FBox Local(Desc.LocalMin, Desc.LocalMax);
+			if (!Local.bIsValid || !Math::IsFinite(Local.Min) || !Math::IsFinite(Local.Max))
+				throw std::runtime_error("Invalid World Partition actor bounds.");
 			const auto Matrix = Desc.Actor->GetActorTransform().ToMatrix();
-			FPartitionBounds B{FVector2(std::numeric_limits<double>::max()), FVector2(std::numeric_limits<double>::lowest())};
-			for (double X : {Desc.LocalMin.x, Desc.LocalMax.x})
-				for (double Y : {Desc.LocalMin.y, Desc.LocalMax.y})
-				{
-					const FVector2 P(Matrix * FVector4(X, Y, 0., 1.));
-					B.Min = glm::min(B.Min, P);
-					B.Max = glm::max(B.Max, P);
-				}
+			FBox B;
+			for (double X : {Local.Min.x, Local.Max.x})
+				for (double Y : {Local.Min.y, Local.Max.y})
+					for (double Z : {Local.Min.z, Local.Max.z})
+					{
+						const FVector3 Point(Matrix * FVector4(X, Y, Z, 1.));
+						if (!Math::IsFinite(Point)) throw std::runtime_error("Invalid World Partition world bounds.");
+						B.AddPoint(Point);
+					}
 			return B;
 		}
 		// Use persistent serialization semantics: weak and soft values never establish
@@ -113,7 +105,7 @@ namespace Durin
 		{
 			size_t Parent;
 			size_t Count = 1;
-			FPartitionBounds Bounds;
+			FBox Bounds;
 		};
 		auto BuildIndex(const DWorldPartition& Partition, DLevel& Level, const ITargetPlatform* CookTarget,
 			bool RetainEditorOnly, std::vector<TObjectPtr<AActor>>& PersistentActors) -> FCellIndex
@@ -130,11 +122,9 @@ namespace Durin
 				auto* Actor = Desc.Actor.Get();
 				const FGuid ActorId = Actor ? Actor->GetActorGuid() : FGuid{};
 				if (!Actor || !Level.ContainsActor(Actor) || !Actors.emplace(Actor, Groups.size()).second
-					|| !ActorId.IsValid() || !Ids.insert(ActorId).second || Level.GetPrimaryCameraActor() == Actor)
+					|| !ActorId.IsValid() || !Ids.insert(ActorId).second)
 					throw std::runtime_error("Invalid or duplicate World Partition actor descriptor.");
-				const auto B = WorldBounds(Desc);
-				CheckBounds(B);
-				Groups.push_back({Groups.size(), 1, B});
+				Groups.push_back({Groups.size(), 1, WorldBounds(Desc)});
 			}
 			auto Root = [&](size_t I) {
 				while (Groups[I].Parent != I) { Groups[I].Parent = Groups[Groups[I].Parent].Parent; I = Groups[I].Parent; }
@@ -183,7 +173,7 @@ namespace Durin
 					if (Groups[A].Count < Groups[B].Count) std::swap(A, B);
 					Groups[B].Parent = A;
 					Groups[A].Count += Groups[B].Count;
-					Groups[A].Bounds.Include(Groups[B].Bounds);
+					Include(Groups[A].Bounds, Groups[B].Bounds);
 				}
 			}
 			for (size_t I = 0; I < Groups.size(); ++I)
@@ -191,14 +181,15 @@ namespace Durin
 				const auto& Bounds = Groups[Root(I)].Bounds;
 				const auto Center = .5 * Bounds.Min + .5 * Bounds.Max;
 				auto& Cell = Cells[{CellAxis(Center.x, Partition.GridOrigin.x, Size),
-					CellAxis(Center.y, Partition.GridOrigin.y, Size)}];
-				if (Cell.Actors.empty()) Cell.Bounds = Bounds;
-				else Cell.Bounds.Include(Bounds);
+					CellAxis(Center.y, Partition.GridOrigin.y, Size),
+					Partition.bIs2D ? 0 : CellAxis(Center.z, Partition.GridOrigin.z, Size)}];
+				Include(Cell.Bounds, Bounds);
 				Cell.Actors.push_back(Partition.ActorDescs[I].Actor.Get());
 			}
 			for (auto& [Coord, Cell] : Cells)
 			{
-				Cell.Name = std::format("Cell_{}_{}", Coord.first, Coord.second);
+				Cell.Name = Partition.bIs2D ? std::format("Cell_{}_{}", Coord[0], Coord[1])
+					: std::format("Cell_{}_{}_{}", Coord[0], Coord[1], Coord[2]);
 				std::ranges::sort(Cell.Actors, {}, [](DObject* Actor) { return static_cast<AActor*>(Actor)->GetActorGuid(); });
 			}
 			return Cells;
@@ -256,10 +247,9 @@ namespace Durin
 		TStrongObjectPtr<DWorld> Play(static_cast<DWorld*>(*Copy));
 		const auto* Package = Source.GetPackage();
 		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
-		for (const auto& [Coord, Cell] : Cells)
+		for (const auto& Cell : Cells | std::views::values)
 		{
 			auto* Entry = NewObject<DWorldPartitionCell>(Play.Get(), FName(Cell.Name));
-			Entry->PlayGridCoordinate = Coord;
 			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Cell.Name, Cell);
 			if (!Play->AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Cell.Name);
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");

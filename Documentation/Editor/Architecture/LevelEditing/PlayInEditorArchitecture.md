@@ -96,15 +96,14 @@ Structural ownership and runtime-only objects are excluded from Apply. During
 Play, Outliner and Details bind to the runtime world in read-only mode.
 
 The default game mode starts one local player with a possessed pawn. Level
-Start uses that pawn as the controller's default view target. Play From Camera
-creates a transient `PIE_EditorCamera` and makes it the primary camera of the
-play Level. After `TryStartPlay` succeeds, the editor sets the local controller's
+Start follows the pawn unless a persistent camera opts into automatic
+activation. Play From Camera creates a transient `PIE_EditorCamera`. After
+`TryStartPlay` succeeds, the editor sets the local controller's
 view target to that camera if both still exist. Gameplay sees its own view
-target during BeginPlay. A session without a controller uses camera fallback.
+target during BeginPlay. Without a controller, the editor uses the transient camera as a preview target.
 Rendering can target the embedded scene viewport or a dedicated Mona window;
 the engine retains and restores the editor viewport across the latter session.
-Destroying the target clears it immediately, after which normal camera fallback
-applies.
+If the target disappears, the controller returns to its pawn or its own eyes.
 
 PIE read-only authority applies to editor content and camera mutation, not to
 viewport render inspection. Embedded Play combines the active gameplay camera

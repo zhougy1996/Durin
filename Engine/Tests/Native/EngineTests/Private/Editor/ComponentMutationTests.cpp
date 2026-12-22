@@ -329,28 +329,28 @@ TEST(FActorMutationTests, DeletionRestoresEarlierPropertyHistoryExternalAttachme
 	EXPECT_FALSE(Level->ContainsActor(Actor));
 }
 
-TEST(FActorMutationTests, MixedBatchDeletionRestoresActorOrderPrimaryCameraAndRegistration)
+TEST(FActorMutationTests, MixedBatchDeletionRestoresActorOrderAndRegistration)
 {
 	FComponentFixture F;
 	auto* Level = F.World->GetCurrentLevel();
 	auto* First = Level->SpawnActor<ACameraActor>("CameraA");
 	auto* Second = Level->SpawnActor<ACameraActor>("CameraB");
-	ASSERT_EQ(Level->GetPrimaryCameraActor(), First);
+	ASSERT_TRUE(First && Second);
 	First->GetRootComponent()->UnregisterComponent();
 	ASSERT_TRUE(Second->AttachToActor(First, EAttachmentTransformRule::KeepRelative));
 	const auto Order = Level->GetActors();
 	std::array<AActor*, 2> Targets{First, F.Actor};
 	ASSERT_TRUE(F.Editor.GetActorEditor()->DestroyActors(*Level, Targets, {false}));
-	EXPECT_EQ(Level->GetPrimaryCameraActor(), Second);
+	EXPECT_FALSE(Level->ContainsActor(First));
 	EXPECT_EQ(Second->GetAttachParentActor(), nullptr);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(F.Transactions->Undo());
 	EXPECT_EQ(Level->GetActors(), Order);
-	EXPECT_EQ(Level->GetPrimaryCameraActor(), First);
+	EXPECT_TRUE(Level->ContainsActor(First));
 	EXPECT_EQ(Second->GetAttachParentActor(), First);
 	EXPECT_TRUE(First->GetRootComponent()->IsRegistered());
 	ASSERT_TRUE(F.Transactions->Redo());
-	EXPECT_EQ(Level->GetPrimaryCameraActor(), Second);
+	EXPECT_FALSE(Level->ContainsActor(First));
 }
 
 TEST(FActorMutationTests, ImportReplaysNativeCyclesAndRebuildsSplineAfterSourceCollection)
@@ -1316,9 +1316,6 @@ TEST(FActorMutationTests, NameAndLabelEditsMarkDirtyBeforeTransactionCommit)
 	Package->ClearDirty();
 	ASSERT_TRUE(Editor->RenameComponent(*Actor, Child, "RenamedChild", {false}));
 	EXPECT_TRUE(Package->IsDirty());
-	Package->ClearDirty();
-	ASSERT_TRUE(Level->SetPrimaryCameraActor(nullptr));
-	EXPECT_FALSE(Package->IsDirty());
 }
 
 TEST(FComponentMutationTests, DirtyNotificationCancellationAllowsLabelRenameAndReparentWithoutUndoHistory)
@@ -1702,17 +1699,16 @@ TEST(FComponentMutationTests, CapturedLevelAndDetachedOwnerRestoreTheirOwnSnapsh
 	auto* Level = F.World->GetCurrentLevel();
 	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
 	ASSERT_NE(Camera, nullptr);
-	ASSERT_TRUE(Level->SetPrimaryCameraActor(Camera));
 	{
 		FScopedTransaction Scope("Edit component and detached level");
 		ASSERT_TRUE(F.Editor.GetActorEditor()->AddComponent(*F.Actor, DSceneComponent::StaticClass(), nullptr, {false}));
 		ASSERT_TRUE(Level->RemoveActor(F.Actor));
 		Level->SetFlags(EObjectFlags::Transactional);
 		ASSERT_TRUE(Level->Modify(false));
-		ASSERT_TRUE(Level->SetPrimaryCameraActor(nullptr));
+		ASSERT_TRUE(Level->RemoveActor(Camera));
 	}
 	ASSERT_TRUE(F.Transactions->Undo());
-	EXPECT_EQ(Level->GetPrimaryCameraActor(), Camera);
+	EXPECT_TRUE(Level->ContainsActor(Camera));
 	EXPECT_FALSE(Level->ContainsActor(F.Actor));
 }
 
@@ -2181,31 +2177,25 @@ TEST(FActorMutationTests, LabelRootModifyAndLaterAttachmentShareOneScope)
 	}
 }
 
-TEST(FActorMutationTests, LevelModifyPrimaryCameraAndActorPublicationShareOneScope)
+TEST(FActorMutationTests, LevelModifyAndActorPublicationShareOneScope)
 {
 	FComponentFixture F;
 	auto* Level = F.World->GetCurrentLevel();
-	auto* First = Level->SpawnActor<ACameraActor>("FirstCamera");
-	auto* Second = Level->SpawnActor<ACameraActor>("SecondCamera");
-	ASSERT_EQ(Level->GetPrimaryCameraActor(), First);
 	AActor* Added = nullptr;
 	{
-		Durin::FScopedTransaction Scope("test", "Camera and publication", nullptr);
+		Durin::FScopedTransaction Scope("test", "Level and publication", nullptr);
 		Level->SetFlags(EObjectFlags::Transactional);
 		ASSERT_TRUE(Level->Modify(false));
 		Added = F.Editor.GetActorEditor()->SpawnActor(*Level, AActor::StaticClass(), "Added", {}, {false});
 		ASSERT_NE(Added, nullptr);
-		ASSERT_TRUE(Level->SetPrimaryCameraActor(Second));
 	}
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
 		ASSERT_TRUE(F.Transactions->Undo());
 		EXPECT_FALSE(Level->ContainsActor(Added));
-		EXPECT_EQ(Level->GetPrimaryCameraActor(), First);
 		EXPECT_FALSE(Added->PrimaryActorTick.IsTickFunctionRegistered());
 		ASSERT_TRUE(F.Transactions->Redo());
 		EXPECT_TRUE(Level->ContainsActor(Added));
-		EXPECT_EQ(Level->GetPrimaryCameraActor(), Second);
 		EXPECT_TRUE(Added->PrimaryActorTick.IsTickFunctionRegistered());
 		EXPECT_EQ(std::ranges::count(Level->GetActors(), TObjectPtr<AActor>(Added)), 1);
 	}

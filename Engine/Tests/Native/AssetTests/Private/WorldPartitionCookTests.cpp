@@ -112,8 +112,22 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 		auto* Marker = Level->SpawnActor<APlayerStart>(Name);
 		ASSERT_TRUE(Marker->SetActorLocation({X, 0, 0}));
 		Partition->ActorDescs.push_back({.Actor = Marker,
-			.LocalMin = {-1.,-1.}, .LocalMax = {1.,1.}});
+			.LocalMin = {-1.,-1.,-2.}, .LocalMax = {1.,1.,2.}});
 	}
+	ASSERT_TRUE(Level->FindActorByName("Second")->SetActorLocation({3., 0., 90.}));
+	Partition->GridOrigin.z = 10.;
+	Partition->bIs2D = false;
+	{
+		FCookContext Volume(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		std::vector<std::string> Names;
+		auto Plan = FWorldPartitionCook::Capture(*Map, Volume, [&](const FPackagePath& Cell, FXxHash128) {
+			Names.emplace_back(Cell.GetPackageName());
+			return true;
+		});
+		ASSERT_TRUE(Plan) << FormatCookPlanError(Plan.Error);
+		EXPECT_EQ(Names, (std::vector<std::string>{"Cell_-1_0_-1", "Cell_0_0_-1", "Cell_0_0_2"}));
+	}
+	Partition->bIs2D = true;
 	const auto Original = Level->GetActors();
 	// Reuse every cell so cancellation occurs during source capture, after selection.
 	FCookContext Canceled(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -164,6 +178,8 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	auto* Level = Map->GetPersistentLevel();
 	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PlayerStart"));
 	auto* Partition = Map->CreateWorldPartition();
+	Partition->LoadingRange = 12.;
+	Partition->bIs2D = false;
 	auto Spatial = [&](const char* Name, double X) {
 		auto* Actor = Level->SpawnActor<ALinkedMarker>(Name);
 		EXPECT_TRUE(Actor->SetActorLocation({X,0,0}));
@@ -186,18 +202,18 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		if (Publish) ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Cook));
 	};
 	A->TransientPeer = B;
-	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_0_0","Cell_1_0","Cell_2_0"}, false));
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_0_0_0","Cell_1_0_0","Cell_2_0_0"}, false));
 	A->Peer = Level->FindActorByName("PlayerStart");
 	{
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 		EXPECT_THROW(FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; }), std::runtime_error);
 	}
 	A->Peer = B;
-	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0"}, false));
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0_0"}, false));
 	B->Peer = A;
 	ASSERT_TRUE(C->GetRootComponent()->AttachToComponent(B->GetRootComponent(), EAttachmentTransformRule::KeepWorld));
 	std::ranges::reverse(Partition->ActorDescs);
-	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0"}, true));
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0_0"}, true));
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	Testing::RegisterMountPointForTests("/Game/", (Cook / "Game").generic_string() + "/");
@@ -210,6 +226,9 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	ASSERT_TRUE(Host->InitWorld({.Type = EWorldType::Game}));
 	const auto Started = Host->TryStartPlay(AGameMode::StaticClass());
 	ASSERT_TRUE(Started) << Started.error();
+	ASSERT_TRUE(Host->GetWorldPartition());
+	EXPECT_EQ(Host->GetWorldPartition()->LoadingRange, 12.);
+	EXPECT_FALSE(Host->GetWorldPartition()->bIs2D);
 	ASSERT_TRUE(Host->GetLocalPlayerController());
 	ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn());
 	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
@@ -237,8 +256,8 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	EXPECT_EQ(Cell->ActorIds.size(), 3u);
 	EXPECT_EQ(Cell->BoundsMin.x, 5.);
 	EXPECT_EQ(Cell->BoundsMax.x, 95.);
-	auto Visit = [&](double X, bool Visible) {
-		ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn()->SetActorLocation({X,0,0}));
+	auto Visit = [&](double X, bool Visible, double Z = 0.) {
+		ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn()->SetActorLocation({X,0,Z}));
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		do {
 			ProcessAsyncLoading();
@@ -267,6 +286,8 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	TWeakObjectPtr<AActor> OldEast(Cell->GetLoadedLevel()->FindActorByName("East"));
 	ASSERT_NO_FATAL_FAILURE(Visit(95, true));
 	EXPECT_EQ(OldWest.Get(), Cell->GetLoadedLevel()->FindActorByName("West"));
+	ASSERT_NO_FATAL_FAILURE(Visit(95, false, 13.));
+	ASSERT_NO_FATAL_FAILURE(Visit(95, true, 12.));
 	ASSERT_NO_FATAL_FAILURE(Visit(150, false));
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_FALSE(OldWest.IsValid());

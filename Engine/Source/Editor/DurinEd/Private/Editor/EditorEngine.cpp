@@ -883,7 +883,6 @@ namespace Durin
 				return false;
 			}
 			Camera->GetCameraComponent()->SetLookAt(Request.CameraLocation, Request.CameraTarget);
-			NewPlayWorld->GetPersistentLevel()->SetPrimaryCameraActor(Camera);
 			ViewTargetOverride = Camera;
 		}
 
@@ -931,6 +930,7 @@ namespace Durin
 		if (ViewTargetOverride && NewPlayWorld->ContainsActor(ViewTargetOverride))
 		{
 			if (auto* Player = NewPlayWorld->GetLocalPlayerController()) Player->SetViewTarget(ViewTargetOverride);
+			else PreviewViewTarget = ViewTargetOverride;
 		}
 		InitializationCleanup.World = nullptr;
 		PlayState = EPlayState::Playing;

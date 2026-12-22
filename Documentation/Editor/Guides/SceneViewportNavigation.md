@@ -6,7 +6,7 @@ The Scene Viewport is used to inspect and navigate a level while editing. Its vi
 
 After opening or creating a level, move the pointer over the Scene Viewport. Some keyboard controls require the viewport to have focus. If a shortcut does not respond, click inside the viewport first.
 
-When a level is first opened or selected, the editor copies its initial view from the level's primary camera. From that point onward, the editor view and primary camera are independent.
+Editor navigation uses its own viewport transform.
 
 ## Free-Fly Navigation
 
@@ -181,7 +181,7 @@ The editor view is used only for editing the scene:
 - Moving the editor view does not move or rotate a Camera Actor.
 - View navigation does not mark the level as modified.
 - The editor view is not stored when the level is saved.
-- The game continues to render through the level's primary Camera Actor.
+- The player controller selects the game view target.
 
 To change the view used by the game, select a Camera Actor in the World Outliner and edit its Transform or camera properties in the Details panel.
 
@@ -211,11 +211,11 @@ During right-button free-fly navigation, the mouse wheel adjusts flight speed. R
 
 ### The view changes after switching levels
 
-This is expected. When another level becomes active, the editor initializes its view from that level's primary camera. Subsequent editor navigation remains independent of the camera.
+Switching levels can reset the editor viewport. This does not change the player's view target.
 
 ### Moving the editor view does not change the game view
 
-The editor view and game camera use separate state. Modify a Camera Actor in the level to change the game view.
+The editor view and game camera use separate state. Edit the active view target's camera component to change the game view.
 
 ### Spline mode is not listed
 

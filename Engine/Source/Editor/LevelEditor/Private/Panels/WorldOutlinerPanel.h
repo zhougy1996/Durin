@@ -48,7 +48,7 @@ namespace Durin::LevelEditor
 		auto CreateFolder(FLevelEditorContext& Context, FGuid ParentId, bool bMoveSelection) -> void;
 		auto DeleteFolder(FLevelEditorContext& Context, FGuid FolderId) -> void;
 		auto BeginFolderRename(FGuid FolderId, std::string_view Name) -> void;
-		auto DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool bPrimaryCamera, bool& bRequestDelete) -> void;
+		auto DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool& bRequestDelete) -> void;
 		auto DrawActorDragDrop(FLevelEditorContext& Context, AActor* Actor) -> void;
 		auto DrawLevelNode(FLevelEditorContext& Context, std::string_view LevelName, bool& bRequestDelete) -> void;
 		auto DrawFolderDropTarget(FLevelEditorContext& Context, FGuid FolderId) -> void;

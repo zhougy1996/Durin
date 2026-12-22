@@ -199,7 +199,6 @@ namespace
 		FTestEngine() : DEngine(Durin::FObjectInitializer::Get()) {}
 		using DEngine::BuildMainSceneView;
 
-		auto SetTestWorld(Durin::DWorld* World) -> void { MainWorld = World; }
 		auto SetTestViewport(const std::shared_ptr<Durin::FSceneViewport>& Viewport) -> void { MainSceneViewport = Viewport; }
 	};
 

@@ -19,6 +19,7 @@ namespace Durin
 {
 	enum class EDuplicateMode : uint8;
 	class DActorComponent;
+	struct FMinimalViewInfo;
 	class DLevel;
 	class FScopedSuspendRerunConstructionScripts;
 
@@ -81,6 +82,8 @@ namespace Durin
 		ENGINE_API auto OwnsComponent(const DActorComponent* Component) const -> bool;
 
 		ENGINE_API auto GetActorTransform() const -> FTransform;
+		ENGINE_API virtual auto GetActorEyesViewPoint(FVector3& Location, FQuat& Rotation) const -> void;
+		ENGINE_API virtual auto CalcCamera() const -> FMinimalViewInfo;
 		ENGINE_API auto SetActorTransform(const FTransform& InTransform) -> bool;
 		// Only the root sweeps. Attached components follow its accepted world transform.
 		ENGINE_API auto SetActorLocation(const FVector3& InLocation, bool bSweep = false, FHitResult* OutHit = nullptr) -> bool;

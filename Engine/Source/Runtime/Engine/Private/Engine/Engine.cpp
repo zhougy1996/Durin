@@ -11,7 +11,6 @@
 #include "Client/SceneViewportRendering.h"
 
 #include "Asset/CookedMeshLoadManager.h"
-#include "Rendering/PrimitiveDrawInterface.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "CoreGlobals.h"
@@ -19,7 +18,6 @@
 #include "Actors/CameraActor.h"
 #include "Actors/PlayerController.h"
 #include "Components/CameraComponent.h"
-#include "SceneViewProjection.h"
 #include "Client/ViewportClient.h"
 #include "DObject/DObjectGlobals.h"
 #include "IRendererModule.h"
@@ -39,69 +37,6 @@
 
 namespace Durin
 {
-	namespace
-	{
-#if DURIN_WITH_EDITOR
-		void DrawPlayCellBounds(const DWorld& World, FSceneViewInitOptions& View)
-		{
-			const auto* Partition = World.GetWorldPartition();
-			if (World.GetWorldType() != EWorldType::PIE || !Partition || !Partition->bShowPlayCellBounds)
-				return;
-			FViewPrimitiveDrawInterface Draw(View);
-			for (const auto& Entry : World.GetStreamingLevels())
-			{
-				const auto* Cell = Cast<DWorldPartitionCell>(Entry.Get());
-				if (!Cell || !Cell->PlayGridCoordinate) continue;
-				const auto [X, Y] = *Cell->PlayGridCoordinate;
-				const double Size = Partition->CellSize;
-				const FVector2 Min = Partition->GridOrigin + FVector2(X, Y) * Size;
-				const FVector2 Max = Min + Size;
-				const FVector2 Eye(View.ViewLocation);
-				if (glm::distance(Eye, glm::clamp(Eye, Min, Max)) > View.ViewRenderDistance) continue;
-
-				using EState = DLevelStreaming::ECurrentState;
-				FVector4f Color{1.f};
-				FSimpleElementLineStyle Style{.WidthPixels = 2.f};
-				switch (Cell->GetCurrentState())
-				{
-				case EState::Unloaded: Color = {.55f, .55f, .55f, 1.f}; Style.Pattern = ESimpleElementLinePattern::Dashed; break;
-				case EState::Loading: Color = {1.f, .55f, .04f, 1.f}; break;
-				case EState::LoadedNotVisible: Color = {.05f, .65f, 1.f, 1.f}; break;
-				case EState::MakingVisible: Color = {1.f, .95f, .05f, 1.f}; break;
-				case EState::LoadedVisible: Color = {.1f, 1.f, .2f, 1.f}; break;
-				case EState::MakingInvisible: Color = {.75f, .25f, 1.f, 1.f}; break;
-				case EState::FailedToLoad: Color = {1.f, .05f, .05f, 1.f}; break;
-				}
-				// Leave both outlines readable where differently colored cells touch.
-				const double Inset = Size * .005;
-				const std::array<FVector3, 4> Corners{{
-					{Min.x + Inset, Min.y + Inset, .05}, {Max.x - Inset, Min.y + Inset, .05},
-					{Max.x - Inset, Max.y - Inset, .05}, {Min.x + Inset, Max.y - Inset, .05}}};
-				for (size_t I = 0; I < Corners.size(); ++I)
-					Draw.DrawLine(Corners[I], Corners[(I + 1) % Corners.size()], Color,
-						ESceneDepthPriorityGroup::Foreground, Style);
-			}
-		}
-#endif
-
-		auto SetCameraViewOptions(const DCameraComponent& Camera, uint32 Width, uint32 Height, FSceneViewInitOptions& Options) -> void
-		{
-			const float AspectRatio = Camera.ResolveAspectRatio(Height ? static_cast<float>(Width) / Height : 1.0f);
-			if (Camera.GetAspectRatioMode() != ECameraAspectRatioMode::Viewport)
-				Options.AspectRatioConstraint = AspectRatio;
-			Options.ViewLocation = Camera.GetWorldLocation();
-			Options.ViewMatrix = Camera.GetViewMatrix();
-			Options.ProjectionMatrix = Camera.GetProjectionMatrix(AspectRatio);
-			Options.NearClipDistance = Camera.GetNearClip();
-			Options.FarClipDistance = Camera.GetFarClip();
-			Options.CameraPostProcessSettings = &Camera.PostProcessSettings;
-			Options.CameraPostProcessBlendWeight = Camera.PostProcessBlendWeight;
-			const auto& Distance = Camera.GetViewDistance();
-			SceneViewProjection::ClampViewDistances(Options.FarClipDistance, Distance.FadeStart, Distance.RenderDistance,
-				Options.ViewFadeStart, Options.ViewRenderDistance);
-		}
-	} // namespace
-
 	class FEngineInputEventHandler final : public Mona::FMonaEventHandler
 	{
 	public:
@@ -552,7 +487,7 @@ namespace Durin
 		if (InWorld && !BindWorld(*InWorld, InWorld->GetWorldType())) return false;
 		if (MainWorld.Get() == InWorld) return true;
 		LastCameraViewSource = nullptr;
-		bHasCameraViewSource = false;
+		PreviewViewTarget = InWorld ? ACameraActor::FindAutoActivateCamera(*InWorld) : nullptr;
 		// PIE changes the default view without advancing the map generation.
 		// In-flight draws keep the previous receipt, including their failure state.
 		const auto ResetView = [bSwitching = MainWorld.Get() && InWorld](const auto& Viewport) {
@@ -623,37 +558,6 @@ namespace Durin
 		GameInputState.ResetMouseTracking();
 	}
 
-	static auto GetWorldCamera(const DWorld* World) -> DCameraComponent*
-	{
-		if (World)
-		{
-			if (auto* Controller = World->GetLocalPlayerController(); Controller && World->ContainsActor(Controller))
-				if (auto* Camera = Controller->GetViewTarget()->FindComponentByClass<DCameraComponent>()) return Camera;
-			for (const auto& Level : World->GetLevels())
-				if (auto* Camera = Level->GetPrimaryCameraActor(); Camera && !Camera->IsBeingDestroyed() && !Camera->IsPendingKill())
-					return Camera->GetCameraComponent();
-		}
-		return nullptr;
-	}
-
-	auto DEngine::GetActiveCameraComponent() const -> DCameraComponent* { return GetWorldCamera(MainWorld.Get()); }
-
-	auto DEngine::BuildWorldSceneView(const DWorld& World, uint32 Width, uint32 Height) const -> FSceneView
-	{
-		FSceneViewFamily Family;
-		FSceneViewInitOptions Options(Family);
-		Options.PostProcessWorld = &World;
-		if (const auto* Camera = GetWorldCamera(&World))
-		{
-			SetCameraViewOptions(*Camera, Width, Height, Options);
-#if DURIN_WITH_EDITOR
-			DrawPlayCellBounds(World, Options);
-#endif
-		}
-		FSceneView View(std::move(Options));
-		View.SetViewRectangle({0, 0, Width, Height});
-		return View;
-	}
 	auto DEngine::BuildMainSceneView(uint32 Width, uint32 Height) const -> FSceneView
 	{
 		FSceneView View;
@@ -687,23 +591,26 @@ namespace Durin
 			OutView.bDiscardHistory = SceneViewport->ConsumeHistoryReset();
 		}
 		if (Client) OutView.Settings = Client->GetViewSettings();
-		if (const DCameraComponent* CameraComponent = GetActiveCameraComponent())
+		const DObject* Source = nullptr;
+		if (const auto* World = GetWorld())
 		{
-			if (!bHasCameraViewSource || LastCameraViewSource != CameraComponent)
+			const auto* Player = World->GetLocalPlayerController();
+			const auto* Preview = PreviewViewTarget.Get();
+			if (Player || (Preview && !Preview->IsBeingDestroyed() && World->ContainsActor(Preview)))
 			{
-				OutView.bDiscardHistory = true;
-				LastCameraViewSource = CameraComponent;
-				bHasCameraViewSource = true;
-			}
-			SetCameraViewOptions(*CameraComponent, Width, Height, OutView);
+				const auto View = Player ? Player->GetPlayerViewPoint() : Preview->CalcCamera();
+				Source = View.Camera;
+				if (!Source) Source = Player ? Player->GetViewTarget() : Preview;
+				View.ApplyTo(OutView, Width, Height);
 #if DURIN_WITH_EDITOR
-			if (const auto* World = GetWorld()) DrawPlayCellBounds(*World, OutView);
+				DWorldPartition::DrawPlayCellBounds(*World, OutView);
 #endif
+			}
 		}
-		else if (bHasCameraViewSource && LastCameraViewSource != nullptr)
+		if (LastCameraViewSource != Source)
 		{
 			OutView.bDiscardHistory = true;
-			LastCameraViewSource = nullptr;
+			LastCameraViewSource = Source;
 		}
 		AddSceneView(std::move(OutView));
 		return true;

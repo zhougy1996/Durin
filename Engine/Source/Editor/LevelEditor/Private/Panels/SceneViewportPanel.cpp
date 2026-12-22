@@ -54,6 +54,7 @@ namespace Durin::LevelEditor
 			[&Context](std::string Error) { Context.SetError(std::move(Error)); })
 	{
 		ViewportClient = std::make_unique<FLevelEditorViewportClient>();
+		ViewportClient->SetEditorOwner(Context.EditorHost);
 		ViewportToolbar = std::make_unique<FViewportToolbar>();
 		ViewportWidget = std::make_shared<MViewport>();
 		SceneViewport = FSceneViewport::CreateOffscreen(ViewportClient.get());
@@ -334,7 +335,6 @@ namespace Durin::LevelEditor
 			ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
 			ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
 		}
-		ViewportClient->SetEditorOwner(Context.EditorHost);
 		const bool bPlayingInNewWindow = Context.EditorHost && Context.EditorHost->IsPlayingInNewWindow();
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 		const bool bPanelVisible = TabLayout::BeginDockablePanel(

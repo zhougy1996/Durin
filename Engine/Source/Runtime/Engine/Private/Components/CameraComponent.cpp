@@ -3,6 +3,7 @@
 #include "DObject/Property.h"
 #include "Math/Operations.h"
 #include "SceneViewProjection.h"
+#include "SceneView.h"
 
 namespace Durin
 {
@@ -204,7 +205,7 @@ namespace Durin
 		return {};
 	}
 
-	auto DCameraComponent::ResolveAspectRatio(float ViewportAspectRatio) const -> float
+	static auto ResolveCameraAspect(const FCameraProjectionSettings& ProjectionSettings, float ViewportAspectRatio) -> float
 	{
 		switch (ProjectionSettings.AspectRatioMode)
 		{
@@ -230,12 +231,11 @@ namespace Durin
 		SetWorldTransform(Transform);
 	}
 
-	auto DCameraComponent::GetViewMatrix() const -> FMatrix
+	static auto MakeViewMatrix(const FVector3& Eye, const FQuat& Rotation) -> FMatrix
 	{
-		const FVector3 Eye = GetWorldLocation();
-		const FVector3 Forward = GetForwardVector(GetWorldRotation());
-		const FVector3 Right = GetRightVector(GetWorldRotation());
-		const FVector3 Up = GetUpVector(GetWorldRotation());
+		const FVector3 Forward = GetForwardVector(Rotation);
+		const FVector3 Right = GetRightVector(Rotation);
+		const FVector3 Up = GetUpVector(Rotation);
 
 		FMatrix View(1.0);
 		View[0][0] = Forward.x;
@@ -255,7 +255,7 @@ namespace Durin
 		return View;
 	}
 
-	auto DCameraComponent::GetProjectionMatrix(float AspectRatio) const -> FMatrix
+	static auto MakeProjectionMatrix(const FCameraProjectionSettings& ProjectionSettings, float AspectRatio) -> FMatrix
 	{
 		FMatrix Projection;
 		const bool bValid = SceneViewProjection::BuildPerspectiveProjection(
@@ -264,5 +264,40 @@ namespace Durin
 			Projection);
 		check(bValid);
 		return Projection;
+	}
+
+	auto DCameraComponent::ResolveAspectRatio(float ViewportAspectRatio) const -> float
+	{
+		return ResolveCameraAspect(ProjectionSettings, ViewportAspectRatio);
+	}
+
+	auto DCameraComponent::GetViewMatrix() const -> FMatrix
+	{
+		return MakeViewMatrix(GetWorldLocation(), GetWorldRotation());
+	}
+
+	auto DCameraComponent::GetProjectionMatrix(float AspectRatio) const -> FMatrix
+	{
+		return MakeProjectionMatrix(ProjectionSettings, AspectRatio);
+	}
+
+	auto DCameraComponent::GetCameraView() const -> FMinimalViewInfo
+	{
+		return {GetWorldLocation(), GetWorldRotation(), ProjectionSettings, ViewDistance, this};
+	}
+
+	auto FMinimalViewInfo::ApplyTo(FSceneViewInitOptions& View, uint32 Width, uint32 Height) const -> void
+	{
+		const float Aspect = ResolveCameraAspect(Projection, Height ? static_cast<float>(Width) / Height : 1.f);
+		if (Projection.AspectRatioMode != ECameraAspectRatioMode::Viewport) View.AspectRatioConstraint = Aspect;
+		View.ViewLocation = Location;
+		View.ViewMatrix = MakeViewMatrix(Location, Rotation);
+		View.ProjectionMatrix = MakeProjectionMatrix(Projection, Aspect);
+		View.NearClipDistance = Projection.NearClip;
+		View.FarClipDistance = Projection.FarClip;
+		View.CameraPostProcessSettings = Camera ? &Camera->PostProcessSettings : nullptr;
+		View.CameraPostProcessBlendWeight = Camera ? Camera->PostProcessBlendWeight : 1.f;
+		SceneViewProjection::ClampViewDistances(Projection.FarClip, ViewDistance.FadeStart, ViewDistance.RenderDistance,
+			View.ViewFadeStart, View.ViewRenderDistance);
 	}
 }

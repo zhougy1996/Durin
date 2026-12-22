@@ -8,7 +8,6 @@
 #include <exception>
 #include "Misc/ITransaction.h"
 
-#include "Actors/CameraActor.h"
 #include "AssetRegistry/Catalog.h"
 #include "Components/ActorComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -178,7 +177,6 @@ namespace Durin
 		if (OwningWorld) OwningWorld->OnActorDestroyed(Actor);
 		try { Actor->RouteEndPlay(EEndPlayReason::Destroyed); }
 		catch (...) { if (!Failure) Failure = std::current_exception(); }
-		const bool bWasPrimaryCamera = PrimaryCameraActor.Get() == Actor;
 		const std::vector<TObjectPtr<DActorComponent>> Components = Actor->GetComponentsSnapshot();
 		for (const TObjectPtr<DActorComponent>& Component : Components)
 		{
@@ -189,14 +187,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif
-		if (bWasPrimaryCamera)
-		{
-			PrimaryCameraActor = nullptr;
-			for (const TObjectPtr<AActor>& RemainingActor : Actors)
-			{
-				if (auto* Camera = Cast<ACameraActor>(RemainingActor.Get())) { PrimaryCameraActor = Camera; break; }
-			}
-		}
 		MarkObjectHierarchyAsGarbage(Actor);
 		MarkPackageDirty();
 		if (Failure) std::rethrow_exception(Failure);
@@ -262,12 +252,6 @@ namespace Durin
 		if (!CanEditActorMembership(Actor) || !ContainsActor(Actor)) return false;
 		Actor->UnregisterAllComponents();
 		EraseActor(Actor);
-		if (PrimaryCameraActor.Get() == Actor)
-		{
-			PrimaryCameraActor = nullptr;
-			for (const auto& Remaining : Actors)
-				if (auto* Camera = Cast<ACameraActor>(Remaining.Get())) { PrimaryCameraActor = Camera; break; }
-		}
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif
@@ -332,15 +316,6 @@ namespace Durin
 		return true;
 	}
 
-	auto DLevel::SetPrimaryCameraActor(ACameraActor* Actor) -> bool
-	{
-		if (Actor && !ContainsActor(Actor)) return false;
-		if (PrimaryCameraActor.Get() == Actor) return true;
-		PrimaryCameraActor = Actor;
-		MarkPackageDirty();
-		return true;
-	}
-
 	auto DLevel::MakeUniqueActorName(FName RequestedName, const AActor* IgnoredActor) const -> FName
 	{
 		if (RequestedName.IsNone()) return {};
@@ -389,7 +364,6 @@ namespace Durin
 	auto DLevel::FinishActorPublication(AActor* Actor) -> void
 	{
 		if (!IsValid(Actor) || !ContainsActor(Actor)) return;
-		if (!PrimaryCameraActor) PrimaryCameraActor = Cast<ACameraActor>(Actor);
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif
@@ -593,14 +567,6 @@ namespace Durin
 			if (!Component->AttachParent) Component->UpdateComponentToWorld();
 		}
 
-		if (!PrimaryCameraActor || !ContainsActor(PrimaryCameraActor.Get()))
-		{
-			PrimaryCameraActor = nullptr;
-			for (const TObjectPtr<AActor>& Actor : Actors)
-			{
-				if (auto* Camera = Cast<ACameraActor>(Actor.Get())) { PrimaryCameraActor = Camera; break; }
-			}
-		}
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif

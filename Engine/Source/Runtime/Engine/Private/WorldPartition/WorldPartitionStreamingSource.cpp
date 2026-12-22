@@ -40,7 +40,8 @@ namespace Durin
 	{
 		auto* Owner = GetOwner();
 		if (!IsStreamingSourceEnabled() || !Owner) return false;
-		OutSource = {GetFName(), Owner->GetActorTransform().Translation, Radius, TargetState};
+		OutSource = {GetFName(), Owner->GetActorTransform().Translation,
+			bUseGridLoadingRange ? std::nullopt : std::optional{Radius}, TargetState, bForce2D};
 		return true;
 	}
 

@@ -961,18 +961,19 @@ TEST(FWorldTests, RuntimeClassConstructionRejectsInvalidClassMetadata)
 	}));
 }
 
-TEST(FWorldTests, MaintainsPrimaryCameraWhenRuntimeActorsChange)
+TEST(FWorldTests, OnlyExplicitCamerasAutoActivate)
 {
 	Durin::DWorld* World = CreateWorld();
 	auto* First = static_cast<Durin::ACameraActor*>(World->SpawnActor(Durin::ACameraActor::StaticClass(), "First"));
 	auto* Second = static_cast<Durin::ACameraActor*>(World->SpawnActor(Durin::ACameraActor::StaticClass(), "Second"));
 	ASSERT_NE(First, nullptr);
 	ASSERT_NE(Second, nullptr);
-	EXPECT_EQ(World->GetCurrentLevel()->GetPrimaryCameraActor(), First);
+	EXPECT_EQ(Durin::ACameraActor::FindAutoActivateCamera(*World), nullptr);
+	Second->bAutoActivateForPlayer = true;
 	EXPECT_TRUE(World->DestroyActor(First));
-	EXPECT_EQ(World->GetCurrentLevel()->GetPrimaryCameraActor(), Second);
+	EXPECT_EQ(Durin::ACameraActor::FindAutoActivateCamera(*World), Second);
 	EXPECT_TRUE(World->DestroyActor(Second));
-	EXPECT_EQ(World->GetCurrentLevel()->GetPrimaryCameraActor(), nullptr);
+	EXPECT_EQ(Durin::ACameraActor::FindAutoActivateCamera(*World), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1116,7 +1117,7 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	ASSERT_TRUE(ChildActor->SetInstanceComponentPresence(OrderedComponent, true, true, 0));
 	ASSERT_TRUE(static_cast<Durin::DSceneComponent*>(OrderedComponent)->AttachToComponent(ChildActor->GetRootComponent(), Durin::EAttachmentTransformRule::KeepRelative));
 	ASSERT_TRUE(ParentActor->SetActorLabel("Camera display label"));
-	ASSERT_TRUE(Level->SetPrimaryCameraActor(ParentActor));
+	ParentActor->bAutoActivateForPlayer = true;
 
 	Durin::FTransform ParentTransform;
 	ParentTransform.Translation = {10.0, 20.0, 30.0};
@@ -1146,7 +1147,8 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	EXPECT_EQ(LoadedParent->GetActorLabel(), "Camera display label");
 	ASSERT_NE(LoadedChild, nullptr);
 	EXPECT_EQ(LoadedChild->GetActorLabel(), "ChildCamera");
-	EXPECT_EQ(Loaded->GetPrimaryCameraActor(), LoadedParent);
+	EXPECT_TRUE(LoadedParent->bAutoActivateForPlayer);
+	EXPECT_FALSE(LoadedChild->bAutoActivateForPlayer);
 	EXPECT_EQ(LoadedParent->GetComponents().size(), 1u);
 	ASSERT_EQ(LoadedChild->GetComponents().size(), 3u);
 	ASSERT_EQ(LoadedChild->GetInstanceComponents().size(), 2u);

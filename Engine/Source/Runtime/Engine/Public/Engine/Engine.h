@@ -27,7 +27,6 @@ namespace Durin
 		std::string ProjectAdmissionError;
 	};
 
-	class DCameraComponent;
 	class FSceneViewport;
 	class IRendererModule;
 	class FRenderCommandFence;
@@ -121,7 +120,6 @@ namespace Durin
 		ENGINE_API auto GetMainScene() const -> FSceneInterface*;
 		auto GetMainSceneViewport() const -> const std::shared_ptr<FSceneViewport>& { return MainSceneViewport; }
 		auto GetRendererModule() const -> IRendererModule* { return RendererModule; }
-		ENGINE_API auto GetActiveCameraComponent() const -> DCameraComponent*;
 		auto GetWorld() const -> DWorld* { return MainWorld.Get(); }
 		auto GetAssetManager() const -> DAssetManager* { return AssetManager.Get(); }
 		auto GetGameInputState() const -> const FGameInputState& { return GameInputState; }
@@ -131,7 +129,6 @@ namespace Durin
 		ENGINE_API auto ResetGameInputMouse() -> void;
 
 	protected:
-		ENGINE_API auto BuildWorldSceneView(const DWorld& World, uint32 Width, uint32 Height) const -> FSceneView;
 		ENGINE_API virtual auto PublishWorld(DWorld* World, uint64 Generation) -> void;
 		// Both hosts load Providers first. EngineReady must finish before the content scan.
 		ENGINE_API auto InitializeProject() -> std::expected<void, std::string>;
@@ -182,8 +179,9 @@ namespace Durin
 		TObjectPtr<DAssetManager> AssetManager;
 		FGameInputState GameInputState;
 		std::weak_ptr<FGenericWindow> GameInputWindow;
-		mutable const DCameraComponent* LastCameraViewSource = nullptr;
-		mutable bool bHasCameraViewSource = false;
+		// Used only for worlds without a local player, including camera-only PIE.
+		TWeakObjectPtr<AActor> PreviewViewTarget;
+		mutable const DObject* LastCameraViewSource = nullptr;
 
 		friend class FEngineInputEventHandler;
 		friend struct FEngineInputTestAccess;

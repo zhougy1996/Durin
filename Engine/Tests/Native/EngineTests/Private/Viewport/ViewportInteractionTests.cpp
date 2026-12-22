@@ -937,7 +937,7 @@ TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 }
 
 
-TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrimaryCamera)
+TEST(FViewportSelectionTests, PrefersViewportClientThenPlayerViewAndFallsBackToPawnEyes)
 {
 	FTestEngine Engine;
 	FTestViewportClient Client;
@@ -978,15 +978,17 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 	Durin::ACameraActor* CameraActor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(CameraActor, nullptr);
 	CameraActor->GetCameraComponent()->SetWorldLocation({7.0, 8.0, 9.0});
+	CameraActor->bAutoActivateForPlayer = true;
 	Durin::ACameraActor* ControllerCamera = Level->SpawnActor<Durin::ACameraActor>("ControllerCamera");
 	ASSERT_NE(ControllerCamera, nullptr);
 	ControllerCamera->GetCameraComponent()->SetWorldLocation({21.0, 22.0, 23.0});
 	ASSERT_NE(Level->SpawnActor<Durin::APlayerStart>("Start"), nullptr);
 	ASSERT_TRUE(World->TryStartPlay(Durin::AGameMode::StaticClass()));
 	ASSERT_TRUE(World->GetLocalPlayerController());
+	EXPECT_EQ(World->GetLocalPlayerController()->GetViewTarget(), CameraActor);
 	World->GetLocalPlayerController()->SetViewTarget(ControllerCamera);
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	Engine.SetTestWorld(World);
+	ASSERT_TRUE(Engine.SetWorld(World));
 	Durin::FViewportClient FallbackClient;
 	FallbackClient.SetViewSettings({
 		.Mode = {
@@ -1016,13 +1018,13 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 
 	ASSERT_TRUE(World->DestroyActor(ControllerCamera));
 	const auto SwitchedCamera = Engine.BuildMainSceneView(640, 480);
-	ExpectVectorNear(SwitchedCamera.ViewLocation, {7.0, 8.0, 9.0});
+	ExpectVectorNear(SwitchedCamera.ViewLocation, {0.0, 0.0, 0.0});
 	EXPECT_TRUE(SwitchedCamera.bDiscardHistory);
 	EXPECT_FALSE(Engine.BuildMainSceneView(640, 480).bDiscardHistory);
 	Engine.SetTestViewport(nullptr);
-	ExpectVectorNear(Engine.BuildMainSceneView(640, 480).ViewLocation, {7.0, 8.0, 9.0});
+	ExpectVectorNear(Engine.BuildMainSceneView(640, 480).ViewLocation, {0.0, 0.0, 0.0});
 	World->EndPlay();
-	Engine.SetTestWorld(nullptr);
+	ASSERT_TRUE(Engine.SetWorld(nullptr));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1033,10 +1035,11 @@ TEST(FViewportSelectionTests, WorldThenCameraExposureMatchesPreviewAndResetsPerV
 	FTestEngine Engine;
 	auto* World = NewObject<DWorld>(&Engine, "ExposureWorld");
 	ASSERT_TRUE(World->InitWorld());
-	Engine.SetTestWorld(World);
 	auto* Actor = World->SpawnActor<ACameraActor>();
 	auto* Volume = World->SpawnActor<APostProcessVolume>();
 	ASSERT_TRUE(Actor && Volume);
+	Actor->bAutoActivateForPlayer = true;
+	ASSERT_TRUE(Engine.SetWorld(World));
 	auto* Camera = Actor->GetCameraComponent();
 	Camera->PostProcessSettings.bOverride_ExposureEV = true;
 	Camera->PostProcessSettings.ExposureEV = 3.f;
@@ -1074,7 +1077,7 @@ TEST(FViewportSelectionTests, WorldThenCameraExposureMatchesPreviewAndResetsPerV
 	CheckViews(1.f);
 	ASSERT_TRUE(World->DestroyActor(Volume));
 	CheckViews(0.f);
-	Engine.SetTestWorld(nullptr);
+	ASSERT_TRUE(Engine.SetWorld(nullptr));
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -1087,8 +1090,8 @@ TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 	Durin::DLevel* Level = World->GetPersistentLevel();
 	Durin::ACameraActor* CameraActor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(CameraActor, nullptr);
-	ASSERT_TRUE(Level->SetPrimaryCameraActor(CameraActor));
-	Engine.SetTestWorld(World);
+	CameraActor->bAutoActivateForPlayer = true;
+	ASSERT_TRUE(Engine.SetWorld(World));
 
 	Durin::FSceneView View = Engine.BuildMainSceneView(800, 600);
 	EXPECT_EQ(View.ViewRect.X, 0u);
@@ -1103,7 +1106,7 @@ TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 	EXPECT_EQ(View.ViewRect.Width, 800u);
 	EXPECT_EQ(View.ViewRect.Height, 450u);
 	EXPECT_FLOAT_EQ(View.AspectRatioConstraint, 16.0f / 9.0f);
-	Engine.SetTestWorld(nullptr);
+	ASSERT_TRUE(Engine.SetWorld(nullptr));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

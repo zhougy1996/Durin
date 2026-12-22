@@ -224,5 +224,4 @@ namespace Durin
 	{
 		return LocalPlayerController.Get();
 	}
-
 } // namespace Durin

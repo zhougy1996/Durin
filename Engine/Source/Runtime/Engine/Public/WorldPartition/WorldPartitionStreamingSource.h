@@ -17,8 +17,10 @@ namespace Durin
 	{
 		FName Name;
 		FVector3 Location{0.};
-		double Radius = 5.;
+		// An omitted radius uses the partition loading range. Zero is a point query.
+		std::optional<double> Radius;
 		EStreamingSourceTargetState TargetState = EStreamingSourceTargetState::Activated;
+		bool bForce2D = false;
 	};
 
 	struct IWorldPartitionStreamingSourceProvider

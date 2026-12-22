@@ -6,7 +6,6 @@
 #include "DObject/Package.h"
 #include "Panels/WorldOutlinerPresentation.h"
 
-#include "Actors/CameraActor.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -254,7 +253,7 @@ namespace Durin::LevelEditor
 			Context.SetError("Could not delete the folder.");
 	}
 
-	auto FWorldOutlinerPanel::DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool bPrimaryCamera, bool& bRequestDelete) -> void
+	auto FWorldOutlinerPanel::DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool& bRequestDelete) -> void
 	{
 		if (!ImGui::BeginPopupContextItem("ActorContext")) return;
 		if (!Context.IsActorSelected(Actor)) Context.GetMutableSelectionSet().SelectActor(Actor);
@@ -271,22 +270,6 @@ namespace Durin::LevelEditor
 			if (ImGui::MenuItem(bAllSelectedHidden ? "Show Selected" : "Hide Selected", "H")) SetActorVisibility(Context, Context.GetSelectedActors(), !bAllSelectedHidden);
 			if (ImGui::MenuItem("Show All Actors", "Ctrl+H")) ShowAllActors(Context);
 			ImGui::Separator();
-			if (auto* Camera = Cast<ACameraActor>(Actor))
-			{
-				if (bPrimaryCamera)
-				{
-					ImGui::BeginDisabled();
-					ImGui::MenuItem("Primary Camera", nullptr, true);
-					ImGui::EndDisabled();
-				}
-				else if (ImGui::MenuItem("Set as Primary Camera"))
-				{
-					FScopedTransaction Transaction("Set primary camera");
-					(void)Context.GetLevel()->Modify(false);
-					if (!Context.GetLevel()->SetPrimaryCameraActor(Camera))
-						Context.SetError("Failed to set the primary camera.");
-				}
-			}
 			if (ImGui::MenuItem("Rename", "F2")) BeginActorRename(Actor);
 			if (ImGui::MenuItem("Copy", "Ctrl+C")) EditSelection(Context, EKey::C);
 			if (ImGui::MenuItem("Paste", "Ctrl+V")) EditSelection(Context, EKey::V);
@@ -354,10 +337,9 @@ namespace Durin::LevelEditor
 		if (!bHasVisibleChildren) Flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
 		if (Context.IsActorSelected(Actor)) Flags |= ImGuiTreeNodeFlags_Selected;
 		ImGui::PushID(Actor);
-		const bool bPrimaryCamera = Context.GetLevel()->GetPrimaryCameraActor() == Actor;
 		const std::string VisibilityIcon = Actor->IsHidden() ? std::format("{}  ", Icons::EyeSlash) : std::string();
 		const char* ActorIcon = IconGlyph(ClassifyWorldOutlinerActorIcon(Actor));
-		const std::string Label = bPrimaryCamera ? std::format("{}{}  {}  [Primary]", VisibilityIcon, ActorIcon, Actor->GetActorLabel()) : std::format("{}{}  {}", VisibilityIcon, ActorIcon, Actor->GetActorLabel());
+		const std::string Label = std::format("{}{}  {}", VisibilityIcon, ActorIcon, Actor->GetActorLabel());
 		if (Actor->IsHidden()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 		ImGui::SetNextItemOpen(HierarchyModel.IsExpanded(Node.Key), ImGuiCond_Always);
 		const bool bOpen = MonaImGui::CompactTreeNode("ActorNode", Flags, "%s", Label.c_str());
@@ -378,7 +360,7 @@ namespace Durin::LevelEditor
 			&& !ImGui::GetDragDropPayload() && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift
 			&& Context.IsActorSelected(Actor) && Context.GetSelectedActors().size() > 1)
 			Context.GetMutableSelectionSet().SelectActor(Actor);
-		DrawActorContextMenu(Context, Actor, bPrimaryCamera, bRequestDelete);
+		DrawActorContextMenu(Context, Actor, bRequestDelete);
 		DrawActorDragDrop(Context, Actor);
 		if (bOpen && bHasVisibleChildren)
 		{

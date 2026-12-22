@@ -84,7 +84,7 @@ namespace
 		ExpectTransformNear(
 			CameraActor->GetActorTransform(), Durin::FQuat(1.0, 0.0, 0.0, 0.0),
 			{-5.0, 4.0, 3.0}, {1.0, 1.0, 1.0});
-		EXPECT_EQ(Level->GetPrimaryCameraActor(), CameraActor);
+		EXPECT_TRUE(CameraActor->bAutoActivateForPlayer);
 		const Durin::FCameraProjectionSettings& Projection =
 			CameraActor->GetCameraComponent()->GetProjectionSettings();
 		EXPECT_FLOAT_EQ(Projection.FieldOfViewDegrees, 75.0f);
@@ -181,7 +181,7 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	Camera->GetCameraComponent()->SetFarClip(2500.0f);
 	Camera->GetCameraComponent()->SetAspectRatio(
 		Durin::ECameraAspectRatioMode::Custom, 2.39f);
-	ASSERT_TRUE(Level->SetPrimaryCameraActor(Camera));
+	Camera->bAutoActivateForPlayer = true;
 
 	Durin::FTransform MeshTransform;
 	MeshTransform.Translation = {1.0, 2.0, 3.0};

@@ -142,7 +142,7 @@ to `DEditorActorSubsystem`; ordinary label and object-name history use the share
 whole-object record rather than dedicated rename commands.
 
 Editor publication and removal capture the Level before changing its Actors array.
-That snapshot restores order and the primary camera. The editor host checks World availability before Undo and Redo. Rename and
+That snapshot restores actor order. The editor host checks World availability before Undo and Redo. Rename and
 Outer changes reserve sibling names even for unpublished Actors held by history. Actor
 completion activates restored components through the Level after reconstruction. Level completion
 preserves independently published Actors that the historical array omitted.
@@ -154,7 +154,7 @@ lifecycles but are excluded from authored package and duplication state. See
 
 `DLevel::AddActor` and `DLevel::RemoveActor` provide reversible editor membership without changing
 object identity or terminal destruction state. Removal unregisters Actor Tick and
-components, updates Level ordering and primary-camera fallback, and leaves owned
+components, updates Level ordering and leaves owned
 component graphs intact. New Actors append to the Level. Its snapshot restores the recorded order during replay.
 AddActor inserts an admitted member and captures its absent state during recording before publishing it. Publication selects the camera, announces the hierarchy change, registers tick and components, and marks the package dirty. Runtime spawn shares this completion. Reconnecting a Level to a World only reactivates its members. The Level rejects
 play transitions, invalid ownership, duplicate membership and name collisions.
@@ -302,7 +302,7 @@ An initialized empty World has a persistent level with no actors. An editor
 workspace can also have no current World. In that case scene panels remain
 available and level-dependent editing actions are disabled.
 
-Scene persistence stores the actor list, primary camera, component relative transforms, attachment parents, and camera projection settings. Attachment children and world transforms are derived. After package fields are applied, `DLevel::PostLoad` validates ownership and attachment cycles, rebuilds child lists, and recalculates world transforms before the package load is published.
+Scene persistence stores the actor list, component relative transforms, attachment parents, and camera projection settings. Attachment children and world transforms are derived. After package fields are applied, `DLevel::PostLoad` validates ownership and attachment cycles, rebuilds child lists, and recalculates world transforms before the package load is published.
 
 During [runtime duplication](../ObjectSystem/Serialization.md#duplication-and-graph-validation),
 component PostLoad finishes before Actor construction. A spline mutation
@@ -345,9 +345,13 @@ cycles share the same group. Transient fields, weak pointers and soft paths
 do not establish residency. A hard edge between a spatial actor and an
 always-loaded actor fails Cook or PIE startup with both object paths.
 
-Durin selects a cell in its flat XY grid using the center of the group's combined
-world bounds. The streaming descriptor covers the full bounds, so either end
-can request the group. All actors assigned to a cell share its lifetime.
+Author local bounds with XYZ minima and maxima. Cook and PIE transform all
+eight corners and combine linked actors' world bounds. The group center selects
+one home cell relative to `GridOrigin`. With `bIs2D` enabled (the default), only
+XY determine the name `Cell_X_Y`. Disable it before Cook or PIE to separate
+vertical layers into `Cell_X_Y_Z`. Coordinates round down, including below
+the origin. Both modes retain full XYZ content bounds for each cell.
+All actors assigned to a cell share its lifetime.
 Widely separated references can therefore increase the resident working set.
 
 Cook and PIE select persistent actors in Level order and build a temporary
@@ -365,16 +369,26 @@ eviction can use a weak pointer to detect retirement.
 ## World Partition streaming sources
 
 World Partition collects one game-thread source snapshot per streaming
-update. The local player controller supplies its current view target's position.
-Selecting an independent camera moves the source with it. Gameplay code can override
-`IsStreamingSourceEnabled` or turn off `bEnableStreamingSource`.
+update. The local player controller uses the view target's
+`GetActorEyesViewPoint` by default. Camera offsets do not move the loading
+center unless `bUseCameraAsStreamingSource` is enabled. Gameplay can override
+`GetStreamingSourceLocationAndRotation` for another policy, override
+`GetStreamingSource` for a custom source or disable `bEnableStreamingSource`.
+
+New partitions start at the world origin with 40 m cells and an independent
+80 m `LoadingRange`. Sources without an explicit radius use the current range
+on every update. An explicit zero radius tests a point. In PIE, enable
+**World Partition Cells** to draw XY footprints at the midpoint of each
+cell's height range in 2D, or full content boxes in 3D. The overlay defaults
+to off.
 
 Attach a `DWorldPartitionStreamingSourceComponent` to an actor for another
-independently movable source. Its position follows the actor. Set `Radius` in
-world units (5 m by default) and `TargetState` to `Loaded` for hidden preloading
-or `Activated` for visibility. The component registers with the owning World's
-`DWorldPartitionSubsystem` and can be enabled or disabled at runtime. Custom
-providers implement `GetStreamingSource` for one source or append multiple
+independently movable source. Its position follows the actor. Disable
+`bUseGridLoadingRange` to specify `Radius` in world units. Set `TargetState`
+to `Loaded` for hidden preloading or `Activated` for visibility. The component
+registers with the owning World's `DWorldPartitionSubsystem` and can be
+enabled or disabled at runtime. Custom providers implement
+`GetStreamingSource` for one source or append multiple
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
@@ -382,12 +396,16 @@ PIE and cooked Worlds build a transient index from the generated cells'
 content bounds using `GridOrigin` and `CellSize`. Each entry covers all
 buckets touched by its bounds, including the far edge of a cross-cell actor
 group. Runtime placement additions and grid changes rebuild the index on
-the next update. Generated bounds stay fixed during play. No change to the
-cooked format is required.
+the next update. Regenerate cells to change their membership. A runtime
+index rebuild preserves generated bounds and actor groups.
 
-A source covers a cell when its XY disk touches the cell's content bounds.
-The index deduplicates candidates per source before exact distance checks.
-Nonfinite XY coordinates, nonfinite radii and negative radii are ignored.
+In 2D, the source disk intersects the cell's XY rectangle. In 3D, the source
+sphere intersects its XYZ box. Touching counts in both modes. Set `bForce2D`
+on a source or its component to query all heights in a 3D partition. Its first
+use builds a separate XY index shared by projected sources. Other sources
+continue to use XYZ. The index deduplicates candidates per source before
+exact distance checks. Nonfinite positions and nonfinite or negative radii
+are ignored.
 An entry spanning more than 256 buckets is tested separately. A source
 spanning more than 256 buckets scans the cells. Unrepresentable grid ranges
 use the same fallbacks. These limits bound grid traversal, without clipping
@@ -412,8 +430,9 @@ register, hide and unload. Repeated updates within a tick share this limit.
 
 After direct placements, the scheduler handles removals, ongoing activation,
 new visibility demand and hidden preload in that order. Within a group,
-the shortest XY distance from a source requesting the winning target to
-the content bounds wins. Placement order breaks ties. A nearby preload
+the nearest source requesting the winning target determines priority.
+Distance to the content bounds uses XY for projected queries and XYZ
+otherwise. Placement order breaks ties. A nearby preload
 cannot raise the priority of a more distant activation. This order controls
 request submission and ready work. Asynchronous loads can finish in any
 order. The World appends each level when attachment starts. Reattaching a
@@ -581,6 +600,20 @@ complete operations have returned. Leaving an operation never runs collection. E
 objects immediately, so dispatch must continue checking for retired objects. The
 [Runtime Lifecycle](../Application/RuntimeLifecycle.md) owns the process GC boundary.
 
+## Player views
+
+On possession, the local controller selects the first persistent Level
+`ACameraActor` with `bAutoActivateForPlayer` enabled, or the pawn if none
+opts in. A streamed camera can become a target through `SetViewTarget`.
+When a target leaves the World, the controller falls back to its pawn or
+itself. Showing a streamed Level never selects a camera.
+
+`GetPlayerViewPoint` asks the target to `CalcCamera`. The default actor
+uses the first active, live camera component's `GetCameraView`, or its
+`GetActorEyesViewPoint` with default projection settings. Actors can override
+either hook. The eye transform defaults to the actor's location and rotation.
+Worlds without a local controller can preview an explicitly activated camera.
+
 ## Gameplay roles and player restart
 
 `DWorld::TryStartPlay(DClass* GameModeClass = nullptr)` checks admission
@@ -645,7 +678,7 @@ the actor never began play. A departing controller releases its pawn through
 the same controller API. Streaming removal routes EndPlay after incremental
 unregistration. Actors that never entered play receive no synthetic EndPlay.
 
-The PlayerController follows a newly possessed pawn. Unpossessing switches
+Possession uses the [player view policy](#player-views). Unpossessing switches
 back to the controller only when the view followed that pawn. An independent
 camera remains selected. `SetViewTarget(nullptr)` selects the controller.
 `GetViewTarget()` checks the weak target against active World membership.
@@ -734,7 +767,5 @@ Set `bRequireCurrentLevel` to restrict the range to the current root.
 A controller can possess a pawn or select a camera target in any participating
 Level of its World. Gameplay decides whether to possess another pawn after
 removal. See [Gameplay roles and player restart](#gameplay-roles-and-player-restart)
-for view target selection. When the resolved target supplies no camera component,
-the engine checks the primary camera of each participating Level in World
-order. Hidden Levels contribute neither query results nor cameras, even while
+for possession and [player views](#player-views) for camera selection. Hidden Levels contribute neither query results nor cameras, even while
 their packages are resident.

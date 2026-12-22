@@ -1,8 +1,7 @@
 #include "Customizations/CameraEditorCustomizations.h"
 
-#include "Actors/CameraActor.h"
+#include "Engine/Actor.h"
 #include "Components/CameraComponent.h"
-#include "Engine/Level.h"
 #include "Math/Operations.h"
 #include "MonaImGui.h"
 #include "SceneViewProjection.h"
@@ -21,9 +20,7 @@ namespace Durin::LevelEditor
 				AActor* Actor = Camera ? Camera->GetOwner() : nullptr;
 				if (!Camera || !Actor || Context.View.ViewRect.Height == 0) return;
 
-				const bool bPrimary = Context.Level && Context.Level->GetPrimaryCameraActor() == Actor;
 				const MonaImGui::EUIThemeColor ThemeColor = Context.bSelected ? MonaImGui::EUIThemeColor::SelectionPrimary
-					: bPrimary ? MonaImGui::EUIThemeColor::Success
 					: MonaImGui::EUIThemeColor::ViewportText;
 				const ImVec4& ImColor = MonaImGui::GetThemeColor(ThemeColor);
 				const FVector4f Color{ImColor.x, ImColor.y, ImColor.z, ImColor.w};

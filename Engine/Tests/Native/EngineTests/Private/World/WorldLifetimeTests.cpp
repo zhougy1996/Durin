@@ -1,4 +1,3 @@
-#include "Components/CameraComponent.h"
 #include "Actors/PostProcessVolume.h"
 #include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
@@ -11,6 +10,8 @@
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
+#include "WorldPartition/WorldPartitionStreamingSourceComponent.h"
+#include "Components/CameraComponent.h"
 #include "WorldLevelTestAccess.h"
 #include "MapChangeTestAccess.h"
 #include "Logging/LogMacros.h"
@@ -1187,12 +1188,18 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 		EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Current), 0u);
 		if (std::string_view(Name) == "GPUInstanceCulling64")
 		{
-			auto* Camera = Current->GetPersistentLevel()->GetPrimaryCameraActor();
-			ASSERT_TRUE(Camera);
-			const auto* Component = Camera->GetCameraComponent();
-			EXPECT_EQ(Component->PostProcessBlendWeight, 1.f);
-			EXPECT_FALSE(Component->PostProcessSettings.bOverride_ExposureEV);
-			EXPECT_TRUE(Component->PostProcessSettings.WeightedBlendables.empty());
+			bool bFoundCamera = false;
+			for (const auto& Actor : Current->GetPersistentLevel()->GetActors())
+			{
+				const auto* Camera = Cast<ACameraActor>(Actor.Get());
+				if (!Camera) continue;
+				bFoundCamera = true;
+				const auto* Component = Camera->GetCameraComponent();
+				EXPECT_EQ(Component->PostProcessBlendWeight, 1.f);
+				EXPECT_FALSE(Component->PostProcessSettings.bOverride_ExposureEV);
+				EXPECT_TRUE(Component->PostProcessSettings.WeightedBlendables.empty());
+			}
+			EXPECT_TRUE(bFoundCamera);
 		}
 		if (PreviousActor) EXPECT_FALSE(Current->ContainsActor(PreviousActor.Get()));
 	}
@@ -1944,6 +1951,58 @@ TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancel
 	auto* Retired = Component.Get(); Component.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FWorldStreamingTests, PartitionSourcesUseEyesUnlessCameraIsRequested)
+{
+	using namespace Durin;
+	FModuleManager::Get().LoadModuleChecked("Engine");
+	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE));
+	auto* Partition = Host->CreateWorldPartition();
+	EXPECT_EQ(Partition->GridOrigin, FVector3(0.));
+	EXPECT_TRUE(Partition->bIs2D);
+	EXPECT_EQ(Partition->LoadingRange, 80.);
+	EXPECT_FALSE(Partition->bShowPlayCellBounds);
+	ASSERT_TRUE(Host->SpawnActor<APlayerStart>());
+	ASSERT_TRUE(Host->TryStartPlay(AGameMode::StaticClass()));
+	auto* Player = Host->GetLocalPlayerController();
+	ASSERT_TRUE(Player && Player->GetPawn());
+	auto* Pawn = Player->GetPawn();
+	auto* Camera = Cast<DCameraComponent>(Pawn->AddInstanceComponent(DCameraComponent::StaticClass(), "OffsetCamera"));
+	ASSERT_TRUE(Camera);
+	Camera->SetWorldLocation({120., 20., 35.});
+	ASSERT_NE(Camera->GetWorldLocation(), Pawn->GetActorTransform().Translation);
+	EXPECT_EQ(Player->GetPlayerViewPoint().Camera, Camera);
+	EXPECT_EQ(Player->GetPlayerViewPoint().Location, Camera->GetWorldLocation());
+	FWorldPartitionStreamingSource Source;
+	ASSERT_TRUE(Player->GetStreamingSource(Source));
+	EXPECT_EQ(Source.Location, Pawn->GetActorTransform().Translation);
+	Player->bUseCameraAsStreamingSource = true;
+	ASSERT_TRUE(Player->GetStreamingSource(Source));
+	EXPECT_EQ(Source.Location, FVector3(120., 20., 35.));
+	Camera->bActive = false;
+	EXPECT_EQ(Player->GetPlayerViewPoint().Camera, nullptr);
+	EXPECT_EQ(Player->GetPlayerViewPoint().Location, Pawn->GetActorTransform().Translation);
+	auto* Alternate = Cast<DCameraComponent>(Pawn->AddInstanceComponent(DCameraComponent::StaticClass(), "Alternate"));
+	ASSERT_TRUE(Alternate);
+	EXPECT_EQ(Player->GetPlayerViewPoint().Camera, Alternate);
+	Camera->bActive = true;
+	EXPECT_EQ(Player->GetPlayerViewPoint().Camera, Camera);
+	EXPECT_FALSE(Source.Radius.has_value());
+
+	auto* Probe = Cast<DWorldPartitionStreamingSourceComponent>(
+		Pawn->AddInstanceComponent(DWorldPartitionStreamingSourceComponent::StaticClass(), "Probe"));
+	ASSERT_TRUE(Probe && Probe->GetStreamingSource(Source));
+	EXPECT_FALSE(Source.Radius.has_value());
+	EXPECT_EQ(Source.Location, Pawn->GetActorTransform().Translation);
+	Probe->bUseGridLoadingRange = false;
+	Probe->Radius = 0.;
+	Probe->bForce2D = true;
+	ASSERT_TRUE(Probe->GetStreamingSource(Source));
+	EXPECT_EQ(Source.Radius, 0.);
+	EXPECT_TRUE(Source.bForce2D);
+	Host->EndPlay();
+	Host->CleanupWorld();
+}
+
 TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 {
 	using namespace Durin;
@@ -1972,8 +2031,8 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 		FSoftObjectPath Path;
 		EXPECT_TRUE(FSoftObjectPath::TryCreate(std::format("/Demand/{}.{}", Name, Name), Path));
 		EXPECT_TRUE(Cell->SetWorldAsset(TSoftObjectPtr<DWorld>(Path)));
-		Cell->BoundsMin = {Min, -1.};
-		Cell->BoundsMax = {Max, 1.};
+		Cell->BoundsMin = {Min, -1., -2.};
+		Cell->BoundsMax = {Max, 1., 2.};
 		Cell->PlayCellSource = NewObject<DWorld>(Cell, "Source");
 		Cell->PlayCellSource->InitializePersistentLevel();
 		EXPECT_TRUE(Host->AddStreamingLevel(Cell));
@@ -2056,12 +2115,16 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 			bool Loaded = false, Visible = false;
 			for (const auto& Source : Provider.Sources)
 			{
-				if (!std::isfinite(Source.Location.x) || !std::isfinite(Source.Location.y)
-					|| !std::isfinite(Source.Radius) || Source.Radius < 0.) continue;
+				const double Radius = Source.Radius.value_or(Partition->LoadingRange);
+				if (!std::isfinite(Source.Location.x) || !std::isfinite(Source.Location.y) || !std::isfinite(Source.Location.z)
+					|| !std::isfinite(Radius) || Radius < 0.) continue;
 				const double X = Source.Location.x, Y = Source.Location.y;
 				const double DX = std::max({0., Cell->BoundsMin.x - X, X - Cell->BoundsMax.x});
 				const double DY = std::max({0., Cell->BoundsMin.y - Y, Y - Cell->BoundsMax.y});
-				if (DX * DX + DY * DY <= Source.Radius * Source.Radius)
+				const double Z = Source.Location.z;
+				const double DZ = Partition->bIs2D || Source.bForce2D ? 0. :
+					std::max({0., Cell->BoundsMin.z - Z, Z - Cell->BoundsMax.z});
+				if (DX * DX + DY * DY + DZ * DZ <= Radius * Radius)
 				{
 					Loaded = true;
 					Visible |= Source.TargetState == ETarget::Activated;
@@ -2071,16 +2134,40 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 			EXPECT_EQ(Cell->ShouldBeVisible(), Visible) << Cell->BoundsMin.x;
 		}
 	};
+	Provider.Sources = {{"Default", {0., 0., 500.}}};
+	Partition->LoadingRange = 40.;
+	Compare();
+	EXPECT_TRUE(Far->ShouldBeLoaded());
+	Partition->LoadingRange = 39.;
+	Compare();
+	EXPECT_FALSE(Far->ShouldBeLoaded());
+	EXPECT_TRUE(Near->ShouldBeLoaded());
+	Provider.Sources.front().Radius = 0.;
+	Compare();
+	EXPECT_FALSE(Near->ShouldBeLoaded());
 	for (int X = -240; X <= 240; X += 12)
 	{
 		Provider.Sources = {{"Move", {double(X), 4., 0.}, 5.}, {"Wide", {-double(X), 0., 0.}, 81., ETarget::Loaded}};
 		Compare();
 	}
-	Partition->GridOrigin = {-3., 6.};
+	Partition->bIs2D = false;
+	Partition->GridOrigin = {-3., 6., 11.};
+	Provider.Sources = {{"Touch", {0., 0., 32.}, 50.}};
+	Compare();
+	EXPECT_TRUE(Far->ShouldBeVisible());
+	Provider.Sources.front().Location.z += 1.;
+	Compare();
+	EXPECT_FALSE(Far->ShouldBeLoaded());
+	Provider.Sources.push_back({"Projected", {0., 0., 500.}, 40., ETarget::Loaded, true});
+	Compare();
+	EXPECT_TRUE(Far->ShouldBeLoaded());
+	EXPECT_FALSE(Far->ShouldBeVisible());
+	EXPECT_TRUE(Near->ShouldBeVisible());
 	Partition->CellSize = 7.;
 	Provider.Sources = {{"Large", {0., 0., 0.}, 1.e20}};
 	Compare();
 	Provider.Sources = {{"Invalid", {std::numeric_limits<double>::quiet_NaN(), 0., 0.}, 1.},
+		{"BadHeight", {0., 0., std::numeric_limits<double>::infinity()}, 100.},
 		{"Negative", {}, -1.}, {"Infinite", {}, std::numeric_limits<double>::infinity()}};
 	Compare();
 	// A direct placement appended after indexing retains its own independent request.

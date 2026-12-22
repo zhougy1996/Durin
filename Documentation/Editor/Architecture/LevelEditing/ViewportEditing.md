@@ -356,7 +356,7 @@ Level and Actor snapshots retain exact Actor identities and referenced participa
 absence. Removal unregisters components and Tick functions, detaches boundary
 attachments with world transforms intact, and excludes absent graphs from package
 capture through the Actor's transient flag. Restoration preserves Level ordering,
-primary camera selection, authored attachments and descendant transforms, and
+authored attachments and descendant transforms, and
 the previous component registration state. Terminal runtime destruction remains
 separate: reversible editor removal does not route `OnActorDestroyed`, EndPlay,
 or garbage marking. Inactive graphs become collectible when history releases them.

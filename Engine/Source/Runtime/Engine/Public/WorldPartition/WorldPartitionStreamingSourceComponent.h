@@ -16,7 +16,11 @@ namespace Durin
 	public:
 		explicit DWorldPartitionStreamingSourceComponent(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		DPROPERTY(Edit)
-		double Radius = 5.;
+		bool bUseGridLoadingRange = true;
+		DPROPERTY(Edit)
+		bool bForce2D = false;
+		DPROPERTY(Edit)
+		double Radius = 0.;
 		DPROPERTY(Edit)
 		EStreamingSourceTargetState TargetState = EStreamingSourceTargetState::Activated;
 		DPROPERTY(Edit)

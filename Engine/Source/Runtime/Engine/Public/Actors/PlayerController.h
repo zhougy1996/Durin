@@ -22,6 +22,10 @@ namespace Durin
 		ENGINE_API explicit APlayerController(const FObjectInitializer& ObjectInitializer);
 		DPROPERTY(Edit)
 		bool bEnableStreamingSource = true;
+		DPROPERTY(Edit)
+		bool bUseCameraAsStreamingSource = false;
+		ENGINE_API virtual auto GetPlayerViewPoint() const -> FMinimalViewInfo;
+		ENGINE_API virtual auto GetStreamingSourceLocationAndRotation(FVector3& Location, FQuat& Rotation) const -> void;
 		virtual auto IsStreamingSourceEnabled() const -> bool { return bEnableStreamingSource; }
 		ENGINE_API auto GetStreamingSource(FWorldPartitionStreamingSource& OutSource) const -> bool override;
 		ENGINE_API auto SetViewTarget(AActor* Target) -> void;

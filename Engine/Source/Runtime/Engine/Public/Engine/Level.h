@@ -20,7 +20,6 @@ namespace Durin
 	class AActor;
 	class DActorComponent;
 	struct FActorSpawnParameters;
-	class ACameraActor;
 	class DEditorActorSubsystem;
 	class DWorld;
 
@@ -47,7 +46,7 @@ namespace Durin
 		RequiredReturnNull
 	};
 
-	// Owns an actor set, stable actor names, and the level's primary camera selection.
+	// Owns the ordered actor set and stable actor names.
 	DCLASS()
 	class DLevel : public DObject
 	{
@@ -86,8 +85,6 @@ namespace Durin
 		auto GetActors() const -> const std::vector<TObjectPtr<AActor>>& { return Actors; }
 		auto GetActorFolders() const -> std::span<const FActorFolder> { return ActorFolders; }
 
-		ENGINE_API auto SetPrimaryCameraActor(ACameraActor* Actor) -> bool;
-		auto GetPrimaryCameraActor() const -> ACameraActor* { return PrimaryCameraActor.Get(); }
 		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		auto IsVisible() const -> bool { return bIsVisible; }
@@ -121,9 +118,6 @@ namespace Durin
 
 		DPROPERTY()
 		std::vector<TObjectPtr<AActor>> Actors;
-
-		DPROPERTY()
-		TObjectPtr<ACameraActor> PrimaryCameraActor;
 
 		DPROPERTY(EditorOnly)
 		std::vector<FActorFolder> ActorFolders;
