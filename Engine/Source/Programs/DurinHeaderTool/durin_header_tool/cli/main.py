@@ -35,16 +35,17 @@ def main():
     if args.function == "check_discovery":
         return args.execute(args)
 
-    project_files = list(args.project_file)
-    if args.function == "prepare_project_build":
-        project_files.append(args.project)
-    configs.init_configs(project_files)
-
-    if args.function in {"generate_module_export_file", "generate_reflection_files"}:
-        from durin_header_tool.discovery import discover, load_manifest
-        if args.discovery:
-            load_manifest(args.discovery)
-        else:
+    generating = args.function in {"generate_module_export_file", "generate_reflection_files"}
+    if generating and args.discovery:
+        from durin_header_tool.config.generation_context import load_generation_context
+        load_generation_context(args.discovery, args.module)
+    else:
+        project_files = list(args.project_file)
+        if args.function == "prepare_project_build":
+            project_files.append(args.project)
+        configs.init_configs(project_files)
+        if generating:
+            from durin_header_tool.discovery import discover
             discover(configs.collect_all_dependent_modules(args.module) | {args.module})
 
     with ExitStack() as lock_stack:

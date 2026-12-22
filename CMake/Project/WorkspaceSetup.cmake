@@ -16,14 +16,14 @@ function(add_durin_workspace)
 	endif()
 	include("${_generated}")
 	foreach(_project_file IN LISTS DURIN_WORKSPACE_PROJECT_FILES)
-		list(APPEND DURIN_DHT_CONTEXT_ARGS --project-file "${_project_file}")
+		list(APPEND _project_args --project-file "${_project_file}")
 	endforeach()
 	set(_manifest "${CMAKE_BINARY_DIR}/DHTDiscovery.json")
 	list(APPEND DURIN_DHT_CONTEXT_ARGS --discovery "${_manifest}")
-	durin_watch_reflection("${_manifest}" ${DURIN_DHT_CONTEXT_ARGS})
+	durin_watch_reflection("${_manifest}" ${DURIN_DHT_CONTEXT_ARGS} ${_project_args})
 	message(STATUS "Preparing DHT build metadata for the workspace")
 	execute_process(
-		COMMAND ${DHT_MAIN} prepare_workspace_build ${DURIN_DHT_CONTEXT_ARGS}
+		COMMAND ${DHT_MAIN} prepare_workspace_build ${DURIN_DHT_CONTEXT_ARGS} ${_project_args}
 		RESULT_VARIABLE _result
 	)
 	if(NOT _result EQUAL 0)

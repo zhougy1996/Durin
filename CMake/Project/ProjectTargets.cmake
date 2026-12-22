@@ -96,7 +96,7 @@ function(add_durin_module module_name)
 		add_custom_command(
 			OUTPUT "${_durin_module_export_stamp}"
 			BYPRODUCTS "${module_export_file}"
-			COMMAND ${DHT_MAIN} generate_module_export_file -m ${module_name} --log ${DURIN_DHT_LOG_LEVEL} ${DURIN_DHT_CONTEXT_ARGS} ${DURIN_DHT_PROJECT_FILE_ARGS}
+			COMMAND ${DHT_MAIN} generate_module_export_file -m ${module_name} --log ${DURIN_DHT_LOG_LEVEL} ${DURIN_DHT_CONTEXT_ARGS}
 			COMMAND ${CMAKE_COMMAND} -E touch "${_durin_module_export_stamp}"
 			DEPENDS ${module_reflect_headers} "${_durin_module_cmake_file}" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${module_export_dependencies}
 			COMMENT "[DHT] Generating export metadata for ${module_name}"
@@ -106,7 +106,7 @@ function(add_durin_module module_name)
 		add_custom_command(
 			OUTPUT "${_durin_module_reflection_stamp}"
 			BYPRODUCTS ${module_generated_srcs}
-			COMMAND ${DHT_MAIN} generate_reflection_files -m ${module_name} --log ${DURIN_DHT_LOG_LEVEL} ${DURIN_DHT_CONTEXT_ARGS} ${DURIN_DHT_PROJECT_FILE_ARGS}
+			COMMAND ${DHT_MAIN} generate_reflection_files -m ${module_name} --log ${DURIN_DHT_LOG_LEVEL} ${DURIN_DHT_CONTEXT_ARGS}
 			COMMAND ${CMAKE_COMMAND} -E touch "${_durin_module_reflection_stamp}"
 			DEPENDS ${module_reflect_headers} "${_durin_module_cmake_file}" "${DURIN_DHT_TOOL_FINGERPRINT_FILE}" ${module_reflection_export_dependencies} ${module_export_file}
 			COMMENT "[DHT] Generating reflection files for ${module_name}"

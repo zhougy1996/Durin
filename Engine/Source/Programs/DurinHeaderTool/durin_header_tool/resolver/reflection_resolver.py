@@ -58,11 +58,8 @@ def _add_builtin_symbols(symbols: ExportedSymbols) -> None:
 
 def load_dependency_symbols(module_name: str) -> ExportedSymbols:
     symbols: ExportedSymbols = {}
-    dep_modules = sorted(
-        dep_module
-        for dep_module in configs.collect_all_dependent_modules(module_name)
-        if configs.get_module_config(dep_module).has_export_file()
-    )
+    dep_modules = [name for name in configs.collect_all_dependent_module_with_export_file(module_name)
+                   if name != module_name]
     logging.debug("[DHT] Export %s: loading exports from %d dependencies", module_name, len(dep_modules))
     for dep_module in dep_modules:
         export_file_path = utils.get_module_export_file_path(dep_module)

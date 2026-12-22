@@ -143,8 +143,3 @@ def check_manifest(manifest: Path, project_files=()):
     else:
         roots = inputs["modules"]
     _scan(roots, manifest, check=True)
-
-
-def load_manifest(path: Path):
-    for name, headers in json.loads(path.read_bytes()).items():
-        config.get_module_config(name).reflect_headers = headers

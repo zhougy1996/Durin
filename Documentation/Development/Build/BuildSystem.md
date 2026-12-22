@@ -95,6 +95,14 @@ reflected declaration leaves the graph intact. Both generation commands read
 the same manifest. When the last reflected header disappears, preparation
 retires the module's generated DHT directory under the module lock.
 
+After discovery, preparation publishes `DHTContext.json` beside the manifest.
+It records project and module directories, plugin ownership and the resolved
+export dependencies of each reflected module. Export and Reflection check the
+platform, runtime variant, tool fingerprint and manifest digest before loading
+this context. CMake watches the context for regeneration. Module metadata
+and individual export files still determine which commands run. Standalone
+generation without `--discovery` loads descriptors and discovers headers directly.
+
 Ninja schedules two single-process commands per reflected module under the
 global job limit. Reflection waits for the module's Export and required
 dependency exports. Independent modules can run concurrently. DHT locks

@@ -28,9 +28,6 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(configs.project_config, "PROJECT_CONFIGS", {})
     monkeypatch.setattr(configs.module_config, "MODULE_CONFIGS", {})
     monkeypatch.setattr(configs.module_config, "ENABLED_MODULES", {})
-    # Generators import this dictionary as well.
-    from durin_header_tool.generators import project_cmake_file_generator
-    monkeypatch.setattr(project_cmake_file_generator, "PROJECT_CONFIGS", configs.project_config.PROJECT_CONFIGS)
     monkeypatch.setattr(configs.environment, "DURIN_ENGINE_PROJECT_DIR", tmp_path / "Engine")
     monkeypatch.setattr(configs, "RUNTIME_VARIANT", "DurinEditor")
     monkeypatch.setattr(configs, "ARCH", "Win64")

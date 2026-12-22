@@ -43,7 +43,8 @@ def _prepare_projects(project_files, operation, manifest):
     from durin_header_tool.generators.module_cmake_file_generator import generate_all_module_cmake_files_for_project
     from durin_header_tool import config as configs, io as utils
 
-    discover(enabled_modules(), manifest)
+    enabled = enabled_modules()
+    discover(enabled, manifest)
     projects = {project.config_file_path: project for project in configs.project_config.PROJECT_CONFIGS.values()}
     for path in dict.fromkeys(path.resolve() for path in project_files):
         project = projects[path]
@@ -52,6 +53,10 @@ def _prepare_projects(project_files, operation, manifest):
                 locks.enter_context(utils.acquire_output_lock(lock_path, operation))
             generate_project_cmake_file(project.project_name)
             generate_all_module_cmake_files_for_project(project.project_name)
+
+    if manifest:
+        from durin_header_tool.config.generation_context import save_generation_context
+        save_generation_context(manifest, enabled)
 
 
 def check_discovery(args):

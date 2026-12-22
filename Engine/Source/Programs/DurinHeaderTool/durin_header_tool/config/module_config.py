@@ -28,6 +28,7 @@ class DurinModuleConfig:
     runtime_files: list[dict] = field(default_factory=list)
     reflect_headers: list[str] = field(default_factory=list)
     api_macro: str = ""
+    resolved_exports: list[str] | None = None
 
     def __post_init__(self):
         self.api_macro = f"{self.module_name.upper()}_API"
@@ -167,11 +168,11 @@ def is_module_enabled_for_active_runtime_variant(
 
 # Collects all the dependencies of the module manifest file that have export files (self included).
 def collect_all_dependent_module_with_export_file(module_name: str, runtime_variant: str | None = None) -> list[str]:
-    all_deps = collect_all_dependent_modules(module_name, runtime_variant)
-    all_deps.add(module_name)  # Also include the module itself, since it is also a dependency for the manifest file
-    deps_with_export_file = [dep for dep in all_deps if get_module_config(dep).has_export_file()]
-    sorted_deps_with_export_file = sorted(deps_with_export_file)
-    return sorted_deps_with_export_file
+    exports = get_module_config(module_name).resolved_exports
+    if exports is not None:
+        return exports
+    modules = collect_all_dependent_modules(module_name, runtime_variant) | {module_name}
+    return sorted(name for name in modules if get_module_config(name).has_export_file())
 
 def collect_all_dependent_module_export_files(module_name: str, runtime_variant: str | None = None) -> list[Path]:
     from durin_header_tool.io import path_helper

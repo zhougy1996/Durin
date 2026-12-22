@@ -3,6 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -13,7 +15,8 @@ from durin_header_tool import io as utils
 from durin_header_tool.model.export_info import load_module_export_file
 
 
-def test_cli_resolves_external_project_dependencies(tmp_path: Path):
+@pytest.mark.parametrize("configured", [False, True])
+def test_cli_resolves_external_project_dependencies(tmp_path: Path, configured):
     project_name = "ExternalProject"
     module_name = "ExternalModule"
     module_dir = tmp_path / "Source" / module_name
@@ -69,16 +72,30 @@ namespace External
         encoding="utf-8",
     )
 
+    command = [sys.executable, "-m", "durin_header_tool"]
+    context = ["--project-file", str(project_file)]
+    if configured:
+        manifest = tmp_path / "DHTDiscovery.json"
+        subprocess.run([*command, "prepare_project_build", "-p", str(project_file),
+                        "--discovery", str(manifest)], cwd=ROOT, check=True)
+        # Configured generation needs neither project descriptors nor jsonschema.
+        command.insert(1, "-S")
+        context = ["--discovery", str(manifest)]
+        mismatch = subprocess.run([*command, "generate_module_export_file", "-m", producer,
+                                   *context, "--runtime-variant", "DurinGame"],
+                                  cwd=ROOT, capture_output=True, text=True)
+        assert mismatch.returncode and "Reconfigure the CMake tree" in mismatch.stderr
+
+    export_args = context if configured else [*context, "--tool-fingerprint", "cli-export"]
+    reflection_args = context if configured else [*context, "--tool-fingerprint", "cli-reflection"]
     for name in (producer, module_name):
         subprocess.run(
-            [sys.executable, "-m", "durin_header_tool", "generate_module_export_file",
-             "-m", name, "--project-file", str(project_file), "--tool-fingerprint", "cli-export"],
+            [*command, "generate_module_export_file", "-m", name, *export_args],
             cwd=ROOT, check=True,
         )
 
     subprocess.run(
-        [sys.executable, "-m", "durin_header_tool", "generate_reflection_files",
-         "-m", module_name, "--project-file", str(project_file), "--tool-fingerprint", "cli-reflection"],
+        [*command, "generate_reflection_files", "-m", module_name, *reflection_args],
         cwd=ROOT, check=True,
     )
 

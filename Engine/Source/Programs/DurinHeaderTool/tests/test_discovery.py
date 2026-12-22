@@ -135,10 +135,16 @@ endif()
     assert "Item.gen.cpp" in run()
     output = project / "Intermediate/Build/Win64/DurinEditor/Fixture/DHT"
     assert (output / "Item.gen.cpp").exists()
+    context = build / "DHTContext.json"
+    context.unlink()
+    assert "Item.gen.cpp" in run()
+    assert context.is_file()
     configured = (build / "sources").stat().st_mtime_ns
+    snapshot_time = context.stat().st_mtime_ns
     header.write_text("\n" + declaration, encoding="utf-8")
     assert "Item.gen.cpp" in run()
     assert (build / "sources").stat().st_mtime_ns == configured
+    assert context.stat().st_mtime_ns == snapshot_time
     header.write_text("// ordinary again", encoding="utf-8")
     assert not run()
     assert not output.exists()
