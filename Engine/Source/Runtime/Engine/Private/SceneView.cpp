@@ -1,16 +1,16 @@
 #include "SceneView.h"
-#include "PostProcessSettings.h"
+#include "SceneViewStateReference.h"
 
 namespace Durin
 {
 	FSceneView::FSceneView(FSceneViewInitOptions InitOptions)
-		: FSceneViewParameters(std::move(InitOptions)), ViewStateId(InitOptions.ViewState),
+		: FSceneViewParameters(std::move(InitOptions)), ViewStateId(InitOptions.State ? InitOptions.State->GetId() : InitOptions.ViewState),
 		  ViewProjectionMatrix(InitOptions.ViewProjectionMatrixOverride
 			  ? *InitOptions.ViewProjectionMatrixOverride : ProjectionMatrix * ViewMatrix),
 		  UnconstrainedViewRect(InitOptions.UnconstrainedViewRect)
 	{
-		if (InitOptions.CameraPostProcessSettings)
-			OverridePostProcessSettings(*InitOptions.CameraPostProcessSettings);
+		if (InitOptions.State || InitOptions.PostProcessWorld || InitOptions.CameraPostProcessSettings)
+			ApplyPostProcessing(InitOptions);
 	}
 
 	auto FSceneView::SetViewRectangle(FSceneViewRect OutputRect) -> void

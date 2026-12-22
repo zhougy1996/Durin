@@ -1,6 +1,8 @@
 #include "Viewport/CameraPreviewViewportClient.h"
 
 #include "Components/CameraComponent.h"
+#include "Engine/Actor.h"
+#include "Engine/Level.h"
 #include "SceneView.h"
 #include "SceneViewProjection.h"
 
@@ -22,6 +24,10 @@ namespace Durin::LevelEditor
 		OutView.NearClipDistance = Projection.NearClip;
 		OutView.FarClipDistance = Projection.FarClip;
 		OutView.CameraPostProcessSettings = &CameraComponent->PostProcessSettings;
+		OutView.CameraPostProcessBlendWeight = CameraComponent->PostProcessBlendWeight;
+		const auto* Owner = CameraComponent->GetOwner();
+		const auto* Level = Owner ? Owner->GetLevel() : nullptr;
+		OutView.PostProcessWorld = Level ? Level->GetWorld() : nullptr;
 		const FViewDistanceSettings& ViewDistance =
 			CameraComponent->GetViewDistance();
 		SceneViewProjection::ClampViewDistances(OutView.FarClipDistance,

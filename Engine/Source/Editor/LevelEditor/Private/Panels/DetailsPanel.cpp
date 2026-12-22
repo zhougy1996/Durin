@@ -138,7 +138,20 @@ namespace Durin::LevelEditor
 		if (Editor.IsReadOnly()) ImGui::TextColored(MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Warning), "Runtime values (read-only)");
 		if (Selection->GetSelectedActors().size() > 1)
 		{
-			ImGui::TextDisabled("%zu actors selected; editing primary actor only.", Selection->GetSelectedActors().size());
+			const auto& Actors = Selection->GetSelectedActors();
+			if (const auto State = DetailsPanelTargeting::GetVolumeSelection(Actors))
+			{
+				ImGui::TextDisabled("%zu volumes selected. Other fields edit the primary actor.", Actors.size());
+				ImGui::BeginDisabled(Editor.IsReadOnly());
+				const auto Flag = [&](const char* Label, FName Name, bool Value, bool Mixed) {
+					if (ImGui::Checkbox(Label, &Value)) DetailsPanelTargeting::SetVolumeFlag(Actors, Name, Value);
+					if (Mixed) { ImGui::SameLine(); ImGui::TextDisabled("(mixed)"); }
+				};
+				Flag("Enabled##AllVolumes", "bEnabled", State->Enabled, State->MixedEnabled);
+				Flag("Infinite Extent (Unbound)##AllVolumes", "bUnbound", State->Unbound, State->MixedUnbound);
+				ImGui::EndDisabled();
+			}
+			else ImGui::TextDisabled("%zu actors selected. Editing primary actor only.", Actors.size());
 		}
 		const float SplitterThickness = MonaImGui::GetUIStyleMetrics().SplitterThickness;
 		const float AvailableHeight = ImGui::GetContentRegionAvail().y;

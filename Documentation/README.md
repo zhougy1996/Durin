@@ -42,6 +42,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Adding, classifying, registering, or changing native-test targets | [Native test authoring](Development/Build/NativeTestAuthoring.md) |
 | Workspace, project, module, or runtime-variant ownership | [Workspace projects](Workspace/WorkspaceProjects.md) |
 | Plugin descriptors, project enablement overrides, discovery, or dependency resolution | [Plugin metadata and selection](Workspace/Plugins.md) |
+| Post Process Volume placement, local falloff or camera material overrides | [Author Post Process Volumes](Editor/Guides/PostProcessVolumes.md), [composition](Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition) |
 | Change project plugins in the editor, save next-start choices, or restart | [Plugin workflow](Editor/Guides/Plugins.md) |
 | Runtime physical paths or atomic byte publication | [File I/O](Runtime/Core/FileIO.md) |
 | Owning cross-module error identity, diagnostic context, or failure collection | [Unified errors](Runtime/Core/UnifiedError.md) |

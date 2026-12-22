@@ -16,9 +16,9 @@ namespace Durin
 	{
 		GENERATED_BODY()
 
-		DPROPERTY(Edit)
+		DPROPERTY(Edit, ClampMin = "0", ClampMax = "1")
 		float Weight = 1.f;
-		DPROPERTY(Edit)
+		DPROPERTY(Edit, DisplayName = "Material")
 		TObjectPtr<DMaterialInterface> Object;
 	};
 
@@ -27,7 +27,11 @@ namespace Durin
 	{
 		GENERATED_BODY()
 
-		DPROPERTY(Edit)
+		DPROPERTY(Edit, DisplayName = "Override Exposure EV")
+		bool bOverride_ExposureEV = false;
+		DPROPERTY(Edit, DisplayName = "Exposure EV")
+		float ExposureEV = 0.f;
+		DPROPERTY(Edit, DisplayName = "Post Process Materials")
 		std::vector<FWeightedBlendable> WeightedBlendables;
 
 		ENGINE_API auto AddBlendable(DMaterialInterface* Object, float Weight = 1.f) -> void;

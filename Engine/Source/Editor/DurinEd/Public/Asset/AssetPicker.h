@@ -8,6 +8,7 @@ namespace Durin
 {
 	class DClass;
 	class DObject;
+	struct FAssetData;
 }
 
 namespace Durin
@@ -74,6 +75,8 @@ namespace Durin
 		// Bounds the cached matches for one search. ImGui virtualizes row submission,
 		// so every cached match remains scrollable without per-frame traversal.
 		uint32 MaxSearchResults = 10000;
+		// Optional catalog-only predicate. Revalidate the loaded object on assignment.
+		bool (*AcceptsAsset)(const FAssetData&) = nullptr;
 	};
 
 	// Reports selection, trailing-action, and assignment-error outcomes.

@@ -1145,6 +1145,7 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = f
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	EXPECT_EQ(Configuration.Properties.BlendableLocation, EBlendableLocation::BL_SceneColorAfterTonemapping);
 	EXPECT_EQ(Configuration.Properties.BlendablePriority, 0);
+	EXPECT_TRUE(Configuration.Properties.bIsBlendable);
 	EXPECT_FALSE(Configuration.Properties.bBlendableOutputAlpha);
 	if (!Legacy)
 	{
@@ -1171,6 +1172,7 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = f
 		const auto Version = std::ranges::find(Tables.Metadata.CustomVersions, FMaterialOutputVersion::Guid, &FCustomVersion::Guid);
 		ASSERT_NE(Version, Tables.Metadata.CustomVersions.end());
 		Version->Version = FMaterialOutputVersion::EditorOnlyRoots;
+		Configuration.Properties.bIsBlendable = false;
 		FByteBuffer Old, Bulk;
 		ASSERT_TRUE(ObjectPackage::WritePackage(Tables, Old, Bulk));
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Old, File));
@@ -1213,6 +1215,7 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = f
 		FMaterialSceneTextureRequirement{Id, EMaterialSceneTextureFilter::Point}));
 	const auto Before = Material->GetGameThreadShaderMap();
 	Configuration.Properties.BlendablePriority = 51;
+	Configuration.Properties.bIsBlendable = !Configuration.Properties.bIsBlendable;
 	Configuration.Properties.BlendableLocation = EBlendableLocation::BL_SceneColorAfterTonemapping;
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	EXPECT_EQ(Material->GetGameThreadShaderMap(), Before);

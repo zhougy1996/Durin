@@ -1,3 +1,9 @@
+#include "Actors/CameraActor.h"
+#include "Actors/PostProcessVolume.h"
+#include "Components/CameraComponent.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "VolumeTrackTestSupport.h"
 #include "EngineTestEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Asset/Load.h"
@@ -118,6 +124,27 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Inspection::FFixture Fixture;
 		ASSERT_NO_FATAL_FAILURE(Fixture.Init());
 		ASSERT_NO_FATAL_FAILURE(Inspection::Verify(Renderer, Fixture));
+		EXPECT_FALSE(Effect->GetStaticProperties().bIsBlendable);
+		FPackagePath MapPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Volumes", MapPath));
+		TStrongObjectPtr<DWorld> Map(LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(MapPath)));
+		ASSERT_TRUE(Map && Map->InitWorld());
+		auto* Camera = Cast<ACameraActor>(Map->FindActorByName("Camera"));
+		auto* Red = Cast<APostProcessVolume>(Map->FindActorByName("Red"));
+		auto* Green = Cast<APostProcessVolume>(Map->FindActorByName("Green"));
+		ASSERT_TRUE(Camera && Red && Green);
+		const auto& Settings = Camera->GetCameraComponent()->PostProcessSettings;
+		ASSERT_EQ(Settings.WeightedBlendables.size(), 1u);
+		ASSERT_EQ(Red->Settings.WeightedBlendables.size(), 1u);
+		ASSERT_EQ(Green->Settings.WeightedBlendables.size(), 1u);
+		auto* First = Settings.WeightedBlendables[0].Object.Get();
+		ASSERT_TRUE(First && First->GetStaticProperties().bIsBlendable);
+		EXPECT_EQ(Red->Settings.WeightedBlendables[0].Object.Get(), First);
+		EXPECT_NE(Green->Settings.WeightedBlendables[0].Object.Get(), First);
+		EXPECT_FALSE(Red->Settings.bOverride_ExposureEV);
+		EXPECT_EQ(Red->Settings.ExposureEV, 4.f);
+		EXPECT_EQ(Green->GetProperties().Priority, 1.f);
+		ASSERT_NO_FATAL_FAILURE(VerifyVolumeTrack(Renderer, Fixture, *Map, Settings));
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
 			FStaticMeshBatchCaptureContext Capture;

@@ -343,9 +343,15 @@ namespace Durin
 		if (!FMaterialGraphVersion::Serialize(Ar) || !FMaterialOutputVersion::Serialize(Ar)) return;
 		Super::Serialize(Ar);
 		if (Ar.IsLoading() && Domain == EMaterialDomain::PostProcess)
-			if (const auto* Version = Ar.GetVersionContext().FindCustom(FMaterialOutputVersion::Guid);
-				Version && Version->Version == FMaterialOutputVersion::EditorOnlyRoots)
-				StaticProperties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
+		{
+			if (const auto* Version = Ar.GetVersionContext().FindCustom(FMaterialOutputVersion::Guid))
+			{
+				if (Version->Version == FMaterialOutputVersion::EditorOnlyRoots)
+					StaticProperties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
+				if (Version->Version <= FMaterialOutputVersion::BlendableProperties)
+					StaticProperties.bIsBlendable = false;
+			}
+		}
 		if (!Ar.IsError() && !IsTemplateObject() && Ar.IsSaving() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 		{
 			const auto Validation = ValidateLoadedObjectGraph({});

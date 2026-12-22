@@ -134,16 +134,20 @@ namespace Durin
 	{
 	}
 
+	auto FSceneViewStateReference::Allocate(IRendererModule& Renderer) -> void
+	{
+		if (!Reference) Reference = Renderer.AllocateViewState();
+	}
+
 	auto FSceneViewport::InitializeViewState(
 		IRendererModule* RendererModule) -> void
 	{
-		if (!ViewStateOwner && RendererModule != nullptr)
-			ViewStateOwner = RendererModule->CreateViewState();
+		if (RendererModule) ViewState.Allocate(*RendererModule);
 	}
 
 	auto FSceneViewport::ReleaseViewState() -> void
 	{
-		ViewStateOwner.Reset();
+		ViewState.Destroy();
 	}
 
 	auto FSceneViewport::RequestHistoryReset() const -> void

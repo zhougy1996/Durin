@@ -4,26 +4,36 @@ Summary: Define optional renderer-owned identity, previous-view metadata, discon
 
 Modules: RenderCore, Renderer, Engine
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-22
 
 ## Public Boundary and Ownership
 
 `FSceneViewStateId` is an opaque, process-unique identity. Its default value is
-invalid and means that the submission is stateless. IDs are allocated
+invalid and disables renderer history. IDs are allocated
 monotonically and are not reused or inferred from scenes, cameras, textures,
 matrices, dimensions, or frame counters.
 
-`IRendererModule::CreateViewState()` returns a move-only
-`FSceneViewStateOwner`. The owner exposes only its ID and a renderer-provided
-release policy. Destruction queues state removal; callers must retain the owner
-until every submission carrying its ID has executed. Missing, invalid,
-released, or foreign IDs never create state implicitly and render through the
-unchanged stateless path.
+Each main or auxiliary `FSceneViewport` owns one `FSceneViewStateReference`.
+Its idempotent `Allocate` calls `IRendererModule::AllocateViewState`.
+Engine defines `FSceneViewStateInterface`. Renderer implements it with
+`FRendererViewState`, the game-thread owner of the history token and
+[reusable material instances](../Materials/MaterialSceneInputs.md#volume-and-camera-composition).
+Use a distinct owner for each concurrent view stream.
 
-One owner represents one logical stream. Main and auxiliary
-`FSceneViewport`s each own a separate token. Thumbnails, picking helpers,
-preview renderers, qualification fixtures, and other direct `RenderViewFamily_RenderThread`
-callers remain stateless unless they explicitly create and retain an owner.
+Borrow `GetReference()` through `FSceneViewInitOptions::State` only during
+game-thread setup. A submitted view carries the history ID and resolved
+material proxies. After the last draw is enqueued, `Destroy` or reference
+destruction releases the strong MID references and queues history removal.
+Switching the default world clears the associated viewport pools immediately,
+including on play exit without another frame. Explicit scene views also
+check the world key at the start of post processing.
+
+Direct render tests can still request only a move-only history token
+from `FRendererModule::CreateViewState` and supply its ID through
+`ViewState` with `State` null. This has no MID pool. Invalid, stale or
+foreign IDs never create state implicitly. Renderer orders registry
+insertion, draws and removal on the render thread. RenderCore holds no
+material objects.
 
 Engine shutdown releases viewport owners before the Renderer module is
 destroyed. Renderer shutdown flushes queued removals, reports leaked live

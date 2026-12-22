@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
 A package can contain at most one top-level `DWorld`. Authored maps use
 `.dmap` and can share a package with auxiliary assets. `ResolveLevelPackage`
@@ -219,6 +219,35 @@ tick registry and clears the binding.
 A previously shown entry broadcasts hidden. Streaming removal reports the first
 gameplay callback failure after detachment. Unregistration errors are logged
 as they occur so cleanup can continue.
+
+#### Post Process Volumes
+
+A registered root box adds its actor to the owning world's weak list.
+Unregistering removes it. Only visible levels still belonging to that
+world contribute. Editor, play and preview worlds have independent lists.
+The game thread borrows settings synchronously and skips disabled owners
+and invalid inputs. Loading an older map creates no implicit volumes.
+Older cameras keep a blend weight of one and no exposure override.
+
+Apply lower priorities first. At equal priority process unbound volumes
+first, then larger world AABBs by volume, then ascending actor GUID.
+The box size used for sorting is cached at insertion. Priority, unbound
+and editor bounds changes refresh the entry. Runtime motion changes
+distance immediately and preserves the tie order until reinsertion.
+
+For local volumes, rotate the camera offset into the box axes and scale
+half extents by the absolute world scale. The length of the excess beyond
+the three extents gives exterior distance in world units. Inside and on
+the boundary this is zero. No collision queries are needed. Unbound
+volumes skip this calculation. Clamp weight to [0, 1] and radius to at
+least zero. Beyond the radius the contribution is zero. At radius one
+or greater multiply by `1 - distance / radius`. Smaller radii give full
+weight through the radius, including a hard edge at zero.
+
+Only authored settings and references persist. See
+[material composition](../Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition)
+for parameter blending and [authoring](../../Editor/Guides/PostProcessVolumes.md)
+for a reproducible example.
 
 #### Incremental streaming work
 

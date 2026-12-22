@@ -40,7 +40,8 @@ TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPi
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
-	auto* Material = MakeCompiledPBRMaterialForTest();
+	// View settings borrow the proxy. The preview owner keeps the asset alive across GC.
+	TStrongObjectPtr<DMaterial> Material(MakeCompiledPBRMaterialForTest());
 	ASSERT_TRUE(Material);
 	const auto Level = Harness.Scene->GetFeatureLevel();
 	const auto Original = GetMaterialQualityLevel();
@@ -68,7 +69,7 @@ TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPi
 	EXPECT_EQ(Material->GetRenderProxy(), Default);
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Default), Initial);
 	Preview.SetViewSettings({});
-	MarkAsGarbage(Material);
+	MarkAsGarbage(Material.Get());
 }
 
 TEST_F(FMaterialSceneVulkanTests, SceneBindingRequestsTheInheritedPermutation)

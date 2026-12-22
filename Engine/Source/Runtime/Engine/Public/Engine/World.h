@@ -21,6 +21,8 @@
 namespace Durin
 {
 	class AActor;
+	class APostProcessVolume;
+	struct FSceneView;
 	class DWorldPartition;
 	class AGameMode;
 	class APlayerController;
@@ -102,6 +104,9 @@ namespace Durin
 		auto GetStreamingLevels() const -> const std::vector<TObjectPtr<DLevelStreaming>>& { return StreamingLevels; }
 		ENGINE_API auto AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool;
 		auto GetLevels() const -> const std::vector<TObjectPtr<DLevel>>& { return Levels; }
+		ENGINE_API auto AddPostProcessVolume(APostProcessVolume& Volume) -> void;
+		ENGINE_API auto RemovePostProcessVolume(APostProcessVolume& Volume) -> void;
+		ENGINE_API auto AddPostProcessingSettings(const FVector3& ViewLocation, FSceneView& View) const -> void;
 		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto InitializePersistentLevel() -> DLevel*;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
@@ -202,6 +207,12 @@ namespace Durin
 			const FCollisionResponseParams& ResponseParams = {}) const -> bool;
 
 	private:
+		struct FVolumeEntry
+		{
+			TWeakObjectPtr<APostProcessVolume> Owner;
+			double Size;
+		};
+		std::vector<FVolumeEntry> PostProcessVolumes;
 		friend class DEngine;
 		friend class DLevelStreaming;
 		friend class DWorldPartition;

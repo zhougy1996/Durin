@@ -57,8 +57,8 @@ namespace Durin
 	auto FViewportClient::CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool
 	{
 		FSceneViewInitOptions Options(Family);
-		if (Viewport) Options.ViewState = Viewport->GetViewStateId();
 		if (!CalcSceneViewInitOptions(Width, Height, Options)) return false;
+		if (Viewport) Options.State = Viewport->GetViewState();
 		Options.Settings = GetViewSettings();
 		if (Viewport) Options.bDiscardHistory |= Viewport->ConsumeHistoryReset();
 		AddSceneView(std::move(Options));

@@ -1,8 +1,20 @@
+#include "Actors/PostProcessVolume.h"
+#include "Client/SceneViewport.h"
+#include "DObject/Property.h"
+#include "Engine/World.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "PostProcessFadeTestSupport.h"
 #include "AssetSceneVulkanTest.h"
 #include <gtest/gtest.h>
 #include "RenderingThread.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialExpressionScene.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionVector4Parameter.h"
 #include "MaterialRenderingTestFixture.h"
 #include "ThirdParty/ImGui/imgui.h"
 #include "Toolkits/AssetEditorToolkit.h"
@@ -13,6 +25,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "PostProcessSettings.h"
+#include "SceneViewStateReference.h"
 #include "Components/CameraComponent.h"
 #include "DObject/ObjectKey.h"
 #include "Engine/Actor.h"
@@ -177,6 +190,261 @@ TEST_F(FMaterialSceneVulkanTests, DomainAndShadingChangesUpdatePreviewMeshMateri
 	ExpectBindings(Material.Get(), DMaterial::GetDefaultMaterial());
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	ExpectBindings(Material.Get());
+}
+
+TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
+	for (const auto& Diagnostic : Base->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
+	ASSERT_TRUE(Base->GetGameThreadShaderMap());
+	TStrongObjectPtr<DMaterialInstanceDynamic> First(DMaterialInstanceDynamic::Create(Base.Get()));
+	TStrongObjectPtr<DMaterialInstanceDynamic> Second(DMaterialInstanceDynamic::Create(Base.Get()));
+	ASSERT_TRUE(First && Second);
+	const auto Result = First->SetScalarParameterValue("Amount", 1.f);
+	ASSERT_TRUE(Result) << Result.error();
+	ASSERT_TRUE(Second->SetScalarParameterValue("Amount", 1.f));
+	ASSERT_TRUE(First->SetVectorParameterValue("Tint", FVector4(1, 0, 0, 0)));
+	ASSERT_TRUE(Second->SetVectorParameterValue("Tint", FVector4(0, 1, 0, 0)));
+
+	FPostProcessSettings Camera;
+	Camera.AddBlendable(First.Get(), .25f);
+	Camera.AddBlendable(Second.Get(), .5f);
+	FSceneViewInitOptions Options;
+	Options.CameraPostProcessSettings = &Camera;
+	FSceneView View(std::move(Options));
+	View.ResolvePostProcessMaterials_GameThread();
+	const auto& Nodes = View.GetPostProcessMaterials();
+	ASSERT_EQ(Nodes.size(), 2u);
+	EXPECT_EQ(Nodes[0].Material, First->GetRenderProxy());
+	EXPECT_EQ(Nodes[1].Material, Second->GetRenderProxy());
+
+	FSceneViewStateReference Main, Other;
+	Main.Allocate(Harness.RendererModule);
+	Other.Allocate(Harness.RendererModule);
+	ASSERT_TRUE(Main.GetReference() && Other.GetReference());
+	FSceneViewInitOptions Persistent;
+	Persistent.CameraPostProcessSettings = &Camera;
+	Persistent.State = Main.GetReference();
+	const auto Check = [&](float AmountValue, FVector3 TintValue) {
+		FSceneView Current(Persistent);
+		const auto& Materials = Current.Settings.PostProcess.Materials;
+		ASSERT_EQ(Materials.size(), 1u);
+		auto* Mixed = Cast<DMaterialInstanceDynamic>(Materials.front().GetMaterial_GameThread());
+		ASSERT_TRUE(Mixed && Mixed != First.Get() && Mixed != Second.Get());
+		EXPECT_EQ(Mixed->GetParent(), Base.Get());
+		float Scalar;
+		FVector3 Color;
+		ASSERT_TRUE(Mixed->GetScalarParameterValue("Amount", Scalar));
+		ASSERT_TRUE(Mixed->GetVectorParameterValue("Tint", Color));
+		EXPECT_FLOAT_EQ(Scalar, AmountValue);
+		EXPECT_EQ(Color, TintValue);
+	};
+	Check(.625f, {.125, .5, 0.});
+	const auto MainView = FSceneView(Persistent);
+	const auto* MainProxy = MainView.Settings.PostProcess.Materials.front().GetProxy_GameThread();
+	Persistent.State = Other.GetReference();
+	std::ranges::reverse(Camera.WeightedBlendables);
+	Check(.625f, {.25, .375, 0.});
+	EXPECT_NE(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetProxy_GameThread(), MainProxy);
+	// Apply the camera last. Its dynamic child inherits Amount from a constant instance.
+	TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Base.Get()));
+	ASSERT_TRUE(Parent->SetScalarParameterValue("Amount", 1.f));
+	TStrongObjectPtr<DMaterialInstanceDynamic> Blue(DMaterialInstanceDynamic::Create(Parent.Get()));
+	ASSERT_TRUE(Blue && Blue->SetVectorParameterValue("Tint", FVector3(0, 0, 1)));
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	ASSERT_TRUE(World->InitWorld());
+	auto* RedVolume = World->SpawnActor<APostProcessVolume>();
+	auto* GreenVolume = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(RedVolume && GreenVolume);
+	RedVolume->SetPriority(-1.f);
+	RedVolume->AddOrUpdateBlendable(First.Get(), .25f);
+	GreenVolume->AddOrUpdateBlendable(Second.Get(), .5f);
+	FPostProcessSettings Overlay;
+	Overlay.AddBlendable(Blue.Get(), .5f);
+	Persistent.PostProcessWorld = World.Get();
+	Persistent.CameraPostProcessSettings = &Overlay;
+	Check(.8125f, {.0625, .25, .5});
+	RedVolume->SetPriority(1.f);
+	Check(.8125f, {.125, .1875, .5});
+	Persistent.PostProcessWorld = nullptr;
+	Persistent.CameraPostProcessSettings = &Camera;
+	Camera.RemoveBlendable(Second.Get());
+	Persistent.State = Main.GetReference();
+	Check(.25f, {.25, 0., 0.});
+	Persistent.CameraPostProcessBlendWeight = .5f;
+	Check(.125f, {.125, 0., 0.});
+	EXPECT_EQ(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetProxy_GameThread(), MainProxy);
+	Other.Destroy();
+	for (int Cycle = 0; Cycle < 3; ++Cycle)
+	{
+		FSceneView Queued(Persistent);
+		Queued.ResolvePostProcessMaterials_GameThread();
+		ASSERT_EQ(Queued.GetPostProcessMaterials().size(), 1u);
+		const FObjectKey Key(Queued.Settings.PostProcess.Materials.front().GetMaterial_GameThread());
+		EnqueueRenderCommand("ReadRetiringVolume", [&Queued](FRHICommandListImmediate&) {
+			const auto* Proxy = Queued.GetPostProcessMaterials().front().Material;
+			ASSERT_TRUE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()));
+		});
+		Main.GetReference()->ClearMIDPool();
+		CollectGarbage(EObjectFlags::Standalone);
+		FlushRenderingCommands();
+		EXPECT_FALSE(Key.ResolveObjectPtr());
+		Queued.ResolvePostProcessMaterials_GameThread();
+		EXPECT_TRUE(Queued.GetPostProcessMaterials().empty());
+	}
+	// An unused slot survives a frame and can be reused until explicitly cleared.
+	const FObjectKey BeforeGap(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetMaterial_GameThread());
+	Persistent.CameraPostProcessBlendWeight = 0.f;
+	EXPECT_TRUE(FSceneView(Persistent).Settings.PostProcess.Materials.empty());
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(BeforeGap.ResolveObjectPtr());
+	Persistent.CameraPostProcessBlendWeight = .5f;
+	EXPECT_EQ(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetMaterial_GameThread(), BeforeGap.ResolveObjectPtr());
+	// An accepted graph replacement must retire the previous view instance even with the same parent.
+	Persistent.CameraPostProcessBlendWeight = 1.f;
+	Check(.25f, {.25, 0., 0.});
+	const FObjectKey Previous(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetMaterial_GameThread());
+	auto Properties = Base->GetStaticProperties();
+	Properties.bBlendableOutputAlpha = true;
+	ASSERT_TRUE(Base->SetStaticProperties(Properties));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
+	Check(.25f, {.25, 0., 0.});
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Previous.ResolveObjectPtr());
+	Camera.AddBlendable(Second.Get());
+	Properties.bIsBlendable = false;
+	ASSERT_TRUE(Base->SetStaticProperties(Properties));
+	const FSceneView Independent(Persistent);
+	const auto& Draws = Independent.Settings.PostProcess.Materials;
+	ASSERT_EQ(Draws.size(), 2u);
+	float Amount;
+	ASSERT_TRUE(Draws[0].GetMaterial_GameThread()->GetScalarParameterValue("Amount", Amount));
+	EXPECT_FLOAT_EQ(Amount, .25f);
+	ASSERT_TRUE(Draws[1].GetMaterial_GameThread()->GetScalarParameterValue("Amount", Amount));
+	EXPECT_FLOAT_EQ(Amount, 1.f);
+}
+
+TEST_F(FMaterialSceneVulkanTests, RejectedVolumeBlendPreservesLaterSources)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
+	TStrongObjectPtr<DMaterialInstanceDynamic> First(DMaterialInstanceDynamic::Create(Base.Get()));
+	TStrongObjectPtr<DMaterialInstanceDynamic> Second(DMaterialInstanceDynamic::Create(Base.Get()));
+	ASSERT_TRUE(First && Second);
+	ASSERT_TRUE(First->SetVectorParameterValue("Tint", FVector3(1, 0, 0)));
+	ASSERT_TRUE(Second->SetScalarParameterValue("Amount", 1.f));
+	TStrongObjectPtr<DMaterial> Interleaved(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Interleaved.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Interleaved);
+	FPostProcessSettings Camera;
+	Camera.AddBlendable(First.Get(), .25f);
+	Camera.AddBlendable(Interleaved.Get());
+	Camera.AddBlendable(Second.Get(), .5f);
+	FSceneViewStateReference State;
+	State.Allocate(Harness.RendererModule);
+	ASSERT_TRUE(State.GetReference());
+	FSceneViewInitOptions Options;
+	Options.State = State.GetReference();
+	Options.CameraPostProcessSettings = &Camera;
+	Options.Settings.PostProcess.Materials.emplace_back(*First);
+	ASSERT_EQ(FSceneView(Options).Settings.PostProcess.Materials.size(), 3u);
+
+	// Simulate a corrupt stored override so the batch rejects a non-finite result.
+	auto* Property = First->GetClass()->FindPropertyByName("VectorParameterValues");
+	ASSERT_TRUE(Property);
+	auto& Records = *Property->ContainerPtrToValuePtr<std::vector<FMaterialVectorParameterValue>>(First.Get());
+	ASSERT_EQ(Records.size(), 1u);
+	Records.front().Value.x = std::numeric_limits<float>::quiet_NaN();
+	FSceneView Fallback(Options);
+	Records.front().Value.x = 1.f;
+	Fallback.ResolvePostProcessMaterials_GameThread();
+	ASSERT_EQ(Fallback.GetPostProcessMaterials().size(), 4u);
+	EXPECT_EQ(Fallback.GetPostProcessMaterials()[0].Material, First->GetRenderProxy());
+	EXPECT_EQ(Fallback.Settings.PostProcess.Materials[1].GetMaterial_GameThread()->GetMaterial(), Interleaved.Get());
+	EXPECT_EQ(Fallback.GetPostProcessMaterials()[3].Material, First->GetRenderProxy());
+	float Amount;
+	ASSERT_TRUE(Fallback.Settings.PostProcess.Materials[2].GetMaterial_GameThread()->GetScalarParameterValue("Amount", Amount));
+	EXPECT_FLOAT_EQ(Amount, .5f);
+	EXPECT_EQ(FSceneView(Options).Settings.PostProcess.Materials.size(), 3u);
+	// Reject an update to an already accumulated MID. Its first partial result survives.
+	auto* SecondProperty = Second->GetClass()->FindPropertyByName("ScalarParameterValues");
+	ASSERT_TRUE(SecondProperty);
+	auto& Scalars = *SecondProperty->ContainerPtrToValuePtr<std::vector<FMaterialScalarParameterValue>>(Second.Get());
+	ASSERT_EQ(Scalars.size(), 1u);
+	Scalars.front().Value = std::numeric_limits<float>::quiet_NaN();
+	FSceneView Rejected(Options);
+	Scalars.front().Value = 1.f;
+	const auto& Draws = Rejected.Settings.PostProcess.Materials;
+	ASSERT_EQ(Draws.size(), 4u);
+	FVector3 Color;
+	ASSERT_TRUE(Draws[0].GetMaterial_GameThread()->GetVectorParameterValue("Tint", Color));
+	EXPECT_EQ(Color, FVector3(.25, 0., 0.));
+	EXPECT_EQ(Draws[2].GetMaterial_GameThread(), Second.Get());
+}
+
+TEST_F(FMaterialSceneVulkanTests, RestartPlayRetiresQueuedVolumeInstances)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
+	TStrongObjectPtr<DMaterialInstanceDynamic> Source(DMaterialInstanceDynamic::Create(Base.Get()));
+	ASSERT_TRUE(Source && Source->SetScalarParameterValue("Amount", 1.f));
+
+	auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
+	Harness.Engine.RegisterAuxiliarySceneViewport(Viewport);
+	ASSERT_TRUE(Viewport->GetViewState());
+	std::vector<FObjectKey> Instances;
+	for (int Cycle = 0; Cycle < 3; ++Cycle)
+	{
+		TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::PIE}));
+		ASSERT_TRUE(Harness.Engine.SetWorld(World.Get()));
+		auto* Volume = World->SpawnActor<APostProcessVolume>();
+		ASSERT_TRUE(Volume);
+		Volume->AddOrUpdateBlendable(Source.Get(), .25f);
+		ASSERT_TRUE(World->TryStartPlay());
+		World->SetPaused(true);
+		FSceneViewInitOptions Options;
+		Options.PostProcessWorld = World.Get();
+		Options.State = Viewport->GetViewState();
+		FSceneView View(Options);
+		View.ResolvePostProcessMaterials_GameThread();
+		ASSERT_EQ(View.GetPostProcessMaterials().size(), 1u);
+		auto* Mixed = View.Settings.PostProcess.Materials.front().GetMaterial_GameThread();
+		ASSERT_TRUE(Mixed && Mixed != Source.Get());
+		Instances.emplace_back(Mixed);
+		const auto* Proxy = View.GetPostProcessMaterials().front().Material;
+		EnqueueRenderCommand("ReadPreviousPlayVolume", [Proxy](FRHICommandListImmediate&) {
+			ASSERT_TRUE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()));
+		});
+		ASSERT_TRUE(World->DestroyActor(Volume));
+		auto* Replacement = World->SpawnActor<APostProcessVolume>();
+		ASSERT_TRUE(Replacement);
+		Replacement->AddOrUpdateBlendable(Source.Get(), .75f);
+		const FSceneView Updated(Options);
+		ASSERT_EQ(Updated.Settings.PostProcess.Materials.size(), 1u);
+		float Value;
+		ASSERT_TRUE(Updated.Settings.PostProcess.Materials.front().GetMaterial_GameThread()->GetScalarParameterValue("Amount", Value));
+		EXPECT_FLOAT_EQ(Value, .75f);
+		World->EndPlay();
+		ASSERT_TRUE(Harness.Engine.SetWorld(nullptr));
+		World->CleanupWorld();
+	}
+	// No subsequent view or state destruction should be needed to release the last MID.
+	CollectGarbage(EObjectFlags::Standalone);
+	FlushRenderingCommands();
+	for (const auto& Key : Instances) EXPECT_FALSE(Key.ResolveObjectPtr());
+	Harness.Engine.UnregisterAuxiliarySceneViewport(Viewport.get());
 }
 
 TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgain)

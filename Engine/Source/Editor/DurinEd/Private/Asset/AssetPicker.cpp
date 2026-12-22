@@ -73,6 +73,7 @@ namespace Durin::AssetPicker
 			const DClass* RequiredClass = nullptr;
 			EAssetClassPolicy ClassPolicy = EAssetClassPolicy::Derived;
 			std::string PathPrefix;
+			decltype(FAssetPickerConfig::AcceptsAsset) AcceptsAsset = nullptr;
 			std::set<FTopLevelAssetPath> Candidates;
 			std::string SearchText;
 			uint32 Limit = 0;
@@ -104,7 +105,8 @@ namespace Durin::AssetPicker
 			bool Accepts(const FAssetData& Asset) const
 			{
 				return !Asset.IsRedirector() && MatchesPathPrefix(Asset.AssetPath.ToString(), PathPrefix)
-					&& MatchesClass(FindClassByQualifiedName(Asset.AssetClassName), RequiredClass, ClassPolicy);
+					&& MatchesClass(FindClassByQualifiedName(Asset.AssetClassName), RequiredClass, ClassPolicy)
+					&& (!AcceptsAsset || AcceptsAsset(Asset));
 			}
 
 			void Update(const FAssetPickerConfig& Config)
@@ -112,10 +114,11 @@ namespace Durin::AssetPicker
 				const std::string_view Text(Config.SearchText.data());
 				bool bResetSearch = Text != SearchText || Limit != Config.MaxSearchResults;
 				std::optional<FTopLevelAssetPath> FirstChangedMatch;
-				if (bFullRefresh || RequiredClass != Config.RequiredClass
+				if (bFullRefresh || RequiredClass != Config.RequiredClass || AcceptsAsset != Config.AcceptsAsset
 					|| ClassPolicy != Config.ClassPolicy || PathPrefix != Config.PathPrefixFilter)
 				{
 					RequiredClass = Config.RequiredClass;
+					AcceptsAsset = Config.AcceptsAsset;
 					ClassPolicy = Config.ClassPolicy;
 					PathPrefix = Config.PathPrefixFilter;
 					const auto Snapshot = CaptureAssetQuerySnapshot();

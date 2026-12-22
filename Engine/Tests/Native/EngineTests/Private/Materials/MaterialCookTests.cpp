@@ -1,3 +1,9 @@
+#include "Actors/CameraActor.h"
+#include "Actors/PostProcessVolume.h"
+#include "Components/CameraComponent.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "PostProcessFadeTestSupport.h"
 #include "NativePackageTestSupport.h"
 #include "InspectionMaterials.h"
 #include "Misc/Paths.h"
@@ -452,11 +458,50 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Config.Properties.BlendableLocation = EBlendableLocation::BL_ReplacingTonemapper;
 	Config.Properties.BlendablePriority = -17;
 	Config.Properties.bBlendableOutputAlpha = true;
+	Config.Properties.bIsBlendable = false;
 	ASSERT_TRUE(Effect->SetMaterialConfiguration(Config));
 	FMaterialRootInputs Inputs;
 	Inputs.Get(EMaterialProperty::MP_Opacity).SetConstant({.375f});
 	ASSERT_TRUE(Effect->SetMaterialExpressions({}, Inputs));
 	ASSERT_TRUE(SavePackage(Effect->GetPackage()));
+	FPackagePath MapPath, FadePath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Volumes", MapPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Fade", FadePath));
+	DWorld* Map = nullptr;
+	DMaterial* Fade = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MapPath, Map));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FadePath, Fade));
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Fade));
+	ASSERT_TRUE(SavePackage(Fade->GetPackage()));
+	auto* Level = Map->GetPersistentLevel();
+	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
+	ASSERT_TRUE(Camera);
+	for (int I = 0; I < 2; ++I)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(I ? "/MaterialTests/FadeGreen" : "/MaterialTests/FadeRed", Path));
+		DMaterialInstanceConstant* Source = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+		ASSERT_TRUE(Source->SetParentEditorOnly(Fade));
+		ASSERT_TRUE(Source->SetScalarParameterValue("Amount", 1.f));
+		ASSERT_TRUE(Source->SetVectorParameterValue("Tint", FVector3(I == 0, I == 1, 0)));
+		ASSERT_TRUE(SavePackage(Source->GetPackage()));
+		auto* Volume = Level->SpawnActor<APostProcessVolume>(I ? "Green" : "Red");
+		ASSERT_TRUE(Volume);
+		ASSERT_TRUE(Volume->GetBox()->SetBoxHalfExtent({1., 1., 1.}));
+		Volume->SetPriority(float(I));
+		Volume->Settings.ExposureEV = 4.f;
+		Volume->AddOrUpdateBlendable(Source, I ? .5f : .25f);
+		if (!I) Camera->GetCameraComponent()->AddOrUpdateBlendable(Source, .25f);
+	}
+	ASSERT_TRUE(SavePackage(Map->GetPackage()));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	auto MapOnly = Request;
+	MapOnly.ExplicitRoots = {MapPath};
+	ASSERT_TRUE(FCookCoordinator().Run(MapOnly, Result)) << FormatCookRunError(Result);
+	ASSERT_EQ(Result.Packages.size(), 4u);
+	ASSERT_TRUE(FCookCoordinator().Run(MapOnly, Result)) << FormatCookRunError(Result);
+	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
 	const auto Relative = std::filesystem::path("BufferVisualization");
 	std::filesystem::copy(std::filesystem::path(FPaths::EngineContentDir()) / Relative, Root / "Engine" / Relative,
 		std::filesystem::copy_options::recursive);
@@ -470,10 +515,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(FPackagePath::TryCreate(Name, Path));
 		WithDefault.ExplicitRoots.push_back(Path);
 	}
+	WithDefault.ExplicitRoots.push_back(MapPath);
 	WithDefault.ExplicitRoots.push_back(EffectPath);
 	WithDefault.ExplicitRoots.push_back(DefaultPath);
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 8u + Tests::InspectionMaterials.size());
+	ASSERT_EQ(Result.Packages.size(), 12u + Tests::InspectionMaterials.size());
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(EffectPath, true));
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
 	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);

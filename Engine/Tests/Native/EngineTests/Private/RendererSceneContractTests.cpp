@@ -721,13 +721,21 @@ namespace
 		auto StartupModule() -> void override {}
 		auto ShutdownModule() -> void override {}
 		auto CreateScene() -> Durin::FScenePtr override { return {}; }
-		auto CreateViewState() -> Durin::FSceneViewStateOwner override
+		auto AllocateViewState() -> std::unique_ptr<Durin::FSceneViewStateInterface> override
 		{
+			struct FTestState final : Durin::FSceneViewStateInterface
+			{
+				Durin::FSceneViewStateOwner History;
+				auto GetId() const -> Durin::FSceneViewStateId override { return History.GetId(); }
+				void OnStartPostProcessing(const Durin::DWorld*) override {}
+				auto GetReusableMID(Durin::DMaterialInterface&) -> Durin::DMaterialInstanceDynamic* override { return nullptr; }
+				void ClearMIDPool() override {}
+			};
 			++CreateCount;
-			return Durin::FSceneViewStateOwnerTestAccess::Make(
-				Durin::FSceneViewStateIdAccess::Make(NextId++),
-				ObserveReleasedViewState
-			);
+			auto State = std::make_unique<FTestState>();
+			State->History = Durin::FSceneViewStateOwnerTestAccess::Make(
+				Durin::FSceneViewStateIdAccess::Make(NextId++), ObserveReleasedViewState);
+			return State;
 		}
 		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
@@ -1162,6 +1170,11 @@ TEST_F(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsum
 		EXPECT_TRUE(Main->GetViewStateId().IsValid());
 		EXPECT_TRUE(Auxiliary->GetViewStateId().IsValid());
 		EXPECT_NE(Main->GetViewStateId(), Auxiliary->GetViewStateId());
+		Durin::FSceneViewInitOptions Options;
+		Options.State = Main->GetViewState();
+		EXPECT_EQ(Durin::FSceneView(Options).ViewStateId, Main->GetViewStateId());
+		Options.State = Auxiliary->GetViewState();
+		EXPECT_EQ(Durin::FSceneView(Options).ViewStateId, Auxiliary->GetViewStateId());
 		EXPECT_TRUE(Main->ConsumeHistoryReset());
 		EXPECT_FALSE(Main->ConsumeHistoryReset());
 		Main->RequestHistoryReset();

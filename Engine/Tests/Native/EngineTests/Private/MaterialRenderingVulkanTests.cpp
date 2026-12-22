@@ -1,4 +1,8 @@
+#include "VolumeTrackTestSupport.h"
+#include "PostProcessFadeTestSupport.h"
 #include "EngineTestEnvironment.h"
+#include "Actors/PostProcessVolume.h"
+#include "Engine/World.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "VulkanRenderingTest.h"
 #include "Threading/QueuedThreadPool.h"
@@ -4132,6 +4136,58 @@ TEST_F(FMaterialRenderingVulkanTests, InspectionGraphsReadOneDeferredViewIndepen
 	Tests::Inspection::FFixture Fixture;
 	ASSERT_NO_FATAL_FAILURE(Fixture.Init());
 	ASSERT_NO_FATAL_FAILURE(Tests::Inspection::Verify(Rendering->GetRenderer(), Fixture));
+
+	// Toggle BaseColor in the production chain at the same origin and exposure.
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	ASSERT_TRUE(World->InitWorld());
+	auto* Volume = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(Volume);
+	Volume->SetUnbound(true);
+	Volume->AddOrUpdateBlendable(Fixture.Assets.front().Get());
+	auto View = Tests::Inspection::MakeView(64, 64);
+	View.Settings.PostProcess.ExposureEV = 0.f;
+	View.PostProcessWorld = World.Get();
+	const auto ShaderMap = Fixture.Assets.front()->GetGameThreadShaderMap();
+	ASSERT_TRUE(ShaderMap);
+	FByteBuffer Baseline;
+	for (const bool Enabled : {false, true, true, false})
+	{
+		Volume->bEnabled = Enabled;
+		FRDGCapture Graph;
+		FByteBuffer Pixels;
+		ASSERT_EQ(RenderPreparedGeometryView(Rendering->GetRenderer(), *Fixture.Scene, View,
+			Tests::Inspection::TargetDesc(64, 64), {},
+			[&](auto& Cmd, auto* Target) { Tests::Water::ReadWaterPixels(Cmd, Target, Pixels); },
+			{.OutGraph = &Graph}), ERenderViewResult::Success);
+		EXPECT_EQ(std::ranges::count(Graph.Passes, "Scene.PostProcessMaterial", &FRDGPassCapture::Name), Enabled ? 1 : 0);
+		EXPECT_FALSE(Fixture.Assets.front()->IsCompiling());
+		EXPECT_EQ(Fixture.Assets.front()->GetGameThreadShaderMap(), ShaderMap);
+		ASSERT_EQ(Pixels.size(), 64u * 64 * 4);
+		if (Baseline.empty()) Baseline = std::move(Pixels);
+		else EXPECT_EQ(Pixels != Baseline, Enabled);
+	}
+	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Parent.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Parent);
+	FPostProcessSettings Camera;
+	for (int I = 0; I < 2; ++I)
+	{
+		auto* Local = World->SpawnActor<APostProcessVolume>();
+		ASSERT_TRUE(Local);
+		ASSERT_TRUE(Local->GetBox()->SetBoxHalfExtent({1., 1., 1.}));
+		Local->SetPriority(float(I));
+		auto* Instance = DMaterialInstanceDynamic::Create(Parent.Get());
+		ASSERT_TRUE(Instance);
+		ASSERT_TRUE(Instance->SetScalarParameterValue("Amount", 1.f));
+		ASSERT_TRUE(Instance->SetVectorParameterValue("Tint", FVector3(I == 0, I == 1, 0)));
+		Local->AddOrUpdateBlendable(Instance, I ? .5f : .25f);
+		if (!I) Camera.AddBlendable(Instance, .25f);
+	}
+	ASSERT_NO_FATAL_FAILURE(Tests::VerifyVolumeTrack(Rendering->GetRenderer(), Fixture, *World, Camera));
+	auto Properties = Parent->GetStaticProperties();
+	Properties.bIsBlendable = false;
+	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
+	ASSERT_NO_FATAL_FAILURE(Tests::VerifyVolumeTrack(Rendering->GetRenderer(), Fixture, *World, Camera, true));
 	if (const auto* Directory = std::getenv("DURIN_INSPECTION_EVIDENCE_DIR"))
 		Tests::Inspection::Measure(Rendering->GetRenderer(), Fixture, Directory);
 }

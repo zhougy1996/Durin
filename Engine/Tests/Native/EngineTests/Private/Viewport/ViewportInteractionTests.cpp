@@ -11,6 +11,7 @@
 #include "Viewport/ViewportPickingService.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Actors/GameMode.h"
+#include "Actors/PostProcessVolume.h"
 #include "Actors/PlayerController.h"
 #include "Actors/PlayerStart.h"
 #include "EditorModeManager.h"
@@ -1024,6 +1025,58 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 	Engine.SetTestWorld(nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FViewportSelectionTests, WorldThenCameraExposureMatchesPreviewAndResetsPerView)
+{
+	using namespace Durin;
+	FTestEngine Engine;
+	auto* World = NewObject<DWorld>(&Engine, "ExposureWorld");
+	ASSERT_TRUE(World->InitWorld());
+	Engine.SetTestWorld(World);
+	auto* Actor = World->SpawnActor<ACameraActor>();
+	auto* Volume = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(Actor && Volume);
+	auto* Camera = Actor->GetCameraComponent();
+	Camera->PostProcessSettings.bOverride_ExposureEV = true;
+	Camera->PostProcessSettings.ExposureEV = 3.f;
+	Volume->Settings.bOverride_ExposureEV = true;
+	Volume->Settings.ExposureEV = 2.f;
+	Volume->BlendWeight = .5f;
+	Volume->BlendRadius = 0.;
+	LevelEditor::FCameraPreviewViewportClient Preview;
+	Preview.SetCamera(Camera);
+	const auto CheckViews = [&](float Expected) {
+		EXPECT_FLOAT_EQ(Engine.BuildMainSceneView(640, 480).Settings.PostProcess.ExposureEV, Expected);
+		FSceneView View;
+		ASSERT_TRUE(Preview.CalcSceneView(640, 480, View));
+		EXPECT_FLOAT_EQ(View.Settings.PostProcess.ExposureEV, Expected);
+	};
+	CheckViews(3.f);
+	Camera->PostProcessBlendWeight = .25f;
+	CheckViews(1.5f);
+	Camera->PostProcessBlendWeight = 0.f;
+	CheckViews(1.f);
+	FSceneViewFamily Family;
+	for (double X : {0., 10.})
+	{
+		FSceneViewInitOptions Options(Family);
+		Options.PostProcessWorld = World;
+		Options.ViewLocation.x = X;
+		AddSceneView(std::move(Options));
+	}
+	ASSERT_EQ(Family.GetViews().size(), 2u);
+	EXPECT_FLOAT_EQ(Family.GetViews()[0].Settings.PostProcess.ExposureEV, 1.f);
+	EXPECT_FLOAT_EQ(Family.GetViews()[1].Settings.PostProcess.ExposureEV, 0.f);
+	Camera->SetWorldLocation({10., 0., 0.});
+	CheckViews(0.f);
+	Volume->SetUnbound(true);
+	CheckViews(1.f);
+	ASSERT_TRUE(World->DestroyActor(Volume));
+	CheckViews(0.f);
+	Engine.SetTestWorld(nullptr);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)

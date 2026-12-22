@@ -44,6 +44,7 @@
 #include "Components/SplineComponent.h"
 #include "Customizations/DirectionalLightEditorCustomizations.h"
 #include "Customizations/PlayerStartEditorCustomizations.h"
+#include "Customizations/PostProcessVolumeVisualizer.h"
 #include "Customizations/SplineEditorCustomizations.h"
 #include "StaticMeshMaterialSlotDetails.h"
 #include "Components/StaticMeshComponent.h"
@@ -129,6 +130,8 @@ namespace Durin
 			CreateSkyLightDetailsCustomization()));
 
 		CustomizationHandles.push_back(Registry.RegisterActorVisualizer(APlayerStart::StaticClass(), CreatePlayerStartActorVisualizer()));
+		CustomizationHandles.push_back(Registry.RegisterActorVisualizer(APostProcessVolume::StaticClass(),
+			std::make_shared<FPostProcessVolumeVisualizer>()));
 		CustomizationHandles.push_back(Registry.RegisterComponentVisualizer(DCameraComponent::StaticClass(), CreateCameraComponentVisualizer()));
 		CustomizationHandles.push_back(Registry.RegisterComponentVisualizer(DDirectionalLightComponent::StaticClass(), CreateDirectionalLightComponentVisualizer()));
 		CustomizationHandles.push_back(Registry.RegisterComponentVisualizer(DSplineComponent::StaticClass(), CreateSplineComponentVisualizer()));

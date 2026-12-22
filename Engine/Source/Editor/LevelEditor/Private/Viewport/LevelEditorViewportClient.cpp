@@ -190,6 +190,7 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
 	{
 		if (!FillCameraOptions(Width, Height, OutView)) return false;
+		if (const auto* Editor = EditorOwner.Get()) OutView.PostProcessWorld = Editor->GetEditorWorld();
 		if (OutView.UnconstrainedViewRect == FSceneViewRect{}) OutView.UnconstrainedViewRect = {0, 0, Width, Height};
 		return true;
 	}

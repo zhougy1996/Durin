@@ -587,6 +587,78 @@ namespace Durin
 		return {};
 	}
 
+	auto DMaterialInstanceDynamic::CopyInterpParameters(const DMaterialInstance& Source) -> bool
+	{
+		const auto* Base = GetMaterial();
+		const auto Program = GetGameThreadShaderMap();
+		if (!Base || !Program || Source.GetMaterial() != Base) return false;
+		std::vector<FMaterialDynamicParameterUpdate> Updates;
+		for (const auto& Definition : Base->GetParameterDefinitions())
+		{
+			const auto Info = Definition.GetParameterInfo();
+			if (!Program->FindParameterField(Info)) continue;
+			FMaterialParameterValue Local;
+			if (!Source.GetLocalParameterValueByInfo(Info, Local)) continue;
+			if (!Local.HasSameType(Definition.Value)) return false;
+			if (Definition.Type == EMaterialParameterType::Texture && Local.GetTexture().TextureReference)
+				Updates.push_back(FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo(Info, Local.GetTexture().TextureReference));
+			else Updates.push_back(FMaterialDynamicParameterUpdate::SetByInfo(Info, Local));
+		}
+		return ApplyDynamicParameterUpdates(Updates).has_value();
+	}
+
+	auto DMaterialInstanceDynamic::ClearParameterValues() -> void
+	{
+		std::vector<FMaterialDynamicParameterUpdate> Updates;
+		VisitParameterValueArrays([&](const auto& Records) {
+			for (const auto& Record : Records)
+				Updates.push_back(FMaterialDynamicParameterUpdate::ClearByInfo(Record.ParameterInfo));
+		});
+		ApplyDynamicParameterUpdates(Updates);
+	}
+
+	auto DMaterialInstanceDynamic::CopyScalarAndVectorParameters(const DMaterialInterface& Source) -> bool
+	{
+		return InterpolateMaterialInstanceParams(Source, Source, 1.f);
+	}
+
+	auto DMaterialInstanceDynamic::InterpolateMaterialInstanceParams(
+		const DMaterialInterface& SourceA, const DMaterialInterface& SourceB, float Alpha) -> bool
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		const auto* Base = GetMaterial();
+		const auto Program = GetGameThreadShaderMap();
+		if (!Base || !Program || SourceA.GetMaterial() != Base || SourceB.GetMaterial() != Base ||
+			!(Alpha >= 0.f && Alpha <= 1.f)) return false;
+
+		// Resolve both inputs before publishing. The destination may also be SourceA.
+		std::vector<FMaterialDynamicParameterUpdate> Updates;
+		for (const auto& Definition : Base->GetParameterDefinitions())
+		{
+			const auto Info = Definition.GetParameterInfo();
+			if (Definition.Type == EMaterialParameterType::Texture || !Program->FindParameterField(Info)) continue;
+			const auto Read = [&](const DMaterialInterface& Source, FResolvedMaterialParameter& Result) {
+				return Source.ResolveParameterValueByInfo(Info, Result) && Result.Definition &&
+					Result.Definition->Id == Definition.Id && Result.Value.HasSameType(Definition.Value) &&
+					Private::IsFiniteMaterialParameterValue(Result.Value);
+			};
+			FResolvedMaterialParameter A, B;
+			if (!Read(SourceA, A)) return false;
+			if (&SourceA != &SourceB)
+			{
+				if (!Read(SourceB, B)) return false;
+				if (Definition.Type == EMaterialParameterType::Scalar)
+					A.Value.GetScalar() = std::lerp(A.Value.GetScalar(), B.Value.GetScalar(), Alpha);
+				else if (Definition.Type == EMaterialParameterType::Vector4)
+					A.Value.GetVector4() = glm::mix(A.Value.GetVector4(), B.Value.GetVector4(), double(Alpha));
+				else return false;
+			}
+			Updates.push_back(FMaterialDynamicParameterUpdate::SetByInfo(Info, A.Value));
+		}
+		return ApplyDynamicParameterUpdates(Updates).has_value();
+	}
+
+
 	auto DMaterialInstanceDynamic::ApplyDynamicParameterUpdates(
 		std::span<const FMaterialDynamicParameterUpdate> Updates)
 		-> std::expected<void, std::string>

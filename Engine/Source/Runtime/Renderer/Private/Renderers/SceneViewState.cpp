@@ -1,9 +1,82 @@
 #include "Renderers/SceneViewState.h"
 
+#include "RendererModule.h"
+#include "SceneViewStateReference.h"
+#include "DObject/ObjectKey.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Engine/World.h"
+#include "Materials/MaterialInstance.h"
+#include "Threading/RunnableThread.h"
 #include "RenderingThread.h"
 
 namespace Durin
 {
+	// This owner lives on the game thread. The registry exclusively owns the corresponding GPU history.
+	class FRendererViewState final : public FSceneViewStateInterface
+	{
+	public:
+		explicit FRendererViewState(FSceneViewStateOwner InHistory) : History(std::move(InHistory)) {}
+
+		auto GetId() const -> FSceneViewStateId override { return History.GetId(); }
+
+		auto OnStartPostProcessing(const DWorld* Owner) -> void override
+		{
+			CheckGameThread();
+			const FObjectKey Key(Owner);
+			if (World != Key)
+			{
+				ClearMIDPool();
+				World = Key;
+			}
+			MIDUsedCount = 0;
+		}
+
+		auto ClearMIDPool() -> void override
+		{
+			CheckGameThread();
+			MIDPool.clear();
+			MIDUsedCount = 0;
+		}
+
+		auto GetReusableMID(DMaterialInterface& Source) -> DMaterialInstanceDynamic* override
+		{
+			CheckGameThread();
+			const auto Program = Source.GetGameThreadShaderMap();
+			if (!Program) return nullptr;
+			auto* Dynamic = Cast<DMaterialInstanceDynamic>(&Source);
+			auto* Parent = Dynamic ? Dynamic->GetParent() : &Source;
+			if (MIDUsedCount == MIDPool.size()) MIDPool.emplace_back();
+			auto& Slot = MIDPool[MIDUsedCount];
+			if (!Slot.Instance || Slot.Instance->GetParent() != Parent || Slot.Program.lock() != Program)
+			{
+				Slot.Instance = DMaterialInstanceDynamic::Create(Parent);
+				Slot.Program = Program;
+			}
+			else Slot.Instance->ClearParameterValues();
+			if (!Slot.Instance || (Dynamic && !Slot.Instance->CopyInterpParameters(*Dynamic))) return nullptr;
+			++MIDUsedCount;
+			return Slot.Instance.Get();
+		}
+	private:
+		struct FSlot
+		{
+			TStrongObjectPtr<DMaterialInstanceDynamic> Instance;
+			std::weak_ptr<const FMaterialShaderMap> Program;
+		};
+
+		FSceneViewStateOwner History;
+		FObjectKey World;
+		std::vector<FSlot> MIDPool;
+		size_t MIDUsedCount = 0;
+	};
+
+	auto FRendererModule::AllocateViewState() -> std::unique_ptr<FSceneViewStateInterface>
+	{
+		auto History = CreateViewState();
+		if (!History) return {};
+		return std::make_unique<FRendererViewState>(std::move(History));
+	}
+
 	namespace
 	{
 		auto MatricesEqual(const FMatrix& Left, const FMatrix& Right) -> bool

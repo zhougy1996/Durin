@@ -202,6 +202,9 @@ namespace Durin
 		int32 BlendablePriority = 0;
 
 		DPROPERTY()
+		bool bIsBlendable = true;
+
+		DPROPERTY()
 		bool bBlendableOutputAlpha = false;
 
 		auto operator==(const FMaterialStaticProperties&) const -> bool = default;

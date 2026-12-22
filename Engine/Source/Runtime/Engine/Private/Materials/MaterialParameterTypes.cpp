@@ -56,6 +56,7 @@ namespace Durin
 	{
 		Properties.BlendableLocation = EBlendableLocation::BL_SceneColorAfterTonemapping;
 		Properties.BlendablePriority = 0;
+		Properties.bIsBlendable = true;
 		Properties.GeometryUsage &= uint8(~4u);
 		if (Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater)
 		{

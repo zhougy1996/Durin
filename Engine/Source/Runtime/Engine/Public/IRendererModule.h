@@ -6,6 +6,7 @@
 #include "SceneOwnership.h"
 #include "HitProxy.h"
 #include "SceneView.h"
+#include "SceneViewStateReference.h"
 #include "SceneViewExtension.h"
 #include "ViewRenderStatistics.h"
 #include "InstanceCullingCapture.h"
@@ -104,7 +105,7 @@ namespace Durin
 		// each query until its nonblocking completion. Empty disables all overhead.
 		virtual auto SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void {}
 		// Creates an opt-in persistent stream; registry mutation is render-thread ordered.
-		virtual auto CreateViewState() -> FSceneViewStateOwner = 0;
+		virtual auto AllocateViewState() -> std::unique_ptr<FSceneViewStateInterface> = 0;
 		virtual auto InvalidateViewState(FSceneViewStateId Id) -> void = 0;
 		virtual auto InvalidateAllViewStates() -> void = 0;
 		// Synchronous draw into the supplied target inside the current render-thread frame.

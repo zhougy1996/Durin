@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -67,6 +67,19 @@ publishing. Duplicate selectors or invalid values reject the batch. A changed
 batch publishes and notifies once, and a no-op sends no notification.
 Dynamic edits leave packages clean and reuse the shader map. A
 counted external texture reference is a transient dynamic value.
+
+On the game thread, `ClearParameterValues` removes local overrides.
+`CopyInterpParameters` copies active local overrides from an instance,
+including texture bindings. `CopyScalarAndVectorParameters` copies
+effective numeric values through the source's inheritance chain.
+`InterpolateMaterialInstanceParams(A, B, Alpha)` resolves numeric values
+from two sources with the same base as the destination. Alpha is in
+[0, 1]. Either source may be the destination. Numeric operations leave
+texture choices intact and use the destination's accepted program.
+
+Each operation commits one validated batch. Failed interpolation leaves
+the preceding result intact. A single game-thread change notification
+can still correspond to multiple proxy field updates on the render thread.
 
 ### Mesh component materials
 

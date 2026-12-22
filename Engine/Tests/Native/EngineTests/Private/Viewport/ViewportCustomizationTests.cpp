@@ -1,5 +1,7 @@
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
+#include "Customizations/PostProcessVolumeVisualizer.h"
+#include "Panels/DetailsPanelTargeting.h"
 #include "SceneViewExtension.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformProxy.h"
@@ -847,6 +849,76 @@ TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDi
 			&& Durin::Math::Length(Line.End - Line.Start) > Durin::SmallNumber;
 	}));
 	EXPECT_TRUE(Selected.GetIcons().front().bDepthIndependentHit);
+}
+
+TEST(FPostProcessVolumeVisualizerTests, MixedFlagsApplyOnlyToVolumeSelections)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor::DetailsPanelTargeting;
+	auto* World = NewObject<DWorld>();
+	ASSERT_TRUE(World->InitWorld());
+	auto* A = World->SpawnActor<APostProcessVolume>();
+	auto* B = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(A && B);
+	A->SetUnbound(true);
+	B->bEnabled = false;
+	std::vector<TObjectPtr<AActor>> Actors{A, B};
+	const auto Mixed = GetVolumeSelection(Actors);
+	ASSERT_TRUE(Mixed && Mixed->MixedEnabled && Mixed->MixedUnbound);
+	SetVolumeFlag(Actors, "bEnabled", true);
+	SetVolumeFlag(Actors, "bUnbound", false);
+	EXPECT_TRUE(A->bEnabled && B->bEnabled);
+	EXPECT_FALSE(A->IsUnbound() || B->IsUnbound());
+	Actors.emplace_back(World->SpawnActor<AActor>());
+	EXPECT_FALSE(GetVolumeSelection(Actors));
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FPostProcessVolumeVisualizerTests, FalloffFollowsRotatedBoundsAndUnboundKeepsPickTarget)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	auto* World = NewObject<DWorld>();
+	ASSERT_TRUE(World->InitWorld());
+	auto* Volume = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(Volume);
+	auto* Box = Volume->GetBox();
+	ASSERT_TRUE(Box->SetBoxHalfExtent({1., 2., 3.}));
+	Box->SetWorldScale3D({-2., 3., 1.});
+	Box->SetWorldRotation(glm::angleAxis(glm::radians(35.), FVector3(0., 0., 1.)));
+	Volume->BlendRadius = 4.;
+	FLevelEditorViewportClient Client;
+	Box->SetWorldLocation(Client.GetCameraTransform().GetLocation() + Client.GetCameraTransform().GetForwardVector() * 15.);
+	FSceneView View;
+	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
+	FPostProcessVolumeVisualizer Visualizer;
+	FEditorVisualizationCollector Local;
+	Visualizer.DrawVisualization(Volume, {View, Volume->GetLevel(), true, true}, Local);
+	ASSERT_GT(Local.GetLines().size(), 12u);
+	for (const auto& Line : Local.GetLines())
+	{
+		double Distance;
+		Volume->EncompassesPoint(Line.Start, 0., &Distance);
+		EXPECT_NEAR(Distance, Line.bHitTest ? 0. : Volume->BlendRadius, 1.e-8);
+	}
+	auto* Radius = Volume->GetClass()->FindPropertyByName("BlendRadius");
+	auto* Extent = Box->GetClass()->FindPropertyByName("BoxHalfExtent");
+	ASSERT_TRUE(Radius && Extent);
+	EXPECT_TRUE(Volume->CanEditChange(Radius));
+	EXPECT_TRUE(Box->CanEditChange(Extent));
+	Volume->SetUnbound(true);
+	EXPECT_FALSE(Volume->CanEditChange(Radius));
+	EXPECT_FALSE(Box->CanEditChange(Extent));
+	FEditorVisualizationCollector Global;
+	Visualizer.DrawVisualization(Volume, {View, Volume->GetLevel(), true, true}, Global);
+	EXPECT_TRUE(Global.GetLines().empty());
+	FVector2f Center;
+	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, Box->GetWorldLocation(), Center));
+	EXPECT_EQ(Global.HitTest(View, Center).Actor, Volume);
+	EXPECT_EQ(Volume->BlendRadius, 4.);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)

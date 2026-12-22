@@ -114,6 +114,46 @@ stay separate.
 See [Render Graph](../Pipeline/RenderGraph.md) for pass resource access and backing
 retirement, and [Material System](MaterialSystem.md) for material publication.
 
+## Volume and camera composition
+
+Each submission starts with view defaults. Apply [world volumes](../../World/LevelSystem.md#post-process-volumes)
+in world order, then camera settings, then explicit view nodes. Camera
+weight zero leaves world contributions intact. Exposure EV interpolates
+sequentially only where its override is enabled. Each material's weight
+is the product of the effective source weight and the clamped entry weight.
+Skip zero contributions. The renderer still schedules the resulting nodes
+by material location and priority independently of volume priority.
+
+During world and camera overrides, `OverrideBlendableSettings` matches
+each contribution as it arrives by base material, location, priority
+and compatible program. Keep the first position and its static choices.
+Each override immediately updates a reusable dynamic instance. Initialize
+it from the first source, interpolating from base defaults for a partial
+weight. For later matches [interpolate](MaterialSystem.md) from the current
+result toward the incoming instance. Each step commits independently.
+A repeated bare base adds no pass within a group. With Is Blendable
+disabled, each instance draws independently and still interpolates from
+base defaults at partial weight. Incompatible or unavailable programs
+stay separate. If instance creation, parameter updates or proxy lookup
+fail, keep any previously accumulated result and submit the failing
+source independently if its proxy is available.
+Explicit inspection draws and stateless preview paths stay independent.
+
+The [Renderer view state](../Scene/PersistentViewState.md#public-boundary-and-ownership)
+owns the transient dynamic instances on the game thread.
+`OnStartPostProcessing` resets the usage counter. `GetReusableMID`
+replaces a slot when the parent or accepted program changes. Reuse
+clears overrides, then copies a dynamic source's local parameters onto
+a sibling with the same non-dynamic parent. Unused slots survive gaps
+between frames. `ClearMIDPool`, a world change or destruction releases
+them. No cache enters a package, transaction or render-thread history.
+
+Material output version 9 enables Is Blendable on new graphs. Loading
+v7 or v8 PostProcess graphs disables it to preserve separate draws.
+Version 7 also restores the before-bloom location. Recook migrated
+assets. Changing blendability alone does not require another shader
+permutation. See the [authoring guide](../../../Editor/Guides/PostProcessVolumes.md).
+
 ## Per-view Slot and Preview
 
 The camera owns weighted blendables. The material editor retains its preview

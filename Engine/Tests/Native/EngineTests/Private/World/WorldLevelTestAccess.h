@@ -14,6 +14,7 @@ namespace Durin
 		static size_t CellAdvances(const DWorldPartition& Grid) { return Grid.LastCellAdvances; }
 		static uint64 TakeMembershipProbes(DLevel& Level) { return std::exchange(Level.MembershipProbes, 0); }
 #endif
+		static size_t VolumeCount(const DWorld& World) { return World.PostProcessVolumes.size(); }
 		static void Attach(DWorld& World, DLevel* Level) { World.AddLevelMembership(Level); Level->bIsVisible = true; }
 		static void Detach(DWorld& World, DLevel* Level)
 		{

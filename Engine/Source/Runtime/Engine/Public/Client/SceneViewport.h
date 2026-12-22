@@ -6,7 +6,7 @@
 #include "Rendering/ViewportDisplaySource.h"
 #include "ViewRenderStatistics.h"
 #include "InstanceCullingCapture.h"
-#include "SceneViewStateOwner.h"
+#include "SceneViewStateReference.h"
 
 #include "MonaCoreFwd.h"
 
@@ -64,10 +64,8 @@ namespace Durin
 		// Attaches this logical viewport to the active renderer when available.
 		ENGINE_API auto InitializeViewState(IRendererModule* RendererModule) -> void;
 		ENGINE_API auto ReleaseViewState() -> void;
-		auto GetViewStateId() const -> FSceneViewStateId
-		{
-			return ViewStateOwner.GetId();
-		}
+		auto GetViewState() const -> FSceneViewStateInterface* { return ViewState.GetReference(); }
+		auto GetViewStateId() const -> FSceneViewStateId { return ViewState.GetId(); }
 		// Camera possession, teleports, cuts, and scene lifecycle owners call this explicitly.
 		ENGINE_API auto RequestHistoryReset() const -> void;
 		ENGINE_API auto ConsumeHistoryReset() const -> bool;
@@ -140,7 +138,7 @@ namespace Durin
 		FVector2f OffscreenExtent = {640.0f, 360.0f};
 		FTextureRHIRef RenderTargetRHI;
 		FSceneInterface* RenderScene = nullptr;
-		FSceneViewStateOwner ViewStateOwner;
+		FSceneViewStateReference ViewState;
 		mutable bool bHistoryResetRequested = true;
 		std::atomic_bool bPrimaryViewStatisticsRequested = false;
 		mutable std::mutex StatisticsMutex;

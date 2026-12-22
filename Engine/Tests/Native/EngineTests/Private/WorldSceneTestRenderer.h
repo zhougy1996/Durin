@@ -12,7 +12,7 @@ namespace Durin
 			: Scene(&Mock, FSceneDeleter([](FSceneInterface*) {})) {}
 
 		auto CreateScene() -> FScenePtr override { return std::move(Scene); }
-		auto CreateViewState() -> FSceneViewStateOwner override { return {}; }
+		auto AllocateViewState() -> std::unique_ptr<FSceneViewStateInterface> override { return {}; }
 		auto InvalidateViewState(FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
 		auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily&, FRHITexture*) -> FSceneViewFamilyResult override { return {}; }

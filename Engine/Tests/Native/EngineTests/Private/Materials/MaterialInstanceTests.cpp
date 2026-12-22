@@ -407,6 +407,55 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FMaterialInstanceTests, InterpolationCommitsEachStepAndKeepsCopiedTextures)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	auto* Base = MakeCompiledPBRMaterialForTest();
+	ASSERT_TRUE(Base);
+	auto* First = DMaterialInstanceDynamic::Create(Base);
+	auto* Second = DMaterialInstanceDynamic::Create(Base);
+	auto* Result = DMaterialInstanceDynamic::Create(Base);
+	ASSERT_TRUE(First && Second && Result);
+	const auto Roughness = MaterialParameters::RoughnessName();
+	const auto TextureName = MaterialParameters::BaseColorTextureName();
+	auto* Texture = NewObject<DTexture2D>();
+	ASSERT_TRUE(First->SetScalarParameterValue(Roughness, .25f));
+	ASSERT_TRUE(Second->SetScalarParameterValue(Roughness, .75f));
+	ASSERT_TRUE(First->SetTextureParameterValue(TextureName, Texture));
+	ASSERT_TRUE(Second->SetTextureParameterValue(TextureName, NewObject<DTexture2D>()));
+	ASSERT_TRUE(Result->CopyInterpParameters(*First));
+	DTexture* Bound = nullptr;
+	EXPECT_TRUE(Result->GetTextureParameterValue(TextureName, Bound));
+	EXPECT_EQ(Bound, Texture);
+	const auto ReadRoughness = [&] {
+		float Value = 0.f;
+		EXPECT_TRUE(Result->GetScalarParameterValue(Roughness, Value));
+		return Value;
+	};
+	EXPECT_FLOAT_EQ(ReadRoughness(), .25f);
+	uint64 Notifications = 0;
+	const auto Listener = Result->GetParameterChanges().AddLambda([&] { ++Notifications; });
+	EXPECT_TRUE(Result->InterpolateMaterialInstanceParams(*Result, *Second, .5f));
+	EXPECT_FLOAT_EQ(ReadRoughness(), .5f);
+	EXPECT_TRUE(Result->InterpolateMaterialInstanceParams(*First, *Second, .5f));
+	EXPECT_EQ(Notifications, 1u);
+	EXPECT_TRUE(Result->GetTextureParameterValue(TextureName, Bound));
+	EXPECT_EQ(Bound, Texture);
+	EXPECT_FALSE(Result->InterpolateMaterialInstanceParams(*First, *Second, 2.f));
+	EXPECT_FLOAT_EQ(ReadRoughness(), .5f);
+	EXPECT_EQ(Notifications, 1u);
+	EXPECT_TRUE(Result->CopyScalarAndVectorParameters(*Second));
+	EXPECT_FLOAT_EQ(ReadRoughness(), .75f);
+	EXPECT_TRUE(Result->GetTextureParameterValue(TextureName, Bound));
+	EXPECT_EQ(Bound, Texture);
+	Result->ClearParameterValues();
+	EXPECT_FALSE(Result->HasLocalParameterValueByInfo({.Name = TextureName}));
+	EXPECT_FALSE(Result->HasLocalParameterValueByInfo({.Name = Roughness}));
+	Result->GetParameterChanges().Remove(Listener);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileReferenced)
 {
 	using namespace Durin;

@@ -211,6 +211,12 @@ namespace Durin
 		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;
 		ENGINE_API auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool override;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string> override;
+		// Copy local overrides only. Numeric copies and interpolation resolve inherited values.
+		ENGINE_API auto CopyInterpParameters(const DMaterialInstance& Source) -> bool;
+		ENGINE_API auto ClearParameterValues() -> void;
+		ENGINE_API auto CopyScalarAndVectorParameters(const DMaterialInterface& Source) -> bool;
+		ENGINE_API auto InterpolateMaterialInstanceParams(const DMaterialInterface& SourceA,
+			const DMaterialInterface& SourceB, float Alpha) -> bool;
 		// Set requires an active field in an accepted parent program. Clear also accepts orphaned names.
 		// The complete batch commits and publishes at most once.
 		ENGINE_API auto ApplyDynamicParameterUpdates(

@@ -14,6 +14,8 @@
 namespace Durin
 {
 	class DMaterialInterface;
+	class DWorld;
+	class FSceneViewStateInterface;
 	class FMaterialRenderProxy;
 	enum class EMaterialQualityLevel : uint8;
 	struct FPostProcessSettings;
@@ -138,9 +140,11 @@ namespace Durin
 		ENGINE_API explicit FPostProcessMaterialNode(DMaterialInterface& Material);
 		ENGINE_API FPostProcessMaterialNode(DMaterialInterface& Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality);
 		ENGINE_API auto GetProxy_GameThread() const -> FMaterialRenderProxy*;
+		ENGINE_API auto GetMaterial_GameThread() const -> DMaterialInterface*;
 		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
 		int32 Priority = 0;
 
+		bool bIsBlendable = false;
 	private:
 		FPostProcessMaterialNode(DMaterialInterface& Material, FMaterialRenderProxy* Proxy);
 		FWeakObjectPtr Owner;
@@ -364,11 +368,15 @@ namespace Durin
 	struct FSceneViewInitOptions : FSceneViewParameters
 	{
 		// Borrowed only while constructing this view on the game thread.
+		const DWorld* PostProcessWorld = nullptr;
+		FSceneViewStateInterface* State = nullptr;
 		const FPostProcessSettings* CameraPostProcessSettings = nullptr;
+		float CameraPostProcessBlendWeight = 1.f;
 		FSceneViewInitOptions() = default;
 		explicit FSceneViewInitOptions(FSceneViewFamily& Family) : ViewFamily(&Family) {}
 
 		FSceneViewFamily* ViewFamily = nullptr;
+		// Direct renderer submissions can supply just a history ID when State is null.
 		FSceneViewStateId ViewState{};
 		FSceneViewRect UnconstrainedViewRect{};
 		// Some capture cameras supply an independent world-to-clip transform.
@@ -417,6 +425,10 @@ namespace Durin
 		}
 
 	private:
+		friend class DMaterialInterface;
+		void ApplyPostProcessing(const FSceneViewInitOptions& Options);
+		// Scoped to world and camera overrides during construction.
+		FSceneViewStateInterface* State = nullptr;
 		std::vector<FPostProcessMaterialPass> PostProcessMaterials;
 	};
 } // namespace Durin

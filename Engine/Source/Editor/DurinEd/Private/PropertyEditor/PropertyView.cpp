@@ -17,9 +17,12 @@
 #include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
 #include "Asset/AssetPicker.h"
+#include "AssetRegistry/Catalog.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "Logging/LogMacros.h"
 #include "Math/Color.h"
+#include "Materials/Material.h"
+#include "PostProcessSettings.h"
 #include "Misc/StringHelper.h"
 #include "MonaImGui.h"
 #include "Notifications/EditorNotificationSubsystem.h"
@@ -31,6 +34,13 @@ namespace Durin
 	using PropertyEditor::EEditEndReason;
 	namespace
 	{
+		auto AcceptsPostProcessAsset(const FAssetData& Asset) -> bool
+		{
+			// Pre-tag packages remain selectable without loading the entire catalog.
+			const auto* Domain = Asset.FindTag("MaterialDomain");
+			return !Domain || *Domain == "PostProcess";
+		}
+
 		auto AcceptPropertyResult(const std::expected<void, FPropertyValueError>& Result, std::string& OutError) -> bool
 		{
 			if (Result) return true;
@@ -519,6 +529,7 @@ namespace Durin
 			Label = Options.Label;
 			if (Label.empty()) Label = MakePropertyLabel(*Property, ArrayIndex);
 			bReadOnly = Context.bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly)
+				|| !Object->CanEditChange(Target ? Target->MemberProperty : Property)
 				|| (Target && std::ranges::any_of(Target->Path, [](const auto& Segment) {
 					return Segment.Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
 				}));
@@ -885,6 +896,13 @@ namespace Durin
 			auto* ObjectProperty = static_cast<FObjectProperty*>(Property);
 			DClass* RequiredClass = ObjectProperty->GetReferencedClass();
 			DObject* Current = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
+			const bool IsBlendable = Property->GetOwnerVariant().ToDObject() == FWeightedBlendable::StaticStruct();
+			const auto AcceptsMaterial = [IsBlendable](DObject* Value) {
+				if (!IsBlendable || !Value) return true;
+				const auto* Material = Cast<DMaterialInterface>(Value);
+				const auto* Base = Material ? Material->GetMaterial() : nullptr;
+				return Base && Base->GetDomain() == EMaterialDomain::PostProcess;
+			};
 			DObject* SelectedObject = Current;
 			FPackagePath CurrentAssetPath;
 			const bool bHasCurrentAsset = Current && Current->GetPackage()
@@ -906,10 +924,17 @@ namespace Durin
 				.RequiredClass = RequiredClass,
 				.ClassPolicy = EAssetClassPolicy::Derived,
 				.CurrentSelection = Current,
+				.CurrentSelectionStatus = IsBlendable && !Current ? "No effect" :
+					AcceptsMaterial(Current) ? "" : "Invalid PostProcess material",
 				.SearchText = AssetSearchText,
 				.bAllowNone = true,
 				.AssignSelection = [&](DObject* Selection, std::string& OutError) {
 					if (Selection == Current) { SelectedObject = nullptr; return true; }
+					if (!AcceptsMaterial(Selection))
+					{
+						OutError = "Choose a PostProcess material or an instance of one.";
+						return false;
+					}
 					if (RequiredClass && Selection && !AssetPicker::MatchesClass(Selection->GetClass(), RequiredClass, EAssetClassPolicy::Derived))
 					{
 						OutError = "The selected asset does not match the required class.";
@@ -919,6 +944,7 @@ namespace Durin
 					return true;
 				},
 				.TrailingAction = RevealAction,
+				.AcceptsAsset = IsBlendable ? AcceptsPostProcessAsset : nullptr,
 			});
 			if (!PickerResult.Error.empty()) ReportEditError(Context, PickerResult.Error);
 			const bool bChanged = PickerResult.bSelectionChanged;
@@ -1145,7 +1171,7 @@ namespace Durin
 			if (bChanged) ++Num;
 		}
 		ImGui::SameLine();
-		if (Num == 0) ImGui::BeginDisabled();
+		ImGui::BeginDisabled(Num == 0);
 		if (ImGui::SmallButton("-") && Num > 0)
 		{
 			bChanged = SubmitStructure(EPropertyChangeType::ArrayRemove,
@@ -1154,7 +1180,7 @@ namespace Durin
 				});
 			if (bChanged) --Num;
 		}
-		if (Num == 0) ImGui::EndDisabled();
+		ImGui::EndDisabled();
 		if (bReadOnly) ImGui::EndDisabled();
 		// Restoring the stable outer snapshot may reallocate this array itself when
 		// it is nested. Do not traverse through the pre-mutation container address.
@@ -1166,11 +1192,46 @@ namespace Durin
 
 		if (bOpen)
 		{
+			const bool IsBlendableArray = Property->GetOwnerVariant().ToDObject() == FPostProcessSettings::StaticStruct()
+				&& Property->NamePrivate == FName("WeightedBlendables");
 			for (uint64 Index = 0; Index < Num; ++Index)
 			{
 				void* Element = Property->GetMutableElementPtr(Container, Index, ArrayIndex);
 				if (!Element) continue;
 				ImGui::PushID(static_cast<int>(Index));
+				if (IsBlendableArray)
+				{
+					ImGui::TableNextRow();
+					ImGui::TableSetColumnIndex(1);
+					ImGui::BeginDisabled(bReadOnly || Index == 0);
+					const bool Up = ImGui::SmallButton("Up");
+					ImGui::EndDisabled();
+					ImGui::SameLine();
+					ImGui::BeginDisabled(bReadOnly || Index + 1 == Num);
+					const bool Down = ImGui::SmallButton("Down");
+					ImGui::EndDisabled();
+					ImGui::SameLine();
+					ImGui::BeginDisabled(bReadOnly);
+					const bool Reset = ImGui::SmallButton("Reset");
+					ImGui::SameLine();
+					const bool Remove = ImGui::SmallButton("Remove");
+					ImGui::EndDisabled();
+					if (Up || Down || Reset || Remove)
+					{
+						auto Target = EditTarget;
+						Target.ChangeType = Remove ? EPropertyChangeType::ArrayRemove : EPropertyChangeType::ValueSet;
+						bChanged = SubmitPropertyValueEdit(Context, Target, [=](FProperty* Field, void* Draft, uint32 Slot) {
+							auto& Entries = *static_cast<std::vector<FWeightedBlendable>*>(Field->GetValuePtr(Draft, Slot));
+							if (Index >= Entries.size()) return;
+							if (Remove) Entries.erase(Entries.begin() + Index);
+							else if (Reset) Entries[Index] = {};
+							else if (Up && Index) std::swap(Entries[Index], Entries[Index - 1]);
+							else if (Down && Index + 1 < Entries.size()) std::swap(Entries[Index], Entries[Index + 1]);
+						}, false);
+						ImGui::PopID();
+						break;
+					}
+				}
 				const FPropertyEditTarget ElementTarget = EditTarget.ForArrayElement(Property->GetInner(), Index);
 				const bool bElementChanged = EditPropertyValue(Context, Object, Property->GetInner(), Element, 0, std::format("[{}]", Index), bReadOnly, ElementTarget);
 				bChanged |= bElementChanged;

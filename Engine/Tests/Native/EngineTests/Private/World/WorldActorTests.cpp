@@ -15,6 +15,7 @@
 #include "Components/SplineComponent.h"
 #include "Actors/GameMode.h"
 #include "Actors/PlayerController.h"
+#include "Actors/PostProcessVolume.h"
 #include "Actors/SplineMeshActor.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
@@ -112,6 +113,156 @@ namespace
 	{
 		return {"TestGenerated", Durin::FGuid(0x44555249, 0x4E47454E, 0, Value)};
 	}
+}
+
+namespace
+{
+	auto VolumeExposure(const Durin::DWorld& World, Durin::FVector3 Location = Durin::FVector3(0.)) -> float
+	{
+		Durin::FSceneView View;
+		World.AddPostProcessingSettings(Location, View);
+		return View.Settings.PostProcess.ExposureEV;
+	}
+}
+
+TEST(FWorldActorTests, PostProcessVolumeUsesWorldDistanceBeforePlay)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Volume = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(Volume);
+	auto* Box = Volume->GetBox();
+	ASSERT_TRUE(Box && Box->IsRegistered());
+	EXPECT_EQ(Box->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+	EXPECT_FALSE(Box->GetGenerateOverlapEvents());
+	ASSERT_TRUE(Box->SetBoxHalfExtent({1., 2., 3.}));
+	Volume->Settings.bOverride_ExposureEV = true;
+	Volume->Settings.ExposureEV = 1.f;
+	Volume->BlendWeight = .8f;
+	EXPECT_FLOAT_EQ(VolumeExposure(*World), .8f);
+	EXPECT_FLOAT_EQ(VolumeExposure(*World, {1, 0, 0}), .8f);
+	EXPECT_FLOAT_EQ(VolumeExposure(*World, {26, 0, 0}), .6f);
+	EXPECT_EQ(VolumeExposure(*World, {101, 0, 0}), 0.f);
+	EXPECT_EQ(VolumeExposure(*World, {102, 0, 0}), 0.f);
+	double Distance;
+	EXPECT_FALSE(Volume->EncompassesPoint({4, 6, 3}, 4., &Distance));
+	EXPECT_DOUBLE_EQ(Distance, 5.);
+	EXPECT_TRUE(Volume->EncompassesPoint({4, 6, 3}, 5.));
+	Volume->BlendRadius = .5;
+	EXPECT_FLOAT_EQ(VolumeExposure(*World, {1.5, 0, 0}), .8f);
+	EXPECT_EQ(VolumeExposure(*World, {1.51, 0, 0}), 0.f);
+	Volume->BlendRadius = 1.;
+	EXPECT_FLOAT_EQ(VolumeExposure(*World, {1.5, 0, 0}), .4f);
+	Volume->BlendRadius = 0.;
+	EXPECT_EQ(VolumeExposure(*World, {1.01, 0, 0}), 0.f);
+	EXPECT_FLOAT_EQ(VolumeExposure(*World, {1, 0, 0}), .8f);
+	Box->SetWorldScale3D({-2., 3., 1.});
+	Box->SetWorldRotation(glm::angleAxis(glm::radians(90.), FVector3(0., 0., 1.)));
+	Box->SetWorldLocation({50., 0., 0.});
+	EXPECT_NEAR(Volume->GetProperties().Size, 288., 1.e-8);
+	EXPECT_FALSE(Volume->EncompassesPoint({59, 6, 0}, 0., &Distance));
+	EXPECT_NEAR(Distance, 5., 1.e-8);
+	EXPECT_EQ(VolumeExposure(*World), 0.f);
+	EXPECT_FLOAT_EQ(VolumeExposure(*World, {55, 0, 0}), .8f);
+	const auto Invalid = std::numeric_limits<float>::quiet_NaN();
+	Volume->BlendRadius = Invalid;
+	EXPECT_EQ(VolumeExposure(*World, {50, 0, 0}), 0.f);
+	Volume->SetUnbound(true);
+	Volume->BlendWeight = 2.f;
+	EXPECT_EQ(VolumeExposure(*World), 1.f);
+	EXPECT_EQ(VolumeExposure(*World, {Invalid, 0, 0}), 0.f);
+	Volume->bEnabled = false;
+	EXPECT_EQ(VolumeExposure(*World), 0.f);
+	Volume->bEnabled = true;
+	Volume->BlendWeight = Invalid;
+	EXPECT_EQ(VolumeExposure(*World), 0.f);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldActorTests, PostProcessVolumeOrderAndRegistrationAreWorldLocal)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Other = CreateWorld();
+	auto* A = World->SpawnActor<APostProcessVolume>();
+	auto* B = World->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(A && B);
+	ASSERT_NE(A->GetActorGuid(), B->GetActorGuid());
+	if (B->GetActorGuid() < A->GetActorGuid()) std::swap(A, B);
+	A->Settings.bOverride_ExposureEV = B->Settings.bOverride_ExposureEV = true;
+	A->Settings.ExposureEV = 2.f;
+	B->Settings.ExposureEV = 4.f;
+	A->BlendWeight = B->BlendWeight = .5f;
+	EXPECT_EQ(VolumeExposure(*World), 2.5f);
+	for (auto* Volume : {B, A, A, B})
+	{
+		World->AddPostProcessVolume(*Volume);
+		EXPECT_EQ(VolumeExposure(*World), 2.5f);
+	}
+	Other->AddPostProcessVolume(*A);
+	EXPECT_EQ(VolumeExposure(*Other), 0.f);
+	B->GetBox()->SetWorldScale3D(FVector3(2.));
+	EXPECT_EQ(VolumeExposure(*World), 2.5f);
+	B->RefreshRegistration();
+	EXPECT_EQ(VolumeExposure(*World), 2.f);
+	A->SetUnbound(true);
+	EXPECT_EQ(VolumeExposure(*World), 2.5f);
+	A->SetPriority(1.f);
+	EXPECT_EQ(VolumeExposure(*World), 2.f);
+	B->GetBox()->UnregisterComponent();
+	EXPECT_EQ(VolumeExposure(*World), 1.f);
+	B->GetBox()->RegisterComponent();
+	EXPECT_EQ(VolumeExposure(*World), 2.f);
+	ASSERT_TRUE(World->DestroyActor(A));
+	EXPECT_EQ(VolumeExposure(*World), 2.f);
+	ASSERT_TRUE(World->DestroyActor(B));
+	EXPECT_EQ(VolumeExposure(*World), 0.f);
+	MarkObjectHierarchyAsGarbage(World);
+	MarkObjectHierarchyAsGarbage(Other);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldActorTests, PostProcessVolumeClonesRegisterOnlyInTheirVisibleLevel)
+{
+	using namespace Durin;
+	auto* Editor = CreateWorld(nullptr, EWorldType::Editor);
+	auto* Play = CreateWorld(nullptr, EWorldType::PIE);
+	auto* Source = Editor->SpawnActor<APostProcessVolume>();
+	ASSERT_TRUE(Source);
+	Source->Settings.bOverride_ExposureEV = true;
+	Source->Settings.ExposureEV = 3.f;
+	std::unordered_map<DObject*, DObject*> Copies;
+	const auto Copy = StaticDuplicateObjectEx({.SourceObject = Source->GetLevel(), .DestOuter = Play,
+		.DestName = "PlayLevel", .CreatedObjects = &Copies, .DuplicateMode = EDuplicateMode::PIE});
+	ASSERT_TRUE(Copy.has_value());
+	auto* Clone = Cast<APostProcessVolume>(Copies.at(Source));
+	ASSERT_TRUE(Clone);
+	EXPECT_EQ(Clone->GetActorGuid(), Source->GetActorGuid());
+	EXPECT_EQ(VolumeExposure(*Play), 0.f);
+	auto* Child = Clone->GetLevel();
+	FWorldLevelTestAccess::Attach(*Play, Child);
+	Clone->GetBox()->RegisterComponent();
+	EXPECT_EQ(VolumeExposure(*Play), 3.f);
+	Clone->Settings.ExposureEV = 1.f;
+	EXPECT_EQ(VolumeExposure(*Editor), 3.f);
+	EXPECT_EQ(VolumeExposure(*Play), 1.f);
+	for (int Cycle = 0; Cycle < 3; ++Cycle)
+	{
+		EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Play), 1u);
+		Clone->GetBox()->UnregisterComponent();
+		EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Play), 0u);
+		EXPECT_EQ(VolumeExposure(*Play), 0.f);
+		Clone->GetBox()->RegisterComponent();
+		EXPECT_EQ(VolumeExposure(*Play), 1.f);
+	}
+	FWorldLevelTestAccess::Detach(*Play, Child);
+	EXPECT_EQ(VolumeExposure(*Play), 0.f);
+	Clone->GetBox()->UnregisterComponent();
+	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Play), 0u);
+	MarkObjectHierarchyAsGarbage(Editor);
+	MarkObjectHierarchyAsGarbage(Play);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldActorTests, PIELeavesUnselectedWorldTargetsUnboundAndRejectsHardEscapes)
@@ -824,6 +975,59 @@ TEST(FWorldTests, MaintainsPrimaryCameraWhenRuntimeActorsChange)
 	EXPECT_EQ(World->GetCurrentLevel()->GetPrimaryCameraActor(), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FLevelAssetTests, PostProcessSettingsAndVolumeBoundsSurviveReopen)
+{
+	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Root = Testing::GetTestWorkDirectory() / "PostProcessMaps";
+	Testing::RegisterMountPointForTests("/PostProcessMaps/", Root.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/PostProcessMaps/Volumes", Path));
+	DWorld* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, World));
+	auto* Level = World->GetPersistentLevel();
+	auto* Local = Level->SpawnActor<APostProcessVolume>("Local");
+	auto* Global = Level->SpawnActor<APostProcessVolume>("Global");
+	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
+	ASSERT_TRUE(Local && Global && Camera);
+	Local->SetPriority(3.f);
+	Local->BlendRadius = 12.;
+	ASSERT_TRUE(Local->GetBox()->SetBoxHalfExtent({2., 3., 4.}));
+	Local->GetBox()->SetWorldLocation({40., 5., 6.});
+	Local->Settings.bOverride_ExposureEV = true;
+	Local->Settings.ExposureEV = 2.f;
+	Global->SetUnbound(true);
+	Global->bEnabled = false;
+	Global->Settings.ExposureEV = -2.f;
+	Camera->GetCameraComponent()->PostProcessBlendWeight = .25f;
+	const auto LocalId = Local->GetActorGuid();
+	const auto GlobalId = Global->GetActorGuid();
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+	World = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(World);
+	Level = World->GetPersistentLevel();
+	Local = Cast<APostProcessVolume>(Level->FindActorByName("Local"));
+	Global = Cast<APostProcessVolume>(Level->FindActorByName("Global"));
+	Camera = Cast<ACameraActor>(Level->FindActorByName("Camera"));
+	ASSERT_TRUE(Local && Global && Camera);
+	EXPECT_EQ(Local->GetActorGuid(), LocalId);
+	EXPECT_EQ(Global->GetActorGuid(), GlobalId);
+	EXPECT_EQ(Local->GetProperties().Priority, 3.f);
+	EXPECT_EQ(Local->BlendRadius, 12.);
+	ASSERT_EQ(Local->GetRootComponent(), Local->GetBox());
+	EXPECT_EQ(Local->GetBox()->GetBoxHalfExtent(), FVector3(2., 3., 4.));
+	EXPECT_EQ(Local->GetBox()->GetWorldLocation(), FVector3(40., 5., 6.));
+	EXPECT_TRUE(Local->Settings.bOverride_ExposureEV);
+	EXPECT_EQ(Local->Settings.ExposureEV, 2.f);
+	EXPECT_TRUE(Global->IsUnbound());
+	EXPECT_FALSE(Global->bEnabled);
+	EXPECT_FALSE(Global->Settings.bOverride_ExposureEV);
+	EXPECT_EQ(Global->Settings.ExposureEV, -2.f);
+	EXPECT_EQ(Camera->GetCameraComponent()->PostProcessBlendWeight, .25f);
+	EXPECT_TRUE(UnloadPackage(Path));
 }
 
 TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)

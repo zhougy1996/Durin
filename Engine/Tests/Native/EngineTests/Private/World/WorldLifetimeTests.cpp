@@ -1,3 +1,5 @@
+#include "Components/CameraComponent.h"
+#include "Actors/PostProcessVolume.h"
 #include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
 #include "DObject/DObjectArray.h"
@@ -765,7 +767,7 @@ namespace
 			NewScene->AfterAddLight = OnRegisterLight;
 			return {NewScene, Durin::FSceneDeleter([](Durin::FSceneInterface* Scene) { delete Scene; })};
 		}
-		auto CreateViewState() -> Durin::FSceneViewStateOwner override { return {}; }
+		auto AllocateViewState() -> std::unique_ptr<Durin::FSceneViewStateInterface> override { return {}; }
 		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
 		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily&, Durin::FRHITexture*) -> Durin::FSceneViewFamilyResult override
@@ -1149,7 +1151,7 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
-	const char* Itinerary[] = {"NewLevel", "GrayboxStage15", "NewLevel"};
+	const char* Itinerary[] = {"NewLevel", "GrayboxStage15", "GPUInstanceCulling64", "NewLevel"};
 	for (const char* Name : Itinerary)
 	{
 		FPackagePath Package;
@@ -1182,6 +1184,16 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 		ASSERT_EQ(Current->GetLevels().size(), 1u);
 		EXPECT_EQ(Current->GetCurrentLevel(), Current->GetPersistentLevel());
 		EXPECT_EQ(Current->FindActorByName("TravelMarker"), nullptr);
+		EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Current), 0u);
+		if (std::string_view(Name) == "GPUInstanceCulling64")
+		{
+			auto* Camera = Current->GetPersistentLevel()->GetPrimaryCameraActor();
+			ASSERT_TRUE(Camera);
+			const auto* Component = Camera->GetCameraComponent();
+			EXPECT_EQ(Component->PostProcessBlendWeight, 1.f);
+			EXPECT_FALSE(Component->PostProcessSettings.bOverride_ExposureEV);
+			EXPECT_TRUE(Component->PostProcessSettings.WeightedBlendables.empty());
+		}
 		if (PreviousActor) EXPECT_FALSE(Current->ContainsActor(PreviousActor.Get()));
 	}
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -2268,6 +2280,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	auto* Box = Cast<DBoxComponent>(Marker->AddInstanceComponent(DBoxComponent::StaticClass(), "Collision"));
 	ASSERT_NE(Box, nullptr);
 	Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	ASSERT_TRUE(Map->GetPersistentLevel()->SpawnActor<APostProcessVolume>("Volume"));
 	ASSERT_TRUE(SavePackage(Map->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path));
 
@@ -2338,6 +2351,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_TRUE(East->GetLastError().empty());
 	East->SetShouldBeLoaded(false);
 	ASSERT_TRUE(Await(*West, EState::LoadedVisible)) << West->GetLastError();
+	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 1u);
 	EXPECT_TRUE(Boundaries.empty());
 
 	// Before BeginPlay, hiding a level does not end play or break a valid pair.
@@ -2351,6 +2365,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	West->SetShouldBeVisible(false);
 	ASSERT_TRUE(Await(*West, EState::LoadedNotVisible));
 	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 0u);
 	EXPECT_EQ(ResidentController->GetPawn(), WestPawn);
 	EXPECT_EQ(WestPawn->GetController(), ResidentController);
 	EXPECT_EQ(WestController->GetPawn(), ResidentPawn);
@@ -2361,6 +2376,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	West->SetShouldBeLoaded(false);
 	ASSERT_TRUE(Await(*West, EState::Unloaded));
 	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 0u);
 	EXPECT_FALSE(OldWest.IsValid());
 	EXPECT_FALSE(ResidentController->GetPawn());
 	EXPECT_FALSE(ResidentPawn->GetController());
@@ -2372,10 +2388,12 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	East->SetShouldBeLoaded(true);
 	East->SetShouldBeVisible(false);
 	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible)) << East->GetLastError();
+	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 1u);
 	EXPECT_EQ(Host->GetLevels().size(), 2u);
 	EXPECT_EQ(East->GetLoadedLevel()->GetWorld(), nullptr);
 	East->SetShouldBeVisible(true);
 	ASSERT_TRUE(Await(*East, EState::LoadedVisible));
+	EXPECT_EQ(FWorldLevelTestAccess::VolumeCount(*Host), 2u);
 	ASSERT_EQ(Host->GetLevels().size(), 3u);
 	EXPECT_EQ(Host->GetLevels()[1].Get(), West->GetLoadedLevel());
 	EXPECT_EQ(Host->GetLevels()[2].Get(), East->GetLoadedLevel());

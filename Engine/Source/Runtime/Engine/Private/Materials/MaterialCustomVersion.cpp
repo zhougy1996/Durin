@@ -37,8 +37,8 @@ namespace Durin
 	auto FMaterialOutputVersion::Serialize(FArchive& Ar) -> bool
 	{
 		const auto* Version = Ar.IsLoading() ? Ar.GetVersionContext().FindCustom(Guid) : nullptr;
-		return SerializePackageVersion(Ar, Guid, Version && Version->Version == EditorOnlyRoots
-			? EditorOnlyRoots : CurrentVersion, "MaterialOutputNode");
+		return SerializePackageVersion(Ar, Guid, Version && (Version->Version == EditorOnlyRoots
+			|| Version->Version == BlendableProperties) ? Version->Version : CurrentVersion, "MaterialOutputNode");
 	}
 
 	auto FMaterialGraphVersion::Serialize(FArchive& Ar) -> bool

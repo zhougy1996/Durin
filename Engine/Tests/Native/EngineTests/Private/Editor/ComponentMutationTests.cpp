@@ -8,6 +8,7 @@
 #include "DObject/OverridableManager.h"
 #include "Actors/StaticMeshActor.h"
 #include "Actors/CameraActor.h"
+#include "Actors/PostProcessVolume.h"
 #include "Actors/SplineMeshActor.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SceneComponent.h"
@@ -431,6 +432,46 @@ TEST(FActorMutationTests, ImportReplaysNativeCyclesAndRebuildsSplineAfterSourceC
 	EXPECT_EQ(Spline->GetActorGuid(), CopyGuid);
 	EXPECT_EQ(Level->FindActorByName(Spline->GetFName()), Spline);
 	EXPECT_TRUE(F.Scene.Lights.contains(Cast<FStructuralTestLight>(Spline->GetInstanceComponents().front().Get())));
+}
+
+TEST(FActorMutationTests, PostProcessVolumeDuplicationAndDeletionRestoreRegistration)
+{
+	FComponentFixture F;
+	auto* Level = F.World->GetCurrentLevel();
+	auto* Editor = F.Editor.GetActorEditor();
+	auto* Source = Cast<APostProcessVolume>(Editor->SpawnActor(*Level, APostProcessVolume::StaticClass(), "Volume", {}, {false}));
+	ASSERT_TRUE(Source);
+	Source->SetUnbound(true);
+	Source->BlendWeight = .5f;
+	Source->Settings.bOverride_ExposureEV = true;
+	Source->Settings.ExposureEV = 4.f;
+	const auto Exposure = [&] {
+		FSceneView View;
+		F.World->AddPostProcessingSettings({1000., 0., 0.}, View);
+		return View.Settings.PostProcess.ExposureEV;
+	};
+	EXPECT_EQ(Exposure(), 2.f);
+	AActor* Selection[] = {Source};
+	const auto Copies = Editor->DuplicateActors(*Level, Selection, {false});
+	ASSERT_EQ(Copies.size(), 1u);
+	auto* Clone = Cast<APostProcessVolume>(Copies.front().Get());
+	ASSERT_TRUE(Clone);
+	const auto Guid = Clone->GetActorGuid();
+	EXPECT_NE(Guid, Source->GetActorGuid());
+	EXPECT_NE(Clone->GetBox(), Source->GetBox());
+	EXPECT_EQ(Exposure(), 3.f);
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_EQ(Exposure(), 2.f);
+	ASSERT_TRUE(F.Transactions->Redo());
+	EXPECT_EQ(Clone->GetActorGuid(), Guid);
+	EXPECT_EQ(Exposure(), 3.f);
+	AActor* Both[] = {Source, Clone};
+	ASSERT_TRUE(Editor->DestroyActors(*Level, Both, {false}));
+	EXPECT_EQ(Exposure(), 0.f);
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_EQ(Exposure(), 3.f);
+	ASSERT_TRUE(F.Transactions->Redo());
+	EXPECT_EQ(Exposure(), 0.f);
 }
 
 TEST(FActorMutationTests, ImportSeparatesBoundaryParentsFromRequiredReferences)

@@ -22,7 +22,8 @@ namespace Durin
 	{
 		static constexpr FGuid Guid{0x92e65c3f, 0xbd864756, 0xb3e9d2ac, 0x843a7b10};
 		static constexpr int32 EditorOnlyRoots = 7;
-		static constexpr int32 CurrentVersion = 8; // Authored blendable properties.
+		static constexpr int32 BlendableProperties = 8;
+		static constexpr int32 CurrentVersion = 9; // Per-material instance grouping.
 		ENGINE_API static auto Serialize(FArchive& Ar) -> bool;
 	};
 

@@ -73,6 +73,8 @@ namespace Durin
 	public:
 		DPROPERTY(Edit, Category = "Post Process")
 		FPostProcessSettings PostProcessSettings;
+		DPROPERTY(Edit, Category = "Post Process", ClampMin = "0", ClampMax = "1")
+		float PostProcessBlendWeight = 1.f;
 
 		auto AddOrUpdateBlendable(DMaterialInterface* Object, float Weight = 1.f) -> void
 		{ PostProcessSettings.AddBlendable(Object, Weight); }

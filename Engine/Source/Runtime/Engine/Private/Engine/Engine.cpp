@@ -95,6 +95,7 @@ namespace Durin
 			Options.NearClipDistance = Camera.GetNearClip();
 			Options.FarClipDistance = Camera.GetFarClip();
 			Options.CameraPostProcessSettings = &Camera.PostProcessSettings;
+			Options.CameraPostProcessBlendWeight = Camera.PostProcessBlendWeight;
 			const auto& Distance = Camera.GetViewDistance();
 			SceneViewProjection::ClampViewDistances(Options.FarClipDistance, Distance.FadeStart, Distance.RenderDistance,
 				Options.ViewFadeStart, Options.ViewRenderDistance);
@@ -551,6 +552,8 @@ namespace Durin
 		// In-flight draws keep the previous receipt, including their failure state.
 		const auto ResetView = [bSwitching = MainWorld.Get() && InWorld](const auto& Viewport) {
 			if (!Viewport || Viewport->GetRenderScene()) return;
+			// Old map materials must be collectible even if this viewport never draws again.
+			if (auto* State = Viewport->GetViewState()) State->ClearMIDPool();
 			if (bSwitching) Viewport->SetSceneGeneration(Viewport->GetSceneGeneration());
 			Viewport->RequestHistoryReset();
 		};
@@ -634,6 +637,7 @@ namespace Durin
 	{
 		FSceneViewFamily Family;
 		FSceneViewInitOptions Options(Family);
+		Options.PostProcessWorld = &World;
 		if (const auto* Camera = GetWorldCamera(&World))
 		{
 			SetCameraViewOptions(*Camera, Width, Height, Options);
@@ -671,9 +675,10 @@ namespace Durin
 		if (!bAllowCameraFallback) return false;
 
 		FSceneViewInitOptions OutView(Family);
+		OutView.PostProcessWorld = GetWorld();
 		if (SceneViewport)
 		{
-			OutView.ViewState = SceneViewport->GetViewStateId();
+			OutView.State = SceneViewport->GetViewState();
 			OutView.bDiscardHistory = SceneViewport->ConsumeHistoryReset();
 		}
 		if (Client) OutView.Settings = Client->GetViewSettings();

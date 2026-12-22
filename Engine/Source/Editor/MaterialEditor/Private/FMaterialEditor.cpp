@@ -827,6 +827,9 @@ namespace Durin::MaterialEditor
 				bChanged |= DetailsStyle::EditRow("Blendable Priority", [&] {
 					return ImGui::InputInt("##Value", &Properties.BlendablePriority);
 				});
+				bChanged |= DetailsStyle::EditRow("Is Blendable", [&] {
+					return ImGui::Checkbox("##Value", &Properties.bIsBlendable);
+				});
 				bChanged |= DetailsStyle::EditRow("Output Alpha", [&] {
 					return ImGui::Checkbox("##Value", &Properties.bBlendableOutputAlpha);
 				});

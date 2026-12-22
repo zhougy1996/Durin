@@ -328,6 +328,8 @@ namespace Durin
 	auto DMaterialInterface::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void
 	{
 		Super::GetAssetRegistryTags(Context);
+		if (const auto* Base = GetMaterial())
+			Context.AddTag("MaterialDomain", Base->GetDomain() == EMaterialDomain::PostProcess ? "PostProcess" : "Surface");
 		if (const auto* Import = GetAssetImportData())
 			Import->GetSourceData().AddSourceFileTag(Context);
 	}
