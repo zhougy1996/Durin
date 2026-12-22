@@ -27,6 +27,18 @@ namespace Durin
 		HandleStaticMeshChanged();
 	}
 
+	auto DStaticMeshComponent::GetLocalStreamingBounds() const -> FBox
+	{
+		// Generation can run before the editor has published an asynchronous mesh build.
+		if (StaticMesh && StaticMesh->IsCompiling()) StaticMesh->FinishCompilation();
+		return GetLocalBounds();
+	}
+
+	auto DStaticMeshComponent::GetStreamingBounds() const -> FBox
+	{
+		return GetLocalStreamingBounds().TransformBy(GetWorldTransform().ToMatrix());
+	}
+
 	auto DStaticMeshComponent::GetLocalBounds() const -> FBox
 	{
 		const auto* Data = StaticMesh ? StaticMesh->GetRenderData() : nullptr;

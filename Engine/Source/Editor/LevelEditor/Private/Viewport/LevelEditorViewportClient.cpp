@@ -7,6 +7,7 @@
 #include "MonaImGui.h"
 
 #include "Editor/EditorEngine.h"
+#include "Transactions/Transactor.h"
 #include "EditorModeManager.h"
 #include "Collision/CollisionTypes.h"
 #include "Components/ActorComponent.h"
@@ -362,6 +363,7 @@ namespace Durin::LevelEditor
 		CollectVisualizations(CurrentLevel, View);
 		AppendCollisionDebug(View, CurrentLevel);
 		AppendSelectionBounds(View);
+		if (bShowPartitionPreview) PartitionPreview.Draw(View);
 		Visualizations.AppendToView(View, HoveredVisualization.Actor ? &HoveredVisualization : nullptr);
 		TransformGizmo->AppendOverlayPrimitives(View);
 	}
@@ -431,8 +433,31 @@ namespace Durin::LevelEditor
 	{
 		if (SelectedActors == Actors && PrimarySelectedActor.Get() == PrimaryActor) return;
 		PickingService->InvalidateHitProxies();
+		PartitionPreview = {};
+		PreviewTransaction.reset();
 		SelectedActors = Actors;
 		PrimarySelectedActor = PrimaryActor;
+	}
+
+	void FLevelEditorViewportClient::UpdatePartitionPreview()
+	{
+		const auto* World = CurrentLevel ? CurrentLevel->GetWorld() : nullptr;
+		const auto* Editor = EditorOwner.Get();
+		const auto* History = Editor ? Editor->GetTransactor() : nullptr;
+		// Avoid serializing the map every frame or inspecting an unfinished edit during a drag.
+		if (!bShowPartitionPreview || SelectedActors.empty() || !World || !World->GetWorldPartition()
+			|| (History && History->IsActive()))
+		{
+			PartitionPreview = {};
+			PreviewTransaction.reset();
+			return;
+		}
+		const size_t Cursor = History ? History->GetQueueLength() - History->GetUndoCount() : 0;
+		const auto* Last = Cursor ? History->GetTransaction(Cursor - 1) : nullptr;
+		const auto Id = Last ? Last->GetId() : 0;
+		if (PreviewTransaction == Id) return;
+		PartitionPreview = FWorldPartitionPreview::Build(*World, SelectedActors);
+		PreviewTransaction = Id;
 	}
 
 	auto FLevelEditorViewportClient::FocusActor(const AActor* Actor) -> void
@@ -697,6 +722,8 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::InitializeForLevel(DLevel* Level, const FLevelViewportCameraState* SavedState) -> void
 	{
+		PartitionPreview = {};
+		PreviewTransaction.reset();
 		CurrentLevel = Level;
 		PickingService->SetLevel(Level);
 		ResetNavigation();

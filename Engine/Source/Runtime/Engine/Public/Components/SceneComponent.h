@@ -4,6 +4,7 @@
 
 #include "Components/ActorComponent.h"
 #include "DObject/ObjectPtr.h"
+#include "Math/Box.h"
 
 #include "SceneComponent.gen.h"
 
@@ -55,6 +56,8 @@ namespace Durin
 		// Runtime transform setters leave package dirtying to the authoring operation.
 		ENGINE_API auto SetRelativeTransform(const FTransform& InTransform) -> void;
 
+		// Empty means this component contributes no world-space streaming bounds.
+		virtual auto GetStreamingBounds() const -> FBox { return {}; }
 		ENGINE_API auto GetWorldTransform() const -> const FTransform&;
 		ENGINE_API auto SetWorldTransform(const FTransform& InTransform) -> void;
 

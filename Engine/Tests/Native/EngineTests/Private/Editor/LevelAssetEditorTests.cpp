@@ -6,6 +6,7 @@
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
 #include "Components/SplineComponent.h"
+#include "Components/ShapeComponent.h"
 #include "Viewport/TransformProxy.h"
 #include "EditorModeManager.h"
 #include "FileHelpers.h"
@@ -35,6 +36,8 @@
 #include "DObject/Class.h"
 #include "Engine/World.h"
 #include "WorldPartition/WorldPartition.h"
+#include "WorldPartition/WorldPartitionDebug.h"
+#include "SceneView.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
 #include "PropertyEditor/PropertyView.h"
 #include "DObject/Property.h"
@@ -576,11 +579,35 @@ namespace
 		EXPECT_EQ(Grid->CellSize, 40.);
 		ASSERT_TRUE(Toolkit->Redo());
 		EXPECT_EQ(Grid->CellSize, 17.);
+		auto* Partition = World->GetWorldPartition();
+		auto* Spatial = Actor->GetClass()->FindPropertyByName("bIsSpatiallyLoaded");
+		ASSERT_TRUE(Spatial && Actor->GetIsSpatiallyLoaded());
+		FPropertyView ActorView;
+		ASSERT_TRUE(ActorView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Actor, Spatial),
+			[](FProperty* Property, void* Storage, uint32 Index) {
+				*Property->ContainerPtrToValuePtr<bool>(Storage, Index) = false;
+			}, false));
+		EXPECT_FALSE(Actor->GetIsSpatiallyLoaded());
+		ASSERT_TRUE(Toolkit->Undo());
+		EXPECT_TRUE(Actor->GetIsSpatiallyLoaded());
+		ASSERT_TRUE(Toolkit->Redo());
+		EXPECT_FALSE(Actor->GetIsSpatiallyLoaded());
+		auto* Limit = Partition->GetClass()->FindPropertyByName("MaxLoadingStreamingCells");
+		ASSERT_TRUE(Limit);
+		FPropertyView BudgetView;
+		ASSERT_TRUE(BudgetView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Partition, Limit),
+			[](FProperty* Property, void* Storage, uint32 Index) {
+				*Property->ContainerPtrToValuePtr<uint32>(Storage, Index) = 7;
+			}, false));
 		ASSERT_TRUE(Toolkit->SaveCurrent());
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
 		auto* Reloaded = Host->GetEditorWorld()->GetWorldPartition();
 		ASSERT_TRUE(Reloaded && Reloaded->GetRuntimePartition());
 		EXPECT_EQ(Reloaded->GetRuntimePartition()->GetGrid().Size, 17.);
+		EXPECT_EQ(Reloaded->MaxLoadingStreamingCells, 7u);
+		auto* Saved = Host->GetEditorWorld()->GetPersistentLevel()->FindActorByName("SavedActor");
+		ASSERT_TRUE(Saved);
+		EXPECT_FALSE(Saved->GetIsSpatiallyLoaded());
 	}
 
 	TEST_F(FLevelMapLifecycleTests, PartitionSelectsActorsBeforePlayAndKeepsEditorAttachments)
@@ -610,14 +637,23 @@ namespace
 		// The child references a component of the other Actor. Neither direction can cross residency.
 		for (AActor* Spatial : std::array<AActor*, 2>{Actor, Child})
 		{
-			Partition->ActorDescs = {{.Actor = Spatial}};
+			Actor->SetIsSpatiallyLoaded(Spatial == Actor);
+			Child->SetIsSpatiallyLoaded(Spatial == Child);
+			const auto Preview = FWorldPartitionPreview::Build(*World, Level->GetActors());
+			EXPECT_TRUE(Preview.CellBounds.empty());
+			EXPECT_NE(Preview.Label.find("Incompatible spatial loading"), std::string::npos);
 			ASSERT_FALSE(Host->StartPlaySession(Request, &Error));
 			EXPECT_NE(Error.find("Incompatible spatial loading"), std::string::npos) << Error;
 			EXPECT_EQ(Host->GetPlayWorld(), nullptr);
 			CheckEditor();
 		}
 
-		Partition->ActorDescs = {{.Actor = Actor}, {.Actor = Child}};
+		Actor->SetIsSpatiallyLoaded(true);
+		Child->SetIsSpatiallyLoaded(true);
+		ASSERT_TRUE(Child->SetActorLocation({100., 0., 0.}));
+		const std::vector<TObjectPtr<AActor>> Selected{Child};
+		const auto Preview = FWorldPartitionPreview::Build(*World, Selected);
+		ASSERT_EQ(Preview.CellBounds.size(), 1u);
 		FMapLifecycleSubsystem::OnAttach = [&](DWorld* Starting) {
 			if (Starting->GetWorldType() == EWorldType::PIE) Host->RequestStopPlaySession();
 		};
@@ -626,7 +662,6 @@ namespace
 		ASSERT_TRUE(Started) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_TRUE(Play && Play->GetWorldPartition());
-		EXPECT_TRUE(Play->GetWorldPartition()->ActorDescs.empty());
 		EXPECT_NE(Play->GetWorldPartition()->GetRuntimeHash(), Partition->GetRuntimeHash());
 		auto* PlayGrid = Cast<DRuntimePartitionLHGrid>(Play->GetWorldPartition()->GetRuntimePartition());
 		ASSERT_TRUE(PlayGrid && PlayGrid != Grid);
@@ -638,6 +673,7 @@ namespace
 		ASSERT_EQ(Play->GetStreamingLevels().size(), 1u);
 		auto* Cell = Cast<DWorldPartitionCell>(Play->GetStreamingLevels().front().Get());
 		ASSERT_TRUE(Cell && Cell->PlayCellSource);
+		EXPECT_EQ(Cell->GetFName(), FName(Preview.Label.c_str()));
 		auto* Template = Cell->PlayCellSource->GetPersistentLevel();
 		auto* ParentCopy = Template->FindActorByName("SavedActor");
 		auto* ChildCopy = Template->FindActorByName("SpatialChild");
@@ -651,21 +687,66 @@ namespace
 		CheckEditor();
 	}
 
+	TEST_F(FLevelMapLifecycleTests, GeneratedCellCannotReuseDirectPlacementId)
+	{
+		auto* Marker = World->SpawnActor<APlayerStart>();
+		ASSERT_TRUE(Marker);
+		World->CreateWorldPartition();
+		Actor->SetIsSpatiallyLoaded(false);
+		Marker->SetIsSpatiallyLoaded(true);
+		std::string Error;
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
+		const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
+		ASSERT_EQ(Entries.size(), 1u);
+		const auto CellId = Entries.front()->GetInstanceId();
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
+		ASSERT_FALSE(Host->GetPlayWorld());
+
+		auto* Direct = NewObject<DLevelStreaming>(World, "Direct");
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Room", Path));
+		ASSERT_TRUE(Direct->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path))));
+		auto* Id = Direct->GetClass()->FindPropertyByName("InstanceId");
+		ASSERT_TRUE(Id);
+		*Id->ContainerPtrToValuePtr<FGuid>(Direct, 0) = CellId;
+		ASSERT_TRUE(World->AddStreamingLevel(Direct));
+		EXPECT_FALSE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error));
+		EXPECT_NE(Error.find("unique instance ID"), std::string::npos) << Error;
+		EXPECT_FALSE(Host->GetPlayWorld());
+		EXPECT_EQ(World->GetStreamingLevels().size(), 1u);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, HierarchicalCellsKeepDistinctLevelsAtTheSameCoordinate)
 	{
 		auto* Partition = World->CreateWorldPartition();
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
 		ASSERT_TRUE(Grid);
+		Actor->SetIsSpatiallyLoaded(false);
 		Grid->GridOrigin = {-20., 10., 10.};
+		const auto Persistent = FWorldPartitionPreview::Build(*World, Level->GetActors());
+		EXPECT_TRUE(Persistent.CellBounds.empty());
+		EXPECT_EQ(Persistent.Label, "Always loaded");
 		for (const auto& Max : {FVector3(3.), FVector3(151., 3., 3.), FVector3(3., 3., 151.)})
 		{
 			auto* Marker = World->SpawnActor<APlayerStart>();
 			ASSERT_TRUE(Marker && Marker->SetActorLocation(Grid->GridOrigin));
-			Partition->ActorDescs.push_back({.Actor = Marker, .LocalMin = FVector3(1.), .LocalMax = Max});
+			Marker->SetIsSpatiallyLoaded(true);
+			auto* Box = Cast<DBoxComponent>(Marker->AddInstanceComponent(DBoxComponent::StaticClass(), "Bounds"));
+			ASSERT_TRUE(Box && Box->SetBoxHalfExtent((Max - FVector3(1.)) * .5));
+			ASSERT_TRUE(Box->AttachToComponent(Marker->GetRootComponent()));
+			FTransform Offset;
+			Offset.Translation = (Max + FVector3(1.)) * .5;
+			Box->SetRelativeTransform(Offset);
 		}
 		for (bool Is2D : {true, false})
 		{
 			Grid->bIs2D = Is2D;
+			const auto Preview = FWorldPartitionPreview::Build(*World, Level->GetActors());
+			ASSERT_EQ(Preview.CellBounds.size(), 2u);
+			EXPECT_EQ(Preview.CellBounds[1].Min.x, -20.);
+			EXPECT_EQ(Preview.CellBounds[1].Max.x, 140.);
+			EXPECT_EQ(Preview.CellBounds[1].Max.z, Is2D ? 12. : 170.);
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
 			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
@@ -691,16 +772,30 @@ namespace
 		auto* Partition = World->CreateWorldPartition();
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
 		ASSERT_NE(Grid, nullptr);
+		Actor->SetIsSpatiallyLoaded(false);
 		Grid->GridOrigin.z = 10.;
 		for (double Z : {0., 90.})
 		{
 			auto* Marker = World->SpawnActor<APlayerStart>();
 			ASSERT_TRUE(Marker && Marker->SetActorLocation({3., 0., Z}));
-			Partition->ActorDescs.push_back({.Actor = Marker, .LocalMin = {-1., -1., -2.}, .LocalMax = {1., 1., 2.}});
+			Marker->SetIsSpatiallyLoaded(true);
+			auto* Box = Cast<DBoxComponent>(Marker->AddInstanceComponent(DBoxComponent::StaticClass(), "Bounds"));
+			ASSERT_TRUE(Box && Box->SetBoxHalfExtent({1., 1., 2.}));
+			ASSERT_TRUE(Box->AttachToComponent(Marker->GetRootComponent(), EAttachmentTransformRule::SnapToTarget));
 		}
 		for (bool Is2D : {true, false})
 		{
 			Grid->bIs2D = Is2D;
+			const auto Preview = FWorldPartitionPreview::Build(*World,
+				std::span(Level->GetActors()).last(2));
+			ASSERT_EQ(Preview.ActorBounds.size(), 2u);
+			EXPECT_EQ(Preview.ActorBounds.back().Max.z, 92.);
+			ASSERT_EQ(Preview.CellBounds.size(), Is2D ? 1u : 2u);
+			EXPECT_EQ(Preview.CellBounds.front().Min.z, Is2D ? 45. : -30.);
+			EXPECT_EQ(Preview.CellBounds.back().Max.z, Is2D ? 45. : 130.);
+			FSceneViewParameters View;
+			Preview.Draw(View);
+			EXPECT_EQ(View.SimpleElements.GetElements().size(), Is2D ? 28u : 48u);
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
 			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
@@ -740,7 +835,8 @@ namespace
 		FModuleManager::Get().LoadModuleChecked("Engine");
 		auto* Spatial = World->SpawnActor<ACameraActor>("Spatial");
 		ASSERT_TRUE(Spatial && Spatial->SetActorLabel("Unsaved spatial label"));
-		World->CreateWorldPartition()->ActorDescs.push_back({.Actor = Spatial});
+		World->CreateWorldPartition();
+		Actor->SetIsSpatiallyLoaded(false);
 		std::string Error;
 		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();

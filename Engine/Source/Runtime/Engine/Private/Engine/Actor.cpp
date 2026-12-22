@@ -12,6 +12,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "DObject/Archive.h"
+#include "DObject/CookLifecycle.h"
 #include "DObject/Class.h"
 #include "Serialization/Archive.h"
 #include "DObject/DObjectArray.h"
@@ -370,6 +371,31 @@ namespace Durin
 		FMinimalViewInfo View;
 		GetActorEyesViewPoint(View.Location, View.Rotation);
 		return View;
+	}
+
+	auto AActor::SetIsSpatiallyLoaded(bool bSpatial) -> void
+	{
+		if (bIsSpatiallyLoaded == bSpatial) return;
+		Modify();
+		bIsSpatiallyLoaded = bSpatial;
+		MarkPackageDirty();
+	}
+
+	auto AActor::GetStreamingBounds(const ITargetPlatform* Target) const -> FBox
+	{
+		FBox Primitives, Others;
+		for (const auto& Owned : GetComponents())
+		{
+			const auto* Scene = Cast<DSceneComponent>(Owned.Get());
+			if (!Scene || Scene->IsBeingDestroyed() || Scene->IsPendingKill()
+				|| !IsObjectIncludedForCook(Scene, Target, this)) continue;
+			auto& Bounds = Cast<DPrimitiveComponent>(Scene) ? Primitives : Others;
+			Bounds.AddBox(Scene->GetStreamingBounds());
+		}
+		if (Primitives.bIsValid) return Primitives;
+		if (Others.bIsValid) return Others;
+		const auto Location = GetActorTransform().Translation;
+		return {Location, Location};
 	}
 
 	auto AActor::GetActorTransform() const -> FTransform

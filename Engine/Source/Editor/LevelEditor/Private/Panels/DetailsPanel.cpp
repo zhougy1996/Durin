@@ -120,7 +120,7 @@ namespace Durin::LevelEditor
 				ApplyPanelContentPadding();
 				ImGui::TextUnformatted("World Partition");
 				ImGui::SameLine();
-				if (ImGui::Button(bShowPartitionBudget ? "Grid settings" : "Activation budget") && RequestDeactivate())
+				if (ImGui::Button(bShowPartitionBudget ? "Grid settings" : "Streaming budgets") && RequestDeactivate())
 					bShowPartitionBudget = !bShowPartitionBudget;
 				DrawReflectedProperties(bShowPartitionBudget ? static_cast<DObject*>(Partition) : Partition->GetRuntimePartition());
 			}

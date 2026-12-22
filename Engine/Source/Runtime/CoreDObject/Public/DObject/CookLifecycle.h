@@ -9,7 +9,9 @@ namespace Durin
 {
 	class DObject;
 	class ITargetPlatform;
-	COREDOBJECT_API auto IsObjectIncludedForCook(const DObject* Object, const ITargetPlatform* Target) -> bool;
+	// Stop before a supplied outer when inspecting a subtree independently of its container.
+	COREDOBJECT_API auto IsObjectIncludedForCook(const DObject* Object, const ITargetPlatform* Target,
+		const DObject* StopBefore = nullptr) -> bool;
 	// Shared by type schemas and object events; acquisition paths are not identities.
 	enum class ECookBuildDependencyKind : uint8
 	{

@@ -18,6 +18,11 @@ namespace Durin
 	public:
 		ENGINE_API auto GetSceneData() const -> FSpotLightSceneData;
 		ENGINE_API auto SetIntensity(float InIntensity) -> void;
+		auto GetStreamingBounds() const -> FBox override
+		{
+			const auto Center = GetWorldTransform().Translation;
+			return {Center - FVector3(Range), Center + FVector3(Range)};
+		}
 		ENGINE_API auto SetRange(float InRange) -> void;
 		ENGINE_API auto SetConeAngles(float InInnerDegrees, float InOuterDegrees) -> void;
 

@@ -188,6 +188,12 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	MeshTransform.Scale3D = {2.0, 2.0, 2.0};
 	ASSERT_TRUE(MeshActor->SetActorTransform(MeshTransform));
 	MeshActor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
+	const auto Local = MeshActor->GetStaticMeshComponent()->GetLocalBounds();
+	ASSERT_TRUE(Local.bIsValid);
+	const auto Streaming = MeshActor->GetStreamingBounds();
+	EXPECT_EQ(Streaming.Min, MeshTransform.Translation + Local.Min * 2.);
+	EXPECT_EQ(Streaming.Max, MeshTransform.Translation + Local.Max * 2.);
+	EXPECT_FALSE(Light->GetIsSpatiallyLoaded());
 
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
 	const auto Header = Durin::ReadValidatedAssetPackageHeader((Root / "Reconstruction.dmap").generic_string(), LevelPath);

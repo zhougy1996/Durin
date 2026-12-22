@@ -7,6 +7,7 @@ namespace Durin
 	APlayerStart::APlayerStart(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+		bIsSpatiallyLoaded = false;
 		SetRootComponent(CreateDefaultComponent<DSceneComponent>("Root"));
 	}
 }

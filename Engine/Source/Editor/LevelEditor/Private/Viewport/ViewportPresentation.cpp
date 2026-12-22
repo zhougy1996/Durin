@@ -393,6 +393,9 @@ namespace Durin::LevelEditor
 					bool bShowGrid = EditorClient->IsGridVisible();
 					if (DrawToggleRow("World Grid", bShowGrid, Capabilities.bCanEditScene))
 						EditorClient->SetGridVisible(bShowGrid);
+					if (Capabilities.bCanEditScene && Context.GetWorld() && Context.GetWorld()->GetWorldPartition())
+						DrawToggleRow("World Partition Selection", EditorClient->bShowPartitionPreview, true,
+							"Cyan: actor streaming bounds | Dashed orange: assigned grid cell. Updates after edits.");
 				}
 				if (auto* Play = Context.EditorHost ? Context.EditorHost->GetPlayWorld() : nullptr)
 					if (auto* Partition = Play->GetWorldPartition())
@@ -1422,10 +1425,13 @@ namespace Durin::LevelEditor
 		DrawList->PopClipRect();
 	}
 
-	auto DrawViewportCameraSpeedOverlay(const FLevelEditorViewportClient* ViewportClient, const ImVec2& ViewportMin, const ImVec2& ViewportMax) -> void
+	auto DrawViewportStatusOverlay(const FLevelEditorViewportClient* ViewportClient, const ImVec2& ViewportMin, const ImVec2& ViewportMax) -> void
 	{
-		if (ViewportClient == nullptr || !ViewportClient->IsFlyNavigating()) return;
-		const std::string Label = std::format("Fly speed  {:.2f} units/s", ViewportClient->GetMovementSpeed());
+		if (!ViewportClient) return;
+		const std::string Label = ViewportClient->IsFlyNavigating()
+			? std::format("Fly speed  {:.2f} units/s", ViewportClient->GetMovementSpeed())
+			: ViewportClient->GetPartitionLabel();
+		if (Label.empty()) return;
 		const ImVec2 TextSize = ImGui::CalcTextSize(Label.c_str());
 		const ImVec2 Padding(MonaImGui::ScaleUI(8.0f), MonaImGui::ScaleUI(4.0f));
 		const ImVec2 BadgeSize(TextSize.x + Padding.x * 2.0f, TextSize.y + Padding.y * 2.0f);

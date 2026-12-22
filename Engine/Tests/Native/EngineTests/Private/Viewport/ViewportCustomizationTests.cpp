@@ -534,6 +534,39 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameLinesForRenderingAndPicking)
 	EXPECT_EQ(Collector.HitTest(View, ScreenCenter + Durin::FVector2f(0.0f, 50.0f)).Actor, nullptr);
 }
 
+TEST(FLevelEditorViewportClientTests, PartitionSelectionTracksEditsAndClearsWithSelection)
+{
+	using namespace Durin;
+	Tests::FActorEditorFixture Fixture;
+	auto* World = Fixture.GetWorld();
+	auto* Actor = World->SpawnActor<AActor>("PreviewActor");
+	ASSERT_TRUE(Actor && World->CreateWorldPartition());
+	LevelEditor::FLevelEditorViewportClient Client;
+	Client.SetEditorOwner(Fixture.GetEditor());
+	Client.InitializeForLevel(World->GetPersistentLevel());
+	Client.SetSelectedActors({Actor}, Actor);
+	Client.UpdatePartitionPreview();
+	EXPECT_TRUE(Client.GetPartitionLabel().empty());
+	Client.bShowPartitionPreview = true;
+	Client.UpdatePartitionPreview();
+	EXPECT_EQ(Client.GetPartitionLabel(), "L0_X0_Y0");
+	FSceneViewFamily Family;
+	ASSERT_TRUE(Client.CalcSceneViewFamily(800, 600, nullptr, Family));
+	EXPECT_EQ(Family.GetViews().back().SimpleElements.GetElements().size(), 5u);
+
+	auto* History = Fixture.GetTransactions();
+	History->Begin("Partition", "Make actor persistent");
+	Actor->SetIsSpatiallyLoaded(false);
+	History->End();
+	Client.UpdatePartitionPreview();
+	EXPECT_EQ(Client.GetPartitionLabel(), "Always loaded");
+	ASSERT_TRUE(History->Undo());
+	Client.UpdatePartitionPreview();
+	EXPECT_EQ(Client.GetPartitionLabel(), "L0_X0_Y0");
+	Client.SetSelectedActors({}, nullptr);
+	EXPECT_TRUE(Client.GetPartitionLabel().empty());
+}
+
 TEST(FLevelEditorViewportClientTests, PublishesWorldGridStateToTheSceneView)
 {
 	Durin::LevelEditor::FLevelEditorViewportClient Client;

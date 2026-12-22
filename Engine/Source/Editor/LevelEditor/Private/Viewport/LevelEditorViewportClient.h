@@ -11,6 +11,7 @@ namespace Durin { class DEditorEngine; }
 #include "Viewport/ViewportCameraTransform.h"
 #include "LevelEditorCustomizations.h"
 #include "LevelEditorViewportPicking.h"
+#include "WorldPartition/WorldPartitionDebug.h"
 
 namespace Durin
 {
@@ -84,6 +85,9 @@ namespace Durin::LevelEditor
 		auto GetTransformGizmo() const -> const DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
 		auto IsGPUInstanceCullingEnabled() const -> bool { return bGPUInstanceCulling; }
 		auto SetGPUInstanceCullingEnabled(bool bEnabled) -> void { bGPUInstanceCulling = bEnabled; }
+		bool bShowPartitionPreview = false;
+		void UpdatePartitionPreview();
+		auto GetPartitionLabel() const -> const std::string& { return PartitionPreview.Label; }
 		auto IsGridVisible() const -> bool { return bShowGrid; }
 		auto SetGridVisible(bool bVisible) -> void;
 		auto GetNearClip() const -> float { return NearClip; }
@@ -125,6 +129,8 @@ namespace Durin::LevelEditor
 		FVector3 FlyMovementVelocity{0.0};
 		bool bGPUInstanceCulling = false;
 		bool bShowGrid = true;
+		FWorldPartitionPreview PartitionPreview;
+		std::optional<uint64> PreviewTransaction;
 		bool bRightMouseNavigation = false;
 		bool bFlyNavigation = false;
 		bool bOrbitNavigation = false;

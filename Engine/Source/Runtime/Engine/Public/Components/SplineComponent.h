@@ -89,6 +89,7 @@ namespace Durin
 		ENGINE_API auto FindNearestParameter(const FVector3& Position,
 			ESplineCoordinateSpace Space = ESplineCoordinateSpace::Local) const -> FSplineParameter;
 		auto GetLocalSplineLength() const -> double { return GetEvaluationData()->GetLocalLength(); }
+		auto GetStreamingBounds() const -> FBox override { return GetLocalSplineBounds().TransformBy(GetWorldTransform().ToMatrix()); }
 		auto GetLocalSplineBounds() const -> FBox { return GetEvaluationData()->GetLocalBounds(); }
 
 		auto GetLastSplineChangeFlags() const -> ESplineChangeFlags { return LastSplineChangeFlags; }

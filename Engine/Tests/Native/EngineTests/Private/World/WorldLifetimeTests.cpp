@@ -2069,7 +2069,7 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	EXPECT_TRUE(Near->IsLevelVisible());
 	EXPECT_FALSE(Far->IsLevelVisible());
 	// Rebuilding the index must not replenish the current tick's activation budget.
-	Add(3000., 3010.);
+	auto* Replacement = Add(3000., 3010.);
 	Host->UpdateLevelStreaming();
 	EXPECT_FALSE(Far->IsLevelVisible());
 	Step();
@@ -2095,6 +2095,41 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	EXPECT_FALSE(Near->IsLevelVisible());
 	Provider.Sources.clear();
 	Step();
+	// Activation outranks a nearer preload, but cannot displace an in-flight load.
+	using EState = DLevelStreaming::ECurrentState;
+	ASSERT_EQ(Partition->MaxLoadingStreamingCells, 4u);
+	Partition->MaxLoadingStreamingCells = 1;
+	Provider.Sources = {{"Preload", {1., 0., 0.}, 0., ETarget::Loaded}, {"Show", {-39., 0., 0.}, 1.}};
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Far->GetCurrentState(), EState::Loading);
+	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
+	Provider.Sources[0].TargetState = ETarget::Activated;
+	Provider.Sources[1].TargetState = ETarget::Loaded;
+	Host->UpdateLevelStreaming();
+	EXPECT_TRUE(Far->IsLevelLoaded());
+	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Near->GetCurrentState(), EState::Loading);
+	Provider.Sources.clear();
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
+	EXPECT_EQ(Far->GetCurrentState(), EState::Unloaded);
+
+	// Zero removes the loading cap independently of the activation budget.
+	Partition->MaxLoadingStreamingCells = 0;
+	Provider.Sources = {{"Both", {0., 0., 0.}, 40.}};
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Near->GetCurrentState(), EState::Loading);
+	EXPECT_EQ(Far->GetCurrentState(), EState::Loading);
+	Partition->MaxLoadingStreamingCells = 1;
+	Provider.Sources = {{"Replacement", {3000., 0., 0.}, 0.}};
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Near->GetCurrentState(), EState::Unloaded);
+	EXPECT_EQ(Far->GetCurrentState(), EState::Unloaded);
+	EXPECT_EQ(Replacement->GetCurrentState(), EState::Loading);
+	Provider.Sources.clear();
+	Host->UpdateLevelStreaming();
+	Partition->MaxLoadingStreamingCells = 4;
 	// Compare the indexed policy to an independent scan as sources cross seams.
 	for (int X = -32; X <= 32; ++X) Add(X * 40., X * 40. + 2.);
 	Add(-100000., 100000.);

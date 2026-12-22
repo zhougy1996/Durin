@@ -73,10 +73,25 @@ namespace Durin
 			if (!Host.IsLive()) return;
 			Entries[Index]->UpdateStreamingState(Host);
 		}
+		// Reserve slots for in-flight loads before admitting any higher-priority requests.
+		// Withdrawals run first and cancel their handles, so they need no slot.
+		const size_t Limit = Partition.MaxLoadingStreamingCells;
+		size_t Loading = 0;
+		if (Limit)
+		{
+			for (const auto& Work : Pending)
+				if (Work.Priority != EPriority::Remove && Entries[Work.Index]->GetCurrentState() == EState::Loading)
+					++Loading;
+		}
 		for (const auto& Work : Pending)
 		{
 			if (!Host.IsLive()) return;
 			auto* Cell = Entries[Work.Index].Get();
+			if (Limit && Cell->GetCurrentState() == EState::Unloaded)
+			{
+				if (Loading >= Limit) continue;
+				++Loading;
+			}
 			if (Cell->GetCurrentState() == EState::LoadedNotVisible && Cell->DetermineTargetState() == ETarget::Visible)
 			{
 				if (Host.AddToWorldTime >= Host.LevelStreamingActorsUpdateTimeLimit

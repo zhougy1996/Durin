@@ -72,6 +72,21 @@ per frame before computing percentiles. It excludes query, validation and
 level transitions. Each frame checks the winning state and nearest distance
 against independent per-state minima and verifies order using tuple comparison.
 
+Run `./DevTool test WorldPartitionLifecycleQualificationTests --report` with
+an editor preset. On Windows use `.\DevTool.bat`. The `[PIE]` rows measure
+`DuplicatePlayWorld` for 4,096 generated cells, then compare the old per-entry
+GUID scan with full batch validation on those same placements. Both comparison
+timings are outside the creation interval.
+
+A source covers the first 128 cells. The test preloads, activates, unloads,
+reloads and retires real PIE level instances. It compares reload with the
+default four loading slots and with unlimited loading. Activation is capped at
+eight starts per tick in both cases. Each row reports streaming update count,
+peak simultaneous loads, maximum update time and cumulative update time.
+Preload includes the first spatial index build. Timings exclude World ticks,
+state checks and disk I/O. Compare peak time and steps together, since a
+lower peak can require more updates.
+
 `TextureCompressionQualificationTests` is an explicit CPU qualification target:
 run `./DevTool test TextureCompressionQualificationTests`.
 It compares serial and bounded parallel compression of deterministic 1024x1024

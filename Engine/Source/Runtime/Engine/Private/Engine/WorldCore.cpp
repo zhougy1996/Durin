@@ -137,6 +137,7 @@ namespace Durin
 		}
 		const auto* Package = Cast<DPackage>(GetOuter());
 		std::unordered_set<FGuid> InstanceIds;
+		InstanceIds.reserve(StreamingLevels.size());
 		for (const auto& Placement : StreamingLevels)
 		{
 			if (!IsValidPlacement(*this, Placement.Get()) || !InstanceIds.insert(Placement->GetInstanceId()).second)

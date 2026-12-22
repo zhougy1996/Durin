@@ -35,6 +35,7 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DInstancedStaticMeshComponent(const FObjectInitializer& ObjectInitializer);
+		ENGINE_API auto GetStreamingBounds() const -> FBox override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
 		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;

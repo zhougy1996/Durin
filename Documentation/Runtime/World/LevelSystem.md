@@ -335,19 +335,42 @@ YAML path in place until an explicit settings update or redirector Fix Up.
 
 ## World Partition configuration
 
-Choose **File > Enable World Partition** to create a partition for the root
-map and show its grid settings in Details. Existing
-actors remain persistent until assigned spatial actor descriptors. Clear actor
-selection to edit the grid or switch to **Activation budget**. Save the map
-to persist these changes.
+Choose **File > Enable World Partition** for the root map. Select the actor
+itself in Details and edit `bIsSpatiallyLoaded` under **World Partition**.
+Clear actor selection to edit the grid or switch to **Streaming budgets**.
+Save the map to persist these changes. Maps with no partition keep their
+normal persistent actors regardless of the flag.
+
+`AActor::bIsSpatiallyLoaded` defaults to true. Player starts, directional
+lights, sky lights and volumetric clouds default to false so they are
+available before any cell loads. Clear the flag on other actors that must
+remain available, including providers that initiate streaming. The editor
+stores the flag on each actor. Use `GetIsSpatiallyLoaded()` and
+`SetIsSpatiallyLoaded()` in native code. PIE and Cook read the current level
+membership and flags when generating cells. Later changes require regeneration.
 
 `DWorld::CreateWorldPartition` creates a `DWorldPartition` with a
 `DWorldPartitionRuntimeHashSet` and a `DRuntimePartitionLHGrid` main layer.
 Maps saved with `DRuntimePartitionGrid` retain fixed-size placement at level 0.
 The map owns this object graph. The grid holds `CellSize`, `GridOrigin` and
 `bIs2D`, and inherits `LoadingRange` from `DRuntimePartition`. Access the
-layer through `DWorldPartition::GetRuntimePartition()`. Activation limits
+layer through `DWorldPartition::GetRuntimePartition()`. Loading and activation limits
 remain per world partition. Maps without a partition need no conversion.
+
+### Preview selected actors
+
+In the editor viewport, enable **Overlays > World Partition Selection**
+on a partitioned map. Cyan outlines show selected actors' XYZ streaming
+bounds. A point marks an actor with no extent. Dashed orange outlines show
+the assigned grid cells after hard references are grouped. A 2D grid draws
+each footprint at the midpoint of the cell contents' height range. A 3D
+grid draws the full grid box. The viewport badge shows the cell name,
+a count for multiple cells, residency status or a generation error.
+
+The preview defaults to off. It refreshes on selection and completed editor
+transactions, including undo and redo. Reselect after changes made outside
+transactions. PIE's **World Partition Cells** overlay shows actual content
+bounds and streaming states separately.
 
 ## World Partition actor references
 
@@ -361,8 +384,16 @@ cycles share the same group. Transient fields, weak pointers and soft paths
 do not establish residency. A hard edge between a spatial actor and an
 always-loaded actor fails Cook or PIE startup with both object paths.
 
-Author local bounds with XYZ minima and maxima. Cook and PIE transform all
-eight corners and combine linked actors' world bounds. Each group stays
+`AActor::GetStreamingBounds()` combines the world-space bounds of eligible
+owned primitive components. Other scene components such as splines and local
+lights contribute when no primitive supplies bounds. With no valid component
+bounds the actor location becomes a point box. Mesh bounds include instance
+transforms and spline mesh deformation. Shape components use conservative
+bounds. Editor-only, transient and target-excluded objects do not contribute.
+A custom scene component or actor may override `GetStreamingBounds` to supply
+world-space bounds for its geometry.
+
+Cook and PIE combine the XYZ bounds of linked actors. Each group stays
 together in one cell and all actors in that cell share its lifetime.
 
 ## Hierarchical grid placement
@@ -388,7 +419,9 @@ Cook and PIE call `WorldPartition::GenerateStreaming` to select persistent
 actors in Level order and group spatial actors by hard references.
 `DRuntimePartitionGrid::GenerateStreaming` places each group in one cell and
 returns descriptors in level and coordinate order. Both paths use the same cell names
-and actor GUID order.
+and actor GUID order. PIE appends generated cells to the private play World
+in a batch and validates placement IDs together with the existing direct levels
+before publishing the World.
 Cook temporarily substitutes the
 persistent list and hides spatial subtrees during source package capture.
 It restores the original list and flags on success, failure or cancellation.
@@ -460,6 +493,14 @@ can finish, and the loader checks cancellation before applying its result.
 Returning demand creates a fresh handle. If the package completed between
 World ticks, withdrawal releases its residency and requests collection even
 when the World had not yet created a Level instance.
+
+`DWorldPartition::MaxLoadingStreamingCells` defaults to four simultaneous
+cell loads. Zero allows unlimited loading. Activation and preload requests
+share the limit. Direct placements use their own requests outside this budget.
+Each update reserves slots for ongoing loads before admitting new requests.
+Withdrawals cancel first, so replacements can use their slots immediately.
+A load that completes during the update frees its slot for the next update.
+Lowering the limit lets existing loads finish.
 
 `DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
 can start their hidden-to-visible transition per World tick. The default is

@@ -271,6 +271,7 @@ namespace Durin::LevelEditor
 		}
 		ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
 		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.ElementSelection.GetElements());
+		ViewportClient->UpdatePartitionPreview();
 	}
 
 	auto FSceneViewportPanel::GetTransformGizmo() -> DCombinedTransformGizmo*
@@ -494,7 +495,7 @@ namespace Durin::LevelEditor
 				{
 					DrawViewportOrientationOverlay(ViewportClient.get(), VpMin, VpMax);
 				}
-				DrawViewportCameraSpeedOverlay(ViewportClient.get(), VpMin, VpMax);
+				DrawViewportStatusOverlay(ViewportClient.get(), VpMin, VpMax);
 				bool bOpenDetails = false;
 				DrawViewportStatisticsOverlay(
 					VpMin, VpMax, SceneViewport.get(), bShowStatistics,

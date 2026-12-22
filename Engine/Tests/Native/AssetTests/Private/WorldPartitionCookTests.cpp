@@ -140,10 +140,14 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 	{
 		auto* Marker = Level->SpawnActor<APlayerStart>(Name);
 		ASSERT_TRUE(Marker->SetActorLocation({X, 0, 0}));
-		Partition->ActorDescs.push_back({.Actor = Marker,
-			.LocalMin = {-1.,-1.,-2.}, .LocalMax = {1.,1.,2.}});
+		ASSERT_FALSE(Marker->GetIsSpatiallyLoaded());
+		Marker->SetIsSpatiallyLoaded(true);
 	}
 	ASSERT_TRUE(Level->FindActorByName("Second")->SetActorLocation({3., 0., 90.}));
+	auto* Excluded = Level->SpawnActor<APlayerStart>("Excluded");
+	ASSERT_TRUE(Excluded && Excluded->SetActorLocation({900., 0., 0.}));
+	Excluded->SetIsSpatiallyLoaded(true);
+	Excluded->SetFlags(EObjectFlags::Transient);
 	Grid->GridOrigin.z = 10.;
 	Grid->bIs2D = false;
 	{
@@ -165,8 +169,8 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 	EXPECT_EQ(Failed.Error.Code, ECookPlanError::Canceled);
 	EXPECT_EQ(Level->GetActors(), Original);
 	EXPECT_TRUE(Map->GetStreamingLevels().empty());
-	for (const auto& Desc : Partition->ActorDescs)
-		EXPECT_FALSE(Desc.Actor->HasAnyObjectFlags(EObjectFlags::Transient));
+	for (const auto& Entry : Original)
+		EXPECT_EQ(Entry->HasAnyObjectFlags(EObjectFlags::Transient), Entry.Get() == Excluded);
 
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	auto Result = FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; });
@@ -214,7 +218,7 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	auto Spatial = [&](const char* Name, double X) {
 		auto* Actor = Level->SpawnActor<ALinkedMarker>(Name);
 		EXPECT_TRUE(Actor->SetActorLocation({X,0,0}));
-		Partition->ActorDescs.push_back({.Actor = Actor});
+		Actor->SetIsSpatiallyLoaded(true);
 		return Actor;
 	};
 	auto* A = Spatial("West", 5);
@@ -243,7 +247,6 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	ASSERT_NO_FATAL_FAILURE(Capture({"L0_X1_Y0_Z0", "L2_X0_Y0_Z0"}, false));
 	B->Peer = A;
 	ASSERT_TRUE(C->GetRootComponent()->AttachToComponent(B->GetRootComponent(), EAttachmentTransformRule::KeepWorld));
-	std::ranges::reverse(Partition->ActorDescs);
 	ASSERT_NO_FATAL_FAILURE(Capture({"L2_X0_Y0_Z0"}, true));
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	Testing::FScopedAssetRuntimeForTests Runtime;

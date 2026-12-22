@@ -50,10 +50,10 @@ namespace Durin
 	auto DObject::OnCookEvent(ECookEvent, FObjectCookContext&) const -> void {}
 	auto DObject::PreSave(FObjectPreSaveContext&) -> void {}
 	auto DObject::AppendToClassSchema(FObjectCookContext&) -> void {}
-	auto IsObjectIncludedForCook(const DObject* Object, const ITargetPlatform* Target) -> bool
+	auto IsObjectIncludedForCook(const DObject* Object, const ITargetPlatform* Target, const DObject* StopBefore) -> bool
 	{
 		if (!Object) return false;
-		for (auto* Current = Object; Current; Current = Current->GetOuter())
+		for (auto* Current = Object; Current && Current != StopBefore; Current = Current->GetOuter())
 			if (Current->IsTemplateObject() || Current->HasAnyObjectFlags(EObjectFlags::Transient)
 				|| Current->IsEditorOnly() || !Current->NeedsLoadForTargetPlatform(Target)) return false;
 		return true;

@@ -50,16 +50,16 @@ namespace Durin
 		auto* Partition = Source.GetWorldPartition();
 		DRuntimePartition::FGeneratedCells Cells;
 		std::optional<FPIEDuplicationGraph> Graph;
-		if (Partition && !Partition->ActorDescs.empty())
+		if (Partition && Source.GetPersistentLevel())
 		{
 			auto& Level = *Source.GetPersistentLevel();
 			// Write the filtered list directly into detached storage, without touching editor fields.
 			auto& Actors = Graph.emplace().Replacements[&Level];
-			if (!Actors.DefaultConstruct(DLevel::StaticClass()->FindPropertyByName("Actors"))
-				|| !Graph->Replacements[Partition].DefaultConstruct(DWorldPartition::StaticClass()->FindPropertyByName("ActorDescs")))
+			if (!Actors.DefaultConstruct(DLevel::StaticClass()->FindPropertyByName("Actors")))
 				throw std::runtime_error("Cannot prepare persistent PIE actors.");
 			Cells = WorldPartition::GenerateStreaming(*Partition, Level, nullptr, false, *static_cast<decltype(Level.Actors)*>(Actors.GetValue()));
-			for (const auto& Desc : Partition->ActorDescs) Graph->StreamedRoots.insert(Desc.Actor.Get());
+			for (const auto& [Coord, Cell] : Cells)
+				Graph->StreamedRoots.insert(Cell.Actors.begin(), Cell.Actors.end());
 		}
 
 		const auto Copy = StaticDuplicateObjectEx({.SourceObject = &Source, .DestOuter = &Destination,
@@ -68,16 +68,20 @@ namespace Durin
 		if (!Copy) throw std::runtime_error(ToString(Copy.error()));
 		if (Cells.empty()) return static_cast<DWorld*>(*Copy);
 		TStrongObjectPtr<DWorld> Play(static_cast<DWorld*>(*Copy));
+		// This private PIE graph is published only after one validation pass over all placements.
+		Play->StreamingLevels.reserve(Play->StreamingLevels.size() + Cells.size());
 		const auto* Package = Source.GetPackage();
 		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
 		for (const auto& [Coord, Cell] : Cells)
 		{
 			auto* Entry = NewObject<DWorldPartitionCell>(Play.Get(), FName(Cell.Name));
 			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Cell.Name, Coord.Level, Cell);
-			if (!Play->AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Cell.Name);
+			Play->StreamingLevels.emplace_back(Entry);
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
 			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Cell, EDuplicateMode::PIE);
 		}
+		if (auto Result = Play->ValidateLoadedObjectGraph({.bPrivateGraph = true}); !Result)
+			throw std::runtime_error(ToString(Result.error()));
 		return Play.Get();
 	}
 #endif
@@ -162,13 +166,12 @@ namespace Durin
 		} RestoreActors{Level, PersistentActors};
 		Level.Actors.swap(PersistentActors);
 		Level.InvalidateActorLabels();
-		for (const auto& Desc : Partition->ActorDescs)
-		{
-			auto* Actor = Desc.Actor.Get();
-			if (Actor->HasAnyObjectFlags(EObjectFlags::Transient)) continue;
-			RestoreActors.Hidden.push_back(Actor);
-			Actor->SetFlags(EObjectFlags::Transient);
-		}
+		for (const auto& [Coord, Cell] : Cells)
+			for (auto* Object : Cell.Actors)
+			{
+				RestoreActors.Hidden.push_back(static_cast<AActor*>(Object));
+				Object->SetFlags(EObjectFlags::Transient);
+			}
 		return Context.AddPackage(Source);
 	}
 }

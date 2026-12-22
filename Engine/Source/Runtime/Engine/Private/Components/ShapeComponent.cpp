@@ -16,6 +16,12 @@ namespace Durin
 		return true;
 	}
 
+	auto DBoxComponent::GetStreamingBounds() const -> FBox
+	{
+		const auto Extent = BoxHalfExtent;
+		return FBox(-Extent, Extent).TransformBy(GetWorldTransform().ToMatrix());
+	}
+
 	auto DBoxComponent::BuildCollisionShape(
 		FCollisionShape& OutShape, FTransform& OutWorldTransform) const -> bool
 	{
@@ -27,6 +33,12 @@ namespace Durin
 	DSphereComponent::DSphereComponent(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+	}
+
+	auto DSphereComponent::GetStreamingBounds() const -> FBox
+	{
+		const auto Extent = FVector3(SphereRadius);
+		return FBox(-Extent, Extent).TransformBy(GetWorldTransform().ToMatrix());
 	}
 
 	auto DSphereComponent::BuildCollisionShape(
@@ -59,6 +71,12 @@ namespace Durin
 		if (IsRegistered()) RecreatePhysicsState();
 		MarkPackageDirty();
 		return true;
+	}
+
+	auto DCapsuleComponent::GetStreamingBounds() const -> FBox
+	{
+		const auto Extent = FVector3(CapsuleRadius, CapsuleRadius, CapsuleHalfHeight);
+		return FBox(-Extent, Extent).TransformBy(FTransform::Combine(GetWorldTransform(), CapsuleLocalPose).ToMatrix());
 	}
 
 	auto DCapsuleComponent::BuildCollisionShape(

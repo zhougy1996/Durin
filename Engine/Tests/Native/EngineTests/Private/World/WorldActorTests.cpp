@@ -1,4 +1,5 @@
 #include "Components/SceneComponent.h"
+#include "Components/ShapeComponent.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionGrid.h"
 #include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "DObject/Archive.h"
@@ -125,6 +126,39 @@ namespace
 		World.AddPostProcessingSettings(Location, View);
 		return View.Settings.PostProcess.ExposureEV;
 	}
+}
+
+TEST(FWorldActorTests, StreamingBoundsFollowOwnedGeometryWithoutRegistration)
+{
+	using namespace Durin;
+	auto* Level = NewObject<DWorld>()->InitializePersistentLevel();
+	auto* Actor = Level->SpawnActor<AActor>("Geometry");
+	auto* Root = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+	ASSERT_TRUE(Root && Actor->SetRootComponent(Root));
+	ASSERT_TRUE(Actor->SetActorLocation({10., 20., 30.}));
+	EXPECT_EQ(Actor->GetStreamingBounds().Min, FVector3(10., 20., 30.));
+	auto* Box = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Box"));
+	ASSERT_TRUE(Box && Box->SetBoxHalfExtent({1., 2., 3.}));
+	ASSERT_TRUE(Box->AttachToComponent(Root));
+	FTransform Offset;
+	Offset.Translation = {6., 0., 0.};
+	Offset.Rotation = glm::angleAxis(glm::radians(90.), FVector3(0., 0., 1.));
+	Offset.Scale3D = {-3., 2., 1.};
+	Box->SetRelativeTransform(Offset);
+	const auto Bounds = Actor->GetStreamingBounds();
+	EXPECT_NEAR(Bounds.Min.x, 12., 1.e-9);
+	EXPECT_NEAR(Bounds.Max.x, 20., 1.e-9);
+	EXPECT_NEAR(Bounds.Min.y, 17., 1.e-9);
+	EXPECT_NEAR(Bounds.Max.y, 23., 1.e-9);
+	EXPECT_EQ(Bounds.Min.z, 27.);
+	EXPECT_EQ(Bounds.Max.z, 33.);
+	auto* Other = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Other"));
+	ASSERT_TRUE(Other && Other->AttachToComponent(Root, EAttachmentTransformRule::SnapToTarget));
+	EXPECT_EQ(Actor->GetStreamingBounds().Min.x, 9.5);
+	Other->SetFlags(EObjectFlags::Transient);
+	EXPECT_NEAR(Actor->GetStreamingBounds().Min.x, 12., 1.e-9);
+	ASSERT_TRUE(Actor->SetActorLocation({40., 20., 30.}));
+	EXPECT_NEAR(Actor->GetStreamingBounds().Min.x, 42., 1.e-9);
 }
 
 TEST(FWorldActorTests, PostProcessVolumeUsesWorldDistanceBeforePlay)
@@ -1072,7 +1106,8 @@ TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 
 	const FGuid SpatialId = Spatial->GetActorGuid();
 	auto* Partition = World->CreateWorldPartition();
-	Partition->ActorDescs.push_back({.Actor = Spatial});
+	EXPECT_TRUE(Spatial->GetIsSpatiallyLoaded());
+	Unpartitioned->SetIsSpatiallyLoaded(false);
 	auto* Grid = Cast<DRuntimePartitionGrid>(Partition->GetRuntimePartition());
 	ASSERT_TRUE(Grid);
 	Grid->CellSize = 23.;
@@ -1101,10 +1136,10 @@ TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 
 	const auto Copy = DuplicateObject(World, GetTransientPackage(), "ActorGuidMapCopy");
 	ASSERT_TRUE(Copy.has_value());
-	const auto& CopiedDesc = (*Copy)->GetWorldPartition()->ActorDescs.front();
-	ASSERT_TRUE(CopiedDesc.Actor);
-	EXPECT_TRUE(CopiedDesc.Actor->GetActorGuid().IsValid());
-	EXPECT_NE(CopiedDesc.Actor->GetActorGuid(), SpatialId);
+	const auto* Copied = (*Copy)->GetPersistentLevel()->FindActorByName("Spatial");
+	ASSERT_TRUE(Copied && Copied->GetIsSpatiallyLoaded());
+	EXPECT_TRUE(Copied->GetActorGuid().IsValid());
+	EXPECT_NE(Copied->GetActorGuid(), SpatialId);
 	MarkObjectHierarchyAsGarbage(*Copy);
 
 	ASSERT_TRUE(SavePackage(World->GetPackage()));
@@ -1121,12 +1156,13 @@ TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 	EXPECT_EQ(Grid->GridOrigin, FVector3(12., -3., 25.));
 	EXPECT_FALSE(Grid->bIs2D);
 	EXPECT_EQ(Grid->LoadingRange, 51.);
-	const auto& Desc = Partition->ActorDescs.front();
-	ASSERT_TRUE(Desc.Actor);
-	EXPECT_EQ(Desc.Actor->GetActorGuid(), SpatialId);
+	Spatial = World->GetPersistentLevel()->FindActorByName("Spatial");
+	ASSERT_TRUE(Spatial && Spatial->GetIsSpatiallyLoaded());
+	EXPECT_EQ(Spatial->GetActorGuid(), SpatialId);
 	const auto* Renamed = World->GetPersistentLevel()->FindActorByName("Renamed");
 	ASSERT_NE(Renamed, nullptr);
 	EXPECT_EQ(Renamed->GetActorGuid(), UnpartitionedId);
+	EXPECT_FALSE(Renamed->GetIsSpatiallyLoaded());
 	EXPECT_TRUE(UnloadPackage(Path));
 }
 

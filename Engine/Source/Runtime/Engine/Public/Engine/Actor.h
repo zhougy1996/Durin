@@ -12,6 +12,7 @@
 #include "Engine/TickFunction.h"
 #include "Engine/ActorConstruction.h"
 #include "Misc/Guid.h"
+#include "Math/Box.h"
 
 #include "Actor.gen.h"
 
@@ -96,6 +97,9 @@ namespace Durin
 		ENGINE_API auto AttachToActor(AActor* ParentActor, EAttachmentTransformRule Rule = EAttachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto DetachFromActor(EDetachmentTransformRule Rule = EDetachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto GetAttachParentActor() const -> AActor*;
+		auto GetIsSpatiallyLoaded() const -> bool { return bIsSpatiallyLoaded; }
+		ENGINE_API auto SetIsSpatiallyLoaded(bool bSpatial) -> void;
+		ENGINE_API virtual auto GetStreamingBounds(const ITargetPlatform* Target = nullptr) const -> FBox;
 		auto GetActorGuid() const -> FGuid { return ActorGuid; }
 		auto GetFolderId() const -> FGuid { return FolderId; }
 		ENGINE_API auto DispatchBeginPlay() -> void;
@@ -231,6 +235,9 @@ namespace Durin
 	protected:
 		DPROPERTY()
 		std::string ActorLabel;
+
+		DPROPERTY(EditorOnly, Edit, Category = "World Partition")
+		bool bIsSpatiallyLoaded = true;
 
 		DPROPERTY(EditorOnly)
 		FGuid ActorGuid;

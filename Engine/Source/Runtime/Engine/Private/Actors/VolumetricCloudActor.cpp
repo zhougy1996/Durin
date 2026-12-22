@@ -8,6 +8,7 @@ namespace Durin
 		const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+		bIsSpatiallyLoaded = false;
 		VolumetricCloudComponent =
 			CreateDefaultComponent<DVolumetricCloudComponent>("VolumetricCloudComponent");
 		SetRootComponent(VolumetricCloudComponent);

@@ -7,6 +7,7 @@ namespace Durin
 	ADirectionalLightActor::ADirectionalLightActor(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+		bIsSpatiallyLoaded = false;
 		LightComponent = CreateDefaultComponent<DDirectionalLightComponent>("DirectionalLightComponent");
 		SetRootComponent(LightComponent);
 	}

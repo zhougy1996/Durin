@@ -24,6 +24,7 @@ namespace Durin
 		ENGINE_API explicit DBoxComponent(const FObjectInitializer& ObjectInitializer);
 		auto GetBoxHalfExtent() const -> const FVector3& { return BoxHalfExtent; }
 		ENGINE_API auto SetBoxHalfExtent(const FVector3& HalfExtent) -> bool;
+		ENGINE_API auto GetStreamingBounds() const -> FBox override;
 		ENGINE_API auto BuildCollisionShape(FCollisionShape& OutShape, FTransform& OutWorldTransform) const -> bool override;
 
 	private:
@@ -38,6 +39,7 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DSphereComponent(const FObjectInitializer& ObjectInitializer);
+		ENGINE_API auto GetStreamingBounds() const -> FBox override;
 		ENGINE_API auto BuildCollisionShape(FCollisionShape& OutShape, FTransform& OutWorldTransform) const -> bool override;
 
 	private:
@@ -56,6 +58,7 @@ namespace Durin
 		auto GetCapsuleHalfHeight() const -> double { return CapsuleHalfHeight; }
 		ENGINE_API auto SetCapsuleSize(double Radius, double HalfHeight) -> bool;
 		ENGINE_API auto SetCapsuleLocalPose(const FTransform& Pose) -> bool;
+		ENGINE_API auto GetStreamingBounds() const -> FBox override;
 		ENGINE_API auto BuildCollisionShape(FCollisionShape& OutShape, FTransform& OutWorldTransform) const -> bool override;
 
 	private:

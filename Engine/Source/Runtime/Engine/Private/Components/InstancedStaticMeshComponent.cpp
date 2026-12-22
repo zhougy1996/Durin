@@ -63,6 +63,16 @@ namespace Durin
 	{
 	}
 
+	auto DInstancedStaticMeshComponent::GetStreamingBounds() const -> FBox
+	{
+		const auto Local = GetLocalStreamingBounds();
+		const auto World = GetWorldTransform().ToMatrix();
+		FBox Bounds;
+		for (const auto& Row : PerInstanceData)
+			Bounds.AddBox(Local.TransformBy(World * FMatrix(Row.BasisX, Row.BasisY, Row.BasisZ, Row.Origin)));
+		return Bounds;
+	}
+
 	auto DInstancedStaticMeshComponent::ExportRenderInstances() const -> std::vector<FStaticMeshRenderInstance>
 	{
 		std::vector<FStaticMeshRenderInstance> Instances;

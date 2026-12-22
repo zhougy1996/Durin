@@ -36,6 +36,15 @@ durin_add_native_test(WorldPartitionQualificationTests
 	LIBRARIES Core CoreDObject Engine
 )
 
+durin_add_native_test(WorldPartitionLifecycleQualificationTests
+	KIND qualification
+	EDITOR_ONLY
+	DOMAINS world
+	MODULES engine
+	SOURCES Private/World/WorldPartitionLifecycleQualificationTests.cpp
+	LIBRARIES Core CoreDObject Engine
+)
+
 durin_add_native_test(WorldTests
 	MODULE_FIXTURES WorldSubsystemFixtureProvider ${_water_fixture}
 	EDITOR_ONLY

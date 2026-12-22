@@ -14,20 +14,6 @@ namespace Durin
 	class DWorldPartitionStreamingPolicy;
 	struct FSceneViewInitOptions;
 
-	// The combined world bounds of linked actors determine their shared home cell.
-	DSTRUCT()
-	struct FWorldPartitionActorDesc
-	{
-		GENERATED_BODY()
-
-		DPROPERTY()
-		TObjectPtr<AActor> Actor;
-		DPROPERTY(Edit)
-		FVector3 LocalMin{0.};
-		DPROPERTY(Edit)
-		FVector3 LocalMax{0.};
-	};
-
 	DCLASS()
 	class DWorldPartition : public DObject
 	{
@@ -37,6 +23,10 @@ namespace Durin
 		auto GetRuntimeHash() const -> DWorldPartitionRuntimeHash* { return RuntimeHash.Get(); }
 		ENGINE_API auto GetRuntimePartition() const -> DRuntimePartition*;
 
+		// Maximum simultaneous cell loads, shared by preload and activation. Zero is unlimited.
+		DPROPERTY(Edit)
+		uint32 MaxLoadingStreamingCells = 4;
+
 		// Maximum hidden-to-visible cell transitions started per World tick. Zero pauses activation.
 		DPROPERTY(Edit)
 		uint32 MaxCellActivationsPerFrame = 1;
@@ -44,8 +34,6 @@ namespace Durin
 		bool bShowPlayCellBounds = false;
 		static auto DrawPlayCellBounds(const DWorld& World, FSceneViewInitOptions& View) -> void;
 #endif
-		DPROPERTY(EditorOnly)
-		std::vector<FWorldPartitionActorDesc> ActorDescs;
 	private:
 		friend class DWorld;
 		friend class DWorldPartitionStreamingPolicy;

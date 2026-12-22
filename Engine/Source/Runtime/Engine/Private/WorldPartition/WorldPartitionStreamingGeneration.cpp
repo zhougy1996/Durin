@@ -11,29 +11,6 @@ namespace Durin::WorldPartition
 {
 	namespace
 	{
-		void Include(FBox& Bounds, const FBox& Other)
-		{
-			Bounds.AddPoint(Other.Min);
-			Bounds.AddPoint(Other.Max);
-		}
-
-		auto WorldBounds(const FWorldPartitionActorDesc& Desc) -> FBox
-		{
-			const FBox Local(Desc.LocalMin, Desc.LocalMax);
-			if (!Local.bIsValid || !Math::IsFinite(Local.Min) || !Math::IsFinite(Local.Max))
-				throw std::runtime_error("Invalid World Partition actor bounds.");
-			const auto Matrix = Desc.Actor->GetActorTransform().ToMatrix();
-			FBox B;
-			for (double X : {Local.Min.x, Local.Max.x})
-				for (double Y : {Local.Min.y, Local.Max.y})
-					for (double Z : {Local.Min.z, Local.Max.z})
-					{
-						const FVector3 Point(Matrix * FVector4(X, Y, Z, 1.));
-						if (!Math::IsFinite(Point)) throw std::runtime_error("Invalid World Partition world bounds.");
-						B.AddPoint(Point);
-					}
-			return B;
-		}
 		// Use persistent serialization semantics: weak and soft values never establish
 		// residency, and a reference to an owned component is an edge to its actor.
 		class FActorReferences final : public FObjectArchive
@@ -79,6 +56,7 @@ namespace Durin::WorldPartition
 
 		struct FGroup
 		{
+			AActor* Actor;
 			size_t Parent;
 			size_t Count = 1;
 		};
@@ -87,22 +65,31 @@ namespace Durin::WorldPartition
 	auto GenerateStreaming(const DWorldPartition& Partition, const DLevel& Level, const ITargetPlatform* CookTarget,
 		bool RetainEditorOnly, std::vector<TObjectPtr<AActor>>& PersistentActors) -> DRuntimePartition::FGeneratedCells
 	{
-		std::set<FGuid> Ids;
+		std::unordered_set<FGuid> Ids;
 		std::unordered_map<AActor*, size_t> Actors;
 		std::vector<FGroup> Groups;
 		std::vector<DRuntimePartition::FActorSet> ActorSets;
-		if (Partition.ActorDescs.size() > 65536) throw std::runtime_error("World Partition actor limit exceeded.");
-		ActorSets.reserve(Partition.ActorDescs.size());
-		for (const auto& Desc : Partition.ActorDescs)
+		// Unsaved PIE levels can live in a transient package. Filter the level contents only.
+		for (const auto& Entry : Level.GetActors())
 		{
-			auto* Actor = Desc.Actor.Get();
-			const FGuid ActorId = Actor ? Actor->GetActorGuid() : FGuid{};
-			if (!Actor || !Level.ContainsActor(Actor) || !Actors.emplace(Actor, Groups.size()).second
-				|| !ActorId.IsValid() || !Ids.insert(ActorId).second)
-				throw std::runtime_error("Invalid or duplicate World Partition actor descriptor.");
-			Groups.push_back({Groups.size()});
-			ActorSets.push_back({WorldBounds(Desc)});
+			auto* Actor = Entry.Get();
+			if (!IsObjectIncludedForCook(Actor, CookTarget, &Level)) continue;
+			if (!Actor->GetIsSpatiallyLoaded())
+			{
+				PersistentActors.push_back(Entry);
+				continue;
+			}
+			const FGuid ActorId = Actor->GetActorGuid();
+			if (!ActorId.IsValid() || !Ids.insert(ActorId).second)
+				throw std::runtime_error("Invalid or duplicate World Partition actor GUID: " + Actor->GetObjectPath());
+			const auto Bounds = Actor->GetStreamingBounds(CookTarget);
+			if (!Bounds.bIsValid || !Math::IsFinite(Bounds.Min) || !Math::IsFinite(Bounds.Max))
+				throw std::runtime_error("Invalid World Partition actor bounds: " + Actor->GetObjectPath());
+			Actors.emplace(Actor, Groups.size());
+			Groups.push_back({Actor, Groups.size()});
+			ActorSets.push_back({Bounds});
 		}
+		if (Groups.empty()) return {};
 		auto Root = [&](size_t I) {
 			while (Groups[I].Parent != I) { Groups[I].Parent = Groups[Groups[I].Parent].Parent; I = Groups[I].Parent; }
 			return I;
@@ -114,12 +101,8 @@ namespace Durin::WorldPartition
 		auto Enqueue = [&](DObject* Object, AActor* Owner) {
 			if (Visited.insert(Object).second) Pending.emplace_back(Object, Owner);
 		};
-		PersistentActors.reserve(Level.GetActors().size() - Actors.size());
-		for (const auto& Source : Level.GetActors())
-		{
-			if (!Actors.contains(Source.Get())) PersistentActors.push_back(Source);
-			if (IsObjectIncludedForCook(Source.Get(), CookTarget)) Enqueue(Source.Get(), Source.Get());
-		}
+		for (const auto& Group : Groups) Enqueue(Group.Actor, Group.Actor);
+		for (const auto& Actor : PersistentActors) Enqueue(Actor.Get(), Actor.Get());
 		while (!Pending.empty())
 		{
 			const auto [Object, Source] = Pending.back();
@@ -133,7 +116,7 @@ namespace Durin::WorldPartition
 			const auto From = Actors.find(Source);
 			for (auto* Ref : References.Targets)
 			{
-				if (!IsObjectIncludedForCook(Ref, CookTarget)) continue;
+				if (!IsObjectIncludedForCook(Ref, CookTarget, &Level)) continue;
 				auto* Outer = Ref;
 				while (Outer && !Cast<AActor>(Outer)) Outer = Outer->GetOuter();
 				auto* Target = Cast<AActor>(Outer);
@@ -150,7 +133,7 @@ namespace Durin::WorldPartition
 				if (Groups[A].Count < Groups[B].Count) std::swap(A, B);
 				Groups[B].Parent = A;
 				Groups[A].Count += Groups[B].Count;
-				Include(ActorSets[A].Bounds, ActorSets[B].Bounds);
+				ActorSets[A].Bounds.AddBox(ActorSets[B].Bounds);
 			}
 		}
 		for (size_t I = 0; I < Groups.size(); ++I)
@@ -158,7 +141,7 @@ namespace Durin::WorldPartition
 			const auto Index = Root(I);
 			auto& Set = ActorSets[Index];
 			if (Set.Actors.empty()) Set.Actors.reserve(Groups[Index].Count);
-			Set.Actors.push_back(Partition.ActorDescs[I].Actor.Get());
+			Set.Actors.push_back(Groups[I].Actor);
 		}
 		return Partition.GetRuntimePartition()->GenerateStreaming(ActorSets);
 	}

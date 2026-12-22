@@ -24,6 +24,7 @@ namespace Durin
 		ENGINE_API explicit DStaticMeshComponent(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API virtual auto SetStaticMesh(DStaticMesh* InStaticMesh) -> void;
 		ENGINE_API auto GetStaticMesh() const -> DStaticMesh*;
+		ENGINE_API auto GetStreamingBounds() const -> FBox override;
 		ENGINE_API virtual auto GetLocalBounds() const -> FBox;
 		ENGINE_API virtual auto GetBodySetup() const -> DBodySetup*;
 		ENGINE_API auto PopulateCollisionGeometry(FPhysicsBodyDesc& Desc) const -> bool override;
@@ -37,6 +38,7 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	protected:
+		auto GetLocalStreamingBounds() const -> FBox;
 		ENGINE_API virtual auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
 			std::vector<FMaterialRenderProxy*> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>;
 

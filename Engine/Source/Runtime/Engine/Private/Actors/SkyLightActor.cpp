@@ -5,6 +5,7 @@ namespace Durin
 {
 	ASkyLightActor::ASkyLightActor(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 	{
+		bIsSpatiallyLoaded = false;
 		SkyLightComponent = CreateDefaultComponent<DSkyLightComponent>("SkyLightComponent");
 		SetRootComponent(SkyLightComponent);
 	}
