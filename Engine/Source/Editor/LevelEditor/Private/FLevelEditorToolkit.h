@@ -72,6 +72,7 @@ namespace Durin::LevelEditor
 		auto RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult;
 		LEVELEDITOR_API auto RequestCloseLevel() -> EAssetCommandResult;
 		LEVELEDITOR_API auto SetRootGameMode(DClass* GameMode) -> bool;
+		LEVELEDITOR_API auto EnableWorldPartition() -> bool;
 		LEVELEDITOR_API auto RequestSaveAs() -> EAssetCommandResult;
 		// Reports whether the decision advanced, cancelled, or successfully completed the request.
 		LEVELEDITOR_API auto ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool;

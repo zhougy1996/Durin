@@ -3,199 +3,21 @@
 #include "Asset/PackageSerialization.h"
 #include "DObject/ObjectGroupDuplication.h"
 #include "DObject/Class.h"
-#include "DObject/CookLifecycle.h"
 #if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"
 #endif
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Engine/World.h"
-#include "Math/Box.h"
+#include "WorldPartition/WorldPartitionStreamingGeneration.h"
 #include "Serialization/BinaryFormat.h"
 
 namespace Durin
 {
 	namespace
 	{
-		using FCoordinate = std::array<int32, 3>;
-
-		void Include(FBox& Bounds, const FBox& Other)
-		{
-			Bounds.AddPoint(Other.Min);
-			Bounds.AddPoint(Other.Max);
-		}
-
-		struct FCellDesc
-		{
-			std::string Name;
-			FBox Bounds;
-			std::vector<DObject*> Actors;
-		};
-		using FCellIndex = std::map<FCoordinate, FCellDesc>;
-
-		auto CellAxis(double Value, double Origin, double Size) -> int32
-		{
-			const double GridPosition = (Value - Origin) / Size;
-			const double Index = std::floor(GridPosition);
-			if (!std::isfinite(Index) || Index < std::numeric_limits<int32>::min() || Index > std::numeric_limits<int32>::max())
-				throw std::runtime_error("World Partition coordinate is out of range.");
-			return static_cast<int32>(Index);
-		}
-		auto WorldBounds(const FWorldPartitionActorDesc& Desc) -> FBox
-		{
-			const FBox Local(Desc.LocalMin, Desc.LocalMax);
-			if (!Local.bIsValid || !Math::IsFinite(Local.Min) || !Math::IsFinite(Local.Max))
-				throw std::runtime_error("Invalid World Partition actor bounds.");
-			const auto Matrix = Desc.Actor->GetActorTransform().ToMatrix();
-			FBox B;
-			for (double X : {Local.Min.x, Local.Max.x})
-				for (double Y : {Local.Min.y, Local.Max.y})
-					for (double Z : {Local.Min.z, Local.Max.z})
-					{
-						const FVector3 Point(Matrix * FVector4(X, Y, Z, 1.));
-						if (!Math::IsFinite(Point)) throw std::runtime_error("Invalid World Partition world bounds.");
-						B.AddPoint(Point);
-					}
-			return B;
-		}
-		// Use persistent serialization semantics: weak and soft values never establish
-		// residency, and a reference to an owned component is an edge to its actor.
-		class FActorReferences final : public FObjectArchive
-		{
-		public:
-			explicit FActorReferences(bool RetainEditorOnly) : FObjectArchive({.Purpose = EArchivePurpose::AuthoredPackage,
-				.Capabilities = EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
-					| EArchiveCapability::ObjectReferences | EArchiveCapability::SoftObjectReferences | EArchiveCapability::Position,
-				.bPersistent = true, .bFilterEditorOnly = !RetainEditorOnly}) {}
-			std::vector<DObject*> Targets;
-			auto SerializeRawBytes(FMutableByteView Bytes) -> void override { Position += Bytes.size(); }
-			auto Tell() const -> uint64 override { return Position; }
-			auto SerializeWeakObjectReference(FWeakObjectPtr&) -> void override {}
-			auto SerializeSoftObjectValue(FSoftObjectPath&) -> void override {}
-			auto SerializeObjectReference(DObject*& Object) -> void override
-			{
-				if (Object) Targets.push_back(Object);
-			}
-		private:
-			// Only skip known leaves. Containers, custom codecs and future property kinds
-			// still pass through the persistent serializer and its editor-only checks.
-			auto OnResolvePropertySaveValue(FProperty& Property, const void*, uint32,
-				FArchivePropertySaveValue&) -> EArchivePropertySaveDisposition override
-			{
-				using enum DurinCodeGen::EPropertyGenFlags;
-				switch (Property.GetKind())
-				{
-				case Bool:
-				case Int8: case Int16: case Int32: case Int64:
-				case UInt8: case UInt16: case UInt32: case UInt64:
-				case Float: case Double:
-				case String: case Enum: case Name: case Guid:
-				case SoftObject: case WeakObject:
-				case Byte: case Blob:
-					return EArchivePropertySaveDisposition::Omit;
-				default:
-					return EArchivePropertySaveDisposition::LiveValue;
-				}
-			}
-
-			uint64 Position = 0;
-		};
-
-		struct FGroup
-		{
-			size_t Parent;
-			size_t Count = 1;
-			FBox Bounds;
-		};
-		auto BuildIndex(const DWorldPartition& Partition, DLevel& Level, const ITargetPlatform* CookTarget,
-			bool RetainEditorOnly, std::vector<TObjectPtr<AActor>>& PersistentActors) -> FCellIndex
-		{
-			FCellIndex Cells;
-			std::set<FGuid> Ids;
-			std::unordered_map<AActor*, size_t> Actors;
-			std::vector<FGroup> Groups;
-			const double Size = Partition.CellSize;
-			if (!std::isfinite(Size) || Size <= 0.) throw std::runtime_error("Invalid World Partition cell size.");
-			if (Partition.ActorDescs.size() > 65536) throw std::runtime_error("World Partition actor limit exceeded.");
-			for (const auto& Desc : Partition.ActorDescs)
-			{
-				auto* Actor = Desc.Actor.Get();
-				const FGuid ActorId = Actor ? Actor->GetActorGuid() : FGuid{};
-				if (!Actor || !Level.ContainsActor(Actor) || !Actors.emplace(Actor, Groups.size()).second
-					|| !ActorId.IsValid() || !Ids.insert(ActorId).second)
-					throw std::runtime_error("Invalid or duplicate World Partition actor descriptor.");
-				Groups.push_back({Groups.size(), 1, WorldBounds(Desc)});
-			}
-			auto Root = [&](size_t I) {
-				while (Groups[I].Parent != I) { Groups[I].Parent = Groups[Groups[I].Parent].Parent; I = Groups[I].Parent; }
-				return I;
-			};
-			// Follow serialized references from actor roots. An otherwise unreachable
-			// inner can be pruned from a cooked package and must not create a group.
-			std::vector<std::pair<DObject*, AActor*>> Pending;
-			std::unordered_set<DObject*> Visited;
-			auto Enqueue = [&](DObject* Object, AActor* Owner) {
-				if (Visited.insert(Object).second) Pending.emplace_back(Object, Owner);
-			};
-			PersistentActors.reserve(Level.GetActors().size() - Actors.size());
-			for (const auto& Source : Level.GetActors())
-			{
-				if (!Actors.contains(Source.Get())) PersistentActors.push_back(Source);
-				if (IsObjectIncludedForCook(Source.Get(), CookTarget)) Enqueue(Source.Get(), Source.Get());
-			}
-			while (!Pending.empty())
-			{
-				const auto [Object, Source] = Pending.back();
-				Pending.pop_back();
-				FActorReferences References(RetainEditorOnly);
-				{
-					auto Scope = References.EnterObject(*Object);
-					Object->Serialize(References);
-				}
-				if (References.IsError()) throw std::runtime_error("Cannot inspect hard references on " + Object->GetObjectPath());
-				const auto From = Actors.find(Source);
-				for (auto* Ref : References.Targets)
-				{
-					if (!IsObjectIncludedForCook(Ref, CookTarget)) continue;
-					auto* Outer = Ref;
-					while (Outer && !Cast<AActor>(Outer)) Outer = Outer->GetOuter();
-					auto* Target = Cast<AActor>(Outer);
-					if (!Target) continue;
-					if (Target->GetOuter() == &Level)
-						for (auto* Inner = Ref; Inner != Target; Inner = Inner->GetOuter()) Enqueue(Inner, Target);
-					const auto To = Actors.find(Target);
-					if ((From == Actors.end()) != (To == Actors.end()))
-						throw std::runtime_error("Incompatible spatial loading for hard reference: " + Source->GetObjectPath()
-							+ " -> " + Target->GetObjectPath());
-					if (From == Actors.end()) continue;
-					auto A = Root(From->second), B = Root(To->second);
-					if (A == B) continue;
-					if (Groups[A].Count < Groups[B].Count) std::swap(A, B);
-					Groups[B].Parent = A;
-					Groups[A].Count += Groups[B].Count;
-					Include(Groups[A].Bounds, Groups[B].Bounds);
-				}
-			}
-			for (size_t I = 0; I < Groups.size(); ++I)
-			{
-				const auto& Bounds = Groups[Root(I)].Bounds;
-				const auto Center = .5 * Bounds.Min + .5 * Bounds.Max;
-				auto& Cell = Cells[{CellAxis(Center.x, Partition.GridOrigin.x, Size),
-					CellAxis(Center.y, Partition.GridOrigin.y, Size),
-					Partition.bIs2D ? 0 : CellAxis(Center.z, Partition.GridOrigin.z, Size)}];
-				Include(Cell.Bounds, Bounds);
-				Cell.Actors.push_back(Partition.ActorDescs[I].Actor.Get());
-			}
-			for (auto& [Coord, Cell] : Cells)
-			{
-				Cell.Name = Partition.bIs2D ? std::format("Cell_{}_{}", Coord[0], Coord[1])
-					: std::format("Cell_{}_{}_{}", Coord[0], Coord[1], Coord[2]);
-				std::ranges::sort(Cell.Actors, {}, [](DObject* Actor) { return static_cast<AActor*>(Actor)->GetActorGuid(); });
-			}
-			return Cells;
-		}
-
-		FGuid DescribeCell(DWorldPartitionCell& Entry, const std::string& Name, const FCellDesc& Cell)
+		FGuid DescribeCell(DWorldPartitionCell& Entry, const std::string& Name, int32 Level,
+			const DRuntimePartition::FCellDesc& Cell)
 		{
 			FSoftObjectPath Asset;
 			if (!FSoftObjectPath::TryCreate(Name + "." + Entry.GetFName().ToString(), Asset)
@@ -204,13 +26,14 @@ namespace Durin
 			const auto Identity = FXxHash128::HashBuffer(Name);
 			const FGuid Id(uint32(Identity.HashHigh >> 32), uint32(Identity.HashHigh),
 				uint32(Identity.HashLow >> 32), uint32(Identity.HashLow));
+			Entry.HierarchicalLevel = Level;
 			Entry.BoundsMin = Cell.Bounds.Min;
 			Entry.BoundsMax = Cell.Bounds.Max;
 			for (auto* Actor : Cell.Actors) Entry.ActorIds.push_back(static_cast<AActor*>(Actor)->GetActorGuid());
 			return Id;
 		}
 
-		void PopulateCell(DLevel& Destination, const FCellDesc& Cell, EDuplicateMode Mode)
+		void PopulateCell(DLevel& Destination, const DRuntimePartition::FCellDesc& Cell, EDuplicateMode Mode)
 		{
 			std::unordered_map<DObject*, DObject*> Copies;
 			if (auto Copy = DuplicateObjectGroup(Cell.Actors, Destination, Copies, Mode); !Copy)
@@ -225,7 +48,7 @@ namespace Durin
 		std::unordered_map<DObject*, DObject*>& Copies) -> DWorld*
 	{
 		auto* Partition = Source.GetWorldPartition();
-		FCellIndex Cells;
+		DRuntimePartition::FGeneratedCells Cells;
 		std::optional<FPIEDuplicationGraph> Graph;
 		if (Partition && !Partition->ActorDescs.empty())
 		{
@@ -235,7 +58,7 @@ namespace Durin
 			if (!Actors.DefaultConstruct(DLevel::StaticClass()->FindPropertyByName("Actors"))
 				|| !Graph->Replacements[Partition].DefaultConstruct(DWorldPartition::StaticClass()->FindPropertyByName("ActorDescs")))
 				throw std::runtime_error("Cannot prepare persistent PIE actors.");
-			Cells = BuildIndex(*Partition, Level, nullptr, false, *static_cast<decltype(Level.Actors)*>(Actors.GetValue()));
+			Cells = WorldPartition::GenerateStreaming(*Partition, Level, nullptr, false, *static_cast<decltype(Level.Actors)*>(Actors.GetValue()));
 			for (const auto& Desc : Partition->ActorDescs) Graph->StreamedRoots.insert(Desc.Actor.Get());
 		}
 
@@ -247,10 +70,10 @@ namespace Durin
 		TStrongObjectPtr<DWorld> Play(static_cast<DWorld*>(*Copy));
 		const auto* Package = Source.GetPackage();
 		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
-		for (const auto& Cell : Cells | std::views::values)
+		for (const auto& [Coord, Cell] : Cells)
 		{
 			auto* Entry = NewObject<DWorldPartitionCell>(Play.Get(), FName(Cell.Name));
-			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Cell.Name, Cell);
+			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Cell.Name, Coord.Level, Cell);
 			if (!Play->AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Cell.Name);
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
 			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Cell, EDuplicateMode::PIE);
@@ -270,7 +93,7 @@ namespace Durin
 		CookTarget = ResolveTargetPlatform(Context.GetTargetPlatform());
 #endif
 		decltype(Level.Actors) PersistentActors;
-		const auto Cells = BuildIndex(*Partition, Level, CookTarget, Context.IsRetainingEditorOnlyData(), PersistentActors);
+		const auto Cells = WorldPartition::GenerateStreaming(*Partition, Level, CookTarget, Context.IsRetainingEditorOnlyData(), PersistentActors);
 		auto* Source = World.GetPackage();
 		struct FRestoreStreamingLevels
 		{
@@ -285,14 +108,14 @@ namespace Durin
 				}
 			}
 		} RestoreStreamingLevels{World, World.StreamingLevels.size()};
-		for (const auto& Cell : Cells | std::views::values)
+		for (const auto& [Coord, Cell] : Cells)
 		{
 			const auto Name = Source->GetPackagePath() + "_Cells/" + Cell.Name;
 			FPackagePath Path;
 			if (!FPackagePath::TryCreate(Name, Path))
 				throw std::runtime_error("Invalid generated cell path: " + Name);
 			auto* Entry = NewObject<DWorldPartitionCell>(&World, FName(Cell.Name));
-			Entry->InstanceId = DescribeCell(*Entry, Name, Cell);
+			Entry->InstanceId = DescribeCell(*Entry, Name, Coord.Level, Cell);
 			World.StreamingLevels.emplace_back(Entry);
 			Context.GeneratedExports.emplace(Path, std::pair{Entry->GetWorldAsset().ToSoftObjectPath(), DWorld::StaticClass()});
 			if (FindPackage(Name)) throw std::runtime_error("Generated cell package collision: " + Name);

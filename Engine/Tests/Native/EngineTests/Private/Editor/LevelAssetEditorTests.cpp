@@ -35,6 +35,9 @@
 #include "DObject/Class.h"
 #include "Engine/World.h"
 #include "WorldPartition/WorldPartition.h"
+#include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
+#include "PropertyEditor/PropertyView.h"
+#include "DObject/Property.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "DObject/DObjectArray.h"
 #include "Engine/WorldSubsystem.h"
@@ -546,9 +549,45 @@ namespace
 		EXPECT_EQ(Host->GetMainScene(), ActiveScene);
 	}
 
+	TEST_F(FLevelMapLifecycleTests, WorldPartitionGridEditsRoundTripThroughTheRootMap)
+	{
+		auto& Editor = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		ASSERT_FALSE(World->GetWorldPartition());
+		ASSERT_TRUE(Editor.EnableWorldPartition());
+		ASSERT_TRUE(World->GetWorldPartition());
+		EXPECT_TRUE(World->GetPackage()->IsDirty());
+		ASSERT_TRUE(Toolkit->Undo());
+		EXPECT_FALSE(World->GetWorldPartition());
+		ASSERT_TRUE(Toolkit->Redo());
+		ASSERT_TRUE(World->GetWorldPartition());
+		auto* Grid = Cast<DRuntimePartitionLHGrid>(World->GetWorldPartition()->GetRuntimePartition());
+		ASSERT_TRUE(Grid);
+		{
+			FPropertyView View;
+			auto* Size = Grid->GetClass()->FindPropertyByName("CellSize");
+			ASSERT_TRUE(Size);
+			ASSERT_TRUE(View.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Grid, Size),
+				[](FProperty* Property, void* Storage, uint32 Index) {
+					*Property->ContainerPtrToValuePtr<double>(Storage, Index) = 17.;
+				}, false));
+		}
+		EXPECT_EQ(Grid->CellSize, 17.);
+		ASSERT_TRUE(Toolkit->Undo());
+		EXPECT_EQ(Grid->CellSize, 40.);
+		ASSERT_TRUE(Toolkit->Redo());
+		EXPECT_EQ(Grid->CellSize, 17.);
+		ASSERT_TRUE(Toolkit->SaveCurrent());
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		auto* Reloaded = Host->GetEditorWorld()->GetWorldPartition();
+		ASSERT_TRUE(Reloaded && Reloaded->GetRuntimePartition());
+		EXPECT_EQ(Reloaded->GetRuntimePartition()->GetGrid().Size, 17.);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, PartitionSelectsActorsBeforePlayAndKeepsEditorAttachments)
 	{
 		auto* Partition = World->CreateWorldPartition();
+		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
+		ASSERT_NE(Grid, nullptr);
 		auto* Child = World->SpawnActor<AActor>("SpatialChild");
 		ASSERT_TRUE(Child);
 		auto* ChildRoot = Cast<DSceneComponent>(Child->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
@@ -588,6 +627,11 @@ namespace
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_TRUE(Play && Play->GetWorldPartition());
 		EXPECT_TRUE(Play->GetWorldPartition()->ActorDescs.empty());
+		EXPECT_NE(Play->GetWorldPartition()->GetRuntimeHash(), Partition->GetRuntimeHash());
+		auto* PlayGrid = Cast<DRuntimePartitionLHGrid>(Play->GetWorldPartition()->GetRuntimePartition());
+		ASSERT_TRUE(PlayGrid && PlayGrid != Grid);
+		PlayGrid->CellSize = 99.;
+		EXPECT_EQ(Grid->CellSize, 40.);
 		// Include retired children to catch copy-then-discard implementations.
 		for (auto* Object : GDObjectArray.GetObjectsWithOuter(Play->GetPersistentLevel(), EObjectQueryScope::IncludeUnpublished, true))
 			EXPECT_FALSE(Cast<AActor>(Object)) << Object->GetObjectPath();
@@ -607,11 +651,47 @@ namespace
 		CheckEditor();
 	}
 
+	TEST_F(FLevelMapLifecycleTests, HierarchicalCellsKeepDistinctLevelsAtTheSameCoordinate)
+	{
+		auto* Partition = World->CreateWorldPartition();
+		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
+		ASSERT_TRUE(Grid);
+		Grid->GridOrigin = {-20., 10., 10.};
+		for (const auto& Max : {FVector3(3.), FVector3(151., 3., 3.), FVector3(3., 3., 151.)})
+		{
+			auto* Marker = World->SpawnActor<APlayerStart>();
+			ASSERT_TRUE(Marker && Marker->SetActorLocation(Grid->GridOrigin));
+			Partition->ActorDescs.push_back({.Actor = Marker, .LocalMin = FVector3(1.), .LocalMax = Max});
+		}
+		for (bool Is2D : {true, false})
+		{
+			Grid->bIs2D = Is2D;
+			std::string Error;
+			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
+			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
+			ASSERT_EQ(Entries.size(), 2u);
+			const auto* Fine = Cast<DWorldPartitionCell>(Entries[0].Get());
+			const auto* Coarse = Cast<DWorldPartitionCell>(Entries[1].Get());
+			ASSERT_TRUE(Fine && Coarse);
+			EXPECT_EQ(Fine->HierarchicalLevel, 0);
+			EXPECT_EQ(Coarse->HierarchicalLevel, 2);
+			EXPECT_NE(Fine->GetInstanceId(), Coarse->GetInstanceId());
+			EXPECT_EQ(Fine->ActorIds.size(), Is2D ? 2u : 1u);
+			EXPECT_EQ(Coarse->ActorIds.size(), Is2D ? 1u : 2u);
+			EXPECT_EQ(Fine->BoundsMax.z, Is2D ? 161. : 13.);
+			EXPECT_EQ(Coarse->BoundsMax.z, Is2D ? 13. : 161.);
+			Host->RequestStopPlaySession();
+			Host->Tick(0.0f, false);
+		}
+	}
+
 	TEST_F(FLevelMapLifecycleTests, PartitionProjectsOnlyTheGridWhenGeneratingPlayCells)
 	{
 		FModuleManager::Get().LoadModuleChecked("Engine");
 		auto* Partition = World->CreateWorldPartition();
-		Partition->GridOrigin.z = 10.;
+		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
+		ASSERT_NE(Grid, nullptr);
+		Grid->GridOrigin.z = 10.;
 		for (double Z : {0., 90.})
 		{
 			auto* Marker = World->SpawnActor<APlayerStart>();
@@ -620,7 +700,7 @@ namespace
 		}
 		for (bool Is2D : {true, false})
 		{
-			Partition->bIs2D = Is2D;
+			Grid->bIs2D = Is2D;
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
 			const auto& Entries = Host->GetPlayWorld()->GetStreamingLevels();
@@ -628,8 +708,8 @@ namespace
 			auto* Lower = Cast<DWorldPartitionCell>(Entries.front().Get());
 			auto* Upper = Cast<DWorldPartitionCell>(Entries.back().Get());
 			ASSERT_TRUE(Lower && Upper);
-			EXPECT_EQ(Lower->GetFName(), FName(Is2D ? "Cell_0_0" : "Cell_0_0_-1"));
-			EXPECT_EQ(Upper->GetFName(), FName(Is2D ? "Cell_0_0" : "Cell_0_0_2"));
+			EXPECT_EQ(Lower->GetFName(), FName(Is2D ? "L0_X0_Y0" : "L0_X0_Y0_Z-1"));
+			EXPECT_EQ(Upper->GetFName(), FName(Is2D ? "L0_X0_Y0" : "L0_X0_Y0_Z2"));
 			EXPECT_EQ(Lower->BoundsMin.z, -2.);
 			EXPECT_EQ(Lower->BoundsMax.z, Is2D ? 92. : 2.);
 			EXPECT_EQ(Upper->BoundsMax.z, 92.);

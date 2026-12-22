@@ -1,3 +1,4 @@
+#include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
 #include "Actors/GameMode.h"
 #include "Actors/Pawn.h"
 #include "Actors/PlayerController.h"
@@ -94,6 +95,32 @@ TEST_F(FWorldPartitionCookTests, PIECellCannotRetainActorsFromItsHostWorldInTheS
 	MarkObjectHierarchyAsGarbage(Package);
 }
 
+TEST_F(FWorldPartitionCookTests, LHGridUsesOneFinerLevelOnlyBelowTheBaseQuarterOverhang)
+{
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	auto* Actor = World->InitializePersistentLevel()->SpawnActor<APlayerStart>();
+	ASSERT_TRUE(Actor);
+	auto* Layer = World->CreateWorldPartition()->GetRuntimePartition();
+	auto* Grid = Cast<DRuntimePartitionLHGrid>(Layer);
+	ASSERT_TRUE(Grid);
+	Grid->GridOrigin = {10., -4., 7.};
+	auto Check = [&](double Min, double Max, const char* Name) {
+		const DRuntimePartition::FActorSet Set{FBox({Min, -4., 7.}, {Max, -4., 7.}), {Actor}};
+		const auto Cells = Layer->GenerateStreaming(std::span(&Set, 1));
+		ASSERT_EQ(Cells.size(), 1u);
+		EXPECT_EQ(Cells.begin()->second.Name, Name) << Min << " to " << Max;
+	};
+	Check(10., 10., "L0_X0_Y0");
+	Check(10., 50., "L0_X0_Y0");
+	Check(1., 59., "L0_X0_Y0");
+	Check(0., 60., "L1_X0_Y0");
+	Check(10., 90., "L1_X0_Y0");
+	Check(10., 99., "L1_X0_Y0");
+	Check(10., 100., "L2_X0_Y0");
+	Check(-150., 10., "L2_X-1_Y0");
+	Check(10., 810., "L5_X0_Y0");
+}
+
 TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoordinates)
 {
 	const auto Root = Testing::CreateTestFixtureDirectory("WholeActorCells");
@@ -104,6 +131,8 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 	DWorld* Map = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
 	auto* Partition = Map->CreateWorldPartition();
+	auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
+	ASSERT_NE(Grid, nullptr);
 	auto* Level = Map->GetPersistentLevel();
 	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PersistentMarker"));
 	for (const auto& [Name, X] : std::initializer_list<std::pair<const char*, double>>{
@@ -115,8 +144,8 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 			.LocalMin = {-1.,-1.,-2.}, .LocalMax = {1.,1.,2.}});
 	}
 	ASSERT_TRUE(Level->FindActorByName("Second")->SetActorLocation({3., 0., 90.}));
-	Partition->GridOrigin.z = 10.;
-	Partition->bIs2D = false;
+	Grid->GridOrigin.z = 10.;
+	Grid->bIs2D = false;
 	{
 		FCookContext Volume(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 		std::vector<std::string> Names;
@@ -125,9 +154,9 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 			return true;
 		});
 		ASSERT_TRUE(Plan) << FormatCookPlanError(Plan.Error);
-		EXPECT_EQ(Names, (std::vector<std::string>{"Cell_-1_0_-1", "Cell_0_0_-1", "Cell_0_0_2"}));
+		EXPECT_EQ(Names, (std::vector<std::string>{"L0_X-1_Y0_Z-1", "L0_X0_Y0_Z-1", "L0_X0_Y0_Z2"}));
 	}
-	Partition->bIs2D = true;
+	Grid->bIs2D = true;
 	const auto Original = Level->GetActors();
 	// Reuse every cell so cancellation occurs during source capture, after selection.
 	FCookContext Canceled(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -161,8 +190,8 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 		EXPECT_EQ(Markers, Expected);
 	};
 	Check("Spatial.dmap", {"PersistentMarker"});
-	Check("Spatial_Cells/Cell_-1_0.dasset", {"Negative"});
-	Check("Spatial_Cells/Cell_0_0.dasset", {"First", "Second"});
+	Check("Spatial_Cells/L0_X-1_Y0.dasset", {"Negative"});
+	Check("Spatial_Cells/L0_X0_Y0.dasset", {"First", "Second"});
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
@@ -178,8 +207,10 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	auto* Level = Map->GetPersistentLevel();
 	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PlayerStart"));
 	auto* Partition = Map->CreateWorldPartition();
-	Partition->LoadingRange = 12.;
-	Partition->bIs2D = false;
+	auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
+	ASSERT_NE(Grid, nullptr);
+	Grid->LoadingRange = 12.;
+	Grid->bIs2D = false;
 	auto Spatial = [&](const char* Name, double X) {
 		auto* Actor = Level->SpawnActor<ALinkedMarker>(Name);
 		EXPECT_TRUE(Actor->SetActorLocation({X,0,0}));
@@ -202,18 +233,18 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		if (Publish) ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Cook));
 	};
 	A->TransientPeer = B;
-	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_0_0_0","Cell_1_0_0","Cell_2_0_0"}, false));
+	ASSERT_NO_FATAL_FAILURE(Capture({"L0_X0_Y0_Z0", "L0_X1_Y0_Z0", "L0_X2_Y0_Z0"}, false));
 	A->Peer = Level->FindActorByName("PlayerStart");
 	{
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 		EXPECT_THROW(FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; }), std::runtime_error);
 	}
 	A->Peer = B;
-	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0_0"}, false));
+	ASSERT_NO_FATAL_FAILURE(Capture({"L0_X1_Y0_Z0", "L2_X0_Y0_Z0"}, false));
 	B->Peer = A;
 	ASSERT_TRUE(C->GetRootComponent()->AttachToComponent(B->GetRootComponent(), EAttachmentTransformRule::KeepWorld));
 	std::ranges::reverse(Partition->ActorDescs);
-	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0_0"}, true));
+	ASSERT_NO_FATAL_FAILURE(Capture({"L2_X0_Y0_Z0"}, true));
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	Testing::RegisterMountPointForTests("/Game/", (Cook / "Game").generic_string() + "/");
@@ -227,8 +258,10 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	const auto Started = Host->TryStartPlay(AGameMode::StaticClass());
 	ASSERT_TRUE(Started) << Started.error();
 	ASSERT_TRUE(Host->GetWorldPartition());
-	EXPECT_EQ(Host->GetWorldPartition()->LoadingRange, 12.);
-	EXPECT_FALSE(Host->GetWorldPartition()->bIs2D);
+	EXPECT_EQ(Host->GetWorldPartition()->GetRuntimePartition()->LoadingRange, 12.);
+	auto* CookedGrid = Cast<DRuntimePartitionLHGrid>(Host->GetWorldPartition()->GetRuntimePartition());
+	ASSERT_NE(CookedGrid, nullptr);
+	EXPECT_FALSE(CookedGrid->bIs2D);
 	ASSERT_TRUE(Host->GetLocalPlayerController());
 	ASSERT_TRUE(Host->GetLocalPlayerController()->GetPawn());
 	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
@@ -253,6 +286,7 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	ASSERT_TRUE(CellSource);
 	EXPECT_TRUE(EnumHasAnyFlags(CellSource->GetPackage()->GetPackageFlags(), EPackageFlags::CookGenerated));
 	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
+	EXPECT_EQ(Cell->HierarchicalLevel, 2);
 	EXPECT_EQ(Cell->ActorIds.size(), 3u);
 	EXPECT_EQ(Cell->BoundsMin.x, 5.);
 	EXPECT_EQ(Cell->BoundsMax.x, 95.);

@@ -10,6 +10,9 @@
 #include "DObject/MathStructs.h"
 #include "Components/ActorComponent.h"
 #include "Engine/Actor.h"
+#include "Engine/World.h"
+#include "Workspace/LevelEditorContext.h"
+#include "WorldPartition/RuntimeHashSet/RuntimePartition.h"
 #include "Editor/EditorEngine.h"
 #include "Framework/TabLayout.h"
 #include "ILevelEditor.h"
@@ -82,7 +85,7 @@ namespace Durin::LevelEditor
 		}}, true);
 	}
 
-	auto FDetailsPanel::Draw(FLevelEditorContext&) -> void
+	auto FDetailsPanel::Draw(FLevelEditorContext& Context) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.Details");
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -100,7 +103,9 @@ namespace Durin::LevelEditor
 		AActor* Actor = Selection ? Selection->GetPrimarySelectedActor() : nullptr;
 		if (Actor == nullptr)
 		{
-			if (!RequestDeactivate())
+			auto* World = Context.GetWorld();
+			auto* Partition = World ? World->GetWorldPartition() : nullptr;
+			if ((PropertyActor || !Partition) && !RequestDeactivate())
 			{
 				ApplyPanelContentPadding();
 				ImGui::TextDisabled("The active property preview must be restored before changing selection.");
@@ -110,7 +115,16 @@ namespace Durin::LevelEditor
 			PropertyActor = nullptr;
 			if (Selection) Selection->SelectComponent(nullptr);
 			ComponentTree.ResetRenameState();
-			DrawCenteredEmptyState("Select an actor to view its details.");
+			if (Partition)
+			{
+				ApplyPanelContentPadding();
+				ImGui::TextUnformatted("World Partition");
+				ImGui::SameLine();
+				if (ImGui::Button(bShowPartitionBudget ? "Grid settings" : "Activation budget") && RequestDeactivate())
+					bShowPartitionBudget = !bShowPartitionBudget;
+				DrawReflectedProperties(bShowPartitionBudget ? static_cast<DObject*>(Partition) : Partition->GetRuntimePartition());
+			}
+			else DrawCenteredEmptyState("Select an actor to view its details.");
 			ImGui::End();
 			return;
 		}

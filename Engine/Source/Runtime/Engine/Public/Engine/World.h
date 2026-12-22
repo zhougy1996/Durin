@@ -215,7 +215,7 @@ namespace Durin
 		std::vector<FVolumeEntry> PostProcessVolumes;
 		friend class DEngine;
 		friend class DLevelStreaming;
-		friend class DWorldPartition;
+		friend class DWorldPartitionStreamingPolicy;
 		auto RetireStreamingLevels() -> void;
 		// Registration and streaming callbacks can update other Worlds, but cannot reenter this one.
 		bool bUpdatingLevels = false;

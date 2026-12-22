@@ -1,4 +1,6 @@
 #include "Engine/World.h"
+#include "WorldPartition/RuntimeHashSet/RuntimePartition.h"
+#include "WorldPartition/WorldPartitionRuntimeHash.h"
 #include "Logging/LogMacros.h"
 #include "Misc/Time.h"
 #include "Engine/Engine.h"
@@ -124,6 +126,15 @@ namespace Durin
 	auto DWorld::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::ValidateLoadedObjectGraph(Context); !Result) return Result;
+		if (WorldPartition)
+		{
+			const auto* Hash = WorldPartition->GetRuntimeHash();
+			const auto* Layer = Hash ? Hash->GetMainPartition() : nullptr;
+			if (WorldPartition->GetOuter() != this || !Hash || Hash->GetOuter() != WorldPartition.Get()
+				|| !Layer || Layer->GetOuter() != Hash)
+				return RejectLoadedObjectGraph(WorldPartition->GetObjectPath(),
+					"World Partition requires an owned runtime hash and main partition.");
+		}
 		const auto* Package = Cast<DPackage>(GetOuter());
 		std::unordered_set<FGuid> InstanceIds;
 		for (const auto& Placement : StreamingLevels)

@@ -9,6 +9,9 @@ namespace Durin
 {
 	class AActor;
 	class DWorld;
+	class DRuntimePartition;
+	class DWorldPartitionRuntimeHash;
+	class DWorldPartitionStreamingPolicy;
 	struct FSceneViewInitOptions;
 
 	// The combined world bounds of linked actors determine their shared home cell.
@@ -30,17 +33,10 @@ namespace Durin
 	{
 		GENERATED_BODY()
 	public:
-		ENGINE_API explicit DWorldPartition(const FObjectInitializer& Initializer);
-		ENGINE_API ~DWorldPartition() override;
-		DPROPERTY(Edit)
-		double CellSize = 40.;
-		// Project onto XY for placement and streaming, preserving full content bounds.
-		DPROPERTY(Edit)
-		bool bIs2D = true;
-		DPROPERTY(Edit)
-		FVector3 GridOrigin{0.};
-		DPROPERTY(Edit)
-		double LoadingRange = 80.;
+		explicit DWorldPartition(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		auto GetRuntimeHash() const -> DWorldPartitionRuntimeHash* { return RuntimeHash.Get(); }
+		ENGINE_API auto GetRuntimePartition() const -> DRuntimePartition*;
+
 		// Maximum hidden-to-visible cell transitions started per World tick. Zero pauses activation.
 		DPROPERTY(Edit)
 		uint32 MaxCellActivationsPerFrame = 1;
@@ -52,13 +48,16 @@ namespace Durin
 		std::vector<FWorldPartitionActorDesc> ActorDescs;
 	private:
 		friend class DWorld;
+		friend class DWorldPartitionStreamingPolicy;
 #if DURIN_WITH_EDITOR
 		friend struct FWorldLevelTestAccess;
 		size_t LastBoundsChecks = 0;
 		size_t LastCellAdvances = 0;
 #endif
-		struct FStreamingState;
-		std::unique_ptr<FStreamingState> Streaming;
+		DPROPERTY()
+		TObjectPtr<DWorldPartitionRuntimeHash> RuntimeHash;
+		DPROPERTY(Transient, NonTransactional)
+		TObjectPtr<DWorldPartitionStreamingPolicy> StreamingPolicy;
 		auto UpdateStreamingState(DWorld& Host) -> void;
 		uint32 CellActivationsThisFrame = 0;
 	};
@@ -69,6 +68,8 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DWorldPartitionCell(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		DPROPERTY()
+		int32 HierarchicalLevel = 0;
 		DPROPERTY()
 		FVector3 BoundsMin{0.};
 		DPROPERTY()

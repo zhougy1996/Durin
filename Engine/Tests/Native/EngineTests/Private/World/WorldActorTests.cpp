@@ -1,4 +1,6 @@
 #include "Components/SceneComponent.h"
+#include "WorldPartition/RuntimeHashSet/RuntimePartitionGrid.h"
+#include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "DObject/Archive.h"
 #include "DObject/DObjectArray.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
@@ -1031,6 +1033,25 @@ TEST(FLevelAssetTests, PostProcessSettingsAndVolumeBoundsSurviveReopen)
 	EXPECT_TRUE(UnloadPackage(Path));
 }
 
+TEST(FWorldTests, PartitionRejectsGridOutsideTheRuntimeHash)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DWorld> World(CreateWorld(nullptr, EWorldType::PIE));
+	auto* Partition = World->CreateWorldPartition();
+	ASSERT_EQ(Partition, World->CreateWorldPartition());
+	auto* Grid = Partition->GetRuntimePartition();
+	ASSERT_TRUE(Grid);
+	ASSERT_TRUE(World->ValidateLoadedObjectGraph({}));
+	ASSERT_TRUE(Grid->Rename("MovedLayer", Partition));
+	EXPECT_FALSE(World->ValidateLoadedObjectGraph({}));
+	ASSERT_TRUE(Grid->Rename("MainLayer", Partition->GetRuntimeHash()));
+	ASSERT_TRUE(World->ValidateLoadedObjectGraph({}));
+
+	World->UpdateLevelStreaming();
+	EXPECT_FALSE(GDObjectArray.FindObjectWithOuter(Partition, "StreamingPolicy"));
+	World->CleanupWorld();
+}
+
 TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 {
 	using namespace Durin;
@@ -1050,7 +1071,14 @@ TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 	EXPECT_NE(Spatial->GetActorGuid(), Unpartitioned->GetActorGuid());
 
 	const FGuid SpatialId = Spatial->GetActorGuid();
-	World->CreateWorldPartition()->ActorDescs.push_back({.Actor = Spatial});
+	auto* Partition = World->CreateWorldPartition();
+	Partition->ActorDescs.push_back({.Actor = Spatial});
+	auto* Grid = Cast<DRuntimePartitionGrid>(Partition->GetRuntimePartition());
+	ASSERT_TRUE(Grid);
+	Grid->CellSize = 23.;
+	Grid->GridOrigin = {12., -3., 25.};
+	Grid->bIs2D = false;
+	Grid->LoadingRange = 51.;
 	const auto* GuidProperty = AActor::StaticClass()->FindPropertyByName("ActorGuid");
 	ASSERT_NE(GuidProperty, nullptr);
 	// Older packages omitted the field. Its default value is an invalid GUID.
@@ -1083,7 +1111,17 @@ TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 	ASSERT_TRUE(UnloadPackage(Path));
 	World = LoadObject<DWorld>(ObjectPath);
 	ASSERT_NE(World, nullptr);
-	const auto& Desc = World->GetWorldPartition()->ActorDescs.front();
+	Partition = World->GetWorldPartition();
+	ASSERT_TRUE(Partition && Cast<DWorldPartitionRuntimeHashSet>(Partition->GetRuntimeHash()));
+	EXPECT_EQ(Partition->GetRuntimeHash()->GetOuter(), Partition);
+	Grid = Cast<DRuntimePartitionGrid>(Partition->GetRuntimePartition());
+	ASSERT_TRUE(Grid);
+	EXPECT_EQ(Grid->GetOuter(), Partition->GetRuntimeHash());
+	EXPECT_EQ(Grid->CellSize, 23.);
+	EXPECT_EQ(Grid->GridOrigin, FVector3(12., -3., 25.));
+	EXPECT_FALSE(Grid->bIs2D);
+	EXPECT_EQ(Grid->LoadingRange, 51.);
+	const auto& Desc = Partition->ActorDescs.front();
 	ASSERT_TRUE(Desc.Actor);
 	EXPECT_EQ(Desc.Actor->GetActorGuid(), SpatialId);
 	const auto* Renamed = World->GetPersistentLevel()->FindActorByName("Renamed");

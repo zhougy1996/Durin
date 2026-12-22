@@ -1,3 +1,4 @@
+#include "WorldPartition/RuntimeHashSet/RuntimePartitionGrid.h"
 #include "Actors/PostProcessVolume.h"
 #include "WorldSceneTestRenderer.h"
 #include "NativeCookFixture.h"
@@ -1957,9 +1958,11 @@ TEST(FWorldStreamingTests, PartitionSourcesUseEyesUnlessCameraIsRequested)
 	FModuleManager::Get().LoadModuleChecked("Engine");
 	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE));
 	auto* Partition = Host->CreateWorldPartition();
-	EXPECT_EQ(Partition->GridOrigin, FVector3(0.));
-	EXPECT_TRUE(Partition->bIs2D);
-	EXPECT_EQ(Partition->LoadingRange, 80.);
+	auto* Grid = Cast<DRuntimePartitionGrid>(Partition->GetRuntimePartition());
+	ASSERT_NE(Grid, nullptr);
+	EXPECT_EQ(Grid->GridOrigin, FVector3(0.));
+	EXPECT_TRUE(Grid->bIs2D);
+	EXPECT_EQ(Grid->LoadingRange, 80.);
 	EXPECT_FALSE(Partition->bShowPlayCellBounds);
 	ASSERT_TRUE(Host->SpawnActor<APlayerStart>());
 	ASSERT_TRUE(Host->TryStartPlay(AGameMode::StaticClass()));
@@ -2023,6 +2026,8 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	} Provider;
 	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE));
 	auto* Partition = Host->CreateWorldPartition();
+	auto* Grid = Cast<DRuntimePartitionGrid>(Partition->GetRuntimePartition());
+	ASSERT_NE(Grid, nullptr);
 	auto* Subsystem = Host->GetSubsystem<DWorldPartitionSubsystem>();
 	ASSERT_TRUE(Subsystem && Subsystem->RegisterStreamingSourceProvider(&Provider));
 	auto Add = [&](double Min, double Max) {
@@ -2063,6 +2068,8 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	Near->OnLevelShown.Remove(NestedTick);
 	EXPECT_TRUE(Near->IsLevelVisible());
 	EXPECT_FALSE(Far->IsLevelVisible());
+	// Rebuilding the index must not replenish the current tick's activation budget.
+	Grid->GridOrigin.z = 3.;
 	Host->UpdateLevelStreaming();
 	EXPECT_FALSE(Far->IsLevelVisible());
 	Step();
@@ -2115,14 +2122,14 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 			bool Loaded = false, Visible = false;
 			for (const auto& Source : Provider.Sources)
 			{
-				const double Radius = Source.Radius.value_or(Partition->LoadingRange);
+				const double Radius = Source.Radius.value_or(Grid->LoadingRange);
 				if (!std::isfinite(Source.Location.x) || !std::isfinite(Source.Location.y) || !std::isfinite(Source.Location.z)
 					|| !std::isfinite(Radius) || Radius < 0.) continue;
 				const double X = Source.Location.x, Y = Source.Location.y;
 				const double DX = std::max({0., Cell->BoundsMin.x - X, X - Cell->BoundsMax.x});
 				const double DY = std::max({0., Cell->BoundsMin.y - Y, Y - Cell->BoundsMax.y});
 				const double Z = Source.Location.z;
-				const double DZ = Partition->bIs2D || Source.bForce2D ? 0. :
+				const double DZ = Grid->bIs2D || Source.bForce2D ? 0. :
 					std::max({0., Cell->BoundsMin.z - Z, Z - Cell->BoundsMax.z});
 				if (DX * DX + DY * DY + DZ * DZ <= Radius * Radius)
 				{
@@ -2135,10 +2142,10 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 		}
 	};
 	Provider.Sources = {{"Default", {0., 0., 500.}}};
-	Partition->LoadingRange = 40.;
+	Grid->LoadingRange = 40.;
 	Compare();
 	EXPECT_TRUE(Far->ShouldBeLoaded());
-	Partition->LoadingRange = 39.;
+	Grid->LoadingRange = 39.;
 	Compare();
 	EXPECT_FALSE(Far->ShouldBeLoaded());
 	EXPECT_TRUE(Near->ShouldBeLoaded());
@@ -2150,8 +2157,8 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 		Provider.Sources = {{"Move", {double(X), 4., 0.}, 5.}, {"Wide", {-double(X), 0., 0.}, 81., ETarget::Loaded}};
 		Compare();
 	}
-	Partition->bIs2D = false;
-	Partition->GridOrigin = {-3., 6., 11.};
+	Grid->bIs2D = false;
+	Grid->GridOrigin = {-3., 6., 11.};
 	Provider.Sources = {{"Touch", {0., 0., 32.}, 50.}};
 	Compare();
 	EXPECT_TRUE(Far->ShouldBeVisible());
@@ -2163,7 +2170,18 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 	EXPECT_TRUE(Far->ShouldBeLoaded());
 	EXPECT_FALSE(Far->ShouldBeVisible());
 	EXPECT_TRUE(Near->ShouldBeVisible());
-	Partition->CellSize = 7.;
+	// A new entry must be visible to both indices after a projected query.
+	auto* Added = Add(2000., 2010.);
+	Provider.Sources = {{"Above", {2000., 0., 500.}, 0., ETarget::Loaded, true}};
+	Compare();
+	EXPECT_TRUE(Added->ShouldBeLoaded());
+	Provider.Sources.front().bForce2D = false;
+	Compare();
+	EXPECT_FALSE(Added->ShouldBeLoaded());
+	Provider.Sources.front().Location.z = 2.;
+	Compare();
+	EXPECT_TRUE(Added->ShouldBeLoaded());
+	Grid->CellSize = 7.;
 	Provider.Sources = {{"Large", {0., 0., 0.}, 1.e20}};
 	Compare();
 	Provider.Sources = {{"Invalid", {std::numeric_limits<double>::quiet_NaN(), 0., 0.}, 1.},
@@ -2197,7 +2215,7 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 	FWorldSceneLifecycleTestScene Scene;
 	Durin::FWorldSceneTestRenderer Factory(Scene);
 	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE, &Factory));
-	Host->CreateWorldPartition();
+	auto* Partition = Host->CreateWorldPartition();
 	// A one-nanosecond slice forces a yield at the first time check, without sleeping.
 	Host->LevelStreamingActorsUpdateTimeLimit = 0.000001;
 	Host->LevelStreamingUnregisterComponentsTimeLimit = 0.000001;
@@ -2220,6 +2238,9 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 		Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	}
 	Host->UpdateLevelStreaming();
+	auto* Policy = GDObjectArray.FindObjectWithOuter(Partition, "StreamingPolicy");
+	ASSERT_TRUE(Policy);
+	EXPECT_TRUE(Policy->HasAnyObjectFlags(EObjectFlags::Transient));
 	ASSERT_EQ(Cell->GetCurrentState(), EState::Loading);
 	const auto Start = std::chrono::steady_clock::now();
 	Host->UpdateLevelStreaming();
@@ -2251,6 +2272,7 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 		EXPECT_EQ(Scene.Lights.size(), 1u);
 		EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + 1);
 		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Partition, "StreamingPolicy"), Policy);
 		if (Pass == 1) Controller->bEnableStreamingSource = false;
 		for (int Frame = 0; Frame < Count * 2 && !Begun(); ++Frame) Step();
 		EXPECT_EQ(Scene.Lights.size(), Count);

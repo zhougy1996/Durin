@@ -333,6 +333,22 @@ available and reports the error.
 Cook includes the game default map as a root. Relocation leaves its authored
 YAML path in place until an explicit settings update or redirector Fix Up.
 
+## World Partition configuration
+
+Choose **File > Enable World Partition** to create a partition for the root
+map and show its grid settings in Details. Existing
+actors remain persistent until assigned spatial actor descriptors. Clear actor
+selection to edit the grid or switch to **Activation budget**. Save the map
+to persist these changes.
+
+`DWorld::CreateWorldPartition` creates a `DWorldPartition` with a
+`DWorldPartitionRuntimeHashSet` and a `DRuntimePartitionLHGrid` main layer.
+Maps saved with `DRuntimePartitionGrid` retain fixed-size placement at level 0.
+The map owns this object graph. The grid holds `CellSize`, `GridOrigin` and
+`bIs2D`, and inherits `LoadingRange` from `DRuntimePartition`. Access the
+layer through `DWorldPartition::GetRuntimePartition()`. Activation limits
+remain per world partition. Maps without a partition need no conversion.
+
 ## World Partition actor references
 
 Project Cook and PIE startup follow persistent hard object references from
@@ -346,17 +362,34 @@ do not establish residency. A hard edge between a spatial actor and an
 always-loaded actor fails Cook or PIE startup with both object paths.
 
 Author local bounds with XYZ minima and maxima. Cook and PIE transform all
-eight corners and combine linked actors' world bounds. The group center selects
-one home cell relative to `GridOrigin`. With `bIs2D` enabled (the default), only
-XY determine the name `Cell_X_Y`. Disable it before Cook or PIE to separate
-vertical layers into `Cell_X_Y_Z`. Coordinates round down, including below
-the origin. Both modes retain full XYZ content bounds for each cell.
-All actors assigned to a cell share its lifetime.
-Widely separated references can therefore increase the resident working set.
+eight corners and combine linked actors' world bounds. Each group stays
+together in one cell and all actors in that cell share its lifetime.
 
-Cook and PIE select persistent actors in Level order and build a temporary
-descriptor for each occupied cell. Both use the same cell names and actor
-GUID order. Each actor belongs to exactly one cell. Cook temporarily substitutes the
+## Hierarchical grid placement
+
+Level 0 uses `CellSize`. Each coarser level doubles the cell width. LHGrid
+selects the finest width at least as large as the longest side of the group.
+It then tries one finer level. If the group extends past that cell by less
+than one quarter of the **base** width on every active axis, it uses the
+finer level. With a 40 m base width, a group from X = 0 to 89 m can use an
+80 m cell at the world origin. Extending it to 90 m selects a 160 m cell.
+
+The group center selects the cell relative to `GridOrigin`, rounding down
+even for negative coordinates. With `bIs2D` enabled (the default), only XY
+affect the level and coordinates. Disable it for XYZ placement. Both modes
+retain full XYZ content bounds. Runtime queries use those bounds and the
+source radius independently of the placement level.
+
+Cook and PIE identify cells by level and coordinates, for example
+`L0_X-1_Y0` or `L2_X0_Y0_Z1`. Rebuild cooked partition maps and their
+generated packages together when switching from the old cell names.
+
+Cook and PIE call `WorldPartition::GenerateStreaming` to select persistent
+actors in Level order and group spatial actors by hard references.
+`DRuntimePartitionGrid::GenerateStreaming` places each group in one cell and
+returns descriptors in level and coordinate order. Both paths use the same cell names
+and actor GUID order.
+Cook temporarily substitutes the
 persistent list and hides spatial subtrees during source package capture.
 It restores the original list and flags on success, failure or cancellation.
 
@@ -392,8 +425,11 @@ enabled or disabled at runtime. Custom providers implement
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
-PIE and cooked Worlds build a transient index from the generated cells'
-content bounds using `GridOrigin` and `CellSize`. Each entry covers all
+Generation and lookup use `FWorldPartitionGrid` for coordinate conversion.
+PIE duplicates the authored partition settings. In PIE and cooked Worlds,
+the runtime hash builds a transient spatial index from cell content bounds.
+The partition creates its transient `DWorldPartitionStreamingPolicy` on
+the first streaming update with placements. Each index entry covers all
 buckets touched by its bounds, including the far edge of a cross-cell actor
 group. Runtime placement additions and grid changes rebuild the index on
 the next update. Regenerate cells to change their membership. A runtime
@@ -411,6 +447,10 @@ spanning more than 256 buckets scans the cells. Unrepresentable grid ranges
 use the same fallbacks. These limits bound grid traversal, without clipping
 the source radius or excluding large groups.
 
+`DWorldPartitionRuntimeHash::ForEachStreamingCellsSources` reports each
+matching placement, target state and distance once per source.
+`DWorldPartitionStreamingPolicy` merges these results, orders work and
+admits transitions. Each `DLevelStreaming` entry executes its own transitions.
 One activated source makes the cell visible. If only preload sources remain,
 the same Level stays resident and becomes hidden. With no sources in range,
 the World withdraws the load request and retires the instance through normal

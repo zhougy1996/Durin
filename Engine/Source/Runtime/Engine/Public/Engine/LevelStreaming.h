@@ -60,7 +60,7 @@ namespace Durin
 
 	private:
 		friend class DWorld;
-		friend class DWorldPartition;
+		friend class DWorldPartitionStreamingPolicy;
 		friend class FWorldPartitionCook;
 		DPROPERTY(ReadOnly, NonTransactional)
 		FGuid InstanceId;

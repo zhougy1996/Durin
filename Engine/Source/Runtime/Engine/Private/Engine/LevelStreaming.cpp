@@ -126,12 +126,6 @@ namespace Durin
 		VisibilityRequested = bVisible;
 	}
 
-	auto DWorld::CreateWorldPartition() -> DWorldPartition*
-	{
-		if (!WorldPartition) WorldPartition = NewObject<DWorldPartition>(this, "WorldPartition");
-		return WorldPartition.Get();
-	}
-
 	auto DWorld::PrepareStartupLevels() -> std::expected<bool, std::string>
 	{
 		CheckGameThread();

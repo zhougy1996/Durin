@@ -49,5 +49,6 @@ namespace Durin::LevelEditor
 		std::unique_ptr<IDetailsView> DetailsView = CreateDetailView();
 		FDetailsComponentTree ComponentTree;
 		float ComponentPaneRatio;
+		bool bShowPartitionBudget = false;
 	};
 } // namespace Durin::LevelEditor

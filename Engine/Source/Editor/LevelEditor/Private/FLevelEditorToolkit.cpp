@@ -523,6 +523,23 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
+	auto FLevelEditorToolkit::EnableWorldPartition() -> bool
+	{
+		auto* World = GetCurrentLevelAsset();
+		if (!World || PendingLevelRequest || !CanEditCurrentLevel() || EditorOwner.Get()->IsPlaying()) return false;
+		if (World->GetWorldPartition()) return true;
+		auto* History = EditorOwner.Get()->GetTransactor();
+		if (!History || !RequestDeactivate()) return false;
+		FScopedTransaction Transaction(*History, "LevelEditor", "Enable World Partition");
+		if (!Transaction.IsRecording()) return false;
+		World->SetFlags(EObjectFlags::Transactional);
+		if (!World->Modify(false)) return false;
+		World->CreateWorldPartition();
+		World->MarkPackageDirty();
+		Context->GetMutableSelectionSet().ClearSelection();
+		return true;
+	}
+
 	auto FLevelEditorToolkit::DrawFileMenu() -> void
 	{
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
@@ -548,6 +565,10 @@ namespace Durin::LevelEditor
 			}
 			ImGui::EndMenu();
 		}
+		if (World && !World->GetWorldPartition()
+			&& ImGui::MenuItem("Enable World Partition", nullptr, false, CanEditCurrentLevel() && !PendingLevelRequest)
+			&& !EnableWorldPartition())
+			SetError("Could not enable World Partition on the root map.");
 		if (GetCurrentLevelAsset() && ImGui::BeginMenu("Root Map Game Mode", CanEditCurrentLevel() && !PendingLevelRequest))
 		{
 			auto Select = [&](DClass* Mode) {
