@@ -2,6 +2,7 @@
 #include "Shader/ShaderData.h"
 #include "ImGuiRHIImpl.h"
 #include "Rendering/ViewportPresentation.h"
+#include "Rendering/MonaReview.h"
 #include "ImGuiRHIDrawState.h"
 #include "ImGuiRHIBufferCapacity.h"
 #include "Profiling/Profiling.h"
@@ -656,7 +657,7 @@ namespace Durin::MonaImGui
 		FImGuiRHIImpl_FrameRenderBuffers& RenderBuffers,
 		const FClearValueBinding& ClearValue,
 		const FGraphicsPipelineStateRHIRef& PipelineState,
-		const FOutputObservers& Observers, FConsumedOutputs& Consumed
+		const FOutputObservers& Observers, FConsumedOutputs& Consumed, Mona::Review::FSample* Sample
 	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.RenderDrawData");
@@ -670,7 +671,9 @@ namespace Durin::MonaImGui
 			return;
 
 		// Update vertex/index buffers
+		const double Start = Mona::Review::Now();
 		ImGuiRHIImplRT_UpdateBuffers(CommandList, DrawData, RenderBuffers);
+		if (Sample) Sample->Copy = Mona::Review::Now() - Start;
 
 		// Render pass
 		FRHIRenderPassInfo PassInfo{};
@@ -767,6 +770,7 @@ namespace Durin::MonaImGui
 				GlobalIndexOffset += DrawList->IdxBuffer.Size;
 				GlobalVertexOffset += DrawList->VtxBuffer.Size;
 			}
+			if (Sample) Sample->Draws = DrawCount;
 			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("draws={} clipped={} callbacks={} setups={} scissors={} textureBinds={} vertices={} indices={}",
 				DrawCount, ClippedCount, CallbackCount, SetupCount, ScissorCount, TextureBindCount,
 				DrawData->TotalVtxCount, DrawData->TotalIdxCount));
@@ -854,9 +858,26 @@ namespace Durin::MonaImGui
 				&& GBackendState.VertexShader
 				&& GBackendState.FragmentShader)
 			{
+				const auto Start = Mona::Review::Now();
+				Mona::Review::FSample Sample{GRenderFrameCounterRenderThread, "immediate"};
 				ImGuiRHIImplRT_RenderDrawData(
 					CommandList, BackBuffer, DrawData,
-					RenderBuffersCurrentFrame, ClearValue, PipelineState, Observers, Consumed);
+					RenderBuffersCurrentFrame, ClearValue, PipelineState, Observers, Consumed,
+					Mona::Review::CaptureSurfaces ? &Sample : nullptr);
+				if (Mona::Review::CaptureSurfaces)
+				{
+					Sample.Record = Mona::Review::Now() - Start;
+					Sample.Surface = reinterpret_cast<uint64>(ViewportRHI.GetReference());
+					Sample.Width = BackBuffer->GetSizeX();
+					Sample.Height = BackBuffer->GetSizeY();
+					Sample.Uploaded = DrawData->TotalVtxCount * sizeof(ImDrawVert) + DrawData->TotalIdxCount * sizeof(ImDrawIdx);
+					for (const auto& Slot : WindowRenderBuffers->FrameRenderBuffers)
+					{
+						if (Slot.VertexBuffer) Sample.Resident += Slot.VertexBuffer->GetSize();
+						if (Slot.IndexBuffer) Sample.Resident += Slot.IndexBuffer->GetSize();
+					}
+					Mona::Review::Append(Sample);
+				}
 			}
 			else
 			{

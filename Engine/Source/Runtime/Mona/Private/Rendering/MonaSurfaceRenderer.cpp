@@ -1,5 +1,6 @@
 #include "Rendering/MonaSurfaceRenderer.h"
 #include "Rendering/MonaOverlay.h"
+#include "Rendering/MonaReview.h"
 
 #include "Rendering/ViewportPresentation.h"
 #include "CoreGlobals.h"
@@ -104,7 +105,7 @@ namespace Durin::Mona
 	}
 
 	// Keep only runs referenced by the latest submission. In-flight draws retain their RHI resources.
-	static auto ResolveText(FRHICommandListImmediate& Cmd, FSurfaceBuffers& Buffers, FSurfacePacket& Packet) -> void
+	static auto ResolveText(FRHICommandListImmediate& Cmd, FSurfaceBuffers& Buffers, FSurfacePacket& Packet, uint64& Uploaded) -> void
 	{
 		for (auto& Pair : Buffers.Textures) Pair.second.bVisible = false;
 		for (auto& Batch : Packet.Batches)
@@ -114,6 +115,7 @@ namespace Durin::Mona
 			if (!Run.Texture)
 			{
 				const auto& Mask = *Batch.Text;
+				Uploaded += Mask.Pixels.size() * sizeof(uint32);
 				auto Desc = FRHITextureCreateDesc::Create2D("MonaText", Mask.Width, Mask.Height, EPixelFormat::RGBA8_UNORM);
 				Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
 				Run.Texture = RHICreateTexture(Desc);
@@ -131,7 +133,9 @@ namespace Durin::Mona
 		FSurfaceBuffers& Buffers, FSurfacePacket& Packet, bool bOverlay, FConsumedViewportOutputs& Outputs) -> bool
 	{
 		if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y) return false;
-		ResolveText(Cmd, Buffers, Packet);
+		const auto Start = Review::Now();
+		uint64 TextBytes = 0, Draws = 0;
+		ResolveText(Cmd, Buffers, Packet, TextBytes);
 		FRHIRenderPassInfo Pass{};
 		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Back->GetFormat();
@@ -140,6 +144,7 @@ namespace Durin::Mona
 		Pass.ColorClearValues[0] = FClearValueBinding(0.03f, 0.04f, 0.06f, 1.f);
 		auto Pipeline = R.Pipeline(Back->GetFormat(), Pass.RenderTargetLayout);
 		if (!Pipeline) return false;
+		const auto CopyStart = Review::Now();
 		auto& Buffer = Buffers.Vertices[GRenderFrameCounterRenderThread % FrameInFlight];
 		if (!Packet.Vertices.empty())
 		{
@@ -155,6 +160,7 @@ namespace Durin::Mona
 			GDynamicRHI->RHIUnlockBuffer(Cmd, Buffer);
 			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
 		}
+		const auto CopyEnd = Review::Now();
 		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, bOverlay ? ERHIAccess::Present : ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 		Cmd.BeginRenderPass(Pass, "MonaSurface");
 		if (!Packet.Batches.empty())
@@ -177,9 +183,24 @@ namespace Durin::Mona
 				Params.ImageSampler = R.Sampler;
 				SetShaderParameters(Cmd, R.PS, Params);
 				Cmd.Draw({.VertexCount = Batch.Count, .FirstVertex = Batch.First});
+				++Draws;
 			}
 		}
 		Cmd.EndRenderPass();
+		if (Review::CaptureSurfaces)
+		{
+			Review::FSample S{GRenderFrameCounterRenderThread, bOverlay ? "overlay" : "native",
+				Packet.SurfaceId, Packet.Generation, static_cast<int>(Packet.Pixels.x), static_cast<int>(Packet.Pixels.y)};
+			S.Record = Review::Now() - Start;
+			S.Copy = CopyEnd - CopyStart;
+			S.Prepare = Packet.PrepareMilliseconds;
+			S.Reused = Packet.Reused;
+			S.Uploaded = TextBytes + Packet.Vertices.size() * sizeof(FSurfaceVertex);
+			S.Draws = Draws;
+			for (const auto& Slot : Buffers.Vertices) if (Slot) S.Resident += Slot->GetSize();
+			for (const auto& Entry : Buffers.Textures) S.Resident += Entry.first->Pixels.size() * sizeof(uint32) * 2;
+			Review::Append(S);
+		}
 		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
 		return true;
 	}

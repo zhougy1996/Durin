@@ -31,6 +31,10 @@ namespace Durin::Mona
 		FVector2f Pixels;
 		std::vector<FSurfaceVertex> Vertices;
 		std::vector<FSurfaceBatch> Batches;
+		// Optional diagnostics copied with the packet across thread boundaries.
+		uint64 SurfaceId = 0, Generation = 0;
+		double PrepareMilliseconds = 0;
+		bool Reused = false;
 	};
 
 	MONA_API auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels) -> FSurfacePacket;

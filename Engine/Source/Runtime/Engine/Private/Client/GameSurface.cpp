@@ -1,8 +1,10 @@
 #include "Client/GameSurface.h"
+#include "Rendering/MonaReview.h"
 
 #include "Actors/Pawn.h"
 #include "Actors/PlayerController.h"
 #include "Client/SceneViewport.h"
+#include "CoreGlobals.h"
 #include "Components/SceneComponent.h"
 #include "Engine/GameEngine.h"
 #include "Engine/World.h"
@@ -72,6 +74,8 @@ namespace Durin
 		if (!Layer || !Native || !View) return;
 		if (Presented && Presented->IsPresented(1, View->GetRHIViewport().GetReference()))
 		{
+			if (Mona::Review::CaptureSurfaces)
+				DURIN_INFO("Mona review overlay receipt at {} ms from Core start", (FTime::Seconds() - GStartTime) * 1000.0);
 			DURIN_INFO(STR("Mona game overlay presented on main viewport"));
 			Presented.reset();
 		}
@@ -181,9 +185,19 @@ namespace Durin
 		if (Viewport != Target.lock() || Generation != Viewport->GetSceneGeneration() || !Native || Native->IsMinimized()) return {};
 		const FVector2f Logical(Native->GetWindowSize());
 		if (Logical.x <= 0 || Logical.y <= 0) return {};
+		const double Start = Mona::Review::Now();
+		const auto* Previous = Mona::Review::CaptureSurfaces ? Snapshot().get() : nullptr;
 		auto List = Paint(Logical);
 		if (!List) return {};
-		auto Draw = Renderer.Prepare(Mona::PrepareSurfacePacket(*List, Logical, Viewport->GetDesiredSize()));
+		auto Packet = Mona::PrepareSurfacePacket(*List, Logical, Viewport->GetDesiredSize());
+		if (Mona::Review::CaptureSurfaces)
+		{
+			Packet.PrepareMilliseconds = Mona::Review::Now() - Start;
+			Packet.SurfaceId = reinterpret_cast<uint64>(Viewport.get());
+			Packet.Generation = Generation;
+			Packet.Reused = Previous == List.get();
+		}
+		auto Draw = Renderer.Prepare(std::move(Packet));
 		if (!Draw || !Presented) return Draw;
 		return [Draw = std::move(Draw), Receipt = Presented](FRHICommandListImmediate& Cmd, FRHITexture* Target,
 			FConsumedViewportOutputs& Outputs) {

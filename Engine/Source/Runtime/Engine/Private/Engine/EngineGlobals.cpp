@@ -34,7 +34,7 @@ namespace Durin
 		GCurrentFrameTiming.RenderSyncWaitMilliseconds = std::max(SyncWaitMilliseconds, 0.0f);
 	}
 
-	auto CalculateFPSTimings() -> void
+	auto CalculateFPSTimings() -> FEngineFrameTiming
 	{
 		static double LastTime = 0.0;
 		const double CurrentTime = FTime::Seconds();
@@ -42,7 +42,7 @@ namespace Durin
 		{
 			LastTime = CurrentTime;
 			GCurrentFrameTiming = {};
-			return;
+			return {};
 		}
 		const float FrameTimeMS = static_cast<float>(
 			(CurrentTime - LastTime) * 1000.0);
@@ -73,6 +73,7 @@ namespace Durin
 		}
 		GAverageMS = GEngineFrameTiming.FrameIntervalMilliseconds;
 		GAverageFPS = GAverageMS > 0.0f ? 1000.0f / GAverageMS : 0.0f;
+		return Sample;
 	}
 
 	auto GetEngineFrameTiming() -> const FEngineFrameTiming&

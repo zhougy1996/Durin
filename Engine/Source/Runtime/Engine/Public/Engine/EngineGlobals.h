@@ -22,6 +22,7 @@ namespace Durin
 	ENGINE_API auto RecordEngineFrameTickTiming(float EngineTickMilliseconds) -> void;
 	ENGINE_API auto RecordEngineFrameRenderTimings(float UIFrameBuildMilliseconds,
 		float SceneSubmissionMilliseconds, float UISubmissionMilliseconds, float SyncWaitMilliseconds) -> void;
-	ENGINE_API auto CalculateFPSTimings() -> void;
+	// Returns the unsmoothed frame. GetEngineFrameTiming retains the display average.
+	ENGINE_API auto CalculateFPSTimings() -> FEngineFrameTiming;
 	ENGINE_API auto GetEngineFrameTiming() -> const FEngineFrameTiming&;
 } // namespace Durin

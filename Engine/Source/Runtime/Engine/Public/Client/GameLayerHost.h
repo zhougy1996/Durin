@@ -32,6 +32,7 @@ namespace Durin
 
 	protected:
 		auto IsCurrent() const -> bool;
+		auto Snapshot() const { return Root.GetSnapshot(); }
 		DGameEngine& Engine;
 		TWeakObjectPtr<DWorld> World;
 		TWeakObjectPtr<APlayerController> Player;

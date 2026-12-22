@@ -49,7 +49,9 @@ only a pause taken by this host. Queued packets own no gameplay objects.
 
 ## Common controls
 
-[Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) use UTF-8 captions. On Windows, DirectWrite shapes each changed label with system font fallback. Direct2D software rendering uses the same layout for grayscale coverage. Install Chinese fonts for Chinese text. Each label retains one immutable straight-alpha mask at logical resolution, bounded to 4096 by 1024 pixels. The native renderer scales it with the other quads and reuses GPU textures while visible. This first implementation has no non-Windows text provider or editable text.
+[Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) use UTF-8 captions. On Windows, [FMonaFontServices](../../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) starts with the Mona application on its UI thread before RHI initialization. It requests a single-threaded COM apartment compatible with file dialogs and respects a host's existing apartment. It retains DirectWrite, WIC and single-threaded Direct2D factories and renders a temporary default-font character during loading. Shutdown closes windows first, releases factories on the same thread, then balances successful COM initialization. A standalone root outside that lifetime uses scoped resources.
+
+DirectWrite shapes each changed label with system font fallback. Direct2D software rendering uses the same layout for grayscale coverage. Install Chinese fonts for Chinese text. Each run uses an exact-size software target. Each label retains one immutable straight-alpha mask at logical resolution, bounded to 4096 by 1024 pixels. The renderer receives only coverage and reuses GPU textures while visible. Non-Windows text providers, editable text and glyph atlases remain outside this implementation.
 
 Pass an FMonaStyle by value. Call SetStyle on the affected controls to propagate theme changes. Foreground, background, focus and pressed colors invalidate paint. Padding invalidates layout. Family, size or text changes discard the mask and invalidate layout. Equal values preserve the snapshot.
 

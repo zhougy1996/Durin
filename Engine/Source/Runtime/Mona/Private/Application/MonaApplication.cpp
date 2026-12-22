@@ -5,9 +5,11 @@
 #include "CoreGlobals.h"
 
 #include "Application/MonaWindowHelper.h"
+#include "Fonts/MonaFontServices.h"
 #include "ApplicationCore.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/MonaSurfaceRenderer.h"
+#include "Rendering/MonaReview.h"
 #include "Widgets/MWindow.h"
 
 #include "RenderingThread.h"
@@ -59,6 +61,7 @@ namespace Durin::Mona
 	{
 		requiref(!CurrentApplication, "Mona application already initialized.");
 		CurrentApplication = std::shared_ptr<FMonaApplication>(new FMonaApplication());
+		FMonaFontServices::Initialize();
 		GApp = CurrentApplication;
 	}
 
@@ -66,6 +69,7 @@ namespace Durin::Mona
 	{
 		if (!CurrentApplication) return;
 		CurrentApplication->CloseAllWindowsImmediately();
+		FMonaFontServices::Shutdown();
 		CurrentApplication.reset();
 		GApp.reset();
 		DURIN_DEBUG(STR("Application shut down"));
@@ -179,9 +183,17 @@ namespace Durin::Mona
 			}
 			// GLFW delivers client coordinates. Only rasterization uses framebuffer pixels.
 			Surface->Logical = Size;
+			const double Start = Review::Now();
+			const auto* Previous = Review::CaptureSurfaces ? Surface->Root.GetSnapshot().get() : nullptr;
 			Surface->Root.SetSurface(Size, 1);
 			auto Paint = Surface->Root.Update();
 			Surface->Packet = PrepareSurfacePacket(*Paint, Size, Pixels);
+			if (Review::CaptureSurfaces)
+			{
+				Surface->Packet->PrepareMilliseconds = Review::Now() - Start;
+				Surface->Packet->SurfaceId = reinterpret_cast<uint64>(Surface.get());
+				Surface->Packet->Reused = Previous == Paint.get();
+			}
 		}
 	}
 

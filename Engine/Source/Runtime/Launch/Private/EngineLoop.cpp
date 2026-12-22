@@ -17,6 +17,8 @@
 #include "RHI.h"
 #include "RHIGlobals.h"
 #include "Mona.h"
+#include "Rendering/MonaReview.h"
+#include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/CookedMeshLoadManager.h"
@@ -314,7 +316,8 @@ namespace Durin
 		const double CurrentTime = FTime::Seconds();
 		auto& Application = Mona::FMonaApplication::Get();
 		// Input can change the pacing policy or wake earlier than the frame deadline.
-		if (GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, CurrentTime) > 0.0) return false;
+		const auto HostState = GetHostFrameState();
+		if (GetHostFrameWaitTimeout(HostState, LastTickTime, CurrentTime) > 0.0) return false;
 		const float DeltaSeconds = static_cast<float>(std::clamp(CurrentTime - LastTickTime, 0.0, 0.1));
 		LastTickTime = CurrentTime;
 		// All admitted host work and frame-end GC share one collection identity.
@@ -368,7 +371,16 @@ namespace Durin
 			GEngine->ConditionalCollectGarbage();
 		}
 
-		CalculateFPSTimings();
+		const auto T = CalculateFPSTimings();
+		if (Mona::Review::CaptureFrames && bTickHost && !bAllWindowsMinimized)
+		{
+			const auto& View = GEngine->GetMainSceneViewport();
+			const auto Size = View ? View->GetDesiredSize() : FVector2f{};
+			Mona::Review::Append({GRenderFrameCounter - 1, "frame", reinterpret_cast<uint64>(View.get()),
+				View ? View->GetSceneGeneration() : 0, static_cast<int>(Size.x), static_cast<int>(Size.y),
+				T.FrameIntervalMilliseconds, T.UIFrameBuildMilliseconds, T.SceneSubmissionMilliseconds,
+				T.UISubmissionMilliseconds, T.RenderSyncWaitMilliseconds, HostState.bFocused});
+		}
 		DURIN_PROFILE_FRAME_MARK();
 		return bTickHost;
 	}
@@ -445,6 +457,7 @@ namespace Durin
 
 		ShutdownAssetsAndModules();
 		ShutdownRenderingThread();
+		Mona::Review::Save();
 		RHIExit();
 		ShutdownWorkers();
 		ShutdownApplicationCore();

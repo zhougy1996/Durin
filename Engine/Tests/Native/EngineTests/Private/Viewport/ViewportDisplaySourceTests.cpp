@@ -18,6 +18,49 @@
 #include "Widgets/MonaWidgetRoot.h"
 
 #if defined(_WIN32)
+#include <Windows.h>
+#include <objbase.h>
+
+TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemainIndependent)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	auto Measure = []() -> std::shared_ptr<const FMonaTextMask> {
+		FMonaWidgetRoot Root;
+		Root.SetSurface({500, 100}, 1);
+		Root.SetContent(std::make_shared<MLabel>("Display 显示"));
+		auto List = Root.Update();
+		return List && List->size() == 1 ? List->front().Text : nullptr;
+	};
+	APTTYPE BeforeType{};
+	APTTYPEQUALIFIER Qualifier{};
+	const auto Before = CoGetApartmentType(&BeforeType, &Qualifier);
+	const auto Reference = Measure();
+	ASSERT_TRUE(Reference);
+	for (int Pass = 0; Pass < 2; ++Pass)
+	{
+		Mona::FMonaApplication::Create();
+		APTTYPE Active{};
+		EXPECT_EQ(CoGetApartmentType(&Active, &Qualifier), S_OK);
+		if (Before == CO_E_NOTINITIALIZED)
+			EXPECT_TRUE(Active == APTTYPE_STA || Active == APTTYPE_MAINSTA);
+		else EXPECT_EQ(Active, BeforeType);
+
+		auto First = Measure();
+		auto Second = Measure();
+		Mona::FMonaApplication::Shutdown();
+		APTTYPE After{};
+		EXPECT_EQ(CoGetApartmentType(&After, &Qualifier), Before);
+		if (SUCCEEDED(Before)) EXPECT_EQ(After, BeforeType);
+		ASSERT_TRUE(First && Second);
+		EXPECT_NE(First, Second);
+		EXPECT_EQ(First->Width, Reference->Width);
+		EXPECT_EQ(First->Height, Reference->Height);
+		EXPECT_EQ(First->Pixels, Reference->Pixels);
+		EXPECT_EQ(Second->Pixels, Reference->Pixels);
+	}
+}
+
 TEST(FMonaControls, NumericLabelPaintsIndependentlyOfRangeBar)
 {
 	using namespace Durin;

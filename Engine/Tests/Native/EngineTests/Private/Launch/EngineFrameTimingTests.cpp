@@ -13,7 +13,12 @@ namespace Durin
 		const FEngineFrameTiming Before = GetEngineFrameTiming();
 		RecordEngineFrameTickTiming(2.0f);
 		RecordEngineFrameRenderTimings(6.0f, 8.0f, 10.0f, 12.0f);
-		CalculateFPSTimings();
+		const auto Raw = CalculateFPSTimings();
+		EXPECT_FLOAT_EQ(Raw.EngineTickMilliseconds, 2.f);
+		EXPECT_FLOAT_EQ(Raw.UIFrameBuildMilliseconds, 6.f);
+		EXPECT_FLOAT_EQ(Raw.SceneSubmissionMilliseconds, 8.f);
+		EXPECT_FLOAT_EQ(Raw.UISubmissionMilliseconds, 10.f);
+		EXPECT_FLOAT_EQ(Raw.RenderSyncWaitMilliseconds, 12.f);
 		const FEngineFrameTiming Measured = GetEngineFrameTiming();
 		EXPECT_FLOAT_EQ(Measured.EngineTickMilliseconds, Before.EngineTickMilliseconds * 0.75f + 0.5f);
 		EXPECT_FLOAT_EQ(Measured.UIFrameBuildMilliseconds, Before.UIFrameBuildMilliseconds * 0.75f + 1.5f);
@@ -23,7 +28,7 @@ namespace Durin
 
 		// A minimized frame records tick phases but performs no rendering.
 		RecordEngineFrameTickTiming(2.0f);
-		CalculateFPSTimings();
+		EXPECT_FLOAT_EQ(CalculateFPSTimings().SceneSubmissionMilliseconds, 0.f);
 		const FEngineFrameTiming Minimized = GetEngineFrameTiming();
 		EXPECT_FLOAT_EQ(Minimized.EngineTickMilliseconds, Measured.EngineTickMilliseconds * 0.75f + 0.5f);
 		EXPECT_FLOAT_EQ(Minimized.UIFrameBuildMilliseconds, Measured.UIFrameBuildMilliseconds * 0.75f);
