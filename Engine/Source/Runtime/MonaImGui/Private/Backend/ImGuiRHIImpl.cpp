@@ -138,7 +138,7 @@ namespace Durin::MonaImGui
 		auto& App = Mona::FMonaApplication::Get();
 		Mona::FMonaRenderer* Renderer = App.GetRenderer();
 		const std::shared_ptr<MWindow> Window = ImGuiMonaImpl_GetViewportWindow(Viewport);
-		if (Renderer == nullptr || Window == nullptr || Window->IsMinimized())
+		if (Renderer == nullptr || Window == nullptr || Window->IsRetainedSurface() || Window->IsMinimized())
 		{
 			ViewportData.ViewportRHI = nullptr;
 			return;

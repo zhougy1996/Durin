@@ -15,6 +15,7 @@ namespace Durin
 	public:
 		MONA_API ~MWindow() override;
 
+		auto IsRetainedSurface() const -> bool { return IsMounted(); }
 		MONA_API auto DrawImmediate() -> void;
 
 		MONA_API auto SetImmediateDrawCallback(std::function<void()> Callback) -> bool;

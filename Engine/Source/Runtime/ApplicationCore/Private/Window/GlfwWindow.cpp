@@ -510,6 +510,11 @@ namespace Durin
 		}
 
 		auto PreviousWindowProc = reinterpret_cast<WNDPROC>(Window->PreviousWindowProcedure);
+		if (Message == WM_CAPTURECHANGED && GApp && Window->GlfwWindow)
+		{
+			if (auto PlatformWindow = FindPlatformWindow(Window->GlfwWindow))
+				if (auto* Handler = GApp->GetMessageHandler()) Handler->OnMouseCaptureLost(PlatformWindow);
+		}
 		if (Message == WM_ENTERSIZEMOVE)
 		{
 			Window->EnterModalLoop();

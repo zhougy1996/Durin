@@ -9,12 +9,18 @@
 
 namespace Durin
 {
+	class FShaderMapBase;
+	class FShaderType;
 	class MWidget;
 	class MWindow;
 }
 
 namespace Durin::Mona
 {
+	struct FNativeSurface;
+	struct FSurfacePacket;
+	class FSurfaceResources;
+	using FPrepareSurfaceShaders = bool (*)(FShaderMapBase&, std::span<const FShaderType* const>);
 	class FMonaRenderer;
 	class FMonaEventHandler;
 
@@ -43,6 +49,12 @@ namespace Durin::Mona
 
 		MONA_API auto AddWindow(std::shared_ptr<MWindow> InMonaWindow, bool bShowImmediately) -> std::shared_ptr<MWindow>;
 
+		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
+		// A host can consume surface packets directly without a Mona-managed swapchain.
+		MONA_API auto AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
+			std::function<void(FSurfacePacket)> Submit) -> bool;
+		MONA_API auto PrepareSurfaces() -> void;
+		MONA_API auto SubmitSurfaces() -> void;
 		MONA_API auto InitializeRenderer() -> void;
 		MONA_API auto ShutdownRenderer() -> void;
 
@@ -102,6 +114,7 @@ namespace Durin::Mona
 
 		auto OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, FVector2d CursorPos) -> bool override;
 
+		auto OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void override;
 		auto OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void override;
 
 		auto OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void override;
@@ -128,6 +141,9 @@ namespace Durin::Mona
 		std::vector<std::shared_ptr<MWindow>> WindowDestroyQueue;
 
 		std::shared_ptr<FMonaRenderer> Renderer{};
+		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
+		std::shared_ptr<FSurfaceResources> SurfaceResources;
+		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
 
 		// UI event handler
 		std::unique_ptr<FMonaEventHandler> MonaEventHandler{};

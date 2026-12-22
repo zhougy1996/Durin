@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[P0](../Plans/MonaRetainedCore.md) is complete. The [retained core](../Runtime/Application/MonaWidgets.md) passed headless tests and the user confirmed editor preview and resize behavior. [P1](../Plans/MonaNativeSurface.md) is active at Stage 0. The existing editor still uses immediate drawing. No performance gain has been measured. Later plan names below describe proposed work.
+[P0](../Plans/MonaRetainedCore.md) is complete. The [retained core](../Runtime/Application/MonaWidgets.md) passed headless tests and the user confirmed editor preview and resize behavior. [P1](../Plans/MonaNativeSurface.md) has passed automated Vulkan presentation checks in both the editor and cooked Game. Manual editor acceptance is pending. The existing editor still uses immediate drawing. No performance gain has been measured. Later plan names below describe proposed work.
 
 ## Outcome
 

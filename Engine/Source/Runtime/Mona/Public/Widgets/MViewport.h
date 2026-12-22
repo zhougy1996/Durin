@@ -32,6 +32,13 @@ namespace Durin
 
 		MONA_API auto WasTextureDrawn() const -> bool;
 
+	protected:
+		auto ComputeDesiredSize() const -> FVector2f override { return DesiredSize; }
+		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			Out.push_back({Bounds, Clip, 0xffffffffu, DisplaySource});
+		}
+
 	private:
 		// Logical widget size requested from the layout system.
 		FVector2f DesiredSize = {640.0f, 360.0f};

@@ -1,0 +1,172 @@
+#include "Rendering/MonaSurfaceRenderer.h"
+
+#include "Rendering/ViewportPresentation.h"
+#include "CoreGlobals.h"
+#include "RenderingThread.h"
+#include "RHI.h"
+#include "RHICommandList.h"
+#include "RHITransition.h"
+#include "Shader/Shader.h"
+#include "Shader/ShaderCookedLibrary.h"
+#include "Shader/ShaderCompilerCore.h"
+#include "Shader/ShaderData.h"
+
+namespace Durin::Mona
+{
+	class FMonaSurfaceVS : public FShader
+	{
+	public:
+		BEGIN_SHADER_PARAMETERS(FMonaSurfaceVS)
+		END_SHADER_PARAMETERS();
+		DURIN_DECLARE_SHADER(FMonaSurfaceVS, FShader, "/Engine/MonaSurface", EShaderFrequency::Vertex, "VertexMain");
+	};
+
+	class FMonaSurfacePS : public FShader
+	{
+	public:
+		BEGIN_SHADER_PARAMETERS(FMonaSurfacePS)
+			SHADER_PARAMETER_TEXTURE(Image);
+			SHADER_PARAMETER_SAMPLER(ImageSampler);
+		END_SHADER_PARAMETERS();
+		DURIN_DECLARE_SHADER(FMonaSurfacePS, FShader, "/Engine/MonaSurface", EShaderFrequency::Fragment, "FragmentMain");
+	};
+
+	const FShaderProgramRegistration GMonaSurfaceProgram("Mona", "Mona.Surface",
+		EShaderRequestEligibility::GameAndEditor, {&FMonaSurfaceVS::StaticType(), &FMonaSurfacePS::StaticType()});
+
+	class FSurfaceResources
+	{
+	public:
+		FShaderMapBase Map;
+		TShaderRef<FMonaSurfaceVS> VS;
+		TShaderRef<FMonaSurfacePS> PS;
+		FTextureRHIRef White;
+		FSamplerRHIRef Sampler;
+		FVertexDeclarationRHIRef Declaration;
+		std::unordered_map<EPixelFormat, FGraphicsPipelineStateRHIRef> Pipelines;
+
+		auto Pipeline(EPixelFormat Format, const FRHIRenderTargetLayout& Layout) -> FGraphicsPipelineStateRHIRef
+		{
+			auto& State = Pipelines[Format];
+			if (State) return State;
+			FVertexDeclarationElementList Elements;
+			constexpr uint32 Stride = sizeof(FSurfaceVertex);
+			Elements[0] = FVertexElement(0, offsetof(FSurfaceVertex, Position), EVertexElementType::Float2, 0, Stride);
+			Elements[1] = FVertexElement(0, offsetof(FSurfaceVertex, UV), EVertexElementType::Float2, 1, Stride);
+			Elements[2] = FVertexElement(0, offsetof(FSurfaceVertex, Color), EVertexElementType::UByte4N, 2, Stride);
+			FGraphicsPipelineStateInitializer Init;
+			Init.RenderTargetLayout = Layout;
+			Init.BoundShaders.VertexShader = VS.GetRHIShader();
+			Init.BoundShaders.FragmentShader = PS.GetRHIShader();
+			if (!Declaration) Declaration = GDynamicRHI->RHICreateVertexDeclaration(Elements);
+			Init.VertexDeclaration = Declaration;
+			Init.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
+			Init.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+			Init.PipelineLayout = Map.GetMergedPipelineLayout();
+			State = GDynamicRHI->RHICreateGraphicsPipelineState(FName("MonaSurface"), Init);
+			return State;
+		}
+	};
+
+	auto CreateSurfaceResources(FPrepareSurfaceShaders Prepare) -> std::shared_ptr<FSurfaceResources>
+	{
+		auto R = std::make_shared<FSurfaceResources>();
+		std::array<const FShaderType*, 2> Types{&FMonaSurfaceVS::StaticType(), &FMonaSurfacePS::StaticType()};
+		if (GetShaderDataDomain() == EShaderDataDomain::Cooked)
+		{
+			// The cooked inventory stores members in canonical type-name order.
+			auto Members = Types;
+			std::ranges::sort(Members, {}, &FShaderType::GetName);
+			FShaderCompilerOutput Output;
+			auto Result = LoadCookedShaderRuntimeRequest("Mona.Surface", Members, Output);
+			if (Result) Result = R->Map.Initialize(Members, Output, FShaderCompileOptions(GetRuntimeShaderTarget()));
+			if (!Result)
+			{
+				DURIN_ERROR("Could not load cooked Mona surface shaders: {}", Result.error());
+				return {};
+			}
+		}
+		else if (!Prepare || !Prepare(R->Map, Types)) return {};
+		R->VS = TShaderRef<FMonaSurfaceVS>(static_cast<FMonaSurfaceVS*>(R->Map.GetShader(Types[0])), &R->Map);
+		R->PS = TShaderRef<FMonaSurfacePS>(static_cast<FMonaSurfacePS*>(R->Map.GetShader(Types[1])), &R->Map);
+		ENQUEUE_RENDER_COMMAND(CreateSurfaceDefaults)([R](FRHICommandListImmediate& Cmd) {
+			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
+			R->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
+			auto Desc = FRHITextureCreateDesc::Create2D("MonaWhite", 1, 1, EPixelFormat::RGBA8_UNORM);
+			Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
+			R->White = RHICreateTexture(Desc);
+			static constexpr uint32 Pixel = 0xffffffffu;
+			Cmd.UpdateTexture2D(R->White, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4, std::as_bytes(std::span(&Pixel, 1)));
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(R->White, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+		});
+		return R;
+	}
+
+	auto SubmitSurface(std::shared_ptr<FSurfaceResources> R, std::shared_ptr<FSurfaceBuffers> Buffers, FViewportRHIRef Target, FSurfacePacket Packet) -> void
+	{
+		ENQUEUE_RENDER_COMMAND(MonaSurface)([R, Buffers, Target, Packet = std::move(Packet)](FRHICommandListImmediate& Cmd) {
+			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
+			Cmd.BeginDrawingViewport(Target, nullptr);
+			auto Back = GDynamicRHI->RHIGetViewportBackBuffer(Target);
+			if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y)
+			{
+				Cmd.EndDrawingViewport(Target, false, false);
+				return;
+			}
+			FRHIRenderPassInfo Pass{};
+			Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+			Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Back->GetFormat();
+			Pass.ColorRenderTargets[0] = Back;
+			Pass.ColorClearValues[0] = FClearValueBinding(0.03f, 0.04f, 0.06f, 1.f);
+			auto Pipeline = R->Pipeline(Back->GetFormat(), Pass.RenderTargetLayout);
+			if (!Pipeline)
+			{
+				Cmd.EndDrawingViewport(Target, false, false);
+				return;
+			}
+			auto& Buffer = Buffers->Vertices[GRenderFrameCounterRenderThread % FrameInFlight];
+			if (!Packet.Vertices.empty())
+			{
+				const auto Bytes = static_cast<uint32>(Packet.Vertices.size() * sizeof(FSurfaceVertex));
+				if (!Buffer || Buffer->GetSize() < Bytes)
+				{
+					auto Desc = FRHIBufferCreateDesc::CreateVertex("MonaVertices", std::max(4096u, Bytes));
+					Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+					Buffer = GDynamicRHI->RHICreateBuffer(Cmd, Desc);
+				}
+				void* Data = GDynamicRHI->RHILockBuffer(Cmd, Buffer, 0, Bytes, EResourceLockMode::WriteOnlyDiscard);
+				std::memcpy(Data, Packet.Vertices.data(), Bytes);
+				GDynamicRHI->RHIUnlockBuffer(Cmd, Buffer);
+				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
+			}
+			FConsumedViewportOutputs Outputs;
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+			Cmd.BeginRenderPass(Pass, "MonaSurface");
+			if (!Packet.Batches.empty())
+			{
+				Cmd.SetGraphicsPipelineState(*Pipeline);
+				Cmd.SetViewport(0, 0, 0, Packet.Pixels.x, Packet.Pixels.y, 1);
+				Cmd.BindVertexBuffer(0, Buffer, 0);
+				for (const auto& Batch : Packet.Batches)
+				{
+					if (Batch.Receipt)
+					{
+						const auto Generation = Batch.Receipt->GetProduced();
+						if (Batch.Receipt->HasFailed() || !Generation) continue;
+						Outputs.emplace_back(Batch.Receipt, Generation);
+					}
+					const auto [X, Y, W, H] = Batch.Scissor;
+					Cmd.SetScissor(X, Y, W, H);
+					FMonaSurfacePS::FParameters Params;
+					Params.Image = Batch.Texture ? Batch.Texture : R->White;
+					Params.ImageSampler = R->Sampler;
+					SetShaderParameters(Cmd, R->PS, Params);
+					Cmd.Draw({.VertexCount = Batch.Count, .FirstVertex = Batch.First});
+				}
+			}
+			Cmd.EndRenderPass();
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
+			EndDrawingViewportWithReceipts(Cmd, Target, true, std::move(Outputs));
+		});
+	}
+}

@@ -21,11 +21,16 @@ namespace Durin
 		}
 	};
 
+	class IViewportDisplaySource;
+
 	struct FMonaBox
 	{
 		FMonaRect Bounds;
 		FMonaRect Clip;
 		uint32 Color;
+		// An expired image skips drawing. An absent slot denotes a solid box.
+		std::optional<std::weak_ptr<IViewportDisplaySource>> Image{};
+		FMonaRect UV{{0, 0}, {1, 1}};
 	};
 
 	using FMonaPaintList = std::vector<FMonaBox>;

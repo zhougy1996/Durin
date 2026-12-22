@@ -183,7 +183,7 @@ namespace Durin
 		if (IsWindowBacked())
 		{
 			const std::shared_ptr<MWindow> WindowPtr = Window.lock();
-			if (WindowPtr == nullptr)
+			if (WindowPtr == nullptr || WindowPtr->IsRetainedSurface())
 			{
 				ViewportRHI = nullptr;
 				return;

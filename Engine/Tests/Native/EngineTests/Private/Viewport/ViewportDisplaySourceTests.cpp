@@ -9,6 +9,7 @@
 #include "MonaUIBackend.h"
 #include "MonaTestFixtures.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "Rendering/MonaSurface.h"
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MViewport.h"
@@ -58,7 +59,7 @@ TEST(FMonaWindowTests, ReplacementDetachesOldTreeAndPreservesWindowLookup)
 
 namespace
 {
-	class FTestClientAreaWindow final : public Durin::FGenericWindow
+	class FTestClientAreaWindow : public Durin::FGenericWindow
 	{
 	public:
 		auto ReshapeWindow(int32, int32, int32, int32) -> void override {}
@@ -190,6 +191,65 @@ TEST(FMonaApplicationLifetimeTests, ClosesStartupWindowsWithoutRHIOrRenderAdmiss
 	EXPECT_FALSE(Mona::FMonaApplication::IsInitialized());
 	EXPECT_EQ(GDynamicRHI, nullptr);
 	Mona::FMonaApplication::Shutdown();
+}
+
+TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
+{
+	using namespace Durin;
+	if (!GIsGameThreadIdInitialized)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+	}
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		bool PreviousExit = GIsRequestingExit;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+	} Restore;
+	GIsRequestingExit = false;
+	Mona::FMonaApplication::Create();
+	auto& App = Mona::FMonaApplication::Get();
+	struct FNativeWindow final : FTestClientAreaWindow
+	{
+		bool bMinimized = false;
+		auto IsMinimized() const -> bool override { return bMinimized; }
+		auto IsVisible() const -> bool override { return !bMinimized; }
+	};
+	auto Host = std::make_shared<MWindow>();
+	auto NativeHost = std::make_shared<FNativeWindow>();
+	Host->SetNativeWindow(NativeHost);
+	App.AddWindow(Host, false);
+	auto OpenCompanion = [&] {
+		auto Window = std::make_shared<MWindow>();
+		Window->SetNativeWindow(std::make_shared<FNativeWindow>());
+		EXPECT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {}));
+		Host->AddChildWindow(Window);
+		return Window;
+	};
+	auto Companion = OpenCompanion();
+	NativeHost->bMinimized = true;
+	EXPECT_FALSE(App.AreAllWindowsMinimized());
+	Companion->RequestCloseWindow();
+	App.FlushPendingWindowDestroys();
+	EXPECT_TRUE(App.AreAllWindowsMinimized());
+	EXPECT_TRUE(Host->GetChildWindows().empty());
+	EXPECT_FALSE(GIsRequestingExit);
+
+	NativeHost->bMinimized = false;
+	Companion = OpenCompanion();
+	bool bRequested = false;
+	Host->SetCloseRequestHandler([&] { bRequested = true; });
+	Host->RequestCloseWindow();
+	App.FlushPendingWindowDestroys();
+	EXPECT_TRUE(bRequested);
+	EXPECT_EQ(App.GetWindows().size(), 2u);
+	EXPECT_TRUE(Companion->IsRetainedSurface());
+	Host->RequestDestroyWindow();
+	App.FlushPendingWindowDestroys();
+	EXPECT_TRUE(App.GetWindows().empty());
+	EXPECT_FALSE(Companion->IsRetainedSurface());
+	EXPECT_TRUE(GIsRequestingExit);
 }
 
 TEST(FMonaWindowGeometryTests, BindsActualClientGeometryBeforeTheFirstResizeEvent)
@@ -372,6 +432,194 @@ TEST(FViewportDisplaySourceTests, CoalescesWindowResizeRequestsUntilPrepared)
 	ViewportInfo.SubmittedExtent = *PendingExtent;
 	ViewportInfo.QueueResize({1024, 768});
 	EXPECT_FALSE(ViewportInfo.PendingExtent.has_value());
+}
+
+TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
+{
+	using namespace Durin;
+	struct FProbe final : MBox
+	{
+		FProbe() : MBox({100, 100}, 1) {}
+		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down)
+			{
+				++Begins;
+				return {.bHandled = true, .bFocus = true, .bCapture = true};
+			}
+			if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape)
+			{
+				++Escapes;
+				return {.bHandled = true, .bRelease = true};
+			}
+			if (Event.Type == EMonaInput::Up) ++Ends;
+			if (Event.Type == EMonaInput::CaptureLost) ++Losses;
+			return {.bHandled = true};
+		}
+	};
+	struct FObserver final : Mona::FMonaEventHandler
+	{
+		int Down = 0, Up = 0;
+		auto OnMouseDown(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
+		{
+			++Down;
+			return false;
+		}
+		auto OnMouseUp(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
+		{
+			++Up;
+			return false;
+		}
+	};
+	if (!GIsGameThreadIdInitialized)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+	}
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		bool PreviousExit = GIsRequestingExit;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+	} Restore;
+	Mona::FMonaApplication::Create();
+	auto& App = Mona::FMonaApplication::Get();
+	auto* Handler = App.GetMessageHandler();
+	auto Game = std::make_unique<FObserver>();
+	auto* Gameplay = Game.get();
+	App.SetGameEventHandler(std::move(Game));
+	auto UI = std::make_unique<FObserver>();
+	auto* Immediate = UI.get();
+	App.SetMonaEventHandler(std::move(UI));
+
+	auto Native = std::make_shared<FTestClientAreaWindow>();
+	auto Window = std::make_shared<MWindow>();
+	Window->SetNativeWindow(Native);
+	auto Probe = std::make_shared<FProbe>();
+	ASSERT_TRUE(Window->SetContent(Probe));
+	int Submits = 0;
+	ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FSurfacePacket Packet) {
+		ASSERT_EQ(Packet.Batches.size(), 1u);
+		++Submits;
+	}));
+	EXPECT_FALSE(App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {}));
+	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
+	EXPECT_FALSE(Mona::GetActiveUIBackend());
+	int Draws = 0;
+	auto Legacy = std::make_shared<MWindow>();
+	Legacy->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+	ASSERT_TRUE(Legacy->SetImmediateDrawCallback([&] { ++Draws; }));
+	App.AddWindow(Legacy, false);
+	auto Direct = std::make_shared<MWindow>();
+	Direct->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+	App.AddWindow(Direct, false);
+	EXPECT_FALSE(App.AddSurfaceWindow(Direct, [](Mona::FSurfacePacket) {}));
+	App.PrepareSurfaces();
+	App.DrawWindows();
+	EXPECT_EQ(Draws, 1);
+	App.SubmitSurfaces();
+	App.SubmitSurfaces();
+	EXPECT_EQ(Submits, 1);
+	App.PrepareSurfaces();
+	Handler->OnWindowViewportResize(Native, 800, 600, false);
+	App.SubmitSurfaces();
+	EXPECT_EQ(Submits, 1);
+	EXPECT_TRUE(App.GetInputCapture(Native).bMouse);
+	EXPECT_TRUE(Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10}));
+	EXPECT_TRUE(Handler->OnMouseUp(Native, EMouseButton::Left, {-10, -10}));
+	Handler->OnMouseCaptureLost(Native);
+	EXPECT_EQ(Probe->Begins, 1);
+	EXPECT_EQ(Probe->Ends, 1);
+	EXPECT_EQ(Probe->Losses, 0);
+	EXPECT_EQ(Gameplay->Down, 0);
+	EXPECT_EQ(Gameplay->Up, 1);
+	EXPECT_EQ(Immediate->Down + Immediate->Up, 0);
+	Handler->OnMouseDown(Legacy->GetNativeWindow(), EMouseButton::Left, {10, 10});
+	EXPECT_EQ(Immediate->Down, 1);
+	EXPECT_EQ(Probe->Begins, 1);
+	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
+	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::None, false);
+	Handler->OnKeyUp(Native, EKey::Escape, EKeyModFlags::None);
+	Handler->OnMouseCaptureLost(Native);
+	EXPECT_EQ(Probe->Escapes, 1);
+	EXPECT_EQ(Probe->Losses, 0);
+	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
+	Handler->OnMouseCaptureLost(Native);
+	Handler->OnWindowFocus(Native, false);
+	EXPECT_EQ(Probe->Losses, 1);
+	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
+	App.PrepareSurfaces();
+	App.RequestDestroyWindow(Window);
+	App.SubmitSurfaces();
+	EXPECT_EQ(Submits, 1);
+	EXPECT_EQ(Probe->Losses, 2);
+	EXPECT_FALSE(Window->IsRetainedSurface());
+}
+
+TEST(FMonaSurfaceTests, BatchesAdjacentQuadsWithoutLosingClipOrStacking)
+{
+	using namespace Durin;
+	const FMonaRect Bounds{{0, 0}, {100, 50}};
+	FMonaBox Box{Bounds, Bounds, 0xffeebb11};
+	FMonaBox Inset{Bounds, {{2, 4}, {82, 44}}, 0x80665544};
+	const auto Packet = Mona::PrepareSurfacePacket({Box, Box, Inset, Box}, {100, 50}, {125, 100});
+	ASSERT_EQ(Packet.Batches.size(), 3u);
+	EXPECT_EQ(Packet.Batches[0].Count, 12u);
+	EXPECT_EQ(Packet.Batches[1].First, 12u);
+	EXPECT_EQ(Packet.Batches[1].Scissor, (std::array<int32, 4>{3, 8, 100, 80}));
+	EXPECT_EQ(Packet.Batches[2].First, 18u);
+	ASSERT_EQ(Packet.Vertices.size(), 24u);
+	EXPECT_EQ(Packet.Vertices[0].Position, FVector2f(-1, -1));
+	EXPECT_EQ(Packet.Vertices[2].Position, FVector2f(1, 1));
+	EXPECT_EQ(Packet.Vertices[12].Color, Inset.Color);
+	EXPECT_EQ(Packet.Vertices[12].UV, FVector2f(0, 0));
+	EXPECT_EQ(Packet.Vertices[14].UV, FVector2f(1, 1));
+	EXPECT_TRUE(Mona::PrepareSurfacePacket({Box}, {100, 50}, {}).Batches.empty());
+}
+
+TEST(FMonaSurfaceTests, CachedImageRenewsDemandAndRetainsOnlySubmittedTextures)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<MVerticalBox>();
+	auto View = std::make_shared<MViewport>();
+	auto Source = std::make_shared<FTestDisplaySource>();
+	View->SetDisplaySource(Source);
+	View->SetDesiredSize({80, 60});
+	ASSERT_TRUE(Stack->AddChild(View));
+	ASSERT_TRUE(Root.SetContent(Stack));
+	ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
+	auto Paint = Root.Update();
+	auto Prepare = [&] { return Mona::PrepareSurfacePacket(*Root.Update(), {80, 40}, {120, 80}); };
+	EXPECT_TRUE(Prepare().Batches.empty());
+	EXPECT_EQ(Source->SubmittedCount, 0u);
+	Source->Texture = new FTestTexture();
+	auto First = Prepare();
+	ASSERT_EQ(First.Batches.size(), 1u);
+	EXPECT_EQ(First.Batches[0].Texture, Source->Texture);
+	EXPECT_EQ(Source->LastDesiredSize, FVector2f(120, 120));
+	EXPECT_EQ(First.Batches[0].Scissor, (std::array<int32, 4>{0, 0, 120, 80}));
+	for (int Frame = 0; Frame < 120; ++Frame)
+	{
+		Source->Texture = new FTestTexture();
+		auto Packet = Prepare();
+		ASSERT_EQ(Packet.Batches.size(), 1u);
+		EXPECT_EQ(Packet.Batches[0].Texture, Source->Texture);
+		EXPECT_NE(First.Batches[0].Texture, Source->Texture);
+		EXPECT_EQ(Root.GetSnapshot(), Paint);
+	}
+	EXPECT_EQ(Source->SubmittedCount, 121u);
+	auto Clipped = Paint->front();
+	Clipped.Clip.Max = Clipped.Clip.Min;
+	EXPECT_TRUE(Mona::PrepareSurfacePacket({Clipped}, {80, 40}, {120, 80}).Batches.empty());
+	EXPECT_EQ(Source->SubmittedCount, 121u);
+	ASSERT_TRUE(View->SetCollapsed(true));
+	EXPECT_TRUE(Prepare().Batches.empty());
+	EXPECT_EQ(Source->SubmittedCount, 121u);
+	ASSERT_TRUE(View->SetCollapsed(false));
+	Source.reset();
+	EXPECT_TRUE(Prepare().Batches.empty());
 }
 
 TEST(FViewportDisplaySourceTests, PublishesSizeBeforeReadingTextureAndDoesNotRetainSource)

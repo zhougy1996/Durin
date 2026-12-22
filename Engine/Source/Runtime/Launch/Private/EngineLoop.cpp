@@ -45,6 +45,7 @@
 
 #include "Engine/EngineGlobals.h"
 #include "EngineFrame.h"
+#include "MonaSample.h"
 #include "EngineFramePhases.h"
 #include "ProcessCrashServices.h"
 #include "Widgets/MWindow.h"
@@ -228,6 +229,7 @@ namespace Durin
 		// Start command admission before UI services publish render-thread work.
 		InitRenderingThread();
 		Mona::InitializeRendering();
+		if (!MonaSample::InitializeBeforeBackend(StartupWindow)) ExitOnStartupFailure("Mona", "Native surface did not present.");
 #if DURIN_WITH_EDITOR
 		MonaImGui::Initialize();
 #endif
@@ -342,6 +344,7 @@ namespace Durin
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.GameLogic");
 			GEngine->Tick(DeltaSeconds, false);
+			MonaSample::Tick();
 		}
 		else
 		{
@@ -428,6 +431,7 @@ namespace Durin
 			return;
 		}
 
+		MonaSample::Shutdown();
 		GEngine->PreExit();
 		CancelAsyncLoading();
 #if DURIN_WITH_EDITOR

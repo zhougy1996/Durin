@@ -12,7 +12,9 @@ namespace Durin
 
 	auto MViewport::SetDesiredSize(const FVector2f& InDesiredSize) -> void
 	{
+		if (!CanChange() || DesiredSize == InDesiredSize) return;
 		DesiredSize = InDesiredSize;
+		Invalidate(EMonaDirty::Layout);
 	}
 
 	auto MViewport::GetDesiredSize() const -> FVector2f
@@ -22,10 +24,12 @@ namespace Durin
 
 	auto MViewport::SetDisplaySource(const std::shared_ptr<IViewportDisplaySource>& InDisplaySource) -> void
 	{
+		if (!CanChange()) return;
 		if (DisplaySource.lock() == InDisplaySource
 			&& (InDisplaySource != nullptr || RegisteredTexture == nullptr)) return;
 		ReleaseRegisteredTexture();
 		DisplaySource = InDisplaySource;
+		Invalidate(EMonaDirty::Paint);
 	}
 
 	auto MViewport::GetDisplaySource() const -> std::shared_ptr<IViewportDisplaySource>

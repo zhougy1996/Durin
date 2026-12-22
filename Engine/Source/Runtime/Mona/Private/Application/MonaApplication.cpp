@@ -7,6 +7,7 @@
 #include "Application/MonaWindowHelper.h"
 #include "ApplicationCore.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "Rendering/MonaSurfaceRenderer.h"
 #include "Widgets/MWindow.h"
 
 #include "RenderingThread.h"
@@ -109,6 +110,97 @@ namespace Durin::Mona
 		return ActiveTopLevelWindow.lock();
 	}
 
+	struct FNativeSurface
+	{
+		FMonaWidgetRoot Root;
+		FVector2f Logical{};
+		std::optional<FSurfacePacket> Packet;
+		std::function<void(FSurfacePacket)> Submit;
+	};
+
+	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool
+	{
+		// Native targets are created here. Existing scene and platform windows cannot be adopted.
+		if (!Renderer || !Window || Window->GetNativeWindow() || Window->GetParentWindow()
+			|| std::ranges::contains(Windows, Window)) return false;
+		if (!SurfaceResources) SurfaceResources = CreateSurfaceResources(Prepare);
+		if (!SurfaceResources) return false;
+		if (!AddSurfaceWindow(Window, [this, Window, Buffers = std::make_shared<FSurfaceBuffers>()](FSurfacePacket Packet) {
+			if (auto Target = Renderer->PrepareViewportForDraw(*Window))
+				SubmitSurface(SurfaceResources, Buffers, Target, std::move(Packet));
+		})) return false;
+		// Vulkan resolves its presentation target through the registered application window.
+		if (!Renderer->CreateViewport(Window))
+		{
+			RequestDestroyWindow(Window);
+			return false;
+		}
+		Window->ShowWindow();
+		return true;
+	}
+
+	auto FMonaApplication::AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
+		std::function<void(FSurfacePacket)> Submit) -> bool
+	{
+		if (!Window || !Submit || Window->GetParentWindow() || std::ranges::contains(Windows, Window)) return false;
+		if (Window->GetNativeWindow() && FindWindowByPlatformWindow(Window->GetNativeWindow())) return false;
+		auto Surface = std::make_shared<FNativeSurface>();
+		if (!Surface->Root.SetContent(Window)) return false;
+		Surface->Submit = std::move(Submit);
+		AddWindow(Window, false);
+		Surfaces.emplace(Window.get(), Surface);
+		return true;
+	}
+
+	auto FMonaApplication::FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>
+	{
+		if (Surfaces.empty()) return {};
+		auto Window = FindWindowByPlatformWindow(Platform);
+		const auto It = Surfaces.find(Window.get());
+		return It == Surfaces.end() ? nullptr : It->second;
+	}
+
+	auto FMonaApplication::PrepareSurfaces() -> void
+	{
+		if (Surfaces.empty()) return;
+		// A callback can close its own window or another surface during this pass.
+		for (auto Snapshot = Windows; const auto& Window : Snapshot)
+		{
+			auto It = Surfaces.find(Window.get());
+			if (It == Surfaces.end()) continue;
+			auto Surface = It->second;
+			Surface->Packet.reset();
+			const auto Size = Window->GetWindowSize();
+			const auto Pixels = Window->GetViewportSize();
+			if (Window->IsMinimized() || Size.x <= 0 || Size.y <= 0 || Pixels.x <= 0 || Pixels.y <= 0)
+			{
+				Surface->Root.CancelInteraction();
+				continue;
+			}
+			// GLFW delivers client coordinates. Only rasterization uses framebuffer pixels.
+			Surface->Logical = Size;
+			Surface->Root.SetSurface(Size, 1);
+			auto Paint = Surface->Root.Update();
+			Surface->Packet = PrepareSurfacePacket(*Paint, Size, Pixels);
+		}
+	}
+
+	auto FMonaApplication::SubmitSurfaces() -> void
+	{
+		if (Surfaces.empty()) return;
+		// A callback can close its own window or another surface during this pass.
+		for (auto Snapshot = Windows; const auto& Window : Snapshot)
+		{
+			auto It = Surfaces.find(Window.get());
+			if (It == Surfaces.end()) continue;
+			auto Surface = It->second;
+			auto Packet = std::exchange(Surface->Packet, std::nullopt);
+			if (!Packet || Window->IsMinimized() || Surface->Logical != Window->GetWindowSize()
+				|| Packet->Pixels != Window->GetViewportSize()) continue;
+			Surface->Submit(std::move(*Packet));
+		}
+	}
+
 	auto FMonaApplication::AddWindow(std::shared_ptr<MWindow> InMonaWindow, const bool bShowImmediately) -> std::shared_ptr<MWindow>
 	{
 		if (InMonaWindow == nullptr)
@@ -152,6 +244,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::ShutdownRenderer() -> void
 	{
+		SurfaceResources.reset();
 		Renderer.reset();
 	}
 
@@ -171,6 +264,8 @@ namespace Durin::Mona
 			{
 				ActiveTopLevelWindow.reset();
 			}
+			if (auto Node = Surfaces.extract(WindowToDestroy.get()); Node)
+				Node.mapped()->Root.CancelInteraction();
 			if (Renderer) Renderer->OnWindowDestroyed(WindowToDestroy);
 		}
 	}
@@ -214,7 +309,7 @@ namespace Durin::Mona
 		// Native intent is not authorization: the window owner may defer or cancel it.
 		PlatformWindow->SetShouldClose(false);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnWindowCloseRequested(PlatformWindow);
-		if ((MonaEventHandler && MonaEventHandler->OnWindowCloseRequested(PlatformWindow)) || bGameHandled)
+		if ((!FindSurface(PlatformWindow) && MonaEventHandler && MonaEventHandler->OnWindowCloseRequested(PlatformWindow)) || bGameHandled)
 		{
 			return;
 		}
@@ -261,7 +356,8 @@ namespace Durin::Mona
 		bool bHasMinimizedWindow = false;
 		for (const std::shared_ptr<MWindow>& Window : Windows)
 		{
-			if (Window == nullptr || Window->GetParentWindow() != nullptr)
+			// Owned native surfaces can remain visible when their owner is minimized.
+			if (!Window || (Window->GetParentWindow() && !Surfaces.contains(Window.get())))
 			{
 				continue;
 			}
@@ -389,7 +485,11 @@ namespace Durin::Mona
 			}
 		}
 
-		if (MonaEventHandler)
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			if (!bFocused) Surface->Root.CancelInteraction();
+		}
+		else if (MonaEventHandler)
 		{
 			MonaEventHandler->OnWindowFocused(InPlatformWindow, bFocused);
 		}
@@ -437,7 +537,12 @@ namespace Durin::Mona
 			Window->SetCachedSize(NewSize);
 		}
 
-		if (MonaEventHandler)
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			if (bInWasMinimized) Surface->Root.CancelInteraction();
+			Surface->Root.SetSurface({static_cast<float>(InWidth), static_cast<float>(InHeight)}, 1);
+		}
+		else if (MonaEventHandler)
 		{
 			MonaEventHandler->OnWindowResized(InPlatformWindow, InWidth, InHeight, bInWasMinimized);
 		}
@@ -450,12 +555,16 @@ namespace Durin::Mona
 			const FVector2f NewViewportSize = FVector2f(static_cast<float>(InWidth), static_cast<float>(InHeight));
 			Window->SetCachedViewportSize(NewViewportSize);
 
-			if (MonaEventHandler)
+			if (auto Surface = FindSurface(InPlatformWindow))
+			{
+				if (bInWasMinimized) Surface->Root.CancelInteraction();
+			}
+			else if (MonaEventHandler)
 			{
 				MonaEventHandler->OnWindowViewportResized(InPlatformWindow, InWidth, InHeight, bInWasMinimized);
 			}
 
-			if (!bInWasMinimized)
+			if (!bInWasMinimized && Renderer)
 			{
 				Renderer->RequestResize(Window, InWidth, InHeight);
 			}
@@ -469,7 +578,7 @@ namespace Durin::Mona
 			Window->SetCachedScreenPosition(FVector2f(static_cast<float>(InX), static_cast<float>(InY)));
 		}
 
-		if (MonaEventHandler)
+		if (MonaEventHandler && !FindSurface(InPlatformWindow))
 		{
 			MonaEventHandler->OnWindowMoved(InPlatformWindow, InX, InY);
 		}
@@ -477,11 +586,18 @@ namespace Durin::Mona
 
 	auto FMonaApplication::GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture
 	{
+		// Dedicated native surfaces own both devices. Still forward physical releases.
+		if (FindSurface(Window)) return {true, true};
 		return MonaEventHandler ? MonaEventHandler->GetInputCapture(Window) : FMonaInputCapture{};
 	}
 
 	auto FMonaApplication::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool
 	{
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			Surface->Root.Dispatch({EMonaInput::KeyDown, {}, Key});
+			return true;
+		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnKeyDown(InPlatformWindow, Key, Mods, IsRepeat);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnKeyDown(InPlatformWindow, Key, Mods, IsRepeat);
 		return bUIHandled || bGameHandled;
@@ -489,6 +605,12 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool
 	{
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			Surface->Root.Dispatch({EMonaInput::KeyUp, {}, Key});
+			if (GameEventHandler) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
+			return true;
+		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 		return bUIHandled || bGameHandled;
@@ -496,19 +618,32 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool
 	{
+		if (FindSurface(InPlatformWindow)) return true;
 		return MonaEventHandler ? MonaEventHandler->OnKeyChar(InPlatformWindow, Codepoint) : false;
 	}
 
 	auto FMonaApplication::OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, const FVector2d CursorPos) -> bool
 	{
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			Surface->Root.Dispatch({EMonaInput::Move, FVector2f(CursorPos)});
+			return true;
+		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseMove(InPlatformWindow, CursorPos);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnMouseMove(InPlatformWindow, CursorPos);
 		return bUIHandled || bGameHandled;
 	}
 
+	auto FMonaApplication::OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void
+	{
+		// GLFW releases Win32 capture after normal button up as well.
+		if (auto Surface = FindSurface(Window); Surface && Surface->Root.GetCapture())
+			Surface->Root.CancelInteraction();
+	}
+
 	auto FMonaApplication::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
-		if (MonaEventHandler)
+		if (MonaEventHandler && !FindSurface(InPlatformWindow))
 		{
 			MonaEventHandler->OnMouseEnter(InPlatformWindow);
 		}
@@ -517,7 +652,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
-		if (MonaEventHandler)
+		if (MonaEventHandler && !FindSurface(InPlatformWindow))
 		{
 			MonaEventHandler->OnMouseLeave(InPlatformWindow);
 		}
@@ -526,6 +661,11 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
 	{
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			if (Button == EMouseButton::Left) Surface->Root.Dispatch({EMonaInput::Down, FVector2f(CursorPos)});
+			return true;
+		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos);
 		return bUIHandled || bGameHandled;
@@ -533,6 +673,12 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
 	{
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			if (Button == EMouseButton::Left) Surface->Root.Dispatch({EMonaInput::Up, FVector2f(CursorPos)});
+			if (GameEventHandler) GameEventHandler->OnMouseUp(InPlatformWindow, Button, CursorPos);
+			return true;
+		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseUp(InPlatformWindow, Button, CursorPos);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnMouseUp(InPlatformWindow, Button, CursorPos);
 		return bUIHandled || bGameHandled;
@@ -540,6 +686,10 @@ namespace Durin::Mona
 
 	bool FMonaApplication::OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY)
 	{
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			return true;
+		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseWheel(InPlatformWindow, DeltaX, DeltaY);
 		const bool bGameHandled = GameEventHandler && GameEventHandler->OnMouseWheel(InPlatformWindow, DeltaX, DeltaY);
 		return bUIHandled || bGameHandled;
