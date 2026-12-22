@@ -140,14 +140,14 @@ namespace Durin
 			const auto Revision = Owner->GetMaterialContentRevision();
 			Owners.push_back({FObjectKey(Owner), Revision});
 		}
-		const auto* Base = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
+		const auto* Base = Cast<DMaterial>(Owners.back().Owner.ResolveObjectPtr());
 		check(Base);
 		Preparation.ValidatePreparedInputs = [Summary = Base->GetCachedExpressionData(), Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
 			if (ShaderRevision != GetShaderReloadGeneration()) return false;
-			const auto* Root = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
-			if (!IsValid(Root) || Summary != Root->GetCachedExpressionData()) return false;
+			const auto* Root = Cast<DMaterial>(Owners.back().Owner.ResolveObjectPtr());
+			if (!Root || Summary != Root->GetCachedExpressionData()) return false;
 			for (const auto& Stamp : Owners) {
-				const auto* Owner = Cast<DMaterialInterface>(ResolveObjectKey(Stamp.Owner));
+				const auto* Owner = Cast<DMaterialInterface>(Stamp.Owner.ResolveObjectPtr());
 				if (!Owner) return false;
 				const auto Revision = Owner->GetMaterialContentRevision();
 				if (Stamp.Authored != Revision) return false;

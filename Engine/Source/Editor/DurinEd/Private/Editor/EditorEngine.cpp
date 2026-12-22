@@ -1136,8 +1136,8 @@ namespace Durin
 		Counterparts.reserve(PlayToEditorObjects.size());
 		for (const auto& [PlayKey, EditorKey] : PlayToEditorObjects)
 		{
-			auto* PlayObject = ResolveObjectKey(PlayKey);
-			auto* EditorObject = ResolveObjectKey(EditorKey);
+			auto* PlayObject = PlayKey.ResolveObjectPtr();
+			auto* EditorObject = EditorKey.ResolveObjectPtr();
 			if (IsValid(PlayObject) && IsValid(EditorObject)) Counterparts.emplace(PlayObject, EditorObject);
 		}
 		Visit(Counterparts);

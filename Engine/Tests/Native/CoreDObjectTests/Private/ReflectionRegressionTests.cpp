@@ -89,7 +89,7 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 	TStrongObjectPtr<DPostInitProbe> Object(NewObject<DPostInitProbe>(Outer.Get(), "PostInitObject"));
 	ASSERT_TRUE(Object); EXPECT_EQ(Object->Calls, 1u); EXPECT_EQ(Object->ObservedValue, 37);
 	EXPECT_EQ(Object->ObservedName, FName("PostInitObject")); EXPECT_EQ(Object->ObservedOuter, Outer.Get());
-	EXPECT_EQ(ResolveObjectKey(DPostInitProbe::LastKey), Object.Get());
+	EXPECT_EQ(DPostInitProbe::LastKey.ResolveObjectPtr(), Object.Get());
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Object);
 }
 
@@ -314,10 +314,10 @@ TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddres
 	const FObjectKey Key(Object);
 	Target->Reference = Object;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), Object);
+	EXPECT_EQ(Key.ResolveObjectPtr(), Object);
 	Target->Reference = nullptr;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	Target.Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -361,7 +361,7 @@ TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocat
 	const FObjectKey Key(Object);
 	MarkAsGarbage(Object);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed + 1);
 	EXPECT_EQ(DAlignedAllocationTarget::Deallocated, Deallocated + 1);
 	EXPECT_EQ(DAlignedAllocationTarget::DeallocationAlignment, alignof(DAlignedAllocationTarget));

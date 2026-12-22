@@ -1542,8 +1542,21 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::TObjectPtr<Durin::DObject> Reference;
 		Durin::TObjectPtr<Durin::DObject> StaticReferences[2];
 		int32 NonReferenceValue = 0;
-	};
 
+		bool operator==(const FGCReferenceLeafForTest& Other) const { return Reference.Get() == Other.Reference.Get(); }
+	};
+}
+
+template<> struct std::hash<FGCReferenceLeafForTest>
+{
+	auto operator()(const FGCReferenceLeafForTest& Key) const noexcept -> size_t
+	{
+		return std::hash<Durin::DObject*>{}(Key.Reference.Get());
+	}
+};
+
+namespace
+{
 	struct FGCReferenceNestedForTest
 	{
 		FGCReferenceLeafForTest Leaf;
@@ -1587,7 +1600,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			};
 			static const Durin::DurinCodeGen::FStructParams Params = {
 				NoRegister, "FGCReferenceLeafForTest", "FGCReferenceLeafForTest",
-				sizeof(FGCReferenceLeafForTest), alignof(FGCReferenceLeafForTest), Properties, std::size(Properties)
+				sizeof(FGCReferenceLeafForTest), alignof(FGCReferenceLeafForTest), Properties, std::size(Properties),
+				&Durin::GetDStructOps<FGCReferenceLeafForTest>()
 			};
 			return Durin::DurinCodeGen::ConstructDStruct(Params);
 		}();
@@ -1838,6 +1852,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		std::vector<FGCReferenceLeafForTest> StructArray;
 		std::vector<std::vector<Durin::TObjectPtr<Durin::DObject>>> NestedArrays;
 		TTestMap<std::string, Durin::TObjectPtr<Durin::DObject>> DirectMap;
+		TTestMap<FGCReferenceLeafForTest, Durin::TObjectPtr<Durin::DObject>> StructKeyMap;
 		TTestMap<std::string, std::vector<Durin::TObjectPtr<Durin::DObject>>> ArrayMap;
 		Durin::TObjectPtr<Durin::DObject> DuplicateReference;
 		Durin::TSoftObjectPtr<Durin::DObject> SoftReference;
@@ -1894,6 +1909,13 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				&GMapPropertyHelper<std::string, Durin::TObjectPtr<Durin::DObject>>
 			};
 
+			static const Durin::DurinCodeGen::FMapPropertyParams StructKeyMap = {
+				"StructKeyMap", Durin::EPropertyFlags::None, 1,
+				STRUCT_OFFSET_UINT16(DGCReferenceSchemaDerivedForTest, StructKeyMap),
+				&StructArrayInner, &DirectMapValue,
+				&GMapPropertyHelper<FGCReferenceLeafForTest, Durin::TObjectPtr<Durin::DObject>>
+			};
+
 			static const Durin::DurinCodeGen::FStringPropertyParams ArrayMapKey = {
 				"ArrayMap_Key", Durin::EPropertyFlags::None, 1, 0
 			};
@@ -1928,7 +1950,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				);
 
 			static const Durin::DurinCodeGen::FPropertyParamsBase* const Properties[] = {
-				&Nested, &StructArray, &NestedArrays, &DirectMap, &ArrayMap, &DuplicateReference,
+				&Nested, &StructArray, &NestedArrays, &DirectMap, &StructKeyMap, &ArrayMap, &DuplicateReference,
 				&SoftReference
 			};
 			static const Durin::DurinCodeGen::FClassParams Params = {
@@ -4080,7 +4102,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
 		EXPECT_FALSE(ObjectArrayContains(Object));
-		EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+		EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
@@ -4422,6 +4444,36 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(Durin::TStrongObjectPtr<Durin::DObject>(StrongHandle));
 	}
 
+	TEST(FCoreDObjectReflectionTests, StrongReleaseAfterForcedPurgePreservesNewOwner)
+	{
+		using namespace Durin;
+		auto* Object = NewObject<DObject>();
+		FStrongObjectPtr Strong(Object);
+		FWeakObjectPtr Weak(Object);
+		const FObjectKey Key = Strong.GetKey();
+
+		MarkAsGarbage(Object);
+		EXPECT_EQ(GDObjectArray.Resolve(Key), Object);
+		EXPECT_EQ(Strong.Get(), nullptr);
+		EXPECT_EQ(Weak.Get(), nullptr);
+		EXPECT_TRUE(FStrongObjectPtr(Key).GetKey().IsNull());
+		EXPECT_TRUE(FStrongObjectPtr(Strong).GetKey().IsNull());
+
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+		FStrongObjectPtr Next(NewObject<DObject>());
+		const FObjectKey NextKey = Next.GetKey();
+		EXPECT_NE(Key, NextKey);
+		EXPECT_EQ(Strong.Get(), nullptr);
+		EXPECT_EQ(Weak.Get(), nullptr);
+		Strong.Reset();
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_NE(Next.Get(), nullptr);
+		Next.Reset();
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(NextKey.ResolveObjectPtr(), nullptr);
+	}
+
 	TEST(FCoreDObjectReflectionTests, DeepOuterChainUsesIterativeMarkAndDestroy)
 	{
 		constexpr uint32 ChainLength = 10000;
@@ -4485,6 +4537,33 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		RemoveFromRoot(Native);
 		RemoveFromRoot(Owner);
 		CollectGarbage(EObjectFlags::Standalone);
+	}
+
+	TEST(FCoreDObjectReflectionTests, ForcedCollectionRemovesStructKeysAndClearsMappedValues)
+	{
+		using namespace Durin;
+		TStrongObjectPtr<DGCReferenceSchemaDerivedForTest> Owner(NewObject<DGCReferenceSchemaDerivedForTest>());
+		auto& Map = Owner->StructKeyMap;
+		auto* First = NewObject<DObject>();
+		auto* Second = NewObject<DObject>();
+		auto* Survivor = NewObject<DObject>();
+		const FObjectKey SurvivorKey(Survivor);
+		Map.emplace(FGCReferenceLeafForTest{First}, nullptr);
+		Map.emplace(FGCReferenceLeafForTest{Second}, nullptr);
+		Map.emplace(FGCReferenceLeafForTest{Survivor}, First);
+		Map.emplace(FGCReferenceLeafForTest{}, nullptr);
+
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_EQ(Map.size(), 4u);
+		ASSERT_EQ(SurvivorKey.ResolveObjectPtr(), Survivor);
+		MarkAsGarbage(First);
+		MarkAsGarbage(Second);
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_EQ(Map.size(), 2u);
+		EXPECT_TRUE(Map.contains(FGCReferenceLeafForTest{}));
+		ASSERT_EQ(SurvivorKey.ResolveObjectPtr(), Survivor);
+		ASSERT_TRUE(Map.contains(FGCReferenceLeafForTest{Survivor}));
+		EXPECT_EQ(Map.at(FGCReferenceLeafForTest{Survivor}).Get(), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, CompiledReferenceSchemaTraversesInheritanceStructsArraysAndMaps)
@@ -5274,20 +5353,20 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::TWeakObjectPtr<Durin::DObject> WeakObject;
 		EXPECT_EQ(WeakObject.Get(), nullptr);
 		EXPECT_FALSE(WeakObject.IsValid());
-		EXPECT_TRUE(Durin::IsObjectKeyNull(WeakObject.GetKey()));
+		EXPECT_TRUE(WeakObject.GetKey().IsNull());
 
 		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		WeakObject = Object;
 		EXPECT_EQ(WeakObject.Get(), Object);
 		EXPECT_TRUE(WeakObject.IsValid());
-		EXPECT_FALSE(Durin::IsObjectKeyNull(WeakObject.GetKey()));
+		EXPECT_FALSE(WeakObject.GetKey().IsNull());
 
 		Durin::TWeakObjectPtr<Durin::DObject> Copy = WeakObject;
 		EXPECT_EQ(Copy.Get(), Object);
 
 		WeakObject.Reset();
 		EXPECT_EQ(WeakObject.Get(), nullptr);
-		EXPECT_TRUE(Durin::IsObjectKeyNull(WeakObject.GetKey()));
+		EXPECT_TRUE(WeakObject.GetKey().IsNull());
 		EXPECT_EQ(Copy.Get(), Object);
 
 		Durin::MarkAsGarbage(Object);
@@ -5308,7 +5387,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		Durin::MarkAsGarbage(Object);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+		EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, WeakObjectPtrUsesObjectSerialNumberToRejectReusedSlot)

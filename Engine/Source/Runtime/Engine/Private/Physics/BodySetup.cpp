@@ -50,7 +50,7 @@ namespace Durin
 	FScopedBodySetupUpdate::FScopedBodySetupUpdate(DBodySetup& InBody) : Body(&InBody) { InBody.BeginUpdate(); }
 	FScopedBodySetupUpdate::~FScopedBodySetupUpdate()
 	{
-		if (auto* Owner = Cast<DBodySetup>(ResolveObjectKey(Body))) Owner->EndUpdate();
+		if (auto* Owner = Cast<DBodySetup>(Body.ResolveObjectPtr())) Owner->EndUpdate();
 	}
 
 	auto DBodySetup::BeginUpdate() -> void

@@ -398,7 +398,7 @@ namespace Durin
 		FResolvedMaterialProperties Resolved;
 		const auto Error = ResolveMaterialProperties(*this, Resolved);
 		if (!Error) return {};
-		auto* Root = Cast<DMaterialInterface>(ResolveObjectKey(Resolved.Root));
+		auto* Root = Cast<DMaterialInterface>(Resolved.Root.ResolveObjectPtr());
 		return Root ? Root->GetParameterDefinitions() : std::span<const FMaterialParameterDefinition>{};
 	}
 

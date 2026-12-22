@@ -160,7 +160,7 @@ namespace
 		double EmissiveScale = 1.0) -> Durin::DMaterialInstance*
 	{
 		static Durin::FObjectKey RootHandle;
-		auto* Root = Durin::Cast<Durin::DMaterial>(Durin::ResolveObjectKey(RootHandle));
+		auto* Root = Durin::Cast<Durin::DMaterial>(RootHandle.ResolveObjectPtr());
 		if (!Durin::IsValid(Root))
 		{
 			Root = Durin::NewObject<Durin::DMaterial>();

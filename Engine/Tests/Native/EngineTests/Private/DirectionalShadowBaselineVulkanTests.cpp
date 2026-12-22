@@ -334,7 +334,7 @@ namespace
 		static uint64 MaterialIndex = 0;
 		++MaterialIndex;
 		static Durin::FObjectKey RootHandle;
-		auto* Root = Durin::Cast<Durin::DMaterial>(Durin::ResolveObjectKey(RootHandle));
+		auto* Root = Durin::Cast<Durin::DMaterial>(RootHandle.ResolveObjectPtr());
 		if (!Durin::IsValid(Root))
 		{
 			Root = Durin::NewObject<Durin::DMaterial>();

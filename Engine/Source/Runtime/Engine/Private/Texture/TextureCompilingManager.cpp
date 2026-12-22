@@ -99,7 +99,7 @@ namespace Durin
 		auto Submit(FTexture2DCompilationWork Request, FTexture2DCompilationWorkCompletion Completion) -> uint64
 		{
 			const auto& Source = Request.PlatformCache ? Request.PlatformCache->Source : Request.Build.Source;
-			if (!Completion || IsObjectKeyNull(Request.Owner)
+			if (!Completion || Request.Owner.IsNull()
 				|| Request.AssetIdentity.empty() || !Source.IsValid() || Source.GetIdentity().IsZero()) return 0;
 			auto RequestState = std::make_shared<FRequestState>();
 			RequestState->Request = std::move(Request);

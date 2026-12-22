@@ -1944,7 +1944,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerDoesNotKeepUnloadedPackageAlive
 	const auto RequestId = Fixture.Mesh->GetCompilationDiagnostic().RequestId;
 	const auto Unloaded = UnloadPackage(Fixture.AssetPath, EAssetPackageUnloadPolicy::DiscardUnsaved);
 	EXPECT_TRUE(Unloaded) << Unloaded.error();
-	EXPECT_EQ(nullptr, ResolveObjectKey(Owner));
+	EXPECT_EQ(nullptr, Owner.ResolveObjectPtr());
 	Barrier.Release();
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_EQ(EStaticMeshCompilationStatus::Cancelled, GetStaticMeshCompilationDiagnostic(RequestId).Status);
@@ -4396,10 +4396,10 @@ TEST(FPhysicsMeshLifecycleTests, ScopedUpdateToleratesOwnerDestructionFromInline
 					? EPhysicsCookCompletionStatus::Succeeded : EPhysicsCookCompletionStatus::Failed);
 				++Completions;
 				MarkObjectHierarchyAsGarbage(Body); CollectGarbage(Durin::EObjectFlags::Standalone);
-				EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+				EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 			});
 		}
-		EXPECT_EQ(Completions, 1u); EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+		EXPECT_EQ(Completions, 1u); EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	}
 }
 

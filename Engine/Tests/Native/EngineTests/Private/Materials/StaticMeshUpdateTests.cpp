@@ -493,7 +493,7 @@ TEST_F(FStaticMeshSceneVulkanTests, LaterScansResolveReusedObjectSlotsByGenerati
 	Durin::AddToRoot(SecondMesh);
 	Durin::MarkAsGarbage(Previous);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(PreviousHandle), nullptr);
+	EXPECT_EQ(PreviousHandle.ResolveObjectPtr(), nullptr);
 
 	auto* Replacement = Harness.CreateStaticMeshComponent("ReplacementStaticMeshScanComponent");
 	const Durin::FObjectKey ReplacementHandle = Durin::FObjectKey(Replacement);

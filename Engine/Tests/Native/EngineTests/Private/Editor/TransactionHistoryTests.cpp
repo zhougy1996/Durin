@@ -525,13 +525,13 @@ TEST(FTransBufferTests, BeginPublishesOnceAndEffectiveEndReleasesRetiredReferenc
 		EXPECT_GT(Buffer->GetUndoSize(), CommittedBytes);
 		EXPECT_EQ(Changes, 1);
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_NE(ResolveObjectKey(Key), nullptr);
+		EXPECT_NE(Key.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(Buffer->End(), 1);
 		EXPECT_TRUE(Released);
 		EXPECT_EQ(Changes, 1);
 		Buffer->OnUndoBufferChanged().Remove(Listener);
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 		EXPECT_TRUE(Buffer->CanUndo());
 	}
 }
@@ -789,13 +789,13 @@ TEST(FTransBufferTests, TransientPieEndKeepsDestructorsGuarded)
 		EXPECT_EQ(Buffer->FindTransactionIndex(RedoId), 0);
 		EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
 		EXPECT_FALSE(Buffer->Redo());
-		RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); EXPECT_NE(ResolveObjectKey(Key), nullptr);
+		RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); EXPECT_NE(Key.ResolveObjectPtr(), nullptr);
 	};
 	Durin::GUndo->StoreUndo(Dependency, std::move(Change));
 	EXPECT_EQ(Scope.End(), 1);
 	EXPECT_EQ(Destroyed, 1); EXPECT_TRUE(Buffer->CanTransact());
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u); EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
-	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Key), nullptr); EXPECT_TRUE(Buffer->Redo());
+	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(Key.ResolveObjectPtr(), nullptr); EXPECT_TRUE(Buffer->Redo());
 }
 
 TEST(FTransBufferTests, EndReplayAndRedoBranchReplacementSkipMeasurement)
@@ -870,7 +870,7 @@ TEST(FTransBufferTests, CompositeParticipantsReceiveHooksWithoutEditingGcDepende
 	const auto FirstKey = FObjectKey(First.Get());
 	First = TStrongObjectPtr<DTransactionRecordParticipant>(nullptr);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	auto* FirstObject = static_cast<DTransactionRecordParticipant*>(ResolveObjectKey(FirstKey));
+	auto* FirstObject = static_cast<DTransactionRecordParticipant*>(FirstKey.ResolveObjectPtr());
 	ASSERT_NE(FirstObject, nullptr);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(FirstObject->Value, 0);
@@ -887,7 +887,7 @@ TEST(FTransBufferTests, CompositeParticipantsReceiveHooksWithoutEditingGcDepende
 	EXPECT_EQ(FirstObject->UndoCompletions, 2);
 	Buffer->Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(FirstKey), nullptr);
+	EXPECT_EQ(FirstKey.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransBufferTests, TransientPackageEditsReplayWithoutPackageDirtyHistory)
@@ -1422,7 +1422,7 @@ TEST(FTransBufferTests, CancellationEvictionAndDestructionReleaseCollectorEdges)
 		EXPECT_FALSE(Buffer->IsActive());
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(CanceledHandle), nullptr);
+	EXPECT_EQ(CanceledHandle.ResolveObjectPtr(), nullptr);
 
 	auto Commit = [&](DTransactionRecordParticipant* Target, std::string Description) {
 		Durin::Tests::FBufferRecording Scope(Buffer, {"test", std::move(Description)});
@@ -1437,13 +1437,13 @@ TEST(FTransBufferTests, CancellationEvictionAndDestructionReleaseCollectorEdges)
 	Durin::TStrongObjectPtr<Durin::DObject> RetainedRoot(Retained);
 	Commit(Retained, "Retained");
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(EvictedHandle), nullptr);
+	EXPECT_EQ(EvictedHandle.ResolveObjectPtr(), nullptr);
 
 	const auto RetainedHandle = Durin::FObjectKey(Retained);
 	RetainedRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
 	Buffer->BeginDestroy();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(RetainedHandle), nullptr);
+	EXPECT_EQ(RetainedHandle.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranches)
@@ -1464,13 +1464,13 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 		First->Hard = nullptr;
 		First->Weak = nullptr;
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_NE(Durin::ResolveObjectKey(FirstHandle), nullptr);
-		EXPECT_NE(Durin::ResolveObjectKey(HardHandle), nullptr);
-		EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), Weak);
+		EXPECT_NE(FirstHandle.ResolveObjectPtr(), nullptr);
+		EXPECT_NE(HardHandle.ResolveObjectPtr(), nullptr);
+		EXPECT_EQ(WeakHandle.ResolveObjectPtr(), Weak);
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_NE(Durin::ResolveObjectKey(FirstHandle), nullptr);
-	EXPECT_NE(Durin::ResolveObjectKey(HardHandle), nullptr);
+	EXPECT_NE(FirstHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_NE(HardHandle.ResolveObjectPtr(), nullptr);
 	ASSERT_TRUE(Buffer->Undo());
 
 	auto* Second = Durin::NewObject<DTransactionRecordParticipant>();
@@ -1481,14 +1481,14 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 		++Second->Value;
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(FirstHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(HardHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), nullptr);
+	EXPECT_EQ(FirstHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(HardHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), nullptr);
 	Buffer->Reset();
 	SecondRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
 	const auto SecondHandle = Durin::FObjectKey(Second);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(SecondHandle), nullptr);
+	EXPECT_EQ(SecondHandle.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransBufferTests, DetachedOwnedChildSurvivesCollectionUndoRedoAndReleasesWithHistory)
@@ -1506,7 +1506,7 @@ TEST(FTransBufferTests, DetachedOwnedChildSurvivesCollectionUndoRedoAndReleasesW
 	const auto HistoryHandle = FObjectKey(HistoryOuter);
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, *Owner, std::make_unique<FDetachedChildChange>(Owner, Child, HistoryOuter)));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_EQ(ResolveObjectKey(ChildHandle), Child);
+	ASSERT_EQ(ChildHandle.ResolveObjectPtr(), Child);
 	EXPECT_EQ(Child->GetOuter(), HistoryOuter);
 	EXPECT_EQ(Owner->Hard.Get(), nullptr);
 	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Owner, EObjectQueryScope::LiveOnly).empty());
@@ -1517,12 +1517,12 @@ TEST(FTransBufferTests, DetachedOwnedChildSurvivesCollectionUndoRedoAndReleasesW
 	EXPECT_EQ(Child->Value, 71);
 	ASSERT_TRUE(Buffer->Redo());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(ChildHandle), Child);
+	EXPECT_EQ(ChildHandle.ResolveObjectPtr(), Child);
 	EXPECT_EQ(Child->GetOuter(), HistoryOuter);
 	Buffer->Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(ChildHandle), nullptr);
-	EXPECT_EQ(ResolveObjectKey(HistoryHandle), nullptr);
+	EXPECT_EQ(ChildHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(HistoryHandle.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(Owner->Hard.Get(), nullptr);
 }
 
@@ -1636,11 +1636,11 @@ TEST(FTransBufferTests, ResetReleasesCustomReferences)
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, std::make_unique<FTestCustomChange>(
 		Value, 1, 2, Referenced)));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_NE(Durin::ResolveObjectKey(Handle), nullptr);
+	EXPECT_NE(Handle.ResolveObjectPtr(), nullptr);
 	Buffer->Reset("Release custom references");
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+	EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransBufferTests, SnapshotOfRetainedGarbageReplaysWithoutResurrectingIt)
@@ -2868,14 +2868,14 @@ TEST(FTransBufferTests, HistoryAloneRetainsWeakFieldTargetThroughUndoAndRedo)
 		Owner->Weak = nullptr;
 	}
 	CollectGarbage(EObjectFlags::Standalone);
-	ASSERT_EQ(ResolveObjectKey(Key), Target);
+	ASSERT_EQ(Key.ResolveObjectPtr(), Target);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Owner->Weak.Get(), Target);
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Owner->Weak.Get(), nullptr);
 	Buffer->Reset("Release weak field target");
 	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransBufferTests, ScopedStoreUndoRecordsAlreadyAppliedWritesWithoutApplyingAgain)

@@ -357,7 +357,7 @@ namespace Durin
 		if (!Reference) return {.State = EWeakObjectViewState::TypeMismatch};
 		DObject* Object = Reference->Get();
 		if (Object) return {.State = EWeakObjectViewState::Live, .Object = Object};
-		return {.State = IsObjectKeyNull(Reference->GetKey())
+		return {.State = Reference->GetKey().IsNull()
 			? EWeakObjectViewState::Null : EWeakObjectViewState::Expired};
 	}
 

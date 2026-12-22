@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "DObject/ObjectPointerCast.h"
 #include "DObject/ObjectKey.h"
 
 namespace Durin
@@ -53,11 +54,11 @@ namespace Durin
 		TWeakObjectPtr() = default;
 		TWeakObjectPtr(std::nullptr_t) {}
 		TWeakObjectPtr(T* InObject)
-			: WeakPtr(ToDObject(InObject))
+			: WeakPtr(Private::ToDObject(InObject))
 		{
 		}
 
-		auto Get() const -> T* { return FromDObject(WeakPtr.Get()); }
+		auto Get() const -> T* { return Private::FromDObject<T>(WeakPtr.Get()); }
 		auto IsValid() const -> bool { return WeakPtr.IsValid(); }
 		auto Reset() -> void { WeakPtr.Reset(); }
 		auto GetKey() const -> FObjectKey { return WeakPtr.GetKey(); }
@@ -72,37 +73,11 @@ namespace Durin
 
 		auto operator=(T* InObject) -> TWeakObjectPtr&
 		{
-			WeakPtr.SetObject(ToDObject(InObject));
+			WeakPtr.SetObject(Private::ToDObject(InObject));
 			return *this;
 		}
 
 	private:
-		static auto ToDObject(T* InObject) -> DObject*
-		{
-			if constexpr (TIsCompleteType<T>::value)
-			{
-				static_assert(std::is_base_of_v<DObject, T>, "TWeakObjectPtr<T> requires T to derive from DObject");
-				return static_cast<DObject*>(InObject);
-			}
-			else
-			{
-				return reinterpret_cast<DObject*>(InObject);
-			}
-		}
-
-		static auto FromDObject(DObject* InObject) -> T*
-		{
-			if constexpr (TIsCompleteType<T>::value)
-			{
-				static_assert(std::is_base_of_v<DObject, T>, "TWeakObjectPtr<T> requires T to derive from DObject");
-				return static_cast<T*>(InObject);
-			}
-			else
-			{
-				return reinterpret_cast<T*>(InObject);
-			}
-		}
-
 		FWeakObjectPtr WeakPtr;
 	};
 }

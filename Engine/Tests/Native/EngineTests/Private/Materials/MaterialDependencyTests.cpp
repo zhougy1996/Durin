@@ -290,11 +290,11 @@ TEST(FMaterialDependencyTests, LoadedQueriesFilterGarbageAndReturnGenerationSafe
 	Durin::AddToRoot(Base);
 	Durin::AddToRoot(Live);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(GarbageHandle), nullptr);
+	EXPECT_EQ(GarbageHandle.ResolveObjectPtr(), nullptr);
 	auto* Replacement = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	const Durin::FObjectKey ReplacementHandle = Durin::FObjectKey(Replacement);
 	EXPECT_NE(ReplacementHandle, GarbageHandle);
-	EXPECT_EQ(Durin::ResolveObjectKey(GarbageHandle), nullptr);
+	EXPECT_EQ(GarbageHandle.ResolveObjectPtr(), nullptr);
 
 	Durin::RemoveFromRoot(Live);
 	Durin::RemoveFromRoot(Base);

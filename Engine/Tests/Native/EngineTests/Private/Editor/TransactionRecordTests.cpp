@@ -32,18 +32,18 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObject
 	EXPECT_TRUE(Contains(Target));
 	EXPECT_TRUE(Contains(Outer));
 	EXPECT_TRUE(Contains(Hard));
-	EXPECT_EQ(Durin::ResolveObjectKey(SiblingHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), Weak);
+	EXPECT_EQ(SiblingHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), Weak);
 
 	const Durin::FObjectKey TargetHandle = Durin::FObjectKey(Target);
 	const Durin::FObjectKey OuterHandle = Durin::FObjectKey(Outer);
 	const Durin::FObjectKey HardHandle = Durin::FObjectKey(Hard);
 	Owner->Records.clear();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(TargetHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(OuterHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(HardHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), nullptr);
+	EXPECT_EQ(TargetHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(OuterHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(HardHandle.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
@@ -55,7 +55,7 @@ TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
 	const Durin::FObjectKey Handle = Durin::FObjectKey(Target);
 	Durin::MarkAsGarbage(Target);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+	EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(Owner->Records.front().GetTarget().Resolve(), nullptr);
 }
 
@@ -208,10 +208,10 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(ResolveObjectKey(Key), Cycle == 0 ? Child : nullptr);
+		EXPECT_EQ(Key.ResolveObjectPtr(), Cycle == 0 ? Child : nullptr);
 		ASSERT_EQ(GDObjectArray.Resolve(Key), Child);
 		ASSERT_TRUE(Buffer->Undo());
-		EXPECT_EQ(ResolveObjectKey(Key), Child);
+		EXPECT_EQ(Key.ResolveObjectPtr(), Child);
 		EXPECT_EQ(Owner->Hard.Get(), Child);
 		EXPECT_EQ(Child->Value, 17);
 		EXPECT_EQ(Child->GetFName(), OriginalName);

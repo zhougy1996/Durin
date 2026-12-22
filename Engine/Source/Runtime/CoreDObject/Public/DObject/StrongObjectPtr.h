@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "DObject/ObjectPointerCast.h"
 #include "DObject/ObjectPtr.h"
 
 namespace Durin
@@ -39,10 +40,10 @@ namespace Durin
 	public:
 		TStrongObjectPtr() = default;
 		TStrongObjectPtr(std::nullptr_t) {}
-		TStrongObjectPtr(T* InObject) : StrongPtr(ToDObject(InObject)) {}
+		TStrongObjectPtr(T* InObject) : StrongPtr(Private::ToDObject(InObject)) {}
 		explicit TStrongObjectPtr(FObjectKey InHandle) : StrongPtr(InHandle) {}
 
-		auto Get() const -> T* { return FromDObject(StrongPtr.Get()); }
+		auto Get() const -> T* { return Private::FromDObject<T>(StrongPtr.Get()); }
 		auto GetKey() const -> FObjectKey { return StrongPtr.GetKey(); }
 		auto IsValid() const -> bool { return StrongPtr.IsValid(); }
 		auto Reset() -> void { StrongPtr.Reset(); }
@@ -55,7 +56,7 @@ namespace Durin
 
 		auto operator=(T* InObject) -> TStrongObjectPtr&
 		{
-			StrongPtr = FStrongObjectPtr(ToDObject(InObject));
+			StrongPtr = FStrongObjectPtr(Private::ToDObject(InObject));
 			return *this;
 		}
 
@@ -65,32 +66,6 @@ namespace Durin
 		explicit operator bool() const { return IsValid(); }
 
 	private:
-		static auto ToDObject(T* InObject) -> DObject*
-		{
-			if constexpr (TIsCompleteType<T>::value)
-			{
-				static_assert(std::is_base_of_v<DObject, T>, "TStrongObjectPtr<T> requires T to derive from DObject");
-				return static_cast<DObject*>(InObject);
-			}
-			else
-			{
-				return reinterpret_cast<DObject*>(InObject);
-			}
-		}
-
-		static auto FromDObject(DObject* InObject) -> T*
-		{
-			if constexpr (TIsCompleteType<T>::value)
-			{
-				static_assert(std::is_base_of_v<DObject, T>, "TStrongObjectPtr<T> requires T to derive from DObject");
-				return static_cast<T*>(InObject);
-			}
-			else
-			{
-				return reinterpret_cast<T*>(InObject);
-			}
-		}
-
 		FStrongObjectPtr StrongPtr;
 	};
 

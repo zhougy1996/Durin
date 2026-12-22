@@ -320,9 +320,11 @@ The marker never queries direct children. Both ordinary reference graphs and dee
 
 Ordinary roots exclude garbage. The collector clears each eliminable edge
 to an explicitly marked object during traversal. Reflected accessors and
-native collectors must write changes back to the owning slot. For a struct
-map key containing an eliminated reference, remove the entry after traversal
-so the remaining keys keep valid hashes. A protected history edge retains
+native collectors must write changes back to the owning slot. Reference-bearing
+arrays require mutable element traversal and maps require mutable value traversal.
+Map keys stay const. When a struct key loses a reference, copy that key and
+remove its entry after traversal so the remaining keys keep valid hashes.
+A protected history edge retains
 the target without preserving unrelated ordinary edges, regardless of
 traversal order. See [Transactions](Transactions.md#coredobject-boundary).
 
@@ -366,7 +368,8 @@ hashing. Capture from a pointer and explicit `ResolveObjectPtr()` run on the gam
 thread; resolution rejects pending destruction. Null and stale identities remain
 distinct, and equality/hash/order never resolve a pointer. Independent copies
 may be compared or hashed on workers; concurrent mutation of one value is not
-supported. Typed wrappers support forward-declared object types.
+supported. Typed wrappers adjust base pointers when the type is complete.
+Conversions with only a forward declaration require a zero-offset `DObject` base.
 
 Keys retain slot/generation identity after destruction and never redirect to a
 replacement graph. The object array remains the sole slot authority. Existing

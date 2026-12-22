@@ -722,8 +722,8 @@ namespace Durin
 		check(IsInGameThread());
 		for (const auto& Stamp : Owners)
 		{
-			const auto* Owner = Cast<DMaterialFunctionInterface>(ResolveObjectKey(Stamp.Owner));
-			if (!IsValid(Owner) || Owner->GetFunctionRevision() != Stamp.Revision || Owner->GetObjectPath() != Stamp.AssetPath) return false;
+			const auto* Owner = Cast<DMaterialFunctionInterface>(Stamp.Owner.ResolveObjectPtr());
+			if (!Owner || Owner->GetFunctionRevision() != Stamp.Revision || Owner->GetObjectPath() != Stamp.AssetPath) return false;
 		}
 		return true;
 	}
@@ -761,7 +761,7 @@ namespace Durin
 			Result->Validation.Diagnostics.push_back({.Message = std::move(Error.error())});
 			return Result;
 		}
-		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Properties.Root));
+		const auto* Root = Cast<DMaterial>(Properties.Root.ResolveObjectPtr());
 		// Structural reachability is independent of instance values and static properties.
 		// Store it on the graph owner so all instances share the same analysis.
 		if (Root != this) return Root->GetParameterReachability();

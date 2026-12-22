@@ -289,7 +289,7 @@ namespace Durin
 
 		const std::string Identity = Texture.GetObjectPath();
 		const FObjectKey Owner = FObjectKey(&Texture);
-		if (IsObjectKeyNull(Owner))
+		if (Owner.IsNull())
 		{
 			return std::unexpected(FTexture2DCompilationError{.Code = ETexture2DCompilationError::InvalidOwner,
 				.ObjectPath = Texture.GetObjectPath()});
@@ -350,7 +350,7 @@ namespace Durin
 			|| !IsValid(&Texture)
 			|| !Input || !Input->Source.IsValid() || Input->Source.GetOwner()) return false;
 		const FObjectKey Owner(&Texture);
-		if (IsObjectKeyNull(Owner)) return false;
+		if (Owner.IsNull()) return false;
 		Texture.BlockOnAnyAsyncBuild();
 		if (!IsValid(&Texture)) return false;
 		{

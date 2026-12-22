@@ -373,7 +373,7 @@ TEST_F(FAssetPackageReloadTests, InvalidSavedFunctionClosureCannotReplaceValidLi
 	ASSERT_NE(Details, nullptr);
 	ASSERT_FALSE(Details->Diagnostics.empty());
 	EXPECT_FALSE(Details->Diagnostics[0].Message.empty());
-	EXPECT_EQ(ResolveObjectKey(Handle), Function);
+	EXPECT_EQ(Handle.ResolveObjectPtr(), Function);
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 	EXPECT_EQ(Function->GetStateId(), LiveState);
 	EXPECT_TRUE(Function->GetFunctionDependencies().empty());

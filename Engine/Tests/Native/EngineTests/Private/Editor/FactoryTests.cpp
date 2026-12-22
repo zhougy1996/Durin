@@ -2317,7 +2317,7 @@ TEST(DAssetImportTaskTests, DefaultsAndManagedInputsAndOutputsSurviveCollection)
 	Task->Options = NewObject<DFactoryAssetForTest>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 	const FObjectKey FactoryKey(Factory), OptionsKey(Task->Options.Get());
 	CollectGarbage(EObjectFlags::Standalone);
-	ASSERT_NE(ResolveObjectKey(FactoryKey), nullptr); ASSERT_NE(ResolveObjectKey(OptionsKey), nullptr);
+	ASSERT_NE(FactoryKey.ResolveObjectPtr(), nullptr); ASSERT_NE(OptionsKey.ResolveObjectPtr(), nullptr);
 	Task->Filename = "source.factorytest"; Task->DestinationPath = "/AssetToolsTests"; Task->DestinationName = "ManagedTask";
 	Task->bAsync = true; // Ordinary factories use the synchronous fallback.
 	auto* RawTask = Task.Get();
@@ -2327,7 +2327,7 @@ TEST(DAssetImportTaskTests, DefaultsAndManagedInputsAndOutputsSurviveCollection)
 	EXPECT_EQ(Task->ImportedObjectPaths, std::vector<std::string>{"/AssetToolsTests/ManagedTask.ManagedTask"});
 	const FObjectKey Output(Task->GetObjects().front());
 	CollectGarbage(EObjectFlags::NoFlags);
-	ASSERT_NE(ResolveObjectKey(Output), nullptr);
+	ASSERT_NE(Output.ResolveObjectPtr(), nullptr);
 	EXPECT_TRUE(Task->GetObjects().front()->GetPackage()->IsDirty());
 	const auto Path = Task->GetObjects().front()->GetPackage()->GetPackagePathIdentity();
 	Task.Reset();

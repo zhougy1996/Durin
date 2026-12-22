@@ -51,7 +51,7 @@ namespace Durin::StaticMeshEditor
 	FStaticMeshImportDialog::~FStaticMeshImportDialog()
 	{
 		if (Operation)
-			if (auto* Mesh = Cast<DStaticMesh>(ResolveObjectKey(Operation->Owner)))
+			if (auto* Mesh = Cast<DStaticMesh>(Operation->Owner.ResolveObjectPtr()))
 			{
 				Mesh->FinishCompilation(); // Retire work; the authored import remains committed.
 				if (auto* Body = Mesh->GetBodySetup()) Body->FinishPhysicsMeshes();
@@ -84,7 +84,7 @@ namespace Durin::StaticMeshEditor
 			ImGui::EndPopup();
 			return;
 		}
-		const auto* PendingMesh = Operation ? Cast<DStaticMesh>(ResolveObjectKey(Operation->Owner)) : nullptr;
+		const auto* PendingMesh = Operation ? Cast<DStaticMesh>(Operation->Owner.ResolveObjectPtr()) : nullptr;
 		const bool bBusy = PendingMesh && PendingMesh->IsCompiling();
 		if (bBusy) ImGui::TextDisabled("Building mesh...");
 		ImGui::BeginDisabled(Operation != nullptr);
@@ -279,7 +279,7 @@ namespace Durin::StaticMeshEditor
 	auto FStaticMeshImportDialog::FinishImport() -> bool
 	{
 		if (!Operation) return false;
-		auto* Mesh = Cast<DStaticMesh>(ResolveObjectKey(Operation->Owner));
+		auto* Mesh = Cast<DStaticMesh>(Operation->Owner.ResolveObjectPtr());
 		if (!Mesh) { Operation.reset(); SetError("The imported StaticMesh is no longer available."); return false; }
 		if (Mesh->IsCompiling()) return false;
 		Mesh->FinishCompilation();

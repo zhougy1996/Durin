@@ -84,7 +84,7 @@ namespace Durin
 			{
 				if (!PredicateFn(Material)) continue;
 				const FObjectKey Handle = FObjectKey(Material);
-				if (!IsObjectKeyNull(Handle)) Result.push_back(Handle);
+				if (!Handle.IsNull()) Result.push_back(Handle);
 			}
 			std::ranges::sort(Result, [](FObjectKey Left, FObjectKey Right) {
 				return Left < Right;
@@ -139,7 +139,7 @@ namespace Durin
 				FResolvedMaterialProperties Resolved;
 				const auto Error = ResolveMaterialProperties(*Material, Resolved);
 				if (!Error) return false;
-				const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
+				const auto* Root = Cast<DMaterial>(Resolved.Root.ResolveObjectPtr());
 				if (!Root) return false;
 				for (const auto& Expression : Root->GetExpressionCollection().Expressions)
 					if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
@@ -147,7 +147,7 @@ namespace Durin
 				return false;
 			});
 		for (const auto Handle : Owners)
-			if (auto* Material = Cast<DMaterialInterface>(ResolveObjectKey(Handle)); IsValid(Material))
+			if (auto* Material = Cast<DMaterialInterface>(Handle.ResolveObjectPtr()))
 			{
 				if (Material->OwnsShaderPermutation())
 				{
@@ -192,8 +192,7 @@ namespace Durin
 				});
 			});
 		for (const auto Handle : Owners)
-			if (auto* Material = Cast<DMaterialInterface>(ResolveObjectKey(Handle));
-				IsValid(Material))
+			if (auto* Material = Cast<DMaterialInterface>(Handle.ResolveObjectPtr()))
 			{
 				Material->CompilationState.AdvanceAuthoredRevision();
 				Material->ScheduleMaterialEdit(&Context);
@@ -294,14 +293,14 @@ namespace Durin
 		FLoadedMaterialFamilyStatistics Result;
 		FResolvedMaterialProperties Resolved;
 		if (!ResolveMaterialProperties(Material, Resolved)) return Result;
-		auto* Root = Cast<DMaterialInterface>(ResolveObjectKey(Resolved.Root));
+		auto* Root = Cast<DMaterialInterface>(Resolved.Root.ResolveObjectPtr());
 		if (!Root) return Result;
 		std::vector<FMaterialShaderMapId> Programs;
 		std::vector<FMaterialStaticProperties> StaticConfigurations;
 		for (const FObjectKey Key : GetLoadedMaterialDependents(Root))
 		{
-			auto* Owner = Cast<DMaterialInterface>(ResolveObjectKey(Key));
-			if (!IsValid(Owner) || Owner->IsDynamicInstance()) continue;
+			auto* Owner = Cast<DMaterialInterface>(Key.ResolveObjectPtr());
+			if (!Owner || Owner->IsDynamicInstance()) continue;
 			++Result.LoadedOwnerCount;
 			const auto& Status = Owner->GetMaterialCompileStatus();
 			const bool bPending = Owner->IsCompiling();
@@ -748,7 +747,7 @@ namespace Durin
 		if (const auto* Base = Cast<DMaterial>(Owner)) return Base;
 		FResolvedMaterialProperties Resolved;
 		if (!Owner || !ResolveMaterialProperties(*Owner, Resolved)) return {};
-		return Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
+		return Cast<DMaterial>(Resolved.Root.ResolveObjectPtr());
 	}
 
 	auto FMaterialResource::GetMaterialId() const -> FGuid

@@ -1476,5 +1476,5 @@ TEST(FStaticMeshUpdateTests, UnpublishedMeshCanBeCollectedWithoutRendering)
 
 	Durin::MarkAsGarbage(Mesh);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+	EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 }

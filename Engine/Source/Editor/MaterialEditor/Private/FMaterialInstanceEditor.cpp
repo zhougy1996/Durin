@@ -506,7 +506,7 @@ namespace Durin::MaterialEditor
 				ImGui::EndDisabled();
 				if (bResolved)
 				{
-					const auto* Source = ResolveObjectKey(Resolved.Sources[Index]);
+					const auto* Source = Resolved.Sources[Index].ResolveObjectPtr();
 					ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 					ImGui::TextWrapped("Source: %s", Source ? Source->GetObjectPath().c_str() : "unavailable");
 					ImGui::PopStyleColor();

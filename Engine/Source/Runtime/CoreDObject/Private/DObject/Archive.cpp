@@ -133,13 +133,13 @@ namespace Durin
 
 	auto FPropertyValueSnapshotPayload::HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool
 	{
-		for (auto Key : ReferencedObjectKeys) if (Map.Find(ResolveObjectKey(Key))) return true;
+		for (auto Key : ReferencedObjectKeys) if (Map.Find(Key.ResolveObjectPtr())) return true;
 		for (size_t Offset : WeakReferenceOffsets)
 		{
 			if (Offset > Bytes.size() || sizeof(uint64) > Bytes.size() - Offset) return true;
 			FObjectMemoryReader Reader(FByteView(Bytes).subspan(Offset, sizeof(uint64)));
 			FObjectKey Key; Key.SerializeForSnapshot(Reader);
-			if (Reader.IsError() || Map.Find(ResolveObjectKey(Key))) return true;
+			if (Reader.IsError() || Map.Find(Key.ResolveObjectPtr())) return true;
 		}
 		return false;
 	}
@@ -1179,7 +1179,7 @@ namespace Durin
 		if (OverrideRestoration)
 		{
 			auto& Context = *OverrideRestoration;
-			if (Context.bSawObject || ResolveObjectKey(Context.Target) != &Object)
+			if (Context.bSawObject || Context.Target.ResolveObjectPtr() != &Object)
 				Context.Reason = EOverrideRestoreFallbackReason::ArchiveFailure;
 			Context.bSawObject = true;
 		}
@@ -1740,7 +1740,7 @@ namespace Durin
 			auto AddReferencedObject(DObject*& Object) -> void override
 			{
 				const FObjectKey Handle = FObjectKey(Object);
-				if (!IsObjectKeyNull(Handle)
+				if (!Handle.IsNull()
 					&& !std::ranges::contains(References, Handle))
 				{
 					References.push_back(Handle);
@@ -1818,7 +1818,7 @@ namespace Durin
 				if (Id != 0)
 				{
 					const FObjectKey Key = References[static_cast<size_t>(Id - 1)];
-					Object = ResolveObjectKey(Key);
+					Object = Key.ResolveObjectPtr();
 				}
 				if (Id != 0 && !Object)
 				{
@@ -1872,7 +1872,7 @@ namespace Durin
 		Snapshot.StrongReferences.reserve(Snapshot.Payload.GetReferencedObjectKeys().size());
 		for (FObjectKey Handle : Snapshot.Payload.GetReferencedObjectKeys())
 		{
-			if (DObject* Object = ResolveObjectKey(Handle))
+			if (DObject* Object = Handle.ResolveObjectPtr())
 				Snapshot.StrongReferences.emplace_back(Object);
 		}
 		OutSnapshot = std::move(Snapshot);

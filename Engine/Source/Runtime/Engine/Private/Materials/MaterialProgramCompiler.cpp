@@ -404,7 +404,7 @@ namespace Durin
 	{
 		FResolvedMaterialProperties Resolved;
 		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return std::unexpected(Result.error());
-		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
+		const auto* Root = Cast<DMaterial>(Resolved.Root.ResolveObjectPtr());
 		if (!Root) return std::unexpected("Material compiler root is unavailable.");
 		if (auto Result = BuildCompilerEnvironment(OutEnvironment, CookTarget, &Resolved.Properties, Root->GetDomain(),
 			&Configuration, !CookTarget, &Selection, &Material); !Result) return std::unexpected(Result.error());

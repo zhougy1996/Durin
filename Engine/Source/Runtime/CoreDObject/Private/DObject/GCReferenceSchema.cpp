@@ -57,10 +57,10 @@ namespace Durin::Private
 			FReferenceCollector& Collector;
 		};
 
-		auto VisitArrayReference(void* RawContext, uint64, const void* Element) -> bool
+		auto VisitArrayReference(void* RawContext, uint64, void* Element) -> bool
 		{
 			auto& Context = *static_cast<FArrayReferenceVisitContext*>(RawContext);
-			VisitOperation(Context.Inner, const_cast<void*>(Element), Context.Collector);
+			VisitOperation(Context.Inner, Element, Context.Collector);
 			return true;
 		}
 
@@ -86,7 +86,7 @@ namespace Durin::Private
 			std::vector<FReflectedValueStorage> RemovedKeys;
 		};
 
-		auto VisitMapReference(void* RawContext, const void* Key, const void* Value) -> bool
+		auto VisitMapReference(void* RawContext, const void* Key, void* Value) -> bool
 		{
 			auto& Context = *static_cast<FMapReferenceVisitContext*>(RawContext);
 			if (Context.Operation.Key)
@@ -102,7 +102,7 @@ namespace Durin::Private
 				}
 			}
 			if (Context.Operation.Value)
-				VisitOperation(*Context.Operation.Value, const_cast<void*>(Value), Context.Collector);
+				VisitOperation(*Context.Operation.Value, Value, Context.Collector);
 			return true;
 		}
 	}
@@ -154,8 +154,8 @@ namespace Durin::Private
 				auto Inner = CompileProperty(ArrayProperty->GetInner(), bIncludeRawObjectReferences);
 				if (!Inner) return nullptr;
 				check(ArrayProperty->HasArrayOps()
-					&& ArrayProperty->HasCapability(EArrayOpsFlags::ConstTraversal)
-					&& "Reference-bearing reflected arrays require const traversal.");
+					&& ArrayProperty->HasCapability(EArrayOpsFlags::MutableTraversal)
+					&& "Reference-bearing reflected arrays require mutable traversal.");
 				auto Operation = MakeOperation(EGCReferenceOperation::Array, Property);
 				Operation->Inner = std::move(Inner);
 				return Operation;
@@ -167,8 +167,8 @@ namespace Durin::Private
 				auto Value = CompileProperty(MapProperty->GetValueProp(), bIncludeRawObjectReferences);
 				if (!Key && !Value) return nullptr;
 				check(MapProperty->HasMapOps()
-					&& MapProperty->HasCapability(EMapOpsFlags::ConstTraversal)
-					&& "Reference-bearing reflected maps require const traversal.");
+					&& MapProperty->HasCapability(EMapOpsFlags::MutableMappedTraversal)
+					&& "Reference-bearing reflected maps require mutable value traversal.");
 				auto Operation = MakeOperation(EGCReferenceOperation::Map, Property);
 				Operation->Key = std::move(Key);
 				Operation->Value = std::move(Value);
@@ -204,7 +204,7 @@ namespace Durin::Private
 			{
 				auto* ArrayProperty = static_cast<FArrayProperty*>(Operation.Property);
 				FArrayReferenceVisitContext Context{*Operation.Inner, Collector};
-				const EContainerOpResult Result = ArrayProperty->VisitElements(
+				const EContainerOpResult Result = ArrayProperty->VisitMutableElements(
 					Container, &VisitArrayReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
 					"Reference-bearing reflected array traversal failed.");
@@ -214,7 +214,7 @@ namespace Durin::Private
 			{
 				auto* MapProperty = static_cast<FMapProperty*>(Operation.Property);
 				FMapReferenceVisitContext Context{Operation, Collector, {}};
-				const EContainerOpResult Result = MapProperty->VisitEntries(
+				const EContainerOpResult Result = MapProperty->VisitMutableEntries(
 					Container, &VisitMapReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
 					"Reference-bearing reflected map traversal failed.");

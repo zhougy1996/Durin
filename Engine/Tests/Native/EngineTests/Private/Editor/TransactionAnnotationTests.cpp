@@ -49,7 +49,7 @@ TEST(FEngineTransactionAnnotationTests, ActorRecordReportsChangesToTheCurrentGen
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	EXPECT_EQ(ComponentEvents, std::vector{ETransactionObjectEventType::Finalized});
 	EXPECT_EQ(Events, std::vector{ETransactionObjectEventType::Finalized});
-	CollectGarbage(EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Retired), nullptr);
+	CollectGarbage(EObjectFlags::Standalone); EXPECT_EQ(Retired.ResolveObjectPtr(), nullptr);
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		Events.clear(); ComponentEvents.clear();
@@ -138,9 +138,9 @@ TEST(FTransBufferTests, AnnotationReferencesSurviveCallbackCollectionAndReleaseW
 	Target->AnnotationReference = NewObject<DObject>();
 	const auto Key = FObjectKey(Target->AnnotationReference);
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotation GC"}); ASSERT_TRUE(Target->Modify()); Target->SupplementalValue = 3; }
-	Target->AnnotationReference = nullptr; CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_NE(ResolveObjectKey(Key), nullptr);
-	ASSERT_TRUE(Buffer->Undo()); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_NE(ResolveObjectKey(Key), nullptr);
-	Buffer->Reset(); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	Target->AnnotationReference = nullptr; CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_NE(Key.ResolveObjectPtr(), nullptr);
+	ASSERT_TRUE(Buffer->Undo()); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_NE(Key.ResolveObjectPtr(), nullptr);
+	Buffer->Reset(); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransBufferTests, WholeAnnotationKeepsFirstStateThroughRepeatedCapture)
@@ -231,7 +231,7 @@ TEST(FEngineTransactionAnnotationTests, GeneratedRootRecreatesWithoutRetainingOl
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Generated root state"}); ASSERT_TRUE(Actor->Modify());
 		Actor->GeneratedCount = 0; ASSERT_TRUE(Actor->RerunConstructionScripts());
 	}
-	EXPECT_EQ(Actor->GetRootComponent(), nullptr); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(OldKey), nullptr);
+	EXPECT_EQ(Actor->GetRootComponent(), nullptr); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(OldKey.ResolveObjectPtr(), nullptr);
 	Actor->bRequestCollectionDuringConstruction = true;
 	auto* ReplacementOwner = Fixture.World->SpawnActor<DTransactionConstructionActor>("ReplacementAttachedActor");
 	ASSERT_NE(ReplacementOwner, nullptr);

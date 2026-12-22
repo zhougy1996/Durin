@@ -191,7 +191,7 @@ namespace Durin
 		}
 		static auto Cancel(FPhysicsRecord& Record) -> void
 		{
-			if (auto* Body = Cast<DBodySetup>(ResolveObjectKey(Record.Body))) Body->CancelPhysicsMeshes(Record.Generation);
+			if (auto* Body = Cast<DBodySetup>(Record.Body.ResolveObjectPtr())) Body->CancelPhysicsMeshes(Record.Generation);
 			// Compete with worker entry, never interrupt a cook that has started.
 			auto Expected = EWorkPhase::Queued;
 			if (Record.Work->Phase.compare_exchange_strong(Expected, EWorkPhase::Complete))
@@ -299,7 +299,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 				[[maybe_unused]] auto DdcCompletion = std::exchange(Record->Work->Completion, std::nullopt);
 #endif
-				auto* Body = Cast<DBodySetup>(ResolveObjectKey(Record->Body));
+				auto* Body = Cast<DBodySetup>(Record->Body.ResolveObjectPtr());
 				FPhysicsCookCompletionResult Completion;
 				if (Record->Work->Cancellation.IsCanceled() || !Body)
 				{

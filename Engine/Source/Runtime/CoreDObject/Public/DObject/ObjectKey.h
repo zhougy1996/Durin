@@ -2,14 +2,11 @@
 
 #include "CoreMinimal.h"
 
+#include "DObject/ObjectPointerCast.h"
 #include "DObject/Object.h"
 
 namespace Durin
 {
-	template<typename T, typename = void>
-	struct TIsCompleteType : std::false_type {};
-	template<typename T>
-	struct TIsCompleteType<T, std::void_t<decltype(sizeof(T))>> : std::true_type {};
 	class FArchive;
 	// Process-local identity, independent of pointer representation and liveness.
 	// Capture/resolve on the game thread; independent copies may be compared on workers.
@@ -44,8 +41,6 @@ namespace Durin
 	{
 		auto operator()(const FObjectKey& Key) const noexcept -> size_t { return Key.GetHash(); }
 	};
-	inline auto ResolveObjectKey(FObjectKey Key) -> DObject* { return Key.ResolveObjectPtr(); }
-	inline auto IsObjectKeyNull(FObjectKey Key) -> bool { return Key.IsNull(); }
 
 	template<typename T>
 	class TObjectKey
@@ -53,31 +48,14 @@ namespace Durin
 	public:
 		TObjectKey() = default;
 		TObjectKey(std::nullptr_t) {}
-		explicit TObjectKey(const T* Object) : Key(ToDObject(Object)) {}
+		explicit TObjectKey(const T* Object) : Key(Private::ToDObject(Object)) {}
 		explicit TObjectKey(FObjectKey InKey) : Key(InKey) {}
 		auto GetKey() const -> FObjectKey { return Key; }
 		auto IsNull() const -> bool { return Key.IsNull(); }
 		auto GetHash() const noexcept -> size_t { return Key.GetHash(); }
-		auto ResolveObjectPtr() const -> T*
-		{
-			if constexpr (TIsCompleteType<T>::value)
-			{
-				static_assert(std::is_base_of_v<DObject, T>);
-				return static_cast<T*>(Key.ResolveObjectPtr());
-			}
-			else return reinterpret_cast<T*>(Key.ResolveObjectPtr());
-		}
+		auto ResolveObjectPtr() const -> T* { return Private::FromDObject<T>(Key.ResolveObjectPtr()); }
 		friend auto operator<=>(const TObjectKey&, const TObjectKey&) = default;
 	private:
-		static auto ToDObject(const T* Object) -> const DObject*
-		{
-			if constexpr (TIsCompleteType<T>::value)
-			{
-				static_assert(std::is_base_of_v<DObject, T>);
-				return static_cast<const DObject*>(Object);
-			}
-			else return reinterpret_cast<const DObject*>(Object);
-		}
 		FObjectKey Key;
 	};
 }

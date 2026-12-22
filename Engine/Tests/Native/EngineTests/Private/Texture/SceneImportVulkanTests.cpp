@@ -480,7 +480,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		ReleaseQueuedStatus.Readiness,
 		Durin::EStaticMeshRenderResourceReadiness::Unavailable);
 	EXPECT_GT(ReleaseQueuedStatus.Revision, StatusBeforeRelease.Revision);
-	EXPECT_EQ(Durin::ResolveObjectKey(LifecycleHandle), nullptr);
+	EXPECT_EQ(LifecycleHandle.ResolveObjectPtr(), nullptr);
 	EXPECT_NE(Durin::GDObjectArray.Resolve(LifecycleHandle), nullptr);
 	EXPECT_FALSE(LifecycleMesh->IsReadyForFinishDestroy());
 	{
@@ -500,7 +500,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		LifecycleMesh->GetRenderData()->GetNumInitializedResources(),
 		0u);
 	Durin::IncrementalPurgeGarbage(false);
-	EXPECT_EQ(Durin::ResolveObjectKey(LifecycleHandle), nullptr);
+	EXPECT_EQ(LifecycleHandle.ResolveObjectPtr(), nullptr);
 
 	Durin::RemoveFromRoot(InvalidMesh);
 	Durin::MarkAsGarbage(InvalidMesh);

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "DObject/ObjectPointerCast.h"
 #include "DObject/AssetPath.h"
 #include "DObject/WeakObjectPtr.h"
 
@@ -69,9 +70,9 @@ namespace Durin
 		auto operator=(std::nullptr_t) -> TSoftObjectPtr& { Reset(); return *this; }
 		auto operator=(T* InObject) -> TSoftObjectPtr& { (void)TrySetObject(InObject); return *this; }
 		auto operator=(FSoftObjectPath InPath) -> TSoftObjectPtr& { SoftObjectPtr = std::move(InPath); return *this; }
-		auto TrySetObject(T* InObject) -> std::expected<void, FSoftObjectError> { return SoftObjectPtr.TrySetObject(ToDObject(InObject), GetExpectedClass()); }
-		auto Get() const -> T* { return FromDObject(SoftObjectPtr.Get(GetExpectedClass())); }
-		auto LoadSynchronous() const -> T* { return FromDObject(SoftObjectPtr.LoadSynchronous(GetExpectedClass())); }
+		auto TrySetObject(T* InObject) -> std::expected<void, FSoftObjectError> { return SoftObjectPtr.TrySetObject(Private::ToDObject(InObject), GetExpectedClass()); }
+		auto Get() const -> T* { return Private::FromDObject<T>(SoftObjectPtr.Get(GetExpectedClass())); }
+		auto LoadSynchronous() const -> T* { return Private::FromDObject<T>(SoftObjectPtr.LoadSynchronous(GetExpectedClass())); }
 		auto IsValid() const -> bool { return Get() != nullptr; }
 		auto IsPending() const -> bool { return !IsNull() && !IsValid(); }
 		auto IsNull() const -> bool { return SoftObjectPtr.IsNull(); }
@@ -84,8 +85,6 @@ namespace Durin
 		friend auto operator==(const TSoftObjectPtr& Left, const TSoftObjectPtr& Right) -> bool { return Left.SoftObjectPtr == Right.SoftObjectPtr; }
 		friend auto operator<=>(const TSoftObjectPtr& Left, const TSoftObjectPtr& Right) -> std::strong_ordering { return Left.SoftObjectPtr <=> Right.SoftObjectPtr; }
 	private:
-		static auto ToDObject(T* Object) -> DObject* { if constexpr (TIsCompleteType<T>::value) { static_assert(std::is_base_of_v<DObject, T>, "TSoftObjectPtr<T> requires T to derive from DObject"); return static_cast<DObject*>(Object); } else return reinterpret_cast<DObject*>(Object); }
-		static auto FromDObject(DObject* Object) -> T* { if constexpr (TIsCompleteType<T>::value) { static_assert(std::is_base_of_v<DObject, T>, "TSoftObjectPtr<T> requires T to derive from DObject"); return static_cast<T*>(Object); } else return reinterpret_cast<T*>(Object); }
 		static auto GetExpectedClass() -> DClass* { static_assert(std::is_base_of_v<DObject, T>, "TSoftObjectPtr<T> requires T to derive from DObject"); return T::StaticClass(); }
 		FSoftObjectPtr SoftObjectPtr;
 	};

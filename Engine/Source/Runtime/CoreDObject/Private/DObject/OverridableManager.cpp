@@ -279,7 +279,7 @@ namespace Durin
 			return false;
 		};
 		if (!Context || !Context->IsEligible()) return Fail(EAuthoredOverrideFailureReason::ArchiveFailure);
-		auto* Object = ResolveObjectKey(Context->Target);
+		auto* Object = Context->Target.ResolveObjectPtr();
 		if (!Object || Object->IsTemplateObject()) return Fail(EAuthoredOverrideFailureReason::InvalidObject);
 		if (!Object->GetClass() || !Object->GetClass()->UsesDefaultObjectSerializer(*Object))
 			return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
@@ -287,7 +287,7 @@ namespace Durin
 		{
 			DStructBase* Current = FindClassByQualifiedName(Name);
 			if (!Current) Current = FindStructByQualifiedName(Name);
-			if (!Current || ResolveObjectKey(Key) != Current) return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
+			if (!Current || Key.ResolveObjectPtr() != Current) return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
 		}
 		Publish(*Object, std::move(Context->Candidates));
 		if (OutDiagnostic) OutDiagnostic->Reset();

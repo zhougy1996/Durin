@@ -122,7 +122,7 @@ namespace Durin::MainFrame
 
 	auto FEditorNotificationOverlay::UnbindTransactions() -> void
 	{
-		if (auto* Source = Cast<DTransactor>(ResolveObjectKey(TransactionSource)))
+		if (auto* Source = Cast<DTransactor>(TransactionSource.ResolveObjectPtr()))
 		{
 			Source->OnTransactionStateChanged().Remove(StateHandle);
 			Source->OnUndo().Remove(UndoHandle);

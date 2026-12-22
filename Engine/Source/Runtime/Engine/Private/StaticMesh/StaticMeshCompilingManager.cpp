@@ -562,7 +562,7 @@ namespace Durin
 #endif
 				if (!Record->Terminal && Record->Work->Cancellation.IsCanceled())
 					Terminate(*Record, EStaticMeshCompilationStatus::Cancelled);
-				auto* Mesh = Cast<DStaticMesh>(ResolveObjectKey(Record->Diagnostic.Owner));
+				auto* Mesh = Cast<DStaticMesh>(Record->Diagnostic.Owner.ResolveObjectPtr());
 				if (!Record->Terminal) { require(Outcome.has_value()); CompleteRender(Record, Mesh, *Outcome, CompiledAssets); }
 				if (*Record->Terminal != EStaticMeshCompilationStatus::Failed) Record->Diagnostic.Error.clear();
 				Record->Diagnostic.Error.resize(std::min(Record->Diagnostic.Error.size(), MaximumAssetBuildDiagnosticBytes));
@@ -583,7 +583,7 @@ namespace Durin
 			}
 #if DURIN_WITH_EDITORONLY_DATA
 			for (auto& [Owner, Request] : Requeues)
-				if (auto* Mesh = Cast<DStaticMesh>(ResolveObjectKey(Owner)); Mesh && !HasPending(*Mesh))
+				if (auto* Mesh = Cast<DStaticMesh>(Owner.ResolveObjectPtr()); Mesh && !HasPending(*Mesh))
 				{
 					static_cast<void>(Submit(*Mesh, std::move(Request)));
 				}

@@ -19,7 +19,7 @@ namespace Durin
 	{
 		FResolvedMaterialProperties Properties;
 		if (!ResolveMaterialProperties(Owner, Properties)) return false;
-		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Properties.Root));
+		const auto* Root = Cast<DMaterial>(Properties.Root.ResolveObjectPtr());
 		if (!Root || Root->GetDomain() != CompilationOutput.Domain) return false;
 		const auto& Uniforms = GetUniformExpressionSet();
 		if (Uniforms.ActiveParameters.size() != Uniforms.Layout.Fields.size()) return false;

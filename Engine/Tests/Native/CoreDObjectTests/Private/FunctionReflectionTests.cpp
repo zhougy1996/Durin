@@ -1013,18 +1013,18 @@ TEST(DFunctionReflectionTests, LiveBuffersKeepNestedObjectInputsOutputsAndReturn
 		FFunctionParameterBuffer Buffer(*Function);
 		auto& Input = Buffer.GetParameter<FPayloadMap>(0);
 		Input["input"].resize(1);
-		Input["input"][0].Objects.emplace_back(ResolveObjectKey(Key));
+		Input["input"][0].Objects.emplace_back(Key.ResolveObjectPtr());
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_TRUE(IsValid(ResolveObjectKey(Key)));
+		ASSERT_NE(Key.ResolveObjectPtr(), nullptr);
 		Target->ProcessEvent(Function, Buffer.GetView().data());
 		Input.clear();
 		Buffer.GetParameter<FPayloadMap>(1).clear();
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_TRUE(IsValid(ResolveObjectKey(Key))); // Only the nested return slots retain it now.
-		EXPECT_EQ(Buffer.GetReturnValue<FPayloadMap>().at("result")[0].Objects[0].Get(), ResolveObjectKey(Key));
+		ASSERT_NE(Key.ResolveObjectPtr(), nullptr); // Only the nested return slots retain it now.
+		EXPECT_EQ(Buffer.GetReturnValue<FPayloadMap>().at("result")[0].Objects[0].Get(), Key.ResolveObjectPtr());
 	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 }
 
 TEST(DFunctionReflectionTests, CachedParameterSchemaObservesLaterStructRegistrationAndPreservesRawObserverPolicy)
@@ -1053,22 +1053,22 @@ TEST(DFunctionReflectionTests, CachedParameterSchemaObservesLaterStructRegistrat
 		const FObjectKey FirstKey(NewObject<DObject>());
 		const FObjectKey SecondKey(NewObject<DObject>());
 		const FObjectKey ObserverKey(NewObject<DObject>());
-		First.GetParameter<FValues>(0).push_back({ResolveObjectKey(FirstKey), ResolveObjectKey(ObserverKey)});
-		Second.GetParameter<FValues>(0).push_back({ResolveObjectKey(SecondKey), nullptr});
+		First.GetParameter<FValues>(0).push_back({FirstKey.ResolveObjectPtr(), ObserverKey.ResolveObjectPtr()});
+		Second.GetParameter<FValues>(0).push_back({SecondKey.ResolveObjectPtr(), nullptr});
 		for (int Pass = 0; Pass < 3; ++Pass)
 		{
 			CollectGarbage(Durin::EObjectFlags::Standalone);
-			ASSERT_NE(ResolveObjectKey(FirstKey), nullptr);
-			ASSERT_NE(ResolveObjectKey(SecondKey), nullptr);
-			EXPECT_EQ(ResolveObjectKey(ObserverKey), nullptr);
+			ASSERT_NE(FirstKey.ResolveObjectPtr(), nullptr);
+			ASSERT_NE(SecondKey.ResolveObjectPtr(), nullptr);
+			EXPECT_EQ(ObserverKey.ResolveObjectPtr(), nullptr);
 		}
 		First.GetParameter<FValues>(0).clear();
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(ResolveObjectKey(FirstKey), nullptr);
-		ASSERT_NE(ResolveObjectKey(SecondKey), nullptr);
+		EXPECT_EQ(FirstKey.ResolveObjectPtr(), nullptr);
+		ASSERT_NE(SecondKey.ResolveObjectPtr(), nullptr);
 		Second.GetParameter<FValues>(0).clear();
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(ResolveObjectKey(SecondKey), nullptr);
+		EXPECT_EQ(SecondKey.ResolveObjectPtr(), nullptr);
 	}
 }
 
@@ -1087,15 +1087,15 @@ TEST(DFunctionReflectionTests, CachedReturnSchemaRunsNativeStructCollectorsWitho
 	const FObjectKey Key(NewObject<DObject>());
 	{
 		FFunctionParameterBuffer Buffer(*Function);
-		Buffer.GetReturnValue<FNativeReferenceFunctionPayload>().Object = ResolveObjectKey(Key);
+		Buffer.GetReturnValue<FNativeReferenceFunctionPayload>().Object = Key.ResolveObjectPtr();
 		for (int Pass = 0; Pass < 3; ++Pass)
 		{
 			CollectGarbage(Durin::EObjectFlags::Standalone);
-			ASSERT_NE(ResolveObjectKey(Key), nullptr);
+			ASSERT_NE(Key.ResolveObjectPtr(), nullptr);
 		}
 	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 }
 
 TEST(DFunctionReflectionTests, BorrowedObjectCallRequestsCollectionAndOwnedReturnSurvivesSafePoint)
@@ -1107,19 +1107,19 @@ TEST(DFunctionReflectionTests, BorrowedObjectCallRequestsCollectionAndOwnedRetur
 	const FObjectKey Key(NewObject<DObject>());
 	{
 		struct FArguments { std::vector<DObject*> Values, ReturnValue; } Arguments;
-		Arguments.Values.push_back(ResolveObjectKey(Key));
+		Arguments.Values.push_back(Key.ResolveObjectPtr());
 		Target->ProcessEvent(Function, &Arguments);
 		EXPECT_TRUE(IsGarbageCollectionRequested());
-		ASSERT_TRUE(IsValid(ResolveObjectKey(Key)));
+		ASSERT_NE(Key.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(Arguments.ReturnValue, Arguments.Values);
 		// Copy the returned object into an owned buffer before permitting collection.
 		FFunctionParameterBuffer Buffer(*Function);
 		Buffer.GetReturnValue<std::vector<DObject*>>() = Arguments.ReturnValue;
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(IsValid(ResolveObjectKey(Key)));
+		EXPECT_NE(Key.ResolveObjectPtr(), nullptr);
 	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 }
 
 TEST(DFunctionReflectionTests, CompositeSignatureCompatibilityComparesRecursiveIdentities)
@@ -1290,7 +1290,7 @@ TEST(DFunctionReflectionTests, LoadedSoftReferencesInEnumMapsDoNotKeepAssetsAliv
 	Buffer.GetParameter<FSoftMap>(0).clear();
 	Asset.Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	const auto& Returned = Buffer.GetReturnValue<FSoftMap>().at(EFunctionState::High)[0];
 	EXPECT_EQ(Returned.Get(), nullptr);
 	EXPECT_EQ(Returned.ToSoftObjectPath(), Path);
@@ -1316,7 +1316,7 @@ TEST(DFunctionReflectionTests, WeakReferenceInputsOutputsAndReturnsRemainNonowni
 	EXPECT_EQ(Property->GetWeakObjectPtr(Buffer.GetView().data()), &Buffer.GetReturnValue<FWeak>().GetBase());
 	Value.Reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	EXPECT_FALSE(Buffer.GetParameter<FWeak>(0).IsValid());
 	EXPECT_FALSE(Buffer.GetParameter<FWeak>(1).IsValid());
 	EXPECT_EQ(Buffer.GetReturnValue<FWeak>().Get(), nullptr);
@@ -1325,7 +1325,7 @@ TEST(DFunctionReflectionTests, WeakReferenceInputsOutputsAndReturnsRemainNonowni
 	EXPECT_EQ(Buffer.GetReturnValue<FWeak>().GetKey(), Key);
 	Buffer.GetParameter<FWeak>(0).Reset();
 	Target->ProcessEvent(Function, Buffer.GetView().data());
-	EXPECT_TRUE(IsObjectKeyNull(Buffer.GetReturnValue<FWeak>().GetKey()));
+	EXPECT_TRUE(Buffer.GetReturnValue<FWeak>().GetKey().IsNull());
 }
 
 TEST(DFunctionReflectionTests, WeakArrayReturnDoesNotBecomeAStrongReference)
@@ -1337,11 +1337,11 @@ TEST(DFunctionReflectionTests, WeakArrayReturnDoesNotBecomeAStrongReference)
 	ASSERT_NE(Function, nullptr);
 	FFunctionParameterBuffer Buffer(*Function);
 	const FObjectKey Key(NewObject<DObject>());
-	Buffer.GetParameter<FWeakArray>(0).emplace_back(ResolveObjectKey(Key));
+	Buffer.GetParameter<FWeakArray>(0).emplace_back(Key.ResolveObjectPtr());
 	Target->ProcessEvent(Function, Buffer.GetView().data());
 	Buffer.GetParameter<FWeakArray>(0).clear();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 	ASSERT_EQ(Buffer.GetReturnValue<FWeakArray>().size(), 1u);
 	EXPECT_EQ(Buffer.GetReturnValue<FWeakArray>()[0].GetKey(), Key);
 	EXPECT_EQ(Buffer.GetReturnValue<FWeakArray>()[0].Get(), nullptr);

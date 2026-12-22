@@ -258,7 +258,7 @@ namespace Durin
 		for (const FWeakObjectPtr& Candidate : Assets)
 		{
 			const FObjectKey Key = Candidate.GetKey();
-			if (IsObjectKeyNull(Key)) continue;
+			if (Key.IsNull()) continue;
 			if (!std::ranges::any_of(Coalesced, [Key](const auto& Existing) {
 				return Existing.GetKey() == Key;
 			})) Coalesced.push_back(Candidate);

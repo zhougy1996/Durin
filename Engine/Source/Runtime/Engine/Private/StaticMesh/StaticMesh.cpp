@@ -490,8 +490,8 @@ namespace Durin
 			bool bBodyWasBlocked;
 			~FMutationGuard()
 			{
-				if (auto* Mesh = Cast<DStaticMesh>(ResolveObjectKey(Owner))) Mesh->bCompilationMutationBlocked = false;
-				if (auto* Setup = Cast<DBodySetup>(ResolveObjectKey(Body))) Setup->bCompilationMutationBlocked = bBodyWasBlocked;
+				if (auto* Mesh = Cast<DStaticMesh>(Owner.ResolveObjectPtr())) Mesh->bCompilationMutationBlocked = false;
+				if (auto* Setup = Cast<DBodySetup>(Body.ResolveObjectPtr())) Setup->bCompilationMutationBlocked = bBodyWasBlocked;
 			}
 		} Guard{FObjectKey(this), FObjectKey(Body), bBodyWasBlocked};
 		CancelCompilation();

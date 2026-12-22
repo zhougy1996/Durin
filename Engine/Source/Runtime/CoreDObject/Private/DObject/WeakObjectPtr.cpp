@@ -1,32 +1,19 @@
 #include "DObject/WeakObjectPtr.h"
 
-#include "CoreGlobals.h"
-#include "Threading/RunnableThread.h"
-
 namespace Durin
 {
-	namespace
-	{
-		auto CheckWeakObjectThread() -> void
-		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-		}
-	}
-
 	FWeakObjectPtr::FWeakObjectPtr(DObject* InObject)
+		: Key(InObject)
 	{
-		SetObject(InObject);
 	}
 
 	auto FWeakObjectPtr::Get() const -> DObject*
 	{
-		CheckWeakObjectThread();
 		return Key.ResolveObjectPtr();
 	}
 
 	auto FWeakObjectPtr::SetObject(DObject* InObject) -> void
 	{
-		CheckWeakObjectThread();
 		Key = FObjectKey(InObject);
 	}
 

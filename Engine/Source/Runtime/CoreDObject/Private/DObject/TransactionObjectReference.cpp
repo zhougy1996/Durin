@@ -65,8 +65,8 @@ namespace Durin
 
 	auto FPersistentObjectRef::Resolve() const -> DObject*
 	{
-		DObject* Object = ResolveObjectKey(Root);
-		if (!IsValid(Object)) return nullptr;
+		DObject* Object = Root.ResolveObjectPtr();
+		if (!Object) return nullptr;
 		if (Hierarchy.empty()) return Object;
 		auto Matches = [](const DObject* Child, const FSubObject& Entry) {
 			return IsValid(Child) && Child->GetFName() == Entry.Name && FObjectKey(Child->GetClass()) == Entry.Class
@@ -74,7 +74,7 @@ namespace Durin
 				&& Child->HasAnyObjectFlags(EObjectFlags::DefaultSubobject) == Entry.bDefaultSubobject
 				&& (!Entry.bClassDefault || Child->GetClass()->GetDefaultObject() == Child);
 		};
-		if (auto* Leaf = ResolveObjectKey(Handle))
+		if (auto* Leaf = Handle.ResolveObjectPtr())
 		{
 			auto* Parent = Leaf;
 			for (const auto& Entry : std::views::reverse(Hierarchy))
@@ -117,7 +117,7 @@ namespace Durin
 	auto FPersistentObjectRef::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		auto Visit = [&](FObjectKey& Key, bool bRetainGarbage = false) {
-			DObject* Original = bRetainGarbage && IsGarbageCollecting() ? GDObjectArray.Resolve(Key) : ResolveObjectKey(Key);
+			DObject* Original = bRetainGarbage && IsGarbageCollecting() ? GDObjectArray.Resolve(Key) : Key.ResolveObjectPtr();
 			if (!Original) return;
 			DObject* Object = Original;
 			Collector.AddReferencedObject(Object);
@@ -145,18 +145,18 @@ namespace Durin
 		FReferenceCollector& Collector) const -> void
 	{
 		// Never perform name lookup during collector traversal (UE's ARO contract).
-		DObject* Object = IsGarbageCollecting() ? GDObjectArray.Resolve(Root) : ResolveObjectKey(Root);
+		DObject* Object = IsGarbageCollecting() ? GDObjectArray.Resolve(Root) : Root.ResolveObjectPtr();
 		if (Object) Collector.AddReferencedObject(Object);
 		for (const auto& Entry : Hierarchy)
 		{
-			Object = ResolveObjectKey(Entry.Class);
+			Object = Entry.Class.ResolveObjectPtr();
 			if (Object) Collector.AddReferencedObject(Object);
 		}
 		// A logical subobject caches a weak leaf. Its root resolves the replacement
 		// after reinstancing, so a retired cache entry must be allowed to expire.
 		if (Handle != Root)
 		{
-			Object = ResolveObjectKey(Handle);
+			Object = Handle.ResolveObjectPtr();
 			if (Object) Collector.AddReferencedObject(Object);
 		}
 	}

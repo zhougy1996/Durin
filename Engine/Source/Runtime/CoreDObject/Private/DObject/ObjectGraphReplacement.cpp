@@ -389,10 +389,8 @@ namespace Durin
 	auto FObjectReplacementMap::ValidateIdentities() const -> bool
 	{
 		for (const auto& Entry : Entries)
-			if (!IsValid(ResolveObjectKey(Entry.PreviousIdentity))
-				|| ResolveObjectKey(Entry.PreviousIdentity) != Entry.Previous
-				|| (Entry.Replacement && (!IsValid(ResolveObjectKey(Entry.ReplacementIdentity))
-					|| ResolveObjectKey(Entry.ReplacementIdentity) != Entry.Replacement))) return false;
+			if (!Entry.Previous || Entry.PreviousIdentity.ResolveObjectPtr() != Entry.Previous
+				|| (Entry.Replacement && Entry.ReplacementIdentity.ResolveObjectPtr() != Entry.Replacement)) return false;
 		return true;
 	}
 
@@ -483,8 +481,8 @@ namespace Durin
 	auto FObjectReplacementMap::RemapObjectKey(FObjectKey Key, bool bWeak) const -> std::expected<FObjectKey, FObjectReplacementError>
 	{
 		if (Key.IsNull()) return Key;
-		auto* Object = ResolveObjectKey(Key);
-		if (!IsValid(Object))
+		auto* Object = Key.ResolveObjectPtr();
+		if (!Object)
 		{
 			if (bWeak) return Key;
 			return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::ObjectIdentityChanged,
@@ -499,9 +497,9 @@ namespace Durin
 			return std::unexpected(FObjectReplacementError{.Code = E::UnmappedReference, .Reason = R::ExternalUnmappedReference,
 				.ObjectPath = Object->GetObjectPath(), .Message = "A retained hard reference has no replacement."});
 		}
-		if (ResolveObjectKey(Entry->ReplacementIdentity) != Entry->Replacement
-			|| !IsValid(Entry->Replacement)) return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::ObjectIdentityChanged});
-		return FObjectKey(Entry->Replacement);
+		if (Entry->ReplacementIdentity.ResolveObjectPtr() != Entry->Replacement)
+			return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::ObjectIdentityChanged});
+		return Entry->ReplacementIdentity;
 	}
 
 	struct FObjectReferenceReplacementPlan::FImpl
@@ -790,8 +788,8 @@ namespace Durin
 				.ActualRevision = GDObjectArray.GetRevision(), .ExpectedRevision = Impl->ArrayRevision});
 			for (const auto& [Handle, Path] : Impl->Identities)
 			{
-				DObject* Object = ResolveObjectKey(Handle);
-				if (!IsValid(Object) || Object->GetObjectPath() != Path) return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::ObjectIdentityChanged, .ObjectPath = Path});
+				DObject* Object = Handle.ResolveObjectPtr();
+				if (!Object || Object->GetObjectPath() != Path) return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::ObjectIdentityChanged, .ObjectPath = Path});
 			}
 			for (const auto& Entry : Impl->Map.GetEntries())
 				if (Entry.Previous->HasAnyInternalFlags(EObjectInternalFlags::RootSet))

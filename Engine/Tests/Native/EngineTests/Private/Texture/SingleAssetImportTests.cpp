@@ -334,7 +334,7 @@ TEST(FSingleAssetImportTests, TasksPreserveOrReplaceAuthoredSettingsWithoutMutat
 		Task->bReplaceExistingSettings = ReplaceSettings;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		EXPECT_TRUE(Task->GetObjects().empty());
-		EXPECT_EQ(ResolveObjectKey(OriginalKey), Mesh);
+		EXPECT_EQ(OriginalKey.ResolveObjectPtr(), Mesh);
 		const auto* Data = dynamic_cast<const DStaticMeshImportData*>(Mesh->GetAssetImportData());
 		ASSERT_NE(Data, nullptr); EXPECT_EQ(Data->GetImportSettings(), OriginalSettings);
 	}

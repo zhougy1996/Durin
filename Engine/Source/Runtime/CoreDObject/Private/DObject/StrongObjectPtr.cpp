@@ -7,7 +7,7 @@ namespace Durin
 {
 	namespace
 	{
-auto GetStrongReferences() -> std::unordered_map<FObjectKey, uint32, FObjectKeyHash>&
+		auto GetStrongReferences() -> std::unordered_map<FObjectKey, uint32, FObjectKeyHash>&
 		{
 			static std::unordered_map<FObjectKey, uint32, FObjectKeyHash> References;
 			return References;
@@ -15,16 +15,14 @@ auto GetStrongReferences() -> std::unordered_map<FObjectKey, uint32, FObjectKeyH
 
 		auto AcquireStrongReference(FObjectKey Handle) -> FObjectKey
 		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			DObject* Object = ResolveObjectKey(Handle);
-			if (!IsValid(Object)) return nullptr;
+			if (!Handle.ResolveObjectPtr()) return nullptr;
 			++GetStrongReferences()[Handle];
 			return Handle;
 		}
 
 		auto ReleaseStrongReference(FObjectKey Handle) -> void
 		{
-			if (IsObjectKeyNull(Handle)) return;
+			if (Handle.IsNull()) return;
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			auto& References = GetStrongReferences();
 			const auto It = References.find(Handle);
@@ -77,9 +75,7 @@ auto GetStrongReferences() -> std::unordered_map<FObjectKey, uint32, FObjectKeyH
 
 	auto FStrongObjectPtr::Get() const -> DObject*
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		DObject* Object = ResolveObjectKey(Handle);
-		return Durin::IsValid(Object) ? Object : nullptr;
+		return Handle.ResolveObjectPtr();
 	}
 
 	auto FStrongObjectPtr::Reset() -> void
@@ -101,8 +97,7 @@ auto GetStrongReferences() -> std::unordered_map<FObjectKey, uint32, FObjectKeyH
 			for (const auto& [Handle, Count] : GetStrongReferences())
 			{
 				(void)Count;
-				DObject* Object = ResolveObjectKey(Handle);
-				if (IsValid(Object)) Collector.AddReferencedObject(Object);
+				if (auto* Object = Handle.ResolveObjectPtr()) Collector.AddReferencedObject(Object);
 			}
 		}
 	}

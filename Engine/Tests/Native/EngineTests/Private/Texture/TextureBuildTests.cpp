@@ -1413,7 +1413,7 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 	ASSERT_TRUE(Gate.WaitForStart());
 	Durin::MarkAsGarbage(First);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(FirstHandle), nullptr);
+	EXPECT_EQ(FirstHandle.ResolveObjectPtr(), nullptr);
 
 	auto* Replacement = Durin::NewObject<Durin::DTexture2D>(
 		Durin::GetTransientPackage(), Durin::FName("ReusedTextureCompileTarget"));

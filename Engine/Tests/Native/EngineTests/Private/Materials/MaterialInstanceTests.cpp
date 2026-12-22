@@ -502,9 +502,9 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	EXPECT_TRUE(Resolved.ShaderProperties.bTwoSided);
 	EXPECT_FLOAT_EQ(Resolved.Properties.OpacityMaskThreshold, 0.75f);
 	EXPECT_FLOAT_EQ(Resolved.ShaderProperties.OpacityMaskThreshold, 0.333f);
-	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[0]), Child);
-	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[3]), Parent);
-	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[1]), Root);
+	EXPECT_EQ(Resolved.Sources[0].ResolveObjectPtr(), Child);
+	EXPECT_EQ(Resolved.Sources[3].ResolveObjectPtr(), Parent);
+	EXPECT_EQ(Resolved.Sources[1].ResolveObjectPtr(), Root);
 	auto RootProperties = Root->GetStaticProperties();
 	RootProperties.OpacityMaskThreshold = 0.25f;
 	ASSERT_TRUE(Root->SetStaticProperties(RootProperties));

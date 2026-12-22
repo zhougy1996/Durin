@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "DObject/ObjectPointerCast.h"
 #include "CoreDObjectAPI.h"
 #include "ContainerOps.h"
 #include "ObjectMacros.h"
@@ -696,16 +697,6 @@ namespace Durin
 			FWriteObjectValue WriteObjectValue = nullptr;
 
 		private:
-			template<typename TObject, typename = void>
-			struct TIsCompleteObjectTarget : std::false_type
-			{
-			};
-
-			template<typename TObject>
-			struct TIsCompleteObjectTarget<TObject, std::void_t<decltype(sizeof(TObject))>> : std::true_type
-			{
-			};
-
 			constexpr FObjectPropertyParams(
 				const char* InNameUTF8,
 				EPropertyFlags InFlags,
@@ -731,57 +722,29 @@ namespace Durin
 			}
 
 			template<typename TObject>
-			static auto ToDObject(TObject* Object) -> DObject*
-			{
-				if constexpr (TIsCompleteObjectTarget<TObject>::value)
-				{
-					static_assert(std::is_base_of_v<DObject, TObject>);
-					return static_cast<DObject*>(Object);
-				}
-				else
-				{
-					return reinterpret_cast<DObject*>(Object);
-				}
-			}
-
-			template<typename TObject>
-			static auto FromDObject(DObject* Object) -> TObject*
-			{
-				if constexpr (TIsCompleteObjectTarget<TObject>::value)
-				{
-					static_assert(std::is_base_of_v<DObject, TObject>);
-					return static_cast<TObject*>(Object);
-				}
-				else
-				{
-					return reinterpret_cast<TObject*>(Object);
-				}
-			}
-
-			template<typename TObject>
 			static auto ReadRaw(const void* Value) -> DObject*
 			{
 				TObject* const* Object = static_cast<TObject* const*>(Value);
-				return Object ? ToDObject(*Object) : nullptr;
+				return Object ? Private::ToDObject(*Object) : nullptr;
 			}
 
 			template<typename TObject>
 			static auto WriteRaw(void* Value, DObject* Object) -> void
 			{
-				if (Value) *static_cast<TObject**>(Value) = FromDObject<TObject>(Object);
+				if (Value) *static_cast<TObject**>(Value) = Private::FromDObject<TObject>(Object);
 			}
 
 			template<typename TObject>
 			static auto ReadObjectPtr(const void* Value) -> DObject*
 			{
 				const auto* Object = static_cast<const TObjectPtr<TObject>*>(Value);
-				return Object ? ToDObject(Object->Get()) : nullptr;
+				return Object ? Private::ToDObject(Object->Get()) : nullptr;
 			}
 
 			template<typename TObject>
 			static auto WriteObjectPtr(void* Value, DObject* Object) -> void
 			{
-				if (Value) *static_cast<TObjectPtr<TObject>*>(Value) = FromDObject<TObject>(Object);
+				if (Value) *static_cast<TObjectPtr<TObject>*>(Value) = Private::FromDObject<TObject>(Object);
 			}
 		};
 

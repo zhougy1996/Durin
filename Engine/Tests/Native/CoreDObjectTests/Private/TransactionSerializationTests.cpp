@@ -268,13 +268,13 @@ TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardAndWeakFieldT
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Owner->ManagedState = std::move(*State); Object->NativeHard = nullptr; Object->NativeWeak = nullptr;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_NE(ResolveObjectKey(HardKey), nullptr); EXPECT_NE(ResolveObjectKey(WeakKey), nullptr);
+	EXPECT_NE(HardKey.ResolveObjectPtr(), nullptr); EXPECT_NE(WeakKey.ResolveObjectPtr(), nullptr);
 	LoadSerializedObject(*Object, *Owner->ManagedState);
-	EXPECT_EQ(Object->NativeHard, ResolveObjectKey(HardKey)); EXPECT_EQ(Object->NativeWeak.Get(), Weak);
+	EXPECT_EQ(Object->NativeHard, HardKey.ResolveObjectPtr()); EXPECT_EQ(Object->NativeWeak.Get(), Weak);
 	EXPECT_EQ(Object->NativeWeak.GetBase().GetKey(), WeakKey);
 	Object->NativeHard = nullptr; Owner->ManagedState.reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(HardKey), nullptr);
-	EXPECT_EQ(ResolveObjectKey(WeakKey), nullptr);
+	EXPECT_EQ(HardKey.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(WeakKey.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FTransactionSerializationTests, WeakReplayDistinguishesRegisteredGarbageFromDestroyedGenerations)

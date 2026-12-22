@@ -524,7 +524,7 @@ namespace
 
 		Owner.Value = nullptr;
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(Durin::ResolveObjectKey(Handle), nullptr);
+		EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
 		EXPECT_FALSE((SnapshotResult = Durin::RestorePropertyValuePayload(&Property, &Owner, 0, Payload)));
 		EXPECT_EQ(SnapshotResult.error().Code, Durin::EPropertySnapshotError::UnresolvedReference);
 		EXPECT_EQ(SnapshotResult.error().ActualCount, 1u);

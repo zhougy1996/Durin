@@ -1688,7 +1688,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	EXPECT_EQ(History->GetCurrentUndoBarrier(), -1);
 	RedoTarget.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(PackageKey), nullptr);
+	EXPECT_EQ(PackageKey.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWithoutStaleRoles)
@@ -1806,7 +1806,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	CheckCameras(12, 9);
 	EXPECT_EQ(Engine->GetPIEWorldContext(), nullptr);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Durin::ResolveObjectKey(PlayPackageKey), nullptr);
+	EXPECT_EQ(PlayPackageKey.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(Engine->GetPlayState(), Durin::EPlayState::Stopped);
 	EXPECT_EQ(Engine->GetWorld(), EditorWorld);
 	EXPECT_EQ(EditorWorld->GetCurrentLevel(), EditorLevel);

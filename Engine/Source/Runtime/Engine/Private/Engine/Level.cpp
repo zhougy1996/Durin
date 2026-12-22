@@ -213,7 +213,7 @@ namespace Durin
 			// Actors whose own snapshots did not remove them.
 			for (const auto& Entry : *PreUndoActors)
 			{
-				auto* Object = ResolveObjectKey(Entry);
+				auto* Object = Entry.ResolveObjectPtr();
 				auto* Actor = IsValid(Object) ? Cast<AActor>(Object) : nullptr;
 				if (Actor && Actor->GetOuter() == this && !ContainsActor(Actor) && !Actor->EditConstructionSuspension)
 					Actors.emplace_back(Actor);

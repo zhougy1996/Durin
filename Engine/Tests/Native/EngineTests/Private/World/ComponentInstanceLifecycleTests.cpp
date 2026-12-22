@@ -18,7 +18,7 @@ TEST(FComponentInstanceLifecycleTests, OrdinaryReconstructionConsumesTheSameGene
 	Actor->bRequestCollectionDuringConstruction = true;
 	ASSERT_TRUE(Actor->RerunConstructionScripts());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(OldKey), nullptr);
+	EXPECT_EQ(OldKey.ResolveObjectPtr(), nullptr);
 	auto* Restored = static_cast<DTransactionLifecycleScene*>(Actor->GetRootComponent()); ASSERT_NE(Restored, nullptr);
 	EXPECT_NE(FObjectKey(Restored), OldKey); EXPECT_EQ(Restored->GetWorldLocation(), RootPose);
 	EXPECT_EQ(Restored->CreatedLocation, FVector3(0.0)); EXPECT_EQ(Restored->Created, 1u); EXPECT_EQ(Restored->Registered, 1u);
@@ -110,7 +110,7 @@ TEST(FComponentInstanceLifecycleTests, ReregisterScopeDoesNotResurrectRetiredCom
 		EXPECT_TRUE(Root->IsPendingKill()); EXPECT_FALSE(Root->IsRegistered());
 		ASSERT_TRUE(Context.ReRegister()); EXPECT_EQ(Root->Registered, 1u);
 	}
-	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 }
 
 TEST(FComponentInstanceLifecycleTests, ReregisterScopePreservesTickConfigurationEdits)

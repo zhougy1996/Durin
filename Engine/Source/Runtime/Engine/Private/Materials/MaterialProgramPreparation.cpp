@@ -192,7 +192,7 @@ namespace Durin
 			const auto& Output = Map.GetCompilationOutput();
 			FResolvedMaterialProperties Resolved;
 			if (!ResolveMaterialProperties(*Owner, Resolved)) return FailPreparation("Missing cooked material owner.");
-			const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
+			const auto* Root = Cast<DMaterial>(Resolved.Root.ResolveObjectPtr());
 			if (!Root || Root->GetDomain() != Output.Domain || Output.StaticProperties != CanonicalizeMaterialShaderProperties(Resolved.Properties))
 				return FailPreparation("Cooked material properties do not match the asset.");
 			for (const auto& Collection : Collections)

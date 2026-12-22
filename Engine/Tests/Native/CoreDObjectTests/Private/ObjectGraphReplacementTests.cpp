@@ -383,11 +383,11 @@ TEST_F(FObjectGraphReplacementTests, IsolatesCandidateAndAtomicallyRebindsRefere
 	EXPECT_EQ(New->Reference.Get(), New);
 	EXPECT_TRUE(Current->IsDirty());
 	EXPECT_EQ(Soft.Get(), New);
-	EXPECT_EQ(ResolveObjectKey(OldHandle), Old);
+	EXPECT_EQ(OldHandle.ResolveObjectPtr(), Old);
 	EXPECT_TRUE(Operation->Retire());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_FALSE(Weak.IsValid());
-	EXPECT_EQ(ResolveObjectKey(OldHandle), nullptr);
+	EXPECT_EQ(OldHandle.ResolveObjectPtr(), nullptr);
 }
 
 TEST_F(FObjectGraphReplacementTests, AbortPreservesRegistrationReferencesAndDirty)
@@ -598,7 +598,7 @@ TEST_F(FObjectGraphReplacementTests, ReusedSlotsNeverRedirectOldWeakHandles)
 	}
 
 	EXPECT_FALSE(Weak.IsValid());
-	EXPECT_EQ(ResolveObjectKey(OldHandle), nullptr);
+	EXPECT_EQ(OldHandle.ResolveObjectPtr(), nullptr);
 }
 
 TEST_F(FObjectGraphReplacementTests, RetirementWaitsForLateReflectedAndNativeReferences)
