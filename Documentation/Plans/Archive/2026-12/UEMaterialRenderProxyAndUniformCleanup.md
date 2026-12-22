@@ -12,7 +12,7 @@ Completed: 2026-12-20
 Stages 0 through 6 are complete. The completed
 [sampler plan](UETextureSamplersAndMaterialUniformUpdates.md#stage-5-verify-ordered-draws-and-retire-obsolete-contracts)
 provides the ordered draw baseline. Preserve the
-[owner release ordering](../../UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff).
+[owner release ordering](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff).
 Pointer, collector and object index work remains in that plan and does
 not block this one.
 

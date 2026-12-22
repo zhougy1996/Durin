@@ -14,7 +14,7 @@ by default. Shared wrap and clamp remain explicit parameter choices.
 Compatible changes preserve recorded draws and retained commands.
 [Stage 5](#stage-5-verify-ordered-draws-and-retire-obsolete-contracts)
 records the final validation and platform coverage.
-The [proxy lifetime handoff](../../UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
+The [proxy lifetime handoff](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
 is complete. Owner updates replace texture-side borrower discovery.
 
 See [Texture System](../../../Runtime/Assets/Families/TextureSystem.md),

@@ -1,21 +1,19 @@
 # UE Material Proxy Lifetime Cleanup Plan
 
-Summary: Retire material texture borrows through ordered owner updates, remove per-texture render resource scans and simplify redundant object reference checks.
+Summary: Retire material texture borrows through ordered owner updates, remove per-texture render resource scans.
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-22
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-20
 
 ## Current Status
 
-Stage 3 complete. The rendering handoff is ready for sampler selection.
-Stages 4 and 5 remain open for independent object cleanup.
-
-The next change to this binding path belongs to
-[texture sampler Stage 4](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md#stage-4-select-sampler-sources-and-migrate-content).
-That plan owns sampler selection, import, serialization and content migration.
-The later object cleanup here is independent of sampler selection.
+Stages 0–3 completed in `5e00be08c`. [Win64 Debug verification](#verification-on-2026-12-20)
+covered threaded and inline rendering, shutdown and cooked game draws.
+[Sampler selection](UETextureSamplersAndMaterialUniformUpdates.md#stage-4-select-sampler-sources-and-migrate-content)
+continued separately. On 2026-12-22, Stages 4 and 5 moved to the
+[object pointer and GC plan](../../UEObjectPointerAndGCReferenceCleanup.md).
 
 ## Goal
 
@@ -157,8 +155,8 @@ outer orders, standalone retirement and rejection of late material changes.
 
 ### Stage 3: Verify the rendering handoff
 
-Depends on Stage 2. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Reuse passing results when relevant
+Depends on Stage 2. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Reuse passing results when relevant
 inputs are unchanged.
 
 - [x] Cover MaterialRuntimeTests, MaterialRenderingVulkanTests,
@@ -170,9 +168,9 @@ inputs are unchanged.
   bindings. Verify the global searches and premature initialization are
   gone. Use temporary tracing if needed. Support timing claims only with
   comparable captures.
-- [x] Update [Material System](../Runtime/Rendering/Materials/MaterialSystem.md),
-  [Texture System](../Runtime/Assets/Families/TextureSystem.md) and the
-  sampler plan. Reconcile [render resource lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
+- [x] Update [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md),
+  [Texture System](../../../Runtime/Assets/Families/TextureSystem.md) and the
+  sampler plan. Reconcile [render resource lifecycle](../../../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
   if release semantics changed. Record revision, configuration, reports
   and untested backends.
 
@@ -199,47 +197,3 @@ The repeated-field Vulkan case keeps unrelated resources live while a
 configured proxy remains uninitialized. Source inspection found the only
 remaining proxy resource enumeration in device-wide RHI teardown. No
 timing comparison was made. Metal and other platforms were not exercised.
-
-### Stage 4: Remove redundant pointer and collector work
-
-After the rendering handoff, address independent cleanup in small changes.
-
-- [ ] Let `FObjectKey::ResolveObjectPtr()` own game-thread, generation and
-  pending-kill checks. Remove duplicate checks in strong acquisition, reads,
-  root enumeration and weak access where no callback intervenes. Preserve
-  validation of untrusted raw addresses and exact inspection of retained garbage.
-- [ ] Audit `ResolveObjectKey()`, `IsObjectKeyNull()` and repeated typed
-  conversions. Remove pure forwarding where callers can use the underlying
-  operation. Keep forward declarations and pointer adjustment correct.
-- [ ] Use mutable traversal for writable array elements and map values.
-  Audit generated and native adapters before removing const traversal
-  fallbacks. Check struct keys containing references separately from direct
-  object keys. Preserve supported layouts and test removal without mutating
-  hashed keys in place. Remove `FKeyCollector` and detached key copies only
-  if the remaining supported schemas make them unnecessary.
-- [ ] Search Engine and Sandbox source, generated output and
-  tests for shared API consumers. Cover CoreObjectTests,
-  CoreObjectReplacementTests, CoreTransactionContractTests, EditorObjectTests,
-  package persistence, reload and affected project targets. Use the Editor
-  all build for foundational header or ABI changes.
-
-Exit with one owner for each surviving check, passing stale-generation,
-forced-GC, undo and replacement cases, and updated
-[GC](../Runtime/ObjectSystem/GarbageCollection.md) and
-[transaction](../Runtime/ObjectSystem/Transactions.md) guidance as needed.
-
-### Stage 5: Decide whether object indexing needs separate work
-
-Depends on Stage 4. This is a decision only.
-
-- [ ] Compare UE's `UObjectBase::InternalIndex` and `FUObjectItem` reference
-  count with Durin's `ObjectToSlot` and native strong-reference table.
-  Identify callers checking an address without dereferencing it, surviving
-  strong owners after forced deletion, exact replacement counts, slot reuse
-  and same-address reconstruction.
-- [ ] Record the measured cost or concrete maintenance problem for each
-  proposed change. Keep the existing representation unless a simpler design
-  preserves those behaviors. Put justified storage changes in separate work.
-
-Exit with a keep or change decision for each table and final validation
-evidence. No object layout or reference-count migration is required here.

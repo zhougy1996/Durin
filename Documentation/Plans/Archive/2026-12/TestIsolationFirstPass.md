@@ -142,7 +142,7 @@ record the precise gap and revisit the decision before closing that item.
 - [x] Map each candidate below to production readers, tests and surviving
   guarantees. Search Engine, Sandbox, RoadWeaver, plugins and reporting scripts
   before changing shared APIs or measurement output. Check concurrent
-  [proxy lifetime](../../UEMaterialProxyLifetimeCleanup.md) and
+  [proxy lifetime](UEMaterialProxyLifetimeCleanup.md) and
   [ownership](../../UEMaterialRenderProxyOwnership.md) work for overlap.
 - [x] Establish focused passing baselines for affected cases. Resolve the
   following choices with small fixture experiments before migrating each area.

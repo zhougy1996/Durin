@@ -12,9 +12,10 @@ Completed: 2026-12-21
 Planned against Durin `4b5ae5c0d` and local UE 5.8.2 (CL 56702186).
 Stages 0–5 complete. The [dispatch cleanup](Archive/2026-12/UEMaterialRenderProxyUpdateDispatch.md#current-status)
 established ordered installation and independent Uniform demand.
-[Material proxy lifetime Stages 0–3](UEMaterialProxyLifetimeCleanup.md#implementation-stages)
-established texture borrow and GC ordering. Its remaining pointer, collector
-and object index work is independent.
+[Material proxy lifetime Stages 0–3](Archive/2026-12/UEMaterialProxyLifetimeCleanup.md#implementation-stages)
+established texture borrow and GC ordering. The independent
+[object cleanup](UEObjectPointerAndGCReferenceCleanup.md) owns pointer,
+collector and index work.
 
 ### Stage 5 remaining scene fixtures on 2026-12-22
 

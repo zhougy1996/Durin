@@ -13,7 +13,7 @@ Stages 0–6 are complete. Stages 0–3 started from Durin `fc9c0afa2`.
 The [completed Uniform cleanup](UEMaterialRenderProxyAndUniformCleanup.md#current-status)
 provides the baseline. The comparison uses UE 5.8.2 (CL 56702186).
 Pointer, collector and object index work stays in the
-[proxy lifetime plan](../../UEMaterialProxyLifetimeCleanup.md#implementation-stages).
+[proxy lifetime plan](UEMaterialProxyLifetimeCleanup.md#implementation-stages).
 
 ### Stage 6 implementation
 
