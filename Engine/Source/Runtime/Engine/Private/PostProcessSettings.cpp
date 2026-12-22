@@ -68,11 +68,22 @@ namespace Durin
 		{
 			auto* Object = Entry.Object.Get();
 			if (!Object || !(Entry.Weight > 0.f) || !std::isfinite(Entry.Weight)) continue;
-			const auto* Base = Object->GetMaterial();
-			if (!Base || Base->GetDomain() != EMaterialDomain::PostProcess) continue;
-			Object->CacheResourceShadersForRendering();
-			FPostProcessMaterialNode Node(*Object);
-			if (Node.GetProxy_GameThread()) Settings.PostProcess.Materials.push_back(Node);
+			Object->OverrideBlendableSettings(*this, std::min(Weight, 1.f) * std::min(Entry.Weight, 1.f));
 		}
+	}
+
+	auto DMaterialInterface::OverrideBlendableSettings(FSceneView& View, float Weight) -> void
+	{
+		const auto* Base = GetMaterial();
+		if (!(Weight > 0.f) || !Base || Base->GetDomain() != EMaterialDomain::PostProcess) return;
+		const auto Quality = View.MaterialQualityOverride;
+		if (!Quality) CacheResourceShadersForRendering();
+		FPostProcessMaterialNode Node = Quality
+			? FPostProcessMaterialNode(*this, View.GetFeatureLevel(), *Quality)
+			: FPostProcessMaterialNode(*this);
+		const auto& Properties = Base->GetStaticProperties();
+		Node.Location = Properties.BlendableLocation;
+		Node.Priority = Properties.BlendablePriority;
+		if (Node.GetProxy_GameThread()) View.Settings.PostProcess.Materials.push_back(Node);
 	}
 }

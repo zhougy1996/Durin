@@ -8,6 +8,7 @@
 #include "Misc/EnumClassFlags.h"
 #include "Misc/Guid.h"
 #include "EngineAPI.h"
+#include "BlendableInterface.h"
 #include "Texture/TextureDefines.h"
 #include "RHITextureReference.h"
 
@@ -155,7 +156,7 @@ namespace Durin
 		Disabled,
 	};
 
-	// Defines base-material properties that participate in shader and pipeline identity.
+	// Base-material settings. Canonicalization removes scheduling fields from shader identity.
 	DSTRUCT()
 	struct FMaterialStaticProperties
 	{
@@ -193,6 +194,15 @@ namespace Durin
 
 		DPROPERTY()
 		float RefractionDepthBias = 0.0f;
+
+		DPROPERTY()
+		EBlendableLocation BlendableLocation = EBlendableLocation::BL_SceneColorAfterTonemapping;
+
+		DPROPERTY()
+		int32 BlendablePriority = 0;
+
+		DPROPERTY()
+		bool bBlendableOutputAlpha = false;
 
 		auto operator==(const FMaterialStaticProperties&) const -> bool = default;
 	};

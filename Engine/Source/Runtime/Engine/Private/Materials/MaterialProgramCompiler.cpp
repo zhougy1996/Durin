@@ -246,6 +246,7 @@ namespace Durin
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
 	{
 		FShaderCompileOptions Options(Target);
+		Options.Macros.emplace_back("DURIN_BLENDABLE_OUTPUT_ALPHA", Properties.bBlendableOutputAlpha ? "1" : "0");
 		Options.Macros.emplace_back("DURIN_MATERIAL_TWO_SIDED", Properties.bTwoSided ? "1" : "0");
 		Options.Macros.emplace_back("DURIN_MATERIAL_BLEND_MODE", std::to_string(static_cast<uint8>(Properties.BlendMode)));
 		Options.Macros.emplace_back("DURIN_MATERIAL_SHADING_MODEL", std::to_string(static_cast<uint8>(Properties.ShadingModel)));
@@ -884,6 +885,7 @@ namespace Durin
 		AppendLittleEndian(Contract, ShaderProperties.BlendMode);
 		AppendLittleEndian(Contract, ShaderProperties.ShadingModel);
 		AppendLittleEndian(Contract, uint8(ShaderProperties.bTwoSided));
+		AppendLittleEndian(Contract, uint8(ShaderProperties.bBlendableOutputAlpha));
 		AppendLittleEndian(Contract, CanonicalFloatBits(
 			ShaderProperties.OpacityMaskThreshold));
 		AppendLittleEndian(Contract, static_cast<uint32>(GraphRoots.RequiredCustomOutputs.size()));

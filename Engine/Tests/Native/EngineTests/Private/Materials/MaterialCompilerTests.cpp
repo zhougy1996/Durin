@@ -3050,6 +3050,33 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctIdentitiesAndReflectActiveBi
 	}
 }
 
+TEST(FMaterialSceneTextureTests, BlendableSchedulingReusesMapsAndAlphaChangesTheEntryContract)
+{
+	using namespace Durin;
+	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
+	Input.IR.Domain = EMaterialDomain::PostProcess;
+	Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
+	const auto Initial = Testing::CompileMaterial(Input);
+	ASSERT_TRUE(Initial);
+	Input.StaticProperties.BlendablePriority = -50;
+	EXPECT_EQ(Testing::CompileMaterial(Input), Initial);
+	Input.StaticProperties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
+	EXPECT_EQ(Testing::CompileMaterial(Input), Initial);
+	Input.StaticProperties.bBlendableOutputAlpha = true;
+	const auto Alpha = Testing::CompileMaterial(Input);
+	ASSERT_TRUE(Alpha);
+	EXPECT_NE(Initial->ShaderMapId, Alpha->ShaderMapId);
+	EXPECT_EQ(Testing::CompileMaterial(Input), Alpha);
+	const auto& Output = Alpha->GetCompilationOutput();
+	ASSERT_EQ(Output.Entries.size(), 1u);
+	EXPECT_TRUE(std::ranges::contains(Output.Entries.front().Requirements.SceneTextures,
+		FMaterialSceneTextureRequirement{EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Point}));
+	auto Stale = Initial->GetCompilationOutput();
+	Stale.StaticProperties.bBlendableOutputAlpha = true;
+	EXPECT_FALSE(ValidateMaterialCompilationOutput(Stale, Initial->Target, Initial->CompiledShaders));
+}
+
 TEST(FMaterialSceneTextureTests, PostProcessReadsCompileWithExactSceneBindings)
 {
 	using namespace Durin;

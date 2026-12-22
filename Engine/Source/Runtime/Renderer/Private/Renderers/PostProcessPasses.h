@@ -14,7 +14,6 @@
 namespace Durin
 {
 	class FFullscreenGeometryResources;
-	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FScene;
 	struct FSceneViewRenderOptions;
@@ -73,6 +72,9 @@ namespace Durin
 
 	namespace PostProcess
 	{
+		RENDERER_API auto PrepareMaterial(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
+			FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
+			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		inline constexpr uint64 SceneTargetBytesPerPixel = 12;
 		inline constexpr auto CalculateSceneTargetBytes(
 			uint32 Width,
@@ -88,7 +90,7 @@ namespace Durin
 		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			std::span<const FViewInfo> Views, FRDGTextureRef Color, FRDGTextureRef Depth) -> bool;
 		auto Prepare(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
-			FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
+			FPostProcessResources& Resources,
 			const FViewInfo& View, const FScene* Scene,
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto ConfigureDisplay(FPreparedPostProcess& Draw, bool FXAA, EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> bool;

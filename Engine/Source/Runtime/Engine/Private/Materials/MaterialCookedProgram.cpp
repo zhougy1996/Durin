@@ -126,7 +126,7 @@ namespace Durin
 		{
 			FMaterialStaticProperties Shader = CanonicalizeMaterialShaderProperties(Properties);
 			Ar << Shader.GeometryUsage << Shader.PassUsage << Shader.BlendMode << Shader.ShadingModel << Shader.OpacityMaskThreshold;
-			Ar << Shader.RefractionMethod << Shader.RefractionDepthBias << Shader.bTwoSided;
+			Ar << Shader.RefractionMethod << Shader.RefractionDepthBias << Shader.bTwoSided << Shader.bBlendableOutputAlpha;
 			if (Ar.IsLoading())
 			{
 				if (!ValidateMaterialStaticProperties(Shader)

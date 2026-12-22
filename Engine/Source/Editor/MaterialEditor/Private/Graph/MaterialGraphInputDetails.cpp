@@ -663,7 +663,13 @@ namespace Durin::MaterialEditor
 			});
 			const bool bFilterable = IsValidMaterialSceneTextureRead(static_cast<EMaterialSceneTextureId>(Id),
 				EMaterialSceneTextureFilter::Linear);
-			if (!bFilterable) Filtered = false;
+			if (!bFilterable)
+			{
+				Filtered = false;
+				ImGui::TextDisabled("Point sampling only");
+			}
+			if (Id == int(EMaterialSceneTextureId::SceneDepth)) ImGui::TextDisabled("Positive view Z in world units");
+			if (Id == int(EMaterialSceneTextureId::DeviceDepth)) ImGui::TextDisabled("Raw device depth [0, 1]");
 			const bool FilterChanged = bFilterable
 				&& DetailsStyle::EditRow("Linear filtering", [&] { return ImGui::Checkbox("##Value", &Filtered); });
 			if (IdChanged || FilterChanged)

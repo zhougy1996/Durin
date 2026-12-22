@@ -12,7 +12,7 @@
 #include "Editor/EditorEngineTestSupport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
-#include "Client/ViewportClient.h"
+#include "PostProcessSettings.h"
 #include "Components/CameraComponent.h"
 #include "DObject/ObjectKey.h"
 #include "Engine/Actor.h"
@@ -184,15 +184,13 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmitt
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	FViewportClient Owner;
-	Owner.SetPostProcessMaterial(Material);
-	FViewportClient Copy(Owner);
-	FViewportClient Assigned;
-	Assigned = Copy;
-	Copy.SetPostProcessMaterial(nullptr);
-	Assigned.SetPostProcessMaterial(nullptr);
+	FMaterialConfiguration Config{.Domain = EMaterialDomain::PostProcess};
+	Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	ASSERT_TRUE(Material->SetMaterialConfiguration(Config));
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	Camera->AddOrUpdateBlendable(Material.Get());
 	FSceneView Snapshot;
-	Snapshot.Settings = Owner.GetViewSettings();
+	Snapshot.OverridePostProcessSettings(Camera->PostProcessSettings);
 	Snapshot.ResolvePostProcessMaterials_GameThread();
 	ASSERT_EQ(Snapshot.GetPostProcessMaterials().size(), 1u);
 	EXPECT_EQ(Snapshot.GetPostProcessMaterials().front().Material, Material->GetRenderProxy());
@@ -200,7 +198,7 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmitt
 	Material.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_TRUE(Key.ResolveObjectPtr());
-	Owner.SetPostProcessMaterial(nullptr);
+	Camera->PostProcessSettings.WeightedBlendables.clear();
 	CollectGarbage(EObjectFlags::Standalone);
 	FlushRenderingCommands();
 	EXPECT_FALSE(Key.ResolveObjectPtr());
@@ -208,8 +206,6 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmitt
 	EXPECT_FALSE(Snapshot.Settings.PostProcess.Materials.front().GetProxy_GameThread());
 	Snapshot.ResolvePostProcessMaterials_GameThread();
 	EXPECT_TRUE(Snapshot.GetPostProcessMaterials().empty());
-	Copy.SetViewSettings(Snapshot.Settings);
-	Copy.SetPostProcessMaterial(nullptr);
 }
 
 TEST_F(FMaterialSceneVulkanTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
@@ -220,6 +216,8 @@ TEST_F(FMaterialSceneVulkanTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroW
 	TStrongObjectPtr<DMaterial> Effect(NewObject<DMaterial>());
 	FMaterialConfiguration Config{.Domain = EMaterialDomain::PostProcess};
 	Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	Config.Properties.BlendableLocation = EBlendableLocation::BL_ReplacingTonemapper;
+	Config.Properties.BlendablePriority = -42;
 	ASSERT_TRUE(Effect->SetMaterialConfiguration(Config));
 	Camera->AddOrUpdateBlendable(Effect.Get());
 	Camera->AddOrUpdateBlendable(Effect.Get(), 0.f);
@@ -234,6 +232,17 @@ TEST_F(FMaterialSceneVulkanTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroW
 	Options.CameraPostProcessSettings = &Camera->PostProcessSettings;
 	FSceneView Configured(std::move(Options));
 	ASSERT_EQ(Configured.Settings.PostProcess.Materials.size(), 1u);
+	EXPECT_EQ(Configured.Settings.PostProcess.Materials.front().Location, Config.Properties.BlendableLocation);
+	EXPECT_EQ(Configured.Settings.PostProcess.Materials.front().Priority, -42);
+	FSceneView Preview;
+	Preview.MaterialQualityOverride = EMaterialQualityLevel::High;
+	Preview.OverridePostProcessSettings(Camera->PostProcessSettings);
+	ASSERT_EQ(Preview.Settings.PostProcess.Materials.size(), 1u);
+	EXPECT_EQ(Preview.Settings.PostProcess.Materials.front().GetProxy_GameThread(),
+		Effect->GetRenderProxy(Preview.GetFeatureLevel(), EMaterialQualityLevel::High));
+	TStrongObjectPtr<DMaterial> Surface(NewObject<DMaterial>());
+	Surface->OverrideBlendableSettings(Preview, 1.f);
+	EXPECT_EQ(Preview.Settings.PostProcess.Materials.size(), 1u);
 	Camera->RemoveBlendable(Effect.Get());
 	EXPECT_TRUE(Camera->PostProcessSettings.WeightedBlendables.empty());
 }

@@ -209,7 +209,9 @@ namespace Durin
 				Evaluation.bVertexSuppliesSceneInstanceId |= Requirements.Context.bMaterialPrimitive;
 			}
 			if (Descriptor.Entry == EMaterialShaderEntry::PostProcess)
-				Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, true});
+				Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0,
+					Demands(FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Opacity))
+						? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, true});
 			CollectEntryResources(IR, Layout, Entry, bVertex);
 		}
 		return Evaluation;

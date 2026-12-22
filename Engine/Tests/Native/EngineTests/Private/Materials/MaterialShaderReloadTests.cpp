@@ -70,8 +70,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		ASSERT_TRUE(Material->IsComplete());
 	}
 	FViewportClient SurfacePreview, WaterPreview;
-	SurfacePreview.SetPostProcessMaterial(Surface);
-	WaterPreview.SetPostProcessMaterial(Water);
+	SurfacePreview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*Surface)}}});
+	WaterPreview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*Water)}}});
 	const auto SurfaceProgram = Surface->GetGameThreadShaderMap();
 	const auto WaterProgram = Water->GetGameThreadShaderMap();
 	const auto Sources = Water->GetAcceptedExpressionSources();

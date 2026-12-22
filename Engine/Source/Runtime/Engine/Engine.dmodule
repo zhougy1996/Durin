@@ -65,6 +65,7 @@
         "Public/Actors/SkyLightActor.h",
         "Public/Actors/VolumetricCloudActor.h",
         "Public/Components/ActorComponent.h",
+        "Public/BlendableInterface.h",
         "Public/PostProcessSettings.h",
         "Public/Components/CameraComponent.h",
         "Public/Components/DirectionalLightComponent.h",

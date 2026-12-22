@@ -53,7 +53,7 @@ TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPi
 	const auto Pinned = Material->GetRenderProxy(Level, Original);
 	ASSERT_TRUE(Default && Pinned && Default != Pinned);
 	FViewportClient Preview;
-	Preview.SetPostProcessMaterial(Material, Level, Original);
+	Preview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*Material, Level, Original)}}});
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Default), Initial);
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Pinned), Initial);
 
@@ -67,7 +67,7 @@ TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPi
 	EXPECT_TRUE(SetMaterialQualityLevel(Original));
 	EXPECT_EQ(Material->GetRenderProxy(), Default);
 	EXPECT_EQ(Testing::CaptureMaterialShaderMap(Default), Initial);
-	Preview.SetPostProcessMaterial(nullptr);
+	Preview.SetViewSettings({});
 	MarkAsGarbage(Material);
 }
 

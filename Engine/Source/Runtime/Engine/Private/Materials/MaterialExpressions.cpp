@@ -421,7 +421,7 @@ namespace Durin
 			Properties.push_back(EMaterialProperty::MP_MaterialAttributes);
 			return Properties;
 		}();
-		static constexpr std::array PostProcess{EMaterialProperty::MP_EmissiveColor, EMaterialProperty::MP_MaterialAttributes};
+		static constexpr std::array PostProcess{EMaterialProperty::MP_EmissiveColor, EMaterialProperty::MP_Opacity, EMaterialProperty::MP_MaterialAttributes};
 		if (Domain == EMaterialDomain::PostProcess) return PostProcess;
 		return Domain == EMaterialDomain::Surface ? std::span<const EMaterialProperty>(Surface) : std::span<const EMaterialProperty>{};
 	}

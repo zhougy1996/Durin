@@ -812,43 +812,66 @@ namespace Durin::MaterialEditor
 				Configuration.Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
 			}
 			auto& Properties = Configuration.Properties;
-			int Shading = static_cast<int>(Properties.ShadingModel);
-			int Blend = static_cast<int>(Properties.BlendMode);
-			int Depth = static_cast<int>(Properties.DepthWritePolicy);
-			bChanged |= DetailsStyle::EditRow("Shading", [&] { return ImGui::Combo("##Value", &Shading, "DefaultLit\0Unlit\0ClearCoat\0Single Layer Water\0"); });
-			bChanged |= DetailsStyle::EditRow("Blend", [&] { return ImGui::Combo("##Value", &Blend, "Opaque\0Masked\0Translucent\0"); });
-			Properties.ShadingModel = static_cast<EMaterialShadingModel>(Shading);
-			Properties.BlendMode = static_cast<EMaterialBlendMode>(Blend);
-			if (Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater)
+			if (Configuration.Domain == EMaterialDomain::PostProcess)
 			{
-				int Refraction = static_cast<int>(Properties.RefractionMethod);
-				bChanged |= DetailsStyle::EditRow("Refraction", [&] {
-					return ImGui::Combo("##Value", &Refraction, "None\0Index of Refraction\0Index of Refraction from F0\0Pixel Normal Offset\0");
+				using L = EBlendableLocation;
+				constexpr std::array Locations{L::BL_SceneColorBeforeBloom, L::BL_ReplacingTonemapper, L::BL_SceneColorAfterTonemapping};
+				const auto It = std::ranges::find(Locations, Properties.BlendableLocation);
+				int Index = It == Locations.end() ? -1 : int(It - Locations.begin());
+				bChanged |= DetailsStyle::EditRow("Blendable Location", [&] {
+					if (!ImGui::Combo("##Value", &Index, "Before Bloom\0Replacing Tonemapper\0After Tonemapping\0")) return false;
+					Properties.BlendableLocation = Locations[Index];
+					return true;
 				});
-				Properties.RefractionMethod = static_cast<EMaterialRefractionMethod>(Refraction);
-				if (Properties.RefractionMethod != EMaterialRefractionMethod::None)
-					bChanged |= DetailsStyle::EditRow("Refraction depth bias (m)", [&] {
-						return ImGui::InputFloat("##Value", &Properties.RefractionDepthBias, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue);
-					});
-			}
-			if (Properties.BlendMode == EMaterialBlendMode::Masked)
-			{
-				float Threshold = Properties.OpacityMaskThreshold;
-				if (DetailsStyle::EditRow("Mask cutoff", [&] {
-					return ImGui::InputFloat("##Value", &Threshold, 0, 0, "%.3f") && DetailsStyle::NumericInputFinished();
-				}))
-				{
-					Properties.OpacityMaskThreshold = Threshold;
-					bChanged = true;
-				}
-			}
-			if (Configuration.Domain == EMaterialDomain::Surface && Properties.ShadingModel == EMaterialShadingModel::Unlit && Properties.BlendMode == EMaterialBlendMode::Opaque)
-				bChanged |= DetailsStyle::EditRow("Is Sky", [&] { return ImGui::Checkbox("##Value", &Properties.bIsSky); });
-			else
+				if (Index < 0) ImGui::TextDisabled("Unsupported location. Select an available pass to preview.");
+				bChanged |= DetailsStyle::EditRow("Blendable Priority", [&] {
+					return ImGui::InputInt("##Value", &Properties.BlendablePriority);
+				});
+				bChanged |= DetailsStyle::EditRow("Output Alpha", [&] {
+					return ImGui::Checkbox("##Value", &Properties.bBlendableOutputAlpha);
+				});
 				Properties.bIsSky = false;
-			bChanged |= DetailsStyle::EditRow("Two sided", [&] { return ImGui::Checkbox("##Value", &Properties.bTwoSided); });
-			bChanged |= DetailsStyle::EditRow("Depth write", [&] { return ImGui::Combo("##Value", &Depth, "Automatic\0Enabled\0Disabled\0"); });
-			Properties.DepthWritePolicy = static_cast<EMaterialDepthWritePolicy>(Depth);
+			}
+			else
+			{
+				int Shading = static_cast<int>(Properties.ShadingModel);
+				int Blend = static_cast<int>(Properties.BlendMode);
+				int Depth = static_cast<int>(Properties.DepthWritePolicy);
+				bChanged |= DetailsStyle::EditRow("Shading", [&] { return ImGui::Combo("##Value", &Shading, "DefaultLit\0Unlit\0ClearCoat\0Single Layer Water\0"); });
+				bChanged |= DetailsStyle::EditRow("Blend", [&] { return ImGui::Combo("##Value", &Blend, "Opaque\0Masked\0Translucent\0"); });
+				Properties.ShadingModel = static_cast<EMaterialShadingModel>(Shading);
+				Properties.BlendMode = static_cast<EMaterialBlendMode>(Blend);
+				if (Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater)
+				{
+					int Refraction = static_cast<int>(Properties.RefractionMethod);
+					bChanged |= DetailsStyle::EditRow("Refraction", [&] {
+						return ImGui::Combo("##Value", &Refraction, "None\0Index of Refraction\0Index of Refraction from F0\0Pixel Normal Offset\0");
+					});
+					Properties.RefractionMethod = static_cast<EMaterialRefractionMethod>(Refraction);
+					if (Properties.RefractionMethod != EMaterialRefractionMethod::None)
+						bChanged |= DetailsStyle::EditRow("Refraction depth bias (m)", [&] {
+							return ImGui::InputFloat("##Value", &Properties.RefractionDepthBias, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue);
+						});
+				}
+				if (Properties.BlendMode == EMaterialBlendMode::Masked)
+				{
+					float Threshold = Properties.OpacityMaskThreshold;
+					if (DetailsStyle::EditRow("Mask cutoff", [&] {
+						return ImGui::InputFloat("##Value", &Threshold, 0, 0, "%.3f") && DetailsStyle::NumericInputFinished();
+					}))
+					{
+						Properties.OpacityMaskThreshold = Threshold;
+						bChanged = true;
+					}
+				}
+				if (Configuration.Domain == EMaterialDomain::Surface && Properties.ShadingModel == EMaterialShadingModel::Unlit && Properties.BlendMode == EMaterialBlendMode::Opaque)
+					bChanged |= DetailsStyle::EditRow("Is Sky", [&] { return ImGui::Checkbox("##Value", &Properties.bIsSky); });
+				else
+					Properties.bIsSky = false;
+				bChanged |= DetailsStyle::EditRow("Two sided", [&] { return ImGui::Checkbox("##Value", &Properties.bTwoSided); });
+				bChanged |= DetailsStyle::EditRow("Depth write", [&] { return ImGui::Combo("##Value", &Depth, "Automatic\0Enabled\0Disabled\0"); });
+				Properties.DepthWritePolicy = static_cast<EMaterialDepthWritePolicy>(Depth);
+			}
 			MonaImGui::PropertyEdit::EndTable();
 			if (bChanged)
 			{

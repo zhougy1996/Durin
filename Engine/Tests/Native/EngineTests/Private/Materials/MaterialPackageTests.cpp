@@ -446,7 +446,8 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	{
 		const auto SavedVersion = std::ranges::find(Saved.Metadata.CustomVersions, Guid, &FCustomVersion::Guid);
 		ASSERT_NE(SavedVersion, Saved.Metadata.CustomVersions.end());
-		for (const int32 Version : {-1, SavedVersion->Version - 1, SavedVersion->Version + 1})
+		const int32 Minimum = Guid == FMaterialOutputVersion::Guid ? FMaterialOutputVersion::EditorOnlyRoots : SavedVersion->Version;
+		for (const int32 Version : {-1, Minimum - 1, SavedVersion->Version + 1})
 		{
 			std::optional<Durin::UnifiedError::FError> ResultError;
 			auto Candidate = Saved;
@@ -459,8 +460,8 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 			EXPECT_FALSE(LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError));
 			ASSERT_TRUE(ResultError);
 			EXPECT_TRUE(ResultError->Is(PackageReadErrors::UnsupportedVersion)) << ResultError->ToString();
-			if (Version == SavedVersion->Version - 1)
-				EXPECT_TRUE(ResultError->ToString().contains(std::format("file {}, minimum {}", Version, SavedVersion->Version))) << ResultError->ToString();
+			if (Version == Minimum - 1)
+				EXPECT_TRUE(ResultError->ToString().contains(std::format("file {}, minimum {}", Version, Minimum))) << ResultError->ToString();
 			EXPECT_EQ(FindResidentPackage(Path), nullptr);
 		}
 	}

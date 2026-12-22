@@ -11,9 +11,9 @@ namespace Durin::MaterialShaderInputs
 		return {EMaterialProperty::MP_WorldPositionOffset};
 	}
 
-	inline auto Emissive(const FMaterialStaticProperties&) -> std::vector<EMaterialProperty>
+	inline auto PostProcess(const FMaterialStaticProperties& Properties) -> std::vector<EMaterialProperty>
 	{
-		return {EMaterialProperty::MP_EmissiveColor};
+		return FMaterialAttributeDefinitionMap::GetActiveProperties(EMaterialDomain::PostProcess, Properties);
 	}
 
 	inline auto OpacityMask(const FMaterialStaticProperties& Properties) -> std::vector<EMaterialProperty>

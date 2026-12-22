@@ -1,5 +1,4 @@
 #include "EngineTestEnvironment.h"
-#include "Client/ViewportClient.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "VulkanRenderingTest.h"
 #include "Threading/QueuedThreadPool.h"
@@ -53,6 +52,7 @@
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "GeometrySubmissionTestSupport.h"
+#include "InspectionMaterialQualification.h"
 #include "QualificationViewPreparation.h"
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DCompilation.h"
@@ -4121,6 +4121,21 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 	FlushRenderingCommands();
 }
 
+TEST_F(FMaterialRenderingVulkanTests, InspectionGraphsReadOneDeferredViewIndependently)
+{
+	using namespace Durin;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	Testing::FEngineTestEnvironment Defaults;
+	ASSERT_TRUE(Defaults.InitDefaultMaterials());
+	Tests::Inspection::FFixture Fixture;
+	ASSERT_NO_FATAL_FAILURE(Fixture.Init());
+	ASSERT_NO_FATAL_FAILURE(Tests::Inspection::Verify(Rendering->GetRenderer(), Fixture));
+	if (const auto* Directory = std::getenv("DURIN_INSPECTION_EVIDENCE_DIR"))
+		Tests::Inspection::Measure(Rendering->GetRenderer(), Fixture, Directory);
+}
+
 TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappingAndBypassFailedOrDiagnosticSlots)
 {
 	using namespace Durin;
@@ -4130,7 +4145,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 	{
 		using Id = EMaterialSceneTextureId;
 		constexpr std::array Sources{Id::PostProcessInput0, Id::PostProcessInput0, Id::SceneDepth,
-			Id::PostProcessInput2, Id::PostProcessInput3};
+			Id::PostProcessInput2, Id::PostProcessInput3, Id::PostProcessInput0};
 		std::array<std::shared_ptr<const FMaterialShaderMap>, Sources.size()> Programs;
 		for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 		{
@@ -4156,6 +4171,11 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 				}
 			}
 			auto& Root=Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
+			if (Mode == 5)
+			{
+				Input.StaticProperties.bBlendableOutputAlpha = true;
+				Input.IR.GetAttribute(EMaterialProperty::MP_Opacity).Literal = FMaterialProgramLiteral{.375f};
+			}
 			const auto Compiled=Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
 			Programs[Mode] = Compiled;
 			EXPECT_FALSE(Programs[Mode]->GetCompilationOutput().Entries[0].Mesh);
@@ -4190,12 +4210,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		TStrongObjectPtr<DMaterial> SlotOwner(NewObject<DMaterial>());
 		std::optional<FPostProcessMaterialNode> Slot;
 		const auto Publish=[&](std::shared_ptr<const FMaterialShaderMap> Program,bool Pending=false) {
-			if (!Slot)
-			{
-				FViewportClient Viewport;
-				Viewport.SetPostProcessMaterial(SlotOwner.Get());
-				Slot = Viewport.GetViewSettings().PostProcess.Materials.front();
-			}
+			if (!Slot) Slot.emplace(*SlotOwner);
 			Durin::Testing::QueueTestShaderMap(*Slot->GetProxy_GameThread(), std::move(Program), {}, Pending);
 			FlushRenderingCommands();
 		};
@@ -4359,6 +4374,12 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			Render(64, 0, false, Black, EReadback::All, false, false, {At(Depth, L::BL_ReplacingTonemapper)});
 			ASSERT_GT(Black.Final.size(), Sample);
 			EXPECT_EQ(Black.Final[Sample], std::byte{0});
+			Durin::Testing::QueueTestShaderMap(*Depth.GetProxy_GameThread(), Programs[5], {}, false);
+			FlushRenderingCommands();
+			FCapture Alpha;
+			Render(64, 0, false, Alpha, EReadback::All, false, false, {{Depth}});
+			ASSERT_GT(Alpha.Input.size(), (Sample+3)*2);
+			EXPECT_NEAR(Half(Alpha.Input, Sample+3), .375f, .002f);
 		}
 		constexpr uint32 EyeWidth = 64, Height = 64, Width = 2 * EyeWidth;
 		const auto MakeSplit = [&](std::array<bool, 2> HasMaterial) {

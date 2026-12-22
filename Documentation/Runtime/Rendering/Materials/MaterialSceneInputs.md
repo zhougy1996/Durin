@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
 ## Authoring and Compilation
 
@@ -13,7 +13,8 @@ Last reviewed: 2026-12-21
 are viewport UV; an absent connection/default uses ScreenPosition. Input0
 supports Point and Linear, with Linear as the expression default. SceneDepth
 requires Point; a filtered depth declaration rejects before shader compilation.
-SceneTexture returns RGBA for Input0 and replicated device depth for SceneDepth.
+SceneTexture returns RGBA for Input0, raw depth for DeviceDepth (legacy ID 1)
+and replicated positive view Z in world units for SceneDepth.
 `DMaterialExpressionSceneDepth` returns Float3 `(device depth, positive view
 depth, validity)`, using the shared analytic projection reconstruction helper.
 
@@ -27,13 +28,28 @@ PostProcess execution context.
 
 The minimal PostProcess compilation contract requests only
 `PostProcessMaterial / PostProcessMaterialMain`. It has no Vertex Factory,
-lighting or mesh shader request. Its root is Emissive Color. Output RGB is
-finite-clamped to nonnegative linear HDR through 65504; alpha comes from Input0.
-The pass applies no exposure or display transfer.
+lighting or mesh shader request. Emissive Color supplies RGB, clamped to
+finite values in [0, 65504]. Output Alpha enables the Opacity pin and
+writes its saturated value. Otherwise the pass inherits Input0 alpha.
+The pass applies no exposure or display transfer of its own.
+
+New effects default to After Tonemapping, signed priority zero and inherited
+alpha. Loading an output-version 7 effect selects Before Bloom. Version 8
+preserves the authored location. Location and priority affect scheduling
+only. Output Alpha changes shader identity and the required attributes.
+Cooked map schema 6 stores that choice. Rebuild previous cooked libraries.
+
+Before Bloom chains run on HDR color. The first sorted Replacing Tonemapper
+entry receives combined bloom in Input2 (black when disabled). After
+Tonemapping chains run after FXAA with fixed pre-transform and post-transform
+snapshots in Input2 and Input3. Input0 advances on success. Ascending priority
+preserves submission order for ties. An unavailable replacement falls back to
+stock display mapping.
 
 Each entry owns sorted, unique `(InputId, Filter)` requirements. All selected
-reads are required. Input0/Linear is also required for output alpha, including
-constant effects. These values are separate from authored texture parameter
+reads are required. Inherited alpha needs Input0/Linear. Explicit opacity
+retains an Input0 texel load for pixels outside the active rectangle.
+These values are separate from authored texture parameter
 IDs and compact material texture indices. MIR/canonical identities include the
 read payload. The accepted shader map records the material domain, typed entries
 and their scene-input requirements in its compilation output. RDG supplies the
@@ -83,7 +99,8 @@ split views and a subsequent Bloom pass all accept that input directly.
 An admitted material samples Input0 and writes a separate full-extent RGBA16F
 target. The raster pass clears the target to the view background and draws into
 the constrained rectangle. Display mapping owns the HDR-to-output conversion.
-The material slot takes a single-sample 2D input and has no override destination.
+The shared pass also accepts an explicit output or an intermediate format.
+An override must not alias an input read by the pass.
 
 During recording, the material binds the declared Input0 and optional depth
 SRVs through `GetRHI()`. Native view creation follows the
@@ -99,7 +116,11 @@ retirement, and [Material System](MaterialSystem.md) for material publication.
 
 ## Per-view Slot and Preview
 
-`FViewportClient::SetPostProcessMaterial` retains the selected material.
+The camera owns weighted blendables. The material editor retains its preview
+asset and selects a pinned feature level and quality. Both use
+`FSceneView::OverridePostProcessSettings` and
+`DMaterialInterface::OverrideBlendableSettings`. The viewport tracks
+compile demand for persistent entries without owning a separate material.
 A reusable `FPostProcessMaterialNode` pairs a weak object identity with
 a process-local ID for the exact default or pinned entry. Compatible
 named reconstruction preserves the object key. The new owner's entries
@@ -120,9 +141,8 @@ and captures material uniforms, textures, samplers and the resolved
 [collection buffers](MaterialSystem.md#world-scoped-parameter-collections).
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.
 
-`Scene.PostProcessMaterial` depends on completed HDR composition. Bloom and
-final display consume the screen texture selected during graph construction.
-Final display performs exposure, tone mapping and optional FXAA once. GBuffer,
+`Scene.PostProcessMaterial` depends on completed HDR composition. The stock
+display path performs exposure, tone mapping and optional FXAA once. GBuffer,
 AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect.
 
 An admitted slot adds one full-resolution target (8 bytes/pixel).
@@ -138,3 +158,33 @@ the default surface material. Surface previews continue to assign the selected
 material to the mesh. Domain changes on the same object, quality selection and
 feature-level changes rebind the appropriate slot. Compilation failure therefore
 leaves a visible studio input, with existing editor diagnostics.
+
+## Independent inspection materials
+
+The Engine ships six PostProcess graphs in `Engine/Content/BufferVisualization/`.
+Resolve each package by its leaf object name. Load and retain the requested
+assets explicitly and include them as cook roots when the consuming feature
+is enabled. Ordinary views do not preload or schedule them.
+
+| Package | Linear RGB before display conversion |
+| --- | --- |
+| `/Engine/BufferVisualization/M_PP_BaseColor` | Decoded BaseColor |
+| `/Engine/BufferVisualization/M_PP_WorldNormal` | WorldNormal × 0.5 + 0.5 |
+| `/Engine/BufferVisualization/M_PP_Roughness` | Effective perceptual Roughness |
+| `/Engine/BufferVisualization/M_PP_Metallic` | Metallic |
+| `/Engine/BufferVisualization/M_PP_SceneDepth` | saturate(SceneDepth / InspectionRange) |
+| `/Engine/BufferVisualization/M_PP_MaterialAO` | Material occlusion independent of GTAO |
+
+Keep `InspectionRange` positive. Its default is 100 world units. The generic
+SceneDepth node still returns linear view Z in world units. Only this graph
+normalizes the result. Scalar outputs replicate across RGB. All six graphs
+preserve input alpha and use `BL_SceneColorBeforeBloom`.
+
+Resolve the view's shader map and render proxy before submission. On the
+render thread, prepare each proxy with `PostProcess::PrepareMaterial` and
+call `AddPostProcessMaterialPass` once per output. Supply the same scene
+color, packed GBuffer, depth, projection and view rectangle every time.
+Set `bAllowSceneColorInputAsOutput = false` and leave the override output
+unset. Keep the independent RGBA16F results alive through their consumer.
+Feeding a result back as SceneColor would turn these draws into a chain
+and change what later graphs inspect.

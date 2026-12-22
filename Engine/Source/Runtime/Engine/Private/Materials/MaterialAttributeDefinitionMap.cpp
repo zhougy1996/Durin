@@ -72,8 +72,11 @@ namespace Durin
 		if (Model != EMaterialShadingModel::DefaultLit && Model != EMaterialShadingModel::Unlit && Model != EMaterialShadingModel::ClearCoat && !bWater) return {};
 		if (Blend != EMaterialBlendMode::Opaque && Blend != EMaterialBlendMode::Masked && Blend != EMaterialBlendMode::Translucent) return {};
 		if (Domain == EMaterialDomain::PostProcess)
-			return Model == EMaterialShadingModel::Unlit && Blend == EMaterialBlendMode::Opaque
-				? std::vector<P>{P::MP_EmissiveColor} : std::vector<P>{};
+		{
+			if (Model != EMaterialShadingModel::Unlit || Blend != EMaterialBlendMode::Opaque) return {};
+			if (Properties.bBlendableOutputAlpha) return {P::MP_EmissiveColor, P::MP_Opacity};
+			return {P::MP_EmissiveColor};
+		}
 		if ((Model == EMaterialShadingModel::ClearCoat || bWater) && Blend == EMaterialBlendMode::Translucent) return {};
 		std::vector<P> Result{P::MP_EmissiveColor, P::MP_WorldPositionOffset};
 		if (Model != EMaterialShadingModel::Unlit)

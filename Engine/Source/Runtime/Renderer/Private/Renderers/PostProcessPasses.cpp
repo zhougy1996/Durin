@@ -106,7 +106,7 @@ namespace Durin
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::PostProcess,
-				.GetRequiredProperties = MaterialShaderInputs::Emissive, .Domain = EMaterialDomain::PostProcess,
+				.GetRequiredProperties = MaterialShaderInputs::PostProcess, .Domain = EMaterialDomain::PostProcess,
 				.PassSource = "Material/PostProcessPass"}; }
 			BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBuffer, true, Draw);
@@ -252,9 +252,8 @@ namespace Durin::PostProcess
 			{Draw.VertexShader, std::move(Shader), Draw.VertexDeclaration, std::move(Pipeline)}, Draw.SceneColorSampler});
 	}
 
-	static auto PrepareMaterial(FRHICommandListImmediate& Commands, const FPreparedPostProcess& Draw,
-		FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
-		const FViewInfo& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
+	auto PrepareMaterial(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
+		FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;
@@ -279,21 +278,23 @@ namespace Durin::PostProcess
 		if (!Program->TryGetShaders(Types, nullptr, Shaders)) return {};
 		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
 		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
-		const auto& VertexLayout = Draw.VertexShader.GetShader()->GetBindingLayout();
+		const auto Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>();
+		if (!Vertex.GetRHIShader(false)) return {};
+		const auto& VertexLayout = Vertex.GetShader()->GetBindingLayout();
 		const auto PipelineLayout = Pixel.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
 		if (!PipelineLayout) return {};
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
 		MaterialDraw->ShaderMap = Program;
-		MaterialDraw->Vertex = Draw.VertexShader.GetRHIShader(false);
+		MaterialDraw->Vertex = Vertex.GetRHIShader(false);
 		MaterialDraw->Fragment = Pixel.GetRHIShader(false);
 		if (!MaterialDraw->Vertex || !MaterialDraw->Fragment) return {};
-		MaterialDraw->PipelineVertexDeclaration = Draw.VertexDeclaration;
+		MaterialDraw->PipelineVertexDeclaration = Geometry.GetVertexDeclaration_RenderThread();
 		FRHIRenderTargetLayout Targets;
 		Targets.NumColorRenderTargets = 1;
 		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
 			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		MaterialDraw->PipelineInitializer = CreateScreenPassPipeline(MaterialDraw->Vertex, MaterialDraw->Fragment,
-			Draw.VertexDeclaration, **PipelineLayout, Targets);
+			MaterialDraw->PipelineVertexDeclaration, **PipelineLayout, Targets);
 		const auto& Cache = Proxy->GetUniformExpressionCache();
 		if (!Cache.IsUpToDate(Program.get())) return {};
 		const auto Uniform = Cache.GetRetainedUniformRange();
@@ -304,7 +305,7 @@ namespace Durin::PostProcess
 		if (!ViewBuffer.Buffer) return {};
 		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;
-		if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Program, Collections)) return {};
+		if (!FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(Scene, *Program, Collections)) return {};
 		FMeshDrawShaderBindings Bindings;
 		if (!PrepareCompiledSurfaceMaterial(MaterialDraw->Fragment, Layout, Uniform, {}, {}, ViewBuffer, Collections, Bindings)) return {};
 		MaterialDraw->Bindings = std::move(Bindings.Parameters);
@@ -337,7 +338,7 @@ namespace Durin::PostProcess
 	}
 
 	auto Prepare(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
-		FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
+		FPostProcessResources& Resources,
 		const FViewInfo& View, const FScene* Scene,
 		const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad,
 		FPreparedPostProcess& OutDraw) -> bool
@@ -364,14 +365,14 @@ namespace Durin::PostProcess
 					DURIN_WARN("Skipping unsupported post-process blendable location {}", uint32(Node.Location));
 			const auto PrepareChain = [&](EBlendableLocation Location, FPostProcessMaterialChain& Chain) {
 				for (const auto& Node : GetPostProcessMaterialChain(View, Location))
-					if (auto Prepared = PrepareMaterial(CommandList, Draw, Resources, SurfaceMaterials, View, Scene, Node.Material))
+					if (auto Prepared = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Node.Material))
 						Chain.push_back(std::move(Prepared));
 			};
 			PrepareChain(EBlendableLocation::BL_SceneColorBeforeBloom, Draw.BeforeBloom);
 			PrepareChain(EBlendableLocation::BL_SceneColorAfterTonemapping, Draw.AfterTonemapping);
 			const auto Replacements = GetPostProcessMaterialChain(View, EBlendableLocation::BL_ReplacingTonemapper);
 			if (!Replacements.empty())
-				Draw.ReplacingTonemapper = PrepareMaterial(CommandList, Draw, Resources, SurfaceMaterials, View, Scene, Replacements.front().Material);
+				Draw.ReplacingTonemapper = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Replacements.front().Material);
 		}
 		OutDraw = std::move(Draw);
 		return true;

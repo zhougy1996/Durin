@@ -2,7 +2,7 @@
 
 Summary: Align Durin viewport buffer selection, post-process visualization materials and tiled Overview with UE 5.8 while preserving existing renderer diagnostics.
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
 Status: Active
 Completed:
@@ -11,10 +11,12 @@ Completed:
 
 Design proposed against Durin `bb60e352e` and promoted UE 5.8.0
 (`++UE5+Release-5.8`, CL 53629095). Source comparison is complete.
-Implementation and runtime qualification have not started. **Blocked by the
-[UE Post Process Material Alignment Plan](UEPostProcessMaterialAlignment.md)**
-through its Stage 6 handoff. Begin Stage 0 only after its acceptance evidence
-and six cooked material packages are available. Stages 1 through 4 deliver
+Stage 0 is ready to start. The
+[UE Post Process Material Alignment Plan](UEPostProcessMaterialAlignment.md#stage-6-evidence)
+qualified six Engine materials in editor and cooked game on Windows Vulkan.
+Exclusive GPU timing was waived for that handoff. No performance baseline
+carries forward. Implementation and runtime qualification of the visualization
+feature have not started. Stages 1 through 4 deliver
 the interactive workflow. Stages 5 and 6 extend inspection and qualify
 custom catalog entries. Stage 7 closes the plan.
 
@@ -163,7 +165,10 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
 Use [GBuffer encoding](../Runtime/Rendering/Pipeline/GBuffer.md#record-encoding)
 and the shared [decode shader](../../Engine/Shaders/Slang/Material/GBufferDecode.slang).
 The names in the first column are stable request keys. Register the six
-prerequisite assets under their names without the `M_PP_` prefix. Author
+[prerequisite assets](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
+from `/Engine/BufferVisualization/M_PP_<Key>` under their names without the
+`M_PP_` prefix. Retain the same pre-bloom inputs for every draw and set
+`bAllowSceneColorInputAsOutput = false`. Author
 further expressible channels as materials using the same semantic nodes.
 Native producers are reserved for early snapshots, isolated lighting, AO
 intermediates and exact legacy diagnostics that the material API cannot

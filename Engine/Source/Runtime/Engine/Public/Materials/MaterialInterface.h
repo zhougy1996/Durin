@@ -24,6 +24,7 @@
 
 namespace Durin
 {
+	struct FSceneView;
 	struct FCookedPlatformData;
 	class DMaterial;
 	class DMaterialParameterCollection;
@@ -286,6 +287,7 @@ namespace Durin
 		ENGINE_API auto GetVectorParameterValue(FName Name, FVector3& OutValue) const -> bool;
 		ENGINE_API auto GetTextureParameterValue(FName Name, DTexture*& OutValue) const -> bool;
 		ENGINE_API virtual auto GetParent() const -> DMaterialInterface*;
+		ENGINE_API auto OverrideBlendableSettings(FSceneView& View, float Weight) -> void;
 		ENGINE_API auto GetMaterial() const -> const DMaterial*;
 		ENGINE_API virtual auto GetStaticProperties() const -> const FMaterialStaticProperties&;
 		// Returns the accepted program without initiating loading or compilation.

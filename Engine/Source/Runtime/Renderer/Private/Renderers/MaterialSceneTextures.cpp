@@ -107,7 +107,7 @@ namespace Durin
 			|| Entry.Shader.Frequency != EShaderFrequency::Fragment || Entry.Shader.PassContractVersion != MaterialProgramFormatVersion || Entry.Mesh || Entry.Requirements.SceneTextures.empty())
 			return false;
 		bool Depth = false, Material = false, Normals = false, Surface = false, AO = false;
-		bool bReadsInput0Linear = false;
+		bool bReadsInput0 = false;
 		bool Input2 = false, Input3 = false;
 		std::optional<std::pair<EMaterialSceneTextureId, EMaterialSceneTextureFilter>> Previous;
 		for (const auto& Read : Entry.Requirements.SceneTextures)
@@ -124,9 +124,9 @@ namespace Durin
 			AO |= Read.InputId == EMaterialSceneTextureId::AmbientOcclusion;
 			Input2 |= Read.InputId == EMaterialSceneTextureId::PostProcessInput2;
 			Input3 |= Read.InputId == EMaterialSceneTextureId::PostProcessInput3;
-			bReadsInput0Linear |= Read.InputId == EMaterialSceneTextureId::PostProcessInput0 && Read.Filter == EMaterialSceneTextureFilter::Linear;
+			bReadsInput0 |= Read.InputId == EMaterialSceneTextureId::PostProcessInput0;
 		}
-		if (!bReadsInput0Linear) return false;
+		if (!bReadsInput0) return false;
 		FMaterialSceneTexturePassParameters Parameters;
 		auto& Uniform = Parameters.Uniform;
 		const auto Bind = [&](const std::optional<FScreenPassTexture>& Input, EPixelFormat Format,

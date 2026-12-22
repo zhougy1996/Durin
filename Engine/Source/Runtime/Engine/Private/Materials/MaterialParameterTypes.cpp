@@ -54,6 +54,8 @@ namespace Durin
 	auto CanonicalizeMaterialShaderProperties(FMaterialStaticProperties Properties)
 		-> FMaterialStaticProperties
 	{
+		Properties.BlendableLocation = EBlendableLocation::BL_SceneColorAfterTonemapping;
+		Properties.BlendablePriority = 0;
 		Properties.GeometryUsage &= uint8(~4u);
 		if (Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater)
 		{
@@ -264,6 +266,8 @@ namespace Durin
 	}
     auto ValidateMaterialConfiguration(EMaterialDomain Domain, const FMaterialStaticProperties& Properties) -> std::expected<void, std::string>
     {
+        if (Properties.BlendableLocation > EBlendableLocation::BL_SceneColorBeforeBloom)
+            return std::unexpected("Unknown blendable location.");
         if (Properties.bIsSky && Domain != EMaterialDomain::Surface) return std::unexpected("Sky materials require the Surface domain.");
         if (Domain > EMaterialDomain::PostProcess) return std::unexpected("Unsupported material domain.");
         if (const auto Valid = ValidateMaterialStaticProperties(Properties); !Valid) return Valid;

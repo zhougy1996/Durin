@@ -30,6 +30,7 @@
 #include "GeometrySubmissionTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "WaterRenderingTestSupport.h"
+#include "InspectionMaterialTestSupport.h"
 #include "Windows/WindowsPlatform.h"
 
 enum class ECookedInstanceVariant { Inherited, StaticSwitch, SingleSided, Masked, NoDepthWrite };
@@ -101,6 +102,23 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (bBootDefault)
 	{
 		ASSERT_TRUE(EngineEnv.InitDefaultMaterials());
+		FPackagePath EffectPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/PostProcess", EffectPath));
+		auto* Effect = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(EffectPath));
+		ASSERT_TRUE(Effect);
+		EXPECT_EQ(Effect->GetDomain(), EMaterialDomain::PostProcess);
+		EXPECT_EQ(Effect->GetStaticProperties().BlendableLocation, EBlendableLocation::BL_ReplacingTonemapper);
+		EXPECT_EQ(Effect->GetStaticProperties().BlendablePriority, -17);
+		EXPECT_TRUE(Effect->GetStaticProperties().bBlendableOutputAlpha);
+		Effect->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
+		const auto EffectMap = Effect->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
+		ASSERT_TRUE(EffectMap);
+		EXPECT_FALSE(EffectMap->HasAuthoredTranslation());
+		EXPECT_TRUE(EffectMap->GetCompilationOutput().StaticProperties.bBlendableOutputAlpha);
+		Inspection::FFixture Fixture;
+		ASSERT_NO_FATAL_FAILURE(Fixture.Init());
+		ASSERT_NO_FATAL_FAILURE(Inspection::Verify(Renderer, Fixture));
+		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
 			FStaticMeshBatchCaptureContext Capture;
 			const auto* Proxy = Capture.ResolveMaterial(nullptr);

@@ -799,7 +799,7 @@ TEST_F(FMaterialAsyncCompileTests, UnchangedReloadKeepsInstalledMapsCurrentForDe
 	ASSERT_TRUE(Second->GetGameThreadShaderMap());
 	EXPECT_EQ(Second->GetGameThreadShaderMap(), Initial);
 	FViewportClient Preview;
-	Preview.SetPostProcessMaterial(First);
+	Preview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*First)}}});
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	EXPECT_TRUE(Second->GetMaterialCompileStatus().IsCurrent());
@@ -1350,9 +1350,9 @@ TEST_F(FMaterialAsyncCompileTests, EditingPreparesOnlyBoundPreviewConfigurations
 	const auto Proxy = Material->GetRenderProxy(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 	ASSERT_TRUE(Proxy);
 	FViewportClient Preview;
-	Preview.SetPostProcessMaterial(Material, ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
+	Preview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*Material, ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High)}}});
 	FViewportClient OtherPreview = Preview;
-	Preview.SetPostProcessMaterial(nullptr);
+	Preview.SetViewSettings({});
 	const auto Original = Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 	ASSERT_TRUE(Original);
 	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.03125f));

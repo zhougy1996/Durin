@@ -2,7 +2,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Client/SceneViewport.h"
 #include "IRendererModule.h"
-#include "Materials/MaterialInterface.h"
 
 namespace Durin
 {
@@ -16,7 +15,6 @@ namespace Durin
 		if (this != &Other)
 		{
 			SetViewSettings(Other.ViewSettings);
-			PostProcessMaterial = Other.PostProcessMaterial;
 		}
 		return *this;
 	}
@@ -42,29 +40,8 @@ namespace Durin
 		const auto& Nodes = InSettings.PostProcess.Materials;
 		const auto Resolve = &FPostProcessMaterialNode::GetProxy_GameThread;
 		if (!std::ranges::equal(Nodes, ViewSettings.PostProcess.Materials, {}, Resolve, Resolve))
-		{
 			SetViewMaterials(Nodes);
-			PostProcessMaterial.Reset();
-		}
 		ViewSettings = InSettings;
-	}
-
-	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material) -> void
-	{
-		if (Material)
-		{
-			Material->CacheResourceShadersForRendering();
-			SetViewMaterials({FPostProcessMaterialNode(*Material)});
-		}
-		else SetViewMaterials({});
-		PostProcessMaterial = Material;
-	}
-
-	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> void
-	{
-		if (!Material) return SetPostProcessMaterial(nullptr);
-		SetViewMaterials({FPostProcessMaterialNode(*Material, Level, Quality)});
-		PostProcessMaterial = Material;
 	}
 
 	auto FViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool

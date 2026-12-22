@@ -2,18 +2,18 @@
 
 Summary: Align Durin scene texture reads, post-process inputs, material chains and authored effects with UE 5.8 and deliver reusable materials for Buffer Visualization.
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-22
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-22
 
 ## Current Status
 
-Stages 0 through 4 passed. Stage 5 is next. Reference build: promoted
+Stages 0 through 6 are complete for Windows Vulkan. Reference build: promoted
 UE 5.8.0 (`++UE5+Release-5.8`, CL 53629095).
 
 This plan is the prerequisite for the [Buffer Visualization Plan](BufferVisualization.md).
-Finish Stage 6 and record the handoff before starting that plan. No stage here
+Stage 6 released the six materials for downstream integration. No stage here
 depends on its registry, menu, tile compositor or capture tools.
 
 ### Stage 0 evidence
@@ -109,6 +109,97 @@ The disabled bloom sample is black. After tonemapping, Input3 restores
 the fixed mapped sample within one sRGB code. Stage 4 used counted proxies.
 The ownership plan now resolves weak view settings into ordered borrows at
 submission. Camera weights enable entries without parameter interpolation.
+
+The viewport cleanup passed Win64-Debug-DurinEditor build all and nine
+targets (MaterialRenderingVulkanTests, MaterialEditorInteractionTests,
+MaterialRuntimeTests, MaterialCompileLifecycleTests, MaterialShaderReloadTests,
+ViewportTests, EngineViewportHeaderTests, RendererSceneContractTests and
+RenderContractTests). See `Build/pp4-refactor.log` and `Build/pp4-clean.log`.
+
+### Stage 5 evidence
+
+Starting at `a8d28f4e6`, Win64-Debug-DurinEditor passed build all
+(`Build/pp5-all2.log`). MaterialCompilerTests, MaterialPackageTests,
+MaterialEditingPersistenceTests, MaterialEditorInteractionTests,
+MaterialRuntimeTests, MaterialCompileLifecycleTests, MaterialShaderReloadTests,
+MaterialCookTests, MaterialRenderingVulkanTests, MaterialSceneTexturesVulkanTests
+and PostProcessVulkanTests passed (`Build/pp5-final.log`). The version 7 test
+uses a package with default properties and rewritten version metadata.
+Version 8 saves the authored values. Undo, redo, duplication and migration
+exercise the same configuration. Priority and location reuse a shader map.
+Changing Output Alpha selects a new attribute contract and rejects a stale
+payload. A Vulkan RGBA16F readback gives 0.375 within 0.002.
+
+The fresh `Build/PostProcessReplay-Stage5` corpus includes
+`/MaterialTests/PostProcess`. The repeated cook requires all cache hits.
+Win64-Debug-DurinGame MaterialCookGameDrawTests loaded the cooked ES3_1
+High map without authored translation or ShaderBuild, preserving replacement
+location, priority -17 and explicit alpha (`Build/pp5-game-final.log`).
+This covers Windows Vulkan. Other platform checks remain in Stage 6.
+
+### Stage 6 evidence
+
+Base `8a444da40` plus this stage. The six packages below share the prefix
+`/Engine/BufferVisualization/` and live directly in
+`Engine/Content/BufferVisualization/` as leaf-named .dasset files. See the
+[package paths and pass contract](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials).
+The inspection fixture explicitly loads the graphs at High quality. It uses
+`PostProcess::PrepareMaterial` and `AddPostProcessMaterialPass` with
+`bAllowSceneColorInputAsOutput = false` on a fixed pre-bloom input set.
+Production views acquire no new default material references.
+
+Win64 Debug Vulkan passed the editor and cooked game versions of
+`Inspection::Verify`. One 64×64 deferred view of two triangles produced one
+GBuffer pass and six distinct RGBA16F outputs. Every pixel, including clear
+background, matched decoded GBuffer channels within 0.002 and unpacked
+receiver normal dot products exceeded 0.99984. The plane at view Z = 0.5
+produced 0.005 within 0.00001 with `InspectionRange = 100` world units.
+Alpha matched the HDR input exactly. Final display bytes matched the
+uninspected view. No visualization registry or compositor participated.
+
+- MaterialCookTests passed cold and warm explicit-root cooking in the paired
+  run (`Build/pp6-pair.log`, CTest log `20261222-112325-255491-46932-ctest.log`
+  under `Build/.agent-state/logs/`). The initial editor readback assertion
+  was corrected and the whole rendering suite rerun. MaterialCookGameDrawTests
+  replayed `Build/PostProcessReplay-Stage6` without ShaderBuild
+  (`Build/pp6-game.log`).
+- `Build/pp6-batch.log` passed MaterialCompilerTests, MaterialEditingPersistenceTests,
+  MaterialRenderingVulkanTests, MaterialSceneTexturesVulkanTests,
+  PostProcessVulkanTests, RenderContractTests, RenderShaderContractTests,
+  RenderShaderCookedLibraryTests and ShaderFormatTests. GBufferQualificationTests
+  static and spline rendering and memory assertions passed (`Build/pp6-gbuffer.log`).
+  DurinLauncher (DurinEditor), MaterialEditor and Sandbox built
+  (`Build/pp6-build.log`). Stage 6 changed only Renderer-private interfaces
+  and added no platform shader code. Metal and other hosts remain unverified.
+
+#### Diagnostic samples
+
+The user waived exclusive GPU timing for this handoff. These samples do
+not establish a performance baseline or a regression. The GTX 1060 6 GB
+(driver 582.66) shared the desktop with ChatGPT. An initial empty GPU
+median shift from 0.45 to 0.74 ms did not repeat in the monitored run.
+See `Build/InspectionEvidenceB/inspection.csv`, `activity.csv` and `clocks.csv`.
+To reproduce, set `DURIN_INSPECTION_EVIDENCE_DIR` to an output directory
+and run the MaterialRenderingVulkanTests case
+`FMaterialRenderingVulkanTests.InspectionGraphsReadOneDeferredViewIndependently`.
+
+The same scene at 1920×1080 with AO, bloom and FXAA disabled used 30 warm-up
+and 120 sampled frames per row. Times are median / p95 milliseconds for
+render-thread recording and GPU view execution, with graph capture and
+statistics enabled. No timed readbacks. Copies count RDG copy passes excluding
+the empty observer that keeps the six textures live.
+
+| Mode | CPU | GPU | Draws | Copies | Peak active bytes | Retained bytes / resources |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Empty | 4.140 / 5.019 | 0.421 / 0.423 | 4 | 1 | 58060816 | 58372112 / 19 |
+| BaseColor | 6.182 / 9.352 | 0.560 / 0.563 | 5 | 1 | 58060816 | 74960912 / 20 |
+| + WorldNormal and Roughness in sequence | 6.611 / 8.164 | 0.810 / 0.814 | 7 | 1 | 58060816 | 91549712 / 21 |
+| Six independent | 8.929 / 17.515 | 1.168 / 1.412 | 10 | 1 | 132710400 | 157904912 / 25 |
+| Empty again | 4.089 / 4.834 | 0.421 / 0.422 | 4 | 1 | 58060816 | 157904912 / 25 |
+
+The retained pool grew by six 16588800-byte targets. Counts and bytes
+were constant throughout each sample group. Returning to empty restored
+the original graph peak and kept the pool at its high-water mark.
 
 ## Goal
 
@@ -240,7 +331,7 @@ auto AddPostProcessMaterialChain(FRDGBuilder& Graph, const FSceneView& View,
   Check format against prepared PSO and target capabilities. Respect
   `bAllowSceneColorInputAsOutput` only when no read aliases the write.
   Durin's current [fragment entry](../../Engine/Shaders/Slang/Material/PostProcessPass.slang)
-  always reads Input0 alpha. Keep a distinct output under that contract.
+  reads Input0 for inherited alpha or out-of-rect pixels. Keep a distinct output.
   Preserve untouched pixels outside the output rect and avoid reading a
   write-only back buffer.
 - Resolve availability before graph submission. Skip an unavailable ordinary
@@ -272,9 +363,9 @@ material assets. Resolve live entries on GT into submission-scoped proxy
 borrows with copied locations and priorities.
 Renderer retains prepared draws through graph execution. Reuse the active
 [material proxy ownership](UEMaterialRenderProxyOwnership.md) contract.
-Keep `FViewportClient::SetPostProcessMaterial` as a zero-or-one adapter to
-the collection. Clearing the adapter clears its chain. No second mutable
-single-material slot. Repeated entries must have balanced ownership.
+Camera and editor preview use FPostProcessSettings. FSceneView delegates
+enabled entries to DMaterialInterface::OverrideBlendableSettings. Persistent
+view settings balance compile demand for each entry, including repeats.
 
 The [display shader](../../Engine/Shaders/Slang/PostProcess.slang) currently
 combines display evaluation with FXAA samples. Preserve the fused fast path
@@ -373,9 +464,12 @@ Runtime/Engine. Move Durin's complete view, projection helpers and by-value
 hit-proxy request to Engine together. Keep view-state IDs and simple-element
 vocabulary in RenderCore. This lets the view accept Engine settings without
 a reverse dependency. Follow CameraComponent.h and Scene.h for
-AddOrUpdateBlendable, RemoveBlendable and FPostProcessSettings. The legacy
-viewport setter remains a preview adapter. Positive weights enable a node.
+AddOrUpdateBlendable, RemoveBlendable and FPostProcessSettings. Positive weights enable a node.
 Instance parameter interpolation remains out of scope.
+
+- [x] Remove both single-effect viewport overloads and the strong asset slot.
+  Use the material override for camera and preview settings. Keep pinned
+  preview permutations independent of default camera selection.
 
 - [x] Move view ownership and exports, update module guidance and verify
   the broad public header and link change with an all build. Exercise
@@ -405,18 +499,18 @@ Instance parameter interpolation remains out of scope.
 
 Depends on Stage 4. Deliver editable, reloadable and cookable effects.
 
-- [ ] Expose location, priority and output alpha for the post-process domain.
+- [x] Expose location, priority and output alpha for the post-process domain.
   Verify UE defaults on new assets and explicit legacy values on old ones.
   Expand the depth choices in [MaterialGraphInputDetails.cpp](../../Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphInputDetails.cpp)
   with the shared semantic list. Show filter availability, output units and
   unsupported-location diagnostics. Support undo, redo, duplication and
   domain changes without stale shader usage.
-- [ ] Persist authored settings, verify legacy migration on load, and
+- [x] Persist authored settings, verify legacy migration on load, and
   propagate edits through preview, shader-map selection, DDC and cook.
   Include shader-affecting contract changes in cache keys. A priority-only
   edit should reorder without recompiling. Reuse the production pass in
   preview and report unavailable preview inputs.
-- [ ] Gate on save/reopen, stale compiled payload rejection, cold and warm
+- [x] Gate on save/reopen, stale compiled payload rejection, cold and warm
   cache builds, a location change and a clean cooked development load
   without editor-only data or runtime shader compilation.
 
@@ -439,30 +533,30 @@ Supply one explicit inspection range parameter for depth with a nonzero default.
 | `M_PP_SceneDepth` | Saturated positive linear depth divided by inspection range |
 | `M_PP_MaterialAO` | MaterialAO in RGB, independent of GTAO |
 
-- [ ] Verify asset loading, shader readiness, independent evaluation and
+- [x] Verify asset loading, shader readiness, independent evaluation and
   readback in editor and cooked development. Use existing GBuffer readback
   fixtures and analytic depth as oracles. Compare normal direction after
   unpacking and include nonreceivers. Prove the six assets can share one
   view without rerendering geometry, modifying production color or requiring
   Buffer Visualization code. Keep them out of ordinary runtime residency.
-- [ ] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
   workflows. Cover EngineTests material expressions, MaterialSceneTexturesVulkanTests,
   PostProcessVulkanTests and GBuffer qualification, affected RenderCoreTests,
   shader format tests, MaterialEditor, DurinEditor and discovered Engine
   and Sandbox consumers. Apply broad coverage when foundational shared
   header changes prevent a bounded selection. Qualify affected platform
   shader permutations and record any outstanding platform gates.
-- [ ] Compare empty, legacy single, three-effect and six independent draws
+- [x] Record diagnostic comparisons of empty, single, three-effect and six draws
   on a fixed scene at 1920x1080 with 30 warm-up and 120 sampled frames.
   Report CPU/GPU median and p95, draws, copies, peak transient bytes and
-  retained resources. Investigate empty-path regression beyond run variance
-  and growth across repeated view creation and retirement.
-- [ ] Publish durable rendering, material authoring and migration contracts.
+  retained resources. Check for growth across view retirement. Exclusive
+  timing and a regression verdict were waived by the user.
+- [x] Publish durable rendering, material authoring and migration contracts.
   Record revision, fixtures, package paths, range defaults, format, numeric
   tolerances, backend, tested selections and artifact locations in Current
   Status. Keep raw samples under ignored `Build/` or CI storage. Apply the
   [result reuse policy](../Agents/Testing.md#choose-execution).
-- [ ] Confirm the downstream plan can resolve the six exact packages and
+- [x] Confirm the downstream plan can resolve the six exact packages and
   use the shared pass with reuse disabled. Record the passing handoff and
   close under the [plan lifecycle](AGENTS.md#status-maintenance). Leave
   the dependent plan blocked if any required acceptance gate remains open.

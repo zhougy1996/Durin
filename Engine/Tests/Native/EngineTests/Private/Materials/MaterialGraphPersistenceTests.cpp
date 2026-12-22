@@ -1131,7 +1131,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id)
+static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = false)
 {
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture MountRegistry;
@@ -1143,6 +1143,15 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id)
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialConfiguration Configuration; Configuration.Domain = EMaterialDomain::PostProcess;
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	EXPECT_EQ(Configuration.Properties.BlendableLocation, EBlendableLocation::BL_SceneColorAfterTonemapping);
+	EXPECT_EQ(Configuration.Properties.BlendablePriority, 0);
+	EXPECT_FALSE(Configuration.Properties.bBlendableOutputAlpha);
+	if (!Legacy)
+	{
+		Configuration.Properties.BlendableLocation = EBlendableLocation::BL_ReplacingTonemapper;
+		Configuration.Properties.BlendablePriority = -23;
+		Configuration.Properties.bBlendableOutputAlpha = true;
+	}
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	auto Scene = Testing::MakeGraphExpression<DMaterialExpressionSceneTexture>();
 	Scene->SceneTextureId = Id;
@@ -1152,8 +1161,27 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id)
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,2>{Scene.Get(),RGB.Get()}, Outputs));
 	ASSERT_TRUE(SavePackage(Material->GetPackage())); Scene.Reset(); RGB.Reset();
 	ASSERT_TRUE(UnloadPackage(Path));
+	if (Legacy)
+	{
+		const auto File = Root / "Effect.dasset";
+		const auto Bytes = FFileHelper::LoadFileToArray(File);
+		ASSERT_TRUE(Bytes);
+		ObjectPackage::FLinkerTables Tables;
+		ASSERT_TRUE(ObjectPackage::ReadPackage(*Bytes, {}, Path, Tables));
+		const auto Version = std::ranges::find(Tables.Metadata.CustomVersions, FMaterialOutputVersion::Guid, &FCustomVersion::Guid);
+		ASSERT_NE(Version, Tables.Metadata.CustomVersions.end());
+		Version->Version = FMaterialOutputVersion::EditorOnlyRoots;
+		FByteBuffer Old, Bulk;
+		ASSERT_TRUE(ObjectPackage::WritePackage(Tables, Old, Bulk));
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Old, File));
+		Configuration.Properties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
+	}
 	Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path)); ASSERT_NE(Material,nullptr);
 	EXPECT_EQ(Material->GetDomain(), EMaterialDomain::PostProcess);
+	EXPECT_EQ(Material->GetStaticProperties(), Configuration.Properties);
+	auto* Copy = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "BlendableCopy").value());
+	ASSERT_TRUE(Copy);
+	EXPECT_EQ(Copy->GetStaticProperties(), Configuration.Properties);
 	{
 		TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 		const auto Emissive = EMaterialProperty::MP_EmissiveColor;
@@ -1183,6 +1211,18 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id)
 	ASSERT_EQ(Entries.size(), 1u);
 	EXPECT_TRUE(std::ranges::contains(Entries.front().Requirements.SceneTextures,
 		FMaterialSceneTextureRequirement{Id, EMaterialSceneTextureFilter::Point}));
+	const auto Before = Material->GetGameThreadShaderMap();
+	Configuration.Properties.BlendablePriority = 51;
+	Configuration.Properties.BlendableLocation = EBlendableLocation::BL_SceneColorAfterTonemapping;
+	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), Before);
+	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	Configuration.Properties.bBlendableOutputAlpha = !Configuration.Properties.bBlendableOutputAlpha;
+	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
+	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_NE(Material->GetGameThreadShaderMap()->MaterialIdentity, Before->MaterialIdentity);
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
 }
 
@@ -1196,7 +1236,7 @@ TEST(FMaterialGraphPersistenceTests, LegacyGenericDepthPreservesNumericPackageId
 	// Reflected generic reads stored device depth as byte 1 before linear depth existed.
 	constexpr auto LegacyDepth = static_cast<EMaterialSceneTextureId>(1);
 	ASSERT_EQ(LegacyDepth, EMaterialSceneTextureId::DeviceDepth);
-	CheckSceneInputRoundTrip(LegacyDepth);
+	CheckSceneInputRoundTrip(LegacyDepth, true);
 }
 
 TEST(FMaterialGraphPersistenceTests, LinearSceneDepthSurvivesPackageReload)
@@ -1242,6 +1282,8 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 	Configurations[2].Properties.ShadingModel=EMaterialShadingModel::Unlit;
 	Configurations[3].Domain=EMaterialDomain::PostProcess;
 	Configurations[3].Properties.ShadingModel=EMaterialShadingModel::Unlit;
+	Configurations[3].Properties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
+	Configurations[3].Properties.BlendablePriority = -7;
 	std::vector<FXxHash128> Identities;
 	for (uint32 Index=0;Index<Configurations.size();++Index)
 	{

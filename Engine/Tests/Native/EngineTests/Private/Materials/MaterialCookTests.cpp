@@ -1,4 +1,6 @@
 #include "NativePackageTestSupport.h"
+#include "InspectionMaterials.h"
+#include "Misc/Paths.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
@@ -6,6 +8,7 @@
 #include "Asset/Load.h"
 #include "Asset/PackageCollection.h"
 #include "DObject/Package.h"
+#include "DObject/StrongObjectPtr.h"
 #include "Image/ImageEncoder.h"
 #include "Modules/ModuleManager.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -440,18 +443,49 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DefaultPath, Default));
 	ASSERT_TRUE(SavePackage(Default->GetPackage()));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	FPackagePath EffectPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/PostProcess", EffectPath));
+	DMaterial* Effect = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(EffectPath, Effect));
+	FMaterialConfiguration Config{.Domain = EMaterialDomain::PostProcess};
+	Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	Config.Properties.BlendableLocation = EBlendableLocation::BL_ReplacingTonemapper;
+	Config.Properties.BlendablePriority = -17;
+	Config.Properties.bBlendableOutputAlpha = true;
+	ASSERT_TRUE(Effect->SetMaterialConfiguration(Config));
+	FMaterialRootInputs Inputs;
+	Inputs.Get(EMaterialProperty::MP_Opacity).SetConstant({.375f});
+	ASSERT_TRUE(Effect->SetMaterialExpressions({}, Inputs));
+	ASSERT_TRUE(SavePackage(Effect->GetPackage()));
+	const auto Relative = std::filesystem::path("BufferVisualization");
+	std::filesystem::copy(std::filesystem::path(FPaths::EngineContentDir()) / Relative, Root / "Engine" / Relative,
+		std::filesystem::copy_options::recursive);
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	auto WithDefault = Request;
+	// Loading shipped graphs may collect previously cooked, unreferenced package exports.
+	TStrongObjectPtr<DMaterialInstanceConstant> KeepLeaf(TextureInstance);
+	for (const auto* Name : Tests::InspectionMaterials)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(Name, Path));
+		WithDefault.ExplicitRoots.push_back(Path);
+	}
+	WithDefault.ExplicitRoots.push_back(EffectPath);
 	WithDefault.ExplicitRoots.push_back(DefaultPath);
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 7u);
+	ASSERT_EQ(Result.Packages.size(), 8u + Tests::InspectionMaterials.size());
+	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(EffectPath, true));
+	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
+	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
 	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
 
+	KeepLeaf.Reset();
 	Graph.Expressions.clear();
 	std::vector<TWeakObjectPtr<DPackage>> Packages;
 	for (const auto& Entry : Result.Packages)
-		Packages.emplace_back(FindResidentPackage(Entry.PackagePath));
+		if (auto* Package = FindResidentPackage(Entry.PackagePath)) Packages.emplace_back(Package);
 	const auto Cleanup = CollectPackageExports(Packages);
 	ASSERT_TRUE(Cleanup.Admission);
 	EXPECT_TRUE(Cleanup.ReferencedPackages.empty());

@@ -15,7 +15,11 @@ float4 PostProcessMaterialMain(float4 position : SV_Position) : SV_Target0
     color = float3(isfinite(color.x) ? clamp(color.x, 0, 65504) : 0,
         isfinite(color.y) ? clamp(color.y, 0, 65504) : 0,
         isfinite(color.z) ? clamp(color.z, 0, 65504) : 0);
+#if DURIN_BLENDABLE_OUTPUT_ALPHA
+    return float4(color, saturate(material.opacity));
+#else
     return float4(color, ReadMaterialInput0Linear(uv).a);
+#endif
 }
 
 #endif

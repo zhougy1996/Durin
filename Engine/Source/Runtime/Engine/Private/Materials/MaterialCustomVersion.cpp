@@ -6,7 +6,7 @@ namespace Durin
 	namespace
 	{
 		const FCustomVersionRegistration OutputRegistration{
-			FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion, "MaterialOutputNode", FMaterialOutputVersion::CurrentVersion,
+			FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion, "MaterialOutputNode", FMaterialOutputVersion::EditorOnlyRoots,
 			{"Durin::DMaterial", "Durin::DMaterialExpressionMakeMaterialAttributes", "Durin::DMaterialExpressionSetMaterialAttributes"}};
 		const FCustomVersionRegistration GraphRegistration{
 			FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion, "MaterialGraph", FMaterialGraphVersion::CurrentVersion};
@@ -36,7 +36,9 @@ namespace Durin
 
 	auto FMaterialOutputVersion::Serialize(FArchive& Ar) -> bool
 	{
-		return SerializePackageVersion(Ar, Guid, CurrentVersion, "MaterialOutputNode");
+		const auto* Version = Ar.IsLoading() ? Ar.GetVersionContext().FindCustom(Guid) : nullptr;
+		return SerializePackageVersion(Ar, Guid, Version && Version->Version == EditorOnlyRoots
+			? EditorOnlyRoots : CurrentVersion, "MaterialOutputNode");
 	}
 
 	auto FMaterialGraphVersion::Serialize(FArchive& Ar) -> bool

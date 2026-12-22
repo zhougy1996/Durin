@@ -1,5 +1,8 @@
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "Widgets/MaterialPreview.h"
+#include "PostProcessSettings.h"
+#include "Materials/MaterialShaderMap.h"
+#include "DObject/StrongObjectPtr.h"
 #include "Widgets/MaterialPreviewFraming.h"
 #include "Graph/MaterialExpressionParameters.h"
 #include "Graph/MaterialGraphValueTypes.h"
@@ -77,6 +80,20 @@ namespace Durin::MaterialEditor
 		auto ResetZoom() -> void { ZoomScale = 1.0; }
 			auto SetRadius(double InRadius) -> void { Radius = std::max(InRadius, 0.01); }
 
+			void UpdateBlendables(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
+			{
+				FPostProcessSettings Settings;
+				if (Material) Settings.AddBlendable(Material);
+				FSceneView View;
+				View.Settings = GetViewSettings();
+				View.Settings.PostProcess.Materials.clear();
+				View.FeatureLevel = Level;
+				View.MaterialQualityOverride = Quality;
+				View.OverridePostProcessSettings(Settings);
+				SetViewSettings(View.Settings);
+				PreviewBlendable = Material;
+			}
+
 			auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override
 			{
 				if (!IsPreviewEnabled() || Width == 0 || Height == 0) return false;
@@ -112,6 +129,7 @@ namespace Durin::MaterialEditor
 			}
 
 		private:
+			TStrongObjectPtr<DMaterialInterface> PreviewBlendable;
 			double ZoomScale = 1.0;
 			double Radius = 1.0;
 		};
@@ -234,6 +252,7 @@ namespace Durin::MaterialEditor
 			DrawPreviewSettings();
 
 			UpdateScene(Material);
+			if (bPostProcessInput && Material) DrawInputWarnings(*Material);
 			if (!SceneStatus.empty())
 			{
 				SetVisible(false);
@@ -446,11 +465,41 @@ namespace Durin::MaterialEditor
 			bProxyDirty = true;
 		}
 
+		void DrawInputWarnings(const DMaterialInterface& Material) const
+		{
+			const auto Map = Material.GetGameThreadShaderMap(PreviewFeatureLevel, PreviewQuality);
+			if (!Map || Map->GetCompilationOutput().Entries.size() != 1) return;
+			const auto& Reads = Map->GetCompilationOutput().Entries.front().Requirements.SceneTextures;
+			using Id = EMaterialSceneTextureId;
+			using L = EBlendableLocation;
+			if (Location == L::BL_SceneColorBeforeBloom &&
+				std::ranges::contains(Reads, Id::PostProcessInput2, &FMaterialSceneTextureRequirement::InputId))
+				ImGui::TextWrapped("PostProcessInput2 requires Replacing Tonemapper or After Tonemapping.");
+			if (Location != L::BL_SceneColorAfterTonemapping &&
+				std::ranges::contains(Reads, Id::PostProcessInput3, &FMaterialSceneTextureRequirement::InputId))
+				ImGui::TextWrapped("PostProcessInput3 requires After Tonemapping.");
+		}
+
 		auto UpdateScene(DMaterialInterface* Material) -> void
 		{
-			if (PreviewMesh == nullptr || Material == nullptr) return;
-			const bool bPostProcess = IsPostProcessMaterial(Material);
+			if (!PreviewMesh) return;
+			if (!Material)
+			{
+				if (bPostProcessInput) ViewportClient->UpdateBlendables(nullptr, PreviewFeatureLevel, PreviewQuality);
+				bPostProcessInput = false;
+				CurrentMaterial = nullptr;
+				return;
+			}
+			const auto* Base = Material->GetMaterial();
+			const bool bPostProcess = Base && Base->GetDomain() == EMaterialDomain::PostProcess;
 			const bool bWater = IsWaterMaterial(Material);
+			if (bPostProcess)
+			{
+				const auto& Settings = Base->GetStaticProperties();
+				bProxyDirty |= Location != Settings.BlendableLocation || Priority != Settings.BlendablePriority;
+				Location = Settings.BlendableLocation;
+				Priority = Settings.BlendablePriority;
+			}
 			if (bProxyDirty || Material != CurrentMaterial || bPostProcess != bPostProcessInput || bWater != bWaterInput)
 			{
 				DStaticMesh* Mesh = bWater ? Cast<DStaticMesh>(BoxAsset.Get()) : GetSelectedMesh();
@@ -491,7 +540,7 @@ namespace Durin::MaterialEditor
 							WaterBed->SetMaterial(Slot, DMaterial::GetDefaultMaterial());
 					}
 				}
-				ViewportClient->SetPostProcessMaterial(bPostProcess ? Material : nullptr, PreviewFeatureLevel, PreviewQuality);
+				ViewportClient->UpdateBlendables(bPostProcess ? Material : nullptr, PreviewFeatureLevel, PreviewQuality);
 				for (uint32 SlotIndex = 0; SlotIndex < PreviewMesh->GetNumMaterials(); ++SlotIndex)
 					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? DMaterial::GetDefaultMaterial() : Material);
 				PreviewMesh->SetWorldTransform(PreviewTransform);
@@ -509,6 +558,8 @@ namespace Durin::MaterialEditor
 		TObjectPtr<DStaticMeshComponent> PreviewMesh;
 		TObjectPtr<DStaticMeshComponent> WaterBed;
 		DMaterialInterface* CurrentMaterial = nullptr;
+		EBlendableLocation Location = EBlendableLocation::BL_SceneColorAfterTonemapping;
+		int32 Priority = 0;
 		TStrongObjectPtr<DMaterial> RootInputPreview;
 		std::map<EMaterialProperty, FName> RootInputPreviewParameters;
 		std::optional<uint64> RootInputPreviewRevision;

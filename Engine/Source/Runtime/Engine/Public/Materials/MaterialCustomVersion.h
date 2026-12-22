@@ -21,7 +21,8 @@ namespace Durin
 	struct FMaterialOutputVersion
 	{
 		static constexpr FGuid Guid{0x92e65c3f, 0xbd864756, 0xb3e9d2ac, 0x843a7b10};
-		static constexpr int32 CurrentVersion = 7; // Material roots stored in the editor-only subobject.
+		static constexpr int32 EditorOnlyRoots = 7;
+		static constexpr int32 CurrentVersion = 8; // Authored blendable properties.
 		ENGINE_API static auto Serialize(FArchive& Ar) -> bool;
 	};
 

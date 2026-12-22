@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
+#include "BlendableInterface.h"
 #include "DObject/WeakObjectPtr.h"
 #include "RHIFeatureLevel.h"
 
@@ -130,18 +131,6 @@ namespace Durin
 	};
 
 	enum class EBloomResolution : uint8 { Half, Quarter };
-
-	// Match UE 5.8 location values. Numeric order is independent of pass order.
-	enum class EBlendableLocation : uint8
-	{
-		BL_SceneColorAfterTonemapping = 0,
-		BL_SceneColorAfterDOF = 1,
-		BL_SceneColorBeforeDOF = 2,
-		BL_ReplacingTonemapper = 3,
-		BL_SSRInput = 4,
-		BL_TranslucencyAfterDOF = 5,
-		BL_SceneColorBeforeBloom = 6,
-	};
 
 	struct FPostProcessMaterialNode
 	{
@@ -388,6 +377,8 @@ namespace Durin
 
 	struct FSceneView : FSceneViewParameters
 	{
+		// Editor previews may pin a quality permutation independently of global settings.
+		std::optional<EMaterialQualityLevel> MaterialQualityOverride;
 		FSceneView() = default;
 		ENGINE_API explicit FSceneView(FSceneViewInitOptions InitOptions);
 		ENGINE_API auto OverridePostProcessSettings(const FPostProcessSettings& Src, float Weight = 1.f,
