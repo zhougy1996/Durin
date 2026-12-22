@@ -332,8 +332,9 @@ namespace Durin
 		EXPECT_EQ(Offscreen->QueryPresentation(18, Window.get()), EScenePresentationState::Pending);
 	}
 
-	TEST_F(FSceneViewportResourceTests, PresentationFailureIsScopedToTheRequestedCurrentGeneration)
+	TEST(FSceneViewportReceiptTests, PresentationFailureIsScopedToTheRequestedCurrentGeneration)
 	{
+		ASSERT_EQ(GDynamicRHI, nullptr);
 		auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
 		Viewport->SetSceneGeneration(17);
 		auto OldReceipt = Viewport->GetOutputReceipt();

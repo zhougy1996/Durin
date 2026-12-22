@@ -406,8 +406,9 @@ namespace
 	}
 #endif
 
-	TEST_F(FGPUSceneTests, PacksSemanticParametersWithSplitOriginAndTypedIds)
+	TEST(FPrimitiveUniformParameterTests, PacksSemanticParametersWithSplitOriginAndTypedIds)
 	{
+		ASSERT_EQ(GDynamicRHI, nullptr);
 		const FVector3 Origin(1e12 + 0.125, -1e12 + 0.25, 1e12 + 0.5);
 		const auto Transform = Math::TranslationMatrix(Origin) * Math::ScaleMatrix(FVector3(-2.0, 4.0, 0.5));
 		const FBox Bounds(Origin - FVector3(2.0), Origin + FVector3(2.0));
@@ -1259,10 +1260,13 @@ namespace
     }
 
 
-    TEST_F(FGPUSceneTests, ParallelRecordingGroupHonorsPrerequisites)
+    using FParallelRecordingTests = Durin::Testing::FRenderingThreadTest;
+
+    TEST_F(FParallelRecordingTests, ParallelRecordingGroupHonorsPrerequisites)
     {
         using namespace RendererPrivate;
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
+            ASSERT_EQ(GDynamicRHI, nullptr);
             FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass({}, "Prerequisites");
             const auto Before = Parent.WaitAndGetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
@@ -1278,10 +1282,11 @@ namespace
         FlushRenderingCommands();
     }
 
-    TEST_F(FGPUSceneTests, ParallelRecordingFailureDoesNotInsertSuccessfulSiblings)
+    TEST_F(FParallelRecordingTests, ParallelRecordingFailureDoesNotInsertSuccessfulSiblings)
     {
         using namespace RendererPrivate;
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
+            ASSERT_EQ(GDynamicRHI, nullptr);
             FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass({}, "FailedGroup");
             const auto Before = Parent.WaitAndGetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
@@ -1295,10 +1300,11 @@ namespace
         FlushRenderingCommands();
     }
 
-    TEST_F(FGPUSceneTests, AbandonedParallelRecordingGroupDrainsRegisteredWork)
+    TEST_F(FParallelRecordingTests, AbandonedParallelRecordingGroupDrainsRegisteredWork)
     {
         using namespace RendererPrivate;
         EnqueueRenderCommand("AbandonedRecordingGroup", [](FRHICommandListImmediate&) {
+            ASSERT_EQ(GDynamicRHI, nullptr);
             FRHICommandList Parent;
             Parent.SwitchPipeline(ERHIPipeline::Graphics);
             Parent.BeginRenderPass({}, "AbandonedGroup");

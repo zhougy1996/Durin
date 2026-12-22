@@ -10,8 +10,11 @@ Completed:
 ## Current Status
 
 Runtime design at `d9ce99aab` following the audit at `9851c960e`.
-Stages 0 through 3.6 passed on Win64-Debug-DurinEditor. Metal source and
-fixtures migrated, with macOS build and runtime verification outstanding.
+Stage 6 is complete on Win64-Debug-DurinEditor. The plan stays active
+for the Stage 2 Metal headless gate on macOS. No Metal coverage was
+retired. The Win64 Vulkan integration target now keeps the driver active
+across RHI restarts. See the Stage 5 follow-up for the reproduced driver
+fault and the limits of this mitigation.
 This is the single plan for validation
 parity and test device decisions. It supersedes
 the FTestDynamicRHIBase proposal and revises the device-removal sequence.
@@ -19,13 +22,12 @@ the FTestDynamicRHIBase proposal and revises the device-removal sequence.
 completed work and remaining rendering test organization. Coordinate shared
 fixtures there without repeating the device work.
 
-The source inventory covers Engine and Sandbox. Following inheritance from
+The baseline inventory covers Engine and Sandbox. Following inheritance from
 FDynamicRHI through named and local classes found 22 device declarations
 under Engine/Tests/Native, six direct and 16 indirect. The numbered decisions
 below count declarations, including local classes with reused names. They
 exclude context-only helpers and resource subclasses. Source positions refer
-to this revision. This is static evidence. Runtime equivalence remains to be
-verified during implementation.
+to this revision. The Stage 6 reconciliation records the remaining 19 declarations.
 
 ## Goal
 
@@ -231,9 +233,8 @@ an injected FStubDynamicRHI a runtime NullRHI.
 
 ### Validation test disposition
 
-Zero whole cases are proven redundant from enabling validation. Runtime
-checks need negative tests for their own wiring. The following moves are
-possible today without a decorator. Move from
+Enabling validation alone does not establish redundancy. Runtime
+checks need negative tests for their own wiring. Stage 4 moved portable coverage from
 [VulkanRHIIntegrationTests](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanResourceTransitionTests.cpp#L320)
 to [RHIResourceTransitionValidationTests](../../Engine/Tests/Native/RHITests/Private/RHIResourceTransitionValidationTests.cpp).
 Keep the first three case names under FRHIResourceTransitionValidationTests.
@@ -248,8 +249,9 @@ Keep the first three case names under FRHIResourceTransitionValidationTests.
 
 Preserve these guarantees even when their owning selector changes.
 
-- RHICommandListTests covers ValidationTrackerRetainsUsesUntilOrderedReplayOrCancellation,
-  ValidationUseRequiresExecutingPipelineAndPublicationRequiresExactMask and
+- RHICommandListTests covers CopyValidationTracksExactUsesUntilOrderedReplay,
+  SerialListsUseDeviceContextsAcrossPipelineChanges,
+  PublicationRequiresMatchingPipelinesOnEveryRange and
   PublicationAndSplitChecksUseAcceptedLogicalAccess. A valid GPU frame
   cannot establish negative behavior or the timing of release.
 - ReflectedBindingArraysValidateUpdateAndCompleteness and
@@ -262,8 +264,7 @@ Preserve these guarantees even when their owning selector changes.
   earlier and hide a backend mutation. Exercise the original boundary.
 - Keep the TextureCube pixel regression, queue failures, controlled completion
   and resource accounting. Validation cannot generate those inputs or
-  observe their outcomes. Only IDs 14 and 20 below are proposed class
-  removals through queue consolidation. Count them separately.
+  observe their outcomes. Stage 5 removed IDs 14 and 20 through queue consolidation.
 
 ### What runtime validation can replace
 
@@ -276,8 +277,8 @@ negative gate for an optional hardware run.
 
 | Existing RHICommandListTests case | Decision after context rollout |
 | --- | --- |
-| ValidationTrackerRetainsUsesUntilOrderedReplayOrCancellation | Candidate to retire as a standalone registration only if a context-driven CPU case proves retained references, cancellation, single drain, rejection during an open split, successful replay and no publication. Keep any unobservable tracker invariant at unit level. |
-| ValidationUseRequiresExecutingPipelineAndPublicationRequiresExactMask | Move the buffer and image pipeline matrix to a context-driven case only if it distinguishes graphics-only from shared access on async execution. Preserve the explicit publication failure independently. |
+| ValidationTrackerRetainsUsesUntilOrderedReplayOrCancellation | Merged into CopyValidationTracksExactUsesUntilOrderedReplay in Stage 4. See the fault check below. |
+| ValidationUseRequiresExecutingPipelineAndPublicationRequiresExactMask | Merged into the serial context and exact publication checks in Stage 6. Both resources distinguish graphics-only from shared access on the replay-selected async pipeline. |
 | CopyCommandsOwnBatchesAndReplayAllDirections | Keep. Mutating region arrays after recording detects a lost snapshot even when both sets of arguments are legal. Record-time graphics admission is separate. |
 | PreparedDeferredViewsValidateBindingKindsAndDynamicRanges | Keep. The batch factory can fail before a context exists. |
 | IndirectArgumentABIAndValidationAreExact and IndirectCommandsReplayExactBufferAndOffset | Keep both. A different aligned offset can still pass runtime validation. |
@@ -309,14 +310,14 @@ unless linked separately.
 
 | ID | Device | Decision |
 | --- | --- | --- |
-| 07 | [FIndirectTestRHI](../../Engine/Tests/Native/RHITests/Private/RHICommandListTestSupport.h#L68) | Keep the eight-attachment profile. Remove the unused support constructor option after confirming no inherited false call. Its Shutdown clears capabilities and its compute creation returns empty. The production default terminates, so substituting 01 blindly changes failures. |
+| 07 | [FIndirectTestRHI](../../Engine/Tests/Native/RHITests/Private/RHICommandListTestSupport.h#L68) | Keep the eight-attachment profile. Stage 5 removed the unused support constructor option after checking inherited calls. Its Shutdown clears capabilities and its compute creation returns empty. The production default terminates, so substituting 01 blindly changes failures. |
 | 08 | FParallelTestContext, 496 | Retain for parallel acquisition, child finalization, parent fallback and retained storage. Use the existing context-only path for unsupported replay. |
 | 09 | FContext, 617 | Keep the primary versus child translation matrix and ordered batch submission local. A single physical queue cannot force all combinations. |
-| 10 | FParentOnlyRHI, 937 | Keep the single rejection override. Default translation accepts the binding. Preserve ordinary fallback and independent-child death checks. |
+| 10 | FParentOnlyRHI, 937 | Removed in Stage 6. ID 09 already rejects the same binding and now verifies both ordinary fallback and independent-child rejection. |
 | 11 | FContext, 1254 | Keep worker finalization gates and child release counts. Immediate completion would erase the ordering regression. |
 | 12 | FSubmission, 1359 | Keep the release count observed at draw time. Move to a recorder only if the submitting owner still observes the same release boundary. |
 | 13 | FOwner, 2865 | Merge its queue data with 14's replacement. Keep the owner returning itself as default context and its independent versus shared queue comparison. |
-| 14 | FQueueRHI, 2920 | Delete after moving its two queue-switch users to an existing fixture with explicit queue data. Preserve separate graphics and secondary recording contexts. |
+| 14 | FQueueRHI, 2920 | Removed in Stage 5. Both queue-switch users now pass queue descriptions to 07. Preserve separate graphics and secondary recording contexts. |
 | 15 | FOwner, 3504 | Retain primary thread affinity, replay storage attachment and copied offsets. Do not combine with the unrelated owner at 2865. |
 
 ### Pipeline cache and render graph
@@ -327,7 +328,7 @@ unless linked separately.
 | 17 | FScopedPipelineCacheRHI, 70 | Keep the small lexical guard for now. Moving the guard into 16 would also install devices owned by initialization tests. Delete only if no scoped callers remain. |
 | 18 | FOwner, 382 | Keep worker command context acquisition, pipeline dependencies and blocked finalization in the same submission. |
 | 19 | FExitTestRHI, 510 | Retain the shutdown observer under real lifecycle injection. It checks submitted draws complete before device shutdown. |
-| 20 | [FSplitBarrierTestRHI](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTests.cpp#L417) | Delete the device subclass after converting its four direct uses and two subclasses to explicit queue descriptions. Keep the RDG-specific topology builder local. |
+| 20 | [FSplitBarrierTestRHI](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTests.cpp#L417) | Removed in Stage 5. Four direct uses and two subclasses now pass explicit queue descriptions to 01. Keep the RDG-specific topology builder local. |
 | 21 | FRecordingOrderRHI, 3652 | Rebase on 01 with the split topology from 20. Retain the two-recorder rendezvous before transition creation. |
 | 22 | FTestRHI, 6132 | Rebase on 01 with explicit submission topology. Keep captured buffer ranges and release/acquire identity. Hardware readback alone cannot show exact transfer declarations. |
 
@@ -687,39 +688,202 @@ suites. Sandbox passed 135 ticks in each mode. Metal requires macOS.
 
 ### Stage 4: Move portable cases and remove incidental devices
 
-- [ ] Map the five Vulkan cases above, update filters and compare discovery
+- [x] Map the five Vulkan cases above, update filters and compare discovery
   and results. Verify the portable cases need no device and that deliberate
   interval, aspect and read-mask faults still fail. Keep native mappings.
   Apply the retirement criteria to existing validation cases.
 
-- [ ] Pilot the first three value cases above. Verify no installed device
+- [x] Pilot the first three value cases above. Verify no installed device
   in isolation and no leaked state in their whole targets. Record any name
   changes and compare negative input assertions before continuing.
-- [ ] Try the four remaining scene and recording candidates, then the two
+- [x] Try the four remaining scene and recording candidates, then the two
   validation cache cases. Record each retained dependency with a call site.
   Exercise the validation-enabled cases and distinguish a skipped configuration.
-- [ ] Run RendererSceneContractTests and affected consumers. Keep 03's
+- [x] Run RendererSceneContractTests and affected consumers. Keep 03's
   zero-creation check and run RendererRDGAllocatorTests if its helper changes.
   Retain 05's bypass failures and verify failed, canceled and pending results.
 
+#### Stage 4 evidence and decisions
+
+The five rows in Validation test disposition map to
+FRHIResourceTransitionValidationTests. Case names are unchanged except for
+DualUseTextureBindingRequiresExactTrackedRange. The final two Vulkan
+selectors retain their descriptor layouts, depth layout and native access
+bits. No active external filters referenced the moved names.
+
+Nine cases now run without installing a device. Each passed in isolation
+with a null GDynamicRHI. The three parallel cases still use rendering
+thread and task support. The two PSO validation cases ran with validation
+enabled and use FRHIPipelineStateCache directly with the injected compiler.
+
+| Original suite | New suite or unchanged selector | Removed installations |
+| --- | --- | --- |
+| FGPUSceneTests | FPrimitiveUniformParameterTests for packing and FParallelRecordingTests for all three recording groups, same case names | 4 |
+| FSceneViewportResourceTests | FSceneViewportReceiptTests.PresentationFailureIsScopedToTheRequestedCurrentGeneration | 1 |
+| FRendererSceneContractTests | FamilyPipelineStateCapturesOutputLayoutAndGraphPolicy, same selector | 1 |
+| FPSOPrecacheTests | Same data validation and two cache selectors listed above | 6 |
+
+All four device classes retain callers. RendererSceneContractTests.cpp
+checks RHI.Creates in SceneRenderAuthorsIntoCallerGraphBeforeAllocation
+(03). GPUSceneTests.cpp checks ShaderCreationCount around mesh pipeline
+construction (04). PSOPrecacheMaterial.cpp calls global precache entry
+points that resolve GDynamicRHI in PipelineStateCache.cpp (05). Keep both
+unexpected native creation failures. SceneViewportResourceTests.cpp
+observes resize, GPU idle and render-thread creation callbacks (06).
+The allocator helper is unchanged. Queue-only class removals remain in Stage 5.
+
+Fault checks temporarily disabled interval coalescing, leaked depth writes
+to stencil, relaxed read masks and admitted invalid index reads. All five
+portable cases failed on the corresponding assertions and passed with
+the implementation restored. The merged command-list case observes
+reference retention and release on cancellation, single drain, rejection
+before legal access, successful replay and unchanged publication. Disabling
+buffer split rejection made its death test fail on source region zero
+at offset 16 with size 16. Restoring rejection passed. Keep the separate
+async pipeline and publication matrix because this copy runs on graphics.
+
+Win64-Debug-DurinEditor discovery changed from 680 to 681 cases across
+the five affected targets. RHICommandListTests moved from 202 to 201,
+RHIResourceTransitionValidationTests from 10 to 15 and
+VulkanRHIIntegrationTests from 124 to 121. RendererSceneContractTests
+and ViewportTests held at 165 and 179. All previous cases were mapped.
+Enabled and startup-off runs passed with zero skips. Compare local
+Build/NativeAudit/s36On, s4OnRetry and s4Off. The first combined run
+reported a Vulkan integration access violation after an RHI thread exit.
+It did not recur on the combined rerun or two further standalone enabled
+Vulkan runs. The cause remains unknown.
+
 ### Stage 5: Consolidate queue descriptions
 
-- [ ] Migrate 13, 14 and 20–22 as one change. Delete 14 and 20 only when all
+- [x] Migrate 13, 14 and 20–22 as one change. Delete 14 and 20 only when all
   consumers have moved. Remove unused indirect support options after checking
   constructor calls. Keep the unsupported and single-queue paths explicit.
-- [ ] Validate RHICommandListTests and RenderContractTests. Confirm same
+- [x] Validate RHICommandListTests and RenderContractTests. Confirm same
   and independent queues, rejection, worker order, transfer ranges and
   submission identity. Recheck all other stub consumers if the header changes.
 
+#### Stage 5 evidence and decisions
+
+FStubDynamicRHI owns an immutable FRHIQueueCapabilities value. An omitted
+description preserves the empty queue list, shared graphics and compute
+ID zero and no split barriers. FIndirectTestRHI still sets the eight-target
+limit, clears capabilities on shutdown and returns empty compute pipelines.
+Engine and Sandbox searches found no callers disabling indirect support.
+
+CommandListQueues selects shared or separate compute routing without adding
+submission queues. RDG uses SplitBarrierQueues for split-only tests and
+SubmissionQueues for explicit graphics and optional compute submissions.
+Ownership domains remain zero. IDs 13, 21 and 22 keep their default context,
+worker rendezvous and transfer observations. No replacement device class
+or production API was added.
+
+On Win64-Debug-DurinEditor all 201 RHICommandListTests and 298
+RenderContractTests passed with validation enabled and disabled at startup.
+The selector sets match Stage 4 and Stage 3.6 respectively. No tests were
+skipped. Compare Build/NativeAudit/s5On and s5Off locally.
+
+#### Vulkan access violation follow-up
+
+The Stage 4 log ends at RHI thread exit after device eight. In the recorded
+test order this follows TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots
+and precedes the next logged device initialization. The trace is emitted
+before join returns. RHIExit still has to release the cache, flush resources
+and shut down Vulkan. The log cannot identify which operation failed.
+The earlier invalid validation setting comes from the deliberate auto
+input in OptionalDiagnosticsFollowValidationPolicy.
+
+The diagnostics suite passed 12 repetitions and a further 35 with CDB
+attached during the run (350 device initializations in the latter run).
+Both reruns of the original five-target combination passed all 681 cases,
+including one with CDB attached to the Vulkan process. See local
+Build/NativeAudit/s5Stress.log, s5Combined.log and s5Parallel.log.
+No crash dump or faulting stack was available for the original failure.
+
+On a GTX 1060 6 GB with driver 582.66, repeat the diagnostics selectors
+TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots and
+DisabledValidationPreservesCapabilitiesAndOptionalRegionsAcrossModes
+in the same Win64 Debug process with GTEST_REPEAT and attach CDB.
+On iteration 144 a driver worker called address zero with a return
+address in nvoglv64.dll (nearest export DrvValidateVersion + 0xdf88)
+while the main thread was in vkDestroyDevice. The original Stage 4
+failure has no stack for comparison.
+
+A separate Vulkan loader probe reproduced the worker fault without Durin,
+debug names, explicit layers or implicit layers. Each loop creates an
+instance, a device with one graphics queue and a 128-slot timestamp query
+pool, waits for device idle and destroys them in reverse order. A worker
+faulted three bytes before the same return address during device creation.
+An empty submission with a waited fence also failed. Keeping a separate
+instance alive after physical device enumeration passed 800 iterations.
+
+VulkanRHIIntegrationTests retains only that extra instance on Windows.
+Each RHI still owns its instance, validation settings, device and teardown.
+The test process now exercises final driver shutdown once at the end.
+This workaround does not establish a fix inside the proprietary driver
+or change production RHIExit. Local evidence is in Build/NativeAudit
+(race1.dbg, raw6.txt, raw6f.txt and raw8.txt).
+
+The final Win64 Debug build passed 210 paired iterations under CDB
+(630 device initializations), the full 121-case integration target
+(64 device initializations) and seven instance negotiation cases with
+VK_DRIVER_FILES pointing at a missing manifest. No cases were skipped.
+
 ### Stage 6: Verify hardware boundaries and retire proven duplicates
 
-- [ ] For each proposed hardware move record the source assertion, destination
+- [x] For each proposed hardware move record the source assertion, destination
   selector and a failure it detects. Run affected real targets on the required
   backend. Keep the original until the replacement catches the same defect.
   Report missing hardware or unsupported paths without converting them to passes.
-- [ ] Reconcile all affected inventories against their baselines and reuse unchanged
+- [x] Reconcile all affected inventories against their baselines and reuse unchanged
   results. Report eliminated device installations, retained probes, removed
   classes and any new GPU requirement. Preserve lifecycle ordering, real
   qualification gates and application-host opt-in. Record the tested revision
   and remaining gaps. Defer any further shared base until remaining callers
   demonstrate identical semantics and a net maintenance benefit.
+
+#### Stage 6 evidence and decisions
+
+Tested on Win64-Debug-DurinEditor at `57f8b5eed` plus the Stage 6 test
+changes. Production sources match that revision. All five Vulkan targets
+ran before fault injection. They do not consume the command-list test
+fixture. No CPU test gained a GPU requirement. The following comparisons
+retain independent observations on both sides.
+
+| CPU assertion retained | Passing Vulkan selector and observable fault | Why both remain |
+| --- | --- | --- |
+| GraphAliasingSharesOnePoolEntryAcrossExecutions checks allocation IDs, 64 active bytes and one creation | TransientBufferAliasingOwnsDistinctHandlesAndPreservesCopiedBytes and TransientImageAliasingPreservesPixelsAcrossGraphs detect corrupt copies and wrong backing reuse | Correct bytes can hide extra allocations or unsafe quarantine. |
+| PhysicalQueueSelectionLowersEachResolvedHandoffOnce checks transfer ranges, release/acquire identity and the shared queue path | SameFamilyOwnershipReadbackMatchesWithSynchronization2 and DedicatedFamilyOwnershipReadbackMatchesWithLegacyBarriers detect lost bytes after handoff. Both reciprocal combinations also ran. | Correct readback cannot establish the exact declared ranges or number of transfers. |
+| MaterialPSORequestsShareWorkWithoutSharingCancellation and MeshPassDefersDeviceShadersUntilPipelineConstruction check observer independence and creation counts | MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents detects lost request sharing or stale component coverage | Real compilation cannot force cancellation order or detect all early creation calls. |
+| InstanceIdUploadsRetainPendingReadersAndSkipCulledWrites checks old bytes, two creations and exact upload size | ClassifiesResolvedSectionsAndRecomputesPerViewFacts checks prepared draw identity. StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping detects pixel and GBuffer divergence. | A correct image does not establish pending-reader safety or upload cost. |
+| PlayWindowFailureAndCloseLeaveEditorRegistered and CreationAndResizeRunAfterEarlierRenderUploads check failure recovery and rendering-thread callbacks | DetachedWindowUsesTheExistingDeviceAndLeavesPrimaryUsable detects admission before registration and damage to the primary viewport | The native window case cannot inject editor failure or prove callback order. |
+
+No hardware case subsumed a complete CPU test. Two overlapping CPU
+registrations were retired after checking the following replacements.
+
+| Removed FRHICommandListTests selector | Replacement and fault evidence |
+| --- | --- |
+| IndependentChildRejectsParentOnlyBindingsDuringRecording | FScheduledCommandListTests.PrimaryAndChildTranslationUseSeparateBackendCapabilities uses the same empty fragment batch with both capabilities disabled. Ordinary recording loses eligibility. Removing the independent recording requirement made the death check fail at SetPreparedShaderParameters. This removes FParentOnlyRHI and its scoped installation. |
+| ValidationUseRequiresExecutingPipelineAndPublicationRequiresExactMask | FRHICommandListTests.SerialListsUseDeviceContextsAcrossPipelineChanges uses the linked native context after async replay. Forcing graphics in the operation validator missed both buffer and texture rejections. Shared access succeeds. FRHICommandListTests.PublicationRequiresMatchingPipelinesOnEveryRange independently rejects publishing shared access as async-only. Allowing a subset missed that rejection. |
+
+Temporary faults were removed before final verification. The three
+replacement selectors passed in isolation and the whole RHICommandListTests
+target passed 199 cases with validation on and 199 with it off. Only the
+enabled run exercises the optional rejections. The remaining selector
+set matches Stage 5 exactly after subtracting the two rows above.
+
+Stage 0's 13 targets went from 1,062 to 1,067 registrations. Command list
+197 to 199, portable transitions 10 to 15 and Vulkan integration 123 to
+121 account for the difference. Stage 4 records earlier moves. Reuse
+s36On, s4OnRetry and s5On for unchanged CPU targets. Compare local
+Build/NativeAudit/s6Gpu, s6FinalFault, s6Restored, s6On and s6Off.
+The Vulkan run passed 180 cases with no skips across VulkanRHIIntegrationTests
+(121), ThumbnailVulkanTests (25), MeshPSOPrecacheVulkanTests (7),
+StaticMeshRenderPreparationVulkanTests (14) and MaterialRenderingVulkanTests
+(13). Hardware qualification and application-host opt-in remain separate.
+
+Across Stages 4 to 6 the inventory went from 22 device classes to 19
+(six direct and 13 indirect). IDs 10, 14 and 20 were removed. Stage 4
+eliminated 12 device installations and Stage 6 removed one more per full
+suite run. The remaining lifecycle, scheduler, allocation, failure and
+submission probes retain the distinct observations in the inventory.
+No additional shared base is justified.

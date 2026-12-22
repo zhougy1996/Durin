@@ -7,6 +7,98 @@
 
 namespace Durin
 {
+	TEST(FRHIResourceTransitionValidationTests, BufferIntervalsSplitAndMergeDeterministically)
+	{
+		RHIValidation::FBufferState Tracker(64);
+		ERHIAccess Tracked = ERHIAccess::Discard;
+		EXPECT_TRUE(Tracker.Validate(8, 16, ERHIAccess::None, Tracked));
+		Tracker.Apply(8, 16, ERHIAccess::TransferWrite);
+		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
+			{0, 8, ERHIAccess::None}, {8, 16, ERHIAccess::TransferWrite}, {24, 40, ERHIAccess::None}}));
+		EXPECT_FALSE(Tracker.Validate(0, 32, ERHIAccess::None, Tracked));
+		EXPECT_TRUE(Tracker.Validate(0, 32, ERHIAccess::Discard, Tracked));
+		Tracker.Apply(0, 32, ERHIAccess::VertexBufferRead);
+		Tracker.Apply(32, 32, ERHIAccess::VertexBufferRead);
+		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
+			{0, 64, ERHIAccess::VertexBufferRead}}));
+	}
+
+	TEST(FRHIResourceTransitionValidationTests, DrawAccessValidationIgnoresUnusedBufferCapacity)
+	{
+		RHIValidation::FBufferState Tracker(64);
+		Tracker.Apply(0, 48, ERHIAccess::IndexBufferRead);
+
+		ERHIAccess Tracked = ERHIAccess::None;
+		EXPECT_TRUE(Tracker.Validate(0, 48, ERHIAccess::IndexBufferRead, Tracked));
+		EXPECT_EQ(Tracked, ERHIAccess::IndexBufferRead);
+		EXPECT_FALSE(Tracker.Validate(0, 64, ERHIAccess::IndexBufferRead, Tracked));
+	}
+
+	TEST(FRHIResourceTransitionValidationTests, TextureStateDoesNotBleedAcrossPlanesMipsOrLayers)
+	{
+		RHIValidation::FTextureState Tracker(3, 2);
+		const FRHITextureSubresourceRange Range{ERHITextureAspect::Depth, 1, 1, 1, 1};
+		Tracker.Apply(Range, ERHIAccess::DepthStencilReadWrite);
+		EXPECT_EQ(Tracker.Get(ERHITextureAspect::Depth, 1, 1), ERHIAccess::DepthStencilReadWrite);
+		EXPECT_EQ(Tracker.Get(ERHITextureAspect::Stencil, 1, 1), ERHIAccess::None);
+		EXPECT_EQ(Tracker.Get(ERHITextureAspect::Depth, 0, 1), ERHIAccess::None);
+		EXPECT_EQ(Tracker.Get(ERHITextureAspect::Depth, 1, 0), ERHIAccess::None);
+		ERHIAccess Tracked = ERHIAccess::Discard;
+		EXPECT_TRUE(Tracker.Validate(Range, ERHIAccess::DepthStencilReadWrite, Tracked));
+		EXPECT_FALSE(Tracker.Validate({ERHITextureAspect::Depth, 0, 2, 1, 1},
+			ERHIAccess::None, Tracked));
+	}
+
+	TEST(FRHIResourceTransitionValidationTests,
+		DualUseTextureBindingRequiresExactTrackedRange)
+	{
+		RHIValidation::FTextureState Tracker(2, 2);
+		const FRHITextureSubresourceRange Range{
+			ERHITextureAspect::Color, 1, 1, 1, 1};
+		ERHIAccess Tracked = ERHIAccess::None;
+
+		Tracker.Apply(Range, ERHIAccess::GraphicsShaderReadWrite);
+		EXPECT_TRUE(Tracker.Validate(Range, ERHIAccess::GraphicsShaderReadWrite, Tracked));
+		EXPECT_FALSE(Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+
+		Tracker.Apply(Range, ERHIAccess::GraphicsShaderRead);
+		EXPECT_TRUE(Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Tracker.Validate({ERHITextureAspect::Color, 0, 2, 1, 1}, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+	}
+
+	TEST(FRHIResourceTransitionValidationTests, MergedReadsSatisfyBindingsButTransitionsRequireExactSource)
+	{
+		const auto Graphics = ERHIAccess::GraphicsShaderRead;
+		const auto Compute = ERHIAccess::ComputeShaderRead;
+		const auto Vertex = ERHIAccess::VertexBufferRead;
+		ERHIAccess Tracked = ERHIAccess::None;
+		RHIValidation::FTextureState Texture(2, 1);
+		const FRHITextureSubresourceRange Both{ERHITextureAspect::Color, 0, 2, 0, 1};
+		const FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Texture.Apply(Both, Graphics);
+		Texture.Apply(First, Graphics | Compute);
+		EXPECT_TRUE(Texture.Validate(Both, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(First, ERHIAccess::GraphicsShaderReadWrite, Tracked));
+		EXPECT_TRUE(Texture.Validate(First, Compute, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(Both, Compute, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(First, Graphics, Tracked));
+		EXPECT_TRUE(Texture.Validate(First, Graphics | Compute, Tracked));
+
+		const FRHITextureSubresourceRange Depth{ERHITextureAspect::Depth, 0, 1, 0, 1};
+		Texture.Apply(Depth, SampledDepthRead);
+		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::DepthStencilRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(Depth, Graphics, Tracked));
+
+		RHIValidation::FBufferState Buffer(64);
+		Buffer.Apply(0, 32, Vertex | Graphics);
+		Buffer.Apply(32, 32, Vertex);
+		EXPECT_TRUE(Buffer.Validate(0, 64, Vertex, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Buffer.Validate(0, 64, Graphics, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Buffer.Validate(0, 32, Vertex, Tracked));
+		EXPECT_TRUE(Buffer.Validate(0, 32, Vertex | Graphics, Tracked));
+	}
+
 	TEST(FRHIResourceTransitionValidationTests, AccessFailuresStayInTransitionDomainAndRetainBatchLocation)
 	{
 		FRHIBuffer Buffer(FRHIBufferCreateDesc::Create(

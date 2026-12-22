@@ -415,24 +415,23 @@ namespace Durin
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIDrawIndexed"; }
 		};
 
-		class FSplitBarrierTestRHI : public Testing::FStubDynamicRHI
+		auto SplitBarrierQueues() -> FRHIQueueCapabilities
 		{
-		public:
-			explicit FSplitBarrierTestRHI(bool bExplicitSubmissions = false, bool bIndependentCompute = false)
+			return {.bSplitBarriers = true};
+		}
+
+		auto SubmissionQueues(bool bIndependentCompute) -> FRHIQueueCapabilities
+		{
+			auto Queues = SplitBarrierQueues();
+			Queues.Queues.push_back({.Id = Queues.Graphics, .bGraphics = true});
+			if (bIndependentCompute)
 			{
-				Queues.bSplitBarriers = true;
-				if (bExplicitSubmissions) Queues.Queues.push_back({.Id = {}, .bGraphics = true});
-				if (bIndependentCompute)
-				{
-					Queues.bIndependentCompute = true;
-					Queues.Compute = {1};
-					Queues.Queues.push_back({.Id = Queues.Compute, .bCompute = true});
-				}
+				Queues.bIndependentCompute = true;
+				Queues.Compute = {1};
+				Queues.Queues.push_back({.Id = Queues.Compute, .bCompute = true});
 			}
-			auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
-		private:
-			FRHIQueueCapabilities Queues;
-		};
+			return Queues;
+		}
 
 		class FUploadRecordingContext final : public FBarrierRecordingContext
 		{
@@ -3655,9 +3654,10 @@ namespace Durin
 
 	TEST_F(FScheduledRDGTests, GPUHazardsDoNotSerializeCPURecording)
 	{
-		class FRecordingOrderRHI final : public FSplitBarrierTestRHI
+		class FRecordingOrderRHI final : public Testing::FStubDynamicRHI
 		{
 		public:
+			FRecordingOrderRHI() : FStubDynamicRHI(SplitBarrierQueues()) {}
 			FThreadEvent BothRecordersStarted;
 			bool bPreparedTransition = false;
 			auto RHICreateTransition(FRHITransitionDesc Desc) -> std::shared_ptr<FRHITransition> override
@@ -3765,7 +3765,7 @@ namespace Durin
 
 	static auto WithThreadedRDGSubmission(void (*Run)(FRHICommandListExecutor&, FThreadEvent&)) -> void
 	{
-		FSplitBarrierTestRHI TestRHI(true);
+		Testing::FStubDynamicRHI TestRHI(SubmissionQueues(false));
 		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &TestRHI);
 		class FSubmissionContext final : public FBarrierRecordingContext
 		{
@@ -4730,7 +4730,7 @@ namespace Durin
 	{
 		FBarrierRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
-		FSplitBarrierTestRHI TestRHI;
+		Testing::FStubDynamicRHI TestRHI{SplitBarrierQueues()};
 		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &TestRHI);
 
 		auto Physical = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
@@ -4852,7 +4852,7 @@ namespace Durin
 	{
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
-		FSplitBarrierTestRHI TestRHI;
+		Testing::FStubDynamicRHI TestRHI{SplitBarrierQueues()};
 		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &TestRHI);
 		FTestRDGAllocator Allocator;
 		auto ComputePipeline = MakeRefCount<FRHIComputePipelineState>();
@@ -6049,7 +6049,7 @@ namespace Durin
 
 	TEST_F(FRDGTests, PassQueueInfoMatchesRecordedSubmissionsByHandle)
 	{
-		FSplitBarrierTestRHI RHI(true, true);
+		Testing::FStubDynamicRHI RHI(SubmissionQueues(true));
 		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &RHI);
 		class FContext final : public FBarrierRecordingContext
 		{
@@ -6135,9 +6135,9 @@ namespace Durin
 		{
 			explicit FTransfer(const FRHIQueueTransferDesc& Desc) : FRHIQueueTransfer(Desc.Source, Desc.Destination) {}
 		};
-		struct FTestRHI final : FSplitBarrierTestRHI
+		struct FTestRHI final : Testing::FStubDynamicRHI
 		{
-			using FSplitBarrierTestRHI::FSplitBarrierTestRHI;
+			using FStubDynamicRHI::FStubDynamicRHI;
 			std::vector<FRHITransitionInfo> Transfers;
 			auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override
 			{
@@ -6168,7 +6168,7 @@ namespace Durin
 		};
 		for (bool Independent : {false, true})
 		{
-			FTestRHI RHI(true, Independent);
+			FTestRHI RHI(SubmissionQueues(Independent));
 			TGuardValue Override(GDynamicRHI, static_cast<FDynamicRHI*>(&RHI));
 			FContext Backend;
 			FRHICommandListExecutor Executor(Backend);

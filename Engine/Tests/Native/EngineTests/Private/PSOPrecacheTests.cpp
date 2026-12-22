@@ -69,10 +69,11 @@ namespace
 		FDynamicRHI* Previous;
 	};
 
-	class FMaterialPSOTestPipelines
+	template<class TOwner>
+	class TTestPipelines
 	{
 	public:
-		explicit FMaterialPSOTestPipelines(bool FailNative = false) : Released(Gate.get_future().share())
+		explicit TTestPipelines(bool FailNative = false) : Released(Gate.get_future().share())
 		{
 			using namespace Durin;
 			FRHICapabilities Caps;
@@ -86,19 +87,19 @@ namespace
 					return FailNative ? nullptr : MakeRefCount<FRHIComputePipelineState>();
 				},
 			};
-			RHI = std::make_unique<FMaterialPSOTestRHI>(Caps, std::move(Backend));
+			Owner = std::make_unique<TOwner>(Caps, std::move(Backend));
 			Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
 		}
-		~FMaterialPSOTestPipelines()
+		~TTestPipelines()
 		{
-			Release(); RHI.reset(); Shader = nullptr;
+			Release(); Owner.reset(); Shader = nullptr;
 			Durin::RHIFlushDeferredResources();
 		}
 		auto CancelQueuedRequest() -> Durin::FRHIPipelineStateObservation
 		{
 			auto Gated = Request(true);
 			auto Queued = Request(false);
-			auto Closing = std::async(std::launch::async, [this] { RHI->RHIGetPipelineStateCache()->Shutdown(); });
+			auto Closing = std::async(std::launch::async, [this] { Cache().Shutdown(); });
 			EXPECT_EQ(Queued->Wait(), Durin::ERHIPipelineState::Canceled);
 			Release();
 			Closing.get();
@@ -112,7 +113,7 @@ namespace
 			Input.ComputeShader = Shader;
 			Input.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
 				EShaderStageFlags::Compute, Slot, ERHIBindingType::UniformBuffer);
-			auto Result = RHI->RHIGetPipelineStateCache()->GetCompute(Input, "slot");
+			auto Result = Cache().GetCompute(Input, "slot");
 			if (Result) Descriptions.insert_or_assign(Result.get(), FPSOPrecacheData(Input));
 			return Result;
 		}
@@ -122,7 +123,7 @@ namespace
 			FComputePipelineStateInitializer Input;
 			Input.ComputeShader = Shader;
 			Input.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, Gated ? 8u : 4u});
-			const auto Result = RHI->RHIGetPipelineStateCache()->GetCompute(Input, Gated ? "gated" : "ready");
+			const auto Result = Cache().GetCompute(Input, Gated ? "gated" : "ready");
 			require(Result);
 			Descriptions.insert_or_assign(Result.get(), FPSOPrecacheData(Input));
 			return Result;
@@ -141,16 +142,25 @@ namespace
 				EShaderStageFlags::Compute, Slot, ERHIBindingType::UniformBuffer);
 			return FPSOPrecacheData(Input);
 		}
-		auto Close() -> void { RHI->RHIGetPipelineStateCache()->Shutdown(); }
+		auto Close() -> void { Cache().Shutdown(); }
 
 	private:
+		auto Cache() -> FRHIPipelineStateCache&
+		{
+			if constexpr (std::is_same_v<TOwner, FRHIPipelineStateCache>) return *Owner;
+			else return *Owner->RHIGetPipelineStateCache();
+		}
+
 		std::unordered_map<const Durin::FPipelineState*, Durin::FPSOPrecacheData> Descriptions;
 		std::promise<void> Gate;
 		std::shared_future<void> Released;
 		bool GateReleased = false;
-		std::unique_ptr<FMaterialPSOTestRHI> RHI;
+		std::unique_ptr<TOwner> Owner;
 		Durin::FShaderRHIRef Shader;
 	};
+
+	using FMaterialPSOTestPipelines = TTestPipelines<FMaterialPSOTestRHI>;
+	using FDirectPSOTestPipelines = TTestPipelines<FRHIPipelineStateCache>;
 
 	auto EmptyCollection(const FMaterialPSOPrecacheParams&, FPSOPrecacheDataArray&) -> FPSOCollectorResult
 	{
@@ -256,9 +266,13 @@ TEST(FPSOPrecacheTests, VertexFactoryPrecacheRejectsUnsupportedMissingAndMalform
 TEST(FPSOPrecacheTests, PSOPrecacheDataValidatesSelectedInitializerAndPriority)
 {
     using namespace Durin;
-    FMaterialPSOTestPipelines Pipelines;
-    auto Native = Pipelines.Request(false);
-    auto Data = Pipelines.Describe(Native, false);
+    ASSERT_EQ(GDynamicRHI, nullptr);
+    auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
+    FComputePipelineStateInitializer Input;
+    Input.ComputeShader = Shader;
+    Input.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
+    FPSOPrecacheData Data(Input);
+    Data.bRequired = false;
     EXPECT_EQ(Data.GetType(), FPSOPrecacheData::EType::Compute);
     EXPECT_FALSE(Data.bRequired);
     Data.Priority = EPSOPrecachePriority::Highest;
@@ -267,7 +281,7 @@ TEST(FPSOPrecacheTests, PSOPrecacheDataValidatesSelectedInitializerAndPriority)
     EXPECT_FALSE(Data.IsValid());
     Data.SetComputeInitializer({});
     EXPECT_FALSE(Data.IsValid());
-    Data.SetComputeInitializer(Pipelines.Describe(Native).GetComputeInitializer());
+    Data.SetComputeInitializer(Input);
     Data.Priority = EPSOPrecachePriority::NotSet;
     EXPECT_FALSE(Data.IsValid());
 }
@@ -437,7 +451,8 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     using namespace Durin;
     using namespace PSOPrecacheValidation;
     struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
-    FMaterialPSOTestPipelines Pipelines;
+    ASSERT_EQ(GDynamicRHI, nullptr);
+    FDirectPSOTestPipelines Pipelines;
     auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
     auto Data = Pipelines.Describe(Ready);
     Data.PSOCollectorIndex = 3;
@@ -448,7 +463,7 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Missed);
     auto Record = Track(Data); ASSERT_TRUE(Record);
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::TooLate);
-    FMaterialPSOTestPipelines Failing(true);
+    FDirectPSOTestPipelines Failing(true);
     auto Failed = Failing.Request(false); ASSERT_EQ(Failed->Wait(), ERHIPipelineState::Failed);
     Observe(Record, Failed->GetStateObservation());
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Failed);
@@ -459,7 +474,8 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     EXPECT_EQ(Hit.PSOCollectorIndex, 3);
     EXPECT_EQ(Hit.VertexFactoryType, Data.VertexFactoryType);
     auto Canceled = Track(Data);
-    FMaterialPSOTestPipelines Retired;
+    FDirectPSOTestPipelines Retired;
+    EXPECT_EQ(GDynamicRHI, nullptr);
     Observe(Canceled, Retired.CancelQueuedRequest());
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Hit);
     EXPECT_EQ(Check(Pipelines.DescribeSlot(7).GetComputeInitializer(), 3).Result, EResult::Missed);
@@ -539,10 +555,12 @@ TEST(FPSOPrecacheTests, ValidationCompactsRepeatedSuccessfulCanceledAndConcurren
 {
     using namespace Durin; using namespace PSOPrecacheValidation;
     SetEnabled(true); struct FCleanup { ~FCleanup() { SetEnabled(false); } } Cleanup;
-    FMaterialPSOTestPipelines Pipelines;
+    ASSERT_EQ(GDynamicRHI, nullptr);
+    FDirectPSOTestPipelines Pipelines;
     auto Native = Pipelines.Request(false); ASSERT_EQ(Native->Wait(), ERHIPipelineState::Ready);
     const auto Data = Pipelines.Describe(Native);
-    FMaterialPSOTestPipelines Retired;
+    FDirectPSOTestPipelines Retired;
+    EXPECT_EQ(GDynamicRHI, nullptr);
     const auto Canceled = Retired.CancelQueuedRequest();
     for (uint32 Index = 0; Index < 2048; ++Index) {
         auto Attempt = Track(Data); Withdraw(Attempt);

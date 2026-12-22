@@ -2,6 +2,7 @@
 
 #include "DynamicRHI.h"
 #include "RHICapabilities.h"
+#include "RHICompletion.h"
 #include "RHIResources.h"
 
 namespace Durin::Testing
@@ -9,7 +10,8 @@ namespace Durin::Testing
 	class FStubDynamicRHI : public FDynamicRHI
 	{
 	public:
-		explicit FStubDynamicRHI(uint32 MaxColorAttachments = 0, bool bSupported = true)
+		explicit FStubDynamicRHI(FRHIQueueCapabilities InQueues = {}, uint32 MaxColorAttachments = 0)
+			: Queues(std::move(InQueues))
 		{
 			FRHICapabilities Capabilities;
 			Capabilities.SupportedTextureDimensions =
@@ -21,12 +23,13 @@ namespace Durin::Testing
 			Capabilities.MaxColorAttachments = MaxColorAttachments;
 			Capabilities.ColorSampleCounts = ERHISampleCountFlags::Samples1;
 			Capabilities.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-			Capabilities.bSupportsIndirectDraw = bSupported;
-			Capabilities.bSupportsIndirectDispatch = bSupported;
+			Capabilities.bSupportsIndirectDraw = true;
+			Capabilities.bSupportsIndirectDispatch = true;
 			Capabilities.MaxComputeWorkGroupCount = {65535, 65535, 65535};
 			PublishCapabilities(Capabilities);
 		}
 		~FStubDynamicRHI() override { ClearCapabilities(); }
+		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
 		auto Init(ERHIInitializationMode) -> void override {}
 		auto Shutdown() -> void override {}
 		auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
@@ -44,5 +47,7 @@ namespace Durin::Testing
 		auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
 		auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
 		{ return {}; }
+	private:
+		const FRHIQueueCapabilities Queues;
 	};
 }

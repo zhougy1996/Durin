@@ -57,6 +57,7 @@
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/VolumetricCloudRenderer.h"
+#include "DynamicRHI.h"
 #include "RDGAllocationTestRHI.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/EnvironmentLightingResources.h"
@@ -2343,7 +2344,7 @@ namespace Durin
 	TEST_F(FRendererSceneContractTests, FamilyPipelineStateCapturesOutputLayoutAndGraphPolicy)
 	{
 		EnqueueRenderCommand("FamilyPipelineStateTest", [](FRHICommandListImmediate&) {
-			Tests::FRDGAllocationTestRHI RHI;
+			ASSERT_EQ(GDynamicRHI, nullptr);
 			FRendererResources SharedResources;
 			auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 				"FamilyOutput", 32, 32, EPixelFormat::RGBA16_FLOAT));
