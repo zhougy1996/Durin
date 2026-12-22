@@ -6,7 +6,7 @@ Modules: CoreDObject, Engine, Launch
 
 Last reviewed: 2026-12-23
 
-Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `DObject` instances. Collection runs on the game thread and does not scan the native stack. Object hierarchy and object lifetime are related in one direction only: a reachable child keeps its Outer chain alive, while a reachable Outer does not keep its children alive.
+Durin uses a non-moving mark-sweep collector with optional incremental reachability for `DObject` instances. The game thread drives collection without scanning the native stack. Workers can trace reflected references and scan slot flags. The game thread runs destructors and releases object storage. Object hierarchy and object lifetime are related in one direction only: a reachable child keeps its Outer chain alive, while a reachable Outer does not keep its children alive.
 
 ## Object Registry And Outer Index
 
@@ -24,8 +24,8 @@ binds it to a slot. Membership and key capture check the index bounds and
 verify that the slot points back to the object. Each `FDObjectItem` owns
 its serial number and one lock-free atomic `uint64`. Internal flags occupy the
 high 32 bits and the native strong-reference count occupies the low 32 bits.
-Clearing the previous reachability mark samples the pin count in the same
-atomic operation. Flag updates preserve concurrent increments and releases.
+A single load samples both manual root ownership and native pins. Flag
+updates preserve concurrent increments and releases.
 
 `FChunkedFixedDObjectArray` allocates 65,536 items per chunk on demand.
 The fixed directory spans the 32-bit index space, with the maximum index
@@ -52,18 +52,29 @@ even after logical retirement. Capture the key before passing identity
 to a worker or releasing the last pin.
 
 Detachment clears the packed word and slot pointer, then invalidates the
-object's index before native destruction. Internal flags read as `None` in
-native constructors and destructors. Mutations require a registered object.
+object's index before native destruction. Internal flags read as `None` before
+registration. A detached purge candidate continues to report `Unreachable`,
+`BeginDestroyed` and `FinishDestroyed` until just before its destructor runs. This prevents
+native registries from exposing it as live between slices. The destructor
+itself sees `None` and an invalid key. Mutations require a registered object.
 Successful overwrite rebinds the reserved slot without changing its serial
 and restores only `RootSet` before export registration and post-initialization. Final removal or a failed native overwrite advances the
 serial before the slot becomes reusable. A failure after registration follows
 normal garbage retirement.
 
+While the object is registered, `OuterIndexOrAlignment` caches its Outer slot.
+An unregistered native host has no slot. Registration fills in the cache for
+children registered by the parent constructor. Reparenting refreshes it.
+Gather checks the slot occupant against the stored Outer address before
+following an edge, without dereferencing a possibly expired native host.
+After detachment the same field carries the original allocation alignment
+for overwritten storage.
+
 `DObject::OuterPrivate` is the only source of truth for the hierarchy. Registration, `SetOuterPrivate(...)`, detachment, and physical removal update the Outer index in the same operation. Root packages are indexed under `nullptr`, and reparenting rejects any change that would create an Outer cycle.
 
 `GetTransientPackage()` supplies the process-wide rooted package `/Engine/Transient`. Its children use normal GC ownership. It has no asset exports or package dirty checkpoints. Omitting the Outer in `NewObject<T>()` selects this package. Only a root `DPackage` with an explicit name accepts a null construction Outer. Callers creating independent temporary objects omit the Outer or pass the transient package. Passing `NAME_None` requests an available class-based name before the native constructor runs. Use an explicit name for intentional same-name reconstruction. Typed callers use `NewObject<T>(Outer, Name, Flags)`. Native construction that propagates a special purpose supplies it after the flags.
 
-Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer while registered, including transient objects and objects marked as garbage. A rename, reparent or physical removal releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
+Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer until they become unreachable, including transient objects and objects explicitly marked as garbage. A rename, reparent or retirement by GC releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
 
 `FindObjectWithOuter(Outer, Name, Scope)` probes the name index and returns
 the first matching object visible in that scope. Lookups compare the full
@@ -89,7 +100,7 @@ parent must exclude the entire branch or traversal needs a custom order.
 snapshot of borrowed pointers. An exact query looks up one class directly.
 The default includes derived classes by checking the ancestry of each class
 with registered instances. Published queries skip pending destruction.
-`IncludeUnpublished` also exposes retiring objects until physical removal.
+`IncludeUnpublished` also exposes retiring objects until slot detachment.
 
 Use `GetObjectsOfClass<T>(Scope)` when the reflected class is known at compile
 time. The returned range owns the pointer snapshot and yields `T*` without a
@@ -223,16 +234,16 @@ The public lifecycle operations are:
 - `ReleaseClassDefaultObjects()` clears all class-default ownership derived-first before the host's shutdown collection.
 - `ReleaseClassDefaultObjectsForModule(FName)` releases one module's class-default batch and returns false while destruction remains pending.
 - `IsValid(...)` rejects garbage and begin-destroyed objects.
-- `CollectGarbage(KeepFlags, bPerformFullPurge)` synchronously performs mark-sweep at an owner-established
-  safe point. Collector reentry is diagnosed; arbitrary business-stack safety is
-  a caller precondition, not dynamically detected.
+- `CollectGarbage(KeepFlags, bPerformFullPurge)` starts a cycle at an owner-established
+  safe point. A full collection completes synchronously. A partial collection
+  can return with marking or destruction pending. Collector reentry is diagnosed.
 - `TryCollectGarbage(KeepFlags, bPerformFullPurge)` refuses collector reentry and returns true
-  after execution; only partial collection can leave pending destruction.
+  when a cycle was admitted. Query pending work separately.
 - `RequestGarbageCollection(bForcePurge)` is the Engine-free request extension; normal
   Engine callbacks use `DEngine::ForceGarbageCollection()`.
 - `DObject::BeginDestroy()`, `IsReadyForFinishDestroy()`, and `FinishDestroy()` define the GC-controlled destruction phases.
 
-`MarkAsGarbage()` sets the garbage state, updates the garbage count, withdraws visible exports and notifies invalidation observers. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until physical removal. Physical removal invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
+`MarkAsGarbage()` sets the garbage state, updates the garbage count, withdraws visible exports and notifies invalidation observers. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until slot detachment. Detachment invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
 
 There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. Ordinary Package unload is different: it temporarily clears the Package's `Standalone` residency and lets reachability decide whether the graph can be collected, restoring residency when a live strong reference prevents unload.
 
@@ -266,8 +277,9 @@ the object being traversed once. After traversal and before sweep,
 can correct derived state. The span is valid only during the callback.
 Protected references that retain garbage do not trigger this event.
 
-`OnObjectsPendingDestruction()` broadcasts a borrowed span once after
-the collector marks all sweep candidates as garbage and before the first
+`OnObjectsPendingDestruction()` broadcasts borrowed spans after the collector
+marks all sweep candidates as garbage. Each candidate is reported exactly once.
+Budgeted passes send up to 256 objects per span. All spans precede the first
 `BeginDestroy()`. Compatible named reconstruction broadcasts the old object
 alone before beginning destruction, without a reachability pass. Consumers
 may detach external bindings. They must not retain the span, change
@@ -374,12 +386,35 @@ These rules keep structural containment separate from ownership. Systems that re
 
 ## Mark Phase
 
-`CollectGarbage(KeepFlags, bPerformFullPurge)` clears transient `Reachable`
-flags while scanning the registered objects for positive slot counts.
-The marker sets `Reachable` on enqueue so shared paths enter the worklist
-once. After clearing the old marks it expands these pins through all their
-Outers, including garbage. It then adds function parameters, live manual
-roots, permanent objects, KeepFlags matches and package residency.
+`MarkRootAsDirty` queues a stable slot index for the next root snapshot.
+Bootstrap registrations, permanent objects, Standalone objects, changes to
+manual roots or residency flags, and native ownership transitions update this
+queue. Ordinary unowned allocations skip the queue after initialization. Repeated changes coalesce. The final release
+captures the index before decrementing, so the worker never follows the object
+address after its last pin goes away.
+
+The game thread drains the queue before tracing. Each slot can be queued again
+before its current state is sampled. Detachment removes the index from the
+candidate set and leaves any queue link intact. If the game thread encounters
+a claimed link, it inserts the candidate directly so a worker still publishing
+an old release cannot delay a new root. Processing that index reads
+the current occupant, including after an overwrite or generation change.
+Candidates include manual roots, pinned allocations, permanent metadata,
+intrinsic objects and Standalone objects. The snapshot consults the current
+keep policy and packed ownership word. Only native pins retain garbage and
+expand through marked Outers. Ordinary roots and function parameters join
+the worklist after that expansion.
+
+After the previous purge drains, the collector swaps the meaning of two mark
+bits. Newly bound slots have neither bit. Marking replaces the old bit and
+exposes only the current one as `Reachable`. This avoids a dedicated pass to
+clear marks while preserving post-reachability queries.
+
+`FGarbageCollectionStats` reports the number of dirty indices processed
+(`DirtyRootCount`), indexed candidates visited (`RootCandidateCount`) and
+objects inspected for other keep flags (`KeepFlagScanCount`). The latter is
+zero for normal game and editor collections. Other keep flags use a fallback
+scan. Sweep still visits the registered objects to select destruction candidates.
 
 Draining the worklist follows live Outers and calls `AddReferencedObjects`
 to traverse class schemas and explicit native references. References
@@ -408,12 +443,14 @@ Every selected object is first marked as garbage. GC then advances it through th
 1. Set `BeginDestroyed` and call `BeginDestroy()` exactly once.
 2. Keep the object registered while `IsReadyForFinishDestroy()` returns false.
 3. Call `FinishDestroy()` exactly once after readiness is reported.
-4. Invoke the private GC-only `DestroyObject()` finalizer.
+4. Wait for the entire batch to finish, then detach all slots and invalidate their keys.
+5. Run virtual destructors on the game thread and complete all storage releases.
 
 Garbage marking removes visible package exports. The finalizer checks the
 Begin and Finish flags. It never polls readiness again after Finish may have
 released the resources used by that query. The object array detaches the
-indexes and releases the slot before native destruction. A fresh allocation
+indexes and releases every slot before the first native destructor. A slot can
+already contain a new object when the prior occupant is destroyed. A fresh allocation
 uses virtual deletion. Overwritten storage uses virtual destruction followed
 by deallocation with the original alignment, even after repeated replacement
 by a base class.
@@ -424,7 +461,7 @@ indexes and destroys the old object while reserving its slot, serial and
 storage. Children keep their Outer address across successful reconstruction.
 Incremental GC retains its [bounded retry policy](#pending-destruction).
 
-The Outer index is used only to order independently selected candidates so children are physically removed before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
+Gather walks the Outer chain iteratively to put parents before their independently selected children. BeginDestroy follows this order. Physical deletion reverses the order so children leave the index before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
 
 ## Pointer And Handle Semantics
 
@@ -503,10 +540,11 @@ mode and NoFlags otherwise. Explicit asset-package residency is a native root
 independent of KeepFlags, and explicit garbage marking still overrides it.
 
 `TryCollectGarbage(KeepFlags, bPerformFullPurge)` returns false on collector reentry.
-It does not detect arbitrary business-stack safety. Both synchronous entries
+It does not detect arbitrary business-stack safety. Both collection entries
 consume only serviced request intent before running lifecycle callbacks; requests
 created by those callbacks survive. Partial collection preserves a pending full
-request. Purge-only work never consumes a request or scans newly allocated objects.
+request. Purge-only work never consumes a request or selects allocations made
+after the mark closed.
 
 `DEngine::ConditionalCollectGarbage()` owns frame-end policy, including frames
 without a World. Each Engine records its last checked frame even if no collection
@@ -520,19 +558,147 @@ Scheduling settings, adaptive intervals, pressure thresholds, and trigger loggin
 belong to Engine. `Engine/GarbageCollectionSettings.h` provides configuration;
 policy types and evaluation live in Engine's private implementation. Engine reads
 the existing `CoreDObject.GC` configuration key for compatibility. Core exposes
-only collection telemetry and an internal full-request query; it does not call
-Engine or own wall-clock scheduling. Engine observes completed collections before
+collection telemetry, tracing controls and an internal full-request query.
+Engine chooses when to start or resume a cycle. Engine observes completed collections before
 policy evaluation. Standalone tools need no Engine scheduler or running loop.
+
+### Incremental Reachability
+
+Core starts with incremental reachability disabled and a 0.005 second budget,
+matching UE 5.8. The game and editor templates enable it through
+`CoreDObject.GC.AllowIncrementalReachability` and set
+`IncrementalReachabilityTimeLimit` in seconds. Standalone hosts can call
+`SetIncrementalReachabilityAnalysisEnabled` and `SetReachabilityAnalysisTimeLimit`.
+Only a partial collection with a positive budget can suspend marking.
+
+An incremental cycle takes one root snapshot. It retains its worklist and
+marks across frames. `IsGarbageCollecting()` is false between slices while
+`IsIncrementalReachabilityAnalysisPending()` remains true. Engine schedules
+one marking slice per frame across hosts, even if automatic triggers are
+disabled after the cycle starts. A full request takes precedence at the next
+safe point. Standalone hosts resume with
+`PerformIncrementalReachabilityAnalysis(TimeLimit)`. A nonpositive limit or
+`FinalizeIncrementalReachabilityAnalysis()` completes marking and starts sweep.
+Starting another collection completes any previous mark and purge first.
+Checked package unload runs its post-reachability callback synchronously.
+
+Publish graph changes on the game thread. During a pending mark, constructing,
+copying or assigning an `FObjectPtr` or `TObjectPtr` marks and queues the target.
+The collector traces its outgoing edges before sweep, even if the owner has
+already been visited. New allocations, Outer changes, manual roots, retention
+flags and first native pins also participate. Dropping a reference can leave
+the old target alive until the next cycle. Overwriting an allocation removes
+the old address from suspended work before registering the replacement.
+
+For native storage, call `MarkAsReachable()` on each newly published target
+when a write bypasses the pointer wrapper. This includes moving or swapping
+whole containers without element assignments. Mutable native owners such as
+the transaction buffer can call `Collector.RequestFinalReferenceScan()` in
+`AddReferencedObjects` to have the collector revisit them at closure. Live
+function parameter frames are checked again as well. Worker copies of borrowed
+pointers cannot publish graph changes or extend lifetime.
+
+The budget is checked between objects. Root seeding, individual callbacks,
+and final native scans can exceed it. Gather and destruction have their own
+budget. Statistics
+are published when marking closes. `MarkMilliseconds` sums active marking time,
+`ReachabilityIterations` counts slices and `MaxReachabilityIterationMilliseconds`
+records the longest slice. Time between frames is excluded.
 
 ### Pending Destruction
 
-Reachability and BeginDestroy remain synchronous. A partial collection enqueues
-unreachable objects and makes one bounded destruction pass. Later frames call
-`IncrementalPurgeGarbage(true, TimeLimit)` even with automatic collection disabled.
-The budget is cooperative between callbacks, not a deadline imposed on callbacks.
-Objects waiting on readiness are retried without repeating BeginDestroy or
-FinishDestroy. `IsIncrementalPurgePending()` describes outstanding destruction,
-not whether another reachability pass was requested.
+Core follows UE 5.8 with `AllowIncrementalGather` disabled by default,
+`IncrementalGatherTimeLimit` set to zero and `IncrementalBeginDestroyEnabled`
+enabled. The game and editor templates enable incremental gather under
+`CoreDObject.GC`. Standalone hosts can call `ConfigureIncrementalPurge`.
+Settings are captured when marking closes. A full purge or disabling
+incremental BeginDestroy forces synchronous gather and BeginDestroy.
+
+With both incremental settings enabled, a partial collection defers gather
+until the next purge step. Closing the mark immediately excludes unreachable
+objects from normal weak resolution, new strong pins, rooting, reparenting,
+reconstruction and package export queries. They cannot be restored with
+`ClearGarbage()`. The allocation remains registered for lifecycle inspection.
+The explicit garbage counter and invalidation notifications advance as the
+collector retires each object. Code must release borrowed pointers at the
+safe point even if BeginDestroy has not run yet.
+
+The collector captures the slot high-water mark once and resumes by slot
+index. It derives `Unreachable` from the closed mark until it has stored the
+flag on every candidate. Allocations made during gather receive the current
+mark, including reuse of a slot below the high-water mark. They remain
+eligible for the next cycle. Gather also suspends while ordering deep Outer
+chains. All candidates are retired before the pending-destruction broadcast.
+All BeginDestroy callbacks precede readiness polling. Unready objects rotate
+to the back of the queue. Finished objects retain their storage until the last
+FinishDestroy completes. No callback runs twice except readiness polling.
+
+`IsIncrementalUnhashPending()` covers gather through BeginDestroy.
+After marking closes, `UnhashUnreachableObjects(false)` completes those phases
+without waiting for readiness or running destructors. A host holding a render
+gate can use this boundary to ensure release commands are queued before opening
+the gate. The time-limited variant returns true while unhash work remains.
+`IsIncrementalPurgePending()` also covers waiting, FinishDestroy, slot detachment,
+native destruction and storage release.
+Engine advances at most one scheduled GC step per frame across hosts, including
+when automatic triggers are disabled. `IncrementalPurgeGarbage(true, TimeLimit)`
+shares a 0.002 second default budget across the phases. A positive gather limit
+can further cap discovery and retirement. A zero purge budget still permits
+progress. Individual callbacks and the pending-destruction broadcast can
+exceed a slice budget.
+
+During gather, candidate and deferred counts describe the work discovered
+so far. Use the pending queries to detect completion. `PurgeIterations`,
+`SweepMilliseconds` and `MaxPurgeIterationMilliseconds` report the step count,
+cumulative active time and longest step. The collection log is emitted after
+physical deletion completes.
+
+#### Parallel reachability
+
+Marking samples `CoreDObject.GC.AllowParallelGC` at cycle start. With a live
+scheduler and at least 128 queued objects, the game thread participates in
+`Tasks::ParallelFor` alongside workers. The scheduler distributes blocks of 32
+objects. Each dispatch processes up to 512 objects in a budgeted slice or
+4,096 during an unbounded drain. Smaller queues and exit purge run serially.
+
+Each block follows live Outers and reads compiled schemas. The first thread
+to set the current slot mark queues the target locally. The atomic update
+preserves pin counts and unrelated flags. The game thread joins all blocks
+and merges their queues before checking the time budget. A large object or
+a slow block can exceed the remaining budget. No task spans frames.
+
+Only exact native types inheriting `DObject::AddReferencedObjects` qualify.
+Reflected object reads and container traversal must be safe on independent
+instances while the game thread freezes the graph. Missing schemas, native
+object or struct callbacks, and maps with reference-bearing keys require a
+game-thread walk. This avoids retaining a value through a discarded key.
+Workers leave slots unchanged and defer owners requiring elimination for
+game-thread writeback. Suspended work includes both deferred owners and
+newly discovered targets. Overwrite removes an address from both queues.
+`ParallelMarkBatches` counts dispatches, including game-thread participation.
+
+#### Parallel gather and storage release
+
+`CoreDObject.GC.AllowParallelGC` defaults to true. It controls both marking and
+gather. Gather processes windows of up to 8,192 slots. With a running scheduler
+and at least 32 words, `Tasks::ParallelFor` reads the slots and writes one
+disjoint mask and retained count per 64 slots. The game thread joins the
+window before returning to the host. Smaller windows, terminal exit and
+hosts without workers use the serial path. The budget can be exceeded by a
+single window or its join.
+
+The game thread consumes masks and marks each visited slot. It follows the
+validated Outer slot links and reverses each chain in the output array,
+yielding between swaps. The same array drives notification, BeginDestroy,
+the first readiness pass, detachment and destruction. Only unready objects
+enter the retry queue. Temporary scan storage is fixed at 128 words with
+their counters. There is no per-candidate hash set or separate chain stack.
+
+As in UE 5.8's `FObjectPurge::DestroyObjects`, the game thread releases every
+index in the batch before invoking the first destructor. Each deletion step
+runs the native destructor and releases its storage synchronously. A timed
+purge may yield between objects. `SweptObjectCount` advances after each
+release. `ParallelGatherBatches` counts windows submitted to ParallelFor.
 
 `IncrementalPurgeGarbage(false)` drains existing candidates fully and waits for
 readiness. `CollectGarbage(KeepFlags, true)` also drains all candidates discovered
@@ -552,16 +718,14 @@ drains object destruction, then a second scan collects newly retired objects.
 Module-default release remains a nonblocking
 readiness operation that can return false for a later retry.
 
-The collector remains single-entry and game-thread-only. Marking runs
-synchronously with a first-pin barrier for native strong owners. Ordinary
-field assignments have no write barrier. Incremental purge only
-advances destruction after reachability has been determined.
+Only the game thread may enter the collector, and recursive entry is forbidden. Incremental purge
+only advances destruction after reachability has been determined.
 
 ## Safe-Point And Lifetime Contract
 
 Business callbacks (construction, initialization, registration, serialization,
 transaction replay, reflection, World, toolkit and material notifications) may
-request GC. They must not call either synchronous collector, pump another host
+request GC. They must not start or advance collection, pump another host
 frame or invoke `ConditionalCollectGarbage`. Operations and exception compensation
 must finish, including native destructors and borrowed views, before the owner
 services requests. Operation exit does not collect. No business deferral counter
@@ -590,7 +754,7 @@ state/validity checks, frozen iteration sets, weak-handle resolution and deferre
 host teardown. World, transaction and editor admission guards remain responsible
 for business reentry; they are not GC locks. Game-thread checks, collector
 non-reentrancy and finish-destroy readiness remain enforced. Durin does not emulate
-UE's concurrent GC lock, incremental reachability or AutoRTFM transaction machinery.
+UE's concurrent GC lock or AutoRTFM transaction machinery.
 
 ## Required Invariants
 
@@ -622,10 +786,14 @@ Lifecycle and GC changes must cover:
 - hierarchy-wide logical invalidation and explicit reparent escape
 - package unload, World retirement, PIE stop, and engine exit using hierarchy requests
 - delayed finish readiness across purge passes without repeated callbacks
+- immediate weak invalidation, export hiding and same-name allocation during gather
+- suspended Outer ordering, whole-batch finish and child-first physical deletion
 - registry and Outer-index visibility between `MarkAsGarbage()` and physical removal
 - automatic GC physically removing an already marked hierarchy
 - deep Outer chains without recursive stack growth
-- key invalidation after removal and slot reuse
+- key invalidation and slot reuse before native destruction
+- parallel tracing of shared targets, incremental writes, elimination and serial parity
+- parallel gather across slot windows and synchronous deallocation in the destructor step
 
 CoreObjectTests validates collector execution and pending destruction independently.
 EngineGarbageCollectionTests exercises the Engine Force/Conditional entries,

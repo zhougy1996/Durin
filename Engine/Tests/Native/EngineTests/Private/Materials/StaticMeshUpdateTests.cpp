@@ -2,6 +2,7 @@
 #include "EngineTestEnvironment.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "DObject/DObjectArray.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
@@ -325,6 +326,8 @@ TEST_F(FStaticMeshSceneVulkanTests, MeshDestructionWaitsForQueuedPrimitiveRemova
 	EnqueueRenderCommand("HoldMeshRemoval", [&](FRHICommandListImmediate&) { Resume.wait(false); });
 	MarkAsGarbage(Mesh);
 	CollectGarbage(EObjectFlags::Standalone, false);
+	Durin::FinalizeIncrementalReachabilityAnalysis();
+	Durin::UnhashUnreachableObjects(false);
 	EXPECT_FALSE(Component->HasSceneProxy());
 	if (GDObjectArray.Resolve(Key) == Mesh) EXPECT_FALSE(Mesh->IsReadyForFinishDestroy());
 	else ADD_FAILURE() << "Mesh storage was freed before primitive removal.";

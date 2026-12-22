@@ -906,6 +906,7 @@ namespace Durin
 
 	auto DTransBuffer::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
+		Collector.RequestFinalReferenceScan();
 		DTransactor::AddReferencedObjects(Collector);
 		Collector.AllowEliminatingReferences(false);
 		for (const auto& Transaction : RemovedTransactions) Transaction->AddReferencedObjects(Collector);

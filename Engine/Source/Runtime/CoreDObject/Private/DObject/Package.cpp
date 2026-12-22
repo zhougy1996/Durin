@@ -266,10 +266,34 @@ namespace Durin
 		bDirty = false;
 	}
 
+	auto DPackage::GetTopLevelAssets() const -> std::span<DObject* const>
+	{
+		if (!IsIncrementalUnhashPending()) return TopLevelAssets;
+		// Keep the borrowed span and its name order while retirement callbacks
+		// still need the original entries for unregistration.
+		const auto Visible = [](DObject* Asset) {
+			return !Asset->HasAnyInternalFlags(EObjectInternalFlags::Unreachable);
+		};
+		auto First = std::ranges::find_if_not(TopLevelAssets, Visible);
+		if (std::any_of(First, TopLevelAssets.end(), Visible))
+			First = std::stable_partition(First, TopLevelAssets.end(), Visible);
+		return {TopLevelAssets.begin(), First};
+	}
+
+	auto DPackage::IsFullyLoaded() const -> bool
+	{
+		if (!bFullyLoaded || !IsIncrementalUnhashPending()) return bFullyLoaded;
+		return std::ranges::none_of(DiskExports, [](const FObjectKey& Key) {
+			const auto* Object = GDObjectArray.Resolve(Key);
+			return Object && Object->HasAnyInternalFlags(EObjectInternalFlags::Unreachable);
+		});
+	}
+
 	auto DPackage::FindTopLevelAsset(FName Name) const -> DObject*
 	{
-		const auto It = std::ranges::find(TopLevelAssets, Name, &DObject::GetFName);
-		return It == TopLevelAssets.end() ? nullptr : *It;
+		const auto Assets = GetTopLevelAssets();
+		const auto It = std::ranges::find(Assets, Name, &DObject::GetFName);
+		return It == Assets.end() ? nullptr : *It;
 	}
 
 	auto DPackage::RegisterTopLevelAsset(DObject* InAsset, bool bNotifyRegistration) -> bool

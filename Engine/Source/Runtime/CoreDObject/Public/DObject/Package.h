@@ -57,9 +57,9 @@ namespace Durin
 		auto GetPackagePath() const -> const std::string& { return RegisteredPath; }
 		auto GetPackagePathIdentity() const -> const FPackagePath& { return PackagePath; }
 		COREDOBJECT_API auto UnregisterTopLevelAsset(DObject* Asset) -> void;
-		auto GetTopLevelAssets() const -> std::span<DObject* const> { return TopLevelAssets; }
+		COREDOBJECT_API auto GetTopLevelAssets() const -> std::span<DObject* const>;
 		COREDOBJECT_API auto FindTopLevelAsset(FName Name) const -> DObject*;
-		auto IsFullyLoaded() const -> bool { return bFullyLoaded; }
+		COREDOBJECT_API auto IsFullyLoaded() const -> bool;
 		COREDOBJECT_API auto RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
 		auto GetDiskImageDigest() const -> FXxHash128 { return DiskImageDigest; }
 		auto HasDiskExport(const DObject* Object) const -> bool { return std::ranges::binary_search(DiskExports, FObjectKey(Object)); }
@@ -68,8 +68,9 @@ namespace Durin
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
 		auto GetMapAsset() const -> DObject*
 		{
-			const auto It = std::ranges::find_if(TopLevelAssets, &DObject::IsMapAsset);
-			return It == TopLevelAssets.end() ? nullptr : *It;
+			const auto Assets = GetTopLevelAssets();
+			const auto It = std::ranges::find_if(Assets, &DObject::IsMapAsset);
+			return It == Assets.end() ? nullptr : *It;
 		}
 		auto ContainsMap() const -> bool { return GetMapAsset() != nullptr; }
 		auto GetPreferredExtension() const -> EPackageExtension
@@ -143,7 +144,7 @@ namespace Durin
 		std::string RegisteredPath;
 
 		// Non-owning index. Garbage marking removes entries before destruction.
-		std::vector<DObject*> TopLevelAssets;
+		mutable std::vector<DObject*> TopLevelAssets;
 
 		EPackageFlags PackageFlags = EPackageFlags::None;
 

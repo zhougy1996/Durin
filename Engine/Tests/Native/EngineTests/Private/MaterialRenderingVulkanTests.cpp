@@ -2455,6 +2455,8 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		A.Reset();
 		MarkAsGarbage(Retired);
 		CollectGarbage(EObjectFlags::Standalone, false);
+		Durin::FinalizeIncrementalReachabilityAnalysis();
+		Durin::UnhashUnreachableObjects(false);
 		EXPECT_TRUE(IsIncrementalPurgePending());
 		EXPECT_FALSE(Retired->IsReadyForFinishDestroy());
 		Gate->store(true);

@@ -10,3 +10,9 @@ CoreDObject:
     IntervalBackoffMultiplier: 2.0
     PendingKillThreshold: 128
     ObjectGrowthThreshold: 1024
+    AllowIncrementalReachability: true
+    IncrementalReachabilityTimeLimit: 0.005
+    AllowIncrementalGather: true
+    IncrementalGatherTimeLimit: 0.0
+    IncrementalBeginDestroyEnabled: true
+    AllowParallelGC: true

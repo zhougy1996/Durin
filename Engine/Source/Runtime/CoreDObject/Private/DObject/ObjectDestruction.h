@@ -3,9 +3,16 @@
 #include "CoreMinimal.h"
 #include "DObject/Object.h"
 #include "DObject/DObjectArray.h"
+#include "DObject/StructBase.h"
 
 namespace Durin::Private
 {
+	inline auto IsPermanentObject(const DObject* Object) -> bool
+	{
+		return Object->HasAnyObjectFlags(EObjectFlags::Intrinsic)
+			|| (Object->GetClass() && Object->IsA(DType::StaticClass()));
+	}
+
 	inline auto BeginObjectDestroy(DObject* Object) -> void
 	{
 		require(GDObjectArray.GetStrongReferenceCount(Object) == 0);

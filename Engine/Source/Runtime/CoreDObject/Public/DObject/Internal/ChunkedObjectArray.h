@@ -16,6 +16,7 @@ namespace Durin
 		static_assert(std::atomic<uint64>::is_always_lock_free);
 		static constexpr uint64 RefCountMask = std::numeric_limits<uint32>::max();
 		std::atomic<uint64> FlagsAndRefCount{0};
+		static constexpr uint64 AlternateMark = uint64{1} << 63;
 
 		static constexpr auto FlagBits(EObjectInternalFlags Flags) -> uint64
 		{
@@ -30,20 +31,57 @@ namespace Durin
 		uint32 OuterIndex = std::numeric_limits<uint32>::max();
 		size_t OriginalAllocationAlignment = 0;
 
-		auto GetFlags() const -> EObjectInternalFlags
+		// Queue links belong to the stable slot, even across detachment and reuse.
+		std::atomic_bool RootDirty{false};
+		uint32 NextDirtyRoot = std::numeric_limits<uint32>::max();
+
+		struct FRootState
 		{
-			return static_cast<EObjectInternalFlags>(FlagsAndRefCount.load(std::memory_order_relaxed) >> 32);
+			bool Rooted;
+			bool Pinned;
+		};
+
+		auto GetRootState() const -> FRootState
+		{
+			const uint64 State = FlagsAndRefCount.load(std::memory_order_acquire);
+			return {(State & FlagBits(EObjectInternalFlags::RootSet)) != 0, (State & RefCountMask) != 0};
 		}
 
-		auto SetFlags(EObjectInternalFlags Flags) -> void
+		// Only expose the current mark as Reachable. A new or detached slot has neither mark.
+		auto GetFlags(bool Alternate = false) const -> EObjectInternalFlags
 		{
-			FlagsAndRefCount.fetch_or(FlagBits(Flags), std::memory_order_relaxed);
+			uint64 State = FlagsAndRefCount.load(std::memory_order_relaxed);
+			if (Alternate)
+			{
+				State &= ~FlagBits(EObjectInternalFlags::Reachable);
+				if (State & AlternateMark) State |= FlagBits(EObjectInternalFlags::Reachable);
+			}
+			return static_cast<EObjectInternalFlags>((State & ~AlternateMark) >> 32);
 		}
 
-		// GC samples the owner count at the instant the old mark is cleared.
+		auto SetFlags(EObjectInternalFlags Flags, bool Alternate = false) -> bool
+		{
+			if (!EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable))
+			{
+				const uint64 Bits = FlagBits(Flags);
+				return (FlagsAndRefCount.fetch_or(Bits, std::memory_order_relaxed) & Bits) != Bits;
+			}
+			const uint64 Mark = FlagBits(EObjectInternalFlags::Reachable);
+			const uint64 Set = FlagBits(Flags & ~EObjectInternalFlags::Reachable) | (Alternate ? AlternateMark : Mark);
+			const uint64 Clear = Alternate ? Mark : AlternateMark;
+			uint64 Old = FlagsAndRefCount.load(std::memory_order_relaxed);
+			// Only the winner publishes work for a shared target. Preserve concurrent pin changes.
+			while ((Old & Set) != Set)
+				if (FlagsAndRefCount.compare_exchange_weak(Old, (Old & ~Clear) | Set, std::memory_order_relaxed))
+					return true;
+			return false;
+		}
+
 		auto ClearFlags(EObjectInternalFlags Flags) -> uint32
 		{
-			return static_cast<uint32>(FlagsAndRefCount.fetch_and(~FlagBits(Flags), std::memory_order_acquire));
+			uint64 Clear = FlagBits(Flags);
+			if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable)) Clear |= AlternateMark;
+			return static_cast<uint32>(FlagsAndRefCount.fetch_and(~Clear, std::memory_order_acquire));
 		}
 
 		auto GetRefCount() const -> uint32
@@ -58,10 +96,11 @@ namespace Durin
 			return Previous + 1;
 		}
 
-		auto ReleaseRef() -> void
+		auto ReleaseRef() -> bool
 		{
-			const uint32 Previous = static_cast<uint32>(FlagsAndRefCount.fetch_sub(1, std::memory_order_release));
-			require(Previous > 0);
+			const uint64 Previous = FlagsAndRefCount.fetch_sub(1, std::memory_order_release);
+			require((Previous & RefCountMask) > 0);
+			return (Previous & (RefCountMask | FlagBits(EObjectInternalFlags::RootSet))) == 1;
 		}
 
 		auto ResetForDetach() -> void { FlagsAndRefCount.store(0, std::memory_order_relaxed); }

@@ -1,7 +1,10 @@
 #include "DObject/DObjectArray.h"
 
 #include "DObject/Class.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "ObjectDestruction.h"
 #include "CoreGlobals.h"
@@ -45,26 +48,76 @@ namespace Durin
 		return GetSlotChecked(Object).GetRefCount();
 	}
 
-	auto FDObjectArray::ClearReachableAndGetStrongReferenceCount(DObject* Object) -> uint32
+	auto FDObjectArray::MarkRootAsDirty(uint32 Index) -> void
 	{
-		return GetSlotChecked(Object).ClearFlags(EObjectInternalFlags::Reachable);
+		// Multiple producers, one GC consumer. Repeated transitions only need
+		// one entry because the consumer reads the current packed state.
+		auto& Item = Slots[Index];
+		if (Item.RootDirty.exchange(true, std::memory_order_acq_rel))
+		{
+			// A worker dropping the previous occupant's last pin may have claimed
+			// the link but not published it yet. Only the game thread can add a
+			// root. Make it visible now and recheck ownership at snapshot time.
+			if (GIsGameThreadIdInitialized && IsInGameThread()) RootIndices.insert(Index);
+			return;
+		}
+		Item.NextDirtyRoot = DirtyRootHead.load(std::memory_order_relaxed);
+		while (!DirtyRootHead.compare_exchange_weak(Item.NextDirtyRoot, Index, std::memory_order_release,
+			std::memory_order_relaxed)) {}
+	}
+
+	auto DObject::SetFlags(EObjectFlags Flags) -> void
+	{
+		const EObjectFlags Added = Flags & ~ObjectFlags;
+		ObjectFlags |= Flags;
+		if (Added != EObjectFlags::NoFlags && IsIncrementalReachabilityAnalysisPending())
+			Private::MarkNewKeepFlags(this, Added);
+		if (InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Added, EObjectFlags::Standalone | EObjectFlags::Intrinsic))
+			GDObjectArray.MarkRootAsDirty(InternalIndex);
+	}
+
+	auto DObject::ClearFlags(EObjectFlags Flags) -> void
+	{
+		const EObjectFlags Removed = Flags & ObjectFlags;
+		ObjectFlags &= ~Flags;
+		if (InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Removed, EObjectFlags::Standalone | EObjectFlags::Intrinsic))
+			GDObjectArray.MarkRootAsDirty(InternalIndex);
+	}
+
+	auto FDObjectArray::TryMarkReachable(DObject* Object) -> bool
+	{
+		return Contains(Object) && Slots[Object->InternalIndex].SetFlags(
+			EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed));
 	}
 
 	auto DObject::GetInternalFlags() const -> EObjectInternalFlags
 	{
-		// Native constructors run before registration and destructors after detachment.
-		if (InternalIndex == InvalidInternalIndex) return EObjectInternalFlags::None;
-		return GDObjectArray.GetSlotChecked(this).GetFlags();
+		if (InternalIndex == InvalidInternalIndex)
+		{
+			// Package and native registries may still hold a detached object
+			// until its destructor runs in a later slice. Never expose it as live.
+			return OuterIndexOrAlignment == InvalidInternalIndex ? EObjectInternalFlags::None :
+				EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed;
+		}
+		auto Flags = GDObjectArray.GetSlotChecked(this).GetFlags(GDObjectArray.AlternateReachable.load(std::memory_order_relaxed));
+		if (GDObjectArray.bGatheringUnreachable && !EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable))
+			Flags |= EObjectInternalFlags::Unreachable;
+		return Flags;
 	}
 
 	auto DObject::SetInternalFlags(EObjectInternalFlags InFlags) -> void
 	{
-		GDObjectArray.GetSlotChecked(this).SetFlags(InFlags);
+		auto& Item = GDObjectArray.GetSlotChecked(this);
+		const bool AddRoot = EnumHasAnyFlags(InFlags, EObjectInternalFlags::RootSet) && !Item.GetRootState().Rooted;
+		Item.SetFlags(InFlags, GDObjectArray.AlternateReachable.load(std::memory_order_relaxed));
+		if (AddRoot) GDObjectArray.MarkRootAsDirty(InternalIndex);
 	}
 
 	auto DObject::ClearInternalFlags(EObjectInternalFlags InFlags) -> void
 	{
-		GDObjectArray.GetSlotChecked(this).ClearFlags(InFlags);
+		auto& Item = GDObjectArray.GetSlotChecked(this);
+		const bool RemoveRoot = EnumHasAnyFlags(InFlags, EObjectInternalFlags::RootSet) && Item.GetRootState().Rooted;
+		if (Item.ClearFlags(InFlags) == 0 && RemoveRoot) GDObjectArray.MarkRootAsDirty(InternalIndex);
 	}
 
 	auto FDObjectArray::IsExitPurge() -> bool
@@ -78,7 +131,13 @@ namespace Durin
 		GExitPurge.store(true, std::memory_order_release);
 		// No future release may touch an allocation. Retire all pins together,
 		// keeping the normal destruction and slot-reuse checks intact.
-		for (const DObject* Object : Objects) GetSlotChecked(Object).RetireExitPins();
+		for (const DObject* Object : Objects)
+		{
+			auto& Item = GetSlotChecked(Object);
+			if (!Item.GetRefCount()) continue;
+			Item.RetireExitPins();
+			MarkRootAsDirty(Object->InternalIndex);
+		}
 	}
 
 	auto FDObjectArray::MakeKey(const DObject* Object) const -> FObjectKey
@@ -122,7 +181,13 @@ namespace Durin
 		FDObjectItem& Slot = Slots[SlotIndex];
 		require(!Slot.Object && Slot.GetRefCount() == 0);
 		Slot.Object = ObjToAdd;
+		// A new occupant can be below the suspended gather cursor's high-water mark.
+		if (bGatheringUnreachable)
+			Slot.SetFlags(EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed));
 		ObjToAdd->InternalIndex = SlotIndex;
+		// Constructors can register default subobjects before their Outer is bound.
+		if (const auto Children = OuterToObjects.find(ObjToAdd); Children != OuterToObjects.end())
+			for (auto* Child : Children->second) Child->OuterIndexOrAlignment = SlotIndex;
 		Slot.DenseIndex = static_cast<uint32>(Objects.size());
 		Objects.push_back(ObjToAdd);
 		AddToOuterIndex(ObjToAdd, Slot);
@@ -130,6 +195,12 @@ namespace Durin
 		auto& Instances = ClassToObjects[ObjToAdd->GetClass()];
 		Slot.ClassIndex = static_cast<uint32>(Instances.size());
 		Instances.push_back(ObjToAdd);
+		if (IsIncrementalReachabilityAnalysisPending()) ObjToAdd->MarkAsReachable();
+		// During bootstrap the reflected class hierarchy may still be incomplete.
+		// Otherwise ordinary allocations need no root work until ownership changes.
+		if (!IsDObjectInitialized() || ObjToAdd->HasAnyObjectFlags(EObjectFlags::Standalone)
+			|| Private::IsPermanentObject(ObjToAdd))
+			MarkRootAsDirty(SlotIndex);
 		++Revision;
 	}
 
@@ -145,12 +216,13 @@ namespace Durin
 		if (ClassIt->second.empty()) ClassToObjects.erase(ClassIt);
 		RemoveFromBucket(Objects, ObjToRemove, &FDObjectItem::DenseIndex, Slot);
 
-		if (ObjToRemove->IsGarbage())
+		if (ObjToRemove->HasAnyInternalFlags(EObjectInternalFlags::Garbage))
 		{
 			check(GarbageObjectCount > 0);
 			--GarbageObjectCount;
 		}
 
+		RootIndices.erase(ObjToRemove->InternalIndex);
 		Slot.ResetForDetach();
 		Slot.Object = nullptr;
 		++Revision;
@@ -159,7 +231,9 @@ namespace Durin
 
 	auto FDObjectArray::DetachForOverwrite(DObject* Object) -> uint32
 	{
+		Private::ForgetObjectForReachability(Object);
 		const uint32 Index = DetachFromSlot(Object);
+		Object->OuterIndexOrAlignment = DObject::InvalidInternalIndex;
 		// Repeated replacement by a base class must retain the first allocation's alignment.
 		auto& Alignment = Slots[Index].OriginalAllocationAlignment;
 		if (!Alignment) Alignment = Object->GetClass()->GetMinAlignment();
@@ -176,17 +250,21 @@ namespace Durin
 		return std::exchange(Slot.OriginalAllocationAlignment, 0);
 	}
 
-	auto FDObjectArray::DeleteObject(DObject* Object) -> void
+	auto FDObjectArray::DetachForPurge(DObject* Object) -> void
 	{
 		check(!OuterToObjects.contains(Object));
-		const size_t Alignment = ReleaseSlot(DetachFromSlot(Object));
-		if (!Alignment)
+		Object->OuterIndexOrAlignment = static_cast<uint32>(ReleaseSlot(DetachFromSlot(Object)));
+	}
+
+	auto FDObjectArray::DestroyDetachedObject(DObject* Object) -> void
+	{
+		// Clear the temporary detached state before user destructor code runs.
+		if (const size_t Alignment = std::exchange(Object->OuterIndexOrAlignment, DObject::InvalidInternalIndex))
 		{
-			delete Object;
-			return;
+			Object->~DObject();
+			Private::FreeObjectStorage(Object, Alignment);
 		}
-		Object->~DObject();
-		Private::FreeObjectStorage(Object, Alignment);
+		else delete Object;
 	}
 
 	namespace
@@ -287,7 +365,7 @@ namespace Durin
 		for (auto [It, End] = HashOuter.equal_range({Outer, Name}); It != End; ++It)
 		{
 			auto* Object = It->second;
-			if (Object == Ignore || Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
+			if (Object == Ignore || Object->HasAnyInternalFlags(EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed)) continue;
 			if (Object->IsGarbage() && (!Outer || Name.IsNone() || Object->IsTemplateObject()))
 			{
 				const auto* Package = Outer ? Outer->GetPackage() : nullptr;
@@ -324,6 +402,7 @@ namespace Durin
 			auto& Slot = GetSlotChecked(Object);
 			RemoveFromOuterIndex(Object, Slot);
 			Object->OuterPrivate = NewOuter;
+			if (NewOuter && IsIncrementalReachabilityAnalysisPending()) NewOuter->MarkAsReachable();
 			AddToOuterIndex(Object, Slot);
 			++Revision;
 		}
@@ -334,7 +413,9 @@ namespace Durin
 
 	auto FDObjectArray::AddToOuterIndex(DObject* Object, FDObjectItem& Slot) -> void
 	{
-		auto& ObjectsWithOuter = OuterToObjects[Object->GetOuter()];
+		auto* Outer = Object->GetOuter();
+		Object->OuterIndexOrAlignment = Outer ? Outer->InternalIndex : DObject::InvalidInternalIndex;
+		auto& ObjectsWithOuter = OuterToObjects[Outer];
 		check(Slot.OuterIndex == std::numeric_limits<uint32>::max());
 		Slot.OuterIndex = static_cast<uint32>(ObjectsWithOuter.size());
 		ObjectsWithOuter.push_back(Object);

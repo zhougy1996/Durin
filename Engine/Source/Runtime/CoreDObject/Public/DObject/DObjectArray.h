@@ -12,6 +12,7 @@ namespace Durin
 	class DClass;
 	class DObject;
 	struct FStaticConstructObjectParameters;
+	struct FGarbageCollectionStats;
 
 	enum class EObjectQueryScope : uint8
 	{
@@ -25,7 +26,8 @@ namespace Durin
 	class FDObjectArray
 	{
 	public:
-		auto DeleteObject(DObject* Object) -> void;
+		auto DetachForPurge(DObject* Object) -> void;
+		static auto DestroyDetachedObject(DObject* Object) -> void;
 		// Non-null raw inputs require readable storage. Capture a key before collection.
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
 		COREDOBJECT_API auto MakeKey(const DObject* Object) const -> FObjectKey;
@@ -33,7 +35,13 @@ namespace Durin
 
 		// Registered objects only. Native owners are independent of the manual root flag.
 		auto GetStrongReferenceCount(const DObject* Object) -> uint32;
-		auto ClearReachableAndGetStrongReferenceCount(DObject* Object) -> uint32;
+		struct FRootSnapshot
+		{
+			std::vector<DObject*> Pinned;
+			std::vector<DObject*> Ordinary;
+		};
+		auto TryMarkReachable(DObject* Object) -> bool;
+		auto BeginReachability(EObjectFlags KeepFlags, FGarbageCollectionStats& Stats) -> FRootSnapshot;
 		auto BeginExitPurge() -> void;
 		COREDOBJECT_API static auto IsExitPurge() -> bool;
 		auto GetNum() const -> uint64 { return static_cast<uint64>(Objects.size()); }
@@ -93,6 +101,14 @@ namespace Durin
 		auto RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
 			uint32 FDObjectItem::* Index, FDObjectItem& Slot) -> void;
 		FChunkedFixedDObjectArray Slots;
+		// Until gather materializes Unreachable on each slot, the closed mark defines it.
+		bool bGatheringUnreachable = false;
+		friend struct FUnreachableObjectGather;
+		static constexpr uint32 NoDirtyRoot = std::numeric_limits<uint32>::max();
+		std::atomic<uint32> DirtyRootHead{NoDirtyRoot};
+		std::unordered_set<uint32> RootIndices;
+		std::atomic_bool AlternateReachable{false};
+		auto MarkRootAsDirty(uint32 Index) -> void;
 		std::vector<uint32> FreeSlots;
 		std::vector<DObject*> Objects;
 		// This is a non-owning query index. OuterPrivate remains the hierarchy source

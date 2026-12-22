@@ -265,6 +265,7 @@ namespace Durin
 
 	void DTransformProxy::AddReferencedObjects(FReferenceCollector& Collector)
 	{
+		Collector.RequestFinalReferenceScan();
 		Super::AddReferencedObjects(Collector);
 		CollectTargetReferences(Collector);
 	}

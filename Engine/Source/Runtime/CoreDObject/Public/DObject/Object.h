@@ -106,8 +106,8 @@ namespace Durin
 		COREDOBJECT_API auto MarkPackageDirty() -> void;
 		// False requests transaction capture without an immediate package dirty mark.
 		COREDOBJECT_API virtual auto Modify(bool bAlwaysMarkDirty = true) -> bool;
-		auto SetFlags(EObjectFlags Flags) -> void { ObjectFlags |= Flags; }
-		auto ClearFlags(EObjectFlags Flags) -> void { ObjectFlags &= ~Flags; }
+		COREDOBJECT_API auto SetFlags(EObjectFlags Flags) -> void;
+		COREDOBJECT_API auto ClearFlags(EObjectFlags Flags) -> void;
 
 		auto GetObjectFlags() const -> EObjectFlags { return ObjectFlags; }
 		// Changes persistence admission without changing construction/template identity.
@@ -125,8 +125,8 @@ namespace Durin
 		auto HasAnyInternalFlags(EObjectInternalFlags InFlags) const -> bool { return EnumHasAnyFlags(GetInternalFlags(), InFlags); }
 		COREDOBJECT_API auto MarkAsGarbage() -> void;
 		COREDOBJECT_API auto ClearGarbage() -> void;
-		auto IsGarbage() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage); }
-		auto IsPendingKill() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::BeginDestroyed); }
+		auto IsGarbage() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::Unreachable); }
+		auto IsPendingKill() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed); }
 
 		COREDOBJECT_API auto IsA(const DClass* InClass) const -> bool;
 
@@ -165,6 +165,8 @@ namespace Durin
 
 		// Native ownership is normally managed by TStrongObjectPtr.
 		COREDOBJECT_API auto AddRef() const -> void;
+		// Publish a native reference during incremental tracing on the game thread.
+		COREDOBJECT_API auto MarkAsReachable() const -> void;
 		COREDOBJECT_API auto ReleaseRef() const -> void;
 
 		COREDOBJECT_API virtual auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
@@ -255,6 +257,10 @@ namespace Durin
 		// Registry slot only. Its serial number belongs to FDObjectArray.
 		static constexpr uint32 InvalidInternalIndex = std::numeric_limits<uint32>::max();
 		uint32 InternalIndex = InvalidInternalIndex;
+		// A native host need not be registered or still alive when its child retires.
+		// After detachment only the original allocation alignment is needed.
+		uint32 OuterIndexOrAlignment = InvalidInternalIndex;
+		friend struct FUnreachableObjectGather;
 
 		std::shared_ptr<const FOverriddenPropertySet> OverriddenProperties;
 		friend class FOverridableManager;

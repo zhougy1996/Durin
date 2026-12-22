@@ -117,6 +117,7 @@ namespace Durin
 		Garbage = 1 << 3,
 		FinishDestroyed = 1 << 4,
 		WasRegisteredTopLevelAsset = 1 << 5,
+		Unreachable = 1 << 6,
 	};
 
 	ENUM_CLASS_FLAGS(EObjectFlags)

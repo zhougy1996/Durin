@@ -97,6 +97,9 @@ namespace Durin
 		auto UsesDefaultObjectSerializer(const DObject& Object) const -> bool
 		{ return DefaultSerializerType && *DefaultSerializerType == typeid(Object); }
 
+		auto UsesDefaultReferenceCollector(const DObject& Object) const -> bool
+		{ return DefaultCollectorType && *DefaultCollectorType == typeid(Object); }
+
 		// the Outer is nullptr now , it will be set to a package later maybe
 		DClass(
 			EStaticConstructor,
@@ -157,6 +160,7 @@ namespace Durin
 		auto FailDefaultObjectConstruction(EClassDefaultObjectReason Reason) -> DObject*;
 		auto ReleaseDefaultObjectOwnership() -> DObject*;
 
+		const std::type_info* DefaultCollectorType = nullptr;
 		const std::type_info* DefaultSerializerType = nullptr;
 		template<class T> friend void InternalConstructor(const FObjectInitializer&);
 		EClassFlags ClassFlags = EClassFlags::None;
@@ -328,6 +332,9 @@ namespace Durin
 		if constexpr (requires { &T::Serialize; })
 			if constexpr (std::is_same_v<decltype(&T::Serialize), decltype(&DObject::Serialize)>)
 				if (X.Class) X.Class->DefaultSerializerType = &typeid(T);
+		if constexpr (requires { &T::AddReferencedObjects; })
+			if constexpr (std::is_same_v<decltype(&T::AddReferencedObjects), decltype(&DObject::AddReferencedObjects)>)
+				if (X.Class) X.Class->DefaultCollectorType = &typeid(T);
 		T::__DefaultConstructor(X);
 	}
 

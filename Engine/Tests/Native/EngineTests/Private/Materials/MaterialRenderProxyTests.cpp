@@ -1,5 +1,6 @@
 #include "AssetSceneVulkanTest.h"
 #include "DObject/DObjectArray.h"
+#include "DObject/ObjectLifecycle.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include <gtest/gtest.h>
 #include "AssetRegistry/Scan.h"
@@ -165,6 +166,8 @@ TEST_F(FMaterialSceneVulkanTests, TextureFenceCoversEitherOwnerOrder)
 	MarkObjectHierarchyAsGarbage(TextureOuter);
 	MarkObjectHierarchyAsGarbage(OwnerOuter);
 	CollectGarbage(EObjectFlags::Standalone, false);
+	Durin::FinalizeIncrementalReachabilityAnalysis();
+	Durin::UnhashUnreachableObjects(false);
 	EXPECT_TRUE(IsIncrementalPurgePending());
 	EXPECT_FALSE(TextureOuter->IsReadyForFinishDestroy());
 	EXPECT_FALSE(InnerTexture->IsReadyForFinishDestroy());

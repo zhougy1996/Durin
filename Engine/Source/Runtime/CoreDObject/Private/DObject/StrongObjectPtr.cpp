@@ -9,7 +9,9 @@ namespace Durin
 {
 	auto DObject::ReleaseRef() const -> void
 	{
-		GDObjectArray.GetSlotChecked(this).ReleaseRef();
+		// The allocation may die immediately after the last decrement.
+		const uint32 Index = InternalIndex;
+		if (GDObjectArray.GetSlotChecked(this).ReleaseRef()) GDObjectArray.MarkRootAsDirty(Index);
 	}
 
 	namespace Private

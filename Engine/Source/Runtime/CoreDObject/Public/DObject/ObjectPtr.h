@@ -4,6 +4,7 @@
 
 #include "DObject/ObjectPointerCast.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectKey.h"
 
 namespace Durin
@@ -14,10 +15,20 @@ namespace Durin
 	public:
 		FObjectPtr() = default;
 		FObjectPtr(std::nullptr_t) {}
-		explicit FObjectPtr(DObject* InObject) : Object(InObject) {}
+		explicit FObjectPtr(DObject* InObject) { SetObject(InObject); }
+		FObjectPtr(const FObjectPtr& Other) : FObjectPtr(Other.Object) {}
+		auto operator=(const FObjectPtr& Other) -> FObjectPtr&
+		{
+			SetObject(Other.Object);
+			return *this;
+		}
 
 		auto Get() const -> DObject* { return Object; }
-		auto SetObject(DObject* InObject) -> void { Object = InObject; }
+		auto SetObject(DObject* InObject) -> void
+		{
+			Object = InObject;
+			if (Object && IsIncrementalReachabilityAnalysisPending()) Object->MarkAsReachable();
+		}
 		auto IsValid() const -> bool { return Object && !Object->IsPendingKill(); }
 		auto Reset() -> void { Object = nullptr; }
 		explicit operator bool() const { return Object != nullptr; }

@@ -910,6 +910,8 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	EXPECT_EQ(Pending, Closing->GetTextureReferenceRHI());
 	Durin::MarkAsGarbage(Closing);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
+	Durin::FinalizeIncrementalReachabilityAnalysis();
+	Durin::UnhashUnreachableObjects(false);
 	EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), Closing);
 	EXPECT_FALSE(Closing->IsReadyForFinishDestroy());
 	Resume.count_down();

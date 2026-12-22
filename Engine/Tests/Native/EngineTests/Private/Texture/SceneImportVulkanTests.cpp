@@ -474,6 +474,8 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::RemoveFromRoot(LifecycleMesh);
 	Durin::MarkAsGarbage(LifecycleMesh);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
+	Durin::FinalizeIncrementalReachabilityAnalysis();
+	Durin::UnhashUnreachableObjects(false);
 	const Durin::FStaticMeshRenderResourceStatus ReleaseQueuedStatus =
 		LifecycleMesh->GetRenderResourceStatus();
 	EXPECT_EQ(
@@ -808,6 +810,8 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 		~FCleanup()
 		{
 			CollectGarbage(EObjectFlags::NoFlags, false);
+			Durin::FinalizeIncrementalReachabilityAnalysis();
+			Durin::UnhashUnreachableObjects(false);
 			FlushRenderingCommands();
 			IncrementalPurgeGarbage(false);
 			CollectGarbage(EObjectFlags::NoFlags);
@@ -837,6 +841,8 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	const FObjectKey Key(Mesh);
 	MarkAsGarbage(Mesh);
 	CollectGarbage(EObjectFlags::NoFlags, false);
+	Durin::FinalizeIncrementalReachabilityAnalysis();
+	Durin::UnhashUnreachableObjects(false);
 	EXPECT_TRUE(IsIncrementalPurgePending());
 	EXPECT_EQ(GDObjectArray.Resolve(Key), Mesh);
 	EXPECT_FALSE(Mesh->IsReadyForFinishDestroy());

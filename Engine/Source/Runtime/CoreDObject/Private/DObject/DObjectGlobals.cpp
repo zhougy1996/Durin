@@ -790,6 +790,7 @@ namespace Durin
 	{
 		FCoreDelegates::OnExit.Remove(std::exchange(GDObjectExitHandle, {}));
 		FModuleManager::Get().SetProcessLoadedObjectsCallback({});
+		FinalizeIncrementalReachabilityAnalysis();
 		if (IsDObjectInitialized())
 		{
 			ReleaseClassDefaultObjects();
@@ -859,6 +860,7 @@ namespace Durin
 	{
 		require(Params.Class);
 		assert(Params.Class->ClassConstructor);
+		if (Params.Outer && Params.Outer->HasAnyInternalFlags(EObjectInternalFlags::Unreachable)) return nullptr;
 		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultObject || Params.Outer == Params.Class);
 		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultSubobject
 			|| (Params.Outer && Params.Outer->IsClassDefaultObject()));

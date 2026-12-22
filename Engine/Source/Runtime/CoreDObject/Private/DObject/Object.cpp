@@ -224,6 +224,8 @@ namespace Durin
 
 	auto DObject::LowLevelRename(FName Name, DObject* Outer) -> bool
 	{
+		if (HasAnyInternalFlags(EObjectInternalFlags::Unreachable)
+			|| (Outer && Outer->HasAnyInternalFlags(EObjectInternalFlags::Unreachable))) return false;
 		if (!Outer) Outer = OuterPrivate;
 		if (!Outer)
 			if (auto* Root = Cast<DPackage>(this)) return Root->RenameRoot(Name);

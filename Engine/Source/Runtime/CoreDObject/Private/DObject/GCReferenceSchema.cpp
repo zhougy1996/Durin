@@ -237,6 +237,28 @@ namespace Durin::Private
 		}
 	}
 
+	// A worker must never assemble a schema, call native struct code or trace
+	// a mapped value that would be discarded along with an eliminated key.
+	auto FGCReferenceSchemaRegistry::CanVisitInParallel(const DStructBase* Type) -> bool
+	{
+		if (!Type || !Type->ReferenceSchema) return false;
+		for (const auto& Root : Type->ReferenceSchema->Operations)
+		{
+			const auto* Op = Root.get();
+			while (Op->Kind == EGCReferenceOperation::Array || Op->Kind == EGCReferenceOperation::Map)
+			{
+				if (Op->Key) return false;
+				Op = Op->Inner ? Op->Inner.get() : Op->Value.get();
+			}
+			if (Op->Kind == EGCReferenceOperation::Struct)
+			{
+				const auto* Struct = static_cast<FStructProperty*>(Op->Property)->GetStruct();
+				if (Struct->HasReferenceCollector() || !CanVisitInParallel(Struct)) return false;
+			}
+		}
+		return true;
+	}
+
 	auto FGCReferenceSchemaRegistry::CompileParameters(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
 	{
 		auto Schema = std::make_shared<FGCReferenceSchema>();

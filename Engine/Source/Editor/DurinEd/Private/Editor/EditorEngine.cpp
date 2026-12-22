@@ -139,6 +139,7 @@ namespace Durin
 
 	auto DEditorEngine::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
+		Collector.RequestFinalReferenceScan();
 		Super::AddReferencedObjects(Collector);
 		EditorSubsystems.AddReferencedObjects(Collector);
 		for (auto& Retired : RetiredPlayWorlds) Collector.AddReferencedObject(Retired.World);
