@@ -304,6 +304,12 @@ TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)
 	EXPECT_FALSE(HasAsset(EObjectQueryScope::LiveOnly, AddedAsset));
 	EXPECT_TRUE(HasAsset(EObjectQueryScope::IncludeUnpublished, AddedAsset));
 	const FObjectReplacementPackagePair Pairs[]{Pair, {nullptr, Added}};
+	const FName PublicName = Current->GetFName();
+	const FName PreparedName = Prepared->GetFName();
+	const FName AddedName = Added->GetFName();
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PublicName), Current);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PreparedName), nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PreparedName, EObjectQueryScope::IncludeUnpublished), Prepared);
 	const auto PreparedResult = Operation->Prepare(Pairs);
 	ASSERT_TRUE(PreparedResult) << ToString(PreparedResult.error());
 	EXPECT_EQ(FindPackage(AddedPath.GetView()), nullptr);
@@ -312,6 +318,10 @@ TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)
 	EXPECT_EQ(FindPackage(AddedPath.GetView()), nullptr);
 	EXPECT_EQ(Owner->Reference.Get(), Old);
 	ASSERT_TRUE(Operation->TryCommit());
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PublicName), Prepared);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PreparedName), nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, AddedName, EObjectQueryScope::IncludeUnpublished), nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FName(AddedPath.GetView())), Added);
 	EXPECT_EQ(FindPackage(Path.GetView()), Prepared);
 	EXPECT_EQ(FindPackage(AddedPath.GetView()), Added);
 	EXPECT_EQ(Owner->Reference.Get(), New);

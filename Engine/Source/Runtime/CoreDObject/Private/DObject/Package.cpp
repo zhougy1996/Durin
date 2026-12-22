@@ -103,7 +103,7 @@ namespace Durin
 		require(InPath.IsValid());
 		const FName PublicName(InPath.GetView());
 		require(IsRootNameAvailable(PublicName, this));
-		NamePrivate = PublicName;
+		GDObjectArray.UpdateObjectIdentity(this, nullptr, PublicName);
 		PackagePath = InPath;
 		RegisteredPath = InPath.ToString();
 		require(Flags == EPackageFlags::None || Flags == EPackageFlags::CookGenerated);
@@ -115,7 +115,7 @@ namespace Durin
 	auto DPackage::RetireGarbageRegistration() -> void
 	{
 		require(IsAssetPackage() && IsGarbage());
-		NamePrivate = MakeUniqueObjectName(nullptr, StaticClass(), "/Temp/RetiredPackage");
+		GDObjectArray.UpdateObjectIdentity(this, nullptr, MakeUniqueObjectName(nullptr, StaticClass(), "/Temp/RetiredPackage"));
 		auto It = GetPackageRegistry().find(RegisteredPath);
 		if (It != GetPackageRegistry().end() && It->second == this) GetPackageRegistry().erase(It);
 		bGraphPrivate = true;
@@ -134,7 +134,7 @@ namespace Durin
 		auto Old = Registry.find(RegisteredPath);
 		if (Old == Registry.end() || Old->second != this) return false;
 		if (Registry.emplace(NewPath, this).second) Registry.erase(RegisteredPath);
-		NamePrivate = NewName;
+		GDObjectArray.UpdateObjectIdentity(this, nullptr, NewName);
 		PackagePath = InPath;
 		RegisteredPath = std::move(NewPath);
 		Durin::Private::InvalidateSoftObjectCaches();
@@ -154,7 +154,7 @@ namespace Durin
 			return FPackagePath::TryCreate(Name.ToString(), Path) && RelocateAssetPackage(Path, ERenameFlags::DoNotDirty);
 		}
 		if (!RegisteredPath.empty()) return false;
-		NamePrivate = Name;
+		GDObjectArray.UpdateObjectIdentity(this, nullptr, Name);
 		Private::InvalidateSoftObjectCaches();
 		return true;
 	}
@@ -197,10 +197,10 @@ namespace Durin
 		It->second = this;
 		if (Previous)
 		{
-			Previous->NamePrivate = GetFName();
+			GDObjectArray.UpdateObjectIdentity(Previous, nullptr, GetFName());
 			Previous->bGraphPrivate = true;
 		}
-		NamePrivate = PreparedPublicName;
+		GDObjectArray.UpdateObjectIdentity(this, nullptr, PreparedPublicName);
 		bGraphPrivate = false;
 		bPrepared = false;
 	}

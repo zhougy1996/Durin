@@ -15,6 +15,7 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 - index-and-generation identities for weak pointers and keys. Slot addresses may move on growth
 - a dense array of live objects used for traversal
 - a non-owning `Outer -> Direct Children` query index
+- a non-owning hash index of objects by exact `(Outer, FName)`
 - a non-owning index of instances by exact reflected class
 - the current count of objects marked as garbage
 
@@ -24,8 +25,12 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 
 Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer while registered, including transient objects and objects marked as garbage. A rename, reparent or physical removal releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A compatible occupant, including a retained garbage object, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
 
-`FindObjectWithOuter(Outer, Name, Scope)` searches the direct children for
-the first matching `FName` without allocating a snapshot. It applies the same
+`FindObjectWithOuter(Outer, Name, Scope)` probes the name index and returns
+the first matching object visible in that scope. Lookups compare the full
+`FName`, including its numeric suffix, without converting to strings. Rename,
+reparent and package publication rekey the existing index entry. Detaching
+an object for overwrite or destruction removes only that object's entry.
+Scoped lookup applies the same
 visibility and garbage filters as `GetObjectsWithOuter(Outer, Scope)`.
 Even `IncludeUnpublished` excludes garbage here. Construction and rename use
 the overload without a scope to check name occupancy, which can include

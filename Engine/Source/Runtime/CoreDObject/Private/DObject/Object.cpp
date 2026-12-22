@@ -232,8 +232,7 @@ namespace Durin
 		auto* PreviousPackage = GetPackage();
 		if (auto* Previous = Cast<DPackage>(OuterPrivate); Previous && Previous->IsAssetPackage())
 			Previous->UnregisterTopLevelAsset(this);
-		NamePrivate = Name;
-		if (OuterPrivate != Outer) GDObjectArray.ReparentObject(this, Outer);
+		GDObjectArray.UpdateObjectIdentity(this, Outer, Name);
 		// Publish the completed rename after registration, including dependent redirectors.
 		UpdateTopLevelAssetRegistration(false);
 		Private::InvalidateSoftObjectCaches();

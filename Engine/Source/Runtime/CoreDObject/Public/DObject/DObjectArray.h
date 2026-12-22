@@ -102,11 +102,29 @@ namespace Durin
 		uint64 GarbageObjectCount = 0;
 		uint64 Revision = 1;
 
-		auto ReparentObject(DObject* Object, DObject* NewOuter) -> void;
+		// Equal identities can coexist during package publication and retirement.
+		struct FOuterName
+		{
+			const DObject* Outer;
+			FName Name;
+			auto operator==(const FOuterName&) const -> bool = default;
+		};
+		struct FOuterNameHash
+		{
+			auto operator()(const FOuterName& Key) const noexcept -> size_t
+			{
+				return GetTypeHash(Key.Name) + (reinterpret_cast<uintptr_t>(Key.Outer) >> 6);
+			}
+		};
+		using FNameIndex = std::unordered_multimap<FOuterName, DObject*, FOuterNameHash>;
+		FNameIndex HashOuter;
+		auto ExtractNameEntry(DObject* Object) -> FNameIndex::node_type;
+		auto UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void;
 		auto AddToOuterIndex(DObject* Object, const DObject* Outer) -> void;
 		auto RemoveFromOuterIndex(DObject* Object, const DObject* Outer) -> void;
 
 		friend class DObject;
+		friend class DPackage;
 		friend COREDOBJECT_API auto MarkObjectHierarchyAsGarbage(DObject* RootObject) -> void;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 	};

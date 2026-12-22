@@ -93,6 +93,37 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Object);
 }
 
+TEST(FCoreDObjectReflectionRegressionTests, NameIndexTracksExactIdentityAcrossRenameMoveAndCollection)
+{
+	TStrongObjectPtr<DObject> Left(NewObject<DObject>());
+	TStrongObjectPtr<DObject> Right(NewObject<DObject>());
+	const FName Numbered("Marker_7");
+	const FName Literal("Marker_7", -1);
+	ASSERT_NE(Numbered, Literal);
+	auto* Moving = NewObject<DObject>(Left.Get(), Numbered);
+	auto* Sibling = NewObject<DObject>(Left.Get(), Literal);
+	auto* Other = NewObject<DObject>(Right.Get(), Numbered);
+	ASSERT_NE(Moving, Sibling);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Left.Get(), Numbered), Moving);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Left.Get(), Literal), Sibling);
+	EXPECT_TRUE(GDObjectArray.IsObjectNameAvailable(Left.Get(), Numbered, Moving));
+	EXPECT_FALSE(Moving->Rename(Numbered, Right.Get()));
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Right.Get(), Numbered), Other);
+
+	ASSERT_TRUE(Moving->Rename("Renamed"));
+	EXPECT_TRUE(GDObjectArray.IsObjectNameAvailable(Left.Get(), Numbered));
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Left.Get(), "Renamed", EObjectQueryScope::LiveOnly), Moving);
+	ASSERT_TRUE(Moving->Rename("Moved", Right.Get()));
+	EXPECT_TRUE(GDObjectArray.IsObjectNameAvailable(Left.Get(), "Renamed"));
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Left.Get(), Literal), Sibling);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Right.Get(), "Moved"), Moving);
+	MarkAsGarbage(Moving);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Right.Get(), "Moved", EObjectQueryScope::LiveOnly), nullptr);
+	EXPECT_FALSE(GDObjectArray.IsObjectNameAvailable(Right.Get(), "Moved"));
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_TRUE(GDObjectArray.IsObjectNameAvailable(Right.Get(), "Moved"));
+}
+
 TEST(FCoreDObjectReflectionRegressionTests, RootPackageValidationPreservesTheSuppliedName)
 {
 	// Keep the suffix in the plain name even though reparsing its path would split it.

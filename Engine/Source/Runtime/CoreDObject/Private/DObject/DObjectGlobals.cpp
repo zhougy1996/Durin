@@ -924,7 +924,7 @@ namespace Durin
 			if (It != GDObjectArray.OuterToObjects.end())
 			{
 				const auto Children = It->second;
-				for (DObject* Child : Children) GDObjectArray.ReparentObject(Child, nullptr);
+				for (DObject* Child : Children) GDObjectArray.UpdateObjectIdentity(Child, nullptr, Child->GetFName());
 				for (DObject* Child : Children) MarkFailedConstructionHierarchy(Child);
 			}
 			const size_t Alignment = ReusedSlot ? GDObjectArray.ReleaseSlot(*ReusedSlot) : AllocationAlignment;

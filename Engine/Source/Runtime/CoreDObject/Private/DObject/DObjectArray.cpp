@@ -68,6 +68,7 @@ namespace Durin
 		Objects.push_back(ObjToAdd);
 		ObjectToSlot.emplace(ObjToAdd, SlotIndex);
 		AddToOuterIndex(ObjToAdd, ObjToAdd->GetOuter());
+		HashOuter.emplace(FOuterName{ObjToAdd->GetOuter(), ObjToAdd->GetFName()}, ObjToAdd);
 		auto& Instances = ClassToObjects[ObjToAdd->GetClass()];
 		Slot.ClassIndex = static_cast<uint32>(Instances.size());
 		Instances.push_back(ObjToAdd);
@@ -81,6 +82,7 @@ namespace Durin
 
 		const uint32 SlotIndex = It->second;
 		FObjectSlot& Slot = Slots[SlotIndex];
+		ExtractNameEntry(ObjToRemove);
 		RemoveFromOuterIndex(ObjToRemove, ObjToRemove->GetOuter());
 		auto ClassIt = ClassToObjects.find(ObjToRemove->GetClass());
 		check(ClassIt != ClassToObjects.end());
@@ -222,21 +224,20 @@ namespace Durin
 
 	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, EObjectQueryScope Scope) const -> DObject*
 	{
-		const auto It = OuterToObjects.find(Outer);
-		if (It == OuterToObjects.end()) return nullptr;
-		for (auto* Object : It->second)
-			if (Object->GetFName() == Name && !Object->IsGarbage() && MatchesScope(Object, Scope))
-				return Object;
+		for (auto [It, End] = HashOuter.equal_range({Outer, Name}); It != End; ++It)
+		{
+			auto* Object = It->second;
+			if (!Object->IsGarbage() && MatchesScope(Object, Scope)) return Object;
+		}
 		return nullptr;
 	}
 
 	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore) const -> DObject*
 	{
-		const auto It = OuterToObjects.find(Outer);
-		if (It == OuterToObjects.end()) return nullptr;
-		for (auto* Object : It->second)
+		for (auto [It, End] = HashOuter.equal_range({Outer, Name}); It != End; ++It)
 		{
-			if (Object == Ignore || Object->GetFName() != Name || Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
+			auto* Object = It->second;
+			if (Object == Ignore || Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
 			if (Object->IsGarbage() && (!Outer || Name.IsNone() || Object->IsTemplateObject()))
 			{
 				const auto* Package = Outer ? Outer->GetPackage() : nullptr;
@@ -256,16 +257,28 @@ namespace Durin
 		});
 	}
 
-	auto FDObjectArray::ReparentObject(DObject* Object, DObject* NewOuter) -> void
+	auto FDObjectArray::ExtractNameEntry(DObject* Object) -> FNameIndex::node_type
 	{
-		check(Object);
-		check(Contains(Object));
-		if (Object->OuterPrivate == NewOuter) return;
+		auto [It, End] = HashOuter.equal_range({Object->GetOuter(), Object->GetFName()});
+		while (It != End && It->second != Object) ++It;
+		require(It != End);
+		return HashOuter.extract(It);
+	}
 
-		RemoveFromOuterIndex(Object, Object->OuterPrivate);
-		Object->OuterPrivate = NewOuter;
-		AddToOuterIndex(Object, NewOuter);
-		++Revision;
+	auto FDObjectArray::UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void
+	{
+		// Reuse the node so committing prepared package names needs no allocation.
+		auto Entry = ExtractNameEntry(Object);
+		if (Object->OuterPrivate != NewOuter)
+		{
+			RemoveFromOuterIndex(Object, Object->OuterPrivate);
+			Object->OuterPrivate = NewOuter;
+			AddToOuterIndex(Object, NewOuter);
+			++Revision;
+		}
+		Object->NamePrivate = NewName;
+		Entry.key() = {NewOuter, NewName};
+		HashOuter.insert(std::move(Entry));
 	}
 
 	auto FDObjectArray::AddToOuterIndex(DObject* Object, const DObject* Outer) -> void
