@@ -37,7 +37,7 @@ namespace Durin::Testing
 		auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
 		auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override {}
 		auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override { return {}; }
-		auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return nullptr; }
+		auto RHIGetDefaultContext() -> IRHICommandContext* override { return nullptr; }
 		auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
 		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> FVertexDeclarationRHIRef override { return {}; }
 		auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }

@@ -501,10 +501,11 @@ barrier list can differ from the prerequisite owner. Compare overlapping
 replay intervals and whole-call time separately.
 
 Workers record [resource use checks](RHIResourceTransitions.md#vulkan-state-authority)
-without consulting shared access trackers. Finalization moves CPU operations
-to the existing platform batch or render-pass child before context release.
-The owner consumes a primary's operations at ordered enqueue or direct
-submission, before forwarding payloads and before a later serial segment.
+without consulting shared access trackers. Finalization seals operations
+before releasing the encoder. A validation batch owns those operations
+and an optional native batch. The ordered submit task collects a contiguous
+ready prefix and submits it once, even when a gap delays the next chain.
+Validation replays the prefix before handing native batches to the backend.
 Results with checks alone survive finalization without allocating a GPU
 signal. Physical ownership checks remain active when RHI validation is
 off. The parent preflights all sibling ranges before consuming children
@@ -555,32 +556,36 @@ Queue operations, uploads and diagnostics can still request
 an encoder directly for their physical queue. Replay routes ownership releases
 to the source queue and acquires to the destination.
 
-The public FDynamicRHI context factories return execution contexts. When
-RHI validation is enabled, FValidationContext forwards to the native encoder.
-A serial encoder owns a stable wrapper shared by default, explicit override
-and physical queue lookup. Each independent primary or child wrapper instead
-owns its encoder until RHIFinalizeContexts hands it to the backend or
-cancellation destroys it. Backends implement the protected Impl hooks.
-The executing pipeline is synchronized on both layers. Native access checks
-use the linked wrapper to determine whether to validate. Serial checks run
-immediately. Independent Vulkan encoders request deferred validation at
-construction. Linking allocates their tracker, which stays on the native
-encoder through unlink so finalization can drain the ordered tail after
-the last barrier. Default and queue acquisition link the wrapper on first use. Independent
-acquisition links the wrapper before returning it and unlinks it before
-native finalization. Use GetLowestLevelContext only at native integration
-boundaries. Backend-generated public commands such as staging copies call
-GetHighestLevelContext on the acquired encoder. This lookup returns its
-existing wrapper or the encoder itself and never allocates.
-With validation disabled the factories return the native contexts directly.
+With validation enabled the device factory installs `FValidationRHI`
+before initialization. The native device owns capabilities and the pipeline
+cache. Native extensions use `CastDynamicRHI` or `GetDynamicRHI` to access
+the platform device. Portable work uses the published device. Disabling
+validation returns the original device and native execution contexts.
+
+Each `FValidationContext` borrows one encoder. The device caches a wrapper
+per serial encoder on first lookup, including physical queue aliases.
+Shutdown removes these links before native teardown. An executor with an
+external override reuses an existing wrapper or scopes one to that executor.
+The external owner must outlive the executor. Both layers follow the
+executing pipeline. Native helpers use `GetHighestLevelContext` for public
+commands such as staging copies. That lookup never allocates.
+
+For independent primaries and pass children the translation chain owns an
+`FRecordingContext` per active pipeline from first use. Its `Get()` selects
+the execution interface. Serial contexts share a recorder in execution
+order. Independent contexts record privately. A parent appends child
+operations in execution order after the backend accepts the children.
+Finalization seals the list and unlinks
+the decorator before native context consumption. A nonempty validation
+list requires a result even without native commands. Cancellation destroys
+the decorator before the encoder and drops unpublished operations.
 
 FValidationContext keeps separate immutable graphics and compute layouts.
 Each pipeline bind replaces the corresponding layout. The wrapper validates
 stage, set, binding type, array index and uniform size before forwarding
 updates. It never retains native pipelines or descriptor resources.
 Completeness and access checks use the effective native snapshot at draw
-or dispatch. The native tracker stays alive through backend finalization
-after the outer context unlinks. Optional failures use the RHI validation
+or dispatch. Optional failures use the RHI validation
 reporter and terminate through the core assertion path.
 
 Vulkan's default context targets the device immediate encoder.
@@ -592,17 +597,26 @@ list boundaries. Serial list completion does not finalize either context.
 A chain with acquired contexts calls `RHIFinalizeContexts` once. It returns
 one batch per nonempty pipeline, or a render-pass child for a parallel pass.
 The replay owner resolves `IRHICommandSubmission` from the bound submission
-context once at the first nonempty primary result of a run. It calls
-`RHIFinalizeLocalCommands` to seal only that encoder's preceding work,
-including waits. This leaves the logical submission open. `Enqueue` transfers
-the local batch followed by each job's Graphics and AsyncCompute batches.
-The same submission owner survives gaps in the ready prefix. Empty runs
-leave the encoder untouched. Children join the parent pass separately.
+context once at the first nonempty primary result of a run. The owner
+seals preceding serial work once with `RHIFinalizeLocalCommands`. Vulkan
+includes earlier pending queue work so waits keep their producers.
+The logical GPU submission can remain open. Each ready prefix starts
+with any sealed serial work, then Graphics and AsyncCompute results in
+chain order. Children join the parent pass separately. Empty runs leave
+the encoder untouched.
+
+`IRHICommandSubmission::Submit` consumes a span of complete batches.
+`FValidationSubmission` replays operations and removes validation-only
+entries before forwarding the remaining batches in order. A gap suspends
+collection after submitting the ready prefix. Resumption starts at the
+first missing chain. As in UE's eager parallel translation path, closed
+chains can reach the GPU before an explicit `SubmitToGPU`. This flag
+closes the submission and drains the tail. It does not wait for GPU completion.
 
 `RHIFinalizePendingCommands` seals a complete pending prefix. Viewport and
-frame boundaries can prepare specialized prefixes. `Submit` takes exclusive
-ownership of the detached batch and cannot drain later work. Empty batches
-skip submission. Context overrides provide their own backend owner.
+frame boundaries can prepare specialized prefixes. Direct submission
+uses the same consumer with a single detached batch and leaves later
+recordings untouched. Context overrides provide their own backend owner.
 The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload

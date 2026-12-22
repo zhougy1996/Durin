@@ -446,8 +446,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto* Vulkan = static_cast<Durin::VulkanRHI::IVulkanDynamicRHI*>(
-		Durin::GDynamicRHI);
+	auto* Vulkan = Durin::GetDynamicRHI<Durin::VulkanRHI::IVulkanDynamicRHI>();
 	vk::PhysicalDeviceProperties DeviceProperties{};
 	Durin::EnqueueRenderCommand("GBufferDeviceProperties", [Vulkan, &DeviceProperties](Durin::FRHICommandListImmediate&) {
 		Vulkan->RHIExecuteCommandBufferForBackendIntegration(

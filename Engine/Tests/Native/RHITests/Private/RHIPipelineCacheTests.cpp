@@ -383,33 +383,35 @@ namespace Durin::RHICommandListTest
 		{
 			FThreadEvent Closing, Release;
 			auto RHISupportsParallelTranslate() const -> bool override { return true; }
-			auto RHIGetCommandContextImpl(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext> override
+			auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext override
 			{
 				EXPECT_TRUE(IsInWorkerThread());
 				EXPECT_TRUE(IsExecutingRHICommands());
 				EXPECT_EQ(Pipeline, ERHIPipeline::Graphics);
-				return std::make_unique<FRecordingCommandContext>();
+				return FRecordingContext(std::make_unique<FRecordingCommandContext>());
 			}
-			auto RHIFinalizeContextsImpl(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
 			{
 				EXPECT_TRUE(IsInWorkerThread());
-				auto& Primary = static_cast<FRecordingCommandContext&>(*Args.Graphics);
+				auto& Primary = static_cast<FRecordingCommandContext&>(*Args.Graphics.Native);
 				EXPECT_FALSE(Primary.bStorageAttached);
 				EXPECT_EQ(Primary.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "EndRenderPass"}));
-				Args.Graphics.reset();
+				Args.Graphics.Native.reset();
 				Closing.Trigger();
 				EXPECT_TRUE(Release.WaitFor(5));
 				return {.Graphics = std::make_unique<FResult>()};
 			}
-			auto Enqueue(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+			void Submit(FBatches Batches) override
 			{
 				EXPECT_TRUE(IsInRHIThread());
-				Operations.emplace_back("Primary");
+				for (auto& Batch : Batches)
+					Operations.emplace_back(dynamic_cast<FResult*>(Batch.get()) ? "Primary" : "SubmitToGPU");
 			}
 		};
 		struct FResourceGuard { ~FResourceGuard() { RHIFlushDeferredResources(); } } ResourceGuard;
-		FOwner Owner;
-		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, &Owner);
+		auto Device = RHIValidation::CreateDevice(std::make_unique<FOwner>());
+		auto& Owner = *CastDynamicRHI<FOwner>(Device.get());
+		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, Device.get());
 		FTestGraphicsPipeline DrawPipeline;
 		auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(DrawPipeline.Initializer);
 		ASSERT_TRUE(Pipeline);
@@ -511,7 +513,7 @@ namespace Durin::RHICommandListTest
 		{
 			FRecordingCommandContext Context;
 			std::function<void()> ObserveShutdown;
-			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return &Context; }
+			auto RHIGetDefaultContext() -> IRHICommandContext* override { return &Context; }
 			auto Shutdown() -> void override
 			{
 				ObserveShutdown();

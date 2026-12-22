@@ -95,8 +95,8 @@ namespace Durin::VulkanRHI
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 1, 1, 0, 1};
 		const std::array InitializeBuffer{FRHITransitionInfo{Shared.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		const std::array InitializeTexture{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::None, ERHIAccess::TransferWrite}};
-		static_cast<IRHICommandContext&>(Graphics).RHITransition(InitializeBuffer);
-		static_cast<IRHICommandContext&>(Graphics).RHITransition(InitializeTexture);
+		Graphics.GetHighestLevelContext().RHITransition(InitializeBuffer);
+		Graphics.GetHighestLevelContext().RHITransition(InitializeTexture);
 		Graphics.GetCommandBuffer()->GetHandle().fillBuffer(Shared->GetHandle(), 0, 64, 0x12345678, GetVulkanTestDispatcher());
 		Graphics.GetCommandBuffer()->GetHandle().clearColorImage(Texture->Image, vk::ImageLayout::eTransferDstOptimal,
 			vk::ClearColorValue(std::array<float, 4>{1, 0, 0, 1}), vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 1, 1, 0, 1), GetVulkanTestDispatcher());
@@ -113,14 +113,15 @@ namespace Durin::VulkanRHI
 		Graphics.ReleaseQueueOwnership(Transfer);
 		LaterGraphics.reset();
 		Device.GetSubmissionCoordinator().EnqueueContext(Graphics);
+		Graphics.GetHighestLevelContext().RHIGetQueueContext(DestinationQueue.GetId());
 		Compute.AcquireQueueOwnership(Transfer);
 		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
-		static_cast<IRHICommandContext&>(Compute).RHITransition(InitializeReadback);
+		Compute.GetHighestLevelContext().RHITransition(InitializeReadback);
 		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(16, 0, 16), GetVulkanTestDispatcher());
 		const vk::BufferImageCopy ImageCopy(16, 0, 0, {vk::ImageAspectFlagBits::eColor, 1, 0, 1}, {0, 0, 0}, {2, 2, 1});
 		Compute.GetCommandBuffer()->GetHandle().copyImageToBuffer(Texture->Image, vk::ImageLayout::eTransferSrcOptimal, Readback->GetHandle(), ImageCopy, GetVulkanTestDispatcher());
 		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
-		static_cast<IRHICommandContext&>(Compute).RHITransition(HostRead);
+		Compute.GetHighestLevelContext().RHITransition(HostRead);
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
 		Device.GetSubmissionCoordinator().SubmitPendingContexts(&Compute);
 		const auto Completion = DestinationQueue.GetCompletionTracker().GetLastAssignedSyncPoint();

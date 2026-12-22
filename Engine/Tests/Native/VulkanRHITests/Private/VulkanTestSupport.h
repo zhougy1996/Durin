@@ -7,6 +7,8 @@
 
 namespace Durin::VulkanRHI
 {
+	class FVulkanDynamicRHI;
+
 	auto PollVulkanGPUTimingForTest(FVulkanDynamicRHI& RHI) -> void;
 	struct FVulkanCompletionTestStats
 	{

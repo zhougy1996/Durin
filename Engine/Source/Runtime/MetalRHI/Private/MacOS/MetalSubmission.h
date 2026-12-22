@@ -15,7 +15,7 @@ namespace Durin
 	class FDynamicRHI;
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
-		auto Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
+		void Submit(FBatches Batches) override;
 		NS::SharedPtr<MTL::CommandQueue> Queue;
 		~FMetalSubmissionState()
 		{

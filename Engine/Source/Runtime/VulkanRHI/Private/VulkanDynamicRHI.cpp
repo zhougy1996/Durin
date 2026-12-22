@@ -406,6 +406,7 @@ namespace Durin::VulkanRHI
 		GCommandListExecutor.ExecuteSynchronousOperation(true,
 			[this, Operation = std::move(Operation)]() mutable {
 				CheckRHIExecutionThread();
+				Device->GetImmediateContext()->FlushValidation();
 				Operation(Device->GetImmediateContext()
 					->GetCommandBuffer()->GetHandle());
 			});

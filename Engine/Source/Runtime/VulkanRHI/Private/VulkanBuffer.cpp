@@ -182,7 +182,7 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		ActiveWriteRange.reset();
 		SetTrackedAccess({});
-		RHIValidation::SetAccess({this, 0, GetSize()}, ERHIAccess::None);
+		Context.RecordValidationAccess({this, 0, GetSize()}, ERHIAccess::None);
 		FVulkanCommandListContext::FromContext(Context).RefreshBufferBindings(this);
 		if (bSupportsMappedWrites) Device.GetDynamicBufferPool().ProcessGrowthRequest();
 	}
@@ -195,11 +195,11 @@ namespace Durin::VulkanRHI
 		SetTrackedAccess({});
 		auto* Backing = GetBackingBuffer();
 		Backing->FlushMappedMemory(Offset, Size);
-		RHIValidation::SetAccess({Backing, Offset, Size}, ERHIAccess::HostWrite);
+		Context.RecordValidationAccess({Backing, Offset, Size}, ERHIAccess::HostWrite);
 		Context.RefreshBufferBindings(this);
 		const std::array Transition{FRHITransitionInfo{
 			this, Offset, Size, ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
-		Context.RHITransition(Transition);
+		Context.GetHighestLevelContext().RHITransition(Transition);
 	}
 
 	FVulkanBuffer::~FVulkanBuffer()
@@ -230,10 +230,10 @@ namespace Durin::VulkanRHI
 		{
 			std::memcpy(static_cast<std::byte*>(MappedData) + Offset, Data.data(), Data.size());
 			FlushMappedMemory(Offset, static_cast<uint32>(Data.size()));
-			RHIValidation::SetAccess({this, Offset, Data.size()}, ERHIAccess::HostWrite);
+			Context.RecordValidationAccess({this, Offset, Data.size()}, ERHIAccess::HostWrite);
 			const std::array Transition{FRHITransitionInfo{
 				this, Offset, Data.size(), ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
-			Context.RHITransition(Transition);
+			Context.GetHighestLevelContext().RHITransition(Transition);
 			return;
 		}
 
@@ -244,14 +244,14 @@ namespace Durin::VulkanRHI
 		GVulkanMemoryBaselineTracker.RecordUpload(Data.size());
 		std::memcpy(Staging.GetMappedPointer(), Data.data(), Data.size());
 		Staging.Flush();
-		RHIValidation::SetAccess({StagingBuffer, Staging.GetOffset(), Data.size()}, ERHIAccess::HostWrite);
+		Context.RecordValidationAccess({StagingBuffer, Staging.GetOffset(), Data.size()}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, Staging.GetOffset(), Data.size(),
 			ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.RHITransition(StagingTransition);
+		Context.GetHighestLevelContext().RHITransition(StagingTransition);
 		const std::array PreCopyTransition{FRHITransitionInfo{
 			this, Offset, Data.size(), ERHIAccess::Discard, ERHIAccess::TransferWrite}};
-		Context.RHITransition(PreCopyTransition);
+		Context.GetHighestLevelContext().RHITransition(PreCopyTransition);
 		const std::array CopyRegions{FRHIBufferCopyRegion{
 			Staging.GetOffset(), Offset, Data.size()}};
 		Context.GetHighestLevelContext().RHICopyBuffer(StagingBuffer, this, CopyRegions);

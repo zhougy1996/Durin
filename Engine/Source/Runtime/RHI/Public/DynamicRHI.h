@@ -207,6 +207,9 @@ namespace Durin
 
 		RHI_API virtual ~FDynamicRHI();
 
+		// Native integrations only. Portable work stays on the decorated device.
+		virtual auto GetNativeRHI() -> FDynamicRHI& { return *this; }
+
 		// Initializes the backend without a concrete window on the RHI execution thread.
 		// On failure the backend releases partial state before propagating the exception.
 		// The RHI owner destroys failed backends without calling runtime Shutdown.
@@ -227,7 +230,7 @@ namespace Durin
 		// Intended for readback, bounded pool pressure, pacing and shutdown only.
 		RHI_API virtual auto RHIWaitForCompletion(const FRHIGPUSyncPointRef& SyncPoint,
 			uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult;
-		RHI_API auto RHIGetCapabilities() const -> const FRHICapabilities*;
+		RHI_API virtual auto RHIGetCapabilities() const -> const FRHICapabilities*;
 		// Native backends publish initialized constants before returning to the recording thread.
 		RHI_API virtual auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout,
 			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
@@ -264,17 +267,46 @@ namespace Durin
 		virtual auto RHICreateGraphicsPipelineState(FName DebugName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> = 0;
 		// Pipeline compilation may return null; OOM, device faults and unexpected exceptions are terminal.
 		RHI_API virtual auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
-		RHI_API auto RHIGetDefaultContext() -> IRHICommandContext*;
-		// Independent translation owns its encoders. Serial replay uses the device contexts.
-		RHI_API auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>;
+		virtual auto RHIGetDefaultContext() -> IRHICommandContext* = 0;
+
+		// The translation chain owns both objects. Destroy the decorator first on cancellation.
+		struct FRecordingContext
+		{
+			FRecordingContext() = default;
+			explicit FRecordingContext(std::unique_ptr<IRHICommandContext> Context) : Native(std::move(Context)) {}
+			FRecordingContext(FRecordingContext&&) noexcept = default;
+			auto operator=(FRecordingContext&& Other) noexcept -> FRecordingContext&
+			{
+				// Unlink before replacing the native owner, including cancellation.
+#if ENABLE_RHI_VALIDATION
+				Validation = std::move(Other.Validation);
+#endif
+				Native = std::move(Other.Native);
+				return *this;
+			}
+
+			std::unique_ptr<IRHICommandContext> Native;
+#if ENABLE_RHI_VALIDATION
+			std::unique_ptr<IRHICommandContext> Validation;
+#endif
+			auto Get() const -> IRHICommandContext*
+			{
+#if ENABLE_RHI_VALIDATION
+				if (Validation) return Validation.get();
+#endif
+				return Native.get();
+			}
+		};
+
+		virtual auto RHIGetCommandContext(ERHIPipeline) noexcept -> FRecordingContext { return {}; }
 
 		struct FRHIFinalizeContextsArgs
 		{
-			std::unique_ptr<IRHICommandContext> Graphics;
-			std::unique_ptr<IRHICommandContext> AsyncCompute;
+			FRecordingContext Graphics;
+			FRecordingContext AsyncCompute;
 			bool bRenderPassChild = false;
 
-			auto Get(ERHIPipeline Pipeline) -> std::unique_ptr<IRHICommandContext>&
+			auto Get(ERHIPipeline Pipeline) -> FRecordingContext&
 			{
 				require(IsSingleRHIPipeline(Pipeline));
 				return Pipeline == ERHIPipeline::AsyncCompute ? AsyncCompute : Graphics;
@@ -287,7 +319,11 @@ namespace Durin
 			std::unique_ptr<IRHIPlatformRenderPassChild> RenderPassChild;
 		};
 		// Consume every active context once on the translating thread. Results outlive the encoders.
-		RHI_API auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult;
+		virtual auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult
+		{
+			require(false);
+			return {};
+		}
 
 		virtual auto RHISupportsParallelTranslate() const -> bool { return false; }
 		virtual auto RHISupportsParallelRenderPasses() const -> bool { return false; }
@@ -295,8 +331,8 @@ namespace Durin
 		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
 		// The job acquires its child context on first replay and finalizes it once.
 		// The parent keeps the parallel pass alive until all children have joined.
-		RHI_API auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
-			-> std::unique_ptr<IRHICommandContext>;
+		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
+			-> FRecordingContext { return {}; }
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;
@@ -346,23 +382,9 @@ namespace Durin
 
 		RHI_API auto RHIBlockUntilGPUIdle() -> void;
 
-		RHI_API auto RHIGetPipelineStateCache() -> FRHIPipelineStateCache*;
-		RHI_API auto RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics;
+		RHI_API virtual auto RHIGetPipelineStateCache() -> FRHIPipelineStateCache*;
+		RHI_API virtual auto RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics;
 	protected:
-		virtual auto RHIGetDefaultContextImpl() -> IRHICommandContext* = 0;
-		virtual auto RHIGetCommandContextImpl(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>
-		{
-			require(false);
-			return {};
-		}
-		virtual auto RHIFinalizeContextsImpl(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult
-		{
-			require(false);
-			return {};
-		}
-		virtual auto RHIGetParallelCommandContextImpl(const FRHIParallelRenderPassState&) noexcept
-			-> std::unique_ptr<IRHICommandContext> { return {}; }
-
 		RHI_API auto InitializePipelineStateCache(const FRHICapabilities& DeviceCapabilities, FRHIPipelineCompileBackend Backend) -> void;
 		RHI_API auto PublishCapabilities(FRHICapabilities InCapabilities) -> void;
 		RHI_API auto ClearCapabilities() -> void;
@@ -385,7 +407,7 @@ namespace Durin
 	template<typename TRHI>
 	FORCEINLINE auto CastDynamicRHI(FDynamicRHI* InDynamicRHI) -> TRHI*
 	{
-		return static_cast<TRHI*>(InDynamicRHI);
+		return InDynamicRHI ? dynamic_cast<TRHI*>(&InDynamicRHI->GetNativeRHI()) : nullptr;
 	}
 
 	template<typename TRHI>

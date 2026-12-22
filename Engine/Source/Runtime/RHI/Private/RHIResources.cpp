@@ -1031,10 +1031,13 @@ namespace Durin
 	FRHITexture::~FRHITexture() = default;
 
 #if ENABLE_RHI_VALIDATION
-	auto FRHITexture::GetValidationState() const -> RHIValidation::FTextureState&
+	auto FRHITexture::GetValidationGeneration() const -> std::shared_ptr<RHIValidation::FTextureState>
 	{
-		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FTextureState>(NumMips, ArraySize);
-		return *ValidationState;
+		auto State = ValidationState.Load();
+		if (State) return State;
+		// Independent encoders can be the first users of the same image.
+		auto Initial = std::make_shared<RHIValidation::FTextureState>(NumMips, ArraySize);
+		return ValidationState.CompareExchange(State, Initial) ? Initial : State;
 	}
 #endif
 
@@ -1080,12 +1083,27 @@ namespace Durin
 			&& !Range.FirstArrayLayer && Range.NumArrayLayers == Texture->GetArraySize();
 	}
 
+	static bool TextureRangesOverlap(const FRHITextureSubresourceRange& A, const FRHITextureSubresourceRange& B)
+	{
+		return EnumHasAnyFlags(A.Aspects, B.Aspects)
+			&& RangesOverlap(A.FirstMip, A.NumMips, B.FirstMip, B.NumMips)
+			&& RangesOverlap(A.FirstArrayLayer, A.NumArrayLayers, B.FirstArrayLayer, B.NumArrayLayers);
+	}
+
 	bool FRHIResourceRange::Overlaps(const FRHIResourceRange& Other) const
 	{
 		if (Buffer) return Buffer == Other.Buffer && RangesOverlap(Offset, Size, Other.Offset, Other.Size);
-		return Texture == Other.Texture && EnumHasAnyFlags(Range.Aspects, Other.Range.Aspects)
-			&& RangesOverlap(Range.FirstMip, Range.NumMips, Other.Range.FirstMip, Other.Range.NumMips)
-			&& RangesOverlap(Range.FirstArrayLayer, Range.NumArrayLayers, Other.Range.FirstArrayLayer, Other.Range.NumArrayLayers);
+		return Texture == Other.Texture && TextureRangesOverlap(Range, Other.Range);
+	}
+
+	bool RHIValidation::FPendingSplit::Overlaps(uint64 Start, uint64 Length) const
+	{
+		return RangesOverlap(Offset, Size, Start, Length);
+	}
+
+	bool RHIValidation::FPendingSplit::Overlaps(const FRHITextureSubresourceRange& Other) const
+	{
+		return TextureRangesOverlap(Range, Other);
 	}
 
 	static auto ValidateBufferAccess(const FRHIResourceRange& Transition, ERHIAccess Before, ERHIAccess After) -> std::expected<void, ERHIBufferTransitionError>

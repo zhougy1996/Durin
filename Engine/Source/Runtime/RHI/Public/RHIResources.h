@@ -9,6 +9,9 @@
 #include "RHIFwd.h"
 #include "RHIShaderBindingLayout.h"
 #include "RHIDefinitions.h"
+#if ENABLE_RHI_VALIDATION
+#include "Templates/AtomicSharedPtr.h"
+#endif
 #include "PixelFormat.h"
 #include "RHIPresentation.h"
 
@@ -646,7 +649,8 @@ namespace Durin
 		RHI_API explicit FRHITexture(const FRHITextureDesc& InDesc);
 		RHI_API ~FRHITexture() override;
 #if ENABLE_RHI_VALIDATION
-		RHI_API auto GetValidationState() const -> RHIValidation::FTextureState&;
+		RHI_API auto GetValidationGeneration() const -> std::shared_ptr<RHIValidation::FTextureState>;
+		auto GetValidationState() const -> RHIValidation::FTextureState& { return *GetValidationGeneration(); }
 #endif
 
 		auto GetDimension() const -> ETextureDimension { return Dimension; }
@@ -678,11 +682,11 @@ namespace Durin
 		{
 			std::swap(TrackedAccess, Other.TrackedAccess);
 #if ENABLE_RHI_VALIDATION
-			ValidationState.swap(Other.ValidationState);
+			ValidationState.Store(Other.ValidationState.Exchange(ValidationState.Load()));
 #endif
 		}
 #if ENABLE_RHI_VALIDATION
-		mutable std::unique_ptr<RHIValidation::FTextureState> ValidationState;
+		mutable TAtomicSharedPtr<RHIValidation::FTextureState> ValidationState;
 #endif
 	};
 

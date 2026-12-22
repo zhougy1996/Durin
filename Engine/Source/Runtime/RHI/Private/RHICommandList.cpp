@@ -282,28 +282,20 @@ namespace Durin
 		return ResolveContext(bParallelTranslate && RequiredPipeline != ERHIPipeline::None ? RequiredPipeline : ERHIPipeline::Graphics);
 	}
 
-	auto FRHICommandListBase::ContextSlot(ERHIPipeline Pipeline) -> IRHICommandContext*&
-	{
-		require(IsSingleRHIPipeline(Pipeline));
-		return Pipeline == ERHIPipeline::Graphics ? GraphicsContext : AsyncComputeContext;
-	}
-
 	auto FRHICommandListBase::ResolveContext(ERHIPipeline Pipeline) -> IRHICommandContext&
 	{
 		if (SubmissionContext) return *SubmissionContext;
-		if (bParallelTranslate)
+		if (TranslationContexts)
 		{
-			auto& Slot = ContextSlot(Pipeline);
-			if (!Slot)
+			auto& Slot = TranslationContexts->Get(Pipeline);
+			if (!Slot.Get())
 			{
-				auto Context = ChildPass ? GDynamicRHI->RHIGetParallelCommandContext(*ChildPass)
+				Slot = ChildPass ? GDynamicRHI->RHIGetParallelCommandContext(*ChildPass)
 					: GDynamicRHI->RHIGetCommandContext(Pipeline);
-				require(Context);
-				AttachStorage(*Context);
-				// Parallel replay is noexcept. Translate adopts new slots immediately after Execute.
-				Slot = Context.release();
+				require(Slot.Get());
+				AttachStorage(*Slot.Get());
 			}
-			return *Slot;
+			return *Slot.Get();
 		}
 		check(GraphicsContextOverride || GDynamicRHI);
 		auto* Context = GraphicsContextOverride ? GraphicsContextOverride : GDynamicRHI->RHIGetDefaultContext();
@@ -1078,7 +1070,6 @@ namespace Durin
 				Transition->Resolve();
 				ExecutingList.GetComputeContext()
 					.RHIBeginTransition(Transition);
-				RHIValidation::BeginSplit(Transition->GetResolvedInfos());
 			}
 			std::shared_ptr<FRHITransition> Transition;
 		};
@@ -1102,7 +1093,6 @@ namespace Durin
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
 				ExecutingList.Retain(Transition);
-				RHIValidation::EndSplit(Transition->GetResolvedInfos());
 				ExecutingList.GetComputeContext()
 					.RHIEndTransition(Transition);
 			}
@@ -1663,10 +1653,10 @@ namespace Durin
 				auto CloseChain() -> void
 				{
 					Resources->Detach();
-					if (!PipelineStates.Graphics && !PipelineStates.AsyncCompute) return;
+					if (!PipelineStates.Graphics.Get() && !PipelineStates.AsyncCompute.Get()) return;
 					PipelineStates.bRenderPassChild = ChildPass != nullptr;
 					Finalized = GDynamicRHI->RHIFinalizeContexts(std::move(PipelineStates));
-					require(!PipelineStates.Graphics && !PipelineStates.AsyncCompute);
+					require(!PipelineStates.Graphics.Get() && !PipelineStates.AsyncCompute.Get());
 					require(bool(Finalized.RenderPassChild) == (ChildPass != nullptr));
 					if (const auto* Probe = GTranslationProbe.load(); !ChildPass && Probe && Probe->OnPrimaryFinalized)
 						Probe->OnPrimaryFinalized(PrimaryIndex - 1);
@@ -1716,8 +1706,7 @@ namespace Durin
 				List.StorageOwner = Chain.Resources;
 				List.bParallelTranslate = true;
 				List.ChildPass = Chain.ChildPass;
-				List.GraphicsContext = Chain.PipelineStates.Graphics.get();
-				List.AsyncComputeContext = Chain.PipelineStates.AsyncCompute.get();
+				List.TranslationContexts = &Chain.PipelineStates;
 				if (!List.bRenderPassChild)
 				{
 					if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->OnPrimary)
@@ -1726,13 +1715,7 @@ namespace Durin
 				}
 
 				Execute(List, Chain);
-				for (auto Pipeline : {ERHIPipeline::Graphics, ERHIPipeline::AsyncCompute})
-				{
-					auto& Context = Chain.PipelineStates.Get(Pipeline);
-					auto* Slot = List.ContextSlot(Pipeline);
-					check(!Context || Context.get() == Slot);
-					if (!Context) Context.reset(Slot);
-				}
+				List.TranslationContexts = nullptr;
 			}
 
 			static auto Translate(FRHICommandList& List, FSerialState& Chain, FEncoderState& Encoder) -> void
@@ -1882,15 +1865,16 @@ namespace Durin
 				const auto& Ready = Run.Dispatched.IsValid() ? Run.Dispatched : Run.Chains.front().TranslateEvent;
 				IRHICommandSubmission* Submission = nullptr;
 				DURIN_RENDER_TRACE(RHISubmission, LastCollection = Run.RunId);
-				EnqueueOwner(SubmitPipe, Run.Pass ? "RHI.CollectChildren" : "RHI.EnqueuePrimary", Ready,
+				EnqueueOwner(SubmitPipe, Run.Pass ? "RHI.CollectChildren" : "RHI.SubmitPrimary", Ready,
 					[this, &Run, Submission, Next = size_t{}](FTaskPipe::FTask& Task) mutable {
+						std::vector<std::unique_ptr<IRHIPlatformCommandBatch>> Batches;
 						for (; Next < Run.Chains.size(); ++Next)
 						{
 							auto& Chain = Run.Chains[Next];
 							if (!Chain.TranslateEvent.IsCompleted())
 							{
 								Task.ExtendTask(Chain.TranslateEvent);
-								return;
+								break;
 							}
 							DURIN_RENDER_TRACE(RHISubmission, Emit(EEvent::Handoff, {SubmissionId, Run.RunId, Chain.ChainId, Next}));
 							auto& Result = Chain.Finalized;
@@ -1906,11 +1890,12 @@ namespace Durin
 								auto& Context = Immediate.GetSubmissionContext();
 								Submission = &Context.RHIGetCommandSubmission();
 								if (auto Prefix = Context.RHIFinalizeLocalCommands())
-									Submission->Enqueue(std::move(Prefix));
+									Batches.push_back(std::move(Prefix));
 							}
-							if (Result.Graphics) Submission->Enqueue(std::move(Result.Graphics));
-							if (Result.AsyncCompute) Submission->Enqueue(std::move(Result.AsyncCompute));
+							if (Result.Graphics) Batches.push_back(std::move(Result.Graphics));
+							if (Result.AsyncCompute) Batches.push_back(std::move(Result.AsyncCompute));
 						}
+						if (!Batches.empty()) Submission->Submit(Batches);
 					});
 			}
 
@@ -2334,7 +2319,7 @@ namespace Durin
 		explicit FState(
 			IRHICommandContext* GraphicsContext = nullptr,
 			FRHIThread* InRHIThread = nullptr)
-			: Immediate{.Override = RHIValidation::WrapBorrowedContext(GraphicsContext)}
+			: Immediate{.Override = OverrideContexts.Get(GraphicsContext)}
 			, RHIThread(InRHIThread)
 		{
 		}
@@ -2384,6 +2369,7 @@ namespace Durin
 			Completion.Trigger();
 		}
 
+		RHIValidation::FContextScope OverrideContexts;
 		FEncoderState Immediate;
 		FRHIThread* RHIThread = nullptr;
 		std::atomic<uint64> LastSubmittedSerial = 0;

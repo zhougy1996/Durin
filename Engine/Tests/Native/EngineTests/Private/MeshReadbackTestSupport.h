@@ -36,7 +36,7 @@ namespace Durin::Testing
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override {  }
 		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
 		auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-		auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {  }
+		auto Submit(FBatches) -> void override {  }
 		auto RHIEndFrame() -> void override {  }
 		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override {  }
 		auto RHIEndDiagnosticRegion() -> void override {  }

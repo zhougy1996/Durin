@@ -6,11 +6,60 @@
 namespace Durin
 {
 #if ENABLE_RHI_VALIDATION
-	// The native encoder keeps its tracker so barriers and finalization drain
-	// the same ordered stream. Only independent encoders transfer ownership.
+	class FValidationCommandBatch final : public IRHIPlatformCommandBatch
+	{
+	public:
+		RHIValidation::FOperationList Operations;
+		std::unique_ptr<IRHIPlatformCommandBatch> Native;
+
+		static auto Wrap(RHIValidation::FOperationList Operations, std::unique_ptr<IRHIPlatformCommandBatch> Native)
+			-> std::unique_ptr<IRHIPlatformCommandBatch>
+		{
+			if (!Native && Operations.empty()) return {};
+			auto Batch = std::make_unique<FValidationCommandBatch>();
+			Batch->Operations = std::move(Operations);
+			Batch->Native = std::move(Native);
+			return Batch;
+		}
+	};
+
+	struct FValidationRenderPassChild final : IRHIPlatformRenderPassChild
+	{
+		RHIValidation::FOperationList Operations;
+		std::unique_ptr<IRHIPlatformRenderPassChild> Native;
+	};
+
+	class FValidationSubmission final : public IRHICommandSubmission
+	{
+		IRHICommandSubmission& Inner;
+
+	public:
+		explicit FValidationSubmission(IRHICommandSubmission& Native) : Inner(Native) {}
+
+		void Submit(FBatches Batches) override
+		{
+			// A gap ends this ready prefix. Validate it in chain order before native submission.
+			size_t Count = 0;
+			for (auto& Batch : Batches)
+			{
+				auto Owner = std::move(Batch);
+				auto& Outer = static_cast<FValidationCommandBatch&>(*Owner);
+				Outer.Operations.Replay();
+				if (Outer.Native) Batches[Count++] = std::move(Outer.Native);
+			}
+			if (Count) Inner.Submit(Batches.first(Count));
+		}
+	};
+
 	class FValidationContext final : public IRHICommandContext
 	{
-		std::unique_ptr<IRHICommandContext> Owned;
+		friend class IRHICommandContext;
+		friend class FValidationRHI;
+		RHIValidation::FContextScope* Serial;
+		RHIValidation::FTracker Independent;
+		auto Tracker() -> RHIValidation::FTracker& { return Serial ? Serial->Tracker : Independent; }
+
+		RHIValidation::FDiagnostic Diagnostic;
 		// Retain immutable layout metadata, never native pipelines or descriptor resources.
 		std::shared_ptr<const FPipelineLayoutDesc> GraphicsLayout;
 		std::shared_ptr<const FPipelineLayoutDesc> ComputeLayout;
@@ -60,62 +109,31 @@ namespace Durin
 				RHIValidation::EAccessCheck::Binding);
 		}
 
-		void LinkToContext(IRHICommandContext& Context)
+	public:
+		explicit FValidationContext(IRHICommandContext& Context, RHIValidation::FContextScope* InSerial,
+			const FRHIParallelRenderPassState* Pass = nullptr) : Serial(InSerial)
 		{
-			require(!WrappedContext && !Context.WrappedContext && !Context.WrappingContext);
-			if (Context.bDeferValidation) Context.ValidationTracker = std::make_unique<RHIValidation::FTracker>();
+			require(!Context.WrappedContext && !Context.WrappingContext);
 			WrappedContext = &Context;
 			Context.WrappingContext = this;
 			ExecutingPipeline = Context.GetPipeline();
-		}
-
-		void UnlinkFromContext()
-		{
-			require(WrappedContext && WrappedContext->WrappingContext == this);
-			WrappedContext->WrappingContext = nullptr;
-			WrappedContext = nullptr;
-		}
-
-	public:
-		explicit FValidationContext(IRHICommandContext& Context) { LinkToContext(Context); }
-		~FValidationContext() override
-		{
-			if (WrappedContext) UnlinkFromContext();
-		}
-
-		static auto Borrow(IRHICommandContext* Context) -> IRHICommandContext*
-		{
-			if (!Context || Context->WrappedContext) return Context;
-			auto& Outer = Context->GetHighestLevelContext();
-			if (&Outer != Context) return &Outer;
-			// Default and physical queue contexts are confined to the replay owner.
-			Context->ValidationContext = std::make_unique<FValidationContext>(*Context);
-			return Context->ValidationContext.get();
-		}
-
-		static auto Own(std::unique_ptr<IRHICommandContext> Context,
-			const FRHIParallelRenderPassState* Pass) -> std::unique_ptr<IRHICommandContext>
-		{
-			if (!Context) return {};
-			auto Outer = std::make_unique<FValidationContext>(*Context);
-			Outer->Owned = std::move(Context);
 			if (Pass)
 			{
-				Outer->PassLayout = Pass->ValidationLayout;
-				Outer->PassName = Pass->ValidationPassName;
+				PassLayout = Pass->ValidationLayout;
+				PassName = Pass->ValidationPassName;
 			}
-			return Outer;
 		}
 
-		static void Unwrap(std::unique_ptr<IRHICommandContext>& Context)
+		~FValidationContext() override
 		{
-			if (!Context) return;
-			require(Context->WrappedContext);
-			auto& Outer = static_cast<FValidationContext&>(*Context);
-			require(Outer.Owned);
-			auto Native = std::move(Outer.Owned);
-			Outer.UnlinkFromContext();
-			Context = std::move(Native);
+			require(WrappedContext->WrappingContext == this);
+			WrappedContext->WrappingContext = nullptr;
+		}
+
+		void ResetFrame()
+		{
+			GraphicsLayout.reset();
+			ComputeLayout.reset();
 		}
 
 		auto RHISetComputePipelineState(FRHIComputePipelineState& State) -> void override
@@ -126,13 +144,13 @@ namespace Durin
 
 		auto RHIDispatch(uint32 X, uint32 Y, uint32 Z) -> void override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"Dispatch", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"Dispatch", PassName});
 			WrappedContext->RHIDispatch(X, Y, Z);
 		}
 
 		auto RHIDispatchIndirect(FRHIBuffer* Buffer, uint64 Offset) -> void override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"DispatchIndirect", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DispatchIndirect", PassName});
 			ValidateIndirect(Buffer, Offset, sizeof(FRHIDispatchIndirectArguments));
 			WrappedContext->RHIDispatchIndirect(Buffer, Offset);
 		}
@@ -214,11 +232,20 @@ namespace Durin
 
 		auto RHITransition(std::span<const FRHITransitionInfo> Infos) -> void override
 		{
+			Tracker().Transition(Infos, GetPipeline());
 			WrappedContext->RHITransition(Infos);
 		}
 
 		auto RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) -> void override
 		{
+			for (const auto& Info : Infos)
+			{
+				const auto Whole = Info.Resource->GetResourceType() == ERHIResourceType::Buffer
+					? FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Info.Resource), Info.Access, Info.Access)
+					: FRHITransitionInfo::Whole(static_cast<FRHITexture*>(Info.Resource), Info.Access, Info.Access);
+				Tracker().AddOp(RHIValidation::FSetTrackedAccess{RHIValidation::FResourceIdentity(Whole),
+					{Info.Access, Info.Pipelines}});
+			}
 			WrappedContext->RHISetTrackedAccess(Infos);
 		}
 
@@ -229,16 +256,17 @@ namespace Durin
 
 		auto RHIBeginTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
 		{
+			Tracker().Transition(Transition->GetResolvedInfos(), GetPipeline(), RHIValidation::ETransitionPhase::Begin);
 			WrappedContext->RHIBeginTransition(Transition);
 		}
 
 		auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
 		{
+			Tracker().Transition(Transition->GetResolvedInfos(), GetPipeline(), RHIValidation::ETransitionPhase::End);
 			WrappedContext->RHIEndTransition(Transition);
 		}
 
 	private:
-		// Use the inner tracker so Vulkan barrier prefixes and the final tail keep their order.
 		void CopyUse(FRHIBuffer* Buffer, uint64 Offset, uint64 Size, ERHIAccess Access, uint32 Index)
 		{
 			WrappedContext->ValidateBufferAccess(Buffer, Offset, Size, Access, RHIValidation::EAccessCheck::Exact, Index);
@@ -394,7 +422,9 @@ namespace Durin
 		auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* override
 		{
 			auto* Selected = WrappedContext->RHIGetQueueContext(Queue);
-			return Selected == WrappedContext ? this : Borrow(Selected);
+			if (Selected == WrappedContext) return this;
+			require(Serial || !Selected);
+			return Selected ? Serial->Get(Selected) : nullptr;
 		}
 
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
@@ -404,39 +434,46 @@ namespace Durin
 
 		auto RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 		{
-			return WrappedContext->RHIFinalizeLocalCommands();
+			auto Operations = Tracker().Finalize();
+			return FValidationCommandBatch::Wrap(std::move(Operations), WrappedContext->RHIFinalizeLocalCommands());
 		}
 
 		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 		{
-			return WrappedContext->RHIFinalizePendingCommands();
+			auto Operations = Tracker().Finalize();
+			return FValidationCommandBatch::Wrap(std::move(Operations), WrappedContext->RHIFinalizePendingCommands());
 		}
 
 		auto RHIGetCommandSubmission() -> IRHICommandSubmission& override
 		{
-			return WrappedContext->RHIGetCommandSubmission();
+			require(Serial);
+			if (!Serial->Submission)
+				Serial->Submission = std::make_unique<FValidationSubmission>(WrappedContext->RHIGetCommandSubmission());
+			return *Serial->Submission;
 		}
 
 		auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 		{
-			return WrappedContext->RHIFinalizeBeforeBeginDrawingViewport();
+			auto Operations = Tracker().Finalize();
+			return FValidationCommandBatch::Wrap(std::move(Operations), WrappedContext->RHIFinalizeBeforeBeginDrawingViewport());
 		}
 
 		auto RHIFinalizeForPresent(FRHIViewport* Viewport) -> std::unique_ptr<IRHIPlatformCommandBatch> override
 		{
-			return WrappedContext->RHIFinalizeForPresent(Viewport);
+			auto Operations = Tracker().Finalize();
+			return FValidationCommandBatch::Wrap(std::move(Operations), WrappedContext->RHIFinalizeForPresent(Viewport));
 		}
 
 		auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 		{
-			return WrappedContext->RHIFinalizeForEndFrame();
+			auto Operations = Tracker().Finalize();
+			return FValidationCommandBatch::Wrap(std::move(Operations), WrappedContext->RHIFinalizeForEndFrame());
 		}
 
 		auto RHIEndFrame() -> void override
 		{
 			WrappedContext->RHIEndFrame();
-			GraphicsLayout.reset();
-			ComputeLayout.reset();
+			ResetFrame();
 		}
 
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo& InInfo, FName InName) -> void override
@@ -444,7 +481,7 @@ namespace Durin
 			RHI_VALIDATION_CHECK(!PassLayout);
 			PassLayout = InInfo.RenderTargetLayout;
 			PassName = InName;
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"BeginRenderPass", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"BeginRenderPass", PassName});
 			WrappedContext->RHIBeginRenderPass(InInfo, InName);
 		}
 
@@ -502,26 +539,26 @@ namespace Durin
 
 		auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"Draw", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"Draw", PassName});
 			WrappedContext->RHIDraw(Arguments);
 		}
 
 		auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"DrawIndexed", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DrawIndexed", PassName});
 			WrappedContext->RHIDrawIndexed(Arguments);
 		}
 
 		auto RHIDrawIndirect(FRHIBuffer* Buffer, uint64 Offset) -> void override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"DrawIndirect", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DrawIndirect", PassName});
 			ValidateIndirect(Buffer, Offset, sizeof(FRHIDrawIndirectArguments));
 			WrappedContext->RHIDrawIndirect(Buffer, Offset);
 		}
 
 		auto RHIDrawIndexedIndirect(FRHIBuffer* Buffer, uint64 Offset) -> void override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"DrawIndexedIndirect", PassName});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DrawIndexedIndirect", PassName});
 			ValidateIndirect(Buffer, Offset, sizeof(FRHIDrawIndexedIndirectArguments));
 			WrappedContext->RHIDrawIndexedIndirect(Buffer, Offset);
 		}
@@ -529,7 +566,7 @@ namespace Durin
 		auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo& Info, FName Name)
 			-> std::unique_ptr<FRHIParallelRenderPassState> override
 		{
-			TGuardValue Scope(WrappedContext->ValidationDiagnostic, RHIValidation::FDiagnostic{"BeginParallelRenderPass", Name});
+			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"BeginParallelRenderPass", Name});
 			auto Pass = WrappedContext->RHIBeginParallelRenderPass(Info, Name);
 			if (Pass)
 			{
@@ -542,54 +579,386 @@ namespace Durin
 		auto RHIEndParallelRenderPass(FRHIParallelRenderPassState& Pass,
 			std::span<std::unique_ptr<IRHIPlatformRenderPassChild>> Children) -> void override
 		{
-			WrappedContext->RHIEndParallelRenderPass(Pass, Children);
+			std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>> Native;
+			Native.reserve(Children.size());
+			for (auto& Child : Children)
+				Native.push_back(std::move(static_cast<FValidationRenderPassChild&>(*Child).Native));
+
+			// Publish only accepted children, in execution order regardless of worker completion.
+			WrappedContext->RHIEndParallelRenderPass(Pass, Native);
+			for (auto& Child : Children)
+				Tracker().Append(std::move(static_cast<FValidationRenderPassChild&>(*Child).Operations));
+		}
+	};
+
+	void IRHICommandContext::FlushValidation()
+	{
+		if (auto* Outer = GetLowestLevelContext().WrappingContext)
+			static_cast<FValidationContext&>(*Outer).Tracker().Finalize().Replay();
+	}
+
+	void IRHICommandContext::ValidateAccess(RHIValidation::FResourceIdentity Identity, ERHIAccess Access,
+		RHIValidation::EAccessCheck Mode, uint32 CopyRegion)
+	{
+		auto& Outer = static_cast<FValidationContext&>(*WrappingContext);
+		RHIValidation::FAssert Op{std::move(Identity), Access, GetPipeline(), Mode, CopyRegion, Outer.Diagnostic};
+		Outer.Tracker().AddOp(std::move(Op));
+	}
+
+	void IRHICommandContext::RecordValidationTransfer(std::span<const FRHITransitionInfo> Infos,
+		ERHIPipeline Pipeline, RHIValidation::ETransitionPhase Phase)
+	{
+		if (WrappingContext)
+			static_cast<FValidationContext&>(*WrappingContext).Tracker().Transition(Infos, Pipeline, Phase);
+	}
+
+	void IRHICommandContext::RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access)
+	{
+		if (auto* Outer = GetLowestLevelContext().WrappingContext)
+		{
+			RHIValidation::FTransition Write{{}, GetPipeline(), RHIValidation::ETransitionPhase::Full};
+			Write.Entries.push_back({RHIValidation::FResourceIdentity(Range), ERHIAccess::Discard, Access, true});
+			static_cast<FValidationContext&>(*Outer).Tracker().AddOp(std::move(Write));
+		}
+	}
+
+	class FValidationRHI final : public FDynamicRHI
+	{
+		std::unique_ptr<FDynamicRHI> Inner;
+		RHIValidation::FContextScope Serial;
+
+		static auto Decorate(FRecordingContext Slot, const FRHIParallelRenderPassState* Pass = nullptr)
+			-> FRecordingContext
+		{
+			if (Slot.Native) Slot.Validation = std::make_unique<FValidationContext>(*Slot.Native, nullptr, Pass);
+			return Slot;
+		}
+
+		static auto Seal(FRecordingContext& Slot) -> RHIValidation::FOperationList
+		{
+			if (!Slot.Validation) return {};
+			auto List = static_cast<FValidationContext&>(*Slot.Validation).Tracker().Finalize();
+			Slot.Validation.reset();
+			return List;
+		}
+
+	public:
+		explicit FValidationRHI(std::unique_ptr<FDynamicRHI> Device) : Inner(std::move(Device)) {}
+
+		auto GetNativeRHI() -> FDynamicRHI& override { return *Inner; }
+
+		void Shutdown() override
+		{
+			Serial.Tracker = {};
+			Serial.Submission.reset();
+			Serial.Contexts.clear();
+			Inner->Shutdown();
+		}
+
+		void RHIEndFrame() override
+		{
+			Inner->RHIEndFrame();
+			for (auto& Context : Serial.Contexts) static_cast<FValidationContext&>(*Context).ResetFrame();
+		}
+
+		auto RHIGetDefaultContext() -> IRHICommandContext* override
+		{
+			return Serial.Get(Inner->RHIGetDefaultContext());
+		}
+
+		auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext override
+		{
+			return Decorate(Inner->RHIGetCommandContext(Pipeline));
+		}
+
+		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> FRecordingContext override
+		{
+			return Decorate(Inner->RHIGetParallelCommandContext(Pass), &Pass);
+		}
+
+		auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+		{
+			// Native finalize may destroy or reuse the encoder immediately.
+			auto Graphics = Seal(Args.Graphics);
+			auto Compute = Seal(Args.AsyncCompute);
+			auto Result = Inner->RHIFinalizeContexts(std::move(Args));
+			if (Result.RenderPassChild)
+			{
+				auto Child = std::make_unique<FValidationRenderPassChild>();
+				Child->Operations = std::move(Graphics);
+				Child->Native = std::move(Result.RenderPassChild);
+				Result.RenderPassChild = std::move(Child);
+			}
+			else
+				Result.Graphics = FValidationCommandBatch::Wrap(std::move(Graphics), std::move(Result.Graphics));
+			Result.AsyncCompute = FValidationCommandBatch::Wrap(std::move(Compute), std::move(Result.AsyncCompute));
+			return Result;
+		}
+
+		auto Init(ERHIInitializationMode Mode) -> void override
+		{
+			return Inner->Init(Mode);
+		}
+
+		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override
+		{
+			return Inner->RHIGetQueueCapabilities();
+		}
+
+		auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override
+		{
+			return Inner->RHICreateQueueTransfer(Desc);
+		}
+
+		auto RHICreateTransition(FRHITransitionDesc Desc)
+			-> std::shared_ptr<FRHITransition> override
+		{
+			return Inner->RHICreateTransition(std::move(Desc));
+		}
+
+		auto RHIGetCompletionStatus(const FRHIGPUSyncPointRef& SyncPoint) const
+			-> ERHIGPUSubmissionState override
+		{
+			return Inner->RHIGetCompletionStatus(SyncPoint);
+		}
+
+		auto RHIWaitForCompletion(const FRHIGPUSyncPointRef& SyncPoint,
+			uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult override
+		{
+			return Inner->RHIWaitForCompletion(SyncPoint, TimeoutNanoseconds);
+		}
+
+		auto RHIGetCapabilities() const -> const FRHICapabilities* override
+		{
+			return Inner->RHIGetCapabilities();
+		}
+
+		auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout,
+			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
+			std::span<FRHIResource* const> References) -> TRefCountPtr<FRHIUniformBuffer> override
+		{
+			return Inner->RHICreateUniformBuffer(Layout, Usage, InitialData, References);
+		}
+
+		auto RHIGetPipelineCacheStatistics() const
+			-> FRHIPipelineCacheStatistics override
+		{
+			return Inner->RHIGetPipelineCacheStatistics();
+		}
+
+		auto RHIResetPipelineCacheStatistics() -> void override
+		{
+			return Inner->RHIResetPipelineCacheStatistics();
+		}
+
+		auto RHIGetMemoryStatistics() const -> FRHIMemoryStatistics override
+		{
+			return Inner->RHIGetMemoryStatistics();
+		}
+
+		auto RHIResetMemoryStatistics() -> void override
+		{
+			return Inner->RHIResetMemoryStatistics();
+		}
+
+		auto RHIGetDiagnosticSnapshot() const
+			-> FRHIDiagnosticSnapshot override
+		{
+			return Inner->RHIGetDiagnosticSnapshot();
+		}
+
+		auto RHIResetDiagnosticStatistics() -> void override
+		{
+			return Inner->RHIResetDiagnosticStatistics();
+		}
+
+		auto RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery> override
+		{
+			return Inner->RHICreateGPUTimingQuery();
+		}
+
+		auto RHIGetGPUTimingResult(
+			const FRHIGPUTimingQuery* Query) const -> FRHIGPUTimingResult override
+		{
+			return Inner->RHIGetGPUTimingResult(Query);
+		}
+
+		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
+		{
+			return Inner->RHIBeginFrame(Args);
+		}
+
+		auto RHICreateViewport(const FRHIViewportCreateInfo& CreateInfo)
+			-> TRefCountPtr<FRHIViewport> override
+		{
+			return Inner->RHICreateViewport(CreateInfo);
+		}
+
+		auto RHIResizeViewport(FRHIViewport* InViewport, uint32 InSizeX, uint32 InSizeY, bool bIsFullscreen) -> void override
+		{
+			return Inner->RHIResizeViewport(InViewport, InSizeX, InSizeY, bIsFullscreen);
+		}
+
+		auto RHICreateGraphicsPipelineState(FName DebugName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override
+		{
+			return Inner->RHICreateGraphicsPipelineState(DebugName, Initializer);
+		}
+
+		auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState> override
+		{
+			return Inner->RHICreateComputePipelineState(DebugName, Initializer);
+		}
+
+		auto RHISupportsParallelTranslate() const -> bool override
+		{
+			return Inner->RHISupportsParallelTranslate();
+		}
+
+		auto RHISupportsParallelRenderPasses() const -> bool override
+		{
+			return Inner->RHISupportsParallelRenderPasses();
+		}
+
+		auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool override
+		{
+			return Inner->RHICanTranslateShaderParameters(Parameters);
+		}
+
+		auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> override
+		{
+			return Inner->RHIGetViewportBackBuffer(InViewportRHI);
+		}
+
+		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override
+		{
+			return Inner->RHICreateVertexDeclaration(Elements);
+		}
+
+		auto RHIIsTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool override
+		{
+			return Inner->RHIIsTextureSupported(CreateDesc);
+		}
+
+		auto RHICreateTexture(FRHICommandListBase& RHICmdList, const FRHITextureCreateDesc& CreateDesc) noexcept -> FTextureRHIRef override
+		{
+			return Inner->RHICreateTexture(RHICmdList, CreateDesc);
+		}
+
+		auto RHISupportsTransientAliasing() const -> bool override
+		{
+			return Inner->RHISupportsTransientAliasing();
+		}
+
+		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override
+		{
+			return Inner->RHICreateAliasedTexture(Desc, Source);
+		}
+
+		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override
+		{
+			return Inner->RHICreateAliasedBuffer(Desc, Source);
+		}
+
+		auto RHICollectCompletedResources() -> void override
+		{
+			return Inner->RHICollectCompletedResources();
+		}
+
+		auto RHIUpdateTextureReference(
+			FRHITextureReference* TextureReference,
+			FRHITexture* NewTexture) -> void override
+		{
+			return Inner->RHIUpdateTextureReference(TextureReference, NewTexture);
+		}
+
+		auto RHICreateBlendState(const FBlendStateInitializerRHI& Initializer) -> FBlendStateRHIRef override
+		{
+			return Inner->RHICreateBlendState(Initializer);
+		}
+
+		auto RHICreateRasterizerState(const FRasterizerStateInitializerRHI& Initializer) -> FRasterizerStateRHIRef override
+		{
+			return Inner->RHICreateRasterizerState(Initializer);
+		}
+
+		auto RHICreateDepthStencilState(const FDepthStencilStateInitializerRHI& Initializer) -> FDepthStencilStateRHIRef override
+		{
+			return Inner->RHICreateDepthStencilState(Initializer);
+		}
+
+		auto RHICreateSampler(const FRHISamplerDesc& CreateDesc) noexcept -> TRefCountPtr<FRHISampler> override
+		{
+			return Inner->RHICreateSampler(CreateDesc);
+		}
+
+		auto RHICreateShader(const FRHIShaderCreateDesc& CreateDesc) noexcept -> TRefCountPtr<FRHIShader> override
+		{
+			return Inner->RHICreateShader(CreateDesc);
+		}
+
+		auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef override
+		{
+			return Inner->RHICreateBuffer(RHICmdList, CreateDesc);
+		}
+
+		auto RHICreateBufferView(
+			FRHIBuffer* Buffer,
+			const FRHIBufferViewDesc& Desc
+		) noexcept -> TRefCountPtr<FRHIBufferView> override
+		{
+			return Inner->RHICreateBufferView(Buffer, Desc);
+		}
+
+		auto RHICreateTextureView(
+			FRHITexture* Texture,
+			const FRHITextureViewDesc& Desc
+		) noexcept -> TRefCountPtr<FRHITextureView> override
+		{
+			return Inner->RHICreateTextureView(Texture, Desc);
+		}
+
+		auto RHIReadTexture2D(
+			FRHICommandListImmediate& RHICmdList,
+			FRHITexture* Texture,
+			uint32 MipIndex,
+			uint32 ArraySlice,
+			FByteBuffer& OutData
+		) -> bool override
+		{
+			return Inner->RHIReadTexture2D(RHICmdList, Texture, MipIndex, ArraySlice, OutData);
+		}
+
+		auto RHIGetPipelineStateCache() -> FRHIPipelineStateCache* override
+		{
+			return Inner->RHIGetPipelineStateCache();
+		}
+
+		auto RHIGetPipelineCreationStatistics() const -> FRHIPipelineCreationStatistics override
+		{
+			return Inner->RHIGetPipelineCreationStatistics();
 		}
 	};
 #endif
 
-	auto RHIValidation::WrapBorrowedContext(IRHICommandContext* Context) -> IRHICommandContext*
+	auto RHIValidation::CreateDevice(std::unique_ptr<FDynamicRHI> Native) -> std::unique_ptr<FDynamicRHI>
 	{
 #if ENABLE_RHI_VALIDATION
-		if (RHIValidation::IsEnabled()) return FValidationContext::Borrow(Context);
+		if (Native && IsEnabled()) return std::make_unique<FValidationRHI>(std::move(Native));
 #endif
-		return Context;
+		return Native;
 	}
 
-	static auto WrapIndependentContext(std::unique_ptr<IRHICommandContext> Context,
-		const FRHIParallelRenderPassState* Pass = nullptr)
-		-> std::unique_ptr<IRHICommandContext>
+	auto RHIValidation::FContextScope::Get(IRHICommandContext* Native) -> IRHICommandContext*
 	{
 #if ENABLE_RHI_VALIDATION
-		if (RHIValidation::IsEnabled()) return FValidationContext::Own(std::move(Context), Pass);
-#endif
-		return Context;
-	}
-
-	auto FDynamicRHI::RHIGetDefaultContext() -> IRHICommandContext*
-	{
-		return RHIValidation::WrapBorrowedContext(RHIGetDefaultContextImpl());
-	}
-
-	auto FDynamicRHI::RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>
-	{
-		return WrapIndependentContext(RHIGetCommandContextImpl(Pipeline));
-	}
-
-	auto FDynamicRHI::RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept
-		-> std::unique_ptr<IRHICommandContext>
-	{
-		return WrapIndependentContext(RHIGetParallelCommandContextImpl(Pass), &Pass);
-	}
-
-	auto FDynamicRHI::RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult
-	{
-#if ENABLE_RHI_VALIDATION
-		if (RHIValidation::IsEnabled())
+		if (Native && IsEnabled())
 		{
-			FValidationContext::Unwrap(Args.Graphics);
-			FValidationContext::Unwrap(Args.AsyncCompute);
+			auto& Inner = Native->GetLowestLevelContext();
+			auto& Outer = Inner.GetHighestLevelContext();
+			if (&Inner != &Outer) return &Outer;
+			return Contexts.emplace_back(std::make_unique<FValidationContext>(Inner, this)).get();
 		}
 #endif
-		return RHIFinalizeContextsImpl(std::move(Args));
+		return Native;
 	}
 }

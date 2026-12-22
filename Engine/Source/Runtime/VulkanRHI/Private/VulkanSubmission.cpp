@@ -52,7 +52,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanSubmissionCoordinator::SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void
 	{
 		CheckRHIExecutionThread();
-		Submit(CollectPending(std::move(Payloads)));
+		if (auto Batch = CollectPending(std::move(Payloads))) SubmitOrdered(Batch->Payloads);
 	}
 
 	auto FVulkanSubmissionCoordinator::CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads)
@@ -74,19 +74,25 @@ namespace Durin::VulkanRHI
 	{
 		const auto Valid = RecordedAccess.ValidateOwnership(Family);
 		requiref(Valid, "{}", Valid.error());
-#if ENABLE_RHI_VALIDATION
-		RecordedAccess.ReplayValidation(Validation);
-#endif
 		RecordedAccess.CommitOwnership(Family);
 	}
 
-	auto FVulkanSubmissionCoordinator::Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
+	void FVulkanSubmissionCoordinator::Submit(FBatches Batches)
 	{
 		CheckRHIExecutionThread();
-		if (!Batch) return;
-		auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
-		Native.ReplayAccess();
-		auto& Payloads = Native.Payloads;
+		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
+		for (auto& Batch : Batches)
+		{
+			auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
+			Native.ReplayAccess();
+			if (Payloads.empty()) Payloads = std::move(Native.Payloads);
+			else Payloads.append_range(std::views::as_rvalue(Native.Payloads));
+		}
+		SubmitOrdered(Payloads);
+	}
+
+	void FVulkanSubmissionCoordinator::SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads)
+	{
 		std::vector<FVulkanPayload*> Views;
 		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
 		const auto Order = BuildSubmissionOrder(Views);
@@ -255,6 +261,7 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.EnqueueContext");
 		CheckRHIExecutionThread();
+		Context.FlushValidation();
 		Append(Context.Finalize());
 		return PendingPayloads.back()->GetSyncPoint();
 	}
@@ -265,14 +272,6 @@ namespace Durin::VulkanRHI
 		PendingPayloads.push_back(std::move(Payload));
 	}
 
-	auto FVulkanSubmissionCoordinator::Enqueue(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
-	{
-		CheckRHIExecutionThread();
-		auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
-		Native.ReplayAccess();
-		for (auto& Payload : Native.Payloads) Append(std::move(Payload));
-	}
-
 	auto FVulkanSubmissionCoordinator::DiscardPending() -> void
 	{
 		CheckRHIExecutionThread();
@@ -281,7 +280,8 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanSubmissionCoordinator::SubmitPendingContexts(FVulkanCommandListContext* CallingContext) -> void
 	{
-		Submit(FinalizePendingContexts(CallingContext));
+		if (auto* Immediate = Device.GetImmediateContext()) Immediate->FlushValidation();
+		if (auto Batch = FinalizePendingContexts(CallingContext)) SubmitOrdered(Batch->Payloads);
 	}
 
 	auto FVulkanSubmissionCoordinator::FinalizePendingContexts(FVulkanCommandListContext* CallingContext)

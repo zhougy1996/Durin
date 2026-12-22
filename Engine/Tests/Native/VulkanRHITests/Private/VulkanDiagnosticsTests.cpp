@@ -187,7 +187,7 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(ValidationConfig.Set(Policy));
 			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				const auto& Availability = static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDiagnosticAvailability();
+				const auto& Availability = Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDiagnosticAvailability();
 				const bool Requested = Policy == "on" && !DURIN_BUILD_SHIPPING;
 				EXPECT_EQ(Availability.bRequested, Requested);
 				EXPECT_EQ(Availability.bDebugUtilsActive, Requested && Availability.bDebugUtilsSupported);
@@ -200,7 +200,7 @@ namespace Durin::VulkanRHI
 		PublicBufferNamingAndNestedDiagnosticRegionsRemainBalanced)
 	{
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDebugUtils().ResetStatistics();
+			Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDebugUtils().ResetStatistics();
 
 			FRHICommandListImmediate& Immediate = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(
@@ -210,7 +210,7 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Buffer);
 			std::string Utf8BoundaryName(254, 'a');
 			Utf8BoundaryName += "\xc3\xa9";
-			auto* VulkanRHI = static_cast<FVulkanDynamicRHI*>(GDynamicRHI);
+			auto* VulkanRHI = Durin::GetDynamicRHI<FVulkanDynamicRHI>();
 			VulkanRHI->GetDebugUtils().NameObject(
 				static_cast<FVulkanBuffer*>(Buffer.GetReference())->GetHandle(),
 				Utf8BoundaryName);
@@ -344,7 +344,7 @@ namespace Durin::VulkanRHI
 				for (uint32 Attempt = 0; Attempt < 500; ++Attempt)
 				{
 					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {
-						auto* VulkanRHI = static_cast<FVulkanDynamicRHI*>(GDynamicRHI);
+						auto* VulkanRHI = Durin::GetDynamicRHI<FVulkanDynamicRHI>();
 						PollVulkanGPUTimingForTest(*VulkanRHI);
 					});
 					Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
@@ -383,7 +383,7 @@ namespace Durin::VulkanRHI
 				{
 					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {
 						PollVulkanGPUTimingForTest(
-							*static_cast<FVulkanDynamicRHI*>(GDynamicRHI));
+							*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 					});
 					Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
 					if (Result.State == ERHIGPUTimingResultState::Ready) break;
@@ -415,7 +415,7 @@ namespace Durin::VulkanRHI
 				{
 					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {
 						PollVulkanGPUTimingForTest(
-							*static_cast<FVulkanDynamicRHI*>(GDynamicRHI));
+							*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 					});
 					if (ReadDiagnosticSnapshot().Timing.PendingIntervals == 0) break;
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -574,7 +574,7 @@ namespace Durin::VulkanRHI
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				for (uint32 Index = 0; Index < 82; ++Index) Immediate.EndDiagnosticRegion();
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				const auto Stats = static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDebugUtils().Snapshot();
+				const auto Stats = Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDebugUtils().Snapshot();
 				EXPECT_EQ(Stats.LabelBeginCount, 0u);
 				EXPECT_EQ(Stats.LabelEndCount, 0u);
 				EXPECT_EQ(Stats.ActiveLabelDepth, 0u);

@@ -135,7 +135,7 @@ namespace Durin::RHICommandListTest
 			return std::make_unique<IRHIPlatformCommandBatch>();
 		}
 		auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-		auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+		auto Submit(FBatches) -> void override
 		{
 			Operations.emplace_back("SubmitToGPU");
 			if (ResourceDestroyed)

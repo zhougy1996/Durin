@@ -5,12 +5,12 @@
 
 namespace Durin::VulkanRHI
 {
-	class FVulkanDynamicRHI;
+	class IVulkanDynamicRHI;
 	class FVulkanDevice;
 
 	using FTestDispatcher = std::remove_cvref_t<decltype(VULKAN_HPP_DEFAULT_DISPATCHER)>;
 	auto GetVulkanTestDispatcher() -> FTestDispatcher;
-	auto GetVulkanDeviceForTest(FVulkanDynamicRHI& RHI) -> FVulkanDevice*;
+	auto GetVulkanDeviceForTest(IVulkanDynamicRHI& RHI) -> FVulkanDevice*;
 	auto GetVulkanDeviceDescriptionForTiming() -> std::string;
 	auto GetVulkanDeviceLuidForTiming() -> std::optional<std::array<std::byte, 8>>;
 

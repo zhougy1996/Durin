@@ -317,7 +317,7 @@ namespace Durin
 				return CreateMetalComputePipeline(Device.get(), Initializer);
 			}
 		private:
-			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override
+			auto RHIGetDefaultContext() -> IRHICommandContext* override
 			{ return CommandContext.get(); }
 		public:
 			auto RHIGetViewportBackBuffer(FRHIViewport* Viewport)
@@ -537,7 +537,7 @@ namespace Durin
 
 	auto GetMetalSubmissionQueue(FDynamicRHI& RHI) -> MTL::CommandQueue*
 	{
-		auto* Metal = dynamic_cast<FMetalDynamicRHI*>(&RHI);
+		auto* Metal = CastDynamicRHI<FMetalDynamicRHI>(&RHI);
 		return Metal ? Metal->GetSubmissionQueue() : nullptr;
 	}
 

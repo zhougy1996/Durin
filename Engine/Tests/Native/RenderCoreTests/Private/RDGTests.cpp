@@ -319,6 +319,12 @@ namespace Durin
 		}
 
 		// Captures backend payloads after RDG scratch storage and graph storage expire.
+		// The importer supplies the actual initial state of an external allocation.
+		void SeedExternalAccess(auto* Resource, ERHIAccess Access)
+		{
+			RHIValidation::SetAccess(FRHITransitionInfo::Whole(Resource, ERHIAccess::Discard, Access), Access);
+		}
+
 		class FBarrierRecordingContext : public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
@@ -333,7 +339,7 @@ namespace Durin
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
 			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+			auto Submit(FBatches) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHISubmitCommands"; }
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
@@ -473,11 +479,6 @@ namespace Durin
 		public:
 			std::vector<std::string> Operations;
 			std::vector<std::pair<FRHIBuffer*, uint64>> IndirectOperations;
-			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
-			{
-				FBarrierRecordingContext::RHITransition(Infos);
-				for (const auto& Info : Infos) RHIValidation::Commit(Info, GetPipeline());
-			}
 			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override
 			{ Operations.emplace_back("GraphicsPipeline"); }
 			auto RHISetComputePipelineState(FRHIComputePipelineState&) -> void override
@@ -1595,6 +1596,7 @@ namespace Durin
 				.SetFlags(ETextureCreateFlags::RenderTargetable));
 			auto First = Graph.AllocParameters<FRasterMergeParameters>();
 			auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			SeedExternalAccess(Color.GetReference(), ERHIAccess::ColorAttachmentReadWrite);
 			const auto Colors = Graph.RegisterExternalTexture(Color, "Color", ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite);
 			First->RenderTargets[0] = {Colors, WholeColor(), ERHIRenderTargetLoadAction::Clear};
 			Next->Output[0] = {Colors, {ERHITextureAspect::Color, Change == EChange::Mip ? 1u : 0u, 1,
@@ -1604,6 +1606,7 @@ namespace Durin
 			{
 				auto Depth = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Depth", 16, 16, EPixelFormat::D32)
 					.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+				SeedExternalAccess(Depth.GetReference(), ERHIAccess::DepthStencilReadWrite);
 				auto DepthRef = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::DepthStencilReadWrite, ERHIAccess::DepthStencilReadWrite);
 				First->RenderTargets.DepthStencil = {DepthRef, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 				Next->DepthStencil = First->RenderTargets.DepthStencil;
@@ -1679,6 +1682,7 @@ namespace Durin
 		auto Targets = Builder.AllocParameters<FRenderTargetBindingSlots>();
 		for (uint32 Slot = 0; Slot < MaxSimultaneousRenderTargets; ++Slot)
 			Targets->Output[Slot] = {Colors, {ERHITextureAspect::Color, 0, 1, MaxSimultaneousRenderTargets - 1u - Slot, 1}, ERHIRenderTargetLoadAction::Clear};
+		SeedExternalAccess(Depth.GetReference(), ERHIAccess::DepthStencilReadWrite);
 		Targets->DepthStencil = { .Texture = Builder.RegisterExternalTexture(Depth, "Depth", ERHIAccess::DepthStencilReadWrite, ERHIAccess::DepthStencilRead),
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}, .Access = ERHIAccess::DepthStencilRead };
 		Builder.AddRasterPass("ReadDepth", Targets, [](FRHICommandListImmediate&) {});
@@ -1734,6 +1738,7 @@ namespace Durin
 				.SetFlags(ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource));
 			Context.Sampled = Input;
 			const auto Color = Graph.RegisterExternalTexture(Output, "Color", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+			SeedExternalAccess(Input.GetReference(), ERHIAccess::GraphicsShaderReadWrite);
 			const auto Sampled = Graph.RegisterExternalTexture(Input, "Sampled", ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderRead);
 			for (uint32 Index = 0; Index < 3; ++Index)
 			{
@@ -1790,6 +1795,7 @@ namespace Durin
 			const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("A", 64, 4,
 				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource));
 			const auto Color = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+			SeedExternalAccess(Buffer.GetReference(), ERHIAccess::GraphicsShaderRead);
 			const auto A = Graph.RegisterExternalBuffer(Buffer, "A", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			for (uint32 Index = 0; Index < 3; ++Index)
 			{
@@ -1843,6 +1849,7 @@ namespace Durin
 			const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Words", 1280, 4, EBufferUsageFlags::DestinationCopy |
 				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource));
 			const auto Color = Graph.RegisterExternalTexture(Target, "Color", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+			SeedExternalAccess(Buffer.GetReference(), ERHIAccess::TransferWrite);
 			const auto Words = Graph.RegisterExternalBuffer(Buffer, "Words", ERHIAccess::TransferWrite, ERHIAccess::TransferWrite);
 			for (bool bStore : {true, false})
 			{
@@ -3677,8 +3684,10 @@ namespace Durin
 			64, 4, EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::UnorderedAccess));
 		auto VisibilityRHI = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Visibility",
 			64, 4, EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
+		SeedExternalAccess(ArgumentsRHI.GetReference(), ERHIAccess::ComputeShaderReadWrite);
 		const auto Arguments = Builder.RegisterExternalBuffer(ArgumentsRHI, "Arguments",
 			ERHIAccess::ComputeShaderReadWrite, ERHIAccess::IndirectArgumentRead);
+		SeedExternalAccess(VisibilityRHI.GetReference(), ERHIAccess::ComputeShaderReadWrite);
 		const auto Visibility = Builder.RegisterExternalBuffer(VisibilityRHI, "Visibility",
 			ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderRead);
 		std::atomic<uint32> Entered = 0;
@@ -4736,6 +4745,7 @@ namespace Durin
 		auto Physical = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Split", 64, 4, EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
 		FRDGBuilder Builder;
+		SeedExternalAccess(Physical.GetReference(), ERHIAccess::TransferRead);
 		const auto Buffer = Builder.RegisterExternalBuffer(Physical, "Split",
 			ERHIAccess::TransferRead, ERHIAccess::TransferRead);
 		const auto Producer = RDGTest::AddPass(Builder, "Producer", ERDGPassType::Compute,
@@ -4990,6 +5000,7 @@ namespace Durin
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage | ETextureCreateFlags::SourceCopy));
 		FRDGBuilder Graph;
 		Backend.Expected = Physical.GetReference();
+		SeedExternalAccess(Physical.GetReference(), ERHIAccess::GraphicsShaderRead);
 		const auto Texture = Graph.RegisterExternalTexture(Physical, "Layers",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead);
 		RDGTest::AddPass(Graph, "RewriteFirst", ERDGPassType::Compute,
@@ -5018,6 +5029,7 @@ namespace Durin
 		for (const auto& Physical : Backings)
 		{
 			FRDGBuilder Graph;
+			SeedExternalAccess(Physical.GetReference(), ERHIAccess::GraphicsShaderRead);
 			Backend.RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Physical.GetReference(), Graphics, ERHIPipeline::Graphics}});
 			const auto Texture = Graph.RegisterExternalTexture(Physical, "Tracked", ERHIAccess::Tracked, ERHIAccess::TransferRead);
 			RDGTest::AddPass(Graph, "Initialize", ERDGPassType::Compute,
@@ -5053,6 +5065,7 @@ namespace Durin
 		const auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2DArray("Planes")
 			.SetExtent(16, 16).SetNumMips(3).SetArraySize(3).SetFormat(EPixelFormat::D24S8)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
+		SeedExternalAccess(Texture.GetReference(), ERHIAccess::DepthStencilReadWrite);
 		const auto Handle = Graph.RegisterExternalTexture(Texture, "Planes",
 			ERHIAccess::DepthStencilReadWrite, ERHIAccess::DepthStencilReadWrite);
 		const auto Layout = Handle->GetSubresourceLayout();
@@ -5314,6 +5327,7 @@ namespace Durin
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
 		const auto Physical = MakeGraphTexture("ManagedRead");
+		SeedExternalAccess(Physical.GetReference(), ERHIAccess::TransferRead);
 		const auto Texture = Builder.RegisterExternalTexture(Physical,
 			"ManagedRead", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		RDGTest::AddPass(Builder, "ManagedRead", ERDGPassType::Graphics,
@@ -6178,6 +6192,7 @@ namespace Durin
 				"Transfer", 64, 4, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::ShaderResource));
 			constexpr auto Copy = ERHIAccess::TransferRead;
 			constexpr auto Read = ERHIAccess::ComputeShaderRead;
+			SeedExternalAccess(Physical.GetReference(), ERHIAccess::TransferRead);
 			const auto Buffer = Graph.RegisterExternalBuffer(Physical, "Transfer", Copy, Copy);
 			const auto Pass = RDGTest::AddPass(Graph, "Read", ERDGPassType::Compute,
 				RDGTest::FBuffer{{Buffer, 16, 16, ERDGUse::Read, Read}});
@@ -6550,12 +6565,14 @@ namespace Durin
 		FRDGBuilder Graph;
 		Graph.BeginCapture();
 		Graph.Configure({.bEnablePassCulling = true});
-		const auto Input = Graph.RegisterExternalTexture(MakeGraphTexture("Mips", 2), "Mips",
-			ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderRead);
-		const auto Depth = Graph.RegisterExternalTexture(MakeRefCount<FRHITexture>(
+		auto Import = [&](FTextureRHIRef Texture, std::string_view Name) {
+			SeedExternalAccess(Texture.GetReference(), ERHIAccess::ComputeShaderRead);
+			return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderRead);
+		};
+		const auto Input = Import(MakeGraphTexture("Mips", 2), "Mips");
+		const auto Depth = Import(MakeRefCount<FRHITexture>(
 			FRHITextureCreateDesc::Create2D("Depth", 64, 64, EPixelFormat::D32)
-				.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)),
-			"Depth", ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderRead);
+				.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)), "Depth");
 		const auto Shared = Graph.CreateSRV(Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		const std::array PerPass{Graph.CreateSRV(Input, WholeColor()),
 			Graph.CreateSRV(Input, {ERHITextureAspect::Color, 1, 1, 0, 1})};
@@ -6895,6 +6912,7 @@ namespace Durin
 		const int32 InitialReferences = Texture.GetRefCount();
 		{
 			FRDGBuilder Builder;
+			SeedExternalAccess(Texture.GetReference(), ERHIAccess::GraphicsShaderRead);
 			const auto External = Builder.RegisterExternalTexture(Texture,
 				"External", ERHIAccess::GraphicsShaderRead,
 				ERHIAccess::GraphicsShaderRead);

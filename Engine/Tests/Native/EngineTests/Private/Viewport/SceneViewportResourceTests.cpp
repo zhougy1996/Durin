@@ -64,8 +64,8 @@ namespace Durin
 			auto RHIEndFrame() -> void override {}
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
 			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
-			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return this; }
+			auto Submit(FBatches) -> void override {}
+			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
 			bool bAllowWindow = false;
 			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override
 			{
@@ -119,7 +119,6 @@ namespace Durin
 			{
 				for (const auto& Info : Transitions)
 				{
-					RHIValidation::Commit(Info);
 					if (Info.Texture && EnumHasAnyFlags(Info.Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)) ++TransitionCount;
 				}
 			}

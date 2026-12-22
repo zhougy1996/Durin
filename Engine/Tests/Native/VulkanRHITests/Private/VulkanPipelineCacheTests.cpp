@@ -139,7 +139,7 @@ namespace Durin::VulkanRHI
 							- (IsCompute ? Before.ComputePipelines.NativeCreations : Before.GraphicsPipelines.NativeCreations), 1u);
 						LastPipeline = Requests.back();
 					}
-					auto* Device = GetVulkanDeviceForTest(*static_cast<FVulkanDynamicRHI*>(GDynamicRHI));
+					auto* Device = GetVulkanDeviceForTest(*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 					const auto Used = Device->GetCacheMetadataBytes();
 					EXPECT_GT(Used, 0u);
 					auto Reservation = Device->ReserveCacheMetadata(128ull * 1024 * 1024);
@@ -183,7 +183,7 @@ namespace Durin::VulkanRHI
 			}
 			auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 			ASSERT_TRUE(Declaration);
-			auto* Device = GetVulkanDeviceForTest(*static_cast<FVulkanDynamicRHI*>(GDynamicRHI));
+			auto* Device = GetVulkanDeviceForTest(*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 			FGraphicsPipelineStateInitializer Graphics;
 			Graphics.BoundShaders.VertexShader = Shaders[0];
 			Graphics.BoundShaders.FragmentShader = Shaders[1];

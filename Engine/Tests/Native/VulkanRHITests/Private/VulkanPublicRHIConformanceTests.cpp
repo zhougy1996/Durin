@@ -81,7 +81,7 @@ namespace Durin::VulkanRHI
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
 				const std::array Colors{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
-				const uint32 Alignment = static_cast<uint32>(GetVulkanDeviceForTest(*static_cast<FVulkanDynamicRHI*>(GDynamicRHI))->GetGpuProperties().limits.minUniformBufferOffsetAlignment);
+				const uint32 Alignment = static_cast<uint32>(GetVulkanDeviceForTest(*Durin::GetDynamicRHI<FVulkanDynamicRHI>())->GetGpuProperties().limits.minUniformBufferOffsetAlignment);
 				const uint32 Stride = std::max(Alignment, 16u);
 				auto Buffer = Deferred ? TRefCountPtr<FRHIBuffer>{} : GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
 					"DynamicOffsetColors", Stride * 3, 16, EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::Static));
@@ -762,7 +762,7 @@ namespace Durin::VulkanRHI
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 					PollVulkanGPUTimingForTest(
-						*static_cast<FVulkanDynamicRHI*>(GDynamicRHI));
+						*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 					ModeSnapshots[ModeIndex] =
 						GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});

@@ -88,7 +88,7 @@ namespace Durin::VulkanRHI
 		const auto Found = std::ranges::find(ImageStates, Image, &std::pair<vk::Image, ERHIAccess>::first);
 		const ERHIAccess Access = Found == ImageStates.end() ? ERHIAccess::None : Found->second;
 		SetTrackedAccess({Access, ERHIPipeline::Graphics});
-		RHIValidation::SetAccess({this, {ERHITextureAspect::Color, 0, 1, 0, 1}}, Access);
+		Context.RecordValidationAccess({this, {ERHITextureAspect::Color, 0, 1, 0, 1}}, Access);
 		if (Viewport->AcquiredSemaphore != nullptr)
 		{
 			// The acquire lambda retires after translation. Its semaphore belongs to

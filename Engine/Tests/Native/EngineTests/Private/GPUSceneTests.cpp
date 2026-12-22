@@ -90,7 +90,7 @@ namespace
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
 			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
-			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+			auto Submit(FBatches) -> void override
 			{} // The inline executor flushes the default context at submission boundaries.
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
@@ -119,7 +119,6 @@ namespace
 				std::vector<FRHITransitionInfo> Buffers, Textures;
 				for (const auto& Info : Infos)
 				{
-					RHIValidation::Commit(Info);
 					(Info.Buffer ? Buffers : Textures).push_back(Info);
 				}
 				if (!Buffers.empty())
@@ -216,7 +215,7 @@ namespace
 			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> TRefCountPtr<FRHIViewport> override { return {}; }
 			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override {}
 			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override { return {}; }
-			auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return &Context; }
+			auto RHIGetDefaultContext() -> IRHICommandContext* override { return &Context; }
 			auto RHIGetViewportBackBuffer(FRHIViewport*) -> TRefCountPtr<FRHITexture> override { return {}; }
 			auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override { return {}; }
 			auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }

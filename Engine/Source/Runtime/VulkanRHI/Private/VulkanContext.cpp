@@ -179,14 +179,14 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanDynamicRHI::RHIGetParallelCommandContextImpl(const FRHIParallelRenderPassState& Pass) noexcept -> std::unique_ptr<IRHICommandContext>
+	auto FVulkanDynamicRHI::RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> FRecordingContext
 	{
 		const auto& Native = static_cast<const FVulkanParallelRenderPassState&>(Pass);
 		std::unique_ptr<FVulkanCommandListContext> Context(new FVulkanCommandListContext(
 			this, *Device, Native.Queue, vk::CommandBufferLevel::eSecondary));
 		Context->ParentSignal = Native.Signal;
 		Context->Inheritance = Native.Inheritance;
-		return Context;
+		return FRecordingContext(std::move(Context));
 	}
 
 	FVulkanCommandListContext::FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue)
@@ -209,9 +209,6 @@ namespace Durin::VulkanRHI
 		if (bIndependent || Level == vk::CommandBufferLevel::eSecondary)
 		{
 			require(IsExecutingRHICommands());
-#if ENABLE_RHI_VALIDATION
-			bDeferValidation = true;
-#endif
 		}
 		else CheckRHIExecutionThread();
 	}
@@ -265,40 +262,38 @@ namespace Durin::VulkanRHI
 		if (ReplayStorageOwner && HasPendingCommands() && (bIndependentPrimary || !Queue->GetCompletionTracker().HasFailed())) GetPayload();
 	}
 
-	auto FVulkanDynamicRHI::RHIGetCommandContextImpl(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>
+	auto FVulkanDynamicRHI::RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext
 	{
 		require(IsSingleRHIPipeline(Pipeline));
 		auto* Queue = Pipeline == ERHIPipeline::AsyncCompute ? Device->GetComputeQueue() : Device->GetGraphicsQueue();
 		require(Queue);
-		return std::unique_ptr<FVulkanCommandListContext>(new FVulkanCommandListContext(
-			this, *Device, Queue, vk::CommandBufferLevel::ePrimary, true));
+		return FRecordingContext(std::unique_ptr<FVulkanCommandListContext>(new FVulkanCommandListContext(
+			this, *Device, Queue, vk::CommandBufferLevel::ePrimary, true)));
 	}
 
-	auto FVulkanDynamicRHI::RHIFinalizeContextsImpl(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult
+	auto FVulkanDynamicRHI::RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult
 	{
 		FRHIFinalizeContextsResult Result;
 		if (Args.bRenderPassChild)
 		{
-			require(Args.Graphics && !Args.AsyncCompute);
-			auto& Context = static_cast<FVulkanCommandListContext&>(*Args.Graphics);
+			require(Args.Graphics.Native && !Args.AsyncCompute.Native);
+			auto& Context = static_cast<FVulkanCommandListContext&>(*Args.Graphics.Native);
 			Context.CheckRecordingThread();
 			require(Context.Inheritance);
 			if (Context.Secondary) Context.Secondary->End();
 			auto Child = std::make_unique<FVulkanRenderPassChild>();
-#if ENABLE_RHI_VALIDATION
-			if (Context.ValidationTracker) Child->Validation = Context.ValidationTracker->Finalize();
-#endif
 			Child->RecordedAccess = std::move(Context.RecordedAccess);
 			Child->DescriptorPools = Context.PendingGfxState->TakeDescriptorPools();
 			Child->Allocations = std::move(Context.SecondaryAllocations);
 			Child->Commands = std::exchange(Context.Secondary, nullptr);
 			Result.RenderPassChild = std::move(Child);
-			Args.Graphics.reset();
+			Args.Graphics.Native.reset();
 			return Result;
 		}
 
-		auto Finalize = [](std::unique_ptr<IRHICommandContext> Encoder) -> std::unique_ptr<IRHIPlatformCommandBatch>
+		auto Finalize = [](FRecordingContext& Slot) -> std::unique_ptr<IRHIPlatformCommandBatch>
 		{
+			auto Encoder = std::move(Slot.Native);
 			if (!Encoder) return {};
 			auto& Context = static_cast<FVulkanCommandListContext&>(*Encoder);
 			Context.CheckRecordingThread();
@@ -307,28 +302,21 @@ namespace Durin::VulkanRHI
 				Context.GetPayload().RetainAllocation(Pools);
 			return Context.RHIFinalizeLocalCommands();
 		};
-		Result.Graphics = Finalize(std::move(Args.Graphics));
-		Result.AsyncCompute = Finalize(std::move(Args.AsyncCompute));
+		Result.Graphics = Finalize(Args.Graphics);
+		Result.AsyncCompute = Finalize(Args.AsyncCompute);
 		return Result;
 	}
 
 	auto FVulkanCommandListContext::RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>
 	{
 		CheckRecordingThread();
-#if ENABLE_RHI_VALIDATION
-		auto Ops = ValidationTracker ? ValidationTracker->Finalize() : std::vector<RHIValidation::FOperation>{};
-		if (!HasPendingCommands() && Ops.empty()) return {};
-#else
+		if (!bIndependentPrimary) return RHIFinalizePendingCommands();
 		if (!HasPendingCommands()) return {};
-#endif
 		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
-		if (HasPendingCommands()) Payloads.push_back(Finalize());
+		Payloads.push_back(Finalize());
 		auto Batch = std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
 		Batch->Family = Queue->GetFamilyIndex();
-		if (!Batch->Payloads.empty()) Batch->RecordedAccess = std::move(RecordedAccess);
-#if ENABLE_RHI_VALIDATION
-		Batch->Validation = std::move(Ops);
-#endif
+		Batch->RecordedAccess = std::move(RecordedAccess);
 		return Batch;
 	}
 
@@ -536,8 +524,10 @@ namespace Durin::VulkanRHI
 		// Vulkan allows a pipeline bound before this pass. It may still be
 		// replaced before the first draw, so only reject it on consumption.
 		const auto* Inherited = PendingGfxState->GetPipelineState();
-		bIncompatibleInheritedPipeline = HasValidationContext() && Inherited
-			&& !Inherited->IsCompatibleWithPass(RenderPassInfo.RenderTargetLayout);
+		if (HasValidationContext() && Inherited && !Inherited->IsCompatibleWithPass(RenderPassInfo.RenderTargetLayout))
+			IncompatibleInheritedPass = DebugName;
+		else
+			IncompatibleInheritedPass.reset();
 #endif
 		// Pass names are deliberately excluded from render-pass identity and only annotate GPU work.
 		FVulkanRenderPassManager& RenderPassManager = Device.GetRenderPassManager();
@@ -573,9 +563,6 @@ namespace Durin::VulkanRHI
 			for (auto& Result : Children)
 			{
 				auto& Child = static_cast<FVulkanRenderPassChild&>(*Result);
-#if ENABLE_RHI_VALIDATION
-				Child.RecordedAccess.ReplayValidation(Child.Validation);
-#endif
 				Child.RecordedAccess.CommitOwnership(Family);
 				Child.RecordedAccess = {};
 				if (Child.Commands) Handles.push_back(Child.Commands->GetHandle());
@@ -794,7 +781,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRecordingThread();
 #if ENABLE_RHI_VALIDATION
-		bIncompatibleInheritedPipeline = false;
+		IncompatibleInheritedPass.reset();
 #endif
 		const auto* Previous = PendingGfxState->GetPipelineState();
 		if (!Previous || Previous->GetKey().PipelineLayout != static_cast<FVulkanGraphicsPipelineState&>(GraphicsPipelineState).GetKey().PipelineLayout)
@@ -918,14 +905,11 @@ namespace Durin::VulkanRHI
 		{
 			require(Queue == Device.GetGraphicsQueue() && GetPipeline() == ERHIPipeline::Graphics);
 			auto& Barrier = RecordedAccess.Barriers.emplace_back();
-#if ENABLE_RHI_VALIDATION
-			if (ValidationTracker) Barrier.PriorUses = ValidationTracker->Finalize();
-#endif
 			Barrier.Infos.assign(Batch.Infos.begin(), Batch.Infos.end());
 		}
 		else
 		{
-			const auto Valid = Batch.Validate(Queue->GetFamilyIndex());
+			const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
 			requiref(Valid, "{}", Valid.error());
 		}
 		for (const auto& Entry : Batch.Infos)
@@ -961,7 +945,6 @@ namespace Durin::VulkanRHI
 		}
 		if (bIndependentPrimary) return;
 		Batch.CommitBarrier(Queue->GetFamilyIndex());
-		for (const auto& Info : Batch.Infos) RHIValidation::Commit(Info, GetPipeline());
 	}
 
 	void FVulkanCommandListContext::RHITransition(std::span<const FRHITransitionInfo> Infos)
@@ -989,7 +972,7 @@ namespace Durin::VulkanRHI
 		requiref(VulkanTransition->BeginOn(Queue->GetId()),
 			"Vulkan split transition begin is not single-use.");
 		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
-		const auto Valid = Batch.Validate(Queue->GetFamilyIndex());
+		const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
 		requiref(Valid, "{}", Valid.error());
 		// Renames replace the entire allocation. Keep event pairs on stable backings.
 		if (std::ranges::any_of(Batch.Infos, [](const auto& Entry) {
@@ -1021,7 +1004,7 @@ namespace Durin::VulkanRHI
 			"Vulkan split transition must end on the physical queue where it began.");
 		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
 		if (!VulkanTransition->GetEvent()) return RecordBarriers(Batch);
-		const auto Valid = Batch.Validate(Queue->GetFamilyIndex());
+		const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
 		requiref(Valid, "{}", Valid.error());
 		auto Barriers = BuildBarrierSet(Batch);
 		const std::array Events{VulkanTransition->GetEvent()};
@@ -1034,7 +1017,6 @@ namespace Durin::VulkanRHI
 			.setImageMemoryBarriers(Barriers.Images)};
 		GetCommandBuffer()->GetHandle().waitEvents2(Events, Dependencies);
 		Batch.CommitBarrier(Queue->GetFamilyIndex());
-		for (const auto& Info : Batch.Infos) RHIValidation::Commit(Info, GetPipeline());
 	}
 
 	auto FVulkanCommandListContext::RHIWriteBuffer(
@@ -1121,11 +1103,11 @@ namespace Durin::VulkanRHI
 		if (!Range) { Request->Fail(); return; }
 		GVulkanMemoryBaselineTracker.RecordReadback(NumBytes);
 		const std::array Before{FRHITransitionInfo{Range.GetBuffer(), Range.GetOffset(), NumBytes, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
-		RHITransition(Before);
+		GetHighestLevelContext().RHITransition(Before);
 		const std::array Regions{FRHIBufferCopyRegion{Offset, Range.GetOffset(), NumBytes}};
 		GetHighestLevelContext().RHICopyBuffer(Source, Range.GetBuffer(), Regions);
 		const std::array After{FRHITransitionInfo{Range.GetBuffer(), Range.GetOffset(), NumBytes, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
-		RHITransition(After);
+		GetHighestLevelContext().RHITransition(After);
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitBufferCopy");
 			Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
@@ -1311,8 +1293,8 @@ namespace Durin::VulkanRHI
 			PendingGfxState->GetPipelineState();
 		checkf(PipelineState, "Draw requires an active graphics pipeline.");
 #if ENABLE_RHI_VALIDATION
-		requiref(!bIncompatibleInheritedPipeline, "Draw inherited incompatible render targets pass={}",
-			ValidationDiagnostic.Pass.ToString());
+		if (IncompatibleInheritedPass)
+			requiref(false, "Draw inherited incompatible render targets pass={}", IncompatibleInheritedPass->ToString());
 #endif
 		std::unordered_set<uint32> ValidatedStreams;
 		for (const FRHIVertexElementIdentity& Element :
@@ -1666,7 +1648,7 @@ namespace Durin::VulkanRHI
 		return Payload;
 	}
 
-	auto FVulkanDynamicRHI::RHIGetDefaultContextImpl() -> IRHICommandContext*
+	auto FVulkanDynamicRHI::RHIGetDefaultContext() -> IRHICommandContext*
 	{
 		CheckRHIExecutionThread();
 		return Device->GetImmediateContext();

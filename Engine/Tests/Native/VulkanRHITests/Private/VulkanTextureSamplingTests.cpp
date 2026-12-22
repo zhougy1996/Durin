@@ -308,7 +308,7 @@ namespace Durin
 #else
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_NE(GDynamicRHI, nullptr);
-			auto* VulkanRHI = static_cast<VulkanRHI::IVulkanDynamicRHI*>(GDynamicRHI);
+			auto* VulkanRHI = Durin::GetDynamicRHI<VulkanRHI::IVulkanDynamicRHI>();
 			const VkDevice Device = VulkanRHI->RHIGetVkDevice();
 			const VkPhysicalDevice PhysicalDevice = VulkanRHI->RHIGetVkPhysicalDevice();
 			ASSERT_NE(Device, VK_NULL_HANDLE);
@@ -904,7 +904,7 @@ namespace Durin
 			FBufferViewRHIRef StorageView = GDynamicRHI->RHICreateBufferView(
 				Storage, MakeDefaultBufferViewDesc(*Storage, ERHIBufferViewType::StructuredStorage));
 			ASSERT_TRUE(UniformView && StorageView);
-			auto* Vulkan = static_cast<VulkanRHI::FVulkanDynamicRHI*>(GDynamicRHI);
+			auto* Vulkan = Durin::GetDynamicRHI<VulkanRHI::FVulkanDynamicRHI>();
 			static_cast<VulkanRHI::IVulkanDynamicRHI*>(Vulkan)->RHIExecuteCommandBufferForBackendIntegration([&](vk::CommandBuffer) {
 				auto* Context = static_cast<IRHICommandContext*>(VulkanRHI::GetVulkanDeviceForTest(*Vulkan)->GetImmediateContext());
 				Context->RHISetComputePipelineState(*Pipeline);
@@ -1253,13 +1253,14 @@ namespace Durin
 				SecondBuffer, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			SetRenderPassTranslationProbe(nullptr);
-			const auto Deferred = Snapshot();
-			EXPECT_EQ(Deferred.LastSubmittedToken, Before.LastSubmittedToken);
+			// The serial prefix and both translated primaries submit as they become ready.
+			const auto Ready = Snapshot();
+			EXPECT_EQ(Ready.LastSubmittedToken, Before.LastSubmittedToken + 3);
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
 			const auto Submitted = Snapshot();
-			// Serial prefix, two worker payloads and serial tail share one native fence.
-			EXPECT_EQ(Submitted.LastSubmittedToken, Deferred.LastSubmittedToken + 4);
-			EXPECT_EQ(Submitted.PendingSubmissionCount, Deferred.PendingSubmissionCount + 1);
+			// The explicit submit owns only the tail.
+			EXPECT_EQ(Submitted.LastSubmittedToken, Ready.LastSubmittedToken + 1);
+			EXPECT_EQ(Submitted.PendingSubmissionCount, Ready.PendingSubmissionCount + 1);
 			EXPECT_EQ(Primaries.load(), 2u);
 			RHICmdList.Transition(std::array{FRHITransitionInfo{
 				FinalTexture, WholeColor, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
@@ -2012,7 +2013,7 @@ namespace Durin
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 				VkPhysicalDeviceFeatures Features{};
 				vkGetPhysicalDeviceFeatures(
-					static_cast<VulkanRHI::IVulkanDynamicRHI*>(GDynamicRHI)->RHIGetVkPhysicalDevice(),
+					Durin::GetDynamicRHI<VulkanRHI::IVulkanDynamicRHI>()->RHIGetVkPhysicalDevice(),
 					&Features);
 				bFragmentStoresSupported = Features.fragmentStoresAndAtomics == VK_TRUE;
 			});

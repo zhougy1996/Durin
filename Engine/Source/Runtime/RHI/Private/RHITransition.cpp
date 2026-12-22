@@ -159,43 +159,79 @@ namespace Durin::RHIValidation
 	}
 
 #if ENABLE_RHI_VALIDATION
-	static auto Pending(const FRHIResourceRange& Resource) -> std::vector<FRHIResourceRange>&
+	static auto Pending(const FRHIResourceRange& Resource) -> std::vector<FPendingSplit>&
 	{
 		return Resource.Buffer ? Resource.Buffer->GetValidationState().PendingSplits
 			: Resource.Texture->GetValidationState().PendingSplits;
 	}
 
-	static bool IsPending(const FRHIResourceRange& Resource)
+	static bool OverlapsSplit(const std::vector<FPendingSplit>& Pending, const FPendingSplit& Info)
 	{
-		return std::ranges::any_of(Pending(Resource), [&](const auto& Range) { return Resource.Overlaps(Range); });
+		return std::ranges::any_of(Pending, [&](const auto& Split)
+		{
+			return Info.Size ? Split.Overlaps(Info.Offset, Info.Size) : Split.Overlaps(Info.Range);
+		});
+	}
+
+	static FPendingSplit SplitInfo(const FRHITransitionInfo& Info)
+	{
+		return {Info.Offset, Info.Size, Info.Range, Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents};
+	}
+
+	static void UpdateSplit(std::vector<FPendingSplit>& Pending, const FPendingSplit& Info, ETransitionPhase Phase)
+	{
+		if (Phase == ETransitionPhase::Begin)
+		{
+			RHI_VALIDATION_CHECK(!OverlapsSplit(Pending, Info));
+			Pending.push_back(Info);
+			return;
+		}
+		const auto Match = std::ranges::find(Pending, Info);
+		RHI_VALIDATION_CHECKF(Match != Pending.end(), "Split end does not match an open transition.");
+		Pending.erase(Match);
 	}
 
 	void BeginSplit(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (!IsEnabled()) return;
-		for (const auto& Info : Infos) RHI_VALIDATION_CHECK(!IsPending(Info));
-		for (const auto& Info : Infos) Pending(Info).push_back(Info);
+		for (const auto& Info : Infos) UpdateSplit(Pending(Info), SplitInfo(Info), ETransitionPhase::Begin);
 	}
 
 	void EndSplit(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (!IsEnabled()) return;
-		for (const auto& Info : Infos) RHI_VALIDATION_CHECK(std::ranges::contains(Pending(Info), static_cast<const FRHIResourceRange&>(Info)));
-		for (const auto& Info : Infos) std::erase(Pending(Info), static_cast<const FRHIResourceRange&>(Info));
+		for (const auto& Info : Infos) UpdateSplit(Pending(Info), SplitInfo(Info), ETransitionPhase::End);
 	}
 
-	auto FOperation::Validate() const -> std::expected<void, std::string>
+	FResourceIdentity::FResourceIdentity(const FRHIBuffer* Buffer, uint64 Offset, uint64 Size)
+		: Resource(FBuffer{TRefCountPtr<const FRHIBuffer>(Buffer->GetValidationBacking()), Offset, Size})
 	{
-		if (!IsSingleRHIPipeline(Pipeline)) return std::unexpected("Resource use requires a single executing pipeline.");
+	}
+
+	FResourceIdentity::FResourceIdentity(const FRHITexture* Texture, FRHITextureSubresourceRange Range)
+		: Resource(FTexture{TRefCountPtr<const FRHITexture>(Texture), Texture->GetValidationGeneration(), Range})
+	{
+	}
+
+	FResourceIdentity::FResourceIdentity(const FRHIResourceRange& Range)
+		: FResourceIdentity(Range.Buffer ? FResourceIdentity(Range.Buffer, Range.Offset, Range.Size)
+			: FResourceIdentity(Range.Texture, Range.Range))
+	{
+	}
+
+	auto FResourceIdentity::Validate(ERHIAccess Access, ERHIPipeline Pipeline, EAccessCheck Mode) const
+		-> std::expected<void, std::string>
+	{
 		ERHIAccess Tracked{};
-		if (const auto* Bytes = std::get_if<FBufferUse>(&Use))
+		if (const auto* Bytes = std::get_if<FBuffer>(&Resource))
 		{
-			const auto& [Buffer, Offset, Size, Access, Mode] = *Bytes;
-			if (!Buffer || !Size || Offset > Buffer->GetSize() || Size > Buffer->GetSize() - Offset)
+			const auto& [Buffer, Offset, Size] = *Bytes;
+			if (!Size || Offset > Buffer->GetSize() || Size > Buffer->GetSize() - Offset)
 				return std::unexpected("Invalid buffer use range.");
-			const auto& Tracker = Buffer->GetValidationState();
+			// A buffer that originally backed itself may now redirect to a new allocation.
+			const auto& Tracker = Buffer->FRHIBuffer::GetValidationState();
 			for (const auto& Range : Tracker.PendingSplits)
-				if (Range.Overlaps({Range.Buffer, Offset, Size}))
+				if (Range.Overlaps(Offset, Size))
 					return std::unexpected("Buffer use overlaps an open split.");
 			if (!Tracker.Validate(Offset, Size, Access, Tracked, Mode, Pipeline))
 				return std::unexpected(std::format("RHI buffer use mismatch: resource={}, offset={}, size={}, expected={}, tracked={}, pipeline={}.",
@@ -203,16 +239,12 @@ namespace Durin::RHIValidation
 		}
 		else
 		{
-			const auto& [Image, Range, Access, Mode] = std::get<FTextureUse>(Use);
-			if (!Image || !Range.NumMips || !Range.NumArrayLayers || Range.FirstMip >= Image->GetNumMips()
-				|| Range.NumMips > Image->GetNumMips() - Range.FirstMip || Range.FirstArrayLayer >= Image->GetArraySize()
-				|| Range.NumArrayLayers > Image->GetArraySize() - Range.FirstArrayLayer)
-				return std::unexpected("Invalid texture use range.");
-			const auto& Tracker = Image->GetValidationState();
-			for (const auto& Split : Tracker.PendingSplits)
-				if (Split.Overlaps({Split.Texture, Range}))
+			const auto& [Image, State, Range] = std::get<FTexture>(Resource);
+			if (!State->Contains(Range)) return std::unexpected("Invalid texture use range.");
+			for (const auto& Split : State->PendingSplits)
+				if (Split.Overlaps(Range))
 					return std::unexpected("Texture use overlaps an open split.");
-			if (!Tracker.Validate(Range, Access, Tracked, Mode, Pipeline))
+			if (!State->Validate(Range, Access, Tracked, Mode, Pipeline))
 				return std::unexpected(std::format(
 					"RHI texture use mismatch: resource={}, aspects={}, mip={}+{}, layer={}+{}, expected={}, tracked={}, pipeline={}.",
 					static_cast<const void*>(Image.GetReference()), uint32(Range.Aspects), Range.FirstMip,
@@ -221,40 +253,120 @@ namespace Durin::RHIValidation
 		return {};
 	}
 
-	void FOperation::Replay() const
+	void FResourceIdentity::Apply(ERHIAccess Access, ERHIPipeline Pipeline) const
 	{
-		const auto Result = Validate();
-		if (!Result && CopyRegion != UINT32_MAX)
+		if (const auto* Bytes = std::get_if<FBuffer>(&Resource))
+			Bytes->Backing->FRHIBuffer::GetValidationState().Apply(Bytes->Offset, Bytes->Size, Access, Pipeline);
+		else
 		{
-			const auto Access = std::visit([](const auto& Entry) { return Entry.Access; }, Use);
+			const auto& Texture = std::get<FTexture>(Resource);
+			Texture.State->Apply(Texture.Range, Access, Pipeline);
+		}
+	}
+
+	void FAssert::Replay() const
+	{
+		RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipeline));
+		const auto Result = Identity.Validate(Access, Pipeline, Mode);
+		if (!Result && CopyRegion != UINT32_MAX)
 			RHI_VALIDATION_CHECKF(false, "Copy {} region {}: {}", Access == ERHIAccess::TransferRead ? "source" : "destination",
 				CopyRegion, Result.error());
-		}
 		if (!Result && Diagnostic.Operation)
 			RHI_VALIDATION_CHECKF(false, "{} pass={}: {}", Diagnostic.Operation, Diagnostic.Pass.ToString(), Result.error());
 		RHI_VALIDATION_CHECKF(Result, "{}", Result.error());
 	}
 
-	void Replay(std::vector<FOperation>& Ops)
+	void FTracker::Transition(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline, ETransitionPhase Phase)
 	{
-		for (const auto& Op : Ops) Op.Replay();
-		Ops.clear();
+		if (Infos.empty()) return;
+		FTransition Batch{{}, Pipeline, Phase};
+		Batch.Entries.reserve(Infos.size());
+		for (const auto& Info : Infos)
+			Batch.Entries.push_back({FResourceIdentity(Info), Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents});
+		AddOp(std::move(Batch));
+	}
+
+	static void UpdateSplit(const FTransition::FEntry& Entry, ETransitionPhase Phase)
+	{
+		if (const auto* Bytes = std::get_if<FResourceIdentity::FBuffer>(&Entry.Identity.Resource))
+			UpdateSplit(Bytes->Backing->FRHIBuffer::GetValidationState().PendingSplits,
+				{Bytes->Offset, Bytes->Size, {}, Entry.Before, Entry.After, Entry.bDiscardContents}, Phase);
+		else
+		{
+			const auto& Texture = std::get<FResourceIdentity::FTexture>(Entry.Identity.Resource);
+			UpdateSplit(Texture.State->PendingSplits,
+				{0, 0, Texture.Range, Entry.Before, Entry.After, Entry.bDiscardContents}, Phase);
+		}
+	}
+
+	void FTransition::Replay() const
+	{
+		RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipeline));
+		if (Phase == ETransitionPhase::End)
+			for (const auto& Entry : Entries) UpdateSplit(Entry, Phase);
+		// Check the entire batch against the same prior state before publishing any changes.
+		for (const auto& Entry : Entries)
+		{
+			const auto Valid = Entry.Identity.Validate(Entry.Before, ERHIPipeline::None);
+			RHI_VALIDATION_CHECKF(Valid, "Invalid transition: {}", Valid.error());
+		}
+		for (const auto& Entry : Entries)
+			if (Phase == ETransitionPhase::Begin) UpdateSplit(Entry, Phase);
+			else Entry.Identity.Apply(Entry.After, Pipeline);
+	}
+
+	bool FOperationList::TryReplay()
+	{
+		for (auto It = Operations.begin(); It != Operations.end(); ++It)
+		{
+			if (auto* Wait = std::get_if<FWait>(&*It))
+			{
+				RHI_VALIDATION_CHECK(Wait->Fence);
+				if (!Wait->Fence->bSignaled)
+				{
+					Operations.erase(Operations.begin(), It);
+					return false;
+				}
+			}
+			else if (auto* Signal = std::get_if<FSignal>(&*It))
+			{
+				RHI_VALIDATION_CHECK(Signal->Fence && !Signal->Fence->bSignaled);
+				Signal->Fence->bSignaled = true;
+			}
+			else if (auto* Publication = std::get_if<FSetTrackedAccess>(&*It))
+			{
+				const auto [Access, Pipelines] = Publication->Published;
+				RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines) || Pipelines == ERHIPipeline::All);
+				const auto Valid = Publication->Identity.Validate(Access, Pipelines, EAccessCheck::Publication);
+				RHI_VALIDATION_CHECKF(Valid, "Invalid access publication: {}", Valid.error());
+			}
+			else if (auto* Alias = std::get_if<FAliasingOverlap>(&*It))
+			{
+				if (Alias->Before)
+					RHI_VALIDATION_CHECK(Alias->Before->Validate(ERHIAccess::Discard, ERHIPipeline::None));
+				RHI_VALIDATION_CHECK(Alias->After.Validate(ERHIAccess::Discard, ERHIPipeline::None));
+				if (Alias->Before) Alias->Before->Apply(ERHIAccess::None, ERHIPipeline::All);
+				Alias->After.Apply(ERHIAccess::None, ERHIPipeline::All);
+			}
+			else if (auto* Transition = std::get_if<FTransition>(&*It))
+				Transition->Replay();
+			else
+				std::get<FAssert>(*It).Replay();
+		}
+		Operations.clear();
+		return true;
+	}
+
+	void FOperationList::Replay()
+	{
+		const bool Complete = TryReplay();
+		RHI_VALIDATION_CHECKF(Complete, "Unresolved validation wait at ordered replay.");
 	}
 #endif
 }
 
 namespace Durin
 {
-#if ENABLE_RHI_VALIDATION
-	void IRHIComputeContext::ValidateAccess(RHIValidation::FUse Use, uint32 CopyRegion)
-	{
-		RHIValidation::FOperation Op{std::move(Use), GetPipeline(), CopyRegion};
-		Op.Diagnostic = ValidationDiagnostic;
-		if (ValidationTracker) ValidationTracker->AddOp(std::move(Op));
-		else Op.Replay();
-	}
-#endif
-
 	auto RHIPrivate::ResolveTransition(FRHITransitionInfo Info) -> FRHITransitionInfo
 	{
 		if (Info.ExpectedBefore != ERHIAccess::Tracked && Info.RequiredAfter != ERHIAccess::Tracked) return Info;
@@ -287,7 +399,7 @@ namespace Durin
 	auto RHIValidation::CheckTransition(const FRHITransitionInfo& Info, ERHIPipeline Pipelines) -> std::expected<void, std::string>
 	{
 		if (!IsEnabled()) return {};
-		if (IsPending(Info)) return std::unexpected("Transition overlaps an open split.");
+		if (OverlapsSplit(Pending(Info), SplitInfo(Info))) return std::unexpected("Transition overlaps an open split.");
 		const auto Mode = Pipelines == ERHIPipeline::None ? EAccessCheck::Exact : EAccessCheck::Publication;
 		ERHIAccess Tracked{};
 		if (Info.Buffer)
@@ -318,21 +430,6 @@ namespace Durin
 
 	void IRHIComputeContext::RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos)
 	{
-#if ENABLE_RHI_VALIDATION
-		if (RHIValidation::IsEnabled())
-		{
-			for (const auto& Info : Infos)
-			{
-				RHI_VALIDATION_CHECKF(IsSingleRHIPipeline(Info.Pipelines) || Info.Pipelines == ERHIPipeline::All,
-					"Invalid access publication pipeline mask.");
-				const auto Whole = Info.Resource->GetResourceType() == ERHIResourceType::Buffer
-					? FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Info.Resource), Info.Access, Info.Access)
-					: FRHITransitionInfo::Whole(static_cast<FRHITexture*>(Info.Resource), Info.Access, Info.Access);
-				const auto Result = RHIValidation::CheckTransition(Whole, Info.Pipelines);
-				RHI_VALIDATION_CHECKF(Result, "Invalid access publication (access={}, pipelines={}): {}", uint32(Info.Access), uint32(Info.Pipelines), Result.error());
-			}
-		}
-#endif
 		for (const auto& Info : Infos) PublishTrackedAccess(Info);
 	}
 }

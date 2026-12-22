@@ -51,7 +51,7 @@ namespace
 			ADD_FAILURE();
 			return {};
 		}
-		auto RHIGetDefaultContextImpl() -> IRHICommandContext* override { return nullptr; }
+		auto RHIGetDefaultContext() -> IRHICommandContext* override { return nullptr; }
 		auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
 		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> FVertexDeclarationRHIRef override { return {}; }
 		auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }

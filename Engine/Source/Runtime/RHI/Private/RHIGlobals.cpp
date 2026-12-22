@@ -1,6 +1,7 @@
 #include "RHIGlobals.h"
 
 #include "DynamicRHI.h"
+#include "Backend/RHIValidation.h"
 #include "PipelineStateCache.h"
 #include "RHICommandList.h"
 #include "RHIThread.h"
@@ -66,7 +67,7 @@ namespace Durin
 			if (GDynamicRHI || RHIThreadOwner)
 				ExitOnStartupFailure("RHI", "Cannot initialize RHI more than once.");
 
-			GDynamicRHI = CreateBackend();
+			GDynamicRHI = RHIValidation::CreateDevice(std::unique_ptr<FDynamicRHI>(CreateBackend())).release();
 			if (!GDynamicRHI) ExitOnStartupFailure("RHI", "Failed to create dynamic RHI.");
 			if (bThreaded)
 			{
@@ -181,7 +182,7 @@ namespace Durin
 		requiref(!GRenderingThread,
 			"Stop and join the rendering thread before entering RHI lifecycle operations.");
 		check(GDynamicRHI);
-		auto& Cache = GDynamicRHI->PipelineStateCache;
+		auto& Cache = GDynamicRHI->GetNativeRHI().PipelineStateCache;
 		RHIReleaseResourcesDelegate.Broadcast();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
 		FRHICommandListImmediate::Get().ImmediateFlush(

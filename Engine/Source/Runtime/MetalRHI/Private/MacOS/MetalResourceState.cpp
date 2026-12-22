@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	auto ApplyMetalTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::optional<std::string>
+	auto ValidateMetalTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::optional<std::string>
 	{
 		if (auto Valid = ValidateTransitions(Transitions); !Valid) return Valid.error();
 		for (const auto& Transition : Transitions)
@@ -15,9 +15,7 @@ namespace Durin
 				return "Metal buffer transition requires a native Metal buffer.";
 			if (Transition.Texture && !dynamic_cast<FMetalTexture*>(Transition.Texture))
 				return "Metal texture transition requires a native Metal texture.";
-			if (auto Valid = RHIValidation::CheckTransition(Transition); !Valid) return Valid.error();
 		}
-		for (const auto& Transition : Transitions) RHIValidation::Commit(Transition);
 		return {};
 	}
 

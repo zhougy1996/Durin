@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
+#include "Backend/RHIValidationTracker.h"
 
 #include "RHIShaderParameters.h"
 #include "RHIResources.h"
@@ -26,47 +27,6 @@ namespace Durin
 		inline constexpr bool IsEnabled() { return false; }
 #else
 		RHI_API bool IsEnabled();
-
-		struct FBufferUse
-		{
-			TRefCountPtr<const FRHIBuffer> Buffer;
-			uint64 Offset, Size;
-			ERHIAccess Access;
-			EAccessCheck Mode = EAccessCheck::Exact;
-		};
-		struct FTextureUse
-		{
-			TRefCountPtr<const FRHITexture> Texture;
-			FRHITextureSubresourceRange Range;
-			ERHIAccess Access;
-			EAccessCheck Mode = EAccessCheck::Exact;
-		};
-		using FUse = std::variant<FBufferUse, FTextureUse>;
-		struct FDiagnostic
-		{
-			const char* Operation = nullptr; // Static command name, safe across deferred replay.
-			FName Pass;
-		};
-		struct FOperation
-		{
-			FUse Use;
-			ERHIPipeline Pipeline;
-			uint32 CopyRegion = UINT32_MAX;
-			FDiagnostic Diagnostic{};
-			RHI_API auto Validate() const -> std::expected<void, std::string>;
-			RHI_API void Replay() const;
-		};
-
-		class FTracker
-		{
-		public:
-			void AddOp(FOperation Op) { CurrentList.push_back(std::move(Op)); }
-			auto Finalize() -> std::vector<FOperation> { return std::exchange(CurrentList, {}); }
-		private:
-			std::vector<FOperation> CurrentList;
-		};
-
-		RHI_API void Replay(std::vector<FOperation>& Ops);
 #endif
 	}
 
@@ -82,27 +42,20 @@ namespace Durin
 	struct IRHIPlatformRenderPassChild
 	{
 		virtual ~IRHIPlatformRenderPassChild() = default;
-#if ENABLE_RHI_VALIDATION
-		std::vector<RHIValidation::FOperation> Validation;
-#endif
 	};
 
 	// Owns a sealed prefix of queue work, including waits, signals and native storage.
 	struct IRHIPlatformCommandBatch
 	{
 		virtual ~IRHIPlatformCommandBatch() = default;
-#if ENABLE_RHI_VALIDATION
-		std::vector<RHIValidation::FOperation> Validation;
-#endif
 	};
 
 	// Device-owned ordered consumer. Submit takes only the detached prefix it receives.
 	struct IRHICommandSubmission
 	{
 		virtual ~IRHICommandSubmission() = default;
-		// Deferred handoff preserves queue order without submitting to the GPU.
-		virtual auto Enqueue(std::unique_ptr<IRHIPlatformCommandBatch>) -> void { require(false); }
-		virtual auto Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void = 0;
+		using FBatches = std::span<std::unique_ptr<IRHIPlatformCommandBatch>>;
+		virtual void Submit(FBatches Batches) = 0;
 	};
 
 	// Commands shared by graphics and compute execution.
@@ -111,11 +64,6 @@ namespace Durin
 		friend class FRHICommandListBase;
 	protected:
 		ERHIPipeline ExecutingPipeline = ERHIPipeline::Graphics;
-#if ENABLE_RHI_VALIDATION
-		std::unique_ptr<RHIValidation::FTracker> ValidationTracker;
-		RHIValidation::FDiagnostic ValidationDiagnostic;
-		RHI_API void ValidateAccess(RHIValidation::FUse Use, uint32 CopyRegion = UINT32_MAX);
-#endif
 		static void PublishTrackedAccess(const FRHITrackedAccessInfo& Info) { Info.Resource->SetTrackedAccess(Info); }
 	public:
 		auto GetPipeline() const -> ERHIPipeline { return ExecutingPipeline; }
@@ -189,11 +137,8 @@ namespace Durin
 	{
 #if ENABLE_RHI_VALIDATION
 		friend class FValidationContext;
-		// Serial contexts own their wrapper. Independent wrappers own their encoder.
 		IRHICommandContext* WrappedContext = nullptr;
 		IRHICommandContext* WrappingContext = nullptr;
-		// Destroy the serial wrapper while its link is still alive.
-		std::unique_ptr<IRHICommandContext> ValidationContext;
 #endif
 	protected:
 		bool HasValidationContext() const
@@ -202,26 +147,34 @@ namespace Durin
 		}
 
 #if ENABLE_RHI_VALIDATION
-		// The native encoder drains its tracker after the wrapper is detached.
-		bool bDeferValidation = false;
+		RHI_API void ValidateAccess(RHIValidation::FResourceIdentity Identity, ERHIAccess Access,
+			RHIValidation::EAccessCheck Mode, uint32 CopyRegion);
 
 		void ValidateBufferAccess(const FRHIBuffer* Buffer, uint64 Offset, uint64 Size, ERHIAccess Access,
 			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact, uint32 CopyRegion = UINT32_MAX)
 		{
 			if (HasValidationContext())
-				ValidateAccess(RHIValidation::FBufferUse{TRefCountPtr<const FRHIBuffer>(Buffer->GetValidationBacking()),
-					Offset, Size, Access, Mode}, CopyRegion);
+				ValidateAccess({Buffer, Offset, Size}, Access, Mode, CopyRegion);
 		}
 
 		void ValidateTextureAccess(const FRHITexture* Texture, FRHITextureSubresourceRange Range, ERHIAccess Access,
 			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact, uint32 CopyRegion = UINT32_MAX)
 		{
 			if (HasValidationContext())
-				ValidateAccess(RHIValidation::FTextureUse{TRefCountPtr<const FRHITexture>(Texture),
-					Range, Access, Mode}, CopyRegion);
+				ValidateAccess({Texture, Range}, Access, Mode, CopyRegion);
 		}
 #endif
 	public:
+		// Backend-internal drains must accept the serial prefix before bypassing submission.
+#if ENABLE_RHI_VALIDATION
+		RHI_API void FlushValidation();
+		RHI_API void RecordValidationTransfer(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
+			RHIValidation::ETransitionPhase Phase);
+		RHI_API void RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access);
+#else
+		void FlushValidation() {}
+		void RecordValidationAccess(const FRHIResourceRange&, ERHIAccess) {}
+#endif
 		// Native helpers may submit another public operation through the existing chain.
 		auto GetHighestLevelContext() -> IRHICommandContext&
 		{
@@ -256,7 +209,7 @@ namespace Durin
 		virtual auto RHIGetCommandSubmission() -> IRHICommandSubmission& = 0;
 		auto RHISubmitCommands(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
 		{
-			if (Batch) RHIGetCommandSubmission().Submit(std::move(Batch));
+			if (Batch) RHIGetCommandSubmission().Submit({&Batch, 1});
 		}
 		auto RHISubmitCommands() -> void { RHISubmitCommands(RHIFinalizePendingCommands()); }
 		// Return the native prefix that must be submitted before the corresponding backend operation.

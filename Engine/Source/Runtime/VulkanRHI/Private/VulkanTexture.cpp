@@ -316,8 +316,8 @@ namespace Durin::VulkanRHI
 		}
 		const std::array Transition{FRHITransitionInfo::Whole(
 			VulkanTexture, ERHIAccess::Discard, ERHIAccess::GraphicsShaderReadWrite)};
-		Context.RHITransition(Transition);
-		Context.RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{VulkanTexture,
+		Context.GetHighestLevelContext().RHITransition(Transition);
+		Context.GetHighestLevelContext().RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{VulkanTexture,
 			ERHIAccess::GraphicsShaderReadWrite, Context.GetPipeline()}});
 	}
 
@@ -505,11 +505,11 @@ namespace Durin::VulkanRHI
 		auto* Mapped = Staging.GetMappedPointer();
 		CopyTextureUploadData(*Layout, SourceData, {Mapped, DataSize});
 		Staging.Flush();
-		RHIValidation::SetAccess({StagingBuffer, Staging.GetOffset(), DataSize}, ERHIAccess::HostWrite);
+		Context.RecordValidationAccess({StagingBuffer, Staging.GetOffset(), DataSize}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, Staging.GetOffset(), DataSize,
 			ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.RHITransition(StagingTransition);
+		Context.GetHighestLevelContext().RHITransition(StagingTransition);
 
 		const std::array CopyRegions{FRHIBufferTextureCopyRegion{
 			.BufferOffset = Staging.GetOffset(),
@@ -560,11 +560,11 @@ namespace Durin::VulkanRHI
 		auto* Mapped = Staging.GetMappedPointer();
 		CopyTextureUploadData(*Layout, SourceData, {Mapped, DataSize});
 		Staging.Flush();
-		RHIValidation::SetAccess({StagingBuffer, Staging.GetOffset(), DataSize}, ERHIAccess::HostWrite);
+		Context.RecordValidationAccess({StagingBuffer, Staging.GetOffset(), DataSize}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, Staging.GetOffset(), DataSize,
 			ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.RHITransition(StagingTransition);
+		Context.GetHighestLevelContext().RHITransition(StagingTransition);
 
 		const std::array CopyRegions{FRHIBufferTextureCopyRegion{
 			.BufferOffset = Staging.GetOffset(),
@@ -641,11 +641,11 @@ namespace Durin::VulkanRHI
 
 		const std::array PreCopyTransition{FRHITransitionInfo{
 			VulkanTexture, TransitionRange, OldAccess, ERHIAccess::TransferRead}};
-		if (OldAccess != ERHIAccess::TransferRead) Context.RHITransition(PreCopyTransition);
+		if (OldAccess != ERHIAccess::TransferRead) Context.GetHighestLevelContext().RHITransition(PreCopyTransition);
 		const std::array ReadbackTransition{FRHITransitionInfo{
 			ReadbackBuffer, Readback.GetOffset(), Layout.DataSize,
 			ERHIAccess::Discard, ERHIAccess::TransferWrite}};
-		Context.RHITransition(ReadbackTransition);
+		Context.GetHighestLevelContext().RHITransition(ReadbackTransition);
 		const std::array CopyRegions{FRHIBufferTextureCopyRegion{
 			.BufferOffset = Readback.GetOffset(),
 			.TextureAspect = ERHITextureAspect::Color,
@@ -657,11 +657,11 @@ namespace Durin::VulkanRHI
 
 		const std::array PostCopyTransition{FRHITransitionInfo{
 			VulkanTexture, TransitionRange, ERHIAccess::TransferRead, OldAccess}};
-		if (OldAccess != ERHIAccess::TransferRead) Context.RHITransition(PostCopyTransition);
+		if (OldAccess != ERHIAccess::TransferRead) Context.GetHighestLevelContext().RHITransition(PostCopyTransition);
 		const std::array HostTransition{FRHITransitionInfo{
 			ReadbackBuffer, Readback.GetOffset(), Layout.DataSize,
 			ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
-		Context.RHITransition(HostTransition);
+		Context.GetHighestLevelContext().RHITransition(HostTransition);
 
 		Device->GetSubmissionCoordinator().SubmitPendingContexts(&Context);
 		if (AsyncRequest)

@@ -396,7 +396,7 @@ namespace Durin
 				}
 				{
 					DURIN_PROFILE_CPU_ZONE_NAMED("Metal.Present.Commit");
-					Command->commit();
+					CommitStandalone(Command);
 				}
 				MetalViewport->RecordSuccessfulPresentation();
 				if (Profiling::RecordEditorShellFirstPresent())
@@ -535,7 +535,7 @@ namespace Durin
 			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 			{
 				CheckRHIExecutionThread();
-				const auto Error = ApplyMetalTransitions(Infos);
+				const auto Error = ValidateMetalTransitions(Infos);
 				requiref(!Error, "{}", Error.value_or(""));
 			}
 			auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
@@ -680,7 +680,7 @@ namespace Durin
 				requiref(static_cast<bool>(Encoder), "Metal buffer upload encoder creation failed.");
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.size());
 				Encoder->endEncoding();
-				RHIValidation::SetAccess({Target, Offset, Data.size()}, ERHIAccess::TransferWrite);
+				RecordValidationAccess({Target, Offset, Data.size()}, ERHIAccess::TransferWrite);
 				Active->NativeResources.push_back(NS::RetainPtr(Staging));
 				Active->NativeResources.push_back(NS::RetainPtr(Target->GetHandle()));
 				Active->ResourceOwners.emplace_back(Buffer);
@@ -775,7 +775,7 @@ namespace Durin
 					std::lock_guard Lock(State->Mutex);
 					++State->PendingCallbacks;
 				}
-				Command->commit();
+				CommitStandalone(Command);
 			}
 			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
 			const FUpdateTextureRegion3D& Region, uint32 SourceRowPitch,
@@ -843,7 +843,7 @@ namespace Durin
 					std::lock_guard Lock(State->Mutex);
 					++State->PendingCallbacks;
 				}
-				Command->commit();
+				CommitStandalone(Command);
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
 			uint32 ArraySlice, FByteBuffer& OutData) -> bool override
@@ -884,7 +884,7 @@ namespace Durin
 					RowPitch,
 					ByteCount);
 				Encoder->endEncoding();
-				Command->commit();
+				CommitStandalone(Command);
 				Command->waitUntilCompleted();
 				if (Command->status() != MTL::CommandBufferStatusCompleted) return false;
 				const auto* Bytes = static_cast<const std::byte*>(Readback->contents());
@@ -1001,7 +1001,7 @@ namespace Durin
 					std::lock_guard Lock(State->Mutex);
 					++State->PendingCallbacks;
 				}
-				Command->commit();
+				CommitStandalone(Command);
 			}
 
 			auto RHIBlockUntilGPUIdle() -> void override
@@ -1270,6 +1270,12 @@ namespace Durin
 				Active->ResourceOwners.emplace_back(ArgumentBuffer);
 			}
 		private:
+			void CommitStandalone(const NS::SharedPtr<MTL::CommandBuffer>& Command)
+			{
+				FlushValidation();
+				Command->commit();
+			}
+
 			auto RecordTimingSample(FMetalGPUTimingQuery& Query, bool bEnd) -> void
 			{
 				const FMetalAutoreleasePool Pool;
@@ -1527,13 +1533,13 @@ namespace Durin
 
 	}
 
-	auto FMetalSubmissionState::Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
+	void FMetalSubmissionState::Submit(FBatches Batches)
 	{
 		CheckRHIExecutionThread();
 		DURIN_PROFILE_CPU_ZONE_NAMED("Metal.SubmitCommands");
-		if (!Batch) return;
+		require(Batches.size() == 1);
 		const FMetalAutoreleasePool Pool;
-		auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batch);
+		auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batches.front());
 		require(Sealed.State.get() == this);
 		std::vector<FRHIGPUSyncPointRef> Signals;
 		Signals.reserve(Sealed.Submissions.size());

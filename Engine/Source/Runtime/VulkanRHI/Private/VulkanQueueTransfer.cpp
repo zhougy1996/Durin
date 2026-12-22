@@ -3,6 +3,7 @@
 #include "Backend/RHIValidation.h"
 #include "Backend/RHITransitionResolution.h"
 #include "VulkanBuffer.h"
+#include "VulkanContext.h"
 #include "VulkanViewport.h"
 #include "VulkanTexture.h"
 #include "VulkanDevice.h"
@@ -142,8 +143,6 @@ namespace Durin::VulkanRHI
 		{
 			auto& Transition = State->Buffers[Index];
 			Transition = RHIPrivate::ResolveTransition(Transition);
-			const auto Valid = RHIValidation::CheckTransition(Transition);
-			requiref(Valid, "{}", Valid.error());
 			auto* Buffer = FVulkanBuffer::Cast(Transition.Buffer);
 			if (const auto& Range = Buffer->GetWriteRange())
 			{
@@ -169,8 +168,6 @@ namespace Durin::VulkanRHI
 		{
 			auto& Transition = State->Textures[Index];
 			Transition = RHIPrivate::ResolveTransition(Transition);
-			const auto Valid = RHIValidation::CheckTransition(Transition);
-			requiref(Valid, "{}", Valid.error());
 			auto* Texture = static_cast<FVulkanTexture*>(Transition.Texture);
 			auto& Candidate = TextureStates.try_emplace(Texture, Texture->GetStateTracker()).first->second;
 			const bool Discard = Transition.bDiscardContents || Transition.ExpectedBefore == ERHIAccess::Discard;
@@ -192,6 +189,13 @@ namespace Durin::VulkanRHI
 		State->Emit(Commands, true);
 		for (auto& [Buffer, Candidate] : BufferStates) Buffer->GetStateTracker() = std::move(Candidate);
 		for (auto& [Texture, Candidate] : TextureStates) Texture->GetStateTracker() = std::move(Candidate);
+#if ENABLE_RHI_VALIDATION
+		auto& Context = *State->Device.GetQueueContext(State->Source);
+		const auto Source = State->Source == State->Device.GetQueueCapabilities().Graphics
+			? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
+		Context.RecordValidationTransfer(State->Buffers, Source, RHIValidation::ETransitionPhase::Begin);
+		Context.RecordValidationTransfer(State->Textures, Source, RHIValidation::ETransitionPhase::Begin);
+#endif
 		State->Signal = SyncPoint;
 		State->Phase = FState::EPhase::Released;
 	}
@@ -227,10 +231,13 @@ namespace Durin::VulkanRHI
 		State->Emit(Commands, false);
 		for (auto& [Buffer, Candidate] : BufferStates) Buffer->GetStateTracker() = std::move(Candidate);
 		for (auto& [Texture, Candidate] : TextureStates) Texture->GetStateTracker() = std::move(Candidate);
+#if ENABLE_RHI_VALIDATION
+		auto& Context = *State->Device.GetQueueContext(State->Destination);
 		const auto Destination = State->Destination == State->Device.GetQueueCapabilities().Graphics
 			? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
-		for (const auto& Info : State->Buffers) RHIValidation::Commit(Info, Destination);
-		for (const auto& Info : State->Textures) RHIValidation::Commit(Info, Destination);
+		Context.RecordValidationTransfer(State->Buffers, Destination, RHIValidation::ETransitionPhase::End);
+		Context.RecordValidationTransfer(State->Textures, Destination, RHIValidation::ETransitionPhase::End);
+#endif
 		State->Phase = FState::EPhase::Acquired;
 	}
 }

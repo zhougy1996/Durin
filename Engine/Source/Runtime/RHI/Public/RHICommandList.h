@@ -308,7 +308,6 @@ namespace Durin
 		auto GetContext() const -> IRHICommandContext&;
 		auto GetComputeContext() const -> IRHIComputeContext&;
 		auto GetQueueContext() -> IRHICommandContext&;
-		auto ContextSlot(ERHIPipeline Pipeline) -> IRHICommandContext*&;
 		auto ResolveContext(ERHIPipeline Pipeline) -> IRHICommandContext&;
 		auto AttachStorage(IRHIComputeContext& Context) -> void;
 
@@ -316,8 +315,7 @@ namespace Durin
 		IRHICommandContext* SubmissionContext = nullptr;
 		IRHICommandContext* GraphicsContextOverride = nullptr;
 		ERHIPipeline RequiredPipeline = ERHIPipeline::None;
-		IRHICommandContext* GraphicsContext = nullptr;
-		IRHICommandContext* AsyncComputeContext = nullptr;
+		FDynamicRHI::FRHIFinalizeContextsArgs* TranslationContexts = nullptr;
 		const FRHIParallelRenderPassState* ChildPass = nullptr;
 		bool bParallelTranslate = false;
 		IRHICommandContext* ActiveContext = nullptr;

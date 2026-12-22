@@ -2,16 +2,34 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
+#include "RHIContext.h"
 
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
 
-namespace Durin { class IRHICommandContext; }
+namespace Durin { class FValidationContext; class FDynamicRHI; class FValidationRHI; }
 
 namespace Durin::RHIValidation
 {
-	// Acquisition only. Native helpers query GetHighestLevelContext() without creating wrappers.
-	RHI_API auto WrapBorrowedContext(IRHICommandContext* Context) -> IRHICommandContext*;
+	RHI_API auto CreateDevice(std::unique_ptr<FDynamicRHI> Native) -> std::unique_ptr<FDynamicRHI>;
+
+	// Default and physical queues are confined to one device or executor.
+	class FContextScope
+	{
+	public:
+		FContextScope() = default;
+		FContextScope(const FContextScope&) = delete;
+		FContextScope& operator=(const FContextScope&) = delete;
+		RHI_API auto Get(IRHICommandContext* Native) -> IRHICommandContext*;
+#if ENABLE_RHI_VALIDATION
+	private:
+		friend class Durin::FValidationRHI;
+		friend class Durin::FValidationContext;
+		FTracker Tracker;
+		std::unique_ptr<IRHICommandSubmission> Submission;
+		std::vector<std::unique_ptr<IRHICommandContext>> Contexts;
+#endif
+	};
 
 #if ENABLE_RHI_VALIDATION
 	template<typename... Args>
@@ -45,11 +63,24 @@ namespace Durin::RHIValidation
 	inline void EndSplit(std::span<const FRHITransitionInfo>) {}
 #endif
 
+	// The containing state identifies the generation. Never keep a borrowed
+	// resource pointer between the begin and end of a split.
+	struct FPendingSplit
+	{
+		uint64 Offset, Size;
+		FRHITextureSubresourceRange Range;
+		ERHIAccess Before, After;
+		bool bDiscardContents;
+		bool Overlaps(uint64 Start, uint64 Length) const;
+		bool Overlaps(const FRHITextureSubresourceRange& Other) const;
+		auto operator==(const FPendingSplit&) const -> bool = default;
+	};
+
 	// Value-only range algorithms are also used independently by conformance tests.
 	class RHI_API FBufferState
 	{
 	public:
-		std::vector<FRHIResourceRange> PendingSplits;
+		std::vector<FPendingSplit> PendingSplits;
 		struct FInterval
 		{
 			uint64 Offset = 0;
@@ -74,8 +105,14 @@ namespace Durin::RHIValidation
 	class RHI_API FTextureState
 	{
 	public:
-		std::vector<FRHIResourceRange> PendingSplits;
+		std::vector<FPendingSplit> PendingSplits;
 		FTextureState(uint32 NumMips, uint32 NumLayers);
+		bool Contains(const FRHITextureSubresourceRange& Range) const
+		{
+			return Range.Aspects != ERHITextureAspect::None && Range.NumMips && Range.NumArrayLayers
+				&& Range.FirstMip < MipCount && Range.NumMips <= MipCount - Range.FirstMip
+				&& Range.FirstArrayLayer < LayerCount && Range.NumArrayLayers <= LayerCount - Range.FirstArrayLayer;
+		}
 
 		auto Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected,
 			ERHIAccess& OutTracked,

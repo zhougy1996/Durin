@@ -156,18 +156,15 @@ requested read bits. A sampled image can combine graphics and compute
 shader reads. Write bindings still require an exact state, and released
 queue ownership prevents use even if the access mask matches.
 
-RHI recording validates transition descriptors. The ordered Vulkan context
-checks ownership and optional logical access across the full batch before
-encoding, including both resource types on split fallback.
-[Independent graphics primaries](RHICommandExecution.md) may encode exact
-internal barriers privately. Ordered enqueue or direct submission checks all
-barrier and use ranges in the chain against the recording queue family
-before any claim. The parent checks every child against the pass queue
-before accepting the first child. No queue transfer can occur inside a
-chain or a parallel pass. Each barrier batch
-retains the preceding logical uses so replay checks copies in command order
-even when one context spans several lists. Discarding an unaccepted result
-drops its private commands and leaves shared state unchanged.
+RHI recording validates transition descriptors. Vulkan checks physical
+ownership across the full batch before encoding on the serial context.
+[Independent graphics primaries](RHICommandExecution.md) encode internal
+barriers privately. On submission Vulkan checks the recorded ranges against
+the queue family before claiming them. The parent checks every child
+against the pass queue before accepting the first child. Queue transfers
+cannot occur inside a chain or a parallel pass. Logical uses and barriers
+retain command order even when a context spans several lists. Discarding
+an unsubmitted batch releases its commands and operations.
 
 An exclusive range can first acquire ownership through a use without a
 barrier. Workers record the physical tracker and byte interval or image
@@ -207,34 +204,38 @@ indirect-command-read access in both synchronization2 and legacy forms; it is
 not a graphics or compute shader read.
 
 With RHI validation enabled, RHI keeps diagnostic byte intervals and per-plane, mip and layer states
-on demand. A publication batch must match both access and pipeline mask
-on every range before the context writes any entry. Ordinary transitions
+on demand. Publication updates the externally visible access at execution.
+The ordered validation operation checks the published access and pipeline
+mask against every range at that position in the stream. Ordinary transitions
 use the executing pipeline and queue transfers advance validation on
 acquire. Resource implementations can initialize or reset tracked state
 when their backing changes.
 
-Each `FOperation` retains the buffer backing or texture, range, access and
-executing pipeline. Every selected range must include that pipeline.
+Each assertion retains the resolved buffer backing or texture and its
+image state generation, range, access and executing pipeline. A later
+buffer rename or image exchange cannot redirect an earlier assertion.
+Every selected range must include the executing pipeline.
 A shared pipeline mask permits either consumer, but publication still
-requires exact equality. Ordered contexts replay uses immediately.
-Independent contexts collect uses in an optional FTracker. Finalization
-moves the list into the existing child or command batch, including checks
-without native commands. Replay follows child or submission order before
-native forwarding. Cancellation releases the references. Transition
-preflight, split markers and publication stay on the ordered owner.
+requires exact equality. Serial and independent contexts record assertions,
+transitions, split markers and publication checks in execution order.
+Each transition batch checks every source before applying its destinations.
+The validation decorator submits the operations before the corresponding
+native batches. Physical queue ownership remains a backend responsibility.
 
 `ENABLE_RHI_VALIDATION` in RHIDefinitions.h defaults to one in Debug and
 Release and zero in Shipping. A build override must be identical across
 modules because it changes public RHI types. Zero removes context links,
-shader validation metadata, per-resource states and deferred use lists.
+shader validation metadata, per-resource states and deferred operation lists.
 The standalone range algorithms remain available for CPU conformance tests.
 
 When compiled in, validation is on unless `DURIN_RHI_VALIDATION=off` is set
 before startup. RHI caches this decision for the process. Disabling validation
 skips wrapper and tracker allocation without changing type layout. Backends
-report initial ranges, discard resets and host or staging writes through
-`RHIValidation::SetAccess`, which also handles transition commits. These
-updates can precede context acquisition and use the physical backing range.
+initialize new resources through `RHIValidation::SetAccess` before first use.
+Host and staging writes during recording use `RecordValidationAccess`.
+Native helpers route their internal barriers and copies through the outer
+context. Internal drains accept preceding checks before bypassing normal
+submission.
 General assertions still follow `DO_CHECK`.
 Mandatory legality, lifetime, queue ownership, source resolution and
 publication remain independent. Native Vulkan diagnostics use their own

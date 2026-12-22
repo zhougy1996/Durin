@@ -75,21 +75,6 @@ namespace Durin::VulkanRHI
 		return {};
 	}
 
-#if ENABLE_RHI_VALIDATION
-	void FVulkanRecordedAccess::ReplayValidation(std::vector<RHIValidation::FOperation>& Tail)
-	{
-		// No ownership changes until the entire chain passes, even with validation off.
-		for (auto& Barrier : Barriers)
-		{
-			RHIValidation::Replay(Barrier.PriorUses);
-			const auto Valid = FVulkanTransitionBatch{Barrier.Infos}.ValidateAccess();
-			requiref(Valid, "{}", Valid.error());
-			for (const auto& Info : Barrier.Infos) RHIValidation::Commit(Info, ERHIPipeline::Graphics);
-		}
-		RHIValidation::Replay(Tail);
-	}
-#endif
-
 	void FVulkanRecordedAccess::CommitOwnership(uint32 Family)
 	{
 		for (const auto& Use : Buffers) require(Use.Owner->Claim(Use.Offset, Use.Size, Family));

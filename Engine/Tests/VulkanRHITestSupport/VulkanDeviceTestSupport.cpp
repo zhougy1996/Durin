@@ -11,7 +11,7 @@ namespace Durin::VulkanRHI
 {
 	auto GetVulkanTestDispatcher() -> FTestDispatcher
 	{
-		auto& RHI = *static_cast<IVulkanDynamicRHI*>(GDynamicRHI);
+		auto& RHI = *Durin::GetDynamicRHI<IVulkanDynamicRHI>();
 		FTestDispatcher Dispatcher;
 		Dispatcher.init(::vkGetInstanceProcAddr);
 		Dispatcher.init(RHI.RHIGetVkInstance());
@@ -19,7 +19,7 @@ namespace Durin::VulkanRHI
 		return Dispatcher;
 	}
 
-	auto GetVulkanDeviceForTest(FVulkanDynamicRHI& RHI) -> FVulkanDevice*
+	auto GetVulkanDeviceForTest(IVulkanDynamicRHI& RHI) -> FVulkanDevice*
 	{
 		FVulkanDevice* Device = nullptr;
 		auto ReadDevice = [&] {

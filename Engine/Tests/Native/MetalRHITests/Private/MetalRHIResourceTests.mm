@@ -3026,7 +3026,13 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
 			const std::array InvalidBuffers{
 				FRHITransitionInfo{Buffer.GetReference(), 16, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
 				FRHITransitionInfo{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferWrite}};
-			const auto BufferError = ApplyMetalTransitions(InvalidBuffers);
+			auto Check = [](std::span<const FRHITransitionInfo> Infos) -> std::optional<std::string> {
+				if (auto Error = ValidateMetalTransitions(Infos)) return Error;
+				for (const auto& Info : Infos)
+					if (auto Valid = RHIValidation::CheckTransition(Info); !Valid) return Valid.error();
+				return {};
+			};
+			const auto BufferError = Check(InvalidBuffers);
 			ASSERT_TRUE(BufferError);
 			EXPECT_NE(BufferError->find("offset=32"), std::string::npos);
 			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(16, 16, ERHIAccess::None, Tracked));
@@ -3036,7 +3042,7 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
 			const std::array InvalidTextures{
 				FRHITransitionInfo{Texture.GetReference(), Untouched, ERHIAccess::None, ERHIAccess::TransferWrite},
 				FRHITransitionInfo{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferWrite, true}};
-			const auto TextureError = ApplyMetalTransitions(InvalidTextures);
+			const auto TextureError = Check(InvalidTextures);
 			ASSERT_TRUE(TextureError);
 			EXPECT_NE(TextureError->find("layer=1+1"), std::string::npos);
 			// Content discard does not waive ExpectedBefore; no earlier entry was published.
@@ -3044,7 +3050,9 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
 			EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Last, ERHIAccess::TransferRead, Tracked));
 			const std::array Reset{FRHITransitionInfo{Texture.GetReference(),
 				{ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::Discard, ERHIAccess::TransferRead}};
-			EXPECT_FALSE(ApplyMetalTransitions(Reset));
+			RHIValidation::FTracker Tracker;
+			Tracker.Transition(Reset, ERHIPipeline::Graphics);
+			Tracker.Finalize().Replay();
 			EXPECT_TRUE(NativeTexture->GetValidationState().Validate({ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::TransferRead, Tracked));
 #endif
 		});

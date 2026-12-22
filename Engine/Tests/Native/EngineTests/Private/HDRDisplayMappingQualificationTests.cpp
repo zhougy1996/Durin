@@ -58,7 +58,7 @@ namespace Durin
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
 		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-		auto* Vulkan = static_cast<VulkanRHI::IVulkanDynamicRHI*>(GDynamicRHI);
+		auto* Vulkan = Durin::GetDynamicRHI<VulkanRHI::IVulkanDynamicRHI>();
 		vk::PhysicalDeviceProperties DeviceProperties{};
 		Vulkan->RHIExecuteCommandBufferForBackendIntegration(
 			[&Vulkan, &DeviceProperties](vk::CommandBuffer) {
