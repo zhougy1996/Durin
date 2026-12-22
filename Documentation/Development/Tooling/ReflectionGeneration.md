@@ -9,7 +9,9 @@ Last reviewed: 2026-12-19
 Write reflection markers directly in `.h` or `.hpp` files under an enabled
 module's `Public` or `Private` directory. Discovery selects headers containing
 active `DCLASS`, `DSTRUCT` or `DENUM` markers, including `DCLASS(ExportOnly)`.
-It skips foreign platform directories. Guard the generated include with the
+Bare identifiers do not count as calls. Discovery and generation accept UTF-8
+with or without a BOM and normalize line endings. Discovery skips foreign
+platform directories. Guard the generated include with the
 same condition when all reflected types in a file are conditional. DurinHeaderTool
 (DHT) reads active declarations, skips ordinary includes and does not expand
 macros. Unmarked declarations and standalone macro calls need no registration.
@@ -17,7 +19,8 @@ Macros cannot wrap reflected declarations or change their scope. The native
 compiler checks ordinary C++ semantics.
 
 Each header produces `<Header>.gen.h` and `<Header>.gen.cpp` in a flat module
-directory. Reflected header basenames must be unique within the module.
+directory. Output names must be unique, including the reserved `<Module>.module.gen.cpp`.
+Windows and macOS treat names differing only in case as the same output.
 `GENERATED_BODY()` uses line numbers, so header edits remain inputs even
 when exported symbols are unchanged.
 

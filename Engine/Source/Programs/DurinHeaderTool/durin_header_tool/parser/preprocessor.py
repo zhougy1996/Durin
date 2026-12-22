@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import re
 
 from durin_header_tool import config as configs
-from durin_header_tool.parser.annotation_parser import _MARKER
+from durin_header_tool.parser.annotation_parser import ANNOTATION_CALL
 from durin_header_tool.parser.source_context import HeaderSourceContext
 
 
@@ -73,7 +73,7 @@ class _Branch:
     saw_else: bool = False
 
 
-_REFLECTION = re.compile(_MARKER)
+_REFLECTION = re.compile(ANNOTATION_CALL)
 
 
 def active_source(context: HeaderSourceContext) -> tuple[HeaderSourceContext, set[str]]:

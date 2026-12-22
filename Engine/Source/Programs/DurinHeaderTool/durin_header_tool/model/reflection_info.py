@@ -5,7 +5,7 @@ from durin_header_tool.model.function_signature import FunctionSignature
 
 
 SYMBOL_NAME_SCHEME = "namespace-scoped-v2"
-TOOL_VERSION = "40"
+TOOL_VERSION = "41"
 
 
 @dataclass(frozen=True, order=True)

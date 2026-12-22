@@ -24,6 +24,7 @@ from durin_header_tool.model.generated_output import (
     generated_output_names,
     header_generated_paths,
     module_generated_source_name,
+    output_key,
 )
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
 from durin_header_tool.model.reflection_info import (
@@ -212,8 +213,10 @@ def generate_reflection_files(module_name: str) -> None:
     class_count, property_count = _write_reflection_files(new_state, pending)
     old_outputs = set(old_state.generated_outputs) if old_state else set()
     old_pending_cleanup = set(old_state.pending_cleanup_outputs) if old_state else set()
-    new_outputs = set(new_state.generated_outputs)
-    new_state.pending_cleanup_outputs = sorted((old_outputs | old_pending_cleanup) - new_outputs)
+    new_outputs = set(map(output_key, new_state.generated_outputs))
+    new_state.pending_cleanup_outputs = sorted(
+        name for name in old_outputs | old_pending_cleanup if output_key(name) not in new_outputs
+    )
     save_reflection_phase_state(new_state)
     if new_state.pending_cleanup_outputs:
         _cleanup_stale_generated_outputs(module_name, new_state.pending_cleanup_outputs)

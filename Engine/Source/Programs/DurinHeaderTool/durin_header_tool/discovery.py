@@ -3,16 +3,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 
 from durin_header_tool import config, io
-from durin_header_tool.model.generated_output import validate_unique_reflected_header_stems
+from durin_header_tool.model.generated_output import generated_output_names
 from durin_header_tool.model.source import TYPE_MARKERS
+from durin_header_tool.parser.annotation_parser import has_type_annotation
 from durin_header_tool.parser.preprocessor import active_source, parser_definitions
-from durin_header_tool.parser.source_context import HeaderSourceContext
+from durin_header_tool.parser.source_context import HeaderSourceContext, decode_header
 
 
-_TYPE = re.compile(r"\b(?:" + "|".join(TYPE_MARKERS) + r")\b")
 _TYPE_BYTES = tuple(marker.encode() for marker in TYPE_MARKERS)
 
 
@@ -21,16 +20,12 @@ def is_reflected(path: Path) -> bool:
     if not any(marker in data for marker in _TYPE_BYTES):
         return False
     try:
-        source = data.decode("utf-8-sig").replace("\r\n", "\n")
-        context = HeaderSourceContext(source)
-        # Macro definition headers can contain native continuations unsupported by DHT.
-        if not any(context.scanner.is_code_position(match.start())
-                   and not source[source.rfind("\n", 0, match.start()) + 1:match.start()].lstrip().startswith("#")
-                   for match in _TYPE.finditer(source)):
+        context = HeaderSourceContext(decode_header(data))
+        # Native macro definitions can contain continuations unsupported by DHT.
+        if not has_type_annotation(context):
             return False
-        context, _ = active_source(context)
-        return any(context.scanner.is_code_position(match.start())
-                   for match in _TYPE.finditer(context.source))
+        active, _ = active_source(context)
+        return active is context or has_type_annotation(active)
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error
 
@@ -105,7 +100,7 @@ def _scan(roots: dict[str, str], manifest: Path | None, *, check: bool):
                 if any(c in header for c in '";$\r\n'):
                     raise ValueError(f"Unsupported character in reflected header path: {key}")
                 headers.append(header)
-        validate_unique_reflected_header_stems(headers)
+        generated_output_names(name, headers)
         result[name] = sorted(headers)
 
     if manifest:
@@ -122,24 +117,20 @@ def _scan(roots: dict[str, str], manifest: Path | None, *, check: bool):
     return result
 
 
-def _module_roots(modules):
-    return {name: config.get_module_config(name).module_dir.as_posix() for name in modules}
-
-
 def discover(modules, manifest: Path | None = None):
     """Populate every module before any consumer resolves export dependencies."""
-    roots = _module_roots(modules)
+    roots = {name: config.get_module_config(name).module_dir.as_posix() for name in modules}
     for name, headers in _scan(roots, manifest, check=False).items():
-        config.get_module_config(name).reflect_headers = headers
+        module = config.get_module_config(name)
+        module.reflect_headers = headers
+        module.resolved_exports = None
 
 
-def check_manifest(manifest: Path, project_files=()):
-    """Use the module selection already resolved by CMake preparation."""
-    inputs = json.loads(manifest.with_suffix(".inputs").read_bytes())
-    if isinstance(inputs, list):
-        # Ninja may run the previous tree's check before CMake regenerates it.
-        config.init_configs(project_files)
-        roots = _module_roots(enabled_modules())
-    else:
-        roots = inputs["modules"]
+def check_manifest(manifest: Path, _project_files=()):
+    """Let CMake recreate missing or obsolete configure inputs."""
+    try:
+        roots = json.loads(manifest.with_suffix(".inputs").read_bytes())["modules"]
+    except (FileNotFoundError, ValueError, TypeError, KeyError):
+        manifest.touch()
+        return
     _scan(roots, manifest, check=True)

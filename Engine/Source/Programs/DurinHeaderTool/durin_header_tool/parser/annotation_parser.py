@@ -3,16 +3,16 @@ from functools import lru_cache
 from dataclasses import dataclass
 import re
 
-from durin_header_tool.model.source import MARKERS, Annotation
+from durin_header_tool.model.source import MARKERS, TYPE_MARKERS, Annotation
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.script_exposure import script_exposure
 from durin_header_tool.parser.source_context import HeaderSourceContext
 
-_MARKER = r"\b(" + "|".join(MARKERS) + r")\b"
+ANNOTATION_CALL = r"\b(" + "|".join(MARKERS) + r")\b(?=\s*\()"
 # Uppercase names can have mixed-case suffixes, e.g. parameter counts.
 MACRO_CALL = r"\b(?P<call>[A-Z][A-Z0-9]*_\w+|[A-Z][A-Z0-9]+)\b(?=\s*(?:\(|/[/*]))"
-_CALL = re.compile(_MARKER + r"\s*\(")
-_EMBEDDED = re.compile(_MARKER + r"|#")
+_CALL = re.compile(ANNOTATION_CALL + r"\s*\(")
+_EMBEDDED = re.compile(ANNOTATION_CALL + r"|#")
 
 
 def skip_trivia(context: HeaderSourceContext, start: int) -> int:
@@ -262,6 +262,10 @@ class AnnotationUses:
     metadata: dict[int, _DMetaUse]
     functions: dict[int, dict]
     properties: dict[int, PropertyAnnotation]
+
+
+def has_type_annotation(context: HeaderSourceContext) -> bool:
+    return any(call.name in TYPE_MARKERS for call in read_annotations(context))
 
 
 def read_annotations(context: HeaderSourceContext):

@@ -89,15 +89,17 @@ or leaves the tree. Ninja checks the reflection manifest as a configure input
 before building targets. A depfile tracks edits to candidate headers, including
 ordinary headers. The existing source globs detect additions and removals.
 Discovery reuses file size and modification time for unchanged candidates
-within the same tool, platform and parser configuration. It updates the
-manifest timestamp only when membership changes, so editing an existing
-reflected declaration leaves the graph intact. Both generation commands read
+within the same tool, platform and parser configuration. Missing or obsolete
+discovery inputs trigger reconfiguration. During normal edits only membership
+changes update the manifest timestamp, so editing a reflected declaration
+leaves the graph intact. Both generation commands read
 the same manifest. When the last reflected header disappears, preparation
 retires the module's generated DHT directory under the module lock.
 
 After discovery, preparation publishes `DHTContext.json` beside the manifest.
 It records project and module directories, plugin ownership and the resolved
-export dependencies of each reflected module. Export and Reflection check the
+export dependencies of each reflected module. CMake metadata and the snapshot
+share the same resolved dependency list. Export and Reflection check the
 platform, runtime variant, tool fingerprint and manifest digest before loading
 this context. CMake watches the context for regeneration. Module metadata
 and individual export files still determine which commands run. Standalone

@@ -32,7 +32,6 @@ from durin_header_tool.model.export_info import ExportedSymbolInfo, ModuleExport
 from durin_header_tool.model.generated_output import (
     generated_output_names,
     header_generated_names,
-    validate_unique_reflected_header_stems,
 )
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
 from durin_header_tool.model.source import SourceHeader
@@ -102,8 +101,13 @@ def test_generated_output_naming_is_centralized_and_collision_checked():
         "Actor.gen.cpp",
         "Actor.gen.h",
     ]
-    with pytest.raises(ValueError, match="basenames must be unique"):
-        validate_unique_reflected_header_stems(["Public/A/Actor.h", "Public/B/Actor.hpp"])
+    with pytest.raises(ValueError, match="Actor.gen.cpp"):
+        generated_output_names("Fixture", ["Public/A/Actor.h", "Public/B/Actor.hpp"])
+    with pytest.raises(ValueError, match="Fixture.module.gen.cpp"):
+        generated_output_names("Fixture", ["Public/Fixture.module.h"])
+    if sys.platform in ("win32", "darwin"):
+        with pytest.raises(ValueError, match="actor.gen.cpp"):
+            generated_output_names("Fixture", ["Public/A/Actor.h", "Private/actor.hpp"])
 
 
 def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_dir):

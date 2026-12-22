@@ -51,7 +51,8 @@ function(durin_watch_reflection manifest)
 	)
 	add_custom_target(DurinDiscovery_${PROJECT_NAME} DEPENDS "${manifest}")
 	# Per-module CMake metadata already tracks the affected generation rules.
-	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}" "${_dir}/DHTContext.json")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+		"${manifest}" "${_dir}/DHTDiscovery.inputs" "${_dir}/DHTContext.json")
 endfunction()
 
 function(durin_project_log project_name)

@@ -6,16 +6,18 @@ from durin_header_tool.parser.preprocessor import active_source
 from durin_header_tool.model.source import (
     Alias, Declaration, Enumerator, Field, MemberMarker, SourceHeader, SourceNamespace,
 )
-from durin_header_tool.parser.annotation_parser import MACRO_CALL, read_annotations, skip_trivia, standalone_macro_end
+from durin_header_tool.parser.annotation_parser import (
+    ANNOTATION_CALL, MACRO_CALL, read_annotations, skip_trivia, standalone_macro_end,
+)
 from durin_header_tool.parser.method_reader import read_head
-from durin_header_tool.parser.source_context import HeaderSourceContext
+from durin_header_tool.parser.source_context import HeaderSourceContext, decode_header
 
 
 _NAME = r"[A-Za-z_]\w*"
 _PATH = rf"{_NAME}(?:::{_NAME})*"
 _TOKEN = re.compile(
-    r"#|[{}()[\]]|\b(?:(?:inline\s+)?namespace|using|typedef|DCLASS|DSTRUCT|DENUM|DMETA|DPROPERTY|DFUNCTION|GENERATED_BODY)\b"
-    + "|" + MACRO_CALL
+    r"#|[{}()[\]]|\b(?:(?:inline\s+)?namespace|using|typedef)\b"
+    + "|" + ANNOTATION_CALL + "|" + MACRO_CALL
 )
 _MEMBER_TOKEN = re.compile(_TOKEN.pattern + r"|;|\b(?:private|protected|public)\s*:(?!:)")
 _NAMESPACE = re.compile(rf"\s+({_PATH})\s*\{{")
@@ -187,9 +189,9 @@ def _read_members(context, header, kind, qualified_name, owner, api, opening, cl
 
 def read_source(module: str, header: str) -> SourceHeader:
     cfg = config.get_module_config(module)
-    source = (cfg.module_dir / header).read_text(encoding="utf-8")
+    data = (cfg.module_dir / header).read_bytes()
     try:
-        context, local_macros = active_source(HeaderSourceContext(source))
+        context, local_macros = active_source(HeaderSourceContext(decode_header(data)))
     except ValueError as error:
         raise ValueError(f"{header}: {error}") from error
     return read_declarations(context, cfg.api_macro, header, local_macros=local_macros)

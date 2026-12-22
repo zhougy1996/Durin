@@ -4,6 +4,10 @@ from dataclasses import dataclass, field
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 
 
+def decode_header(data: bytes) -> str:
+    return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+
 @dataclass(frozen=True)
 class HeaderSourceContext:
     source: str

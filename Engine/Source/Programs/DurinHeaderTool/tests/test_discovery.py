@@ -20,6 +20,7 @@ def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "RUNTIME_VARIANT", "DurinEditor")
     manifest = tmp_path / "Discovery.json"
     for name, content in {
+        "Public/Identifiers.h": "struct Plain { int DCLASS; }; template<class DSTRUCT> struct T {};",
         "Public/Types.h": "#ifdef _DHT_PARSER\nDCLASS(ExportOnly) class DType {};\n#endif",
         "Private/Editor.hpp": "#if DURIN_WITH_EDITOR\nDENUM() enum E {};\n#endif",
         "Public/Strings.h": '// DCLASS()\nconst char* s = "DSTRUCT()";',
@@ -43,7 +44,7 @@ def test_discovery_uses_active_source_and_cache(tmp_path, monkeypatch):
     discover(["Fixture"], manifest)
     assert module.reflect_headers == ["Public/Types.h"]
     (tmp_path / "Private/Types.hpp").write_text("DENUM() enum E {};", encoding="utf-8")
-    with pytest.raises(ValueError, match="basenames must be unique"):
+    with pytest.raises(ValueError, match="Types.gen.cpp"):
         discover(["Fixture"], manifest)
     assert json.loads(manifest.read_bytes()) == {"Fixture": ["Public/Types.h"]}
 
@@ -124,25 +125,33 @@ endif()
     # updates its configure dependencies for the first time after an upgrade.
     (build / "DHTDiscovery.inputs").write_text(json.dumps([header.as_posix()]), encoding="utf-8")
     assert not run()
-    subprocess.run([cmake, "-S", project, "-B", build], check=True)
+    inputs = build / "DHTDiscovery.inputs"
+    assert "modules" in json.loads(inputs.read_bytes())
+    inputs.unlink()
     assert not run()
+    assert "modules" in json.loads(inputs.read_bytes())
     configured = (build / "sources").stat().st_mtime_ns
     header.write_text("// still ordinary", encoding="utf-8")
     assert not run()
     assert (build / "sources").stat().st_mtime_ns == configured
     declaration = "DSTRUCT() struct FItem { GENERATED_BODY() };"
-    header.write_text(declaration, encoding="utf-8")
+    header.write_bytes(("\ufeff#if 1\r\n" + declaration + "\r\n#endif\r\n").encode())
     assert "Item.gen.cpp" in run()
     output = project / "Intermediate/Build/Win64/DurinEditor/Fixture/DHT"
     assert (output / "Item.gen.cpp").exists()
+    header = header.rename(header.with_name("item.h"))
+    assert "item.gen.cpp" in run()
+    assert (output / "item.gen.cpp").exists()
+    assert (output / "item.gen.h").exists()
+    assert len(list(output.glob("*.gen.cpp"))) == 2
     context = build / "DHTContext.json"
     context.unlink()
-    assert "Item.gen.cpp" in run()
+    assert "item.gen.cpp" in run()
     assert context.is_file()
     configured = (build / "sources").stat().st_mtime_ns
     snapshot_time = context.stat().st_mtime_ns
     header.write_text("\n" + declaration, encoding="utf-8")
-    assert "Item.gen.cpp" in run()
+    assert "item.gen.cpp" in run()
     assert (build / "sources").stat().st_mtime_ns == configured
     assert context.stat().st_mtime_ns == snapshot_time
     header.write_text("// ordinary again", encoding="utf-8")

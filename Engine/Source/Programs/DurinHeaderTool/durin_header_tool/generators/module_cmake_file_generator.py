@@ -151,4 +151,7 @@ def generate_all_module_cmake_files_for_project(project_name: str) -> None:
             shutil.rmtree(stale_module_build_dir)
 
     for module_name in enabled_module_names:
+        module = configs.get_module_config(module_name)
+        if module.has_export_file():
+            module.resolved_exports = configs.collect_all_dependent_module_with_export_file(module_name)
         generate_module_cmake_file(module_name)

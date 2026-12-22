@@ -75,6 +75,10 @@ def test_unknown_branch_cannot_hide_markers(branch):
         selected(source)
 
 
+def test_bare_marker_identifiers_do_not_require_known_conditions():
+    assert "DCLASS" not in selected("#if NATIVE_ONLY\nint DCLASS;\n#endif")
+
+
 def test_unknown_native_branches_are_skipped_together():
     source = """#ifdef _WIN32
 // DCLASS() class Ignored {};
