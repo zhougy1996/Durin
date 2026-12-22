@@ -379,9 +379,12 @@ namespace Durin
 				Parameters.CubeView = Commands.CreateUniformBufferRange(Basis.data(), sizeof(Basis));
 			});
 		if (!SceneColor) return {};
-		// Match the scene preview's unit exposure, disabled bloom and full-frame FXAA.
-		const std::array<FVector4f, 3> View{
-			FVector4f(InvSize, 1.f, 0.f), FVector4f(0.f), FVector4f(0.f, 0.f, 1.f, 1.f)};
+		// PostProcess.slang ViewUniform. The cube pass emits scene-linear color.
+		const std::array<FVector4f, 4> View{
+			FVector4f(InvSize, 1.f, 0.f), // Unit exposure, no bloom
+			FVector4f(0.f),              // BloomRect
+			FVector4f(0.f, 0.f, 1.f, 1.f), // SourceRect
+			FVector4f(0.f)};             // DisplayReferred
 		return DrawPreviewPass(Commands, GCubeDisplayState, "TextureCubePreviewDisplay",
 			Width, Height, EPixelFormat::SRGBA8_UNORM, Target, 0, 0, float(Width), float(Height),
 			[&](auto& Parameters, const FSamplerRHIRef& Sampler) {
