@@ -3,6 +3,10 @@
 #include "CoreMinimal.h"
 
 #include "SceneView.h"
+#include "SceneViewStateReference.h"
+#include "DObject/ObjectKey.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Materials/MaterialInstance.h"
 #include "Renderers/SceneOcclusion.h"
 #include "RendererAPI.h"
 
@@ -117,12 +121,24 @@ namespace Durin
 			ESceneViewDiscontinuity::None;
 	};
 
-	// Identity owns feature-local state; each feature publishes its own history.
-	class FSceneViewState
+	struct FRendererModuleState;
+	struct FRendererResources;
+
+	// One stream. Only the game thread touches material slots and only the render thread touches history.
+	class FSceneViewState final : public FSceneViewStateInterface
 	{
 	public:
+		static RENDERER_API auto Resolve_RenderThread(FSceneViewStateInterface* Borrow,
+			const FRendererResources& Resources) -> FSceneViewState*;
+		RENDERER_API void Destroy() override;
+		auto GetConcreteViewState() -> FSceneViewState* override { return this; }
+		RENDERER_API void OnStartPostProcessing(const DWorld*) override;
+		RENDERER_API void ClearMIDPool() override;
+		RENDERER_API auto GetReusableMID(DMaterialInterface&) -> DMaterialInstanceDynamic* override;
+
 		// Held from visibility collection through graph execution, even without clouds.
 		auto TryBeginSubmission() -> bool { return !std::exchange(bSubmissionActive, true); }
+		auto IsSubmissionActive() const -> bool { return bSubmissionActive; }
 		auto EndSubmission() -> void
 		{
 			check(bSubmissionActive);
@@ -144,36 +160,20 @@ namespace Durin
 		FHZBOcclusionTester HZBOcclusionTester;
 
 	private:
+		friend class FRendererModule;
+		struct FSlot
+		{
+			TStrongObjectPtr<DMaterialInstanceDynamic> Instance;
+			std::weak_ptr<const FMaterialShaderMap> Program;
+		};
+
+		FRendererModuleState* OwnerModule = nullptr;
+		FObjectKey World;
+		std::vector<FSlot> MIDPool;
+		size_t MIDUsedCount = 0;
+
 		bool bSubmissionActive = false;
 		FVolumetricCloudViewHistory VolumetricCloudHistory;
-	};
-
-	// Render-thread-only registry rejects any identity it did not explicitly create.
-	class FSceneViewStateRegistry
-	{
-	public:
-		RENDERER_API auto Add(FSceneViewStateId Id) -> bool;
-		RENDERER_API auto Remove(FSceneViewStateId Id) -> bool;
-		RENDERER_API auto Find(FSceneViewStateId Id) -> FSceneViewState*;
-		RENDERER_API auto Invalidate(
-			FSceneViewStateId Id,
-			ESceneViewDiscontinuity Cause
-		) -> bool;
-		RENDERER_API auto InvalidateAll(ESceneViewDiscontinuity Cause) -> void;
-		RENDERER_API auto ReleaseAll() -> size_t;
-		auto Num() const -> size_t { return States.size(); }
-
-	private:
-		std::map<FSceneViewStateId, FSceneViewState> States;
-	};
-
-	struct FSceneViewStateIdAccess
-	{
-		static auto GetValue(FSceneViewStateId Id) -> uint64 { return Id.Value; }
-		static auto Make(uint64 Value) -> FSceneViewStateId
-		{
-			return FSceneViewStateId(Value);
-		}
 	};
 
 	RENDERER_API auto BuildSceneViewTemporalMetadata(

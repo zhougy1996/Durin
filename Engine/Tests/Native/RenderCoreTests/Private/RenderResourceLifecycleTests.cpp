@@ -8,7 +8,6 @@
 #include "RHICommandList.h"
 #include "RHIThread.h"
 #include "RenderResource.h"
-#include "SceneViewStateOwner.h"
 #include "RenderingThread.h"
 #include "Tasks/TaskConcurrencyLimiter.h"
 #include "Tasks/Pipe.h"
@@ -979,20 +978,4 @@ namespace Durin
 		GCommandListExecutor.SetInlineMode();
 		RHIThread.Stop();
 	}
-}
-
-static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateOwner>);
-static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateOwner>);
-static_assert(std::is_nothrow_move_constructible_v<Durin::FSceneViewStateOwner>);
-static_assert(std::is_nothrow_move_assignable_v<Durin::FSceneViewStateOwner>);
-
-TEST(FSceneViewStatePublicContractTests, DefaultIdentityAndOwnerAreStateless)
-{
-	const Durin::FSceneViewStateId Id;
-	Durin::FSceneViewStateOwner Owner;
-	EXPECT_FALSE(Id.IsValid());
-	EXPECT_FALSE(static_cast<bool>(Id));
-	EXPECT_FALSE(static_cast<bool>(Owner));
-	EXPECT_EQ(Owner.GetId(), Id);
-	Owner.Reset();
 }

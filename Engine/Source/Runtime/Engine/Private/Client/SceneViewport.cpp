@@ -10,6 +10,7 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
+#include "Threading/RunnableThread.h"
 
 namespace Durin
 {
@@ -134,9 +135,17 @@ namespace Durin
 	{
 	}
 
+	void FSceneViewStateInterface::DetachOwner()
+	{
+		CheckGameThread();
+		check(Owner && Owner->Reference == this);
+		Owner->Reference = nullptr;
+		Owner = nullptr;
+	}
+
 	auto FSceneViewStateReference::Allocate(IRendererModule& Renderer) -> void
 	{
-		if (!Reference) Reference = Renderer.AllocateViewState();
+		if (!GetReference()) *this = Renderer.AllocateViewState();
 	}
 
 	auto FSceneViewport::InitializeViewState(

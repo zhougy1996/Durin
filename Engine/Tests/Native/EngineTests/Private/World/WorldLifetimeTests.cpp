@@ -767,8 +767,8 @@ namespace
 			NewScene->AfterAddLight = OnRegisterLight;
 			return {NewScene, Durin::FSceneDeleter([](Durin::FSceneInterface* Scene) { delete Scene; })};
 		}
-		auto AllocateViewState() -> std::unique_ptr<Durin::FSceneViewStateInterface> override { return {}; }
-		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
+		auto AllocateViewState() -> Durin::FSceneViewStateReference override { return {}; }
+		auto InvalidateViewState(Durin::FSceneViewStateInterface*) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
 		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily&, Durin::FRHITexture*) -> Durin::FSceneViewFamilyResult override
 		{

@@ -328,9 +328,9 @@ namespace Durin
 		bool bDisableFrustumCulling = false;
 		FVector3 WorldShift{};
 		uint32 OffscreenOrdinal = 0;
-		FSceneViewStateId HistoryId;
+		FSceneViewStateInterface* HistoryBorrow = nullptr;
 		Tests::FPassCapture Reads;
-		auto RenderSubmission = [&GraphCaptures, &Renderer, Scene, &Reads, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
+		auto RenderSubmission = [&GraphCaptures, &Renderer, Scene, &Reads, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bEditorAssistance, &HistoryBorrow, ObservePreparedDraw](
 								   FSceneViewStatistics* OutStatistics, bool bCaptureGraph, FInstanceCullingCapture* OutCulling, bool bForceFragment, bool bAmbientOcclusion = true,
 			EGroundTruthAmbientOcclusionQuality AOQuality = EGroundTruthAmbientOcclusionQuality::HalfResolution,
 			ERenderMode RenderMode = ERenderMode::Lit,
@@ -347,7 +347,7 @@ namespace Durin
 			{
 			EnqueueRenderCommand("SceneCloudRender",
 				[&GraphCaptures, bDetailed, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw](
+					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryBorrow, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw](
 					FRHICommandListImmediate& CommandList
 				) mutable {
 					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
@@ -361,7 +361,7 @@ namespace Durin
 					++GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
 					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
-					View.ViewState = HistoryId;
+					View.State = HistoryBorrow;
 					if (bEditorAssistance) View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 					View.ViewLocation += WorldShift;
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(FVector3{1, 0, 0.1}));
@@ -375,8 +375,8 @@ namespace Durin
 					Options.bAllowVolumetricCloudCompute = !bForceFragment;
 					Renderer.BeginFrame_RenderThread(CommandList);
 					{
-						auto* StateBefore = HistoryId.IsValid() ? FSceneInterfaceTestAccess::FindViewState_RenderThread(*Scene, HistoryId) : nullptr;
-						EXPECT_EQ(StateBefore != nullptr, HistoryId.IsValid());
+						auto* StateBefore = FSceneInterfaceTestAccess::ResolveViewState_RenderThread(*Scene, HistoryBorrow);
+						EXPECT_EQ(StateBefore != nullptr, (HistoryBorrow != nullptr));
 						const auto SequenceBefore = StateBefore ? StateBefore->GetVolumetricCloudHistory().GetSuccessfulSequence() : 0;
 						const auto State = Durin::Tests::WarmupView(Renderer, CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output);
 						if (StateBefore)
@@ -1751,11 +1751,11 @@ namespace Durin
 		// stream has no history left after an explicit reset.
 		{
 			Component->SetEnabled(true);
-			auto HistoryOwner = Renderer.CreateViewState();
-			HistoryId = HistoryOwner.GetId();
-			ASSERT_TRUE(HistoryId.IsValid());
+			auto HistoryOwner = Renderer.AllocateViewState();
+			HistoryBorrow = HistoryOwner.GetReference();
+			ASSERT_TRUE(HistoryBorrow);
 			RenderOffscreen(false);
-			Renderer.InvalidateViewState(HistoryId);
+			Renderer.InvalidateViewState(HistoryBorrow);
 			RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 				ERenderMode::Lit);
 			CaptureStatistics(false);
@@ -1769,8 +1769,8 @@ namespace Durin
 			EXPECT_FALSE(HasUse("Scene.VolumetricCloud", "Scene.VolumetricCloud.Compute", ERDGUse::Read));
 			EXPECT_FALSE(HasUse("Scene.VolumetricCloud", "Scene.VolumetricCloud.Fragment", ERDGUse::Read));
 			Component->SetEnabled(false);
-			HistoryId = {};
-			HistoryOwner.Reset();
+			HistoryBorrow = {};
+			HistoryOwner.Destroy();
 			FlushRenderingCommands();
 		}
 
@@ -1847,13 +1847,13 @@ namespace Durin
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
 
 		ExtraOptions = {};
-		auto CloudHistoryOwner = Renderer.CreateViewState();
-		HistoryId = CloudHistoryOwner.GetId();
+		auto CloudHistoryOwner = Renderer.AllocateViewState();
+		HistoryBorrow = CloudHistoryOwner.GetReference();
 		// Observe the committed generation while post-processing is recording, before the view returns.
 		FSceneViewState* ObservedCloudState = nullptr;
 		uint64 SequenceAtDisplay = 0;
 		EnqueueRenderCommand("ObserveCloudHistoryAtDisplay", [&](FRHICommandListImmediate&) {
-			ObservedCloudState = FSceneInterfaceTestAccess::FindViewState_RenderThread(*Scene, HistoryId);
+			ObservedCloudState = FSceneInterfaceTestAccess::ResolveViewState_RenderThread(*Scene, HistoryBorrow);
 			ASSERT_TRUE(ObservedCloudState);
 		});
 		FlushRenderingCommands();
@@ -1884,14 +1884,14 @@ namespace Durin
 		RenderCloudFrame(2);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 1u);
 		Reads.PreDisplay = {};
-		HistoryId = {};
+		HistoryBorrow = {};
 		ExtraOptions = {};
 		const auto OrdinaryDisplay = CaptureOffscreen(false);
 		EXPECT_FALSE(HasPass("Scene.DeferredDirectionalLighting"));
 		ExtraOptions.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
 		EXPECT_NE(*CaptureOffscreen(false), *OrdinaryDisplay);
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
-		CloudHistoryOwner.Reset();
+		CloudHistoryOwner.Destroy();
 		Viewport = nullptr;
 		Component->UnregisterComponent();
 		Engine.SetWorld(nullptr);

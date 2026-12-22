@@ -1081,9 +1081,9 @@ namespace Durin
 		auto& Renderer = Rendering->GetRenderer();
 		FGridScene OwnedScene{Renderer.CreateScene()};
 		auto& Scene = OwnedScene.Scene;
-		FSceneViewStateOwner ViewStateOwner = Renderer.CreateViewState();
-		ASSERT_TRUE(ViewStateOwner);
-		const FSceneViewStateId ViewStateId = ViewStateOwner.GetId();
+		FSceneViewStateReference ViewStateOwner = Renderer.AllocateViewState();
+		ASSERT_TRUE(ViewStateOwner.GetReference());
+		auto* ViewBorrow = ViewStateOwner.GetReference();
 
 		TRefCountPtr<FRHIViewport> Viewport = GDynamicRHI->RHICreateViewport({
 			.PresentationTarget = {.PlatformTarget = Window->GetPresentationTarget()},
@@ -1093,7 +1093,7 @@ namespace Durin
 			.PresentationPolicy = EViewportPresentationPolicy::FramePaced});
 		ASSERT_NE(Viewport, nullptr);
 		uint64 RecordedDraws = 0;
-		auto RenderPresent = [&Renderer, &Viewport, &Scene, &RecordedDraws, ViewStateId](
+		auto RenderPresent = [&Renderer, &Viewport, &Scene, &RecordedDraws, ViewBorrow](
 								 uint32 Width,
 								 uint32 Height,
 								 float ExposureEV,
@@ -1105,7 +1105,7 @@ namespace Durin
 			FTextureRHIRef PreparationTarget;
 			FSceneViewInitOptions View = bGBufferDebug ? MakeGridView({1.0, 1.0, -0.5}) : FSceneViewInitOptions{};
 			View.EditorGrid.bVisible = bEditorAssistance;
-			View.ViewState = ViewStateId;
+			View.State = ViewBorrow;
 			View.UnconstrainedViewRect.Width = Width;
 			View.UnconstrainedViewRect.Height = Height;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
@@ -1192,7 +1192,7 @@ namespace Durin
 		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes / 8u * GBufferContract::BytesPerPixel);
 
 		Viewport = nullptr;
-		ViewStateOwner.Reset();
+		ViewStateOwner.Destroy();
 		FlushRenderingCommands();
 	}
 } // namespace Durin

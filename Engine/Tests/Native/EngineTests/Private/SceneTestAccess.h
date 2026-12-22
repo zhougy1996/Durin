@@ -23,10 +23,10 @@ namespace Durin
 			return It == Scene.MaterialParameterCollections.end() ? nullptr : It->second.Snapshot;
 		}
 
-		static auto FindViewState_RenderThread(FScene& Scene, FSceneViewStateId Id) -> FSceneViewState*
+		static auto ResolveViewState_RenderThread(FScene& Scene, FSceneViewStateInterface* Borrow) -> FSceneViewState*
 		{
 			check(IsInRenderingThread());
-			return Scene.GetRendererResources().ViewStates.Find(Id);
+			return FSceneViewState::Resolve_RenderThread(Borrow, Scene.GetRendererResources());
 		}
 
 		static auto FlushPrimitiveUpdates(FScene& Scene) -> void

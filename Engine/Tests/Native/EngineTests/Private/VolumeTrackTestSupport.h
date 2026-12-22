@@ -21,7 +21,7 @@ namespace Durin::Tests
 		const auto Prepare = [&](FSample& Data, double X) {
 			Data.State.Allocate(Renderer);
 			View.State = Data.State.GetReference();
-			ASSERT_TRUE(View.State && View.State->GetId().IsValid());
+			ASSERT_TRUE(View.State);
 			View.ViewLocation.x = X;
 			auto& Family = Data.Family.emplace(&*Fixture.Scene, View, FSceneViewRenderOptions{});
 			for (auto& Submitted : Family.GetViews()) Submitted.ResolvePostProcessMaterials_GameThread();

@@ -1677,8 +1677,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FSceneTestOwner Owner;
 		FScene* Scene = Owner.Get();
 		FSceneTestOwner OtherScene;
-		auto State = Renderer.CreateViewState();
-		auto OtherState = Renderer.CreateViewState();
+		auto State = Renderer.AllocateViewState();
+		auto OtherState = Renderer.AllocateViewState();
 		const auto Opaque = MakeMaterial(EMaterialBlendMode::Opaque, {0.7, 0.3, 0.1});
 		const auto WallMaterial = MakeMaterial(EMaterialBlendMode::Opaque, {0.7, 0.3, 0.1});
 		const auto Translucent = MakeMaterial(EMaterialBlendMode::Translucent, {0.7, 0.3, 0.1});
@@ -1700,7 +1700,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(100), Light);
 		FlushRenderingCommands();
 		FSceneViewInitOptions View;
-		View.ViewState = State.GetId();
+		View.State = State.GetReference();
 		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 128;
 		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 		View.Settings.DirectionalShadow.Resolution = 256;
@@ -1919,8 +1919,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		});
 		Place(1, {0, 0.45, 0.7}, {0.9, 0.40, 1});
 		FlushRenderingCommands();
-		CheckChange("independent view", [&] { View.ViewState = OtherState.GetId(); });
-		View.ViewState = State.GetId();
+		CheckChange("independent view", [&] { View.State = OtherState.GetReference(); });
+		View.State = State.GetReference();
 		CheckChange("camera cut", [&] { View.bDiscardHistory = true; });
 		View.bDiscardHistory = false;
 		CheckChange("cut on a rejected submission", [&] {
@@ -2371,11 +2371,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 			Light.Intensity = 3;
 			Light.bCastShadows = false;
 			PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(1), Light);
-			auto State = Renderer.CreateViewState();
+			auto State = Renderer.AllocateViewState();
 			FlushRenderingCommands();
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
 				FSceneViewInitOptions View;
-				View.ViewState = State.GetId();
+				View.State = State.GetReference();
 				View.UnconstrainedViewRect.Width = 1920;
 				View.UnconstrainedViewRect.Height = 1080;
 				View.MaterialTimeSeconds = 0;

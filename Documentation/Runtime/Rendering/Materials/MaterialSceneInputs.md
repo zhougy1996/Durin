@@ -140,7 +140,11 @@ source independently if its proxy is available.
 Explicit inspection draws and stateless preview paths stay independent.
 
 The [Renderer view state](../Scene/PersistentViewState.md#public-boundary-and-ownership)
-owns the transient dynamic instances on the game thread.
+owns both render history and the game-thread pool of transient dynamic
+instances. Only game-thread view construction resets and uses the pool.
+Synchronous render-thread fixtures borrow history without running material
+composition. Retirement clears the pool before queued deletion. Previously
+sealed draws use their resolved render proxies.
 `OnStartPostProcessing` resets the usage counter. `GetReusableMID`
 replaces a slot when the parent or accepted program changes. Reuse
 clears overrides, then copies a dynamic source's local parameters onto

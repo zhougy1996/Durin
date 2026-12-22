@@ -12,7 +12,7 @@ namespace Durin
 	void FSceneView::ApplyPostProcessing(const FSceneViewInitOptions& Options)
 	{
 		CheckGameThread();
-		State = Options.State;
+		bApplyingPostProcessing = true;
 		if (State) State->OnStartPostProcessing(Options.PostProcessWorld);
 		auto& Nodes = Settings.PostProcess.Materials;
 		auto Explicit = std::exchange(Nodes, {});
@@ -21,7 +21,7 @@ namespace Durin
 		if (Options.CameraPostProcessSettings)
 			OverridePostProcessSettings(*Options.CameraPostProcessSettings, Options.CameraPostProcessBlendWeight);
 		Nodes.append_range(Explicit);
-		State = nullptr;
+		bApplyingPostProcessing = false;
 	}
 
 
@@ -139,7 +139,7 @@ namespace Durin
 			return true;
 		};
 
-		if (View.State)
+		if (View.bApplyingPostProcessing && View.State)
 		{
 			if (Properties.bIsBlendable)
 				if (auto* Dest = FindExistingBlendablePostProcessNode(View, *this, *Base))

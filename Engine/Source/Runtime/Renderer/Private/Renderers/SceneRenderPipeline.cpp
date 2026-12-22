@@ -40,23 +40,6 @@ namespace Durin
 		return Counts ? &Counts->Last : nullptr;
 	}
 
-	namespace
-	{
-		auto ReportSceneRenderGraphRejectedViewState(
-			std::string_view Reason,
-			FSceneViewStateId Id
-		) -> void
-		{
-			static uint32 DiagnosticCount = 0;
-			if (DiagnosticCount >= 16) return;
-			++DiagnosticCount;
-			DURIN_WARN(
-				"Renderer rejected {} view-state identity {}.",
-				Reason, FSceneViewStateIdAccess::GetValue(Id)
-			);
-		}
-	} // namespace
-
 	auto FSceneRenderer::CollectViewForSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
 		FSceneViewStatistics* OutStatistics) -> ERenderViewResult
 	{
@@ -212,7 +195,7 @@ namespace Durin
 			for (const auto& Prior : std::span(Views).first(Index))
 			{
 				const auto& Other = Prior.UnconstrainedViewRect;
-				if ((View.ViewStateId.IsValid() && View.ViewStateId == Prior.ViewStateId)
+				if ((View.State && View.State == Prior.State)
 					|| (Rect.X < Other.X + Other.Width && Other.X < Rect.X + Rect.Width
 						&& Rect.Y < Other.Y + Other.Height && Other.Y < Rect.Y + Rect.Height))
 					return ERenderViewResult::InvalidOutput;
@@ -394,7 +377,7 @@ namespace Durin
 	{
 		auto*& ViewState = ViewInfo.Transaction.ViewState;
 		auto& TemporalContext = ViewInfo.Transaction.Temporal;
-		ViewState = SharedResources.ViewStates.Find(ViewInfo.ViewStateId);
+		ViewState = FSceneViewState::Resolve_RenderThread(ViewInfo.State, SharedResources);
 		if (ViewState && !ViewState->TryBeginSubmission())
 		{
 			TemporalContext.OutputWidth = Output.GetSizeX();
@@ -403,10 +386,7 @@ namespace Durin
 				GRenderFrameCounterRenderThread;
 			TemporalContext.Discontinuities =
 				ESceneViewDiscontinuity::DuplicateSubmission;
-			ReportSceneRenderGraphRejectedViewState(
-				"an interleaved submission for",
-				ViewInfo.ViewStateId
-			);
+			DURIN_WARN("Interleaved view submission ignored persistent history.");
 			ViewState = nullptr;
 		}
 	}
@@ -433,13 +413,6 @@ namespace Durin
 				GRenderFrameCounterRenderThread;
 			TemporalContext.Discontinuities =
 				ESceneViewDiscontinuity::MissingState;
-			if (ViewInfo.ViewStateId.IsValid())
-			{
-				ReportSceneRenderGraphRejectedViewState(
-					"a missing, released, or foreign",
-					ViewInfo.ViewStateId
-				);
-			}
 		}
 	}
 

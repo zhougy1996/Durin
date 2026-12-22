@@ -1,51 +1,52 @@
 # Persistent View State
 
-Summary: Define optional renderer-owned identity, previous-view metadata, discontinuity, and feature-owned history lifetime for logical view streams.
+Summary: Define optional per-view ownership, previous-view metadata, discontinuity, and feature-owned history lifetime for logical view streams.
 
-Modules: RenderCore, Renderer, Engine
+Modules: Renderer, Engine
 
 Last reviewed: 2026-12-22
 
 ## Public Boundary and Ownership
 
-`FSceneViewStateId` is an opaque, process-unique identity. Its default value is
-invalid and disables renderer history. IDs are allocated
-monotonically and are not reused or inferred from scenes, cameras, textures,
-matrices, dimensions, or frame counters.
+Each persistent stream has a move-only `FSceneViewStateReference` on the
+game thread. Its idempotent `Allocate` calls `IRendererModule::AllocateViewState`.
+The same factory serves main and auxiliary viewports and direct render
+fixtures. Renderer implements the Engine interface on `FSceneViewState`.
+Use a separate owner per concurrent stream. A null state selects stateless
+rendering, including when allocation fails. RenderCore has no view owner.
 
-Each main or auxiliary `FSceneViewport` owns one `FSceneViewStateReference`.
-Its idempotent `Allocate` calls `IRendererModule::AllocateViewState`.
-Engine defines `FSceneViewStateInterface`. Renderer implements it with
-`FRendererViewState`, the game-thread owner of the history token and
-[reusable material instances](../Materials/MaterialSceneInputs.md#volume-and-camera-composition).
-Use a distinct owner for each concurrent view stream.
+`FSceneViewInitOptions::State` and `FSceneView::State` borrow the interface
+as a raw pointer. Copies do not extend its lifetime. Keep the owner live
+until the last enqueue, including extension setup and material resolution.
+For synchronous rendering keep it live through the call, or enqueue that
+call ahead of destruction on the same ordered queue. Never replay a saved
+view or family after retirement. Rebuild it with a live state or leave it
+stateless. Pointer equality cannot detect reuse of a freed address.
 
-Borrow `GetReference()` through `FSceneViewInitOptions::State` only during
-game-thread setup. A submitted view carries the history ID and resolved
-material proxies. After the last draw is enqueued, `Destroy` or reference
-destruction releases the strong MID references and queues history removal.
-Switching the default world clears the associated viewport pools immediately,
-including on play exit without another frame. Explicit scene views also
-check the world key at the start of post processing.
+The game thread owns the [reusable material instances](../Materials/MaterialSceneInputs.md#volume-and-camera-composition).
+Changing the default world clears viewport pools even without another
+draw. Explicit views check the world key at post-process setup. Resolve
+material proxies before enqueue. Release a viewport's owner on the game
+thread before handing the last viewport reference to a queued callback.
 
-Direct render tests can still request only a move-only history token
-from `FRendererModule::CreateViewState` and supply its ID through
-`ViewState` with `State` null. This has no MID pool. Invalid, stale or
-foreign IDs never create state implicitly. Renderer orders registry
-insertion, draws and removal on the render thread. RenderCore holds no
-material objects.
-
-Engine shutdown releases viewport owners before the Renderer module is
-destroyed. Renderer shutdown flushes queued removals, reports leaked live
-states, and destroys any remainder on the rendering thread.
+Scope exit, replacement and explicit destruction call `Destroy`. Renderer
+detaches the owner, releases strong material references on the game thread
+and queues deletion behind prior draws. Shutdown reports outstanding owners,
+detaches them through the same path and drains the queue before unloading.
+A late owner destructor therefore has no Renderer callback to invoke.
 
 ## Render-Thread State
 
-The concrete registry and `FSceneViewState` live in Renderer. Lookup, mutation,
-reset, feature history access, and destruction occur only on the rendering
-thread. RenderCore contains no previous matrices and no feature resource cache.
-Future features extend `FSceneViewState` with strongly typed private members;
-they do not add a string-keyed, type-erased public cache.
+`GetConcreteViewState` supplies the state directly. A live state from another
+renderer cannot supply history. Renderer tracks game-thread owners for shutdown
+and render-thread states for bulk invalidation and drain checks. Draws search
+neither collection. Queue order covers registration, use and deletion.
+
+Duplicate streams in a family invalidate the layout. Reserve each state before
+visibility and hold it through graph completion. An interleaved draw cannot
+consume or reset the active history. Scope exit ends the reservation even on
+preparation failure and aborts unfinished reconstruction. A missing output
+acquires no reservation.
 
 History age uses `GRenderFrameCounterRenderThread`, not the number of view
 submissions. Other viewports, captures, and retries in the same render frame do
@@ -77,7 +78,7 @@ algorithm does not define a history-resampling policy. These are cloud
 compatibility rules, not a universal validity requirement for future features.
 
 Manual/device invalidation releases cloud GPU history while preserving the
-public ID. Explicit cuts and hard-reset signals persist until the feature
+view state. Explicit cuts and hard-reset signals persist until the feature
 publishes a replacement or clear. Disabled consumers publish no candidate; age
 and compatibility are rechecked when they next run. Future temporal features
 own their own paired resources, metadata, compatibility, and publication point.
@@ -177,7 +178,7 @@ the same surviving main-view candidates.
 ## Engine Integration
 
 `FSceneViewport` creates its owner through the active Renderer module, attaches
-the ID to Engine-built views, and is retained by the queued render command.
+a borrowed interface to Engine-built views, and is retained by the queued render command.
 Initialization starts with a cut. World replacement and explicit
 `RequestHistoryReset()` calls request another cut; camera possession, teleport,
 focus, and cinematic lifecycle owners call that method when they reject

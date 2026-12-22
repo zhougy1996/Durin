@@ -255,21 +255,26 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Materials/DefaultProceduralSky", ProceduralMaterialPath));
 	EXPECT_EQ(Durin::FindResidentPackage(CubeMaterialPath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
-	Durin::FSceneViewStateOwner ViewStateOwner = Renderer.CreateViewState();
-	ASSERT_TRUE(ViewStateOwner);
-	const Durin::FSceneViewStateId ViewStateId = ViewStateOwner.GetId();
-	Durin::FSceneViewStateOwner StaleViewStateOwner = Renderer.CreateViewState();
-	ASSERT_TRUE(StaleViewStateOwner);
-	const Durin::FSceneViewStateId StaleViewStateId =
-		StaleViewStateOwner.GetId();
-	StaleViewStateOwner.Reset();
+	Durin::FSceneViewStateReference ViewStateOwner = Renderer.AllocateViewState();
+	ASSERT_TRUE(ViewStateOwner.GetReference());
+	auto* ViewBorrow = ViewStateOwner.GetReference();
 	auto BackloggedViewport = Durin::FSceneViewport::CreateOffscreen(nullptr);
 	BackloggedViewport->InitializeViewState(&Renderer);
 	std::weak_ptr<Durin::FSceneViewport> BackloggedViewportWeak =
 		BackloggedViewport;
-	Durin::EnqueueRenderCommand("RetainBackloggedSceneViewport",
-		[BackloggedViewport](Durin::FRHICommandListImmediate&) {});
+	Durin::FSceneViewInitOptions Cancelled;
+	Cancelled.State = BackloggedViewport->GetViewState();
+	bool FinishedWithoutOutput = false;
+	Renderer.BeginRenderingViewFamily(Durin::FSceneViewFamily(nullptr, Cancelled),
+		[BackloggedViewport, Borrow = Cancelled.State, &FinishedWithoutOutput](Durin::FSceneViewFamilyResult Result) {
+			EXPECT_NE(Result.Result, Durin::ERenderViewResult::Success);
+			EXPECT_FALSE(Borrow->GetConcreteViewState()->IsSubmissionActive());
+			FinishedWithoutOutput = true;
+		});
+	BackloggedViewport->ReleaseViewState();
 	BackloggedViewport.reset();
+	Durin::FlushRenderingCommands();
+	EXPECT_TRUE(FinishedWithoutOutput);
 
 	Durin::Testing::TFactoryImportResult<Durin::DTextureCube> CubeResult = Durin::AssetForge::Builtins::ImportTextureCubePanoramaForTest(
 		GetSkyBoxPanoramaFixture("AnalyticalLDR.tga").generic_string(),
@@ -391,7 +396,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 		Durin::FByteBuffer MeshPrototype;
 		Durin::FByteBuffer Transparent;
 		Durin::FByteBuffer StatefulNoConsumer;
-		Durin::FByteBuffer StaleStateNoConsumer;
+		Durin::FByteBuffer StatelessNoConsumer;
 		Durin::FByteBuffer StatefulLitNoConsumer;
 		Durin::FByteBuffer StatefulLetterboxedNoConsumer;
 		Durin::FByteBuffer Letterboxed;
@@ -589,14 +594,14 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 		{
 			using namespace Durin;
 			// Compare every texel, including both sides of the seam, with independent camera renders.
-			auto OtherState = Renderer.CreateViewState();
+			auto OtherState = Renderer.AllocateViewState();
 			FSceneViewFamily Family;
 			Family.Scene = &Scene;
 			Family.StatisticsScope = EViewStatisticsScope::AllViews;
 			Family.bCaptureGraph = true;
 			auto Single = Family;
 			FSceneViewInitOptions SingleOptions(Single);
-			SingleOptions.ViewState = ViewStateId;
+			SingleOptions.State = ViewBorrow;
 			SingleOptions.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[0], {});
 			SingleOptions.ProjectionMatrix = Perspective.ProjectionMatrix;
 			SingleOptions.Settings.Mode.RenderMode = ERenderMode::Unlit;
@@ -606,7 +611,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 				FSceneViewInitOptions Options(Family);
 				Options.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Eye], {});
 				Options.ProjectionMatrix = Perspective.ProjectionMatrix;
-				Options.ViewState = Eye == 0 ? ViewStateId : OtherState.GetId();
+				Options.State = Eye == 0 ? ViewBorrow : OtherState.GetReference();
 				Options.UnconstrainedViewRect = {17 * Eye, 0, 17, 17};
 				Options.Settings.Mode.RenderMode = ERenderMode::Unlit;
 				if (Eye == 1) Options.ClearColor = {0.125f, 0.25f, 0.375f, 1.f};
@@ -849,7 +854,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			// A depth-tested overlay in the right rectangle must match its standalone render.
 			auto GridView = MakePerspectiveCamera({-1.0, 0.0, -0.5}, {-5.0, -5.0, 3.0});
 			GridView.UnconstrainedViewRect = {17, 0, 17, 17};
-			GridView.ViewState = OtherState.GetId();
+			GridView.State = OtherState.GetReference();
 			GridView.Settings.Mode.RenderMode = ERenderMode::Unlit;
 
 			FByteBuffer Plain, WithGrid;
@@ -968,12 +973,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			std::array<FSceneViewInitOptions, 2> Cameras;
 			for (size_t Eye = 0; Eye < 2; ++Eye)
 			{
-				const auto State = Family.GetViews()[Eye].ViewStateId;
+				const auto State = Family.GetViews()[Eye].State;
 				auto& Camera = Cameras[Eye];
 				Camera = MakePerspectiveCamera(Directions[4], FVector3(Eye * 0.25, 0, 0));
 				Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
 
-				Camera.ViewState = State;
+				Camera.State = State;
 				Camera.Settings.PostProcess.bEnableBloom = true;
 				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
 				Family.GetViews()[Eye] = FSceneView(Camera);
@@ -1012,12 +1017,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 		}
 		Durin::FSceneViewInitOptions StatefulView =
 			MakePerspectiveCamera(Directions[0], {});
-		StatefulView.ViewState = ViewStateId;
+		StatefulView.State = ViewBorrow;
 		if (!Render(StatefulView, Result->StatefulNoConsumer)) return;
-		Durin::FSceneViewInitOptions StaleStateView =
+		Durin::FSceneViewInitOptions StatelessView =
 			MakePerspectiveCamera(Directions[0], {});
-		StaleStateView.ViewState = StaleViewStateId;
-		if (!Render(StaleStateView, Result->StaleStateNoConsumer)) return;
+		if (!Render(StatelessView, Result->StatelessNoConsumer)) return;
 		constexpr double EdgeOffset = 0.02;
 		if (!Render(MakePerspectiveCamera({-1.0, EdgeOffset, 0.0}, {}), Result->LongitudeSeam[0])) return;
 		if (!Render(MakePerspectiveCamera({-1.0, -EdgeOffset, 0.0}, {}), Result->LongitudeSeam[1])) return;
@@ -1040,7 +1044,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 		Durin::FSceneViewInitOptions LetterboxView = MakePerspectiveCamera(Directions[0], {});
 		LetterboxView.AspectRatioConstraint = 0.5f;
 		if (!Render(LetterboxView, Result->Letterboxed)) return;
-		LetterboxView.ViewState = ViewStateId;
+		LetterboxView.State = ViewBorrow;
 		if (!Render(
 				LetterboxView,
 				Result->StatefulLetterboxedNoConsumer)) return;
@@ -1049,7 +1053,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			MakePerspectiveCamera(Directions[4], {});
 		if (!RenderWithOptions(HybridSkyView, Result->ForwardLitSky, {}, Durin::ERenderMode::Lit)) return;
 		Durin::FSceneViewInitOptions StatefulHybridSkyView = HybridSkyView;
-		StatefulHybridSkyView.ViewState = ViewStateId;
+		StatefulHybridSkyView.State = ViewBorrow;
 		if (!RenderWithOptions(
 				StatefulHybridSkyView, Result->StatefulLitNoConsumer,
 				{}, Durin::ERenderMode::Lit)) return;
@@ -1184,7 +1188,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	ValidateViews();
 	Durin::EnqueueRenderCommand("ReleaseSkyValidationColor", [&Color](Durin::FRHICommandListImmediate&) { Color = {}; });
 	Durin::FlushRenderingCommands();
-	ViewStateOwner.Reset();
+	ViewStateOwner.Destroy();
 	Durin::FlushRenderingCommands();
 
 	EXPECT_TRUE(Result->bSucceeded) << Result->Error;
@@ -1201,7 +1205,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 		EXPECT_GT(Result->FirstViewStatistics.StaticMesh.DrawCalls, 0u);
 		EXPECT_GT(Result->FirstViewStatistics.Summary.DrawCalls, 0u);
 		EXPECT_EQ(Result->StatefulNoConsumer, Result->PrincipalAxes[0]);
-		EXPECT_EQ(Result->StaleStateNoConsumer, Result->PrincipalAxes[0]);
+		EXPECT_EQ(Result->StatelessNoConsumer, Result->PrincipalAxes[0]);
 		EXPECT_EQ(Result->StatefulLitNoConsumer, Result->ForwardLitSky);
 		EXPECT_EQ(
 			Result->StatefulLetterboxedNoConsumer,

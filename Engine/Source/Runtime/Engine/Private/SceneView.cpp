@@ -1,15 +1,15 @@
 #include "SceneView.h"
-#include "SceneViewStateReference.h"
+#include "Threading/RunnableThread.h"
 
 namespace Durin
 {
 	FSceneView::FSceneView(FSceneViewInitOptions InitOptions)
-		: FSceneViewParameters(std::move(InitOptions)), ViewStateId(InitOptions.State ? InitOptions.State->GetId() : InitOptions.ViewState),
+		: FSceneViewParameters(std::move(InitOptions)), State(InitOptions.State),
 		  ViewProjectionMatrix(InitOptions.ViewProjectionMatrixOverride
 			  ? *InitOptions.ViewProjectionMatrixOverride : ProjectionMatrix * ViewMatrix),
 		  UnconstrainedViewRect(InitOptions.UnconstrainedViewRect)
 	{
-		if (InitOptions.State || InitOptions.PostProcessWorld || InitOptions.CameraPostProcessSettings)
+		if ((State && IsInGameThread()) || InitOptions.PostProcessWorld || InitOptions.CameraPostProcessSettings)
 			ApplyPostProcessing(InitOptions);
 	}
 

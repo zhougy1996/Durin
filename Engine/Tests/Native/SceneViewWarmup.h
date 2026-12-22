@@ -19,7 +19,7 @@ namespace Durin::Tests
 			AddSceneView(FSceneViewInitOptions(Family));
 			auto& Copy = Family.GetViews().back();
 			Copy = View;
-			Copy.ViewStateId = {};
+			Copy.State = nullptr;
 		}
 		FRenderResourceAttemptState Attempt;
 		FRenderPipelinePreparationScope Resources(Attempt, {});

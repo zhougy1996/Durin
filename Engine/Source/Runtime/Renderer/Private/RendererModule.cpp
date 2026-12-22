@@ -25,41 +25,6 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic<uint64> GNextViewStateId = 1;
-		std::mutex GViewStateRouteMutex;
-		std::map<uint64, FRendererResources*> GViewStateRoutes;
-
-		auto AllocateViewStateId() -> uint64
-		{
-			uint64 Current = GNextViewStateId.load(std::memory_order_relaxed);
-			while (Current != std::numeric_limits<uint64>::max())
-			{
-				if (GNextViewStateId.compare_exchange_weak(
-						Current, Current + 1,
-						std::memory_order_relaxed,
-						std::memory_order_relaxed
-					))
-					return Current;
-			}
-			return 0;
-		}
-
-		auto ReportRejectedViewStateOperation(
-			std::string_view Operation,
-			FSceneViewStateId Id
-		) -> void
-		{
-			static uint32 DiagnosticCount = 0;
-			if (DiagnosticCount >= 16)
-				return;
-			++DiagnosticCount;
-			DURIN_WARN(
-				"Renderer ignored {} for stale view-state identity {}.",
-				Operation, FSceneViewStateIdAccess::GetValue(Id)
-			);
-		}
-
-
 		auto GetSupportedSettings(FRendererPreparationSettings Settings) -> FRendererPreparationSettings
 		{
 			const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
@@ -98,7 +63,7 @@ namespace Durin
 				RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources(true);
 			Resources.PreparationConfigRenderThread = Config;
 			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
-			Resources.ViewStates.InvalidateAll(ESceneViewDiscontinuity::ManualInvalidation);
+			Resources.InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);
 		});
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::RedrawAllViewports.Broadcast();
@@ -191,11 +156,12 @@ namespace Durin
 			return;
 		}
 		State->Resources.Coordinator.Stop();
-		size_t LeakedViewStateCount = 0;
+		const size_t Outstanding = State->LiveViewStates.size();
+		while (!State->LiveViewStates.empty()) (*State->LiveViewStates.begin())->Destroy();
 		ENQUEUE_RENDER_COMMAND(ReleaseRendererResources)(
-			[this, &LeakedViewStateCount](FRHICommandListImmediate& Commands) {
+			[this](FRHICommandListImmediate& Commands) {
 				auto& Resources = State->Resources;
-				LeakedViewStateCount = Resources.ViewStates.ReleaseAll();
+				require(Resources.ViewStates.empty());
 				State->MaterialPSORequests.Close();
 #if PSO_PRECACHING_VALIDATE
 				PSOPrecacheValidation::Clear();
@@ -207,16 +173,10 @@ namespace Durin
 		);
 		FlushRenderingCommands();
 		requiref(FScene::GetAllocatedSceneCount() == 0, "Renderer shutdown found scenes that were not deleted after Release.");
-		{
-			std::scoped_lock Lock(GViewStateRouteMutex);
-			std::erase_if(GViewStateRoutes, [this](const auto& Entry) {
-				return Entry.second == &State->Resources;
-			});
-		}
-		if (LeakedViewStateCount != 0)
+		if (Outstanding != 0)
 			DURIN_WARN(
 				"Renderer shutdown released {} leaked persistent view state(s).",
-				LeakedViewStateCount
+				Outstanding
 			);
 		SetActiveDefaultTextureResources(nullptr);
 		State.reset();
@@ -234,7 +194,7 @@ namespace Durin
 		PSOPrecacheValidation::Clear();
 #endif
 		if (Cause == ERendererResourceInvalidationCause::Device)
-			Resources.ViewStates.InvalidateAll(
+			Resources.InvalidateViewStates_RenderThread(
 				ESceneViewDiscontinuity::DeviceInvalidation
 			);
 		else RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources();
@@ -288,67 +248,53 @@ namespace Durin
 		return FScenePtr(new FScene(State ? this : nullptr, FeatureLevel), FSceneDeleter(&FScene::DestroyScene));
 	}
 
-	auto FRendererModule::CreateViewState() -> FSceneViewStateOwner
+	auto FRendererModule::AllocateViewState() -> FSceneViewStateReference
 	{
 		check(IsInGameThread());
-		if (!State)
-			return {};
-		const uint64 Value = AllocateViewStateId();
-		if (Value == 0)
-		{
-			DURIN_ERROR("Persistent view-state identity space is exhausted.");
-			return {};
-		}
-		const FSceneViewStateId Id(Value);
-		auto* Renderer = &State->Resources;
-		{
-			std::scoped_lock Lock(GViewStateRouteMutex);
-			const bool bInserted = GViewStateRoutes.emplace(Value, Renderer).second;
-			check(bInserted);
-			if (!bInserted)
-				return {};
-		}
-		ENQUEUE_RENDER_COMMAND(CreateSceneViewState)(
-			[Renderer, Id](FRHICommandListImmediate&) {
-				const bool bAdded = Renderer->ViewStates.Add(Id);
-				checkf(bAdded, "Renderer view-state IDs must be unique.");
-			}
-		);
-		return FSceneViewStateOwner(Id, &FRendererModule::ReleaseViewState);
+		if (!State) return {};
+		auto* View = new FSceneViewState;
+		View->OwnerModule = State.get();
+		FSceneViewStateReference Reference(*View);
+		State->LiveViewStates.insert(View);
+		ENQUEUE_RENDER_COMMAND(PublishViewState)([View](FRHICommandListImmediate&) {
+			const bool Added = View->OwnerModule->Resources.ViewStates.insert(View).second;
+			check(Added);
+		});
+		return Reference;
 	}
 
-	auto FRendererModule::ReleaseViewState(FSceneViewStateId Id) -> void
+	auto FSceneViewState::Resolve_RenderThread(FSceneViewStateInterface* Borrow,
+		const FRendererResources& Resources) -> FSceneViewState*
 	{
-		FRendererResources* Renderer = nullptr;
-		{
-			std::scoped_lock Lock(GViewStateRouteMutex);
-			const auto Iterator = GViewStateRoutes.find(
-				FSceneViewStateIdAccess::GetValue(Id)
-			);
-			if (Iterator == GViewStateRoutes.end())
-				return;
-			Renderer = Iterator->second;
-			GViewStateRoutes.erase(Iterator);
-		}
-		ENQUEUE_RENDER_COMMAND(RemoveSceneViewState)(
-			[Renderer, Id](FRHICommandListImmediate&) {
-				if (!Renderer->ViewStates.Remove(Id))
-					ReportRejectedViewStateOperation("removal", Id);
-			}
-		);
+		CheckRenderingThread();
+		auto* View = Borrow ? Borrow->GetConcreteViewState() : nullptr;
+		return View && View->OwnerModule && &View->OwnerModule->Resources == &Resources ? View : nullptr;
 	}
 
-	auto FRendererModule::InvalidateViewState(FSceneViewStateId Id) -> void
+	void FSceneViewState::Destroy()
 	{
-		if (!State || !Id.IsValid())
-			return;
-		auto* Renderer = &State->Resources;
-		ENQUEUE_RENDER_COMMAND(InvalidateSceneViewState)(
-			[Renderer, Id](FRHICommandListImmediate&) {
-				if (!Renderer->ViewStates.Invalidate(Id, ESceneViewDiscontinuity::ManualInvalidation))
-					ReportRejectedViewStateOperation("invalidation", Id);
-			}
-		);
+		check(IsInGameThread());
+		DetachOwner();
+		ClearMIDPool();
+		const auto Detached = OwnerModule->LiveViewStates.erase(this);
+		check(Detached == 1);
+		ENQUEUE_RENDER_COMMAND(RetireViewState)([this](FRHICommandListImmediate&) {
+			check(!IsSubmissionActive());
+			const auto Removed = OwnerModule->Resources.ViewStates.erase(this);
+			check(Removed == 1);
+			delete this;
+		});
+	}
+
+	auto FRendererModule::InvalidateViewState(FSceneViewStateInterface* Borrow) -> void
+	{
+		check(IsInGameThread());
+		if (!State || !Borrow) return;
+		auto* View = Borrow->GetConcreteViewState();
+		if (!View || View->OwnerModule != State.get()) return;
+		ENQUEUE_RENDER_COMMAND(InvalidateSceneViewState)([View](FRHICommandListImmediate&) {
+			View->Invalidate(ESceneViewDiscontinuity::ManualInvalidation);
+		});
 	}
 
 	auto FRendererModule::InvalidateAllViewStates() -> void
@@ -358,7 +304,7 @@ namespace Durin
 		auto* Renderer = &State->Resources;
 		ENQUEUE_RENDER_COMMAND(InvalidateAllSceneViewStates)(
 			[Renderer](FRHICommandListImmediate&) {
-				Renderer->ViewStates.InvalidateAll(ESceneViewDiscontinuity::ManualInvalidation);
+				Renderer->InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);
 			}
 		);
 	}
@@ -370,7 +316,11 @@ namespace Durin
 		// A cut ends the previous camera stream even if this output is rejected or resources are pending.
 		for (const auto& View : Family.GetViews())
 			if (View.bDiscardHistory && State)
-				State->Resources.ViewStates.Invalidate(View.ViewStateId, ESceneViewDiscontinuity::ExplicitCameraCut);
+			{
+				auto* History = FSceneViewState::Resolve_RenderThread(View.State, State->Resources);
+				if (History && !History->IsSubmissionActive())
+					History->Invalidate(ESceneViewDiscontinuity::ExplicitCameraCut);
+			}
 		if (!State || !Output || Family.GetViews().empty() || Output->GetNumSamples() != 1) return {};
 		return FSceneRenderer(State->Resources, Family, *Output).ExecuteFamily(Commands);
 	}

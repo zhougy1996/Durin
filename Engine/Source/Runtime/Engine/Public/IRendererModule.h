@@ -104,9 +104,9 @@ namespace Durin
 		// Opt-in GPU graph timing. Set/clear on the render thread; the sink owns
 		// each query until its nonblocking completion. Empty disables all overhead.
 		virtual auto SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void {}
-		// Creates an opt-in persistent stream; registry mutation is render-thread ordered.
-		virtual auto AllocateViewState() -> std::unique_ptr<FSceneViewStateInterface> = 0;
-		virtual auto InvalidateViewState(FSceneViewStateId Id) -> void = 0;
+		// Game thread. Keep the owner alive until the last family has been queued.
+		virtual auto AllocateViewState() -> FSceneViewStateReference = 0;
+		virtual auto InvalidateViewState(FSceneViewStateInterface*) -> void = 0;
 		virtual auto InvalidateAllViewStates() -> void = 0;
 		// Synchronous draw into the supplied target inside the current render-thread frame.
 		virtual auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,

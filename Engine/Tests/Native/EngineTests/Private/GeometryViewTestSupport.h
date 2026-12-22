@@ -169,7 +169,7 @@ namespace
 				std::optional<FRenderPipelinePreparationScope> Resources;
 				if (Capture.bCaptureFirstReadyFrame)
 				{
-					ASSERT_FALSE(View.ViewState.IsValid());
+					ASSERT_FALSE(View.State);
 					Resources.emplace(Preparation, FRenderResourceGeneration{});
 				}
 				else

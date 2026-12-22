@@ -7,7 +7,6 @@
 #include "RHIFeatureLevel.h"
 
 #include "Math/DurinMath.h"
-#include "SceneViewStateOwner.h"
 #include "SimpleElement.h"
 #include "VolumetricCloudView.h"
 
@@ -367,7 +366,7 @@ namespace Durin
 
 	struct FSceneViewInitOptions : FSceneViewParameters
 	{
-		// Borrowed only while constructing this view on the game thread.
+		// World and camera settings are consumed on GT. State must survive submission.
 		const DWorld* PostProcessWorld = nullptr;
 		FSceneViewStateInterface* State = nullptr;
 		const FPostProcessSettings* CameraPostProcessSettings = nullptr;
@@ -376,8 +375,6 @@ namespace Durin
 		explicit FSceneViewInitOptions(FSceneViewFamily& Family) : ViewFamily(&Family) {}
 
 		FSceneViewFamily* ViewFamily = nullptr;
-		// Direct renderer submissions can supply just a history ID when State is null.
-		FSceneViewStateId ViewState{};
 		FSceneViewRect UnconstrainedViewRect{};
 		// Some capture cameras supply an independent world-to-clip transform.
 		std::optional<FMatrix> ViewProjectionMatrixOverride;
@@ -396,7 +393,8 @@ namespace Durin
 		ENGINE_API void ResolvePostProcessMaterials_GameThread();
 		auto GetPostProcessMaterials() const -> std::span<const FPostProcessMaterialPass> { return PostProcessMaterials; }
 
-		FSceneViewStateId ViewStateId;
+		// Borrow through enqueue or synchronous rendering only. Never replay a copy after owner destruction.
+		FSceneViewStateInterface* State = nullptr;
 		FMatrix ViewProjectionMatrix{1.0};
 		FSceneViewRect UnconstrainedViewRect; // Assigned output region, including aspect-ratio bars.
 		FSceneViewRect ViewRect;              // Fitted region used for scene rendering.
@@ -427,8 +425,7 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 		void ApplyPostProcessing(const FSceneViewInitOptions& Options);
-		// Scoped to world and camera overrides during construction.
-		FSceneViewStateInterface* State = nullptr;
+		bool bApplyingPostProcessing = false;
 		std::vector<FPostProcessMaterialPass> PostProcessMaterials;
 	};
 } // namespace Durin

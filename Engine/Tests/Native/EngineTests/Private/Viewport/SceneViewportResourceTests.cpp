@@ -384,8 +384,8 @@ namespace Durin
 		{
 		public:
 			auto CreateScene() -> FScenePtr override { return FRendererModule{}.CreateScene(); }
-			auto AllocateViewState() -> std::unique_ptr<FSceneViewStateInterface> override { return {}; }
-			auto InvalidateViewState(FSceneViewStateId) -> void override {}
+			auto AllocateViewState() -> FSceneViewStateReference override { return {}; }
+			auto InvalidateViewState(FSceneViewStateInterface*) -> void override {}
 			auto InvalidateAllViewStates() -> void override {}
 			auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily& Family, FRHITexture* Target)
 				-> FSceneViewFamilyResult override

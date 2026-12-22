@@ -28,10 +28,8 @@ namespace Durin
 		RENDERER_API auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr override;
 		RENDERER_API auto BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void override;
 		RENDERER_API auto SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void override;
-		RENDERER_API auto AllocateViewState() -> std::unique_ptr<FSceneViewStateInterface> override;
-		// History-only path for direct render-thread submissions.
-		RENDERER_API auto CreateViewState() -> FSceneViewStateOwner;
-		RENDERER_API auto InvalidateViewState(FSceneViewStateId Id) -> void override;
+		RENDERER_API auto AllocateViewState() -> FSceneViewStateReference override;
+		RENDERER_API auto InvalidateViewState(FSceneViewStateInterface*) -> void override;
 		RENDERER_API auto InvalidateAllViewStates() -> void override;
 		RENDERER_API auto RequestResourceInvalidation(
 			ERendererResourceInvalidationCause Cause) -> FConsoleCommandResult;
@@ -41,8 +39,6 @@ namespace Durin
 			const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult override;
 
 	private:
-		static auto ReleaseViewState(FSceneViewStateId Id) -> void;
-
 		friend class FScene;
 		auto ApplyResourceInvalidation_RenderThread(FRHICommandListImmediate&, ERendererResourceInvalidationCause) -> void;
 		std::unique_ptr<FRendererModuleState> State;

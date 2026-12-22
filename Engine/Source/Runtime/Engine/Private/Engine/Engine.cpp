@@ -439,6 +439,9 @@ namespace Durin
 
 	auto DEngine::SetMainSceneViewport(std::shared_ptr<FSceneViewport> InSceneViewport) -> void
 	{
+		if (MainSceneViewport && MainSceneViewport != InSceneViewport
+			&& !std::ranges::contains(AuxiliarySceneViewports, MainSceneViewport))
+			MainSceneViewport->ReleaseViewState();
 		MainSceneViewport = std::move(InSceneViewport);
 		if (MainSceneViewport)
 		{
@@ -460,8 +463,10 @@ namespace Durin
 
 	auto DEngine::UnregisterAuxiliarySceneViewport(const FSceneViewport* InSceneViewport) -> void
 	{
-		std::erase_if(AuxiliarySceneViewports, [InSceneViewport](const std::shared_ptr<FSceneViewport>& Entry) {
-			return Entry.get() == InSceneViewport;
+		std::erase_if(AuxiliarySceneViewports, [this, InSceneViewport](const std::shared_ptr<FSceneViewport>& Entry) {
+			if (Entry.get() != InSceneViewport) return false;
+			if (Entry && Entry != MainSceneViewport) Entry->ReleaseViewState();
+			return true;
 		});
 	}
 

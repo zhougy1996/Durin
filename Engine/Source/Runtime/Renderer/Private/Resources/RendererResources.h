@@ -60,12 +60,15 @@ namespace Durin
 		FVolumetricCloudRenderer VolumetricCloudRenderer;
 		FVolumetricCloudShadowRenderer VolumetricCloudShadowRenderer;
 		FEditorAssistanceRenderer EditorAssistanceRenderer;
-		FSceneViewStateRegistry ViewStates;
+		void InvalidateViewStates_RenderThread(ESceneViewDiscontinuity Cause);
+		// Enumeration only. A draw borrows its state directly.
+		std::unordered_set<FSceneViewState*> ViewStates;
 	};
 
 	struct FRendererModuleState
 	{
 		FRendererResources Resources;
+		std::unordered_set<FSceneViewState*> LiveViewStates;
 		FSceneRenderPreparationConfig PreparationConfigGameThread;
 		FMaterialPSORequestManager MaterialPSORequests;
 	};

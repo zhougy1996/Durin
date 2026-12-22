@@ -222,10 +222,10 @@ TEST_F(FRendererSceneContractTests, MeshSortKeyGroupsByEffectiveRasterState)
 }
 
 // View-state ownership must remain unique while movable across viewport owners.
-static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateOwner>);
-static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateOwner>);
-static_assert(std::is_move_constructible_v<Durin::FSceneViewStateOwner>);
-static_assert(std::is_move_assignable_v<Durin::FSceneViewStateOwner>);
+static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateReference>);
+static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateReference>);
+static_assert(std::is_move_constructible_v<Durin::FSceneViewStateReference>);
+static_assert(std::is_move_assignable_v<Durin::FSceneViewStateReference>);
 
 TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptionalInputs)
 {
@@ -707,44 +707,36 @@ TEST_F(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleR
 
 namespace
 {
-	std::vector<Durin::FSceneViewStateId>* GReleasedViewStateIds = nullptr;
-
-	auto ObserveReleasedViewState(Durin::FSceneViewStateId Id) -> void
-	{
-		if (GReleasedViewStateIds != nullptr)
-			GReleasedViewStateIds->push_back(Id);
-	}
-
 	class FTestViewStateRenderer final : public Durin::IRendererModule
 	{
 	public:
 		auto StartupModule() -> void override {}
 		auto ShutdownModule() -> void override {}
 		auto CreateScene() -> Durin::FScenePtr override { return {}; }
-		auto AllocateViewState() -> std::unique_ptr<Durin::FSceneViewStateInterface> override
+		auto AllocateViewState() -> Durin::FSceneViewStateReference override
 		{
 			struct FTestState final : Durin::FSceneViewStateInterface
 			{
-				Durin::FSceneViewStateOwner History;
-				auto GetId() const -> Durin::FSceneViewStateId override { return History.GetId(); }
+				explicit FTestState(uint32& Count) : Releases(Count) {}
+				uint32& Releases;
+				void Destroy() override { DetachOwner(); ++Releases; delete this; }
+				auto GetConcreteViewState() -> Durin::FSceneViewState* override { return nullptr; }
 				void OnStartPostProcessing(const Durin::DWorld*) override {}
 				auto GetReusableMID(Durin::DMaterialInterface&) -> Durin::DMaterialInstanceDynamic* override { return nullptr; }
 				void ClearMIDPool() override {}
 			};
 			++CreateCount;
-			auto State = std::make_unique<FTestState>();
-			State->History = Durin::FSceneViewStateOwnerTestAccess::Make(
-				Durin::FSceneViewStateIdAccess::Make(NextId++), ObserveReleasedViewState);
-			return State;
+			auto* State = new FTestState(ReleaseCount);
+			return Durin::FSceneViewStateReference(*State);
 		}
-		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
+		auto InvalidateViewState(Durin::FSceneViewStateInterface*) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
 		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily& Family, Durin::FRHITexture*) -> Durin::FSceneViewFamilyResult override
 		{
 			return {.Result = Durin::ERenderViewResult::Success};
 		}
 
-		uint64 NextId = 1000;
+		uint32 ReleaseCount = 0;
 		uint32 CreateCount = 0;
 	};
 
@@ -840,51 +832,122 @@ TEST_F(FRendererSceneContractTests, PerspectiveOcclusionKeepsThinExposedAndNearC
 	}
 }
 
-TEST_F(FRendererSceneContractTests, ViewStateIdentityIsOpaqueUniqueAndMoveOwned)
+TEST_F(FRendererSceneContractTests, ViewStateMoveReleasesEachAllocationOnce)
 {
-	std::vector<Durin::FSceneViewStateId> Released;
-	GReleasedViewStateIds = &Released;
-	const Durin::FSceneViewStateId FirstId =
-		Durin::FSceneViewStateIdAccess::Make(1);
-	const Durin::FSceneViewStateId SecondId =
-		Durin::FSceneViewStateIdAccess::Make(2);
-	Durin::FSceneViewStateOwner First =
-		Durin::FSceneViewStateOwnerTestAccess::Make(
-			FirstId, ObserveReleasedViewState
-		);
-	Durin::FSceneViewStateOwner Second =
-		Durin::FSceneViewStateOwnerTestAccess::Make(
-			SecondId, ObserveReleasedViewState
-		);
-	ASSERT_TRUE(First);
-	ASSERT_TRUE(Second);
-	EXPECT_NE(First.GetId(), Second.GetId());
-	Durin::FSceneViewStateOwner Moved = std::move(First);
-	EXPECT_FALSE(First);
-	EXPECT_EQ(Moved.GetId(), FirstId);
-	Moved.Reset();
-	Second.Reset();
-	GReleasedViewStateIds = nullptr;
-	ASSERT_EQ(Released.size(), 2u);
-	EXPECT_EQ(Released[0], FirstId);
-	EXPECT_EQ(Released[1], SecondId);
+	FTestViewStateRenderer Renderer;
+	auto First = Renderer.AllocateViewState();
+	auto Second = Renderer.AllocateViewState();
+	auto* Borrow = First.GetReference();
+	EXPECT_NE(Borrow, Second.GetReference());
+	auto Moved = std::move(First);
+	EXPECT_FALSE(First.GetReference());
+	Second = std::move(Moved);
+	EXPECT_FALSE(Moved.GetReference());
+	EXPECT_EQ(Second.GetReference(), Borrow);
+	EXPECT_EQ(Renderer.ReleaseCount, 1u);
+	Second.Destroy();
+	Second.Destroy();
+	EXPECT_EQ(Renderer.ReleaseCount, 2u);
+}
+
+TEST_F(FRendererSceneContractTests, ViewStateRetirementOrdersAcceptedWorkBeforeDeletion)
+{
+	using namespace Durin;
+	FRendererModule Renderer;
+	FSceneViewStateReference Owner;
+	Owner.Allocate(Renderer);
+	EXPECT_FALSE(Owner.GetReference());
+	FModuleTestHarness Lifecycle("ViewStateRetirement");
+	Lifecycle.Start(Renderer);
+	for (int Cycle = 0; Cycle < 3; ++Cycle)
+	{
+		Owner.Allocate(Renderer);
+		auto* Borrow = Owner.GetReference();
+		ASSERT_TRUE(Borrow);
+		FSceneViewInitOptions Options;
+		Options.State = Borrow;
+		bool Finished = false;
+		Renderer.InvalidateViewState(Borrow);
+		EnqueueRenderCommand("AcceptedView", [Family = FSceneViewFamily(nullptr, Options), &Finished](FRHICommandListImmediate&) {
+			auto* Borrow = Family.GetViews().front().State;
+			Finished = true;
+			auto* View = Borrow->GetConcreteViewState();
+			ASSERT_TRUE(View);
+			auto& History = View->GetVolumetricCloudHistory();
+			const auto Candidate = History.Begin({}, 1, false);
+			EXPECT_TRUE(HasAnyViewDiscontinuity(Candidate.Discontinuities, ESceneViewDiscontinuity::ManualInvalidation));
+			History.Abort();
+			ASSERT_TRUE(View->TryBeginSubmission());
+			EXPECT_FALSE(View->TryBeginSubmission());
+			View->EndSubmission();
+		});
+		Owner = Renderer.AllocateViewState();
+		ASSERT_TRUE(Owner.GetReference());
+		Owner.Destroy();
+		Owner.Destroy();
+		EXPECT_FALSE(Owner.GetReference());
+		FlushRenderingCommands();
+		EXPECT_TRUE(Finished);
+	}
+	Lifecycle.Shutdown();
+}
+
+TEST_F(FRendererSceneContractTests, ViewStateInvalidationRespectsRendererAndQueueOrder)
+{
+	using namespace Durin;
+	FRendererModule Renderer;
+	FModuleTestHarness Lifecycle("ViewStateInvalidation");
+	Lifecycle.Start(Renderer);
+	auto First = Renderer.AllocateViewState();
+	auto Second = Renderer.AllocateViewState();
+	auto* A = First.GetReference();
+	auto* B = Second.GetReference();
+	ASSERT_TRUE(A && B);
+	Renderer.InvalidateViewState(A);
+	EnqueueRenderCommand("CheckIsolatedHistory", [A, B](FRHICommandListImmediate&) {
+		auto Foreign = std::make_unique<FRendererResources>();
+		EXPECT_FALSE(FSceneViewState::Resolve_RenderThread(A, *Foreign));
+		for (auto* Borrow : {A, B})
+		{
+			auto& History = Borrow->GetConcreteViewState()->GetVolumetricCloudHistory();
+			const auto Candidate = History.Begin({}, 1, false);
+			EXPECT_EQ(HasAnyViewDiscontinuity(Candidate.Discontinuities,
+				ESceneViewDiscontinuity::ManualInvalidation), Borrow == A);
+			History.Abort();
+		}
+	});
+	First.Destroy();
+	Renderer.InvalidateAllViewStates();
+	EnqueueRenderCommand("CheckRemainingHistory", [B](FRHICommandListImmediate&) {
+		auto* View = B->GetConcreteViewState();
+		auto& History = View->GetVolumetricCloudHistory();
+		const auto Candidate = History.Begin({}, 2, false);
+		EXPECT_TRUE(HasAnyViewDiscontinuity(Candidate.Discontinuities, ESceneViewDiscontinuity::ManualInvalidation));
+		History.Abort();
+		View->Invalidate(ESceneViewDiscontinuity::DeviceInvalidation);
+		const auto Next = History.Begin({}, 3, false);
+		EXPECT_TRUE(HasAnyViewDiscontinuity(Next.Discontinuities, ESceneViewDiscontinuity::DeviceInvalidation));
+		History.Abort();
+	});
+	Second.Destroy();
+	Lifecycle.Shutdown();
 }
 
 TEST_F(FRendererSceneContractTests, ViewStateOwnerCanBeReleasedAfterRendererShutdown)
 {
-	Durin::FSceneViewStateOwner Owner;
+	using namespace Durin;
+	FSceneViewStateReference Late;
+	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
-		Durin::FRendererModule Renderer;
-		Durin::FModuleTestHarness Lifecycle("ViewStateShutdown");
+		FRendererModule Renderer;
+		FModuleTestHarness Lifecycle("ViewStateRestart");
 		Lifecycle.Start(Renderer);
-		Owner = Renderer.CreateViewState();
-		ASSERT_TRUE(Owner);
-		Durin::FlushRenderingCommands();
+		Late.Allocate(Renderer);
+		ASSERT_TRUE(Late.GetReference());
 		Lifecycle.Shutdown();
+		EXPECT_FALSE(Late.GetReference());
 	}
-	Owner.Reset();
-	Durin::FlushRenderingCommands();
-	EXPECT_FALSE(Owner);
+	Late.Destroy();
 }
 
 TEST_F(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFittedMetadata)
@@ -893,17 +956,8 @@ TEST_F(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulF
 	auto HistoryPolicies = std::make_shared<std::vector<uint64>>();
 	Durin::EnqueueRenderCommand("ExerciseViewStateTransactions",
 		[Result, HistoryPolicies](Durin::FRHICommandListImmediate&) {
-			Durin::FSceneViewStateRegistry Registry;
-			const Durin::FSceneViewStateId FirstId =
-				Durin::FSceneViewStateIdAccess::Make(101);
-			const Durin::FSceneViewStateId SecondId =
-				Durin::FSceneViewStateIdAccess::Make(102);
-			EXPECT_TRUE(Registry.Add(FirstId));
-			EXPECT_FALSE(Registry.Add(FirstId));
-			EXPECT_TRUE(Registry.Add(SecondId));
-			Durin::FSceneViewState* State = Registry.Find(FirstId);
-			ASSERT_NE(State, nullptr);
-
+			Durin::FSceneViewState LocalState;
+			auto* State = &LocalState;
 			Durin::FSceneView View;
 			View.ViewRect.Width = 640;
 			View.ViewRect.Height = 360;
@@ -951,9 +1005,6 @@ TEST_F(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulF
 			Result->push_back(State->GetVolumetricCloudHistory().Begin(Moved, 200, true));
 			State->GetVolumetricCloudHistory().Abort();
 
-			EXPECT_TRUE(Registry.Remove(SecondId));
-			EXPECT_FALSE(Registry.Remove(SecondId));
-			EXPECT_EQ(Registry.ReleaseAll(), 1u);
 		}
 	);
 	Durin::FlushRenderingCommands();
@@ -1157,8 +1208,6 @@ TEST_F(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmitt
 
 TEST_F(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsumeCutsOnce)
 {
-	std::vector<Durin::FSceneViewStateId> Released;
-	GReleasedViewStateIds = &Released;
 	FTestViewStateRenderer Renderer;
 	{
 		auto Main = Durin::FSceneViewport::CreateOffscreen(nullptr);
@@ -1167,22 +1216,21 @@ TEST_F(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsum
 		Main->InitializeViewState(&Renderer);
 		Auxiliary->InitializeViewState(&Renderer);
 		EXPECT_EQ(Renderer.CreateCount, 2u);
-		EXPECT_TRUE(Main->GetViewStateId().IsValid());
-		EXPECT_TRUE(Auxiliary->GetViewStateId().IsValid());
-		EXPECT_NE(Main->GetViewStateId(), Auxiliary->GetViewStateId());
+		EXPECT_TRUE(Main->GetViewState());
+		EXPECT_TRUE(Auxiliary->GetViewState());
+		EXPECT_NE(Main->GetViewState(), Auxiliary->GetViewState());
 		Durin::FSceneViewInitOptions Options;
 		Options.State = Main->GetViewState();
-		EXPECT_EQ(Durin::FSceneView(Options).ViewStateId, Main->GetViewStateId());
+		EXPECT_EQ(Durin::FSceneView(Options).State, Main->GetViewState());
 		Options.State = Auxiliary->GetViewState();
-		EXPECT_EQ(Durin::FSceneView(Options).ViewStateId, Auxiliary->GetViewStateId());
+		EXPECT_EQ(Durin::FSceneView(Options).State, Auxiliary->GetViewState());
 		EXPECT_TRUE(Main->ConsumeHistoryReset());
 		EXPECT_FALSE(Main->ConsumeHistoryReset());
 		Main->RequestHistoryReset();
 		EXPECT_TRUE(Main->ConsumeHistoryReset());
 		EXPECT_TRUE(Auxiliary->ConsumeHistoryReset());
 	}
-	GReleasedViewStateIds = nullptr;
-	EXPECT_EQ(Released.size(), 2u);
+	EXPECT_EQ(Renderer.ReleaseCount, 2u);
 }
 
 TEST_F(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesCameraCutsAcrossAborts)
@@ -2384,7 +2432,9 @@ namespace Durin
 	{
 		FSceneViewFamily Left, Right;
 		FSceneViewInitOptions Options(Right);
-		Options.ViewState = FSceneViewStateIdAccess::Make(2);
+		FTestViewStateRenderer Renderer;
+		auto Owner = Renderer.AllocateViewState();
+		Options.State = Owner.GetReference();
 		Options.UnconstrainedViewRect = {17, 0, 17, 17};
 		Options.AspectRatioConstraint = 0.5f;
 		Options.ViewLocation = {4.0, 7.0, 2.0};
@@ -2396,7 +2446,7 @@ namespace Durin
 		ASSERT_EQ(Left.GetViews().size(), 1u);
 		ASSERT_EQ(Moved.GetViews().size(), 1u);
 		const auto& Submitted = Moved.GetViews().front();
-		EXPECT_EQ(Submitted.ViewStateId, Options.ViewState);
+		EXPECT_EQ(Submitted.State, Options.State);
 		EXPECT_EQ(Submitted.ViewLocation, Options.ViewLocation);
 		EXPECT_EQ(Submitted.ViewMatrix, Options.ViewMatrix);
 		EXPECT_EQ(Submitted.ProjectionMatrix, Options.ProjectionMatrix);
@@ -2404,7 +2454,7 @@ namespace Durin
 		EXPECT_EQ(Submitted.UnconstrainedViewRect, Options.UnconstrainedViewRect);
 		EXPECT_EQ(Submitted.ViewRect, FSceneViewRect{});
 		EXPECT_EQ(Submitted.AspectRatioConstraint, Options.AspectRatioConstraint);
-		EXPECT_FALSE(Left.GetViews().front().ViewStateId.IsValid());
+		EXPECT_FALSE(Left.GetViews().front().State);
 		EXPECT_EQ(Left.GetViews().front().UnconstrainedViewRect, FSceneViewRect{});
 		Options.ViewProjectionMatrixOverride = Options.ViewMatrix;
 		const FSceneView Capture(Options);

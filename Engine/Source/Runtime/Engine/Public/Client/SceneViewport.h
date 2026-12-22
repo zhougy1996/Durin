@@ -65,7 +65,6 @@ namespace Durin
 		ENGINE_API auto InitializeViewState(IRendererModule* RendererModule) -> void;
 		ENGINE_API auto ReleaseViewState() -> void;
 		auto GetViewState() const -> FSceneViewStateInterface* { return ViewState.GetReference(); }
-		auto GetViewStateId() const -> FSceneViewStateId { return ViewState.GetId(); }
 		// Camera possession, teleports, cuts, and scene lifecycle owners call this explicitly.
 		ENGINE_API auto RequestHistoryReset() const -> void;
 		ENGINE_API auto ConsumeHistoryReset() const -> bool;
