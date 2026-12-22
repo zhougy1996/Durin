@@ -27,7 +27,7 @@ namespace Durin
 		FBinaryWriter Writer;
 		Writer.WriteString("DurinAssetThumbnailKey");
 		// Bump for changes to preview output or persistent key encoding.
-		constexpr uint32 ThumbnailCacheVersion = 7;
+		constexpr uint32 ThumbnailCacheVersion = 8;
 		Writer.WriteU32(ThumbnailCacheVersion);
 		Writer.WriteString(Input.Asset.AssetPath.ToString());
 		Writer.WriteString(Input.Asset.AssetClassName);

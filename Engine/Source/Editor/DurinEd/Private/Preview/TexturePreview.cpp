@@ -384,7 +384,7 @@ namespace Durin
 			FVector4f(InvSize, 1.f, 0.f), // Unit exposure, no bloom
 			FVector4f(0.f),              // BloomRect
 			FVector4f(0.f, 0.f, 1.f, 1.f), // SourceRect
-			FVector4f(0.f)};             // DisplayReferred
+			FVector4f(0.f, 0.f, 1.f, 0.f)}; // Scene-linear, unit display range
 		return DrawPreviewPass(Commands, GCubeDisplayState, "TextureCubePreviewDisplay",
 			Width, Height, EPixelFormat::SRGBA8_UNORM, Target, 0, 0, float(Width), float(Height),
 			[&](auto& Parameters, const FSamplerRHIRef& Sampler) {
