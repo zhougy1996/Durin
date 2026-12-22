@@ -1,4 +1,10 @@
 #include "NativeAssetEnvironment.h"
+#include "Client/GameLayerHost.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Engine/GameEngine.h"
+#include "Input/MenuGamepad.h"
+#include "Rendering/MonaSurface.h"
+#include "Window/GenericWindow.h"
 #include "Actors/PlayerStart.h"
 #include "Actors/CameraActor.h"
 #include "Components/CameraComponent.h"
@@ -164,6 +170,152 @@ namespace
 		return Location;
 	}
 
+}
+
+TEST(FSandboxGameLayerTests, GamepadEdgesRepeatAndReconnect)
+{
+	using namespace Durin;
+	FMenuNavigation Navigation;
+	FMenuGamepad Pad{0};
+	EXPECT_EQ(Navigation.Poll(Pad, 0), EMenuAction::None);
+	Pad.Start = true;
+	EXPECT_EQ(Navigation.Poll(Pad, 0), EMenuAction::Toggle);
+	EXPECT_EQ(Navigation.Poll(Pad, 1), EMenuAction::None);
+	Pad.Down = true;
+	EXPECT_EQ(Navigation.Poll(Pad, 0), EMenuAction::Next);
+	EXPECT_EQ(Navigation.Poll(Pad, 0.39f), EMenuAction::None);
+	EXPECT_EQ(Navigation.Poll(Pad, 0.02f), EMenuAction::Next);
+	EXPECT_EQ(Navigation.Poll(Pad, 0.12f), EMenuAction::Next);
+	Pad.Down = false;
+	Pad.Confirm = true;
+	EXPECT_EQ(Navigation.Poll(Pad, 0), EMenuAction::Confirm);
+	EXPECT_EQ(Navigation.Poll({}, 0), EMenuAction::None);
+	EXPECT_EQ(Navigation.Poll(Pad, 0), EMenuAction::None);
+	Pad.Back = true;
+	EXPECT_EQ(Navigation.Poll(Pad, 0), EMenuAction::Back);
+}
+
+TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAndCapture)
+{
+	using namespace Durin;
+	struct FWindow final : FGenericWindow
+	{
+		bool bFocused = true;
+		auto IsFocused() const -> bool override { return bFocused; }
+	};
+	auto Window = std::make_shared<FWindow>();
+	TStrongObjectPtr<DGameEngine> Engine(NewObject<DGameEngine>());
+	auto* World = CreateGameplayWorld();
+	auto* Pawn = BeginGameplay(*World);
+	ASSERT_NE(Pawn, nullptr);
+	ASSERT_TRUE(Engine->SetWorld(World));
+	Engine->SetGameInputWindow(Window);
+	ASSERT_TRUE(Engine->RequestGameMouseCapture(Window));
+	FGameLayerHost Host(*Engine.Get());
+	Host.Bind(Window);
+	const FVector2f Size{1280, 720};
+	const auto Hud = Host.Paint(Size);
+	ASSERT_TRUE(Hud && !Hud->empty());
+	EXPECT_EQ(Host.Paint(Size), Hud);
+#if defined(_WIN32)
+	EXPECT_TRUE(std::ranges::any_of(*Hud, [](const auto& Box) { return Box.Text && !Box.Text->Pixels.empty(); }));
+#endif
+	FGameInputState Movement;
+	FGameInputStateTestAccess::EnableAndFocus(Movement);
+	FGameInputStateTestAccess::SetKey(Movement, EKey::W, true);
+	for (int Frame = 0; Frame < 20; ++Frame)
+	{
+		World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Movement});
+		FGameInputStateTestAccess::FinishTick(Movement);
+	}
+	EXPECT_NE(Host.Paint(Size), Hud);
+	ASSERT_TRUE(World->DestroyActor(Pawn));
+	auto Missing = Host.Paint(Size);
+	EXPECT_NE(Missing, Hud);
+	ASSERT_TRUE(World->GetGameMode()->RestartPlayer(World->GetLocalPlayerController()));
+	EXPECT_NE(Host.Paint(Size), Missing);
+
+	auto Press = [&](EKey Key) { return Host.Key(Key, EKeyModFlags::None, false); };
+	EXPECT_FALSE(Press(EKey::Escape));
+	ASSERT_TRUE(Press(EKey::F10));
+	EXPECT_TRUE(Host.Key(EKey::F10, EKeyModFlags::None, true));
+	EXPECT_TRUE(World->IsPaused());
+	EXPECT_FALSE(Engine->IsGameMouseCaptured());
+	EXPECT_FALSE(Engine->GetGameInputState().IsEnabled());
+	const auto Menu = Host.Paint(Size);
+	ASSERT_TRUE(Menu && Menu->size() > Hud->size());
+	for (float Scale : {1.f, 1.25f, 1.5f})
+	{
+		auto Packet = Mona::PrepareSurfacePacket(*Menu, Size, Size * Scale);
+		ASSERT_FALSE(Packet.Vertices.empty());
+		EXPECT_EQ(Packet.Vertices.front().Position, Hud->front().Bounds.Min / Size * 2.f - 1.f);
+		EXPECT_EQ(Packet.Batches.front().Scissor[0], std::round(Hud->front().Clip.Min.x * Scale));
+	}
+	// Interrupt a press on Resume, then switch to keyboard without firing it.
+	const auto Resume = std::ranges::find(*Menu, 0xff605320u, &FMonaBox::Color);
+	ASSERT_NE(Resume, Menu->end());
+	const FVector2d Center((Resume->Bounds.Min + Resume->Bounds.Max) * 0.5f);
+	Host.Pointer(EMonaInput::Down, Center);
+	Host.Pointer(EMonaInput::CaptureLost, {});
+	Host.Pointer(EMonaInput::Up, Center);
+	ASSERT_TRUE(Host.IsModal());
+	Host.Paint(Size);
+	Press(EKey::Down);
+	Press(EKey::Enter);
+	Press(EKey::Escape);
+	EXPECT_FALSE(World->IsPaused());
+	EXPECT_TRUE(Engine->IsGameMouseCaptured());
+	EXPECT_TRUE(Host.Paint(Size)->empty());
+
+	Host.Navigate(EMenuAction::Toggle);
+	Host.Navigate(EMenuAction::Next);
+	Host.Navigate(EMenuAction::Confirm);
+	Host.Navigate(EMenuAction::Previous);
+	Host.Navigate(EMenuAction::Confirm);
+	EXPECT_FALSE(Host.IsModal());
+	EXPECT_FALSE(Host.Paint(Size)->empty());
+
+	Press(EKey::F10);
+	Host.Pointer(EMonaInput::Down, Center);
+	Host.Pointer(EMonaInput::Up, Center);
+	EXPECT_FALSE(Host.IsModal());
+	EXPECT_TRUE(Engine->IsGameMouseCaptured());
+	Engine->ReleaseGameMouseCapture();
+	World->SetPaused(true);
+	Press(EKey::F10);
+	Window->bFocused = false;
+	Host.FocusLost();
+	EXPECT_FALSE(Press(EKey::Escape));
+	EXPECT_TRUE(Host.IsModal());
+	Window->bFocused = true;
+	Host.Navigate(EMenuAction::Back);
+	EXPECT_TRUE(World->IsPaused());
+	EXPECT_FALSE(Engine->IsGameMouseCaptured());
+	World->SetPaused(false);
+	Press(EKey::F10);
+	const FVector2f Small{260, 100};
+	auto Clipped = Host.Paint(Small);
+	Host.Pointer(EMonaInput::Wheel, {130, 50}, -1);
+	EXPECT_NE(Host.Paint(Small), Clipped);
+	auto* NextWorld = CreateGameplayWorld();
+	ASSERT_NE(BeginGameplay(*NextWorld), nullptr);
+	ASSERT_TRUE(Engine->SetWorld(NextWorld));
+	EXPECT_FALSE(Host.Paint(Size));
+	Host.Bind(Window);
+	EXPECT_FALSE(World->IsPaused());
+	EXPECT_FALSE(Host.IsModal());
+	ASSERT_TRUE(Host.Paint(Size));
+	Press(EKey::F10);
+	EXPECT_TRUE(NextWorld->IsPaused());
+	Host.Detach();
+	EXPECT_FALSE(NextWorld->IsPaused());
+	EXPECT_FALSE(Host.Paint(Size));
+	Engine->ClearGameInputWindow();
+	Engine->SetWorld(nullptr);
+	Engine->PreExit();
+	MarkObjectHierarchyAsGarbage(Engine.Get());
+	Engine.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FSandboxGameplayReflectionTests, ResolvesExactConcreteRolesAcrossTheProjectModule)

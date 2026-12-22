@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class FGameInputState;
+	class IGameLayer;
 
 	// Translates raw local-player input and owns the local controller's transient camera target.
 	DCLASS()
@@ -34,6 +35,7 @@ namespace Durin
 		auto GetInputActions() const -> const FInputActionEvaluator& { return InputActions; }
 		// Host and World lifecycle boundaries cancel immediately, including while paused.
 		ENGINE_API auto CancelPlayerInput() -> void;
+		virtual auto CreateGameLayer() -> std::shared_ptr<IGameLayer> { return {}; }
 
 	protected:
 		// Derived controllers translate logical actions into source-neutral Pawn intent.

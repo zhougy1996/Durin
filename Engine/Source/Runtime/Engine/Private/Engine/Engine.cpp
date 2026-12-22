@@ -10,6 +10,7 @@
 #include "Asset/Load.h"
 #include "Engine/MapChangeHandler.h"
 #include "Client/SceneViewportRendering.h"
+#include "Client/GameSurface.h"
 
 #include "Asset/CookedMeshLoadManager.h"
 #include "Engine/World.h"
@@ -59,9 +60,10 @@ namespace Durin
 			GEngine->HandleGameInputWindowClose(Window);
 			return false;
 		}
-		auto OnKeyDown(const std::shared_ptr<FGenericWindow>& Window, EKey Key, EKeyModFlags, bool bRepeat) -> bool override
+		auto OnKeyDown(const std::shared_ptr<FGenericWindow>& Window, EKey Key, EKeyModFlags Mods, bool bRepeat) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
+			if (GEngine->GameSurface && GEngine->GameSurface->Key(Key, Mods, bRepeat)) return true;
 			if (GEngine->HandleGameInputKeyDown(Window, Key, bRepeat)) return true;
 			GEngine->GameInputState.SetKey(Key, true, bRepeat);
 			return GEngine->GameInputState.IsEnabled();
@@ -72,6 +74,11 @@ namespace Durin
 			GEngine->GameInputState.SetKey(Key, false);
 			return GEngine->GameInputState.IsEnabled();
 		}
+		auto OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void override
+		{
+			if (IsTarget(Window) && GEngine->GameSurface)
+				GEngine->GameSurface->Pointer(EMonaInput::CaptureLost, {});
+		}
 		auto OnMouseMove(const std::shared_ptr<FGenericWindow>& Window, FVector2d Position) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
@@ -81,6 +88,11 @@ namespace Durin
 		auto OnMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button, FVector2d Position) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
+			if (auto& Surface = GEngine->GameSurface; Surface && Surface->IsModal())
+			{
+				if (Button == EMouseButton::Left) Surface->Pointer(EMonaInput::Down, Position);
+				return true;
+			}
 			if (GEngine->HandleGameInputMouseDown(Window, Button)) return true;
 			GEngine->GameInputState.SetMousePosition(Position);
 			GEngine->GameInputState.SetMouseButton(Button, true);
@@ -91,11 +103,21 @@ namespace Durin
 			if (!IsTarget(Window)) return false;
 			GEngine->GameInputState.SetMousePosition(Position);
 			GEngine->GameInputState.SetMouseButton(Button, false);
+			if (auto& Surface = GEngine->GameSurface; Surface && Surface->IsModal())
+			{
+				if (Button == EMouseButton::Left) Surface->Pointer(EMonaInput::Up, Position);
+				return true;
+			}
 			return GEngine->GameInputState.IsEnabled();
 		}
 		auto OnMouseWheel(const std::shared_ptr<FGenericWindow>& Window, double, double DeltaY) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
+			if (auto& Surface = GEngine->GameSurface; Surface && Surface->IsModal())
+			{
+				Surface->Pointer(EMonaInput::Wheel, Window->GetCursorPosition(), static_cast<float>(DeltaY));
+				return true;
+			}
 			GEngine->GameInputState.AddMouseWheel(DeltaY);
 			return GEngine->GameInputState.IsEnabled();
 		}
@@ -270,7 +292,8 @@ namespace Durin
 		if (GameInputWindow.expired() && GameInputState.IsEnabled()) ClearGameInputWindow();
 		if (const auto Window = GameInputWindow.lock(); Window && Mona::FMonaApplication::IsInitialized())
 		{
-			const auto Capture = Mona::FMonaApplication::Get().GetInputCapture(Window);
+			auto Capture = Mona::FMonaApplication::Get().GetInputCapture(Window);
+			if (GameSurface && GameSurface->IsModal()) Capture = {true, true};
 			GameInputState.bKeyboardBlocked = Capture.bKeyboard;
 			GameInputState.bMouseBlocked = Capture.bMouse;
 			if (MainWorld)
@@ -368,7 +391,8 @@ namespace Durin
 			if (!BuildViewportViews(Viewport.get(), Width, Height, bMain, Family)) return;
 			Family.bPresentOutput = Window;
 			if (bMain && !Window) Family.RenderTarget = Texture;
-			BeginRenderingViewport(*RendererModule, Viewport, std::move(Family));
+			auto Overlay = Window && GameSurface ? GameSurface->Prepare(Viewport) : Mona::FOverlayDraw{};
+			BeginRenderingViewport(*RendererModule, Viewport, std::move(Family), std::move(Overlay));
 		};
 		SubmitViewport(MainSceneViewport, true);
 		for (const auto& Viewport : AuxiliarySceneViewports) SubmitViewport(Viewport, false);
@@ -376,6 +400,7 @@ namespace Durin
 
 	auto DEngine::SetMainSceneViewport(std::shared_ptr<FSceneViewport> InSceneViewport) -> void
 	{
+		if (GameSurface && MainSceneViewport != InSceneViewport) GameSurface->Retire();
 		if (MainSceneViewport && MainSceneViewport != InSceneViewport
 			&& !std::ranges::contains(AuxiliarySceneViewports, MainSceneViewport))
 			MainSceneViewport->ReleaseViewState();
@@ -460,6 +485,7 @@ namespace Durin
 		TStrongObjectPtr<DWorld> Previous(MainWorld.Get());
 		if (Previous)
 		{
+			if (GameSurface) GameSurface->Retire();
 			ShutdownWorld(*Previous, EEndPlayReason::LevelTransition);
 			SetWorld(nullptr);
 		}
@@ -488,6 +514,7 @@ namespace Durin
 	{
 		if (InWorld && !BindWorld(*InWorld, InWorld->GetWorldType())) return false;
 		if (MainWorld.Get() == InWorld) return true;
+		if (GameSurface) GameSurface->Retire();
 		LastCameraViewSource = nullptr;
 		PreviewViewTarget = InWorld ? ACameraActor::FindAutoActivateCamera(*InWorld) : nullptr;
 		// PIE changes the default view without advancing the map generation.
@@ -543,6 +570,7 @@ namespace Durin
 	auto DEngine::SetGameInputWindow(const std::shared_ptr<FGenericWindow>& InWindow) -> void
 	{
 		if (GameInputWindow.lock() == InWindow && (InWindow || !GameInputState.IsEnabled())) return;
+		if (GameSurface) GameSurface->Retire();
 		SetGameInputEnabled(false);
 		GameInputState.bKeyboardBlocked = GameInputState.bMouseBlocked = false;
 		GameInputState.SetFocused(false);

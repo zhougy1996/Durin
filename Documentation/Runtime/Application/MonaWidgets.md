@@ -30,6 +30,23 @@ Dedicated surfaces own keyboard and pointer input. Forward physical releases to 
 
 The `Mona.Surface` program is registered for Game and Editor. The authored host supplies shader preparation. Cooked hosts load the registered program directly from the shader library. Non-Shipping Launch accepts `DURIN_MONA_SAMPLE=1` for a companion window or `verify` for an additional native-only startup probe. Neither is enabled by default.
 
+## Game viewport overlay
+
+The [game layer host](../../../Engine/Source/Runtime/Engine/Private/Client/GameSurface.cpp)
+mounts the local controller's optional tree in its own root. It follows the
+main viewport, scene generation, native window, world and local controller.
+The host reads the current pawn each frame and sends a value to the layer.
+A clean root reuses its paint list. The [game window](../Rendering/Pipeline/ViewportRendering.md#game-window-path)
+still needs a packet on each scene draw.
+
+[Sandbox](../Gameplay/SandboxGameplay.md#standalone-mona-pilot) arranges the
+HUD before a dimmer and a centered scroll box. Only the modal menu receives
+pointer and keyboard dispatch. The host translates directional navigation
+into focus traversal. It releases gameplay capture and cancels pending actions
+when opening the menu. Physical releases still reach game input. Closing
+restores the prior input policy. Retirement cancels interaction and removes
+only a pause taken by this host. Queued packets own no gameplay objects.
+
 ## Common controls
 
 [Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) use UTF-8 captions. On Windows, DirectWrite shapes each changed label with system font fallback. Direct2D software rendering uses the same layout for grayscale coverage. Install Chinese fonts for Chinese text. Each label retains one immutable straight-alpha mask at logical resolution, bounded to 4096 by 1024 pixels. The native renderer scales it with the other quads and reuses GPU textures while visible. This first implementation has no non-Windows text provider or editable text.

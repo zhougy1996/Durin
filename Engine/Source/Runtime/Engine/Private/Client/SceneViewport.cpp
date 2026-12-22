@@ -17,7 +17,8 @@ namespace Durin
 	namespace
 	{
 		void FinishWindowDraw(FRHICommandListImmediate& Commands, const FViewportRHIRef& WindowTarget,
-			FRHITexture* Target, ERenderViewResult Outcome, const std::shared_ptr<FViewportOutputReceipt>& Receipt, uint64 Generation)
+			FRHITexture* Target, ERenderViewResult Outcome, const std::shared_ptr<FViewportOutputReceipt>& Receipt,
+			uint64 Generation, const Mona::FOverlayDraw& Overlay)
 		{
 			if (!Target)
 			{
@@ -41,12 +42,14 @@ namespace Durin
 				Commands.EndDrawingViewport(WindowTarget, true, false);
 				return;
 			}
-			EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success,
-				{{Receipt, Generation}});
+			FConsumedViewportOutputs Outputs{{Receipt, Generation}};
+			if (Outcome == ERenderViewResult::Success && Overlay) Overlay(Commands, Target, Outputs);
+			EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success, std::move(Outputs));
 		}
 	}
 
-	void BeginRenderingViewport(IRendererModule& Renderer, const std::shared_ptr<FSceneViewport>& Viewport, FSceneViewFamily Family)
+	void BeginRenderingViewport(IRendererModule& Renderer, const std::shared_ptr<FSceneViewport>& Viewport,
+		FSceneViewFamily Family, Mona::FOverlayDraw Overlay)
 	{
 		const bool bStatistics = Viewport->ConsumePrimaryViewStatisticsRequest();
 		const bool bCapture = Viewport->ConsumeRenderGraphCaptureRequest();
@@ -86,11 +89,11 @@ namespace Durin
 			};
 		}
 		else Family.RenderTarget = Viewport->GetRenderTargetRHI();
-		Output.FinishOutput = [WindowTarget, Receipt, Generation, OnRendered = std::move(OnRendered)](
+		Output.FinishOutput = [WindowTarget, Receipt, Generation, OnRendered = std::move(OnRendered), Overlay = std::move(Overlay)](
 			FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 			const auto Outcome = Result.Result;
 			OnRendered(std::move(Result), Target != nullptr);
-			if (WindowTarget) FinishWindowDraw(Commands, WindowTarget, Target, Outcome, Receipt, Generation);
+			if (WindowTarget) FinishWindowDraw(Commands, WindowTarget, Target, Outcome, Receipt, Generation, Overlay);
 		};
 		Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output), Viewport.get());
 	}

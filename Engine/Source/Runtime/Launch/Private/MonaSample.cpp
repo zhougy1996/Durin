@@ -7,6 +7,7 @@
 #include "Engine/EngineGlobals.h"
 #include "EngineFrame.h"
 #include "Mona.h"
+#include "Modules/ModuleManager.h"
 #include "Widgets/MControls.h"
 #include "RenderingThread.h"
 #include "RHI.h"
@@ -229,6 +230,10 @@ namespace Durin::MonaSample
 		PendingMode = std::string_view(Mode) == "controls" ? ESample::Controls : ESample::Scene;
 		if (bVerify || PendingMode == ESample::Controls || std::string_view(Mode) == "1") PendingOwner = Owner;
 		if (!bVerify) return true;
+		// The first cooked shader lookup freezes the inventory. This probe runs
+		// before DEngine normally loads Renderer and registers its global sets.
+		if (GetShaderDataDomain() == EShaderDataDomain::Cooked
+			&& !FModuleManager::Get().LoadModule("Renderer")) return false;
 		auto Window = Open(Owner, ESample::Probe);
 		if (!Window || Mona::GetActiveUIBackend()) return false;
 		auto& App = Mona::FMonaApplication::Get();

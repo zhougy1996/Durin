@@ -639,8 +639,11 @@ namespace Durin::Mona
 	auto FMonaApplication::OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void
 	{
 		// GLFW releases Win32 capture after normal button up as well.
-		if (auto Surface = FindSurface(Window); Surface && Surface->Root.GetCapture())
-			Surface->Root.CancelInteraction();
+		if (auto Surface = FindSurface(Window))
+		{
+			if (Surface->Root.GetCapture()) Surface->Root.CancelInteraction();
+		}
+		else if (GameEventHandler) GameEventHandler->OnMouseCaptureLost(Window);
 	}
 
 	auto FMonaApplication::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void

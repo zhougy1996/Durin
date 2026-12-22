@@ -25,6 +25,7 @@ namespace Durin::Sandbox
 
 	protected:
 		SANDBOX_API auto BeginPlay() -> void override;
+		SANDBOX_API auto CreateGameLayer() -> std::shared_ptr<IGameLayer> override;
 		SANDBOX_API auto BuildControlIntent(const FInputActionSnapshot& Input) const -> FPawnControlIntent override;
 
 	private:

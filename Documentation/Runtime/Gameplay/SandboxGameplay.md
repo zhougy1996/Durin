@@ -60,6 +60,26 @@ the shared Engine action cancellation and one-use semantics. Interrupted held
 actions require release and a fresh press before resuming. Sandbox keeps no
 duplicate input cache.
 
+## Standalone Mona pilot
+
+For Windows non-Shipping cooked Sandbox, clear `DURIN_MONA_SAMPLE` and set
+`DURIN_MONA_GAME=1` before launch. Clear the latter variable and relaunch
+to restore the default path. Use a cook containing the `Mona.Surface` program.
+The [Sandbox layer](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxGameLayer.cpp)
+shows the current local pawn's world position. It displays a waiting message
+during respawn. Only the pause menu takes input.
+
+- Press F10 or Start to pause. The pilot reserves F10 before gameplay bindings.
+- Select Resume or Hide/Show HUD with Tab, Shift+Tab, arrows or D-pad up/down.
+  Confirm with Enter, Space or A. Click a button to activate it. Scroll over
+  the menu if the window is too short.
+- Escape, Back, B, F10 and Start dismiss the menu. Outside the menu Escape
+  still releases the pointer. A game already paused stays paused.
+- The first mapped GLFW gamepad is sampled while focused. Reconnect with
+  buttons released. Keyboard and pointer remain available without a pad.
+  Focus loss cancels a pressed button. Resume restores prior mouse capture
+  only in a focused window. After a world change click to recapture if needed.
+
 ## Movement and camera tuning
 
 The fixed first-slice tune is:

@@ -1,0 +1,196 @@
+#include "Client/GameSurface.h"
+
+#include "Actors/Pawn.h"
+#include "Actors/PlayerController.h"
+#include "Client/SceneViewport.h"
+#include "Components/SceneComponent.h"
+#include "Engine/GameEngine.h"
+#include "Engine/World.h"
+#include "Logging/LogMacros.h"
+#include "Window/GenericWindow.h"
+
+namespace Durin
+{
+	FGameLayerHost::~FGameLayerHost() { Detach(); }
+
+	auto FGameLayerHost::Bind(const std::shared_ptr<FGenericWindow>& Native) -> void
+	{
+		Detach();
+		auto* CurrentWorld = Engine.GetWorld();
+		auto* Controller = CurrentWorld ? CurrentWorld->GetLocalPlayerController() : nullptr;
+		if (!Controller || !Native) return;
+		World = CurrentWorld;
+		Player = Controller;
+		Window = Native;
+		Layer = Controller->CreateGameLayer();
+		if (Layer) Root.SetContent(Layer->Content());
+	}
+
+	auto FGameLayerHost::IsCurrent() const -> bool
+	{
+		return Layer && !Window.expired() && World.IsValid() && World.Get() == Engine.GetWorld()
+			&& Player.IsValid() && Player.Get() == World.Get()->GetLocalPlayerController();
+	}
+
+	auto FGameLayerHost::Detach() -> void
+	{
+		Root.SetContent(nullptr);
+		if (bPausedHere && World.IsValid()) World.Get()->SetPaused(false);
+		bPausedHere = bMenu = bRestoreCapture = bRestoreInput = false;
+		Layer.reset();
+		World.Reset();
+		Player.Reset();
+		Window.reset();
+	}
+
+	auto FGameSurface::Retire() -> void
+	{
+		Renderer.Retire();
+		Detach();
+		Target.reset();
+		Presented.reset();
+		Navigation = {};
+	}
+
+	auto FGameSurface::Update(float Delta) -> void
+	{
+		auto Native = Engine.GameInputWindow.lock();
+		auto View = Engine.GetMainSceneViewport();
+		auto* CurrentWorld = Engine.GetWorld();
+		auto* Controller = CurrentWorld ? CurrentWorld->GetLocalPlayerController() : nullptr;
+		if (World.Get() != CurrentWorld || Player.Get() != Controller || Target.lock() != View
+			|| Native != Window.lock() || (View && Generation != View->GetSceneGeneration()) || (Layer && !IsCurrent()))
+		{
+			Retire();
+			if (!Controller || !Native || !View || !View->IsWindowBacked()) return;
+			Target = View;
+			Generation = View->GetSceneGeneration();
+			Bind(Native);
+			if (!Layer) return;
+			Presented = std::make_shared<FViewportOutputReceipt>();
+		}
+		if (!Layer || !Native || !View) return;
+		if (Presented && Presented->IsPresented(1, View->GetRHIViewport().GetReference()))
+		{
+			DURIN_INFO(STR("Mona game overlay presented on main viewport"));
+			Presented.reset();
+		}
+		if (!Native->IsFocused() || Native->IsMinimized())
+		{
+			FocusLost();
+			Navigation = {};
+			return;
+		}
+		Navigate(Navigation.Poll(PollMenuGamepad(), Delta));
+	}
+
+	auto FGameLayerHost::Navigate(EMenuAction Action) -> void
+	{
+		if (Action == EMenuAction::None || !IsCurrent()) return;
+		auto Native = Window.lock();
+		if (!Native || !Native->IsFocused()) return;
+		if (Action == EMenuAction::Toggle) Toggle();
+		else if (bMenu)
+		{
+			if (Action == EMenuAction::Back) Toggle();
+			else if (Action == EMenuAction::Confirm) Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+			else if (Action == EMenuAction::Previous || Action == EMenuAction::Next)
+				Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, Action == EMenuAction::Previous});
+		}
+	}
+
+	auto FGameLayerHost::FocusLost() -> void
+	{
+		Root.CancelInteraction();
+	}
+
+	auto FGameLayerHost::Toggle() -> void
+	{
+		auto Native = Window.lock();
+		if (!IsCurrent() || !Native || !Native->IsFocused()) return;
+		auto* CurrentWorld = World.Get();
+		bMenu = !bMenu;
+		Root.CancelInteraction();
+		Layer->ShowMenu(bMenu);
+		if (bMenu)
+		{
+			bPausedHere = !CurrentWorld->IsPaused();
+			if (bPausedHere) CurrentWorld->SetPaused(true);
+			bRestoreCapture = Engine.IsGameMouseCaptured();
+			bRestoreInput = Engine.GetGameInputState().IsEnabled();
+			Engine.ReleaseGameMouseCapture();
+			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+		}
+		else
+		{
+			if (std::exchange(bPausedHere, false)) CurrentWorld->SetPaused(false);
+			if (std::exchange(bRestoreCapture, false)) Engine.RequestGameMouseCapture(Native);
+			else Engine.SetGameInputEnabled(bRestoreInput);
+			bRestoreInput = false;
+		}
+	}
+
+	auto FGameLayerHost::Dispatch(FMonaInput Event) -> void
+	{
+		Root.Dispatch(Event);
+		if (Layer->TakeResumeRequest()) Toggle();
+	}
+
+	auto FGameLayerHost::Key(EKey Key, EKeyModFlags Mods, bool bRepeat) -> bool
+	{
+		auto Native = Window.lock();
+		if (!Native || !Native->IsFocused() || !IsCurrent()) return false;
+		if (Key == EKey::F10 || (bMenu && Key == EKey::Escape))
+		{
+			if (!bRepeat) Toggle();
+			return true;
+		}
+		if (!bMenu) return false;
+		const bool bPrevious = Key == EKey::Up || Key == EKey::Left;
+		const bool bNext = Key == EKey::Down || Key == EKey::Right;
+		Dispatch({EMonaInput::KeyDown, {}, bPrevious || bNext ? EKey::Tab : Key, 0,
+			bPrevious || (Mods & EKeyModFlags::Shift) != EKeyModFlags::None, bRepeat});
+		return true;
+	}
+
+	auto FGameLayerHost::Pointer(EMonaInput Type, FVector2d Position, float WheelDelta) -> void
+	{
+		if (Type == EMonaInput::CaptureLost)
+		{
+			if (Root.GetCapture()) Root.CancelInteraction();
+			return;
+		}
+		auto Native = Window.lock();
+		if (bMenu && Native && Native->IsFocused() && IsCurrent()) Dispatch({Type, FVector2f(Position), EKey::None, WheelDelta});
+	}
+
+	auto FGameLayerHost::Paint(FVector2f Logical) -> std::shared_ptr<const FMonaPaintList>
+	{
+		auto Native = Window.lock();
+		if (!Native || !IsCurrent() || !Root.SetSurface(Logical, 1)) return {};
+		auto* Pawn = Player.Get()->GetPawn();
+		auto* Component = Pawn ? Pawn->GetRootComponent() : nullptr;
+		Layer->UpdatePosition(Component ? std::optional(Component->GetWorldLocation()) : std::nullopt);
+		if (bMenu && !Root.GetFocus() && Native->IsFocused()) Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+		return Root.Update();
+	}
+
+	auto FGameSurface::Prepare(const std::shared_ptr<FSceneViewport>& Viewport) -> Mona::FOverlayDraw
+	{
+		auto Native = Window.lock();
+		if (Viewport != Target.lock() || Generation != Viewport->GetSceneGeneration() || !Native || Native->IsMinimized()) return {};
+		const FVector2f Logical(Native->GetWindowSize());
+		if (Logical.x <= 0 || Logical.y <= 0) return {};
+		auto List = Paint(Logical);
+		if (!List) return {};
+		auto Draw = Renderer.Prepare(Mona::PrepareSurfacePacket(*List, Logical, Viewport->GetDesiredSize()));
+		if (!Draw || !Presented) return Draw;
+		return [Draw = std::move(Draw), Receipt = Presented](FRHICommandListImmediate& Cmd, FRHITexture* Target,
+			FConsumedViewportOutputs& Outputs) {
+			if (!Draw(Cmd, Target, Outputs)) return false;
+			Receipt->RecordProduced(1);
+			Outputs.emplace_back(Receipt, 1);
+			return true;
+		};
+	}
+}

@@ -327,8 +327,19 @@ DEngine::RedrawViewports()
   updates FSceneViewport
   begins drawing the native viewport
   clears/renders the backbuffer
+  optionally draws the game overlay on successful scene output
   presents through the RHI viewport
 ```
+
+The [retained game overlay](../../Application/MonaWidgets.md#game-viewport-overlay)
+shares the primary scene target. Its application-thread packet travels with
+the view family output callback. After the scene transitions to Present,
+`FinishWindowDraw` can reopen that same backbuffer with color attachment
+read/write access and Load. The [Mona renderer](../../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurfaceRenderer.cpp)
+uses the acquired format and straight alpha, then restores Present. It never
+acquires or presents an overlay window. Scene and overlay receipts share the
+single viewport completion. Empty, retired or size-mismatched overlays leave
+the scene eligible for presentation. Pending or failed scenes skip the overlay.
 
 Mona passes a platform target to `RHICreateViewport` for every window.
 On macOS ApplicationCore installs the shared `CAMetalLayer` on the AppKit

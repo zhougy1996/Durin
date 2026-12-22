@@ -17,6 +17,8 @@
 #include "Engine/World.h"
 #include "Application/MonaApplication.h"
 #include "Client/SceneViewport.h"
+#include "Client/GameSurface.h"
+#include "Logging/LogMacros.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
@@ -41,6 +43,15 @@ namespace Durin
 		MonaApp.AddWindow(GameWindow, true);
 		SetMainSceneViewport(FSceneViewport::CreateWindowBacked(nullptr, GameWindow));
 		SetGameInputWindow(GameWindow->GetNativeWindow());
+#if !DURIN_BUILD_SHIPPING && defined(_WIN32)
+		const auto* Mode = std::getenv("DURIN_MONA_GAME");
+		if (Mode && std::string_view(Mode) == "1")
+		{
+			auto Surface = std::make_shared<FGameSurface>(*this);
+			if (Surface->IsReady()) GameSurface = std::move(Surface);
+			else DURIN_ERROR("Mona game overlay requires the cooked Mona.Surface program.");
+		}
+#endif
 		return true;
 	}
 
@@ -48,6 +59,7 @@ namespace Durin
 	{
 		if (bShutdownRequested || !std::isfinite(DeltaSeconds) || DeltaSeconds < 0.0f
 			|| GetStartupState() != EHostStartupState::Ready) return;
+		if (GameSurface) GameSurface->Update(DeltaSeconds);
 		Super::Tick(DeltaSeconds, bIdleMode);
 		if (!bShutdownRequested) FTickableGameObject::TickObjects(nullptr, LEVELTICK_All, false, DeltaSeconds);
 	}
@@ -55,6 +67,8 @@ namespace Durin
 	auto DGameEngine::RequestSubsystemDeinitialization() -> void
 	{
 		ReleaseGameMouseCapture();
+		if (GameSurface) GameSurface->Retire();
+		GameSurface.reset();
 		Super::RequestSubsystemDeinitialization();
 	}
 
@@ -67,6 +81,7 @@ namespace Durin
 	auto DGameEngine::RequestGameMouseCapture(const std::shared_ptr<FGenericWindow>& Window) -> bool
 	{
 		if (bShutdownRequested || IsEngineExitRequested() || !Window || !Window->IsFocused() || GetStartupState() != EHostStartupState::Ready) return false;
+		if (GameSurface && GameSurface->IsModal()) return false;
 		if (GameInputWindow.lock() != Window) SetGameInputWindow(Window);
 		if (CapturedMouseWindow.lock() == Window) return true;
 		ReleaseGameMouseCapture();
@@ -91,12 +106,20 @@ namespace Durin
 		const std::shared_ptr<FGenericWindow>& Window,
 		bool bFocused) -> void
 	{
-		if (!bFocused && GameInputWindow.lock() == Window) ReleaseGameMouseCapture();
+		if (!bFocused && GameInputWindow.lock() == Window)
+		{
+			if (GameSurface) GameSurface->FocusLost();
+			ReleaseGameMouseCapture();
+		}
 	}
 
 	auto DGameEngine::HandleGameInputWindowClose(const std::shared_ptr<FGenericWindow>& Window) -> void
 	{
-		if (GameInputWindow.lock() == Window) ReleaseGameMouseCapture();
+		if (GameInputWindow.lock() == Window)
+		{
+			if (GameSurface) GameSurface->Retire();
+			ReleaseGameMouseCapture();
+		}
 	}
 
 	auto DGameEngine::HandleGameInputKeyDown(

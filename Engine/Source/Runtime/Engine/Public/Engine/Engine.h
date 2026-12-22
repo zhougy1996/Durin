@@ -31,6 +31,7 @@ namespace Durin
 	class IRendererModule;
 	class FRenderCommandFence;
 	class FEngineInputEventHandler;
+	class FGameSurface;
 	class FGenericWindow;
 	class DWorld;
 	class FSceneInterface;
@@ -177,6 +178,7 @@ namespace Durin
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> MainWorld;
 		TObjectPtr<DAssetManager> AssetManager;
+		std::shared_ptr<FGameSurface> GameSurface;
 		FGameInputState GameInputState;
 		std::weak_ptr<FGenericWindow> GameInputWindow;
 		// Used only for worlds without a local player, including camera-only PIE.
@@ -184,6 +186,7 @@ namespace Durin
 		mutable const DObject* LastCameraViewSource = nullptr;
 
 		friend class FEngineInputEventHandler;
+		friend class FGameSurface;
 		friend struct FEngineInputTestAccess;
 	};
 

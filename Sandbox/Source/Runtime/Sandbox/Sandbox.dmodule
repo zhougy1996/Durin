@@ -4,6 +4,8 @@
     "PCH": "SharedPCH_Engine",
     "PrivateDependencies": [
         "Core",
-        "Engine"
+        "Engine",
+        "MonaCore",
+        "Mona"
     ]
 }

@@ -1,4 +1,5 @@
 #include "Rendering/MonaSurfaceRenderer.h"
+#include "Rendering/MonaOverlay.h"
 
 #include "Rendering/ViewportPresentation.h"
 #include "CoreGlobals.h"
@@ -126,72 +127,97 @@ namespace Durin::Mona
 		std::erase_if(Buffers.Textures, [](const auto& Pair) { return !Pair.second.bVisible; });
 	}
 
+	static auto DrawSurface(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,
+		FSurfaceBuffers& Buffers, FSurfacePacket& Packet, bool bOverlay, FConsumedViewportOutputs& Outputs) -> bool
+	{
+		if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y) return false;
+		ResolveText(Cmd, Buffers, Packet);
+		FRHIRenderPassInfo Pass{};
+		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Back->GetFormat();
+		if (bOverlay) Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Pass.ColorRenderTargets[0] = Back;
+		Pass.ColorClearValues[0] = FClearValueBinding(0.03f, 0.04f, 0.06f, 1.f);
+		auto Pipeline = R.Pipeline(Back->GetFormat(), Pass.RenderTargetLayout);
+		if (!Pipeline) return false;
+		auto& Buffer = Buffers.Vertices[GRenderFrameCounterRenderThread % FrameInFlight];
+		if (!Packet.Vertices.empty())
+		{
+			const auto Bytes = static_cast<uint32>(Packet.Vertices.size() * sizeof(FSurfaceVertex));
+			if (!Buffer || Buffer->GetSize() < Bytes)
+			{
+				auto Desc = FRHIBufferCreateDesc::CreateVertex("MonaVertices", std::max(4096u, Bytes));
+				Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+				Buffer = GDynamicRHI->RHICreateBuffer(Cmd, Desc);
+			}
+			void* Data = GDynamicRHI->RHILockBuffer(Cmd, Buffer, 0, Bytes, EResourceLockMode::WriteOnlyDiscard);
+			std::memcpy(Data, Packet.Vertices.data(), Bytes);
+			GDynamicRHI->RHIUnlockBuffer(Cmd, Buffer);
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
+		}
+		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, bOverlay ? ERHIAccess::Present : ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+		Cmd.BeginRenderPass(Pass, "MonaSurface");
+		if (!Packet.Batches.empty())
+		{
+			Cmd.SetGraphicsPipelineState(*Pipeline);
+			Cmd.SetViewport(0, 0, 0, Packet.Pixels.x, Packet.Pixels.y, 1);
+			Cmd.BindVertexBuffer(0, Buffer, 0);
+			for (const auto& Batch : Packet.Batches)
+			{
+				if (Batch.Receipt)
+				{
+					const auto Generation = Batch.Receipt->GetProduced();
+					if (Batch.Receipt->HasFailed() || !Generation) continue;
+					Outputs.emplace_back(Batch.Receipt, Generation);
+				}
+				const auto [X, Y, W, H] = Batch.Scissor;
+				Cmd.SetScissor(X, Y, W, H);
+				FMonaSurfacePS::FParameters Params;
+				Params.Image = Batch.Texture ? Batch.Texture : R.White;
+				Params.ImageSampler = R.Sampler;
+				SetShaderParameters(Cmd, R.PS, Params);
+				Cmd.Draw({.VertexCount = Batch.Count, .FirstVertex = Batch.First});
+			}
+		}
+		Cmd.EndRenderPass();
+		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
+		return true;
+	}
+
 	auto SubmitSurface(std::shared_ptr<FSurfaceResources> R, std::shared_ptr<FSurfaceBuffers> Buffers, FViewportRHIRef Target, FSurfacePacket Packet) -> void
 	{
 		ENQUEUE_RENDER_COMMAND(MonaSurface)([R, Buffers, Target, Packet = std::move(Packet)](FRHICommandListImmediate& Cmd) mutable {
 			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
-			ResolveText(Cmd, *Buffers, Packet);
 			Cmd.BeginDrawingViewport(Target, nullptr);
 			auto Back = GDynamicRHI->RHIGetViewportBackBuffer(Target);
-			if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y)
-			{
-				Cmd.EndDrawingViewport(Target, false, false);
-				return;
-			}
-			FRHIRenderPassInfo Pass{};
-			Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-			Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Back->GetFormat();
-			Pass.ColorRenderTargets[0] = Back;
-			Pass.ColorClearValues[0] = FClearValueBinding(0.03f, 0.04f, 0.06f, 1.f);
-			auto Pipeline = R->Pipeline(Back->GetFormat(), Pass.RenderTargetLayout);
-			if (!Pipeline)
-			{
-				Cmd.EndDrawingViewport(Target, false, false);
-				return;
-			}
-			auto& Buffer = Buffers->Vertices[GRenderFrameCounterRenderThread % FrameInFlight];
-			if (!Packet.Vertices.empty())
-			{
-				const auto Bytes = static_cast<uint32>(Packet.Vertices.size() * sizeof(FSurfaceVertex));
-				if (!Buffer || Buffer->GetSize() < Bytes)
-				{
-					auto Desc = FRHIBufferCreateDesc::CreateVertex("MonaVertices", std::max(4096u, Bytes));
-					Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
-					Buffer = GDynamicRHI->RHICreateBuffer(Cmd, Desc);
-				}
-				void* Data = GDynamicRHI->RHILockBuffer(Cmd, Buffer, 0, Bytes, EResourceLockMode::WriteOnlyDiscard);
-				std::memcpy(Data, Packet.Vertices.data(), Bytes);
-				GDynamicRHI->RHIUnlockBuffer(Cmd, Buffer);
-				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
-			}
 			FConsumedViewportOutputs Outputs;
-			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
-			Cmd.BeginRenderPass(Pass, "MonaSurface");
-			if (!Packet.Batches.empty())
-			{
-				Cmd.SetGraphicsPipelineState(*Pipeline);
-				Cmd.SetViewport(0, 0, 0, Packet.Pixels.x, Packet.Pixels.y, 1);
-				Cmd.BindVertexBuffer(0, Buffer, 0);
-				for (const auto& Batch : Packet.Batches)
-				{
-					if (Batch.Receipt)
-					{
-						const auto Generation = Batch.Receipt->GetProduced();
-						if (Batch.Receipt->HasFailed() || !Generation) continue;
-						Outputs.emplace_back(Batch.Receipt, Generation);
-					}
-					const auto [X, Y, W, H] = Batch.Scissor;
-					Cmd.SetScissor(X, Y, W, H);
-					FMonaSurfacePS::FParameters Params;
-					Params.Image = Batch.Texture ? Batch.Texture : R->White;
-					Params.ImageSampler = R->Sampler;
-					SetShaderParameters(Cmd, R->PS, Params);
-					Cmd.Draw({.VertexCount = Batch.Count, .FirstVertex = Batch.First});
-				}
-			}
-			Cmd.EndRenderPass();
-			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
-			EndDrawingViewportWithReceipts(Cmd, Target, true, std::move(Outputs));
+			if (DrawSurface(Cmd, Back, *R, *Buffers, Packet, false, Outputs))
+				EndDrawingViewportWithReceipts(Cmd, Target, true, std::move(Outputs));
+			else Cmd.EndDrawingViewport(Target, false, false);
 		});
+	}
+
+	FOverlayRenderer::FOverlayRenderer() : Resources(CreateSurfaceResources({})) {}
+	FOverlayRenderer::~FOverlayRenderer() { Retire(); }
+
+	auto FOverlayRenderer::Retire() -> void
+	{
+		if (Live) Live->store(false);
+		Live.reset();
+		Buffers.reset();
+	}
+
+	auto FOverlayRenderer::Prepare(FSurfacePacket Packet) -> FOverlayDraw
+	{
+		if (!Resources || Packet.Batches.empty()) return {};
+		if (!Live)
+		{
+			Live = std::make_shared<std::atomic_bool>(true);
+			Buffers = std::make_shared<FSurfaceBuffers>();
+		}
+		return [Valid = Live, R = Resources, Storage = Buffers, Packet = std::move(Packet)]
+			(FRHICommandListImmediate& Cmd, FRHITexture* Target, FConsumedViewportOutputs& Outputs) mutable {
+			return Valid->load() && DrawSurface(Cmd, Target, *R, *Storage, Packet, true, Outputs);
+		};
 	}
 }
