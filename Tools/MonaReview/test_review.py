@@ -13,6 +13,20 @@ def capture():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_camera_pairs_require_matching_geometry_and_trace(self):
+        rows = []
+        for work in ("idle", "drag"):
+            for run, host in enumerate(("immediate", "retained", "retained", "immediate", "immediate", "retained")):
+                for i in range(780):
+                    step = (i + 1) % 120 if work == "drag" else 0
+                    rows.append(dict(workload=work, pair=str(run // 2 + 1), host=host, frame=i, height=38,
+                                     x=min(step, 120 - step) / 10, preview_us=0, total_us=i, root_update_us=0))
+        report = summarize(rows, "rows")
+        self.assertEqual(report["drag", "3", "retained"]["total_us"], (479, 749, 779))
+        for field, value in (("x", 0), ("height", 39), ("frame", 778), ("preview_us", 800)):
+            with self.assertRaises(ValueError):
+                summarize(rows[:-1] + [dict(rows[-1], **{field: value})], "rows")
+
     def test_selects_steady_frames_and_excludes_nested_times(self):
         frame, hud = summarize(list(capture()), "hud").values()
         self.assertEqual(frame["raw_interval"], (479, 749, 779))

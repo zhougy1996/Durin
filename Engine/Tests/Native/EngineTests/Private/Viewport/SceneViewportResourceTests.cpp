@@ -26,6 +26,8 @@
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "Rendering/MonaSurface.h"
+#include "Window/GenericWindow.h"
 #include "Rendering/ViewportPresentation.h"
 #include "Widgets/MWindow.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiRHIViewportData.h"
@@ -347,6 +349,89 @@ namespace Durin
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 		Viewport->GetOutputReceipt()->RecordProduced(0);
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
+	}
+
+	TEST_F(FSceneViewportResourceTests, ShutdownDrainsSubmittedSurfaceAndDropsUnsubmittedPacket)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		struct FRestore
+		{
+			std::shared_ptr<FGenericApplication> Previous = GApp;
+			bool PreviousExit = GIsRequestingExit;
+			~FRestore()
+			{
+				Mona::FMonaApplication::Shutdown();
+				GApp = std::move(Previous);
+				GIsRequestingExit = PreviousExit;
+			}
+		} Restore;
+		struct FWindow final : FGenericWindow
+		{
+			auto GetWindowSize() const -> FIntPoint override { return {640, 480}; }
+			auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
+		};
+		Mona::FMonaApplication::Create();
+		auto& App = Mona::FMonaApplication::Get();
+		auto Window = std::make_shared<MWindow>();
+		Window->SetNativeWindow(std::make_shared<FWindow>());
+		ASSERT_TRUE(Window->SetContent(std::make_shared<MBox>(FVector2f{100, 100}, 1)));
+		std::promise<void> Release;
+		auto Ready = Release.get_future().share();
+		auto Draws = std::make_shared<std::atomic<int>>(0);
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [Ready, Draws](Mona::FSurfacePacket Packet) {
+			ENQUEUE_RENDER_COMMAND(ConsumeClosingSurface)([Ready, Draws, Packet = std::move(Packet)](FRHICommandListImmediate&) {
+				Ready.wait();
+				*Draws += static_cast<int>(Packet.Batches.size());
+			});
+		}));
+		App.PrepareSurfaces();
+		App.SubmitSurfaces();
+		App.PrepareSurfaces();
+		std::jthread Unblock([&Release] {
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			Release.set_value();
+		});
+		Mona::FMonaApplication::Shutdown();
+		EXPECT_EQ(Draws->load(), 1);
+		EXPECT_FALSE(Window->IsRetainedSurface());
+	}
+
+	TEST_F(FSceneViewportResourceTests, LateSceneFailureCannotPoisonRecreatedViewport)
+	{
+		auto Window = std::make_shared<MWindow>();
+		Mona::FMonaRHIRenderer Renderer;
+		auto Register = [&] {
+			auto* Info = new Mona::FMonaViewportInfo();
+			Info->ViewportRHI = new FPresentationTestViewport();
+			Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+			return Info->ViewportRHI;
+		};
+		const auto Original = Register();
+		auto View = FSceneViewport::CreateWindowBacked(nullptr, Window);
+		View->SetSceneGeneration(17);
+		const auto Retired = View->GetOutputReceipt();
+		std::promise<void> Release;
+		ENQUEUE_RENDER_COMMAND(CompleteRetiredScene)([Original, Retired,
+			Ready = Release.get_future().share()](FRHICommandListImmediate&) {
+			Ready.wait();
+			Retired->RecordPresented(17, Original);
+			Retired->RecordProduced(0, true);
+		});
+		Renderer.OnWindowDestroyed(Window);
+		View.reset();
+		auto Replacement = FSceneViewport::CreateWindowBacked(nullptr, Window);
+		Replacement->SetSceneGeneration(17);
+		const auto Current = Register();
+		Release.set_value();
+		FlushRenderingCommands();
+		EXPECT_TRUE(Retired->HasFailed());
+		EXPECT_TRUE(Retired->IsPresented(17, Original.GetReference()));
+		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Retired, 17));
+		EXPECT_FALSE(Replacement->GetOutputReceipt()->HasFailed());
+		Replacement->GetOutputReceipt()->RecordPresented(17, Current);
+		EXPECT_TRUE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
+		Renderer.OnWindowDestroyed(Window);
+		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
 	}
 
 	TEST_F(FSceneViewportResourceTests, CreationAndResizeRunAfterEarlierRenderUploads)

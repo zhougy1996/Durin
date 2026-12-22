@@ -14,7 +14,44 @@ def distribution(values):
     return tuple(ordered[math.ceil(q * len(ordered)) - 1] for q in (0.5, 0.95, 1))
 
 
+def summarize_camera_rows(rows):
+    """Check the entire synthetic trace, including setup samples, before slicing."""
+    if len(rows) != 12 * 780:
+        raise ValueError("expected six complete camera row pairs")
+    height = float(rows[0]["height"])
+    if not 0 < height <= 60:
+        raise ValueError("camera rows outside the fixture")
+    result = {}
+    for workload in ("idle", "drag"):
+        for pair in ("1", "2", "3"):
+            hosts = ("immediate", "retained")
+            for host in reversed(hosts) if pair == "2" else hosts:
+                offset = len(result) * 780
+                run = rows[offset:offset + 780]
+                key = workload, pair, host
+                for i, row in enumerate(run):
+                    step = (i + 1) % 120 if workload == "drag" else 0
+                    if ((row["workload"], row["pair"], row["host"]) != key
+                            or int(row["frame"]) != i or float(row["height"]) != height
+                            or float(row["x"]) != min(step, 120 - step) / 10):
+                        raise ValueError("camera row order, geometry or gesture mismatch")
+                    preview = float(row["preview_us"])
+                    update = float(row["root_update_us"]) if host == "retained" else 0
+                    total = float(row["total_us"])
+                    if not (math.isfinite(total) and 0 <= preview <= total and 0 <= update <= total - preview + 1e-6):
+                        raise ValueError("invalid nested camera row timings")
+                fields = ["total_us", "preview_us"]
+                if host == "retained":
+                    fields.append("root_update_us")
+                result[key] = {k: distribution(float(r[k]) for r in run[180:]) for k in fields}
+    return result
+
+
 def summarize(rows, mode, start=180):
+    if mode == "rows":
+        if start != 180:
+            raise ValueError("camera review uses a fixed 180-frame warmup")
+        return summarize_camera_rows(rows)
     frames = [r for r in rows if r["kind"] == "frame"]
     if len(rows) >= 65536 or start < 180 or len(frames) < start + 600:
         raise ValueError("truncated capture or insufficient warmup and measurement frames")
@@ -65,7 +102,7 @@ def summarize(rows, mode, start=180):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("direct", "hud", "editor", "details"))
+    parser.add_argument("mode", choices=("direct", "hud", "editor", "details", "rows"))
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument("--start", type=int, default=180, help="first measured ready frame index (zero-based)")
     args = parser.parse_args()

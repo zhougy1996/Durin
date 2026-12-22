@@ -266,6 +266,8 @@ namespace
 	class FTestClientAreaWindow : public Durin::FGenericWindow
 	{
 	public:
+		bool bMinimized = false;
+		auto IsMinimized() const -> bool override { return bMinimized; }
 		auto ReshapeWindow(int32, int32, int32, int32) -> void override {}
 		auto ResizeWindow(int32, int32) -> void override {}
 		auto GetWindowPosition() const -> Durin::FIntPoint override { return {100, 150}; }
@@ -416,8 +418,6 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	auto& App = Mona::FMonaApplication::Get();
 	struct FNativeWindow final : FTestClientAreaWindow
 	{
-		bool bMinimized = false;
-		auto IsMinimized() const -> bool override { return bMinimized; }
 		auto IsVisible() const -> bool override { return !bMinimized; }
 	};
 	auto Host = std::make_shared<MWindow>();
@@ -703,8 +703,10 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	auto Probe = std::make_shared<FProbe>();
 	ASSERT_TRUE(Window->SetContent(Probe));
 	int Submits = 0;
+	FVector2f LastExtent{};
 	ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FSurfacePacket Packet) {
 		ASSERT_EQ(Packet.Batches.size(), 1u);
+		LastExtent = Packet.Pixels;
 		++Submits;
 	}));
 	EXPECT_FALSE(App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {}));
@@ -729,6 +731,19 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	Handler->OnWindowViewportResize(Native, 800, 600, false);
 	App.SubmitSurfaces();
 	EXPECT_EQ(Submits, 1);
+	App.PrepareSurfaces();
+	Native->bMinimized = true;
+	App.SubmitSurfaces();
+	App.PrepareSurfaces();
+	Native->bMinimized = false;
+	App.SubmitSurfaces();
+	EXPECT_EQ(Submits, 1);
+	Handler->OnWindowViewportResize(Native, 960, 720, false);
+	App.PrepareSurfaces();
+	App.SubmitSurfaces();
+	App.SubmitSurfaces();
+	EXPECT_EQ(Submits, 2);
+	EXPECT_EQ(LastExtent, FVector2f(960, 720));
 	EXPECT_TRUE(App.GetInputCapture(Native).bMouse);
 	EXPECT_TRUE(Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10}));
 	EXPECT_TRUE(Handler->OnMouseUp(Native, EMouseButton::Left, {-10, -10}));
@@ -756,7 +771,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	App.PrepareSurfaces();
 	App.RequestDestroyWindow(Window);
 	App.SubmitSurfaces();
-	EXPECT_EQ(Submits, 1);
+	EXPECT_EQ(Submits, 2);
 	EXPECT_EQ(Probe->Losses, 2);
 	EXPECT_FALSE(Window->IsRetainedSurface());
 }

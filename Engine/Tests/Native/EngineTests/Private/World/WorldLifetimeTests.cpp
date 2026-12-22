@@ -1246,6 +1246,8 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	auto* Active = Host->GetWorld();
 	ASSERT_NE(Active->GetGameMode(), nullptr);
 	EXPECT_EQ(Active->GetGameMode()->GetClass(), AGameMode::StaticClass());
+	Active->SetPaused(true);
+	TWeakObjectPtr<DWorld> Departing(Active);
 
 	Source->DefaultGameMode = AActor::StaticClass()->GetQualifiedName();
 	ASSERT_TRUE(Host->OpenLevel(Path));
@@ -1255,6 +1257,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	EXPECT_NE(Progress->Diagnostic.find("Durin::AActor"), std::string::npos) << Progress->Diagnostic;
 	EXPECT_EQ(Host->GetWorld(), Active);
 	EXPECT_TRUE(Active->HasBegunPlay());
+	EXPECT_TRUE(Active->IsPaused());
 
 	const int Released = Renderer.DestroyedScenes;
 	int Created = 0;
@@ -1278,6 +1281,28 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	Renderer.BeforeCreateScene = {};
 	EXPECT_TRUE(Host->GetWorld()->HasBegunPlay());
 	EXPECT_EQ(Host->GetWorld()->GetGameMode(), nullptr);
+	EXPECT_FALSE(Host->GetWorld()->IsPaused());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Departing.IsValid());
+
+	// Failure after retirement cannot fall back to the paused world.
+	Host->GetWorld()->SetPaused(true);
+	Renderer.BeforeCreateScene = [] { throw std::runtime_error("Injected travel scene failure"); };
+	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr}));
+	Progress = FinishTravel();
+	ASSERT_TRUE(Progress);
+	EXPECT_EQ(Progress->Phase, EMapChangePhase::Failed);
+	EXPECT_NE(Progress->Diagnostic.find("Injected travel scene failure"), std::string::npos) << Progress->Diagnostic;
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_EQ(Host->GetMainScene(), nullptr);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
+	Renderer.BeforeCreateScene = {};
+	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr, .bStartPlay = true}));
+	Progress = FinishTravel();
+	ASSERT_TRUE(Progress);
+	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
+	EXPECT_FALSE(Host->GetWorld()->IsPaused());
+	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
 	Host->PreExit();
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired);
 	CollectGarbage(EObjectFlags::Standalone);

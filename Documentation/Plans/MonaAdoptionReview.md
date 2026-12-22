@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-The foreground baseline and stationary game comparison are complete. Keep both pilots opt-in. Stage 2 has open interaction and fault cases. Stage 3 has matched stationary data and outstanding interactive workloads. Stage 4 records a hold pending those checks. Windows font factory reuse and startup warmup are implemented. The final steady-state frame regression gate requires a stable rerun.
+The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Retained idle savings fall below the frozen minimum and simulated X dragging costs more. Stage 2 still needs interactive and integrated game coverage. Stage 3 still needs foreground interaction measurements. Windows font factory reuse and startup warmup are implemented. The final steady-state frame regression gate requires a stable rerun.
 
 The [P1 baseline](MonaNativeSurface.md) measured the whole editor with a live scene. P3G measured paced game frame intervals. Neither isolates the work of equivalent UI. Use these records to reproduce fixtures only.
 
@@ -55,7 +55,35 @@ Cells give median / p95 milliseconds. Game p95 spread was 0.571 ms against a 1.7
 | Game interaction | [P3G](MonaGameSurface.md) user acceptance plus simulated input, respawn and in-memory replacement. Pilot-off game startup and exit passed. | Engine and Sandbox need separate physical pad reconnect, held input and mixed DPI evidence. Pause with movement held, switch devices, then resume on each scale. |
 | Presentation | P3G verified a single presentation owner. MonaViewportTests and SandboxGameplayTests passed with P4 instrumentation. | Engine and Mona need forced stale extent, failed load, minimized restore, paused reload and viewport retirement while commands are queued. Verify one live HUD, old world collection and no stale receipts. |
 
-These gaps block expansion. Permit a stationary diagnostic comparison while keeping manual interaction and fault cases separate.
+The following checks extend this initial parity table. Remaining gaps block expansion.
+
+### Automated lifecycle checks
+
+Win64 Debug DurinEditor, base `8855eaff4` plus this test change. `WorldTests` and `SandboxGameplayTests` passed in the four-target run. The final `MonaViewportTests` and `ViewportTests` rerun passed after extending window shutdown coverage. CTest logs under `Build/.agent-state/logs/` have prefixes `20261222-220231` and `20261222-220757`. No runtime code changed.
+
+- World travel preserves pause on rejected map configuration, reloads unpaused and collects the old world. Injected scene creation failure after retirement clears the world, scene and contexts. A subsequent load succeeds.
+- Sandbox rejects stale host input, replaces the HUD after collection, ignores repeated toggle presses and releases owned pause on detach. These checks use an in-memory world switch.
+- Mona drops packets across resize and minimize, presents one submission after restore, drains submitted work on shutdown and discards unsubmitted work. A delayed receipt and scene failure cannot affect a recreated window viewport with the same generation. These tests use a test RHI and queued render commands.
+- Retained Details restores X and preserves history on Escape and focus/capture cancellation. Repeat save, read-only selection, undo and refresh across both live views. Engine and Sandbox still need an integrated cooked HUD run through travel and shutdown with presentation and physical input checks.
+
+### Four-row CPU diagnostic
+
+Run `ViewportTests` with filter `FDetailsPanelTargetingTests.CompareCameraRowBuilds` and `DURIN_MONA_ROWS` set to a fresh absolute CSV under `Build/MonaP4/`. Unset it afterward. Reproduce the final report with `python Tools/MonaReview/review.py rows Build/MonaP4/Rows4.csv`. CTest log prefix `20261222-220815`. All seven offline tests passed. Discard Rows1 through Rows3 from acceptance. The first omitted application font warmup and used scripted writes. Later iterations added simulated control input and separate root timing.
+
+The same selected PreviewCamera, X/Y/Z and FOV bindings, Segoe UI 16, 380 × 38 rows and 380 × 240 surface were used for both hosts. Each pair runs immediate then retained, reversing pair 2. Discard 180 of 780 samples per run. Simulated drag reverses every 60 four-pixel moves, writes once per move, ends at X = 6 and creates one transaction undone to zero. The analyzer checks all 9,360 samples for order, geometry and X trajectory. Timing includes control work and reflected previews. ImGui frame setup, transaction boundaries, the surrounding panels, presentation and GPU work are excluded. This isolates controls with a common edit session. It does not establish production panel parity, input latency, cache memory or frame pacing.
+
+Nearest-rank median / p95 in microseconds. Delta is retained minus immediate. Root update includes measurement, layout and paint and is nested in the retained total.
+
+| Workload | Immediate | Retained | Delta | Retained root update |
+| --- | ---: | ---: | ---: | ---: |
+| Idle 1 | 28.5 / 30.0 | <0.1 / 0.1 | −28.5 / −29.9 | <0.1 / 0.1 |
+| Idle 2 | 28.6 / 30.0 | <0.1 / 0.1 | −28.6 / −29.9 | <0.1 / 0.1 |
+| Idle 3 | 26.3 / 29.0 | <0.1 / 0.1 | −26.3 / −28.9 | <0.1 / 0.1 |
+| Drag 1 | 229.3 / 285.3 | 515.4 / 657.9 | +286.1 / +372.6 | 230.8 / 296.3 |
+| Drag 2 | 226.6 / 311.8 | 531.4 / 857.1 | +304.8 / +545.3 | 239.8 / 405.1 |
+| Drag 3 | 223.7 / 324.4 | 517.9 / 697.9 | +294.2 / +373.5 | 231.7 / 318.4 |
+
+Idle retained medians hit timer resolution. Reference median spreads were 2.3 and 5.6 µs, leaving the 50 µs minimum in force. Neither workload clears it. During drag the common preview call also varied by host, with immediate medians of 191.0–195.7 µs and retained medians of 245.6–250.1 µs. Profile changing label measurement separately from layout and paint before selecting an optimization.
 
 ### Stationary game comparison
 
@@ -112,7 +140,7 @@ The temporary comparison switch was removed. Editor preset MonaViewportTests, Vi
 
 ### Adoption decision pending manual coverage
 
-- **Editor** — Hold expansion. Keep immediate Details as the default. Neither the idle four-row comparison nor continuous X drag has matched row attribution. The next eligible scope is the same camera component's coordinates and field of view. Require matched write counts, selection, undo, label metrics and layout before comparing. Exclude unrelated shell work.
+- **Editor** — Hold expansion. Keep immediate Details as the default. The controlled comparison fails the minimum useful saving for both workloads. Require a new comparison on the same camera rows and live-host parity before reconsidering.
 - **Game** — Keep the single-player HUD opt-in. Stationary cost passes. Moving labels, paused menu, latency, device changes and forced lifecycle cases remain open. Collect matching direct and HUD movement intervals and a separate paused reference. Record manual action counts and start indices. Disable the pilot on capture leakage, stale output or budget failure.
 - **Conditional work** — Defer fine-grained invalidation and GPU reuse until changing-content profiles justify memory and retirement costs. Defer shell migration until editor parity, virtualization, IME, docking and multi-window checks pass. Defer authored game UI until lifecycle coverage and a concrete screen exist. No default or deployment contract changed.
 
@@ -158,7 +186,8 @@ Requires Stage 1. Reuse applicable evidence under the [testing workflow](../Agen
 
 - [ ] Verify [property editing](../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) under preview, commit, no-op, Escape, focus loss, read-only targets, selection replacement and save. Check one undo record per changed gesture, redo and refresh in both views. Confirm the original panel still works with the pilot closed.
 - [ ] Verify [game controls](../Runtime/Gameplay/SandboxGameplay.md#standalone-mona-pilot), held movement across pause, mixed devices, physical pad disconnect and reconnect, mouse capture and pointer alignment at 100%, 125% and 150%. Leave interactive checks to the user. Record gaps explicitly.
-- [ ] Cover queued resize, minimize and restore, failed scene and map load, reload while paused, viewport recreation and shutdown in flight. Check old world collection, stale packet rejection, one active HUD, one activation per input and a single presentation owner. Verify pilot-off startup.
+- [x] Exercise queued resize, minimize and restore, rejected map configuration, failed scene creation, paused reload, collection, viewport replacement and shutdown in automated fixtures.
+- [ ] Verify the combined cooked game path through those transitions with one active HUD, one activation per input and a single presentation owner. Retain pilot-off startup coverage.
 - [x] Exit with a parity table. A failed or unverified required behavior blocks expansion for its workload. Identify the owner and reproduction steps for each gap.
 
 ### Stage 3: Run paired measurements
@@ -166,6 +195,7 @@ Requires Stage 1. Reuse applicable evidence under the [testing workflow](../Agen
 Requires the frozen baseline and Stage 2 parity table.
 
 - [x] Alternate run order across at least three paired repetitions. Start with 180 warmup frames and 600 measured frames per run. Use the same input trace or record actual action counts and reject mismatched runs. Preserve stalls and document exclusions. Separate cold creation from steady state.
+- [x] Compare isolated camera rows during idle and simulated X drag with matched previews and undo. Publish raw sample location, paired CPU distributions and threshold decision.
 - [ ] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
 - [x] Exit with comparable results or a documented evidence gap for each row. Reject claims below the noise floor. Rerun affected pairs if relevant inputs change.
 
