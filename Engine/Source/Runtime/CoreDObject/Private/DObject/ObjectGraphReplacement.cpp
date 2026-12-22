@@ -672,7 +672,7 @@ namespace Durin
 		FObjectReferenceReplacementPlan References;
 		std::vector<FObjectReplacementPackagePair> Packages;
 		std::vector<std::shared_ptr<IObjectReplacementParticipant>> Participants;
-		std::vector<FStrongObjectPtr> Pins;
+		std::vector<TStrongObjectPtr<DObject>> Pins;
 		std::vector<std::pair<FObjectKey, std::string>> Identities;
 		std::vector<bool> PackageDirtyFlags;
 		uint64 ArrayRevision = 0;
@@ -683,7 +683,7 @@ namespace Durin
 			{
 				uint64 Claimed = 1; // This operation pins every live object once.
 				for (const auto& P : Participants) Claimed += P->GetStrongReferenceCount(*Entry.Previous);
-				const uint64 Actual = Private::GetStrongObjectReferenceCount(FObjectKey(Entry.Previous));
+				const uint64 Actual = GDObjectArray.GetStrongReferenceCount(Entry.Previous);
 				if (Actual != Claimed) return std::unexpected(FObjectReplacementError{.Code = Code, .Reason = Reason,
 					.ObjectPath = Entry.Previous->GetObjectPath(), .ActualCount = Actual, .ExpectedCount = Claimed});
 			}
@@ -871,7 +871,7 @@ namespace Durin
 		for (const auto& P : Impl->Participants) if (!P->CanRetire()) return false;
 		for (const auto& Entry : Impl->Map.GetEntries())
 			if (Entry.Previous->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
-				|| Private::GetStrongObjectReferenceCount(FObjectKey(Entry.Previous)) != 1) return false;
+				|| GDObjectArray.GetStrongReferenceCount(Entry.Previous) != 1) return false;
 		// Late callbacks cannot turn forced retirement into a dangling strong edge.
 		try
 		{

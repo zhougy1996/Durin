@@ -386,7 +386,7 @@ namespace
 		Server.Stop();
 		auto Started = Server.Start(*Host, {.Port = FixedPort, .BearerToken = std::string(Token)}); ASSERT_TRUE(Started);
 		Port = FixedPort; Connect();
-		auto* World = NewObject<DWorld>(Host, "MCPEditorWorld");
+		auto* World = NewObject<DWorld>(Host.Get(), "MCPEditorWorld");
 		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		const auto Done = std::filesystem::path(Control) / "done";

@@ -19,7 +19,11 @@ namespace Durin
 	FAssetEditorToolkit::~FAssetEditorToolkit() = default;
 
 	auto FAssetEditorToolkit::GetEditorInstance() const -> IAssetEditorInstance*
-	{ if (bClosed) return nullptr; if (auto* Editor = OwningAssetEditor.Get()) return Editor; return bInitialized && OwningAssetEditor.GetKey().IsNull() ? const_cast<FAssetEditorToolkit*>(this) : nullptr; }
+	{
+		if (bClosed) return nullptr;
+		if (auto* Editor = OwningAssetEditor.Get()) return Editor;
+		return bInitialized ? const_cast<FAssetEditorToolkit*>(this) : nullptr;
+	}
 	auto FAssetEditorToolkit::GetAssetEditorSubsystem() const -> DAssetEditorSubsystem* { return AssetEditors.Get(); }
 	auto FAssetEditorToolkit::GetToolkitHost() const -> std::shared_ptr<IToolkitHost> { return Host.lock(); }
 	auto FAssetEditorToolkit::GetToolkitMode() const -> EToolkitMode
@@ -37,7 +41,11 @@ namespace Durin
 		return Result;
 	}
 	auto FAssetEditorToolkit::SupportsRestore() const -> bool
-	{ if (bClosed) return false; if (auto* Editor = OwningAssetEditor.Get()) return Editor->SupportsRestore(); return bInitialized && OwningAssetEditor.GetKey().IsNull(); }
+	{
+		if (bClosed) return false;
+		if (auto* Editor = OwningAssetEditor.Get()) return Editor->SupportsRestore();
+		return bInitialized;
+	}
 	auto FAssetEditorToolkit::IsPrimaryEditor() const -> bool { return bPrimary; }
 	auto FAssetEditorToolkit::GetOpenMethod() const -> EAssetOpenMethod { return OpenMethod; }
 	auto FAssetEditorToolkit::GetLastActivationTime() -> double { return LastActivationTime; }
@@ -70,7 +78,7 @@ namespace Durin
 		auto* AssetEditorSubsystem = GetAssetEditorSubsystem();
 		if (!AssetEditorSubsystem || !IsEditorOpen()) return;
 		const auto Lease = shared_from_this();
-		const FStrongObjectPtr KeepAlive(OwningAssetEditor.Get());
+		const TStrongObjectPtr<DObject> KeepAlive(OwningAssetEditor.Get());
 		AssetEditorSubsystem->DispatchEditorCallback([&] {
 			if (Object && !HasEditingObject(*Object)) return;
 			if (!AssetEditorSubsystem->ActivateAssetToolkit(*this)) return;
@@ -119,7 +127,7 @@ namespace Durin
 		if (!AssetEditorSubsystem || !IsEditorOpen() || ActiveCloseReason
 			|| PendingClose) return false;
 		const auto Lease = shared_from_this();
-		const FStrongObjectPtr KeepAlive(OwningAssetEditor.Get());
+		const TStrongObjectPtr<DObject> KeepAlive(OwningAssetEditor.Get());
 		bool Closed = false;
 		AssetEditorSubsystem->DispatchEditorCallback([&] {
 			const FCloseScope CloseScope(ActiveCloseReason, Reason);
@@ -275,7 +283,7 @@ namespace Durin
 	{
 		const FObjectKey Key(&Asset);
 		OnCloseAsset(Asset);
-		std::erase_if(EditingAssets, [&](const auto& Owner) { return Owner.GetKey() == Key; });
+		std::erase_if(EditingAssets, [&](const auto& Owner) { return FObjectKey(Owner.Get()) == Key; });
 		if (ActiveAsset == Key)
 		{
 			ActiveAsset = {};
@@ -446,13 +454,13 @@ namespace Durin
 	}
 
 	auto FAssetEditorToolkit::InitAssetEditor(const FAssetEditorInitArgs& Args,
-		FStrongObjectPtr Provider, DAssetEditor* Editor) -> bool
+		TStrongObjectPtr<DObject> Provider, DAssetEditor* Editor) -> bool
 	{
 		if (bInitialized || bClosed || !Args.OpenArgs.AssetEditors) return false;
 		checkf(Args.OpenArgs.OpenLocation == EAssetEditorOpenLocation::MainWindow
 			|| Args.OpenArgs.OpenLocation == EAssetEditorOpenLocation::NewWindow, "Unknown asset editor opening location");
 		bInitialized = true;
-		OwningAssetEditor = Editor;
+		OwningAssetEditor.Reset(Editor);
 		AssetEditors = Args.OpenArgs.AssetEditors;
 		const auto InitialHost = AssetEditors.Get()->CreateToolkitHost(Args.OpenArgs);
 		Host = InitialHost;

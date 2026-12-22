@@ -25,7 +25,7 @@ namespace Durin
 			friend class FStreamableAsyncLoader;
 			FPackageRead() = default;
 			uint64 CatalogRevision = 0;
-			std::vector<FStrongObjectPtr> ResidentDependencyPins;
+			std::vector<TStrongObjectPtr<DObject>> ResidentDependencyPins;
 			struct FReadState;
 			std::shared_ptr<FReadState> State;
 		};

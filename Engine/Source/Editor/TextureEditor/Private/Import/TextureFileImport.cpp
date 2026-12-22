@@ -60,7 +60,7 @@ namespace Durin::TextureEditor
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto& Objects = Task->GetObjects();
 		auto* Imported = Objects.empty() ? nullptr : Objects.front();
-		const FStrongObjectPtr ImportedOwner(Imported);
+		const TStrongObjectPtr<DObject> ImportedOwner(Imported);
 		MarkAsGarbage(Task.Get()); Task.Reset();
 		if (!Imported || bBatchImport) return Imported;
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Imported);
@@ -176,7 +176,7 @@ namespace Durin::TextureEditor
 			});
 			auto* Result = AdmitFile(Files[Next], Directory, std::move(Prepared.Data), &Feedback);
 			if (!Result) { Fail(Error); return; }
-			Active = Cast<DTexture2D>(Result);
+			Active.Reset(Cast<DTexture2D>(Result));
 			return;
 		}
 		if (bCancelRequested || Next == Files.size()) { FinishBatch(); return; }

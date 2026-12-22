@@ -200,7 +200,7 @@ namespace Durin::ContentBrowser
 		}
 		if (const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(QualifiedClassName))
 		{
-			const FStrongObjectPtr Lease(const_cast<DAssetDefinition*>(Definition));
+			const TStrongObjectPtr<const DAssetDefinition> Lease(Definition);
 			if (!Result) Result.emplace();
 			Result->AssetClassName = QualifiedClassName;
 			Result->DisplayName = Definition->GetAssetDisplayName();

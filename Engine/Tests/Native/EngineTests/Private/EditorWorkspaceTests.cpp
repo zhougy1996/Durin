@@ -420,7 +420,7 @@ TEST(FAssetPickerTests, OpeningMaterialCandidatesCompletesPopupLayout)
 	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 	auto& ThumbnailManager = GetDefaultThumbnailManager();
 	auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
-		Durin::MakeThumbnailRenderer<FPickerThumbnailRenderer>(), "Durin::DMaterial");
+		Durin::MakeThumbnailRenderer<FPickerThumbnailRenderer>().Get(), "Durin::DMaterial");
 	ASSERT_TRUE(Registration);
 	auto& ThumbnailPool = ThumbnailManager.GetSharedPool();
 	ImGuiContext* Context = ImGui::CreateContext();

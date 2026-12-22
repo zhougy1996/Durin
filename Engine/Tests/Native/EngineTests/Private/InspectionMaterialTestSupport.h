@@ -100,7 +100,7 @@ namespace Durin::Tests::Inspection
 				SCOPED_TRACE(InspectionMaterials[I]);
 				FPackagePath Path;
 				ASSERT_TRUE(FPackagePath::TryCreate(InspectionMaterials[I], Path));
-				Assets[I] = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+				Assets[I].Reset(LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path)));
 				auto* Material = Assets[I].Get();
 				ASSERT_TRUE(Material);
 				ASSERT_EQ(Material->GetDomain(), EMaterialDomain::PostProcess);

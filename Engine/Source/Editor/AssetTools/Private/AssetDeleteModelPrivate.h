@@ -36,7 +36,7 @@ namespace Durin
 		EState State = EState::Waiting;
 		std::vector<std::unique_ptr<FPendingDelete>> Pending;
 		std::vector<DObject*> Roots;
-		std::vector<const FStrongObjectPtr*> Owners;
+		std::vector<const TStrongObjectPtr<DObject>*> Owners;
 		struct FPartial { FWeakObjectPtr Package; std::vector<FWeakObjectPtr> Objects; bool bDirty; std::vector<std::filesystem::path> Files; };
 		std::vector<FPartial> Partial;
 		struct FShape { FWeakObjectPtr Package; bool bWasDirty; std::vector<DObject*> Exports; };

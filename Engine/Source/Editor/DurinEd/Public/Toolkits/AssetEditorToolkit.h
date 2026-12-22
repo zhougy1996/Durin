@@ -138,7 +138,7 @@ namespace Durin
 		auto AbortInitialization() -> void;
 		auto CloseWindowInternal(EAssetEditorCloseReason Reason, bool bPublishRequest) -> bool;
 		friend class FToolkitAssetReloadParticipant;
-		auto InitAssetEditor(const FAssetEditorInitArgs& Args, FStrongObjectPtr Provider, DAssetEditor* Editor = nullptr) -> bool;
+		auto InitAssetEditor(const FAssetEditorInitArgs& Args, TStrongObjectPtr<DObject> Provider, DAssetEditor* Editor = nullptr) -> bool;
 		auto HasEditingObject(const DObject& Object) const -> bool;
 		auto TryCloseAsset(DObject& Asset) -> bool;
 		auto CloseAdmittedAsset(DObject& Asset) -> void;
@@ -152,10 +152,10 @@ namespace Durin
 		auto ClearPendingClose() -> void;
 		DURINED_API auto ExecuteEditorCommand(const std::function<bool()>& Command) -> bool;
 		TStrongObjectPtr<DAssetEditor> OwningAssetEditor;
-		std::vector<FStrongObjectPtr> EditingAssets;
+		std::vector<TStrongObjectPtr<DObject>> EditingAssets;
 		FObjectKey ActiveAsset;
 		FTabManager Tabs;
-		FStrongObjectPtr DefinitionProvider;
+		TStrongObjectPtr<DObject> DefinitionProvider;
 		EAssetOpenMethod OpenMethod = EAssetOpenMethod::Edit;
 		EToolkitMode ToolkitMode = EToolkitMode::Standalone;
 		EAssetEditorOpenLocation OpenLocation = EAssetEditorOpenLocation::MainWindow;

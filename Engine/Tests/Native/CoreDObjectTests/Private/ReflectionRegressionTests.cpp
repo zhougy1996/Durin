@@ -40,6 +40,8 @@ namespace
 				EXPECT_TRUE(HasAnyObjectFlags(EObjectFlags::Transactional));
 			EXPECT_TRUE(FObjectKey(this).IsNull());
 			EXPECT_FALSE(GDObjectArray.Contains(this));
+			EXPECT_EQ(GetInternalFlags(), EObjectInternalFlags::None);
+			EXPECT_FALSE(TStrongObjectPtr<DObject>(this));
 			if (Failure == EFailure::RecursiveOverwrite)
 			{
 				(void)NewObject<DObject>(GetOuter(), GetFName());
@@ -56,6 +58,7 @@ namespace
 		{
 			// Both overwrite and final purge detach the slot before native destruction.
 			EXPECT_TRUE(FObjectKey(this).IsNull());
+			EXPECT_EQ(GetInternalFlags(), EObjectInternalFlags::None);
 		}
 		static void __DefaultConstructor(const FObjectInitializer& Initializer) { new (Initializer.GetObj()) DPostInitProbe(Initializer); }
 		static auto StaticClass() -> DClass*
@@ -76,9 +79,14 @@ namespace
 			LastKey = FObjectKey(this);
 			EXPECT_TRUE(bConstructed); EXPECT_TRUE(IsValid(this));
 			EXPECT_EQ(LastKey.ResolveObjectPtr(), this);
-			if (Failure == EFailure::PostInit) throw EFailure::PostInit;
+			if (Failure == EFailure::PostInit)
+			{
+				if (EscapedPin) EscapedPin->Reset(this);
+				throw EFailure::PostInit;
+			}
 			RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); EXPECT_TRUE(IsValid(this));
 		}
+		inline static TStrongObjectPtr<DObject>* EscapedPin = nullptr;
 		inline static FObjectKey LastKey;
 		bool bConstructed = false;
 		uint32 Calls = 0;
@@ -189,6 +197,23 @@ TEST(FCoreDObjectReflectionRegressionTests, NativeFailureRetiresReservedIdentity
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_EQ(GDObjectArray.Resolve(DPostInitProbe::ChildKey), nullptr);
 	}
+}
+
+TEST(FCoreDObjectReflectionRegressionTests, FailedPostInitRetainsPublishedPinUntilRelease)
+{
+	TStrongObjectPtr<DObject> Pin;
+	DPostInitProbe::EscapedPin = &Pin;
+	DPostInitProbe::NextFailure = DPostInitProbe::EFailure::PostInit;
+	EXPECT_THROW(NewObject<DPostInitProbe>(), DPostInitProbe::EFailure);
+	DPostInitProbe::EscapedPin = nullptr;
+	const FObjectKey Key(Pin.Get());
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(Pin);
+	EXPECT_TRUE(Pin.Get()->IsGarbage());
+	EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
+	Pin.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, PostInitFailureKeepsIdentityUntilPhysicalRemoval)

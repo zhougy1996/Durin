@@ -102,7 +102,7 @@ namespace Durin
 			if (const auto* Package = Handle.GetLoadedPackage())
 			{
 				const auto Found = FindPackagedWorld(*Package);
-				if (Found) PackagedWorld = *Found;
+				if (Found) PackagedWorld.Reset(*Found);
 				else PackageWorldError = Found.error();
 			}
 		}

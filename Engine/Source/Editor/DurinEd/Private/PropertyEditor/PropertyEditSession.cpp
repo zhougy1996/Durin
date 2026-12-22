@@ -2,6 +2,7 @@
 
 #include "Editor/EditorEngine.h"
 #include "Misc/AssertionMacros.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
 #include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/PropertyValueDraft.h"
@@ -102,7 +103,7 @@ namespace Durin::PropertyEditor
 		const auto Target = Handle->ResolveTarget();
 		if (!Target.Object && Target.MemberProperty) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (const auto Valid = Target.Validate(); !Valid) return Report(OutError, FormatPropertyEditPathError(Valid.error()));
-		TStrongObjectPtr<DObject> TargetOwner(FObjectKey(Target.Object));
+		TStrongObjectPtr<DObject> TargetOwner(Target.Object);
 		if (!TargetOwner) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (GEditor && GEditor->IsShutdownRequested()) return Report(OutError, "The editor is shutting down.");
 		const bool bStartHistory = bShouldTransact && !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
@@ -195,7 +196,7 @@ namespace Durin::PropertyEditor
 		if (bRestore)
 		{
 			const TGuardValue WriteScope(CurrentWriter(), this);
-			const auto Result = TargetOwner.IsValid() ? RestorePreview(*Handle, *Baseline)
+			const auto Result = IsValid(TargetOwner.Get()) ? RestorePreview(*Handle, *Baseline)
 				: std::expected<bool, std::string>(std::unexpected("The property edit target is unavailable."));
 			if (OutChanged) *OutChanged |= Result.value_or(false);
 			if (!Result)
@@ -204,7 +205,7 @@ namespace Durin::PropertyEditor
 				Status = EFinishResult::Failed;
 			}
 		}
-		else if (const auto Target = Handle->ResolveTarget(); !TargetOwner.IsValid() || !Target.Object)
+		else if (const auto Target = Handle->ResolveTarget(); !IsValid(TargetOwner.Get()) || !Target.Object)
 		{
 			Report(OutError, "The property edit target is unavailable.");
 			Status = EFinishResult::Failed;

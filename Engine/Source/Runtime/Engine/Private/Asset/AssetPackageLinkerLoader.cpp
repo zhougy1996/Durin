@@ -414,7 +414,7 @@ namespace Durin::AssetPrivate
 			return;
 		}
 
-		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, std::vector<FStrongObjectPtr>& Pins) -> void
+		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, std::vector<TStrongObjectPtr<DObject>>& Pins) -> void
 		{
 			auto& Load = Application.Load;
 			if (Load.IsError()) return;
@@ -674,7 +674,7 @@ namespace Durin::AssetPrivate
 	struct FPreparedPackageGraph::FState
 	{
 		DPackage* Package = nullptr;
-		std::vector<FStrongObjectPtr> Pins;
+		std::vector<TStrongObjectPtr<DObject>> Pins;
 		FPreparedPackageResource Storage;
 
 		~FState()
@@ -787,7 +787,7 @@ namespace Durin::AssetPrivate
 			// Admit external residency before constructing any candidate. Only the
 			// supplied scope may own new loads; callers retain it even on failure.
 			std::vector<std::pair<FPackagePath, DPackage*>> ExternalPackages;
-			std::vector<FStrongObjectPtr> ExternalPins;
+			std::vector<TStrongObjectPtr<DObject>> ExternalPins;
 			for (const auto& Application : Applications)
 			{
 				for (const auto& Path : Application.LiveDependencies)
@@ -1020,7 +1020,7 @@ namespace Durin::AssetPrivate
 		Application.Package = Package;
 		Objects.resize(Exports.size(), nullptr);
 
-		std::vector<FStrongObjectPtr> Pins;
+		std::vector<TStrongObjectPtr<DObject>> Pins;
 		Pins.reserve(Objects.size() + 1);
 		Pins.emplace_back(Package);
 		if (Application.ExistingObjects)

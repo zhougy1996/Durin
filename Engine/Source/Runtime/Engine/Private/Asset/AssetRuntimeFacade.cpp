@@ -10,7 +10,6 @@
 
 namespace Durin
 {
-	class FStrongObjectPtr;
 	namespace
 	{
 		auto LoadObjectWithWarning(const auto& Path, const DClass* ExpectedClass,
@@ -100,7 +99,7 @@ namespace Durin
 
 	auto ReleasePackagesForRemoval(
 		std::span<const FPackageData> Packages, uint64 ExpectedRevision,
-			std::span<const FStrongObjectPtr* const> ExcludedOwners, bool bAllowDirty) -> std::expected<void, UnifiedError::FError>
+			std::span<const TStrongObjectPtr<DObject>* const> ExcludedOwners, bool bAllowDirty) -> std::expected<void, UnifiedError::FError>
 	{
 		return FAssetRuntimeState::Get().GetMutationCoordinator()
 			.ReleasePackagesForRemoval(Packages, ExpectedRevision, ExcludedOwners, bAllowDirty);

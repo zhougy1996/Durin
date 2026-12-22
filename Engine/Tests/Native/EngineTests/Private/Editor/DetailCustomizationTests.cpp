@@ -96,19 +96,19 @@ TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAnd
 	ASSERT_NE(Values, nullptr);
 	FDetailLayoutBuilder Layout("unmatched-search");
 	EXPECT_TRUE(Layout.EditCategory("Curated").AddProperty(PropertyEditor::MakePropertyHandle(*First, "Values", 1)));
-	EXPECT_TRUE(Layout.ShouldDrawDefaultProperty(First, *Values, 0));
-	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(First, *Values, 1));
-	EXPECT_TRUE(Layout.ShouldDrawDefaultProperty(First, *Values, 2));
-	EXPECT_TRUE(Layout.ShouldDrawDefaultProperty(Second, *Values, 1));
+	EXPECT_TRUE(Layout.ShouldDrawDefaultProperty(First.Get(), *Values, 0));
+	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(First.Get(), *Values, 1));
+	EXPECT_TRUE(Layout.ShouldDrawDefaultProperty(First.Get(), *Values, 2));
+	EXPECT_TRUE(Layout.ShouldDrawDefaultProperty(Second.Get(), *Values, 1));
 	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
 	Layout.HideCategory("Curated");
-	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(First, *Values, 1));
+	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(First.Get(), *Values, 1));
 	Layout.HideProperty(Values);
-	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(First, *Values, 0));
-	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(Second, *Values, 1));
+	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(First.Get(), *Values, 0));
+	EXPECT_FALSE(Layout.ShouldDrawDefaultProperty(Second.Get(), *Values, 1));
 	FDetailLayoutBuilder IndexedSearch("Values[1]");
-	IndexedSearch.AddProperty(First, Values, 0, {.Label = "First Slot"});
-	IndexedSearch.AddProperty(First, Values, 1, {.Label = "Second Slot"}, "Edge Blend");
+	IndexedSearch.AddProperty(First.Get(), Values, 0, {.Label = "First Slot"});
+	IndexedSearch.AddProperty(First.Get(), Values, 1, {.Label = "Second Slot"}, "Edge Blend");
 	EXPECT_EQ(IndexedSearch.GetVisibleRowCount(), 1u);
 	for (const auto& [Search, Expected] : std::array{
 		std::pair{"second slot", 1u}, std::pair{"edge blend", 1u}, std::pair{"sampling", 2u},
@@ -129,7 +129,7 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	auto* Property = First->GetClass()->FindPropertyByName("Values");
 	ASSERT_NE(Property, nullptr);
 	FDetailLayoutBuilder Elements;
-	Elements.ApplyCustomization(First, Customization);
+	Elements.ApplyCustomization(First.Get(), Customization);
 	const auto Whole = Elements.GetProperty("Values");
 	const auto FirstElement = Elements.GetProperty("Values", 0);
 	int32 Value = 0;
@@ -144,24 +144,24 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	EXPECT_TRUE(Curated.AddProperty(FirstElement));
 	Elements.HideProperty(Elements.GetProperty("Values", 1));
 	Elements.HideProperty(Elements.GetProperty("Values", 3));
-	EXPECT_FALSE(Elements.ShouldDrawDefaultProperty(First, *Property, 0));
-	EXPECT_FALSE(Elements.ShouldDrawDefaultProperty(First, *Property, 1));
-	EXPECT_TRUE(Elements.ShouldDrawDefaultProperty(First, *Property, 2));
-	Elements.AddDefaultProperties(First);
+	EXPECT_FALSE(Elements.ShouldDrawDefaultProperty(First.Get(), *Property, 0));
+	EXPECT_FALSE(Elements.ShouldDrawDefaultProperty(First.Get(), *Property, 1));
+	EXPECT_TRUE(Elements.ShouldDrawDefaultProperty(First.Get(), *Property, 2));
+	Elements.AddDefaultProperties(First.Get());
 	Elements.SetSearchText("Values");
 	EXPECT_EQ(Elements.GetVisibleRowCount(), 2u);
 
 	FDetailLayoutBuilder Hidden;
 	Hidden.HideProperty(Whole);
-	Hidden.AddDefaultProperties(First);
-	Hidden.AddDefaultProperties(Second);
+	Hidden.AddDefaultProperties(First.Get());
+	Hidden.AddDefaultProperties(Second.Get());
 	Hidden.SetSearchText("Values");
 	EXPECT_EQ(Hidden.GetVisibleRowCount(), 3u);
-	EXPECT_FALSE(Hidden.ShouldDrawDefaultProperty(First, *Property, 2));
+	EXPECT_FALSE(Hidden.ShouldDrawDefaultProperty(First.Get(), *Property, 2));
 
 	FDetailLayoutBuilder Moved;
 	EXPECT_TRUE(Moved.EditCategory("Curated").AddProperty(Whole));
-	Moved.AddDefaultProperties(First);
+	Moved.AddDefaultProperties(First.Get());
 	Moved.SetSearchText("Values");
 	EXPECT_EQ(Moved.GetVisibleRowCount(), 3u);
 	Moved.HideCategory("Curated");
@@ -171,9 +171,9 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	auto& Category = External.EditCategory("Curated");
 	EXPECT_FALSE(Category.AddExternalObjectProperty(*Second, "Missing"));
 	EXPECT_TRUE(Category.AddExternalObjectProperty(*Second, "Values"));
-	EXPECT_TRUE(External.ShouldDrawDefaultProperty(First, *Property, 2));
-	EXPECT_FALSE(External.ShouldDrawDefaultProperty(Second, *Property, 2));
-	External.AddDefaultProperties(First);
+	EXPECT_TRUE(External.ShouldDrawDefaultProperty(First.Get(), *Property, 2));
+	EXPECT_FALSE(External.ShouldDrawDefaultProperty(Second.Get(), *Property, 2));
+	External.AddDefaultProperties(First.Get());
 	External.SetSearchText("ExternalResponseSource");
 	EXPECT_EQ(External.GetVisibleRowCount(), 3u);
 	External.SetSearchText("DFixedArrayDetailsTarget");
@@ -485,7 +485,7 @@ TEST(FSharedDetailCustomizationTests, ClippedFramedRowsPreserveTableGeometry)
 				ImGui::PushID(Index);
 				FProperty* Property = Index % 2 ? Location : Intensity;
 				const char* Label = Index % 3 ? "Value" : "Two\nLines";
-				View.EditProperty({}, Light, Property, 0, {.Label = Label});
+				View.EditProperty({}, Light.Get(), Property, 0, {.Label = Label});
 				const ImGuiTable* Table = ImGui::GetCurrentTable();
 				RowPositions.push_back(Table->RowPosY1 - StartY);
 				if (Table->CurrentColumn < 0)

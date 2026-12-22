@@ -120,9 +120,9 @@ namespace Durin
 		}
 		auto GetConstructionPurpose() const -> EObjectConstructionPurpose { return ConstructionPurpose; }
 
-		auto GetInternalFlags() const -> EObjectInternalFlags { return InternalFlags; }
+		COREDOBJECT_API auto GetInternalFlags() const -> EObjectInternalFlags;
 
-		auto HasAnyInternalFlags(EObjectInternalFlags InFlags) const -> bool { return EnumHasAnyFlags(InternalFlags, InFlags); }
+		auto HasAnyInternalFlags(EObjectInternalFlags InFlags) const -> bool { return EnumHasAnyFlags(GetInternalFlags(), InFlags); }
 		COREDOBJECT_API auto MarkAsGarbage() -> void;
 		COREDOBJECT_API auto ClearGarbage() -> void;
 		auto IsGarbage() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage); }
@@ -162,6 +162,10 @@ namespace Durin
 		COREDOBJECT_API virtual auto PreSave(FObjectPreSaveContext& Context) -> void;
 		// Static binding permits schema queries for classes without a CDO.
 		COREDOBJECT_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
+
+		// Native ownership is normally managed by TStrongObjectPtr.
+		COREDOBJECT_API auto AddRef() const -> void;
+		COREDOBJECT_API auto ReleaseRef() const -> void;
 
 		COREDOBJECT_API virtual auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 
@@ -236,7 +240,7 @@ namespace Durin
 	private:
 		COREDOBJECT_API static auto GetPrivateStaticClass() -> DClass*;
 
-		auto AddObject(std::optional<uint32> ReusedSlot = {}) -> void;
+		auto AddObject(std::optional<uint32> ReusedSlot = {}, EObjectInternalFlags InitialFlags = EObjectInternalFlags::None) -> void;
 
 		FName NamePrivate;
 
@@ -248,7 +252,6 @@ namespace Durin
 
 		DClass* ClassPrivate = nullptr;
 
-		EObjectInternalFlags InternalFlags = EObjectInternalFlags::None;
 		// Registry slot only. Its serial number belongs to FDObjectArray.
 		static constexpr uint32 InvalidInternalIndex = std::numeric_limits<uint32>::max();
 		uint32 InternalIndex = InvalidInternalIndex;
@@ -259,8 +262,8 @@ namespace Durin
 		std::vector<FName> LoadedDeprecatedProperties;
 
 	public:
-		auto SetInternalFlags(EObjectInternalFlags InFlags) -> void { InternalFlags |= InFlags; }
-		auto ClearInternalFlags(EObjectInternalFlags InFlags) -> void { InternalFlags &= ~InFlags; }
+		COREDOBJECT_API auto SetInternalFlags(EObjectInternalFlags InFlags) -> void;
+		COREDOBJECT_API auto ClearInternalFlags(EObjectInternalFlags InFlags) -> void;
 		COREDOBJECT_API auto SetOuterPrivate(DObject* NewOuter) -> void;
 
 	public:

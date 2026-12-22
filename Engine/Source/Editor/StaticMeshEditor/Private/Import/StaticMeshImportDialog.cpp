@@ -263,7 +263,7 @@ namespace Durin::StaticMeshEditor
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto& Objects = Task->GetObjects();
 		auto* Result = Objects.empty() ? nullptr : Objects.front();
-		const FStrongObjectPtr ImportedOwner(Result);
+		const TStrongObjectPtr<DObject> ImportedOwner(Result);
 		MarkAsGarbage(Task.Get()); Task.Reset();
 		if (!Result)
 		{

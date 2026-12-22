@@ -122,7 +122,7 @@ namespace Durin
 		auto HasEditor(IAssetEditorInstance* Instance) const -> bool;
 		auto CreateAssetEditor(DAssetEditor& Editor, const FAssetEditorInitArgs& Args) -> DAssetEditor*;
 		std::unordered_set<FSoftObjectPath> OpeningPaths;
-		FStrongObjectPtr DispatchingDefinition;
+		TStrongObjectPtr<DObject> DispatchingDefinition;
 		std::weak_ptr<FAssetEditorToolkit> ActiveToolkit;
 		// A non-window shell owns only its presentation hosts, never toolkits/editors.
 		std::vector<std::shared_ptr<IToolkitHost>> FallbackHosts;

@@ -70,7 +70,7 @@ namespace Durin
 		{ Result.Error = EEditorFunctionError::ActiveEdit; return Report(); }
 		Result.Error = CanExecuteEditorFunction(Context, Request);
 		if (Result.Error != EEditorFunctionError::None) return Report();
-		TStrongObjectPtr<DObject> Target(Request.Target);
+		TStrongObjectPtr<DObject> Target(Request.Target.ResolveObjectPtr());
 		const auto* Function = Target->GetClass()->FindFunctionByName(Request.FunctionName);
 		if (ValidateFunctionInvocation(Target.Get(), Function, {}) != EFunctionInvokeError::None)
 		{

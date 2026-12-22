@@ -1165,7 +1165,7 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 		TStrongObjectPtr<AActor> PreviousActor;
 		if (Previous)
 		{
-			PreviousActor = Previous->SpawnActor<AActor>("TravelMarker");
+			PreviousActor.Reset(Previous->SpawnActor<AActor>("TravelMarker"));
 			ASSERT_TRUE(PreviousActor && Previous->ContainsActor(PreviousActor.Get()));
 		}
 		ASSERT_TRUE(Host->OpenLevel({.Path = Map}));

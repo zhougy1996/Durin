@@ -1580,7 +1580,7 @@ namespace Durin
 		}
 		return Payload.GetBytes() == Other.Payload.GetBytes()
 			&& std::ranges::equal(StrongReferences, Other.StrongReferences, {},
-				&TStrongObjectPtr<DObject>::GetKey, &TStrongObjectPtr<DObject>::GetKey);
+				&TStrongObjectPtr<DObject>::Get, &TStrongObjectPtr<DObject>::Get);
 	}
 
 	auto ArePropertySnapshotTypesCompatible(

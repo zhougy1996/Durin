@@ -94,7 +94,7 @@ namespace Durin
 			const auto Packages = FilterPackages(Input, Params.bCheckDirty);
 			if (Params.OutFailedPackages) Params.OutFailedPackages->clear();
 			if (Packages.empty()) return Files::PR_Success;
-			std::vector<FStrongObjectPtr> Owners;
+			std::vector<TStrongObjectPtr<DObject>> Owners;
 			for (auto* Package : Packages)
 			{
 				Owners.emplace_back(Package);

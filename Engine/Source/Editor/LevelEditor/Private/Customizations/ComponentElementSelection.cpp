@@ -23,8 +23,8 @@ namespace Durin::LevelEditor
 	auto FComponentElementSelection::Modify() -> void
 	{
 		if (!SelectionState)
-			SelectionState = NewObject<DLevelEditorSelectionState>(GetTransientPackage(), NAME_None,
-				EObjectFlags::Transactional | EObjectFlags::Transient);
+			SelectionState.Reset(NewObject<DLevelEditorSelectionState>(GetTransientPackage(), NAME_None,
+				EObjectFlags::Transactional | EObjectFlags::Transient));
 		if (GUndo) SelectionState->Modify(false);
 	}
 

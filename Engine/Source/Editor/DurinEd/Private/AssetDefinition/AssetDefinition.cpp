@@ -20,7 +20,7 @@ namespace Durin
 		bool Opened = true;
 		const auto* ReflectedType = std::get_if<DClass*>(&EditorType);
 		const auto OpenSelection = [&](std::span<const FAssetOpenTarget> Targets) {
-			std::vector<FStrongObjectPtr> Roots;
+			std::vector<TStrongObjectPtr<DObject>> Roots;
 			std::vector<DObject*> Assets;
 			std::string Error;
 			for (const auto& Target : Targets)

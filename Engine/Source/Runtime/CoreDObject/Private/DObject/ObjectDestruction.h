@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "DObject/Object.h"
+#include "DObject/DObjectArray.h"
 
 namespace Durin::Private
 {
 	inline auto BeginObjectDestroy(DObject* Object) -> void
 	{
+		require(GDObjectArray.GetStrongReferenceCount(Object) == 0);
 		Object->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
 		Object->BeginDestroy();
 	}

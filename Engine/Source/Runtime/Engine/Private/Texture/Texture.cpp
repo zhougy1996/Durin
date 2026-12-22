@@ -94,7 +94,6 @@ namespace Durin
 
 	DTexture::~DTexture()
 	{
-		check(HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
 		check(!TextureReference.IsInitialized());
 		check(RenderThreadResource == nullptr);
 		check(RenderResource == nullptr);
@@ -279,6 +278,7 @@ namespace Durin
 
 	auto DTexture::FinishDestroy() -> void
 	{
+		check(HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
 		check(!RenderResource && !RenderThreadResource && !TextureReference.IsInitialized());
 		Super::FinishDestroy();
 	}

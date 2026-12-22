@@ -513,7 +513,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), nullptr, &ReloadMeshResultError);
 		ReloadedMesh = ReloadMeshResult;
 	ASSERT_TRUE(ReloadMeshResult) << (ReloadMeshResultError ? ReloadMeshResultError->ToString() : "");
-	Durin::FStrongObjectPtr MeshOwner(ReloadedMesh);
+	Durin::TStrongObjectPtr<Durin::DObject> MeshOwner(ReloadedMesh);
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*ReloadedMesh);
 	ASSERT_NE(ReloadedMesh->GetRenderData(), nullptr);
 	const Durin::FMeshMaterialSlotDefinition* Slot =
@@ -564,8 +564,8 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* FactorOnly =
 		Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	Durin::FStrongObjectPtr TextureOnlyOwner(TextureOnly);
-	Durin::FStrongObjectPtr FactorOnlyOwner(FactorOnly);
+	Durin::TStrongObjectPtr<Durin::DObject> TextureOnlyOwner(TextureOnly);
+	Durin::TStrongObjectPtr<Durin::DObject> FactorOnlyOwner(FactorOnly);
 	ASSERT_TRUE(TextureOnly->SetParentEditorOnly(ReloadedMaterial));
 	ASSERT_TRUE(TextureOnly->SetTextureParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), ReloadedTexture));

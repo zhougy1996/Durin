@@ -234,14 +234,14 @@ TEST(FMaterialGraphInteractionTests, RegeneratingPreviewParametersRetiresOnlyTha
 	TStrongObjectPtr<DMaterialEditorPreviewParameter> Retained;
 	{
 		FMaterialEditorPreviewParameters Second(Material.Get());
-		Retained = Second.Find(Id);
+		Retained.Reset(Second.Find(Id));
 		ASSERT_TRUE(Retained);
 		const auto Old = PropertyEditor::MakePropertyHandle(Retained->GetEditTarget());
 		ASSERT_EQ(Writer->SetValue(.5f, PropertyEditor::EPropertyValueSetFlags::NotTransactable), PropertyEditor::FPropertyAccess::Success);
 		Second.RegenerateArrays();
 		EXPECT_TRUE(Writer->IsEditable());
 		EXPECT_FALSE(Old->IsEditable());
-		Retained = Second.Find(Id);
+		Retained.Reset(Second.Find(Id));
 		ASSERT_TRUE(Retained);
 		EXPECT_FLOAT_EQ(Retained->GetValue().GetScalar(), .5f);
 	}

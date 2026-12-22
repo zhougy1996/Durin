@@ -46,7 +46,7 @@ namespace Durin
 			FFeedbackContext::Get().Error(Message);
 			return false;
 		}
-		auto KeepPackage(DPackage* Package, std::vector<FStrongObjectPtr>& Owners) -> void
+		auto KeepPackage(DPackage* Package, std::vector<TStrongObjectPtr<DObject>>& Owners) -> void
 		{
 			Owners.emplace_back(Package);
 			for (auto* Object : Package->GetTopLevelAssets()) Owners.emplace_back(Object);
@@ -193,7 +193,7 @@ namespace Durin
 	}
 
 	static auto LoadReferencingPackages(std::span<const FAssetRenameData> Mappings, const FAssetRegistrySnapshot& Snapshot,
-		std::vector<FStrongObjectPtr>& Owners) -> std::vector<std::vector<DPackage*>>
+		std::vector<TStrongObjectPtr<DObject>>& Owners) -> std::vector<std::vector<DPackage*>>
 	{
 		std::vector<std::vector<DPackage*>> Candidates(Mappings.size());
 		std::unordered_map<FPackagePath, std::vector<size_t>> Requests;
@@ -229,7 +229,7 @@ namespace Durin
 		return Candidates;
 	}
 
-	static auto CollectDirtyPackages(std::vector<FStrongObjectPtr>& Owners) -> std::vector<DPackage*>
+	static auto CollectDirtyPackages(std::vector<TStrongObjectPtr<DObject>>& Owners) -> std::vector<DPackage*>
 	{
 		auto Dirty = FEditorFileUtils::GetDirtyPackages(true, true);
 		std::erase_if(Dirty, [](auto* Package) { return Package->IsPlayInEditor() || !Package->IsFullyLoaded(); });
@@ -361,7 +361,7 @@ namespace Durin
 		// An old package may hold several aliases. Never publish it before all their targets exist.
 		if (!Assets.empty())
 		{
-			std::vector<FStrongObjectPtr> Owners;
+			std::vector<TStrongObjectPtr<DObject>> Owners;
 			std::vector<DPackage*> Aliases;
 			std::unordered_set<DObject*> Targets(Assets.begin(), Assets.end());
 			for (auto* Alias : GDObjectArray.GetObjectsOfClass<DAssetRedirector>(EObjectQueryScope::LiveOnly))
@@ -400,7 +400,7 @@ namespace Durin
 		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Reject(Guard.error().ToString());
 		TGuardValue Guard(bRenaming, true);
 		std::vector<FAssetRenameData> Items(Input.begin(), Input.end());
-		std::vector<FStrongObjectPtr> Owners;
+		std::vector<TStrongObjectPtr<DObject>> Owners;
 		for (auto& Data : Items)
 		{
 			auto* Object = Data.Asset.Get();
@@ -612,7 +612,7 @@ namespace Durin
 		if (!Completed.empty()) PostRename.Broadcast(Completed);
 		return Success;
 	}
-	using FRedirectorSelection = std::vector<FStrongObjectPtr>;
+	using FRedirectorSelection = std::vector<TStrongObjectPtr<DObject>>;
 
 	// Redirector chains and packages referring to multiple aliases share one publication.
 	static auto GroupRedirectors(const FRedirectorSelection& Selection, const FAssetReferenceIndex& References) -> std::vector<FRedirectorSelection>
@@ -660,7 +660,7 @@ namespace Durin
 
 	static auto FixupRedirectorGroup(FRedirectorSelection& Selection, ERedirectFixupMode Mode, FAssetRegistrySnapshot& Snapshot) -> void
 	{
-		std::vector<FStrongObjectPtr> SiblingOwners;
+		std::vector<TStrongObjectPtr<DObject>> SiblingOwners;
 		std::vector<FPackagePath> Paths;
 		std::vector<FAssetRenameData> Repairs;
 		for (const auto& Owner : Selection)
@@ -713,7 +713,7 @@ namespace Durin
 		}
 		FProjectReferences Settings;
 		{
-			std::vector<FStrongObjectPtr> Owners;
+			std::vector<TStrongObjectPtr<DObject>> Owners;
 			std::vector<DPackage*> ToSave;
 			const auto Candidates = LoadReferencingPackages(Repairs, Snapshot, Owners);
 			if (auto Read = Settings.Read(); !Read) { Reject(Read.error().ToString()); return; }
@@ -744,7 +744,7 @@ namespace Durin
 			if (PackageReference)
 			{ Reject("A project map setting cannot distinguish the selected redirector from its siblings; the alias is retained."); continue; }
 			FReferencerInformationList References;
-			const std::array<const FStrongObjectPtr*, 1> Retained{&Selection[Index]};
+			const std::array<const TStrongObjectPtr<DObject>*, 1> Retained{&Selection[Index]};
 			if (Alias->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
 				|| FindObjectReferencers(Alias, std::span{&Alias, 1}, References, Retained)
 				|| !References.ExternalReferences.empty())

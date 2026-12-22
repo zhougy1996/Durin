@@ -1,5 +1,6 @@
 #include "PythonReflectionInternal.h"
 #if DURIN_WITH_PYTHON
+#include "DObject/ObjectLifecycle.h"
 #include "Editor/EditorEngine.h"
 
 namespace Durin::PythonReflection::Private
@@ -23,8 +24,8 @@ namespace Durin::PythonReflection::Private
         if (!State.Data) return;
         struct FCollector : FReferenceCollector
         {
-            std::vector<FStrongObjectPtr>& Roots;
-            explicit FCollector(std::vector<FStrongObjectPtr>& In) : Roots(In) {}
+            std::vector<TStrongObjectPtr<DObject>>& Roots;
+            explicit FCollector(std::vector<TStrongObjectPtr<DObject>>& In) : Roots(In) {}
             auto AddReferencedObject(DObject*& Object) -> void override { if (Object) Roots.emplace_back(Object); }
         } Collector(State.Roots);
         // Walk owning containers so generated accessors and fixed-array indexes remain valid.
@@ -75,7 +76,7 @@ namespace Durin::PythonReflection::Private
         if (State.Type && !ModuleAvailable(State.Type)) { Error(Registry->AccessError, "Value type module is unavailable."); return false; }
         if (!State.Roots.empty() && (State.Host != FObjectKey(C.Host) || State.EndpointId != C.EndpointId))
         { Error(Registry->AccessError, "Value references belong to another editor Host."); return false; }
-        for (const auto& Root : State.Roots) if (!Root.IsValid() || !IsLiveService(Root.Get(), C))
+        for (const auto& Root : State.Roots) if (!IsValid(Root.Get()) || !IsLiveService(Root.Get(), C))
         { State.Purge(); Error(PyExc_ReferenceError, "Value contains a destroyed object or retired service."); return false; }
         return true;
     }

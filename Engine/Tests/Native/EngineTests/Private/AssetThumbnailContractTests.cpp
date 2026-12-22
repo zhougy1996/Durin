@@ -466,15 +466,15 @@ namespace Durin
 		ASSERT_FALSE(NullRegistration);
 
 		auto Invalid = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		const auto InvalidRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, Invalid, "");
+		const auto InvalidRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, Invalid.Get(), "");
 		ASSERT_FALSE(InvalidRegistration);
 
 		auto Material = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Material, "DMaterial"));
+		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Material.Get(), "DMaterial"));
 		EXPECT_EQ(Registry.Num(), 1u);
 
 		auto Duplicate = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		const auto DuplicateRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, Duplicate, "DMaterial");
+		const auto DuplicateRegistration = Durin::FThumbnailManagerTestAccess::Register(Registry, Duplicate.Get(), "DMaterial");
 		ASSERT_FALSE(DuplicateRegistration);
 		EXPECT_EQ(Registry.Num(), 1u);
 	}
@@ -485,8 +485,8 @@ namespace Durin
 
 		auto Material = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
 		auto MaterialInstance = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Material, "DMaterial"));
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, MaterialInstance, "DMaterialInstance"));
+		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Material.Get(), "DMaterial"));
+		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, MaterialInstance.Get(), "DMaterialInstance"));
 
 		const auto* MaterialHandle = Registry.Find("DMaterial");
 		const auto* InstanceHandle = Registry.Find("DMaterialInstance");
@@ -500,7 +500,7 @@ namespace Durin
 		EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Unregister(Registry, "DMaterial"));
 
 		auto Replacement = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Replacement, "DMaterial"));
+		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Replacement.Get(), "DMaterial"));
 		EXPECT_EQ(Registry.Find("DMaterial"), Replacement.Get());
 	}
 
@@ -509,13 +509,13 @@ namespace Durin
 		DThumbnailManager Registry;
 
 		auto Renderer = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Renderer, "DTextureCube"));
+		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Registry, Renderer.Get(), "DTextureCube"));
 
 		Registry.Shutdown();
 		EXPECT_TRUE(Registry.IsShuttingDown());
 		EXPECT_EQ(Registry.Num(), 0u);
 		EXPECT_FALSE(Registry.Find("DTextureCube"));
-		EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Register(Registry, Renderer, "DTextureCube"));
+		EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Register(Registry, Renderer.Get(), "DTextureCube"));
 	}
 
 	TEST(FAssetThumbnailContractTests, ScopedRendererRegistrationRejectsDuplicatesAndAllowsLaterReplacement)
@@ -524,13 +524,13 @@ namespace Durin
 
 		auto FirstState = std::make_shared<FFakeThumbnailRendererState>();
 		auto First = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(FirstState), "DFakeRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(FirstState).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(First);
 		const TWeakObjectPtr<DThumbnailRenderer> FirstRenderer(Registry.Find("DFakeRenderedAsset"));
 
 		auto DuplicateState = std::make_shared<FFakeThumbnailRendererState>();
 		auto Duplicate = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(DuplicateState), "DFakeRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(DuplicateState).Get(), "DFakeRenderedAsset");
 		ASSERT_FALSE(Duplicate);
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(DuplicateState->ExtensionDestructions, 1u);
@@ -542,7 +542,7 @@ namespace Durin
 		EXPECT_EQ(FirstState->ExtensionDestructions, 1u);
 		auto ReplacementState = std::make_shared<FFakeThumbnailRendererState>();
 		auto Replacement = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(ReplacementState), "DFakeRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(ReplacementState).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Replacement);
 		EXPECT_TRUE(Registry.Find("DFakeRenderedAsset"));
 		EXPECT_FALSE(FirstRenderer.IsValid());
@@ -553,11 +553,11 @@ namespace Durin
 		DThumbnailManager Manager;
 		const FThumbnailRenderingInfo Info{.AssetClassName = "DReplacedRenderer"};
 		auto FirstRenderer = MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		auto First = FThumbnailManagerTestAccess::RegisterScoped(Manager, FirstRenderer, "DReplacedRenderer");
+		auto First = FThumbnailManagerTestAccess::RegisterScoped(Manager, FirstRenderer.Get(), "DReplacedRenderer");
 		ASSERT_TRUE(First);
 		ASSERT_TRUE(FThumbnailManagerTestAccess::Unregister(Manager, Info.AssetClassName));
 		auto ReplacementRenderer = MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		auto Replacement = FThumbnailManagerTestAccess::RegisterScoped(Manager, ReplacementRenderer, "DReplacedRenderer");
+		auto Replacement = FThumbnailManagerTestAccess::RegisterScoped(Manager, ReplacementRenderer.Get(), "DReplacedRenderer");
 		ASSERT_TRUE(Replacement);
 		First.Reset();
 		EXPECT_EQ(Manager.Find(Info.AssetClassName), ReplacementRenderer.Get());
@@ -567,7 +567,7 @@ namespace Durin
 	{
 		DThumbnailManager Manager;
 		auto Renderer = MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Renderer, "DFakeRenderedAsset");
+		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Renderer.Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailBudgets Budgets;
 		Budgets.MaximumAdmissionsPerFrame = 1;
@@ -591,7 +591,7 @@ namespace Durin
 
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Manager,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailPool Pool(
 			Manager, {}, {.CacheRoot = MakeObjectStoreRoot("AssetThumbnailReferences")});
@@ -647,7 +647,7 @@ namespace Durin
 		DThumbnailManager Manager;
 
 		auto Renderer = Durin::MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Manager, Renderer, "DMaterial"));
+		ASSERT_TRUE(Durin::FThumbnailManagerTestAccess::Register(Manager, Renderer.Get(), "DMaterial"));
 		const FAssetThumbnailRequest Request = MakeThumbnailRequest(
 			"/ThumbnailTests/WrongSizedWarm/Material", "DMaterial");
 
@@ -688,7 +688,7 @@ namespace Durin
 
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailPool AfterRegistration(
 			ThumbnailManager,
@@ -729,10 +729,10 @@ namespace Durin
 		WaitingState->ResourcePollsBeforeReady = 100;
 		auto ReadyState = std::make_shared<FFakeThumbnailRendererState>();
 		auto WaitingRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(WaitingState), "DWaitingRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(WaitingState).Get(), "DWaitingRenderedAsset");
 		ASSERT_TRUE(WaitingRegistration);
 		auto ReadyRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(ReadyState), "DReadyRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(ReadyState).Get(), "DReadyRenderedAsset");
 		ASSERT_TRUE(ReadyRegistration);
 		FAssetThumbnailBudgets Budgets;
 		Budgets.ResourcePollIntervalFrames = 4;
@@ -776,8 +776,8 @@ namespace Durin
 		auto OtherState = std::make_shared<FFakeThumbnailRendererState>();
 		OwnerState->ResourcePollsBeforeReady = OtherState->ResourcePollsBeforeReady = 1000;
 		const auto Base = MakeAsset("/ThumbnailTests/Dependencies/Base", "DMaterial", 1, 100, 1);
-		auto OwnerRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(OwnerState), "DFakeRenderedAsset");
-		auto OtherRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(OtherState), "DOtherAsset");
+		auto OwnerRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(OwnerState).Get(), "DFakeRenderedAsset");
+		auto OtherRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Registry, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(OtherState).Get(), "DOtherAsset");
 		ASSERT_TRUE(OwnerRegistration);
 		ASSERT_TRUE(OtherRegistration);
 		FAssetThumbnailPool Pool(Registry, {.ResourcePollIntervalFrames = 1, .MaximumResourceWaitFrames = 0},
@@ -810,7 +810,7 @@ namespace Durin
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		State->ResourcePollsBeforeReady = 1000;
 		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Manager,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DNavigationAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DNavigationAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailPool Pool(Manager, {},
 			{.CacheRoot = MakeObjectStoreRoot("NavigationCancel"), .ObjectExtension = ".bin"});
@@ -841,7 +841,7 @@ namespace Durin
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		State->ResourcePollsBeforeReady = 100;
 		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
-			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DTimeoutRenderedAsset");
+			Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DTimeoutRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailBudgets Budgets;
 		Budgets.ResourcePollIntervalFrames = 1;
@@ -897,7 +897,7 @@ namespace Durin
 		EXPECT_EQ(Pool.AccessTexture(Missing.Asset).State, EAssetThumbnailState::None);
 		EXPECT_EQ(Pool.GetStats().QueuedJobs, 0u);
 		auto Renderer = MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		ASSERT_TRUE(FThumbnailManagerTestAccess::Register(Manager, Renderer, "DMaterial"));
+		ASSERT_TRUE(FThumbnailManagerTestAccess::Register(Manager, Renderer.Get(), "DMaterial"));
 		const FAssetData Invalid{.AssetPath = MakeAssetPath("/ThumbnailTests/Unregistered/Invalid"), .AssetClassName = "DMaterial"};
 		Pool.AccessTexture(Invalid);
 		Pool.Tick();
@@ -916,7 +916,7 @@ namespace Durin
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		State->ResourcePollsBeforeReady = 10000;
 		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager,
-			MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+			MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailBudgets Budgets;
 		Budgets.MaximumQueuedJobs = 1;
@@ -941,7 +941,7 @@ namespace Durin
 		DThumbnailManager Manager;
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		State->ResourcePollsBeforeReady = 10000;
-		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
 		FAssetThumbnailBudgets Budgets;
 		Budgets.MaximumAdmissionsPerFrame = 1;
 		Budgets.FrameTimeAllowanceSeconds = 1.0;
@@ -1053,7 +1053,7 @@ namespace Durin
 		DThumbnailManager Manager;
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		State->ResourcePollsBeforeReady = 10000;
-		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Manager, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Manager, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailBudgets Budgets;
 		Budgets.MaximumParkedRenderedJobs = 2;
@@ -1087,7 +1087,7 @@ namespace Durin
 		DThumbnailManager Manager;
 		auto State = std::make_shared<FFakeThumbnailRendererState>();
 		State->ResourcePollsBeforeReady = 10000;
-		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Manager, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+		auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Manager, Durin::MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
 		ASSERT_TRUE(Registration);
 		FAssetThumbnailPool Pool(Manager, {},
 			{.CacheRoot = MakeObjectStoreRoot("BackgroundInterest")});

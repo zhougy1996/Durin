@@ -4,6 +4,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
+#include "DObject/Function.h"
 #include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectDelegates.h"
@@ -11,6 +12,7 @@
 #include "DObject/StrongObjectPtr.h"
 #include "CoreGlobals.h"
 #include "Misc/Time.h"
+#include "Templates/GuardValue.h"
 #include "Threading/RunnableThread.h"
 #include "GCReferenceSchema.h"
 #include "ObjectDestruction.h"
@@ -82,6 +84,7 @@ namespace Durin
 		{
 			if (!Object || !GDObjectArray.Contains(Object) || IsPermanentObject(Object) || Object->IsGarbage()
 				|| (Object->IsTemplateObject() && !bAllowTemplate)) return;
+			requiref(!Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet), "RemoveFromRoot before marking garbage.");
 			Object->SetInternalFlags(EObjectInternalFlags::Garbage);
 			if (auto* Package = Cast<DPackage>(Object->GetOuter()); Package && std::ranges::contains(Package->GetTopLevelAssets(), Object))
 			{
@@ -152,6 +155,9 @@ namespace Durin
 			GDObjectArray.DeleteObject(Object);
 		}
 
+		class FMarkReferenceCollector;
+		FMarkReferenceCollector* ActiveMarker = nullptr;
+
 		class FMarkReferenceCollector : public FReferenceCollector
 		{
 		public:
@@ -164,33 +170,57 @@ namespace Durin
 					Object = nullptr;
 					bEliminated = true;
 				}
-				else Pending.push_back(Object);
+				else Enqueue(Object, true);
 			}
 
-			auto Enqueue(DObject* Object) -> void
+			auto Enqueue(DObject* Object, bool bIncludeGarbage = false) -> void
 			{
-				if (Object && !Object->IsGarbage()) Pending.push_back(Object);
+				if (!Object || !GDObjectArray.Contains(Object) || (!bIncludeGarbage && Object->IsGarbage())
+					|| Object->HasAnyInternalFlags(EObjectInternalFlags::Reachable)) return;
+				Object->SetInternalFlags(EObjectInternalFlags::Reachable);
+				Pending.push_back(Object);
+			}
+
+			auto SeedRoots(EObjectFlags KeepFlags) -> void
+			{
+				const auto Objects = GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished);
+				for (DObject* Object : Objects)
+				{
+					if (GDObjectArray.ClearReachableAndGetStrongReferenceCount(Object)) Enqueue(Object, true);
+				}
+
+				// Only native pins retain marked Outers. Expand after all old marks are clear
+				// and before ordinary roots enter the same deduplicated worklist.
+				for (size_t Index = 0; Index < Pending.size(); ++Index)
+					Enqueue(Pending[Index]->GetOuter(), true);
+
+				Private::AddFunctionParameterReferences(*this);
+				for (DObject* Object : Objects)
+				{
+					if (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
+						|| Object->HasAnyObjectFlags(KeepFlags) || IsPermanentObject(Object))
+						Enqueue(Object);
+				}
 			}
 
 			auto Drain() -> uint64
 			{
 				uint64 MarkedCount = 0;
 				std::vector<DObject*> ChangedOwners;
-				while (!Pending.empty())
 				{
-					DObject* Object = Pending.back();
-					Pending.pop_back();
-					if (!GDObjectArray.Contains(Object)
-						|| Object->HasAnyInternalFlags(EObjectInternalFlags::Reachable)) continue;
-
-					Object->SetInternalFlags(EObjectInternalFlags::Reachable);
-					++MarkedCount;
-					// Outer is a one-way lifetime reference: a reachable child keeps its
-					// hierarchy alive, but the hierarchy never owns or keeps children alive.
-					Enqueue(Object->GetOuter());
-					bEliminated = false;
-					Object->AddReferencedObjects(*this);
-					if (bEliminated) ChangedOwners.push_back(Object);
+					TGuardValue TraceScope(ActiveMarker, this);
+					while (!Pending.empty())
+					{
+						DObject* Object = Pending.back();
+						Pending.pop_back();
+						++MarkedCount;
+						// Outer is a one-way lifetime reference: a reachable child keeps its
+						// hierarchy alive, but the hierarchy never owns or keeps children alive.
+						Enqueue(Object->GetOuter());
+						bEliminated = false;
+						Object->AddReferencedObjects(*this);
+						if (bEliminated) ChangedOwners.push_back(Object);
+					}
 				}
 				if (!ChangedOwners.empty()) OnObjectReferencesEliminated().Broadcast(ChangedOwners);
 				return MarkedCount;
@@ -203,10 +233,32 @@ namespace Durin
 		};
 	}
 
+	auto Private::CanAcquireStrongReference(const DObject* Object) -> bool
+	{
+		// Raw pointers and object flags are game-thread only. Workers copy an
+		// existing owner, so their increments can never create a new root.
+		return (!GIsGameThreadIdInitialized || IsInGameThread()) && !FDObjectArray::IsExitPurge()
+			&& (!GIsGarbageCollecting || ActiveMarker) && IsValid(Object)
+			&& !GDObjectArray.IsReconstructingObject(Object);
+	}
+
+	auto DObject::AddRef() const -> void
+	{
+		require(!FDObjectArray::IsExitPurge());
+		if (GDObjectArray.GetSlotChecked(this).AddRef() != 1) return;
+
+		require(Private::CanAcquireStrongReference(this));
+		// The initial snapshot has already been seeded. Trace the new root and
+		// its full Outer chain before the worklist can close.
+		if (ActiveMarker)
+			for (auto* Current = const_cast<DObject*>(this); Current; Current = Current->GetOuter())
+				ActiveMarker->Enqueue(Current, true);
+	}
+
 	auto AddToRoot(DObject* Object) -> void
 	{
 		CheckObjectThread();
-		if (!GDObjectArray.Contains(Object) || Object->IsTemplateObject()) return;
+		if (!IsValid(Object) || Object->IsTemplateObject()) return;
 		Object->SetInternalFlags(EObjectInternalFlags::RootSet);
 	}
 
@@ -519,21 +571,8 @@ namespace Durin
 		const uint64 PendingKillCountBeforeCollection = GetGarbageObjectCount();
 		const double CollectionStartTime = FTime::Seconds();
 		const double MarkStartTime = FTime::Seconds();
-		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished)) Object->ClearInternalFlags(EObjectInternalFlags::Reachable);
-
 		FMarkReferenceCollector Marker;
-		Private::AddStrongObjectReferences(Marker);
-		Private::AddFunctionParameterReferences(Marker);
-		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
-		{
-			if (!Object->IsGarbage()
-				&& (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
-					|| Object->HasAnyObjectFlags(KeepFlags)
-					|| IsPermanentObject(Object)))
-			{
-				Marker.Enqueue(Object);
-			}
-		}
+		Marker.SeedRoots(KeepFlags);
 		GLastGarbageCollectionStats.MarkedObjectCount = Marker.Drain();
 		if (PostReachability) PostReachability();
 		GLastGarbageCollectionStats.MarkMilliseconds = (FTime::Seconds() - MarkStartTime) * 1000.0;

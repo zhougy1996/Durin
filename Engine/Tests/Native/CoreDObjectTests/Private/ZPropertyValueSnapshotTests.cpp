@@ -4,6 +4,7 @@
 #include "DObject/PackageSaveOverrides.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
+#include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
@@ -463,9 +464,12 @@ namespace
 		std::string Error;
 		ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValue(&ReferencesProperty, &Owner, 0, Snapshot))) << Durin::ToString(SnapshotResult.error());
 		ASSERT_EQ(Snapshot.GetReferencedObjects().size(), 2u);
+		EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(FirstKey), 1u);
 		Durin::FPropertyValueSnapshot Copy = Snapshot;
+		EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(FirstKey), 2u);
 		Snapshot = {};
 		Durin::FPropertyValueSnapshot SnapshotCopy = std::move(Copy);
+		EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(FirstKey), 1u);
 		EXPECT_FALSE(Copy.IsValid());
 		EXPECT_TRUE(Copy.GetReferencedObjects().empty());
 		ASSERT_EQ(SnapshotCopy.GetReferencedObjects().size(), 2u);

@@ -118,19 +118,19 @@ namespace Durin::MaterialEditor
 				auto* E = NewObject<DMaterialExpressionScalarParameter>();
 				E->DefaultValue = Definition.Value.GetScalar();
 				E->bHasRange = Definition.bHasRange; E->MinimumValue = Definition.MinimumValue; E->MaximumValue = Definition.MaximumValue;
-				Result = E; break;
+				Result.Reset(E); break;
 			}
 			case EMaterialParameterType::Vector4:
 			{
 				auto* E = NewObject<DMaterialExpressionVector4Parameter>();
-				E->DefaultValue = Definition.Value.GetVector4(); Result = E; break;
+				E->DefaultValue = Definition.Value.GetVector4(); Result.Reset(E); break;
 			}
 			case EMaterialParameterType::Texture:
 			{
 				auto* E = NewObject<DMaterialExpressionTextureParameter>();
 				const auto& Value = Definition.Value.GetTexture();
 				E->DefaultValue = Value;
-				E->TextureUsage = Definition.TextureUsage; Result = E; break;
+				E->TextureUsage = Definition.TextureUsage; Result.Reset(E); break;
 			}
 			default: return {.Message = "The parameter expression type is unsupported."};
 			}

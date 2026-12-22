@@ -22,7 +22,6 @@ namespace Durin
 		return Event;
 	}
 
-	class FStrongObjectPtr;
 	namespace
 	{
 		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> std::expected<void, UnifiedError::FError>
@@ -31,7 +30,7 @@ namespace Durin
 	}
 
 	auto ValidatePackageRemovalReferences(std::span<const FPackagePath> Paths,
-		FPackagePath* OutBlockedPackage, std::span<const FStrongObjectPtr* const> ExcludedOwners) -> std::expected<void, UnifiedError::FError>
+		FPackagePath* OutBlockedPackage, std::span<const TStrongObjectPtr<DObject>* const> ExcludedOwners) -> std::expected<void, UnifiedError::FError>
 	{
 		CheckGameThread();
 		if (OutBlockedPackage) *OutBlockedPackage = {};
@@ -95,7 +94,7 @@ namespace Durin
 
 	auto FAssetMutationCoordinator::ReleasePackagesForRemoval(
 		std::span<const FPackageData> Entries, uint64 ExpectedRevision,
-			std::span<const FStrongObjectPtr* const> ExcludedOwners, bool bAllowDirty) -> std::expected<void, UnifiedError::FError>
+			std::span<const TStrongObjectPtr<DObject>* const> ExcludedOwners, bool bAllowDirty) -> std::expected<void, UnifiedError::FError>
 	{
 		const auto Validated = ValidatePackageRemoval(Entries, ExpectedRevision);
 		if (!Validated) return Validated;

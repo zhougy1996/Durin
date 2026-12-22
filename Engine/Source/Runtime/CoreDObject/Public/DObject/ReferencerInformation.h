@@ -1,12 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/DObjectFwd.h"
 #include "DObject/WeakObjectPtr.h"
 
 namespace Durin
 {
 	class FProperty;
-	class FStrongObjectPtr;
 	struct FReferencerInformation
 	{
 		FWeakObjectPtr Referencer;
@@ -22,5 +22,5 @@ namespace Durin
 	// reflected module to remain loaded. Native owners have no synthetic properties.
 	COREDOBJECT_API auto FindObjectReferencers(DObject* Object,
 		std::span<DObject* const> DeletionRoots, FReferencerInformationList& Out,
-		std::span<const FStrongObjectPtr* const> RetainedByModel = {}) -> bool;
+		std::span<const TStrongObjectPtr<DObject>* const> RetainedByModel = {}) -> bool;
 }

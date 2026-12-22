@@ -40,7 +40,7 @@ namespace Durin
 		COREDOBJECT_API auto OnSubmitted(Tasks::FTask Disk, Tasks::FTask Completion) -> void;
 		auto NotifySaved() -> void;
 		auto Commit(FFilePublicationStamp* Stamp) -> FSavePackageResult;
-		std::vector<FStrongObjectPtr> Exports;
+		std::vector<TStrongObjectPtr<DObject>> Exports;
 		std::vector<FObjectKey> DiskExports;
 		FXxHash128 MainDigest{};
 		FPackagePath Identity;

@@ -65,7 +65,7 @@ namespace Durin
 	{
 		if (!CanCall() || Args.OpenArgs.AssetEditors != this) return nullptr;
 		const auto* EditorClass = Candidate.GetClass();
-		std::vector<FStrongObjectPtr> RequestedRoots;
+		std::vector<TStrongObjectPtr<DObject>> RequestedRoots;
 		for (auto* Asset : Args.Assets)
 		{
 			if (!IsValid(Asset)) return nullptr;

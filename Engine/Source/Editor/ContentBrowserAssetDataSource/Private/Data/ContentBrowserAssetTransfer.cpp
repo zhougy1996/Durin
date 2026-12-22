@@ -100,7 +100,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		bool Stopped = false;
 		FContentChangeBatch Changes;
 		std::vector<FAssetRenameData> Renames;
-		std::vector<FStrongObjectPtr> Owners;
+		std::vector<TStrongObjectPtr<DObject>> Owners;
 		for (const auto& Entry : Entries)
 		{
 			std::string Error;

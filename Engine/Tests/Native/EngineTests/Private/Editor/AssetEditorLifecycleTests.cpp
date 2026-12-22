@@ -151,13 +151,13 @@ namespace
 			Testing::InitializeDObjectSystemForTests();
 			Mounts = std::make_unique<Testing::FScopedMountRegistryFixture>();
 			Testing::RegisterMountPointForTests("/AssetEditorLifecycle/", Testing::GetTestWorkDirectory().generic_string() + "/");
-			Host = NewObject<DEditorEngine>();
+			Host.Reset(NewObject<DEditorEngine>());
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 			AssetEditorSubsystemLifetime = AssetEditorSubsystem;
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/AssetEditorLifecycle/Package", Path));
-			Package = CreatePackage(Path);
+			Package.Reset(CreatePackage(Path));
 		}
 		auto TearDown() -> void override
 		{
@@ -792,7 +792,7 @@ namespace
 		};
 		ASSERT_TRUE(AssetEditorSubsystem->RestoreEditorState(Captured));
 		EXPECT_EQ(ClassName, OpenedClass);
-		Package = FindPackage(PackagePath.ToString());
+		Package.Reset(FindPackage(PackagePath.ToString()));
 		ASSERT_TRUE(Package);
 		EXPECT_EQ(ClassName, AssetEditorSubsystem->GetActiveAssetToolkit()->GetEditingObjects().front()->GetClass()->GetQualifiedName().ToString());
 	}
@@ -832,7 +832,7 @@ namespace
 		Package.Reset();
 		ASSERT_TRUE(UnloadPackage(PackagePath));
 		ASSERT_TRUE(AssetEditorSubsystem->LoadEditorState(Path));
-		Package = FindPackage(PackagePath.ToString());
+		Package.Reset(FindPackage(PackagePath.ToString()));
 		ASSERT_TRUE(Package);
 		const auto Restored = AssetEditorSubsystem->CaptureEditorState();
 		ASSERT_EQ(2u, Restored.size());

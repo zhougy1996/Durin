@@ -12,7 +12,7 @@ namespace Durin::AssetDefinitionPrivate
 	struct FRegistryEntry
 	{
 		FObjectKey Definition;
-		FStrongObjectPtr OwnedDefinition;
+		TStrongObjectPtr<DObject> OwnedDefinition;
 		uint64 Id = 0;
 		FName Provider;
 	};
@@ -55,7 +55,7 @@ namespace Durin::AssetDefinitionPrivate
 		const auto* Package = Definition.GetClass()->GetPackage();
 		State.Entries.emplace(ClassPath, FRegistryEntry{
 			.Definition = FObjectKey(&Definition),
-			.OwnedDefinition = bOwn ? FStrongObjectPtr(&Definition) : FStrongObjectPtr{},
+			.OwnedDefinition = bOwn ? TStrongObjectPtr<DObject>(&Definition) : TStrongObjectPtr<DObject>{},
 			.Id = Id, .Provider = Package ? Package->GetCppModuleName() : FName{}});
 		++State.Revision;
 		return Id;

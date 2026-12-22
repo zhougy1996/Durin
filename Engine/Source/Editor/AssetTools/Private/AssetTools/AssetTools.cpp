@@ -150,7 +150,7 @@ namespace Durin
 				auto* Existing = Current->FindTopLevelAsset(FName(Path.GetAssetName()));
 				if (!Existing || Existing->GetClass() != Class) return Reject(Warn, "Replacement requires an existing asset of the same class.");
 			}
-			FStrongObjectPtr PreviousOwner(Current);
+			TStrongObjectPtr<DObject> PreviousOwner(Current);
 			const bool bWasDirty = Current && Current->IsDirty();
 			struct FImportConfiguration
 			{

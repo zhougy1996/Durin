@@ -32,7 +32,7 @@ namespace Durin
 		CheckGameThread();
 		if (bInitialized && !Registration.IsValid())
 		{
-			FStrongObjectPtr KeepAlive(this);
+			TStrongObjectPtr<DObject> KeepAlive(this);
 			Registration = RegisterModularFeature<DContentBrowserDataSource>(*this);
 			RegistrationRoot = std::move(KeepAlive);
 			ClearCachedFilterData();
@@ -43,7 +43,7 @@ namespace Durin
 	{
 		CheckGameThread();
 		requiref(!IsModularFeatureDispatching(), "Data source withdrawal requires a modular-feature safe point.");
-		FStrongObjectPtr KeepAlive(Registration.IsValid() ? this : nullptr);
+		TStrongObjectPtr<DObject> KeepAlive(Registration.IsValid() ? this : nullptr);
 		const bool Registered = Registration.IsValid();
 		SetDataSink(nullptr);
 		Registration.Reset();

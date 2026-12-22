@@ -298,10 +298,11 @@ namespace Durin
 		}
 	}
 
-	auto DObject::AddObject(std::optional<uint32> ReusedSlot) -> void
+	auto DObject::AddObject(std::optional<uint32> ReusedSlot, EObjectInternalFlags InitialFlags) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		GDObjectArray.Add(this, ReusedSlot);
+		if (InitialFlags != EObjectInternalFlags::None) SetInternalFlags(InitialFlags);
 		if (auto* Package = Cast<DPackage>(OuterPrivate); Package && Package->IsAssetPackage()
 			&& !IsTemplateObject()
 			&& !EnumHasAnyFlags(ObjectFlags, EObjectFlags::Transient))

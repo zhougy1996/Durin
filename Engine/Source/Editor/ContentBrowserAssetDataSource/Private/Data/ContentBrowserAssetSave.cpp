@@ -88,7 +88,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Feedback.Error(LoadError ? LoadError->ToString() : "Package unavailable: " + Item.PackagePath.ToString());
 				continue;
 			}
-			std::vector<FStrongObjectPtr> Owners;
+			std::vector<TStrongObjectPtr<DObject>> Owners;
 			Owners.emplace_back(Package);
 			for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
 			if (Host.CanMutateContent && !Host.CanMutateContent()) { Report(ELogLevel::Error, "Save admission was withdrawn during loading."); break; }

@@ -15,10 +15,10 @@ namespace Durin::Testing
 	public:
 		FScopedAssetEditorTestHost()
 		{
-			if (GEditor && GEditor->GetEditorSubsystem<DAssetEditorSubsystem>()) Editor = GEditor;
+			if (GEditor && GEditor->GetEditorSubsystem<DAssetEditorSubsystem>()) Editor.Reset(GEditor);
 			else
 			{
-				Editor = NewObject<DEditorEngine>();
+				Editor.Reset(NewObject<DEditorEngine>());
 				bOwnEditor = true;
 				FEditorEngineTestAccess::StartEditor(*Editor);
 			}

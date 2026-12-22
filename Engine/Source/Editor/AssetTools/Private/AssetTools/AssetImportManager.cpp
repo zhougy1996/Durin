@@ -31,17 +31,8 @@ namespace Durin::AssetToolsPrivate
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
 		{
-			if (Active.Adapter != Id) continue;
-			if (auto* Task = Active.Task.Get())
-			{
-				if (Task->GetImportResult() == Active.Run) FAssetImportTaskAccess::CancelAndDrain(*Task);
-			}
-			else
-			{
-				std::erase_if(ActiveImports, [&](const auto& Entry) {
-					return Entry.Adapter == Id && Entry.Task.GetKey() == Active.Task.GetKey();
-				});
-			}
+			if (Active.Adapter == Id && Active.Task->GetImportResult() == Active.Run)
+				FAssetImportTaskAccess::CancelAndDrain(*Active.Task);
 		}
 	}
 
@@ -55,15 +46,14 @@ namespace Durin::AssetToolsPrivate
 	{
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
-			if (auto* Task = Active.Task.Get(); Task && Task->GetImportResult() == Active.Run)
-				FAssetImportTaskAccess::CancelAndDrain(*Task);
+			if (Active.Task->GetImportResult() == Active.Run)
+				FAssetImportTaskAccess::CancelAndDrain(*Active.Task);
 
 		// Standalone module shutdown can still accept follow-up work from a completion callback.
 		while (!ActiveImports.empty())
 		{
 			const auto Active = ActiveImports.back();
-			if (Active.Task.IsValid()) Active.Run->WaitUntilDone();
-			else ActiveImports.pop_back();
+			Active.Run->WaitUntilDone();
 		}
 		BrowserSync = {};
 	}
@@ -71,7 +61,6 @@ namespace Durin::AssetToolsPrivate
 	auto FAssetImportManager::WaitForCompletion(DAssetImportTask& Task, const FImportResult& Run) -> void
 	{
 		check(IsInGameThread());
-		const TStrongObjectPtr<DAssetImportTask> Owner(&Task);
 		while (!Run.IsDone())
 		{
 			FAssetImportTaskAccess::Tick(Task, true);
@@ -84,15 +73,7 @@ namespace Durin::AssetToolsPrivate
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
 		{
-			if (auto* Task = Active.Task.Get())
-			{
-				if (Task->GetImportResult() == Active.Run) FAssetImportTaskAccess::Tick(*Task);
-			}
-			else
-			{
-				// A task marked as garbage cannot advance to its retirement callback.
-				std::erase_if(ActiveImports, [&](const auto& Entry) { return Entry.Task.GetKey() == Active.Task.GetKey(); });
-			}
+			if (Active.Task->GetImportResult() == Active.Run) FAssetImportTaskAccess::Tick(*Active.Task);
 		}
 	}
 	auto FAssetImportManager::ImportAssets(std::span<const std::string> Files, std::string_view Destination, DFactory* Factory,
@@ -117,7 +98,7 @@ namespace Durin::AssetToolsPrivate
 		// This API returns concrete successful outputs, so even async-capable adapters
 		// must finish before the borrowed result list is returned. Tasks expose polling.
 		std::vector<DObject*> Objects;
-		std::vector<FStrongObjectPtr> OutputOwners;
+		std::vector<TStrongObjectPtr<DObject>> OutputOwners;
 		for (auto& Task : Tasks)
 		{
 			for (auto* Object : Task->GetObjects()) { Objects.push_back(Object); OutputOwners.emplace_back(Object); }
@@ -153,6 +134,7 @@ namespace Durin::AssetToolsPrivate
 	{
 		if (IsEngineExitRequested()) return std::unexpected("Asset import admission closed for engine shutdown.");
 		auto* Task = Owner.Get();
+		if (!IsValid(Task)) return std::unexpected("The import task is no longer live.");
 		if (!FAssetImportTaskAccess::Begin(*Task)) return std::unexpected("The import task is already running.");
 		struct FCompletion
 		{
@@ -194,9 +176,9 @@ namespace Durin::AssetToolsPrivate
 			if (!AsyncResult) return std::unexpected(std::move(AsyncResult.error()));
 			if (!*AsyncResult) return std::unexpected("The import adapter returned no operation.");
 			FAssetImportTaskAccess::Attach(*Task, std::move(*AsyncResult),
-				[Task](const FImportResult& Run) { WaitForCompletion(*Task, Run); },
-				[this, TaskKey = Owner.GetKey()] {
-					std::erase_if(ActiveImports, [TaskKey](const auto& Active) { return Active.Task.GetKey() == TaskKey; });
+				[Owner](const FImportResult& Run) { WaitForCompletion(*Owner, Run); },
+				[this, TaskKey = FObjectKey(Owner.Get())] {
+					std::erase_if(ActiveImports, [TaskKey](const auto& Active) { return FObjectKey(Active.Task.Get()) == TaskKey; });
 				});
 			const auto Run = Task->GetImportResult();
 			ActiveImports.push_back({Candidates.front()->Id, Owner, Inputs, Run});
@@ -210,10 +192,10 @@ namespace Durin::AssetToolsPrivate
 		{
 			const auto Candidates = DFactory::FindFactoriesByExtension(std::filesystem::path(Filename).extension().generic_string());
 			if (Candidates.size() != 1) return std::unexpected("Import requires one unambiguous factory for this source extension.");
-			Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+			Factory.Reset(Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient)));
 		}
 		if (Factory && Factory->IsClassDefaultObject())
-			Factory = Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+			Factory.Reset(Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient)));
 		if (!Factory) return std::unexpected("The import factory could not be created.");
 		FPackagePath PackagePath;
 		FTopLevelAssetPath Path;
@@ -223,7 +205,7 @@ namespace Durin::AssetToolsPrivate
 			return std::unexpected("The destination identity is invalid.");
 		auto* Object = (*FactoryFallback)(Path, *Factory.Get(), *Inputs.Get());
 		if (!Object) return nullptr;
-		Completion.Result = Object;
+		Completion.Result.Reset(Object);
 		if (Inputs->bSave)
 		{
 			auto* Package = Object->GetPackage();

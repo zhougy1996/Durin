@@ -82,7 +82,7 @@ namespace
 			TextureHarness = std::make_unique<FModuleTestHarness>("TextureEditor"); TextureHarness->Start(TextureModule);
 			MaterialHarness = std::make_unique<FModuleTestHarness>("MaterialEditor"); MaterialHarness->Start(MaterialModule);
 			MeshHarness = std::make_unique<FModuleTestHarness>("StaticMeshEditor"); MeshHarness->Start(MeshModule);
-			Host = NewObject<DEditorEngine>();
+			Host.Reset(NewObject<DEditorEngine>());
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host));
 			AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 		}
@@ -453,7 +453,7 @@ namespace
 		ASSERT_TRUE(Collection->SetDeclarations(std::span{&Declaration, 1}));
 		ASSERT_TRUE(SavePackage(Collection->GetPackage()));
 		CollectionSubsystemRegistration = std::make_unique<FWorldSubsystemRegistration>(FSubsystemDescriptor{.Type = DMaterialParameterCollectionSubsystem::StaticClass()});
-		CollectionWorld = NewObject<DWorld>();
+		CollectionWorld.Reset(NewObject<DWorld>());
 		ASSERT_TRUE(CollectionWorld->InitWorld());
 		auto* WorldState = CollectionWorld->GetSubsystem<DMaterialParameterCollectionSubsystem>();
 		ASSERT_NE(nullptr, WorldState);

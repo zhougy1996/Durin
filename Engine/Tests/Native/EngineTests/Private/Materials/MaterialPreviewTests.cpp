@@ -155,7 +155,7 @@ TEST_F(FMaterialSceneVulkanTests, DomainAndShadingChangesUpdatePreviewMeshMateri
 
 	const auto ExpectBindings = [&](DMaterialInterface* Surface, DMaterialInterface* Bed = nullptr) {
 		ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
-		Preview.SetMaterial(Material);
+		Preview.SetMaterial(Material.Get());
 		FlushRenderingCommands();
 		const auto Worlds = Harness.GetPreviewWorlds();
 		ASSERT_EQ(Worlds.size(), 1u);

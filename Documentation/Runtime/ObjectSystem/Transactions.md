@@ -4,7 +4,7 @@ Summary: Define runtime-neutral transaction capture, custom changes, exact objec
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-22
 
 ## Core Boundary
 
@@ -84,8 +84,15 @@ default-subobject ancestor instead selects a stable root and an Outer/name chain
 Each step checks exact Class and CDO/default-subobject category; CDOs must be the
 class's current published default. Ordinary same-name objects and slot reuse
 cannot substitute for those categories. Stored references retain nothing by
-themselves; a managed owner must enumerate their live hard edges. Collector
-traversal visits the root, recorded step classes and cached leaf without doing name lookup.
+themselves. A managed owner must enumerate their hard edges. Protected
+undo references can retain marked allocations without incrementing the
+[native strong count](GarbageCollection.md#object-registry-and-outer-index).
+Each independent `FPropertyValueSnapshot` owns one pin per distinct hard
+reference. Replacement participants account for those owners separately
+from transaction traversal.
+
+Collector traversal visits the root, recorded step classes and cached leaf
+without doing name lookup.
 A replacement root invalidates the leaf cache. The next lookup walks the recorded
 steps under the new root, even when the replacement map contained no child entries.
 A missing step returns null and subsequent lookups can retry.

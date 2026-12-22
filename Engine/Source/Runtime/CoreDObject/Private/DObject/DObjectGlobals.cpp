@@ -795,6 +795,7 @@ namespace Durin
 			ReleaseClassDefaultObjects();
 			ReleaseDStructDefaults();
 		}
+		GDObjectArray.BeginExitPurge();
 		CollectGarbage(EObjectFlags::NoFlags);
 		// Collect objects that lost their last reference during the first purge.
 		CollectGarbage(EObjectFlags::NoFlags);
@@ -849,6 +850,7 @@ namespace Durin
 
 	static auto MarkFailedConstructionHierarchy(DObject* Root) -> void
 	{
+		RemoveFromRoot(Root);
 		if (Root->IsTemplateObject()) Private::MarkTemplateObjectHierarchyAsGarbage(Root);
 		else MarkObjectHierarchyAsGarbage(Root);
 	}
@@ -892,6 +894,8 @@ namespace Durin
 			requiref(Obj->IsA(Params.Class), "Cannot replace an object of a different class at '{}'.", Obj->GetObjectPath());
 			requiref(!Obj->IsTemplateObject() && !IsGarbageCollecting() && !Obj->HasAnyInternalFlags(
 				EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed), "Cannot reconstruct '{}' during destruction.", Obj->GetObjectPath());
+			requiref(GDObjectArray.GetStrongReferenceCount(Obj) == 0,
+				"Cannot reconstruct strongly referenced object '{}'.", Obj->GetObjectPath());
 			Overwrite.Active.push_back({Params.Outer, Params.Name, Obj});
 			Overwrite.bEntered = true;
 			PreservedFlags = Obj->GetInternalFlags() & EObjectInternalFlags::RootSet;
@@ -932,8 +936,7 @@ namespace Durin
 			throw;
 		}
 
-		if (ReusedSlot) Obj->SetInternalFlags(PreservedFlags);
-		Obj->AddObject(ReusedSlot);
+		Obj->AddObject(ReusedSlot, PreservedFlags);
 		try
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();

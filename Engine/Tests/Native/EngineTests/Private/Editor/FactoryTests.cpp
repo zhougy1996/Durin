@@ -30,6 +30,7 @@
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "HAL/PlatformLTS.h"
@@ -1719,7 +1720,7 @@ TEST(DAssetRenameTests, MixedPackageFixupKeepsThenDeletesOnlyTheSelectedRedirect
 	IAssetTools::Get().FixupReferencers(Aliases, false, ERedirectFixupMode::LeaveFixedUpRedirectors);
 	EXPECT_EQ(OldPackage->FindTopLevelAsset(FName("RenameFixup")), Alias);
 	{
-		FStrongObjectPtr ExternalOwner(Alias);
+		TStrongObjectPtr<DObject> ExternalOwner(Alias);
 		IAssetTools::Get().FixupReferencers(Aliases);
 		EXPECT_EQ(OldPackage->FindTopLevelAsset(FName("RenameFixup")), Alias);
 	}
@@ -2235,7 +2236,7 @@ TEST(DAssetRenameTests, FixupRetainsPinnedRedirectorAndDeletesIndependentSelecti
 	First->Soft = FirstPath;
 	Second->Soft = SecondPath;
 	ASSERT_TRUE(SavePackage(First->GetPackage()));
-	FStrongObjectPtr Pin(Selection.front());
+	TStrongObjectPtr<DObject> Pin(Selection.front());
 	std::string Report;
 	FFeedbackContext Feedback({}, [&](ELogLevel, std::string_view Message) { Report.append(Message); });
 	{ FScopedFeedbackContext Scope(Feedback); IAssetTools::Get().FixupReferencers(Selection); }
@@ -2264,7 +2265,7 @@ TEST(DAssetRenameTests, FixupAttributesFailedReferencerSaveAndContinuesIndepende
 	auto* Ref = Cast<DAssetRenameReferencesForTest>(IAssetTools::Get().CreateAsset(
 		"FailingFixupReferencer", "/AssetToolsTests", DAssetRenameReferencesForTest::StaticClass(), nullptr));
 	ASSERT_NE(Ref, nullptr);
-	FStrongObjectPtr RefOwner(Ref);
+	TStrongObjectPtr<DObject> RefOwner(Ref);
 	FSoftObjectPath Old, New;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate(Aliases[0]->GetObjectPath(), Old));
 	ASSERT_TRUE(FSoftObjectPath::TryCreate(Aliases[0]->GetDestinationObject()->GetObjectPath(), New));
@@ -2400,7 +2401,7 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 	TStrongObjectPtr<DEditorEngine> Host;
 	if (!GEditor)
 	{
-		Host = NewObject<DEditorEngine>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
+		Host.Reset(NewObject<DEditorEngine>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 		ASSERT_TRUE(Host->ActivateEditor());
 	}
 	struct FRelease { TStrongObjectPtr<DEditorEngine>& Host; ~FRelease() { if (Host) Host->PreExit(); } } Release{Host};
@@ -2462,6 +2463,26 @@ namespace
 				OnComplete(FAssetImportReport{.bSucceeded = !Status->IsCanceled()}, {});
 		}
 	};
+	TEST(DAssetImportTaskTests, RetiredSubmissionCancelsAndReleasesItsPin)
+	{
+		InitializeFactoryTestGameThread();
+		FAssetImportAdapterRegistration Adapter(
+			[](const DAssetImportTask& Task, bool) { return Task.Filename.ends_with(".retiredimport"); },
+			[](const DAssetImportTask&) { return std::make_shared<FTwoTickImportOperation>(); });
+		auto* Task = NewObject<DAssetImportTask>();
+		Task->Filename = "task.retiredimport";
+		const FObjectKey Key(Task);
+		const auto Run = IAssetTools::Get().ImportAssetAsync(*Task);
+		ASSERT_TRUE(Run);
+		MarkAsGarbage(Task);
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_EQ(GDObjectArray.Resolve(Key), Task);
+		(*Run)->WaitUntilDone();
+		EXPECT_TRUE((*Run)->IsCanceled());
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+	}
+
 	void CheckImportSubmissionDuringShutdown(bool bProcessExit)
 	{
 		using namespace Durin;
@@ -2540,7 +2561,7 @@ TEST(DAssetImportTaskTests, EditorTickSkipsPeerResubmittedToAnotherAdapter)
 	TStrongObjectPtr<DEditorEngine> Host;
 	if (!GEditor)
 	{
-		Host = NewObject<DEditorEngine>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+		Host.Reset(NewObject<DEditorEngine>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		ASSERT_TRUE(Host->ActivateEditor());
 	}
 	struct FRelease { TStrongObjectPtr<DEditorEngine>& Host; ~FRelease() { if (Host) Host->PreExit(); } } Release{Host};

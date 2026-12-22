@@ -22,7 +22,7 @@ namespace Durin::Testing
 		{
 			if (!GEditor)
 			{
-				Editor = NewObject<DEditorEngine>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
+				Editor.Reset(NewObject<DEditorEngine>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 				require(Editor->ActivateEditor());
 			}
 		}
@@ -53,7 +53,7 @@ namespace Durin::Testing
 			std::optional<FAssetPackageSaveArgs> Save = std::nullopt, bool ValidatePreview = true) -> bool
 		{
 			if (ValidatePreview && !bLastPreviewValid && !PreviewOutputs(Path, Options).bSucceeded) return false;
-			Task = NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
+			Task.Reset(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 			if (!Preview->ConfigureTask(*Task, Path, std::move(Options))) return false;
 			Task->bAsync = true; Task->bSave = Save.has_value(); Task->bAutomated = true;
 			IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});

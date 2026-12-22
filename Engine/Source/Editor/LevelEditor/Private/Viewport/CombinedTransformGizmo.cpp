@@ -65,7 +65,7 @@ namespace Durin
 		std::shared_ptr<const IComponentVisualizerInteraction> Interaction, ILevelEditor* Editor, const FViewportClient* Viewport) -> bool
 	{
 		if (!HoveredHandle || !HoveredHandle->BeginDrag(View, Input.MousePosition)) return false;
-		StateTarget = NewObject<DTransformGizmoStateTarget>();
+		StateTarget.Reset(NewObject<DTransformGizmoStateTarget>());
 		ActiveHandle = HoveredHandle;
 		TStrongObjectPtr<DTransformProxy> Replacement;
 		if (!InvokeTransformGizmoCallback("binding capture", [&] {
@@ -73,7 +73,7 @@ namespace Durin
 			PreviousHandleFrame = DragStartFrame = Proxy->GetTransform();
 			if (Proxy->MatchesTargetTransforms() || StateTarget->IsCancelPending()) return;
 			const auto Frame = Proxy->GetTransform();
-			Replacement = NewObject<DTransformProxy>();
+			Replacement.Reset(NewObject<DTransformProxy>());
 			Replacement->Initialize(Targets, Frame.Translation, Frame.Rotation, Frame.Scale3D);
 		}) || StateTarget->IsCancelPending()) return false;
 		if (Replacement) Replacement->Activate(ActiveTarget);

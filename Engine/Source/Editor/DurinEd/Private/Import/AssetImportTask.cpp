@@ -123,7 +123,8 @@ namespace Durin
 		TGuardValue Notifying(Task.bAdvancing, true);
 		if (const auto Results = Task.ImportResult)
 		{
-			if (!Results->ImportedObjects.empty()) Task.TrackResultOwnership();
+			if (!IsValid(&Task)) Task.ImportResult.reset();
+			else if (!Results->ImportedObjects.empty()) Task.TrackResultOwnership();
 			Results->Finish();
 		}
 	}
@@ -136,6 +137,8 @@ namespace Durin
 		TGuardValue BlockingWait(GBlockingImportWait, bBlockingWait);
 		const auto AsyncResult = Task.AsyncResult;
 		const auto Run = Task.ImportResult;
+		// The submission pins the task through completion, including cancellation after retirement.
+		if (!IsValid(&Task)) Run->Cancel();
 		bool bDelivered = false;
 		AsyncResult->Advance([&](FAssetImportReport Report, std::vector<TStrongObjectPtr<DObject>> Objects) {
 			checkf(!bDelivered, "An adapter can complete an import only once.");

@@ -172,7 +172,7 @@ TEST(FMaterialGraphOperationsTests, TexturePropertyHistoryRetainsOriginalAcrossC
 		.Name = FName("Texture"), .Type = EMaterialParameterType::Texture,
 		.Value = FMaterialParameterValue::MakeTexture(Original)}, false));
 	Tests::FTestEditorTransactorOwner History;
-	FMaterialEditorPreviewParameters Parameters(Material);
+	FMaterialEditorPreviewParameters Parameters(Material.Get());
 	auto Preview = Parameters.Find(Id);
 	ASSERT_TRUE(Preview);
 	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
@@ -791,7 +791,7 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	ASSERT_NE(CreatedParameter, nullptr);
 	const auto ParameterId = CreatedParameter->Metadata.Id;
 	Tests::FTestEditorTransactorOwner Transactions;
-	FMaterialEditorPreviewParameters Parameters(Material);
+	FMaterialEditorPreviewParameters Parameters(Material.Get());
 	auto Preview = Parameters.Find(ParameterId);
 	ASSERT_TRUE(Preview);
 	PropertyEditor::FPropertyEditSession Edit;

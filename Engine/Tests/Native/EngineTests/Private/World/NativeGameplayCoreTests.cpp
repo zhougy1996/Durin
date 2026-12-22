@@ -98,7 +98,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			ASSERT_FALSE(Durin::HasCurrentProject());
-			Engine = Durin::NewObject<Durin::DGameEngine>();
+			Engine.Reset(Durin::NewObject<Durin::DGameEngine>());
 			Window = std::make_shared<FFocusedTestWindow>();
 			Engine->SetGameInputWindow(Window);
 		}

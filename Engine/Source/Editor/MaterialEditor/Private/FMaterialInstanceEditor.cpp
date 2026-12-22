@@ -178,7 +178,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialInstanceEditor::OnOpenAsset(DObject& Object) -> bool
 	{
 		if (Source) return false;
-		Source = Cast<DMaterialInstance>(&Object);
+		Source.Reset(Cast<DMaterialInstance>(&Object));
 		return IsValid(Source.Get());
 	}
 
@@ -240,7 +240,7 @@ namespace Durin::MaterialEditor
 			if (!Owner->RequestDeactivate() || !Owner->IsEditorOpen()
 				|| Owner->Source.Get() != Entry->Previous)
 				return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Busy});
-			Replacement = Cast<DMaterialInstance>(Entry->Replacement);
+			Replacement.Reset(Cast<DMaterialInstance>(Entry->Replacement));
 			if (!Replacement)
 				return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::UnmappedReference});
 			Previous = FObjectKey(Entry->Previous);
@@ -248,7 +248,7 @@ namespace Durin::MaterialEditor
 		}
 		auto Validate() const -> bool override
 		{
-			return Owner->IsEditorOpen() && (!Replacement || Owner->Source.GetKey() == Previous);
+			return Owner->IsEditorOpen() && (!Replacement || FObjectKey(Owner->Source.Get()) == Previous);
 		}
 		auto CoversNativeReferences(const DObject&) const -> bool override { return false; }
 		auto GetStrongReferenceCount(const DObject& Object) const -> uint32 override

@@ -1397,7 +1397,7 @@ TEST(FTransBufferTests, OversizedRecordingSurvivesBudgetAndHistoryRetainsTheTarg
 	(void)Target->Modify();
 	++Target->Value;
 	ASSERT_TRUE(Valid.End());
-	TargetRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
+	TargetRoot.Reset();
 	Durin::MarkAsGarbage(Target);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Buffer->Undo());
@@ -1436,12 +1436,12 @@ TEST(FTransBufferTests, CancellationEvictionAndDestructionReleaseCollectorEdges)
 	Commit(Evicted, "Evicted");
 	auto* Retained = MakeTarget("RetainedTarget");
 	Durin::TStrongObjectPtr<Durin::DObject> RetainedRoot(Retained);
-	const auto RetainedHandle = RetainedRoot.GetKey();
+	const auto RetainedHandle = Durin::FObjectKey(RetainedRoot.Get());
 	Commit(Retained, "Retained");
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(EvictedHandle.ResolveObjectPtr(), nullptr);
 
-	RetainedRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
+	RetainedRoot.Reset();
 	Buffer->BeginDestroy();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(RetainedHandle.ResolveObjectPtr(), nullptr);
@@ -1476,7 +1476,7 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 
 	auto* Second = Durin::NewObject<DTransactionRecordParticipant>();
 	Durin::TStrongObjectPtr<Durin::DObject> SecondRoot(Second);
-	const auto SecondHandle = SecondRoot.GetKey();
+	const auto SecondHandle = Durin::FObjectKey(SecondRoot.Get());
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer, {"test", "Branch GC"});
 		(void)Second->Modify();
@@ -1487,7 +1487,7 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 	EXPECT_EQ(HardHandle.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(WeakHandle.ResolveObjectPtr(), nullptr);
 	Buffer->Reset();
-	SecondRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
+	SecondRoot.Reset();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(SecondHandle.ResolveObjectPtr(), nullptr);
 }

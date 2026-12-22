@@ -329,7 +329,7 @@ TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 		FindPackageExact(AssetPath);
 	ASSERT_NE(AssetData, nullptr);
 	auto ThumbnailRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-			Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>(), AssetData->TopLevelAssets.front().AssetClassName);
+			Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), AssetData->TopLevelAssets.front().AssetClassName);
 	ASSERT_TRUE(ThumbnailRegistration);
 
 	FProviderQueryFixture ModelSource;
@@ -1429,7 +1429,7 @@ TEST_F(FContentBrowserModelTests, ModifiedItemsRetainThumbnailDemandUntilReplace
 	ASSERT_TRUE(SavePackage(First->GetPackage()));
 	ASSERT_TRUE(SavePackage(Second->GetPackage()));
 	auto Renderer = FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-		MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>(), "Durin::DMaterial");
+		MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), "Durin::DMaterial");
 	ASSERT_TRUE(Renderer);
 	const auto File = Root / "Content/marker.txt";
 	std::ofstream(File) << "before";
@@ -1659,9 +1659,9 @@ TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentF
 	const auto OwnerData = FindPackageExact(OwnerPath);
 	const auto OtherData = FindPackageExact(OtherPath);
 	auto OwnerRenderer = Durin::FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-		Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>(), OwnerData->TopLevelAssets.front().AssetClassName);
+		Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), OwnerData->TopLevelAssets.front().AssetClassName);
 	auto OtherRenderer = Durin::FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-		Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>(), OtherData->TopLevelAssets.front().AssetClassName);
+		Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), OtherData->TopLevelAssets.front().AssetClassName);
 	ASSERT_TRUE(OwnerRenderer);
 	ASSERT_TRUE(OtherRenderer);
 	FProviderQueryFixture Query;

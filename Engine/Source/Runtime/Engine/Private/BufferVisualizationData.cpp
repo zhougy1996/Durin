@@ -1,6 +1,7 @@
 #include "BufferVisualizationData.h"
 #include "BufferVisualizationCapture.h"
 #include "Asset/Load.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Plugins/PluginResources.h"
 #include "Project/Project.h"
 #include "Materials/Material.h"
@@ -107,7 +108,7 @@ namespace Durin
 				DURIN_WARN("Final image material '{}' must run after tonemapping", Key.ToString());
 				continue;
 			}
-			Records.push_back({Key, Material, Item.GetView("Name").GetString(Key.ToString()),
+			Records.push_back({Key, TStrongObjectPtr<DMaterialInterface>(Material), Item.GetView("Name").GetString(Key.ToString()),
 				!bFinal && Item.GetView("ApplyAutoExposure").GetBool(), Item.GetView("EnableOnMobile").GetBool(true),
 				FName(Item.GetView("InspectionTarget").GetString(Key.ToString())),
 				Item.GetView("Units").GetString(), Item.GetView("DecodeNormal").GetBool(), bFinal});
@@ -131,14 +132,15 @@ namespace Durin
 		for (const auto& Entry : Records)
 			if (Entry.Name == Name) return &Entry;
 		for (const auto& Entry : Records)
-			if (Entry.Material && Entry.Material->GetFName() == Name) return &Entry;
+			if (IsValid(Entry.Material.Get()) && Entry.Material->GetFName() == Name) return &Entry;
 		return nullptr;
 	}
 
 	DMaterialInterface* FBufferVisualizationData::GetMaterial(FName Name) const
 	{
 		const auto* Entry = GetRecord(Name);
-		return Entry ? Entry->Material.Get() : nullptr;
+		auto* Material = Entry ? Entry->Material.Get() : nullptr;
+		return IsValid(Material) ? Material : nullptr;
 	}
 
 	std::string_view FBufferVisualizationData::GetMaterialDisplayName(FName Name) const
@@ -222,7 +224,7 @@ namespace Durin
 			Target.Name = Record.Name;
 			Target.bApplyAutoExposure = Record.bApplyAutoExposure;
 			auto* Material = Record.Material.Get();
-			if (!Material) return Target;
+			if (!IsValid(Material)) return Target;
 			if (Record.bUseFinalImage)
 				Target.Stage = EBufferVisualizationStage::FinalImage;
 			else if (Material->GetStaticProperties().BlendableLocation == EBlendableLocation::BL_SceneColorAfterTonemapping)

@@ -6,7 +6,7 @@ namespace Durin
 {
 	void DTransformGizmoStateTarget::Initialize(DTransformProxy* InProxy, FTransformGizmoTransactionProvider InTransactionProvider, std::string_view InAction)
 	{
-		Proxy = InProxy;
+		Proxy.Reset(InProxy);
 		TransactionProvider = std::move(InTransactionProvider);
 		Action = InAction;
 	}
@@ -105,7 +105,7 @@ namespace Durin
 			ChangeSource.reset();
 			PreviousProxyEdits.push_back(Proxy);
 		}
-		Proxy = Replacement;
+		Proxy.Reset(Replacement);
 		return true;
 	}
 

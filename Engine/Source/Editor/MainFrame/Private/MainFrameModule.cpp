@@ -663,7 +663,7 @@ namespace Durin::MainFrame
 						{
 							const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(Target.AssetClassName);
 							if (!Definition) continue;
-							FStrongObjectPtr DefinitionLifetime(const_cast<DAssetDefinition*>(Definition));
+							TStrongObjectPtr<const DAssetDefinition> DefinitionLifetime(Definition);
 							FAssetActivateArgs Args{.AssetEditors = &AssetEditors, .Assets = {Target}};
 							Args.Assets = Definition->PrepareToActivateAssets(Args);
 							if (Args.Assets.empty()) continue;

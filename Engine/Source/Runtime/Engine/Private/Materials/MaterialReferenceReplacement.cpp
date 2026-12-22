@@ -55,7 +55,7 @@ namespace Durin
 					auto* After = Cast<DMaterialInterface>(Entry->Replacement);
 					if (!FBufferVisualizationData::IsSupported(After))
 						return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-					VisualizationWrites.push_back({I, Before, After});
+					VisualizationWrites.push_back({I, Before, TStrongObjectPtr<DMaterialInterface>(After)});
 				}
 			}
 			for (const auto& Entry : Map.GetEntries())
@@ -76,7 +76,7 @@ namespace Durin
 							return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 						auto Layout = Replacement->BuildLayout();
 						if (!Layout) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-						CollectionWrites.push_back({Subsystem, Id, State.Collection.Get(),
+						CollectionWrites.push_back({TStrongObjectPtr<DMaterialParameterCollectionSubsystem>(Subsystem), Id, State.Collection.Get(),
 							{.Collection = Replacement, .Layout = std::move(*Layout),
 								.Pending = DMaterialParameterCollectionSubsystem::EPendingUpdate::Asset},
 							Subsystem->States.size()});
@@ -100,7 +100,7 @@ namespace Durin
 						bChanged = true;
 					}
 				}
-				if (bChanged) Writes.push_back({Material, Material->ParameterSchema, std::move(Schema)});
+				if (bChanged) Writes.push_back({TStrongObjectPtr<DMaterial>(Material), Material->ParameterSchema, std::move(Schema)});
 			}
 			return {};
 		}

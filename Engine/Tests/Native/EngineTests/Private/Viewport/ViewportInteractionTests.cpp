@@ -112,7 +112,7 @@ namespace
 		void BindPackage(Durin::DPackage* Package)
 		{
 			const auto Initial = GetTransform();
-			Owner = Durin::NewObject<Durin::DSceneComponent>(Package, "ProbeComponent", Durin::EObjectFlags::Transactional);
+			Owner.Reset(Durin::NewObject<Durin::DSceneComponent>(Package, "ProbeComponent", Durin::EObjectFlags::Transactional));
 			Owner->SetRelativeTransform(Initial);
 		}
 		std::function<void(const Durin::FTransform&)> Setter;

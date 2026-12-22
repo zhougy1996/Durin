@@ -95,7 +95,7 @@ namespace Durin
 			else Proxy.SharedFrame = Frame; // Empty gestures have no component writes to replay.
 			if (bCancelReplay) return;
 			Proxy.bObserveSelection = false;
-			if (auto ActiveTarget = Proxy.ActiveSelection.lock()) *ActiveTarget = &Proxy;
+			if (auto ActiveTarget = Proxy.ActiveSelection.lock()) ActiveTarget->Reset(&Proxy);
 			Proxy.OnTransformChangedUndoRedo.Broadcast(&Proxy, Frame);
 		}
 
@@ -194,7 +194,7 @@ namespace Durin
 	{
 		bSealed = true;
 		ActiveSelection = ActiveTarget;
-		*ActiveTarget = this;
+		ActiveTarget->Reset(this);
 	}
 
 	void DTransformProxy::SyncSelectionFrame(const FVector3& Center, const FQuat& Rotation)

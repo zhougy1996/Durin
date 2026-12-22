@@ -33,7 +33,7 @@ namespace
 			ASSERT_TRUE(FPackagePath::TryCreate("/FunctionSessions/" + FGuid::NewGuid().ToString(), Path));
 			DMaterialFunction* Value = nullptr;
 			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Value));
-			Source = Value;
+			Source.Reset(Value);
 			ASSERT_TRUE(SavePackage(Source->GetPackage()));
 		}
 
@@ -604,7 +604,7 @@ TEST_F(FMaterialFunctionEditorTests, ExplicitReloadRejectsDirtyDraftAndRebasesCl
 		EXPECT_TRUE(Host->GetAssetEditorSubsystem()->GetEditor()->PreparePackageReload(Request));
 		Source.Reset();
 		const auto Result = ReloadPackages(Request).Wait();
-		Source = Cast<DMaterialFunction>(Toolkit->GetActiveAsset());
+		Source.Reset(Cast<DMaterialFunction>(Toolkit->GetActiveAsset()));
 		return Result;
 	};
 	EXPECT_FALSE(Reload().Succeeded());

@@ -1168,7 +1168,7 @@ TEST_F(FThumbnailVulkanTests, EditorSaveGeneratesMissingAndDirtyPackageThumbnail
 	auto* Owner = Asset->GetPackage();
 	auto Probe = MakeThumbnailRenderer<FRefreshProbeRenderer>();
 	Probe->PendingPreparations = 1;
-	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(), Probe,
+	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(), Probe.Get(),
 		Asset->GetClass()->GetQualifiedName().ToString());
 	ASSERT_TRUE(Registration);
 
@@ -1226,7 +1226,7 @@ TEST_F(FThumbnailVulkanTests, BrowserRendersMissingPackageThumbnailWithoutWritin
 	EXPECT_EQ(Pool.AccessTexture(Asset).State, EAssetThumbnailState::None);
 
 	auto Probe = MakeThumbnailRenderer<FRefreshProbeRenderer>();
-	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Probe, Asset.AssetClassName);
+	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Probe.Get(), Asset.AssetClassName);
 	ASSERT_TRUE(Registration);
 	Pool.AccessTexture(Asset);
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -1285,7 +1285,7 @@ TEST_F(FThumbnailVulkanTests, BrowserReadsSavedThumbnailWithoutLoadingAssetOrRen
 TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRendering)
 {
 	auto ProbeRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(Durin::GetDefaultThumbnailManager(),
-		Durin::MakeThumbnailRenderer<FReadbackProbeRenderer>(), "DReadbackProbe");
+		Durin::MakeThumbnailRenderer<FReadbackProbeRenderer>().Get(), "DReadbackProbe");
 	ASSERT_TRUE(ProbeRegistration);
 	Durin::FPackagePath ProbePackage;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/ThumbnailVulkan/ReadbackProbe", ProbePackage));

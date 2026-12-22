@@ -9,6 +9,11 @@
 
 namespace Durin
 {
+	namespace
+	{
+		constinit std::atomic_bool GExitPurge{false};
+	}
+
 	FDObjectArray GDObjectArray;
 
 	FObjectKey::FObjectKey(const DObject* Object)
@@ -26,13 +31,54 @@ namespace Durin
 
 	auto FDObjectArray::Contains(const DObject* Object) const -> bool
 	{
-		return Object && Object->InternalIndex < Slots.size() && Slots[Object->InternalIndex].Object == Object;
+		return Object && Object->InternalIndex < Slots.Num() && Slots[Object->InternalIndex].Object == Object;
 	}
 
-	auto FDObjectArray::GetSlotChecked(const DObject* Object) -> FObjectSlot&
+	auto FDObjectArray::GetSlotChecked(const DObject* Object) -> FDObjectItem&
 	{
 		require(Contains(Object));
 		return Slots[Object->InternalIndex];
+	}
+
+	auto FDObjectArray::GetStrongReferenceCount(const DObject* Object) -> uint32
+	{
+		return GetSlotChecked(Object).GetRefCount();
+	}
+
+	auto FDObjectArray::ClearReachableAndGetStrongReferenceCount(DObject* Object) -> uint32
+	{
+		return GetSlotChecked(Object).ClearFlags(EObjectInternalFlags::Reachable);
+	}
+
+	auto DObject::GetInternalFlags() const -> EObjectInternalFlags
+	{
+		// Native constructors run before registration and destructors after detachment.
+		if (InternalIndex == InvalidInternalIndex) return EObjectInternalFlags::None;
+		return GDObjectArray.GetSlotChecked(this).GetFlags();
+	}
+
+	auto DObject::SetInternalFlags(EObjectInternalFlags InFlags) -> void
+	{
+		GDObjectArray.GetSlotChecked(this).SetFlags(InFlags);
+	}
+
+	auto DObject::ClearInternalFlags(EObjectInternalFlags InFlags) -> void
+	{
+		GDObjectArray.GetSlotChecked(this).ClearFlags(InFlags);
+	}
+
+	auto FDObjectArray::IsExitPurge() -> bool
+	{
+		return GExitPurge.load(std::memory_order_acquire);
+	}
+
+	auto FDObjectArray::BeginExitPurge() -> void
+	{
+		// Worker owners must be quiescent before terminal object shutdown.
+		GExitPurge.store(true, std::memory_order_release);
+		// No future release may touch an allocation. Retire all pins together,
+		// keeping the normal destruction and slot-reuse checks intact.
+		for (const DObject* Object : Objects) GetSlotChecked(Object).RetireExitPins();
 	}
 
 	auto FDObjectArray::MakeKey(const DObject* Object) const -> FObjectKey
@@ -48,7 +94,7 @@ namespace Durin
 
 	auto FDObjectArray::Resolve(FObjectKey Key) const -> DObject*
 	{
-		if (Key.IsNull() || Key.ObjectIndex >= Slots.size()) return nullptr;
+		if (Key.IsNull() || Key.ObjectIndex >= Slots.Num()) return nullptr;
 		const auto& Slot = Slots[Key.ObjectIndex];
 		return Slot.ObjectSerialNumber == Key.ObjectSerialNumber ? Slot.Object : nullptr;
 	}
@@ -61,13 +107,11 @@ namespace Durin
 		if (ExistingSlot)
 		{
 			SlotIndex = *ExistingSlot;
-			require(SlotIndex < Slots.size());
+			require(SlotIndex < Slots.Num());
 		}
 		else if (FreeSlots.empty())
 		{
-			require(Slots.size() < DObject::InvalidInternalIndex);
-			SlotIndex = static_cast<uint32>(Slots.size());
-			Slots.emplace_back();
+			SlotIndex = Slots.AddSingle();
 		}
 		else
 		{
@@ -75,8 +119,8 @@ namespace Durin
 			FreeSlots.pop_back();
 		}
 
-		FObjectSlot& Slot = Slots[SlotIndex];
-		require(!Slot.Object);
+		FDObjectItem& Slot = Slots[SlotIndex];
+		require(!Slot.Object && Slot.GetRefCount() == 0);
 		Slot.Object = ObjToAdd;
 		ObjToAdd->InternalIndex = SlotIndex;
 		Slot.DenseIndex = static_cast<uint32>(Objects.size());
@@ -91,14 +135,15 @@ namespace Durin
 
 	auto FDObjectArray::DetachFromSlot(DObject* ObjToRemove) -> uint32
 	{
-		FObjectSlot& Slot = GetSlotChecked(ObjToRemove);
+		FDObjectItem& Slot = GetSlotChecked(ObjToRemove);
+		require(Slot.GetRefCount() == 0);
 		ExtractNameEntry(ObjToRemove);
 		RemoveFromOuterIndex(ObjToRemove, Slot);
 		auto ClassIt = ClassToObjects.find(ObjToRemove->GetClass());
 		check(ClassIt != ClassToObjects.end());
-		RemoveFromBucket(ClassIt->second, ObjToRemove, &FObjectSlot::ClassIndex, Slot);
+		RemoveFromBucket(ClassIt->second, ObjToRemove, &FDObjectItem::ClassIndex, Slot);
 		if (ClassIt->second.empty()) ClassToObjects.erase(ClassIt);
-		RemoveFromBucket(Objects, ObjToRemove, &FObjectSlot::DenseIndex, Slot);
+		RemoveFromBucket(Objects, ObjToRemove, &FDObjectItem::DenseIndex, Slot);
 
 		if (ObjToRemove->IsGarbage())
 		{
@@ -106,6 +151,7 @@ namespace Durin
 			--GarbageObjectCount;
 		}
 
+		Slot.ResetForDetach();
 		Slot.Object = nullptr;
 		++Revision;
 		return std::exchange(ObjToRemove->InternalIndex, DObject::InvalidInternalIndex);
@@ -286,7 +332,7 @@ namespace Durin
 		HashOuter.insert(std::move(Entry));
 	}
 
-	auto FDObjectArray::AddToOuterIndex(DObject* Object, FObjectSlot& Slot) -> void
+	auto FDObjectArray::AddToOuterIndex(DObject* Object, FDObjectItem& Slot) -> void
 	{
 		auto& ObjectsWithOuter = OuterToObjects[Object->GetOuter()];
 		check(Slot.OuterIndex == std::numeric_limits<uint32>::max());
@@ -294,16 +340,16 @@ namespace Durin
 		ObjectsWithOuter.push_back(Object);
 	}
 
-	auto FDObjectArray::RemoveFromOuterIndex(DObject* Object, FObjectSlot& Slot) -> void
+	auto FDObjectArray::RemoveFromOuterIndex(DObject* Object, FDObjectItem& Slot) -> void
 	{
 		auto It = OuterToObjects.find(Object->GetOuter());
 		check(It != OuterToObjects.end());
-		RemoveFromBucket(It->second, Object, &FObjectSlot::OuterIndex, Slot);
+		RemoveFromBucket(It->second, Object, &FDObjectItem::OuterIndex, Slot);
 		if (It->second.empty()) OuterToObjects.erase(It);
 	}
 
 	auto FDObjectArray::RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
-		uint32 FObjectSlot::* Index, FObjectSlot& Slot) -> void
+		uint32 FDObjectItem::* Index, FDObjectItem& Slot) -> void
 	{
 		const uint32 Position = Slot.*Index;
 		check(Position < Bucket.size() && Bucket[Position] == Object);

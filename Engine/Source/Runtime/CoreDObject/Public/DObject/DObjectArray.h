@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "CoreDObjectAPI.h"
+#include "DObject/Internal/ChunkedObjectArray.h"
 #include "DObject/ObjectKey.h"
 #include "Misc/Name.h"
 
@@ -30,6 +31,11 @@ namespace Durin
 		COREDOBJECT_API auto MakeKey(const DObject* Object) const -> FObjectKey;
 		COREDOBJECT_API auto Resolve(FObjectKey Key) const -> DObject*;
 
+		// Registered objects only. Native owners are independent of the manual root flag.
+		auto GetStrongReferenceCount(const DObject* Object) -> uint32;
+		auto ClearReachableAndGetStrongReferenceCount(DObject* Object) -> uint32;
+		auto BeginExitPurge() -> void;
+		COREDOBJECT_API static auto IsExitPurge() -> bool;
 		auto GetNum() const -> uint64 { return static_cast<uint64>(Objects.size()); }
 		auto GetRevision() const -> uint64 { return Revision; }
 		auto GetGarbageNum() const -> uint64 { return GarbageObjectCount; }
@@ -63,22 +69,15 @@ namespace Durin
 		// Name occupancy for construction and rename includes retained garbage and templates.
 		COREDOBJECT_API auto FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> DObject*;
 		COREDOBJECT_API auto IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> bool;
+		auto IsReconstructingObject(const DObject* Object) const -> bool
+		{
+			return std::ranges::contains(Reconstructing, Object, &FReconstruction::Object);
+		}
 		auto IsReconstructingObjects() const -> bool { return !Reconstructing.empty(); }
 
 		COREDOBJECT_API auto NotifyObjectMarkedGarbage() -> void;
 
 	private:
-		struct FObjectSlot
-		{
-			DObject* Object = nullptr;
-			uint32 ObjectSerialNumber = 1;
-			size_t OriginalAllocationAlignment = 0;
-			uint32 DenseIndex = 0;
-			// Back-pointers for swap removal, not stable object IDs.
-			uint32 ClassIndex = std::numeric_limits<uint32>::max();
-			uint32 OuterIndex = std::numeric_limits<uint32>::max();
-		};
-
 		struct FReconstruction
 		{
 			const DObject* Outer;
@@ -86,14 +85,14 @@ namespace Durin
 			DObject* Object;
 		};
 		std::vector<FReconstruction> Reconstructing;
-		auto GetSlotChecked(const DObject* Object) -> FObjectSlot&;
+		auto GetSlotChecked(const DObject* Object) -> FDObjectItem&;
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
 		auto DetachForOverwrite(DObject* Object) -> uint32;
 		auto ReleaseSlot(uint32 Index) -> size_t;
 		auto RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
-			uint32 FObjectSlot::* Index, FObjectSlot& Slot) -> void;
-		std::vector<FObjectSlot> Slots;
+			uint32 FDObjectItem::* Index, FDObjectItem& Slot) -> void;
+		FChunkedFixedDObjectArray Slots;
 		std::vector<uint32> FreeSlots;
 		std::vector<DObject*> Objects;
 		// This is a non-owning query index. OuterPrivate remains the hierarchy source
@@ -121,8 +120,8 @@ namespace Durin
 		FNameIndex HashOuter;
 		auto ExtractNameEntry(DObject* Object) -> FNameIndex::node_type;
 		auto UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void;
-		auto AddToOuterIndex(DObject* Object, FObjectSlot& Slot) -> void;
-		auto RemoveFromOuterIndex(DObject* Object, FObjectSlot& Slot) -> void;
+		auto AddToOuterIndex(DObject* Object, FDObjectItem& Slot) -> void;
+		auto RemoveFromOuterIndex(DObject* Object, FDObjectItem& Slot) -> void;
 
 		friend class DObject;
 		friend class DPackage;

@@ -68,10 +68,10 @@ namespace Durin
 
 	FPendingDelete::FPendingDelete(DObject* InObject) : Object(InObject) {}
 	auto FPendingDelete::CheckForReferences(std::span<DObject* const> Roots,
-		std::span<const FStrongObjectPtr* const> Owners) -> void
+		std::span<const TStrongObjectPtr<DObject>* const> Owners) -> void
 	{
 		const std::array DefaultRoots{GetObject()};
-		const std::array<const FStrongObjectPtr*, 1> DefaultOwners{&Object};
+		const std::array<const TStrongObjectPtr<DObject>*, 1> DefaultOwners{&Object};
 		if (Roots.empty()) Roots = DefaultRoots;
 		if (Owners.empty()) Owners = DefaultOwners;
 		AssetToolsPrivate::FDeleteReferenceScan Scan(Roots);
@@ -79,7 +79,7 @@ namespace Durin
 	}
 
 	auto FPendingDelete::CheckForReferences(std::span<DObject* const> Roots,
-		std::span<const FStrongObjectPtr* const> Owners, AssetToolsPrivate::FDeleteReferenceScan& Scan) -> void
+		std::span<const TStrongObjectPtr<DObject>* const> Owners, AssetToolsPrivate::FDeleteReferenceScan& Scan) -> void
 	{
 		DiskReferences.clear();
 		RemainingDiskReferences = RemainingMemoryReferences = 0;
@@ -296,7 +296,7 @@ namespace Durin
 				Safe &= AssetToolsPrivate::CanDeleteFile(File) && Identity && Expected != S.Bytes.end() && *Identity == Expected->second;
 			}
 			if (!Safe) { FFeedbackContext::Get().Error("Remaining deletion participants changed after an earlier committed effect."); break; }
-			const FStrongObjectPtr PackageLifetime(Package);
+			const TStrongObjectPtr<DObject> PackageLifetime(Package);
 			for (const auto& Object : Partial.Objects) MarkObjectHierarchyAsGarbage(Object.Get());
 			Package->MarkDirty();
 			if (FindPackageExact(Package->GetPackagePathIdentity()))
@@ -312,7 +312,12 @@ namespace Durin
 			}
 		}
 
-		for (const auto& Pending : S.Pending) if (!Pending->Object.Get()) ++S.Deleted;
+		for (const auto& Pending : S.Pending)
+		{
+			if (Pending->GetObject()) continue;
+			Pending->Object.Reset();
+			++S.Deleted;
+		}
 		RequestGarbageCollection();
 		return true;
 	}

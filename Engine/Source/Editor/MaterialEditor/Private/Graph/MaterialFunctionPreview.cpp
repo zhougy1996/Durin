@@ -85,6 +85,7 @@ namespace Durin::MaterialEditor
 	FMaterialFunctionPreviewController::~FMaterialFunctionPreviewController()
 	{
 		Retire();
+		Material.Reset();
 		if (PreviewPackage) MarkObjectHierarchyAsGarbage(PreviewPackage.Get());
 	}
 
@@ -94,7 +95,7 @@ namespace Durin::MaterialEditor
 		auto Package = CreateWorkingPackage(*Function.GetPackage(), "__FunctionPreview");
 		if (!Package) return std::unexpected(std::move(Package.error()));
 		PreviewPackage = std::move(*Package);
-		Material = NewObject<DMaterial>(DMaterial::StaticClass(), PreviewPackage.Get(), "Preview", EObjectFlags::Transient);
+		Material.Reset(NewObject<DMaterial>(DMaterial::StaticClass(), PreviewPackage.Get(), "Preview", EObjectFlags::Transient));
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		Viewport = std::make_shared<FMaterialPreview>(WindowId);
 		Working = &Function;

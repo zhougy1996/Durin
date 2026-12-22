@@ -5761,7 +5761,7 @@ TEST_F(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutp
 	{
 		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/PreparedFailure{}", Index), Sources[Index].PackagePath));
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Sources[Index].PackagePath, Live[Index]));
-		LiveOwners[Index] = Live[Index];
+		LiveOwners[Index].Reset(Live[Index]);
 		Live[Index]->Value = 123;
 		ASSERT_TRUE(SavePackage(Live[Index]->GetPackage()));
 		const auto File = Testing::GetTestWorkDirectory() / "Assets" / std::format("PreparedFailure{}.dasset", Index);
@@ -6254,7 +6254,7 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 		const auto Retried = LoadPackage(Path, nullptr, &RetriedError);
 		ASSERT_TRUE(Retried) << (*RetriedError);
 		Replacement = Retried;
-		ReplacementOwner = Replacement;
+		ReplacementOwner.Reset(Replacement);
 		ASSERT_EQ(GDObjectArray.Resolve(FailedKey), Failed);
 		EXPECT_NE(Replacement, Failed);
 		EXPECT_EQ(FindPackage(Path.GetView()), Replacement);
@@ -6333,7 +6333,7 @@ TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAc
 			Completed = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
-		IndependentOwner = Completed;
+		IndependentOwner.Reset(Completed);
 		EXPECT_EQ(FindResidentPackage(IndependentPath), Completed);
 		DPackage* Recursive = nullptr;
 		{
@@ -8797,7 +8797,7 @@ TEST_F(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook
 	{
 		auto LoadedValue = Durin::LoadObject<DImportMetadataOwnerForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		LoadedOwner = LoadedValue;
-		LoadedOwnerRoot = LoadedOwner;
+		LoadedOwnerRoot.Reset(LoadedOwner);
 		ASSERT_TRUE(LoadedValue);
 	}
 	auto* LoadedImportData = Durin::Cast<DReplayImportMetadataForTest>(
@@ -9044,7 +9044,7 @@ TEST_F(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDesce
 	{
 		auto LoadedValue = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Owner = LoadedValue;
-		LoadedOwnerRoot = Owner;
+		LoadedOwnerRoot.Reset(Owner);
 		ASSERT_TRUE(LoadedValue);
 	}
 	ASSERT_EQ(Owner->Graph.size(), 2u);
@@ -11942,7 +11942,7 @@ TEST_F(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
 			auto LoadedValue = LoadPackage(IndependentPath, nullptr, &LoadedValueError);
 			LoadedOther = LoadedValue;
-			IndependentOwner = LoadedOther;
+			IndependentOwner.Reset(LoadedOther);
 			EXPECT_TRUE(LoadedValue);
 		}
 	};

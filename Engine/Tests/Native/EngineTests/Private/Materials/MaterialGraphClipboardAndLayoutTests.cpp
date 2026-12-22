@@ -540,7 +540,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Source = NewObject<DMaterial>();
 	auto* Target = NewObject<DMaterial>();
-	FStrongObjectPtr RetainedTarget(Target);
+	TStrongObjectPtr<DObject> RetainedTarget(Target);
 	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Target->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 

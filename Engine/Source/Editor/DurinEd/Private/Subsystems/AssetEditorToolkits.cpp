@@ -35,7 +35,7 @@ namespace Durin
 		// Direct admission remains restricted to inspection.
 		// Immutable inspectors may use Edit; editable features must be fixed to View.
 		if (Args.OpenMethod == EAssetOpenMethod::Edit && Toolkit->CanEditAssets()) return false;
-		std::vector<FStrongObjectPtr> Roots;
+		std::vector<TStrongObjectPtr<DObject>> Roots;
 		for (auto* Asset : Assets)
 		{
 			if (!IsValid(Asset) || Asset->IsTemplateObject()) return false;

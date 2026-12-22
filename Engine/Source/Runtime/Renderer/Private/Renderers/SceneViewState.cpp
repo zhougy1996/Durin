@@ -1,6 +1,7 @@
 #include "Renderers/SceneViewState.h"
 
 #include "Resources/RendererResources.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstance.h"
 #include "Threading/RunnableThread.h"
@@ -36,9 +37,9 @@ namespace Durin
 		auto* Parent = Dynamic ? Dynamic->GetParent() : &Source;
 		if (MIDUsedCount == MIDPool.size()) MIDPool.emplace_back();
 		auto& Slot = MIDPool[MIDUsedCount];
-		if (!Slot.Instance || Slot.Instance->GetParent() != Parent || Slot.Program.lock() != Program)
+		if (!IsValid(Slot.Instance.Get()) || Slot.Instance->GetParent() != Parent || Slot.Program.lock() != Program)
 		{
-			Slot.Instance = DMaterialInstanceDynamic::Create(Parent);
+			Slot.Instance.Reset(DMaterialInstanceDynamic::Create(Parent));
 			Slot.Program = Program;
 		}
 		else Slot.Instance->ClearParameterValues();

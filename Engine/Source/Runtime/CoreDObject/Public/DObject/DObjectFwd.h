@@ -17,6 +17,8 @@ namespace Durin
 	class DClass;
 	class DEnum;
 
+	template<typename T, typename ReferencerNameProvider = void>
+	class TStrongObjectPtr;
 	template<typename T>
 	class TWeakObjectPtr;
 	template<typename T>

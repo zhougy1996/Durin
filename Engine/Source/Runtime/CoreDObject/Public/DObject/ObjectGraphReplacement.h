@@ -185,7 +185,7 @@ namespace Durin
 		virtual auto Prepare(const FObjectReplacementMap& Map) -> std::expected<void, FObjectReplacementError> = 0;
 		virtual auto Validate() const -> bool = 0;
 		virtual auto CoversNativeReferences(const DObject& Owner) const -> bool = 0;
-		// Counts exact old-generation FStrongObjectPtr owners rebound by this participant.
+		// Counts exact old-generation TStrongObjectPtr<DObject> owners rebound by this participant.
 		virtual auto GetStrongReferenceCount(const DObject& Object) const -> uint32 = 0;
 		virtual auto Commit() noexcept -> void = 0;
 		// Runs once after every participant has committed, while both generations are pinned.

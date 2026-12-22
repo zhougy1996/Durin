@@ -394,7 +394,7 @@ namespace Durin
 		if (DPackage* Resident = FindResidentPackage(Path))
 		{
 			Record->bRestoring = true;
-			Record->Package = Resident;
+			Record->Package.Reset(Resident);
 			const auto Objects = GDObjectArray.GetObjectHierarchy(Resident, EObjectQueryScope::IncludeUnpublished);
 			Record->ExistingObjects.insert(Objects.begin(), Objects.end());
 		}
@@ -692,7 +692,7 @@ namespace Durin
 				[&](DPackage* LoadedPackage) -> std::expected<void, Durin::UnifiedError::FError> {
 					if (!LoadedPackage || FindPackage(Path.GetView()) != LoadedPackage || (Record.Package && Record.Package.Get() != LoadedPackage))
 						return Error(Durin::AssetLoadErrors::AlreadyExists, "The package skeleton is already resident.");
-					Record.Package = LoadedPackage;
+					Record.Package.Reset(LoadedPackage);
 					Record.Phase = ELoadPhase::Skeleton;
 					return {};
 				},
@@ -817,7 +817,7 @@ namespace Durin
 				}
 			}
 		}
-		std::vector<FStrongObjectPtr> Skipped;
+		std::vector<TStrongObjectPtr<DObject>> Skipped;
 		for (const auto& Handle : Packages)
 		{
 			DPackage* Package = Handle.Get();

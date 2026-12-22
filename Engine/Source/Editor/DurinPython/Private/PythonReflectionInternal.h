@@ -20,7 +20,7 @@ namespace Durin::PythonReflection::Private
     {
         FObjectKey Host, Target;
         uint64 EndpointId = 0;
-        FStrongObjectPtr Root;
+        TStrongObjectPtr<DObject> Root;
         bool Purged = false;
         auto Purge() -> void { Purged = true; Root.Reset(); }
     };
@@ -72,7 +72,7 @@ namespace Durin::PythonReflection::Private
         bool IsName = false;
         FObjectKey Host;
         uint64 EndpointId = 0;
-        std::vector<FStrongObjectPtr> Roots;
+        std::vector<TStrongObjectPtr<DObject>> Roots;
         bool Purged = false;
         auto Purge() -> void;
         ~FValueState();

@@ -16,7 +16,7 @@ namespace Durin
 				{
 					if (!Entry->Replacement)
 						return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::UnmappedReference});
-					Bindings.push_back({Index, FObjectKey(Entry->Previous), FStrongObjectPtr(Entry->Replacement)});
+					Bindings.push_back({Index, FObjectKey(Entry->Previous), TStrongObjectPtr<DObject>(Entry->Replacement)});
 				}
 			return {};
 		}
@@ -24,7 +24,7 @@ namespace Durin
 		{
 			return Owner->IsEditorOpen() && std::ranges::all_of(Bindings, [&](const auto& Binding) {
 				return Binding.Index < Owner->EditingAssets.size()
-					&& Owner->EditingAssets[Binding.Index].GetKey() == Binding.Previous;
+					&& FObjectKey(Owner->EditingAssets[Binding.Index].Get()) == Binding.Previous;
 			});
 		}
 		auto CoversNativeReferences(const DObject&) const -> bool override { return false; }
@@ -36,7 +36,7 @@ namespace Durin
 			{
 				if (Owner->ActiveAsset == Binding.Previous)
 				{
-					Owner->ActiveAsset = Binding.Replacement.GetKey();
+					Owner->ActiveAsset = FObjectKey(Binding.Replacement.Get());
 					Owner->Tabs.SelectAsset(Owner->ActiveAsset);
 				}
 				Owner->EditingAssets[Binding.Index] = std::move(Binding.Replacement);
@@ -49,7 +49,7 @@ namespace Durin
 		{
 			size_t Index;
 			FObjectKey Previous;
-			FStrongObjectPtr Replacement;
+			TStrongObjectPtr<DObject> Replacement;
 		};
 		std::shared_ptr<FAssetEditorToolkit> Owner;
 		std::vector<FBinding> Bindings;

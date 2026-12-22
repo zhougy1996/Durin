@@ -438,7 +438,7 @@ TEST(FMaterialExpressionTests, MaterialCanReplaceItsOwnExpressionsAndClearOwnedC
 	const FGuid PreviousId = Previous->Id;
 	bool bObservedRetirement = false;
 	FObjectReferencePurgeRegistration Observer([&](DObject& Object) {
-		if (FObjectKey(&Object) == Previous.GetKey())
+		if (&Object == Previous.Get())
 		{
 			bObservedRetirement = true;
 			EXPECT_EQ(Object.GetOuter(), GetTransientPackage());
@@ -449,15 +449,17 @@ TEST(FMaterialExpressionTests, MaterialCanReplaceItsOwnExpressionsAndClearOwnedC
 	TStrongObjectPtr<DMaterialExpression> Current(Material->GetExpressionCollection().Expressions[0].Get());
 	ASSERT_TRUE(Current.IsValid());
 	EXPECT_TRUE(bObservedRetirement);
-	EXPECT_FALSE(Previous.IsValid());
-	EXPECT_NE(Current.GetKey(), Previous.GetKey());
+	EXPECT_TRUE(Previous.IsValid());
+	EXPECT_FALSE(IsValid(Previous.Get()));
+	EXPECT_NE(Current.Get(), Previous.Get());
 	EXPECT_EQ(Current->Id, PreviousId);
 	EXPECT_EQ(Current->GetOuter(), Material.Get());
 	EXPECT_EQ(Cast<DMaterialExpressionScalarConstant>(Current.Get())->Value, .75f);
 	ASSERT_TRUE(Material->ValidateLoadedObjectGraph({}));
 	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
 	EXPECT_TRUE(Material->GetExpressionCollection().Expressions.empty());
-	EXPECT_FALSE(Current.IsValid());
+	EXPECT_TRUE(Current.IsValid());
+	EXPECT_FALSE(IsValid(Current.Get()));
 	EXPECT_EQ(GDObjectArray.GetObjectsWithOuter(Material.Get(), EObjectQueryScope::IncludeUnpublished, true),
 		(std::vector<DObject*>{Material->GetEditorOnlyData()}));
 	ASSERT_TRUE(Material->ValidateLoadedObjectGraph({}));

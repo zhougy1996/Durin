@@ -1369,6 +1369,8 @@ TEST(FNativeConstructionTests, InstanceSourceUsesExactIdentityOwnerKeyAndClass)
 		Scene = Actor->Acquired.front();
 		static_cast<Durin::DSceneComponent*>(Scene)->SetRelativeLocation({3.0, 0.0, 0.0});
 	}
+	// Release the child before collecting the actor whose test class is scoped here.
+	Impostor.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -1406,5 +1408,7 @@ TEST(FNativeConstructionTests, ResetOwnedComponentsUsesNativeGraphAndExcludesAbs
 	const auto Components = Actor->GetComponentsSnapshot(); Actor->ResetOwnedComponents();
 	EXPECT_EQ(Actor->GetComponentsSnapshot(), Components);
 	EXPECT_EQ(Actor->GetComponents().size(), 2u);
+	Instance.Reset();
+	Native.Reset();
 	MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

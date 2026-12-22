@@ -536,7 +536,7 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 		EXPECT_FLOAT_EQ(Material->FindParameterDefinition(Id)->Value.GetScalar(), Expected);
 	};
 	Tests::FTestEditorTransactorOwner History;
-	FMaterialEditorPreviewParameters Parameters(Material);
+	FMaterialEditorPreviewParameters Parameters(Material.Get());
 	auto Preview = Parameters.Find(Id);
 	ASSERT_TRUE(Preview);
 	PropertyEditor::FPropertyEditSession Edit;
@@ -597,7 +597,7 @@ TEST(FMaterialGraphOperationsTests, PreviewWritePublishesWithBusyOrCanceledHisto
 	ASSERT_NE(CreatedParameter, nullptr);
 	const auto ParameterId = CreatedParameter->Metadata.Id;
 	Tests::FTestEditorTransactorOwner Transactions;
-	FMaterialEditorPreviewParameters Parameters(Material);
+	FMaterialEditorPreviewParameters Parameters(Material.Get());
 	auto Preview = Parameters.Find(ParameterId);
 	ASSERT_TRUE(Preview);
 	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
@@ -722,7 +722,7 @@ TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsPreviewAndDecla
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	ASSERT_FALSE(Graph->DuplicateNodes(std::array{Parameter->Id}, 100, 0, false).empty());
 	Tests::FTestEditorTransactorOwner History;
-	FMaterialEditorPreviewParameters Parameters(Material);
+	FMaterialEditorPreviewParameters Parameters(Material.Get());
 	auto Preview = Parameters.Find(Id);
 	ASSERT_TRUE(Preview);
 	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());

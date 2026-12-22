@@ -118,6 +118,6 @@ namespace Durin
 		bool bInitialized = false;
 		FModularFeatureRegistration Registration;
 		// Registration must survive ordinary GC before a subsystem discovers this instance.
-		FStrongObjectPtr RegistrationRoot;
+		TStrongObjectPtr<DObject> RegistrationRoot;
 	};
 } // namespace Durin

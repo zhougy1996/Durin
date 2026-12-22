@@ -159,15 +159,15 @@ namespace
 		bool bReady = true;
 		bool bReject = false;
 		bool bAborted = false;
-		FStrongObjectPtr Strong;
-		FStrongObjectPtr PreparedStrong;
+		TStrongObjectPtr<DObject> Strong;
+		TStrongObjectPtr<DObject> PreparedStrong;
 		auto Prepare(const FObjectReplacementMap& Mapping) -> std::expected<void, FObjectReplacementError> override
 		{
 			Before = Owner->NativeReference;
 			const auto* Entry = Mapping.Find(Before);
 			if (bReject || !Entry || !Entry->Replacement) return std::unexpected(Durin::FObjectReplacementError{.Code = EObjectReplacementError::ParticipantRejected, .Reason = EObjectReplacementReason::ParticipantRejected});
 			After = Entry->Replacement;
-			if (Strong) PreparedStrong = FStrongObjectPtr(After);
+			if (Strong) PreparedStrong.Reset(After);
 			return {};
 		}
 		auto Validate() const -> bool override { return Owner->NativeReference == Before; }
@@ -192,7 +192,7 @@ namespace
 			ASSERT_TRUE(Prepared);
 			Old = NewObject<DReplacementOwner>(Current, "Asset", EObjectFlags::Public);
 			New = NewObject<DReplacementOwner>(Prepared, "Asset", EObjectFlags::Public);
-			Owner = NewObject<DReplacementOwner>();
+			Owner.Reset(NewObject<DReplacementOwner>());
 			Owner->Reference = Old;
 			Pair = {Current, Prepared};
 			Operation = std::make_unique<FObjectGraphReplacement>();
@@ -469,7 +469,7 @@ TEST_F(FObjectGraphReplacementTests, RejectsUnsupportedNativeAndStrongOwners)
 	EXPECT_EQ(Prepare().error().Code, EObjectReplacementError::Unsupported);
 	Operation = std::make_unique<FObjectGraphReplacement>();
 	Owner->NativeReference = nullptr;
-	FStrongObjectPtr Unknown(Old);
+	TStrongObjectPtr<DObject> Unknown(Old);
 	const auto Result = Prepare();
 	EXPECT_EQ(Result.error().Code, EObjectReplacementError::Unsupported);
 	EXPECT_EQ(Result.error().Reason, EObjectReplacementReason::StrongOwnerClaim);
@@ -561,12 +561,18 @@ TEST_F(FObjectGraphReplacementTests, ClaimedStrongOwnerMovesPreparedHandleWithou
 	Owner->NativeReference = Old;
 	auto Participant = std::make_shared<FNativeParticipant>();
 	Participant->Owner = Owner.Get();
-	Participant->Strong = FStrongObjectPtr(Old);
+	Participant->Strong.Reset(Old);
 	const std::array<std::shared_ptr<IObjectReplacementParticipant>, 1> Participants{Participant};
 	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
+	const FObjectKey OldKey(Old), NewKey(New);
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldKey), 2u);
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(NewKey), 2u);
 	ASSERT_TRUE(Operation->TryCommit());
 	EXPECT_EQ(Participant->Strong.Get(), New);
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldKey), 1u);
 	EXPECT_TRUE(Operation->Retire());
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldKey), 0u);
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(NewKey), 1u);
 }
 
 TEST_F(FObjectGraphReplacementTests, LateManualRootPreventsCommitAndRetirement)
@@ -588,7 +594,16 @@ TEST_F(FObjectGraphReplacementTests, ReusedSlotsNeverRedirectOldWeakHandles)
 	TWeakObjectPtr<DObject> Weak(Old);
 	ASSERT_TRUE(Prepare());
 	ASSERT_TRUE(Operation->TryCommit());
+	bool bSawFinalPin = false;
+	FObjectReferencePurgeRegistration Observer([&](DObject& Object) {
+		if (&Object != Old) return;
+		bSawFinalPin = true;
+		EXPECT_FALSE(Weak.IsValid());
+		EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldHandle), 1u);
+	});
 	ASSERT_TRUE(Operation->Retire());
+	EXPECT_TRUE(bSawFinalPin);
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldHandle), 0u);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 
 	for (uint32 I = 0; I < 16; ++I)

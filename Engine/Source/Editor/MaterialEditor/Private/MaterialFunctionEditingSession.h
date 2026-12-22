@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Graph/MaterialFunctionPreviewController.h"
 #include "MaterialDraftChanges.h"
@@ -28,8 +29,8 @@ namespace Durin::MaterialEditor
 		FMaterialFunctionPreviewController Preview;
 		FMaterialFunctionEditingSession();
 		~FMaterialFunctionEditingSession();
-		auto GetSource() const -> DMaterialFunction* { return Source.Get(); }
-		auto Function() const -> DMaterialFunction* { return Working.Get(); }
+		auto GetSource() const -> DMaterialFunction* { auto* Object = Source.Get(); return IsValid(Object) ? Object : nullptr; }
+		auto Function() const -> DMaterialFunction* { auto* Object = Working.Get(); return IsValid(Object) ? Object : nullptr; }
 		auto Initialize(DMaterialFunction& Original, std::string& Error) -> bool;
 		auto GetDraftChange() const -> EMaterialDraftChange;
 		auto HasUnappliedChanges() const -> bool { return GetDraftChange() != EMaterialDraftChange::None; }

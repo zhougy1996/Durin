@@ -66,7 +66,7 @@ protected:
 		ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error)) << Error;
 		Harness = std::make_unique<Durin::FModuleTestHarness>("TextureEditor");
 		Harness->Start(Module);
-		Host = Durin::NewObject<Durin::DEditorEngine>();
+		Host.Reset(Durin::NewObject<Durin::DEditorEngine>());
 		ASSERT_NO_THROW(Durin::FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host));
 		AssetEditorSubsystem = Host->GetEditorSubsystem<Durin::DAssetEditorSubsystem>();
 		Durin::FPackagePath Path;

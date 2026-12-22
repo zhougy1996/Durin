@@ -269,7 +269,7 @@ namespace Durin
 		if (!GDynamicRHI || State->bShuttingDown || State->bPreparingForSave || State->Renderers.empty()) return;
 		const TGuardValue Preparing(State->bPreparingForSave, true);
 		// Publishing pending render resources can run game-thread callbacks.
-		std::vector<FStrongObjectPtr> Assets;
+		std::vector<TStrongObjectPtr<DObject>> Assets;
 		for (auto* Asset : Package.GetTopLevelAssets()) Assets.emplace_back(Asset);
 		for (const auto& Owner : Assets)
 		{

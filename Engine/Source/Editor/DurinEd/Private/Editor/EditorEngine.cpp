@@ -332,7 +332,7 @@ namespace Durin
 			TStrongObjectPtr<DWorld> Source;
 			try
 			{
-				Source = Placement->GetWorldAsset().LoadSynchronous();
+				Source.Reset(Placement->GetWorldAsset().LoadSynchronous());
 				if (!Source || !World->MountEditorLevel(*Placement, *Source))
 				{ Error = "Cannot edit this source map: " + Placement->GetWorldAsset().ToSoftObjectPath().ToString(); return false; }
 			}

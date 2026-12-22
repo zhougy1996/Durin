@@ -227,7 +227,7 @@ namespace Durin
 			const DPackage* Package;
 			~FPreparationGuard() { PreparingPackages.erase(Package); }
 		} Guard{InPackage};
-		Package = InPackage;
+		Package.Reset(InPackage);
 		for (DObject* Asset : InPackage->GetTopLevelAssets()) Exports.emplace_back(Asset);
 		Context = std::move(InContext);
 		const auto& Options = Context.Options;

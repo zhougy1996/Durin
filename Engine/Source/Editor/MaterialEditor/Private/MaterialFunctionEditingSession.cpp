@@ -19,7 +19,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialFunctionEditingSession::RefreshSourceRevision() -> void
 	{
-		if (auto* Original = Source.Get(); Original && Original->GetPackage())
+		if (auto* Original = GetSource(); Original && Original->GetPackage())
 			SourceRevision = ReadSourceRevision(*Original);
 	}
 
@@ -27,7 +27,7 @@ namespace Durin::MaterialEditor
 		std::string& Error) -> bool
 	{
 		if (!Original.GetPackage()) { Error = "A function document requires a source package."; return false; }
-		Source = &Original;
+		Source.Reset(&Original);
 		RefreshSourceRevision();
 		auto Package = CreateWorkingPackage(*Original.GetPackage(), "__FunctionEditorPreview");
 		if (!Package) { Error = std::move(Package.error()); return false; }
@@ -35,10 +35,10 @@ namespace Durin::MaterialEditor
 		const auto Copy = StaticDuplicateObjectEx({.SourceObject = &Original, .DestOuter = WorkingPackage.Get(),
 			.DestName = Original.GetFName(), .ApplyFlags = EObjectFlags::Transient});
 		if (!Copy) { Error = ToString(Copy.error()); return false; }
-		Working = Cast<DMaterialFunction>(Copy.value());
+		Working.Reset(Cast<DMaterialFunction>(Copy.value()));
 		Working->ClearFlags(EObjectFlags::Standalone | EObjectFlags::Public);
 		Working->SetFlags(EObjectFlags::Transient | EObjectFlags::Transactional);
-		Graph = DMaterialGraph::Create(*Working);
+		Graph.Reset(DMaterialGraph::Create(*Working));
 		WorkingPackage->ClearDirty();
 		DraftChanges.RecordApplied(DraftChanges.Read(*Working));
 
@@ -47,12 +47,12 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialFunctionEditingSession::GetDraftChange() const -> EMaterialDraftChange
 	{
-		return Working ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
+		return IsValid(Working.Get()) ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
 	}
 
 	auto FMaterialFunctionEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
 	{
-		if (!Working || bPublishing || HasUnappliedChanges()) return std::nullopt;
+		if (!IsValid(Working.Get()) || bPublishing || HasUnappliedChanges()) return std::nullopt;
 		return Working->GetGraphChanges().GetEditRevision();
 	}
 
@@ -72,7 +72,7 @@ namespace Durin::MaterialEditor
 	{
 		if (bPublishing) { Error = "Function publication is in progress."; return false; }
 		const TStrongObjectPtr<DMaterialFunction> Original(Source.Get());
-		if (!Original || !Original->GetPackage() || !Working)
+		if (!Original || !Original->GetPackage() || !Function())
 		{ Error = "The source function is no longer available."; return false; }
 		const auto Draft = DraftChanges.Read(*Working);
 		if (Draft.Change == EMaterialDraftChange::None)

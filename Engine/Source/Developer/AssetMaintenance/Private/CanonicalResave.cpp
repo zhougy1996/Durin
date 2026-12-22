@@ -319,7 +319,7 @@ namespace Durin
 
 			DPackage* Package = FindResidentPackage(PackagePlan.PackagePath);
 			const bool bWasLoaded = Package != nullptr;
-			std::vector<FStrongObjectPtr> Residency;
+			std::vector<TStrongObjectPtr<DObject>> Residency;
 			std::vector<std::pair<DTexture*, FTextureSource>> Originals;
 			bool bStorageCommitted = false;
 			const auto ReleaseLoaded = [&]() -> void {

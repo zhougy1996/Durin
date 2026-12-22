@@ -29,10 +29,10 @@ namespace Durin
 		}
 		Toolkit.reset();
 	}
-	auto DAssetEditor::Initialize(const FAssetEditorInitArgs& Args, FStrongObjectPtr Provider) -> std::shared_ptr<FAssetEditorToolkit>
+	auto DAssetEditor::Initialize(const FAssetEditorInitArgs& Args, TStrongObjectPtr<DObject> Provider) -> std::shared_ptr<FAssetEditorToolkit>
 	{
 		if (bInitialized || bClosed || !Args.OpenArgs.AssetEditors || (Args.Assets.empty() && !AllowsEmptyAssets())) return {};
-		std::vector<FStrongObjectPtr> InitialRoots;
+		std::vector<TStrongObjectPtr<DObject>> InitialRoots;
 		for (auto* Asset : Args.Assets)
 		{
 			FSoftObjectPath Path;

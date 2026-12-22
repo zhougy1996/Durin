@@ -67,7 +67,7 @@ namespace Durin
 					if (OutError) *OutError = "Unable to start the actor transaction.";
 					return nullptr;
 				}
-				Spawned = SpawnConfiguredActor(Level, Class, Name, Transform, Context, Configure, NameMode, Label, OutError);
+				Spawned.Reset(SpawnConfiguredActor(Level, Class, Name, Transform, Context, Configure, NameMode, Label, OutError));
 				if (!Spawned) return nullptr;
 			}
 			if (IsValid(Spawned.Get()) && Level.ContainsActor(Spawned.Get())) return Spawned.Get();

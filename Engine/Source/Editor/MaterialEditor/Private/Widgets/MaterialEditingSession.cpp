@@ -26,16 +26,16 @@ namespace Durin::MaterialEditor
 			Error = "A material working copy requires a source package.";
 			return false;
 		}
-		Source = &InSource;
+		Source.Reset(&InSource);
 		SourceRevision = ReadSourceRevision(*Source);
 		auto Package = CreateWorkingPackage(*InSource.GetPackage(), "__MaterialEditorPreview");
 		if (!Package) { Error = std::move(Package.error()); return false; }
 		WorkingPackage = std::move(*Package);
 		const auto Copy = InSource.DuplicateForEditing(*WorkingPackage);
 		if (!Copy) { Error = Copy.error(); return false; }
-		Working = *Copy;
+		Working.Reset(*Copy);
 		Working->SetEditCompileMode(Mode);
-		Graph = DMaterialGraph::Create(*Working);
+		Graph.Reset(DMaterialGraph::Create(*Working));
 		WorkingPackage->ClearDirty();
 		DraftChanges.RecordApplied(DraftChanges.Read(*Working));
 		// Transient objects skip normal package dirtying. Replay restores the recorded dirty bit itself.
@@ -50,12 +50,12 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditingSession::GetDraftChange() const -> EMaterialDraftChange
 	{
-		return Working ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
+		return IsValid(Working.Get()) ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
 	}
 
 	auto FMaterialEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
 	{
-		if (!Working || bPublishing || HasUnappliedChanges()) return std::nullopt;
+		if (!IsValid(Working.Get()) || bPublishing || HasUnappliedChanges()) return std::nullopt;
 		return Working->GetGraphChanges().GetEditRevision();
 	}
 
@@ -72,7 +72,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditingSession::CheckSource(std::string& Error) const -> bool
 	{
-		if (!Source || !Working || !Source->GetPackage())
+		if (!GetSource() || !GetWorkingMaterial() || !Source->GetPackage())
 		{
 			Error = "The source material is no longer available.";
 			return false;

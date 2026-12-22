@@ -312,7 +312,7 @@ namespace
 			ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 			LifecycleRegistration.emplace(FSubsystemDescriptor{.Type = Classes.front()});
 			Module = &FModuleManager::LoadModuleChecked<FLevelEditorModule>("LevelEditor");
-			Host = NewObject<FLevelEditorTestEngine>();
+			Host.Reset(NewObject<FLevelEditorTestEngine>());
 			FEditorEngineTestAccess::StartEditor(*Host);
 			FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 			FPackagePath PackagePath;

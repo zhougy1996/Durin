@@ -169,7 +169,7 @@ namespace Durin::LevelEditor
 	FLevelEditorViewportClient::FLevelEditorViewportClient()
 		: PickingService(std::make_unique<FViewportPickingService>([this] { VisualizationLevel = nullptr; }))
 	{
-		TransformGizmo = NewObject<DCombinedTransformGizmo>();
+		TransformGizmo.Reset(NewObject<DCombinedTransformGizmo>());
 		TransformGizmo->Setup();
 		OverlayExtension = FSceneViewExtensions::NewExtension<FOverlayExtension>(*this);
 	}

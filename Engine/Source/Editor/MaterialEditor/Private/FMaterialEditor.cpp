@@ -75,7 +75,7 @@ namespace Durin::MaterialEditor
 			if (!NewSource) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::UnmappedReference});
 			PreparedSession = Draft;
 			Previous = FObjectKey(Entry->Previous);
-			Replacement = NewSource;
+			Replacement.Reset(NewSource);
 			DraftRevision = *Revision;
 			ReplacementRevision = Session::ReadSourceRevision(*Replacement);
 			return {};

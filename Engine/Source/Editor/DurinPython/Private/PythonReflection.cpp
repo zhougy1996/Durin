@@ -289,7 +289,7 @@ namespace Durin::PythonReflection
             for (auto* Proxy : Registry->Objects)
                 if (Proxy->State->Target == Key || Proxy->State->Host == Key) Proxy->State->Purge();
             for (auto* Value : Registry->Values)
-                if (Value->State->Host == Key || std::ranges::any_of(Value->State->Roots, [&](const auto& Root) { return Root.GetKey() == Key; })) Value->State->Purge();
+                if (Value->State->Host == Key || std::ranges::any_of(Value->State->Roots, [&](const auto& Root) { return FObjectKey(Root.Get()) == Key; })) Value->State->Purge();
         });
         return StartMemberType() && StartValueTypes() && Publish();
     }

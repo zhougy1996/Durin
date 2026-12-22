@@ -4,7 +4,7 @@ Summary: Define managed-object reachability, collection, rooting, and destructio
 
 Modules: CoreDObject, Engine, Launch
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-23
 
 Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `DObject` instances. Collection runs on the game thread and does not scan the native stack. Object hierarchy and object lifetime are related in one direction only: a reachable child keeps its Outer chain alive, while a reachable Outer does not keep its children alive.
 
@@ -21,13 +21,41 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 
 Each `DObject` starts with an invalid private `InternalIndex`. Registration
 binds it to a slot. Membership and key capture check the index bounds and
-verify that the slot points back to the object. The slot owns the serial
-number. Swapping entries in dense, class or Outer buckets changes only their
-bucket positions, leaving object keys stable.
+verify that the slot points back to the object. Each `FDObjectItem` owns
+its serial number and one lock-free atomic `uint64`. Internal flags occupy the
+high 32 bits and the native strong-reference count occupies the low 32 bits.
+Clearing the previous reachability mark samples the pin count in the same
+atomic operation. Flag updates preserve concurrent increments and releases.
 
-Detachment clears the slot pointer and invalidates the object's index before
-native destruction. Successful overwrite rebinds the reserved slot without
-changing its serial. Final removal or a failed native overwrite advances the
+`FChunkedFixedDObjectArray` allocates 65,536 items per chunk on demand.
+The fixed directory spans the 32-bit index space, with the maximum index
+reserved for unregistered objects. The game thread initializes each chunk
+before publishing the new element count with release ordering. Readers
+acquire that count before indexing. Existing chunks remain at fixed addresses.
+The published count covers slot storage, including free slots. Object
+registration, key resolution and reuse remain game-thread operations.
+Swapping entries in dense, class or Outer buckets changes only their bucket
+positions. Keys and counts stay with the original slots.
+
+A strong owner stores one `const DObject*`. The allocation stays at a fixed address
+while pinned, even when the slot array grows. Acquisition, copy and release
+use `InternalIndex` and verify the slot points back to the object before
+changing its count. Increment requires room in the counter and release
+requires a positive count. Both detachment and registration require zero
+owners. Overwrite refuses a pinned object. Terminal exit retires outstanding
+pins before shutdown collection.
+
+Resolve a key with `Key.ResolveObjectPtr()` before acquiring a pin.
+Stale keys report zero owners. `Get()` reads the held pointer directly.
+`FObjectKey(Owner.Get())` captures its current identity on the game thread,
+even after logical retirement. Capture the key before passing identity
+to a worker or releasing the last pin.
+
+Detachment clears the packed word and slot pointer, then invalidates the
+object's index before native destruction. Internal flags read as `None` in
+native constructors and destructors. Mutations require a registered object.
+Successful overwrite rebinds the reserved slot without changing its serial
+and restores only `RootSet` before export registration and post-initialization. Final removal or a failed native overwrite advances the
 serial before the slot becomes reusable. A failure after registration follows
 normal garbage retirement.
 
@@ -35,7 +63,7 @@ normal garbage retirement.
 
 `GetTransientPackage()` supplies the process-wide rooted package `/Engine/Transient`. Its children use normal GC ownership. It has no asset exports or package dirty checkpoints. Omitting the Outer in `NewObject<T>()` selects this package. Only a root `DPackage` with an explicit name accepts a null construction Outer. Callers creating independent temporary objects omit the Outer or pass the transient package. Passing `NAME_None` requests an available class-based name before the native constructor runs. Use an explicit name for intentional same-name reconstruction. Typed callers use `NewObject<T>(Outer, Name, Flags)`. Native construction that propagates a special purpose supplies it after the flags.
 
-Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer while registered, including transient objects and objects marked as garbage. A rename, reparent or physical removal releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A compatible occupant, including a retained garbage object, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
+Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer while registered, including transient objects and objects marked as garbage. A rename, reparent or physical removal releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
 
 `FindObjectWithOuter(Outer, Name, Scope)` probes the name index and returns
 the first matching object visible in that scope. Lookups compare the full
@@ -122,9 +150,14 @@ checked for collisions before commit; GC's temporary collector pointers are
 never retained as writable slots. Container copying uses the shared reflected
 value lifecycle described in [Property reflection](PropertyReflection.md#container-properties).
 
-Native collector owners require an `IObjectReplacementParticipant`; additional
-native strong handles require exact ownership claims. Participants prepare all
-fallible work and retain their storage/module until retirement. Commit and abort
+Native collector owners require an `IObjectReplacementParticipant`. Additional
+native strong handles require exact ownership claims. Each previous slot's
+count must equal one operation pin plus the participant claims. Retirement
+requires exactly the operation pin through marking. Deletion audits exclude
+each distinct supplied owner of the target once, even if listed twice.
+
+Participants prepare all fallible work and retain their storage and module
+until retirement. Commit and abort
 callbacks must not allocate, throw, broadcast, reenter GC/replacement, or perform
 fallible resource work. Unenumerated native pointers cannot be discovered by
 reflection and remain the owner's admission responsibility. Explicitly rooted
@@ -170,7 +203,7 @@ point. Construction and its failure cleanup finish before the host services GC.
 If the native constructor throws, unwind has ended the object lifetime.
 Detach registered children by address before retiring their graphs. Release
 any reserved slot, retire its serial and free raw storage once using its
-original alignment. If `PostInitProperties` throws, mark the registered
+original alignment. If `PostInitProperties` throws, unroot the registered object, mark its
 hierarchy as garbage and rethrow. Ordinary handles stop resolving while
 garbage. Compatible same-name reconstruction before physical removal can
 restore resolution with the same serial. After slot release the old handles
@@ -182,7 +215,7 @@ The public lifecycle operations are:
 
 - `AddToRoot(DObject*)` and `RemoveFromRoot(DObject*)` idempotently set and clear
   one UE-style manual root flag; repeated adds do not create independently owned
-  root references.
+  root references. Remove manual roots before marking any affected object or hierarchy. Adding a root to a retired object has no effect.
 - `TStrongObjectPtr<T>` owns one copyable, collector-visible native strong
   reference to an exact object generation.
 - `MarkAsGarbage(DObject*)` requests destruction of one object and immediately makes it logically invalid without physically removing it.
@@ -199,11 +232,11 @@ The public lifecycle operations are:
   Engine callbacks use `DEngine::ForceGarbageCollection()`.
 - `DObject::BeginDestroy()`, `IsReadyForFinishDestroy()`, and `FinishDestroy()` define the GC-controlled destruction phases.
 
-`MarkAsGarbage()` only sets the garbage state and updates the garbage count. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until physical removal. Physical removal invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
+`MarkAsGarbage()` sets the garbage state, updates the garbage count, withdraws visible exports and notifies invalidation observers. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until physical removal. Physical removal invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
 
 There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. Ordinary Package unload is different: it temporarily clears the Package's `Standalone` residency and lets reachability decide whether the graph can be collected, restoring residency when a live strong reference prevents unload.
 
-Hierarchy marking is an explicit system request, not a GC reachability rule or ownership edge. It marks the current Outer tree, including unpublished and already-garbage descendants, using the stable Outer index and sibling back-pointers without allocating temporary storage or recursing. This keeps candidate rollback usable after allocation failure. Marking invokes no callbacks and does not mutate that index. An object that must outlive a Package, World, PIE session, or other parent must be reparented before that hierarchy is marked; reparenting it afterward cannot reverse its garbage state.
+Hierarchy marking is an explicit system request, not a GC reachability rule or ownership edge. It marks the current Outer tree, including unpublished and already-garbage descendants, using the stable Outer index and sibling back-pointers without allocating temporary storage or recursing. This keeps candidate rollback usable after allocation failure. Invalidation observers must leave the Outer index stable. An object that must outlive a Package, World, PIE session, or other parent must be reparented before that hierarchy is marked; reparenting it afterward cannot reverse its garbage state.
 
 Permanent reflected metadata objects are never swept. This includes intrinsic objects and registered reflected type metadata such as `DClass`, `DStruct`, and `DEnum` instances.
 
@@ -221,7 +254,7 @@ The mark phase starts from root-set and permanent objects, then follows only the
 
 - reflected `TObjectPtr` properties
 - `TObjectPtr` elements reached through supported arrays, maps, and nested reflected structs
-- live `TStrongObjectPtr` instances registered on the game thread
+- native strong owners with a nonzero slot count, including owners of marked allocations
 - explicit native strong references reported by `DObject::AddReferencedObjects(...)`
 - exact live transaction identities reported by a reachable owner's native record traversal
 - the current object's `Child -> Outer` reference
@@ -267,13 +300,33 @@ An untraced `TObjectPtr` borrows the allocation. It neither roots the object
 nor clears itself after purge. End the borrow before deletion. Use a weak
 pointer for delayed access or an independent strong owner for retention.
 
-`TStrongObjectPtr` is the native-owner counterpart. Construction from a live
-object or exact `FObjectKey` registers a collector root before the caller
-continues; copying creates an independently releasable strong reference, moving
-transfers one, and destruction or `Reset()` releases it. Construction and
-release run on the game thread. A stale, removed, garbage, or begin-destroyed
-generation produces an empty strong pointer. Explicit garbage marking still
-wins over both strong pointers and manual roots.
+`TStrongObjectPtr<T>` stores a single `const DObject*` and pins one allocation
+until release or terminal exit. Use `TStrongObjectPtr<DObject>` for an untyped owner.
+Construct explicitly from a live pointer or call `Reset(ptr)` on the game thread.
+`DObject::AddRef` and `ReleaseRef` adjust the slot count via `InternalIndex`.
+New raw acquisitions fail for retired objects, overwrite reservations, workers,
+and collection outside active tracing. The first pin during tracing adds the
+object and its Outer chain to the current worklist. The collector visits its
+outgoing references before closing reachability. A release after the root
+snapshot can leave the allocation alive until the next collection.
+
+Independent owners may be copied, moved and released across threads,
+including after logical retirement. Publish the source with synchronization
+and keep it stable during a copy. An existing pin guarantees a positive
+count, so worker copies never create a new root. Copies and releases update
+the corresponding item without acquiring a directory lock.
+Calling `Reset` with the same pointer preserves its pin. A move transfers
+the pin. Destruction or `Reset()` releases it.
+
+After `MarkAsGarbage`, weak reads and ordinary key resolution fail immediately.
+Strong `Get()`, `IsValid()` and boolean conversion still report the held
+allocation. Use `Durin::IsValid(Owner.Get())` before performing live operations
+after a callback. The final release permits a later collection to destroy
+the object once other protected edges, including undo history, are gone.
+
+Release self-references and child pins in an explicit shutdown or completion
+path. Waiting for the pinned object's destructor can keep the entire chain
+alive. Replacement retains its final pin through invalidation notifications.
 
 ## Collector-Enumerated Transaction Records
 
@@ -312,7 +365,8 @@ Outer has UE-style one-way lifetime semantics:
 | Situation | Result |
 | --- | --- |
 | Rooted Outer with an otherwise unreferenced child | The child is collected. |
-| Rooted child | The complete Outer chain remains reachable. |
+| Rooted child | The live Outer chain remains reachable. A forcibly marked Outer can be detached. |
+| Native strong owner of a child | The child and its entire Outer chain remain allocated, including marked ancestors. |
 | Rooted child with an unreferenced sibling | The sibling is collected. |
 | Rooted package with a `TObjectPtr` main asset | The explicit asset reference keeps the main asset alive; Outer alone does not retain arbitrary descendants. |
 
@@ -320,13 +374,16 @@ These rules keep structural containment separate from ownership. Systems that re
 
 ## Mark Phase
 
-Before marking, `CollectGarbage(KeepFlags, bPerformFullPurge)` clears transient `Reachable` flags. It enqueues non-garbage root-set objects, permanent objects, objects matching KeepFlags, explicit package residency, and collector-visible native strong references, then drains an iterative worklist.
+`CollectGarbage(KeepFlags, bPerformFullPurge)` clears transient `Reachable`
+flags while scanning the registered objects for positive slot counts.
+The marker sets `Reachable` on enqueue so shared paths enter the worklist
+once. After clearing the old marks it expands these pins through all their
+Outers, including garbage. It then adds function parameters, live manual
+roots, permanent objects, KeepFlags matches and package residency.
 
-For each newly reached object, the marker:
-
-1. sets `Reachable`;
-2. enqueues the object's current Outer;
-3. calls `AddReferencedObjects(...)` to execute the class reference schema and enqueue explicit native references.
+Draining the worklist follows live Outers and calls `AddReferencedObjects`
+to traverse class schemas and explicit native references. References
+from a pinned object still use ordinary elimination rules.
 
 The marker never queries direct children. Both ordinary reference graphs and deep Outer chains are therefore processed without recursive calls or native stack growth.
 
@@ -399,13 +456,13 @@ replacement graph. The object array remains the sole slot authority. Existing
 2^32-1 reuses of the same slot. Keys and weak identities must not be persisted
 as asset/package identities. In-memory weak snapshots preserve stale identity
 without rooting targets. Use `FWeakObjectPtr(Key)` explicitly for deferred access
-and `FStrongObjectPtr(Key)` only when independent retention is intended.
+and `TStrongObjectPtr<DObject>(Key.ResolveObjectPtr())` only when independent retention is intended.
 
 - Reflected `TObjectPtr` fields are GC strong references.
 - Raw `DObject*` fields are not automatically traversed and must not be retained across collection unless another strong reference guarantees lifetime.
 - `TWeakObjectPtr` is non-owning and becomes invalid as soon as its target is pending kill.
 - `TSoftObjectPtr` retains an exact authored `FSoftObjectPath` plus an epoch-qualified weak loaded-object cache. It never keeps the target alive; collection invalidates the weak handle, while unload, identity mutation, catalog changes, and runtime shutdown invalidate populated caches globally without changing authored identity.
-- Worker threads may carry independent weak-handle copies but may only resolve or assign `DObject` references on the game thread.
+- Workers may carry independent weak handles and strong owners. Resolve weak handles, acquire from raw pointers and access object state on the game thread.
 
 Reflected `TWeakObjectPtr<T>` is supported only as explicit `Transient` runtime
 state, including fixed arrays, Array values, Map values, and nested Structs.
@@ -418,7 +475,7 @@ cache epoch are runtime-only. Its observable states are `Null`, `Pending`,
 
 Render commands may borrow textures only under the ordered retirement
 rules in [Material System](../Rendering/Materials/MaterialSystem.md).
-The object array provides no cross-thread lifetime protection.
+A strong owner protects allocation lifetime. It does not synchronize object state.
 
 ## Automatic Collection
 
@@ -485,13 +542,19 @@ request instead drains the previous cycle and runs a full collection at that sam
 safe point. Full drains
 require readiness to progress independently of the blocked caller. A caller-owned
 fence must be released before entering a full drain. During process exit the
-render and RHI executors stay alive for object-owned fences. A full collection
+render and RHI executors stay alive for object-owned fences. Finish all worker
+operations on strong owners before object shutdown. The exit flag cannot
+protect an operation that has already read the object address. After class
+and struct defaults are released, terminal exit closes acquisition and clears
+all native pins. From then on, outstanding owners may only be reset or destroyed.
+Release skips the stored address, which may already be freed. A full collection
 drains object destruction, then a second scan collects newly retired objects.
 Module-default release remains a nonblocking
 readiness operation that can return false for a later retry.
 
 The collector remains single-entry and game-thread-only. Marking runs
-synchronously without an assignment barrier. Incremental purge only
+synchronously with a first-pin barrier for native strong owners. Ordinary
+field assignments have no write barrier. Incremental purge only
 advances destruction after reachability has been determined.
 
 ## Safe-Point And Lifetime Contract
@@ -535,9 +598,9 @@ UE's concurrent GC lock, incremental reachability or AutoRTFM transaction machin
 - The Outer hierarchy must remain acyclic.
 - The Outer index must never act as ownership or a GC strong reference.
 - Normal Outer queries must filter garbage; lifecycle internals may include it explicitly.
-- Every reachable child must mark its complete Outer chain during mark, not through a sweep fallback.
+- A native pin retains its complete Outer chain. Ordinary traversal stops at a marked Outer.
 - Marking and hierarchy destruction must remain iterative for deep chains.
-- `MarkAsGarbage()` must not invoke callbacks or physically mutate the registry.
+- `MarkAsGarbage()` may notify invalidation observers. It must leave the slot and Outer index intact.
 - `MarkObjectHierarchyAsGarbage()` must use the Outer index iteratively and mark only the tree that exists when the request is made.
 - Objects crossing a hierarchy lifetime boundary must be explicitly reparented before the old hierarchy is marked.
 - `BeginDestroy()` and `FinishDestroy()` must each run at most once.
@@ -554,7 +617,7 @@ Lifecycle and GC changes must cover:
 - reflected `TObjectPtr`, supported containers, and explicit native strong references
 - copied, moved, reset, stale, and explicitly garbage `TStrongObjectPtr` references
 - idempotent repeated `AddToRoot` followed by one `RemoveFromRoot`
-- garbage objects being collected even when rooted
+- rejection of garbage marking while manually rooted and of overwrite while pinned
 - logical invalidation before physical removal
 - hierarchy-wide logical invalidation and explicit reparent escape
 - package unload, World retirement, PIE stop, and engine exit using hierarchy requests

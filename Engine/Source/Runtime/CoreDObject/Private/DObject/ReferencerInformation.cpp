@@ -12,7 +12,7 @@
 namespace Durin
 {
 	auto FindObjectReferencers(DObject* Object, std::span<DObject* const> DeletionRoots,
-		FReferencerInformationList& Out, std::span<const FStrongObjectPtr* const> RetainedByModel) -> bool
+		FReferencerInformationList& Out, std::span<const TStrongObjectPtr<DObject>* const> RetainedByModel) -> bool
 	{
 		CheckGameThread();
 		Out = {};
@@ -42,10 +42,10 @@ namespace Durin
 			if (Inside(Owner, Object) || (Cast<DPackage>(Owner) && Inside(Object, Owner)))
 			{
 				uint32 Excluded = 0;
-				std::unordered_set<const FStrongObjectPtr*> Seen;
+				std::unordered_set<const TStrongObjectPtr<DObject>*> Seen;
 				for (const auto* Root : RetainedByModel)
 					if (Root && Seen.insert(Root).second && Root->Get() == Owner) ++Excluded;
-				Native |= Private::GetStrongObjectReferenceCount(FObjectKey(Owner)) > Excluded;
+				Native |= GDObjectArray.GetStrongReferenceCount(Owner) > Excluded;
 			}
 			Collector.Count = 0;
 			// A package's export table is ownership, not a referencer to its exports.

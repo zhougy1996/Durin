@@ -12,12 +12,14 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/Package.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/PackageLinker.h"
 #include "DObject/SoftObjectPtr.h"
+#include "DObject/StrongObjectPtr.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Misc/CoreDelegates.h"
@@ -171,6 +173,8 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	EXPECT_TRUE(InitializeAssetRuntime(Configuration));
 	EXPECT_FALSE(Default->Asset->IsGarbage());
 
+	TStrongObjectPtr<DObject> LateOwner(NewObject<DObject>());
+	const FObjectKey LateKey(LateOwner.Get());
 	Runtime.StopAcceptingRequests();
 	EXPECT_FALSE(InitializeAssetRuntime(Configuration));
 	EXPECT_FALSE(InitializeAssetRuntime());
@@ -191,8 +195,14 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	FCoreDelegates::OnPreExit.Broadcast();
 	EXPECT_TRUE(IsDObjectInitialized());
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, SerialBeforeExit);
+	EXPECT_FALSE(FDObjectArray::IsExitPurge());
+	EXPECT_EQ(GDObjectArray.Resolve(LateKey), LateOwner.Get());
 	FCoreDelegates::OnExit.Broadcast();
 	EXPECT_FALSE(IsDObjectInitialized());
+	EXPECT_TRUE(FDObjectArray::IsExitPurge());
+	EXPECT_EQ(GDObjectArray.Resolve(LateKey), nullptr);
+	LateOwner.Reset();
+	EXPECT_FALSE(LateOwner);
 	EXPECT_FALSE(IsIncrementalPurgePending());
 	const auto SerialAfterExit = GetLastGarbageCollectionStats().CollectionSerial;
 	EXPECT_GT(SerialAfterExit, SerialBeforeExit);

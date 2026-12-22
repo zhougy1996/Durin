@@ -359,7 +359,7 @@ namespace Durin
 		auto* Editors = Editor ? Editor->GetEditorSubsystem<DAssetEditorSubsystem>() : nullptr;
 		const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(OpenTarget->AssetClassName);
 		if (!Definition) return P->Host->OpenAsset(OpenTarget->AssetPath.ToString(), OpenTarget->AssetClassName);
-		FStrongObjectPtr DefinitionLifetime(const_cast<DAssetDefinition*>(Definition));
+		TStrongObjectPtr<const DAssetDefinition> DefinitionLifetime(Definition);
 		FAssetActivateArgs Args{.AssetEditors = Editors,
 			.Assets = {*OpenTarget}, .ActivationMethod = EAssetActivationMethod::Opened};
 		Args.Assets = Definition->PrepareToActivateAssets(Args);
@@ -496,7 +496,7 @@ namespace Durin
 		auto Context = ContentStorage::MakeContentMutationFeedback(Policy);
 		FScopedFeedbackContext Scope(Context);
 		std::vector<DAssetRedirector*> Objects;
-		std::vector<FStrongObjectPtr> Owners;
+		std::vector<TStrongObjectPtr<DObject>> Owners;
 		for (const auto& Path : Paths)
 			if (auto* Package = LoadPackage(Path.GetPackagePath()))
 				if (auto* Alias = Cast<DAssetRedirector>(Package->FindTopLevelAsset(FName(Path.GetAssetName()))))
@@ -553,7 +553,7 @@ namespace Durin
 		if (!AreSaveFlagsSupported(Flags)) return false;
 		std::vector<FContentBrowserNativeItem> Items;
 		std::vector<std::shared_ptr<const FContentBrowserOperationContext>> Policies;
-		std::vector<FStrongObjectPtr> LoadedRoots;
+		std::vector<TStrongObjectPtr<DObject>> LoadedRoots;
 		for (const auto& Entry : Data)
 		{
 			auto P = Payload(*this, Entry);

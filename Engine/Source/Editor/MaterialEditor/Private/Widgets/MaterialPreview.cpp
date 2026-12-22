@@ -91,7 +91,7 @@ namespace Durin::MaterialEditor
 				View.MaterialQualityOverride = Quality;
 				View.OverridePostProcessSettings(Settings);
 				SetViewSettings(View.Settings);
-				PreviewBlendable = Material;
+				PreviewBlendable.Reset(Material);
 			}
 
 			auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override

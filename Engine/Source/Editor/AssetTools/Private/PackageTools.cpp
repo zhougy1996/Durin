@@ -31,7 +31,7 @@ namespace Durin
 				&& FindResidentPackage(Package->GetPackagePathIdentity()) == Package
 				&& !std::ranges::contains(Request.Packages, Package)) Request.Packages.push_back(Package);
 		if (Request.Packages.empty()) return false;
-		std::vector<FStrongObjectPtr> PromptOwners;
+		std::vector<TStrongObjectPtr<DObject>> PromptOwners;
 		std::vector<FPackagePath> Paths;
 		for (auto* Package : Request.Packages)
 		{
@@ -72,7 +72,7 @@ namespace Durin
 			return false;
 		}
 		std::vector<TWeakObjectPtr<DPackage>> Candidates;
-		std::vector<FStrongObjectPtr> Skipped;
+		std::vector<TStrongObjectPtr<DObject>> Skipped;
 		std::unordered_set<DPackage*> Seen;
 		for (DPackage* Package : Params.Packages)
 		{

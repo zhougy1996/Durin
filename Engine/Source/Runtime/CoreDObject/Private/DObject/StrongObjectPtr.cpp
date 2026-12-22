@@ -1,104 +1,30 @@
 #include "DObject/StrongObjectPtr.h"
 
-#include "DObject/ObjectLifecycle.h"
+#include "CoreGlobals.h"
+#include "DObject/DObjectArray.h"
+#include "DObject/ObjectKey.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
 {
-	namespace
+	auto DObject::ReleaseRef() const -> void
 	{
-		auto GetStrongReferences() -> std::unordered_map<FObjectKey, uint32, FObjectKeyHash>&
-		{
-			static std::unordered_map<FObjectKey, uint32, FObjectKeyHash> References;
-			return References;
-		}
-
-		auto AcquireStrongReference(FObjectKey Handle) -> FObjectKey
-		{
-			if (!Handle.ResolveObjectPtr()) return nullptr;
-			++GetStrongReferences()[Handle];
-			return Handle;
-		}
-
-		auto ReleaseStrongReference(FObjectKey Handle) -> void
-		{
-			if (Handle.IsNull()) return;
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			auto& References = GetStrongReferences();
-			const auto It = References.find(Handle);
-			check(It != References.end() && It->second > 0);
-			if (--It->second == 0) References.erase(It);
-		}
-	}
-
-	FStrongObjectPtr::FStrongObjectPtr(DObject* InObject)
-		: Handle(AcquireStrongReference(FObjectKey(InObject)))
-	{
-	}
-
-	FStrongObjectPtr::FStrongObjectPtr(FObjectKey InHandle)
-		: Handle(AcquireStrongReference(InHandle))
-	{
-	}
-
-	FStrongObjectPtr::~FStrongObjectPtr()
-	{
-		ReleaseStrongReference(Handle);
-	}
-
-	FStrongObjectPtr::FStrongObjectPtr(const FStrongObjectPtr& Other)
-		: Handle(AcquireStrongReference(Other.Handle))
-	{
-	}
-
-	auto FStrongObjectPtr::operator=(const FStrongObjectPtr& Other) -> FStrongObjectPtr&
-	{
-		if (this == &Other) return *this;
-		FStrongObjectPtr Copy(Other);
-		return *this = std::move(Copy);
-	}
-
-	FStrongObjectPtr::FStrongObjectPtr(FStrongObjectPtr&& Other) noexcept
-		: Handle(Other.Handle)
-	{
-		Other.Handle = nullptr;
-	}
-
-	auto FStrongObjectPtr::operator=(FStrongObjectPtr&& Other) noexcept -> FStrongObjectPtr&
-	{
-		if (this == &Other) return *this;
-		ReleaseStrongReference(Handle);
-		Handle = Other.Handle;
-		Other.Handle = nullptr;
-		return *this;
-	}
-
-	auto FStrongObjectPtr::Get() const -> DObject*
-	{
-		return Handle.ResolveObjectPtr();
-	}
-
-	auto FStrongObjectPtr::Reset() -> void
-	{
-		ReleaseStrongReference(Handle);
-		Handle = nullptr;
+		GDObjectArray.GetSlotChecked(this).ReleaseRef();
 	}
 
 	namespace Private
 	{
-		auto GetStrongObjectReferenceCount(FObjectKey Handle) -> uint32
+		auto ReleaseDObject(const DObject* Object) -> void
 		{
-			const auto It = GetStrongReferences().find(Handle);
-			return It == GetStrongReferences().end() ? 0 : It->second;
+			// A static owner can outlive both its object and the object array.
+			if (!FDObjectArray::IsExitPurge()) Object->ReleaseRef();
 		}
 
-		auto AddStrongObjectReferences(FReferenceCollector& Collector) -> void
+		auto GetStrongObjectReferenceCount(FObjectKey Handle) -> uint32
 		{
-			for (const auto& [Handle, Count] : GetStrongReferences())
-			{
-				(void)Count;
-				if (auto* Object = Handle.ResolveObjectPtr()) Collector.AddReferencedObject(Object);
-			}
+			if (GIsGameThreadIdInitialized) CheckGameThread();
+			const auto* Object = GDObjectArray.Resolve(Handle);
+			return Object ? GDObjectArray.GetStrongReferenceCount(Object) : 0;
 		}
 	}
 }

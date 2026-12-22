@@ -139,15 +139,15 @@ namespace Durin::MaterialEditor
 		auto MakeConstant(std::span<const float> Value) -> TStrongObjectPtr<DMaterialExpression>
 		{
 			TStrongObjectPtr<DMaterialExpression> Result;
-			if (Value.size() == 1) { auto* E = NewObject<DMaterialExpressionScalarConstant>(); E->Value = Value[0]; Result = E; }
-			if (Value.size() == 2) { auto* E = NewObject<DMaterialExpressionVector2Constant>(); E->Value = FVector2(Value[0], Value[1]); Result = E; }
+			if (Value.size() == 1) { auto* E = NewObject<DMaterialExpressionScalarConstant>(); E->Value = Value[0]; Result.Reset(E); }
+			if (Value.size() == 2) { auto* E = NewObject<DMaterialExpressionVector2Constant>(); E->Value = FVector2(Value[0], Value[1]); Result.Reset(E); }
 			if (Value.size() == 3)
 			{
 				auto* E = NewObject<DMaterialExpressionVector3Constant>();
 				E->Value = FVector3(Value[0], Value[1], Value[2]);
-				Result = E;
+				Result.Reset(E);
 			}
-			if (Value.size() == 4) { auto* E = NewObject<DMaterialExpressionVector4Constant>(); E->Value = FVector4(Value[0], Value[1], Value[2], Value[3]); Result = E; }
+			if (Value.size() == 4) { auto* E = NewObject<DMaterialExpressionVector4Constant>(); E->Value = FVector4(Value[0], Value[1], Value[2], Value[3]); Result.Reset(E); }
 			if (Result) Result->Id = FGuid::NewGuid();
 			return Result;
 		}

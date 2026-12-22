@@ -88,7 +88,7 @@ namespace
             static uint64 NextId = 1;
             FPackagePath Path;
             ASSERT_TRUE(FPackagePath::TryCreate(std::format("/PythonReflectionTests/Scene_{}", NextId++), Path));
-            ScenePackage = CreatePackage(Path);
+            ScenePackage.Reset(CreatePackage(Path));
             auto* World = NewObject<DWorld>(ScenePackage.Get(), "PropertyWorld");
             ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
             EditLevel = World->GetPersistentLevel();

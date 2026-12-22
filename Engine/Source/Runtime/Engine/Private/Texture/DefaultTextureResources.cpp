@@ -28,7 +28,7 @@ namespace Durin
 		template<class T, class DataType>
 		auto InitDefaultTexture(TStrongObjectPtr<T>& Asset, std::unique_ptr<DataType> Data) -> void
 		{
-			Asset = NewObject<T>();
+			Asset.Reset(NewObject<T>());
 			Asset->SetPlatformData(std::move(Data));
 			Asset->UpdateResource();
 			require(Asset->GetResource() && !Asset->GetResource()->IsProxy());

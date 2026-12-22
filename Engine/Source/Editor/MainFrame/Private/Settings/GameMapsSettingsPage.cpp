@@ -60,7 +60,7 @@ namespace Durin::MainFrame
 
 	auto FGameMapsSettingsPage::Reload(bool bReadDisk) -> void
 	{
-		if (!Draft) Draft = NewObject<DGameMapsSettings>(GetTransientPackage());
+		if (!Draft) Draft.Reset(NewObject<DGameMapsSettings>(GetTransientPackage()));
 		SavedStartupMap = {};
 		SavedDefaultMap = {};
 		LoadError.clear();

@@ -1,5 +1,6 @@
 #include "PythonReflectionInternal.h"
 #if DURIN_WITH_PYTHON
+#include "DObject/ObjectLifecycle.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/EditorSubsystem.h"
 #include "Engine/EngineSubsystem.h"
@@ -27,7 +28,7 @@ namespace Durin::PythonReflection::Private
     auto Resolve(FObject* Self, const FEditorScriptCallContext& Context) -> DObject*
     {
         auto& State = *Self->State;
-        if (State.Purged || !State.Root.IsValid()) { State.Purge(); Error(PyExc_ReferenceError, "Native object has been destroyed or purged."); return nullptr; }
+        if (State.Purged || !IsValid(State.Root.Get())) { State.Purge(); Error(PyExc_ReferenceError, "Native object has been destroyed or purged."); return nullptr; }
         if (State.Host != FObjectKey(Context.Host) || State.EndpointId != Context.EndpointId)
         { Error(Registry->AccessError, "Object belongs to another editor Host or endpoint generation."); return nullptr; }
         if (!IsLiveService(State.Root.Get(), Context))
@@ -98,7 +99,7 @@ namespace Durin::PythonReflection::Private
         auto* PythonType = Build(Object->GetClass()); if (!PythonType) return nullptr;
         auto* Self = reinterpret_cast<FObject*>(reinterpret_cast<PyTypeObject*>(PythonType)->tp_alloc(reinterpret_cast<PyTypeObject*>(PythonType), 0));
         Py_DECREF(PythonType); if (!Self) return nullptr;
-        Self->State = new FObjectState{FObjectKey(Context.Host), FObjectKey(Object), Context.EndpointId, FStrongObjectPtr(Object)};
+        Self->State = new FObjectState{FObjectKey(Context.Host), FObjectKey(Object), Context.EndpointId, TStrongObjectPtr<DObject>(Object)};
         Registry->Objects.push_back(Self); return reinterpret_cast<PyObject*>(Self);
     }
 

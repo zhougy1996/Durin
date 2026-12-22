@@ -15,6 +15,7 @@
 #include "Editor/EditorEngineTestSupport.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
@@ -1571,6 +1572,18 @@ namespace
 		}
 		CheckFolder(2);
 	}
+	TEST_F(FContentBrowserDataTests, ShutdownReleasesRegistrationAndSubsystemPins)
+	{
+		auto* Source = NewObject<FProbeContentSource>(Data, {});
+		Source->Initialize();
+		ASSERT_TRUE(Data->ActivateDataSource(FName("Probe")));
+		const FObjectKey Key(Source);
+		Source->Shutdown();
+		MarkAsGarbage(Source);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+	}
+
 	TEST_F(FContentBrowserDataTests, WithdrawalStopsDispatchUntilProviderIsActive)
 	{
 		auto Item = File();

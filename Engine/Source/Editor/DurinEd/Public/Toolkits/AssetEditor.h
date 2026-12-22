@@ -53,7 +53,7 @@ namespace Durin
 		virtual auto AllowsEmptyAssets() const -> bool { return false; }
 	private:
 		friend class DAssetEditorSubsystem;
-		auto Initialize(const FAssetEditorInitArgs& Args, FStrongObjectPtr Provider) -> std::shared_ptr<FAssetEditorToolkit>;
+		auto Initialize(const FAssetEditorInitArgs& Args, TStrongObjectPtr<DObject> Provider) -> std::shared_ptr<FAssetEditorToolkit>;
 		auto ReleaseToolkit() -> void;
 		// Borrowed only while CreateToolkit runs; never retained as runtime state.
 		const FAssetEditorInitArgs* InitializingArgs = nullptr;

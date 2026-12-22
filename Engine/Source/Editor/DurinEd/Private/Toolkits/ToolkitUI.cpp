@@ -143,7 +143,7 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const auto Lease = weak_from_this().lock();
 		if (!GetEditorInstance() || !Lease) return false;
-		const FStrongObjectPtr KeepAlive(GetOwningAssetEditor());
+		const TStrongObjectPtr<DObject> KeepAlive(GetOwningAssetEditor());
 		bool Executed = false;
 		if (auto* AssetEditorSubsystem = GetAssetEditorSubsystem())
 			AssetEditorSubsystem->DispatchEditorCallback([&] {

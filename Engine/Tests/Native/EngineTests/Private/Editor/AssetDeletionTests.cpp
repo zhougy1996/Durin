@@ -644,7 +644,7 @@ TEST_F(FAssetDeleteModelTests, PreservesExternalStrongOwnersOfTheSameObject)
 	DObject* Object = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	const std::array Selection{Object};
-	FStrongObjectPtr External(Object);
+	TStrongObjectPtr<DObject> External(Object);
 	{
 		FAssetDeleteModel Model(Selection);
 		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
@@ -657,7 +657,7 @@ TEST_F(FAssetDeleteModelTests, PreservesExternalStrongOwnersOfTheSameObject)
 	FAssetDeleteModel Model(Selection);
 	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
 	ASSERT_TRUE(Model.CanDelete()) << Model.GetProgressText();
-	External = FStrongObjectPtr(Object);
+	External = TStrongObjectPtr<DObject>(Object);
 	EXPECT_FALSE(Model.DoDelete());
 	EXPECT_EQ(Model.GetDeletedObjectCount(), 0);
 	EXPECT_TRUE(IsValid(Object));
@@ -675,7 +675,7 @@ TEST_F(FAssetDeleteModelTests, PreservesDirtyUnselectedSiblingAndPersistsItsPack
 	ASSERT_TRUE(SavePackage(Package));
 	Package->MarkDirty();
 	const auto SiblingIdentity = Sibling->GetObjectPath();
-	FStrongObjectPtr SiblingOwner(Sibling);
+	TStrongObjectPtr<DObject> SiblingOwner(Sibling);
 	const std::array Selection{Object};
 	FAssetDeleteModel Model(Selection);
 	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));

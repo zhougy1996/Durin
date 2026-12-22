@@ -25,7 +25,7 @@ namespace Durin
 		struct FSelection
 		{
 			FAssetOpenTarget Target;
-			FStrongObjectPtr Definition;
+			TStrongObjectPtr<DObject> Definition;
 			FAssetOpenSupport Support;
 			EToolkitMode Mode = EToolkitMode::Standalone;
 		};
@@ -52,7 +52,7 @@ namespace Durin
 			const auto Mode = Support.ResolveToolkitMode(Args.ToolkitMode, Args.Host ? std::optional(Args.Host->GetToolkitMode()) : std::nullopt);
 			if (Support.OpenMethod != Args.OpenMethod || !Mode || (Args.Host && !Args.Host->IsAvailable()))
 			{ Handled = false; continue; }
-			Selection.push_back({Target, FStrongObjectPtr(const_cast<DAssetDefinition*>(Definition)), Support, *Mode});
+			Selection.push_back({Target, TStrongObjectPtr<DObject>(const_cast<DAssetDefinition*>(Definition)), Support, *Mode});
 			OpeningPaths.insert(Target.AssetPath);
 			Reserved.push_back(Target.AssetPath);
 		}
@@ -72,7 +72,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Selection.size(); ++Index)
 		{
 			auto Batch = std::ranges::find_if(Batches, [&](const auto& Group) {
-				return Args.bCreateSingleEditor || Selection[Group.front()].Definition.GetKey() == Selection[Index].Definition.GetKey();
+				return Args.bCreateSingleEditor || Selection[Group.front()].Definition.Get() == Selection[Index].Definition.Get();
 			});
 			if (Batch == Batches.end()) Batches.push_back({Index}); else Batch->push_back(Index);
 		}
@@ -90,8 +90,8 @@ namespace Durin
 			DispatchEditorCallback([&] {
 				struct FDispatchScope
 				{
-					FStrongObjectPtr& Slot;
-					FStrongObjectPtr Previous;
+					TStrongObjectPtr<DObject>& Slot;
+					TStrongObjectPtr<DObject> Previous;
 					~FDispatchScope() { Slot = std::move(Previous); }
 				} Scope{DispatchingDefinition, std::move(DispatchingDefinition)};
 				DispatchingDefinition = Selection[Batch.front()].Definition;

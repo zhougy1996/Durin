@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
 #include "MaterialDraftChanges.h"
 #include "Materials/Material.h"
@@ -20,8 +21,8 @@ namespace Durin::MaterialEditor
 		~FMaterialEditingSession();
 		auto Initialize(DMaterial& Source, EMaterialEditCompileMode Mode,
 			std::string& Error) -> bool;
-		auto GetWorkingMaterial() const -> DMaterial* { return Working.Get(); }
-		auto GetSource() const -> DMaterial* { return Source.Get(); }
+		auto GetWorkingMaterial() const -> DMaterial* { auto* Object = Working.Get(); return IsValid(Object) ? Object : nullptr; }
+		auto GetSource() const -> DMaterial* { auto* Object = Source.Get(); return IsValid(Object) ? Object : nullptr; }
 		auto GetDraftChange() const -> EMaterialDraftChange;
 		auto HasUnappliedChanges() const -> bool { return GetDraftChange() != EMaterialDraftChange::None; }
 		// A revision is available only while the draft is clean and idle.

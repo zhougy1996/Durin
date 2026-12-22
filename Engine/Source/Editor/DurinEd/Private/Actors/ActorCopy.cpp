@@ -5,6 +5,7 @@
 #include "Components/SplineComponent.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
 #include "DObject/StrongObjectPtr.h"
@@ -147,7 +148,7 @@ namespace Durin
 		~FReader() override
 		{
 			for (auto& Actor : Actors)
-				if (Actor && !Level.ContainsActor(Actor.Get()))
+				if (IsValid(Actor.Get()) && !Level.ContainsActor(Actor.Get()))
 				{
 					require(Actor->Rename(NAME_None, GetTransientPackage(), ERenameFlags::DoNotDirty));
 					MarkObjectHierarchyAsGarbage(Actor.Get());
@@ -255,7 +256,7 @@ namespace Durin
 			}
 			for (auto& Actor : Actors)
 			{
-				if (!Actor) return false;
+				if (!IsValid(Actor.Get())) return false;
 				Actor->ResetOwnedComponents();
 				{
 					FScopedSuspendRerunConstructionScripts Suspend(*Actor, false);
@@ -274,7 +275,7 @@ namespace Durin
 							Component->PostEditChangeProperty({});
 					}
 				}
-				if (!Actor || !Actor->RerunConstructionScripts()) return false;
+				if (!IsValid(Actor.Get()) || !Actor->RerunConstructionScripts()) return false;
 			}
 			return true;
 		}
@@ -304,9 +305,9 @@ namespace Durin
 		Level.Modify(false);
 		for (auto& Actor : Actors)
 		{
-			if (!Actor || !CanEditActorLevel(&Level)) continue;
+			if (!IsValid(Actor.Get()) || !CanEditActorLevel(&Level)) continue;
 			Actor->SetTransient(false);
-			Level.AddActor(Actor);
+			Level.AddActor(Actor.Get());
 		}
 		for (const auto& Link : Boundaries)
 		{
@@ -326,7 +327,7 @@ namespace Durin
 		}
 		std::vector<TObjectPtr<AActor>> Result;
 		for (auto& Actor : Actors)
-			if (Actor && Level.ContainsActor(Actor.Get())) Result.emplace_back(Actor.Get());
+			if (IsValid(Actor.Get()) && Level.ContainsActor(Actor.Get())) Result.emplace_back(Actor.Get());
 		return Result;
 	}
 

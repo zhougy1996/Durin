@@ -40,7 +40,7 @@ namespace Durin
 		FStreamableItem(FSoftObjectPath InPath, DObject* InTarget) : Path(std::move(InPath)), Target(InTarget) {}
 
 		FSoftObjectPath Path;
-		FStrongObjectPtr Target;
+		TStrongObjectPtr<DObject> Target;
 		// Object slots remember the package acquired with the target.
 		std::shared_ptr<FStreamableItem> Package;
 		size_t HandleCount = 0;
