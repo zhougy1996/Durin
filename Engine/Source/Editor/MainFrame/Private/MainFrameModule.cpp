@@ -64,7 +64,6 @@
 #include "AssetDeleteModel.h"
 #include "DObject/Package.h"
 
-#include "Widgets/MFunctionWidget.h"
 #include "Widgets/MWindow.h"
 #include "Rendering/MonaRenderer.h"
 
@@ -1304,8 +1303,7 @@ namespace Durin
 				Context->bProjectBrowserOpen = false;
 		});
 
-		auto EditorRootWidget = std::make_shared<MFunctionWidget>();
-		EditorRootWidget->Construct([WeakContext,
+		Context.RootWindow->SetImmediateDrawCallback([WeakContext,
 			ViewState = FMainFrameViewState{}]() mutable {
 			auto* Editor = GEditor;
 			if (!Editor) return;
@@ -1365,7 +1363,6 @@ namespace Durin
 			DrawAssetEditorCloseConfirmation(*Context);
 			DrawExitConfirmation(*Context);
 		});
-		Context.RootWindow->SetContent(EditorRootWidget);
 
 		// Keep the native window hidden until its persisted display state has been
 		// applied. Showing it before maximizing causes a visible normal-size frame

@@ -442,7 +442,7 @@ namespace Durin
 		Widget.SetDisplaySource(Viewport);
 		auto Draw = [&](FVector2f Size) {
 			Widget.SetDesiredSize(Size);
-			Widget.Draw();
+			Widget.DrawImmediate();
 			ASSERT_TRUE(Widget.WasTextureDrawn());
 			const auto UITexture = Viewport->GetDisplayTexture();
 			ASSERT_TRUE(Backend.IsTextureRegistered(UITexture));

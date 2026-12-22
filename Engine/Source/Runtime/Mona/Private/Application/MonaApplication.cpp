@@ -319,7 +319,7 @@ namespace Durin::Mona
 		{
 			if (Window != nullptr)
 			{
-				Window->Draw();
+				Window->DrawImmediate();
 			}
 		}
 	}

@@ -64,7 +64,7 @@ namespace Durin::Mona
 
 		MONA_API auto GetWindows() const -> const std::vector<std::shared_ptr<MWindow>>&;
 
-		MONA_API auto FindWidgetWindow(const std::shared_ptr<MWidget>& InWidget) -> std::shared_ptr<MWindow>;
+		MONA_API static auto FindWidgetWindow(const std::shared_ptr<MWidget>& InWidget) -> std::shared_ptr<MWindow>;
 
 		MONA_API auto FindWindowByPlatformWindow(const std::shared_ptr<FGenericWindow>& InPlatformWindow) const -> std::shared_ptr<MWindow>;
 

@@ -13,6 +13,48 @@
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MonaWidgetRoot.h"
+
+TEST(FMonaWindowTests, ImmediateCallbackKeepsStateAndCanClearItself)
+{
+	auto Window = std::make_shared<Durin::MWindow>();
+	auto Content = std::make_shared<Durin::MWidget>();
+	int Calls = 0;
+	ASSERT_TRUE(Window->SetImmediateDrawCallback([&, Count = 0]() mutable {
+		if (++Count == 2) Window->SetImmediateDrawCallback({});
+		Calls = Count;
+	}));
+	Durin::FMonaWidgetRoot Root;
+	EXPECT_FALSE(Root.SetContent(Window));
+	EXPECT_FALSE(Window->SetContent(Content));
+	Window->DrawImmediate();
+	Window->DrawImmediate();
+	Window->DrawImmediate();
+	EXPECT_EQ(Calls, 2);
+	ASSERT_TRUE(Window->SetContent(Content));
+	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
+	EXPECT_EQ(Content->GetParent(), Window);
+	ASSERT_TRUE(Window->SetContent(nullptr));
+	ASSERT_TRUE(Root.SetContent(Window));
+	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
+	ASSERT_TRUE(Root.SetContent(nullptr));
+	EXPECT_TRUE(Window->SetImmediateDrawCallback([] {}));
+}
+
+TEST(FMonaWindowTests, ReplacementDetachesOldTreeAndPreservesWindowLookup)
+{
+	using namespace Durin;
+	auto Window = std::make_shared<MWindow>();
+	auto Panel = std::make_shared<MPanel>();
+	auto Leaf = std::make_shared<MWidget>();
+	ASSERT_TRUE(Panel->AddChild(Leaf));
+	ASSERT_TRUE(Window->SetContent(Panel));
+	EXPECT_FALSE(Window->SetContent(Leaf));
+	EXPECT_EQ(Mona::FMonaApplication::FindWidgetWindow(Leaf), Window);
+	ASSERT_TRUE(Window->SetContent(std::make_shared<MWidget>()));
+	EXPECT_EQ(Mona::FMonaApplication::FindWidgetWindow(Leaf), nullptr);
+	EXPECT_EQ(Leaf->GetParent(), Panel);
+}
 
 namespace
 {
@@ -336,20 +378,20 @@ TEST(FViewportDisplaySourceTests, PublishesSizeBeforeReadingTextureAndDoesNotRet
 {
 	Durin::MViewport Widget;
 	Widget.SetDesiredSize({123.25f, 456.5f});
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_FALSE(Widget.WasTextureDrawn());
 
 	auto Source = std::make_shared<FTestDisplaySource>();
 	Widget.SetDisplaySource(Source);
 	EXPECT_EQ(Widget.GetDisplaySource(), Source);
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->Events, (std::vector<std::string>{"prepare", "get"}));
 	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(123.25f, 456.5f));
 	EXPECT_FALSE(Widget.WasTextureDrawn());
 
 	Source.reset();
 	EXPECT_EQ(Widget.GetDisplaySource(), nullptr);
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_FALSE(Widget.WasTextureDrawn());
 }
 
@@ -364,19 +406,19 @@ TEST(FViewportDisplaySourceTests, UsesCurrentWindowPixelDensityWithoutChangingLa
 	Widget.SetDisplaySource(Source);
 
 	Backend.FramebufferScale = {2.0f, 2.0f};
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(640.5f, 361.0f));
 	EXPECT_EQ(Backend.LastDrawSize, Durin::FVector2f(320.25f, 180.5f));
 	EXPECT_EQ(Widget.GetDesiredSize(), Backend.LastDrawSize);
 
 	// Moving the panel to another window must update the producer without a layout resize.
 	Backend.FramebufferScale = {1.0f, 1.0f};
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(320.25f, 180.5f));
 	EXPECT_EQ(Backend.LastDrawSize, Widget.GetDesiredSize());
 
 	Backend.FramebufferScale = {1.5f, 2.0f};
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(480.375f, 361.0f));
 	EXPECT_EQ(Backend.LastDrawSize, Widget.GetDesiredSize());
 	EXPECT_EQ(Backend.Registered.size(), 1u);
@@ -390,14 +432,14 @@ TEST(FViewportDisplaySourceTests, OnlyVisibleImageSubmissionRequestsSceneWork)
 	Source->Texture = new FTestTexture();
 	Durin::MViewport Widget;
 	Widget.SetDisplaySource(Source);
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->SubmittedCount, 1u);
 	Backend.bDrawSucceeds = false;
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->SubmittedCount, 1u);
 	Source->Texture = nullptr;
 	Backend.bDrawSucceeds = true;
-	Widget.Draw();
+	Widget.DrawImmediate();
 	EXPECT_EQ(Source->SubmittedCount, 1u);
 }
 
@@ -414,8 +456,8 @@ TEST(FViewportDisplaySourceTests, RegistersStableTextureOnceAndReplacesItExactly
 		Durin::MViewport Widget;
 		Widget.SetDesiredSize({320.0f, 180.0f});
 		Widget.SetDisplaySource(FirstSource);
-		Widget.Draw();
-		Widget.Draw();
+		Widget.DrawImmediate();
+		Widget.DrawImmediate();
 		ASSERT_EQ(Backend.Registered.size(), 1u);
 		EXPECT_EQ(Backend.Unregistered.size(), 0u);
 		EXPECT_EQ(Backend.Drawn.size(), 2u);
@@ -423,7 +465,7 @@ TEST(FViewportDisplaySourceTests, RegistersStableTextureOnceAndReplacesItExactly
 
 		const Durin::FTextureRHIRef FirstTexture = FirstSource->Texture;
 		FirstSource->Texture = new FTestTexture();
-		Widget.Draw();
+		Widget.DrawImmediate();
 		ASSERT_EQ(Backend.Registered.size(), 2u);
 		ASSERT_EQ(Backend.Unregistered.size(), 1u);
 		EXPECT_EQ(Backend.Unregistered[0], FirstTexture.GetReference());
@@ -432,12 +474,12 @@ TEST(FViewportDisplaySourceTests, RegistersStableTextureOnceAndReplacesItExactly
 		Widget.SetDisplaySource(SecondSource);
 		ASSERT_EQ(Backend.Unregistered.size(), 2u);
 		EXPECT_EQ(Backend.Unregistered[1], FirstSource->Texture.GetReference());
-		Widget.Draw();
+		Widget.DrawImmediate();
 		ASSERT_EQ(Backend.Registered.size(), 3u);
 		EXPECT_EQ(Backend.Registered[2], SecondSource->Texture.GetReference());
 
 		SecondSource->Texture = nullptr;
-		Widget.Draw();
+		Widget.DrawImmediate();
 		ASSERT_EQ(Backend.Unregistered.size(), 3u);
 	}
 	EXPECT_EQ(Backend.Unregistered.size(), 3u);
@@ -453,11 +495,11 @@ TEST(FViewportDisplaySourceTests, HandlesExpirationDestructionAndUnavailableBack
 	{
 		Durin::MViewport Widget;
 		Widget.SetDisplaySource(Source);
-		Widget.Draw();
+		Widget.DrawImmediate();
 		Source.reset();
 		Widget.SetDisplaySource(nullptr);
 		EXPECT_EQ(Backend.Unregistered.size(), 1u);
-		Widget.Draw();
+		Widget.DrawImmediate();
 	}
 
 	auto ShutdownSource = std::make_shared<FTestDisplaySource>();
@@ -465,12 +507,12 @@ TEST(FViewportDisplaySourceTests, HandlesExpirationDestructionAndUnavailableBack
 	{
 		Durin::MViewport Widget;
 		Widget.SetDisplaySource(ShutdownSource);
-		Widget.Draw();
+		Widget.DrawImmediate();
 		ASSERT_TRUE(Durin::Mona::UnregisterUIBackend(Backend));
-		Widget.Draw();
+		Widget.DrawImmediate();
 		EXPECT_EQ(Backend.Unregistered.size(), 1u);
 		ASSERT_TRUE(Durin::Mona::RegisterUIBackend(Backend));
-		Widget.Draw();
+		Widget.DrawImmediate();
 		EXPECT_EQ(Backend.Registered.size(), 3u);
 	}
 	EXPECT_EQ(Backend.Unregistered.size(), 2u);

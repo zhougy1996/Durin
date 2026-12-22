@@ -10,16 +10,18 @@
 namespace Durin
 {
 	// Coordinates a Mona widget tree with its native platform window.
-	class MWindow : public MWidget
+	class MWindow : public MCompoundWidget
 	{
 	public:
 		MONA_API ~MWindow() override;
 
-		MONA_API auto Draw() -> void override;
+		MONA_API auto DrawImmediate() -> void;
+
+		MONA_API auto SetImmediateDrawCallback(std::function<void()> Callback) -> bool;
 
 		MONA_API auto IsWindow() -> bool override;
 
-		MONA_API auto SetContent(const std::shared_ptr<MWidget>& InContent) -> MWindow&;
+		MONA_API auto SetContent(const std::shared_ptr<MWidget>& InContent) -> bool;
 
 		MONA_API auto PollEvents() const ->  void;
 
@@ -103,6 +105,8 @@ namespace Durin
 		MONA_API auto MinimizeWindow() -> void;
 
 	protected:
+		auto CanMount() const -> bool override { return !ImmediateDraw; }
+
 		std::function<void()> CloseRequestHandler;
 
 		std::string Title;
@@ -124,7 +128,7 @@ namespace Durin
 
 		EViewportPresentationPolicy ViewportPresentationPolicy = EViewportPresentationPolicy::FramePaced;
 
-		std::shared_ptr<MWidget> ContentWidget;
+		std::shared_ptr<std::function<void()>> ImmediateDraw;
 
 		// The Mona window owns its platform window for the same visible lifetime.
 		std::shared_ptr<FGenericWindow> NativeWindow;

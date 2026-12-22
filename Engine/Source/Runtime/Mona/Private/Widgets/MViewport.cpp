@@ -38,7 +38,7 @@ namespace Durin
 		return bLastDrawSucceeded;
 	}
 
-	auto MViewport::Draw() -> void
+	auto MViewport::DrawImmediate() -> void
 	{
 		bLastDrawSucceeded = false;
 

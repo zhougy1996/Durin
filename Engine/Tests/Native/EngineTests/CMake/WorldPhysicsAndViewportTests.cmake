@@ -83,7 +83,7 @@ durin_add_native_test(PhysicsQualificationTests
 durin_add_native_test(MonaCoreBoundaryTests
 	DOMAINS viewport
 	MODULES mona-core
-	SOURCES Private/Viewport/MonaCoreBoundaryTests.cpp
+	SOURCES Private/Viewport/MonaCoreBoundaryTests.cpp Private/Viewport/MonaRetainedTests.cpp
 	LIBRARIES MonaCore
 )
 

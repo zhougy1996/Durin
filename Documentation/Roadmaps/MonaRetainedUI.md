@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-P0 is active in the [Mona Retained Core Plan](../Plans/MonaRetainedCore.md). The existing editor still uses immediate drawing. No performance gain has been measured. Later plan names below describe proposed work.
+[P0](../Plans/MonaRetainedCore.md) is complete. The [retained core](../Runtime/Application/MonaWidgets.md) passed headless tests and the user confirmed editor preview and resize behavior. [P1](../Plans/MonaNativeSurface.md) is active at Stage 0. The existing editor still uses immediate drawing. No performance gain has been measured. Later plan names below describe proposed work.
 
 ## Outcome
 
@@ -31,7 +31,7 @@ The reference is the local UE 5.8.0 source, CL 53629095, under `Engine/Source/Ru
 
 Organize native widgets by child ownership as controls arrive. `MLeafWidget` has no children, `MPanel` arranges multiple slots and `MCompoundWidget` composes one content subtree. Target `MViewport` as a leaf and `MWindow` as a compound widget. Native child windows keep their separate platform hierarchy.
 
-Remove the virtual `MWidget::Draw()` hook and `MFunctionWidget` in P0. MainFrame supplies a window-level immediate callback. `MWindow::SetContent` mounts native content exclusively. Existing viewport consumers use a temporary explicit immediate adapter until native image presentation reaches parity.
+P0 removed the virtual `MWidget::Draw()` hook and `MFunctionWidget`. MainFrame supplies a window-level immediate callback. `MWindow::SetContent` mounts native content exclusively. Existing viewport consumers use a temporary explicit immediate adapter until native image presentation reaches parity.
 
 - **MonaCore** owns widgets, layout, routing, invalidation and logical paint data. Its existing RHI and ApplicationCore dependencies remain. A retained tree must run without starting either service. No Engine, editor, transaction or ImGui dependency.
 - **Mona** owns common controls, host adapters and the first native rendering implementation behind a private boundary. Keep [FMonaRenderer](../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderer.h) responsible for viewport services. Extract a renderer module only if a real dependency requires it. Preserve [module boundaries](../../CMake/Tests/MonaModuleBoundaryTests.cmake).
@@ -44,8 +44,8 @@ Preserve physical input delivery, including releases, to game state. Extend the 
 
 ## Milestones
 
-- [ ] P0: [Mona Retained Core](../Plans/MonaRetainedCore.md) migrates existing immediate callers off the base widget contract. Exit with the editor and previews operational, and deterministic headless layout, paint reuse, hit testing and cancellable drags on two independent roots built from `MWidget`.
-- [ ] P1: Mona Native Surface depends on P0. Capture the existing workload baseline before changing frame integration. Deliver a retained-only window with clipped boxes and images and a concurrent immediate window. Exit after no-backend startup, input isolation, resize, DPI change, minimize, close with work in flight and single presentation per target pass. Verify native `MViewport` and immediate previews against the same display-source and receipt behavior. Retire the adapter only after its last immediate consumer migrates.
+- [x] P0: [Mona Retained Core](../Plans/MonaRetainedCore.md) migrates existing immediate callers off the base widget contract. Exit with the editor and previews operational, and deterministic headless layout, paint reuse, hit testing and cancellable drags on two independent roots built from `MWidget`.
+- [ ] P1: [Mona Native Surface](../Plans/MonaNativeSurface.md) depends on P0. Capture the existing workload baseline before changing frame integration. Deliver a retained-only window with clipped boxes and images and a concurrent immediate window. Exit after no-backend startup, input isolation, resize, DPI change, minimize, close with work in flight and single presentation per target pass. Verify native `MViewport` and immediate previews against the same display-source and receipt behavior. Retire the adapter only after its last immediate consumer migrates.
 - [ ] P2: Mona Common Controls depends on P1. Deliver font shaping and fallback, text measurement, style tokens, stack, scroll, label, button and numeric drag controls. Exit with a keyboard and pointer operated settings form, mixed Chinese and Latin text, matching measure and paint metrics, and explicit font/style invalidation.
 - [ ] P3G: Mona Game Surface depends on P2. Mount a C++ HUD and pause menu over a live game viewport. Exit in a standalone game with no active immediate backend, changing HUD data, keyboard and controller navigation, correct scaling, restored gameplay input on dismissal and clean world replacement.
 - [ ] P3E: Mona Property Editing depends on P2 and can proceed independently of P3G. Mount an opt-in retained Details window using real property handles. Exit with scalar and vector preview, one undo record per changed gesture, no record on cancel or no-op, undo/redo refresh, and safe selection change, stale handle and window teardown. Keep the existing panel selectable for comparison.

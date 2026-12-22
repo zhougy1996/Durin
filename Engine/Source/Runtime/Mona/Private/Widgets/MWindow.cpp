@@ -10,33 +10,23 @@ namespace Durin
 		NativeWindow = nullptr;
 	}
 
-	auto MWindow::Draw() -> void
+	auto MWindow::DrawImmediate() -> void
 	{
-		if (ContentWidget != nullptr)
-		{
-			ContentWidget->Draw();
-		}
+		// Keep the same mutable closure alive even if it clears itself during dispatch.
+		if (auto Callback = ImmediateDraw) (*Callback)();
 	}
 
-	auto MWindow::SetContent(const std::shared_ptr<MWidget>& InContent) -> MWindow&
+	auto MWindow::SetImmediateDrawCallback(std::function<void()> Callback) -> bool
 	{
-		if (ContentWidget == InContent)
-		{
-			return *this;
-		}
+		if (Callback && (IsMounted() || !GetChildren().empty())) return false;
+		ImmediateDraw = Callback ? std::make_shared<std::function<void()>>(std::move(Callback)) : nullptr;
+		return true;
+	}
 
-		if (ContentWidget != nullptr && ContentWidget->GetParent().get() == this)
-		{
-			ContentWidget->AssignParentWidget(nullptr);
-		}
-
-		ContentWidget = InContent;
-		if (ContentWidget != nullptr)
-		{
-			ContentWidget->AssignParentWidget(SharedThis(this));
-		}
-
-		return *this;
+	auto MWindow::SetContent(const std::shared_ptr<MWidget>& InContent) -> bool
+	{
+		if (InContent && ImmediateDraw) return false;
+		return ReplaceContent(InContent);
 	}
 
 	auto MWindow::PollEvents() const -> void

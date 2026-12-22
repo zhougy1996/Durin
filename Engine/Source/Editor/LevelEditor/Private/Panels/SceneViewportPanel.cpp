@@ -375,7 +375,7 @@ namespace Durin::LevelEditor
 		UpdateCameraPreview(Context);
 		if (ViewportWidget != nullptr)
 		{
-			ViewportWidget->Draw();
+			ViewportWidget->DrawImmediate();
 			if (ViewportWidget->WasTextureDrawn())
 			{
 				const ImVec2 VpMin = ImGui::GetItemRectMin();
@@ -575,7 +575,7 @@ namespace Durin::LevelEditor
 		CameraPreviewViewportWidget->SetDesiredSize({PreviewWidth, PreviewHeight});
 		ImGui::SetCursorScreenPos(ImageMin);
 		ImGui::PushClipRect(ViewportMin, ViewportMax, true);
-		CameraPreviewViewportWidget->Draw();
+		CameraPreviewViewportWidget->DrawImmediate();
 		ImGui::PopClipRect();
 		ImGui::SetCursorScreenPos(SavedCursor);
 

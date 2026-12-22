@@ -177,7 +177,7 @@ namespace Durin
 		if (OutInput) *OutInput = {};
 		if (!IsAvailable()) return false;
 		Impl->ViewportWidget->SetDesiredSize({std::max(8.0f, Width), std::max(8.0f, Height)});
-		Impl->ViewportWidget->Draw();
+		Impl->ViewportWidget->DrawImmediate();
 		if (!Impl->ViewportWidget->WasTextureDrawn()) return false;
 		if (OutInput)
 		{

@@ -1,0 +1,58 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+#include "Widgets/MWidget.h"
+
+namespace Durin
+{
+	// One application-thread surface. Paint snapshots contain no widget references.
+	class FMonaWidgetRoot
+	{
+	public:
+		FMonaWidgetRoot() = default;
+		DURIN_NONCOPYABLE(FMonaWidgetRoot)
+		MONACORE_API ~FMonaWidgetRoot();
+		MONACORE_API auto SetContent(std::shared_ptr<MWidget> Widget) -> bool;
+		MONACORE_API auto SetSurface(FVector2f LogicalExtent, float PixelScale) -> bool;
+		MONACORE_API auto Update() -> std::shared_ptr<const FMonaPaintList>;
+		auto GetSnapshot() const -> std::shared_ptr<const FMonaPaintList> { return Snapshot; }
+		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
+		// Pointer positions enter in physical pixels and reach widgets in logical units.
+		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
+		MONACORE_API auto CancelInteraction() -> void;
+		auto GetFocus() const -> std::shared_ptr<MWidget> { return Focus.lock(); }
+		auto GetCapture() const -> std::shared_ptr<MWidget> { return Capture.lock(); }
+
+	private:
+		friend class MWidget;
+		struct FEntry
+		{
+			MWidget* Widget;
+			FMonaRect Bounds;
+			FMonaRect Clip;
+		};
+
+		auto FlushEdits() -> void;
+		auto LoseOwnership(const MWidget* Subtree) -> void;
+		auto RefreshLayout() -> void;
+		auto Arrange(MWidget& Widget, FMonaRect Bounds, FMonaRect ParentClip) -> void;
+		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
+
+		std::shared_ptr<MWidget> Content;
+		std::weak_ptr<MWidget> Focus;
+		std::weak_ptr<MWidget> Capture;
+		// Track invalidation across deferred detach, reattach and host cancellation.
+		std::weak_ptr<MWidget> Requester;
+		std::vector<FEntry> Entries;
+		std::shared_ptr<const FMonaPaintList> Snapshot;
+		std::deque<std::function<void()>> Pending;
+		FVector2f Extent{};
+		float Scale = 1;
+		bool bLayout = true;
+		bool bPaint = true;
+		bool bTraversing = false;
+		bool bDispatch = false;
+		bool bFlushing = false;
+	};
+}

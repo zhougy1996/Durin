@@ -454,7 +454,7 @@ argument boundary rather than compared as arbitrary strings by the loop. These
 components do not change
 `FEngineLoop::Exit()` ownership of explicit process shutdown ordering.
 
-MonaCore owns only reusable widget, event, backend, and display-source
+MonaCore owns the [retained widget tree](MonaWidgets.md), event, backend, and display-source
 contracts. Mona owns the concrete application, native windows, window renderer,
 and higher-level viewport widgets. Engine exposes MonaCore display-source
 contracts publicly and links Mona privately for its concrete application and

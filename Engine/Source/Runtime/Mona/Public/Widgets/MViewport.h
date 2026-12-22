@@ -14,13 +14,13 @@ namespace Durin::Mona
 namespace Durin
 {
 	// Presents a neutral display source inside the Mona widget tree without owning its lifetime.
-	class MViewport : public MWidget
+	class MViewport : public MLeafWidget
 	{
 	public:
 		MViewport() = default;
 		MONA_API ~MViewport() override;
 
-		MONA_API auto Draw() -> void override;
+		MONA_API auto DrawImmediate() -> void;
 
 		MONA_API auto SetDesiredSize(const FVector2f& InDesiredSize) -> void;
 
