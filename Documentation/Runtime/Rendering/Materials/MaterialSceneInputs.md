@@ -186,8 +186,9 @@ and captures material uniforms, textures, samplers and the resolved
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.
 
 `Scene.PostProcessMaterial` depends on completed HDR composition. The stock
-display path performs exposure, tone mapping and optional FXAA once. GBuffer,
-AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect.
+display path performs exposure, tone mapping and optional FXAA once. Shadow,
+contact and cloud diagnostics bypass the effect. Buffer Visualization
+keeps the ordinary material chain available for the production image.
 
 An admitted slot adds one full-resolution target (8 bytes/pixel).
 The pass selects the material fragment shader through `FMaterialShaderMap::TryGetShaders`
@@ -205,10 +206,83 @@ leaves a visible studio input, with existing editor diagnostics.
 
 ## Independent inspection materials
 
-The Engine ships six PostProcess graphs in `Engine/Content/BufferVisualization/`.
+The Engine ships fourteen PostProcess graphs in `Engine/Content/BufferVisualization/`.
 Resolve each package by its leaf object name. Load and retain the requested
 assets explicitly and include them as cook roots when the consuming feature
 is enabled. Ordinary views do not preload or schedule them.
+
+On the game thread, initialize `GetBufferVisualizationData()` before
+enumeration or selection. The catalog reads
+[BufferVisualization.yaml](../../../../Engine/Configs/BufferVisualization.yaml).
+Each ordered `Engine.BufferVisualizationMaterials` entry supplies a material
+object path and a display name. `Display` accepts a Boolean or the name of
+a Boolean setting in the same document. Missing gates default to enabled.
+The first valid key or object alias wins. Both names identify one record.
+Engine keeps strong references through catalog shutdown at engine teardown.
+
+Use `SetVisualizationTarget(Settings, Target)` for the
+`r.BufferVisualizationTarget` input. Unknown names preserve the previous
+selection. Empty, None and Overview select the ordered slots from
+`r.BufferVisualizationOverviewTargets`. The catalog caches the CSV until
+it changes and preserves gaps within the first 16 entries. An empty list
+leaves the scene visible. Set `bVisualizeBuffer` to false to restore normal
+rendering.
+
+Overview evaluates each distinct canonical target once per view at its
+authored location. Every evaluation reads the same inputs as its isolated
+view. The first reduction applies manual exposure and display mapping to
+HDR samples before filtering. The second reduction produces a quarter-size
+RGBA16F texture shared by repeated slots. Each step rounds dimensions up
+and clamps samples to the source rect. The compositor loads the normal
+display output after `Scene.PostProcess`, so holes and failed slots retain
+the underlying scene. Missing attachments produce magenta. A final texture
+capture observes the grid and borders after `Scene.VisualizeBuffer`. Labels
+and hover selection belong to the viewport UI. Display adds no readback.
+
+`ResolvePostProcessMaterials_GameThread` seals each view after extension edits.
+A submission borrows the selected proxies under the ordinary material queue
+ordering rules. The submitted copy suppresses cloud and shadow diagnostics
+only for the view with an explicit selection.
+The renderer evaluates the selected material before the ordinary chain
+at its authored location and chooses the display input after both chains.
+Pre-display extensions retain production inputs. Data outputs bypass FXAA,
+bloom and tone mapping. `ApplyAutoExposure` opts into Durin's manual EV and
+display mapping. `EnableOnMobile` is catalog metadata.
+
+A view may attach a one-shot `std::shared_ptr<FBufferVisualizationCapture>` to
+`Settings.BufferCapture` before submission. Supply ordered catalog names in
+`FBufferCaptureRequest::Targets`. The engine resolves aliases, reuses display
+slots and appends capture-only materials without selecting them for display.
+Each request belongs to one view. Supply a new request to capture another
+frame. A pixel coordinate is relative to the fitted view and selects one
+source texel before downsampling. Omit it for a full image.
+
+Choose Pipe for top-down RGBA32F in memory, LinearPFM for RGB float32 files
+or PNG for sRGB display output. Floating-point capture requests a 32-bit
+material target. It preserves the authored material result, including any
+normal encoding or depth normalization in the material. GTAO uses its native
+input precision. PNG uses the same range, manual exposure and display
+mapping as the preview. Neither format includes Overview borders or labels.
+
+Observe `GetState()` until Complete, Failed or Canceled. Normal RHI frame
+processing advances transfers independently of the observer. An offscreen
+host that stops submitting frames must keep pumping RHI readbacks. `GetResult()` reports the frame and family
+view index, dimensions and ordered images or an error. Filenames include
+frame, view, request position and sanitized name. Exclusive creation with a
+numeric suffix preserves previous captures. Cancel stops further delivery
+and file writes after any write already in progress.
+
+A request accepts up to 64 ordered slots. Each unique material output
+feeds one `AddReadbackTexturePass` before tile reduction. Pixel inspection
+copies only the requested texel. PNG uses a separate display conversion.
+Repeated names share GPU work and encoding. File outputs can complete in
+any order. Results retain request order. The task scheduler handles encoding
+when available. Ordinary display queues no readback.
+
+The catalog also registers native records without a material. Their typed
+request travels with each frozen slot. The [GTAO producer](../Features/GroundTruthAmbientOcclusion.md)
+publishes requested intermediates into the same per-view context as material
+results. These data targets require Lit and Solid and keep the scene route unchanged.
 
 | Package | Linear RGB before display conversion |
 | --- | --- |
@@ -218,11 +292,22 @@ is enabled. Ordinary views do not preload or schedule them.
 | `/Engine/BufferVisualization/M_PP_Metallic` | Metallic |
 | `/Engine/BufferVisualization/M_PP_SceneDepth` | saturate(SceneDepth / InspectionRange) |
 | `/Engine/BufferVisualization/M_PP_MaterialAO` | Material occlusion independent of GTAO |
+| `/Engine/BufferVisualization/M_PP_AmbientOcclusion` | Resolved screen-space visibility, white when disabled on the deferred route |
+| `/Engine/BufferVisualization/M_PP_Specular` | Decoded Specular including the exact 0.5 default |
+| `/Engine/BufferVisualization/M_PP_GeometricNormal` | Geometric normal × 0.5 + 0.5 |
+| `/Engine/BufferVisualization/M_PP_ShadingModel` | Masked model ID. Black for no receiver, green for Standard Lit and white for ClearCoat |
+| `/Engine/BufferVisualization/M_PP_SceneDepthWorldUnits` | Positive linear view Z, zero for invalid samples |
+| `/Engine/BufferVisualization/M_PP_DeviceDepth` | Raw reversed device depth |
+| `/Engine/BufferVisualization/M_PP_SceneColor` | Input0 before the pre-bloom chain |
+| `/Engine/BufferVisualization/M_PP_PreTonemapHDRColor` | Fixed Input2 before tone mapping |
+| `/Engine/BufferVisualization/M_PP_PostTonemapHDRColor` | Fixed Input3 after tone mapping and before FXAA |
 
 Keep `InspectionRange` positive. Its default is 100 world units. The generic
 SceneDepth node still returns linear view Z in world units. Only this graph
-normalizes the result. Scalar outputs replicate across RGB. All six graphs
-preserve input alpha and use `BL_SceneColorBeforeBloom`.
+normalizes the result. Scalar outputs replicate across RGB. All graphs preserve
+input alpha. The two fixed tone-map inputs use `BL_SceneColorAfterTonemapping`.
+The rest use `BL_SceneColorBeforeBloom`. The display target clamps world-unit
+values above one. Use the independent float result for numeric inspection.
 
 Resolve the view's shader map and render proxy before submission. On the
 render thread, prepare each proxy with `PostProcess::PrepareMaterial` and

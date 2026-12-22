@@ -17,17 +17,16 @@ Unlit views neither allocate nor sample GTAO. Editor controls are defined by
 
 The local half-resolution sequence is GBuffer/D32, representative selector,
 raw GTAO, horizontal/vertical bilateral filtering, then full-resolution resolve.
-Graph setup selects the raw, filtered, resolved and selector SRVs for both
-production and isolated deferred lighting. The half-resolution route binds the
-full-size resolve and the representative selector. The full-resolution route
+Production lighting reads only resolved visibility, with white as fallback.
+GTAO visualization selects raw, filtered, resolved and selector SRVs.
+The half-resolution route binds the full-size resolve and the representative selector. The full-resolution route
 reuses the filtered SRV for resolved visibility and binds white to the selector.
-Raw visualization uses the regenerated raw diagnostic SRV when present and the
-filtered SRV otherwise. With AO disabled or unavailable, all four slots share
-the same white SRV. These texture
-dependencies order the producer and consumer in the
+Raw visualization uses the retained raw diagnostic SRV when present and the
+filtered SRV otherwise. These texture dependencies order the producer and
+consumer in the
 [frame schedule](../Pipeline/RendererFramePreparation.md#render-graph-frame-schedule).
 
-The full-resolution resolved factor is consumed only by the deferred
+In scene lighting, only one call consumes resolved visibility, the deferred
 environment-light call. Directional and local direct lighting,
 directional/contact shadow visibility, emissive, opacity, Unlit and translucent
 surfaces, SkyBox/background, display, and editor assistance do not consume it.
@@ -89,11 +88,15 @@ output regardless of prior view order.
 
 Development modes visualize native-domain Raw visibility, bilateral Confidence
 classes, native-domain Filtered visibility, and the full-resolution FinalFactor
-product of material AO and resolved GTAO. Diagnostics render through an
-isolated deferred target and then the ordinary display transform; they do not
-replace production Scene Color. Raw diagnostic mode regenerates the
-deterministic native raw signal after filtering while retaining the production
-filtered and resolved outputs.
+product of material AO and resolved GTAO. These isolated outputs share the
+view's evaluation. A Raw request keeps the first R8 result and gives the
+vertical filter a separate native-size R8 target. This adds one byte per
+native pixel only while Raw is requested. Other views reuse the raw target.
+
+The AmbientOcclusion material reads resolved visibility alone. Disabled
+production AO returns white even when a GTAO diagnostic requests evaluation.
+The four GTAO diagnostics retain their receiver mask and use the shared
+visualization compositor. Select them by catalog name.
 
 Per-view counters report attempted, enabled, selected half/full quality,
 unavailable, raw-pass failure, filter-pass failure, resolve-pass failure,

@@ -78,6 +78,13 @@ namespace Durin
 		bool bUsesWPO = false;
 		bool bUsesMask = false;
 		FMaterialProgramRequirements Context;
+		bool RequiresDeferredSceneTextures() const
+		{
+			return std::ranges::any_of(SceneTextures, [](const auto& Read) {
+				return Read.InputId == EMaterialSceneTextureId::AmbientOcclusion ||
+					MaterialSceneTextures[size_t(Read.InputId)].GBuffer != EMaterialGBufferRead::None;
+			});
+		}
 		auto operator==(const FMaterialEntryRequirements&) const -> bool = default;
 	};
 	struct FMaterialMeshPermutation

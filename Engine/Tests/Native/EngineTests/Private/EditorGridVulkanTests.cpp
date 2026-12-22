@@ -537,7 +537,7 @@ namespace Durin
 				ASSERT_NE(HDRTarget, nullptr);
 				FRHIRenderPassInfo HDRPass{};
 				HDRPass.RenderTargetLayout =
-					RenderTargetLayouts::MakeGBufferDebugOutput();
+					RenderTargetLayouts::MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
 				HDRPass.ColorRenderTargets[0] = HDRTarget;
 				HDRPass.ColorClearValues[0] =
 					FClearValueBinding(4.0f, 2.0f, 0.5f, 0.5f);
@@ -622,7 +622,7 @@ namespace Durin
 			FViewRouteCase{"CameraPreview", 80, 45, 1.0f, false},
 			FViewRouteCase{"AssetThumbnail", 96, 96, 0.0f, true}
 		};
-		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, EGBufferDebugMode Mode = EGBufferDebugMode::Disabled, const char* ExpectedPass = nullptr) {
+		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, const char* ExpectedPass = nullptr) {
 			FByteBuffer Pixels;
 			FSceneViewInitOptions View;
 			View.UnconstrainedViewRect.Width = Route.Width;
@@ -630,17 +630,14 @@ namespace Durin
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.ExposureEV = Route.ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = Route.bEnableFXAA;
-			FSceneViewRenderOptions Options;
-			Options.GBufferDebugMode = Mode;
-			if (Mode != EGBufferDebugMode::Disabled) Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
-			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options),
+			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, {}),
 				Route.Name, Route.Width, Route.Height, Pixels, nullptr, ExpectedPass), ERenderViewResult::Success);
 			return Pixels;
 		};
 		std::array<Durin::FByteBuffer, 4> RoutePixels;
 		for (size_t Index = 0; Index < ViewRouteCases.size(); ++Index)
 		{
-			RoutePixels[Index] = CaptureViewRoute(ViewRouteCases[Index], EGBufferDebugMode::Disabled, "Scene.ProductionDeferred");
+			RoutePixels[Index] = CaptureViewRoute(ViewRouteCases[Index], "Scene.ProductionDeferred");
 			EXPECT_EQ(RoutePixels[Index].size(), static_cast<size_t>(ViewRouteCases[Index].Width) * ViewRouteCases[Index].Height * 4u);
 			ASSERT_GE(RoutePixels[Index].size(), 4u);
 			EXPECT_NEAR(std::to_integer<uint8>(RoutePixels[Index][3]), 128u, 1u);
@@ -655,40 +652,22 @@ namespace Durin
 		EXPECT_EQ(MainAfterOtherViews, RoutePixels.front());
 		FScopedViewTelemetry CaptureTelemetry;
 		const std::array<size_t, 5> GBufferRouteOrder{3u, 1u, 2u, 0u, 3u};
-		Durin::FByteBuffer FirstThumbnailDebug;
+		Durin::FByteBuffer FirstThumbnail;
 		for (size_t OrderIndex = 0;
 			 OrderIndex < GBufferRouteOrder.size(); ++OrderIndex)
 		{
 			const FViewRouteCase& Route =
 				ViewRouteCases[GBufferRouteOrder[OrderIndex]];
-			const Durin::FByteBuffer DebugPixels =
-				CaptureViewRoute(Route, EGBufferDebugMode::Flags);
-			EXPECT_EQ(DebugPixels.size(), static_cast<size_t>(Route.Width) * Route.Height * 4u);
+			const Durin::FByteBuffer RouteImage =
+				CaptureViewRoute(Route);
+			EXPECT_EQ(RouteImage.size(), static_cast<size_t>(Route.Width) * Route.Height * 4u);
 			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferEnabledViews, 1u);
-			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugViews, 1u);
-			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugFailures, 0u);
-			EXPECT_EQ(
-				GLastViewTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u
-			);
-			EXPECT_EQ(
-				GLastViewTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u
-			);
-			EXPECT_EQ(
-				GLastViewTelemetry.Deferred.DeferredDirectionalPassFailures, 0u
-			);
-			EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, DeferredLighting::CalculateTargetBytes(Route.Width, Route.Height));
 			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GBufferContract::CalculateTargetBytes(Route.Width, Route.Height));
 			if (OrderIndex == 0u)
-				FirstThumbnailDebug = DebugPixels;
+				FirstThumbnail = RouteImage;
 			if (OrderIndex + 1u == GBufferRouteOrder.size())
-				EXPECT_EQ(DebugPixels, FirstThumbnailDebug);
+				EXPECT_EQ(RouteImage, FirstThumbnail);
 		}
-		// Count requests debug resources but is rejected by the debug draw. Keep scene color
-		// even though the isolated deferred pass also produced a texture.
-		EXPECT_EQ(CaptureViewRoute(ViewRouteCases.front(), EGBufferDebugMode::Count), RoutePixels.front());
-		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugViews, 0u);
-		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugFailures, 1u);
-		EXPECT_GT(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 
 		const FVector3 SimpleElementForward{1.0, 1.0, -0.5};
 		uint64 SimpleDraws = 0, GizmoDraws = 0;
@@ -937,7 +916,7 @@ namespace Durin
 		{
 			const std::optional Request{FAmbientOcclusionPassSettings{
 				.Quality = bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution : EGroundTruthAmbientOcclusionQuality::FullResolution,
-				.DebugMode = bHalf ? EGroundTruthAmbientOcclusionDebugMode::Raw : EGroundTruthAmbientOcclusionDebugMode::Disabled}};
+				.bDiagnostic = bHalf, .bKeepRaw = bHalf}};
 			std::optional<FAmbientOcclusionPassSettings> Prepared;
 			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				Prepared = PrepareAmbientOcclusion_RenderThread(Commands, FullscreenGeometry, Request);
@@ -1019,7 +998,7 @@ namespace Durin
 		auto PrepareDeferred = [&](bool bLightVolumes) {
 			return PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				return DeferredLighting::PrepareResources(Commands, FullscreenGeometry, Resources,
-						true, true, bLightVolumes);
+						bLightVolumes);
 			});
 		};
 		EXPECT_TRUE(PrepareDeferred(false));
@@ -1100,10 +1079,11 @@ namespace Durin
 								 bool bEnableFXAA,
 								 bool bEnableContactShadows,
 								 bool bEditorAssistance,
-								 bool bGBufferDebug = false, const char* ExpectedPass = nullptr
+								 const char* ExpectedPass = nullptr
 							 ) {
 			FTextureRHIRef PreparationTarget;
-			FSceneViewInitOptions View = bGBufferDebug ? MakeGridView({1.0, 1.0, -0.5}) : FSceneViewInitOptions{};
+			auto View = MakeGridView({1.0, 1.0, -0.5});
+			View.Settings.Mode.RenderMode = ERenderMode::Lit;
 			View.EditorGrid.bVisible = bEditorAssistance;
 			View.State = ViewBorrow;
 			View.UnconstrainedViewRect.Width = Width;
@@ -1112,9 +1092,6 @@ namespace Durin
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
 			View.Settings.DirectionalShadow.bEnableContactShadows = bEnableContactShadows;
-			FSceneViewRenderOptions Options;
-			if (bGBufferDebug) Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
-			Options.GBufferDebugMode = bGBufferDebug ? EGBufferDebugMode::ReconstructionError : EGBufferDebugMode::Disabled;
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				if (!PreparationTarget)
@@ -1122,7 +1099,7 @@ namespace Durin
 						FRHITextureCreateDesc::Create2D("PresentPreparation", Width, Height, Viewport->GetFormat())
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
 				const auto State = PrepareValidationView(Renderer, Commands,
-					Durin::FSceneViewFamily(Scene.get(), View, Options, true), PreparationTarget);
+					Durin::FSceneViewFamily(Scene.get(), View, {}, true), PreparationTarget);
 				if (State == ERenderViewResult::RendererResourcesPending) return false;
 				if (State != ERenderViewResult::Success)
 				{
@@ -1135,7 +1112,7 @@ namespace Durin
 				EXPECT_NE(BackBuffer, nullptr);
 				if (BackBuffer)
 				{
-					FSceneViewFamily Family(Scene.get(), View, Options, true);
+					FSceneViewFamily Family(Scene.get(), View, {}, true);
 					Family.bCaptureGraph = true;
 					const auto Before = Commands.WaitAndGetNumRecordedDrawCommands();
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, BackBuffer);
@@ -1179,17 +1156,11 @@ namespace Durin
 		ResizeViewport(96, 64);
 		EXPECT_EQ(RenderPresent(96, 64, 1.0f, false, false, false), ERenderViewResult::Success);
 		ResizeViewport(129, 129);
-		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, false, "Scene.ProductionDeferred"), ERenderViewResult::Success);
-		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, true), ERenderViewResult::Success);
+		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, "Scene.ProductionDeferred"), ERenderViewResult::Success);
 		const auto WithoutGrid = RecordedDraws;
 		FScopedViewTelemetry CaptureTelemetry;
-		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, true, true), ERenderViewResult::Success);
+		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, true), ERenderViewResult::Success);
 		EXPECT_EQ(RecordedDraws, WithoutGrid + 1);
-		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
-		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
-		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);
-		EXPECT_GT(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
-		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes / 8u * GBufferContract::BytesPerPixel);
 
 		Viewport = nullptr;
 		ViewStateOwner.Destroy();

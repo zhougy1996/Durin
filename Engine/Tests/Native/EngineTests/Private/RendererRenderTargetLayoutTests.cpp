@@ -327,23 +327,10 @@ namespace Durin
 		);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, DeferredDirectionalTargetFreezesLayoutUniformAndByteBudget)
+	TEST(FRendererRenderTargetLayoutTests, DeferredLightingUniformSizes)
 	{
-		const FRHIRenderTargetLayout Layout =
-			MakeDeferredDirectionalOutput();
-		ASSERT_TRUE(Layout.IsValid());
-		ASSERT_EQ(Layout.NumColorRenderTargets, 1u);
-		EXPECT_FALSE(Layout.bHasDepthStencil);
-		const FRHIAttachmentLayout& Color =
-			Layout.ColorAttachments[0].RenderTarget;
-		EXPECT_EQ(Color.Format, EPixelFormat::RGBA16_FLOAT);
-		EXPECT_EQ(Color.LoadAction, ERHIRenderTargetLoadAction::Clear);
-		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
 		EXPECT_EQ(sizeof(DeferredLighting::FDeferredLightingUniform), 16u);
 		EXPECT_EQ(sizeof(DeferredLighting::FDirectionalLightUniform), 96u);
-		EXPECT_EQ(DeferredLighting::BytesPerPixel, 8u);
-		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(1920, 1080), 16'588'800u);
-		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, HybridProductionLayoutsPreserveGBufferDepthAndLoadSceneColor)

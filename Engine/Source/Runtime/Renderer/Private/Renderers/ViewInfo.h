@@ -11,6 +11,7 @@
 #include "Renderers/DeferredLighting.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/PostProcessRendering.h"
+#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/MeshDrawCommandStats.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
@@ -30,7 +31,7 @@ namespace Durin
 	{
 		struct FLogical final
 		{
-			FSceneViewRequirements Requirements;
+			FMainViewCullingPolicy MainViewCulling;
 			FSceneVisibilityResult Visibility;
 			std::optional<FSceneRenderPlan> PreparedView;
 			struct FMeshPreparation
@@ -139,7 +140,8 @@ namespace Durin
 		ERenderViewResult SceneResult = ERenderViewResult::Success;
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;
-		FDeferredLightingGraphOutput DeferredOutput;
+		FDeferredDirectionalLightingPassResources DeferredLightingInputs;
+		FVisualizeBufferContext Visualization;
 	};
 
 } // namespace Durin

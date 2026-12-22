@@ -5,6 +5,7 @@
 namespace Durin { class DEditorEngine; }
 
 #include "Client/ViewportClient.h"
+#include "BufferVisualizationCapture.h"
 #include "SceneViewProjection.h"
 #include "Viewport/CombinedTransformGizmo.h"
 #include "Viewport/ViewportCameraTransform.h"
@@ -46,6 +47,16 @@ namespace Durin::LevelEditor
 		// Matches the renderer's minimum-size and ceiling policy for logical widget extents.
 		static auto ResolveViewportExtent(const FVector2f& ViewportSize, uint32& OutWidth, uint32& OutHeight) -> bool;
 		auto Update(DLevel* Level, AActor* SelectedActor, const FLevelEditorViewportInput& Input) -> void;
+		bool ChangeBufferVisualizationMode(FName Name);
+		bool IsBufferVisualizationModeSelected(FName Name) const;
+		std::string_view GetCurrentBufferVisualizationModeDisplayName() const;
+		void ExitBufferVisualization();
+		void ExportBuffers(EBufferCaptureOutput Output);
+		auto InspectBuffer(FName Name, FIntPoint Pixel) -> std::shared_ptr<FBufferVisualizationCapture>;
+		void UpdateBufferCapture(uint32 Width, uint32 Height);
+		void CancelBufferCapture();
+		bool IsCapturingBuffers() const { return PendingCapture != nullptr; }
+		const std::string& GetBufferCaptureStatus() const { return CaptureStatus; }
 		auto ResetNavigation() -> void;
 		auto InitializeForLevel(DLevel* Level, const FLevelViewportCameraState* SavedState = nullptr) -> void;
 		auto GetViewMatrix() const -> FMatrix { return CameraTransform.GetViewMatrix(); }
@@ -84,6 +95,10 @@ namespace Durin::LevelEditor
 		auto ResetViewDistances() -> void;
 
 	private:
+		std::shared_ptr<FBufferVisualizationCapture> PendingCapture;
+		FIntPoint CaptureExtent{};
+		std::string CaptureStatus;
+		FName InspectedBuffer;
 		class FOverlayExtension;
 		std::shared_ptr<FOverlayExtension> OverlayExtension;
 		auto AppendEditorOverlays(FSceneView& View) const -> void;

@@ -66,13 +66,9 @@ and attenuation range from the 64-byte GPU record.
 
 ## Per-view selection and diagnostics
 
-The fitted `FSceneViewRequirements` determines which views select local lights
-before family collection. Lit views can evaluate local light in forward
-materials, including sorted translucency and wireframe. Solid Lit also needs
-the production deferred pass. On Unlit views, an isolated deferred Local or
-Final output, or a qualification of composed lighting, needs the list. An AO
-diagnostic replaces that isolated output. GBuffer material capture and shadow
-depth alone request no local lights.
+Lit views select local lights for forward materials, including sorted
+translucency and wireframe. Solid Lit also evaluates deferred local lighting.
+Unlit views skip local lights. Buffer selection has no effect on light visibility.
 
 `FViewInfo::ComputeLightVisibility` fills `VisibleLightInfos` per view.
 With scheduling enabled, nonempty light lists run as tasks for multiple
@@ -111,10 +107,9 @@ to determine the split in its compact grid. Grid indices address uploaded
 records and are independent of scene indices. Each view compares matching directionals
 when choosing its main light. Selection also supplies per-view statistics for views
 with no lit receivers. Grid preparation checks for a lit forward or translucent draw,
-or a lit GBuffer receiver for a clustered deferred output. A post-base-pass extension
-can populate the GBuffer and is conservatively treated as a possible receiver for
-that output. Production opaque point and spot light volumes can run without a grid. Forward
-or isolated clustered consumers in the same view still get the complete list.
+or a lit GBuffer receiver for a clustered deferred output. Opaque point and spot
+light volumes can run without a grid. Forward consumers in the same view
+still get the complete list.
 With selected local lights and a grid consumer, the view uploads all selected
 local lights and builds one grid shared by its shading passes. Otherwise the shader
 local count is zero and the view skips the grid dispatch.

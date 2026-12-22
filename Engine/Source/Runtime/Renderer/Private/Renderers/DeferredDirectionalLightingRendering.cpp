@@ -23,18 +23,6 @@ namespace Durin
 			.DirectionalShadowSampler = Sampler};
 	}
 
-	auto CreateDeferredAOParameters(const FAmbientOcclusionGraphOutput& Output, FRDGTextureSRVRef WhiteView) -> FDeferredAOParameters
-	{
-		const bool bEnabled = Output.Filtered != nullptr;
-		if (!bEnabled) return {WhiteView, WhiteView, WhiteView, WhiteView};
-		return {
-			.GroundTruthAmbientOcclusionRaw = Output.RawDiagnostic ? Output.RawDiagnostic : Output.Filtered,
-			.GroundTruthAmbientOcclusionFiltered = Output.Filtered,
-			.GroundTruthAmbientOcclusionResolved = Output.Resolved ? Output.Resolved : Output.Filtered,
-			.GroundTruthAmbientOcclusionSelector = Output.Selector ? Output.Selector : WhiteView,
-			.bEnabled = true, .bHalfResolution = Output.Resolved != nullptr};
-	}
-
 	auto CreateDeferredGBufferSRVs(FRDGBuilder& Graph, const FGBufferTextures& Textures, FRDGTextureRef Depth) -> FDeferredGBufferParameters
 	{
 		const auto ColorView = [&](FRDGTextureRef Texture) {
@@ -49,30 +37,28 @@ namespace Durin
 		return Views;
 	}
 
-	auto AddDeferredDirectionalLightingPasses(
-		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FDeferredLightingFeatureInputs& Inputs
-	)
-		-> FDeferredLightingGraphOutput
+	auto CreateDeferredLightingInputs(FRDGBuilder& Graph, const FViewInfo& View,
+		const FAmbientOcclusionGraphOutput& AO, const FDeferredLightingResources& Resources)
+		-> FDeferredDirectionalLightingPassResources
 	{
-		const auto& View = Inputs.View;
-		FDeferredLightingGraphOutput Output{};
-		auto& Parameters = Output.Inputs.Composition;
+		FDeferredDirectionalLightingPassResources Output{};
+		auto& Parameters = Output.Composition;
 		const auto& Shared = View.GraphResources;
 		const auto& GBuffer = View.GBufferOutput;
 		if (!GBuffer.Textures) return Output;
 		Parameters.Lighting = Shared.FullscreenLighting;
 		Parameters.LocalLighting.LocalLights = Shared.LocalLights;
 		Parameters.GBuffer = CreateDeferredGBufferSRVs(Graph, *GBuffer.Textures, GBuffer.Depth);
-		Output.Inputs.FallbackShadow = Shared.FallbackShadow;
-		Output.Inputs.FallbackShadow.DirectionalShadowSampler = Inputs.LightingResources.FallbackShadowSampler.GetReference();
+		Output.FallbackShadow = Shared.FallbackShadow;
+		Output.FallbackShadow.DirectionalShadowSampler = Resources.FallbackShadowSampler.GetReference();
 		Parameters.Environment = Shared.Environment;
 		if (!Parameters.Environment.EnvironmentSampler)
-			Parameters.Environment.EnvironmentSampler = Inputs.LightingResources.FallbackEnvironmentSampler.GetReference();
+			Parameters.Environment.EnvironmentSampler = Resources.FallbackEnvironmentSampler.GetReference();
 		const auto WhiteView = Shared.DefaultWhite ? Graph.CreateSRV(Shared.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
-		Parameters.AmbientOcclusion = CreateDeferredAOParameters(Inputs.AmbientOcclusion, WhiteView);
-		Output.Inputs.White = WhiteView;
-		if (View.Logical.Requirements.bIsolatedDeferred)
-			Output.IsolatedLighting = DeferredLighting::AddIsolatedLightingPass(Graph, Commands, Inputs, Output.Inputs);
+		Output.White = WhiteView;
+		Parameters.bAmbientOcclusionEnabled = View.Settings.AmbientOcclusion.bEnabled && AO.Filtered;
+		Parameters.GroundTruthAmbientOcclusionResolved = Parameters.bAmbientOcclusionEnabled
+			? (AO.Resolved ? AO.Resolved : AO.Filtered) : WhiteView;
 		return Output;
 	}
 } // namespace Durin

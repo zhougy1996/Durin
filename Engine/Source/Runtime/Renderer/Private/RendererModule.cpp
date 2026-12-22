@@ -1,4 +1,5 @@
 #include "RendererModule.h"
+#include "BufferVisualizationCapture.h"
 #include "EditorSupportDelegates.h"
 #include "PSOPrecache.h"
 
@@ -321,8 +322,14 @@ namespace Durin
 				if (History && !History->IsSubmissionActive())
 					History->Invalidate(ESceneViewDiscontinuity::ExplicitCameraCut);
 			}
-		if (!State || !Output || Family.GetViews().empty() || Output->GetNumSamples() != 1) return {};
-		return FSceneRenderer(State->Resources, Family, *Output).ExecuteFamily(Commands);
+		FSceneViewFamilyResult Result{};
+		if (State && Output && !Family.GetViews().empty() && Output->GetNumSamples() == 1)
+			Result = FSceneRenderer(State->Resources, Family, *Output).ExecuteFamily(Commands);
+		for (const auto& View : Family.GetViews())
+			if (const auto& Capture = View.Settings.BufferCapture; Capture &&
+				(Result.Result != ERenderViewResult::Success || Capture->GetState() == EBufferCaptureState::Requested))
+				Capture->Fail("View did not submit its buffer capture.");
+		return Result;
 	}
 
 	IMPLEMENT_MODULE(FRendererModule, Renderer)

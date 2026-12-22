@@ -444,8 +444,6 @@ namespace Durin
 			std::cout << "RDG_SCENE_CASE index=" << OffscreenOrdinal
 				<< ",mode=" << static_cast<uint32>(RenderMode) << ",ao=" << bAmbientOcclusion
 				<< ",ao_quality=" << static_cast<uint32>(AOQuality) << ",fragment=" << bForceFragment
-				<< ",gbuffer_debug=" << static_cast<uint32>(ExtraOptions.GBufferDebugMode)
-				<< ",deferred_debug=" << static_cast<uint32>(ExtraOptions.DeferredDirectionalDebugMode)
 				<< ",contact=" << bContactShadows
 				<< ",width=" << Width << ",height=" << Height << ",bytes=" << Pixels->size() << '\n';
 			EXPECT_EQ(GSceneCloudTelemetryPublications, PublicationsBefore + (bDetailed ? 1 : 0));
@@ -644,9 +642,6 @@ namespace Durin
 			CheckAORead(Capture, "Scene.AmbientOcclusion.Resolved", "Scene.AmbientOcclusion.Resolve");
 			EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
 				return Resource.Name == "Scene.ProductionDeferredParameters" || Resource.Name == "Scene.Base.BootstrapValue";
-			}));
-			EXPECT_FALSE(std::ranges::any_of(Capture.Passes, [](const auto& Pass) {
-				return Pass.Name == "Scene.DeferredDirectionalLighting";
 			}));
 			EXPECT_EQ(std::ranges::find(Capture.Passes, "Scene.RetainedForward", &FRDGPassCapture::Name), Capture.Passes.end());
 			for (const auto Name : {"Scene.HybridBootstrap", "Scene.ProductionDeferred", "Scene.Color"})
@@ -953,10 +948,6 @@ namespace Durin
 		const auto RenderUnlit = [&] {
 			return RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
 		};
-		FByteBuffer LocalPixels;
-		auto CaptureLocalLighting = [&LocalPixels](auto& Graph, const auto& Inputs) {
-			return Tests::AddPreDisplayReadbackPass(Graph, Inputs, nullptr, nullptr, &LocalPixels);
-		};
 		// Save the same view outputs on either side of a lighting ABI change.
 		if (const auto* Directory = std::getenv("DURIN_LOCAL_LIGHT_CAPTURES"))
 		{
@@ -987,20 +978,13 @@ namespace Durin
 				}
 				const auto RenderStatistics = std::bind_front(RenderSubmission, &ViewStatistics, false, nullptr);
 				auto Save = [&](const char* Route, const auto& Pixels) {
-					ASSERT_EQ(Pixels->size(), 96u * 64u * (std::string_view(Route) == "local" ? 8u : 4u));
+					ASSERT_EQ(Pixels->size(), 96u * 64u * 4u);
 					EXPECT_EQ(ViewStatistics.Lights.Point + ViewStatistics.Lights.Spot, Count);
 					std::ofstream File(std::filesystem::path(Directory) / (std::to_string(Count) + "-" + Route + ".rgba"), std::ios::binary);
 					File.write(reinterpret_cast<const char*>(Pixels->data()), Pixels->size());
 					ASSERT_TRUE(File.good());
 				};
 				Save("final", RenderStatistics(false, false));
-				ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
-				LocalPixels.clear();
-				Reads.PreDisplay = CaptureLocalLighting;
-				RenderStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
-				Reads.PreDisplay = {};
-				Save("local", &LocalPixels);
-				ExtraOptions = {};
 				Save("forward", RenderStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 					ERenderMode::Lit, 96, 64, ERasterMode::Wireframe));
 			}
@@ -1008,19 +992,12 @@ namespace Durin
 		}
 		// Compare the whole receiver against the same spot rendered alone. All filler
 		// lights remain inside the view but their spheres miss the receiver.
-		enum class ELightReceiver { DeferredLocal, ForwardWireframe, LitTranslucent };
+		enum class ELightReceiver { DeferredOpaque, ForwardWireframe, LitTranslucent };
 		auto CaptureReceiver = [&](ELightReceiver Route) {
 			if (Route == ELightReceiver::ForwardWireframe)
 				return *RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 					ERenderMode::Lit, 96, 64, ERasterMode::Wireframe);
-			if (Route == ELightReceiver::LitTranslucent) return *RenderOffscreen(false, false);
-			LocalPixels.clear();
-			ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
-			Reads.PreDisplay = CaptureLocalLighting;
-			RenderUnlit();
-			Reads.PreDisplay = {};
-			ExtraOptions = {};
-			return LocalPixels;
+			return *RenderOffscreen(false, false);
 		};
 		auto SetReceiver = [&](DMaterial* Material) {
 			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
@@ -1205,7 +1182,7 @@ namespace Durin
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
 			Reads.PreDisplay = {};
 		}
-		for (auto Route : {ELightReceiver::DeferredLocal, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})
+		for (auto Route : {ELightReceiver::DeferredOpaque, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})
 		{
 			SCOPED_TRACE(static_cast<int>(Route));
 			SetReceiver(Route == ELightReceiver::LitTranslucent ? TranslucentMaterial : LitMaterial);
@@ -1240,7 +1217,7 @@ namespace Durin
 			std::vector<FLightSceneProxy*> Fillers;
 			for (uint32 Count : {5u, 33u})
 			{
-				if (Count > 5 && Route != ELightReceiver::DeferredLocal) continue;
+				if (Count > 5 && Route != ELightReceiver::DeferredOpaque) continue;
 				for (uint32 Index = static_cast<uint32>(Fillers.size()); Fillers.size() < Count - 1; ++Index)
 				{
 					const uint32 Id = Index >= 4 ? Index + 1 : Index;
@@ -1249,7 +1226,7 @@ namespace Durin
 				const auto Actual = CaptureReceiver(Route);
 				EXPECT_EQ(Actual, Reference) << Count;
 				const auto UploadBytes = GSceneCloudTelemetry.LocalRecordUploadBytes;
-				EXPECT_EQ(UploadBytes, 64u * Count);
+				EXPECT_EQ(UploadBytes, Route == ELightReceiver::DeferredOpaque ? 0u : 64u * Count);
 			}
 			Remove(Fifth);
 			EXPECT_EQ(CaptureReceiver(Route), Dark);
@@ -1456,46 +1433,28 @@ namespace Durin
 		EXPECT_NE(*LitWithoutLocal, *CaptureOffscreen(false, false));
 		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 128u);
 		EXPECT_EQ(std::ranges::count(GraphCaptures.back().Passes, "Scene.LightGridInjection", &FRDGPassCapture::Name), 1);
-		ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
-		CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.LightGridInjection");
 		const auto& Resources = GraphCaptures.back().Resources;
 		const auto Grid = std::ranges::find(Resources, "Scene.LocalLights", &FRDGResourceCapture::Name);
 		ASSERT_NE(Grid, Resources.end());
 		EXPECT_FALSE(Grid->bExternal);
 		EXPECT_EQ(Grid->BufferStride, sizeof(uint32));
-		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
-		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 128u);
-		ExtraOptions = {};
 		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
 		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
 
-		ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
 		CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
 		EXPECT_TRUE(HasPass("Scene.Forward"));
-		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
 		EXPECT_FALSE(HasPass("Scene.ProductionDeferred"));
 		CaptureOffscreen(false);
-		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
 		EXPECT_TRUE(HasPass("Scene.ProductionDeferred"));
 		{
 			const auto& Capture = GraphCaptures.back();
 			EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 			const auto Color = std::ranges::find(Capture.Resources, "Scene.Color", &FRDGResourceCapture::Name);
-			const auto Isolated = std::ranges::find(Capture.Passes, "Scene.DeferredDirectionalLighting", &FRDGPassCapture::Name);
 			const auto Production = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &FRDGPassCapture::Name);
 			ASSERT_NE(Color, Capture.Resources.end());
-			ASSERT_NE(Isolated, Capture.Passes.end());
-			EXPECT_TRUE(Isolated->bRaster);
 			ASSERT_NE(Production, Capture.Passes.end());
 			EXPECT_TRUE(Production->bRaster);
-			const auto Seed = std::ranges::find(Capture.Parameters, "BasePassColor", &FRDGParameterCapture::ShaderBindingName);
-			ASSERT_NE(Seed, Capture.Parameters.end());
-			EXPECT_EQ(Seed->PassDeclarationIndex, Isolated->DeclarationIndex);
-			EXPECT_EQ(Seed->ResourceId, Color->ResourceId);
-			EXPECT_EQ(Seed->Kind, ERDGParameterMemberKind::TextureSRV);
-			EXPECT_EQ(Seed->Access, ERHIAccess::GraphicsShaderRead);
-			EXPECT_EQ(Seed->TextureRange, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 0, 1, 0, 1}));
 			EXPECT_FALSE(std::ranges::any_of(Capture.Parameters, [&](const auto& Field) {
 				return Field.PassDeclarationIndex == Production->DeclarationIndex && Field.ShaderBindingName == "BasePassColor";
 			}));
@@ -1794,59 +1753,6 @@ namespace Durin
 		}
 
 		ExtraOptions = {};
-		const auto OrdinaryColor = RenderOffscreen(false, false);
-		for (const auto Mode : {EGBufferDebugMode::Emissive, EGBufferDebugMode::Material, EGBufferDebugMode::ModelData})
-		{
-			ExtraOptions.GBufferDebugMode = Mode;
-			const auto DebugColor = CaptureOffscreen(false, false);
-			const auto* Name = Mode == EGBufferDebugMode::Emissive ? "Scene.BasePassDebug" : "Scene.GBuffer.Debug";
-			const auto& Capture = GraphCaptures.back();
-			const auto Resource = std::ranges::find(Capture.Resources, Name, &FRDGResourceCapture::Name);
-			const auto Consumer = std::ranges::find(Capture.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
-			ASSERT_NE(Resource, Capture.Resources.end());
-			ASSERT_NE(Consumer, Capture.Passes.end());
-			EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
-				return Use.ResourceId == Resource->ResourceId && Use.PassDeclarationIndex == Consumer->DeclarationIndex
-					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead;
-			}));
-			EXPECT_EQ(std::ranges::find(Capture.Resources, std::string(Name) + ".Result", &FRDGResourceCapture::Name), Capture.Resources.end());
-			EXPECT_NE(*DebugColor, *OrdinaryColor);
-			Tests::ExpectLivePass(Capture, Name);
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GBufferDebugFailures, 0u);
-			if (Mode == EGBufferDebugMode::ModelData)
-			{
-				for (size_t Pixel = 0; Pixel < DebugColor->size(); Pixel += 4)
-				{
-					ASSERT_EQ((*DebugColor)[Pixel], (*DebugColor)[Pixel + 1]);
-					ASSERT_EQ((*DebugColor)[Pixel], (*DebugColor)[Pixel + 2]);
-				}
-			}
-		}
-
-		// Isolated AO visualization still records when another diagnostic owns the displayed output.
-		ExtraOptions = {};
-		const auto CheckIsolatedDisplayRead = [&GraphCaptures](bool bExpected) {
-			const auto& Graph = GraphCaptures.back();
-			const auto Target = std::ranges::find(Graph.Resources, "Scene.DeferredDirectionalLighting.Isolated", &FRDGResourceCapture::Name);
-			const auto Display = std::ranges::find(Graph.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
-			ASSERT_NE(Target, Graph.Resources.end());
-			ASSERT_NE(Display, Graph.Passes.end());
-			EXPECT_EQ(std::ranges::any_of(Graph.Parameters, [&](const auto& Use) {
-				return Use.PassDeclarationIndex == Display->DeclarationIndex && Use.ResourceId == Target->ResourceId
-					&& Use.Access == ERHIAccess::GraphicsShaderRead;
-			}), bExpected);
-		};
-		const auto WithAO = RenderOffscreen(false, true);
-		ExtraOptions.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
-		const auto Isolated = CaptureOffscreen(false, true);
-		ASSERT_NE(*Isolated, *WithAO);
-		CheckIsolatedDisplayRead(true);
-		ExtraOptions.GBufferDebugMode = EGBufferDebugMode::Material;
-		EXPECT_NE(*CaptureOffscreen(false, true), *Isolated);
-		CheckIsolatedDisplayRead(false);
-		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
-
-		ExtraOptions = {};
 		auto CloudHistoryOwner = Renderer.AllocateViewState();
 		HistoryBorrow = CloudHistoryOwner.GetReference();
 		// Observe the committed generation while post-processing is recording, before the view returns.
@@ -1886,11 +1792,6 @@ namespace Durin
 		Reads.PreDisplay = {};
 		HistoryBorrow = {};
 		ExtraOptions = {};
-		const auto OrdinaryDisplay = CaptureOffscreen(false);
-		EXPECT_FALSE(HasPass("Scene.DeferredDirectionalLighting"));
-		ExtraOptions.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
-		EXPECT_NE(*CaptureOffscreen(false), *OrdinaryDisplay);
-		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
 		CloudHistoryOwner.Destroy();
 		Viewport = nullptr;
 		Component->UnregisterComponent();

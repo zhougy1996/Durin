@@ -765,7 +765,12 @@ namespace Durin
 	{
 		PlayWindowViewportClient = std::make_unique<FViewportClient>();
 		if (SourceClient != nullptr)
-			PlayWindowViewportClient->SetViewSettings(SourceClient->GetViewSettings());
+		{
+			auto Settings = SourceClient->GetViewSettings();
+			Settings.bVisualizeBuffer = false;
+			Settings.CurrentBufferVisualizationMode = {};
+			PlayWindowViewportClient->SetViewSettings(Settings);
+		}
 	}
 
 	auto DEditorEngine::StartPlaySession(DLevel* SourceLevel, std::string* OutError) -> bool

@@ -21,9 +21,6 @@ namespace Durin::RenderTargetLayouts
 	// Cloud radiance/transmittance target and linear ping-pong scene composite.
 	RENDERER_API auto MakeVolumetricCloudOutput() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeVolumetricCloudComposite() -> FRHIRenderTargetLayout;
-	// One on-demand RGBA16_FLOAT target used only by GBuffer diagnostics.
-	RENDERER_API auto MakeGBufferDebugOutput() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeDeferredDirectionalOutput() -> FRHIRenderTargetLayout;
 	// One cleared R8_UNORM raw visibility target.
 	RENDERER_API auto MakeGroundTruthAmbientOcclusionOutput()
 		-> FRHIRenderTargetLayout;

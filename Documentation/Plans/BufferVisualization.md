@@ -1,6 +1,6 @@
 # Buffer Visualization Plan
 
-Summary: Align Durin viewport buffer selection, post-process visualization materials and tiled Overview with UE 5.8 while preserving existing renderer diagnostics.
+Summary: Align Durin viewport buffer selection, post-process visualization materials and tiled Overview with UE 5.8.
 
 Last reviewed: 2026-12-22
 
@@ -11,14 +11,163 @@ Completed:
 
 Design proposed against Durin `bb60e352e` and promoted UE 5.8.0
 (`++UE5+Release-5.8`, CL 53629095). Source comparison is complete.
-Stage 0 is ready to start. The
-[UE Post Process Material Alignment Plan](UEPostProcessMaterialAlignment.md#stage-6-evidence)
-qualified six Engine materials in editor and cooked game on Windows Vulkan.
-Exclusive GPU timing was waived for that handoff. No performance baseline
-carries forward. Implementation and runtime qualification of the visualization
-feature have not started. Stages 1 through 4 deliver
-the interactive workflow. Stages 5 and 6 extend inspection and qualify
-custom catalog entries. Stage 7 closes the plan.
+Stage 0 passed on 9388e5a35 with temporary readback instrumentation.
+The [prerequisite](UEPostProcessMaterialAlignment.md#stage-6-evidence)
+qualified the cooked packages. No timing result carries forward.
+Win64 Debug Vulkan native tests passed without launching the editor
+(MaterialRenderingVulkanTests, MaterialSceneVulkanTests, RendererSceneVulkanTests,
+RendererSceneContractTests). Inspection::Verify loaded M_PP_{BaseColor,
+WorldNormal,Roughness,Metallic,SceneDepth,MaterialAO} under
+`/Engine/BufferVisualization/`. One GBuffer draw pass fed six independent
+RGBA16F results. RGB tolerance 0.002, normal dot > 0.99984, depth tolerance
+0.00001 at range 100, exact HDR alpha and unchanged final bytes.
+
+The Stage 0 baseline used Inspection::MakeView(64,64) on the fixture plane with identity view,
+reversed Z, material time and EV zero, bloom/FXAA/AO off. Read SRGBA8
+via ReadWaterPixels for Lit, Unlit, Lit wireframe, each nonzero family
+diagnostic in declaration order on Lit and Lit with view translation Z +0.25
+(Z 0.5 and 0.75). The 26 historical streams were saved as Build/bvbefore{0..25}.bin.
+ClearCoatMatchesForwardDeferredDirectAndEnvironmentReferences additionally
+checks the 96×96 masked/opaque chart, authored Specular and isolated model
+data. The original fixture also covered emissive and MaterialInputs.
+
+Engine and Sandbox audit found no Sandbox-specific diagnostic consumer.
+The original GBuffer enum and shader constants have been retired.
+WorldNormal, GeometricNormal and DeviceDepth cover the former shading
+normal, geometric normal and raw depth views. The remaining eight modes
+(Material, Surface, Emissive, Flags, ViewPosition, ReconstructionError,
+MaterialInputs and ModelData) have no compatibility entries. Tests read
+the actual base-pass attachments where needed. GTAO uses GTAORaw,
+GTAOConfidence, GTAOFiltered and GTAOFinalFactor.
+
+ViewportPresentation and SceneViewportPanel own UI and ImGui labels.
+Engine reads the named section in Configs/BufferVisualization.yaml with
+FYamlDocument, accepts the target as typed per-view input and the overview
+as a CSV setting. Use the mounted Engine asset registry and explicitly
+cooked leaf packages for development builds. Limit this stage to pre-bloom
+materials and manual exposure. PostProcess::PrepareMaterial feeds the shared
+pass. PostProcessRendering keeps PreDisplay_RenderThread on production
+inputs and performs final display encoding once. Export and other blend
+locations remain outside this stage.
+
+Stage 1 passed on 96050aa36 plus the catalog and per-view submission
+changes. The 26 Stage 0 SRGBA8 readbacks matched byte for byte with the
+feature disabled (Build/bvfirst.log). Subsequent proxy selection and
+configuration changes run only when enabled. The final four native targets
+above passed again on Win64 Debug Vulkan (Build/bvfinal.log).
+BufferVisualizationPreservesSelectionAndOverviewGaps checks CPU transitions.
+BufferVisualizationResolvesIndependentViews checks config, aliases, stale
+selections and frozen slots. Two 64×64 rectangles in a 128×64 target
+showed WorldNormal and SceneDepth, including sRGB 188 ±1 for clear normals
+and 16 ±1 for plane depth. Each selected view added one pass and one resource.
+Disabling restored the original graph counts and bytes. A sibling retained
+its ordinary output when only the left view selected WorldNormal.
+
+Use the default rendering permutation for ordinary views. Pin feature level
+and quality only for explicit overrides, since the initialized view's SM5
+default can differ from the actual scene. See the [runtime contract](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials).
+Stage 2 passed on 7ef69f030 plus this stage. Win64 Debug Vulkan native
+targets MaterialRenderingVulkanTests, MaterialSceneVulkanTests,
+RendererSceneContractTests, RendererSceneVulkanTests, ViewportTests and
+WorldTests passed (Build/bv2check.log). The final renderer reproduced all
+26 Stage 0 byte streams exactly. MaterialRenderingVulkanTests passed again
+after removing temporary capture code and strengthening the fixed-input
+checks (Build/bv2final.log). Other tested inputs were unchanged.
+
+The [Level viewport controls](../Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md#buffer-visualization)
+enumerate 14 entries. BufferSelectionIsLocalAndPreservesShadingAndRasterModes
+covers repeated Lit, Unlit and wireframe changes. SeedsAndIsolatesNewWindowRenderSettingsPerSession
+checks that the PIE client drops the selection. No editor executable was
+started. The popup was compiled without interactive visual acceptance.
+
+BufferVisualizationPreservesDataAcrossDisplayAndRouteChanges uses 64×64
+SRGBA8 readback. View Z 0.5 stayed at 188 ±1 while reversed device depth
+changed from 188 to 225 ±1 at far distances 1 and 2. Invalid depth yielded
+zero. A two-material chart distinguished Standard Lit and ClearCoat and
+verified default and authored Specular (188 ±1 and 137 ±2). Input0 preceded
+a BaseColor effect while fixed Input2 and Input3 included it with one
+display transform. Data survived bloom, FXAA, grid, shadow diagnostics and
+EV changes through +3. A missing Forward attachment yielded magenta.
+Pending shader preparation preserved scene bytes at 80×80.
+Cooked development replay and timing were outside this stage.
+
+Stage 3 passed on 5dbc3a1f4 plus this stage. The six Stage 2 native
+targets and PostProcessVulkanTests passed on Win64 Debug Vulkan
+(Build/bv3c.log). MaterialRenderingVulkanTests and ViewportTests ran
+again after adding default-list coverage and preserving Alt navigation
+(Build/bv3final.log). The editor was never started. Interactive checks
+of the labels, highlight and double-click remain manual.
+
+One Scene.GBuffer pass serves the grid. The default list reduces ten
+distinct outputs. A mixed grid repeats four targets over all 16 slots
+before and after the tonemapper. Interior RGB matched the isolated
+results filtered in display-linear space within two sRGB code values.
+The tests also cover overflow, empty lists, gaps, unavailable and pending
+materials, no graph readback, and two 63×61 views at X = 0 and 64.
+ViewportTests checks exact partitioning down to 3×2. The renderer owns
+tile textures and borders. The Level viewport owns labels, hover selection
+and hit testing using the same integer edges.
+
+Stage 4 integrated the resolved AmbientOcclusion material and native
+diagnostics. The initial migration receipt below predates removal of the
+seven component lighting outputs and the family lighting and AO adapters.
+The retained GTAO intermediates are Durin extensions. They use the same
+visualization context, reductions and final display as materials.
+
+The mixed Overview test requests Raw twice, Confidence, Filtered, FinalFactor,
+AmbientOcclusion and WorldNormal. It asserts one GBuffer pass, one GTAO
+evaluation, four visualization passes, two materials and six reductions.
+With production AO disabled the material stayed white and the pre-display
+RGBA16F bytes matched.
+Shadow and cloud debug requests survived on the source view. Raw
+retention costs one additional native R8 surface only when requested.
+The separate GTAOFinalFactor includes receiver masking and material AO.
+The standard AmbientOcclusion material samples resolved visibility alone.
+
+Win64 Debug Vulkan migration captures in Build/bvstage4{0..25}.bin
+matched all 26 Stage 0 byte streams including 22 family diagnostics
+(Build/bv4check.log). Temporary readback instrumentation was removed.
+The all build passed (Build/bv4all.log). Eight native targets passed
+after cleanup (Build/bv4final.log). These were MaterialRenderingVulkanTests,
+RendererSceneContractTests, RendererSceneVulkanTests, MaterialSceneVulkanTests,
+ViewportTests, PostProcessVulkanTests, EditorGridVulkanTests and
+VolumetricCloudVulkanTests. The cloud test accepted history when the Overview flag changed
+on the second matching camera frame. No editor launch, cooked replay
+or performance run.
+
+Stage 4 follow-up on 6869a3906 removed the component lighting path.
+The Win64 Debug all build and 12 native targets passed
+(`Build/bvtrimall.log`, `Build/bvtrimtest3.log`). The 5- and 33-light
+opaque cases matched the reference image with zero grid upload. Forward
+wireframe and translucent receivers retained the 5-light upload.
+No editor launch or Metal run. Timing samples are diagnostic only.
+The Stage 2 follow-up on 1803119c7 removed both legacy GBuffer display
+passes. Named GBuffer channels use the material chain for single and
+Overview views. Pre-display reads retain production inputs. Win64 Debug
+built all non-test targets (`Build/gbtrimall2.log`). Thirteen native
+targets passed in `Build/gbtest.log`. EditorGridVulkanTests passed in
+`Build/gbgrid.log` after the grid fixture explicitly selected Lit for
+the deferred pass check. No editor launch or Metal run.
+
+Stage 5 on 3238b56c1 added per-view pixel inspection and one-shot ordered
+capture. Single and Overview requests share material evaluation. The graph
+packs full-resolution results before tile reduction, with one readback pass
+and up to 32 MiB per queued strip. The pipe returns RGBA32F. File output
+uses display PNG or RGB float32 PFM. Win64 Debug built all non-test targets
+(`Build/bv5finalall.log`). Ten native targets passed in
+`Build/bv5finaltest.log`, including Vulkan checks for source values, view
+isolation, unchanged production output, split transfers and write failures.
+No editor launch, Metal run or cook.
+
+Stage 5 follow-up on 7fcbbc52c replaced the packed atlas and strip scheduler
+with one `AddReadbackTexturePass` per unique full-resolution result. RDG
+snapshots the requested rectangle. Vulkan admits queued immutable copies as
+in-flight ranges retire. The capture receives completions without caller
+polling and reports a failed view submission. The Win64 Debug all build
+passed (`Build/p0all.log`). Fifteen native targets passed
+(`Build/p0full2.log`), including a Vulkan snapshot over 64 MiB with eleven
+additional rectangles and source reuse. No editor launch, Metal run or cook.
+Stage 6 is next.
 
 The original native-first sequence would duplicate decoding and defer asset
 integration. Standard targets now use registered post-process materials from
@@ -89,7 +238,7 @@ UE checkout at runtime.
   editor's active display choice.
 - Engine prepares the equivalent of `ConfigureBufferVisualizationSettings`
   before submission. Copy only resolved target IDs, ordered slots, display
-  policy and counted immutable material snapshots to the view. RenderCore
+  policy and ordered render-proxy borrows following the completed ViewState contract to the view. RenderCore
   must remain independent of Engine asset types. No render-thread config
   reads, global selected target, or RDG handles in persistent state.
 - LevelEditor owns `ChangeBufferVisualizationMode(FName)`,
@@ -115,17 +264,14 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
 
 ### Renderer flow
 
-1. Resolve the requested set before `BuildSceneViewRequirements` in
-   `SceneRenderPreparation.cpp`. Union dependencies once per view.
-   Preserve the old family options as a compatibility input for tests.
-   When both are present the explicit view owns display. Keep separately
-   requested qualification outputs accessible through their original hooks.
+1. Freeze named targets on the submitted view. Mask competing shadow,
+   contact and cloud diagnostics only for that view. Preserve the family
+   scene route and do not request extra geometry or lighting passes.
 2. Keep `FVisualizeBufferContext` local to a view and graph. Store the
    single `Buffer`, indexed `OverviewBuffers` and requested capture outputs
    as [FScreenPassTexture](../../Engine/Source/Runtime/Renderer/Private/Renderers/ScreenPassTexture.h)
    values. Deduplicate identical target, location and format requests.
    Feature code declares exact RDG reads and produces its own result.
-   Capture the emissive seed before lighting mutates SceneColor.
 3. In Renderer private `PostProcessVisualizeBuffer.{h,cpp}`, implement
    `GetActiveBufferVisualizationMaterial`, `IsVisualizeGBufferEnabled`,
    `IsVisualizeGBufferOverviewEnabled`,
@@ -145,8 +291,8 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
    Preserve production material, history and capture inputs. Select display
    once, after normal display processing for the overview. Supply a separate
    output or a safe final viewport target. Keep the underlying scene for
-   gaps. Preserve the existing pre-display extension contract for legacy
-   reads and document where final tile capture occurs.
+   gaps. Pre-display extensions read production SceneColor and display
+   input. Document where final tile capture occurs.
 5. Define `FVisualizeBufferInputs` with scene color, optional output and
    ordered `FVisualizeBufferTile` values containing input rect, label,
    selection and conversion policy. Use view-relative UVs and clamp to each
@@ -155,8 +301,7 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
    exposure and display transform. Durin currently has manual ExposureEV.
    Never imply automatic adaptation from UE's `ApplyAutoExposure` metadata.
 6. Missing channels retain the existing magenta diagnostic with a reason.
-   Preparation failure retains the eligible scene input with a diagnostic
-   counter and visible warning. Isolate a failing overview slot. Keep
+   Preparation failure retains the eligible scene input with a warning. Isolate a failing overview slot. Keep
    disabled views free of visualization draws, texture allocations,
    readbacks and extra retained scene resources.
 
@@ -170,23 +315,19 @@ from `/Engine/BufferVisualization/M_PP_<Key>` under their names without the
 `M_PP_` prefix. Retain the same pre-bloom inputs for every draw and set
 `bAllowSceneColorInputAsOutput = false`. Author
 further expressible channels as materials using the same semantic nodes.
-Native producers are reserved for early snapshots, isolated lighting, AO
-intermediates and exact legacy diagnostics that the material API cannot
-express. Do not duplicate semantic decode in a visualization shader.
+Native producers supply GTAO intermediates unavailable to materials.
+Keep GBuffer decode in the shared scene texture implementation.
 
 | Target | Source and display rule |
 | --- | --- |
 | `BaseColor`, `MaterialAO` | Decoded material RGB and scalar A respectively. Keep material AO distinct from screen-space AO. |
 | `Metallic`, `Specular`, `Roughness` | Decode independent grayscale values. Preserve exact default Specular 0.5 and effective perceptual roughness. |
 | `WorldNormal`, `GeometricNormal` | Decode shading and geometric octahedral pairs and map signed world XYZ to RGB with 0.5 scale and bias. |
-| `ShadingModel`, `ModelData` | Mask model bits before palette lookup. Identify no receiver separately. Read custom data only for ClearCoat. |
+| `ShadingModel` | Mask model bits and distinguish pixels with no receiver from Standard Lit and ClearCoat. |
 | `SceneDepth`, `SceneDepthWorldUnits`, `DeviceDepth` | Generic SceneDepth supplies linear view Z in world units. Only `M_PP_SceneDepth` divides by its display range. Inspect unscaled Z through SceneDepthWorldUnits. DeviceDepth alone shows raw D32. Label units, range and invalid values. |
-| `Emissive`, `MaterialInputs` | Preserve base-pass color timing and the existing combined-material diagnostic. |
 | `SceneColor`, `FinalImage` | Read PostProcessInput0 at the first HDR location for SceneColor. Never request PPI_SceneColor from a post-process material. Capture FinalImage after the ordinary chain and before visualization or editor labels. |
 | `PreTonemapHDRColor`, `PostTonemapHDRColor` | Use fixed inputs 2 and 3 at the after-tonemapping location. The latter precedes FXAA. Keep both separate from the evolving Input0. |
-| `AmbientOcclusion`, `GTAORaw`, `GTAOConfidence`, `GTAOFiltered` | Final factor and existing intermediate GTAO products. Share AO work and preserve raw precision for inspection. |
-| `DeferredDecodedMaterial`, `DeferredDirectional`, `DeferredLocal`, `DeferredEnvironment`, `DeferredEmissive`, `DeferredAlpha`, `DeferredFinal` | Isolated deferred outputs. Retain the [lighting contract](../Runtime/Rendering/Features/DeferredDirectionalLighting.md) and never overwrite production lighting. |
-| `Material`, `Surface`, `Flags`, `ViewPosition`, `ReconstructionError` | Durin diagnostics from [GBufferDebug.slang](../../Engine/Shaders/Slang/GBufferDebug.slang). Map legacy ShadingNormal and Depth to WorldNormal and DeviceDepth. |
+| `AmbientOcclusion`, `GTAORaw`, `GTAOConfidence`, `GTAOFiltered`, `GTAOFinalFactor` | Resolved visibility, intermediate GTAO products and masked material AO × visibility. Share AO work and preserve raw precision for inspection. |
 
 Use this initial Overview order, preserving UE positions for common channels.
 The final AO slot becomes available in Stage 4. A blank is an intentional gap.
@@ -194,8 +335,8 @@ The final AO slot becomes available in Stage 4. A blank is an intentional gap.
 | Column 1 | Column 2 | Column 3 | Column 4 |
 | --- | --- | --- | --- |
 | BaseColor | Specular | MaterialAO | WorldNormal |
-| Emissive | GeometricNormal | ModelData | Flags |
-| SceneColor | AmbientOcclusion | FinalImage | |
+| | GeometricNormal | | |
+| SceneColor | AmbientOcclusion | | |
 | SceneDepth | Roughness | Metallic | ShadingModel |
 
 ## Implementation Stages
@@ -205,24 +346,24 @@ The final AO slot becomes available in Stage 4. A blank is an intentional gap.
 Depends on completed [UE Post Process Material Alignment](UEPostProcessMaterialAlignment.md)
 through Stage 6. Produce a reproducible baseline before changing shared headers.
 
-- [ ] Record the prerequisite revision, tested backends, package identifiers,
+- [x] Record the prerequisite revision, tested backends, package identifiers,
   numeric tolerances and inspection depth range. Verify the six assets
   resolve and the shared pass supports independent evaluation. Reopen any
   missing prerequisite there before implementing the catalog.
 
-- [ ] Inventory all three debug enums, family options, view settings, pre-display
+- [x] Inventory all three debug enums, family options, view settings, pre-display
   extensions and shader constants across Engine and Sandbox source and tests
   declared by `Durin.dworkspace`. Record the mapping for all 11 GBuffer,
   seven deferred and four AO values, including combinations used by tests.
-- [ ] Trace the viewport controller, Engine configuration reader, material
+- [x] Trace the viewport controller, Engine configuration reader, material
   preparation, display encoding, capture and label drawing seams. Record the
   concrete owner for each. Resolve how the host accepts the two UE setting
   names and how packaged development assets are discovered.
-- [ ] Capture Lit, Unlit, Forward wireframe, a deferred material chart and
+- [x] Capture Lit, Unlit, Forward wireframe, a deferred material chart and
   existing isolated outputs with fixed camera, time, exposure and resolution.
   Include clear background, masked geometry, ClearCoat, authored Specular,
   emissive and near/far geometry. Record output formats and tolerances.
-- [ ] Gate on matching the baseline with visualization disabled and a written
+- [x] Gate on matching the baseline with visualization disabled and a written
   decision for any unsupported UE blend location, exposure or capture feature.
   Store the comparison and reproduction settings in Current Status.
 
@@ -230,20 +371,19 @@ through Stage 6. Produce a reproducible baseline before changing shared headers.
 
 Depends on Stage 0. Deliver a headless target selection path for a single view.
 
-- [ ] Implement Engine catalog, ordered enumeration, selection validation and
+- [x] Implement Engine catalog, ordered enumeration, selection validation and
   snapshot publication. Cache parsed overview names by config revision.
   Cover duplicate keys, whitespace, empty slots, overflow and stale selections.
-- [ ] Read `[Engine.BufferVisualizationMaterials]` entries with `Material`,
+- [x] Read `[Engine.BufferVisualizationMaterials]` entries with `Material`,
   `Name`, optional `Display` gate, `ApplyAutoExposure` default false and
   `EnableOnMobile` default true. Validate the post-process domain and
   supported location. Register all six delivered packages via configuration.
   Resolve the config key and material alias to the same selection.
-- [ ] Add the Engine view fields and Renderer context. Exercise
+- [x] Add the Engine view fields and Renderer context. Exercise
   `M_PP_WorldNormal` and `M_PP_SceneDepth` through the shared material pass.
-  Preserve legacy family behavior when no view request exists.
   Ensure a disabled sibling view never
   inherits another view's request.
-- [ ] Gate on CPU state-transition tests and a two-view render with distinct
+- [x] Gate on CPU state-transition tests and a two-view render with distinct
   rectangles and selections, including a disabled sibling. Verify a normal
   frame has no extra RDG outputs or passes.
 
@@ -251,20 +391,20 @@ Depends on Stage 0. Deliver a headless target selection path for a single view.
 
 Depends on Stage 1. Deliver named GBuffer, depth and scene views.
 
-- [ ] Expose all six registered materials. Add material graphs for Specular,
+- [x] Expose all six registered materials. Add material graphs for Specular,
   GeometricNormal, ShadingModel, SceneDepthWorldUnits, DeviceDepth and the
-  scene color inputs. Preserve the existing early emissive capture in
-  `GBufferRendering.cpp` and exact legacy diagnostics. Compare linear depth
-  with DeviceDepth at two clip ranges and the same view-space distance.
-- [ ] Replace competing interactive display branches with one resolved
+  scene color inputs. Compare linear depth with DeviceDepth at two clip
+  ranges and the same view-space distance.
+- [x] Replace competing interactive display branches with one resolved
   result. Verify exposure, post-process materials, overlays and diagnostics
-  cannot unexpectedly replace the requested target. Preserve legacy failure
-  counters and raw readbacks.
-- [ ] Extend [ViewportPresentation.cpp](../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPresentation.cpp)
+  cannot unexpectedly replace the requested target. Remove the family
+  GBuffer enum, shader, display branches and diagnostic-only tests.
+  Keep direct attachment readback for production qualification.
+- [x] Extend [ViewportPresentation.cpp](../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPresentation.cpp)
   with a Buffer Visualization submenu, active label, checked action, return
   action and unavailable reason. Enable Overview when Stage 3 lands.
   Keep asset previews and PIE independent of the Level viewport selection.
-- [ ] Gate on material-chart pixel comparisons, two exposure values, invalid
+- [x] Gate on material-chart pixel comparisons, two exposure values, invalid
   depth, missing Forward attachments, failed preparation, resize and repeated
   Lit/Unlit/wireframe transitions. Verify output and original mode on exit.
 
@@ -272,57 +412,50 @@ Depends on Stage 1. Deliver named GBuffer, depth and scene views.
 
 Depends on Stage 2. Deliver a stable tile grid from one submitted scene.
 
-- [ ] Build slot dependencies before pass creation. Reuse repeated targets,
+- [x] Build slot dependencies before pass creation. Reuse repeated targets,
   preserve gaps and crop to the active rect. Start with UE's half then quarter
   downsampling. Schedule reduction after each result to limit full-size
   lifetimes. Keep raw resources only for explicit capture consumers.
-- [ ] Implement `PostProcessVisualizeBuffer.slang`, tile borders, labels
+- [x] Implement `PostProcessVisualizeBuffer.slang`, tile borders, labels
   and selected-slot highlighting. Use shared layout math for drawing and hit
   testing. Double-click a valid tile to isolate it and provide a return to
   the same Overview. Handle odd extents, nonzero origins and tiny views.
-- [ ] Gate on all 16 positions, an empty list, holes, duplicates, overflow,
+- [x] Gate on all 16 positions, an empty list, holes, duplicates, overflow,
   unavailable and failed tiles. Compare tile interiors against the same
   filtered single-target results. Confirm one geometry submission, no
   cross-view sampling and no readback for ordinary display.
 
 ### Stage 4: Integrate deferred lighting and GTAO
 
-Depends on Stage 3. Deliver simultaneous feature views without changing the
-meaning of existing isolated qualification modes.
+Depends on Stage 3. Keep production lighting independent of inspection.
 
-- [ ] Replace the single interactive isolated-output assumption in
-  `SceneRenderer.cpp` and `DeferredLighting.cpp` with per-request results.
-  Share prepared lighting inputs. Schedule distinct isolated evaluations
-  only where a requested component requires one. Preserve local-light and
-  shadow requirements for each component.
-- [ ] Register an AmbientOcclusion material using the prerequisite's final
+- [x] Remove component lighting targets, their separate composition and
+  readback, and the per-view lighting requirements adapter. Select lights
+  and shadows from the view mode and explicit shadow diagnostics.
+- [x] Register an AmbientOcclusion material using the prerequisite's final
   AO semantic. Publish requested intermediates from `AmbientOcclusionRendering.cpp`
   before their last use. Keep existing diagnostic opt-in behavior explicit.
   Avoid rerunning GTAO per tile or feeding diagnostic factors into production.
-- [ ] Test simultaneous Raw, Filtered, FinalFactor, Directional, Local and
-  Final alongside GBuffer channels. Verify AO-off, unsupported routes and
-  shadow or cloud diagnostic conflicts. The active buffer selection owns
-  display and leaving it restores the prior feature state.
-- [ ] Gate on parity with all 22 legacy outputs at their original observation
-  points and unchanged production SceneColor and history for the same scene.
-  Retire duplicate interactive selection code. Keep only adapters needed by
-  actual legacy consumers.
+- [x] Test simultaneous GTAO intermediates and GBuffer channels, AO-off,
+  unsupported routes and shadow or cloud diagnostic conflicts.
+- [x] Record migration parity before retiring legacy options. Keep production
+  SceneColor and history coverage without requiring removed outputs.
 
 ### Stage 5: Inspect pixels and export selected results
 
 Depends on Stage 4. Deliver explicit inspection and capture without continuous
 GPU synchronization.
 
-- [ ] Map a viewport or tile coordinate to its source view pixel. Show name,
+- [x] Map a viewport or tile coordinate to its source view pixel. Show name,
   coordinates, units, raw decoded value and display range. Keep range edits
   local to the view and reset them on request. Exclude labels and borders.
-- [ ] Add explicit single and ordered multi-target capture using the same
+- [x] Add explicit single and ordered multi-target capture using the same
   evaluation context. Separate display PNG from linear float output using
   supported codecs. Mirror `IsVisualizeGBufferDumpToFileEnabled` and
   `IsVisualizeGBufferDumpToPipeEnabled` for file and in-memory consumers.
   Use bounded asynchronous readback, frame and view
   identity, collision-safe filenames and completion or error reporting.
-- [ ] Gate on known values, matching frame IDs, repeated capture, cancellation,
+- [x] Gate on known values, matching frame IDs, repeated capture, cancellation,
   viewport destruction, resize and write failure. Verify raw data precedes
   downsampling and display transfer. An idle inspector queues no copies.
 

@@ -2,6 +2,7 @@
 #include "Backend/RHIShaderBufferBinding.h"
 #include "RHITransition.h"
 #include "RHITextureReference.h"
+#include "PixelFormat.h"
 #include "Backend/RHITextureUpload.h"
 #include "Backend/RHIDynamicBufferWrite.h"
 #include "RHICommandList.h"
@@ -3759,6 +3760,30 @@ namespace Durin
 		RecordMutation<FCommands::FTextureReadbackCommand>(TRefCountPtr<FRHITexture>(Texture), MipIndex, ArraySlice, Request->BeginCopy());
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Readback);
 		return Request;
+	}
+
+	void FRHICommandListImmediate::EnqueueTextureSnapshot(FRHITexture* Source, FRHITextureOffset3D Offset,
+		FRHITextureExtent3D Extent, std::function<void(FByteBuffer)> Completion)
+	{
+		require(Completion);
+		if (!Source || Offset.X < 0 || Offset.Y < 0 || Offset.Z || !Extent.Width || !Extent.Height || Extent.Depth != 1 ||
+			uint64(Offset.X) + Extent.Width > Source->GetSizeX() || uint64(Offset.Y) + Extent.Height > Source->GetSizeY() ||
+			Source->GetNumSamples() != 1 || !EnumHasAnyFlags(Source->GetFlags(), ETextureCreateFlags::SourceCopy))
+			return Completion({});
+		const auto& Format = GetPixelFormatInfo(Source->GetFormat());
+		if (Format.BlockSize != 1 || !Format.BytesPerBlock || Format.bHasDepth || Format.bHasStencil)
+			return Completion({});
+		auto Copy = GDynamicRHI->RHICreateTexture(*this,
+			FRHITextureCreateDesc::Create2D("TextureSnapshot", Extent.Width, Extent.Height, Source->GetFormat())
+			.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+		if (!Copy) return Completion({});
+		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Transition(std::array{FRHITransitionInfo{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+		const FRHITextureCopyRegion Region{.SourceOffset = Offset, .Extent = Extent};
+		CopyTexture(Source, Copy, std::array{Region});
+		RecordMutation<FCommands::FTextureReadbackCommand>(std::move(Copy), 0u, 0u,
+			std::make_shared<RHIPrivate::FReadbackState>(std::move(Completion)));
+		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Readback);
 	}
 
 	auto FRHICommandListBase::PollTextureReadbacks() -> void { PollReadbacks(); }

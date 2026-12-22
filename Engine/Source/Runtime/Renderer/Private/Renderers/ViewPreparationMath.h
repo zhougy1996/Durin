@@ -42,7 +42,7 @@ namespace Durin
 		std::optional<FViewFrustum> Frustum;
 	};
 
-	auto ResolveMainViewCullingPolicy(const FSceneView& View) -> FMainViewCullingPolicy;
+	RENDERER_API auto ResolveMainViewCullingPolicy(const FSceneView& View) -> FMainViewCullingPolicy;
 
 	// Carries the normalized projected diameter and the reason for any maximum-detail fallback.
 	struct FProjectedScreenSizeResult

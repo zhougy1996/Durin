@@ -62,6 +62,7 @@ namespace Durin
 
 	void FSceneView::ResolvePostProcessMaterials_GameThread()
 	{
+		ConfigureBufferVisualizationSettings();
 		PostProcessMaterials.clear();
 		for (const auto& Node : Settings.PostProcess.Materials)
 			if (auto* Proxy = Node.GetProxy_GameThread())

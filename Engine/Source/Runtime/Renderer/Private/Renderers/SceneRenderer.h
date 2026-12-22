@@ -44,7 +44,7 @@ namespace Durin
 		friend struct FSceneRendererTestAccess;
 		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
 		auto ConfigureGraph(FRDGBuilder& Graph) const -> void;
-		auto AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+		auto AddBasePasses(FRDGBuilder& Graph, FViewInfo& View,
 			const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 			const FSortedLightSetSceneInfo& SortedLightSet) -> void;

@@ -19,4 +19,7 @@ namespace Durin::Image
 	CORE_API auto EncodeRgba8Png(
 		FImageView Image,
 		FByteBuffer& OutEncodedBytes) -> bool;
+
+	// Convert tightly packed top-down float RGBA to a bottom-up RGB Portable Float Map.
+	CORE_API auto EncodeRgba32fPfm(FByteView Pixels, uint32 Width, uint32 Height, FByteBuffer& Encoded) -> bool;
 } // namespace Durin::Image

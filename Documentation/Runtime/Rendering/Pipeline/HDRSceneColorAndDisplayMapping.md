@@ -16,14 +16,13 @@ composition, so no directional-copy or corrected-color intermediate remains.
 Scene depth remains `D32`.
 
 Eligible opaque/masked Base Pass draws seed Emissive RGB and alpha one into
-SceneColor alongside three RGBA8 GBuffer records. Background clears retain the
+SceneColor alongside four RGBA8 GBuffer records. Background clears retain the
 view clear color and alpha. Bootstrap loads this seed; sky tests against the clear far depth and preserves
 covered receivers. Deferred RGB adds only
 lighting and preserves destination alpha. Forward Unlit and translucent
 materials apply their Emissive once through existing forward composition.
-No standalone Emissive attachment remains. Emissive/MaterialInputs debug snapshots the seed
-before lighting only on request. Exposure is still applied solely by the final
-display transform; the HDR seed and lighting are exposure-independent.
+Tests can inspect the SceneColor seed through the post-base-pass extension.
+Display exposure leaves the HDR seed and lighting unchanged.
 
 Present and offscreen outputs remain `SRGBA8_UNORM`. The post-process shader
 writes bounded display-linear RGB. The sRGB attachment performs the only

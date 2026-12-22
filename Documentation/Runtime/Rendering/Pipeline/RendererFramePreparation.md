@@ -397,7 +397,9 @@ records and services outlive synchronous Execute and publication.
    read access (offscreen). Inspect completion only after successful Execute and
    publish statistics only on complete view success.
 
-View settings and debug outputs determine GBuffer and isolated lighting demand.
+The fitted view caches its main culling policy. Light visibility follows
+render mode, frustum and channels. Lit views or explicit shadow diagnostics
+prepare directional shadows. Buffer selection adds no light requirements.
 Contact shadows use the view's route preference. Each view snapshots the private
 qualification policy at collection. Algorithm comparisons live
 in `FRendererComparisonSettings`. `FRendererFaultInjection` controls pending

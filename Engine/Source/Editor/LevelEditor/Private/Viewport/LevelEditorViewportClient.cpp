@@ -1,3 +1,5 @@
+#include "BufferVisualizationData.h"
+#include "Misc/Paths.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Viewport/ViewportPickingService.h"
@@ -181,6 +183,7 @@ namespace Durin::LevelEditor
 
 	FLevelEditorViewportClient::~FLevelEditorViewportClient()
 	{
+		CancelBufferCapture();
 		OverlayExtension->Client = nullptr;
 		FSceneViewExtensions::UnregisterExtension(OverlayExtension);
 		TransformGizmo->Shutdown();
@@ -232,6 +235,118 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
+	auto FLevelEditorViewportClient::ChangeBufferVisualizationMode(FName Name) -> bool
+	{
+		auto Settings = GetViewSettings();
+		auto& Data = GetBufferVisualizationData();
+		if (!Data.Initialize() || !Data.SetVisualizationTarget(Settings, Name.ToString())) return false;
+		CancelBufferCapture();
+		SetViewSettings(Settings);
+		return true;
+	}
+
+	auto FLevelEditorViewportClient::IsBufferVisualizationModeSelected(FName Name) const -> bool
+	{
+		const auto& Settings = GetViewSettings();
+		if (!Settings.bVisualizeBuffer) return false;
+		if (Name.IsNone()) return Settings.CurrentBufferVisualizationMode.IsNone();
+		const auto* Entry = GetBufferVisualizationData().GetRecord(Name);
+		return Entry && Entry->Name == Settings.CurrentBufferVisualizationMode;
+	}
+
+	auto FLevelEditorViewportClient::GetCurrentBufferVisualizationModeDisplayName() const -> std::string_view
+	{
+		const auto& Settings = GetViewSettings();
+		return Settings.bVisualizeBuffer
+			? GetBufferVisualizationData().GetMaterialDisplayName(Settings.CurrentBufferVisualizationMode)
+			: std::string_view{};
+	}
+
+	void FLevelEditorViewportClient::ExportBuffers(EBufferCaptureOutput Output)
+	{
+		if (PendingCapture) return;
+		FBufferCaptureRequest Request;
+		Request.Output = Output;
+		Request.Directory = std::filesystem::path(FPaths::LaunchSavedDir()) / "BufferVisualization";
+		const auto Name = GetViewSettings().CurrentBufferVisualizationMode;
+		if (!Name.IsNone()) Request.Targets.push_back(Name);
+		else
+			for (auto Slot : GetBufferVisualizationData().GetOverviewMaterials())
+				if (!Slot.IsNone()) Request.Targets.push_back(Slot);
+		PendingCapture = std::make_shared<FBufferVisualizationCapture>(std::move(Request));
+		CaptureStatus = "Exporting buffers...";
+	}
+
+	auto FLevelEditorViewportClient::InspectBuffer(FName Name, FIntPoint Pixel) -> std::shared_ptr<FBufferVisualizationCapture>
+	{
+		if (PendingCapture) return {};
+		InspectedBuffer = Name;
+		// The SceneDepth preview clamps its normalized output. Read the unscaled material for inspection.
+		if (Name == "SceneDepth") Name = "SceneDepthWorldUnits";
+		PendingCapture = std::make_shared<FBufferVisualizationCapture>(FBufferCaptureRequest{.Targets = {Name}, .Pixel = Pixel});
+		CaptureStatus = "Reading pixel...";
+		return PendingCapture;
+	}
+
+	void FLevelEditorViewportClient::CancelBufferCapture()
+	{
+		if (PendingCapture) PendingCapture->Cancel();
+		PendingCapture.reset();
+		CaptureStatus.clear();
+	}
+
+	void FLevelEditorViewportClient::UpdateBufferCapture(uint32 Width, uint32 Height)
+	{
+		const FIntPoint Extent{int32(Width), int32(Height)};
+		if (Extent != CaptureExtent || !GetViewSettings().bVisualizeBuffer)
+		{
+			if (CaptureExtent.x || !GetViewSettings().bVisualizeBuffer) CancelBufferCapture();
+			CaptureExtent = Extent;
+		}
+		if (!PendingCapture) return;
+		const auto State = PendingCapture->GetState();
+		if (State == EBufferCaptureState::Requested || State == EBufferCaptureState::Processing)
+			return;
+		const auto& Request = PendingCapture->Request;
+		const auto& Result = PendingCapture->GetResult();
+		if (State == EBufferCaptureState::Failed) CaptureStatus = Result.Error;
+		else if (State == EBufferCaptureState::Canceled) CaptureStatus = "Capture canceled";
+		else if (!Request.Pixel)
+			CaptureStatus = std::format("Frame {} | {} buffers saved to {}", Result.Frame, Result.Images.size(), Request.Directory.string());
+		else
+		{
+			const auto& Image = Result.Images.front();
+			float Value[4];
+			std::memcpy(Value, Image.Pixels.data(), sizeof(Value));
+			const char* Units = "linear RGB";
+			if (Image.Name == "WorldNormal" || Image.Name == "GeometricNormal")
+			{
+				for (int I = 0; I < 3; ++I) Value[I] = 2.f * Value[I] - 1.f;
+				Units = "world XYZ";
+			}
+			else if (Image.Name == "SceneDepthWorldUnits") Units = "world units";
+			else if (Image.Name == "DeviceDepth") Units = "reversed Z";
+			else if (Image.Name == "Roughness" || Image.Name == "Metallic" || Image.Name == "Specular" ||
+				Image.Name == "AmbientOcclusion" || Image.Name == "MaterialAO" || Image.Name == "GTAORaw" ||
+				Image.Name == "GTAOFiltered" || Image.Name == "GTAOFinalFactor") Units = "unitless";
+			else if (Image.Name == "ShadingModel" || Image.Name == "GTAOConfidence") Units = "encoded RGB";
+			const auto Range = GetViewSettings().BufferVisualizationRange;
+			CaptureStatus = std::format("{} ({}, {}) | {:.6g}, {:.6g}, {:.6g} {} | display [{:g}, {:g}] | frame {}",
+				InspectedBuffer.ToString(), Request.Pixel->x, Request.Pixel->y, Value[0], Value[1], Value[2], Units,
+				Range.x, Range.y, Result.Frame);
+		}
+		PendingCapture.reset();
+	}
+
+	void FLevelEditorViewportClient::ExitBufferVisualization()
+	{
+		auto Settings = GetViewSettings();
+		CancelBufferCapture();
+		Settings.bVisualizeBuffer = false;
+		Settings.CurrentBufferVisualizationMode = {};
+		SetViewSettings(Settings);
+	}
+
 	auto FLevelEditorViewportClient::ResolveViewportExtent(const FVector2f& ViewportSize, uint32& OutWidth, uint32& OutHeight) -> bool
 	{
 		if (ViewportSize.x <= 0.0f || ViewportSize.y <= 0.0f) return false;
@@ -244,6 +359,8 @@ namespace Durin::LevelEditor
 	{
 		if (!FViewportClient::CalcSceneViewFamily(Width, Height, Viewport, Family)) return false;
 		Family.Options.bEnableGPUCulling = bGPUInstanceCulling;
+		if (Viewport && PendingCapture && PendingCapture->GetState() == EBufferCaptureState::Requested)
+			Family.GetViews().back().Settings.BufferCapture = PendingCapture;
 		// Standalone camera queries have no viewport submission or extension selection.
 		if (!Viewport) AppendEditorOverlays(Family.GetViews().back());
 		return true;
@@ -251,6 +368,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::AppendEditorOverlays(FSceneView& View) const -> void
 	{
+		if (View.Settings.bVisualizeBuffer) return;
 		View.SetViewRectangle(View.UnconstrainedViewRect);
 		CollectVisualizations(CurrentLevel, View);
 		AppendCollisionDebug(View, CurrentLevel);

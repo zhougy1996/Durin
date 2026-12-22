@@ -566,6 +566,10 @@ namespace Durin
 	class FRHICommandListImmediate final : public FRHICommandList
 	{
 	public:
+		// Source must be in TransferRead. The private snapshot may wait for readback
+		// capacity without observing later writes to Source. Empty bytes indicate failure.
+		RHI_API void EnqueueTextureSnapshot(FRHITexture* Source, FRHITextureOffset3D Offset,
+			FRHITextureExtent3D Extent, std::function<void(FByteBuffer)> Completion);
 		FRHICommandListImmediate(const FRHICommandListImmediate&) = delete;
 		auto operator=(const FRHICommandListImmediate&)
 			-> FRHICommandListImmediate& = delete;

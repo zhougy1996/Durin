@@ -268,4 +268,20 @@ namespace Durin::Image
 		WritePngChunk(OutEncodedBytes, "IEND", {});
 		return true;
 	}
+
+	// Portable Float Map stores RGB float32, bottom row first. The sign identifies byte order.
+	auto EncodeRgba32fPfm(FByteView Pixels, uint32 Width, uint32 Height, FByteBuffer& Encoded) -> bool
+	{
+		Encoded.clear();
+		if (!Width || !Height || Pixels.size() % 16 || Pixels.size() / 16 != uint64(Width) * Height) return false;
+		const auto Header = std::format("PF\n{} {}\n{}\n", Width, Height,
+			std::endian::native == std::endian::little ? "-1.0" : "1.0");
+		Encoded.resize(Header.size() + size_t(Width) * Height * 12);
+		std::memcpy(Encoded.data(), Header.data(), Header.size());
+		auto* Dest = Encoded.data() + Header.size();
+		for (uint32 Y = Height; Y-- > 0;)
+			for (uint32 X = 0; X < Width; ++X, Dest += 12)
+				std::memcpy(Dest, Pixels.data() + (size_t(Y) * Width + X) * 16, 12);
+		return true;
+	}
 } // namespace Durin::Image

@@ -39,7 +39,6 @@
 #include "RHIGlobals.h"
 #include "RendererModule.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
-#include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "GBufferContract.h"
 #include "Renderers/GroundTruthAmbientOcclusion.h"
@@ -797,22 +796,12 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 			Durin::FSceneViewInitOptions View;
 			View.UnconstrainedViewRect.Width = TimingWidth;
 			View.UnconstrainedViewRect.Height = TimingHeight;
-			// Keep the qualification target isolated from the production deferred
-			// interval while exercising the same Lit material records.
-			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
-			View.Settings.Mode.VisibilityMode =
-				Durin::EViewVisibilityMode::FrustumCullingDisabled;
-			View.Settings.DirectionalShadow.Candidate =
-				Durin::EDirectionalShadowCandidate::SingleMap;
-			View.Settings.DirectionalShadow.FilterQuality =
-				Durin::EDirectionalShadowFilterQuality::Medium;
+			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
+			View.Settings.Mode.VisibilityMode = Durin::EViewVisibilityMode::FrustumCullingDisabled;
 			GBufferQueries.clear();
 			auto GBufferSampling = Durin::RendererSamples::GBuffer.Observe(CaptureGBufferTiming);
 			auto DeferredSampling = Durin::RendererSamples::DeferredDirectional.Observe(CaptureDeferredTiming);
-			// Isolated deferred lighting reads the GBuffer attachments on every measured frame.
-			Durin::FSceneViewRenderOptions Options;
-			Options.DeferredDirectionalDebugMode = Durin::EDeferredDirectionalDebugMode::Final;
-			const Durin::FSceneViewFamily Family(&Scene, View, Options);
+			const Durin::FSceneViewFamily Family(&Scene, View, {});
 			for (uint32 Frame = 0;
 				 Frame < WarmupFrames + MeasuredFrames; ++Frame)
 			{
@@ -913,10 +902,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferSkippedDraws, 0u);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 1u);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferSplineMeshSuccessfulDraws, 1u);
-	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
-	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
-	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);
-	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalOutputBytes, Durin::DeferredLighting::CalculateTargetBytes(TimingWidth, TimingHeight));
 	const uint64 AttachmentBytes =
 		Durin::GBufferContract::CalculateTargetBytes(TimingWidth, TimingHeight);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferAttachmentBytes, AttachmentBytes);
@@ -934,11 +919,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 			  << ", deferred_p95_ns=" << DeferredP95
 			  << ", combined_median_ns=" << CombinedMedian
 			  << ", combined_p95_ns=" << CombinedP95
-			  << ", gbuffer_bytes=" << AttachmentBytes
-			  << ", deferred_bytes="
-			  << GLastTelemetry.Deferred.DeferredDirectionalOutputBytes
-			  << ", active_route_bytes="
-			  << 107'827'200u << "\n";
+			  << ", gbuffer_bytes=" << AttachmentBytes << "\n";
 	GBufferQueries.clear();
 	DeferredQueries.clear();
 	std::vector<Durin::FGPUTimingQueryRHIRef> AmbientOcclusionQueries;
@@ -1831,7 +1812,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	constexpr uint64 GTAORetainedCeiling = 32ull * 1024ull * 1024ull;
 	EXPECT_EQ(ProductionActiveBytes, 69'984'000u);
 	EXPECT_EQ(ProductionActiveBytes + ShadowBytes, 120'315'648u);
-	EXPECT_EQ(ProductionRouteTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 	EXPECT_EQ(
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
 	EXPECT_EQ(
@@ -1987,33 +1967,9 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 				GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionActiveBytes, 0u
 			);
 
-			View.Settings.AmbientOcclusion.bEnabled = true;
-			for (const auto Mode : {
-					 Durin::EGroundTruthAmbientOcclusionDebugMode::Raw,
-					 Durin::EGroundTruthAmbientOcclusionDebugMode::Confidence,
-					 Durin::EGroundTruthAmbientOcclusionDebugMode::Filtered,
-					 Durin::EGroundTruthAmbientOcclusionDebugMode::FinalFactor
-				 })
-			{
-				Options.GroundTruthAmbientOcclusionDebugMode = Mode;
-				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target));
-				++Durin::GRenderFrameCounterRenderThread;
-				CommandList.GetExecutor().SubmitBeginFrame();
-				Renderer.BeginFrame_RenderThread(CommandList);
-				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, Durin::ERenderViewResult::Success);
-				CommandList.GetExecutor().SubmitEndFrame();
-			}
 		}
 	);
 	Durin::FlushRenderingCommands();
-	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
-	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews, 1u);
-	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionDebugViews, 1u);
-	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalDebugViews, 0u);
-	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionActiveBytes,
-		Durin::GTAO::CalculateTargetBytes(
-			384, 216,
-			Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution));
 	Scene.UpdatePrimitiveTransform(Durin::FPrimitiveComponentId(1), Translate(-0.9, -0.8));
 	Scene.UpdatePrimitiveTransform(Durin::FPrimitiveComponentId(2), Translate(0.1, -0.9));
 	Scene.UpdatePrimitiveTransform(Durin::FPrimitiveComponentId(4), Translate(0.1, 0.1));

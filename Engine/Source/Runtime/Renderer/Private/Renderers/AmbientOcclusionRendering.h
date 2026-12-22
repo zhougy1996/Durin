@@ -8,6 +8,7 @@
 
 namespace Durin
 {
+	struct FViewInfo;
 	class FFullscreenGeometryResources;
 	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
@@ -16,10 +17,11 @@ namespace Durin
 	struct FAmbientOcclusionPassSettings final
 	{
 		EGroundTruthAmbientOcclusionQuality Quality = EGroundTruthAmbientOcclusionQuality::FullResolution;
-		EGroundTruthAmbientOcclusionDebugMode DebugMode = EGroundTruthAmbientOcclusionDebugMode::Disabled;
+		bool bDiagnostic = false;
+		bool bKeepRaw = false;
 	};
 
-	RENDERER_API auto AnalyzeAmbientOcclusionRequest(const FSceneView& View, const FSceneViewRenderOptions& Options,
+	RENDERER_API auto AnalyzeAmbientOcclusionRequest(const FSceneView& View,
 		bool bProductionDeferred)
 		-> std::optional<FAmbientOcclusionPassSettings>;
 
@@ -46,6 +48,9 @@ namespace Durin
 		FSceneTextureExtent Extent;
 		const std::optional<FAmbientOcclusionPassSettings>& Prepared;
 	};
+
+	void AddGTAOVisualizationPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		FViewInfo& View, const FAmbientOcclusionGraphOutput& AO, FFullscreenGeometryResources& Geometry, FSceneTextureExtent Extent);
 
 	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion.Evaluate";
 	RENDERER_API auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FAmbientOcclusionFeatureInputs& Inputs)

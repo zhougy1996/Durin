@@ -18,21 +18,11 @@
 
 namespace Durin
 {
-	struct FSceneViewRequirements
-	{
-		FMainViewCullingPolicy MainViewCulling;
-		bool bSelectLocalLights = false;
-		bool bEvaluateDeferredLocalLights = false;
-		bool bDirectionalShadow = false;
-		bool bIsolatedDeferred = false;
-	};
-
 	enum class ESceneColorRoute : uint8 { Forward, Deferred };
 
 	constexpr auto GetSceneColorRoute(const FSceneViewModeSettings& Mode) -> ESceneColorRoute
 	{
-		return Mode.RenderMode == ERenderMode::Lit && Mode.RasterMode == ERasterMode::Solid
-			? ESceneColorRoute::Deferred : ESceneColorRoute::Forward;
+		return Mode.UsesDeferredSceneColor() ? ESceneColorRoute::Deferred : ESceneColorRoute::Forward;
 	}
 
 	// Output routing and RDG policy shared by the entire view family.
@@ -50,7 +40,6 @@ namespace Durin
 	// Feature choices collected for the current view.
 	struct FPerViewPipelineState final
 	{
-		bool bNeedsGBuffer = false;
 		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusionRequest;
 		std::optional<FContactShadowRequest> ContactShadowRequest;
 	};

@@ -1,12 +1,11 @@
 # Deferred Directional Lighting
 
-Summary: Defines isolated and production deferred lighting ownership, composition, failure, ABI, lifecycle, memory, and qualification contracts.
+Summary: Defines deferred lighting ownership, composition, shader inputs, lifecycle, memory and qualification.
 
 Modules: Renderer, RenderCore
 
 The deferred lighting path evaluates opaque and masked DefaultLit/ClearCoat material records
-over the [minimal GBuffer](../Pipeline/GBuffer.md). It supports both the isolated
-qualification target and the production composition route. Every solid Lit
+over the [minimal GBuffer](../Pipeline/GBuffer.md). Every solid Lit
 view requires deferred opaque ownership; no complete forward Lit route or
 migration fallback remains.
 
@@ -18,26 +17,18 @@ Deferred lighting consumes completed GBuffer/D32 and optional visibility/AO
 results before cloud composition and sorted translucency.
 
 `FDeferredLightingResources` retains the samplers, additive blend state, and local light volume geometry and states.
-Production, isolated and volume lighting capture the selected shader references.
+Fullscreen and volume lighting capture the selected shader references.
 During raster recording they build the pipeline initializer and use
 `ApplyCachedRenderTargets` to inherit the active attachments. Volume draws
 switch rasterizer and depth state when the selected face changes. Explicit
 attachment layouts are used for pipeline precaching.
 
-The isolated diagnostic branch clears an `RGBA16_FLOAT` color attachment.
-RDG handles the transition for subsequent readers. Diagnostic failure leaves
-the selected scene output authoritative. Sky, translucency, and editor assistance are outside
-that isolated target.
-
 Base Pass seeds Emissive into SceneColor before the sky/bootstrap load.
 Production adds only direct/indirect lighting with RGB One/One blending and
 preserves destination alpha (Zero/One). Pure contact/directional-shadow diagnostics use a replacement blend variant
 to retain their established diagnostic colors. Its compiled shader has no SceneColor
-seed binding, and RDG declares no read/write feedback. Isolated diagnostics read
-the pre-lighting seed and compose Emissive once into their separate output.
-
-Production writes only load-preserving `RGBA16_FLOAT` Scene Color; it does not
-allocate or copy the isolated deferred target. SkyBox uses the bootstrap render-target layout to preserve Scene Color and GBuffer depth.
+seed binding, and RDG declares no read/write feedback. SkyBox uses the bootstrap
+render-target layout to preserve Scene Color and GBuffer depth.
 
 `FSceneRenderer::Render` owns production graph ordering. Solid Lit views require
 deferred opaque ownership; Unlit, wireframe, and explicitly named special modes
@@ -57,22 +48,17 @@ and the fullscreen vertex entry across the two pixel shader modules.
 Both shaders read the material, normal, surface and model data
 attachments by name. Missing model data uses the material fallback. Only
 ClearCoat records use the extra channels. Both models share direct, local
-and environment lighting helpers. Isolated diagnostics also read the
-pre-lighting scene color through `BasePassColor`. A missing seed skips
-this diagnostic. Production writes scene color without reading the seed.
-`DeferredProductionLighting.slang` defines the production macro for both
-authored preparation and Cook. The production and isolated composition variants use
-`DeferredComposition.slang`. Both routes share `DirectionalLightMain` in
-`DeferredDirectionalLighting.slang`. Each module declares its own descriptors.
+and environment lighting helpers. `DeferredProductionLighting.slang` writes
+scene color without reading the seed. `DeferredDirectionalLighting.slang`
+defines the per-light draw. Each module declares its own descriptors.
 
-Only composition reads the local-light records through a graphics RDG buffer SRV in both
-production and isolated lighting. Both draws bind the SRV from the executing
-pass through the shared shader parameter path. The same declaration supplies
+Only composition reads the local-light records through a graphics RDG
+buffer SRV. The same declaration supplies
 the graph dependency and the descriptor byte offset and size. A zero grid count binds one 64-byte record from the shared
 empty buffer with no upload. Lit forward draws use the same SRV when their
 descriptor covers the same bytes. Both routes use the common directional and cascade constants.
 
-Both composition variants declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
+Composition declares independent SRVs for irradiance, prefiltered environment and the BRDF LUT. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
 
 Each directional draw binds its [D32 shadow atlas](DirectionalShadows.md) as a
 2D depth SRV with a comparison sampler. When the atlas is unavailable, the
@@ -89,15 +75,15 @@ view stores their common inputs and fallback resources in a CPU structure.
 The fullscreen and volume passes reference the same RDG `View` uniform buffer
 as geometry. Its `ViewToClip` projection, translated `ViewToWorld` transform,
 viewport bounds and reciprocal size support analytic position reconstruction
-from D32. Isolated lighting also uses the view clear color. Constrained views use
+from D32. Constrained views use
 the centered fitted viewport for GBuffer, deferred, and forward drawing; the
 shader derives viewport-local NDC while loading absolute attachment pixels.
 This prevents letterbox regions or an earlier same-size view from becoming
 valid lighting inputs.
 
 Composition binds the 16-byte `FDeferredLightingUniform` with the grid
-boundary, AO downsample factor and diagnostic modes. Isolated composition
-uses the full grid. Each directional draw binds a 96-byte `FDirectionalLightUniform`.
+boundary and AO enable flag. Each directional draw binds a 96-byte
+`FDirectionalLightUniform`.
 The first 32 bytes store travel direction and linear RGB with intensity.
 Four 32-bit fields control cascades, contact visibility, cloud shadow strength
 and contact diagnostics. Three additional float4 values describe the
@@ -124,7 +110,7 @@ contact factor to one and disables contact debug output.
 
 ## Shared lighting semantics
 
-During graph construction, production and isolated draws copy each visible
+During graph construction, directional draws copy each visible
 proxy's parameters into a dynamic uniform range. `PackDirectionalLight`
 provides the same direction, color and intensity layout for forward shading.
 The view associates visibility resources with each directional proxy. A view
@@ -132,22 +118,17 @@ with no directional lights allocates no directional ranges or fallback buffer.
 The [local light grid](ForwardLighting.md#shared-view-lighting-abi) retains
 its own storage and upload rules.
 
-The composition pass (`Scene.ProductionDeferred` or the isolated
-`Scene.DeferredDirectionalLighting`) runs once per lit view and route.
-It evaluates environment lighting and the local grid, including when no
-directional lights are visible. The isolated directional diagnostic
-initializes lit RGB to zero and preserves material opacity.
-
-Every visible directional light gets one `Scene.DeferredDirectionalLight` or
-`Scene.IsolatedDirectionalLight` raster pass in ascending component ID order.
+The composition pass (`Scene.ProductionDeferred`) runs once per solid Lit
+view. It evaluates environment lighting and the local grid even when no
+directional lights are visible. Every visible directional light gets one
+`Scene.DeferredDirectionalLight` raster pass in ascending component ID order.
 The directional shader reads its light directly from the uniform and has
 no light list, environment, grid, AO or emissive descriptors. Each draw loads the target, adds
 direct RGB, preserves alpha and discards unlit or invalid pixels. Each light
 uses its own cascade and contact visibility when available. Up to two
 atmosphere lights can independently attenuate their direct terms with
 [cloud shadows](VolumetricCloudLightingAndShadows.md). Shadow and contact
-diagnostics follow the forward main light. Diagnostics for
-other terms skip directional draws. Contact and shadow diagnostics use the directional shader
+diagnostics follow the forward main light. They use the directional shader
 in a replacement pass when the corresponding visibility data is available.
 Without that data the view retains normal composition and per-light draws.
 
@@ -186,8 +167,7 @@ raster pass that loads scene color and accumulates all volume draws. It shares
 the fullscreen view constants, sets its own viewport and scissor, and reads
 only the GBuffer and scene depth. The same D32 subresource serves as a sampled
 texture and read-only depth attachment. Forward surfaces
-and isolated lighting use the complete grid independently of the production
-split. Forward and deferred both use
+use the complete grid. Forward and deferred both use
 `Lighting/DirectionalShadow.slang` for shadow reception. The GBuffer changes
 transport precision while preserving the material and lighting model.
 
@@ -197,17 +177,14 @@ multiplies decoded material AO only at the environment-light input; a disabled
 or unavailable payload uses factor one and does not affect direct light,
 shadows, emissive, alpha, translucent surfaces, or display mapping.
 
-Valid standard-lit pixels write scene-linear RGB and decoded effective opacity.
-Invalid flags, failed reconstruction, and background depth retain immutable
-`View.ClearColor`. In production the base pass preserves Unlit emissive output, and the sorted translucency pass composites translucent surfaces.
+The base pass preserves Unlit emissive output. Deferred draws skip
+invalid records and background depth. Sorted translucency follows lighting.
 
 ## Diagnostics and lifecycle
 
-Per-view counters report enabled, unavailable, failed, and diagnostic routes
-plus exact output bytes. Capture and GPU-timing seams are installed only by
-qualification callers. Component modes expose decoded material, directional,
-local, environment, emissive, alpha, and final HDR terms; directional-shadow
-diagnostics continue to use the shared shadow diagnostic identities.
+Per-view counters report production availability. Qualification reads HDR
+SceneColor before display mapping. Buffer Visualization can request GTAO
+intermediates without changing light visibility, shadow setup or grid selection.
 
 Injected shader, pipeline, and target failures plus GBuffer unavailability,
 missing-environment fallback, missing/disabled-shadow fallback, resize, reload,
@@ -218,9 +195,7 @@ feature byte costs do not define independent cache quotas.
 
 ## Memory and Qualification
 
-An isolated deferred target costs 8 bytes per pixel, or `16,588,800` bytes at
-1920x1080. Production renders directly into Scene Color and allocates no
-isolated target. The qualification fixture's Scene Color/depth, GBuffer,
+Production renders directly into Scene Color. The qualification fixture's Scene Color/depth, GBuffer,
 half-resolution GTAO, and SDR output subtotal with five color targets is
 69,984,000 bytes, or 120,315,648 bytes with the 6144×2048 D32 shadow atlas. These are named fixture
 subtotals, not a frame-wide allocation ceiling or a count of every optional

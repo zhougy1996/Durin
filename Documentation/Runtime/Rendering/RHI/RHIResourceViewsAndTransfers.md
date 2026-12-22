@@ -309,8 +309,24 @@ once; pending, canceled, failed or already-consumed reads leave the output uncha
 IsReady reports copy completion and remains true after successful consumption;
 GetDataSize becomes zero. A subsequent enqueue starts a new result.
 
-Vulkan shares its texture/buffer queue and arena, bounded to eight pending requests
-and 64 MiB per context. Metal permits eight requests / 64 MiB in flight; completed
+### Asynchronous Texture Snapshots
+
+`AddReadbackTexturePass` declares a rooted RDG copy from a single-sample
+uncompressed `SourceCopy` color texture. `EnqueueTextureSnapshot` copies the requested
+mip-zero rectangle while the source is in `TransferRead`. A private texture
+owns those pixels after the graph reuses its storage. The completion callback
+receives packed bytes or an empty buffer on failure or abandonment. It can
+run on the backend thread. Dispatch expensive work to a task.
+
+Vulkan shares its ordinary texture/buffer queue and arena, bounded to eight
+pending requests and 64 MiB per context. Only immutable snapshots may wait
+for admission. Up to 64 can queue per context, retaining their GPU textures.
+A single snapshot over 64 MiB can use an exclusive dedicated range up to
+512 MiB. Frame and submission polling retires copies and admits queued work.
+An offscreen loop can explicitly record `PollReadbacks`. Ordinary reads
+preserve their position in the command stream and reject excess work.
+
+Metal buffer readback permits eight requests / 64 MiB in flight; completed
 or unsubmitted-canceled buffers may enter an eight-buffer / 16 MiB cache. Failed
 submitted copies are not cached, and pool return occurs outside the cancellation
 lock. Capacity pressure rejects without a GPU wait; neither path waits for device idle.

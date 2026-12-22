@@ -1,4 +1,5 @@
 #include "RenderingThreadTest.h"
+#include "BufferVisualizationData.h"
 #include "Backend/RHICreation.h"
 #include "Materials/MaterialInterface.h"
 #include "RHIResources.h"
@@ -113,6 +114,31 @@ namespace
 } // namespace
 
 using FRendererSceneContractTests = Durin::Testing::FRenderingThreadTest;
+
+TEST_F(FRendererSceneContractTests, BufferVisualizationPreservesSelectionAndOverviewGaps)
+{
+	using namespace Durin;
+	FBufferVisualizationData Data;
+	FSceneViewSettings Settings;
+	Settings.CurrentBufferVisualizationMode = "Previous";
+	EXPECT_FALSE(Data.SetVisualizationTarget(Settings, "Missing"));
+	EXPECT_FALSE(Settings.bVisualizeBuffer);
+	EXPECT_EQ(Settings.CurrentBufferVisualizationMode, FName("Previous"));
+	for (const auto* Name : {"", "  None ", "Overview"})
+	{
+		EXPECT_TRUE(Data.SetVisualizationTarget(Settings, Name));
+		EXPECT_TRUE(Settings.bVisualizeBuffer);
+		EXPECT_TRUE(Settings.CurrentBufferVisualizationMode.IsNone());
+	}
+	Data.SetCurrentOverviewMaterialNames(" , Missing, ,");
+	EXPECT_FALSE(Data.IsDifferentToCurrentOverviewMaterialNames(" , Missing, ,"));
+	ASSERT_EQ(Data.GetOverviewMaterials().size(), 4u);
+	for (auto Slot : Data.GetOverviewMaterials()) EXPECT_TRUE(Slot.IsNone());
+	Data.SetCurrentOverviewMaterialNames(",,,,,,,,,,,,,,,,,");
+	EXPECT_EQ(Data.GetOverviewMaterials().size(), 16u);
+	Data.Shutdown();
+	EXPECT_TRUE(Data.GetOverviewMaterials().empty());
+}
 
 TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPassStatesWithoutNativeResources)
 {
@@ -263,16 +289,7 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 		};
 		const auto Cube = ImportCube("Irradiance");
 		const auto Black = Import("Black");
-		FAmbientOcclusionGraphOutput AO;
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		const auto WhiteView = Graph.CreateSRV(White, ColorRange);
-		AO.Filtered = Graph.CreateSRV(Import("FilteredAO"), ColorRange);
-		if (bOptionalProducers)
-		{
-			AO.RawDiagnostic = Graph.CreateSRV(Import("RawDiagnosticAO"), ColorRange);
-			AO.Selector = Graph.CreateSRV(Import("AOSelector"), ColorRange);
-			AO.Resolved = Graph.CreateSRV(Import("ResolvedAO"), ColorRange);
-		}
 		const auto Prefiltered = bOptionalProducers ? ImportCube("Prefiltered") : Cube;
 		const FRHITextureSubresourceRange CubeRange{ERHITextureAspect::Color, 0, 3, 0, 6};
 		const auto PrefilteredRange = bPartialCube ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 2, 0, 6} : CubeRange;
@@ -280,24 +297,12 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 			.Irradiance = {Cube, CubeRange}, .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
 		Attachments.ModelData = Import("ModelData");
 		Parameters->GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
-		Parameters->AmbientOcclusion = CreateDeferredAOParameters(AO, WhiteView);
-		auto Disabled = Graph.AllocParameters<FDeferredAOParameters>();
-		Disabled.Get() = CreateDeferredAOParameters({}, WhiteView);
-		const auto DisabledPass = Graph.AddPass("Lighting.WithoutAO", ERDGPassType::Graphics, Disabled,
-			[&](FRHICommandListImmediate&, const FDeferredAOParameters& P) {
-				EXPECT_FALSE(P.bEnabled);
-				EXPECT_FALSE(P.bHalfResolution);
-				ASSERT_TRUE(P.GroundTruthAmbientOcclusionRaw);
-				EXPECT_EQ(P.GroundTruthAmbientOcclusionRaw->Texture, White);
-				EXPECT_TRUE(P.GroundTruthAmbientOcclusionRaw->GetRHI());
-				EXPECT_EQ(P.GroundTruthAmbientOcclusionFiltered, P.GroundTruthAmbientOcclusionRaw);
-				EXPECT_EQ(P.GroundTruthAmbientOcclusionResolved, P.GroundTruthAmbientOcclusionRaw);
-				EXPECT_EQ(P.GroundTruthAmbientOcclusionSelector, P.GroundTruthAmbientOcclusionRaw);
-			});
-		Graph.MarkPassRoot(DisabledPass);
+		Parameters->GroundTruthAmbientOcclusionResolved = Graph.CreateSRV(bOptionalProducers ? Import("ResolvedAO") : White, ColorRange);
 		const auto Consumer = Graph.AddPass("Lighting", ERDGPassType::Graphics, Parameters,
 			[&](FRHICommandListImmediate&, const FDeferredCompositionShaderParameters::FParameters& Pass) {
 				ASSERT_TRUE(Pass.GBuffer.IsComplete());
+				ASSERT_TRUE(Pass.GroundTruthAmbientOcclusionResolved->GetRHI());
+				EXPECT_EQ(Pass.GroundTruthAmbientOcclusionResolved->GetRHI()->GetDesc().Range, ColorRange);
 				const auto& Views = Pass.GBuffer;
 				const std::array ColorViews{Views.GBufferMaterial, Views.GBufferNormals, Views.GBufferSurface, Views.GBufferModelData};
 				for (size_t Index = 0; Index < ColorViews.size(); ++Index)
@@ -330,20 +335,6 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 				EXPECT_EQ(BrdfView->GetTexture(), Textures[6].GetReference());
 				EXPECT_EQ(BrdfView->GetDesc().Dimension, ERHITextureViewDimension::Texture2D);
 				EXPECT_EQ(BrdfView->GetDesc().Range, ColorRange);
-				const auto& Fields = Pass.AmbientOcclusion;
-				EXPECT_TRUE(Fields.bEnabled);
-				EXPECT_EQ(Fields.bHalfResolution, bOptionalProducers);
-				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionFiltered, AO.Filtered);
-				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionRaw, AO.RawDiagnostic ? AO.RawDiagnostic : AO.Filtered);
-				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionResolved, AO.Resolved ? AO.Resolved : AO.Filtered);
-				ASSERT_TRUE(Fields.GroundTruthAmbientOcclusionSelector);
-				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionSelector->Texture, AO.Selector ? AO.Selector->Texture : White);
-				for (const auto* View : {Fields.GroundTruthAmbientOcclusionRaw, Fields.GroundTruthAmbientOcclusionFiltered,
-					Fields.GroundTruthAmbientOcclusionResolved, Fields.GroundTruthAmbientOcclusionSelector})
-				{
-					ASSERT_TRUE(View->GetRHI());
-					EXPECT_EQ(View->GetRHI()->GetDesc().Range, ColorRange);
-				}
 				for (const auto Member : {&FDeferredGBufferParameters::GBufferMaterial, &FDeferredGBufferParameters::GBufferNormals,
 					&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::GBufferModelData, &FDeferredGBufferParameters::SceneDepth})
 				{
@@ -390,7 +381,6 @@ TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutin
 		}
 	};
 	CheckPass.operator()<FDeferredProductionFragmentShader>();
-	CheckPass.operator()<FDeferredIsolatedCompositionPS>();
 
 	FShaderParameterMap LightMap;
 	ASSERT_TRUE(LightMap.AddParameterAllocation("Directional", {0, 0, 1, ERHIBindingType::UniformBuffer}));
@@ -552,24 +542,16 @@ TEST_F(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequ
 	FSceneView View;
 	View.Settings.AmbientOcclusion.bEnabled = true;
 	View.Settings.AmbientOcclusion.Quality = EGroundTruthAmbientOcclusionQuality::HalfResolution;
-	FSceneViewRenderOptions Options;
-	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, Options, false));
+	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, false));
 
-	const auto Production = AnalyzeAmbientOcclusionRequest(View, Options, true);
+	const auto Production = AnalyzeAmbientOcclusionRequest(View, true);
 	ASSERT_TRUE(Production);
 	EXPECT_EQ(Production->Quality, EGroundTruthAmbientOcclusionQuality::HalfResolution);
-	EXPECT_EQ(Production->DebugMode, EGroundTruthAmbientOcclusionDebugMode::Disabled);
+	EXPECT_FALSE(Production->bDiagnostic);
+	EXPECT_FALSE(Production->bKeepRaw);
 
 	View.Settings.AmbientOcclusion.bEnabled = false;
-	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, Options, true));
-
-	Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
-	FPerViewPipelineState Plan;
-	Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, false);
-	ASSERT_TRUE(Plan.AmbientOcclusionRequest);
-	EXPECT_EQ(Plan.AmbientOcclusionRequest->Quality, EGroundTruthAmbientOcclusionQuality::HalfResolution);
-	EXPECT_EQ(Plan.AmbientOcclusionRequest->DebugMode, EGroundTruthAmbientOcclusionDebugMode::Raw);
-	EXPECT_TRUE(BuildSceneViewRequirements(View, Options).bIsolatedDeferred);
+	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, true));
 }
 
 TEST_F(FRendererSceneContractTests, GBufferRequiresFiveColorAttachments)
@@ -580,22 +562,6 @@ TEST_F(FRendererSceneContractTests, GBufferRequiresFiveColorAttachments)
 	EXPECT_TRUE(GBufferContract::IsSupported(8));
 }
 
-TEST_F(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColorRoute)
-{
-	Durin::FSceneView View;
-	View.Settings.Mode.RasterMode = Durin::ERasterMode::Solid;
-	Durin::FSceneViewRenderOptions Options;
-	for (const bool bLit : {false, true})
-	{
-		View.Settings.Mode.RenderMode = bLit ? Durin::ERenderMode::Lit : Durin::ERenderMode::Unlit;
-		for (const bool bDebug : {false, true})
-		{
-			Options.DeferredDirectionalDebugMode = bDebug ? Durin::EDeferredDirectionalDebugMode::Final
-				: Durin::EDeferredDirectionalDebugMode::Disabled;
-			EXPECT_EQ(Durin::BuildSceneViewRequirements(View, Options).bIsolatedDeferred, bDebug);
-		}
-	}
-}
 
 TEST_F(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirectionalShadow)
 {
@@ -624,7 +590,7 @@ TEST_F(FRendererSceneContractTests, FeatureScheduleOrderIsStableAndUnique)
 		Durin::AmbientOcclusionPassName,
 		Durin::ContactShadowVisibilityPassName,
 		Durin::VolumetricCloudShadowPassName,
-		Durin::DeferredDirectionalLightingPassName,
+		"Scene.ProductionDeferred",
 		Durin::BaseScenePassName,
 		Durin::VolumetricCloudSpatialPassName,
 		Durin::VolumetricCloudCompositePassName,
@@ -1713,35 +1679,6 @@ TEST_F(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAnd
 	EXPECT_EQ(MainSnapshot.Capture, Capture);
 }
 
-TEST_F(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
-{
-	using namespace Durin;
-	FSceneView View;
-	FSceneViewRenderOptions Options;
-	auto Check = [&](bool Select, bool Deferred) {
-		const auto Requirements = BuildSceneViewRequirements(View, Options);
-		EXPECT_EQ(Requirements.bSelectLocalLights, Select);
-		EXPECT_EQ(Requirements.bEvaluateDeferredLocalLights, Deferred);
-	};
-	View.Settings.Mode.RenderMode = ERenderMode::Lit;
-	Check(true, true);
-	View.Settings.Mode.RasterMode = ERasterMode::Wireframe;
-	Check(true, false);
-	View.Settings.Mode.RenderMode = ERenderMode::Unlit;
-	View.Settings.Mode.RasterMode = ERasterMode::Solid;
-	Check(false, false);
-	for (const auto Output : {EDeferredDirectionalDebugMode::Local, EDeferredDirectionalDebugMode::Final})
-	{
-		Options.DeferredDirectionalDebugMode = Output;
-		Check(true, true);
-	}
-	Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
-	Check(false, false);
-	Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Disabled;
-	Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Directional;
-	Check(false, false);
-}
-
 TEST_F(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecords)
 {
 	using namespace Durin;
@@ -1764,7 +1701,7 @@ TEST_F(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecor
 	const std::array<const FLightSceneInfo*, 6> SceneLights{
 		&Sun, Owners[0].get(), Owners[1].get(), Owners[2].get(), Owners[3].get(), &OtherChannel};
 	FViewInfo Mixed;
-	Mixed.Logical.Requirements.bSelectLocalLights = true;
+	Mixed.Settings.Mode.RenderMode = ERenderMode::Lit;
 	Mixed.ViewLightingChannelMask = 1;
 	Mixed.ComputeLightVisibility(SceneLights);
 	Mixed.UpdateLocalLightCounts(Lights);
@@ -1779,7 +1716,7 @@ TEST_F(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecor
 		[](const FSortedLightSceneInfo& Entry) { return Entry.LightSceneInfo->GetId().Value; }));
 
 	FViewInfo Clustered;
-	Clustered.Logical.Requirements.bSelectLocalLights = true;
+	Clustered.Settings.Mode.RenderMode = ERenderMode::Lit;
 	Clustered.ViewLightingChannelMask = 2;
 	Clustered.ComputeLightVisibility(SceneLights);
 	Clustered.UpdateLocalLightCounts(Lights);
@@ -1854,7 +1791,7 @@ TEST_F(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHono
 	using namespace Durin;
 	FViewInfo View;
 	View.ViewRect = {16, 8, 128, 64};
-	View.Logical.Requirements.bSelectLocalLights = true;
+	View.Settings.Mode.RenderMode = ERenderMode::Lit;
 	FSortedLightSetSceneInfo Family;
 	std::vector<std::unique_ptr<FLightSceneInfo>> Points;
 	std::vector<const FLightSceneInfo*> SceneLights;
@@ -1904,7 +1841,7 @@ TEST_F(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHono
 	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum).BufferBytes, Minimum);
 	EXPECT_EQ(BuildLocalLightGrid(View, Family, UINT32_MAX).Upload, Grid.Upload);
 
-	auto& Frustum = View.Logical.Requirements.MainViewCulling.Frustum.emplace();
+	auto& Frustum = View.Logical.MainViewCulling.Frustum.emplace();
 	Frustum.Planes.fill(FVector4(0, 0, 0, 1));
 	Frustum.Planes[0] = FVector4(-1, 0, 0, 10);
 	View.ComputeLightVisibility(SceneLights);

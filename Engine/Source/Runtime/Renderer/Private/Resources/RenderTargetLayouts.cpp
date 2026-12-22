@@ -49,16 +49,6 @@ namespace Durin::RenderTargetLayouts
 		return MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
 	}
 
-	auto MakeGBufferDebugOutput() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
-	}
-
-	auto MakeDeferredDirectionalOutput() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
-	}
-
 	auto MakeGroundTruthAmbientOcclusionOutput() -> FRHIRenderTargetLayout
 	{
 		return MakeScenePostProcessOutput(EPixelFormat::R8_UNORM);

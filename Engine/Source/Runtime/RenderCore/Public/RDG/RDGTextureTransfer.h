@@ -52,6 +52,12 @@ namespace Durin
 		return Pass;
 	}
 
+	// Copy the requested mip-zero color rectangle before graph storage is reused.
+	// Completion may run on a backend thread and receives empty bytes on failure.
+	RENDERCORE_API auto AddReadbackTexturePass(FRDGBuilder& Graph, FRDGEventName Name, FRDGTextureRef Texture,
+		FRHITextureOffset3D Offset, FRHITextureExtent3D Extent, std::function<void(FByteBuffer)> Completion)
+		-> FRDGPassHandle;
+
 	// Records a readback on the immediate list with the declared source range in TransferRead.
 	RENDERCORE_API auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRDGEventName Name,
 		TRDGTextureAccess<ERHIAccess::TransferRead> Source,

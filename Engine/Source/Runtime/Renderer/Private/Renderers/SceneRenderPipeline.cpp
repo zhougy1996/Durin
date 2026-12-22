@@ -12,6 +12,7 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderer.h"
+#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
@@ -66,8 +67,7 @@ namespace Durin
 		FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
 		ViewInfo.PipelineState = BuildPerViewPipelineState(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
-		if ((!FamilyPipelineState.UsesDeferredSceneColor() && !Settings.bForward)
-			|| (ViewInfo.PipelineState.bNeedsGBuffer && !Settings.bHybrid))
+		if (FamilyPipelineState.UsesDeferredSceneColor() ? !Settings.bHybrid : !Settings.bForward)
 			return ERenderViewResult::RendererResourcesUnavailable;
 		return ERenderViewResult::Success;
 	}
@@ -106,7 +106,7 @@ namespace Durin
 			const bool bGBuffer = Pass == EMeshPipelinePass::GBuffer;
 			const bool bCullInstances = bGBuffer && Options.bEnableGPUCulling;
 			std::shared_ptr<FInstanceCullingContext> Context;
-			if (bGBuffer ? ViewInfo.PipelineState.bNeedsGBuffer : !std::as_const(Draws).GetMeshDrawCommandPass(Pass).GetMeshDrawCommands().empty())
+			if (bGBuffer ? FamilyPipelineState.UsesDeferredSceneColor() : !std::as_const(Draws).GetMeshDrawCommandPass(Pass).GetMeshDrawCommands().empty())
 			{
 				if (bCullInstances) ++Stats.GPUCullingRequestedViews;
 				else ++Stats.GPUCullingPolicyDisabledViews;
@@ -147,7 +147,16 @@ namespace Durin
 	auto FSceneRenderer::LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool
 	{
 		for (auto& View : Views)
-			View.Logical.Requirements = BuildSceneViewRequirements(View, Family.Options);
+		{
+			if (View.Settings.bVisualizeBuffer)
+			{
+				// Mask competing diagnostics on the submitted copy only.
+				View.Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
+				View.Settings.DirectionalShadow.bShowContactDebug = false;
+				View.Settings.VolumetricCloud.DebugMode = EVolumetricCloudDebugMode::Lit;
+			}
+			View.Logical.MainViewCulling = ResolveMainViewCullingPolicy(View);
+		}
 		if (!Scene) return true;
 		// HZB eligibility shares packed flag bytes with frustum readers.
 		for (auto& View : Views)
@@ -157,7 +166,7 @@ namespace Durin
 			auto* State = View.Transaction.ViewState;
 			if (!State) continue;
 			if (!Family.Options.bEnableOcclusionHistory || !View.Settings.Mode.bEnableOcclusionCulling
-				|| !View.Logical.Requirements.MainViewCulling.Frustum)
+				|| !View.Logical.MainViewCulling.Frustum)
 			{
 				State->HZBOcclusionTester.Invalidate();
 				continue;
@@ -240,8 +249,13 @@ namespace Durin
 		}
 		// Dynamic providers and post process materials can first appear during view collection.
 		for (const auto& View : Views)
+		{
 			for (const auto& Node : View.GetPostProcessMaterials())
 				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread();
+			for (size_t Slot = 0; Slot < View.GetBufferVisualizationTargets().size(); ++Slot)
+				if (const auto* Material = GetActiveBufferVisualizationMaterial(View, Slot))
+					Material->EvaluateUniformExpressions_RenderThread();
+		}
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		// World ticks already service their scene at frame start. Direct draws service
 		// it once for the family before any view resolves its environment binding.
@@ -435,11 +449,10 @@ namespace Durin
 			const auto OutputLoad = &ViewInfo != &Views.front() ? EPostProcessOutputLoad::Load
 				: FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
 			if (!PostProcess::Prepare(CommandList, SharedResources.FullscreenGeometry, SharedResources.PostProcess,
-				ViewInfo, Scene, Family.Options,
+				ViewInfo, Scene,
 				Output.GetFormat(), OutputLoad, ResolvedSceneResources.PostProcess))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			const bool bWantsProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
-			const bool bWantsIsolatedDeferred = ViewInfo.Logical.Requirements.bIsolatedDeferred;
+			const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
 			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
 			ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
 				SharedResources.FullscreenGeometry, ViewInfo, OutputExtent, FeaturePlan.ContactShadowRequest);
@@ -449,19 +462,19 @@ namespace Durin
 				 .bHasCloudShadowLight = std::ranges::any_of(ViewInfo.AtmosphereLights, FViewInfo::CastsCloudShadow),
 				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
 				 .bAllowCompute = Family.Options.bAllowVolumetricCloudCompute,
-				 .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},
+				 .OutputExtent = OutputExtent, .bProductionDeferred = bDeferredSceneColor},
 				SharedResources.VolumetricCloudRenderer, SharedResources.VolumetricCloudShadowRenderer);
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
 			auto& ResolvedReceiver = ResolvedSceneResources.Receiver.StaticMeshes;
 			const auto MeshCommands = StaticMeshRenderer.PrepareDrawCommands_RenderThread(CommandList, Scene, Receiver,
-				ResolvedReceiver, GPUSceneDynamicContext, FeaturePlan.bNeedsGBuffer
+				ResolvedReceiver, GPUSceneDynamicContext, bDeferredSceneColor
 					? FStaticMeshRenderer::EViewPasses::ReceiverWithGBuffer : FStaticMeshRenderer::EViewPasses::Receiver);
 			if (MeshCommands == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;
-			if (bWantsProductionDeferred || bWantsIsolatedDeferred)
+			if (bDeferredSceneColor)
 			{
 				if (!DeferredLighting::PrepareResources(CommandList, SharedResources.FullscreenGeometry, SharedResources.DeferredLighting,
-					bWantsProductionDeferred, bWantsIsolatedDeferred, ViewInfo.NumStandardDeferredLights() != 0))
+					ViewInfo.NumStandardDeferredLights() != 0))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,

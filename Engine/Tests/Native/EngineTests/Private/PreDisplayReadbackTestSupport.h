@@ -41,12 +41,12 @@ namespace Durin::Tests
 	};
 
 	inline auto AddPreDisplayReadbackPass(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
-		FByteBuffer* SceneColor, FByteBuffer* DisplayInput = nullptr, FByteBuffer* IsolatedLighting = nullptr) -> FRDGPassHandle
+		FByteBuffer* SceneColor, FByteBuffer* DisplayInput = nullptr) -> FRDGPassHandle
 	{
-		const std::array Destinations{SceneColor, DisplayInput, IsolatedLighting};
-		const std::array Textures{Inputs.SceneColor, Inputs.DisplayInput, Inputs.IsolatedLighting};
+		const std::array Destinations{SceneColor, DisplayInput};
+		const std::array Textures{Inputs.SceneColor, Inputs.DisplayInput};
 		const FRHITextureSubresourceRange Color{ERHITextureAspect::Color, 0, 1, 0, 1};
-		std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 3> Sources{};
+		std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 2> Sources{};
 		for (size_t Index = 0; Index < Sources.size(); ++Index)
 			if (Destinations[Index]) Sources[Index] = {Textures[Index], Color};
 		if (std::ranges::none_of(Sources, [](const auto& Source) { return Source.Texture != nullptr; })) return {};

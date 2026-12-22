@@ -17,7 +17,6 @@
 namespace Durin
 {
 	struct FDeferredLightingResources;
-	struct FDeferredLightingFeatureInputs;
 	class FFullscreenGeometryResources;
 	class FRDGBuilder;
 	class FRHICommandListImmediate;
@@ -69,26 +68,6 @@ namespace Durin
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
 
-	struct FDeferredAOShaderParameters
-	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredAOShaderParameters, "FDeferredAOParameters", ERDGPassType::Graphics)
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionRaw, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionFiltered, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionSelector, "Texture2D<float>")
-			RDG_SHADER_CPU_FIELD(bool, bEnabled)
-			RDG_SHADER_CPU_FIELD(bool, bHalfResolution)
-		END_RDG_SHADER_PARAMETER_STRUCT()
-	};
-	using FDeferredAOParameters = FDeferredAOShaderParameters::FParameters;
-
-	struct FDeferredBasePassColorParameters
-	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredBasePassColorParameters, "DeferredBasePassColor", ERDGPassType::Graphics)
-			RDG_SHADER_TEXTURE_SRV(BasePassColor, "Texture2D<float4>")
-		END_RDG_SHADER_PARAMETER_STRUCT()
-	};
-
 	struct FDeferredLocalLightParameters
 	{
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLocalLightParameters, "DeferredLocalLights", ERDGPassType::Graphics)
@@ -102,7 +81,8 @@ namespace Durin
 			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Lighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredAOShaderParameters, AmbientOcclusion)
+			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
+			RDG_SHADER_CPU_FIELD(bool, bAmbientOcclusionEnabled)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredEnvironmentShaderParameters, Environment)
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
@@ -145,39 +125,12 @@ namespace Durin
 	};
 	using FProductionDeferredPassParameters = FDeferredProductionFragmentShader::FParameters;
 
-	class FDeferredIsolatedCompositionPS final : public FGlobalShader
-	{
-	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredIsolatedCompositionPS, "FDeferredIsolatedCompositionParameters", ERDGPassType::Graphics)
-			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Deferred)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredBasePassColorParameters, BasePass)
-			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
-		DURIN_DECLARE_GLOBAL_SHADER(FDeferredIsolatedCompositionPS, FGlobalShader, "/Engine/DeferredComposition",
-			EShaderFrequency::Fragment, "FragmentMain");
-	};
-	using FDeferredIsolatedCompositionParameters = FDeferredIsolatedCompositionPS::FParameters;
-
 	namespace DeferredLighting
 	{
-		inline constexpr uint64 BytesPerPixel = 8;
-		inline constexpr auto CalculateTargetBytes(
-			uint32 Width,
-			uint32 Height
-		) -> uint64
-		{
-			const uint64 Pixels = static_cast<uint64>(Width) * Height;
-			return Pixels > std::numeric_limits<uint64>::max() / BytesPerPixel ? std::numeric_limits<uint64>::max() : Pixels * BytesPerPixel;
-		}
-
 		struct alignas(16) FDeferredLightingUniform
 		{
-			uint32 DiagnosticMode = 0;
-			uint32 AmbientOcclusionDebugMode = 0;
-			uint32 StandardDeferredStart = UINT32_MAX;
-			uint32 AmbientOcclusionDownsampleFactor = 0;
+			uint32 StandardDeferredStart = 0;
+			uint32 AmbientOcclusionEnabled = 0;
 		};
 		static_assert(sizeof(FDeferredLightingUniform) == 16);
 
@@ -195,10 +148,8 @@ namespace Durin
 
 		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 			FDeferredLightingResources& Resources,
-			bool bProduction, bool bIsolated, bool bLightVolumes) -> bool;
+			bool bLightVolumes) -> bool;
 
-		auto AddIsolatedLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			const FDeferredLightingFeatureInputs& Inputs, const FDeferredDirectionalLightingPassResources& Lighting) -> FRDGTextureRef;
 		auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures) -> bool;
 		void AddFullscreenLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const FViewInfo& View, const FSceneTextures& SceneTextures, FFullscreenGeometryResources& Geometry,

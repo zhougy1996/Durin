@@ -29,35 +29,12 @@
 
 namespace Durin
 {
-	auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options) -> FSceneViewRequirements
-	{
-		FSceneViewRequirements Result;
-		Result.MainViewCulling = ResolveMainViewCullingPolicy(View);
-		const bool bLit = View.Settings.Mode.RenderMode == ERenderMode::Lit;
-		Result.bIsolatedDeferred = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
-			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled;
-
-		const auto DeferredOutput = Options.DeferredDirectionalDebugMode;
-		const bool bLocalOutput = DeferredOutput == EDeferredDirectionalDebugMode::Local
-			|| DeferredOutput == EDeferredDirectionalDebugMode::Final;
-		Result.bEvaluateDeferredLocalLights = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Deferred
-			|| (bLocalOutput && Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Disabled);
-
-		Result.bSelectLocalLights = bLit || Result.bEvaluateDeferredLocalLights;
-
-		const auto Diagnostic = View.Settings.DirectionalShadow.DiagnosticMode;
-		Result.bDirectionalShadow = bLit || Result.bIsolatedDeferred
-			|| (Diagnostic > EDirectionalShadowDiagnosticMode::Lit && Diagnostic < EDirectionalShadowDiagnosticMode::Count);
-		return Result;
-	}
-
 	auto FSceneRenderer::PrepareView_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		FViewInfo& ViewInfo
 	) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareView");
-		const FSceneViewRenderOptions& Options = Family.Options;
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		if (!Scene) return ERenderViewResult::RendererResourcesUnavailable;
 		auto& PreparedView = ViewInfo.Logical.PreparedView.emplace();
@@ -74,7 +51,7 @@ namespace Durin
 		auto& Pending = *ViewInfo.Logical.MeshPreparation;
 		auto& MeshPreparationCache = Pending.Cache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
-			&& Options.bEnableDynamicInstancing;
+			&& Family.Options.bEnableDynamicInstancing;
 		auto* Preparation = Scene->FindMeshPreparation();
 		if (!Preparation) return ERenderViewResult::RendererResourcesUnavailable;
 		Preparation->BeginSubmission();
@@ -98,7 +75,7 @@ namespace Durin
 			}
 			Visibility.Occlusion.reset();
 			Telemetry.View.Visibility = Visibility.Counts;
-			PreparedView.Receiver.CullingFrustum = ViewInfo.Logical.Requirements.MainViewCulling.Frustum;
+			PreparedView.Receiver.CullingFrustum = ViewInfo.Logical.MainViewCulling.Frustum;
 			auto PrepareShadow = [&](const FDirectionalLightSceneProxy& Selected, bool bMainLight)
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
@@ -236,14 +213,14 @@ namespace Durin
 					PreparedView.DirectionalShadows.pop_back();
 				}
 			};
-			if (ViewInfo.Logical.Requirements.bDirectionalShadow && ViewInfo.GetMainDirectionalLight())
+			const auto Diagnostic = ViewInfo.Settings.DirectionalShadow.DiagnosticMode;
+			const bool bShadowDiagnostic = Diagnostic > EDirectionalShadowDiagnosticMode::Lit
+				&& Diagnostic < EDirectionalShadowDiagnosticMode::Count;
+			if ((ViewInfo.Settings.Mode.RenderMode == ERenderMode::Lit || bShadowDiagnostic) && ViewInfo.GetMainDirectionalLight())
 			{
 				PreparedView.DirectionalShadows.reserve(ViewInfo.VisibleDirectionalLights.size());
 				PrepareShadow(*ViewInfo.GetMainDirectionalLight(), true);
-				const auto Mode = Options.DeferredDirectionalDebugMode;
-				const bool bDeferred = FamilyPipelineState.UsesDeferredSceneColor()
-					|| Mode == EDeferredDirectionalDebugMode::Directional || Mode == EDeferredDirectionalDebugMode::Final;
-				if (bDeferred && (!PreparedView.GetMainShadow()
+				if (FamilyPipelineState.UsesDeferredSceneColor() && (!PreparedView.GetMainShadow()
 					|| ViewInfo.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit))
 				{
 					for (const auto* Light : ViewInfo.VisibleDirectionalLights)
@@ -385,7 +362,7 @@ namespace Durin
 		return {
 			View.Settings.Mode.RenderMode == ERenderMode::Lit && (std::ranges::any_of(Meshes.Translucent, IsLit)
 				|| (bForwardOpaque && (std::ranges::any_of(Meshes.Opaque, IsLit) || std::ranges::any_of(Meshes.Masked, IsLit)))),
-			View.Logical.Requirements.bEvaluateDeferredLocalLights &&
+			View.Settings.Mode.UsesDeferredSceneColor() &&
 				(std::ranges::any_of(Meshes.Opaque, WritesLitGBuffer) || std::ranges::any_of(Meshes.Masked, WritesLitGBuffer))
 		};
 	}
@@ -418,7 +395,6 @@ namespace Durin
 		const auto* MainShadow = PreparedView.GetMainShadow();
 		const bool bShadowEnabled = MainShadow && ResolvedSceneResources.DirectionalShadows.front().IsEnabled();
 
-		const auto& Requirements = ViewInfo.Logical.Requirements;
 		const auto Receivers = !ViewInfo.NumVisibleLocalLights ? FLocalLightReceivers{} : FindLocalLightReceivers(ViewInfo, ReceiverMeshes);
 		if (!Receivers.bDeferred || !FamilyPipelineState.UsesDeferredSceneColor()
 			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit || View.Settings.DirectionalShadow.bShowContactDebug)
@@ -426,8 +402,7 @@ namespace Durin
 		else if (Family.Options.bEnableLocalLightVolumes)
 			ViewInfo.StandardDeferredStart = 0;
 
-		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
-			(Requirements.bIsolatedDeferred || ViewInfo.StandardDeferredStart != 0));
+		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred && ViewInfo.StandardDeferredStart != 0);
 		auto& Lighting = ResolvedSceneResources.Lighting;
 		Lighting = bShadowEnabled
 			? BuildViewLightingUniform(ViewInfo.GetMainDirectionalLight(), View, MainShadow->View,
@@ -460,11 +435,9 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildFeaturePlan");
 		const auto& PreparedView = *View.Logical.PreparedView;
-		const auto& Options = Family.Options;
 		FPerViewPipelineState Plan;
 		const bool bProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
-		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, bProductionDeferred);
-		Plan.bNeedsGBuffer = bProductionDeferred || View.Logical.Requirements.bIsolatedDeferred;
+		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, bProductionDeferred);
 		Plan.ContactShadowRequest = AnalyzeContactShadowRequest(View,
 			PreparedView.DirectionalShadows.empty() ? nullptr : &PreparedView.DirectionalShadows.front(), bProductionDeferred);
 		return Plan;

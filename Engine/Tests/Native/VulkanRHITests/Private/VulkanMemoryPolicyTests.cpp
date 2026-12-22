@@ -980,6 +980,46 @@ namespace Durin::VulkanRHI
 		});
 	}
 
+	TEST_F(FVulkanThreadedCompletionTests, TextureSnapshotsSurviveBudgetPressureAndSourceReuse)
+	{
+		RunVulkanTestFrame([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			constexpr uint32 W = 4096, H = 4097; // One image larger than the normal 64 MiB window.
+			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("Snapshot", W, H, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+			ASSERT_TRUE(Texture);
+			auto Results = std::make_shared<std::array<FByteBuffer, 12>>();
+			const auto Write = [&](std::byte Value) {
+				Commands.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 2, 1), 8,
+					FByteBuffer(8, Value));
+				Commands.Transition(std::array{Durin::FRHITransitionInfo{
+					Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::TransferRead}});
+			};
+			Write(std::byte{0x39});
+			Commands.EnqueueTextureSnapshot(Texture, {}, {W, H, 1},
+				[Results](FByteBuffer Data) { Results->front() = std::move(Data); });
+			for (size_t I = 1; I < Results->size(); ++I)
+				Commands.EnqueueTextureSnapshot(Texture, {1, 0, 0}, {1, 1, 1},
+					[Results, I](FByteBuffer Data) { (*Results)[I] = std::move(Data); });
+			Write(std::byte{0x71});
+			Texture = nullptr;
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			do
+			{
+				Commands.PollReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				if (std::ranges::all_of(*Results, [](const auto& Bytes) { return !Bytes.empty(); })) break;
+				std::this_thread::yield();
+			} while (std::chrono::steady_clock::now() < Deadline);
+			ASSERT_EQ(Results->front().size(), size_t(W) * H * 4);
+			EXPECT_EQ(Results->front()[0], std::byte{0x39});
+			for (size_t I = 1; I < Results->size(); ++I)
+				EXPECT_EQ((*Results)[I], FByteBuffer(4, std::byte{0x39}));
+		});
+	}
+
 	TEST_F(FInlineVulkanMemoryTest, EarlyNativeRetirementDoesNotCancelAnOpenLogicalBatch)
 	{
 		RunVulkanTestFrame([&] {

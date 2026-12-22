@@ -633,7 +633,7 @@ namespace Durin::VulkanRHI
 			Device->GetGpuProperties().limits.nonCoherentAtomSize,
 			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
 		FVulkanTransferRange Readback = AsyncRequest
-			? Context.TryAcquireReadbackRange(Layout.DataSize, Alignment)
+			? Context.TryAcquireReadbackRange(Layout.DataSize, Alignment, AsyncRequest->IsSnapshot())
 			: Context.AcquireSynchronousReadbackRange(Layout.DataSize, Alignment);
 		if (!Readback) return false;
 		FVulkanBuffer* ReadbackBuffer = Readback.GetBuffer();

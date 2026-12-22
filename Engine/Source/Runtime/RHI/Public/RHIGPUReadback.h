@@ -19,6 +19,12 @@ namespace Durin
 		class FReadbackState final
 		{
 		public:
+			FReadbackState() = default;
+			// A detached snapshot has no reusable facade. Its sole consumer runs on
+			// the completion lane, outside the state lock, with empty bytes on failure.
+			explicit FReadbackState(std::function<void(FByteBuffer)> InCompletion)
+				: Completion(std::move(InCompletion)) {}
+			auto IsSnapshot() const -> bool { return bool(Completion); }
 			auto GetState() const -> ERHIGPUReadbackState { std::lock_guard Lock(Mutex); return State; }
 			auto IsInFlight() const -> bool { std::lock_guard Lock(Mutex); return bInFlight; }
 			auto GetDataSize() const -> size_t { std::lock_guard Lock(Mutex); return Data.size(); }
@@ -32,9 +38,19 @@ namespace Durin
 			{ std::lock_guard Lock(Mutex); require(!bInFlight); ClearReadyData(); State = ERHIGPUReadbackState::Pending; }
 			auto Cancel() -> void { std::lock_guard Lock(Mutex); CancelLocked(); ResultChanged.notify_all(); }
 			// Only a command/backend that will never complete this copy may abandon it.
-			auto Abandon() -> void { std::lock_guard Lock(Mutex); CancelLocked(); bInFlight = false; ResultChanged.notify_all(); }
+			auto Abandon() -> void
+			{
+				if (Completion) return Fail();
+				std::lock_guard Lock(Mutex); CancelLocked(); bInFlight = false; ResultChanged.notify_all();
+			}
 			auto Complete(FByteBuffer Bytes) -> void
 			{
+				if (Completion)
+				{
+					auto Deliver = std::exchange(Completion, {});
+					Deliver(std::move(Bytes));
+					return;
+				}
 				std::lock_guard Lock(Mutex);
 				bInFlight = false;
 				if (State != ERHIGPUReadbackState::Pending) return;
@@ -43,7 +59,13 @@ namespace Durin
 				ResultChanged.notify_all();
 			}
 			auto Fail() -> void
-			{ std::lock_guard Lock(Mutex); bInFlight = false; if (State == ERHIGPUReadbackState::Pending) State = ERHIGPUReadbackState::Failed; ResultChanged.notify_all(); }
+			{
+				if (Completion) return Complete({});
+				std::lock_guard Lock(Mutex);
+				bInFlight = false;
+				if (State == ERHIGPUReadbackState::Pending) State = ERHIGPUReadbackState::Failed;
+				ResultChanged.notify_all();
+			}
 		private:
 			friend class Durin::FRHIGPUMemoryReadback;
 			friend class Durin::FRHIGPUBufferReadback;
@@ -70,6 +92,7 @@ namespace Durin
 			{ std::lock_guard Lock(Mutex); if (State != ERHIGPUReadbackState::Ready || bLocked || !NumBytes || NumBytes > Data.size()) return nullptr; bLocked = true; return Data.data(); }
 			auto UnlockData() -> void
 			{ std::lock_guard Lock(Mutex); require(bLocked); bLocked = false; LockedData.clear(); if (State == ERHIGPUReadbackState::Canceled) Data.clear(); }
+			std::function<void(FByteBuffer)> Completion;
 			mutable std::mutex Mutex;
 			std::condition_variable ResultChanged;
 			ERHIGPUReadbackState State = ERHIGPUReadbackState::Pending;

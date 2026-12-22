@@ -30,7 +30,7 @@ Global sets and feature programs are registered by their owning modules:
 
 | Category | Families | Ownership |
 | --- | --- | --- |
-| Global | EditorGrid, Gizmo, SimpleElement line/sprite, GBufferDebug, SkyBox, PostProcess Copy/FXAA, ContactVisibility compute/fragment, DeferredDirectionalLighting, GTAO raw/filter, VolumetricCloud compute/fragment/temporal/composite, VolumetricCloudShadow compute/fragment | Declared by Renderer and published by Engine |
+| Global | EditorGrid, Gizmo, SimpleElement line/sprite, Buffer Visualization overview, SkyBox, PostProcess Copy/FXAA, ContactVisibility compute/fragment, DeferredDirectionalLighting, GTAO raw/filter, VolumetricCloud compute/fragment/temporal/composite, VolumetricCloudShadow compute/fragment | Declared by Renderer and published by Engine |
 | Editor-only global | Texture2D preview, TextureCube projection and display | Declared by DurinEd, published by Engine and shared by the thumbnail and interactive preview |
 | Material | Post-process material fragments | Engine `FMaterialShaderMap` payloads built from Engine's accepted immutable compiler result |
 | Vertex-factory/mesh | Local and Spline forward, GBuffer, shadow and hit-proxy passes | The same exact typed map API using `FMeshMaterialShader` identity |

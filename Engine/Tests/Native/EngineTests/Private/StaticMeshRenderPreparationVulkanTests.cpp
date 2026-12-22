@@ -2547,8 +2547,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLigh
 		{
 			FGeometryQualificationFrame Frame(Commands);
 			FSceneViewFamily Family;
-			Family.Options.DeferredDirectionalDebugMode = RightMask == 2
-				? EDeferredDirectionalDebugMode::Environment : EDeferredDirectionalDebugMode::Final;
 			Family.Scene = Scene.Get();
 			Family.bCaptureGraph = true;
 			Family.StatisticsScope = EViewStatisticsScope::AllViews;
@@ -2573,10 +2571,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLigh
 			ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
 			for (const auto& Pass : Result.GraphCapture->Passes)
 			{
-				const bool bLight = Pass.Name.ends_with("/Scene.DeferredDirectionalLight")
-					|| Pass.Name.ends_with("/Scene.IsolatedDirectionalLight");
-				if (!bLight && !Pass.Name.ends_with("/Scene.ProductionDeferred")
-					&& !Pass.Name.ends_with("/Scene.DeferredDirectionalLighting")) continue;
+				const bool bLight = Pass.Name.ends_with("/Scene.DeferredDirectionalLight");
+				if (!bLight && !Pass.Name.ends_with("/Scene.ProductionDeferred")) continue;
 				const auto HasBinding = [&](std::string_view Name) {
 					return std::ranges::any_of(Result.GraphCapture->Parameters, [&](const auto& Field) {
 						return Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.ShaderBindingName == Name;
@@ -2600,7 +2596,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLigh
 				for (const auto Name : {"LocalLights", "EnvironmentIrradiance", "EnvironmentPrefiltered", "EnvironmentBrdfLut",
 					"GroundTruthAmbientOcclusionResolved"})
 					EXPECT_EQ(HasBinding(Name), !bLight) << Pass.Name << " " << Name;
-				EXPECT_EQ(HasBinding("BasePassColor"), Pass.Name.ends_with("/Scene.DeferredDirectionalLighting"));
+				EXPECT_FALSE(HasBinding("BasePassColor"));
 			}
 			EXPECT_TRUE(std::ranges::none_of(Result.GraphCapture->Resources, [](const auto& Resource) {
 				return Resource.Name.ends_with("Scene.DirectionalLights");
@@ -2614,9 +2610,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLigh
 				};
 				EXPECT_EQ(PassCount("ProductionDeferred"), 1);
 				EXPECT_EQ(PassCount("DeferredDirectionalLight"), Count);
-				EXPECT_EQ(PassCount("DeferredDirectionalLighting"), 1);
-				EXPECT_EQ(PassCount("IsolatedDirectionalLight"),
-					Family.Options.DeferredDirectionalDebugMode == EDeferredDirectionalDebugMode::Environment ? 0u : Count);
 			}
 			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Directional, 2u);
 			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Directional, RightMask == 1 ? 2u : RightMask == 2 ? 1u : 0u);

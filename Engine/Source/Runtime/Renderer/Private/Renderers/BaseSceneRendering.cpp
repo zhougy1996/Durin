@@ -85,7 +85,7 @@ namespace Durin
 		};
 		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
 			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
-		const bool bFullscreenLighting = bDeferredSceneColor || View.Logical.Requirements.bIsolatedDeferred || Scene.WaterReflection;
+		const bool bFullscreenLighting = bDeferredSceneColor || Scene.WaterReflection;
 		if (!bMeshLighting && !bFullscreenLighting) return;
 
 		auto& Shared = View.GraphResources;

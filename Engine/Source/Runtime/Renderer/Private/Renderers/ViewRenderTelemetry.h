@@ -176,8 +176,6 @@ namespace Durin
 
 		size_t GBufferEnabledViews = 0;
 		size_t GBufferUnavailableViews = 0;
-		size_t GBufferDebugViews = 0;
-		size_t GBufferDebugFailures = 0;
 		size_t GBufferAttachmentBytes = 0;
 		size_t GBufferAttemptedDraws = 0;
 		size_t GBufferSuccessfulDraws = 0;
@@ -195,11 +193,6 @@ namespace Durin
 
 	struct FDeferredRenderTelemetry
 	{
-		size_t DeferredDirectionalEnabledViews = 0;
-		size_t DeferredDirectionalUnavailableViews = 0;
-		size_t DeferredDirectionalPassFailures = 0;
-		size_t DeferredDirectionalDebugViews = 0;
-		size_t DeferredDirectionalOutputBytes = 0;
 		size_t HybridDeferredEnabledViews = 0;
 	};
 

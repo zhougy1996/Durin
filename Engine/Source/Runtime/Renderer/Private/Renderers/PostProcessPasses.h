@@ -16,7 +16,6 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	class FScene;
-	struct FSceneViewRenderOptions;
 	struct FSceneView;
 	struct FSceneViewRect;
 	struct FViewInfo;
@@ -58,10 +57,12 @@ namespace Durin
 		FGraphicsPipelineStateInitializer PipelineInitializer;
 		FSamplerRHIRef SceneColorSampler;
 		std::shared_ptr<const FPreparedBloom> Bloom;
+		FPostProcessMaterialChain Visualization;
 		FPostProcessMaterialChain BeforeBloom;
 		std::shared_ptr<const FPreparedPostProcessMaterial> ReplacingTonemapper;
 		FPostProcessMaterialChain AfterTonemapping;
 		bool bDisplayReferred = false;
+		FVector2f DisplayRange{0.f, 1.f};
 	};
 
 	struct FPostProcessResources
@@ -92,7 +93,7 @@ namespace Durin
 		auto Prepare(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			FPostProcessResources& Resources,
 			const FViewInfo& View, const FScene* Scene,
-			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
+			EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto ConfigureDisplay(FPreparedPostProcess& Draw, bool FXAA, EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,

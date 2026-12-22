@@ -1470,6 +1470,8 @@ TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession
 	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	Durin::FViewportClient EditorClient;
 	EditorClient.SetViewSettings({
+		.bVisualizeBuffer = true,
+		.CurrentBufferVisualizationMode = "DeviceDepth",
 		.Mode = {
 			.RenderMode = Durin::ERenderMode::Unlit,
 			.RasterMode = Durin::ERasterMode::Wireframe,
@@ -1482,6 +1484,9 @@ TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession
 	Durin::FViewportClient* PlayClient = Engine->GetPlayViewportRenderSettingsClient();
 	ASSERT_NE(PlayClient, nullptr);
 	EXPECT_NE(PlayClient, &EditorClient);
+	EXPECT_TRUE(EditorClient.GetViewSettings().bVisualizeBuffer);
+	EXPECT_FALSE(PlayClient->GetViewSettings().bVisualizeBuffer);
+	EXPECT_TRUE(PlayClient->GetViewSettings().CurrentBufferVisualizationMode.IsNone());
 	EXPECT_FALSE(PlayClient->GetViewSettings().PostProcess.bEnableFXAA);
 	EXPECT_FLOAT_EQ(PlayClient->GetViewSettings().PostProcess.ExposureEV, -1.25f);
 	EXPECT_EQ(PlayClient->GetViewSettings().Mode.RenderMode, Durin::ERenderMode::Unlit);

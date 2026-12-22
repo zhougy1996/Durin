@@ -1,5 +1,6 @@
 #include "Viewport/ViewportPresentation.h"
 
+#include "BufferVisualizationData.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/PlayWorldCommands.h"
 #include "Transactions/Transactor.h"
@@ -136,12 +137,12 @@ namespace Durin::LevelEditor
 		}
 
 		template<typename T, size_t Size>
-		auto DrawModeEntries(T& CurrentMode, const std::array<TViewportModeOption<T>, Size>& Options) -> bool
+		auto DrawModeEntries(T& CurrentMode, const std::array<TViewportModeOption<T>, Size>& Options, bool bActive = true) -> bool
 		{
 			bool bChanged = false;
 			for (const TViewportModeOption<T>& Option : Options)
 			{
-				const bool bSelected = Option.Value == CurrentMode;
+				const bool bSelected = bActive && Option.Value == CurrentMode;
 				if (ImGui::Selectable(Option.Label, bSelected) && !bSelected)
 				{
 					CurrentMode = Option.Value;
@@ -155,15 +156,15 @@ namespace Durin::LevelEditor
 		template<typename T, size_t Size>
 		auto DrawModeRow(const char* Label, T& CurrentMode,
 			const std::array<TViewportModeOption<T>, Size>& Options, bool bEnabled = true,
-			MonaImGui::PropertyEdit::FLabelTooltip Tooltip = nullptr) -> bool
+			MonaImGui::PropertyEdit::FLabelTooltip Tooltip = nullptr, const char* ActiveLabel = nullptr) -> bool
 		{
 			ImGui::PushID(Label);
 			MonaImGui::PropertyEdit::BeginRow(Label, false, 0.0f, Tooltip);
 			ImGui::BeginDisabled(!bEnabled);
 			bool bChanged = false;
-			if (ImGui::BeginCombo("##Value", GetModeLabel(CurrentMode, Options)))
+			if (ImGui::BeginCombo("##Value", ActiveLabel ? ActiveLabel : GetModeLabel(CurrentMode, Options)))
 			{
-				bChanged = DrawModeEntries(CurrentMode, Options);
+				bChanged = DrawModeEntries(CurrentMode, Options, !ActiveLabel);
 				ImGui::EndCombo();
 			}
 			ImGui::EndDisabled();
@@ -273,10 +274,65 @@ namespace Durin::LevelEditor
 			return bChanged;
 		}
 
+		void DrawBufferVisualizationMenu(FLevelEditorViewportClient& Client)
+		{
+			auto& Data = GetBufferVisualizationData();
+			const auto& Settings = Client.GetViewSettings();
+			if (Settings.bVisualizeBuffer)
+			{
+				if (ImGui::MenuItem("Return to Scene")) Client.ExitBufferVisualization();
+			}
+			if (!ImGui::BeginMenu("Buffer Visualization")) return;
+			if (Settings.bVisualizeBuffer)
+			{
+				ImGui::TextDisabled("Ctrl+click a pixel to inspect");
+				auto Range = Settings.BufferVisualizationRange;
+				ImGui::SetNextItemWidth(190.f);
+				bool Changed = ImGui::DragFloat2("Display range", &Range.x, .01f);
+				if (ImGui::Button("Reset range")) { Range = {0.f, 1.f}; Changed = true; }
+				if (Changed && Range.x < Range.y)
+				{
+					auto Updated = Settings;
+					Updated.BufferVisualizationRange = Range;
+					Client.SetViewSettings(Updated);
+				}
+				if (Client.IsCapturingBuffers())
+				{
+					if (ImGui::MenuItem("Cancel capture")) Client.CancelBufferCapture();
+				}
+				else
+				{
+					if (ImGui::MenuItem("Export display PNG")) Client.ExportBuffers(EBufferCaptureOutput::PNG);
+					if (ImGui::MenuItem("Export linear float PFM")) Client.ExportBuffers(EBufferCaptureOutput::LinearPFM);
+				}
+				ImGui::Separator();
+			}
+			if (ImGui::MenuItem("Overview", nullptr, Client.IsBufferVisualizationModeSelected({})))
+				Client.ChangeBufferVisualizationMode({});
+			ImGui::Separator();
+			struct FMenu
+			{
+				FLevelEditorViewportClient& Client;
+				void ProcessValue(FName Name, DMaterialInterface*, const std::string& Label)
+				{
+					ImGui::PushID(Name.ToString().c_str());
+					if (ImGui::MenuItem(Label.c_str(), nullptr, Client.IsBufferVisualizationModeSelected(Name)))
+						Client.ChangeBufferVisualizationMode(Name);
+					ImGui::PopID();
+				}
+			} Menu{Client};
+			if (Data.Initialize()) Data.IterateOverAvailableMaterials(Menu);
+			else ImGui::TextDisabled("Buffer visualization settings unavailable");
+			ImGui::EndMenu();
+		}
+
 		auto DrawViewportRenderSettings(FViewportClient& Client, FLevelEditorViewportClient* EditorClient,
 			const FLevelEditorContext& Context, const FViewportToolbarCapabilities& Capabilities) -> void
 		{
 			using namespace MonaImGui::PropertyEdit;
+
+			if (EditorClient && &Client == EditorClient && Capabilities.bCanEditScene)
+				DrawBufferVisualizationMenu(*EditorClient);
 
 			const FTableConfig TableConfig{
 				.PropertyColumnWeight = 0.4f,
@@ -287,7 +343,13 @@ namespace Durin::LevelEditor
 			if (!BeginTable("##RenderSettings", TableConfig)) return;
 
 			FSceneViewSettings Settings = Client.GetViewSettings();
-			bool bChanged = DrawModeRow("Shading", Settings.Mode.RenderMode, RenderModeOptions);
+			bool bChanged = DrawModeRow("Shading", Settings.Mode.RenderMode, RenderModeOptions, true, nullptr,
+				Settings.bVisualizeBuffer ? "Buffer Visualization" : nullptr);
+			if (bChanged)
+			{
+				Settings.bVisualizeBuffer = false;
+				Settings.CurrentBufferVisualizationMode = {};
+			}
 			bChanged |= DrawModeRow("Rasterization", Settings.Mode.RasterMode, RasterModeOptions);
 
 			if (EditorClient && &Client == EditorClient && Capabilities.bCanEditScene)
@@ -1130,10 +1192,24 @@ namespace Durin::LevelEditor
 			&& RenderSettingsClient != nullptr;
 		if (!bRenderSettingsAvailable) ImGui::BeginDisabled();
 
+		const auto ActiveBuffer = ViewportClient && RenderSettingsClient == ViewportClient && !bPlaying
+			? ViewportClient->GetCurrentBufferVisualizationModeDisplayName() : std::string_view{};
+		if (!ActiveBuffer.empty())
+		{
+			const auto Reason = GetBufferVisualizationData().GetUnavailableReason(ViewportClient->GetViewSettings());
+			const auto Label = Reason.empty() ? std::string(ActiveBuffer) : std::format("{} — {}", ActiveBuffer, Reason);
+			const ImVec2 Position(Layout.ViewModeButtonPosition.x, Layout.BackgroundMax.y + MonaImGui::ScaleUI(5.f));
+			const auto Size = ImGui::CalcTextSize(Label.c_str());
+			const auto Padding = ImGui::GetStyle().FramePadding;
+			DrawList->PushClipRect(ViewportMin, ViewportMax, true);
+			DrawList->AddRectFilled(Position, Add(Position, Add(Size, Mul(Padding, 2.f))), ImGui::GetColorU32(ImGuiCol_PopupBg));
+			DrawList->AddText(Add(Position, Padding), ImGui::GetColorU32(ImGuiCol_Text), Label.c_str());
+			DrawList->PopClipRect();
+		}
 		const std::string ViewModeTooltip = std::format(
 			"{} Display ({} - {})",
 			Layout.bRenderSettingsTargetIsPlayWindow ? "Play Window" : "Viewport",
-			GetModeLabel(Layout.RenderMode, RenderModeOptions),
+			ActiveBuffer.empty() ? std::string_view(GetModeLabel(Layout.RenderMode, RenderModeOptions)) : ActiveBuffer,
 			GetModeLabel(Layout.RasterMode, RasterModeOptions));
 		if (DrawViewportDisplayButton(
 			Layout.ViewModeButtonPosition,

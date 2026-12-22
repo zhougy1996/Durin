@@ -2,11 +2,8 @@ module DeferredView;
 
 public struct FDeferredLightingUniform
 {
-    public uint DiagnosticMode;
-    public uint AmbientOcclusionDebugMode;
     public uint StandardDeferredStart;
-    // Zero disables GTAO. Full and half resolution use one and two.
-    public uint AmbientOcclusionDownsampleFactor;
+    public uint AmbientOcclusionEnabled;
 };
 
 public struct FDirectionalLightUniform

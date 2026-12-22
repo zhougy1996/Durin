@@ -3,7 +3,6 @@
 #include "GBufferContract.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/GBufferDebugRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "RDG/RDG.h"
 
@@ -112,9 +111,8 @@ namespace Durin
 	}
 
 	auto AddGBufferPasses(
-		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
+		FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
 	{
-		const auto& Options = Inputs.Options;
 		const auto [Width, Height] = Inputs.SceneTextures.Extent;
 		if (!Inputs.GBuffer) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		const auto& Bindings = *Inputs.GBuffer;
@@ -123,8 +121,6 @@ namespace Durin
 			|| !std::ranges::all_of(GBuffer.Colors, [](auto Color) { return Color != nullptr; }))
 		{
 			++Inputs.Telemetry.View.GBuffer.GBufferUnavailableViews;
-			if (Inputs.bIsolatedDeferred) ++Inputs.Telemetry.View.Deferred.DeferredDirectionalUnavailableViews;
-			if (Options.GBufferDebugMode != EGBufferDebugMode::Disabled) ++Inputs.Telemetry.View.GBuffer.GBufferDebugFailures;
 			return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		}
 		// Factory classification belongs to the consuming feature, after final draw admission.
@@ -158,8 +154,7 @@ namespace Durin
 		Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadColors);
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
-		Parameters->View = Inputs.View.Settings.Mode.RenderMode == ERenderMode::Lit
-			? Inputs.View.GetShaderParameters() : CreateViewUniformBuffer(Graph, Inputs.View, true, Inputs.View.ViewUniformBuffer->WaterData);
+		Parameters->View = Inputs.View.GetShaderParameters();
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
 			Graph, Inputs.Resolved.SceneUniformBuffer, DrawParams);
 		FRDGRasterPassOptions Raster;
@@ -192,13 +187,6 @@ namespace Durin
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this(), &ResolvedMeshes, &Graph]() {
 					return Plan->IsCullingDispatched() && ResolvedMeshes.CanPublishGBufferFeedback(Graph);
 				});
-		FGBufferGraphOutput Output{.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
-		if (UsesBasePassDebugColor(Options.GBufferDebugMode))
-		{
-			Output.BasePassDebug = AddVisualizeGBufferPass(Graph, Commands, Inputs.FullscreenGeometry, "Scene.BasePassDebug",
-				{.View = Inputs.View, .Mode = Inputs.Options.GBufferDebugMode, .Extent = {Width, Height},
-				 .GBuffer = &GBuffer, .DebugColor = Inputs.SceneTextures.Color, .Depth = Inputs.SceneTextures.Depth});
-		}
-		return Output;
+		return {.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 	}
 } // namespace Durin

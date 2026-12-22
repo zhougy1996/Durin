@@ -66,7 +66,7 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 				FRHITextureCreateDesc::Create2D("GeometryDepthReadback", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::R32_FLOAT)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
 			FGraphicsPipelineStateInitializer Initializer;
-			Initializer.RenderTargetLayout = RenderTargetLayouts::MakeGBufferDebugOutput();
+			Initializer.RenderTargetLayout = RenderTargetLayouts::MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
 			Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::R32_FLOAT;
 			Initializer.BoundShaders.VertexShader = Map.GetShader(Types[0])->GetOrCreateRHIShader();
 			Initializer.BoundShaders.FragmentShader = Map.GetShader(Types[1])->GetOrCreateRHIShader();

@@ -19,8 +19,6 @@ namespace Durin
 		ContactCompute,
 		VolumetricCloudShadowFragment,
 		VolumetricCloudShadowCompute,
-		DeferredDirectional,
-		GBufferDebug,
 		VolumetricCloudFragment,
 		VolumetricCloudCompute,
 		VolumetricCloudComposite,

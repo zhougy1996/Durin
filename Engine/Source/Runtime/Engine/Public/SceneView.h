@@ -12,6 +12,7 @@
 
 namespace Durin
 {
+	class FBufferVisualizationCapture;
 	class DMaterialInterface;
 	class DWorld;
 	class FSceneViewStateInterface;
@@ -118,6 +119,11 @@ namespace Durin
 
 	struct FSceneViewModeSettings
 	{
+		constexpr bool UsesDeferredSceneColor() const
+		{
+			return RenderMode == ERenderMode::Lit && RasterMode == ERasterMode::Solid;
+		}
+
 		ERenderMode RenderMode = ERenderMode::Lit;
 		ERasterMode RasterMode = ERasterMode::Solid;
 		EViewVisibilityMode VisibilityMode = EViewVisibilityMode::Normal;
@@ -217,45 +223,15 @@ namespace Durin
 	// Feature-owned groups keep the immutable snapshot cohesive as capabilities grow.
 	struct FSceneViewSettings
 	{
+		bool bVisualizeBuffer = false;
+		FName CurrentBufferVisualizationMode;
+		FVector2f BufferVisualizationRange{0.f, 1.f};
+		std::shared_ptr<FBufferVisualizationCapture> BufferCapture;
 		FSceneViewModeSettings Mode;
 		FSceneViewPostProcessSettings PostProcess;
 		FSceneViewDirectionalShadowSettings DirectionalShadow;
 		FSceneViewAmbientOcclusionSettings AmbientOcclusion;
 		FSceneViewVolumetricCloudSettings VolumetricCloud;
-	};
-
-	// Development-only visualization sourced from the qualified GBuffer and
-	// written into HDR Scene Color before the normal display transform.
-	enum class EGBufferDebugMode : uint8
-	{
-		Disabled,
-		Material,
-		ShadingNormal,
-		GeometricNormal,
-		Surface,
-		Emissive,
-		Flags,
-		Depth,
-		ViewPosition,
-		ReconstructionError,
-		MaterialInputs,
-		ModelData,
-		Count,
-	};
-
-	// Development-only component views written into the isolated deferred HDR
-	// qualification target. They never replace production Scene Color.
-	enum class EDeferredDirectionalDebugMode : uint8
-	{
-		Disabled,
-		DecodedMaterial,
-		Directional,
-		Local,
-		Environment,
-		Emissive,
-		Alpha,
-		Final,
-		Count,
 	};
 
 	enum class EGroundTruthAmbientOcclusionDebugMode : uint8
@@ -281,15 +257,6 @@ namespace Durin
 		bool bEnableGPUCulling = false;
 		// CPU command merging is independent of GPU visibility selection.
 		bool bEnableDynamicInstancing = true;
-		// Supported development visualization written into HDR Scene Color.
-		EGBufferDebugMode GBufferDebugMode = EGBufferDebugMode::Disabled;
-		// Supported isolated deferred component visualization.
-		EDeferredDirectionalDebugMode DeferredDirectionalDebugMode =
-			EDeferredDirectionalDebugMode::Disabled;
-		// Supported isolated ambient-occlusion visualization.
-		EGroundTruthAmbientOcclusionDebugMode
-			GroundTruthAmbientOcclusionDebugMode =
-				EGroundTruthAmbientOcclusionDebugMode::Disabled;
 		// Conservative prior-frame depth admission for persistent main views.
 		bool bEnableOcclusionHistory = true;
 		// Deferred local lights fall back to the clustered grid when volumes are disabled.
@@ -380,6 +347,17 @@ namespace Durin
 		std::optional<FMatrix> ViewProjectionMatrixOverride;
 	};
 
+	struct FBufferVisualizationTarget
+	{
+		FName Name;
+		const FMaterialRenderProxy* Material = nullptr;
+		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
+		bool bApplyAutoExposure = false;
+		EGroundTruthAmbientOcclusionDebugMode Occlusion = EGroundTruthAmbientOcclusionDebugMode::Disabled;
+		uint8 SourceSlot = 0;
+		bool bCapture = false;
+	};
+
 	struct FSceneView : FSceneViewParameters
 	{
 		// Editor previews may pin a quality permutation independently of global settings.
@@ -391,6 +369,10 @@ namespace Durin
 
 		// Resolve after the last GT edit, immediately before queuing this view.
 		ENGINE_API void ResolvePostProcessMaterials_GameThread();
+		ENGINE_API void ConfigureBufferVisualizationSettings();
+		auto GetBufferCaptureSlots() const -> std::span<const uint8> { return BufferCaptureSlots; }
+		auto GetBufferDisplayCount() const { return BufferDisplayCount; }
+		auto GetBufferVisualizationTargets() const -> std::span<const FBufferVisualizationTarget> { return BufferVisualizationTargets; }
 		auto GetPostProcessMaterials() const -> std::span<const FPostProcessMaterialPass> { return PostProcessMaterials; }
 
 		// Borrow through enqueue or synchronous rendering only. Never replay a copy after owner destruction.
@@ -426,6 +408,9 @@ namespace Durin
 		friend class DMaterialInterface;
 		void ApplyPostProcessing(const FSceneViewInitOptions& Options);
 		bool bApplyingPostProcessing = false;
+		std::vector<FBufferVisualizationTarget> BufferVisualizationTargets;
+		std::vector<uint8> BufferCaptureSlots;
+		size_t BufferDisplayCount = 0;
 		std::vector<FPostProcessMaterialPass> PostProcessMaterials;
 	};
 } // namespace Durin

@@ -324,6 +324,8 @@ namespace Durin
 				for (uint64 Frame = 1; Frame <= std::size(Cameras); ++Frame)
 				{
 					const bool Reference = Frame >= 3;
+					// Switching to Overview on the matching camera must keep the previous cloud history.
+					View.Settings.bVisualizeBuffer = Frame == 2;
 					const auto Camera = Cameras[Frame - 1];
 					View.ViewLocation.z = Camera.Height;
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(FVector3(1.0, 0.0, Camera.Slope)));

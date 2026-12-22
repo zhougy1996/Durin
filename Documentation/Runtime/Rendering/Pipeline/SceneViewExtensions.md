@@ -68,12 +68,12 @@ rectangle because views can share attachments.
 | `PreRenderView` | Before the view's base passes |
 | `PostRenderBasePass` | When the view produced GBuffer attachments |
 | `PrePostProcessPass` | Before post-process material and bloom, in priority order |
-| `PreDisplay` | After material, bloom and debug selection, before display mapping |
+| `PreDisplay` | After pre-bloom materials and bloom setup, before display mapping and visualization selection |
 | `PostRenderView` | After the view's display and editor assistance passes |
 | `PostRenderViewFamily` | After all view output passes |
 
-At `PreDisplay_RenderThread`, `FPreDisplayInputs` exposes the depth, scene color,
-selected display input and optional isolated lighting. Return a pass handle to
+At `PreDisplay_RenderThread`, `FPreDisplayInputs` exposes depth, production
+scene color and the pre-tonemap input. Return a pass handle to
 require that pass to finish before display mapping. All returned handles become
 dependencies of display. Return an empty handle when normal RDG dependencies suffice.
 

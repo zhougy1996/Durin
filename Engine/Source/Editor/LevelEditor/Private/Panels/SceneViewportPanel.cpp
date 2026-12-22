@@ -1,5 +1,7 @@
 #include "Panels/SceneViewportPanel.h"
 
+#include "BufferVisualizationData.h"
+#include "BufferVisualizationLayout.h"
 #include "Profiling/Profiling.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 
@@ -586,6 +588,45 @@ namespace Durin::LevelEditor
 		DrawList->AddText(ImVec2(HeaderMin.x + MonaImGui::ScaleUI(8.0f), HeaderMin.y + (HeaderHeight - LabelSize.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), Label);
 	}
 
+	static auto DrawBufferOverview(const FLevelEditorViewportClient& Client, FSceneViewRect Rect,
+		ImVec2 Origin, ImVec2 Size, bool bHovered) -> FName
+	{
+		auto& Data = GetBufferVisualizationData();
+		const auto Slots = Data.GetOverviewMaterials();
+		auto* List = ImGui::GetWindowDrawList();
+		const auto Point = [&](uint32 X, uint32 Y) {
+			return ImVec2(Origin.x + Size.x * X / Rect.Width, Origin.y + Size.y * Y / Rect.Height);
+		};
+		FName Hovered;
+		auto Settings = Client.GetViewSettings();
+		for (size_t I = 0; I < Slots.size(); ++I)
+		{
+			if (Slots[I].IsNone()) continue;
+			const auto Tile = GetBufferVisualizationTileRect(Rect, I);
+			if (!Tile.Width || !Tile.Height) continue;
+			const auto Min = Point(Tile.X, Tile.Y);
+			const auto Max = Point(Tile.X + Tile.Width, Tile.Y + Tile.Height);
+			const bool bSelected = bHovered && ImGui::IsMouseHoveringRect(Min, Max);
+			Settings.CurrentBufferVisualizationMode = Slots[I];
+			const auto Reason = Data.GetUnavailableReason(Settings);
+			if (bSelected)
+			{
+				Hovered = Slots[I];
+				List->AddRect(Min, Max, IM_COL32(255, 220, 0, 255), 0.f, 0, 2.f);
+				if (!Reason.empty()) ImGui::SetTooltip("%s", Reason.data());
+			}
+			if (Max.y - Min.y < ImGui::GetFontSize() + 6.f) continue;
+			const auto Label = Data.GetMaterialDisplayName(Slots[I]);
+			const ImVec2 Pos(Min.x + 5.f, Max.y - ImGui::GetFontSize() - 4.f);
+			List->PushClipRect(Min, Max, true);
+			List->AddText(ImVec2(Pos.x + 1, Pos.y + 1), IM_COL32_BLACK, Label.data(), Label.data() + Label.size());
+			List->AddText(Pos, Reason.empty() ? IM_COL32_WHITE : IM_COL32(255, 180, 0, 255),
+				Label.data(), Label.data() + Label.size());
+			List->PopClipRect();
+		}
+		return Hovered;
+	}
+
 	auto FSceneViewportPanel::UpdateViewportInput(FLevelEditorContext& Context, const FViewportToolbarLayout& ToolbarLayout) -> void
 	{
 		if (ViewportClient == nullptr) return;
@@ -636,7 +677,11 @@ namespace Durin::LevelEditor
 		if (bToolbarHovered || bPopupOpen) Input.bLeftMousePressed = false;
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
 		// Let the handle claim an Alt press before camera navigation starts orbiting.
-		const bool bRouteAltPress = Input.bAlt && Input.bLeftMousePressed;
+		const bool bOverview = ViewportClient->IsBufferVisualizationModeSelected({});
+		const bool bInspect = ViewportClient->GetViewSettings().bVisualizeBuffer && Input.bCtrl && Input.bLeftMousePressed
+			&& Input.bHovered && !Input.bAlt && !Input.bWantTextInput;
+		if (bInspect) Input.bLeftMousePressed = false;
+		const bool bRouteAltPress = !bOverview && Input.bAlt && Input.bLeftMousePressed;
 		if (!bRouteAltPress) ViewportClient->Update(Context.GetLevel(), Context.GetPrimarySelectedActor(), Input);
 		if (Input.bFocusSelection && !Input.bWantTextInput
 			&& Context.GetPrimarySelectedActor() != nullptr && SceneViewport)
@@ -646,6 +691,45 @@ namespace Durin::LevelEditor
 		FSceneView SceneView;
 		if (!FLevelEditorViewportClient::ResolveViewportExtent(Input.ViewportSize, ViewWidth, ViewHeight)
 			|| !ViewportClient->BuildViewMatrices(ViewWidth, ViewHeight, SceneView)) return;
+		ViewportClient->UpdateBufferCapture(ViewWidth, ViewHeight);
+		if (Input.bCancel) ViewportClient->CancelBufferCapture();
+		const auto& Status = ViewportClient->GetBufferCaptureStatus();
+		if (!Status.empty())
+		{
+			auto* List = ImGui::GetWindowDrawList();
+			const ImVec2 Min{ViewportMin.x + 8, ToolbarLayout.BackgroundMax.y + 6};
+			const auto Size = ImGui::CalcTextSize(Status.c_str());
+			List->AddRectFilled(Min, {Min.x + Size.x + 10, Min.y + Size.y + 8}, IM_COL32(0, 0, 0, 210), 3.f);
+			List->AddText({Min.x + 5, Min.y + 4}, IM_COL32_WHITE, Status.c_str());
+		}
+		if (bInspect)
+		{
+			const auto& Settings = ViewportClient->GetViewSettings();
+			const FIntPoint Mouse{int32(Input.MousePosition.x * ViewWidth / Input.ViewportSize.x),
+				int32(Input.MousePosition.y * ViewHeight / Input.ViewportSize.y)};
+			if (bOverview)
+			{
+				const auto Slots = GetBufferVisualizationData().GetOverviewMaterials();
+				for (size_t I = 0; I < Slots.size(); ++I)
+				{
+					if (Slots[I].IsNone()) continue;
+					const auto Tile = GetBufferVisualizationTileRect({0, 0, ViewWidth, ViewHeight}, I);
+					const auto Label = uint32(std::ceil((ImGui::GetFontSize() + 6.f) * ViewHeight / Input.ViewportSize.y));
+					if (auto Pixel = GetBufferVisualizationPixel(Tile, SceneView.ViewRect, Mouse, 2, Label <= Tile.Height ? Label : 0))
+						ViewportClient->InspectBuffer(Slots[I], *Pixel);
+				}
+			}
+			else if (auto Pixel = GetBufferVisualizationPixel(SceneView.ViewRect, SceneView.ViewRect, Mouse))
+				ViewportClient->InspectBuffer(Settings.CurrentBufferVisualizationMode, *Pixel);
+		}
+		if (bOverview)
+		{
+			const auto Hovered = DrawBufferOverview(*ViewportClient, {0, 0, ViewWidth, ViewHeight},
+				ViewportMin, {Input.ViewportSize.x, Input.ViewportSize.y}, Input.bHovered && !bToolbarHovered && !bPopupOpen);
+			if (!Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
+				ViewportClient->ChangeBufferVisualizationMode(Hovered);
+			return;
+		}
 		if (!ViewportClient->GetTransformGizmo().IsDragging() && Input.bHovered)
 			ViewportClient->UpdateHoveredVisualizationWithView(Context.GetLevel(), SceneView, Input.MousePosition);
 		else if (!Input.bHovered)

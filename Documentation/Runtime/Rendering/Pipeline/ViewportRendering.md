@@ -55,7 +55,7 @@ The render thread acquires the output once and executes one RDG for the family.
 Every view in a family selects the same scene-color route. Solid Lit views
 select deferred shading, and the other view modes select forward shading. A
 family requesting both routes returns `InvalidOutput` before per-view resource
-preparation. Isolated lighting diagnostics and forward draws within the
+preparation. Forward draws within the
 deferred route, including translucency, follow their existing pass contracts.
 The family allocates one HDR scene-color texture and one depth texture at the
 output extent. Forward and GBuffer passes load these attachments and draw in

@@ -28,8 +28,6 @@ namespace Durin
 		FRDGTextureRef SceneColor;
 		// The actual input sampled by the final display pass.
 		FRDGTextureRef DisplayInput;
-		// Available only when this view produced the isolated lighting diagnostic.
-		FRDGTextureRef IsolatedLighting;
 	};
 
 	class ISceneViewExtension

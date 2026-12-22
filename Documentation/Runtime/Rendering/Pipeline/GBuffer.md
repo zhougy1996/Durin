@@ -14,22 +14,12 @@ and editor-assistance surfaces do not publish records. Masked rejection occurs
 before any attachment write.
 
 Production solid Lit views require a complete set of GBuffer attachments. This pass is the
-sole depth/material owner for eligible opaque/masked records. A deferred lighting
-or ambient occlusion debug mode also requests GBuffer attachments for its
-isolated diagnostic. Comparisons use `EDeferredDirectionalDebugMode::Final`
-for composed lighting. Graph setup prepares the isolated draw before declaring its color target.
-An admitted draw remains a graph root for capture and timing. It supplies the
-display input only for AO visualization, subject to the GBuffer debug selection.
-A rejected draw leaves display mapping on its ordinary input and creates no
-isolated target.
-`GBufferDebugMode` visualizes attachments produced by the current view. Emissive
-and material-input visualization sample the base-pass color before later lighting.
-Other modes can publish a late debug texture. Each visualization prepares its
-draw once when adding the pass. Post processing reads the selected RDG
-texture. A missing channel publishes a solid magenta target without a draw. When debug
-resources cannot be prepared, the pass publishes no texture and post processing
-retains its eligible input. Enabling visualization leaves mesh pass selection
-and the GBuffer layout unchanged, including for Forward wireframe views.
+sole depth/material owner for eligible opaque/masked records.
+[Buffer Visualization](../Materials/MaterialSceneInputs.md#independent-inspection-materials)
+reads named scene textures through post-process materials. Selection leaves
+mesh passes and attachment layouts unchanged. Forward views can inspect
+DeviceDepth. A material requiring missing GBuffer data produces a magenta
+result. Failed material preparation leaves the ordinary display input intact.
 
 `FSceneViewRenderOptions::bEnableGPUCulling` is a separate, default-disabled
 diagnostic opt-in. It affects compatible opaque and masked StaticMesh records
@@ -127,9 +117,8 @@ Geometry seeds SceneColor with emissive RGB and alpha one.
 | `GBufferSurface` | `RGBA8_UNORM` | Metallic R, Specular G, effective perceptual roughness B, flags/255 A |
 | MRT4 `GBufferModelData` | `RGBA8_UNORM` | ClearCoat weight R, clamped coat perceptual roughness G, zero B/A |
 
-Production and isolated deferred lighting declare the same texture SRVs. Each reads
-mip zero and layer zero, using the color aspect for GBuffer and the depth aspect
-for SceneDepth. Both lighting routes obtain the native views during pass recording.
+Deferred lighting reads mip zero and layer zero, using the color aspect for
+GBuffer and the depth aspect for SceneDepth. It obtains native views during pass recording.
 
 GBuffer records clear to zero. SceneColor clears to the view clear color. Bit 0 of the decoded flags is `StandardLit`;
 baseline records use `1`. Low model bits `2` identify ClearCoat; authored
@@ -212,9 +201,7 @@ Target publication is transactional. A partially created extent is not
 published. Shader or pipeline refresh exposes no payload until the requested
 generation is Ready, following the renderer resource slot contract. Device
 invalidation, explicit release, and shutdown clear dependent resources before
-retry. A failed isolated qualification pass increments its per-family
-attempted/skipped counters and leaves the selected result authoritative. A
-failed production pass returns `RendererResourcesUnavailable`; it does not
+retry. A failed production pass returns `RendererResourcesUnavailable`. It does not
 present a partial image or select another lighting owner. No
 view may sample stale attachments from another view or extent.
 
@@ -227,18 +214,17 @@ feature byte costs do not define independent cache quotas.
 Directional contact visibility is an optional downstream consumer of material
 flags, geometric normal, and D32. It accepts only DefaultLit and ClearCoat records and owns
 its separate on-demand single-channel output; it does not change GBuffer
-packing or keep the GBuffer debug target resident in ordinary production.
+packing.
 
 ## Diagnostics and Qualification
 
 `FSceneViewCounters` reports attempted, successful, and skipped GBuffer draws
 separately for StaticMesh and SplineMesh, plus active
-attachment and retained bytes. Development captures can read the three records
-and the RGBA16F SceneColor seed directly. Emissive/MaterialInputs debug captures the seed before
-lighting in an on-demand graph output; ordinary frames allocate no Emissive
-texture or debug output. ModelData visualization reads the shared model-data attachment. Sampled D32 is inspected through the depth and
-reconstruction debug routes because generic depth-image copies are not an RHI
-contract.
+attachment and retained bytes. Tests can read the four records and the
+RGBA16F SceneColor seed in the post-base-pass extension before lighting.
+Production allocates no separate emissive texture. Use WorldNormal and
+GeometricNormal for decoded normals, DeviceDepth for raw D32, and
+SceneDepthWorldUnits for linear view depth.
 
 Per-view GPU-culling diagnostics report policy-disabled, unsupported,
 no eligible groups, incompatible inputs, capacity, preparation and dispatch-admission outcomes,
@@ -268,14 +254,6 @@ bits against direct rendering, including zero/partial/full visibility, two
 groups, boundary bounds, large origins, resize, pool reuse and failure recovery.
 Qualification reads depth through a compute-to-buffer byte copy because generic
 depth transfers remain outside the RHI contract.
-
-Debug modes expose material, shading normal, geometric normal, surface,
-emissive, flags, depth, reconstructed view position, reconstruction error, and
-the combined material inputs. ModelData displays ClearCoat weight in red and
-roughness in green. Other shading models display black. A missing GBuffer
-retains the magenta diagnostic. The deferred material-input view is compared against
-the unlit forward fixture within
-`2/255` display-channel error.
 
 `GBufferQualificationTests` requires correct images, memory usage, draw
 routes and valid GPU samples. It reports timing observations.
@@ -316,10 +294,8 @@ Packing changes require an explicit contract and qualification rebaseline.
 - `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferMeshPass.cpp`
 - `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferRendering.cpp`
 - `Engine/Shaders/Slang/InstanceCulling.slang`
-- `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferDebugRendering.cpp`
 - `Engine/Shaders/Slang/Material/SurfaceMaterial.slang`
 - `Engine/Shaders/Slang/Material/GBufferDecode.slang`
-- `Engine/Shaders/Slang/GBufferDebug.slang`
 
 ## Related Documentation
 

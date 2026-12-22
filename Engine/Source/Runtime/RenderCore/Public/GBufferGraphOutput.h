@@ -17,6 +17,5 @@ namespace Durin
 		std::optional<FGBufferTextures> Textures;
 		FRDGTextureRef Depth = nullptr;
 		FRDGTextureRef BasePassColor = nullptr;
-		FRDGTextureRef BasePassDebug = nullptr;
 	};
 } // namespace Durin

@@ -3,6 +3,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessPasses.h"
+#include "Renderers/PostProcessVisualizeBuffer.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/ScreenPass.h"
 #include "Renderers/ViewInfo.h"
@@ -167,12 +168,9 @@ namespace Durin
 			return {Rect.X * InvSize.x, Rect.Y * InvSize.y, Rect.Width * InvSize.x, Rect.Height * InvSize.y};
 		}
 
-		auto HasPostProcessDiagnostic(const FSceneView& View, const FSceneViewRenderOptions& Options) -> bool
+		auto HasPostProcessDiagnostic(const FSceneView& View) -> bool
 		{
-			return Options.GBufferDebugMode != EGBufferDebugMode::Disabled
-				|| Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
-				|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled
-				|| View.Settings.DirectionalShadow.bShowContactDebug
+			return View.Settings.DirectionalShadow.bShowContactDebug
 				|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit
 				|| View.Settings.VolumetricCloud.DebugMode != EVolumetricCloudDebugMode::Lit;
 		}
@@ -340,7 +338,7 @@ namespace Durin::PostProcess
 	auto Prepare(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
 		FPostProcessResources& Resources,
 		const FViewInfo& View, const FScene* Scene,
-		const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad,
+		EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad,
 		FPreparedPostProcess& OutDraw) -> bool
 	{
 		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
@@ -355,7 +353,11 @@ namespace Durin::PostProcess
 		Draw.SceneColorSampler = Resources.SceneColorSampler;
 		Draw.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		if (!ConfigureDisplay(Draw, bEnableFXAA, OutputFormat, LoadAction)) return false;
-		if (!HasPostProcessDiagnostic(View, Options))
+		Draw.Visualization.resize(View.GetBufferVisualizationTargets().size());
+		for (size_t Slot = 0; Slot < Draw.Visualization.size(); ++Slot)
+			if (const auto* Material = GetActiveBufferVisualizationMaterial(View, Slot))
+				Draw.Visualization[Slot] = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Material);
+		if (!HasPostProcessDiagnostic(View))
 		{
 			PrepareBloom(View, Draw);
 			for (const auto& Node : View.GetPostProcessMaterials())
@@ -480,7 +482,7 @@ namespace Durin::PostProcess
 					1.0f / static_cast<float>(Extent.x),
 					1.0f / static_cast<float>(Extent.y));
 				ViewUniform.SourceRect = GetViewRectUV(OutputRect, ViewUniform.InvRenderTargetSize);
-				ViewUniform.DisplayReferred.x = Draw.bDisplayReferred ? 1.f : 0.f;
+				ViewUniform.DisplayReferred = {Draw.bDisplayReferred ? 1.f : 0.f, Draw.DisplayRange.x, Draw.DisplayRange.y, 0.f};
 				ViewUniform.ExposureScale =
 					DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
 				if (Bloom)

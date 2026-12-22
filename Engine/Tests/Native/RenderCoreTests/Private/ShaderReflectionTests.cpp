@@ -819,33 +819,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		}
 	}
 
-	TEST_F(FShaderReflectionTests, GBufferDebugDecodesAllAttachmentsAndDepth)
-	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "GBufferDebug.slang";
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/GBufferDebug";
-		Options.EntryPoints = {"VertexMain", "DebugFragmentMain"};
-		Options.Frequencies = {
-			EShaderFrequency::Vertex, EShaderFrequency::Fragment
-		};
-		FSlangShaderCompiler Compiler;
-		const FShaderCompilerOutput Output =
-			Compiler.Compile(ShaderPath.string(), Options);
-		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		const FShaderCode& Fragment = Output.CompiledShaders[1];
-		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 6u);
-		ExpectResource(Fragment, "GBufferMaterial", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "GBufferNormals", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "GBufferSurface", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "DebugColor", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "SceneDepth", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "Params", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
-	}
-
     TEST_F(FShaderReflectionTests, RegisteredGraphicsIsolatesIndependentStageAllocations)
     {
         FSlangShaderCompiler Compiler;
@@ -1029,61 +1002,22 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ExpectResource(Fragment, "DirectionalShadowSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
 	}
 
-	TEST_F(FShaderReflectionTests, DeferredCompositionPublishesNamedInputs)
-	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "DeferredComposition.slang";
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/DeferredComposition";
-		Options.EntryPoints = {"VertexMain", "FragmentMain"};
-		Options.Frequencies = {
-			EShaderFrequency::Vertex, EShaderFrequency::Fragment
-		};
-		FSlangShaderCompiler Compiler;
-		const FShaderCompilerOutput Output =
-			Compiler.Compile(ShaderPath.string(), Options);
-		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		const FShaderCode& Fragment = Output.CompiledShaders[1];
-		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 18u);
-		ExpectResource(Fragment, "GBufferModelData", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		for (uint32 Index = 0; Index <= 7; ++Index)
-		{
-			const std::array<const char*, 8> Names{
-				"GBufferMaterial", "GBufferNormals", "GBufferSurface",
-				"BasePassColor", "SceneDepth", "EnvironmentIrradiance",
-				"EnvironmentPrefiltered", "EnvironmentBrdfLut"
-			};
-			ExpectResource(Fragment, Names[Index], ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		}
-		ExpectResource(Fragment, "EnvironmentSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
-
-
-		ExpectResource(Fragment, "View", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "Deferred", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "Lighting", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "GroundTruthAmbientOcclusionRaw", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "GroundTruthAmbientOcclusionFiltered", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-
-		ExpectResource(Fragment, "GroundTruthAmbientOcclusionResolved", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "GroundTruthAmbientOcclusionSelector", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-
-		ExpectResource(Fragment, "LocalLights", ERHIBindingType::StorageBuffer, EShaderStageFlags::Fragment);
-	}
 	TEST_F(FShaderReflectionTests, ProductionDeferredDoesNotSampleItsSceneColorAttachment)
 	{
-		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredComposition.slang";
+		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredProductionLighting.slang";
 		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/DeferredComposition";
+		Options.VirtualShaderPath = "/Engine/DeferredProductionLighting";
 		Options.EntryPoints = {"ProductionFragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
-		Options.Macros.emplace_back("DURIN_DEFERRED_PRODUCTION", "1");
 		const auto Output = FSlangShaderCompiler().Compile(Path.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
-		EXPECT_EQ(Output.CompiledShaders[0].Reflection.ResourceBindings.size(), 17u);
+		const auto& Fragment = Output.CompiledShaders[0];
+		for (const auto* Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData",
+			"SceneDepth", "EnvironmentIrradiance", "EnvironmentPrefiltered", "EnvironmentBrdfLut", "GroundTruthAmbientOcclusionResolved"})
+			ExpectResource(Fragment, Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);
+		ExpectResource(Fragment, "LocalLights", ERHIBindingType::StorageBuffer, EShaderStageFlags::Fragment);
+		EXPECT_EQ(FindBinding(Fragment, "GroundTruthAmbientOcclusionRaw"), nullptr);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[0], "BasePassColor"), nullptr);
 	}
 

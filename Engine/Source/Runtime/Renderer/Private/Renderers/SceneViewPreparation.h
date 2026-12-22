@@ -12,8 +12,6 @@ namespace Durin
 	struct FSceneView;
 	struct FSceneViewRect;
 	struct FSceneViewRenderOptions;
-	struct FSceneViewRequirements;
-	RENDERER_API auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options) -> FSceneViewRequirements;
 	class FRHICommandList;
 	class FRHICommandListImmediate;
 	struct FRHIUniformBufferRange;

@@ -664,8 +664,8 @@ TEST_F(FRendererSceneVulkanTests, VisibilityWordsPreservePackedOrderAcrossViewsA
 		std::vector<FViewInfo> Views(2);
 		Views[0].ViewLightingChannelMask = 1;
 		Views[1].ViewLightingChannelMask = 2;
-		Views[0].Logical.Requirements = BuildSceneViewRequirements(Main, {});
-		Views[1].Logical.Requirements = BuildSceneViewRequirements(Auxiliary, {});
+		Views[0].Logical.MainViewCulling = ResolveMainViewCullingPolicy(Main);
+		Views[1].Logical.MainViewCulling = ResolveMainViewCullingPolicy(Auxiliary);
 		FVisibilityTaskData Work;
 		Work.LaunchVisibilityTasks(Scene, Views, bTasks);
 		EXPECT_EQ(Work.GetFrustumTask(0).IsValid(), bTasks);

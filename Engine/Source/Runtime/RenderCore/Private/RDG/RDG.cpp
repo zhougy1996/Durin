@@ -3,6 +3,7 @@
 #include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 #include "RHIGPUReadback.h"
+#include "RHICommandList.h"
 #include "Misc/Time.h"
 #include "Profiling/Profiling.h"
 #include "Templates/GuardValue.h"
@@ -124,6 +125,18 @@ namespace Durin
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FBufferCopyParameters)
 
+	}
+
+	auto AddReadbackTexturePass(FRDGBuilder& Graph, FRDGEventName Name, FRDGTextureRef Texture,
+		FRHITextureOffset3D Offset, FRHITextureExtent3D Extent, std::function<void(FByteBuffer)> Completion)
+		-> FRDGPassHandle
+	{
+		const TRDGTextureAccess<ERHIAccess::TransferRead> Source{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+		return AddEnqueueCopyPass(Graph, Name, Source,
+			[Offset, Extent, Deliver = std::move(Completion)](FRHICommandListImmediate& Commands,
+				FRHITexture* Input, FRHITextureSubresourceRange) mutable {
+				Commands.EnqueueTextureSnapshot(Input, Offset, Extent, std::move(Deliver));
+			});
 	}
 
 	auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRDGEventName Name, TRDGTextureAccess<ERHIAccess::TransferRead> Source,

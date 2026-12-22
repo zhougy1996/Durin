@@ -167,15 +167,15 @@ namespace Durin
 	void FViewInfo::ComputeLightVisibility(std::span<const FLightSceneInfo* const> Lights)
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComputeLightVisibility");
-		const auto& Requirements = Logical.Requirements;
-		const auto& Frustum = Requirements.MainViewCulling.Frustum;
+		const bool bLit = Settings.Mode.RenderMode == ERenderMode::Lit;
+		const auto& Frustum = Logical.MainViewCulling.Frustum;
 		VisibleLightInfos.resize(Lights.size());
 		for (const auto* Light : Lights)
 		{
 			const bool bDirectional = Light->GetKind() == ELightSceneProxyKind::Directional;
 			auto& Visibility = VisibleLightInfos[Light->GetSceneIndex()];
 			Visibility.bVisible = (Light->GetProxy().GetViewLightingChannelMask() & ViewLightingChannelMask)
-				&& (bDirectional || (Requirements.bSelectLocalLights &&
+				&& (bDirectional || (bLit &&
 					(!Frustum || IntersectsLightSphere(*Frustum, Light->GetBoundingSphere()))));
 		}
 	}
@@ -577,7 +577,7 @@ namespace Durin
 			Packet.Frustum.View = &View;
 			Packet.Frustum.Publication = Publication;
 			Packet.Frustum.bAllowInstanceRanges = bAllowInstanceRanges;
-			Packet.Frustum.StartView(Scene, View.Logical.Requirements.MainViewCulling, View.Logical.Visibility, bParallel);
+			Packet.Frustum.StartView(Scene, View.Logical.MainViewCulling, View.Logical.Visibility, bParallel);
 			auto Compute = [Output = &Packet, Target = &View, Lights] {
 				try
 				{

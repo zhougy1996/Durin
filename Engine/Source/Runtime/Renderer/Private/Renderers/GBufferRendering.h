@@ -13,8 +13,6 @@
 namespace Durin
 {
 	struct FViewInfo;
-	class FFullscreenGeometryResources;
-	class FRHICommandListImmediate;
 	struct FPreparedReceiverGeometry;
 	struct FSceneRenderTelemetry;
 
@@ -43,12 +41,9 @@ namespace Durin
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		const std::optional<FGBufferViewBindings>& GBuffer;
-		FFullscreenGeometryResources& FullscreenGeometry;
-		const FSceneViewRenderOptions& Options;
-		bool bIsolatedDeferred;
 	};
 
 	inline constexpr std::string_view GBufferPassName = "Scene.GBuffer";
-	auto AddGBufferPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferFeatureInputs& Inputs)
+	auto AddGBufferPasses(FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs)
 		-> FGBufferGraphOutput;
 } // namespace Durin

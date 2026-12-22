@@ -1,5 +1,6 @@
 // Minimal fullscreen post-process shader.
 
+import DisplayMapping;
 import Material.GBufferDecode;
 import Material.SingleLayerWaterLighting;
 import Lighting.DirectionalShadow;
@@ -40,6 +41,8 @@ SceneRectClearOutput ClearSceneRect(VSOutput input)
     return result;
 }
 
+#include "PostProcessVisualizeBuffer.slang"
+
 struct ViewUniform
 {
     float2 InvRenderTargetSize;
@@ -73,23 +76,6 @@ static float Luma(float3 color)
     return dot(color, float3(0.299, 0.587, 0.114));
 }
 
-static float DisplayMapChannel(float sceneLinear)
-{
-    const float exposed = max(sceneLinear * View.ExposureScale, 0.0);
-    const float mapped =
-        (exposed * (2.51 * exposed + 0.03)) /
-        (exposed * (2.43 * exposed + 0.59) + 0.14);
-    return isfinite(mapped) ? saturate(mapped) : 0.0;
-}
-
-static float3 DisplayMap(float3 sceneLinear)
-{
-    return float3(
-        DisplayMapChannel(sceneLinear.r),
-        DisplayMapChannel(sceneLinear.g),
-        DisplayMapChannel(sceneLinear.b));
-}
-
 static float DisplayAlpha(float sceneAlpha)
 {
     return isfinite(sceneAlpha) ? saturate(sceneAlpha) : 0.0;
@@ -97,6 +83,7 @@ static float DisplayAlpha(float sceneAlpha)
 
 static float3 DisplaySample(float3 sceneLinear, float2 uv)
 {
+    sceneLinear = (sceneLinear - View.DisplayReferred.y) / (View.DisplayReferred.z - View.DisplayReferred.y);
     if (View.DisplayReferred.x > 0.0)
         return sceneLinear;
     if (View.BloomIntensity > 0.0)
@@ -105,7 +92,7 @@ static float3 DisplaySample(float3 sceneLinear, float2 uv)
         if (all(bloomUV >= 0.0) && all(bloomUV < 1.0))
             sceneLinear += Bloom.SampleLevel(SceneColorSampler, bloomUV, 0).rgb * View.BloomIntensity;
     }
-    return DisplayMap(sceneLinear);
+    return DisplayMap(sceneLinear, View.ExposureScale);
 }
 
 static float3 SampleDisplay(float2 uv)

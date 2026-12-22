@@ -1,4 +1,9 @@
 #include "LevelEditorModeTestHost.h"
+#include "AssetRegistry/Scan.h"
+#include "BufferVisualizationData.h"
+#include "BufferVisualizationLayout.h"
+#include "Misc/MountPathTestSupport.h"
+#include "Misc/Paths.h"
 #include "Components/SplineMeshComponent.h"
 #include "NativeDObjectTestSupport.h"
 #include "LevelEditorTransformTargets.h"
@@ -136,6 +141,97 @@ namespace
 			Client.Update(Level, nullptr, Input);
 		}
 	}
+}
+
+TEST(FLevelViewportTests, OverviewPartitionsOddAndTinyRects)
+{
+	using namespace Durin;
+	for (const FSceneViewRect Rect : {FSceneViewRect{7, 9, 63, 61}, FSceneViewRect{2, 1, 3, 2}})
+		for (uint32 Y = Rect.Y; Y < Rect.Y + Rect.Height; ++Y)
+			for (uint32 X = Rect.X; X < Rect.X + Rect.Width; ++X)
+			{
+				int Hits = 0;
+				for (size_t I = 0; I < 16; ++I)
+				{
+					const auto Tile = GetBufferVisualizationTileRect(Rect, I);
+					Hits += X >= Tile.X && X < Tile.X + Tile.Width && Y >= Tile.Y && Y < Tile.Y + Tile.Height;
+				}
+				ASSERT_EQ(Hits, 1);
+			}
+}
+
+TEST(FLevelViewportTests, BufferInspectionRejectsLabelsBordersAndStaleExtents)
+{
+	using namespace Durin;
+	const FSceneViewRect Source{10, 5, 63, 61};
+	const auto Tile = GetBufferVisualizationTileRect({10, 5, 127, 125}, 5);
+	EXPECT_FALSE(GetBufferVisualizationPixel(Tile, Source, {int32(Tile.X), int32(Tile.Y)}, 2, 8));
+	EXPECT_FALSE(GetBufferVisualizationPixel(Tile, Source, {int32(Tile.X + 3), int32(Tile.Y + Tile.Height - 5)}, 2, 8));
+	const auto Pixel = GetBufferVisualizationPixel(Tile, Source, {int32(Tile.X + 3), int32(Tile.Y + 3)}, 2, 8);
+	ASSERT_TRUE(Pixel);
+	EXPECT_EQ(Pixel->x, 6);
+	EXPECT_EQ(Pixel->y, 6);
+	EXPECT_FALSE(GetBufferVisualizationPixel(Source, Source, {9, 5}));
+	EXPECT_EQ(GetBufferVisualizationPixel(Source, Source, {72, 65}), FIntPoint(62, 60));
+	LevelEditor::FLevelEditorViewportClient Client;
+	auto Settings = Client.GetViewSettings();
+	Settings.bVisualizeBuffer = true;
+	Settings.BufferVisualizationRange = {.25f, .75f};
+	Client.SetViewSettings(Settings);
+	Client.UpdateBufferCapture(64, 64);
+	auto Resized = Client.InspectBuffer("BaseColor", {1, 2});
+	EXPECT_TRUE(Client.IsCapturingBuffers());
+	Client.UpdateBufferCapture(96, 64);
+	EXPECT_EQ(Resized->GetState(), EBufferCaptureState::Canceled);
+	EXPECT_FALSE(Client.IsCapturingBuffers());
+	std::shared_ptr<FBufferVisualizationCapture> Detached;
+	{
+		LevelEditor::FLevelEditorViewportClient Other;
+		Detached = Other.InspectBuffer("BaseColor", {1, 1});
+		EXPECT_EQ(Other.GetViewSettings().BufferVisualizationRange, FVector2f(0, 1));
+	}
+	EXPECT_EQ(Detached->GetState(), EBufferCaptureState::Canceled);
+	Client.InspectBuffer("BaseColor", {2, 3});
+	Client.ExitBufferVisualization();
+	EXPECT_FALSE(Client.IsCapturingBuffers());
+}
+
+TEST(FLevelViewportTests, BufferSelectionIsLocalAndPreservesShadingAndRasterModes)
+{
+	using namespace Durin;
+	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	auto& Data = GetBufferVisualizationData();
+	struct FCleanup
+	{
+		~FCleanup() { GetBufferVisualizationData().Shutdown(); }
+	} Cleanup;
+	LevelEditor::FLevelEditorViewportClient Client, Other;
+	for (const auto Mode : {ERenderMode::Lit, ERenderMode::Unlit, ERenderMode::Lit})
+		for (const auto Raster : {ERasterMode::Solid, ERasterMode::Wireframe})
+		{
+			auto Settings = Client.GetViewSettings();
+			Settings.Mode.RenderMode = Mode;
+			Settings.Mode.RasterMode = Raster;
+			Client.SetViewSettings(Settings);
+			ASSERT_TRUE(Client.ChangeBufferVisualizationMode("M_PP_Specular"));
+			EXPECT_TRUE(Client.IsBufferVisualizationModeSelected("Specular"));
+			EXPECT_FALSE(Client.ChangeBufferVisualizationMode("NotABuffer"));
+			EXPECT_EQ(Client.GetCurrentBufferVisualizationModeDisplayName(), "Specular");
+			EXPECT_FALSE(Other.GetViewSettings().bVisualizeBuffer);
+			ASSERT_TRUE(Client.ChangeBufferVisualizationMode("DeviceDepth"));
+			EXPECT_TRUE(Client.IsBufferVisualizationModeSelected("M_PP_DeviceDepth"));
+			ASSERT_TRUE(Client.ChangeBufferVisualizationMode({}));
+			EXPECT_TRUE(Client.IsBufferVisualizationModeSelected({}));
+			ASSERT_TRUE(Client.ChangeBufferVisualizationMode(Data.GetOverviewMaterials()[1]));
+			EXPECT_TRUE(Client.IsBufferVisualizationModeSelected("Specular"));
+			ASSERT_TRUE(Client.ChangeBufferVisualizationMode({}));
+			EXPECT_EQ(Data.GetOverviewMaterials()[1], FName("Specular"));
+			Client.ExitBufferVisualization();
+			EXPECT_FALSE(Client.GetViewSettings().bVisualizeBuffer);
+			EXPECT_EQ(Client.GetViewSettings().Mode.RenderMode, Mode);
+			EXPECT_EQ(Client.GetViewSettings().Mode.RasterMode, Raster);
+		}
 }
 
 TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableModes)

@@ -11,9 +11,8 @@ namespace Durin
 {
 	class FFullscreenGeometryResources;
 	struct FGBufferGraphOutput;
-	enum class EGBufferDebugMode : uint8;
 	struct FPreparedPostProcess;
-	struct FSceneRenderTelemetry;
+	struct FVisualizeBufferContext;
 
 	template<typename P, typename T>
 	constexpr auto MakePostProcessSRVMetadata(const char* Name, uint32 Offset)
@@ -30,17 +29,13 @@ namespace Durin
 	struct FPostProcessFeatureInputs final
 	{
 		const FSceneView& View;
-		EGBufferDebugMode GBufferDebugMode;
 		const FSceneColorGraphOutput& SceneColor;
 		const FGBufferGraphOutput& GBuffer;
 		FRDGTextureRef AmbientOcclusion = nullptr;
-		FRDGTextureRef IsolatedLighting = nullptr;
-		bool bDisplayIsolatedLighting = false;
 		FFullscreenGeometryResources& FullscreenGeometry;
-		FSceneRenderTelemetry& Telemetry;
 		FRDGTextureRef Output = nullptr;
-		FSceneTextureExtent Extent;
 		std::span<const FSceneViewExtensionRef> Extensions;
+		FVisualizeBufferContext& Visualization;
 		FPreparedPostProcess&& Draw;
 	};
 

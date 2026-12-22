@@ -1,5 +1,6 @@
 #include "Materials/Material.h"
 #include "Engine/Engine.h"
+#include "BufferVisualizationData.h"
 #include "Threading/RunnableThread.h"
 
 #include "GarbageCollectionScheduler.h"
@@ -229,6 +230,7 @@ namespace Durin
 		AuxiliarySceneViewports.clear();
 		MainSceneViewport.reset();
 		SetWorld(nullptr);
+		GetBufferVisualizationData().Shutdown();
 		DMaterial::ShutdownDefaultMaterials();
 		if (GRenderingThread)
 		{

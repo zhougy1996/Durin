@@ -12,31 +12,11 @@
 namespace Durin
 {
 	struct FViewInfo;
-	struct FSceneRenderTelemetry;
-	struct FSceneViewRenderOptions;
 
 	RENDERER_API auto CreateDeferredEnvironmentParameters(FRDGBuilder& Graph, const FSceneEnvironmentInputs& Inputs) -> FDeferredEnvironmentParameters;
 	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Texture, FRHISampler* Sampler) -> FDeferredShadowParameters;
-	RENDERER_API auto CreateDeferredAOParameters(const FAmbientOcclusionGraphOutput& Output, FRDGTextureSRVRef WhiteView) -> FDeferredAOParameters;
 	RENDERER_API auto CreateDeferredGBufferSRVs(FRDGBuilder& Graph, const FGBufferTextures& Textures, FRDGTextureRef Depth) -> FDeferredGBufferParameters;
-	struct FDeferredLightingGraphOutput final
-	{
-		FDeferredDirectionalLightingPassResources Inputs;
-		FRDGTextureRef IsolatedLighting = nullptr;
-	};
-
-	struct FDeferredLightingFeatureInputs final
-	{
-		const FViewInfo& View;
-		const FSceneViewRenderOptions& Options;
-		const FAmbientOcclusionGraphOutput& AmbientOcclusion;
-		FFullscreenGeometryResources& FullscreenGeometry;
-		const FDeferredLightingResources& LightingResources;
-		FSceneRenderTelemetry& Telemetry;
-		FSceneTextureExtent Extent;
-	};
-
-	inline constexpr std::string_view DeferredDirectionalLightingPassName = "Scene.DeferredDirectionalLighting";
-	auto AddDeferredDirectionalLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FDeferredLightingFeatureInputs& Inputs)
-		-> FDeferredLightingGraphOutput;
+	auto CreateDeferredLightingInputs(FRDGBuilder& Graph, const FViewInfo& View,
+		const FAmbientOcclusionGraphOutput& AO, const FDeferredLightingResources& Resources)
+		-> FDeferredDirectionalLightingPassResources;
 } // namespace Durin

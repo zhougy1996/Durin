@@ -232,6 +232,8 @@ namespace Durin::VulkanRHI
 			Readback.Range.Retire();
 		}
 		PendingReadbacks.clear();
+		for (auto& Snapshot : Snapshots) Snapshot.Request->Fail();
+		Snapshots.clear();
 		// Submitted payloads moved to the completion tracker. Only detached,
 		// unsubmitted recordings remain here when the device stops this context.
 		for (auto* Payload : Payloads) delete Payload;
@@ -1094,6 +1096,15 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
 		RHIPollReadbacks();
+		if (Request->IsSnapshot())
+		{
+			// Only private immutable copies may be deferred. Ordinary reads must
+			// observe the texture at this point in the command stream.
+			if (Snapshots.size() >= 64) return Request->Fail();
+			Snapshots.push_back({FTextureRHIRef(Texture), std::move(Request)});
+			SubmitSnapshots();
+			return;
+		}
 		FByteBuffer Unused;
 		if (PendingReadbacks.size() >= 8
 			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Unused, Request)) Request->Fail();
@@ -1122,14 +1133,33 @@ namespace Durin::VulkanRHI
 		RetainReadback(std::move(Range), std::move(Request));
 	}
 
-	auto FVulkanCommandListContext::TryAcquireReadbackRange(uint64 Size, uint64 Alignment)
+	void FVulkanCommandListContext::SubmitSnapshots()
+	{
+		while (!Snapshots.empty() && PendingReadbacks.size() < 8)
+		{
+			auto& Next = Snapshots.front();
+			FByteBuffer Unused;
+			if (!RHI->ReadTexture2D(*this, Next.Texture, 0, 0, Unused, Next.Request))
+			{
+				if (!PendingReadbacks.empty()) break;
+				Next.Request->Fail();
+			}
+			Snapshots.pop_front();
+		}
+	}
+
+	auto FVulkanCommandListContext::TryAcquireReadbackRange(uint64 Size, uint64 Alignment, bool bSnapshot)
 		-> FVulkanTransferRange
 	{
 		CheckRHIExecutionThread();
 		constexpr uint64 MaximumReadbackBytes = 64ull * 1024 * 1024;
 		uint64 LiveBytes = 0;
 		for (const auto& Readback : PendingReadbacks) LiveBytes += Readback.Range.GetSize();
-		if (Size > MaximumReadbackBytes - LiveBytes) return {};
+		// An oversized snapshot gets one exclusive dedicated range (up to 8K RGBA32F).
+		if (LiveBytes >= MaximumReadbackBytes || Size > MaximumReadbackBytes - LiveBytes)
+		{
+			if (!bSnapshot || LiveBytes || Size > 512ull * 1024 * 1024) return {};
+		}
 		auto& Payload = GetPayload();
 		auto Result = Device.GetReadbackArena().Acquire(Size, Alignment, Payload.GetSyncPoint());
 		if (Result.Range) Payload.RetainAllocation(Result.Range.GetAllocationOwner());
@@ -1171,6 +1201,7 @@ namespace Durin::VulkanRHI
 			return true;
 		});
 		Device.GetReadbackArena().ReclaimCompleted();
+		SubmitSnapshots();
 	}
 
 	auto FVulkanCommandListContext::RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void

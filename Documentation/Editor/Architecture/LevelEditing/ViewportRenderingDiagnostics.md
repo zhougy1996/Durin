@@ -4,7 +4,7 @@ Summary: Define Level Editor render controls, the viewport statistics summary, a
 
 Modules: LevelEditor, Engine, RenderCore, Renderer
 
-Last reviewed: 2026-10-18
+Last reviewed: 2026-12-22
 
 ## Ownership
 
@@ -13,6 +13,52 @@ Statistics publication, viewport isolation, capture revisions, and failure
 availability belong to [Viewport Rendering](../../../Runtime/Rendering/Pipeline/ViewportRendering.md#viewport-rendering-statistics).
 Graph capture contents belong to [Render Graph diagnostics](../../../Runtime/Rendering/Pipeline/RenderGraphDiagnostics.md#render-graph-diagnostics).
 The UI never changes rendering from telemetry or waits for GPU completion.
+
+## Buffer Visualization
+
+Open **Buffer Visualization** in the Level viewport display popup. The checked
+entry and viewport label identify the current target. **Return to Scene**
+restores the original shading and raster choices. Choosing Lit or Unlit
+directly also exits inspection. Wireframe retains the selection. A channel
+that requires unavailable GBuffer attachments shows magenta and the label
+explains which mode to use. Pending material preparation keeps the scene
+visible.
+
+Choose **Overview** for a four-by-four grid. Hover a populated tile to
+highlight it and see any availability warning. Double-click to inspect that
+target alone. Choose **Overview** again to return to the same layout. Blank
+slots show the underlying scene and ignore double-clicks. Labels and the
+yellow outline are viewport overlays.
+
+**Ctrl+click** a pixel in a single view or Overview to inspect its full-resolution
+source. The readout shows the target, zero-based coordinates within the fitted
+view, values, units, display range and frame. Tile borders, label strips and
+empty slots do not select pixels. SceneDepth uses SceneDepthWorldUnits for
+the readout so the preview clamp does not hide distant surfaces. Normal
+readouts convert encoded RGB to signed world-space XYZ.
+
+Adjust **Display range** in the Buffer Visualization menu to map a chosen
+interval of material output to 0 through 1 before display. **Reset range**
+restores 0 through 1 for this viewport. **Export display PNG** writes the
+display conversion without the viewport overlays. **Export linear float PFM**
+writes unscaled RGB float32 material output. Overview exports each occupied
+slot at full view resolution in slot order. Look under the launch Saved
+directory in `BufferVisualization`. The viewport reports completion or an
+error. Use **Cancel capture** or Escape to stop a pending request. A resize,
+selection change or closed viewport also cancels it. Completed files remain.
+
+Use Lit and Solid to inspect GTAO.
+**Ambient Occlusion** shows the resolved screen-space visibility used by
+the scene. **Material AO** shows the authored material value. **GTAO Final
+Factor** multiplies the two on receivers. Requesting a GTAO diagnostic
+evaluates the feature even when scene AO is off. The scene keeps its
+original AO setting.
+
+`FLevelEditorViewportClient` owns the selection in its view settings. The
+menu enumerates the [Engine catalog](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
+and routes changes through `ChangeBufferVisualizationMode`. Selection does
+not propagate to asset previews or the settings copied into a PIE window.
+Grid, gizmos and other renderer assistance stay out of the selected output.
 
 ## Render Controls
 
