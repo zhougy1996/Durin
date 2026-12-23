@@ -19,17 +19,18 @@ In the Windows Level Editor, **Window → Panels → Mona Details** opens or foc
 
 [DetailsPanelTargeting](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/DetailsPanelTargeting.cpp) resolves the explicit component and write access. LevelEditor owns selection, the companion window and the handoff from immediate input. It settles the active edit before replacing the form.
 
-DurinEd's [BuildComponentNumberRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/ComponentNumberEdit.cpp) describes relative location and, on cameras, field of view from ProjectionSettings. It returns ordered labels, numeric constraints and reflected bindings without creating controls. Both Details paths use the same [unit and step helpers](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyNumberMetadata.h). The Mona adapter creates headings and drag controls, applies spacing and translates input phases into the existing [preview session](../PropertyEditing/ReflectedPropertyEditing.md#edit-session-lifecycle). A location proposal updates one coordinate in a fresh detached vector. The handle targets the reflected coordinate so cancelling restores just that axis. Display precision never defines the undo boundary.
+The LevelEditor toolkit supplies a layout function to the companion. Its production layout, DurinEd's [BuildComponentNumberRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/ComponentNumberEdit.cpp), describes relative location and, on cameras, field of view from ProjectionSettings. It returns ordered labels, numeric constraints and reflected bindings without creating controls. Both Details paths use the same [unit and step helpers](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyNumberMetadata.h). The Mona adapter creates headings and drag controls, applies spacing and translates input phases into the existing [preview session](../PropertyEditing/ReflectedPropertyEditing.md#edit-session-lifecycle). A location proposal updates one coordinate in a fresh detached vector. The handle targets the reflected coordinate so cancelling restores just that axis. Display precision never defines the undo boundary.
 
-The companion forwards object changes and history replay to `FComponentNumberRefresh`. Each registered callback may only display a value. Editing or rebuilding inside that callback would invalidate the ongoing refresh. Clear pending updates and bindings when replacing the form, and remove listeners on close. A generation check rejects callbacks from retired rows.
+The companion forwards object changes and history replay to `FNumericPropertyRefresh`. Each registered callback may only display a value. Editing or rebuilding inside that callback would invalidate the ongoing refresh. Clear pending updates and bindings when replacing the form, and remove listeners on close. A generation check rejects callbacks from retired rows.
 
 On release the accepted net change joins the current transaction or creates one independent record. Escape, capture loss, deactivation and companion close cancel the preview. The level toolkit settles edits before component deletion and map teardown. Saving the current level requests commit on a still-current target. The companion's Undo and Redo buttons use the toolkit history commands.
 
 Direct setters such as viewport gizmo writes can bypass property notifications.
-Each numeric binding compares its component getter with the last model value
+The pilot bindings compare their component getters with the last model value
 held by the row. A mismatch, a pending notification or history replay triggers
 the same reflected read and silent control update. The comparison only skips
 unchanged samples. Edit sessions still validate through property handles.
+[Ordinary numeric rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-numeric-properties) sample their handles directly. The pilot still displays only relative location and camera FOV.
 Moving a parent alone leaves the child's relative coordinates unchanged.
 
 ## Actor And Component Targets

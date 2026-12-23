@@ -5,10 +5,12 @@
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Viewport/TransformProxy.h"
 #include "PropertyEditor/ComponentNumberEdit.h"
+#include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "LevelEditorModeTestHost.h"
 #include "Components/CameraComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MWindow.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
@@ -66,7 +68,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	TStrongObjectPtr<DCameraComponent> Other(NewObject<DCameraComponent>());
-	FComponentNumberRefresh Rows;
+	FNumericPropertyRefresh Rows;
 	std::weak_ptr<FComponentNumberEdit> LastBinding;
 	double X = 0, Y = 0, Z = 0, OtherX = 0;
 	int Published = 0;
@@ -132,6 +134,150 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	EXPECT_EQ(Published, Before + 2);
 }
 
+TEST(FDetailsPanelTargetingTests, RetainedScalarRefreshSamplesOnlyTheLiveOwner)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
+	auto Weight = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Camera.Get(), "PostProcessBlendWeight"));
+	auto Priority = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud.Get(), "Priority"));
+	ASSERT_TRUE(Weight && Priority);
+	FNumericPropertyRefresh Rows;
+	std::vector<double> Values;
+	auto Publish = [&](double Value) { Values.push_back(Value); };
+	Rows.Add(*Camera.Get(), Weight, 1, Publish);
+	Rows.Add(*Cloud.Get(), Priority, 0, Publish);
+	Camera->PostProcessBlendWeight = 0.25f;
+	Cloud->SetPriority(3);
+	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
+	EXPECT_EQ(Values, std::vector<double>{0.25});
+	const auto* Field = Priority->GetMemberProperty();
+	const FPropertyPathSegment Path[] = {{Field}};
+	Rows.Invalidate(*Cloud.Get(), {Field, Field, Path});
+	ASSERT_TRUE(Rows.Refresh(Cloud.Get()));
+	EXPECT_EQ(Values, (std::vector<double>{0.25, 3}));
+	ASSERT_TRUE(Rows.Refresh(Cloud.Get()));
+	EXPECT_EQ(Values.size(), 2u);
+
+	// Report steady single-row reads separately from the four-row interaction fixture.
+	if (const auto* PathName = std::getenv("DURIN_MONA_ROWS"))
+	{
+		std::ofstream Out(std::string(PathName) + ".scalars.csv", std::ios::out | std::ios::noreplace);
+		ASSERT_TRUE(Out);
+		Out << "frame,float_us,int32_us\n";
+		using Clock = std::chrono::steady_clock;
+		using Microseconds = std::chrono::duration<double, std::micro>;
+		auto Sample = [&](DObject* Owner) {
+			const auto Start = Clock::now();
+			const bool Valid = Rows.Refresh(Owner);
+			const auto Time = Microseconds(Clock::now() - Start).count();
+			EXPECT_TRUE(Valid);
+			return Time;
+		};
+		for (int Frame = 0; Frame < 780; ++Frame)
+		{
+			const auto Float = Sample(Camera.Get());
+			const auto Int = Sample(Cloud.Get());
+			Out << Frame << ',' << Float << ',' << Int << '\n';
+		}
+		Out.close();
+		ASSERT_TRUE(Out);
+		EXPECT_EQ(Values.size(), 2u);
+	}
+}
+
+TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedComponents)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ScalarRowsWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Camera = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Camera"));
+	auto* Cloud = Cast<DVolumetricCloudComponent>(Actor->AddInstanceComponent(DVolumetricCloudComponent::StaticClass(), "Cloud"));
+	ASSERT_TRUE(Camera && Cloud);
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Selection.SelectComponent(Camera);
+	auto Layout = [](DSceneComponent& Owner) {
+		const FName Member(Cast<DCameraComponent>(&Owner) ? "PostProcessBlendWeight" : "Priority");
+		return std::vector<FNumericPropertyRow>{{"Settings", "Value",
+			FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Member))}};
+	};
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Layout, [] { return true; }, [](bool) {});
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Focus = [&] {
+		Root.Update();
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+		return std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	};
+	auto Drag = [&](const std::shared_ptr<MNumericDrag>& Control, float End) {
+		for (int Y = 0; Y < 600; ++Y)
+		{
+			if (Root.Pick({40, float(Y)}) != Control) continue;
+			Root.Dispatch({EMonaInput::Down, {40, float(Y)}});
+			Root.Dispatch({EMonaInput::Move, {End, float(Y)}});
+			return Root.GetCapture() == Control;
+		}
+		return false;
+	};
+	auto Weight = Focus();
+	ASSERT_TRUE(Weight);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
+	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.95f);
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	EXPECT_EQ(Weight->GetNumber(), 1);
+	ASSERT_TRUE(Drag(Weight, 20));
+	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.75f);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
+	EXPECT_EQ(Camera->PostProcessBlendWeight, 1.f);
+	Camera->PostProcessBlendWeight = 0.5f;
+	Details->Refresh();
+	EXPECT_EQ(Weight->GetNumber(), 0.5);
+	ASSERT_TRUE(Drag(Weight, 20));
+	Selection.SelectComponent(Cloud);
+	Details->Refresh();
+	EXPECT_EQ(Camera->PostProcessBlendWeight, 0.5f);
+	EXPECT_FALSE(Root.GetCapture());
+	auto Priority = Focus();
+	ASSERT_TRUE(Priority);
+	ASSERT_TRUE(Drag(Priority, 20));
+	Root.Dispatch({EMonaInput::Up, {20, 20}});
+	EXPECT_EQ(Cloud->GetPriority(), -5);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	EXPECT_EQ(Priority->GetNumber(), 0);
+	ASSERT_TRUE(History->Redo());
+	Details->Refresh();
+	EXPECT_EQ(Priority->GetNumber(), -5);
+	Cloud->SetPriority(999);
+	Details->Refresh();
+	ASSERT_TRUE(Drag(Priority, 60));
+	EXPECT_EQ(Priority->GetNumber(), 1000);
+	Root.CancelInteraction();
+	EXPECT_EQ(Cloud->GetPriority(), 999);
+	ASSERT_TRUE(Drag(Priority, 20));
+	Details->Close();
+	EXPECT_EQ(Cloud->GetPriority(), 999);
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(Actor->DestroyInstanceComponent(Cloud));
+	Selection.SelectComponent(nullptr);
+	Details->Refresh();
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory)
 {
 	using namespace Durin;
@@ -151,7 +297,8 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Tests::FLevelEditorModeTestHost Host(Context);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Component);
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, [] { return true; }, [](bool) {});
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentNumberRows,
+		[] { return true; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
@@ -222,7 +369,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	int Prepared = 0;
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, [&] { return ++Prepared > 1; }, [](bool) {});
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentNumberRows,
+		[&] { return ++Prepared > 1; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
@@ -423,7 +571,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	const auto Fields = BuildComponentNumberRows(*Camera);
 	ASSERT_EQ(Fields.size(), 4u);
 	const auto& XBinding = Fields.front().Binding;
-	FComponentNumberRefresh Rows;
+	FNumericPropertyRefresh Rows;
 	using FClock = std::chrono::steady_clock;
 	using FMicroseconds = std::chrono::duration<double, std::micro>;
 	std::string Error;
@@ -433,7 +581,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 		if (Phase == EMonaEdit::Preview)
 		{
 			const auto Start = FClock::now();
-			if (!XBinding->Preview(Value, Error)) return {};
+			if (!XBinding->PreviewSlider(Value, Error)) return {};
 			Preview = FMicroseconds(FClock::now() - Start).count();
 			++Writes;
 		}

@@ -1,13 +1,138 @@
 #include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/ComponentNumberEdit.h"
 #include "Components/CameraComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "PropertyEditor/PropertyView.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/ObjectDelegates.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/PropertyChange.h"
+
+TEST(FReflectedPropertyEditSessionTests, ScalarHandlesPreviewAndReplayTypedMembers)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
+	auto Check = [&]<typename T>(DObject& Owner, FName Name, T Initial, T Proposal) {
+		auto Handle = MakePropertyHandle(Owner, Name);
+		ASSERT_TRUE(Handle && Handle->IsEditable());
+		T Current{};
+		ASSERT_EQ(Handle->GetValue(Current), FPropertyAccess::Success);
+		EXPECT_EQ(Current, Initial);
+		FPropertyEditSession Session;
+		std::string Error;
+		ASSERT_TRUE(Session.Begin(Handle, true, true, &Error)) << Error;
+		ASSERT_TRUE(Session.Update(Proposal, &Error)) << Error;
+		ASSERT_EQ(Handle->GetValue(Current), FPropertyAccess::Success);
+		EXPECT_EQ(Current, Proposal);
+		ASSERT_TRUE(Session.Commit(&Error)) << Error;
+		ASSERT_TRUE(History->Undo());
+		ASSERT_EQ(Handle->GetValue(Current), FPropertyAccess::Success);
+		EXPECT_EQ(Current, Initial);
+		ASSERT_TRUE(History->Redo());
+		ASSERT_EQ(Handle->GetValue(Current), FPropertyAccess::Success);
+		EXPECT_EQ(Current, Proposal);
+	};
+	Check(*Camera.Get(), "PostProcessBlendWeight", 1.f, 0.375f);
+	Check(*Cloud.Get(), "Priority", int32{0}, int32{-19});
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+}
+
+TEST(FReflectedPropertyEditSessionTests, ScalarBindingRejectsUnsupportedFieldsAndInvalidProposals)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
+	auto Bind = [](DObject& Owner, FName Name) {
+		return FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Name));
+	};
+	EXPECT_FALSE(FNumericPropertyEdit::BindScalar(nullptr));
+	EXPECT_FALSE(Bind(*Camera.Get(), "MissingProperty"));
+	EXPECT_FALSE(Bind(*Camera.Get(), "bActive"));
+	EXPECT_FALSE(Bind(*Camera.Get(), "RelativeLocation"));
+	auto Weight = Bind(*Camera.Get(), "PostProcessBlendWeight");
+	auto Priority = Bind(*Cloud.Get(), "Priority");
+	ASSERT_TRUE(Weight && Priority);
+	FNumericPropertyRow FloatRow("Camera", "Weight", Weight);
+	FNumericPropertyRow IntRow("Cloud", "Priority", Priority);
+	EXPECT_EQ(FloatRow.Minimum, 0);
+	EXPECT_EQ(FloatRow.Maximum, 1);
+	EXPECT_EQ(FloatRow.Step, 0.05);
+	EXPECT_EQ(FloatRow.Precision, 3);
+	EXPECT_FALSE(IntRow.Minimum || IntRow.Maximum);
+	EXPECT_EQ(IntRow.Step, 1);
+	EXPECT_EQ(IntRow.Precision, 0);
+	std::string Error;
+	ASSERT_TRUE(Weight->Begin(Error)) << Error;
+	for (double Invalid : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+		std::numeric_limits<double>::max()})
+		EXPECT_FALSE(Weight->Preview(Invalid, Error));
+	EXPECT_EQ(Weight->Read(), 1);
+	ASSERT_TRUE(Weight->Preview(0.375, Error)) << Error;
+	ASSERT_TRUE(Weight->Preview(1., Error)) << Error;
+	ASSERT_TRUE(Weight->Finish(true, Error)) << Error;
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+
+	const double Min = std::numeric_limits<int32>::min();
+	const double Max = std::numeric_limits<int32>::max();
+	ASSERT_TRUE(Priority->Begin(Error)) << Error;
+	for (double Invalid : {Min - 1, Max + 1, -1.5})
+		EXPECT_FALSE(Priority->Preview(Invalid, Error));
+	EXPECT_EQ(Cloud->GetPriority(), 0);
+	ASSERT_TRUE(Priority->Preview(Min, Error)) << Error;
+	// The owner normalizes the draft before publication, independently of numeric metadata.
+	EXPECT_EQ(Priority->Read(), -1000);
+	ASSERT_TRUE(Priority->Preview(Max, Error)) << Error;
+	ASSERT_TRUE(Priority->Finish(true, Error)) << Error;
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Priority->Read(), 0);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Priority->Read(), 1000);
+	{
+		auto Abandoned = Bind(*Cloud.Get(), "Priority");
+		ASSERT_TRUE(Abandoned && Abandoned->Begin(Error));
+		ASSERT_TRUE(Abandoned->Preview(-17, Error));
+	}
+	EXPECT_EQ(Priority->Read(), 1000);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+}
+
+TEST(FReflectedPropertyEditSessionTests, ScalarBindingPreservesInt32AndDoesNotPinIdleOwner)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	auto* Object = NewObject<DReflectedTransactionTestObject>();
+	TStrongObjectPtr<DObject> Root(Object);
+	auto Binding = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Object, "Value"));
+	ASSERT_TRUE(Binding);
+	std::string Error;
+	ASSERT_TRUE(Binding->Begin(Error));
+	for (int32 Value : {std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()})
+	{
+		ASSERT_TRUE(Binding->Preview(Value, Error)) << Error;
+		EXPECT_EQ(Object->Value, Value);
+		EXPECT_EQ(Binding->Read(), Value);
+	}
+	ASSERT_TRUE(Binding->Finish(false, Error));
+	EXPECT_EQ(Object->Value, 0);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	TWeakObjectPtr<DObject> Weak(Object);
+	Root.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Weak.IsValid());
+	EXPECT_FALSE(Binding->Read());
+	EXPECT_FALSE(Binding->Begin(Error));
+}
 
 TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithoutWidgets)
 {

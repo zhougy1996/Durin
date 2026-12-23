@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Delegates/Delegate.h"
-#include "PropertyEditor/ComponentNumberEdit.h"
+#include "PropertyEditor/NumericPropertyEdit.h"
 #include "Widgets/MControls.h"
 
 namespace Durin
@@ -16,14 +16,15 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
-	auto MakeMonaNumber(const PropertyEditor::FComponentNumberRow& Row) -> FMonaNumber;
+	auto MakeMonaNumber(const PropertyEditor::FNumericPropertyRow& Row) -> FMonaNumber;
 
 	// Lives with the level toolkit. Widget callbacks only borrow the current binding.
 	class FMonaDetails : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		FMonaDetails(ILevelEditor& InEditor, std::function<bool()> InPrepare, std::function<void(bool)> InReplay)
-			: Editor(InEditor), Prepare(std::move(InPrepare)), Replay(std::move(InReplay)) {}
+		using FLayout = std::vector<PropertyEditor::FNumericPropertyRow> (*)(DSceneComponent&);
+		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, std::function<void(bool)> InReplay)
+			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Replay(std::move(InReplay)) {}
 		~FMonaDetails();
 		auto Open(DTransactor& History) -> void;
 		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
@@ -32,7 +33,7 @@ namespace Durin::LevelEditor
 		auto Close() -> void;
 
 	private:
-		using FBinding = PropertyEditor::FComponentNumberEdit;
+		using FBinding = PropertyEditor::FNumericPropertyEdit;
 		auto Selected() const -> DSceneComponent*;
 		auto CanEdit(DSceneComponent* Target) const -> bool;
 		auto IsCurrent() const -> bool;
@@ -40,13 +41,14 @@ namespace Durin::LevelEditor
 		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value) -> std::optional<double>;
 
 		ILevelEditor& Editor;
+		FLayout Layout;
 		std::function<bool()> Prepare;
 		std::function<void(bool)> Replay;
 		std::weak_ptr<MWindow> Window;
 		TWeakObjectPtr<DSceneComponent> Selection;
 		TWeakObjectPtr<DTransactor> Transactions;
 		FDelegateHandle PropertyChanged, Undo, Redo;
-		PropertyEditor::FComponentNumberRefresh Rows;
+		PropertyEditor::FNumericPropertyRefresh Rows;
 		std::shared_ptr<FBinding> Active;
 		uint64 Generation = 0;
 		bool bWritable = false;

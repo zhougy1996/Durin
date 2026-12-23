@@ -30,6 +30,7 @@
 #include "Icons/FontAwesomeIcons.h"
 #include "Panels/DetailsPanel.h"
 #include "Panels/MonaDetails.h"
+#include "PropertyEditor/ComponentNumberEdit.h"
 #include "Panels/LevelEditorPanel.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Panels/RenderingDiagnosticsPanel.h"
@@ -625,7 +626,7 @@ namespace Durin::LevelEditor
 			{
 				if (!MonaDetails)
 				{
-					MonaDetails = std::make_shared<FMonaDetails>(*this,
+					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildComponentNumberRows,
 						[this] { return DetailsPanel && DetailsPanel->RequestDeactivate(); },
 						[this](bool bRedo) {
 							if (!RequestDeactivate()) return;

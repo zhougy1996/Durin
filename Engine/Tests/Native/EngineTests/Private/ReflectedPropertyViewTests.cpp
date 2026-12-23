@@ -1,5 +1,6 @@
 #include "Editor/PropertyViewTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -219,6 +220,37 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	Transactions->Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidationAndRechecksAccess)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
+	FPropertyViewTestTransactorOwner History;
+	auto Handle = MakePropertyHandle(*Object.Get(), "Value");
+	auto Binding = FNumericPropertyEdit::BindScalar(Handle);
+	ASSERT_TRUE(Binding);
+	FNumericPropertyRow Row("Numbers", "Value", Binding);
+	EXPECT_EQ(Row.Minimum, 0);
+	EXPECT_EQ(Row.Maximum, 10);
+	std::string Error;
+	ASSERT_TRUE(Binding->Begin(Error));
+	ASSERT_TRUE(Binding->PreviewSlider(10, Error));
+	EXPECT_EQ(Object->Value, 8);
+	ASSERT_TRUE(Binding->PreviewSlider(0, Error));
+	EXPECT_EQ(Object->Value, 2);
+	ASSERT_TRUE(Binding->Preview(9, Error));
+	EXPECT_EQ(Object->Value, 9);
+	ASSERT_TRUE(Binding->Finish(false, Error));
+	EXPECT_EQ(Object->Value, 5);
+	Object->bEditable = false;
+	EXPECT_FALSE(FNumericPropertyEdit::BindScalar(Handle));
+	EXPECT_FALSE(Binding->Read());
+	EXPECT_FALSE(Binding->Begin(Error));
+	Object->bEditable = true;
+	EXPECT_EQ(Binding->Read(), 5);
 }
 
 TEST(FReflectedPropertyViewTests, OwnerAndReadOnlyTransitionsKeepPublishedDragWithoutHistory)

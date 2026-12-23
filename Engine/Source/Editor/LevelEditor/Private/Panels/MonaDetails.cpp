@@ -7,7 +7,6 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
 #include "MonaImGui.h"
-#include "PropertyEditor/ComponentNumberEdit.h"
 #include "Shader/ShaderData.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Transactions/Transactor.h"
@@ -150,7 +149,7 @@ namespace Durin::LevelEditor
 		else if (Active != Binding) return {};
 		else if (Phase == EMonaEdit::Preview)
 		{
-			if (!IsCurrent() || !Binding->Preview(Value, Error) || !IsCurrent() || Active != Binding)
+			if (!IsCurrent() || !Binding->PreviewSlider(Value, Error) || !IsCurrent() || Active != Binding)
 			{
 				Settle(false);
 				if (!Error.empty()) Editor.ReportEditError(std::move(Error));
@@ -170,10 +169,10 @@ namespace Durin::LevelEditor
 		return Binding->Read();
 	}
 
-	auto MakeMonaNumber(const PropertyEditor::FComponentNumberRow& Row) -> FMonaNumber
+	auto MakeMonaNumber(const PropertyEditor::FNumericPropertyRow& Row) -> FMonaNumber
 	{
 		return {.Minimum = Row.Minimum, .Maximum = Row.Maximum, .Step = Row.Step, .Precision = Row.Precision,
-			.Caption = std::string(Row.Label) + "     ", .Units = Row.Units.empty() ? "" : " " + std::string(Row.Units)};
+			.Caption = Row.Label + "     ", .Units = Row.Units.empty() ? "" : " " + std::string(Row.Units)};
 	}
 
 	auto FMonaDetails::Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>
@@ -195,15 +194,15 @@ namespace Durin::LevelEditor
 		const auto Weak = weak_from_this();
 		const auto Version = Generation;
 		std::string_view Group;
-		for (const auto& Row : PropertyEditor::BuildComponentNumberRows(*Target))
+		for (const auto& Row : Layout(*Target))
 		{
 			if (Group != Row.Group)
 			{
 				Group = Row.Group;
-				Form->AddChild(std::make_shared<MLabel>(std::string(Group), Caption));
+				Form->AddChild(std::make_shared<MLabel>(Row.Group, Caption));
 			}
 			const auto& Binding = Row.Binding;
-			const auto Value = Binding->Read();
+			const auto Value = Binding ? Binding->Read() : std::nullopt;
 			auto Format = MakeMonaNumber(Row);
 			if (!Value)
 			{

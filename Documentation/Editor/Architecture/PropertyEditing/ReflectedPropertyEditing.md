@@ -4,7 +4,7 @@ Summary: Define detached property validation, stable edit targets, notifications
 
 Modules: DurinEd, CoreDObject
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-23
 
 ## Scope And Ownership
 
@@ -232,6 +232,16 @@ writing to or closing a replacement recording. A reentrant `Commit()` or
 `Cancel()` during input queues completion until the outermost update returns.
 The host can use `Finish` to distinguish deferred completion from closure.
 Outside an update, finishing during a protected transaction operation is invalid.
+
+## Retained Numeric Properties
+
+DurinEd's [FNumericPropertyEdit](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) binds one editable reflected float or int32 member through a property handle. Unsupported types, arrays and accessor-backed values are outside this path. A missing binding or unsuccessful read leaves the value unavailable. Rebuild the layout to retry a missing binding.
+
+The row takes units, precision, step and hard bounds from metadata. Ordinary floats default to step 0.05 and precision 3. Integers default to step 1 and precision 0. Slider previews respect UI bounds while allowing an existing outlying value to move back gradually. Direct proposals bypass slider guidance. Reject non-finite numbers, overflow and fractional integer proposals before typed writes. Read back the value accepted by the owner after validation.
+
+One gesture uses one edit session. Cancel explicitly on abandonment, including binding destruction. Finish once on release and skip history for a return to the original typed value. An idle binding does not pin the object.
+
+Register each binding under its owner in `FNumericPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. To catch silent writes, sample only the live owner's remaining rows. Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
 
 ## History Submission
 
