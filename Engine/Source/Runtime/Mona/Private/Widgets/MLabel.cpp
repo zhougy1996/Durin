@@ -19,8 +19,7 @@ namespace Durin
 
 	auto MLabel::SetStyle(FMonaStyle Value) -> void
 	{
-		if (!CanChange() || Style == Value || !std::isfinite(Value.Text.FontSize) || Value.Text.FontSize <= 0
-			|| !std::isfinite(Value.Padding) || Value.Padding < 0) return;
+		if (!CanChange() || Style == Value || !Value.IsValid()) return;
 		const bool bFont = Style.Text.Family != Value.Text.Family || Style.Text.FontSize != Value.Text.FontSize
 			|| Style.Text.bUseGlyphAtlas != Value.Text.bUseGlyphAtlas;
 		const bool bLayout = bFont || Style.Padding != Value.Padding;
@@ -42,7 +41,7 @@ namespace Durin
 	{
 		if (!Layout || !Layout->Mask) return;
 		const FVector2f Start = Bounds.Min + FVector2f{Style.Padding, Style.Padding};
-		Out.push_back({.Bounds = {Start, Start + Layout->Size}, .Clip = Clip, .Color = Style.Text.Foreground,
+		Out.push_back({.Bounds = {Start, Start + Layout->Size}, .Clip = Clip, .Color = IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled,
 			.Text = Layout});
 	}
 }

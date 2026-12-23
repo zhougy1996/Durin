@@ -1006,6 +1006,155 @@ TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
 }
 
+TEST(FMonaControls, InteractionHoverReusesStablePaintAndTracksSiblings)
+{
+	using namespace Durin;
+	using Clock = std::chrono::steady_clock;
+	using Us = std::chrono::duration<double, std::micro>;
+	FMonaWidgetRoot Root;
+	auto Row = std::make_shared<MHorizontalBox>();
+	for (int I = 0; I < 2; ++I)
+	{
+		auto Button = std::make_shared<MButton>([] {});
+		Button->SetContent(std::make_shared<MBox>(FVector2f{12, 12}, 1));
+		Row->AddChild(Button, {.FillWeight = 1.f});
+	}
+	Root.SetSurface({200, 40}, 1);
+	Root.SetContent(Row);
+	auto Move = [&](float X) {
+		Root.Dispatch({EMonaInput::Move, {X, 10}});
+		return Root.Update();
+	};
+	const auto* Path = std::getenv("DURIN_MONA_CONTROLS");
+	std::ofstream Out;
+	if (Path)
+	{
+		Out.open(std::string(Path) + ".hover.csv", std::ios::out | std::ios::noreplace);
+		ASSERT_TRUE(Out);
+		Out << "same_us,cross_us\n";
+	}
+	auto Previous = Move(10);
+	for (int I = 0; I < (Path ? 780 : 4); ++I)
+	{
+		const auto Start = Clock::now();
+		auto Same = Move(I % 2 ? 120.f : 20.f);
+		const auto Middle = Clock::now();
+		auto Cross = Move(I % 2 ? 10.f : 110.f);
+		const auto End = Clock::now();
+		EXPECT_EQ(Same, Previous);
+		EXPECT_NE(Same, Cross);
+		EXPECT_TRUE(Row->IsHovered());
+		Previous = std::move(Cross);
+		if (I >= 180) Out << Us(Middle - Start).count() << ',' << Us(End - Middle).count() << '\n';
+	}
+}
+
+TEST(FMonaControls, InteractionSeparatesHoverPressFocusAndDisabledState)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Parent = std::make_shared<MPanel>();
+	int Clicks = 0;
+	FMonaStyle Style;
+	auto Button = MButton::Create("Apply", [&] { ++Clicks; }, Style);
+	Parent->AddChild(Button);
+	Root.SetSurface({160, 40}, 1);
+	Root.SetContent(Parent);
+	const auto Initial = Root.Update();
+	auto Move = [&](float X) { Root.Dispatch({EMonaInput::Move, {X, 15}}); };
+	Move(12);
+	const auto Hovered = Root.Update();
+	EXPECT_EQ(Hovered->front().Color, Style.Frame.Hovered);
+	EXPECT_EQ(Hovered->back().Text, Initial->back().Text);
+	Move(13);
+	EXPECT_EQ(Root.Update(), Hovered);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {13, 15}}));
+	EXPECT_EQ(Root.Update()->front().Color, Style.Frame.Pressed);
+	Move(170);
+	EXPECT_EQ(Root.Update()->front().Color, Style.Frame.Background);
+	EXPECT_TRUE(Button->HasFocus());
+	Move(15);
+	EXPECT_EQ(Root.Update()->front().Color, Style.Frame.Pressed);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {15, 15}}));
+	EXPECT_EQ(Clicks, 1);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {15, 15}}));
+	Parent->SetEnabled(false);
+	const auto Disabled = Root.Update();
+	EXPECT_EQ(Disabled->front().Color, Style.Frame.Disabled);
+	EXPECT_EQ(Disabled->back().Color, Style.Disabled);
+	EXPECT_EQ(Disabled->back().Text, Initial->back().Text);
+	Root.Dispatch({EMonaInput::Up, {15, 15}});
+	EXPECT_EQ(Clicks, 1);
+	EXPECT_FALSE(Root.GetFocus() || Root.GetCapture());
+	Parent->SetEnabled(true);
+	EXPECT_EQ(Root.Update()->front().Color, Style.Frame.Hovered);
+}
+
+TEST(FMonaControls, InteractionDisablesComposedControlsWithoutPublishing)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<MVerticalBox>();
+	int Requests = 0;
+	auto Content = std::make_shared<MLabel>("Display");
+	auto Check = MCheckBox::Create(Content, false, [&](bool) { ++Requests; });
+	auto Combo = MComboBox::Create("Mode", {"One", "Two"}, [&](size_t) { ++Requests; });
+	Combo->SetSelection({}, "Unknown");
+	Stack->AddChild(Check);
+	Stack->AddChild(Combo);
+	Root.SetSurface({240, 240}, 1);
+	Root.SetContent(Stack);
+	Root.Update();
+	auto Click = [&](FVector2f P) {
+		return Root.Dispatch({EMonaInput::Down, P}) && Root.Dispatch({EMonaInput::Up, P});
+	};
+	const float Top = Check->GetCachedDesiredSize().y;
+	ASSERT_TRUE(Click({12, Top / 2}) && Click({60, Top / 2}) && Click({1, 1}));
+	EXPECT_EQ(Requests, 3);
+	EXPECT_FALSE(Check->IsChecked());
+	const float H = Combo->GetCachedDesiredSize().y;
+	ASSERT_TRUE(Click({12, Top + H / 2}));
+	ASSERT_TRUE(Combo->IsOpen());
+	ASSERT_TRUE(Click({228, Top + H / 2}));
+	EXPECT_FALSE(Combo->IsOpen());
+	ASSERT_TRUE(Click({80, Top + H / 2}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {20, Top + H + 10}}));
+	std::weak_ptr<MWidget> Option = Root.GetCapture();
+	ASSERT_FALSE(Option.expired());
+	Stack->SetEnabled(false);
+	Root.Update();
+	EXPECT_TRUE(Option.expired());
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_FALSE(Combo->GetSelection());
+	EXPECT_EQ(Requests, 3);
+}
+
+TEST(FMonaControls, InteractionDisablingCancelsNumericDragAndDraft)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	std::vector<EMonaEdit> Events;
+	auto Number = MNumericDrag::Create(3, 0, 20, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	Root.SetSurface({180, 40}, 1);
+	Root.SetContent(Number);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {24, 8}}));
+	Number->SetEnabled(false);
+	EXPECT_EQ(Events, (std::vector{EMonaEdit::Begin, EMonaEdit::Preview, EMonaEdit::Cancel}));
+	Number->SetEnabled(true);
+	ASSERT_TRUE(Root.SetFocus(Number));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '-'}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_TRUE(Number->HasValidationError());
+	EXPECT_TRUE(Number->HasFocusWithin());
+	Number->SetEnabled(false);
+	EXPECT_FALSE(Number->IsEditingText());
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(Number->GetValue(), 3);
+	EXPECT_EQ(Events.size(), 3u);
+}
+
 TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
 {
 	using namespace Durin;
@@ -1013,12 +1162,12 @@ TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
 	ASSERT_TRUE(Root.SetSurface({360, 500}, 1));
 	auto Stack = std::make_shared<MVerticalBox>();
 	int Changes = 0;
-	auto Check = std::make_shared<MCheckBox>("Enabled", false, [&](bool Next) {
+	auto Check = MCheckBox::Create("Enabled", false, [&](bool Next) {
 		EXPECT_TRUE(Next);
 		++Changes;
 	});
 	std::vector<size_t> Picks;
-	auto Combo = std::make_shared<MComboBox>("State", std::vector<std::string>{"Same", "Same", "Third"},
+	auto Combo = MComboBox::Create("State", std::vector<std::string>{"Same", "Same", "Third"},
 		[&](size_t Index) { Picks.push_back(Index); });
 	Combo->SetSelection(0);
 	Stack->AddChild(Check);
@@ -1078,7 +1227,7 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 	Stack->AddChild(First);
 	for (int I = 0; I < 3; ++I) Stack->AddChild(std::make_shared<MLabel>("Row"));
 	std::vector<size_t> Picks;
-	auto Combo = std::make_shared<MComboBox>("State", std::vector<std::string>(20, "Same"),
+	auto Combo = MComboBox::Create("State", std::vector<std::string>(20, "Same"),
 		[&](size_t Index) {
 			Picks.push_back(Index);
 			Root.SetContent(std::make_shared<MLabel>("Replacement"));
@@ -1153,7 +1302,7 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 	}
 	for (int I = 0; I < (Path ? 120 : 1); ++I)
 	{
-		auto Combo = std::make_shared<MComboBox>("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
+		auto Combo = MComboBox::Create("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
 		ASSERT_TRUE(Stack->AddChild(Combo));
 		ASSERT_TRUE(Root.SetFocus(Field));
 		Root.Update();
@@ -2130,6 +2279,11 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	Handler->OnMouseCaptureLost(Native);
 	EXPECT_EQ(Probe->Begins, 1);
 	EXPECT_EQ(Probe->Ends, 1);
+	Handler->OnMouseMove(Native, {10, 10});
+	EXPECT_TRUE(Probe->IsHovered());
+	Handler->OnMouseLeave(Native);
+	EXPECT_FALSE(Probe->IsHovered());
+	EXPECT_TRUE(Probe->HasFocus());
 	EXPECT_EQ(Probe->Losses, 0);
 	EXPECT_EQ(Gameplay->Down, 0);
 	EXPECT_EQ(Gameplay->Up, 1);

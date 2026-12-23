@@ -100,7 +100,64 @@ namespace Durin
 		});
 	}
 
+	auto FMonaWidgetRoot::EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>
+	{
+		auto Target = Hit(Position);
+		// Trim the disabled branch of the top hit. Never look through it to a sibling.
+		for (auto Node = Target; Node; Node = Node->GetParent())
+			if (!Node->IsEnabled()) Target = Node->GetParent();
+		return Target;
+	}
+
+	auto FMonaWidgetRoot::ChangeHover(std::shared_ptr<MWidget> Next) -> void
+	{
+		auto Previous = Hover.lock();
+		if (Previous == Next) return;
+		auto Common = Next;
+		while (Common && !Common->IsHovered()) Common = Common->GetParent();
+		Hover = Next;
+		bPaint = true;
+		for (auto Node = Previous; Node && Node != Common; Node = Node->GetParent())
+		{
+			Node->bHovered = false;
+			Node->OnHoverChanged(false);
+		}
+		for (auto Node = Next; Node && Node != Common; Node = Node->GetParent())
+		{
+			Node->bHovered = true;
+			Node->OnHoverChanged(true);
+		}
+	}
+
+	static auto CommonAncestor(std::shared_ptr<MWidget> Hit, std::shared_ptr<MWidget> Captor) -> std::shared_ptr<MWidget>
+	{
+		// Traverse both parent chains in opposite order to offset their depth difference.
+		auto A = Hit;
+		auto B = Captor;
+		while (A != B)
+		{
+			A = A ? A->GetParent() : Captor;
+			B = B ? B->GetParent() : Hit;
+		}
+		return A;
+	}
+
 	auto FMonaWidgetRoot::RefreshLayout() -> void
+	{
+		do
+		{
+			ArrangeTree();
+			if (!std::exchange(bRefreshHover, false) || !PointerPixels) return;
+			auto Target = EligibleHit(*PointerPixels / Scale);
+			if (auto Captor = GetCapture(); Captor && Target) Target = CommonAncestor(Target, Captor);
+			bDispatch = true;
+			ChangeHover(Target);
+			bDispatch = false;
+			FlushEdits();
+		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover);
+	}
+
+	auto FMonaWidgetRoot::ArrangeTree() -> void
 	{
 		while (bLayout || !DirtyLeaves.empty())
 		{
@@ -125,6 +182,7 @@ namespace Durin
 			if (Popup) Popup->ArrangedClip = {};
 			if (Popup && Visible)
 				Arrange(*Popup, PlacePopup(Owner->ArrangedClip, Popup->Desired, Extent), Bounds);
+			bRefreshHover = true;
 			bLayout = false;
 			bTraversing = false;
 			if (Popup && Popup->ArrangedClip.Min.y >= Popup->ArrangedClip.Max.y) ClosePopup();
@@ -206,25 +264,60 @@ namespace Durin
 	{
 		auto Take = [Subtree](std::weak_ptr<MWidget>& Owner) -> std::shared_ptr<MWidget> {
 			auto Target = Owner.lock();
-			for (auto Node = Target; Node; Node = Node->GetParent())
-			{
-				if (!Subtree || Node.get() == Subtree)
-				{
-					Owner.reset();
-					return Target;
-				}
-			}
-			return {};
+			if (Subtree && !Subtree->ContainsWidget(Target)) return {};
+			Owner.reset();
+			return Target;
 		};
 		Take(Requester);
 		auto Captor = Take(Capture);
 		auto Focused = Take(Focus);
 		if (Popup && (!Subtree || (Focused && Focused == Anchor.lock()))) ClosePopup();
-		if (Focused) bPaint = true;
+		if (Focused)
+		{
+			++FocusVersion;
+			FocusCause = EMonaFocusCause::Cancel;
+			bPaint = true;
+		}
 		bDispatch = true;
+		if (!Subtree || Subtree->ContainsWidget(Hover.lock()))
+			ChangeHover(Subtree ? Subtree->GetParent() : nullptr);
+		if (Captor) bRefreshHover = bPaint = true;
 		if (Captor) Captor->OnInput({EMonaInput::CaptureLost});
 		if (Focused) Focused->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = EMonaFocusCause::Cancel});
 		bDispatch = false;
+	}
+
+	auto FMonaWidgetRoot::PointerLeave() -> void
+	{
+		if (bTraversing) return;
+		if (bDispatch)
+		{
+			Pending.emplace_back([this] { PointerLeave(); });
+			return;
+		}
+		PointerPixels.reset();
+		bDispatch = true;
+		ChangeHover({});
+		bDispatch = false;
+		FlushEdits();
+	}
+
+	auto FMonaWidgetRoot::LoseCapture() -> void
+	{
+		if (bTraversing) return;
+		if (bDispatch)
+		{
+			Pending.emplace_back([this] { LoseCapture(); });
+			return;
+		}
+		auto Captor = GetCapture();
+		if (!Captor) return;
+		Capture.reset();
+		bRefreshHover = bPaint = true;
+		bDispatch = true;
+		Captor->OnInput({EMonaInput::CaptureLost});
+		bDispatch = false;
+		FlushEdits();
 	}
 
 	auto FMonaWidgetRoot::CancelInteraction() -> void
@@ -235,6 +328,7 @@ namespace Durin
 			Pending.emplace_back([this] { CancelInteraction(); });
 			return;
 		}
+		PointerPixels.reset();
 		LoseOwnership(nullptr);
 		FlushEdits();
 	}
@@ -258,7 +352,7 @@ namespace Durin
 		{
 			if (Target->Root != this || !Target->SupportsKeyboardFocus()) return false;
 			for (auto Node = Target; Node; Node = Node->GetParent())
-				if (Node->IsCollapsed()) return false;
+				if (Node->IsCollapsed() || !Node->IsEnabled()) return false;
 		}
 		bDispatch = true;
 		ChangeFocus(Target, EMonaFocusCause::Direct);
@@ -271,14 +365,16 @@ namespace Durin
 	{
 		auto Previous = GetFocus();
 		if (Previous == Next) return;
+		const auto Version = ++FocusVersion;
+		FocusCause = Cause;
 		Focus = Next;
 		bPaint = true;
 		if (Previous && Previous == Anchor.lock()) Previous->DismissPopup();
 		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause});
 		if (!Next) return;
 		// Loss handlers may remove the new target before it receives focus.
-		Pending.emplace_back([this, Next, Cause] {
-			if (GetFocus() != Next) return;
+		Pending.emplace_back([this, Next, Cause, Version] {
+			if (FocusVersion != Version || GetFocus() != Next) return;
 			bDispatch = true;
 			if (Cause != EMonaFocusCause::Pointer)
 				for (auto Child = Next; auto Parent = Child->GetParent(); Child = Parent)
@@ -291,18 +387,23 @@ namespace Durin
 	auto FMonaWidgetRoot::Dispatch(FMonaInput Event) -> bool
 	{
 		if (bTraversing || bDispatch || Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
-			|| Event.Type == EMonaInput::FocusReceived)
+			|| Event.Type == EMonaInput::FocusReceived || Event.Type == EMonaInput::PointerLeave)
 			return false;
 		if (Event.Type == EMonaInput::Character && (Event.Codepoint > 0x10ffff
 			|| (Event.Codepoint >= 0xd800 && Event.Codepoint <= 0xdfff))) return false;
+		const bool bKey = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp || Event.Type == EMonaInput::Character;
+		if (!bKey && PointerPixels != Event.Position)
+		{
+			PointerPixels = Event.Position;
+			bRefreshHover = true;
+		}
 		RefreshLayout();
 		Event.Position /= Scale;
-		const bool bKey = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp || Event.Type == EMonaInput::Character;
 		if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Tab && Content && !GetCapture())
 		{
 			std::vector<MWidget*> Order;
 			auto Collect = [&](auto& Self, MWidget& Widget) -> void {
-				if (Widget.IsCollapsed()) return;
+				if (Widget.IsCollapsed() || !Widget.IsEnabled()) return;
 				if (Widget.SupportsKeyboardFocus()) Order.push_back(&Widget);
 				for (const auto& Child : Widget.Children) Self(Self, *Child);
 			};
@@ -319,9 +420,11 @@ namespace Durin
 			FlushEdits();
 			return true;
 		}
-		auto Target = bKey ? GetFocus() : GetCapture();
-		if (!Target && !bKey) Target = Hit(Event.Position);
-		if (Popup && Event.Type == EMonaInput::Down && Target != Anchor.lock()
+		const auto OldCapture = GetCapture();
+		auto Target = bKey ? GetFocus() : OldCapture;
+		// Without capture the reconciled hover leaf is the eligible hit.
+		if (!Target && !bKey) Target = Hover.lock();
+		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !Owner->ContainsWidget(Target)
 			&& !Popup->ArrangedClip.Contains(Event.Position))
 		{
 			ClosePopup();
@@ -364,6 +467,7 @@ namespace Durin
 		}
 		bDispatch = false;
 		FlushEdits();
+		if (OldCapture != GetCapture()) bRefreshHover = bPaint = true;
 		return Reply.bHandled;
 	}
 }

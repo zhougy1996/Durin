@@ -83,7 +83,7 @@ namespace Durin
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, CaptureLost, FocusLost, FocusReceived };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	struct FMonaInput
 	{
@@ -124,11 +124,20 @@ namespace Durin
 		auto SetName(FName InName) -> MWidget* { Name = InName; return this; }
 		auto GetName() const -> FName { return Name; }
 		auto GetCachedDesiredSize() const -> FVector2f { return Desired; }
+		MONACORE_API auto SetEnabled(bool Value) -> bool;
+		auto IsEnabled() const -> bool { return bEnabled; }
+		MONACORE_API auto IsEffectivelyEnabled() const -> bool;
+		auto IsHovered() const -> bool { return bHovered; }
+		MONACORE_API auto HasFocus() const -> bool;
+		MONACORE_API auto HasFocusWithin() const -> bool;
+		MONACORE_API auto HasCapture() const -> bool;
+		MONACORE_API auto ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool;
 		auto IsCollapsed() const -> bool { return bCollapsed; }
 		MONACORE_API auto SetCollapsed(bool Value) -> bool;
 
 	protected:
 		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
+		virtual auto OnHoverChanged(bool Hovered) -> void {}
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
 		virtual auto RevealChild(const MWidget&) -> void {}
 		// A popup is attached to the surface, outside the anchor's measured subtree.
@@ -137,7 +146,6 @@ namespace Durin
 		MONACORE_API auto DismissPopup() -> void;
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
-		MONACORE_API auto HasFocus() const -> bool;
 		MONACORE_API auto RequestFocus() -> void;
 		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }
 		auto GetArrangedBounds() const -> FMonaRect { return ArrangedBounds; }
@@ -177,6 +185,8 @@ namespace Durin
 		FMonaRect ArrangedBounds{};
 		FVector2f Desired{};
 		bool bCollapsed = false;
+		bool bEnabled = true;
+		bool bHovered = false;
 	};
 
 	class MCompoundWidget : public MWidget

@@ -20,6 +20,16 @@ namespace Durin
 		uint32 Background = 0xff392d24;
 		uint32 Focus = 0xffedc36a;
 		uint32 Pressed = 0xff786138;
+		uint32 Hovered = 0xff544330;
+		uint32 Disabled = 0xff302b29;
+		uint32 Highlight = 0xff624834;
+		uint32 Selected = 0xffdcb88a;
+		auto Resolve(const MWidget& Widget, bool PressedInside = false) const -> uint32
+		{
+			if (!Widget.IsEffectivelyEnabled()) return Disabled;
+			if (PressedInside) return Pressed;
+			return Widget.IsHovered() ? Hovered : Background;
+		}
 		auto operator==(const FMonaFrameStyle&) const -> bool = default;
 	};
 
@@ -31,6 +41,10 @@ namespace Durin
 		uint32 Selection = 0xff744930;
 		uint32 Error = 0xff7777ff;
 		uint32 Disabled = 0xff999999;
+		auto IsValid() const -> bool
+		{
+			return std::isfinite(Text.FontSize) && Text.FontSize > 0 && std::isfinite(Padding) && Padding >= 0;
+		}
 		auto operator==(const FMonaStyle&) const -> bool = default;
 	};
 
@@ -71,77 +85,88 @@ namespace Durin
 		FMonaFrameStyle Frame;
 	};
 
-	class MButton final : public MBorder
+	class MPressable : public MBorder
+	{
+	protected:
+		using MBorder::MBorder;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto IsPressed() const -> bool override { return bPressed; }
+		virtual auto Activate(bool Keyboard) -> void = 0;
+		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+
+	private:
+		bool bPressed = false;
+	};
+
+	class MButton final : public MPressable
 	{
 	public:
 		explicit MButton(std::function<void()> OnClick, FMonaFrameStyle Style = {})
-			: MBorder(Style), Click(std::move(OnClick)) {}
+			: MPressable(Style), Click(std::move(OnClick)) {}
 		MONA_API static auto Create(std::string Caption, std::function<void()> OnClick, FMonaStyle Style = {})
 			-> std::shared_ptr<MButton>;
 		MONA_API auto SetText(std::string Caption) -> void;
 
-	protected:
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto IsPressed() const -> bool override { return bPressed; }
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-
 	private:
+		auto Activate(bool) -> void override { if (Click) Click(); }
 		std::function<void()> Click;
-		bool bPressed = false;
 	};
 
 	// Setters synchronize the display silently. User input requests a change from the owner.
-	class MCheckBox final : public MLabel
+	class MCheckBox final : public MPressable
 	{
 	public:
-		MCheckBox(std::string Caption, bool Initial, std::function<void(bool)> OnChange, FMonaStyle Style = {})
-			: MLabel(std::move(Caption), std::move(Style)), Change(std::move(OnChange)), bChecked(Initial) {}
+		using FChange = std::function<void(bool)>;
+		MONA_API static auto Create(std::string Caption, bool Initial, FChange Change, FMonaStyle Style = {})
+			-> std::shared_ptr<MCheckBox>;
+		MONA_API static auto Create(std::shared_ptr<MWidget> Content, bool Initial, FChange Change, FMonaStyle Style = {})
+			-> std::shared_ptr<MCheckBox>;
 		MONA_API auto SetChecked(bool Value) -> void;
 		auto IsChecked() const -> bool { return bChecked; }
 
-	protected:
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-
 	private:
-		std::function<void(bool)> Change;
+		using MBorder::SetContent;
+		MCheckBox(bool Initial, FChange Handler, FMonaFrameStyle Frame)
+			: MPressable(Frame), Change(std::move(Handler)), bChecked(Initial) {}
+		auto Activate(bool) -> void override { if (Change) Change(!bChecked); }
+		FChange Change;
 		bool bChecked;
-		bool bPressed = false;
 	};
 
-	class MScrollBox;
 	// The root hosts the options separately. Keyboard focus stays with the anchor.
-	class MComboBox final : public MLabel
+	class MComboBox final : public MPressable
 	{
 	public:
-		MONA_API MComboBox(std::string Caption, std::vector<std::string> Options,
-			std::function<void(size_t)> OnSelect, FMonaStyle Style = {});
-		MONA_API auto SetStyle(FMonaStyle Value) -> void override;
+		using FSelect = std::function<void(size_t)>;
+		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
+			FSelect Select, FMonaStyle Style = {}) -> std::shared_ptr<MComboBox>;
+		MONA_API auto SetStyle(FMonaStyle Value) -> void;
 		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected; }
 		auto IsOpen() const -> bool { return !Menu.expired(); }
 
-	protected:
-		auto SupportsKeyboardFocus() const -> bool override { return !Options.empty(); }
-		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-
 	private:
+		using MBorder::SetContent;
+		using MWidget::DismissPopup;
+		MComboBox() = default;
+		auto SupportsKeyboardFocus() const -> bool override { return !Options.empty(); }
+		MONA_API auto Activate(bool Keyboard) -> void override;
+		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		class MOption;
 		class MMenu;
+		class MArrow;
 		auto OpenMenu() -> void;
 		auto Choose(size_t Index) -> void;
 		MONA_API auto OnPopupDismissed() -> void override;
-		auto UpdateCaption() -> void;
-		std::string Caption, Unknown;
+		FMonaStyle Style;
+		std::shared_ptr<MHorizontalBox> Row;
+		std::shared_ptr<MLabel> Caption, ValueLabel;
+		std::shared_ptr<MArrow> Arrow;
+		std::string Unknown;
 		std::vector<std::string> Options;
-		std::function<void(size_t)> Select;
+		FSelect Select;
 		std::optional<size_t> Selected;
 		size_t Highlight = 0;
-		bool bPressed = false;
 		std::weak_ptr<MMenu> Menu;
 	};
 

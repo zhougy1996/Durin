@@ -194,7 +194,7 @@ namespace Durin
 	auto MTextEntry::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
-		Out.push_back({Bounds, Clip, Style.Frame.Background});
+		Out.push_back({Bounds, Clip, Style.Frame.Resolve(*this)});
 		if (!Draft)
 		{
 			MLabel::OnPaint(Out, Bounds, Clip);

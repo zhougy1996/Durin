@@ -74,6 +74,11 @@ namespace Durin
 			GEngine->GameInputState.SetKey(Key, false);
 			return GEngine->GameInputState.IsEnabled();
 		}
+		auto OnMouseLeave(const std::shared_ptr<FGenericWindow>& Window) -> void override
+		{
+			if (IsTarget(Window) && GEngine->GameSurface)
+				GEngine->GameSurface->Pointer(EMonaInput::PointerLeave, {});
+		}
 		auto OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void override
 		{
 			if (IsTarget(Window) && GEngine->GameSurface)
@@ -82,6 +87,8 @@ namespace Durin
 		auto OnMouseMove(const std::shared_ptr<FGenericWindow>& Window, FVector2d Position) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
+			if (auto& Surface = GEngine->GameSurface; Surface && Surface->IsModal())
+				Surface->Pointer(EMonaInput::Move, Position);
 			GEngine->GameInputState.SetMousePosition(Position);
 			return GEngine->GameInputState.IsEnabled();
 		}

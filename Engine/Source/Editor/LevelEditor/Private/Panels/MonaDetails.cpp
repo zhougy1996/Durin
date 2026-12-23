@@ -228,7 +228,7 @@ namespace Durin::LevelEditor
 			}
 			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>)
 			{
-				auto Control = std::make_shared<MCheckBox>(Row.Label, *Value,
+				auto Control = MCheckBox::Create(Row.Label, *Value,
 					[Submit, Binding](bool Next) { Submit(Binding, Next); });
 				Rows.Add(Owner, Binding, Value, [Control](bool Current) { Control->SetChecked(Current); });
 				return Control;
@@ -237,7 +237,7 @@ namespace Durin::LevelEditor
 			{
 				std::vector<std::string> Labels;
 				for (const auto& Option : Binding->GetOptions()) Labels.push_back(Option.Label);
-				auto Control = std::make_shared<MComboBox>(Row.Label, std::move(Labels),
+				auto Control = MComboBox::Create(Row.Label, std::move(Labels),
 					[Submit, Binding](size_t Index) { Submit(Binding, Binding->GetOptions()[Index].Value); });
 				auto Display = [Control, Binding](FPropertyEnumValue Current) {
 					const auto Index = Binding->IndexOf(Current);

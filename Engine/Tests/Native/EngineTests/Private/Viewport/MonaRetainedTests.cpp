@@ -327,6 +327,115 @@ namespace
 	};
 }
 
+TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasure)
+{
+	struct FTarget : MBox
+	{
+		FTarget() : MBox({40, 40}, 1) {}
+		int Presses = 0, Losses = 0;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::CaptureLost) ++Losses;
+			if (Event.Type != EMonaInput::Down) return {};
+			++Presses;
+			return {.bHandled = true, .bFocus = true, .bCapture = true};
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Layers = std::make_shared<MPanel>();
+	auto Back = std::make_shared<FTarget>();
+	auto Front = std::make_shared<MPanel>();
+	auto Child = std::make_shared<FTarget>();
+	auto Counter = std::make_shared<FCountingBox>(FVector2f{10, 10}, 1);
+	Layers->AddChild(Counter);
+	Layers->AddChild(Back);
+	Layers->AddChild(Front);
+	Front->AddChild(Child);
+	Root.SetSurface({40, 40}, 1);
+	Root.SetContent(Layers);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
+	EXPECT_TRUE(Child->HasCapture() && Child->HasFocus());
+	EXPECT_TRUE(Front->HasFocusWithin());
+	EXPECT_FALSE(Front->HasFocus());
+	EXPECT_EQ(Root.GetFocusCause(), EMonaFocusCause::Pointer);
+	Front->SetEnabled(false);
+	EXPECT_FALSE(Child->IsEffectivelyEnabled());
+	EXPECT_TRUE(Child->IsEnabled());
+	EXPECT_FALSE(Child->IsHovered());
+	EXPECT_FALSE(Front->HasFocusWithin());
+	EXPECT_FALSE(Root.SetFocus(Child));
+	EXPECT_EQ(Child->Losses, 1);
+	EXPECT_EQ(Root.Pick({4, 4}), Child);
+	Root.Dispatch({EMonaInput::Down, {4, 4}});
+	EXPECT_EQ(Back->Presses, 0);
+	EXPECT_EQ(Child->Presses, 1);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(Root.GetFocus(), Back);
+	Child->SetEnabled(false);
+	Front->SetEnabled(true);
+	EXPECT_FALSE(Child->IsEffectivelyEnabled());
+	Child->SetEnabled(true);
+	const auto Snapshot = Root.Update();
+	EXPECT_TRUE(Child->IsHovered());
+	EXPECT_FALSE(Child->HasCapture());
+	EXPECT_EQ(Root.GetFocus(), Back);
+	Child->SetEnabled(true);
+	EXPECT_EQ(Root.Update(), Snapshot);
+	EXPECT_EQ(Counter->Measures, 1);
+	EXPECT_EQ(Counter->Arrangements, 1);
+}
+
+TEST_F(FMonaRetainedTests, HoverTracksClippedPathsAndCaptureIndependently)
+{
+	struct FStack : MVerticalBox
+	{
+		int Changes = 0;
+		auto OnHoverChanged(bool) -> void override { ++Changes; }
+	};
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<FStack>();
+	auto First = std::make_shared<FDragBox>();
+	auto Second = std::make_shared<FDragBox>();
+	Stack->AddChild(First);
+	Stack->AddChild(Second);
+	Root.SetSurface({40, 80}, 1);
+	Root.SetContent(Stack);
+	Root.Update();
+	EXPECT_FALSE(Stack->IsHovered());
+	Root.Dispatch({EMonaInput::Move, {10, 60}});
+	EXPECT_TRUE(Second->IsHovered());
+	Root.SetSurface({40, 80}, 2);
+	const auto Snapshot = Root.Update();
+	EXPECT_TRUE(First->IsHovered());
+	EXPECT_FALSE(Second->IsHovered());
+	Root.Dispatch({EMonaInput::Move, {11, 60}});
+	EXPECT_EQ(Root.Update(), Snapshot);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {11, 60}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {12, 100}}));
+	EXPECT_FALSE(First->IsHovered() || Second->IsHovered());
+	EXPECT_TRUE(Stack->IsHovered());
+	EXPECT_EQ(Stack->Changes, 1);
+	Root.PointerLeave();
+	EXPECT_FALSE(Stack->IsHovered());
+	EXPECT_TRUE(First->HasCapture());
+	Root.Dispatch({EMonaInput::Move, {12, 60}});
+	EXPECT_TRUE(First->IsHovered());
+	Root.LoseCapture();
+	Root.LoseCapture();
+	EXPECT_TRUE(First->HasFocus());
+	EXPECT_FALSE(First->HasCapture());
+	EXPECT_EQ(std::ranges::count(First->Trace, EEditEvent::Cancel), 1);
+	First->SetCollapsed(true);
+	Root.Update();
+	EXPECT_FALSE(First->IsHovered());
+	EXPECT_TRUE(Second->IsHovered());
+	Root.CancelInteraction();
+	Root.Update();
+	EXPECT_FALSE(Second->IsHovered());
+	EXPECT_EQ(Stack->Changes, 4);
+}
+
 TEST_F(FMonaRetainedTests, TopmostCapturesOutsideBoundsAndCommitsOnce)
 {
 	using enum EEditEvent;
@@ -460,11 +569,66 @@ TEST_F(FMonaRetainedTests, RemovedRequesterDoesNotTakeFocus)
 	EXPECT_EQ(Root.Pick({0, 0}), First);
 }
 
+TEST_F(FMonaRetainedTests, HoverRemovalReconcilesBeforeDeliveryAndCaptureCanTransfer)
+{
+	struct FProbe final : MBox
+	{
+		FProbe() : MBox({40, 40}, 1) {}
+		std::function<void()> Enter;
+		int Changes = 0, Losses = 0;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnHoverChanged(bool Inside) -> void override
+		{
+			++Changes;
+			if (Inside && Enter) Enter();
+		}
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::CaptureLost)
+			{
+				EXPECT_FALSE(HasCapture());
+				++Losses;
+			}
+			const bool Capture = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::KeyDown;
+			return {.bHandled = Capture, .bCapture = Capture};
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Layers = std::make_shared<MPanel>();
+	auto A = std::make_shared<FProbe>();
+	auto B = std::make_shared<FProbe>();
+	auto Overlay = std::make_shared<FProbe>();
+	Layers->AddChild(A);
+	Layers->AddChild(B);
+	Layers->AddChild(Overlay);
+	Root.SetSurface({40, 40}, 1);
+	Root.SetContent(Layers);
+	Overlay->Enter = [&] { Layers->RemoveChild(Overlay); };
+	Root.Dispatch({EMonaInput::Move, {4, 4}});
+	EXPECT_EQ(Overlay->Changes, 2);
+	EXPECT_FALSE(Overlay->IsHovered());
+	EXPECT_TRUE(B->IsHovered());
+	ASSERT_TRUE(Root.SetFocus(A));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
+	ASSERT_TRUE(B->HasCapture());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Root.Update();
+	EXPECT_EQ(B->Losses, 1);
+	EXPECT_TRUE(A->HasCapture());
+	EXPECT_FALSE(B->IsHovered());
+	EXPECT_TRUE(Layers->IsHovered());
+	Root.LoseCapture();
+	Root.Update();
+	EXPECT_TRUE(B->IsHovered());
+	EXPECT_EQ(A->Losses, 1);
+}
+
 TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTransfers)
 {
 	struct FField final : MBox
 	{
 		FField() : MBox({60, 24}, 1) {}
+		using MWidget::RequestFocus;
 		std::vector<FMonaInput> Events;
 		std::function<void()> Lost;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
@@ -505,6 +669,15 @@ TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTrans
 	EXPECT_EQ(Root.GetFocus(), B);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
 	EXPECT_EQ(A->Events.back().FocusCause, EMonaFocusCause::Navigation);
+	// B -> C -> B supersedes the first pending receipt for B.
+	auto C = std::make_shared<FField>();
+	Stack->AddChild(C);
+	B->Events.clear();
+	A->Lost = [&] { C->RequestFocus(); B->RequestFocus(); };
+	ASSERT_TRUE(Root.SetFocus(B));
+	EXPECT_EQ(std::ranges::count(B->Events, EMonaInput::FocusReceived, &FMonaInput::Type), 1);
+	EXPECT_EQ(std::ranges::count(C->Events, EMonaInput::FocusReceived, &FMonaInput::Type), 0);
+	ASSERT_TRUE(Root.SetFocus(A));
 	A->Lost = [&] { Stack->RemoveChild(B); };
 	EXPECT_FALSE(Root.SetFocus(B));
 	EXPECT_FALSE(Root.GetFocus());

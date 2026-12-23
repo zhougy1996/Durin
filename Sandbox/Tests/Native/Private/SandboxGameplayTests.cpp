@@ -255,6 +255,12 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	const auto Resume = std::ranges::find(*Menu, 0xff605320u, &FMonaBox::Color);
 	ASSERT_NE(Resume, Menu->end());
 	const FVector2d Center((Resume->Bounds.Min + Resume->Bounds.Max) * 0.5f);
+	Host.Pointer(EMonaInput::Move, Center);
+	const auto Hovered = Host.Paint(Size);
+	EXPECT_NE(Hovered, Menu);
+	EXPECT_EQ(Host.Paint(Size), Hovered);
+	Host.Pointer(EMonaInput::PointerLeave, {});
+	EXPECT_NE(Host.Paint(Size), Hovered);
 	Host.Pointer(EMonaInput::Down, Center);
 	Host.Pointer(EMonaInput::CaptureLost, {});
 	Host.Pointer(EMonaInput::Up, Center);

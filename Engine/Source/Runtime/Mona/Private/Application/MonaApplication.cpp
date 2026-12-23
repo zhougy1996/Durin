@@ -679,7 +679,7 @@ namespace Durin::Mona
 		// GLFW releases Win32 capture after normal button up as well.
 		if (auto Surface = FindSurface(Window))
 		{
-			if (Surface->Root.GetCapture()) Surface->Root.CancelInteraction();
+			Surface->Root.LoseCapture();
 		}
 		else if (GameEventHandler) GameEventHandler->OnMouseCaptureLost(Window);
 	}
@@ -695,7 +695,8 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
-		if (MonaEventHandler && !FindSurface(InPlatformWindow))
+		if (auto Surface = FindSurface(InPlatformWindow)) Surface->Root.PointerLeave();
+		else if (MonaEventHandler)
 		{
 			MonaEventHandler->OnMouseLeave(InPlatformWindow);
 		}

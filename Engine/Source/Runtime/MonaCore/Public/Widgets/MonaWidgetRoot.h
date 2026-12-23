@@ -20,8 +20,11 @@ namespace Durin
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
 		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
+		MONACORE_API auto PointerLeave() -> void;
+		MONACORE_API auto LoseCapture() -> void;
 		MONACORE_API auto CancelInteraction() -> void;
 		MONACORE_API auto SetFocus(const std::shared_ptr<MWidget>& Target) -> bool;
+		auto GetFocusCause() const -> EMonaFocusCause { return FocusCause; }
 		auto GetFocus() const -> std::shared_ptr<MWidget> { return Focus.lock(); }
 		auto GetCapture() const -> std::shared_ptr<MWidget> { return Capture.lock(); }
 
@@ -39,6 +42,9 @@ namespace Durin
 		auto ClosePopup() -> void;
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
+		auto ArrangeTree() -> void;
+		auto ChangeHover(std::shared_ptr<MWidget> Next) -> void;
+		auto EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 		auto Measure() -> void;
 		auto Arrange(MWidget& Widget, FMonaRect Bounds, FMonaRect ParentClip) -> void;
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
@@ -47,6 +53,11 @@ namespace Durin
 		std::shared_ptr<MWidget> Popup;
 		std::weak_ptr<MWidget> Anchor;
 		MWidget::FPlacement PlacePopup = nullptr;
+		std::weak_ptr<MWidget> Hover;
+		std::optional<FVector2f> PointerPixels;
+		bool bRefreshHover = false;
+		uint64 FocusVersion = 0;
+		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
 		std::weak_ptr<MWidget> Focus;
 		std::weak_ptr<MWidget> Capture;
 		// Track invalidation across deferred detach, reattach and host cancellation.

@@ -278,7 +278,8 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	auto& Selection = Context.GetMutableSelectionSet();
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Sky);
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [] { return true; }, [](bool) {});
+	bool AllowEdit = true;
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [&] { return AllowEdit; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
@@ -326,6 +327,14 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::SpecifiedCube);
 	ASSERT_TRUE(Key(EKey::Escape));
 	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down));
+	AllowEdit = false;
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::SpecifiedCube);
+	EXPECT_EQ(Combo->GetSelection(), 0u);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	AllowEdit = true;
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
 	Details->Refresh();
 	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::CapturedSky);

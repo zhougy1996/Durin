@@ -173,6 +173,44 @@ namespace Durin
 		return true;
 	}
 
+	auto MWidget::SetEnabled(bool Value) -> bool
+	{
+		if (!CanChange()) return false;
+		if (Root && Root->bDispatch)
+		{
+			Root->Pending.emplace_back([Self = shared_from_this(), Value] { Self->SetEnabled(Value); });
+			return true;
+		}
+		if (bEnabled == Value) return true;
+		bEnabled = Value;
+		if (Root)
+		{
+			Root->bRefreshHover = true;
+			Invalidate(EMonaDirty::Paint);
+			if (!Value) Root->LoseOwnership(this);
+			Root->FlushEdits();
+		}
+		return true;
+	}
+
+	auto MWidget::IsEffectivelyEnabled() const -> bool
+	{
+		if (!bEnabled) return false;
+		for (auto Node = GetParent(); Node; Node = Node->GetParent())
+			if (!Node->IsEnabled()) return false;
+		return true;
+	}
+
+	auto MWidget::ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool
+	{
+		for (; Target; Target = Target->GetParent())
+			if (Target.get() == this) return true;
+		return false;
+	}
+
+	auto MWidget::HasFocusWithin() const -> bool { return Root && ContainsWidget(Root->GetFocus()); }
+	auto MWidget::HasCapture() const -> bool { return Root && Root->GetCapture().get() == this; }
+
 	auto MWidget::SetCollapsed(bool Value) -> bool
 	{
 		if (!CanChange()) return false;

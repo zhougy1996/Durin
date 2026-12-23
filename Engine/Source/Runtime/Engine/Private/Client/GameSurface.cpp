@@ -165,9 +165,10 @@ namespace Durin
 
 	auto FGameLayerHost::Pointer(EMonaInput Type, FVector2d Position, float WheelDelta) -> void
 	{
+		if (Type == EMonaInput::PointerLeave) return Root.PointerLeave();
 		if (Type == EMonaInput::CaptureLost)
 		{
-			if (Root.GetCapture()) Root.CancelInteraction();
+			Root.LoseCapture();
 			return;
 		}
 		auto Native = Window.lock();
