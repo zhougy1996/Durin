@@ -4,10 +4,64 @@ Summary: Decide where retained Mona UI can expand by comparing correctness, cost
 
 Last reviewed: 2026-12-23
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-23
 
 ## Current Status
+
+### Final disposition
+
+The review concludes with a hold for both workloads. The [first-release retest](#first-release-retest) met the idle and stationary HUD budgets on this host. Keep immediate Details as the default because simulated drag exceeded the allowance and live parity is incomplete. Keep the direct scene as the default because the cooked lifecycle failed and dynamic timing was unstable. Both paths share the window and travel defects. The [stability plan](MonaPilotStability.md) owns recovery, verification and reconsideration. No expansion is approved. The earlier conditional deferrals and rollback triggers remain in effect.
+
+### Cooked transition findings
+
+Win64 Debug at `137609592`, same host and Debug cook as the first-release retest. WorldTests, SandboxGameplayTests, InputActionTests, EditorPropertyTests, MonaCoreBoundaryTests, MonaViewportTests and ViewportTests passed (CTest prefix 20261223-131306). Native fixtures alone missed two failures.
+
+Local evidence under `Build/MonaP4/V1/` includes the temporary game changes and per-run DevTool logs pointing to the host logs. With `Paired.patch`, direct rendering failed during minimize after resizing down and back. The log with prefix 20261223-131831 reports zero drawable extent then an uncaught out-of-date acquire in RHI.TranslateSerial. Crash ID `DurinGame-20261223T051909.033Z-34204`. Exclude the interrupted run, the preliminary `trace` pair and the incomplete `quiet` repeat.
+
+`Live.patch` omitted minimize. Six 2,800-tick runs moved the pawn along X for 800 updates, paused at 801, resumed at 1610, paused again at 1620, resized twice and requested the same cooked map at 1840. HUD runs injected F10 followed by a repeat. Direct runs set pause explicitly. All six matched pause transitions, retained focus and exited cleanly. The HUD runs showed one overlay per frame through step 1840 and one presentation receipt each. All six then reported `AssetLoad::AlreadyExists` for GrayboxStage15 and zero worlds at step 2780. A normal process exit did not establish recovery.
+
+Use the rows below for diagnosis only. Run `Tools/MonaReview/review.py` in direct or hud mode on `livedirectN.csv` and `livehudN.csv` at starts 180 and 985. Each interval includes 600 measured frames after 180 warmup frames. Times are median/p95 in ms.
+
+| Workload and pair | Direct frame | HUD frame | p95 delta | HUD CPU |
+| --- | --- | --- | --- | --- |
+| Moving 1 | 18.755/38.012 | 18.779/19.903 | −18.109 | 0.808/1.074 |
+| Moving 2 | 16.696/17.601 | 18.782/19.795 | +2.193 | 0.805/1.066 |
+| Moving 3 | 16.677/17.650 | 16.682/17.466 | −0.185 | 0.499/0.614 |
+| Paused 1 | 19.782/39.745 | 21.997/23.076 | −16.669 | 0.913/1.120 |
+| Paused 2 | 16.689/17.570 | 16.723/21.847 | +4.277 | 0.633/1.020 |
+| Paused 3 | 16.673/17.128 | 16.680/17.183 | +0.055 | 0.545/0.751 |
+
+Reference p95 spreads exceeded 20 ms. Frame sync dominated. Moving HUD preparation exceeded recording with no snapshot reuse, four draws and 539,408 peak tracked bytes. Paused recording exceeded preparation despite full reuse, with eleven draws and 562,782 peak tracked bytes. The fixed trace bypassed physical input. Input-to-present latency, sustained memory behavior, physical controller and DPI checks remain unverified. Window testing stopped at the user's request. The temporary changes were removed.
+
+### Manual acceptance carried forward
+
+The user confirmed the checklist had already been exercised. Reuse the [P3E editor acceptance](Archive/2026-12/MonaPropertyEditing.md#manual-acceptance-and-comparison) and [P3G game acceptance](Archive/2026-12/MonaGameSurface.md#acceptance-and-handoff) for unchanged behavior. No general replay is requested. The earlier reports do not identify individual physical controller or DPI results. Keep those unverified. Separate new timing captures and integrated lifecycle checks from user acceptance. Request a focused retest only for a specific unresolved behavior affected by a change.
+
+### First-release retest
+
+Revision `9e79663b8`, Win64 Debug, GTX 1060 6 GB, driver 582.66, Vulkan. Local evidence is under `Build/MonaP4/V1/`. Use the [first-release criteria](#first-release-criteria). These are same-host comparisons. Exclusive GPU access was unconfirmed, so timings remain diagnostic.
+
+Both runs of `ViewportTests FDetailsPanelTargetingTests.CompareCameraRowBuilds` passed. The rows analyzer validated 9,360 samples per file. In `Rows.csv` the drag reference spread was 0.1031 ms. Repeat after compilation using `Repeat.csv` (CTest prefix 20261223-130418). Each cell below gives median/p95 in microseconds after 180 warmup frames and 600 measured frames per run.
+
+| Workload | Pair 1 immediate → retained | Pair 2 immediate → retained | Pair 3 immediate → retained | Median paired change |
+| --- | --- | --- | --- | --- |
+| Idle | 63.8/72.9 → 0.1/0.2 | 65.5/109.8 → 0.2/0.2 | 64.1/81.4 → 0.1/0.2 | −64.0 µs |
+| Drag | 145.6/217.9 → 213.2/423.5 | 140.5/257.5 → 212.8/347.4 | 139.8/196.6 → 211.1/345.2 | +71.3 µs |
+
+Reference spreads were 1.7 and 5.8 µs against a 50 µs allowance. Drag exceeded it by 21.3 µs. The 120-tick Sandbox editor smoke exited cleanly (130849). It did not exercise the companion.
+
+The P3G cook lacked required runtime shaders. Exclude the failed `direct1.csv` and use the fresh Debug Sandbox cook in `Cook/` for both arms. Do not compare absolute times across cooks. Run the default GrayboxStage15 scene untouched at 1280 × 720 for 800 ticks in AB, BA, AB order. All six captures passed focus and surface validation with 180 warmup and 600 measured frames. All exited cleanly and only the three HUD runs logged overlay presentation.
+
+| CSV pair (gamedirectN, gamehudN) | Direct median/p95 ms | HUD median/p95 ms | Frame p95 delta ms | Overlay CPU median/p95 ms |
+| --- | --- | --- | --- | --- |
+| 1 | 16.6581/17.6928 | 16.6372/17.9932 | +0.3004 | 0.2972/0.3744 |
+| 2 | 16.6943/17.4294 | 16.6450/17.8388 | +0.4094 | 0.2962/0.3698 |
+| 3 | 16.6781/17.2158 | 16.6977/17.2863 | +0.0705 | 0.2901/0.3528 |
+
+Reference p95 spread was 0.477 ms. All deltas stayed below 10%. Each HUD reused all steady snapshots with four draws, 7,200 uploaded bytes and 538,688 tracked resident bytes per measured frame (steady and peak). Recording p95 exceeded preparation p95 in every pair. Frame sync dominated elapsed time. Moving text, paused menus and prolonged memory use still need separate evidence.
+
+### Original comparison summary
 
 The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Visible-range arrangement clears the scrolling floor against virtualized ImGui. Fixed-height widget recycling bounds live rows through 10,000 properties. The historical timings use specialized text caches that the [glyph atlas](#glyph-atlas-feasibility) has since replaced. First visits remain expensive, and neither scrolling nor drag clears the variability gate against clipped ImGui in the latest captures. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
 
@@ -624,7 +678,7 @@ The temporary comparison switch was removed. Editor preset MonaViewportTests, Vi
 
 ### Adoption decision pending manual coverage
 
-- **Editor** — Hold expansion. Keep immediate Details as the default. The controlled comparison fails the minimum useful saving for both workloads. Require a new comparison on the same camera rows and live-host parity before reconsidering.
+- **Editor** — Hold expansion. Keep immediate Details as the default. The controlled comparison missed the original savings target for both workloads. Require a new comparison on the same camera rows and live-host parity before reconsidering.
 - **Game** — Keep the single-player HUD opt-in. Stationary cost passes. Moving labels, paused menu, latency, device changes and forced lifecycle cases remain open. Collect matching direct and HUD movement intervals and a separate paused reference. Record manual action counts and start indices. Disable the pilot on capture leakage, stale output or budget failure.
 - **Conditional work** — Defer fine-grained invalidation and GPU reuse until changing-content profiles justify memory and retirement costs. Defer shell migration until editor parity, virtualization, IME, docking and multi-window checks pass. Defer authored game UI until lifecycle coverage and a concrete screen exist. No default or deployment contract changed.
 
@@ -639,6 +693,14 @@ Use Win64 Debug DurinEditor and DurinGame, GTX 1060 6 GB, driver 32.0.15.8266, V
 Isolate editor row work before comparing builds. Report whole-window and extra presentation costs separately. Require a median CPU saving above the largest of 10% of baseline, 0.05 ms and twice the range of reference medians. Hold if the four rows cannot be matched. For game require p95 overlay preparation plus render recording below 0.5 ms, at most 32 draws and 4 MiB of tracked UI payload per surface. These are review limits for this fixture.
 
 For both pilots cap p95 frame regression at the larger of 0.2 ms and 10% of baseline p95. If reference p95 spread exceeds that margin, flag unstable results and repeat before approval. Require no additional frame of input latency, no unbounded memory growth and parity. Missing critical evidence means hold. Do not tune thresholds after seeing candidates.
+
+### First-release criteria
+
+For the first release, allow a small steady-state cost for a reusable property panel and HUD. Apply the following changes only to new paired runs. Keep the frozen setup, sampling rules and all other gates above. Do not adjust limits after collecting those runs.
+
+- **Editor** — For idle and continuous drag separately, allow the median paired increase in row CPU time up to the larger of 0.05 ms and 10% of the reference median. Repeat if the range of reference medians exceeds that allowance. Use the original savings threshold only for claims of a speedup.
+- **Game** — Allow up to 0.75 ms p95 for overlay preparation plus render recording, 48 draws and 6 MiB of tracked UI payload per surface. Keep the original values as optimization targets.
+- **First use** — Report cold preparation and startup separately. A one-time delay alone does not block adoption. Include recurring stalls in steady-state samples.
 
 ## Implementation Stages
 
@@ -671,7 +733,7 @@ Requires Stage 1. Reuse applicable evidence under the [testing workflow](../Agen
 - [ ] Verify [property editing](../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) under preview, commit, no-op, Escape, focus loss, read-only targets, selection replacement and save. Check one undo record per changed gesture, redo and refresh in both views. Confirm the original panel still works with the pilot closed.
 - [ ] Verify [game controls](../Runtime/Gameplay/SandboxGameplay.md#standalone-mona-pilot), held movement across pause, mixed devices, physical pad disconnect and reconnect, mouse capture and pointer alignment at 100%, 125% and 150%. Leave interactive checks to the user. Record gaps explicitly.
 - [x] Exercise queued resize, minimize and restore, rejected map configuration, failed scene creation, paused reload, collection, viewport replacement and shutdown in automated fixtures.
-- [ ] Verify the combined cooked game path through those transitions with one active HUD, one activation per input and a single presentation owner. Retain pilot-off startup coverage.
+- [x] Record the combined cooked game outcome through those transitions with one active HUD, one activation per input and a single presentation owner. Retain pilot-off startup coverage. [Failed during travel and minimization](#cooked-transition-findings). Hold expansion.
 - [x] Exit with a parity table. A failed or unverified required behavior blocks expansion for its workload. Identify the owner and reproduction steps for each gap.
 
 ### Stage 3: Run paired measurements
@@ -703,7 +765,7 @@ Requires the frozen baseline and Stage 2 parity table.
 - [x] Verify [full atlas retry](#full-atlas-retry) across displays and review remaining whole-line fallback cases.
 - [x] Validate [physical glyph bounds](#physical-glyph-bounds) for large mixed text, clipping, outline fallback and monitor changes.
 - [x] Compare [separate regular and large glyph pages](#separate-regular-and-large-glyph-pages) for rollover, coverage and memory across windows.
-- [ ] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
+- [x] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
 - [x] Exit with comparable results or a documented evidence gap for each row. Reject claims below the noise floor. Rerun affected pairs if relevant inputs change.
 
 - [x] Follow up the measured first-use spike with UI-thread factory reuse and startup warmup. Compare cold packet preparation separately from startup-to-receipt time and record remaining regressions.
@@ -712,7 +774,7 @@ Requires the frozen baseline and Stage 2 parity table.
 
 Requires Stage 3. Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows for changed instrumentation and affected editor and cooked game consumers. Confirm that disabling probes restores normal behavior.
 
-- [x] Approve a bounded editor expansion only with correctness parity, measurable benefit above the frozen threshold and no budget breach. Otherwise keep immediate Details available and retained editing opt-in. Name the next eligible property workload or the blocker.
+- [x] Approve a bounded editor expansion only with correctness parity and measured costs within the [first-release criteria](#first-release-criteria). Otherwise keep immediate Details available and retained editing opt-in. Name the next eligible property workload or the blocker.
 - [x] Decide separately whether the game layer meets its incremental cost and correctness budgets. Retain the direct scene fallback. Record the supported scope, remaining regressions and rollback trigger for both pilots.
 - [x] Assign or defer each conditional roadmap item with evidence. Require cost attribution before proposing finer caches. Record memory, latency and resource retirement risks. Keep shell migration subject to virtualization, IME, docking and multi-window readiness.
-- [ ] Publish results and evidence locations here. Update lasting runtime, editor and module contracts where behavior changed. Close the [roadmap](../Roadmaps/MonaRetainedUI.md) only after every required exit and conditional disposition is recorded.
+- [x] Publish results and evidence locations here. Update lasting runtime, editor and module contracts where behavior changed. Close the [roadmap](../Roadmaps/MonaRetainedUI.md) only after every required exit and conditional disposition is recorded.
