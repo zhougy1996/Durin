@@ -4,6 +4,7 @@
 #endif
 #include "Tasks/TaskScheduler.h"
 #include "DObject/Package.h"
+#include "Materials/Material.h"
 #include "Texture/Texture.h"
 #include "EngineLoop.h"
 
@@ -56,6 +57,7 @@
 #if DURIN_WITH_EDITOR
 	#include "Editor/EditorEngine.h"
 	#include "MonaImGui.h"
+	#include "Thumbnail/ThumbnailManager.h"
 #else
 	#include "Engine/GameEngine.h"
 #endif
@@ -401,6 +403,11 @@ namespace Durin
 
 	static auto ShutdownAssetsAndModules() -> void
 	{
+		// Release process-wide owners before package teardown and the final GC.
+#if DURIN_WITH_EDITOR
+		GetDefaultThumbnailManager().Shutdown();
+#endif
+		DMaterial::ShutdownDefaultMaterials();
 		ShutdownAssetRuntime();
 		DTexture::ReleaseDefaultTextures();
 		FCoreDelegates::OnExit.Broadcast();

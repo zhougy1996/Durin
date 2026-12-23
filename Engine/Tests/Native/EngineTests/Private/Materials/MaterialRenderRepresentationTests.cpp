@@ -183,6 +183,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	ASSERT_TRUE(Defaults.InitDefaultMaterials());
 	auto* Default = Durin::DMaterial::GetDefaultMaterial();
 	ASSERT_NE(Default, nullptr);
+	EXPECT_TRUE(Default->HasAnyInternalFlags(Durin::EObjectInternalFlags::RootSet));
 	{
 		FMaterialTestEngine Host;
 		Durin::Testing::FEngineTestEnvironment Outer(&Host);
@@ -232,6 +233,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	WaitForRenderingThread();
 	Defaults.Reset();
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
+	EXPECT_FALSE(Default->HasAnyInternalFlags(Durin::EObjectInternalFlags::RootSet));
 	Durin::EnqueueRenderCommand("CheckDefaultMaterialClear", [](Durin::FRHICommandListImmediate&) {
 		for (const auto Level : Durin::SupportedMaterialFeatureLevels)
 			EXPECT_EQ(Durin::FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level), nullptr);

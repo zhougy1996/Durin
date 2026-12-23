@@ -504,6 +504,25 @@ namespace Durin
 		EXPECT_EQ(Registry.Find("DMaterial"), Replacement.Get());
 	}
 
+	TEST(FAssetThumbnailContractTests, PreviewReleaseKeepsRendererUntilManagerShutdown)
+	{
+		DThumbnailManager Registry;
+		auto State = std::make_shared<FFakeThumbnailRendererState>();
+		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Registry,
+			MakeThumbnailRenderer<FFakeThumbnailRenderer>(State).Get(), "DFakeRenderedAsset");
+		ASSERT_TRUE(Registration);
+
+		Registry.ReleasePreviewResources();
+		CollectGarbage(Durin::EObjectFlags::Standalone);
+		EXPECT_TRUE(Registration.IsValid());
+		EXPECT_EQ(State->ExtensionDestructions, 0u);
+
+		Registry.Shutdown();
+		CollectGarbage(Durin::EObjectFlags::Standalone);
+		EXPECT_FALSE(Registration.IsValid());
+		EXPECT_EQ(State->ExtensionDestructions, 1u);
+	}
+
 	TEST(FAssetThumbnailContractTests, RendererRegistryShutdownDropsRenderersAndClosesRegistration)
 	{
 		DThumbnailManager Registry;
