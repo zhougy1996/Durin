@@ -9,7 +9,9 @@ Completed:
 
 ## Current Status
 
-Stage 5 completed on 2026-12-23. Stage 6 is next.
+Stage 5 completed on 2026-12-23. Stage 6 is next in this plan.
+Schedule the independent [RHI Resource Views plan](RHIResourceViews.md)
+first so queue replay can consume explicit SRV and UAV accesses.
 
 Following UE 5.8.2 `ValidateDrawing` and `ValidateDispatch` in
 `RHI/Private/RHIValidation.cpp`, the context checks the effective PSO
@@ -19,7 +21,7 @@ PSO queries for shader identity and vertex elements. See
 [validation at draw and dispatch](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md#validation-at-draw-and-dispatch).
 Native descriptor encoding and device safety remain backend responsibilities.
 
-Raster storage descriptors do not distinguish reads from writes. The pass
+At Stage 5, raster storage descriptors do not distinguish reads from writes. The pass
 declares the access. GPU-selected indices and counts permit only a check
 of the remaining stream. All declared push words need initialization per
 visible stage. Synthetic scheduling, scene and prewarm tests now provide
