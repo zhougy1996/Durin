@@ -334,6 +334,7 @@ namespace Durin::VulkanRHI
 		const char* SplitPolicy = std::getenv("DURIN_VULKAN_SPLIT_BARRIERS");
 		QueueCapabilities.bSplitBarriers = bSupportsSynchronization2 && bSupportsEvents && SplitPolicy
 			&& std::string_view(SplitPolicy) == "1";
+		QueueCapabilities.bExecutionTransitions = true;
 		const auto& GraphicsProperties = QueueFamilyProps[GraphicsQueueFamilyIndex];
 		QueueCapabilities.Queues.push_back({.Id = {0},
 			.OwnershipDomain = static_cast<uint32>(GraphicsQueueFamilyIndex),
@@ -349,6 +350,7 @@ namespace Durin::VulkanRHI
 				.bGraphics = bool(Properties.queueFlags & vk::QueueFlagBits::eGraphics),
 				.bCompute = true, .bCopy = true, .bTimestamps = Properties.timestampValidBits != 0});
 			QueueCapabilities.bIndependentCompute = true;
+			QueueCapabilities.bResourceHandoffs = true;
 		}
 		GPUTimingManager = new FVulkanGPUTimingManager(*this);
 		UploadArena = new FVulkanTransferArena(*this, {

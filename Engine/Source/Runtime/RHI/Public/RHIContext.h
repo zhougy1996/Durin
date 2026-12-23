@@ -169,7 +169,7 @@ namespace Durin
 		void ValidateBufferDiscard(const FRHIBuffer* Buffer)
 		{
 #if ENABLE_RHI_VALIDATION
-			GetLowestLevelContext().ValidateBufferAccess(Buffer, 0, Buffer->GetSize(), ERHIAccess::Discard);
+			GetLowestLevelContext().ValidateBufferAccess(Buffer, 0, Buffer->GetSize(), ERHIAccess::Discard, RHIValidation::EAccessCheck::Rename);
 #endif
 		}
 
@@ -205,6 +205,8 @@ namespace Durin
 			return *this;
 		}
 
+		RHI_API void RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) override;
+		RHI_API void RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) override;
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.
 		virtual auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* { return this; }

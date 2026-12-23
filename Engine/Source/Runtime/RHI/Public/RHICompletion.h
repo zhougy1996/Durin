@@ -31,6 +31,8 @@ namespace Durin
 		FRHIQueueId Compute;
 		bool bIndependentCompute = false;
 		bool bSplitBarriers = false;
+		bool bExecutionTransitions = false;
+		bool bResourceHandoffs = false;
 
 		auto HasIndependentComputeQueue() const -> bool
 		{

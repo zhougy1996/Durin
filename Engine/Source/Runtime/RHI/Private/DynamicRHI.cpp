@@ -95,8 +95,9 @@ namespace Durin
 	auto FDynamicRHI::RHICreateTransition(FRHITransitionDesc Desc)
 		-> std::shared_ptr<FRHITransition>
 	{
-		if (!Desc.IsSupported(RHIGetQueueCapabilities())) return {};
-		return std::shared_ptr<FRHITransition>(new FRHITransition(std::move(Desc)));
+		const auto& Queues = RHIGetQueueCapabilities();
+		if (!Desc.IsSupported(Queues)) return {};
+		return std::shared_ptr<FRHITransition>(new FRHITransition(std::move(Desc), Queues));
 	}
 
 	auto FDynamicRHI::RHIGetCompletionStatus(const FRHIGPUSyncPointRef&) const

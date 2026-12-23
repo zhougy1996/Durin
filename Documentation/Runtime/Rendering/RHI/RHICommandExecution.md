@@ -93,7 +93,8 @@ types always use the same typed command representation:
   may span lists and dispatches on the same executor. Queue the producer first.
   A ready producer may replay while its consumer is still recording. Dispatch
   treats both as ordinary lists. Serial replay checks object identity and order.
-  The executor counts open pairs and requires zero at frame end and teardown.
+  The executor counts each open transition once, from its first Begin
+  through its last End, and requires zero at frame end and teardown.
 - `FRHISubCommandList` records graphics inside one specific parent render-pass
   invocation. It inherits pass placement, but no pipeline/binding state. It
   cannot begin or end a render pass, change pipeline domain, or be submitted as
@@ -999,21 +1000,41 @@ The recorder seals consecutive operations for the same physical queue
 together. Each device or executor keeps one FIFO and replay cursor per
 physical queue in use. Logical roles sharing a queue share its cursor.
 Distinct queues retain waits even in the same ownership domain.
-Begin records exact sync point waits. End records its signal before the
-backend can detach the payload. A submitted or completed point already
-satisfies a wait. Multiple consumers can wait on one signal. Pending
+
+The [transition participant model](RHIResourceTransitions.md#split-transition-contract)
+uses a one-shot validation fence for each distinct source and destination
+queue pair in unequal effective masks. With graphics and async compute
+there is at most one such pair. Local participants need no fence. Begin
+records the resource operation before the signal. End records the wait
+before the resource operation. An empty resource list retains both fence
+operations. Detached streams hold the fence independently of the transition.
+
+Signal replay assigns the next sequence on the source queue. Only the
+matching wait on the destination queue can consume that fence, once, in
+the same replay domain. Each destination retains its maximum awaited
+sequence per source across segments. A higher maximum cannot discharge
+another wait. Native submission, completion and shared timeline values
+cannot satisfy a transition fence. An explicit empty cross-pipeline edge
+uses these operations even when neither side records a resource barrier.
+
+GPU submission scopes use separate, repeatable sync point waits.
+Submission Begin records exact waits. Submission End records its signal
+before the backend can detach the payload. A submitted or completed point
+already satisfies a submission wait. Multiple consumers can wait on one signal. Pending
 signals match by identity because a native timeline value may still
 be unassigned or shared by several logical signals.
 
 A partial flush accepts the recorded prefix. An unresolved wait holds
 its queue at the first unconsumed operation while other queues advance.
-A signal or matching [ownership release](RHIResourceTransitions.md#boundary-and-follow-ups)
-resumes ready queues. Each handoff shares the resource generation and
-subresource ranges captured at release. Validation never signals the GPU
-or changes native submission order.
+A transition signal resumes the matching consumer. Resource edges use
+the same logical fence as pure execution edges. Its first Begin captures
+the backing and exact ranges for every participant. Each acquire checks
+the captured split markers after the wait. A native completion observation
+cannot satisfy that wait. See [Vulkan handoffs](RHIResourceTransitions.md#boundary-and-follow-ups).
 
 A sealed native submission checks for missing producers and cycles.
-An idle or shutdown drain also checks for missing acquires. Polls and
+An idle or shutdown drain also checks for unconsumed transition signals
+and missing acquires. Polls and
 targeted allocation waits do not drain unrelated queues. Device failure
 releases blocked validation references without publishing completion.
 

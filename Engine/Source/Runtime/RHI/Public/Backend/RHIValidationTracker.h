@@ -7,6 +7,8 @@
 #include "RHITransition.h"
 
 #if ENABLE_RHI_VALIDATION
+namespace Durin { class FRHITransition; }
+
 namespace Durin::RHIValidation
 {
 	struct FDiagnostic
@@ -62,6 +64,8 @@ namespace Durin::RHIValidation
 		std::vector<FEntry> Entries;
 		ERHIPipeline Pipeline;
 		ETransitionPhase Phase;
+		ERHIPipeline Sources = ERHIPipeline::None;
+		ERHIPipeline Destinations = ERHIPipeline::None;
 		RHI_API static auto Capture(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
 			ETransitionPhase Phase = ETransitionPhase::Full) -> FTransition;
 		[[nodiscard]] RHI_API auto TryReplay() const -> std::expected<void, std::string>;
@@ -78,21 +82,17 @@ namespace Durin::RHIValidation
 		FResourceIdentity After;
 	};
 
-	// Logical ordering only. Native GPU completion is independent.
+	// Detached operations own the edge independently of command and resource lifetimes.
+	struct FTransitionFence;
+	struct FFenceSignal { std::shared_ptr<FTransitionFence> Fence; };
+	struct FFenceWait { std::shared_ptr<FTransitionFence> Fence; };
+
+	// Legacy submission waits may observe one point repeatedly.
 	struct FSignal { FRHIGPUSyncPointRef Point; };
 	struct FWait { FRHIGPUSyncPointRef Point; };
 
-	// Both halves share the exact backing/ranges resolved at release.
-	struct FHandoff
-	{
-		FRHIQueueId Source, Destination;
-		FRHIGPUSyncPointRef Producer;
-		FTransition Transition;
-	};
-	struct FTransfer { std::shared_ptr<FHandoff> Handoff; bool bAcquire; };
-
 	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FAliasingOverlap,
-		FSignal, FWait, FTransfer, std::monostate>;
+		FFenceSignal, FFenceWait, FSignal, FWait, std::monostate>;
 
 	struct FOpQueueState
 	{
@@ -122,13 +122,19 @@ namespace Durin::RHIValidation
 		RHI_API void Submit(FOperationList List);
 		RHI_API void Drain(bool bIdle);
 		RHI_API void Abandon();
+		RHI_API uint64 MaxAwaited(FRHIQueueId Destination, FRHIQueueId Source) const;
 
 	private:
-		bool Replay(FRHIQueueId Queue, const FOperation& Op);
+		struct FReplayQueue : FOpQueueState
+		{
+			uint64 Sequence = 0;
+			std::unordered_map<uint32, uint64> Awaited;
+		};
+		bool Replay(FReplayQueue& State, const FOperation& Op);
 		void Advance();
-		std::vector<FOpQueueState> Queues;
+		std::vector<FReplayQueue> Queues;
+		std::unordered_set<std::shared_ptr<FTransitionFence>> Outstanding;
 		std::unordered_map<const FRHIGPUSyncPoint*, FRHIGPUSyncPointRef> Observed;
-		std::vector<std::shared_ptr<FHandoff>> Released;
 	};
 
 	class FTracker
@@ -144,6 +150,7 @@ namespace Durin::RHIValidation
 		}
 		RHI_API void Transition(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
 			ETransitionPhase Phase = ETransitionPhase::Full);
+		RHI_API void SplitTransition(const FRHITransition& Split, ERHIPipeline Pipeline, ETransitionPhase Phase);
 		void Append(FOperationList List)
 		{
 			// A parallel pass child runs on its parent's physical queue.

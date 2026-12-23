@@ -10,7 +10,7 @@
 namespace Durin
 {
 	class FRHIViewableResource;
-	namespace RHIValidation { enum class EAccessCheck : uint8 { Exact, Binding, Publication }; }
+	namespace RHIValidation { enum class EAccessCheck : uint8 { Exact, Binding, Publication, Rename }; }
 	// One physical resource and an exact byte or image range.
 	struct FRHIResourceRange
 	{

@@ -12,10 +12,9 @@
 namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
-	class FVulkanQueue;
+	class FVulkanTransition;
 
-	// An owning, single-use pair. The acquire reuses the release's exact native
-	// ranges/layouts and consumes its queue sync point; it never reconstructs a pair.
+	// Compatibility for queue-ID callers until RDG migrates to pipeline edges.
 	class FVulkanQueueTransfer final : public FRHIQueueTransfer
 	{
 	public:
@@ -24,15 +23,7 @@ namespace Durin::VulkanRHI
 			bool bUseSynchronization2 = true) -> std::shared_ptr<FVulkanQueueTransfer>;
 		VULKANRHI_API ~FVulkanQueueTransfer() override;
 
-		auto RecordRelease(FVulkanQueue& Queue, vk::CommandBuffer Commands,
-			const FRHIGPUSyncPointRef& SyncPoint) -> void;
-		auto RecordAcquire(FVulkanQueue& Queue, vk::CommandBuffer Commands,
-			const FRHIGPUSyncPointRef& SyncPoint) -> void;
-		auto GetReleaseSyncPoint() const -> FRHIGPUSyncPointRef;
 	private:
-		FVulkanQueueTransfer(FVulkanDevice& Device, const FRHIQueueTransferDesc& Desc,
-			bool bUseSynchronization2);
-		struct FState;
-		std::unique_ptr<FState> State;
+		FVulkanQueueTransfer(const FRHIQueueTransferDesc& Desc, std::shared_ptr<FVulkanTransition> Transition);
 	};
 }

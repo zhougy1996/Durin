@@ -81,46 +81,78 @@ Extraction slots and GPU completion do not update access.
 ## Split Transition Contract
 
 `Experimental/RHITransition.h` defines one execution-local, single-use
-transition object. Set `FRHITransitionDesc::SrcPipelines` and `DstPipelines`
-to the effective recording pipelines. RDG resolves graphics fallback before
-creation. Both endpoints must currently name the same single pipeline.
-`AsyncCompute` requires an independent compute queue. The factory rejects
-unset, combined or unknown masks, cross-pipeline pairs and empty resource
-lists. An ordinary empty `Transition` remains a no-op.
+transition object. `RHICreateTransition` distinguishes two descriptions.
+
+- With resources, use effective recording pipelines. Resolve async
+  eligibility before creation. A shared queue uses graphics for both
+  sides. A device advertising `bResourceHandoffs` also accepts distinct
+  single pipelines. Whole buffers and exact texture ranges can share
+  one edge. Invalid ranges reject the entire description.
+- In one ownership domain a single pipeline can fork to `All` or join
+  from `All`. The shared side must specify transfer read, combined
+  graphics and compute shader read, or combined graphics and compute
+  uniform read. The join must preserve contents. Exclusive cross-family
+  storage cannot have two simultaneous owners. Reject `All` to `All`.
+- With empty `Infos`, a device advertising `bExecutionTransitions` accepts
+  unequal logical masks drawn from `Graphics`, `AsyncCompute` and `All`.
+  The factory resolves both masks to graphics on a shared queue. Use the
+  returned object's effective masks for recording. Equal, unset and unknown
+  input masks are rejected. Ordinary empty `Transition(Infos)` remains a no-op.
+
+An execution-only transition orders the source prefix before dependent
+work. It changes no resource state, ownership or tracked access. Record
+Begin after the covered commands and End before the dependent commands.
+Each side can use a separate submission scope. A scope stays pinned to
+one physical queue. End may run after native completion of the source.
+Use distinct objects for separate consumers on the same pipeline.
+Vulkan uses [payload dependencies](VulkanMemoryAndGPUCompletion.md#completion-domains)
+even with native events disabled. A destination that also participated
+as a source gets a local execution barrier, including on graphics fallback.
 
 `RHICreateTransition` validates and owns the description's exact buffer
 and texture ranges, and the object retains every resource through its final
-recorded and backend use. Each object accepts one `BeginTransition` and one
-`EndTransition` outside render passes. Recording checks pipeline and scope
-and holds a reference. Only execution consumes each side, exactly once.
+recorded and backend use. Recording checks pipeline membership and scope
+outside render passes and holds a reference. Only execution consumes a
+participant. The internal replay model tracks pending source and destination
+masks separately. A pipeline present on both sides owes one `BeginTransition`
+and one `EndTransition`. The constructor takes the device's queue topology
+to bind [validation fences](RHICommandExecution.md#queue-dependency-validation)
+to physical endpoints.
 Discard of an unfinished recorder releases its reference without changing
 the transition. A replacement recorder may still supply that side.
 Canceling replay with an executed Begin still open is terminal because
 there is no backend rollback.
 
 Either side can be recorded first. The same [executor](RHICommandExecution.md#command-list-roles)
-must execute Begin before End. Immediate and finite lists may share a pair
-across dispatches. End checks that Begin finished on this executor before
-calling the backend. Each executed Begin must close by frame end or executor
-teardown, even if a caller retains a reference to the transition.
-Ordered Begin resolves tracked access once. Both commands retain the object
-through their replay storage and backend use. Until End, each selected buffer is blocked
-in full, including views disjoint from the native barrier. Textures block
-only the selected subresources. This applies to accesses, ordinary barriers
-and other split transitions. Publication requires the entire resource to be free.
-Recording checks the active pipeline against the source at Begin and the
-destination at End. Participation, scope and execution ordering checks remain
+must execute all source Begins before any destination End. Immediate and
+finite lists may share a transition across dispatches. The first Begin
+opens one transition and resolves tracked access once. Every subsequent
+participant checks executor identity and observes that resolution. Replay
+publishes the remaining masks only after the backend call returns. The last
+End closes the transition. Missing participants leave it open at frame end
+or teardown even if the caller drops its reference.
+A pending handoff blocks the selected buffer generation in full and
+only the selected texture subresources. A fork releases each reader at
+its own End. A join closes each reader at its Begin and requires both
+before the destination can proceed. A discard write can detach a leased
+generation. Reusing that generation still requires its acquire. Local
+splits reject a discard during the split. Publication requires the
+entire resource to be free.
+Participation, scope and execution ordering checks remain
 active with optional validation off. With validation enabled the context captures each
 resolved backing at execution. Ordered replay checks overlap against that
 generation, including across submission boundaries. A fallback that emits
 only an End barrier still records both logical operations.
 
-Begin and End record barriers only. A manual caller that needs subsequent
-tracked reads calls `SetTrackedAccess` after reconciling all ranges at End.
+Resource Begin and End record barriers only. A manual caller that needs subsequent
+tracked reads calls `SetTrackedAccess` once with the effective destination
+mask after reconciling all ranges at End. Never publish the state of an old
+generation onto a renamed logical handle. RDG retains its own publication
+boundaries.
 
 Backend split support is published by `FRHIQueueCapabilities::bSplitBarriers`
 independently of queue topology. This flag controls native events only.
-Without events, Vulkan still checks single use at Begin and the original
+For resource splits without events, Vulkan checks single use at Begin and the original
 physical queue at End. End emits the complete buffer and texture barriers
 used by the ordinary API. This fallback preserves validation,
 state updates, resource retention, and results without claiming overlap.
@@ -176,6 +208,8 @@ The current backend uses one queue and tracked Metal resources, so these portabl
 state updates require no separate native barrier. Ending transfer/compute encoders
 and the existing command ordering preserve native hazard synchronization. Split
 transition fallback uses the same checked ordinary transition path.
+An execution-only edge resolves both roles to graphics and preserves
+encoder order on queue zero without creating an interqueue wait.
 
 Raw buffer uploads leave the buffer in `TransferWrite`. The caller
 transitions to the next use. Render passes validate attachment access
@@ -309,20 +343,22 @@ acquire and present do not imply queue-family ownership transfer.
 
 ## Boundary and Follow-ups
 
-Use ordinary barriers on a single queue. Between distinct queues,
-`FRHIQueueTransferDesc::Buffers` requires whole logical buffers. Vulkan
-rejects partial handoffs and concurrent uniform pages at creation. Use
-separate buffers when views need independent owners. Release resolves
-the current backing once. Both halves retain its native handle, allocation
-offset and full logical size, even across a rename. Validation captures
-the same generation for Begin and End.
+Use `RHICreateTransition` for a resource handoff. Vulkan rejects partial
+buffers and concurrent uniform pages. Use separate buffers when views
+need independent owners. The first Begin captures the physical backing,
+native handle, allocation offset, full logical size and mapped range lease.
+Acquire never resolves the logical handle again. Both payloads register
+their own GPU use. Even a completed producer cannot recycle a generation
+while the transition still needs it for a late acquire.
 
-`FVulkanQueueTransfer` pairs one release with one acquire. Distinct queues
-in a single family still check the owner and claim first use. They use
-`VK_QUEUE_FAMILY_IGNORED`, skip family changes and tracker copies, and
-perform image layout changes once on release. Pairing and producer waits
-remain mandatory. The family tracker cannot detect unordered uses within
-one family. Logical split checks run when RHI validation is enabled.
+`FVulkanTransition` owns the release and acquire mappings. Its release
+barrier precedes the producer signal. The destination waits before the
+acquire barrier. Both use the [payload phase rules](VulkanMemoryAndGPUCompletion.md#completion-domains).
+Distinct queues in one family still synchronize and claim first use but
+use `VK_QUEUE_FAMILY_IGNORED`. The layout changes once at release for a
+single source. A join changes layout on the destination after both readers
+finish. The family tracker cannot detect unordered uses within one family.
+Logical split checks run when RHI validation is enabled.
 
 Across families, both barriers carry matching families, ranges and layouts.
 Each exclusive buffer permits one pending transfer. Only its source,
@@ -334,24 +370,12 @@ Synchronization2 and legacy barriers use the same saved mappings. Context
 payloads retain the pair and resources through queue completion. Recorded
 ownership alone cannot establish GPU completion or permit recycling.
 
-`RHICreateQueueTransfer` exposes this protocol as a shared `FRHIQueueTransfer`.
-Creation copies metadata and retains resources without submitting GPU work or
-waiting for RHI replay. Invalid or unsupported descriptions return null.
-Vulkan routes creation and native test helpers through `FVulkanQueueTransfer::Create`.
-It validates queue identities and static range descriptions once before invoking
-a private constructor; construction does not repeat batch validation. Release and
-acquire still validate the execution phase, current ownership/access state, and
-producer sync point independently of this static creation boundary.
-`ReleaseQueueOwnership` and `AcquireQueueOwnership` record owning references
-outside render passes; within a GPU submission scope, their source or destination
-must match the scope's physical queue. Discarding a recording releases its
-references without replay. Vulkan routes each side to the corresponding
-device-owned context and retains the pair in that context's native payload.
-Acquire replay may reference a recorded, unsubmitted release; it adds a GPU
-timeline wait and does not wait on the CPU. Explicit GPU submission seals both
-provisioned contexts and the coordinator orders producer before consumer using
-the [submission batch contract](VulkanMemoryAndGPUCompletion.md#completion-domains).
-An unsubmitted producer must be present in that batch. Production RDG scheduling
+The existing `RHICreateQueueTransfer` entry point converts queue IDs and
+typed lists into the same transition. Its command list wrappers select
+the physical queue and use the same execution claims, backing resolution
+and validation fence. A pinned submission must match that queue.
+A pending producer remains eligible for targeted submission. No CPU
+wait is inserted. Production RDG scheduling
 uses graphics by default; explicitly opted-in async compute additionally requires
 a distinct provisioned queue and a multi-queue-aware allocator.
 

@@ -24,6 +24,22 @@ unsubmitted payload cancels all of them and returns its command buffers
 for reuse. Ambiguous native
 submission failure transfers ownership to quarantine instead of this path.
 
+One context owns one open payload. Native waits, command execution and
+signals advance in that order. A new wait after execution or a new command
+after a signal seals the old payload into the coordinator. A wait already
+covered by the open payload needs no additional boundary. Sealing does
+not flush the device or close the caller's logical submission. Recording
+storage and logical completion tokens attach without advancing the phase.
+Finalization preserves signal-only and wait-only payloads without allocating
+a command buffer or restoring graphics state.
+
+An [execution-only transition](RHIResourceTransitions.md#split-transition-contract)
+captures the producer payload's exact sync point at Begin. End adds that
+point as a dependency of the first dependent payload. Multiple transitions
+may share a producer and still own separate validation fences. Queue-local
+participation uses an all-commands execution barrier with no memory accesses.
+No resource ownership transfer or event is needed for this path.
+
 The coordinator owns sealed, pending payloads between submission scopes.
 All queue contexts expose the device coordinator as their submission owner.
 Local serial seals and independent primary batches append payloads to the
@@ -314,11 +330,12 @@ GPU waits. Unlock retains the range in a recorded commit. RHI replay flushes
 the exact written bytes and records `HostWrite -> TransferWrite`; the caller's
 existing transitions select vertex/index read access. Each transition, bind
 and command-buffer binding restoration adds its payload's exact sync point
-and retains the physical range. For discard-capable buffers the
+and retains the physical range. For discard-capable buffers the local
 [split transition](RHIResourceTransitions.md#split-transition-contract)
 records a full barrier at End and retains the current range there.
-Cross-queue ownership transfers still capture and retain the same physical
-version through both operations. Reuse requires both released CPU/recording/
+Cross-queue transitions pin the physical version at the first Begin.
+The release payload and the acquire payload each register a GPU use of
+that version even if the logical buffer has since been renamed. Reuse requires both released CPU/recording/
 active-binding ownership and retirement of every GPU use. Pool exhaustion
 uses the prior temporary-memory upload path and its existing synchronization.
 

@@ -2,6 +2,7 @@
 #include "RDGBuilderInternal.h"
 #include "Containers/InlineAllocator.h"
 #include "RHITransition.h"
+#include "Experimental/RHITransition.h"
 #include "RHITextureReference.h"
 #include "RDGTextureView.h"
 #include "Backend/RHIValidation.h"
@@ -141,8 +142,9 @@ namespace Durin
 		// Compilation may select async work that this execution runs on graphics.
 		static auto ResolvePipeline(std::optional<ERDGQueueAssignment> Queue, bool bAllowAsync) -> ERHIPipeline
 		{
-			return bAllowAsync && Queue == ERDGQueueAssignment::AsyncCompute
+			const auto Requested = Queue == ERDGQueueAssignment::AsyncCompute
 				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+			return ResolveRHIPipelines(Requested, bAllowAsync);
 		}
 
 		auto Pipeline(std::optional<ERDGQueueAssignment> Queue) const -> ERHIPipeline

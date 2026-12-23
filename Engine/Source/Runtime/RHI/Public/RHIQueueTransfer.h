@@ -6,6 +6,7 @@
 
 namespace Durin
 {
+	class FRHITransition;
 	struct FRHIQueueTransferDesc
 	{
 		FRHIQueueId Source;
@@ -23,9 +24,14 @@ namespace Durin
 		auto GetSourceQueue() const -> FRHIQueueId { return Source; }
 		auto GetDestinationQueue() const -> FRHIQueueId { return Destination; }
 	protected:
-		FRHIQueueTransfer(FRHIQueueId InSource, FRHIQueueId InDestination)
-			: Source(InSource), Destination(InDestination) {}
+		FRHIQueueTransfer(FRHIQueueId InSource, FRHIQueueId InDestination,
+			std::shared_ptr<FRHITransition> InTransition = {})
+			: Source(InSource), Destination(InDestination), Transition(std::move(InTransition)) {}
 	private:
+		friend class FRHICommandListBase;
+		friend class IRHICommandContext;
+		size_t DirectOpen = 0;
 		const FRHIQueueId Source, Destination;
+		const std::shared_ptr<FRHITransition> Transition;
 	};
 }

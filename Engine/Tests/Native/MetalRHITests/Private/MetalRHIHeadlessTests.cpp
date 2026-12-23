@@ -3,6 +3,7 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "ShaderFormat.h"
 #include "RHITransition.h"
+#include "Experimental/RHITransition.h"
 #include "MetalShaderFixture.h"
 #include "MetalBuffer.h"
 #include "MetalShaderStatistics.h"
@@ -481,14 +482,21 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			EXPECT_EQ(Queues.Graphics, Queues.Compute);
 			EXPECT_FALSE(Queues.bIndependentCompute);
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
+			const auto Edge = Durin::GDynamicRHI->RHICreateTransition(
+				{Durin::ERHIPipeline::Graphics, Durin::ERHIPipeline::AsyncCompute, {}});
+			ASSERT_TRUE(Edge);
+			EXPECT_EQ(Edge->GetDstPipelines(), Durin::ERHIPipeline::Graphics);
+			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			const auto First = Commands.BeginGPUSubmission({.Queue = Queues.Graphics});
 			Commands.BeginDiagnosticRegion("Metal optional diagnostics");
 			Commands.BeginDiagnosticRegion("Nested region");
 			Commands.EndDiagnosticRegion();
 			Commands.EndDiagnosticRegion();
+			Commands.BeginTransition(Edge);
 			Commands.EndGPUSubmission();
 			const auto Second = Commands.BeginGPUSubmission(
 				{.Queue = Queues.Graphics, .Waits = {First}});
+			Commands.EndTransition(Edge);
 			Commands.EndGPUSubmission();
 			EXPECT_EQ(First.GetState(), Durin::ERHIGPUSubmissionState::Pending);
 			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);

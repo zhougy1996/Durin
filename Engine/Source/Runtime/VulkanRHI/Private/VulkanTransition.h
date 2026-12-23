@@ -48,13 +48,21 @@ namespace Durin::VulkanRHI
 	class FVulkanTransition final : public FRHITransition
 	{
 	public:
-		FVulkanTransition(FVulkanDevice& InDevice, FRHITransitionDesc Desc);
+		VULKANRHI_API static auto Create(FVulkanDevice& Device, FRHITransitionDesc Desc,
+			bool bUseSynchronization2 = true) -> std::shared_ptr<FVulkanTransition>;
 		~FVulkanTransition() override;
 		auto GetOrCreateEvent() -> vk::Event;
 		auto GetEvent() const -> vk::Event { return Event; }
 		auto BeginOn(FRHIQueueId Queue) -> bool;
 		auto EndOn(FRHIQueueId Queue) -> bool;
 	private:
+		friend class FVulkanCommandListContext;
+		FVulkanTransition(FVulkanDevice& InDevice, FRHITransitionDesc Desc, bool bUseSynchronization2);
+		struct FHandoff;
+		std::unique_ptr<FHandoff> Handoff;
+		void PrepareHandoff();
+		void RecordHandoff(vk::CommandBuffer Commands, bool bRelease, const FRHIGPUSyncPointRef& Point);
+		FRHIGPUSyncPointRef ExecutionSignal;
 		FVulkanDevice& Device;
 		vk::Event Event;
 		FRHIQueueId Queue{};

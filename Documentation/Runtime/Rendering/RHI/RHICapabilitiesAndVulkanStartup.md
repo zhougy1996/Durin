@@ -136,6 +136,11 @@ thread per device. Set `DURIN_VULKAN_INTERRUPT_THREAD=off` before startup to
 retain RHI-side polling. Inline execution, fence fallback and unavailable
 thread creation also use RHI-side polling. Provisioned physical IDs appear in `RHIGetQueueCapabilities`,
 and `bIndependentCompute` reflects a distinct provisioned compute queue.
+`bExecutionTransitions` allows explicit execution-only pipeline edges
+even when both roles resolve to graphics. It is independent of Vulkan
+split event support. Vulkan advertises `bResourceHandoffs` when a distinct
+compute queue is provisioned. The [resource contract](RHIResourceTransitions.md#split-transition-contract)
+also checks sharing rules and the effective pipeline masks.
 RDG scheduling additionally requires explicit builder/view opt-in and an
 allocator supporting multi-queue lifetime proofs. A later main or
 ImGui detached surface must support the graphics/presentation family.

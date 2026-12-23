@@ -24,7 +24,6 @@
 #include "VulkanRHIPrivate.h"
 #include "VulkanResourceState.h"
 #include "VulkanView.h"
-#include "VulkanQueueTransfer.h"
 #include "VulkanTransition.h"
 #include "Profiling/Profiling.h"
 
@@ -217,7 +216,7 @@ namespace Durin::VulkanRHI
 	FVulkanCommandListContext::~FVulkanCommandListContext()
 	{
 		// Closed worker encoders no longer own queue operations or pending submissions.
-		if ((Inheritance || bIndependentPrimary) && !Secondary && Payloads.empty())
+		if ((Inheritance || bIndependentPrimary) && !Secondary && !ActivePayload)
 		{
 			require(PendingReadbacks.empty() && PendingTimingQueries.empty());
 			if (Pool) Queue->ReleaseCommandBufferPool(*Pool);
@@ -234,8 +233,7 @@ namespace Durin::VulkanRHI
 		Snapshots.clear();
 		// Submitted payloads moved to the completion tracker. Only detached,
 		// unsubmitted recordings remain here when the device stops this context.
-		for (auto* Payload : Payloads) delete Payload;
-		Payloads.clear();
+		ActivePayload.reset();
 		if (!PendingTimingQueries.empty()) Device.GetGPUTimingManager().Discard(PendingTimingQueries);
 		PendingGfxState.reset();
 		PendingComputeState.reset();
@@ -261,7 +259,7 @@ namespace Durin::VulkanRHI
 		ReplayStorageOwner = std::move(Owner);
 		// Attach to an open payload now. GetPayload attaches this owner to later native work.
 		// Installing a GPU resource lease alone must not reserve a queue signal.
-		if (ReplayStorageOwner && HasPendingCommands() && (bIndependentPrimary || !Queue->HasFailed())) GetPayload();
+		if (ReplayStorageOwner && HasPendingCommands() && (bIndependentPrimary || !Queue->HasFailed())) CurrentPayload();
 	}
 
 	auto FVulkanDynamicRHI::RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext
@@ -341,10 +339,8 @@ namespace Durin::VulkanRHI
 		requiref(!bInsideGPUSubmission, "GPU submissions cannot nest.");
 		requiref(Desc.Queue == Queue->GetId(),
 			"GPU submission queue must match its recording context.");
-		auto& Payload = GetPayload();
-		for (const auto& Wait : Desc.Waits)
+		for (const auto& SyncPoint : Desc.Waits)
 		{
-			const auto SyncPoint = Wait;
 			const auto State = SyncPoint.GetState();
 			auto* Producer = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
 			requiref(Producer && Producer->Owns(SyncPoint)
@@ -354,13 +350,12 @@ namespace Durin::VulkanRHI
 				"GPU dependency must resolve to live work owned by this device.");
 			// A coalesced signal already belongs to this payload. All other pending
 			// edges must be validated against submission order, even on one queue.
-			if (!Payload.HasSyncPoint(SyncPoint)
-				&& (Producer != Queue || State == ERHIGPUSubmissionState::Pending))
-				Payload.AddCompletionWait(SyncPoint);
+			if (Producer != Queue || State == ERHIGPUSubmissionState::Pending)
+				AddPayloadWait(SyncPoint);
 		}
 		// Same-queue dependencies use FIFO execution and the recorded resource barriers.
 		// Logical batches can share one native payload without extra CPU or GPU waits.
-		GetPayload();
+		CurrentPayload();
 		bInsideGPUSubmission = true;
 	}
 
@@ -371,46 +366,13 @@ namespace Durin::VulkanRHI
 		if (Queue != Device.GetGraphicsQueue())
 			requiref(DiagnosticRegions.empty() && ActiveTimingQueries.empty(),
 				"Diagnostic and timing intervals must close before returning to graphics.");
-		requiref(GetPayload().AddSyncPoint(Signal),
+		requiref(CurrentPayload().AddSyncPoint(Signal),
 			"GPU submission signal must be unassociated and live.");
 		bInsideGPUSubmission = false;
 		if (Device.GetQueueCapabilities().Queues.size() > 1)
 			Device.GetSubmissionCoordinator().EnqueueContext(*this);
 		// Publish completed feedback while later graph batches are still replaying.
 		RHIPollReadbacks();
-	}
-
-	auto FVulkanCommandListContext::RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
-	{
-		auto Native = std::dynamic_pointer_cast<FVulkanQueueTransfer>(Transfer);
-		require(Native && Native->GetSourceQueue() == Queue->GetId());
-		ReleaseQueueOwnership(Native);
-	}
-
-	auto FVulkanCommandListContext::RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
-	{
-		auto Native = std::dynamic_pointer_cast<FVulkanQueueTransfer>(Transfer);
-		require(Native && Native->GetDestinationQueue() == Queue->GetId());
-		AcquireQueueOwnership(Native);
-	}
-
-	auto FVulkanCommandListContext::ReleaseQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void
-	{
-		CheckRHIExecutionThread();
-		require(Transfer && !GetCommandBuffer()->IsInsideRenderPass());
-		auto& Payload = GetPayload();
-		Payload.RetainedTransitions.push_back(Transfer);
-		Transfer->RecordRelease(*Queue, GetCommandBuffer()->GetHandle(), Payload.GetSyncPoint());
-	}
-
-	auto FVulkanCommandListContext::AcquireQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void
-	{
-		CheckRHIExecutionThread();
-		require(Transfer && !GetCommandBuffer()->IsInsideRenderPass());
-		auto& Payload = GetPayload();
-		Payload.RetainedTransitions.push_back(Transfer);
-		Payload.AddCompletionWait(Transfer->GetReleaseSyncPoint());
-		Transfer->RecordAcquire(*Queue, GetCommandBuffer()->GetHandle(), Payload.GetSyncPoint());
 	}
 
 	auto FVulkanCommandListContext::RHISetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void
@@ -455,7 +417,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		// Only the graphics point paces frame reuse. Resource retirement retains its multi-queue prerequisites.
-		FrameEndSignal = GetPayload().GetSyncPoint();
+		FrameEndSignal = CurrentPayload().GetSyncPoint();
 		return RHIFinalizePendingCommands();
 	}
 
@@ -965,7 +927,22 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
-		requiref(VulkanTransition, "Vulkan split transition has an incompatible backend object.");
+		requiref(VulkanTransition && &VulkanTransition->Device == &Device,
+			"Vulkan split transition has an incompatible backend object.");
+		if (VulkanTransition->Handoff) VulkanTransition->PrepareHandoff();
+		if (GetPipeline() == Transition->GetSignalPipeline())
+		{
+			if (VulkanTransition->Handoff)
+			{
+				auto* Commands = GetCommandBuffer();
+				auto& Payload = CurrentPayload();
+				VulkanTransition->RecordHandoff(Commands->GetHandle(), true, Payload.GetSyncPoint());
+				Payload.RetainedTransitions.push_back(Transition);
+			}
+			VulkanTransition->ExecutionSignal = GetPayload(EPhase::Signal).GetSyncPoint();
+			return;
+		}
+		if (VulkanTransition->Handoff || Transition->GetInfos().empty()) return;
 		requiref(VulkanTransition->BeginOn(Queue->GetId()),
 			"Vulkan split transition begin is not single-use.");
 		if (!Device.GetQueueCapabilities().bSplitBarriers) return;
@@ -993,7 +970,30 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
-		requiref(VulkanTransition && VulkanTransition->EndOn(Queue->GetId()),
+		requiref(VulkanTransition && &VulkanTransition->Device == &Device,
+			"Vulkan split transition has an incompatible backend object.");
+		if (GetPipeline() == Transition->GetWaitPipeline())
+		{
+			require(VulkanTransition->ExecutionSignal);
+			AddPayloadWait(VulkanTransition->ExecutionSignal);
+			VulkanTransition->ExecutionSignal = {};
+			if (VulkanTransition->Handoff)
+			{
+				auto* Commands = GetCommandBuffer();
+				auto& Payload = CurrentPayload();
+				VulkanTransition->RecordHandoff(Commands->GetHandle(), false, Payload.GetSyncPoint());
+				Payload.RetainedTransitions.push_back(Transition);
+			}
+		}
+		if (VulkanTransition->Handoff) return;
+		if (Transition->GetInfos().empty())
+		{
+			if (HasRHIPipeline(Transition->GetSrcPipelines(), GetPipeline()))
+				GetCommandBuffer()->GetHandle().pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+					vk::PipelineStageFlagBits::eAllCommands, {}, {}, {}, {});
+			return;
+		}
+		requiref(VulkanTransition->EndOn(Queue->GetId()),
 			"Vulkan split transition must end on the physical queue where it began.");
 		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
 		if (!VulkanTransition->GetEvent()) return RecordBarriers(Batch);
@@ -1449,7 +1449,8 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::AddWaitSemaphores(vk::PipelineStageFlags InWaitFlag, std::span<FVulkanSemaphore*> InWaitSemaphores) -> void
 	{
 		CheckRHIExecutionThread();
-		auto& Payload = GetPayload();
+		if (InWaitSemaphores.empty()) return;
+		auto& Payload = GetPayload(EPhase::Wait);
 		Payload.WaitSemaphores.insert(Payload.WaitSemaphores.end(), InWaitSemaphores.begin(), InWaitSemaphores.end());
 		Payload.WaitFlags.insert(Payload.WaitFlags.end(), InWaitSemaphores.size(), InWaitFlag);
 	}
@@ -1463,7 +1464,8 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::AddSignalSemaphores(std::span<FVulkanSemaphore*> InSignalSemaphores) -> void
 	{
 		CheckRHIExecutionThread();
-		auto& Payload = GetPayload();
+		if (InSignalSemaphores.empty()) return;
+		auto& Payload = GetPayload(EPhase::Signal);
 		Payload.SignalSemaphores.insert(Payload.SignalSemaphores.end(), InSignalSemaphores.begin(), InSignalSemaphores.end());
 	}
 
@@ -1533,13 +1535,17 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::Finalize() -> std::unique_ptr<FVulkanPayload>
 	{
 		CheckRecordingThread();
-		auto* Commands = GetCommandBuffer();
-		for (size_t Index = DiagnosticRegions.size(); Index > 0; --Index)
-			Commands->EndDiagnosticRegion();
-		Commands->End();
-		require(Payloads.size() == 1);
-		std::unique_ptr<FVulkanPayload> Result(Payloads.front());
-		Payloads.clear();
+		// Semaphore-only submissions need no command buffer or restored bindings.
+		auto& Payload = CurrentPayload();
+		if (!Payload.CommandBuffers.empty())
+		{
+			auto* Commands = Payload.CommandBuffers.back();
+			for (size_t Index = DiagnosticRegions.size(); Index > 0; --Index)
+				Commands->EndDiagnosticRegion();
+			Commands->End();
+		}
+		auto Result = std::move(ActivePayload);
+		CurrentPhase = EPhase::Wait;
 		Result->TimingQueries = std::move(PendingTimingQueries);
 		if (CurrentDescriptorPoolSetContainer)
 		{
@@ -1634,22 +1640,39 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::GetRecordingSyncPoint() const -> FRHIGPUSyncPointRef
 	{
 		CheckRecordingThread();
-		return HasPendingCommands() ? Payloads.back()->GetSyncPoint() : FRHIGPUSyncPointRef{};
+		return ActivePayload ? ActivePayload->GetSyncPoint() : FRHIGPUSyncPointRef{};
 	}
 
-	auto FVulkanCommandListContext::GetPayload() -> FVulkanPayload&
+	void FVulkanCommandListContext::AddPayloadWait(const FRHIGPUSyncPointRef& Producer)
+	{
+		require(Producer);
+		// Several acquires can depend on the same release. A covered wait
+		// must not split the commands that already follow it.
+		if (ActivePayload && (ActivePayload->HasSyncPoint(Producer)
+			|| std::ranges::contains(ActivePayload->CompletionWaits, Producer))) return;
+		GetPayload(EPhase::Wait).AddCompletionWait(Producer);
+	}
+
+	auto FVulkanCommandListContext::GetPayload(EPhase Phase) -> FVulkanPayload&
 	{
 		CheckRecordingThread();
-		// Currently only support one payload per submit.
-		if (Payloads.empty())
+		if (Phase < CurrentPhase)
 		{
-			require(!Inheritance);
-			Payloads.reserve(1);
-			auto Payload = std::make_unique<FVulkanPayload>(
-				*Queue, Queue->CreateSyncPoint());
-			Payloads.push_back(Payload.release());
+			// Seal the exact prefix without submitting it or ending the logical scope.
+			require(ActivePayload && !bIndependentPrimary && !Inheritance);
+			require(ActivePayload->CommandBuffers.empty() || !ActivePayload->CommandBuffers.back()->IsInsideRenderPass());
+			Device.GetSubmissionCoordinator().EnqueueContext(*this);
 		}
-		auto& Payload = *Payloads.back();
+		CurrentPhase = Phase;
+		return CurrentPayload();
+	}
+
+	auto FVulkanCommandListContext::CurrentPayload() -> FVulkanPayload&
+	{
+		require(!Inheritance);
+		if (!ActivePayload)
+			ActivePayload = std::make_unique<FVulkanPayload>(*Queue, Queue->CreateSyncPoint());
+		auto& Payload = *ActivePayload;
 		if (ReplayStorageOwner && (Payload.ReplayStorageOwners.empty()
 			|| Payload.ReplayStorageOwners.back() != ReplayStorageOwner))
 			Payload.ReplayStorageOwners.push_back(ReplayStorageOwner);

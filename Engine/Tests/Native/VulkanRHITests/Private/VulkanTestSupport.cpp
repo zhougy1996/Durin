@@ -17,7 +17,7 @@
 #include "VulkanContext.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanQueue.h"
-#include "VulkanQueueTransfer.h"
+#include "VulkanTransition.h"
 #include "VulkanTexture.h"
 #include "VulkanTransferArena.h"
 
@@ -105,19 +105,18 @@ namespace Durin::VulkanRHI
 			vk::ClearColorValue(std::array<float, 4>{1, 0, 0, 1}), vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 1, 1, 0, 1), GetVulkanTestDispatcher());
 		const std::array BufferTransitions{FRHITransitionInfo::Whole(Shared.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::TransferRead)};
 		const std::array TextureTransitions{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
-		FRHIQueueTransferDesc Desc{.Source = SourceQueue.GetId(), .Destination = DestinationQueue.GetId()};
-		Desc.Buffers.assign(BufferTransitions.begin(), BufferTransitions.end());
-		Desc.Textures.assign(TextureTransitions.begin(), TextureTransitions.end());
-		auto Transfer = FVulkanQueueTransfer::Create(Device, Desc, bSynchronization2);
+		auto Transfer = FVulkanTransition::Create(Device,
+			{ERHIPipeline::Graphics, ERHIPipeline::AsyncCompute, {BufferTransitions.front(), TextureTransitions.front()}},
+			bSynchronization2);
 		require(Transfer);
 		// A canceled later recording must not replace the release's producer sync point.
 		auto LaterGraphics = std::make_unique<FVulkanPayload>(SourceQueue,
 			SourceQueue.CreateSyncPoint());
-		Graphics.ReleaseQueueOwnership(Transfer);
+		Graphics.GetHighestLevelContext().RHIBeginTransition(Transfer);
 		LaterGraphics.reset();
 		Device.GetSubmissionCoordinator().EnqueueContext(Graphics);
 		Graphics.GetHighestLevelContext().RHIGetQueueContext(DestinationQueue.GetId());
-		Compute.AcquireQueueOwnership(Transfer);
+		Compute.GetHighestLevelContext().RHIEndTransition(Transfer);
 		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 80, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		Compute.GetHighestLevelContext().RHITransition(InitializeReadback);
 		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(Shared->GetBackingOffset(), 0, 64), GetVulkanTestDispatcher());
@@ -128,7 +127,7 @@ namespace Durin::VulkanRHI
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
 		Device.GetSubmissionCoordinator().SubmitPendingContexts(&Compute);
 		const auto Completion = DestinationQueue.GetLastAssignedSyncPoint();
-		std::weak_ptr<FVulkanQueueTransfer> Observer = Transfer;
+		std::weak_ptr<FVulkanTransition> Observer = Transfer;
 		Transfer.reset();
 		FVulkanQueueTransferTestResult Result;
 		Result.bRetainedUntilCompletion = !Observer.expired();

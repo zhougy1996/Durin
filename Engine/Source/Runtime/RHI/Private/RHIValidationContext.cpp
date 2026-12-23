@@ -541,14 +541,15 @@ namespace Durin
 
 		auto RHIBeginTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
 		{
-			Tracker().Transition(Transition->GetResolvedInfos(), GetPipeline(), RHIValidation::ETransitionPhase::Begin);
+			// A phase change can seal the preceding payload before this operation.
 			WrappedContext->RHIBeginTransition(Transition);
+			Tracker().SplitTransition(*Transition, GetPipeline(), RHIValidation::ETransitionPhase::Begin);
 		}
 
 		auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
 		{
-			Tracker().Transition(Transition->GetResolvedInfos(), GetPipeline(), RHIValidation::ETransitionPhase::End);
 			WrappedContext->RHIEndTransition(Transition);
+			Tracker().SplitTransition(*Transition, GetPipeline(), RHIValidation::ETransitionPhase::End);
 		}
 
 	private:

@@ -65,6 +65,8 @@ namespace Durin::RHIValidation
 		FRHITextureSubresourceRange Range;
 		ERHIAccess Before, After;
 		bool bDiscardContents;
+		ERHIPipeline Blocked = ERHIPipeline::All;
+		ERHIPipeline Sources = ERHIPipeline::None;
 		bool Overlaps(uint64 Start, uint64 Length) const;
 		bool Overlaps(const FRHITextureSubresourceRange& Other) const;
 		auto operator==(const FPendingSplit&) const -> bool = default;

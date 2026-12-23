@@ -95,6 +95,8 @@ namespace Durin
 					.bGraphics = true, .bCompute = true, .bCopy = true}};
 				QueueCapabilities.Graphics = {0};
 				QueueCapabilities.Compute = {0};
+				// Both roles use the same queue and serial encoders.
+				QueueCapabilities.bExecutionTransitions = true;
 				CommandContext->Configure(State);
 				FRHICapabilities Supported;
 				Supported.SupportedTextureDimensions =

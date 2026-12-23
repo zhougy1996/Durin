@@ -1,6 +1,7 @@
 #include "RenderTracingPrivate.h"
 #include "Backend/RHIShaderBufferBinding.h"
 #include "RHITransition.h"
+#include "Experimental/RHITransition.h"
 #include "RHITextureReference.h"
 #include "PixelFormat.h"
 #include "Backend/RHITextureUpload.h"
@@ -756,7 +757,14 @@ namespace Durin
 				auto& RHIContext = GDynamicRHI && GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue()
 					? Context.SelectQueue(bRelease ? Transfer->GetSourceQueue() : Transfer->GetDestinationQueue())
 					: Context.GetQueueContext();
-				if (bRelease) RHIContext.RHIReleaseQueueOwnership(Transfer);
+				// The legacy command selects a queue, then uses the same executor
+				// accounting and generation resolution as an explicit transition.
+				if (const auto& Edge = Transfer->Transition)
+				{
+					require(Context.OpenTransitions);
+					Edge->ExecuteParticipant(RHIContext, *Context.OpenTransitions, Edge, bRelease);
+				}
+				else if (bRelease) RHIContext.RHIReleaseQueueOwnership(Transfer);
 				else RHIContext.RHIAcquireQueueOwnership(Transfer);
 			}
 		};
@@ -1097,8 +1105,7 @@ namespace Durin
 			{
 				require(List.OpenTransitions);
 				List.Retain(Transition);
-				if constexpr (Begin) Transition->ExecuteBegin(List.GetComputeContext(), *List.OpenTransitions, Transition);
-				else Transition->ExecuteEnd(List.GetComputeContext(), *List.OpenTransitions, Transition);
+				Transition->ExecuteParticipant(List.GetComputeContext(), *List.OpenTransitions, Transition, Begin);
 			}
 			std::shared_ptr<FRHITransition> Transition;
 		};
@@ -3213,7 +3220,7 @@ namespace Durin
 	{
 		requiref(Transition, "Split transition begin requires a valid object.");
 		FCommands::CheckBarrierScope(*this);
-		requiref(ActivePipeline == Transition->GetSrcPipelines(), "Transition begin requires its source pipeline.");
+		requiref(HasRHIPipeline(Transition->GetSrcPipelines(), ActivePipeline), "Transition begin requires its source pipeline.");
 		RecordCommand<FCommands::TSplitTransitionCommand<true>>(std::move(Transition));
 	}
 
@@ -3222,7 +3229,7 @@ namespace Durin
 	{
 		requiref(Transition, "Split transition end requires a valid object.");
 		FCommands::CheckBarrierScope(*this);
-		requiref(ActivePipeline == Transition->GetDstPipelines(), "Transition end requires its destination pipeline.");
+		requiref(HasRHIPipeline(Transition->GetDstPipelines(), ActivePipeline), "Transition end requires its destination pipeline.");
 		RecordCommand<FCommands::TSplitTransitionCommand<false>>(std::move(Transition));
 	}
 

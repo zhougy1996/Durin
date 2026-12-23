@@ -34,7 +34,6 @@ namespace Durin::VulkanRHI
 	class FVulkanComputePipelineState;
 	class FVulkanTexture;
 	class FVulkanGPUTimingQuery;
-	class FVulkanQueueTransfer;
 
 	// Translates backend-neutral command-list operations into Vulkan command recording.
 	class FVulkanCommandListContext : public IRHICommandContext
@@ -55,10 +54,6 @@ namespace Durin::VulkanRHI
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override;
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override;
 		auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override;
-		auto RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override;
-		auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override;
-		VULKANRHI_API auto ReleaseQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void;
-		VULKANRHI_API auto AcquireQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void;
 
 		auto RHISetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void override;
 
@@ -177,7 +172,7 @@ namespace Durin::VulkanRHI
 
 		// Seals and transfers ownership; native submission is coordinator-owned.
 		VULKANRHI_API auto Finalize() -> std::unique_ptr<FVulkanPayload>;
-		auto HasPendingCommands() const -> bool { return !Payloads.empty(); }
+		auto HasPendingCommands() const -> bool { return bool(ActivePayload); }
 		VULKANRHI_API auto GetRecordingSyncPoint() const -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void;
 		auto RetainWriteRange(const std::shared_ptr<FRHIDynamicBufferWriteRange>& Range) -> void;
@@ -209,7 +204,10 @@ namespace Durin::VulkanRHI
 			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed, bool bIndirect = false) -> void;
 		auto PrepareNewCommandBuffer(FVulkanPayload& InPayload) -> void;
 
-		auto GetPayload() -> FVulkanPayload&;
+		enum class EPhase : uint8 { Wait, Execute, Signal };
+		auto GetPayload(EPhase Phase = EPhase::Execute) -> FVulkanPayload&;
+		auto CurrentPayload() -> FVulkanPayload&;
+		void AddPayloadWait(const FRHIGPUSyncPointRef& Producer);
 
 		FVulkanDynamicRHI* RHI = nullptr;
 
@@ -247,7 +245,8 @@ namespace Durin::VulkanRHI
 		std::shared_ptr<FRHIDynamicBufferWriteRange> BoundIndexWriteRange;
 		TRefCountPtr<FRHIBuffer> BoundLogicalIndexBuffer;
 
-		std::vector<FVulkanPayload*> Payloads;
+		std::unique_ptr<FVulkanPayload> ActivePayload;
+		EPhase CurrentPhase = EPhase::Wait;
 		std::shared_ptr<void> ReplayStorageOwner;
 		bool bInsideGPUSubmission = false;
 		std::vector<std::string> DiagnosticRegions;

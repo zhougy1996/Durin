@@ -191,8 +191,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHICreateTransition(FRHITransitionDesc Desc)
 		-> std::shared_ptr<FRHITransition>
 	{
-		if (!Device || !Desc.IsSupported(RHIGetQueueCapabilities())) return {};
-		return std::make_shared<FVulkanTransition>(*Device, std::move(Desc));
+		return Device ? FVulkanTransition::Create(*Device, std::move(Desc)) : nullptr;
 	}
 
 	auto FVulkanDynamicRHI::RHIGetCompletionStatus(const FRHIGPUSyncPointRef& SyncPoint) const
