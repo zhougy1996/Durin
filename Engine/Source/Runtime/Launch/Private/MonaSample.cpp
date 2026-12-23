@@ -110,23 +110,26 @@ namespace Durin::MonaSample
 		std::unique_ptr<FSample> Sample;
 		std::weak_ptr<MWindow> PendingOwner;
 
-		auto BuildSettings() -> std::shared_ptr<MScrollBox>
+		auto SettingsTheme() -> std::shared_ptr<const FMonaStyleSet>
+		{
+			FMonaStyles Styles;
+			Styles.Heading.Text.FontSize = 24;
+			Styles.Heading.Padding = 14;
+			Styles.Caption.Text.Foreground = 0xffe6c087;
+			Styles.Caption.Padding = 12;
+			Styles.Numeric.Field.Label.Padding = 12;
+			Styles.Primary.Label.Padding = 12;
+			Styles.Primary.Frame.Background = FMonaBrush::Solid(0xff695128);
+			return FMonaStyleSet::Create(std::move(Styles));
+		}
+
+		auto BuildSettings(const FMonaStyles& Styles) -> std::shared_ptr<MScrollBox>
 		{
 			auto Form = std::make_shared<MScrollBox>();
-			FMonaStyle Title;
-			Title.Text.FontSize = 24;
-			Title.Padding = 14;
-			FMonaStyle Caption;
-			Caption.Text.Foreground = 0xffe6c087;
-			Caption.Padding = 12;
-			FMonaStyle Row;
-			Row.Padding = 12;
-			FMonaStyle Action = Row;
-			Action.Frame.Background = 0xff695128;
 
-			Form->AddChild(std::make_shared<MLabel>("文字设置   Typography", Title));
-			Form->AddChild(std::make_shared<MLabel>("拖动或按 ← → 调整    Tab 切换控件", Caption));
-			auto Preview = std::make_shared<MLabel>("山间日出   Sunrise 06:30", Title);
+			Form->AddChild(std::make_shared<MLabel>("文字设置   Typography", &FMonaStyles::Heading));
+			Form->AddChild(std::make_shared<MLabel>("拖动或按 ← → 调整    Tab 切换控件", &FMonaStyles::Caption));
+			auto Preview = std::make_shared<MLabel>("山间日出   Sunrise 06:30", &FMonaStyles::Heading);
 			Form->AddChild(Preview);
 			struct FSettings
 			{
@@ -134,7 +137,7 @@ namespace Durin::MonaSample
 				int32 Opacity = 90;
 			};
 			auto Settings = std::make_shared<FSettings>();
-			auto Refresh = [Settings, Preview, Title] {
+			auto Refresh = [Settings, Preview, Title = Styles.Heading] {
 				auto Style = Title;
 				Style.Text.FontSize = static_cast<float>(Settings->Size);
 				Style.Text.Foreground = 0x00ffffffu | (static_cast<uint32>(Settings->Opacity * 255 / 100) << 24);
@@ -145,25 +148,27 @@ namespace Durin::MonaSample
 				[Settings, Refresh](EMonaEdit, int32 Value) {
 					Settings->Size = Value;
 					Refresh();
-				}, Row);
+				});
 			auto Opacity = MNumericDrag::Create(Settings->Opacity, 20, 100,
 				[Settings, Refresh](EMonaEdit, int32 Value) {
 					Settings->Opacity = Value;
 					Refresh();
-				}, Row);
-			Form->AddChild(std::make_shared<MLabel>("字号   Font size", Caption));
+				});
+			Form->AddChild(std::make_shared<MLabel>("字号   Font size", &FMonaStyles::Caption));
 			Form->AddChild(Size);
-			Form->AddChild(std::make_shared<MLabel>("不透明度   Opacity (%)", Caption));
+			Form->AddChild(std::make_shared<MLabel>("不透明度   Opacity (%)", &FMonaStyles::Caption));
 			Form->AddChild(Opacity);
 			Form->AddChild(std::make_shared<MBox>(FVector2f{1, 16}, 0));
-			Form->AddChild(MButton::Create("恢复默认   Reset",
+			auto Reset = MButton::Create("恢复默认   Reset",
 				[Settings, Size, Opacity, Refresh] {
 					*Settings = {};
 					Size->SetValue(Settings->Size);
 					Opacity->SetValue(Settings->Opacity);
 					Refresh();
-				}, Action));
-			Form->AddChild(std::make_shared<MLabel>("Esc 取消拖动   •   Enter 确认按钮", Caption));
+				});
+			Reset->SetStyleRole(&FMonaStyles::Primary);
+			Form->AddChild(Reset);
+			Form->AddChild(std::make_shared<MLabel>("Esc 取消拖动   •   Enter 确认按钮", &FMonaStyles::Caption));
 			return Form;
 		}
 
@@ -174,11 +179,13 @@ namespace Durin::MonaSample
 		{
 			Sample = std::make_unique<FSample>();
 			auto Window = std::make_shared<MWindow>();
+			std::shared_ptr<const FMonaStyleSet> Theme;
 			if (Mode == ESample::Controls)
 			{
+				Theme = SettingsTheme();
 				Window->SetTitle("Mona Settings");
 				Window->ReshapeWindow({90, 90}, {420, 464});
-				Window->SetContent(BuildSettings());
+				Window->SetContent(BuildSettings(Theme->Values));
 			}
 			else
 			{
@@ -215,6 +222,7 @@ namespace Durin::MonaSample
 				Shutdown();
 				return {};
 			}
+			if (Theme) Mona::FMonaApplication::Get().SetSurfaceStyleSet(Window, std::move(Theme));
 			// Keep a separate render target, but follow the host's approved destruction.
 			Owner->AddChildWindow(Window);
 			Sample->Window = Window;

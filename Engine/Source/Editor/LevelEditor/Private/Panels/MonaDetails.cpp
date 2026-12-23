@@ -16,6 +16,16 @@ namespace Durin::LevelEditor
 {
 	FMonaDetails::~FMonaDetails() { Close(); }
 
+	auto FMonaDetails::CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>
+	{
+		FMonaStyles Styles;
+		Styles.Heading.Text.FontSize = 21;
+		Styles.Heading.Padding = 14;
+		Styles.Caption.Text.Foreground = 0xffe6c087;
+		Styles.Caption.Padding = 12;
+		return FMonaStyleSet::Create(std::move(Styles));
+	}
+
 	auto FMonaDetails::Open(DTransactor& History) -> void
 	{
 		if (auto Existing = Window.lock(); Existing && Existing->IsRetainedSurface())
@@ -39,6 +49,7 @@ namespace Durin::LevelEditor
 			return;
 		}
 		Owner->AddChildWindow(Panel);
+		Mona::FMonaApplication::Get().SetSurfaceStyleSet(Panel, CreateStyleSet());
 		Attach(Panel, History);
 	}
 
@@ -254,16 +265,10 @@ namespace Durin::LevelEditor
 	auto FMonaDetails::Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>
 	{
 		auto Form = std::make_shared<MScrollBox>();
-		FMonaStyle Title;
-		Title.Text.FontSize = 21;
-		Title.Padding = 14;
-		FMonaStyle Caption;
-		Caption.Text.Foreground = 0xffe6c087;
-		Caption.Padding = 12;
-		Form->AddChild(std::make_shared<MLabel>(Target ? Target->GetName() : "Component details", Title));
+		Form->AddChild(std::make_shared<MLabel>(Target ? Target->GetName() : "Component details", &FMonaStyles::Heading));
 		if (!bWritable)
 		{
-			Form->AddChild(std::make_shared<MLabel>(Target ? "Read-only component" : "Select one scene component in Details.", Caption));
+			Form->AddChild(std::make_shared<MLabel>(Target ? "Read-only component" : "Select one scene component in Details.", &FMonaStyles::Caption));
 			return Form;
 		}
 
@@ -277,11 +282,11 @@ namespace Durin::LevelEditor
 				Group = Row.Group;
 				auto Heading = Row.Group;
 				std::ranges::replace(Heading, '|', '/');
-				Form->AddChild(std::make_shared<MLabel>(std::move(Heading), Caption));
+				Form->AddChild(std::make_shared<MLabel>(std::move(Heading), &FMonaStyles::Caption));
 			}
 			Form->AddChild(MakeValueWidget(*Target, Row));
 		}
-		Form->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", Caption));
+		Form->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
 		for (bool bRedo : {false, true})
 			Form->AddChild(MButton::Create(bRedo ? "Redo" : "Undo", [Weak, Version, bRedo] {
 				if (auto Self = Weak.lock(); Self && Version == Self->Generation)

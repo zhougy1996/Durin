@@ -252,8 +252,13 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 		EXPECT_EQ(Packet.Batches.front().Scissor[0], std::round(Hud->front().Clip.Min.x * Scale));
 	}
 	// Interrupt a press on Resume, then switch to keyboard without firing it.
-	const auto Resume = std::ranges::find(*Menu, 0xff605320u, &FMonaBox::Color);
+	// First full-width button after the modal shade and heading.
+	const auto Resume = std::ranges::find_if(*Menu, [&](const FMonaBox& Box) {
+		return !Box.Text && Box.Bounds.Min.x > Size.x * 0.25f && Box.Bounds.Max.x > Size.x * 0.5f
+			&& Box.Bounds.Min.y < Size.y * 0.5f;
+	});
 	ASSERT_NE(Resume, Menu->end());
+	EXPECT_EQ(Resume->Color, 0xff605320u);
 	const FVector2d Center((Resume->Bounds.Min + Resume->Bounds.Max) * 0.5f);
 	Host.Pointer(EMonaInput::Move, Center);
 	const auto Hovered = Host.Paint(Size);

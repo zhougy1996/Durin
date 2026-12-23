@@ -3,7 +3,7 @@
 #include "Logging/LogMacros.h"
 #include "Misc/StringConvert.h"
 #include "Rendering/MonaReview.h"
-#include "Widgets/MControls.h"
+#include "Styling/MonaStyle.h"
 
 #if defined(_WIN32)
 #include "Fonts/WindowsGlyphAtlas.h"

@@ -11,6 +11,7 @@ namespace Durin::Mona
 	struct FSurfaceBuffers
 	{
 		std::array<FBufferRHIRef, FrameInFlight> Vertices;
+		FSurfaceImageCache Images;
 		struct FRun
 		{
 			FTextureRHIRef Texture;

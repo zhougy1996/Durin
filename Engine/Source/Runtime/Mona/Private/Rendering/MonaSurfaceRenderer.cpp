@@ -151,6 +151,16 @@ namespace Durin::Mona
 		const auto Start = Review::Now();
 		uint64 TextBytes = 0, Draws = 0;
 		ResolveText(Cmd, Buffers, Packet, TextBytes);
+		Buffers.Images.Resolve(Packet, [&Cmd](const FMonaImageData& Image) -> FTextureRHIRef {
+			auto Desc = FRHITextureCreateDesc::Create2D("MonaImage", Image.Width, Image.Height, EPixelFormat::RGBA8_UNORM);
+			Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
+			auto Texture = RHICreateTexture(Desc);
+			if (!Texture) return {};
+			Cmd.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Image.Width, Image.Height),
+				Image.Width * 4, std::as_bytes(std::span(Image.Pixels)));
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+			return Texture;
+		});
 		FRHIRenderPassInfo Pass{};
 		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Back->GetFormat();
@@ -187,6 +197,7 @@ namespace Durin::Mona
 			Params.ImageSampler = R.Sampler;
 			for (const auto& Batch : Packet.Batches)
 			{
+				if (Batch.Artwork && !Batch.Texture) continue;
 				if (Batch.Receipt)
 				{
 					const auto Generation = Batch.Receipt->GetProduced();

@@ -7,19 +7,23 @@ namespace Durin
 		auto PaintControl(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip,
 			const FMonaFrameStyle& Style, const MWidget& Widget, bool PressedInside) -> void
 		{
-			Out.push_back({Bounds, Clip, Style.Resolve(Widget, PressedInside)});
-			if (Widget.HasFocusWithin())
-			{
-				Bounds.Max.x = Bounds.Min.x + 3;
-				Out.push_back({Bounds, Clip, Style.Focus});
-			}
+			Style.Resolve(Widget, PressedInside).Paint(Out, Bounds, Clip);
+			if (Widget.HasFocusWithin()) Style.Focus.PaintLeft(Out, Bounds, Clip);
 		}
 	}
 
 	auto MBorder::SetFrameStyle(FMonaFrameStyle Style) -> void
 	{
-		if (!CanChange() || Frame == Style) return;
-		Frame = Style;
+		if (!CanChange() || !Style.IsValid()) return;
+		LocalFrame = std::make_unique<FMonaFrameStyle>(std::move(Style));
+		ApplyFrame(*LocalFrame);
+	}
+
+	auto MBorder::ApplyFrame(const FMonaFrameStyle& Style) -> void
+	{
+		const auto& Next = LocalFrame ? *LocalFrame : Style;
+		if (Frame == Next) return;
+		Frame = Next;
 		Invalidate(EMonaDirty::Paint);
 	}
 
@@ -28,15 +32,26 @@ namespace Durin
 		PaintControl(Out, Bounds, Clip, Frame, *this, IsPressed() && IsHovered());
 	}
 
-	auto MButton::Create(std::string Caption, std::function<void()> OnClick, FMonaStyle Style)
+	auto MButton::Create(std::string Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style)
 		-> std::shared_ptr<MButton>
 	{
-		auto Button = std::make_shared<MButton>(std::move(OnClick), Style.Frame);
-		const float Pad = std::isfinite(Style.Padding) && Style.Padding >= 0 ? Style.Padding : 0;
-		Style.Padding = 0;
-		auto Label = std::make_shared<MLabel>(std::move(Caption), std::move(Style));
-		Button->SetContent(Label, {.Padding = {Pad, Pad, Pad, Pad}});
+		auto Button = std::make_shared<MButton>(std::move(OnClick));
+		auto Label = std::make_shared<MLabel>(std::move(Caption));
+		Button->CaptionLabel = Label;
+		Button->SetContent(Label);
+		Button->InitializeStyle(std::move(Style));
 		return Button;
+	}
+
+	auto MButton::ApplyStyle(const FMonaButtonStyle& Style) -> void
+	{
+		ApplyFrame(Style.Frame);
+		auto Label = CaptionLabel.lock();
+		if (!Label || Label->GetParent().get() != this) return;
+		auto Text = Style.Label;
+		const float Pad = std::exchange(Text.Padding, 0.f);
+		Label->SetStyle(std::move(Text));
+		SetContent(Label, {.Padding = {Pad, Pad, Pad, Pad}});
 	}
 
 	auto MButton::SetText(std::string Caption) -> void
@@ -77,84 +92,85 @@ namespace Durin
 		return Reply;
 	}
 
-	class MCheckIndicator final : public MBox
+	// A state change only repaints. Both images occupy a single stable layout slot.
+	class MStateImage final : public MLeafWidget
 	{
 	public:
-		MCheckIndicator(const std::shared_ptr<MCheckBox>& Owner, const FMonaStyle& InStyle)
-			: MBox(FVector2f(InStyle.Text.FontSize), 0), Check(Owner), Style(InStyle) {}
+		auto SetStyle(const FMonaIconStyle& Value) -> void
+		{
+			if (Style == Value) return;
+			const bool Resize = Style.Extent() != Value.Extent();
+			Style = Value;
+			Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+		}
+
+		auto SetAlternate(bool Value) -> void
+		{
+			if (bAlternate == Value) return;
+			bAlternate = Value;
+			Invalidate(EMonaDirty::Paint);
+		}
 
 	private:
+		auto ComputeDesiredSize() const -> FVector2f override { return Style.Extent(); }
 		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			auto Owner = Check.lock();
-			if (!Owner) return;
-			const uint32 Ink = IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled;
-			const FVector2f Inset((Bounds.Max.x - Bounds.Min.x) * 0.1f);
-			Out.push_back({Bounds, Clip, Ink});
-			Out.push_back({{Bounds.Min + Inset, Bounds.Max - Inset}, Clip, Style.Frame.Background});
-			if (Owner->IsChecked())
-				Out.push_back({{Bounds.Min + 2.f * Inset, Bounds.Max - 2.f * Inset}, Clip, Ink});
+			auto Brush = bAlternate ? Style.Alternate : Style.Normal;
+			if (!IsEffectivelyEnabled()) Brush.Tint = Style.DisabledTint;
+			const auto Min = (Bounds.Min + Bounds.Max - Brush.Size) * 0.5f;
+			Brush.Paint(Out, {Min, Min + Brush.Size}, Clip);
 		}
-		std::weak_ptr<MCheckBox> Check;
-		FMonaStyle Style;
+
+		FMonaIconStyle Style;
+		bool bAlternate = false;
 	};
 
-	auto MCheckBox::Create(std::string Caption, bool Initial, FChange Change, FMonaStyle Style)
+	auto MCheckBox::Create(std::string Caption, bool Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
 		-> std::shared_ptr<MCheckBox>
 	{
-		auto LabelStyle = Style;
-		LabelStyle.Padding = 0;
-		return Create(std::make_shared<MLabel>(std::move(Caption), std::move(LabelStyle)), Initial,
-			std::move(Change), std::move(Style));
+		auto Label = std::make_shared<MLabel>(std::move(Caption));
+		auto Check = Create(Label, Initial, std::move(Change), std::move(Style));
+		if (Check)
+		{
+			Check->CaptionLabel = Label;
+			Check->OnStyleChanged();
+		}
+		return Check;
 	}
 
-	auto MCheckBox::Create(std::shared_ptr<MWidget> Content, bool Initial, FChange Change, FMonaStyle Style)
+	auto MCheckBox::Create(std::shared_ptr<MWidget> Content, bool Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
 		-> std::shared_ptr<MCheckBox>
 	{
-		if (!Content || !Style.IsValid()) return {};
-		auto Check = std::shared_ptr<MCheckBox>(new MCheckBox(Initial, std::move(Change), Style.Frame));
-		const float Pad = Style.Padding;
-		auto Row = std::make_shared<MHorizontalBox>();
-		Row->AddChild(std::make_shared<MCheckIndicator>(Check, Style),
-			{.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
-		if (!Row->AddChild(Content, {.Vertical = EMonaAlign::Center, .FillWeight = 1.f})) return {};
-		Check->SetContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
+		if (!Content) return {};
+		auto Check = std::shared_ptr<MCheckBox>(new MCheckBox(Initial, std::move(Change)));
+		Check->Row = std::make_shared<MHorizontalBox>();
+		Check->Indicator = std::make_shared<MStateImage>();
+		Check->Indicator->SetAlternate(Initial);
+		Check->Row->AddChild(Check->Indicator);
+		if (!Check->Row->AddChild(Content, {.Vertical = EMonaAlign::Center, .FillWeight = 1.f})) return {};
+		Check->InitializeStyle(std::move(Style));
 		return Check;
+	}
+
+	auto MCheckBox::ApplyStyle(const FMonaCheckBoxStyle& Style) -> void
+	{
+		ApplyFrame(Style.Button.Frame);
+		Indicator->SetStyle(Style.Indicator);
+		auto Text = Style.Button.Label;
+		const float Pad = std::exchange(Text.Padding, 0.f);
+		if (CaptionLabel) CaptionLabel->SetStyle(std::move(Text));
+		Row->SetSlot(Indicator, {.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
+		SetContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
 	}
 
 	auto MCheckBox::SetChecked(bool Value) -> void
 	{
 		if (!CanChange() || bChecked == Value) return;
 		bChecked = Value;
-		Invalidate(EMonaDirty::Paint);
+		Indicator->SetAlternate(Value);
 	}
 
-	class MComboBox::MArrow final : public MBox
-	{
-	public:
-		explicit MArrow(const std::shared_ptr<MComboBox>& Combo) : MBox({}, 0), Owner(Combo) {}
-
-	private:
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			auto Combo = Owner.lock();
-			if (!Combo) return;
-			const auto& Style = Combo->Style;
-			const uint32 Color = IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled;
-			const FVector2f Center = (Bounds.Min + Bounds.Max) * 0.5f;
-			const float Unit = Style.Text.FontSize / 16;
-			for (int I = 0; I < 3; ++I)
-			{
-				const float Y = Center.y + ((Combo->IsOpen() ? 1 - I : I - 1) * 2 - 1) * Unit;
-				const float Half = (5.f - 2.f * I) * Unit;
-				Out.push_back({{{Center.x - Half, Y}, {Center.x + Half, Y + 2 * Unit}}, Clip, Color});
-			}
-		}
-
-		std::weak_ptr<MComboBox> Owner;
-	};
-
-	auto MComboBox::Create(std::string Caption, std::vector<std::string> Options, FSelect Select, FMonaStyle Style)
+	auto MComboBox::Create(std::string Caption, std::vector<std::string> Options, FSelect Select, std::optional<FMonaComboStyle> Style)
 		-> std::shared_ptr<MComboBox>
 	{
 		auto Combo = std::shared_ptr<MComboBox>(new MComboBox);
@@ -163,12 +179,12 @@ namespace Durin
 		Combo->Row = std::make_shared<MHorizontalBox>();
 		Combo->Caption = std::make_shared<MLabel>(std::move(Caption));
 		Combo->ValueLabel = std::make_shared<MLabel>("");
-		Combo->Arrow = std::make_shared<MArrow>(Combo);
+		Combo->Arrow = std::make_shared<MStateImage>();
 		Combo->Caption->SetCollapsed(Combo->Caption->GetText().empty());
 		Combo->Row->AddChild(Combo->Caption);
 		Combo->Row->AddChild(Combo->ValueLabel, {.FillWeight = 1.f});
 		Combo->Row->AddChild(Combo->Arrow);
-		Combo->SetStyle(Style.IsValid() ? std::move(Style) : FMonaStyle{});
+		Combo->InitializeStyle(std::move(Style));
 		return Combo;
 	}
 
@@ -185,8 +201,8 @@ namespace Durin
 	class MComboBox::MOption final : public MLabel
 	{
 	public:
-		MOption(const std::shared_ptr<MComboBox>& Combo, size_t InIndex, const FMonaStyle& Style)
-			: MLabel(Combo->Options[InIndex], Style), Owner(Combo), Index(InIndex) {}
+		MOption(const std::shared_ptr<MComboBox>& Combo, size_t InIndex, const FMonaOptionStyle& Style)
+			: MLabel(Combo->Options[InIndex], Style.Label), Owner(Combo), Index(InIndex) {}
 
 	private:
 		auto ComputeDesiredSize() const -> FVector2f override
@@ -200,16 +216,12 @@ namespace Durin
 		{
 			if (auto Combo = Owner.lock())
 			{
-				const auto& Frame = GetStyle().Frame;
+				const auto& Option = Combo->Style.Option;
 				const bool Active = Pressed && IsHovered();
-				const auto Color = !Active && Combo->Highlight == Index ? Frame.Highlight : Frame.Resolve(*this, Active);
-				Out.push_back({Bounds, Clip, Color});
-				if (Combo->Selected == Index)
-				{
-					auto Mark = Bounds;
-					Mark.Max.x = Mark.Min.x + 3;
-					Out.push_back({Mark, Clip, Frame.Selected});
-				}
+				const auto& Brush = IsEffectivelyEnabled() && !Active && Combo->Highlight == Index
+					? Option.Highlight : Option.Frame.Resolve(*this, Active);
+				Brush.Paint(Out, Bounds, Clip);
+				if (Combo->Selected == Index) Option.Selected.PaintLeft(Out, Bounds, Clip);
 				MLabel::OnPaint(Out, Bounds, Clip);
 			}
 		}
@@ -238,34 +250,35 @@ namespace Durin
 	class MComboBox::MMenu final : public MScrollBox
 	{
 	public:
-		auto ApplyStyle(const FMonaStyle& Style) -> void
+		auto ApplyStyle(const FMonaOptionStyle& Style) -> void
 		{
 			for (const auto& Item : GetChildren())
-				std::static_pointer_cast<MOption>(Item)->SetStyle(Style);
+				std::static_pointer_cast<MOption>(Item)->SetStyle(Style.Label);
 		}
 	};
 
-	auto MComboBox::SetStyle(FMonaStyle Value) -> void
+	auto MComboBox::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
-		if (!CanChange() || !Value.IsValid() || (Style == Value && Row->GetParent())) return;
-		Style = std::move(Value);
-		SetFrameStyle(Style.Frame);
-		auto Text = Style;
+		ApplyFrame(Value.Button.Frame);
+		if (Style == Value && Row->GetParent()) return;
+		Style = Value;
+		Invalidate(EMonaDirty::Paint);
+		auto Text = Style.Button.Label;
 		const float Pad = std::exchange(Text.Padding, 0.f);
 		Caption->SetStyle(Text);
 		ValueLabel->SetStyle(Text);
-		Arrow->SetSize(FVector2f(Style.Text.FontSize));
+		Arrow->SetStyle(Style.Arrow);
 		Row->SetSlot(Caption, {.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
 		Row->SetSlot(Arrow, {.Padding = {.Left = Pad}, .Vertical = EMonaAlign::Center});
 		SetContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
-		if (auto List = Menu.lock()) List->ApplyStyle(Style);
+		if (auto List = Menu.lock()) List->ApplyStyle(Style.Option);
 	}
 
 	auto MComboBox::OpenMenu() -> void
 	{
 		auto Self = std::static_pointer_cast<MComboBox>(shared_from_this());
 		auto List = std::make_shared<MMenu>();
-		for (size_t I = 0; I < Options.size(); ++I) List->AddChild(std::make_shared<MOption>(Self, I, Style));
+		for (size_t I = 0; I < Options.size(); ++I) List->AddChild(std::make_shared<MOption>(Self, I, Style.Option));
 		auto Place = [](FMonaRect Anchor, FVector2f Desired, FVector2f Extent) {
 			const float Below = Extent.y - Anchor.Max.y;
 			const bool Above = Desired.y > Below && Anchor.Min.y > Below;
@@ -279,13 +292,13 @@ namespace Durin
 		Menu = List;
 		Highlight = Selected.value_or(0);
 		List->RevealRow(Highlight);
-		Invalidate(EMonaDirty::Paint);
+		Arrow->SetAlternate(true);
 	}
 
 	auto MComboBox::OnPopupDismissed() -> void
 	{
 		Menu.reset();
-		Invalidate(EMonaDirty::Paint);
+		Arrow->SetAlternate(false);
 	}
 
 	auto MComboBox::Choose(size_t Index) -> void
@@ -327,8 +340,8 @@ namespace Durin
 	class MNumericDrag::MNumberEditor final : public MTextEntry
 	{
 	public:
-		MNumberEditor(const std::shared_ptr<MNumericDrag>& Field, FMonaStyle Style)
-			: MTextEntry({}, std::move(Style)), Owner(Field) {}
+		MNumberEditor(const std::shared_ptr<MNumericDrag>& Field)
+			: MTextEntry({}, {}), Owner(Field) {}
 
 		auto Start(double Value) -> void
 		{
@@ -362,7 +375,7 @@ namespace Durin
 		std::weak_ptr<MNumericDrag> Owner;
 	};
 
-	auto MNumericDrag::Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle Style)
+	auto MNumericDrag::Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style)
 		-> std::shared_ptr<MNumericDrag>
 	{
 		return Create(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
@@ -372,26 +385,37 @@ namespace Durin
 			}, std::move(Style));
 	}
 
-	auto MNumericDrag::Create(double Initial, FMonaNumber Format, FNumericEdit OnEdit, FMonaStyle Style)
+	auto MNumericDrag::Create(double Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style)
 		-> std::shared_ptr<MNumericDrag>
 	{
 		auto Field = std::shared_ptr<MNumericDrag>(new MNumericDrag);
-		const float Pad = std::isfinite(Style.Padding) && Style.Padding >= 0 ? Style.Padding : 0;
-		Style.Padding = 0;
-		Field->Frame = Style.Frame;
-		Field->Caption = std::make_shared<MLabel>("", Style);
-		Field->DisplayValue = std::make_shared<MLabel>("", Style);
-		Field->Units = std::make_shared<MLabel>("", Style);
-		Field->Editor = std::make_shared<MNumberEditor>(Field, Style);
+		Field->Caption = std::make_shared<MLabel>("");
+		Field->DisplayValue = std::make_shared<MLabel>("");
+		Field->Units = std::make_shared<MLabel>("");
+		Field->Editor = std::make_shared<MNumberEditor>(Field);
 		Field->Editor->SetCollapsed(true);
-		auto Row = std::make_shared<MHorizontalBox>();
-		Row->AddChild(Field->Caption, {.Padding = {.Right = Pad}});
-		Row->AddChild(Field->DisplayValue, {.FillWeight = 1.f});
-		Row->AddChild(Field->Editor, {.FillWeight = 1.f});
-		Row->AddChild(Field->Units, {.Padding = {.Left = Pad}});
-		Field->ReplaceContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
+		Field->Row = std::make_shared<MHorizontalBox>();
+		Field->Row->AddChild(Field->Caption);
+		Field->Row->AddChild(Field->DisplayValue, {.FillWeight = 1.f});
+		Field->Row->AddChild(Field->Editor, {.FillWeight = 1.f});
+		Field->Row->AddChild(Field->Units);
+		Field->InitializeStyle(std::move(Style));
 		Field->RebindNumber(Initial, std::move(Format), std::move(OnEdit));
 		return Field;
+	}
+
+	auto MNumericDrag::ApplyStyle(const FMonaNumericStyle& Value) -> void
+	{
+		if (Frame != Value.Field.Frame || Range != Value.Range) Invalidate(EMonaDirty::Paint);
+		Frame = Value.Field.Frame;
+		Range = Value.Range;
+		auto Text = Value.Field;
+		const float Pad = std::exchange(Text.Label.Padding, 0.f);
+		for (auto& Label : {Caption, DisplayValue, Units}) Label->SetStyle(Text.Label);
+		Editor->SetStyle(std::move(Text));
+		Row->SetSlot(Caption, {.Padding = {.Right = Pad}});
+		Row->SetSlot(Units, {.Padding = {.Left = Pad}});
+		ReplaceContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
 	}
 
 	auto MNumericDrag::IsEditingText() const -> bool { return Editor->IsEditingText(); }
@@ -567,9 +591,8 @@ namespace Durin
 		{
 			const float Ratio = static_cast<float>((Value - *Format.Minimum) / (*Format.Maximum - *Format.Minimum));
 			FMonaRect Bar = Bounds;
-			Bar.Min.y = Bar.Max.y - 2;
 			Bar.Max.x = Bar.Min.x + (Bar.Max.x - Bar.Min.x) * Ratio;
-			if (Ratio > 0) Out.push_back({Bar, Clip, Frame.Focus});
+			if (Ratio > 0) Range.PaintBottom(Out, Bar, Clip);
 		}
 	}
 

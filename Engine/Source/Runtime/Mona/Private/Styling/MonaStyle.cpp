@@ -1,0 +1,113 @@
+#include "Styling/MonaStyle.h"
+
+namespace Durin
+{
+	static auto ValidBrush(const FMonaBrush& Brush) -> bool
+	{
+		return Brush.IsValid() && (Brush.Draw == EMonaBrushDraw::None || Brush.Draw == EMonaBrushDraw::Solid || Brush.Image);
+	}
+
+	// White, straight-alpha masks. Keep RGB white in transparent texels for linear filtering.
+	static auto Icon(std::array<uint16, 16> Rows) -> FMonaBrush
+	{
+		std::array<uint8, 16 * 16 * 4> Pixels;
+		Pixels.fill(255);
+		for (int Y = 0; Y < 16; ++Y)
+			for (int X = 0; X < 16; ++X)
+				if (!(Rows[Y] & (0x8000 >> X))) Pixels[(Y * 16 + X) * 4 + 3] = 0;
+		return {EMonaBrushDraw::Image, 0xfff6f3ed, FMonaImageData::Create(16, 16, Pixels), {16, 16}};
+	}
+
+	auto FMonaIconStyle::Check() -> FMonaIconStyle
+	{
+		static const FMonaIconStyle Style{
+			Icon({0xffff, 0xffff, 0xc003, 0xc003, 0xc003, 0xc003, 0xc003, 0xc003,
+				0xc003, 0xc003, 0xc003, 0xc003, 0xc003, 0xc003, 0xffff, 0xffff}),
+			Icon({0xffff, 0xffff, 0xc003, 0xc003, 0xc01b, 0xc03b, 0xc073, 0xcce3,
+				0xdfc3, 0xcf83, 0xc703, 0xc203, 0xc003, 0xc003, 0xffff, 0xffff})};
+		return Style;
+	}
+
+	auto FMonaIconStyle::Arrow() -> FMonaIconStyle
+	{
+		static const FMonaIconStyle Style{
+			Icon({0, 0, 0, 0, 0, 0x1ff8, 0x1ff8, 0x07e0, 0x07e0, 0x0180, 0x0180}),
+			Icon({0, 0, 0, 0, 0, 0x0180, 0x0180, 0x07e0, 0x07e0, 0x1ff8, 0x1ff8})};
+		return Style;
+	}
+
+	auto FMonaIconStyle::IsValid() const -> bool
+	{
+		return ValidBrush(Normal) && ValidBrush(Alternate);
+	}
+
+	auto FMonaOptionStyle::IsValid() const -> bool
+	{
+		return Label.IsValid() && Frame.IsValid() && ValidBrush(Highlight) && ValidBrush(Selected);
+	}
+
+	auto FMonaEditableStyle::IsValid() const -> bool
+	{
+		return Label.IsValid() && Frame.IsValid()
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+	}
+
+	auto FMonaFrameStyle::IsValid() const -> bool
+	{
+		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+	}
+
+	auto FMonaNumericStyle::IsValid() const -> bool
+	{
+		return Field.IsValid() && ValidBrush(Range);
+	}
+
+	auto FMonaStyleSet::Resolve(const FMonaStyleSet* Set) -> const FMonaStyles&
+	{
+		static const FMonaStyles Defaults;
+		return Set ? Set->Values : Defaults;
+	}
+
+	auto FMonaStyleSet::Create(FMonaStyles Values) -> std::shared_ptr<const FMonaStyleSet>
+	{
+		std::vector<std::string_view> Errors;
+		auto Validate = [&](auto Member, std::string_view Name) {
+			if ((Values.*Member).IsValid()) return;
+			Values.*Member = Resolve(nullptr).*Member;
+			Errors.push_back(Name);
+		};
+		Validate(&FMonaStyles::Label, "Label");
+		Validate(&FMonaStyles::Heading, "Heading");
+		Validate(&FMonaStyles::Caption, "Caption");
+		Validate(&FMonaStyles::Border, "Border");
+		Validate(&FMonaStyles::Button, "Button");
+		Validate(&FMonaStyles::Primary, "Primary");
+		Validate(&FMonaStyles::CheckBox, "CheckBox");
+		Validate(&FMonaStyles::Combo, "Combo");
+		Validate(&FMonaStyles::Editable, "Editable");
+		Validate(&FMonaStyles::Numeric, "Numeric");
+		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
+	}
+
+	auto FMonaStyleSet::GetResources() const -> std::vector<std::shared_ptr<const FMonaImageData>>
+	{
+		std::vector<std::shared_ptr<const FMonaImageData>> Images;
+		auto Add = [&](const FMonaBrush& Brush) {
+			if (Brush.Image && std::ranges::find(Images, Brush.Image) == Images.end()) Images.push_back(Brush.Image);
+		};
+		for (const auto* Frame : {&Values.Border, &Values.Button.Frame, &Values.Primary.Frame, &Values.CheckBox.Button.Frame,
+			&Values.Combo.Button.Frame, &Values.Combo.Option.Frame, &Values.Editable.Frame, &Values.Numeric.Field.Frame})
+			for (const auto* Brush : Frame->Brushes()) Add(*Brush);
+		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow})
+		{
+			Add(IconStyle->Normal);
+			Add(IconStyle->Alternate);
+		}
+		for (const auto* Edit : {&Values.Editable, &Values.Numeric.Field})
+			for (const auto* Brush : Edit->Brushes()) Add(*Brush);
+		Add(Values.Combo.Option.Highlight);
+		Add(Values.Combo.Option.Selected);
+		Add(Values.Numeric.Range);
+		return Images;
+	}
+}

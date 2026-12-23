@@ -146,6 +146,12 @@ namespace Durin
 	{
 		do
 		{
+			if (Style != RequestedStyle)
+			{
+				Style = RequestedStyle;
+				if (Content) Content->RefreshStyle();
+				if (Popup) Popup->RefreshStyle();
+			}
 			ArrangeTree();
 			if (!std::exchange(bRefreshHover, false) || !PointerPixels) return;
 			auto Target = EligibleHit(*PointerPixels / Scale);
@@ -154,7 +160,7 @@ namespace Durin
 			ChangeHover(Target);
 			bDispatch = false;
 			FlushEdits();
-		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover);
+		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover || Style != RequestedStyle);
 	}
 
 	auto FMonaWidgetRoot::ArrangeTree() -> void
@@ -220,8 +226,9 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Update() -> std::shared_ptr<const FMonaPaintList>
 	{
-		if (!bPaint || bTraversing || bDispatch) return Snapshot;
+		if (bTraversing || bDispatch || (!bPaint && Style == RequestedStyle)) return Snapshot;
 		RefreshLayout();
+		if (!bPaint) return Snapshot;
 		bTraversing = true;
 		auto Output = std::make_shared<FMonaPaintList>();
 		if (Snapshot) Output->reserve(Snapshot->size());

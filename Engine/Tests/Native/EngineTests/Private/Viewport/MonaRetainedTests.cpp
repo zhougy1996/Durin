@@ -22,6 +22,20 @@ namespace
 	};
 }
 
+TEST_F(FMonaRetainedTests, StaticPixelsAreValidatedAndOwnedWithoutRuntimeServices)
+{
+	using namespace Durin;
+	std::array<uint8, 8> Bytes{1, 2, 3, 4, 5, 6, 7, 8};
+	EXPECT_FALSE(FMonaImageData::Create(0, 0, {}));
+	EXPECT_FALSE(FMonaImageData::Create(1, 1, Bytes));
+	EXPECT_FALSE(FMonaImageData::Create(2, 2, Bytes));
+	EXPECT_FALSE(FMonaImageData::Create(UINT32_MAX, UINT32_MAX, Bytes));
+	const auto Image = FMonaImageData::Create(1, 2, Bytes);
+	ASSERT_TRUE(Image);
+	Bytes.fill(0);
+	EXPECT_EQ(Image->Pixels, (std::vector<uint8>{1, 2, 3, 4, 5, 6, 7, 8}));
+}
+
 TEST_F(FMonaRetainedTests, ConstructsWidgetWithoutRuntimeServices)
 {
 	auto Widget = std::make_shared<Durin::MWidget>();

@@ -15,6 +15,8 @@ namespace Durin
 		MONACORE_API ~FMonaWidgetRoot();
 		MONACORE_API auto SetContent(std::shared_ptr<MWidget> Widget) -> bool;
 		MONACORE_API auto SetSurface(FVector2f LogicalExtent, float PixelScale) -> bool;
+		// Coalesce requests until the next layout or publication boundary.
+		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void { RequestedStyle = std::move(Value); }
 		MONACORE_API auto Update() -> std::shared_ptr<const FMonaPaintList>;
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaPaintList> { return Snapshot; }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
@@ -50,6 +52,7 @@ namespace Durin
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
 		std::shared_ptr<MWidget> Content;
+		std::shared_ptr<const FMonaStyleSet> Style, RequestedStyle;
 		std::shared_ptr<MWidget> Popup;
 		std::weak_ptr<MWidget> Anchor;
 		MWidget::FPlacement PlacePopup = nullptr;

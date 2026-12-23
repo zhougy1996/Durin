@@ -24,6 +24,16 @@ Mounted containers with dynamic children update their child set after arrangemen
 
 `MListView` uses fixed row heights. Its generator should return a detached widget for each requested index, optionally rebinding the supplied recycled row. A rejected widget stops insertion at that edge. Only mounted rows count toward the realized range. A later layout can fill missing rows. Call `RefreshItems` after changing the data source. Hidden lists release rows on layout, including focus and capture, before any row is rebound.
 
+### Brushes and static images
+
+[FMonaBrush](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaBrush.h) describes no drawing, a solid fill, a stretched image or a sliced box. MImage uses the logical size of the selected UV region for measurement. Replacing the pixels at the same size only repaints. Frame brushes use their allotted bounds. Slot padding controls content placement independently of slice margins.
+
+Use FMonaImageData::Create with tightly packed top-down RGBA8 UNORM rows and straight alpha. Creation checks the byte count and copies the input. Packed tint is `0xAABBGGRR`. The surface shader multiplies sampled channels by the corresponding normalized tint, including alpha. An absent optional image can reserve space with a positive logical size and emits no geometry. Transparent brushes also skip drawing.
+
+[Box expansion](../../../Engine/Source/Runtime/Mona/Private/Styling/MonaBrush.cpp) computes shared edges once per axis. Margins are fractions of the selected source. Opposing margins may sum to one. Corners preserve logical size until they need to shrink proportionally. Collapsed destination strips disappear. Each remaining quad carries the original clip and the same immutable pixel reference.
+
+A published box can reference one viewport, text layout or static image. No source denotes a solid. [Packet preparation](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurface.cpp) skips conflicting sources before requesting a viewport. Adjacent static quads batch by image identity and scissor. Each [surface renderer](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurfaceRenderer.cpp) uploads a resident image once and evicts unused entries on its next draw. Queued packets own pixels independently of the widget tree. Resolved batches hold texture references through submission.
+
 ## Native surfaces
 
 [FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) creates dedicated retained windows with `AddNativeWindow`. An external host can use `AddSurfaceWindow` with its own packet consumer. The application owns the surface and its root mounts the window. An existing immediate or direct scene target cannot be adopted. Registration precedes swapchain creation. Close cancels input and drops unsubmitted data before viewport retirement.
@@ -57,15 +67,42 @@ when opening the menu. Physical releases still reach game input. Closing
 restores the prior input policy. Retirement cancels interaction and removes
 only a pause taken by this host. Queued packets own no gameplay objects.
 
+## Typed styles and surface themes
+
+[FMonaStyles](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaStyle.h) provides a complete built-in palette. A button combines a padded label and frame. Checkboxes and combos compose button styles with independent indicator and arrow extents. A combo owns the option role for its popup. Numeric fields compose an editable field with a range brush. Frame state selection follows effective enablement, press and hover. Keyboard focus is painted separately.
+
+To derive a theme, copy the parent set's `Values`, change typed fields and call `FMonaStyleSet::Create`. Publication validates each role and replaces an invalid role with its built-in value. Missing required image data counts as invalid. Use the no-draw brush to intentionally suppress a state. `FallbackRoles` reports each rejected role once per published set. `GetResources()` enumerates unique immutable image references. The resulting set retains no parent or global registry.
+
+```cpp
+FMonaStyles Styles;
+Styles.Button.Frame.Background = FMonaBrush::Solid(0xff695128);
+Styles.Combo.Option.Label.Padding = 12;
+Root.SetStyleSet(FMonaStyleSet::Create(std::move(Styles)));
+```
+
+Select a set on an independent FMonaWidgetRoot or call `FMonaApplication::SetSurfaceStyleSet` for a registered window. Pass null to restore the built-in set. The root coalesces requests until the next layout or publication boundary. Theme changes reach the content and live popup outside input dispatch and traversal. Mounted rows inherit the current set. Detaching restores defaults for inherited roles before reuse. MonaCore only carries the opaque set and change notification. Custom `OnStyleChanged` implementations may update presentation values and existing slots. Keep child structure and model state unchanged.
+
+Omitting a control style inherits its role. Passing a value or calling `SetStyle` pins the entire role, even when equal to the current inherited value. `ClearStyle` resumes inheritance. `SetFrameStyle` and `ClearFrameStyle` override and restore just the frame. Generated captions use the parent control's label values. Custom child content retains its own bindings.
+
+Use `&FMonaStyles::Heading` or `&FMonaStyles::Caption` when constructing a label, or select a compatible member with `SetStyleRole`. For example, a button can select `&FMonaStyles::Primary`. A local override stays in effect until cleared. [Mona Settings](../../../Engine/Source/Runtime/Launch/Private/MonaSample.cpp) overrides preview size and opacity locally. [Sandbox](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxGameLayer.cpp) supplies its set through IGameLayer::StyleSet at bind time. The game host releases the set at detach.
+
+[Check indicators and arrows](../../../Engine/Source/Runtime/Mona/Private/Styling/MonaStyle.cpp) use two shared in-memory images each. The slot reserves the maximum normal and alternate extents and centers the current image. Checked or open state changes only paint. Effective disablement replaces the icon tint. Option highlight and selection belong to the option style.
+
+For left markers and the caret, brush size X sets width. For underlines and the numeric range bar, size Y sets height. Set the applicable dimension when supplying a solid marker. Change only `Tint` to preserve its geometry. Caret width participates in draft measurement and horizontal scrolling. Changing selection, caret or validation colors leaves the local undo stack intact.
+
+Equal effective styles preserve the snapshot. Color and same-size art changes repaint. Padding and icon extents remeasure. Family, size, atlas mode, scale or text changes reshape the affected run. A draft preserves its layout and caret stops across unrelated remeasurement.
+
+### Headless theme checks
+
+The [control tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) use `DURIN_MONA_CONTROLS` as a fresh output filename. On Windows the theme probe appends `.theme.csv` to that filename. Modes 0, 1, 2 and 4 measure clean updates, palette changes, button padding and heading font size respectively. The probe times selection through publication with prebuilt sets. It compares retained text layouts and prepares CPU packets separately. The eviction test substitutes fake textures and keeps one old packet alive across host teardown.
+
 ## Common controls
 
 [Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) use UTF-8 captions. On Windows, [FMonaFontServices](../../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) starts with the Mona application on its UI thread before RHI initialization. It requests a single-threaded COM apartment compatible with file dialogs and respects a host's existing apartment. It retains DirectWrite, WIC and single-threaded Direct2D factories and renders a temporary default-font character during loading. Shutdown closes windows first, releases factories on the same thread, then balances successful COM initialization. A standalone root outside that lifetime uses scoped resources.
 
-FMonaStyle combines text metrics and foreground in FMonaTextStyle, state colors in FMonaFrameStyle, padding and editing colors. Only the text style reaches the font service. Recoloring a label preserves its glyph layout. Updating a combo also styles its open options. MBorder paints behind one child. MButton::Create places caption padding on the slot. Use a shared MButton and SetContent to supply a custom subtree. Pointer events bubble from the deepest hit to the button unless handled earlier.
+MBorder paints behind one child. MButton::Create places caption padding on the slot. Use a shared MButton and SetContent to supply a custom subtree. Pointer events bubble from the deepest hit to the button unless handled earlier.
 
 MNumericDrag::Create builds a horizontal box with Auto caption and units and a Fill value. Supply unpadded strings in FMonaNumber. The field switches between its label and editor and exposes one Tab stop. The editor requests focus after the tree edits take effect. Enter and Escape return focus to the field. Tab leaves focus on the next control. Each label passes its own UTF-8 run to DirectWrite for shaping, measurement and system font fallback. Install Chinese fonts for Chinese text. Each label retains its current immutable layout, bounded to 4096 by 1024 logical pixels. The font service has no caption, digit-column or complete-string cache.
-
-Pass an FMonaStyle by value. Call SetStyle on the affected controls to propagate theme changes. Foreground, background, focus and pressed colors invalidate paint. Padding invalidates layout. Family, size, atlas mode or text changes discard the local text layout and invalidate layout. Equal values preserve the snapshot.
 
 Use MScrollBox as a constrained vertical stack with direct rows. Wheel events bubble at the scroll limit. Tab and Shift+Tab traverse non-collapsed focusable widgets in tree order and reveal the corresponding row. MButton, MCheckBox and MComboBox share MPressable activation on release inside the visible clip or a fresh Enter or Space press. MCheckBox::Create accepts a caption or detached content. MComboBox::Create arranges a caption, value and arrow in separate slots. Apply owner values through SetChecked and SetSelection. A request can be rejected without changing the displayed value. MNumericDrag supports the original bounded integer API and an FMonaNumber format with optional bounds, fractional step, display precision, caption and units. GetNumber and SetNumber preserve the underlying double independently of formatting. A numeric handler returns the accepted model value. Rejecting a proposal with an empty result ends the gesture and releases capture. The [Level Editor pilot](../../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) supplies its own property adapter. Drag four logical units per step or press Left or Right. The first change emits Begin and Preview. An edited gesture ends with Commit or Cancel. Returning to the original value, Escape and ownership loss restore the original value. Click without dragging or press Enter to select the full editable number. A changed, valid draft uses Begin, PreviewText and one terminal event. SetNumber silently replaces a stale draft when the source changes.
 
@@ -89,7 +126,7 @@ When sampling the atlas directly, each surface uploads the full page once and tr
 
 When an existing page fills up, Mona discards the partial glyph list and replays the same DirectWrite layout once on a fresh page. The old page remains readable by earlier layouts and packets. A layout that fills an initially empty page goes straight to whole-line rasterization. Each layout therefore uses only one texture.
 
-DirectWrite recommends a rendering mode for each resolved face at the actual raster size. Outline runs use whole-line rendering because separate draws can change antialiasing. For bitmap runs Mona scales the glyph's design bounds to pixels, centers the ink in a 128 × 128 tile with room for a clear border and checks the rasterized edges before packing. Oversized or clipped glyphs, standalone roots, unsupported runs and failed glyph draws use Direct2D whole-line rasterization. An unsupported run leaves the active atlas available to other layouts. Set `FMonaStyle::bUseGlyphAtlas` to false for this reference path. The Windows UI thread clears and reuses one 256 × 64 software target for masks that fit. Larger masks and standalone roots use temporary exact-size targets. Non-Windows text providers and editable text remain outside this implementation.
+DirectWrite recommends a rendering mode for each resolved face at the actual raster size. Outline runs use whole-line rendering because separate draws can change antialiasing. For bitmap runs Mona scales the glyph's design bounds to pixels, centers the ink in a 128 × 128 tile with room for a clear border and checks the rasterized edges before packing. Oversized or clipped glyphs, standalone roots, unsupported runs and failed glyph draws use Direct2D whole-line rasterization. An unsupported run leaves the active atlas available to other layouts. Set `FMonaTextStyle::bUseGlyphAtlas` to false for this reference path. The Windows UI thread clears and reuses one 256 × 64 software target for masks that fit. Larger masks and standalone roots use temporary exact-size targets. Non-Windows text providers and editable text remain outside this implementation.
 
 ## Input and cancellation
 

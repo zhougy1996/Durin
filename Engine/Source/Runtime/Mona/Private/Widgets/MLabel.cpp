@@ -4,12 +4,7 @@
 
 namespace Durin
 {
-	MLabel::MLabel(std::string InText, FMonaStyle InStyle) : Text{std::move(InText)}
-	{
-		SetStyle(std::move(InStyle));
-	}
-
-	auto MLabel::SetText(std::string Value) -> void
+	auto MTextBlock::SetText(std::string Value) -> void
 	{
 		if (!CanChange() || Text == Value) return;
 		Text = std::move(Value);
@@ -17,18 +12,17 @@ namespace Durin
 		Invalidate(EMonaDirty::MeasureLeaf);
 	}
 
-	auto MLabel::SetStyle(FMonaStyle Value) -> void
+	auto MTextBlock::ApplyLabel(const FMonaLabelStyle& Value) -> void
 	{
 		if (!CanChange() || Style == Value || !Value.IsValid()) return;
-		const bool bFont = Style.Text.Family != Value.Text.Family || Style.Text.FontSize != Value.Text.FontSize
-			|| Style.Text.bUseGlyphAtlas != Value.Text.bUseGlyphAtlas;
+		const bool bFont = !Style.Text.SameMetrics(Value.Text);
 		const bool bLayout = bFont || Style.Padding != Value.Padding;
 		if (bFont) Layout.reset();
-		Style = std::move(Value);
+		Style = Value;
 		Invalidate(bLayout ? EMonaDirty::Layout : EMonaDirty::Paint);
 	}
 
-	auto MLabel::ComputeDesiredSize() const -> FVector2f
+	auto MTextBlock::ComputeDesiredSize() const -> FVector2f
 	{
 		const float Scale = GetSurfaceScale();
 		if (!Text.empty() && (!Layout || Layout->Scale != Scale))
@@ -37,7 +31,7 @@ namespace Durin
 		return FVector2f{Margin, Margin} + (Layout ? Layout->Size : FVector2f{});
 	}
 
-	auto MLabel::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MTextBlock::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		if (!Layout || !Layout->Mask) return;
 		const FVector2f Start = Bounds.Min + FVector2f{Style.Padding, Style.Padding};

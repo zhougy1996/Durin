@@ -26,6 +26,7 @@ namespace Durin::LevelEditor
 		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, std::function<void(bool)> InReplay)
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Replay(std::move(InReplay)) {}
 		~FMonaDetails();
+		static auto CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>;
 		auto Open(DTransactor& History) -> void;
 		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
 		auto Refresh() -> void;

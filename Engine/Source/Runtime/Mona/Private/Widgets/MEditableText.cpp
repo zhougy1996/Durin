@@ -19,9 +19,16 @@ namespace Durin
 		std::shared_ptr<const FMonaTextLayout> Layout;
 		std::vector<Mona::FCaretStop> Stops;
 		float Scroll = 0;
+		FMonaTextStyle Metrics;
+		float MeasuredScale = 0;
 
-		auto Measure(const FMonaStyle& Style, float Scale) -> FVector2f
+		auto Measure(const FMonaEditableStyle& Edit, float Scale) -> FVector2f
 		{
+			const auto& Style = Edit.Label;
+			if (!Stops.empty() && Metrics.SameMetrics(Style.Text) && MeasuredScale == Scale)
+				return DesiredSize(Edit);
+			Metrics = Style.Text;
+			MeasuredScale = Scale;
 			Stops.clear();
 			Layout = Mona::FMonaFontServices::Shape(Current.Text, Style.Text, Scale, &Stops);
 			if (Stops.empty())
@@ -36,8 +43,14 @@ namespace Durin
 			}
 			Current.Caret = Stop(Current.Caret)->Byte;
 			Current.Anchor = Stop(Current.Anchor)->Byte;
+			return DesiredSize(Edit);
+		}
+
+		auto DesiredSize(const FMonaEditableStyle& Edit) const -> FVector2f
+		{
+			const auto& Style = Edit.Label;
 			const auto Size = Layout ? Layout->Size : FVector2f{Stops.back().X, Style.Text.FontSize};
-			return Size + FVector2f{Style.Padding * 2 + 2, Style.Padding * 2};
+			return Size + FVector2f{Style.Padding * 2 + Edit.Caret.Size.x * 2, Style.Padding * 2};
 		}
 
 		auto Stop(size_t Byte) const -> std::vector<Mona::FCaretStop>::const_iterator
@@ -112,6 +125,15 @@ namespace Durin
 		}
 	};
 
+	auto MTextEntry::ApplyStyle(const FMonaEditableStyle& Style) -> void
+	{
+		if (EditStyle == Style) return;
+		const bool Resize = Draft && EditStyle.Caret.Size.x != Style.Caret.Size.x;
+		EditStyle = Style;
+		ApplyLabel(Style.Label);
+		Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+	}
+
 	auto MTextEntry::BeginText(std::string Initial, bool SelectAll) -> void
 	{
 		if (Draft) return;
@@ -138,7 +160,7 @@ namespace Durin
 
 	auto MTextEntry::ComputeDesiredSize() const -> FVector2f
 	{
-		return Draft ? Draft->Measure(GetStyle(), GetSurfaceScale()) : MLabel::ComputeDesiredSize();
+		return Draft ? Draft->Measure(EditStyle, GetSurfaceScale()) : MTextBlock::ComputeDesiredSize();
 	}
 
 	auto MTextEntry::OnInput(const FMonaInput& Event) -> FMonaReply
@@ -168,7 +190,7 @@ namespace Durin
 			}
 			return {.bHandled = true, .bRelease = true};
 		}
-		if (Draft->Stops.empty()) Draft->Measure(GetStyle(), GetSurfaceScale());
+		if (Draft->Stops.empty()) Draft->Measure(EditStyle, GetSurfaceScale());
 		if (Event.Type == EMonaInput::Down || (Draft->Selecting && (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)))
 		{
 			const auto X = Event.Position.x - GetArrangedBounds().Min.x - GetStyle().Padding + Draft->Scroll;
@@ -185,6 +207,7 @@ namespace Durin
 		if (Before != State.Text)
 		{
 			Draft->Invalid = false;
+			Draft->MeasuredScale = 0;
 			Invalidate(EMonaDirty::MeasureLeaf);
 		}
 		else Invalidate(EMonaDirty::Paint);
@@ -194,32 +217,31 @@ namespace Durin
 	auto MTextEntry::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
-		Out.push_back({Bounds, Clip, Style.Frame.Resolve(*this)});
+		EditStyle.Frame.Resolve(*this).Paint(Out, Bounds, Clip);
 		if (!Draft)
 		{
-			MLabel::OnPaint(Out, Bounds, Clip);
+			MTextBlock::OnPaint(Out, Bounds, Clip);
 			return;
 		}
 		const auto& State = Draft->Current;
 		const auto X = Draft->Stop(State.Caret)->X;
 		const auto Anchor = Draft->Stop(State.Anchor)->X;
 		const auto Start = Bounds.Min + FVector2f(Style.Padding);
-		const float Width = std::max(0.f, Bounds.Max.x - Style.Padding - Start.x - 2);
+		const float Width = std::max(0.f, Bounds.Max.x - Style.Padding - Start.x - EditStyle.Caret.Size.x * 2);
 		Draft->Scroll = std::clamp(Draft->Scroll, std::max(0.f, X - Width), std::max(0.f, X));
 		const float Left = Start.x - Draft->Scroll;
 		const float End = Bounds.Max.y - Style.Padding;
 		if (State.Caret != State.Anchor)
-			Out.push_back({{{Left + std::min(X, Anchor), Start.y}, {Left + std::max(X, Anchor), End}}, Clip, Style.Selection});
+			EditStyle.Selection.Paint(Out, {{Left + std::min(X, Anchor), Start.y}, {Left + std::max(X, Anchor), End}}, Clip);
 		if (const auto& Layout = Draft->Layout; Layout && Layout->Mask)
 		{
 			const FVector2f Origin{Left, Start.y};
-			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = Style.Text.Foreground, .Text = Layout});
+			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled, .Text = Layout});
 		}
 		if (HasFocus())
 		{
-			Out.push_back({{{Left + X, Start.y}, {Left + X + 1, End}}, Clip, Style.Text.Foreground});
-			Bounds.Min.y = Bounds.Max.y - 2;
-			Out.push_back({Bounds, Clip, Draft->Invalid ? Style.Error : Style.Frame.Focus});
+			EditStyle.Caret.PaintLeft(Out, {{Left + X, Start.y}, {Bounds.Max.x, End}}, Clip);
+			(Draft->Invalid ? EditStyle.Error : EditStyle.Frame.Focus).PaintBottom(Out, Bounds, Clip);
 		}
 	}
 
@@ -229,7 +251,7 @@ namespace Durin
 		return Text;
 	}
 
-	MEditableText::MEditableText(std::string Initial, FCommit OnCommit, FMonaStyle Style)
+	MEditableText::MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style)
 		: MTextEntry(SingleLine(std::move(Initial)), std::move(Style)), Commit(std::move(OnCommit)) {}
 
 	auto MEditableText::SetText(std::string Value) -> void
@@ -237,7 +259,7 @@ namespace Durin
 		Value = SingleLine(std::move(Value));
 		if (!CanChange() || Value == GetText()) return;
 		if (IsEditingText()) CancelText();
-		MLabel::SetText(std::move(Value));
+		MTextBlock::SetText(std::move(Value));
 	}
 
 	auto MEditableText::SetReadOnly(bool ReadOnly) -> void
@@ -267,16 +289,7 @@ namespace Durin
 	auto MEditableText::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		MTextEntry::OnPaint(Out, Bounds, Clip);
-		if (HasFocus() && !IsEditingText())
-		{
-			auto Line = Bounds;
-			Line.Min.y = Line.Max.y - 2;
-			Out.push_back({Line, Clip, GetStyle().Frame.Focus});
-		}
-		if (bReadOnly)
-		{
-			Bounds.Max.x = Bounds.Min.x + 3;
-			Out.push_back({Bounds, Clip, GetStyle().Disabled});
-		}
+		if (HasFocus() && !IsEditingText()) EditStyle.Frame.Focus.PaintBottom(Out, Bounds, Clip);
+		if (bReadOnly) EditStyle.ReadOnly.PaintLeft(Out, Bounds, Clip);
 	}
 }

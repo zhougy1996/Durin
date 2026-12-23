@@ -284,6 +284,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
+	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	const auto Fields = BuildComponentPropertyRows(*Sky);
@@ -420,6 +421,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
+	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
@@ -455,6 +457,20 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Details->Refresh();
 	EXPECT_EQ(Weight->GetNumber(), 1);
 	ASSERT_TRUE(Drag(Weight, 20));
+	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.75f);
+	auto Palette = LevelEditor::FMonaDetails::CreateStyleSet()->Values;
+	Palette.Numeric.Field.Frame.Pressed = FMonaBrush::Solid(0xff456789);
+	const auto HistorySize = History->GetQueueLength();
+	int Changes = 0;
+	auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent&) {
+		if (&Owner == Camera) ++Changes;
+	});
+	Root.SetStyleSet(FMonaStyleSet::Create(std::move(Palette)));
+	Root.Update();
+	OnObjectPropertyChanged().Remove(Listener);
+	EXPECT_EQ(Changes, 0);
+	EXPECT_EQ(History->GetQueueLength(), HistorySize);
+	EXPECT_EQ(Root.GetCapture(), Weight);
 	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.75f);
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
 	EXPECT_EQ(Camera->PostProcessBlendWeight, 1.f);
@@ -538,6 +554,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
+	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
 	Root.Update();
 	std::array<std::shared_ptr<MNumericDrag>, 3> Axes;
@@ -610,6 +627,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
+	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
 	auto Initial = Root.Update();
 	Details->Refresh();

@@ -25,7 +25,11 @@ namespace Durin
 		Player = Controller;
 		Window = Native;
 		Layer = Controller->CreateGameLayer();
-		if (Layer) Root.SetContent(Layer->Content());
+		if (Layer)
+		{
+			Root.SetStyleSet(Layer->StyleSet());
+			Root.SetContent(Layer->Content());
+		}
 	}
 
 	auto FGameLayerHost::IsCurrent() const -> bool
@@ -39,6 +43,7 @@ namespace Durin
 		if (Layer)
 		{
 			Root.SetContent(nullptr);
+			Root.SetStyleSet({});
 			// A detached host may never paint again. Release its last HUD snapshot now.
 			Root.Update();
 		}

@@ -189,6 +189,14 @@ namespace Durin::Mona
 		return It == Surfaces.end() ? nullptr : It->second;
 	}
 
+	auto FMonaApplication::SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool
+	{
+		const auto It = Surfaces.find(Window.get());
+		if (It == Surfaces.end()) return false;
+		It->second->Root.SetStyleSet(std::move(Style));
+		return true;
+	}
+
 	auto FMonaApplication::PrepareSurfaces() -> void
 	{
 		if (Surfaces.empty()) return;

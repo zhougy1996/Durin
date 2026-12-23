@@ -112,8 +112,21 @@ namespace Durin
 			if (Root) std::erase(Root->DynamicParents, shared_from_this());
 			if (Owner) Owner->DynamicParents.push_back(shared_from_this());
 		}
+		const auto* Previous = GetStyleSet();
 		Root = Owner;
 		for (const auto& Child : Children) Child->SetRoot(Owner);
+		if (Previous != GetStyleSet()) OnStyleChanged();
+	}
+
+	auto MWidget::GetStyleSet() const -> const FMonaStyleSet*
+	{
+		return Root ? Root->Style.get() : nullptr;
+	}
+
+	auto MWidget::RefreshStyle() -> void
+	{
+		OnStyleChanged();
+		for (const auto& Child : Children) Child->RefreshStyle();
 	}
 
 	auto MWidget::EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot) -> bool

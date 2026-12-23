@@ -37,6 +37,7 @@ namespace Durin::Mona
 		Packet.Vertices.reserve(Paint.size() * 6);
 		for (const auto& Box : Paint)
 		{
+			if ((Box.Image && (Box.Text || Box.Artwork)) || (Box.Text && (!Box.Text->Mask || Box.Artwork))) continue;
 			const auto Min = Box.Clip.Min * Scale;
 			const auto Max = Box.Clip.Max * Scale;
 			const auto X = Edge(Min.x, Pixels.x), Y = Edge(Min.y, Pixels.y);
@@ -69,9 +70,9 @@ namespace Durin::Mona
 
 			if (Packet.Batches.empty() || Packet.Batches.back().Scissor != Clip
 				|| Packet.Batches.back().Texture != Texture || Packet.Batches.back().Receipt != Receipt
-				|| Packet.Batches.back().Text != Text)
+				|| Packet.Batches.back().Text != Text || Packet.Batches.back().Artwork != Box.Artwork)
 			{
-				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt, Text});
+				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt, Text, Box.Artwork});
 			}
 			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
 				Packet.Batches.back().Count += 6;

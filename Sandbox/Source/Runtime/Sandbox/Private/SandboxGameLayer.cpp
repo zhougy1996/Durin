@@ -9,12 +9,13 @@ namespace Durin::Sandbox
 	{
 		class MCard final : public MVerticalBox
 		{
+			FMonaBrush Background = FMonaBrush::Solid(0xe2231a12);
+			FMonaBrush Accent = FMonaBrush::Solid(0xffcbd35e, {3, 0});
 		protected:
 			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
-				Out.push_back({Bounds, Clip, 0xe2231a12});
-				Bounds.Max.x = Bounds.Min.x + 3;
-				Out.push_back({Bounds, Clip, 0xffcbd35e});
+				Background.Paint(Out, Bounds, Clip);
+				Accent.PaintLeft(Out, Bounds, Clip);
 			}
 		};
 
@@ -55,35 +56,42 @@ namespace Durin::Sandbox
 			std::optional<FVector3> LastPosition;
 
 		public:
+			auto StyleSet() const -> std::shared_ptr<const FMonaStyleSet> override
+			{
+				FMonaStyles Styles;
+				Styles.Caption.Text.FontSize = 14;
+				Styles.Caption.Padding = 12;
+				Styles.Caption.Text.Foreground = 0xffcbd35e;
+				Styles.Label.Padding = 12;
+				Styles.Label.Text.FontSize = 17;
+				Styles.Heading = Styles.Label;
+				Styles.Heading.Text.FontSize = 30;
+				Styles.Button.Label = Styles.Label;
+				Styles.Primary = Styles.Button;
+				Styles.Primary.Frame.Background = FMonaBrush::Solid(0xff605320);
+				return FMonaStyleSet::Create(std::move(Styles));
+			}
+
 			FSandboxLayer()
 			{
-				FMonaStyle Accent;
-				Accent.Text.FontSize = 14;
-				Accent.Padding = 12;
-				Accent.Text.Foreground = 0xffcbd35e;
-				FMonaStyle Body;
-				Body.Padding = 12;
-				Body.Text.FontSize = 17;
-				FMonaStyle Heading = Body;
-				Heading.Text.FontSize = 30;
-				FMonaStyle Primary = Body;
-				Primary.Frame.Background = 0xff605320;
 				Layers->AddChild(Layers->Hud);
 				Layers->AddChild(Layers->Shade);
 				Layers->AddChild(Layers->Menu);
-				Layers->Hud->AddChild(std::make_shared<MLabel>("SANDBOX     /     PLAYER POSITION", Accent));
-				Position = std::make_shared<MLabel>("Waiting for player", Body);
+				Layers->Hud->AddChild(std::make_shared<MLabel>("SANDBOX     /     PLAYER POSITION", &FMonaStyles::Caption));
+				Position = std::make_shared<MLabel>("Waiting for player");
 				Layers->Hud->AddChild(Position);
-				Layers->Hud->AddChild(std::make_shared<MLabel>("F10   /   Start        Pause", Accent));
-				Layers->Menu->AddChild(std::make_shared<MLabel>("Paused", Heading));
-				Layers->Menu->AddChild(MButton::Create("Resume", [this] { bResume = true; }, Primary));
+				Layers->Hud->AddChild(std::make_shared<MLabel>("F10   /   Start        Pause", &FMonaStyles::Caption));
+				Layers->Menu->AddChild(std::make_shared<MLabel>("Paused", &FMonaStyles::Heading));
+				auto Resume = MButton::Create("Resume", [this] { bResume = true; });
+				Resume->SetStyleRole(&FMonaStyles::Primary);
+				Layers->Menu->AddChild(Resume);
 				Visibility = MButton::Create("Hide HUD", [this] {
 					const bool bHide = !Layers->Hud->IsCollapsed();
 					Layers->Hud->SetCollapsed(bHide);
 					Visibility->SetText(bHide ? "Show HUD" : "Hide HUD");
-				}, Body);
+				});
 				Layers->Menu->AddChild(Visibility);
-				Layers->Menu->AddChild(std::make_shared<MLabel>("Enter / A   Select       Esc / B   Back", Accent));
+				Layers->Menu->AddChild(std::make_shared<MLabel>("Enter / A   Select       Esc / B   Back", &FMonaStyles::Caption));
 				ShowMenu(false);
 			}
 

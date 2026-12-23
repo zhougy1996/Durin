@@ -368,7 +368,7 @@ namespace Durin
 		Mona::FMonaApplication::Create();
 		FVector2f Logical{256, 48};
 		FMonaWidgetRoot Root, Reference;
-		FMonaStyle Style{.Padding = 5};
+		FMonaLabelStyle Style{.Padding = 5};
 		// Exercise one continuous glyph run independently of numeric slot geometry.
 		auto Run = std::make_shared<MLabel>("", Style);
 		auto Background = std::make_shared<MBorder>();

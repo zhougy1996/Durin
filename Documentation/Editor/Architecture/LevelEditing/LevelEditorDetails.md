@@ -15,6 +15,8 @@ supplies scene services and per-layout `ComponentDetailsTargets` during
 
 ## Retained component pilot
 
+The companion installs FMonaDetails::CreateStyleSet on its registered surface. Standalone test roots select the same set directly. The title uses Heading and group descriptions use Caption. Field controls inherit their [typed surface roles](../../../Runtime/Application/MonaWidgets.md#typed-styles-and-surface-themes). Replacing a palette preserves the current binding, selection, drag preview and transaction. Presentation changes must never publish a property notification or append history. The [headless drag regression](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp) swaps the pressed brush during a captured preview and checks both guarantees before cancelling the edit.
+
 In the Windows Level Editor, **Window → Panels → Mona Details** opens or focuses a [native companion](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) owned by the main editor window. The existing Details panel remains the default. Explicitly select a single authored scene component in its component tree. An actor alone, multiple actors, generated components and read-only worlds provide no editable rows.
 
 [DetailsPanelTargeting](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/DetailsPanelTargeting.cpp) resolves the explicit component and write access. LevelEditor owns selection, the companion window and the handoff from immediate input. It settles the active edit before replacing the form.

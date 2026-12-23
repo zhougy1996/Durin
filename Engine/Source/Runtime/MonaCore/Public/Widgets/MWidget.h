@@ -9,11 +9,13 @@
 namespace Durin
 {
 	class FMonaWidgetRoot;
+	class FMonaStyleSet;
 
 	struct FMonaRect
 	{
 		FVector2f Min{};
 		FVector2f Max{};
+		auto operator==(const FMonaRect&) const -> bool = default;
 
 		auto Contains(FVector2f Point) const -> bool
 		{
@@ -70,15 +72,36 @@ namespace Durin
 		std::vector<FGlyph> Glyphs;
 	};
 
+	// Tightly packed, top-down RGBA8 UNORM with straight alpha. Copy on
+	// publication so callers cannot mutate pixels via a retained writable span.
+	class FMonaImageData final
+	{
+	public:
+		static auto Create(uint32 Width, uint32 Height, std::span<const uint8> Bytes)
+			-> std::shared_ptr<const FMonaImageData>
+		{
+			if (!Width || !Height || Width > UINT32_MAX / 4 || uint64(Width) * 4 * Height != Bytes.size()) return {};
+			return std::shared_ptr<const FMonaImageData>(new FMonaImageData(Width, Height, Bytes));
+		}
+
+		const uint32 Width, Height;
+		const std::vector<uint8> Pixels;
+
+	private:
+		FMonaImageData(uint32 W, uint32 H, std::span<const uint8> Bytes)
+			: Width(W), Height(H), Pixels(Bytes.begin(), Bytes.end()) {}
+	};
+
 	struct FMonaBox
 	{
 		FMonaRect Bounds;
 		FMonaRect Clip;
 		uint32 Color;
-		// An expired image skips drawing. An absent slot denotes a solid box.
+		// At most one source. No source means solid. An expired viewport skips drawing.
 		std::optional<std::weak_ptr<IViewportDisplaySource>> Image{};
 		FMonaRect UV{{0, 0}, {1, 1}};
 		std::shared_ptr<const FMonaTextLayout> Text{};
+		std::shared_ptr<const FMonaImageData> Artwork{};
 	};
 
 	using FMonaPaintList = std::vector<FMonaBox>;
@@ -138,6 +161,9 @@ namespace Durin
 	protected:
 		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
 		virtual auto OnHoverChanged(bool Hovered) -> void {}
+		// Update presentation values only. Tree structure must remain stable.
+		virtual auto OnStyleChanged() -> void {}
+		MONACORE_API auto GetStyleSet() const -> const FMonaStyleSet*;
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
 		virtual auto RevealChild(const MWidget&) -> void {}
 		// A popup is attached to the surface, outside the anchor's measured subtree.
@@ -172,6 +198,7 @@ namespace Durin
 		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot = {}) -> bool;
 		auto AlignIn(FMonaRect Bounds) const -> FMonaRect;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
+		auto RefreshStyle() -> void;
 		auto Measure() -> void;
 		auto Paint(FMonaPaintList& Output, FMonaRect Bounds, FMonaRect Clip) const -> void;
 

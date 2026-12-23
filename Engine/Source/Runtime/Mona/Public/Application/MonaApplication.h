@@ -10,6 +10,7 @@
 namespace Durin
 {
 	class FShaderMapBase;
+	class FMonaStyleSet;
 	class FShaderType;
 	class MWidget;
 	class MWindow;
@@ -54,6 +55,7 @@ namespace Durin::Mona
 		MONA_API auto AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
 			std::function<void(FSurfacePacket)> Submit) -> bool;
 		MONA_API auto PrepareSurfaces() -> void;
+		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool;
 		MONA_API auto SubmitSurfaces() -> void;
 		MONA_API auto InitializeRenderer() -> void;
 		MONA_API auto ShutdownRenderer() -> void;
