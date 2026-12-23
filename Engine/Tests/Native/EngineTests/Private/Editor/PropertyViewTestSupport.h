@@ -75,7 +75,7 @@ namespace
 		return Value ? &static_cast<const FWeakObjectViewValue*>(Value)->GetBase() : nullptr;
 	}
 
-	class DPropertyViewHostTestObject final : public Durin::DObject
+	class DPropertyViewHostTestObject : public Durin::DObject
 	{
 	public:
 		explicit DPropertyViewHostTestObject(

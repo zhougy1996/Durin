@@ -10,6 +10,11 @@ namespace Durin::PropertyEditor
 {
 	auto BuildComponentNumberRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>
 	{
+		return BuildNumericPropertyRows(Component, BuildCustomComponentRows(Component));
+	}
+
+	auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>
+	{
 		std::vector<FNumericPropertyRow> Rows;
 		Rows.reserve(4);
 		auto Add = [&](EComponentNumber Field, std::string_view Group, std::string_view Label) {
@@ -53,9 +58,14 @@ namespace Durin::PropertyEditor
 		return Read();
 	}
 
+	auto FComponentNumberEdit::IsEditable(const DObject* LiveOwner) const -> bool
+	{
+		return LiveOwner ? FNumericPropertyEdit::IsEditable(LiveOwner) : Handle && Member->IsEditable();
+	}
+
 	auto FComponentNumberEdit::Read() const -> std::optional<double>
 	{
-		if (!Handle || !Member->IsEditable()) return {};
+		if (!Handle) return {};
 		if (Field == EComponentNumber::FieldOfView) return FNumericPropertyEdit::Read();
 		FVector3 Value;
 		if (Member->GetValue(Value) != FPropertyAccess::Success) return {};

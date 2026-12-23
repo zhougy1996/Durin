@@ -13,6 +13,7 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		DURINED_API FComponentNumberEdit(DSceneComponent& Component, EComponentNumber Field);
+		DURINED_API auto IsEditable(const DObject* LiveOwner = nullptr) const -> bool override;
 		DURINED_API auto Read() const -> std::optional<double> override;
 		DURINED_API auto ReadLive(const DObject& Owner, double Previous) const -> std::optional<double> override;
 
@@ -22,5 +23,6 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<IPropertyHandle> Member;
 	};
 
+	DURINED_API auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>;
 	DURINED_API auto BuildComponentNumberRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>;
 }

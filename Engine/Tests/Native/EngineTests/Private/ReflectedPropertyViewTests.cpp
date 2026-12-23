@@ -222,6 +222,83 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+namespace
+{
+	class DLayoutTestObject final : public DPropertyViewHostTestObject
+	{
+	public:
+		using DPropertyViewHostTestObject::DPropertyViewHostTestObject;
+		int32 Values[7]{1, 2, 3, 4, 5, 6, 7};
+
+		static void __DefaultConstructor(const Durin::FObjectInitializer& Init)
+		{
+			new (Init.GetObj()) DLayoutTestObject(Init);
+		}
+
+		static auto StaticClass() -> Durin::DClass*
+		{
+			using namespace Durin;
+			static auto* Type = [] {
+				auto* Class = new DClass(EC_StaticConstructor, FName("DLayoutTestObject"), sizeof(DLayoutTestObject),
+					alignof(DLayoutTestObject), EObjectFlags::Transient, EClassFlags::Native, EClassCastFlags::DClass,
+					InternalConstructor<DLayoutTestObject>);
+				Class->SetSuperStructBase(DPropertyViewHostTestObject::StaticClass());
+				Class->SetTypeNames("DLayoutTestObject", "", "");
+				DLayoutTestObject Probe(Class, "Probe");
+				FProperty* Previous = nullptr;
+				auto Add = [&](int Index, FName Name, const char* Group, EPropertyFlags Flags, int Count = 1) {
+					const auto Offset = reinterpret_cast<const uint8*>(&Probe.Values[Index]) - reinterpret_cast<const uint8*>(&Probe);
+					auto* Field = new FNumericProperty(FFieldVariant(Class), Name, EObjectFlags::Transient,
+						Flags, Count, static_cast<uint16>(Offset), sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+					SetPropertyViewValueLifecycle<int32>(*Field);
+					const FPropertyMetadataParams Meta{.DisplayName = Group ? "Same" : "", .Category = Group ? Group : ""};
+					Field->SetTypedMetadata(&Meta);
+					if (Previous) Previous->SetNext(Field);
+					else Class->SetChildProperties(Field);
+					Previous = Field;
+				};
+				Add(0, "First", "A|Shared", EPropertyFlags::Edit);
+				Add(1, "Second", "B|Shared", EPropertyFlags::Edit | EPropertyFlags::ReadOnly);
+				Add(2, "Third", "A|Shared", EPropertyFlags::Edit);
+				Add(3, "Fallback", nullptr, EPropertyFlags::Edit);
+				Add(4, "Hidden", "Empty", EPropertyFlags::Edit | EPropertyFlags::Transient);
+				Add(5, "Array", "Empty", EPropertyFlags::Edit, 2);
+				Class->Register(DClass::StaticClass, "", "DLayoutTestObject");
+				DObjectForceRegistration(Class);
+				return Class;
+			}();
+			return Type;
+		}
+	};
+}
+
+TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFieldsByIdentity)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
+	const auto Rows = BuildNumericPropertyRows(*Object.Get());
+	const auto Again = BuildNumericPropertyRows(*Object.Get());
+	ASSERT_EQ(Rows.size(), 5u);
+	ASSERT_EQ(Again.size(), Rows.size());
+	constexpr std::array Groups{"Numbers", "A|Shared", "A|Shared", "B|Shared", "General"};
+	constexpr std::array Values{5, 1, 3, 2, 4};
+	for (size_t I = 0; I < Rows.size(); ++I)
+	{
+		EXPECT_EQ(Rows[I].Group, Groups[I]);
+		EXPECT_EQ(Rows[I].Binding->Read(), Values[I]);
+		EXPECT_EQ(Rows[I].Binding->GetLeaf(), Again[I].Binding->GetLeaf());
+	}
+	EXPECT_EQ(Rows.front().Binding->GetLeaf(), GetPropertyViewHostTestReflection().Property);
+	EXPECT_EQ(Rows[1].Label, Rows[3].Label);
+	EXPECT_EQ(Rows[4].Label, "Fallback");
+	EXPECT_FALSE(Rows[3].Binding->IsEditable());
+	const auto Replaced = BuildNumericPropertyRows(*Object.Get(), {{"Custom", "Override", Rows[3].Binding}});
+	ASSERT_EQ(Replaced.size(), Rows.size());
+	EXPECT_EQ(Replaced.front().Label, "Override");
+	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.Group == "B|Shared"; }));
+}
+
 TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidationAndRechecksAccess)
 {
 	using namespace Durin;
@@ -245,12 +322,39 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	EXPECT_EQ(Object->Value, 9);
 	ASSERT_TRUE(Binding->Finish(false, Error));
 	EXPECT_EQ(Object->Value, 5);
+	const auto Rows = BuildNumericPropertyRows(*Object.Get());
+	ASSERT_EQ(Rows.size(), 1u);
+	EXPECT_EQ(Rows[0].Label, "Bounded Value");
+	EXPECT_EQ(Rows[0].Group, "Numbers");
+	EXPECT_EQ(Rows[0].ToolTip, "A value with property-edit bounds.");
+	ASSERT_TRUE(Binding->Begin(Error));
+	ASSERT_TRUE(Binding->Preview(6, Error));
 	Object->bEditable = false;
-	EXPECT_FALSE(FNumericPropertyEdit::BindScalar(Handle));
-	EXPECT_FALSE(Binding->Read());
-	EXPECT_FALSE(Binding->Begin(Error));
-	Object->bEditable = true;
+	EXPECT_FALSE(Binding->Preview(7, Error));
+	Error.clear();
+	EXPECT_FALSE(Binding->Finish(true, Error));
+	EXPECT_FALSE(Error.empty());
+	EXPECT_FALSE(Binding->IsActive());
+	EXPECT_EQ(Object->Value, 6);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Object->Value, 5);
+	const auto Locked = BuildNumericPropertyRows(*Object.Get());
+	ASSERT_EQ(Locked.size(), 1u);
+	EXPECT_FALSE(Locked.front().Binding->IsEditable());
 	EXPECT_EQ(Binding->Read(), 5);
+	EXPECT_FALSE(Binding->Begin(Error));
+	FNumericPropertyRefresh Refresh;
+	int Published = 0;
+	Refresh.Add(*Object.Get(), Binding, 5, [&](double) { ++Published; });
+	EXPECT_TRUE(Refresh.Refresh(Object.Get()));
+	Object->Value = 7;
+	EXPECT_TRUE(Refresh.Refresh(Object.Get()));
+	EXPECT_EQ(Published, 1);
+	Object->bEditable = true;
+	EXPECT_FALSE(Refresh.Refresh(Object.Get()));
+	EXPECT_TRUE(Binding->IsEditable());
+	EXPECT_EQ(Binding->Read(), 7);
 }
 
 TEST(FReflectedPropertyViewTests, OwnerAndReadOnlyTransitionsKeepPublishedDragWithoutHistory)

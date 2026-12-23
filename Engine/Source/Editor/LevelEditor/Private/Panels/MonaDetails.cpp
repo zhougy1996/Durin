@@ -118,7 +118,7 @@ namespace Durin::LevelEditor
 		auto Panel = Window.lock();
 		if (!Panel || !Panel->IsRetainedSurface()) return;
 		auto* Target = Selected();
-		if (bRebuild || Selection.Get() != Target || bWritable != CanEdit(Target))
+		if (bRebuild || Selection.Get() != Target || bWritable != CanEdit(Target) || !Rows.Refresh(Target))
 		{
 			if (!Settle(false)) return;
 			++Generation;
@@ -129,7 +129,6 @@ namespace Durin::LevelEditor
 			bRebuild = false;
 			Panel->SetContent(Build(Target));
 		}
-		else if (!Rows.Refresh(Target)) bRebuild = true;
 	}
 
 	auto FMonaDetails::Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value)
@@ -199,14 +198,22 @@ namespace Durin::LevelEditor
 			if (Group != Row.Group)
 			{
 				Group = Row.Group;
-				Form->AddChild(std::make_shared<MLabel>(Row.Group, Caption));
+				auto Heading = Row.Group;
+				std::ranges::replace(Heading, '|', '/');
+				Form->AddChild(std::make_shared<MLabel>(std::move(Heading), Caption));
 			}
 			const auto& Binding = Row.Binding;
 			const auto Value = Binding ? Binding->Read() : std::nullopt;
 			auto Format = MakeMonaNumber(Row);
-			if (!Value)
+			if (!Value || !Binding->IsEditable())
 			{
-				Form->AddChild(std::make_shared<MLabel>(Format.Caption + "unavailable", Caption));
+				auto Label = std::make_shared<MLabel>(Format.Caption + "unavailable", Caption);
+				Form->AddChild(Label);
+				auto Display = [Label, Format](double Current) {
+					Label->SetText(Format.Caption + std::format("{:.{}f}", Current, Format.Precision) + Format.Units + " (read only)");
+				};
+				if (Value) Display(*Value);
+				if (Binding) Rows.Add(*Target, Binding, Value, std::move(Display));
 				continue;
 			}
 			auto Control = std::make_shared<MNumericDrag>(*Value, std::move(Format),

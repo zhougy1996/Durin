@@ -187,6 +187,62 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarRefreshSamplesOnlyTheLiveOwner)
 	}
 }
 
+TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnavailableValues)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
+	const auto* Path = std::getenv("DURIN_MONA_ROWS");
+	std::ofstream Out;
+	if (Path)
+	{
+		Out.open(std::string(Path) + ".layout.csv", std::ios::out | std::ios::noreplace);
+		ASSERT_TRUE(Out);
+		Out << "owner,frame,rows,build_us,refresh_us\n";
+	}
+	auto Measure = [&](DSceneComponent& Owner, const char* Name) {
+		using Clock = std::chrono::steady_clock;
+		using Us = std::chrono::duration<double, std::micro>;
+		const auto Fields = BuildComponentNumberRows(Owner);
+		FNumericPropertyRefresh Rows;
+		int Published = 0;
+		for (const auto& Row : Fields)
+			Rows.Add(Owner, Row.Binding, Row.Binding->Read(), [&](double) { ++Published; });
+		for (int Frame = 0; Frame < (Path ? 780 : 3); ++Frame)
+		{
+			const auto Start = Clock::now();
+			const bool Valid = Rows.Refresh(&Owner);
+			const auto End = Clock::now();
+			ASSERT_TRUE(Valid);
+			if (!Path) continue;
+			const auto BeginBuild = Clock::now();
+			const auto Fresh = BuildComponentNumberRows(Owner);
+			const auto EndBuild = Clock::now();
+			ASSERT_EQ(Fresh.size(), Fields.size());
+			Out << Name << ',' << Frame << ',' << Fields.size() << ',' << Us(EndBuild - BeginBuild).count()
+				<< ',' << Us(End - Start).count() << '\n';
+		}
+		EXPECT_EQ(Published, 0);
+	};
+	Measure(*Camera.Get(), "camera");
+	Measure(*Cloud.Get(), "cloud");
+	if (Path)
+	{
+		Out.close();
+		ASSERT_TRUE(Out);
+	}
+	Camera->PostProcessBlendWeight = std::numeric_limits<float>::quiet_NaN();
+	auto Weight = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Camera.Get(), "PostProcessBlendWeight"));
+	ASSERT_TRUE(Weight);
+	ASSERT_FALSE(Weight->Read());
+	FNumericPropertyRefresh Rows;
+	Rows.Add(*Camera.Get(), Weight, {}, [](double) { ADD_FAILURE(); });
+	EXPECT_TRUE(Rows.Refresh(Camera.Get()));
+	Camera->PostProcessBlendWeight = 1;
+	EXPECT_FALSE(Rows.Refresh(Camera.Get()));
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedComponents)
 {
 	using namespace Durin;
@@ -205,24 +261,30 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto& Selection = Context.GetMutableSelectionSet();
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
-	auto Layout = [](DSceneComponent& Owner) {
-		const FName Member(Cast<DCameraComponent>(&Owner) ? "PostProcessBlendWeight" : "Priority");
-		return std::vector<FNumericPropertyRow>{{"Settings", "Value",
-			FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Member))}};
-	};
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Layout, [] { return true; }, [](bool) {});
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentNumberRows, [] { return true; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
+	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
-	auto Focus = [&] {
+	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
-		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
-		return std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+		const auto Field = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Name));
+		for (const auto& Row : BuildComponentNumberRows(Owner))
+		{
+			if (!Row.Binding->IsEditable() || !Row.Binding->Read()) continue;
+			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+			Root.Update();
+			if (Field && Row.Binding->GetLeaf() == Field->GetLeaf())
+			{
+				EXPECT_EQ(Row.Group, Group);
+				return std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+			}
+		}
+		return {};
 	};
 	auto Drag = [&](const std::shared_ptr<MNumericDrag>& Control, float End) {
-		for (int Y = 0; Y < 600; ++Y)
+		for (int Y = 0; Y < 160; ++Y)
 		{
 			if (Root.Pick({40, float(Y)}) != Control) continue;
 			Root.Dispatch({EMonaInput::Down, {40, float(Y)}});
@@ -231,7 +293,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 		}
 		return false;
 	};
-	auto Weight = Focus();
+	auto Weight = Focus(*Camera, "PostProcessBlendWeight", "Post Process");
 	ASSERT_TRUE(Weight);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
 	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.95f);
@@ -250,7 +312,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Details->Refresh();
 	EXPECT_EQ(Camera->PostProcessBlendWeight, 0.5f);
 	EXPECT_FALSE(Root.GetCapture());
-	auto Priority = Focus();
+	auto Priority = Focus(*Cloud, "Priority", "Activation");
 	ASSERT_TRUE(Priority);
 	ASSERT_TRUE(Drag(Priority, 20));
 	Root.Dispatch({EMonaInput::Up, {20, 20}});
@@ -274,8 +336,27 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	EXPECT_FALSE(Root.GetCapture());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Cloud));
-	Selection.SelectComponent(nullptr);
+	Selection.SelectComponent(Camera);
+	// A readable, locked row is passive. Only the history buttons accept focus.
+	struct FLockedNumber final : FNumericPropertyEdit
+	{
+		auto Read() const -> std::optional<double> override { return 42.; }
+	};
+	auto LockedLayout = [](DSceneComponent&) {
+		return std::vector<FNumericPropertyRow>{{"Group", "Locked", std::make_shared<FLockedNumber>()}};
+	};
+	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, [](bool) {});
+	Details->Attach(Window, *History.Get());
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+	ASSERT_TRUE(Button);
 	Details->Refresh();
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), Button);
+	for (int Y = 0; Y < 160; ++Y)
+		EXPECT_FALSE(std::dynamic_pointer_cast<MNumericDrag>(Root.Pick({40, float(Y)})));
+	Details->Close();
 }
 
 TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory)
@@ -568,7 +649,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	Style.WindowPadding = Style.ItemSpacing = {0, 0};
 	Style.WindowBorderSize = 0;
 
-	const auto Fields = BuildComponentNumberRows(*Camera);
+	const auto Fields = BuildCustomComponentRows(*Camera);
 	ASSERT_EQ(Fields.size(), 4u);
 	const auto& XBinding = Fields.front().Binding;
 	FNumericPropertyRefresh Rows;
@@ -666,6 +747,8 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 			{
 				for (size_t I = 0; I < Fields.size(); ++I)
 				{
+					// The direct path also needs the current permission to choose its control.
+					if (!Fields[I].Binding->IsEditable()) continue;
 					double Value = Fields[I].Binding->Read().value();
 					ImGui::SetNextItemWidth(380);
 					ImGui::PushID(static_cast<int>(I));

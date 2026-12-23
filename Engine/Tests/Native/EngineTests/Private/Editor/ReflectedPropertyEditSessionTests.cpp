@@ -139,12 +139,12 @@ TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithout
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DSceneComponent> Scene(NewObject<DSceneComponent>());
-	EXPECT_EQ(BuildComponentNumberRows(*Scene.Get()).size(), 3u);
+	EXPECT_EQ(BuildCustomComponentRows(*Scene.Get()).size(), 3u);
 	EXPECT_FALSE(FComponentNumberEdit(*Scene.Get(), EComponentNumber::FieldOfView).Read());
 
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	Camera->SetRelativeLocation({1, 2, 3});
-	const auto Rows = BuildComponentNumberRows(*Camera.Get());
+	const auto Rows = BuildCustomComponentRows(*Camera.Get());
 	ASSERT_EQ(Rows.size(), 4u);
 	constexpr std::array Labels{"X", "Y", "Z", "Field of view"};
 	constexpr std::array Fields{EComponentNumber::X, EComponentNumber::Y, EComponentNumber::Z, EComponentNumber::FieldOfView};

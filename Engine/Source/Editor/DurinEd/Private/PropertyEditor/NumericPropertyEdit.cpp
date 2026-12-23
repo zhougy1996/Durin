@@ -1,5 +1,6 @@
 #include "PropertyEditor/NumericPropertyEdit.h"
 
+#include "DObject/Class.h"
 #include "DObject/Property.h"
 #include "DObject/PropertyChange.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
@@ -7,6 +8,17 @@
 
 namespace Durin::PropertyEditor
 {
+	namespace
+	{
+		auto SupportsScalar(const FProperty& Property) -> bool
+		{
+			using DurinCodeGen::EPropertyGenFlags;
+			return Property.GetArrayDim() == 1 && !Property.HasValueAccessors()
+				&& Property.HasAnyPropertyFlags(EPropertyFlags::Edit)
+				&& (Property.GetKind() == EPropertyGenFlags::Float || Property.GetKind() == EPropertyGenFlags::Int32);
+		}
+	}
+
 	auto FNumericPropertyEdit::BindScalar(std::shared_ptr<IPropertyHandle> InHandle)
 		-> std::shared_ptr<FNumericPropertyEdit>
 	{
@@ -14,15 +26,46 @@ namespace Durin::PropertyEditor
 		if (!Reflected) return {};
 		const auto* Property = Reflected->GetLayoutProperty().Property;
 		using DurinCodeGen::EPropertyGenFlags;
-		if (!Property || Property->GetArrayDim() != 1 || !Property->HasAnyPropertyFlags(EPropertyFlags::Edit)
-			|| (Property->GetKind() != EPropertyGenFlags::Float && Property->GetKind() != EPropertyGenFlags::Int32)
-			|| !InHandle->IsEditable()) return {};
+		if (!Property || !SupportsScalar(*Property)) return {};
 
 		auto Binding = std::shared_ptr<FNumericPropertyEdit>(new FNumericPropertyEdit);
 		Binding->Handle = std::move(InHandle);
 		Binding->Leaf = Binding->MemberProperty = Property;
 		Binding->bInteger = Property->GetKind() == EPropertyGenFlags::Int32;
 		return Binding;
+	}
+
+	auto BuildNumericPropertyRows(DObject& Owner, std::vector<FNumericPropertyRow> Custom)
+		-> std::vector<FNumericPropertyRow>
+	{
+		struct FGroup
+		{
+			std::string Path;
+			std::vector<FNumericPropertyRow> Rows;
+		};
+		std::vector<FGroup> Groups;
+		Owner.GetClass()->ForEachProperty([&](FProperty* Property) {
+			if (!SupportsScalar(*Property) || Property->HasAnyPropertyFlags(EPropertyFlags::Transient)
+				|| std::ranges::any_of(Custom, [&](const auto& Row) {
+					return Row.Binding && Row.Binding->GetMemberProperty() == Property;
+				})) return;
+			auto Binding = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Property->NamePrivate));
+			if (!Binding || Binding->GetMemberProperty() != Property) return;
+
+			const auto& Meta = Property->GetTypedMetadata();
+			const std::string_view Path = Meta.Category.empty() ? std::string_view("General") : Meta.Category;
+			auto Group = std::ranges::find(Groups, Path, &FGroup::Path);
+			if (Group == Groups.end())
+			{
+				Groups.push_back({std::string(Path), {}});
+				Group = std::prev(Groups.end());
+			}
+			Group->Rows.emplace_back(Path, Meta.DisplayName.empty() ? Property->NamePrivate.ToString() : Meta.DisplayName,
+				std::move(Binding));
+		});
+		for (auto& Group : Groups)
+			for (auto& Row : Group.Rows) Custom.push_back(std::move(Row));
+		return Custom;
 	}
 
 	FNumericPropertyRow::FNumericPropertyRow(std::string_view InGroup, std::string_view InLabel,
@@ -32,6 +75,7 @@ namespace Durin::PropertyEditor
 		const auto* Leaf = Binding ? Binding->GetLeaf() : nullptr;
 		if (!Leaf) return;
 		const auto& Meta = Leaf->GetTypedMetadata();
+		ToolTip = Meta.ToolTip;
 		Minimum = PropertyNumberValue(Meta.ClampMin);
 		Maximum = PropertyNumberValue(Meta.ClampMax);
 		Units = PropertyUnitLabel(Meta.Units);
@@ -47,9 +91,15 @@ namespace Durin::PropertyEditor
 		}
 	}
 
+	auto FNumericPropertyEdit::IsEditable(const DObject* LiveOwner) const -> bool
+	{
+		if (LiveOwner) return MemberProperty && LiveOwner->CanEditChange(MemberProperty);
+		return Handle && Handle->IsEditable();
+	}
+
 	auto FNumericPropertyEdit::Read() const -> std::optional<double>
 	{
-		if (!Handle || !Handle->IsEditable()) return {};
+		if (!Handle) return {};
 		if (bInteger)
 		{
 			int32 Value;
@@ -70,7 +120,7 @@ namespace Durin::PropertyEditor
 
 	auto FNumericPropertyEdit::Preview(double Proposal, std::string& Error) -> bool
 	{
-		if (!IsActive() || !std::isfinite(Proposal))
+		if (!IsActive() || !IsEditable() || !std::isfinite(Proposal))
 		{
 			Error = "Invalid numeric preview.";
 			return false;
@@ -111,9 +161,9 @@ namespace Durin::PropertyEditor
 	}
 
 	auto FNumericPropertyRefresh::Add(DObject& Owner, const std::shared_ptr<FNumericPropertyEdit>& Binding,
-		double Initial, FPublish Publish) -> void
+		std::optional<double> Initial, FPublish Publish) -> void
 	{
-		ByOwner.emplace(&Owner, FRow{Binding, std::move(Publish), Initial});
+		ByOwner.emplace(&Owner, FRow{Binding, std::move(Publish), Initial, Binding->IsEditable()});
 	}
 
 	auto FNumericPropertyRefresh::Clear() -> void
@@ -154,11 +204,14 @@ namespace Durin::PropertyEditor
 	{
 		auto Update = [](FRow& Row, const DObject* Sample = nullptr) {
 			Row.bDirty = false;
-			const auto Value = Sample ? Row.Binding->ReadLive(*Sample, Row.LastValue) : Row.Binding->Read();
-			if (!Value) return false;
-			if (Sample && *Value == Row.LastValue) return true;
-			Row.LastValue = *Value;
-			Row.Publish(Row.LastValue);
+			const auto Value = Sample && Row.LastValue ? Row.Binding->ReadLive(*Sample, *Row.LastValue) : Row.Binding->Read();
+			// A different control is required. The host rebuilds after this traversal.
+			if (Value.has_value() != Row.LastValue.has_value()) return false;
+			if (!Value) return true;
+			if (Row.Binding->IsEditable(Sample) != Row.bEditable) return false;
+			if (Sample && Value == Row.LastValue) return true;
+			Row.LastValue = Value;
+			Row.Publish(*Value);
 			return true;
 		};
 		bool bValid = true;
@@ -192,7 +245,7 @@ namespace Durin::PropertyEditor
 	auto FNumericPropertyEdit::Begin(std::string& Error) -> bool
 	{
 		const auto Current = Read();
-		if (!Current)
+		if (!Current || !IsEditable())
 		{
 			Error = "The property is no longer editable.";
 			return false;
@@ -206,7 +259,8 @@ namespace Durin::PropertyEditor
 	{
 		if (!IsActive()) return true;
 		const auto Current = Read();
-		const bool bRestore = !bCommit || !Current || *Current == Original;
+		// Restoring a preview is a write too. Let the session report lost access and retain undo.
+		const bool bRestore = IsEditable() && (!bCommit || !Current || *Current == Original);
 		const auto Result = Session.Finish(bRestore, &Error);
 		if (Result == FPropertyEditSession::EFinishResult::Deferred)
 		{

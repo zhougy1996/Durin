@@ -17,6 +17,8 @@ namespace Durin::PropertyEditor
 		DURINED_API auto Preview(double Proposal, std::string& Error) -> bool;
 		DURINED_API auto PreviewSlider(double Proposal, std::string& Error) -> bool;
 		DURINED_API auto Finish(bool bCommit, std::string& Error) -> bool;
+		// During passive refresh the form already resolved the live owner.
+		DURINED_API virtual auto IsEditable(const DObject* LiveOwner = nullptr) const -> bool;
 		auto IsActive() const -> bool { return Session.IsActive(); }
 		auto GetLeaf() const -> const FProperty* { return Leaf; }
 		auto GetMemberProperty() const -> const FProperty* { return MemberProperty; }
@@ -41,12 +43,17 @@ namespace Durin::PropertyEditor
 			std::shared_ptr<FNumericPropertyEdit> InBinding, double DefaultStep = 0.05);
 		std::string Group;
 		std::string Label;
+		std::string ToolTip;
 		std::shared_ptr<FNumericPropertyEdit> Binding;
 		std::optional<double> Minimum, Maximum;
 		double Step = 0.05;
 		int Precision = 3;
 		std::string_view Units;
 	};
+
+	// Custom rows stay first and claim their members before default grouping.
+	DURINED_API auto BuildNumericPropertyRows(DObject& Owner, std::vector<FNumericPropertyRow> Custom = {})
+		-> std::vector<FNumericPropertyRow>;
 
 	// Rows live until the form is rebuilt. An object can expose several leaves of one member.
 	class FNumericPropertyRefresh
@@ -56,9 +63,10 @@ namespace Durin::PropertyEditor
 		DURIN_NONCOPYABLE(FNumericPropertyRefresh)
 		// Publish only to a passive display. Do not edit the source or rebuild rows during refresh.
 		using FPublish = std::function<void(double)>;
-		DURINED_API auto Add(DObject& Owner, const std::shared_ptr<FNumericPropertyEdit>& Binding, double Initial, FPublish Publish) -> void;
+		DURINED_API auto Add(DObject& Owner, const std::shared_ptr<FNumericPropertyEdit>& Binding, std::optional<double> Initial, FPublish Publish) -> void;
 		DURINED_API auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
 		auto InvalidateAll() -> void { bAll = true; }
+		// False requests a form rebuild after a change in availability or edit permission.
 		DURINED_API auto Refresh(const DObject* LiveOwner = nullptr) -> bool;
 		DURINED_API auto Clear() -> void;
 
@@ -67,7 +75,8 @@ namespace Durin::PropertyEditor
 		{
 			std::shared_ptr<FNumericPropertyEdit> Binding;
 			FPublish Publish;
-			double LastValue;
+			std::optional<double> LastValue;
+			bool bEditable;
 			bool bDirty = false;
 		};
 		std::unordered_multimap<const DObject*, FRow> ByOwner;
