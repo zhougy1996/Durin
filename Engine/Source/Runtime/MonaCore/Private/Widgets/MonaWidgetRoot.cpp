@@ -264,7 +264,8 @@ namespace Durin
 		{
 			auto Edit = std::move(Pending.front());
 			Pending.pop_front();
-			Edit();
+			if (auto* Apply = std::get_if<std::function<void()>>(&Edit)) (*Apply)();
+			else if (auto Target = std::get<std::weak_ptr<MWidget>>(Edit).lock()) SetFocus(Target);
 		}
 		bFlushing = false;
 	}
@@ -293,6 +294,8 @@ namespace Durin
 		if (Captor) bRefreshHover = bPaint = true;
 		if (Captor) Captor->OnInput({EMonaInput::CaptureLost});
 		if (Focused) Focused->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = EMonaFocusCause::Cancel});
+		for (auto& Edit : Pending)
+			if (auto* Request = std::get_if<std::weak_ptr<MWidget>>(&Edit)) Take(*Request);
 		bDispatch = false;
 	}
 
@@ -345,52 +348,62 @@ namespace Durin
 	auto MWidget::RequestFocus() -> void
 	{
 		if (!Root || !CanChange()) return;
-		if (Root->bDispatch)
-		{
-			Root->Pending.emplace_back([Owner = Root, Self = shared_from_this()] {
-				if (Self->Root == Owner) Owner->SetFocus(Self);
-			});
-		}
+		if (Root->bDispatch) Root->Pending.emplace_back(weak_from_this());
 		else Root->SetFocus(shared_from_this());
+	}
+
+	auto FMonaWidgetRoot::ResolveFocusPath(const std::shared_ptr<MWidget>& Target) const -> FFocusPath
+	{
+		FFocusPath Path;
+		if (!Target || !Target->SupportsKeyboardFocus()) return {};
+		for (auto Node = Target; Node; Node = Node->GetParent())
+		{
+			if (Node->Root != this || Node->IsCollapsed() || !Node->IsEnabled()) return {};
+			Path.push_back(Node);
+		}
+		// Popups keep keyboard focus on the anchor, outside their pointer tree.
+		if (Path.back() != Content) return {};
+		return Path;
 	}
 
 	auto FMonaWidgetRoot::SetFocus(const std::shared_ptr<MWidget>& Target) -> bool
 	{
 		if (bTraversing || bDispatch) return false;
-		if (Target)
-		{
-			if (Target->Root != this || !Target->SupportsKeyboardFocus()) return false;
-			for (auto Node = Target; Node; Node = Node->GetParent())
-				if (Node->IsCollapsed() || !Node->IsEnabled()) return false;
-		}
 		bDispatch = true;
-		ChangeFocus(Target, EMonaFocusCause::Direct);
+		const bool Accepted = ChangeFocus(Target, EMonaFocusCause::Direct);
 		bDispatch = false;
 		FlushEdits();
-		return Target == GetFocus();
+		return Accepted && Target == GetFocus();
 	}
 
-	auto FMonaWidgetRoot::ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> void
+	auto FMonaWidgetRoot::ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> bool
 	{
+		if (Next && ResolveFocusPath(Next).empty()) return false;
 		auto Previous = GetFocus();
-		if (Previous == Next) return;
+		if (Previous == Next) return true;
 		const auto Version = ++FocusVersion;
 		FocusCause = Cause;
 		Focus = Next;
 		bPaint = true;
 		if (Previous && Previous == Anchor.lock()) Previous->DismissPopup();
 		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause});
-		if (!Next) return;
+		if (!Next) return true;
 		// Loss handlers may remove the new target before it receives focus.
-		Pending.emplace_back([this, Next, Cause, Version] {
-			if (FocusVersion != Version || GetFocus() != Next) return;
+		Pending.emplace_back([this, Cause, Version] {
+			if (FocusVersion != Version) return;
+			const auto Path = ResolveFocusPath(GetFocus());
 			bDispatch = true;
-			if (Cause != EMonaFocusCause::Pointer)
-				for (auto Child = Next; auto Parent = Child->GetParent(); Child = Parent)
-					Parent->RevealChild(*Child);
-			Next->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause});
+			if (Path.empty()) ChangeFocus({}, EMonaFocusCause::Cancel);
+			else
+			{
+				if (Cause != EMonaFocusCause::Pointer)
+					for (size_t I = 1; I < Path.size(); ++I)
+						Path[I]->RevealChild(*Path[I - 1]);
+				Path.front()->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause});
+			}
 			bDispatch = false;
 		});
+		return true;
 	}
 
 	auto FMonaWidgetRoot::Dispatch(FMonaInput Event) -> bool
@@ -406,31 +419,24 @@ namespace Durin
 			PointerPixels = Event.Position;
 			bRefreshHover = true;
 		}
+		const auto BeforeLayout = FocusVersion;
 		RefreshLayout();
+		// Recycling may leave no focus. Tab can enter the new visible rows,
+		// but a redirect during layout already chose a destination.
+		if (bKey && BeforeLayout != FocusVersion && GetFocus()) return false;
+		const auto SourceVersion = FocusVersion;
 		Event.Position /= Scale;
-		if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Tab && Content && !GetCapture())
+		const auto OldCapture = GetCapture();
+		auto Path = bKey ? ResolveFocusPath(GetFocus()) : FFocusPath{};
+		if (bKey && Path.empty() && GetFocus())
 		{
-			std::vector<MWidget*> Order;
-			auto Collect = [&](auto& Self, MWidget& Widget) -> void {
-				if (Widget.IsCollapsed() || !Widget.IsEnabled()) return;
-				if (Widget.SupportsKeyboardFocus()) Order.push_back(&Widget);
-				for (const auto& Child : Widget.Children) Self(Self, *Child);
-			};
-			Collect(Collect, *Content);
-			if (Order.empty()) return false;
-			if (Event.Has(EKeyModFlags::Shift)) std::ranges::reverse(Order);
-			auto Previous = GetFocus();
-			auto It = std::ranges::find(Order, Previous.get());
-			if (It == Order.end() || ++It == Order.end()) It = Order.begin();
-			auto Next = (*It)->shared_from_this();
 			bDispatch = true;
-			ChangeFocus(Next, EMonaFocusCause::Navigation);
+			ChangeFocus({}, EMonaFocusCause::Cancel);
 			bDispatch = false;
 			FlushEdits();
-			return true;
+			return false;
 		}
-		const auto OldCapture = GetCapture();
-		auto Target = bKey ? GetFocus() : OldCapture;
+		auto Target = bKey ? (Path.empty() ? nullptr : Path.front()) : OldCapture;
 		// Without capture the reconciled hover leaf is the eligible hit.
 		if (!Target && !bKey) Target = Hover.lock();
 		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !Owner->ContainsWidget(Target)
@@ -443,11 +449,15 @@ namespace Durin
 
 		bDispatch = true;
 		FMonaReply Reply;
-		for (; Target; Target = Target->GetParent())
+		size_t Index = 0;
+		while (Target)
 		{
 			Reply = Target->OnInput(Event);
 			if (Reply.bHandled) break;
+			if (bKey) Target = ++Index < Path.size() ? Path[Index] : nullptr;
+			else Target = Target->GetParent();
 		}
+		Path.clear();
 
 		if (Event.Type == EMonaInput::Up || (Reply.bHandled && Reply.bRelease)) Capture.reset();
 		// Commit queued tree edits first. A removed requester must not displace live focus.
@@ -477,6 +487,12 @@ namespace Durin
 		bDispatch = false;
 		FlushEdits();
 		if (OldCapture != GetCapture()) bRefreshHover = bPaint = true;
+		// A handled edit, a redirected focus or a captured gesture owns this key.
+		if (Event.Type == EMonaInput::KeyDown && !OldCapture && SourceVersion == FocusVersion)
+		{
+			const auto Direction = Reply.bHandled ? Reply.Navigation : Event.GetNavigation();
+			if (Direction != EMonaNavigation::None) return Navigate(Direction) || Reply.bHandled;
+		}
 		return Reply.bHandled;
 	}
 }

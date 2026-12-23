@@ -24,6 +24,7 @@ namespace Durin
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
 		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
+		MONACORE_API auto Navigate(EMonaNavigation Direction) -> bool;
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
 		MONACORE_API auto CancelInteraction() -> void;
@@ -42,7 +43,12 @@ namespace Durin
 		};
 
 		auto FlushEdits() -> void;
-		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> void;
+		// Leaf first, valid only while the current tree is stable.
+		using FFocusPath = std::vector<std::shared_ptr<MWidget>>;
+		auto ResolveFocusPath(const std::shared_ptr<MWidget>& Target) const -> FFocusPath;
+		auto FindSequential(const FFocusPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*;
+		auto FindDirectional(MWidget& Source, MWidget& Scope, EMonaNavigation Direction, bool Wrap) const -> MWidget*;
+		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> bool;
 		auto ClosePopup() -> void;
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
@@ -71,7 +77,8 @@ namespace Durin
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
 		std::vector<MWidget*> DirtyLeaves;
 		std::shared_ptr<const FMonaPaintList> Snapshot;
-		std::deque<std::function<void()>> Pending;
+		// Focus requests must be revocable even if the same row is immediately recycled.
+		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;
 		FVector2f Extent{};
 		float Scale = 1;
 		bool bLayout = true;

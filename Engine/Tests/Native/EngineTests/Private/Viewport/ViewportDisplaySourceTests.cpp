@@ -1205,6 +1205,142 @@ TEST(FMonaControls, NestedGridSharesFractionalEdgesForScissorsAndPicking)
 	}
 }
 
+TEST(FMonaControls, DirectionalSweepUsesClippedGridEdgesAndDefersToControls)
+{
+	using namespace Durin;
+	struct FScope final : MPanel
+	{
+		bool Wrap = false;
+		auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply override
+		{
+			return {Wrap ? EMonaNavigationRule::Wrap : EMonaNavigationRule::Escape};
+		}
+	};
+	auto Scope = std::make_shared<FScope>();
+	auto Grid = std::make_shared<MGridPanel>();
+	Scope->AddChild(Grid);
+	auto Top = MButton::Create("Top", {});
+	auto Left = MButton::Create("Left", {});
+	auto Center = MButton::Create("Center", {});
+	auto Right = MButton::Create("Right", {});
+	auto Bottom = MNumericDrag::Create(5, 0, 10, {});
+	auto Layers = std::make_shared<MOverlay>();
+	auto Lower = MButton::Create("Lower", {});
+	Layers->AddChild(Right, 1);
+	Layers->AddChild(Lower, 0);
+	// Insertion order intentionally differs from visual order.
+	Grid->AddChild(Center, {1, 1});
+	Grid->AddChild(Top, {0, 0, 3});
+	Grid->AddChild(Bottom, {1, 2});
+	Grid->AddChild(Layers, {2, 1});
+	Grid->AddChild(Left, {0, 1});
+	for (int I = 0; I < 3; ++I)
+	{
+		Grid->SetColumnFill(I, I == 1 ? 2.f : 1.f);
+		Grid->SetRowFill(I, 1);
+	}
+	FMonaWidgetRoot Root;
+	Root.SetContent(Scope);
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+	{
+		Root.SetSurface({401, 241}, Scale);
+		ASSERT_TRUE(Root.SetFocus(Center));
+		EXPECT_TRUE(Key(EKey::Up));
+		EXPECT_EQ(Root.GetFocus(), Top);
+		EXPECT_TRUE(Key(EKey::Down));
+		EXPECT_EQ(Root.GetFocus(), Center);
+		EXPECT_TRUE(Key(EKey::Left));
+		EXPECT_EQ(Root.GetFocus(), Left);
+		EXPECT_FALSE(Key(EKey::Left));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, FVector2f{20, 120} * Scale}));
+		ASSERT_TRUE(Root.GetCapture());
+		EXPECT_FALSE(Key(EKey::Tab));
+		EXPECT_FALSE(Root.Navigate(EMonaNavigation::Right));
+		EXPECT_EQ(Root.GetFocus(), Left);
+		Root.LoseCapture();
+		Scope->Wrap = true;
+		EXPECT_TRUE(Key(EKey::Left));
+		EXPECT_EQ(Root.GetFocus(), Right);
+		Scope->Wrap = false;
+		Root.SetSurface({315, 173}, Scale);
+		EXPECT_TRUE(Key(EKey::Left));
+		EXPECT_EQ(Root.GetFocus(), Center);
+		Layers->SetEnabled(false);
+		EXPECT_FALSE(Key(EKey::Right));
+		Layers->SetEnabled(true);
+		EXPECT_TRUE(Key(EKey::Down));
+		EXPECT_EQ(Root.GetFocus(), Bottom);
+		const double Before = Bottom->GetNumber();
+		EXPECT_TRUE(Key(EKey::Right));
+		EXPECT_EQ(Bottom->GetNumber(), Before + 1);
+		EXPECT_EQ(Root.GetFocus(), Bottom);
+	}
+}
+
+TEST(FMonaControls, NavigationBoundaryKeepsArrowsInsideTheModalBranch)
+{
+	using namespace Durin;
+	struct FModal final : MPanel
+	{
+		auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply override
+		{
+			return {EMonaNavigationRule::Stop};
+		}
+	};
+	auto Layers = std::make_shared<MOverlay>();
+	auto Behind = MButton::Create("Behind", {});
+	auto Modal = std::make_shared<FModal>();
+	auto Inside = MButton::Create("Inside", {});
+	Modal->AddChild(Inside);
+	Layers->AddChild(Behind, 0, {.Horizontal = EMonaAlign::End});
+	Layers->AddChild(Modal, 1, {.Horizontal = EMonaAlign::Start});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({500, 60}, 1);
+	Root.SetContent(Layers);
+	ASSERT_TRUE(Root.SetFocus(Inside));
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Right));
+	EXPECT_EQ(Root.GetFocus(), Inside);
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	EXPECT_EQ(Root.GetFocus(), Inside);
+}
+
+TEST(FMonaControls, DirectionalNavigationCrossesSplitHandlesWithoutRemeasuring)
+{
+	using namespace Durin;
+	struct FRow final : MHorizontalBox
+	{
+		mutable int Measures = 0;
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			++Measures;
+			return MHorizontalBox::ComputeDesiredSize();
+		}
+	};
+	auto Row = std::make_shared<FRow>();
+	auto A = MButton::Create("A", {});
+	auto B = MButton::Create("B", {});
+	auto C = MButton::Create("C", {});
+	Row->AddChild(B);
+	Row->AddChild(C);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({300, 60}, 1);
+	Root.SetContent(MSplitter::Create(EMonaOrientation::Horizontal, {{A}, {Row}}));
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(A));
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Right));
+	EXPECT_EQ(Root.GetFocus(), B);
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Right));
+	EXPECT_EQ(Root.GetFocus(), C);
+	EXPECT_EQ(Row->Measures, 1);
+	Root.SetSurface({B->GetCachedDesiredSize().x + 5, 60}, 1);
+	ASSERT_TRUE(Root.SetFocus(A));
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Right));
+	EXPECT_EQ(Root.GetFocus(), B);
+	EXPECT_FALSE(Root.Navigate(EMonaNavigation::Right));
+	EXPECT_EQ(Row->Measures, 1);
+}
+
 TEST(FMonaControls, OverlayZOrderLeavesTabOrderAndPopupLayerIntact)
 {
 	using namespace Durin;
@@ -2387,6 +2523,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	struct FProbe final : MBox
 	{
 		FProbe() : MBox({100, 100}, 1) {}
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnStyleChanged() -> void override { SetColor(FMonaStyleSet::Resolve(GetStyleSet()).Label.Text.Foreground); }
 		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
 		std::vector<uint32> Characters;

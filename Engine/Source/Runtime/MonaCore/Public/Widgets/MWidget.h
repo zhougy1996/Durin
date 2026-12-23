@@ -9,6 +9,7 @@
 namespace Durin
 {
 	class FMonaWidgetRoot;
+	class MWidget;
 	class FMonaStyleSet;
 
 	struct FMonaRect
@@ -175,6 +176,16 @@ namespace Durin
 
 	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
+	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
+	enum class EMonaAction { None, Accept, Back };
+	enum class EMonaNavigationRule { Escape, Stop, Wrap, Explicit };
+
+	struct FMonaNavigationReply
+	{
+		EMonaNavigationRule Rule = EMonaNavigationRule::Escape;
+		std::weak_ptr<MWidget> Destination;
+	};
+
 	struct FMonaInput
 	{
 		EMonaInput Type;
@@ -187,6 +198,8 @@ namespace Durin
 		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
 
 		auto Has(EKeyModFlags Flag) const -> bool { return (Mods & Flag) != EKeyModFlags::None; }
+		MONACORE_API auto GetNavigation() const -> EMonaNavigation;
+		MONACORE_API auto GetAction() const -> EMonaAction;
 	};
 
 	struct FMonaReply
@@ -195,6 +208,7 @@ namespace Durin
 		bool bFocus = false;
 		bool bCapture = false;
 		bool bRelease = false;
+		EMonaNavigation Navigation = EMonaNavigation::None;
 	};
 
 	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
@@ -234,6 +248,8 @@ namespace Durin
 		virtual auto OnStyleChanged() -> void {}
 		MONACORE_API auto GetStyleSet() const -> const FMonaStyleSet*;
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
+		// Query only. Escape continues to the parent, Stop and Wrap bound the search.
+		virtual auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply { return {}; }
 		virtual auto RevealChild(const MWidget&) -> void {}
 		// A popup is attached to the surface, outside the anchor's measured subtree.
 		using FPlacement = FMonaRect (*)(FMonaRect Anchor, FVector2f Desired, FVector2f Extent);

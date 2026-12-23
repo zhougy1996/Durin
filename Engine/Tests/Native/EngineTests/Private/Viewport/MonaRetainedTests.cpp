@@ -500,6 +500,7 @@ namespace
 	{
 	public:
 		FDragBox() : MBox({40, 40}, 1) {}
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		std::vector<EEditEvent> Trace;
 		std::function<void()> OnBegin;
 		std::function<void()> OnMove;
@@ -774,6 +775,7 @@ TEST_F(FMonaRetainedTests, RemovedRequesterDoesNotTakeFocus)
 {
 	struct FRemoveOnDown final : MWidget
 	{
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
 			if (Event.Type != EMonaInput::Down) return {};
@@ -864,6 +866,7 @@ TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTrans
 		{
 			Events.push_back(Event);
 			if (Event.Type == EMonaInput::FocusLost && Lost) Lost();
+			if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Tab) return {};
 			return {.bHandled = true, .bFocus = Event.Type == EMonaInput::Down};
 		}
 	};
@@ -913,6 +916,189 @@ TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTrans
 	EXPECT_FALSE(Root.SetFocus(B));
 	ASSERT_TRUE(Stack->SetCollapsed(true));
 	EXPECT_FALSE(Root.SetFocus(A));
+}
+
+TEST_F(FMonaRetainedTests, FocusRequestsCannotSurviveIneligibilityRecyclingOrHostCancellation)
+{
+	struct FField final : MBox
+	{
+		FField() : MBox({60, 20}, 1) {}
+		using MWidget::RequestFocus;
+		bool Eligible = true;
+		int Receipts = 0, Losses = 0;
+		std::function<void()> Lost;
+		auto SupportsKeyboardFocus() const -> bool override { return Eligible; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::FocusReceived) ++Receipts;
+			if (Event.Type == EMonaInput::FocusLost)
+			{
+				++Losses;
+				EXPECT_FALSE(HasFocus());
+				if (Lost) Lost();
+			}
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true};
+			return {};
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Parent = std::make_shared<MPanel>();
+	auto Row = std::make_shared<MVerticalBox>();
+	auto A = std::make_shared<FField>();
+	auto B = std::make_shared<FField>();
+	auto C = std::make_shared<FField>();
+	Parent->AddChild(Row);
+	Row->AddChild(A);
+	Row->AddChild(B);
+	Row->AddChild(C);
+	Root.SetSurface({60, 40}, 1);
+	Root.SetContent(Parent);
+	ASSERT_TRUE(Root.SetFocus(A));
+	ASSERT_TRUE(Root.SetFocus(A));
+	EXPECT_EQ(A->Receipts, 1);
+	EXPECT_TRUE(Parent->HasFocusWithin());
+	A->Eligible = false;
+	EXPECT_FALSE(Root.SetFocus(A));
+	A->Eligible = true;
+	B->Eligible = false;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {2, 22}}));
+	EXPECT_EQ(Root.GetFocus(), A);
+	B->Eligible = true;
+	A->Lost = [&] {
+		EXPECT_EQ(Root.GetFocus(), B);
+		B->Eligible = false;
+	};
+	EXPECT_FALSE(Root.SetFocus(B));
+	EXPECT_EQ(B->Receipts, 0);
+	EXPECT_EQ(B->Losses, 1);
+	EXPECT_FALSE(Root.GetFocus());
+	ASSERT_TRUE(Root.SetFocus(C)); // Offscreen but mounted.
+	C->Lost = [&] {
+		Row->RemoveChild(A);
+		Row->AddChild(A);
+		A->RequestFocus();
+	};
+	B->Eligible = true;
+	ASSERT_TRUE(Root.SetFocus(B));
+	EXPECT_EQ(A->Receipts, 1);
+	B->Lost = [&] { A->RequestFocus(); };
+	Root.CancelInteraction();
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(B->Losses, 2);
+}
+
+TEST_F(FMonaRetainedTests, NavigationDoesNotAdvanceAgainAfterLayoutRedirectsFocus)
+{
+	struct FStop final : MBox
+	{
+		FStop() : MBox({20, 20}, 1) {}
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnHoverChanged(bool Inside) -> void override { if (Inside) RequestFocus(); }
+	};
+	FMonaWidgetRoot Root;
+	auto Group = std::make_shared<MVerticalBox>();
+	auto A = std::make_shared<FStop>();
+	auto B = std::make_shared<FStop>();
+	Group->AddChild(A);
+	Group->AddChild(B);
+	Root.SetSurface({40, 20}, 1);
+	Root.SetContent(Group);
+	Root.Dispatch({EMonaInput::Move, {10, 30}});
+	ASSERT_TRUE(Root.SetFocus(A));
+	Root.SetSurface({40, 40}, 1);
+	EXPECT_FALSE(Root.Navigate(EMonaNavigation::Next));
+	EXPECT_EQ(Root.GetFocus(), B);
+	Root.SetSurface({40, 20}, 1);
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(A));
+	Root.SetSurface({40, 40}, 1);
+	EXPECT_FALSE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(Root.GetFocus(), B);
+}
+
+TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBoundaries)
+{
+	struct FStop final : MBox
+	{
+		FStop() : MBox({20, 20}, 1) {}
+		using MWidget::RequestFocus;
+		bool Eat = false;
+		std::function<void()> Redirect;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type != EMonaInput::KeyDown) return {};
+			if (Event.Key == EKey::Tab && Redirect) Redirect();
+			if (Event.Key == EKey::A) return {.bHandled = true, .Navigation = EMonaNavigation::Next};
+			return {.bHandled = Eat};
+		}
+	};
+	struct FGroup final : MPanel
+	{
+		FMonaNavigationReply Rule;
+		auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply override { return Rule; }
+	};
+	FMonaWidgetRoot Root, Other;
+	auto Stack = std::make_shared<MVerticalBox>();
+	auto Group = std::make_shared<FGroup>();
+	auto A = std::make_shared<FStop>();
+	auto B = std::make_shared<FStop>();
+	auto C = std::make_shared<FStop>();
+	auto Foreign = std::make_shared<FStop>();
+	Other.SetContent(Foreign);
+	Root.SetSurface({100, 100}, 1);
+	Root.SetContent(Stack);
+	auto Tab = [&](EKeyModFlags Mods = EKeyModFlags::None) {
+		return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, Mods});
+	};
+	EXPECT_FALSE(Tab());
+	Stack->AddChild(Group);
+	Group->AddChild(A);
+	EXPECT_TRUE(Tab(EKeyModFlags::Shift));
+	EXPECT_TRUE(Tab());
+	EXPECT_EQ(Root.GetFocus(), A);
+	Group->AddChild(B);
+	Stack->AddChild(C);
+	A->Eat = true;
+	EXPECT_TRUE(Tab());
+	EXPECT_EQ(Root.GetFocus(), A);
+	A->Eat = false;
+	for (auto Mod : {EKeyModFlags::Control, EKeyModFlags::Alt, EKeyModFlags::Super}) EXPECT_FALSE(Tab(Mod));
+	EXPECT_FALSE(Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Tab}));
+	EXPECT_FALSE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 9}));
+	EXPECT_EQ(Root.GetFocus(), A);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::A}));
+	EXPECT_EQ(Root.GetFocus(), B);
+	Group->Rule = {EMonaNavigationRule::Stop};
+	EXPECT_TRUE(Tab());
+	EXPECT_EQ(Root.GetFocus(), B);
+	Group->Rule = {EMonaNavigationRule::Wrap};
+	EXPECT_TRUE(Tab());
+	EXPECT_EQ(Root.GetFocus(), A);
+	EXPECT_TRUE(Tab(EKeyModFlags::Shift));
+	EXPECT_EQ(Root.GetFocus(), B);
+	Group->Rule = {EMonaNavigationRule::Explicit, Foreign};
+	EXPECT_FALSE(Tab());
+	EXPECT_EQ(Root.GetFocus(), B);
+	Other.SetContent({});
+	Foreign.reset();
+	EXPECT_FALSE(Tab());
+	EXPECT_EQ(Root.GetFocus(), B);
+	Group->Rule = {EMonaNavigationRule::Explicit, C};
+	C->SetEnabled(false);
+	EXPECT_FALSE(Tab());
+	C->SetEnabled(true);
+	ASSERT_TRUE(Tab());
+	EXPECT_EQ(Root.GetFocus(), C);
+	ASSERT_TRUE(Tab());
+	EXPECT_EQ(Root.GetFocus(), A);
+	Group->Rule = {};
+	A->Redirect = [&] { C->RequestFocus(); };
+	Tab();
+	EXPECT_EQ(Root.GetFocus(), C);
+	Group->SetCollapsed(true);
+	EXPECT_TRUE(Tab(EKeyModFlags::Shift));
+	EXPECT_EQ(Root.GetFocus(), C);
 }
 
 TEST_F(FMonaRetainedTests, HostCancellationDuringDownInvalidatesPendingReply)

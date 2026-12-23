@@ -75,7 +75,7 @@ namespace Durin
 			if (Event.Type == EMonaInput::Up && Inside) Activate();
 			return {.bHandled = true, .bRelease = true};
 		}
-		if (Event.Type == EMonaInput::KeyDown && (Event.Key == EKey::Enter || Event.Key == EKey::Space))
+		if (Event.GetAction() == EMonaAction::Accept)
 		{
 			if (!Event.bRepeat && !bPressed) Activate();
 			return {.bHandled = true};
@@ -318,7 +318,7 @@ namespace Durin
 	{
 		if (Options.empty()) return {};
 		const bool Key = Event.Type == EMonaInput::KeyDown;
-		if (IsOpen() && (Event.Type == EMonaInput::CaptureLost || (Key && Event.Key == EKey::Escape)))
+		if (IsOpen() && (Event.Type == EMonaInput::CaptureLost || Event.GetAction() == EMonaAction::Back))
 		{
 			MPressable::OnInput(Event);
 			DismissPopup();

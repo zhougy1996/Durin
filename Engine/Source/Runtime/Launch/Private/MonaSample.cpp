@@ -31,6 +31,7 @@ namespace Durin::MonaSample
 			std::optional<float> Original;
 			float Width = 1;
 
+			auto SupportsKeyboardFocus() const -> bool override { return true; }
 			auto ComputeDesiredSize() const -> FVector2f override { return {400, 48}; }
 			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
