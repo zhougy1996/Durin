@@ -4,7 +4,7 @@ Summary: Restore reliable cooked window and map transitions before reconsidering
 
 Last reviewed: 2026-12-23
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-23
 
 ## Current Status
@@ -24,7 +24,7 @@ On `4bb93467c` plus the Stage 1 changes, Win64 Debug `VulkanRHIIntegrationTests`
 
 ### Cooked travel recovery
 
-The no-window cooked fixture reproduced `AssetLoad::AlreadyExists` with incremental gather enabled (CTest prefix 20261223-132903). A released world left a package registration visible until destruction. UE 5.8.0 CL 53629095 uses `UEngine::LoadMap` and the default `TrimMemory` full purge before loading the destination. Durin preserves [frame-end GC ownership](../Runtime/Application/RuntimeLifecycle.md) and waits for that full purge before submitting the new load. The general asset loader and duplicate checks are unchanged. This may add a pause during travel.
+The no-window cooked fixture reproduced `AssetLoad::AlreadyExists` with incremental gather enabled (CTest prefix 20261223-132903). A released world left a package registration visible until destruction. UE 5.8.0 CL 53629095 uses `UEngine::LoadMap` and the default `TrimMemory` full purge before loading the destination. Durin preserves [frame-end GC ownership](../../../Runtime/Application/RuntimeLifecycle.md) and waits for that full purge before submitting the new load. The general asset loader and duplicate checks are unchanged. This may add a pause during travel.
 
 Win64 Debug on the Stage 2 changes over `1c9bf0aee`: WorldTests, SandboxGameplayTests, AssetRuntimeLifecycleTests, AssetPackageTests and AssetPackageReloadTests passed (CTest prefix 20261223-133815). The cooked fixture opens a package, reloads the paused world by object path, then reloads by package path. It checks old-world release, one active world, unpaused play and a visible required level. Test hosts now retain unsaved source assets explicitly and check weak identities across collection because allocator addresses can repeat. SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild passed (133837). The remaining window and input checks require a separate interactive session.
 
@@ -85,9 +85,9 @@ Recover a drawable viewport after minimize and a playable world after same-map t
 ### Stage 1: Recover Vulkan presentation after minimization
 
 - [x] Reproduce the direct failure with the recorded Win64 Debug cook. Resize 1280 × 720 to 1024 × 640 and back, resume, minimize while rendering, then restore. Retain the first failed acquire and swapchain state.
-- [x] Trace [image acquisition](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanSwapchain.cpp) and [viewport recreation](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanViewport.cpp). Check whether the throwing acquisition overload bypasses recoverable result handling. Preserve fatal errors and semaphore ownership.
+- [x] Trace [image acquisition](../../../../Engine/Source/Runtime/VulkanRHI/Private/VulkanSwapchain.cpp) and [viewport recreation](../../../../Engine/Source/Runtime/VulkanRHI/Private/VulkanViewport.cpp). Check whether the throwing acquisition overload bypasses recoverable result handling. Preserve fatal errors and semaphore ownership.
 - [x] Cover unavailable and restored extent, out-of-date acquisition, semaphore reuse and subsequent successful acquisition without a native window.
-- [ ] Follow the [testing workflow](../Agents/Testing.md) for GPU coverage. Require repeated direct and HUD cycles with fresh output, no stale submission, no crash and clean shutdown.
+- [ ] Follow the [testing workflow](../../../Agents/Testing.md) for GPU coverage. Require repeated direct and HUD cycles with fresh output, no stale submission, no crash and clean shutdown.
 
 ### Stage 2: Restore the cooked world after paused travel
 
@@ -103,4 +103,4 @@ Recover a drawable viewport after minimize and a playable world after same-map t
 - [x] Reproduce and correct stale Mona Details coordinates after viewport movement. Cover cancellation, save settlement and undo in no-window tests.
 - [x] Measure live binding refresh in the no-window camera fixture and recheck idle and drag against the first-release row allowance.
 - [ ] Independently compare matched camera drag and idle in the live editor. Confirm that dragging the selected component updates both panels during the gesture and after release.
-- [x] Publish separate decisions with raw evidence locations and rollback triggers. Require correctness and stable measurements before changing either default. Follow the [build workflow](../Agents/BuildAndRun.md) for affected consumers and remove temporary probes before handoff.
+- [x] Publish separate decisions with raw evidence locations and rollback triggers. Require correctness and stable measurements before changing either default. Follow the [build workflow](../../../Agents/BuildAndRun.md) for affected consumers and remove temporary probes before handoff.

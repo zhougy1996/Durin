@@ -9,7 +9,7 @@ Completed: 2026-12-22
 
 ## Current Status
 
-The user confirmed successful manual acceptance of the Windows Debug cooked Sandbox pilot on 2026-12-22 and requested closure. Implementation and automated checks correspond to `2db3ce2ed`. The [roadmap](../../../Roadmaps/MonaRetainedUI.md) continues with [P4](../../MonaAdoptionReview.md).
+The user confirmed successful manual acceptance of the Windows Debug cooked Sandbox pilot on 2026-12-22 and requested closure. Implementation and automated checks correspond to `2db3ce2ed`. The [roadmap](../../../Roadmaps/MonaRetainedUI.md) continues with [P4](MonaAdoptionReview.md).
 
 ### Evidence
 
@@ -98,4 +98,4 @@ Requires Stage 4.
 - [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows. Cover MonaCoreBoundaryTests, MonaViewportTests, ViewportTests, InputActionTests and WorldTests with focused game-host cases. Build the cooked Sandbox game and required plugins. Rebuild affected editor consumers to protect shared viewport and input contracts.
 - [x] Run pilot-off and pilot-on standalone checks against matching cooked content. Record backend state, scene and overlay evidence, presentation serials, errors and teardown. A process exit or companion presentation alone cannot pass this gate.
 - [x] Record user acceptance and identify where physical-device results were not reported separately.
-- [x] Update the owning viewport, gameplay and [Mona](../../../Runtime/Application/MonaWidgets.md) guides. Hand off the idle fixture, fallback and remaining matched measurements to [P4](../../MonaAdoptionReview.md).
+- [x] Update the owning viewport, gameplay and [Mona](../../../Runtime/Application/MonaWidgets.md) guides. Hand off the idle fixture, fallback and remaining matched measurements to [P4](MonaAdoptionReview.md).

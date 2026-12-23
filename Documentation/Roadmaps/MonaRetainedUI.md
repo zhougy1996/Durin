@@ -9,7 +9,7 @@ Completed: 2026-12-23
 
 ## Current Status
 
-The [adoption review](../Plans/MonaAdoptionReview.md#final-disposition) concluded with a hold. Immediate Details and the direct scene remain the defaults. The [stability plan](../Plans/MonaPilotStability.md) owns the shared Vulkan and travel failures. Defer all three conditional items below until their prerequisites hold.
+The [adoption review](../Plans/Archive/2026-12/MonaAdoptionReview.md#final-disposition) concluded with a hold. Immediate Details and the direct scene remain the defaults. The [stability plan](../Plans/Archive/2026-12/MonaPilotStability.md) owns the shared Vulkan and travel failures. Defer all three conditional items below until their prerequisites hold.
 
 ## Outcome
 
@@ -49,7 +49,7 @@ Preserve physical input delivery, including releases, to game state. Extend the 
 - [x] P2: [Mona Common Controls](../Plans/Archive/2026-12/MonaCommonControls.md) depends on P1. Deliver font shaping and fallback, text measurement, style tokens, stack, scroll, label, button and numeric drag controls. Exit with a keyboard and pointer operated settings form, mixed Chinese and Latin text, matching measure and paint metrics, and explicit font/style invalidation.
 - [x] P3G: [Mona Game Surface](../Plans/Archive/2026-12/MonaGameSurface.md) depends on P2. Mount a C++ HUD and pause menu over a live game viewport. Exit in a standalone game with no active immediate backend, changing HUD data, keyboard and controller navigation, correct scaling, restored gameplay input on dismissal and clean world replacement.
 - [x] P3E: [Mona Property Editing](../Plans/Archive/2026-12/MonaPropertyEditing.md) depends on P2 and can proceed independently of P3G. Mount an opt-in retained Details window using real property handles. Exit with scalar and vector preview, one undo record per changed gesture, no record on cancel or no-op, undo/redo refresh, and safe selection change, stale handle and window teardown. Keep the existing panel selectable for comparison.
-- [x] P4: [Mona Adoption Review](../Plans/MonaAdoptionReview.md) depends on both pilots. Compare matched workloads and publish the migration decision, remaining regressions and owning contracts. Require correctness parity and measured costs within the [first-release criteria](../Plans/MonaAdoptionReview.md#first-release-criteria) for the target workload before expanding editor migration. Keep a working fallback where the gate fails.
+- [x] P4: [Mona Adoption Review](../Plans/Archive/2026-12/MonaAdoptionReview.md) depends on both pilots. Compare matched workloads and publish the migration decision, remaining regressions and owning contracts. Require correctness parity and measured costs within the [first-release criteria](../Plans/Archive/2026-12/MonaAdoptionReview.md#first-release-criteria) for the target workload before expanding editor migration. Keep a working fallback where the gate fails.
 
 ### Conditional work
 

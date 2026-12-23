@@ -4,7 +4,7 @@ Summary: Verify camera editing and cooked Sandbox recovery independently before 
 
 Last reviewed: 2026-12-23
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-23
 
 ## Current Status
@@ -39,7 +39,7 @@ Receipt timestamps establish ordering only. They cannot establish input latency,
 
 ### Offline comparison
 
-Use [compare_game.py](../../Tools/MonaReview/compare_game.py) for one workload at a time. Supply at least six distinct CSVs in recording order (direct, HUD, HUD, direct, direct, HUD). The tool applies the [frozen protocol](MonaAdoptionReview.md#frozen-protocol) and [first-release limits](MonaAdoptionReview.md#first-release-criteria). It compares each pair against its own direct p95 and uses the median direct p95 for the spread allowance. Check action counts, focus changes outside the measured interval, device parity, latency and long-term memory separately.
+Use [compare_game.py](../../../../Tools/MonaReview/compare_game.py) for one workload at a time. Supply at least six distinct CSVs in recording order (direct, HUD, HUD, direct, direct, HUD). The tool applies the [frozen protocol](MonaAdoptionReview.md#frozen-protocol) and [first-release limits](MonaAdoptionReview.md#first-release-criteria). It compares each pair against its own direct p95 and uses the median direct p95 for the spread allowance. Check action counts, focus changes outside the measured interval, device parity, latency and long-term memory separately.
 
 Nine offline tests passed. Replaying historical `Build/MonaP4/V1/` captures verified the calculations only. The six `game*` files at start 180 had a 0.477 ms direct p95 range and no timing or payload exceptions. The six `live*` files at starts 180 and 985 reproduced unstable moving and paused ranges of 20.411 and 22.6169 ms. These captures predate recovery fixes and cannot qualify the current build.
 
@@ -52,7 +52,7 @@ Win64 Debug on `f5c40da08` plus the Stage 2 trigger and tests. Log prefixes unde
 
 ### Manual run setup
 
-Use the [host launcher](../Agents/BuildAndRun.md) from the checkout. Launch the editor with `.\DevTool.bat run --project Sandbox/Sandbox.dproject` and open **Window → Panels → Mona Details**. Select the camera component in the original Details tree.
+Use the [host launcher](../../../Agents/BuildAndRun.md) from the checkout. Launch the editor with `.\DevTool.bat run --project Sandbox/Sandbox.dproject` and open **Window → Panels → Mona Details**. Select the camera component in the original Details tree.
 
 For the recovery checks use a fresh PowerShell session per game mode. Set `DURIN_MONA_GAME` to `0` first, then `1` for the HUD. Close the session after the run. Keep these interactive checks separate from the [performance captures](MonaAdoptionReview.md#capture-and-analysis).
 
@@ -65,7 +65,7 @@ $cook = (Resolve-Path 'Build/MonaP4/Acceptance/Cook').Path
 if ($LASTEXITCODE) { throw 'Sandbox run failed' }
 ```
 
-In focused gameplay on the default map, press F9 once with the pause menu closed. The opt-in Windows non-Shipping [host hook](../../Engine/Source/Runtime/Engine/Private/Engine/GameEngine.cpp) pauses and requests the configured default map in the same process. Check for one `Paused travel <id>: Committed` log entry and test input again. F10 belongs to the HUD only. Do the pause-menu input check separately. A direct paused timing baseline still requires a sustained pause independent of this reload shortcut.
+In focused gameplay on the default map, press F9 once with the pause menu closed. The opt-in Windows non-Shipping [host hook](../../../../Engine/Source/Runtime/Engine/Private/Engine/GameEngine.cpp) pauses and requests the configured default map in the same process. Check for one `Paused travel <id>: Committed` log entry and test input again. F10 belongs to the HUD only. Do the pause-menu input check separately. A direct paused timing baseline still requires a sustained pause independent of this reload shortcut.
 
 ## Goal
 
@@ -83,7 +83,7 @@ Decide independently whether to expand each pilot under the [first-release crite
 
 - [x] Prepare and test a controlled paused same-map `OpenLevel` trigger. The existing game host accepts key events in both modes. The stock pause menu only handles the HUD case.
 - [x] Record user feedback on both modes and verify HUD presentation after each logged reload.
-- [ ] Use the same Win64 Debug cook with HUD off and on. Resize 1280 × 720 to 1024 × 640 and back. Minimize during movement and restore three times per mode. Require fresh output after each restore, exactly one updating HUD when enabled, no stale submission, no crash and clean shutdown. Follow the [GPU testing workflow](../Agents/Testing.md).
+- [ ] Use the same Win64 Debug cook with HUD off and on. Resize 1280 × 720 to 1024 × 640 and back. Minimize during movement and restore three times per mode. Require fresh output after each restore, exactly one updating HUD when enabled, no stale submission, no crash and clean shutdown. Follow the [GPU testing workflow](../../../Agents/Testing.md).
 - [ ] Travel while paused in both modes. Require one playable world, fresh rendering, restored movement, one activation per input and the expected HUD count. Stop the comparison and isolate shared runtime failures if direct rendering fails.
 - [ ] With the HUD enabled, hold W across F10 pause and resume, release and press again. Check capture after focus changes, pointer alignment at 100%, 125% and 150% DPI and physical controller disconnect and reconnect. Record unavailable devices as unverified.
 
@@ -92,4 +92,4 @@ Decide independently whether to expand each pilot under the [first-release crite
 - [x] Validate paired timing, draw and memory counters offline against historical captures, including unstable baselines.
 - [ ] After recovery passes, capture paired direct and HUD runs while moving, paused and stationary. Apply the existing sampling and stability rules. Check frame p95, overlay cost, draw count, UI payload, sustained memory and input-to-present latency. Report first use separately.
 - [x] Publish the game decision with raw evidence paths and supported configurations. Keep direct rendering as default where evidence is incomplete or unstable. Disable the HUD on stale output, lost input or duplicate activation.
-- [ ] Review both decisions and outstanding limits. Remove temporary probes. Apply the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows to changed consumers before handoff. Require correctness and stable measurements before changing either default.
+- [ ] Review both decisions and outstanding limits. Remove temporary probes. Apply the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows to changed consumers before handoff. Require correctness and stable measurements before changing either default.

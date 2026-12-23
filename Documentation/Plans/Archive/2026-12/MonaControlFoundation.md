@@ -4,12 +4,12 @@ Summary: Give Mona reusable single-line editing, typed numeric entry and anchore
 
 Last reviewed: 2026-12-23
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-23
 
 ## Current Status
 
-Stages 1–5 are complete for the headless scope. [Mona widgets](../Runtime/Application/MonaWidgets.md#common-controls) now share single-line editing and host a scrollable combo on the root. The [Details adapter](../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) sends typed proposals through direct validation and preserves slider guidance for gestures. No application defaults changed.
+Stages 1–5 are complete for the headless scope. [Mona widgets](../../../Runtime/Application/MonaWidgets.md#common-controls) now share single-line editing and host a scrollable combo on the root. The [Details adapter](../../../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) sends typed proposals through direct validation and preserves slider guidance for gestures. No application defaults changed.
 
 ### Stage 5 evidence
 
@@ -33,11 +33,11 @@ Native focus, DPI appearance, input method behavior and interaction feel remain 
 
 Pre-implementation comparison with local UE 5.8 source under `Engine/Source/Runtime/`:
 
-- `Slate/Private/Framework/Application/SlateApplication.cpp` routes character events separately from key commands. `SlateUser.cpp` tracks focus paths and pointer capture separately. Mona already has a [root per surface](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp), weak ownership, deferred tree edits and Tab traversal. [FMonaApplication::OnKeyChar](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) currently consumes retained-surface characters without dispatching them. Key down forwards only Shift and repeat. [FMonaInput](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) lacks character input and focus-loss reasons.
-- `Slate/Private/Widgets/Input/SEditableTextBox.cpp` wraps SEditableText. `Slate/Private/Widgets/Text/SlateEditableTextLayout.cpp` handles selection, commands, editing history and commit reasons. Mona's [font service](../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) shapes UTF-8 through DirectWrite on Windows. The published layout describes drawing, with no text hit-test mapping. Deriving caret stops from atlas quads would fail for whitespace and combined glyphs.
-- `Slate/Public/Widgets/Input/SNumericEntryBox.h` composes editable text and spin controls. `Slate/Private/Widgets/Input/SSpinBox.cpp` enters text mode and parses through a numeric type interface. [MNumericDrag](../../Engine/Source/Runtime/Mona/Private/Widgets/MControls.cpp) already distinguishes begin, preview, commit and cancel. [MonaDetails](../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) currently sends all previews through slider guidance. [DurinEd](../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) already has separate direct and slider operations.
+- `Slate/Private/Framework/Application/SlateApplication.cpp` routes character events separately from key commands. `SlateUser.cpp` tracks focus paths and pointer capture separately. Mona already has a [root per surface](../../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp), weak ownership, deferred tree edits and Tab traversal. [FMonaApplication::OnKeyChar](../../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) currently consumes retained-surface characters without dispatching them. Key down forwards only Shift and repeat. [FMonaInput](../../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) lacks character input and focus-loss reasons.
+- `Slate/Private/Widgets/Input/SEditableTextBox.cpp` wraps SEditableText. `Slate/Private/Widgets/Text/SlateEditableTextLayout.cpp` handles selection, commands, editing history and commit reasons. Mona's [font service](../../../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) shapes UTF-8 through DirectWrite on Windows. The published layout describes drawing, with no text hit-test mapping. Deriving caret stops from atlas quads would fail for whitespace and combined glyphs.
+- `Slate/Public/Widgets/Input/SNumericEntryBox.h` composes editable text and spin controls. `Slate/Private/Widgets/Input/SSpinBox.cpp` enters text mode and parses through a numeric type interface. [MNumericDrag](../../../../Engine/Source/Runtime/Mona/Private/Widgets/MControls.cpp) already distinguishes begin, preview, commit and cancel. [MonaDetails](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) currently sends all previews through slider guidance. [DurinEd](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) already has separate direct and slider operations.
 - `Slate/Private/Widgets/Input/SMenuAnchor.cpp` can host content on an existing surface. `MenuStack.cpp` handles placement and dismissal. `Slate/Public/Widgets/Input/SComboBox.h` separates navigation from selection. Mona already separates highlight from acceptance, but expands its own measured height and paints options itself.
-- `SlateCore/Public/Styling/SlateTypes.h` defines control-specific styles. Mona's [FMonaStyle](../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) and MLabel already distinguish paint, measurement and font changes. Extend this value-based model before introducing a theme service.
+- `SlateCore/Public/Styling/SlateTypes.h` defines control-specific styles. Mona's [FMonaStyle](../../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) and MLabel already distinguish paint, measurement and font changes. Extend this value-based model before introducing a theme service.
 
 ## Goal
 
@@ -57,7 +57,7 @@ Defer multiline documents, full IME composition and candidate UI, OS clipboard i
 
 - [x] Route committed Unicode scalars and command modifiers through the retained surface to the focused path. Preserve key repeat and existing game key release behavior. Validate scalars, keep navigation keys separate from character insertion and prevent double delivery to other roots or input backends.
 - [x] Converge Tab, Shift+Tab, pointer and explicit focus requests on one root transition. Distinguish normal focus transfer from forced cancellation. Resolve pending edits before moving focus. Revalidate targets after callbacks and queued tree edits. Keep capture independent and deliver a single terminal edit when both devices are lost.
-- [x] Use [MonaCoreBoundaryTests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) for routing, traversal, clipped rows, collapse, reentrant removal, detached requesters and two-root isolation. Exercise surface translation without a platform window. Preserve clean snapshot reuse and existing [cancellation rules](../Runtime/Application/MonaWidgets.md#input-and-cancellation).
+- [x] Use [MonaCoreBoundaryTests](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) for routing, traversal, clipped rows, collapse, reentrant removal, detached requesters and two-root isolation. Exercise surface translation without a platform window. Preserve clean snapshot reuse and existing [cancellation rules](../../../Runtime/Application/MonaWidgets.md#input-and-cancellation).
 
 ### Stage 2: Build a single-line editor and shared control styles
 
@@ -70,7 +70,7 @@ Defer multiline documents, full IME composition and candidate UI, OS clipboard i
 
 - [x] Reuse Stage 2 for click-without-drag and keyboard entry. Crossing the drag threshold keeps the existing continuous gesture. Separate editable numeric text from the formatted caption and units. Preserve the exact source on a no-op even when display precision rounds it.
 - [x] Parse complete finite values, reject overflow, trailing garbage and fractional int32 proposals. Keep incomplete input in the draft. Direct entry uses hard validation and owner normalization. Slider movement retains soft limits. Verify direct entry outside the slider range but inside hard bounds.
-- [x] Reuse the [edit session](../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md#retained-numeric-properties) and read back the accepted value. Require one undo record per net edit and none for abandoned or unchanged drafts. Test external writes during typing, stale selection, permission loss, rejection, undo/redo and vector sibling preservation. An outdated draft must not overwrite newer object state.
+- [x] Reuse the [edit session](../../../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md#retained-numeric-properties) and read back the accepted value. Require one undo record per net edit and none for abandoned or unchanged drafts. Test external writes during typing, stale selection, permission loss, rejection, undo/redo and vector sibling preservation. An outdated draft must not overwrite newer object state.
 
 ### Stage 4: Host anchored popups and migrate the combo
 
@@ -80,6 +80,6 @@ Defer multiline documents, full IME composition and candidate UI, OS clipboard i
 
 ### Stage 5: Validate integration and document ownership
 
-- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows. Inventory Engine and Sandbox consumers of changed input, UI and binding APIs. Cover MonaCoreBoundaryTests, focused [MonaViewportTests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp), affected editor property tests and [Details interaction tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp). Use simulated roots, input, layout and paint only. Launch no native window, editor or game.
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows. Inventory Engine and Sandbox consumers of changed input, UI and binding APIs. Cover MonaCoreBoundaryTests, focused [MonaViewportTests](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp), affected editor property tests and [Details interaction tests](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp). Use simulated roots, input, layout and paint only. Launch no native window, editor or game.
 - [x] Repeat the [four-row reference](MonaPropertyTypes.md#stage-4-evidence) under the [existing allowance](MonaAdoptionReview.md#first-release-criteria). Report typing, popup open and steady idle separately. Check bounded shaping, option work and snapshot reuse without a new startup gate.
-- [x] Update [Mona widgets](../Runtime/Application/MonaWidgets.md), [Details ownership](../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) and the [editing contract](../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md). Close after standalone controls and production adapters pass on final inputs. Leave native focus, IME, DPI appearance and interaction feel for later manual acceptance.
+- [x] Update [Mona widgets](../../../Runtime/Application/MonaWidgets.md), [Details ownership](../../../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot) and the [editing contract](../../../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md). Close after standalone controls and production adapters pass on final inputs. Leave native focus, IME, DPI appearance and interaction feel for later manual acceptance.
