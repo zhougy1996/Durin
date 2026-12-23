@@ -1053,7 +1053,7 @@ namespace Durin
 		auto State = ValidationState.Load();
 		if (State) return State;
 		// Independent encoders can be the first users of the same image.
-		auto Initial = std::make_shared<RHIValidation::FTextureState>(NumMips, ArraySize);
+		auto Initial = std::make_shared<RHIValidation::FTextureState>(NumMips, ArraySize, GetTextureAspects(GetFormat()));
 		return ValidationState.CompareExchange(State, Initial) ? Initial : State;
 	}
 #endif
@@ -1067,7 +1067,7 @@ namespace Durin
 	FRHIBuffer::~FRHIBuffer() = default;
 
 #if ENABLE_RHI_VALIDATION
-	auto FRHIBuffer::GetValidationState() const -> RHIValidation::FBufferState&
+	auto FRHIBuffer::GetBackingState() const -> RHIValidation::FBufferState&
 	{
 		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FBufferState>();
 		return *ValidationState;

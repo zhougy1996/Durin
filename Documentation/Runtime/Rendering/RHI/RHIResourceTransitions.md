@@ -105,6 +105,10 @@ Begin after the covered commands and End before the dependent commands.
 Each side can use a separate submission scope. A scope stays pinned to
 one physical queue. End may run after native completion of the source.
 Use distinct objects for separate consumers on the same pipeline.
+Direct callers cannot disable a cross-queue fence. A previous wait can
+cover a resource's last access and still precede its new release barrier.
+Only [RDG](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+can omit a covered execution-only edge before creating the object.
 Vulkan uses [payload dependencies](VulkanMemoryAndGPUCompletion.md#completion-domains)
 even with native events disabled. A destination that also participated
 as a source gets a local execution barrier, including on graphics fallback.
@@ -118,6 +122,15 @@ masks separately. A pipeline present on both sides owes one `BeginTransition`
 and one `EndTransition`. The constructor takes the device's queue topology
 to bind [validation fences](RHICommandExecution.md#queue-dependency-validation)
 to physical endpoints.
+
+A resource transition declares all active source pipelines, even when
+discarding contents. Creation and alias reset can leave the first use
+without an owner. An exclusive owner changes queues by explicit handoff.
+Shared readers return to exclusive use through a join with both Begins.
+An empty wait cannot substitute for either release. Durin exposes no
+caller-controlled `NoFence` or implicit pipeline decay. RDG may omit
+only the covered empty dependencies described above.
+
 Discard of an unfinished recorder releases its reference without changing
 the transition. A replacement recorder may still supply that side.
 Canceling replay with an executed Begin still open is terminal because
@@ -196,6 +209,33 @@ inline and threaded modes. Its RDG case spans native submission batches.
 SwiftShader supplies software-device Vulkan API correctness coverage on macOS;
 MoltenVK instead exercises the explicitly unsupported full-barrier fallback.
 Neither result establishes independent GPU queue overlap.
+
+## Validation identity and subresources
+
+An operation captures the buffer backing or image generation during
+translation. The retained buffer supplies its own validation state even
+when a later discard redirects the logical buffer. An image operation
+retains the texture and the state object selected before a swap. Recorded
+ranges, split markers, pipeline access and [queue history](RHICommandExecution.md#queue-dependency-validation)
+therefore refer to the same storage throughout replay.
+
+A buffer has one access state. A texture starts with one state for all
+aspects, mips and layers. Read-only queries keep this representation.
+A partial change copies the whole state into slots for the format's
+actual planes, array layers and mips. Ordinary assertions keep the
+representation intact even after a signal. A partial transition may
+require expansion solely because its fence value changed. A whole
+assignment restores one active state and preserves the maximum last
+transition value per pipeline. Storage capacity can be reused.
+
+Each state records current access per logical pipeline. Exclusive
+destinations replicate the access and restrict use to the destination
+mask. An open split token retains the exact prior and target access.
+During a fork each End updates only its own role. The other reader keeps
+its original access and stays blocked until its End. One reader may
+begin a join while the other still awaits the fork. A join checks both
+readers before committing a single destination. A partial fork completion
+cannot replace the other reader's state or publish the shared result.
 
 ## Metal State Authority
 
@@ -289,9 +329,8 @@ use the executing pipeline. Cross-queue transitions validate the
 release at Begin and the matching acquire at End. Resource implementations can initialize or reset tracked state
 when their backing changes.
 
-Each assertion retains the resolved buffer backing or texture and its
-image state generation, range, access and executing pipeline. A later
-buffer rename or image exchange cannot redirect an earlier assertion.
+Assertions use the [captured identity](#validation-identity-and-subresources),
+range, access and executing pipeline.
 Every selected range must include the executing pipeline.
 A shared pipeline mask permits either consumer, but publication still
 requires exact equality. Serial and independent contexts record assertions,

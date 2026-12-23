@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Compilation and Ordering
 
@@ -389,6 +389,22 @@ Other required producers still contribute execution order. A transition
 batch with no ranges carries an execution-only edge. Queue order alone
 uses FIFO. `InitialTransitions` groups first-use releases from the graphics
 preamble by consumer.
+
+For two independent FIFO queues, an empty edge from producer P to
+consumer C needs no separate fence if a retained transition in the same
+direction signals at P or later and waits at C or earlier. The producer
+FIFO includes P in that signal. The consumer FIFO puts the wait before C.
+The compiler scans producer batches backwards, tracking the earliest
+consumer per direction. `CoveredBy` identifies the retained pair directly.
+A later producer can cover an earlier one only when its wait is already
+early enough. This never moves a wait ahead of unrelated commands.
+
+The proof leaves dependencies, predecessors and retirement boundaries
+intact. Resource edges can supply coverage but always execute their own
+release and acquire. Execution ignores coverage when policy collapses the
+queues so that local barriers survive. Graphics preamble releases also
+remain explicit.
+
 Resource handoffs identify exact transition indices in their
 consumer prologue or epilogue without retaining a physical resource pointer.
 `ConsumerPass` identifies the compiled pass owning a prologue transition even
@@ -430,9 +446,11 @@ and return completion signals. Only the transitions order the queues.
 
 The epilogue follows the graphics tail in FIFO order. Its incoming
 `QueueJoin` from the last compute batch shares that batch's return handoff
-when present. With no returning resources the join still executes. The
-epilogue signal covers both tails for graph completion and allocation
-retirement. Unrelated earlier graphics batches do not wait for this join.
+when present. Without returning resources, an earlier graphics wait
+covering the last compute batch satisfies the join. Otherwise the epilogue
+records its own execution edge. The epilogue signal covers both tails
+for graph completion and allocation retirement. Unrelated earlier graphics
+batches do not wait for this join.
 The current single-queue Vulkan mapping coalesces same-queue batches into
 native payloads and satisfies their dependencies through FIFO execution and
 resource barriers, without a CPU wait between passes. The native test accessor

@@ -945,7 +945,8 @@ namespace Durin
 	class FValidationRHI final : public FDynamicRHI
 	{
 		std::unique_ptr<FDynamicRHI> Inner;
-		RHIValidation::FContextScope Serial;
+		// Native queue topology is published by Init, after wrapper construction.
+		std::optional<RHIValidation::FContextScope> Serial;
 
 		static auto Decorate(FRecordingContext Slot, const FRHIParallelRenderPassState* Pass = nullptr)
 			-> FRecordingContext
@@ -963,30 +964,37 @@ namespace Durin
 		}
 
 	public:
-		explicit FValidationRHI(std::unique_ptr<FDynamicRHI> Device) : Inner(std::move(Device)) {}
+		explicit FValidationRHI(std::unique_ptr<FDynamicRHI> Device)
+			: Inner(std::move(Device)) {}
 
 		auto GetNativeRHI() -> FDynamicRHI& override { return *Inner; }
 
 		void Shutdown() override
 		{
-			Serial.Tracker = {};
-			Serial.Replay.Drain(true);
-			Serial.Replay.Abandon();
-			Serial.Submission.reset();
-			Serial.Contexts.clear();
+			if (Serial)
+			{
+				Serial->Tracker = {};
+				Serial->Replay.Drain(true);
+				Serial->Replay.Abandon();
+				Serial->Submission.reset();
+				Serial->Contexts.clear();
+			}
 			Inner->Shutdown();
 		}
 
 		void RHIEndFrame() override
 		{
 			Inner->RHIEndFrame();
-			for (auto& Context : Serial.Contexts) static_cast<FValidationContext&>(*Context).ResetFrame();
+			if (!Serial) return;
+			for (auto& Context : Serial->Contexts) static_cast<FValidationContext&>(*Context).ResetFrame();
 		}
 
 		auto RHIGetDefaultContext() -> IRHICommandContext* override
 		{
-			auto* Context = static_cast<FValidationContext*>(Serial.Get(Inner->RHIGetDefaultContext()));
-			if (Context) Context->Queue = Inner->RHIGetQueueCapabilities().Graphics;
+			const auto& Caps = Inner->RHIGetQueueCapabilities();
+			if (!Serial) Serial.emplace(Caps);
+			auto* Context = static_cast<FValidationContext*>(Serial->Get(Inner->RHIGetDefaultContext()));
+			if (Context) Context->Queue = Caps.Graphics;
 			return Context;
 		}
 

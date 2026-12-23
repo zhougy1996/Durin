@@ -18,6 +18,10 @@ namespace Durin::RHIValidation
 	{
 	public:
 		FContextScope() = default;
+#if ENABLE_RHI_VALIDATION
+		explicit FContextScope(const FRHIQueueCapabilities& Caps)
+			: Replay(Caps.Graphics, Caps.HasIndependentComputeQueue() ? Caps.Compute : Caps.Graphics) {}
+#endif
 		FContextScope(const FContextScope&) = delete;
 		FContextScope& operator=(const FContextScope&) = delete;
 		RHI_API auto Get(IRHICommandContext* Native) -> IRHICommandContext*;
@@ -67,45 +71,61 @@ namespace Durin::RHIValidation
 		bool bDiscardContents;
 		ERHIPipeline Blocked = ERHIPipeline::All;
 		ERHIPipeline Sources = ERHIPipeline::None;
+		ERHIPipeline Destinations = ERHIPipeline::None;
 		bool Overlaps(uint64 Start, uint64 Length) const;
 		bool Overlaps(const FRHITextureSubresourceRange& Other) const;
 		auto operator==(const FPendingSplit&) const -> bool = default;
 	};
 
-	class RHI_API FBufferState
+	// Exclusive destinations replicate the access to both roles. A fork
+	// installs each reader independently as its exact split token closes.
+	struct FSubresourceState
 	{
-	public:
-		// Split tokens retain native ranges for matching. Any open token blocks the entire backing.
-		std::vector<FPendingSplit> PendingSplits;
-		auto Validate(ERHIAccess Expected, ERHIAccess& OutTracked,
-			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const -> bool;
-		void Apply(ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics) { State = {Access, Pipelines}; }
-
-	private:
-		FRHITrackedAccess State{ERHIAccess::None, ERHIPipeline::Graphics};
+		std::array<ERHIAccess, size_t(ERHIPipeline::Num)> Access{};
+		ERHIPipeline Pipelines = ERHIPipeline::None;
+		std::array<uint64, size_t(ERHIPipeline::Num)> LastTransitionFences{};
+		bool Validate(ERHIAccess Expected, ERHIAccess& Tracked, EAccessCheck Mode,
+			ERHIPipeline RequiredPipelines, ERHIAccess AllowedReads) const;
+		void Apply(ERHIAccess After, ERHIPipeline Target, ERHIPipeline Participant);
 	};
 
-	class RHI_API FTextureState
+	// One object per backing generation. Pending ranges must still match
+	// exactly even when access tracking uses the whole resource.
+	struct FResourceState
+	{
+		std::vector<FPendingSplit> PendingSplits;
+		FSubresourceState Whole;
+	};
+
+	class RHI_API FBufferState : public FResourceState
 	{
 	public:
-		std::vector<FPendingSplit> PendingSplits;
-		FTextureState(uint32 NumMips, uint32 NumLayers);
-		bool Contains(const FRHITextureSubresourceRange& Range) const
-		{
-			return Range.Aspects != ERHITextureAspect::None && Range.NumMips && Range.NumArrayLayers
-				&& Range.FirstMip < MipCount && Range.NumMips <= MipCount - Range.FirstMip
-				&& Range.FirstArrayLayer < LayerCount && Range.NumArrayLayers <= LayerCount - Range.FirstArrayLayer;
-		}
+		FBufferState() { Whole.Pipelines = ERHIPipeline::Graphics; }
+		bool Validate(ERHIAccess Expected, ERHIAccess& OutTracked,
+			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const;
+		void Apply(ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics,
+			ERHIPipeline Participant = ERHIPipeline::None);
+	};
 
-		auto Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected,
-			ERHIAccess& OutTracked,
-			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const -> bool;
-		auto Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics) -> void;
+	class RHI_API FTextureState : public FResourceState
+	{
+	public:
+		FTextureState(uint32 NumMips, uint32 NumLayers, ERHITextureAspect Aspects);
+		bool Contains(const FRHITextureSubresourceRange& Range) const;
+		bool Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected, ERHIAccess& OutTracked,
+			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const;
+		void Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics,
+			ERHIPipeline Participant = ERHIPipeline::None);
 		auto Get(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> ERHIAccess;
+		auto GetExpandedStateCount() const -> size_t { return States.size(); }
+
 	private:
+		friend struct FResourceIdentity;
+		const FRHITextureSubresourceRange FullRange;
+		std::vector<FSubresourceState> States;
 		auto GetIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> size_t;
-		uint32 MipCount, LayerCount;
-		std::vector<FRHITrackedAccess> States;
+		void ExpandForWrite(const FRHITextureSubresourceRange& Range);
+		template<class T> static void Visit(T& Self, const FRHITextureSubresourceRange& Range, const auto& Function);
 	};
 }
 

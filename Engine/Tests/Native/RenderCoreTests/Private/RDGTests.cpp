@@ -6344,10 +6344,16 @@ namespace Durin
 		const auto Remote = std::ranges::find(Readers, Handoff->Consumer, &FRDGTransitionBatch::Consumer);
 		ASSERT_NE(Remote, Readers.end());
 		EXPECT_TRUE(Remote->HandoffIndices.empty());
+		ASSERT_TRUE(Remote->CoveredBy);
+		EXPECT_EQ(Remote->CoveredBy->Producer.Index, 2u);
+		EXPECT_EQ(Remote->CoveredBy->Consumer.Index, 3u);
+		for (const auto& Batch : Plan.Batches)
+			for (const auto& Edge : Batch.Transitions)
+				if (!Edge.HandoffIndices.empty()) EXPECT_FALSE(Edge.CoveredBy);
 		ExpectCapturedBarriersMatchPlan(Builder);
 	}
 
-	TEST_F(FRDGTests, EmptyTransitionsMatchCompiledBoundariesIncludingTerminalJoin)
+	TEST_F(FRDGTests, CoveredTerminalJoinKeepsDependencyAndLocalFallback)
 	{
 		struct FContext final : FBarrierRecordingContext
 		{
@@ -6407,7 +6413,44 @@ namespace Durin
 				for (const auto& Edge : Batch.Transitions)
 					Compiled.emplace_back(Batch.Id.Index, Edge.Consumer.Index);
 			EXPECT_EQ(Compiled, (std::vector<std::pair<uint32, uint32>>{{0, 1}, {1, 3}, {1, 4}}));
-			EXPECT_EQ(Backend.Edges, Compiled);
+			auto Executed = Compiled;
+			for (const auto& Batch : Plan.Batches)
+				for (const auto& Edge : Batch.Transitions)
+				{
+					if (Edge.Consumer.Index != 4)
+					{
+						EXPECT_FALSE(Edge.CoveredBy);
+						continue;
+					}
+					ASSERT_TRUE(Edge.CoveredBy);
+					EXPECT_EQ(Edge.CoveredBy->Producer.Index, 1u);
+					EXPECT_EQ(Edge.CoveredBy->Consumer.Index, 3u);
+				}
+			if (Independent) Executed.pop_back();
+			EXPECT_EQ(Backend.Edges, Executed);
+		}
+	}
+
+	TEST_F(FRDGTests, EarlierWaitCannotCoverNewComputeTail)
+	{
+		FRDGBuilder Graph;
+		Graph.Configure({.bEnableAsyncCompute = true});
+		const auto First = RDGTest::AddPass(Graph, "First", ERDGPassType::Compute, RDGTest::FEmpty{});
+		Graph.SetPassAsyncComputeEligible(First);
+		const auto Wait = RDGTest::AddPass(Graph, "Wait", ERDGPassType::Graphics, RDGTest::FEmpty{});
+		Graph.AddPassDependency(First, Wait);
+		const auto Tail = RDGTest::AddPass(Graph, "Tail", ERDGPassType::Compute, RDGTest::FEmpty{});
+		Graph.SetPassAsyncComputeEligible(Tail);
+		Graph.AddPassDependency(Wait, Tail);
+		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
+		const auto& Plan = Graph.GetExecutionPlan();
+		ASSERT_EQ(Plan.Batches.size(), 4u);
+		for (uint32 Index = 0; Index < 3; ++Index)
+		{
+			const auto& Edges = Plan.Batches[Index].Transitions;
+			ASSERT_EQ(Edges.size(), 1u);
+			EXPECT_EQ(Edges.front().Consumer.Index, Index + 1);
+			EXPECT_FALSE(Edges.front().CoveredBy);
 		}
 	}
 

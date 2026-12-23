@@ -79,8 +79,16 @@ namespace Durin
 	// execution order. The owning batch (or graphics preamble) is the producer.
 	struct FRDGTransitionBatch final
 	{
+		struct FFenceCoverage
+		{
+			FRDGSubmissionId Producer;
+			FRDGSubmissionId Consumer;
+			auto operator==(const FFenceCoverage&) const -> bool = default;
+		};
 		FRDGSubmissionId Consumer;
 		std::vector<uint32> HandoffIndices;
+		// A retained cross-queue edge, valid only on independent queues.
+		std::optional<FFenceCoverage> CoveredBy;
 		auto operator==(const FRDGTransitionBatch&) const -> bool = default;
 	};
 

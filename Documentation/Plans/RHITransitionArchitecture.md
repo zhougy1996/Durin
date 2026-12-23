@@ -2,7 +2,7 @@
 
 Summary: Unify cross-pipeline execution dependencies and resource handoffs in FRHITransition while preserving native GPU completion and retirement.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 Status: Active
 Completed:
@@ -201,8 +201,8 @@ creates transition batches and selects the earliest dependent end per
 pipeline. Durin keeps the compiler's first live consumer and latest
 producer selection. The [execution plan](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
 groups causes and ranges only at identical submission boundaries.
-Distinct edges, including a terminal join at a later boundary, remain
-explicit pending the Stage 7 coverage proof.
+Stage 5 kept distinct edges explicit until Stage 7 established coverage
+for redundant execution-only dependencies.
 
 RDG no longer writes public submission waits or calls the queue-ID
 transfer API. Predecessors still determine transient alias reachability.
@@ -233,7 +233,7 @@ blocked. The epilogue also waited when there was no consumer.
 the terminal join completed on both topologies.
 
 Stage 6 implementation and Windows gates passed against base `221479e8c`.
-Stage 7 is next. Stage 6 moves the single-use object, descriptor
+Stage 6 moves the single-use object, descriptor
 and creation and recording operations to the [stable contract](../Runtime/Rendering/RHI/RHIPublicAPIStability.md#stable-synchronization-boundary).
 UE 5.8.2 CL 56702186 exposes the description and factory in
 `RHI/Public/RHITransition.h:355,436`. Command execution consumes each
@@ -269,6 +269,101 @@ scopes, both barrier paths, exact ownership readback, deferred acquire,
 producer cancellation, pressure submission, coalesced completion and the
 terminal RDG join. Metal queue-zero FIFO and repeated completion observations
 still require macOS. The Windows run cannot close that gate.
+
+Stage 7 implementation against base `3fbb4bbd0` follows UE 5.8.2
+CL 56702186. `RHIValidation.cpp:2459-2464,2603,2967-2979` compares
+the last transition sequence of a dropped participant against the
+maximum awaited signal. `RenderGraphPass.h:118-129,153` and
+`RenderGraphBuilder.cpp:1607,1661` select explicit fork and join fences.
+`VulkanBarriers.cpp:656` forces fencing for queue family transfers.
+Stage 7 recorded the next required signal for every transition and actual
+access on the captured generation. Stage 9 replaces that approach with
+explicit resource participants and [transition history](../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation).
+
+[Graph compilation](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+selects proof-based omission only for empty RDG edges on
+independent queues. A retained edge in the same direction must start at
+the same or a later source tail and end at the same or an earlier
+destination prologue. Keep all resource edges and local fallback barriers.
+The graph knows both ordered streams before recording. A public
+`NoFence` request would lack that proof when validation is disabled.
+Resource release barriers can follow an earlier signal, even in one
+queue family, so an observed value alone cannot cover a new release.
+
+2026-12-24, Win64-Debug-DurinEditor, RTX 3090, Vulkan 1.4.351.
+All 14 Stage 6 targets passed with validation enabled and disabled
+(`Build/Transition7on.log`, `Build/Transition7off.log`). The full workspace
+build passed in `Build/Transition7all.log`. With validation enabled,
+30 isolated cases passed without skips. The seven RHI and six RDG cases
+in `Build/Transition7hist.log` and `Build/Transition7graph.log` checked
+late reads after a wait, reversed arrivals, generation exchange, distinct
+subresources, covered joins and uncovered compute tails. The recorded
+independent-queue example emitted two edges for three logical dependencies.
+Queue collapse preserved all three. The 16 Vulkan cases and one renderer
+pool case in `Build/Transition7gpu.log` and `Build/Transition7pool.log`
+covered disabled, auto, same-family and dedicated queues, inline and
+threaded replay, legacy and synchronization2 readback, late acquire,
+cancellation and retirement after the terminal join.
+
+The remaining platform gate is the Stage 3 macOS run of MetalRHI and
+MetalRHIHeadlessTests, including queue-zero ordering and repeated signal
+observation in both execution modes. This Windows host cannot build Metal.
+Keep this plan active until that gate passes. The [validation plan](RHIValidationArchitecture.md#stage-7-close-resource-lifetime-and-aliasing-gaps)
+owns subsequent lifetime and alias work. Reuse the captured generation and
+queue history for ordered uses. A covered fence proves neither alias
+ownership nor GPU retirement.
+
+Stage 8 follows the synchronization proof before validation lifetime
+work. UE 5.8.2 `RHIValidationCommon.h:174-206,258-266,338-350` separates
+pipeline access, resource identity and queue history.
+`RHIValidation.cpp:2579-2603,2684-2738` replicates exclusive destinations
+and expands whole state only for partial ranges. Durin keeps exact
+split tokens as the previous and target access while a transition is open.
+Stage 8 used a replay epoch per generation and recorded actual uses
+to detect reads following a signal. Stage 9 removes both mechanisms.
+Whole assignments still retain the maximum transition value per pipeline
+and reuse the expanded allocation.
+
+Stage 8 passed on 2026-12-24 from base `42897e50a` with local changes on
+Win64-Debug-DurinEditor (RTX 3090, Vulkan 1.4.351). All 14 Stage 7 targets
+passed with validation enabled and disabled in `Build/Transition8on.log`
+and `Build/Transition8off.log`. The workspace build passed in
+`Build/Transition8all.log`. With validation enabled, 39 isolated cases
+passed without skips. The 12 history, four texture state and six RDG cases
+in `Build/Transition8hist.log`, `Build/Transition8state.log` and
+`Build/Transition8graph.log` covered generation changes, replay reset,
+fork retry, late reads across rejoin and terminal waits. The 16 Vulkan
+cases and one renderer pool case in `Build/Transition8gpu.log` and
+`Build/Transition8pool.log` covered disabled, auto, same-family and
+dedicated queues, inline and threaded replay, legacy and synchronization2
+readback and pool reuse. The Stage 3 Metal gate remains open.
+
+Stage 9 supersedes the actual-use history and reset model in Stages 7
+and 8. UE 5.8.2 `RHIValidation.cpp:3113-3134,2967-2979` keeps stable
+queues and monotonic signals. `RHIValidation.cpp:2459-2508,2603`
+distinguishes an exact source mask from explicit pipeline decay and
+stamps End. `RHIDefinitions.h:1514-1530` separates `NoFence` and
+`AllowDecayPipelines`. Durin scopes queues to the validation device,
+keeps explicit resource joins and checks the remote transition value
+at acquire after its wait. No resource decay is exposed. The existing
+RDG proof omits only covered empty edges. An earlier empty wait cannot
+replace a later resource release.
+
+Stage 9 passed on Windows on 2026-12-24 from base `954887943` with local
+changes, Win64-Debug-DurinEditor, RTX 3090, Vulkan 1.4.351. All 14 Stage 8
+targets passed with validation enabled and disabled in
+`Build/Transition9on.log` and `Build/Transition9off.log`. The workspace
+build passed in `Build/Transition9all.log`. The 46 isolated cases with
+validation enabled passed without skips. The 19 queue and four state
+cases in `Build/Transition9hist.log` and `Build/Transition9state.log`
+cover sparse IDs, terminal failure, equal fence values, late reads,
+explicit handoffs, shared joins and compact texture state. The six RDG,
+16 Vulkan and one renderer pool cases in `Build/Transition9graph.log`,
+`Build/Transition9gpu.log` and `Build/Transition9pool.log` cover empty
+edge omission, retained releases, disabled, auto, same-family and
+dedicated queues, inline and threaded replay, legacy and synchronization2
+readback and final retirement. The Metal fixture now uses its existing
+batch check. Compile and run it on macOS with the open Stage 3 gate.
 
 Remaining constraints before expanding participation:
 
@@ -610,13 +705,39 @@ the same producer boundary unless one wait provably covers the later uses.
 
 ### Stage 7: Qualify synchronization coverage and fence elision
 
-- [ ] Compare UE's per-queue observed values and per-resource transition
+- [x] Compare UE's per-queue observed values and per-resource transition
   history with the implemented paths. Enable `NoFence` only with a proof
   that an existing edge covers the access and required ownership transfer.
   Otherwise leave it unavailable and record the reason.
-- [ ] **Exit** Verify required fences cannot be elided, including multi-queue
+- [x] **Exit** Verify required fences cannot be elided, including multi-queue
   joins. Record final platform evidence and exclusions. Hand resource
   lifetime and aliasing work back to validation Stage 7.
+
+### Stage 8: Consolidate synchronization validation state
+
+- [x] Give captured backing generations one owner for pipeline state,
+  exact split markers and replay-scoped queue history. Preserve independent
+  fork participants, exact publication and transactional joins.
+- [x] Store one whole texture state until a partial mutation needs separate
+  planes, layers or mips. Preserve access and fence history on expansion
+  and rejoin without losing a newer remote use.
+- [x] **Exit** Exercise rename, exchange, replay reset, reversed fork and
+  join order, stale waits, partial ranges and whole-state recovery. Verify
+  validation modes, native queue coverage and shared consumers.
+
+### Stage 9: Align queue lifetime and transition fence validation
+
+- [x] Bind validation queues to the device topology for its lifetime.
+  Keep signal sequences across drains and make abandonment terminal.
+  Remove per-generation replay epochs and temporary replay domains.
+- [x] Match source participants even on discard. Require a full join for
+  shared readers. Limit fence omission to proven empty RDG dependencies.
+- [x] Stamp each destination on End or a complete local transition.
+  Validate dropped participants against strictly newer awaited signals.
+  Ordinary assertions must not change fence history or expand images.
+- [x] **Exit** Verify sparse queue IDs, terminal failure, stale waits,
+  reversed fork and join, generation swaps, partial ranges, RDG coverage,
+  validation modes, native queue policies and shared consumers.
 
 ## Acceptance and change control
 

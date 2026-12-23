@@ -2987,9 +2987,7 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
 			EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Last, ERHIAccess::TransferRead, Tracked));
 			const std::array Reset{FRHITransitionInfo{Texture.GetReference(),
 				{ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::Discard, ERHIAccess::TransferRead}};
-			RHIValidation::FTracker Tracker;
-			Tracker.Transition(Reset, ERHIPipeline::Graphics);
-			Tracker.Finalize().Replay();
+			EXPECT_FALSE(Check(Reset));
 			EXPECT_TRUE(NativeTexture->GetValidationState().Validate({ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::TransferRead, Tracked));
 #endif
 		});

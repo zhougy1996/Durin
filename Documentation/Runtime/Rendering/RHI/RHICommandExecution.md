@@ -1014,6 +1014,30 @@ another wait. Native submission, completion and shared timeline values
 cannot satisfy a transition fence. An explicit empty cross-pipeline edge
 uses these operations even when neither side records a resource barrier.
 
+The first default context request after native initialization binds
+graphics and compute to fixed physical queues for the device lifetime.
+Collapsed roles share one FIFO. Signal counters and maximum
+awaited values survive submission, frame boundaries and idle drains.
+Abandonment releases blocked operations and fences, then permanently
+closes that device's replay. Recreating a device requires fresh resources.
+A detached list always replays through its owning device or test executor.
+
+Each [backing generation](RHIResourceTransitions.md#validation-identity-and-subresources)
+tracks the last completed transition per pipeline and subresource.
+An End or complete local transition records the executing queue's current
+signal sequence. Begin, ordinary assertions, rename checks and tracked
+access publication do not stamp fences. When a handoff or join drops a
+remote pipeline, its matching wait must have advanced the destination's
+maximum awaited value strictly beyond that pipeline's last transition.
+Check every entry before committing the acquire.
+
+A signal later than the last transition need not cover every read.
+Consequently a previous wait never grants permission to omit a resource
+participant. A shared reader must begin its join after its final read.
+Only [RDG coverage](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+can omit an empty edge, using both ordered streams before recording.
+The proof also applies with validation disabled.
+
 Submission End records a status reference before the backend can detach
 the payload. If replay stalls, a drain checks the blocked suffix for
 failure or device loss and abandons invalid work. Cancellation leaves

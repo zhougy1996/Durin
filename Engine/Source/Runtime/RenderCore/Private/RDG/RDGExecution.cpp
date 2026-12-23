@@ -361,6 +361,9 @@ namespace Durin
 				// pure logical dependency still needs execution ordering on graphics.
 				if (Source == Consumer.Queue || !Edge.HandoffIndices.empty()
 					|| !Context.Queues || !Context.Queues->bExecutionTransitions) continue;
+				// Only a pure execution edge can use the compiler's coverage proof.
+				// Collapsed queues still need the local execution barrier.
+				if (Context.bAsync && Edge.CoveredBy) continue;
 				Desc.SrcPipelines = FExecutionContext::ResolvePipeline(Source, true);
 				Desc.DstPipelines = FExecutionContext::ResolvePipeline(Consumer.Queue, true);
 				Desc.bAllowAsyncCompute = Context.bAsync;

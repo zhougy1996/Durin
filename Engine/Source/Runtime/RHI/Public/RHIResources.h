@@ -637,7 +637,7 @@ namespace Durin
 		FVector3& OutDirection
 	) -> bool;
 
-	namespace RHIValidation { class FBufferState; class FTextureState; }
+	namespace RHIValidation { class FBufferState; class FTextureState; struct FResourceIdentity; }
 
 	class FRHIViewableResource : public FRHIResource
 	{
@@ -1711,7 +1711,7 @@ namespace Durin
 #if ENABLE_RHI_VALIDATION
 		// Deferred uses must retain the backing selected at encoding, even after a discard write.
 		virtual auto GetValidationBacking() const -> const FRHIBuffer* { return this; }
-		virtual RHI_API auto GetValidationState() const -> RHIValidation::FBufferState&;
+		auto GetValidationState() const -> RHIValidation::FBufferState& { return GetValidationBacking()->GetBackingState(); }
 #endif
 
 		auto GetDesc() const -> FRHIBufferDesc const& { return Desc; }
@@ -1734,6 +1734,9 @@ namespace Durin
 	protected:
 		FRHIBufferDesc Desc;
 #if ENABLE_RHI_VALIDATION
+	private:
+		friend struct RHIValidation::FResourceIdentity;
+		RHI_API auto GetBackingState() const -> RHIValidation::FBufferState&;
 		mutable std::unique_ptr<RHIValidation::FBufferState> ValidationState;
 #endif
 	};

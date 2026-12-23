@@ -871,6 +871,30 @@ namespace Durin
 			}
 		}
 
+		// With two FIFO queues, each direction has one earliest wait covering
+		// this producer or a later one. Never move a wait or omit a release.
+		void ProveFenceCoverage(FRDGExecutionPlan& Plan)
+		{
+			std::array<std::optional<FRDGTransitionBatch::FFenceCoverage>, 2> Earliest;
+			for (auto& Producer : Plan.Batches | std::views::reverse)
+			{
+				auto& Cover = Earliest[static_cast<size_t>(Producer.Queue)];
+				for (const auto& Edge : Producer.Transitions)
+				{
+					if (Producer.Queue == Plan.Batches[Edge.Consumer.Index].Queue) continue;
+					if (!Cover || Edge.Consumer.Index < Cover->Consumer.Index)
+						Cover.emplace(Producer.Id, Edge.Consumer);
+				}
+				if (!Cover) continue;
+				for (auto& Edge : Producer.Transitions)
+				{
+					if (!Edge.HandoffIndices.empty() || Producer.Queue == Plan.Batches[Edge.Consumer.Index].Queue) continue;
+					if (Producer.Id != Cover->Producer || Edge.Consumer != Cover->Consumer)
+						Edge.CoveredBy = Cover;
+				}
+			}
+		}
+
 		auto BuildSubmissionDependencies(FRDGExecutionPlan& Execution) -> void
 		{
 			Execution.Dependencies.reserve(Execution.Dependencies.size() + Execution.Batches.size());
@@ -935,6 +959,7 @@ namespace Durin
 				std::ranges::sort(Inputs, {}, &FRDGSubmissionId::Index);
 				Inputs.erase(std::unique(Inputs.begin(), Inputs.end()), Inputs.end());
 			}
+			ProveFenceCoverage(Execution);
 		}
 
 		auto BuildAllocationRequests(std::span<const FGraphResource> Resources,

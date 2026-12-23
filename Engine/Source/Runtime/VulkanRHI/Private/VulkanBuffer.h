@@ -95,8 +95,6 @@ namespace Durin::VulkanRHI
 
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationBacking() const -> const FRHIBuffer* override { return GetBackingBuffer(); }
-		auto GetValidationState() const -> RHIValidation::FBufferState& override
-		{ return GetBackingBuffer()->FRHIBuffer::GetValidationState(); }
 #endif
 		auto GetStateTracker() -> FVulkanBufferOwnership& { return GetBackingBuffer()->StateTracker; }
 		auto GetStateTracker() const -> const FVulkanBufferOwnership& { return GetBackingBuffer()->StateTracker; }

@@ -2,7 +2,7 @@
 
 Summary: Move RHI validation into a UE-style device and context decorator with ordered resource operations, submission replay and queue synchronization across Vulkan and Metal.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 Status: Active
 Completed:
@@ -11,7 +11,13 @@ Completed:
 
 Stage 6 completed on 2026-12-23. Complete the independent
 [RHI Transition Architecture plan](RHITransitionArchitecture.md) before
-starting Stage 7. Follow its current stage and acceptance gates.
+starting Stage 7. Its [coverage proof](RHITransitionArchitecture.md#stage-7-qualify-synchronization-coverage-and-fence-elision)
+leaves the macOS fallback gate open. For lifetime and alias checks use
+the [captured generation and pipeline state](../Runtime/Rendering/RHI/RHIResourceTransitions.md#validation-identity-and-subresources)
+from transition Stage 8 and the device queues from
+[Stage 9](RHITransitionArchitecture.md#stage-9-align-queue-lifetime-and-transition-fence-validation).
+Transition fences do not track ordinary reads, certify retirement or
+authorize reuse of an alias.
 The Vulkan and renderer work in [RHI Resource Views](RHIResourceViews.md)
 landed in `bb43372e6`.
 See [queue replay](../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation)

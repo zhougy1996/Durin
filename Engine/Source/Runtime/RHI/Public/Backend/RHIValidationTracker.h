@@ -7,7 +7,7 @@
 #include "RHITransition.h"
 
 #if ENABLE_RHI_VALIDATION
-namespace Durin { class FRHITransition; }
+namespace Durin::RHIValidation { struct FResourceState; }
 
 namespace Durin::RHIValidation
 {
@@ -38,7 +38,10 @@ namespace Durin::RHIValidation
 		RHI_API explicit FResourceIdentity(const FRHIResourceRange& Range);
 		RHI_API auto Validate(ERHIAccess Access, ERHIPipeline Pipeline, EAccessCheck Mode = EAccessCheck::Exact) const
 			-> std::expected<void, std::string>;
-		void Apply(ERHIAccess Access, ERHIPipeline Pipeline) const;
+		auto GetState() const -> FResourceState&;
+		void Apply(ERHIAccess Access, ERHIPipeline Pipeline, ERHIPipeline Participant = ERHIPipeline::None) const;
+		template<class F> void VisitStates(F&& Function) const;
+		void RecordTransition(ERHIPipeline Pipeline, uint64 FenceValue) const;
 	};
 
 	struct FAssert
@@ -64,8 +67,8 @@ namespace Durin::RHIValidation
 		std::vector<FEntry> Entries;
 		ERHIPipeline Pipeline;
 		ETransitionPhase Phase;
-		ERHIPipeline Sources = ERHIPipeline::None;
-		ERHIPipeline Destinations = ERHIPipeline::None;
+		ERHIPipeline Sources = Pipeline;
+		ERHIPipeline Destinations = Pipeline;
 		RHI_API static auto Capture(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
 			ETransitionPhase Phase = ETransitionPhase::Full) -> FTransition;
 		[[nodiscard]] RHI_API auto TryReplay() const -> std::expected<void, std::string>;
@@ -106,7 +109,6 @@ namespace Durin::RHIValidation
 	{
 	public:
 		bool empty() const { return Segments.View().empty(); }
-		RHI_API void Replay();
 
 	private:
 		friend class FTracker;
@@ -118,6 +120,14 @@ namespace Durin::RHIValidation
 	class FQueueReplay
 	{
 	public:
+		// Independent executors and fixtures use the canonical two-queue topology.
+		explicit FQueueReplay(FRHIQueueId Graphics = {0}, FRHIQueueId Compute = {1})
+		{
+			Queues[0].Queue = Graphics;
+			Queues[1].Queue = Compute;
+		}
+		FQueueReplay(const FQueueReplay&) = delete;
+		FQueueReplay& operator=(const FQueueReplay&) = delete;
 		RHI_API void Submit(FOperationList List);
 		RHI_API void Drain(bool bIdle);
 		RHI_API void Abandon();
@@ -126,12 +136,13 @@ namespace Durin::RHIValidation
 	private:
 		struct FReplayQueue : FOpQueueState
 		{
-			uint64 Sequence = 0;
-			std::unordered_map<uint32, uint64> Awaited;
+			uint64 FenceValue = 0;
+			std::array<uint64, size_t(ERHIPipeline::Num)> MaxAwaitedFenceValues{};
 		};
+		bool bAbandoned = false;
 		bool Replay(FReplayQueue& State, const FOperation& Op);
 		void Advance();
-		std::vector<FReplayQueue> Queues;
+		std::array<FReplayQueue, size_t(ERHIPipeline::Num)> Queues{};
 		std::unordered_set<std::shared_ptr<FTransitionFence>> Outstanding;
 	};
 
