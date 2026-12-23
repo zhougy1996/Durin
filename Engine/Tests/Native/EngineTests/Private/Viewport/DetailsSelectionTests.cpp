@@ -31,23 +31,54 @@
 
 #include <gtest/gtest.h>
 
+TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditableSelection)
+{
+	using namespace Durin;
+	using namespace LevelEditor::DetailsPanelTargeting;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ComponentRowSelection");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Level = World->GetPersistentLevel();
+	auto* Actor = Level->SpawnActor<AActor>("Owner");
+	auto* Other = Level->SpawnActor<AActor>("Other");
+	ASSERT_TRUE(Actor && Other);
+	auto* Scene = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Scene"));
+	ASSERT_TRUE(Scene);
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	auto& Selection = Context.GetMutableSelectionSet();
+	EXPECT_FALSE(ResolveSelectedSceneComponent(nullptr));
+	Selection.SelectActor(Actor);
+	EXPECT_FALSE(ResolveSelectedSceneComponent(&Selection));
+	Selection.SelectComponent(Scene);
+	EXPECT_EQ(ResolveSelectedSceneComponent(&Selection), Scene);
+	EXPECT_TRUE(CanEditComponent(Scene, false));
+	EXPECT_FALSE(CanEditComponent(Scene, true));
+	Scene->SetCreationMethod(EComponentCreationMethod::Generated);
+	EXPECT_FALSE(CanEditComponent(Scene, false));
+	Scene->SetCreationMethod(EComponentCreationMethod::Instance);
+	Selection.SetSelectedActors({Actor, Other}, Actor);
+	EXPECT_FALSE(ResolveSelectedSceneComponent(&Selection));
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBackForStructure)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	TStrongObjectPtr<DCameraComponent> Other(NewObject<DCameraComponent>());
-	LevelEditor::FMonaDetailRows Rows;
-	auto Add = [&](DCameraComponent& Owner, EComponentNumber Field) {
+	FComponentNumberRefresh Rows;
+	std::weak_ptr<FComponentNumberEdit> LastBinding;
+	double X = 0, Y = 0, Z = 0, OtherX = 0;
+	int Published = 0;
+	auto Add = [&](DCameraComponent& Owner, EComponentNumber Field, double& Output) {
 		auto Binding = std::make_shared<FComponentNumberEdit>(Owner, Field);
-		auto Control = std::make_shared<MNumericDrag>(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
-		Rows.Add(Owner, Binding, Control);
-		return Control;
+		LastBinding = Binding;
+		Rows.Add(Owner, Binding, Output, [&](double Value) { Output = Value; ++Published; });
 	};
-	auto X = Add(*Camera.Get(), EComponentNumber::X);
-	auto Y = Add(*Camera.Get(), EComponentNumber::Y);
-	auto Z = Add(*Camera.Get(), EComponentNumber::Z);
-	auto OtherX = Add(*Other.Get(), EComponentNumber::X);
+	Add(*Camera.Get(), EComponentNumber::X, X);
+	Add(*Camera.Get(), EComponentNumber::Y, Y);
+	Add(*Camera.Get(), EComponentNumber::Z, Z);
+	Add(*Other.Get(), EComponentNumber::X, OtherX);
 	// Silent changes make any unintended sibling or cross-object refresh observable.
 	Camera->SetRelativeLocation({1, 2, 3});
 	Other->SetRelativeLocation({4, 0, 0});
@@ -61,32 +92,44 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	Mark(EComponentNumber::X);
 	Mark(EComponentNumber::Z);
 	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(X->GetNumber(), 1);
-	EXPECT_EQ(Y->GetNumber(), 0);
-	EXPECT_EQ(Z->GetNumber(), 3);
-	EXPECT_EQ(OtherX->GetNumber(), 0);
+	EXPECT_EQ(Published, 2);
+	EXPECT_EQ(X, 1);
+	EXPECT_EQ(Y, 0);
+	EXPECT_EQ(Z, 3);
+	EXPECT_EQ(OtherX, 0);
 	Camera->SetRelativeLocation({5, 6, 7});
 	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(X->GetNumber(), 1);
+	EXPECT_EQ(X, 1);
 	const FPropertyPathSegment Path[] = {{Member}};
 	Rows.Invalidate(*Camera.Get(), {Member, Member, Path});
 	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(X->GetNumber(), 5);
-	EXPECT_EQ(Y->GetNumber(), 6);
-	EXPECT_EQ(Z->GetNumber(), 7);
-	EXPECT_EQ(OtherX->GetNumber(), 0);
+	EXPECT_EQ(X, 5);
+	EXPECT_EQ(Y, 6);
+	EXPECT_EQ(Z, 7);
+	EXPECT_EQ(OtherX, 0);
 	Mark(EComponentNumber::X);
 	Mark(EComponentNumber::X, EPropertyChangeType::ArrayRemove);
 	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(OtherX->GetNumber(), 4);
+	EXPECT_EQ(OtherX, 4);
 	Other->SetRelativeLocation({8, 0, 0});
 	Rows.Invalidate(*Camera.Get(), {});
 	Mark(EComponentNumber::X);
 	ASSERT_TRUE(Rows.Refresh());
-	EXPECT_EQ(OtherX->GetNumber(), 8);
+	EXPECT_EQ(OtherX, 8);
+	const int Before = Published;
+	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
+	EXPECT_EQ(Published, Before);
+	Camera->SetRelativeLocation({5, 9, 7});
 	Mark(EComponentNumber::X);
+	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
+	EXPECT_EQ(Published, Before + 2);
+	EXPECT_EQ(Y, 9);
+	Mark(EComponentNumber::X);
+	EXPECT_FALSE(LastBinding.expired());
 	Rows.Clear();
+	EXPECT_TRUE(LastBinding.expired());
 	ASSERT_TRUE(Rows.Refresh());
+	EXPECT_EQ(Published, Before + 2);
 }
 
 TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory)
@@ -304,6 +347,21 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
+	// The document can detach while a drag still owns capture.
+	Context.SynchronizeWorld(nullptr);
+	Details->Refresh();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FALSE(Tab());
+	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
+	Root.Dispatch({EMonaInput::Up, {90, 20}});
+	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
+	Context.SynchronizeWorld(World);
+	Selection.SelectActor(Actor);
+	Selection.SelectComponent(Camera);
+	Details->Refresh();
+	ASSERT_TRUE(Tab());
+	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(false));
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Camera));
 	Selection.SelectComponent(nullptr);
@@ -362,10 +420,10 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	Style.WindowPadding = Style.ItemSpacing = {0, 0};
 	Style.WindowBorderSize = 0;
 
-	constexpr std::array Fields{EComponentNumber::X, EComponentNumber::Y, EComponentNumber::Z, EComponentNumber::FieldOfView};
-	constexpr std::array Captions{"X     ", "Y     ", "Z     ", "Field of view     "};
-	std::array<std::shared_ptr<FComponentNumberEdit>, 4> Bindings;
-	LevelEditor::FMonaDetailRows Rows;
+	const auto Fields = BuildComponentNumberRows(*Camera);
+	ASSERT_EQ(Fields.size(), 4u);
+	const auto& XBinding = Fields.front().Binding;
+	FComponentNumberRefresh Rows;
 	using FClock = std::chrono::steady_clock;
 	using FMicroseconds = std::chrono::duration<double, std::micro>;
 	std::string Error;
@@ -375,7 +433,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 		if (Phase == EMonaEdit::Preview)
 		{
 			const auto Start = FClock::now();
-			if (!Bindings.front()->Preview(Value, Error)) return {};
+			if (!XBinding->Preview(Value, Error)) return {};
 			Preview = FMicroseconds(FClock::now() - Start).count();
 			++Writes;
 		}
@@ -386,18 +444,11 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	auto Stack = std::make_shared<MVerticalBox>();
 	for (size_t I = 0; I < Fields.size(); ++I)
 	{
-		Bindings[I] = std::make_shared<FComponentNumberEdit>(*Camera, Fields[I]);
-		const bool Fov = Fields[I] == EComponentNumber::FieldOfView;
-		FMonaNumber Number{.Step = 0.1, .Precision = Fov ? 1 : 3, .Caption = Captions[I]};
-		if (Fov)
-		{
-			Number.Minimum = 1;
-			Number.Maximum = 170;
-			Number.Units = " deg";
-		}
-		Formats[I] = Number.Caption + (Fov ? "%.1f deg" : "%.3f");
-		Controls[I] = std::make_shared<MNumericDrag>(Bindings[I]->Read().value(), Number, Edit);
-		Rows.Add(*Camera, Bindings[I], Controls[I]);
+		auto Number = LevelEditor::MakeMonaNumber(Fields[I]);
+		Formats[I] = std::format("{}%.{}f{}", Number.Caption, Number.Precision, Number.Units);
+		Controls[I] = std::make_shared<MNumericDrag>(Fields[I].Binding->Read().value(), Number, Edit);
+		Rows.Add(*Camera, Fields[I].Binding, Controls[I]->GetNumber(),
+			[Control = Controls[I]](double Current) { Control->SetNumber(Current); });
 		ASSERT_TRUE(Stack->AddChild(Controls[I]));
 	}
 	FMonaWidgetRoot Root;
@@ -428,7 +479,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 		ASSERT_EQ(Camera->GetRelativeLocation(), FVector3(0));
 		if (Changing)
 		{
-			ASSERT_TRUE(Bindings.front()->Begin(Error)) << Error;
+			ASSERT_TRUE(XBinding->Begin(Error)) << Error;
 		}
 		// Hover, press, then reverse every 60 steps to keep the pointer inside X.
 		const int Count = static_cast<int>(Samples.size());
@@ -467,7 +518,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 			{
 				for (size_t I = 0; I < Fields.size(); ++I)
 				{
-					double Value = Bindings[I]->Read().value();
+					double Value = Fields[I].Binding->Read().value();
 					ImGui::SetNextItemWidth(380);
 					ImGui::PushID(static_cast<int>(I));
 					if (ImGui::DragScalar("##Value", ImGuiDataType_Double, &Value, 0.025f, nullptr, nullptr, Formats[I].c_str()))
@@ -498,7 +549,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 		}
 		if (Changing)
 		{
-			ASSERT_TRUE(Bindings.front()->Finish(true, Error)) << Error;
+			ASSERT_TRUE(XBinding->Finish(true, Error)) << Error;
 			ASSERT_EQ(History->GetQueueLength(), 1u);
 			ASSERT_TRUE(History->Undo());
 			ASSERT_EQ(Camera->GetRelativeLocation(), FVector3(0));

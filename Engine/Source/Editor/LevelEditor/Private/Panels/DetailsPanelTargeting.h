@@ -7,10 +7,12 @@ namespace Durin
 {
 	class AActor;
 	class DActorComponent;
+	class DSceneComponent;
 }
 
 namespace Durin::LevelEditor
 {
+	class FLevelEditorSelectionSet;
 
 	namespace DetailsPanelTargeting
 	{
@@ -25,5 +27,7 @@ namespace Durin::LevelEditor
 		auto SetVolumeFlag(std::span<const TObjectPtr<AActor>> Actors, FName Name, bool Value) -> void;
 		auto ResolveDefaultComponent(AActor* Actor) -> DActorComponent*;
 		auto ResolveSelectedComponent(AActor* Actor, DActorComponent* SelectedComponent) -> DActorComponent*;
+		auto ResolveSelectedSceneComponent(const FLevelEditorSelectionSet* Selection) -> DSceneComponent*;
+		auto CanEditComponent(const DSceneComponent* Component, bool bReadOnly) -> bool;
 	} // namespace DetailsPanelTargeting
 } // namespace Durin::LevelEditor

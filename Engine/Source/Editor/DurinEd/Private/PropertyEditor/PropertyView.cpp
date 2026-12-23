@@ -1,4 +1,5 @@
 #include "PropertyEditor/PropertyHandle.h"
+#include "PropertyNumberMetadata.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -32,6 +33,8 @@
 namespace Durin
 {
 	using PropertyEditor::EEditEndReason;
+	using PropertyEditor::PropertyDragSpeed;
+	using PropertyEditor::PropertyUnitLabel;
 	namespace
 	{
 		auto AcceptsPostProcessAsset(const FAssetData& Asset) -> bool
@@ -111,35 +114,6 @@ namespace Durin
 			case DurinCodeGen::EPropertyGenFlags::Array: return "array";
 			case DurinCodeGen::EPropertyGenFlags::Map: return "map";
 			default: return "unsupported";
-			}
-		}
-
-		auto PropertyUnitLabel(EPropertyUnit Unit) -> std::string_view
-		{
-			switch (Unit)
-			{
-			case EPropertyUnit::Percent: return "%";
-			case EPropertyUnit::Degrees: return "deg";
-			case EPropertyUnit::Radians: return "rad";
-			case EPropertyUnit::Seconds: return "s";
-			case EPropertyUnit::Milliseconds: return "ms";
-			case EPropertyUnit::Meters: return "m";
-			case EPropertyUnit::Centimeters: return "cm";
-			case EPropertyUnit::Millimeters: return "mm";
-			case EPropertyUnit::Kilometers: return "km";
-			default: return {};
-			}
-		}
-
-		auto PropertyDragSpeed(const FPropertyMetadata& Metadata, double DefaultSpeed) -> double
-		{
-			switch (Metadata.Step.Kind)
-			{
-			case EPropertyMetadataNumericKind::Signed: return static_cast<double>(Metadata.Step.Signed);
-			case EPropertyMetadataNumericKind::Unsigned: return static_cast<double>(Metadata.Step.Unsigned);
-			case EPropertyMetadataNumericKind::Float: return static_cast<double>(Metadata.Step.Float);
-			case EPropertyMetadataNumericKind::Double: return Metadata.Step.Double;
-			default: return DefaultSpeed;
 			}
 		}
 

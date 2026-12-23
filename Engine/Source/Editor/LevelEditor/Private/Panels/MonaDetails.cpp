@@ -1,12 +1,10 @@
 #include "Panels/MonaDetails.h"
 
-#include "Components/CameraComponent.h"
+#include "Components/SceneComponent.h"
 #include "DObject/ObjectDelegates.h"
-#include "DObject/Property.h"
 #include "DObject/PropertyChange.h"
-#include "Engine/Actor.h"
 #include "ILevelEditor.h"
-#include "LevelEditorSelectionSet.h"
+#include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
 #include "MonaImGui.h"
 #include "PropertyEditor/ComponentNumberEdit.h"
@@ -17,80 +15,6 @@
 
 namespace Durin::LevelEditor
 {
-	auto FMonaDetailRows::Add(DObject& Owner, const std::shared_ptr<FBinding>& Binding,
-		const std::shared_ptr<MNumericDrag>& Control) -> void
-	{
-		ByOwner.emplace(&Owner, FRow{Binding, Control, Control->GetNumber()});
-	}
-
-	auto FMonaDetailRows::Clear() -> void
-	{
-		Pending.clear();
-		ByOwner.clear();
-		bAll = false;
-	}
-
-	auto FMonaDetailRows::Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void
-	{
-		if (bAll) return;
-		const auto [First, Last] = ByOwner.equal_range(&Owner);
-		if (First == Last) return;
-		// Only plain member and member.leaf writes identify a safe subset.
-		const auto Path = Event.Path;
-		const bool bMember = Event.MemberProperty == Event.LeafProperty;
-		if (Event.Origin != EPropertyChangeOrigin::Edit || !Event.MemberProperty || !Event.LeafProperty
-			|| (Event.ChangeType != EPropertyChangeType::ValueSet && Event.ChangeType != EPropertyChangeType::Interactive)
-			|| Path.size() != (bMember ? 1u : 2u) || Path.front().Property != Event.MemberProperty
-			|| Path.back().Property != Event.LeafProperty || Path.front().Selector != EPropertyPathSelector::None
-			|| Path.back().Selector != EPropertyPathSelector::None)
-			return InvalidateAll();
-
-		bool bMatched = false;
-		for (auto It = First; It != Last; ++It)
-		{
-			auto& Row = It->second;
-			if (Row.Binding->GetMemberProperty() != Event.MemberProperty
-				|| (!bMember && Row.Binding->GetLeaf() != Event.LeafProperty)) continue;
-			bMatched = true;
-			if (!std::exchange(Row.bDirty, true)) Pending.push_back(&Row);
-		}
-		if (!bMatched) InvalidateAll();
-	}
-
-	auto FMonaDetailRows::Refresh(const DSceneComponent* LiveOwner) -> bool
-	{
-		auto Update = [](FRow& Row) {
-			Row.bDirty = false;
-			const auto Value = Row.Binding->Read();
-			if (!Value) return false;
-			Row.LastValue = *Value;
-			Row.Control->SetNumber(Row.LastValue);
-			return true;
-		};
-		bool bValid = true;
-		if (std::exchange(bAll, false))
-		{
-			for (auto& [Owner, Row] : ByOwner) bValid &= Update(Row);
-		}
-		else
-		{
-			// Direct component setters (including gizmos) can bypass property notifications.
-			if (LiveOwner)
-			{
-				const auto [First, Last] = ByOwner.equal_range(LiveOwner);
-				for (auto It = First; It != Last; ++It)
-				{
-					auto& Row = It->second;
-					if (!Row.bDirty && !Row.Binding->MatchesValue(*LiveOwner, Row.LastValue))
-						bValid &= Update(Row);
-				}
-			}
-			for (auto* Row : Pending) bValid &= Update(*Row);
-		}
-		Pending.clear();
-		return bValid;
-	}
-
 	FMonaDetails::~FMonaDetails() { Close(); }
 
 	auto FMonaDetails::Open(DTransactor& History) -> void
@@ -164,17 +88,12 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::Selected() const -> DSceneComponent*
 	{
-		const auto* Set = Editor.GetSelectionSet();
-		if (!Set || Set->GetSelectedActors().size() != 1) return nullptr;
-		auto* Actor = Set->GetPrimarySelectedActor();
-		auto* Component = Cast<DSceneComponent>(Set->GetSelectedComponent());
-		return Actor && !Actor->IsPendingKill() && Component && !Component->IsPendingKill()
-			&& !Component->IsBeingDestroyed() && Actor->OwnsComponent(Component) ? Component : nullptr;
+		return DetailsPanelTargeting::ResolveSelectedSceneComponent(Editor.GetSelectionSet());
 	}
 
 	auto FMonaDetails::CanEdit(DSceneComponent* Target) const -> bool
 	{
-		return Target && !Editor.IsReadOnly() && Target->GetCreationMethod() != EComponentCreationMethod::Generated;
+		return DetailsPanelTargeting::CanEditComponent(Target, Editor.IsReadOnly());
 	}
 
 	auto FMonaDetails::IsCurrent() const -> bool
@@ -251,6 +170,12 @@ namespace Durin::LevelEditor
 		return Binding->Read();
 	}
 
+	auto MakeMonaNumber(const PropertyEditor::FComponentNumberRow& Row) -> FMonaNumber
+	{
+		return {.Minimum = Row.Minimum, .Maximum = Row.Maximum, .Step = Row.Step, .Precision = Row.Precision,
+			.Caption = std::string(Row.Label) + "     ", .Units = Row.Units.empty() ? "" : " " + std::string(Row.Units)};
+	}
+
 	auto FMonaDetails::Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>
 	{
 		auto Form = std::make_shared<MScrollBox>();
@@ -269,24 +194,21 @@ namespace Durin::LevelEditor
 
 		const auto Weak = weak_from_this();
 		const auto Version = Generation;
-		using PropertyEditor::EComponentNumber;
-		auto Add = [&](EComponentNumber Field, std::string Label) {
-			auto Binding = std::make_shared<FBinding>(*Target, Field);
+		std::string_view Group;
+		for (const auto& Row : PropertyEditor::BuildComponentNumberRows(*Target))
+		{
+			if (Group != Row.Group)
+			{
+				Group = Row.Group;
+				Form->AddChild(std::make_shared<MLabel>(std::string(Group), Caption));
+			}
+			const auto& Binding = Row.Binding;
 			const auto Value = Binding->Read();
+			auto Format = MakeMonaNumber(Row);
 			if (!Value)
 			{
-				Form->AddChild(std::make_shared<MLabel>(Label + "unavailable", Caption));
-				return;
-			}
-			FMonaNumber Format{.Step = 0.1, .Precision = 3, .Caption = std::move(Label)};
-			if (Field == EComponentNumber::FieldOfView)
-			{
-				const auto& Meta = Binding->GetLeaf()->GetTypedMetadata();
-				Format.Minimum = Meta.ClampMin.Float;
-				Format.Maximum = Meta.ClampMax.Float;
-				Format.Step = Meta.Step.Float;
-				Format.Precision = Meta.Precision;
-				Format.Units = " deg";
+				Form->AddChild(std::make_shared<MLabel>(Format.Caption + "unavailable", Caption));
+				continue;
 			}
 			auto Control = std::make_shared<MNumericDrag>(*Value, std::move(Format),
 				[Weak, Version, Binding](EMonaEdit Phase, double Next) -> std::optional<double> {
@@ -294,17 +216,8 @@ namespace Durin::LevelEditor
 						return Self->Edit(Binding, Phase, Next);
 					return {};
 				});
-			Rows.Add(*Target, Binding, Control);
+			Rows.Add(*Target, Binding, *Value, [Control](double Current) { Control->SetNumber(Current); });
 			Form->AddChild(Control);
-		};
-		Form->AddChild(std::make_shared<MLabel>("Transform   /   Relative location", Caption));
-		Add(EComponentNumber::X, "X     ");
-		Add(EComponentNumber::Y, "Y     ");
-		Add(EComponentNumber::Z, "Z     ");
-		if (Cast<DCameraComponent>(Target))
-		{
-			Form->AddChild(std::make_shared<MLabel>("Camera   /   Projection", Caption));
-			Add(EComponentNumber::FieldOfView, "Field of view     ");
 		}
 		Form->AddChild(std::make_shared<MLabel>("Drag or use arrows   ·   Esc to cancel", Caption));
 		for (bool bRedo : {false, true})

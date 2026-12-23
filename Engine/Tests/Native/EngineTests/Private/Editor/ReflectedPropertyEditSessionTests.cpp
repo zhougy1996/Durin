@@ -1,11 +1,50 @@
 #include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/ComponentNumberEdit.h"
+#include "Components/CameraComponent.h"
+#include "Components/SceneComponent.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "PropertyEditor/PropertyView.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/PropertyChange.h"
+
+TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithoutWidgets)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DSceneComponent> Scene(NewObject<DSceneComponent>());
+	EXPECT_EQ(BuildComponentNumberRows(*Scene.Get()).size(), 3u);
+	EXPECT_FALSE(FComponentNumberEdit(*Scene.Get(), EComponentNumber::FieldOfView).Read());
+
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	Camera->SetRelativeLocation({1, 2, 3});
+	const auto Rows = BuildComponentNumberRows(*Camera.Get());
+	ASSERT_EQ(Rows.size(), 4u);
+	constexpr std::array Labels{"X", "Y", "Z", "Field of view"};
+	constexpr std::array Fields{EComponentNumber::X, EComponentNumber::Y, EComponentNumber::Z, EComponentNumber::FieldOfView};
+	for (size_t I = 0; I < Rows.size(); ++I)
+	{
+		const auto& Row = Rows[I];
+		FComponentNumberEdit Expected(*Camera.Get(), Fields[I]);
+		EXPECT_EQ(Row.Label, Labels[I]);
+		EXPECT_EQ(Row.Binding->GetMemberProperty(), Expected.GetMemberProperty());
+		EXPECT_EQ(Row.Binding->GetLeaf(), Expected.GetLeaf());
+		EXPECT_EQ(Row.Binding->Read(), I == 3 ? Camera->GetFieldOfViewDegrees() : double(I + 1));
+		EXPECT_NEAR(Row.Step, 0.1, 1.e-7);
+		if (I == 3) break;
+		EXPECT_EQ(Row.Group, Rows.front().Group);
+		EXPECT_EQ(Row.Precision, 3);
+		EXPECT_TRUE(Row.Units.empty());
+		EXPECT_FALSE(Row.Minimum || Row.Maximum);
+	}
+	const auto& Fov = Rows.back();
+	EXPECT_NE(Fov.Group, Rows.front().Group);
+	EXPECT_EQ(Fov.Precision, 1);
+	EXPECT_EQ(Fov.Units, "deg");
+	EXPECT_EQ(Fov.Minimum, 1);
+	EXPECT_EQ(Fov.Maximum, 170);
+}
 
 TEST(FReflectedPropertyEditSessionTests, ComponentNumericBindingPublishesAndReadsHistory)
 {

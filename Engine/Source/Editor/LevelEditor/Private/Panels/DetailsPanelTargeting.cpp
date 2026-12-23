@@ -1,6 +1,8 @@
 #include "Panels/DetailsPanelTargeting.h"
 
+#include "Components/SceneComponent.h"
 #include "Engine/Actor.h"
+#include "LevelEditorSelectionSet.h"
 #include "Actors/PostProcessVolume.h"
 #include "DObject/Class.h"
 #include "DObject/PropertyChange.h"
@@ -49,5 +51,18 @@ namespace Durin::LevelEditor::DetailsPanelTargeting
 		if (!SelectedComponent) return nullptr;
 		if (Actor && Actor->OwnsComponent(SelectedComponent)) return SelectedComponent;
 		return ResolveDefaultComponent(Actor);
+	}
+	auto ResolveSelectedSceneComponent(const FLevelEditorSelectionSet* Selection) -> DSceneComponent*
+	{
+		if (!Selection || Selection->GetSelectedActors().size() != 1) return nullptr;
+		auto* Actor = Selection->GetPrimarySelectedActor();
+		if (!Actor || Actor->IsPendingKill()) return nullptr;
+		auto* Component = Cast<DSceneComponent>(ResolveSelectedComponent(Actor, Selection->GetSelectedComponent()));
+		return Component && !Component->IsPendingKill() && !Component->IsBeingDestroyed() ? Component : nullptr;
+	}
+
+	auto CanEditComponent(const DSceneComponent* Component, bool bReadOnly) -> bool
+	{
+		return Component && !bReadOnly && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
 	}
 } // namespace Durin::LevelEditor::DetailsPanelTargeting
