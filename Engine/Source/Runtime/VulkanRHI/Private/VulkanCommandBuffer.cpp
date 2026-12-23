@@ -2,6 +2,7 @@
 #include "RHICommandList.h"
 
 #include "VulkanDevice.h"
+#include "VulkanCompletion.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
@@ -136,7 +137,10 @@ namespace Durin::VulkanRHI
 		auto& Binding = RecordedDescriptors[BindPoint == vk::PipelineBindPoint::eGraphics ? 0 : 1];
 		if (Binding.Layout == Layout && std::ranges::equal(Binding.Sets, Sets)
 			&& std::ranges::equal(Binding.DynamicOffsets, DynamicOffsets)) return;
-		Handle.bindDescriptorSets(BindPoint, Layout, 0, Sets, DynamicOffsets);
+		{
+			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Bind);
+			Handle.bindDescriptorSets(BindPoint, Layout, 0, Sets, DynamicOffsets);
+		}
 		Binding.Layout = Layout;
 		Binding.Sets.assign(Sets.begin(), Sets.end());
 		Binding.DynamicOffsets.assign(DynamicOffsets.begin(), DynamicOffsets.end());
@@ -193,7 +197,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::Retire() -> void
 	{
-		CheckRHIExecutionThread();
+		check(IsInRHIExecutionThread() || FVulkanInterruptThread::IsCurrent(Device));
 		// Only publish the buffer here. vkResetCommandBuffer needs exclusive pool access.
 		std::lock_guard Lock(Pool->FreeMutex);
 		require(State != EState::NeedReset && State != EState::NotAllocated);

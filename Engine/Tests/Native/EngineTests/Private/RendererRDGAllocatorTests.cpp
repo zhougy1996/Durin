@@ -8,7 +8,6 @@
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include <gtest/gtest.h>
 
 namespace Durin::Tests
@@ -110,8 +109,7 @@ namespace Durin::Tests
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			RHI.bSupportAliasing = true;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			uint32 Callbacks = 0;
 			auto Execute = [&]() {
 				FRHICommandListExecutor Executor;
@@ -140,6 +138,11 @@ namespace Durin::Tests
 			EXPECT_EQ(RHI.AliasCreates, 4u);
 			EXPECT_EQ(Callbacks, 6u);
 
+			Allocator.Release_RenderThread();
+			Execute();
+			EXPECT_EQ(RHI.Creates, 2u);
+			EXPECT_EQ(RHI.AliasCreates, 6u);
+			EXPECT_EQ(Callbacks, 9u);
 		});
 		FlushRenderingCommands();
 	}
@@ -148,8 +151,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			FUnpublishedAllocator Unpublished(Allocator);
 			const auto Held = ExecuteAllocationBatch(Unpublished, {{true, 160}, {false, 320}});
 			EXPECT_EQ(Held.AllocationStatistics.RetainedBytes, 480 * MiB);
@@ -173,16 +175,13 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
-			const auto Generation = AllocateRHIDeviceGeneration();
+			FRendererRDGAllocator Allocator;
+
 
 			auto FailedRetirement = std::make_shared<FRDGAllocationRetirement>();
-			FRHIGPUQueueTimeline FailedQueue(Generation, {0});
-			const auto FailedPoint = FailedQueue.Reserve();
-			const auto FailedSignal = FRHIGPUSyncPoint::Create();
-			ASSERT_TRUE(FRHIGPUSyncPointBackend::Attach(FailedSignal, FailedPoint));
-			ASSERT_TRUE(FailedQueue.MarkSubmitted(FailedPoint));
+			FRHIGPUQueueTimeline FailedQueue(FRHIQueueId{0});
+			const auto FailedSignal = FailedQueue.Reserve();
+			ASSERT_TRUE(FailedQueue.MarkSubmitted(FailedSignal));
 			FailedQueue.Fail();
 			ASSERT_EQ(FailedSignal.GetState(), ERHIGPUSubmissionState::Failed);
 			FRDGBuilderTestAccessor::SetAllocationRetirementCompletion(
@@ -193,13 +192,10 @@ namespace Durin::Tests
 			const uint64 QuarantinedId = Quarantined.Resources[0].PhysicalAllocationId;
 
 			auto CompleteRetirement = std::make_shared<FRDGAllocationRetirement>();
-			FRHIGPUQueueTimeline CompleteQueue(Generation, {1});
-			const auto CompletePoint = CompleteQueue.Reserve();
-			const auto CompleteSignal = FRHIGPUSyncPoint::Create();
-			ASSERT_TRUE(FRHIGPUSyncPointBackend::Attach(
-				CompleteSignal, CompletePoint));
-			ASSERT_TRUE(CompleteQueue.MarkSubmitted(CompletePoint));
-			ASSERT_TRUE(CompleteQueue.ObserveCompleted(CompletePoint));
+			FRHIGPUQueueTimeline CompleteQueue(FRHIQueueId{1});
+			const auto CompleteSignal = CompleteQueue.Reserve();
+			ASSERT_TRUE(CompleteQueue.MarkSubmitted(CompleteSignal));
+			ASSERT_TRUE(CompleteQueue.ObserveCompleted(CompleteSignal));
 			FRDGBuilderTestAccessor::SetAllocationRetirementCompletion(
 				*CompleteRetirement, CompleteSignal);
 			FInjectedRetirementAllocator Complete(Allocator, CompleteRetirement);
@@ -226,8 +222,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			auto Frame = [&](float Depth, uint32 Stencil, std::byte Pattern) {
 				FRHICommandListExecutor Executor;
 				FRDGBuilder Graph;
@@ -264,8 +259,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			std::vector<FRDGTestRequest> Requests;
 			for (uint32 Index = 0; Index < 64; ++Index)
 			{
@@ -304,8 +298,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			const auto First = ExecuteAllocationBatch(Allocator,
 				{{true, 98}, {false, 99}, {true, 100}, {false, 101},
 					{true, 102}, {false, 103}});
@@ -338,8 +331,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			const auto First = ExecuteAllocationBatch(Allocator,
 				{{true, 1, true}, {true, 1}, {false, 1, true}, {false, 1}});
 			ASSERT_EQ(First.AllocationStatistics.ActiveResources, 3u);
@@ -364,8 +356,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			const auto First = ExecuteAllocationBatch(Allocator,
 				{{true, 200}, {true, 200}, {false, 200}});
 			ASSERT_EQ(First.AllocationStatistics.ActiveBytes, 200 * MiB);

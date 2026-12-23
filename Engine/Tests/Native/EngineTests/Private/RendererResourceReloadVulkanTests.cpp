@@ -164,8 +164,7 @@ float4 FragmentMain() : SV_Target
 			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
-				FRendererResourceCoordinator Coordinator;
-				FRendererRDGAllocator Allocator(Coordinator);
+				FRendererRDGAllocator Allocator;
 				auto Record = [&] {
 					FRDGBuilder Graph;
 					Graph.BeginCapture();

@@ -6,6 +6,21 @@ namespace Durin::VulkanRHI
 {
 	FVulkanMemoryBaselineTracker GVulkanMemoryBaselineTracker;
 
+#if !DURIN_BUILD_SHIPPING
+	thread_local FVulkanDescriptorTimings* FVulkanDescriptorTimer::Active = nullptr;
+#endif
+
+	auto ExchangeDescriptorTimings(bool Enable) -> FVulkanDescriptorTimings
+	{
+#if DURIN_BUILD_SHIPPING
+		return {};
+#else
+		static thread_local FVulkanDescriptorTimings Timings;
+		FVulkanDescriptorTimer::Active = Enable ? &Timings : nullptr;
+		return std::exchange(Timings, FVulkanDescriptorTimings{});
+#endif
+	}
+
 	namespace
 	{
 		thread_local bool GInsideVulkanDebugCallback = false;
@@ -512,7 +527,13 @@ namespace Durin::VulkanRHI
 	auto FVulkanMemoryBaselineTracker::RecordDescriptorSetsAllocated(
 		uint64 SetCount) -> void
 	{
-		std::lock_guard Lock(Mutex);
+		PendingSetAllocations.fetch_add(SetCount, std::memory_order_relaxed);
+	}
+
+	// Flush under Mutex before any subtraction or observation so peaks survive pool reset.
+	void FVulkanMemoryBaselineTracker::FlushDescriptorAllocations() const
+	{
+		const auto SetCount = PendingSetAllocations.exchange(0, std::memory_order_relaxed);
 		Statistics.DescriptorAllocatedSetCount = SaturatingAdd(
 			Statistics.DescriptorAllocatedSetCount, SetCount);
 		Statistics.DescriptorPeakAllocatedSetCount = std::max(
@@ -524,6 +545,7 @@ namespace Durin::VulkanRHI
 		uint64 SetCapacity, uint64 AllocatedSetCount) -> void
 	{
 		std::lock_guard Lock(Mutex);
+		FlushDescriptorAllocations();
 		Statistics.DescriptorPoolCount =
 			Statistics.DescriptorPoolCount == 0
 			? 0 : Statistics.DescriptorPoolCount - 1;
@@ -539,6 +561,7 @@ namespace Durin::VulkanRHI
 		uint64 ReleasedSetCount) -> void
 	{
 		std::lock_guard Lock(Mutex);
+		FlushDescriptorAllocations();
 		Statistics.DescriptorAllocatedSetCount =
 			ReleasedSetCount >= Statistics.DescriptorAllocatedSetCount
 			? 0 : Statistics.DescriptorAllocatedSetCount - ReleasedSetCount;
@@ -587,12 +610,14 @@ namespace Durin::VulkanRHI
 		-> FVulkanMemoryBaselineStatistics
 	{
 		std::lock_guard Lock(Mutex);
+		FlushDescriptorAllocations();
 		return Statistics;
 	}
 
 	auto FVulkanMemoryBaselineTracker::ResetCounters() -> void
 	{
 		std::lock_guard Lock(Mutex);
+		FlushDescriptorAllocations();
 		struct FLiveClass
 		{
 			uint64 AllocationCount = 0;

@@ -302,14 +302,14 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 			[&](FRHICommandListImmediate&, const FDeferredCompositionShaderParameters::FParameters& Pass) {
 				ASSERT_TRUE(Pass.GBuffer.IsComplete());
 				ASSERT_TRUE(Pass.GroundTruthAmbientOcclusionResolved->GetRHI());
-				EXPECT_EQ(Pass.GroundTruthAmbientOcclusionResolved->GetRHI()->GetDesc().Range, ColorRange);
+				EXPECT_EQ(Pass.GroundTruthAmbientOcclusionResolved->GetRHI()->GetDesc().Texture.Range, ColorRange);
 				const auto& Views = Pass.GBuffer;
 				const std::array ColorViews{Views.GBufferMaterial, Views.GBufferNormals, Views.GBufferSurface, Views.GBufferModelData};
 				for (size_t Index = 0; Index < ColorViews.size(); ++Index)
 				{
 					const auto* Native = ColorViews[Index]->GetRHI();
 					ASSERT_TRUE(Native);
-					EXPECT_EQ(Native->GetDesc().Range, ColorRange);
+					EXPECT_EQ(Native->GetDesc().Texture.Range, ColorRange);
 					EXPECT_EQ(Native->GetTexture(), Index < 3 ? Textures[Index].GetReference() :
 						Pass.GBuffer.GBufferModelData->GetParentRHI());
 				}
@@ -317,7 +317,7 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 				EXPECT_NE(Views.GBufferModelData, Views.GBufferMaterial);
 				ASSERT_TRUE(Views.SceneDepth->GetRHI());
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetTexture(), Textures[3].GetReference());
-				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
+				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
 				const auto& Environment = Pass.Environment;
 				const auto* IrradianceView = Environment.EnvironmentIrradiance->GetRHI();
 				const auto* PrefilteredView = Environment.EnvironmentPrefiltered->GetRHI();
@@ -328,13 +328,13 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 				EXPECT_EQ(IrradianceView->GetTexture(), Textures[5].GetReference());
 				EXPECT_EQ(Environment.EnvironmentPrefiltered->Texture, Prefiltered);
 				EXPECT_EQ(PrefilteredView->GetTexture() == IrradianceView->GetTexture(), !bOptionalProducers);
-				EXPECT_EQ(IrradianceView->GetDesc().Dimension, ERHITextureViewDimension::TextureCube);
-				EXPECT_EQ(IrradianceView->GetDesc().Range, CubeRange);
-				EXPECT_EQ(PrefilteredView->GetDesc().Dimension, ERHITextureViewDimension::TextureCube);
-				EXPECT_EQ(PrefilteredView->GetDesc().Range, PrefilteredRange);
+				EXPECT_EQ(IrradianceView->GetDesc().Texture.Dimension, ERHITextureViewDimension::TextureCube);
+				EXPECT_EQ(IrradianceView->GetDesc().Texture.Range, CubeRange);
+				EXPECT_EQ(PrefilteredView->GetDesc().Texture.Dimension, ERHITextureViewDimension::TextureCube);
+				EXPECT_EQ(PrefilteredView->GetDesc().Texture.Range, PrefilteredRange);
 				EXPECT_EQ(BrdfView->GetTexture(), Textures[6].GetReference());
-				EXPECT_EQ(BrdfView->GetDesc().Dimension, ERHITextureViewDimension::Texture2D);
-				EXPECT_EQ(BrdfView->GetDesc().Range, ColorRange);
+				EXPECT_EQ(BrdfView->GetDesc().Texture.Dimension, ERHITextureViewDimension::Texture2D);
+				EXPECT_EQ(BrdfView->GetDesc().Texture.Range, ColorRange);
 				for (const auto Member : {&FDeferredGBufferParameters::GBufferMaterial, &FDeferredGBufferParameters::GBufferNormals,
 					&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::GBufferModelData, &FDeferredGBufferParameters::SceneDepth})
 				{
@@ -419,7 +419,7 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 	const auto Consumer = Graph.AddPass("DeferredLights", ERDGPassType::Graphics, Pass,
 		[&](FRHICommandListImmediate& Commands, const FDeferredLocalLightParameters::FParameters& P) {
 			FShaderParameterMap Map;
-			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::StorageBuffer}));
+			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
 			FShaderParameterBindings Bindings;
 			ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredLocalLightParameters>(), Map));
 			const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
@@ -434,10 +434,12 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 	ASSERT_EQ(Context.ShaderResources.size(), 1u);
 	const auto& Bound = Context.ShaderResources.front();
 	EXPECT_EQ(Bound.BindingIndex, 19u);
-	EXPECT_EQ(Bound.Type, ERHIBindingType::StorageBuffer);
-	EXPECT_EQ(Bound.Resource, Buffer.GetReference());
-	EXPECT_EQ(Bound.Offset, Offset);
-	EXPECT_EQ(Bound.Size, Size);
+	EXPECT_EQ(Bound.Type, ERHIBindingType::BufferSRV);
+	ASSERT_TRUE(MatchesShaderView(Bound.Resource, Bound.Type));
+	const auto* View = static_cast<FRHIView*>(Bound.Resource);
+	EXPECT_EQ(View->GetBuffer(), Buffer.GetReference());
+	EXPECT_EQ(View->GetDesc().Buffer.Offset, Offset);
+	EXPECT_EQ(View->GetDesc().Buffer.Size, Size);
 	const auto Capture = Graph.Capture();
 	const auto Slot = std::ranges::find(Capture.Parameters, "LocalLights", &FRDGParameterCapture::ShaderBindingName);
 	ASSERT_NE(Slot, Capture.Parameters.end());
@@ -453,7 +455,7 @@ namespace Durin
 		struct FDrawLocalLightsFixture
 		{
 			BEGIN_SHADER_PARAMETERS(FDrawLocalLightsFixture)
-				SHADER_PARAMETER_STORAGE_BUFFER(LocalLights);
+				SHADER_PARAMETER_BUFFER_SRV(LocalLights);
 			END_SHADER_PARAMETERS()
 		};
 	}
@@ -480,11 +482,12 @@ TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV
 		[&](FRHICommandListImmediate& Commands, const FDeferredLocalLightParameters::FParameters& P) {
 			const auto* Metadata = GetShaderParametersMetadataOrNull<FDrawLocalLightsFixture>();
 			FShaderParameterMap Map;
-			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::StorageBuffer}));
+			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
 			FShaderParameterBindings Bindings;
 			ASSERT_TRUE(Bindings.Bind(Metadata, Map));
 			const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
-			const FDrawLocalLightsFixture::FParameters Draw{.LocalLights = {DrawBuffer.GetReference(), 64, 32}};
+			auto View = MakeRefCount<FRHIShaderResourceView>(DrawBuffer, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(64).SetNumElements(2));
+			const FDrawLocalLightsFixture::FParameters Draw{.LocalLights = View.GetReference()};
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 			SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "DrawLights", EShaderFrequency::Fragment,
@@ -496,9 +499,11 @@ TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV
 	ASSERT_EQ(Context.ShaderResources.size(), 1u);
 	const auto& Bound = Context.ShaderResources.front();
 	EXPECT_EQ(Bound.BindingIndex, 19u);
-	EXPECT_EQ(Bound.Resource, DrawBuffer.GetReference());
-	EXPECT_EQ(Bound.Offset, 64u);
-	EXPECT_EQ(Bound.Size, 32u);
+	ASSERT_TRUE(MatchesShaderView(Bound.Resource, Bound.Type));
+	const auto* View = static_cast<FRHIView*>(Bound.Resource);
+	EXPECT_EQ(View->GetBuffer(), DrawBuffer.GetReference());
+	EXPECT_EQ(View->GetDesc().Buffer.Offset, 64u);
+	EXPECT_EQ(View->GetDesc().Buffer.Size, 32u);
 }
 
 TEST_F(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComputeShaderAuthority)
@@ -658,7 +663,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 		{
 			constexpr std::array Names{"GPUScenePrimitiveSceneData", "GPUSceneInstanceSceneData", "GPUSceneInstancePayloadData"};
 			EXPECT_EQ(Use.ShaderBindingName, Names[Use.ResourceId]);
-			EXPECT_EQ(Use.ShaderBindingType, ERHIBindingType::StorageBuffer);
+			EXPECT_EQ(Use.ShaderBindingType, ERHIBindingType::BufferSRV);
 		}
 	}
 }
@@ -890,10 +895,6 @@ TEST_F(FRendererSceneContractTests, ViewStateInvalidationRespectsRendererAndQueu
 		auto& History = View->GetVolumetricCloudHistory();
 		const auto Candidate = History.Begin({}, 2, false);
 		EXPECT_TRUE(HasAnyViewDiscontinuity(Candidate.Discontinuities, ESceneViewDiscontinuity::ManualInvalidation));
-		History.Abort();
-		View->Invalidate(ESceneViewDiscontinuity::DeviceInvalidation);
-		const auto Next = History.Begin({}, 3, false);
-		EXPECT_TRUE(HasAnyViewDiscontinuity(Next.Discontinuities, ESceneViewDiscontinuity::DeviceInvalidation));
 		History.Abort();
 	});
 	Second.Destroy();
@@ -2490,8 +2491,8 @@ TEST_F(FRendererSceneContractTests, SkyLightingFailureBackoffDoesNotBlockNewCapt
 TEST_F(FRendererSceneContractTests, SkyLightingPublishesOnlyCompletedJobs)
 {
     using namespace Durin;
-    const auto Device = AllocateRHIDeviceGeneration();
-    FRHIGPUQueueTimeline Timeline(Device, {0});
+
+    FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FSkyLightingSceneState Scene;
     auto Previous = std::make_shared<FSkyLightingGeneration>();
     Previous->Revision = 7;
@@ -2523,7 +2524,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingPublishesOnlyCompletedJobs)
 TEST_F(FRendererSceneContractTests, SkyLightingUntimedUpdateClearsPreviousMeasurementAndStillPublishes)
 {
     using namespace Durin;
-    FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
+    FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FSkyLightingSceneState Scene;
     auto Status = std::make_shared<FSkyLightUpdateStatus>();
     Status->UpdateMilliseconds = 2.5;
@@ -2545,8 +2546,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingFailuresReleaseSchedulingButPrese
     using namespace Durin;
     for (const auto Failure : {ERHIGPUSubmissionState::Canceled, ERHIGPUSubmissionState::Failed, ERHIGPUSubmissionState::DeviceLost})
     {
-        const auto Device = AllocateRHIDeviceGeneration();
-        FRHIGPUQueueTimeline Timeline(Device, {0});
+        FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
         FSkyLightingSceneState Scene;
         auto Previous = std::make_shared<FSkyLightingGeneration>();
         Previous->Revision = 7;
@@ -2576,7 +2576,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingFailuresReleaseSchedulingButPrese
 TEST_F(FRendererSceneContractTests, SkyLightingChangedAuthorityNeverPublishesCompletedOldJob)
 {
     using namespace Durin;
-    FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
+    FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FSkyLightingSceneState Scene;
     const auto Completion = Timeline.Reserve();
     Scene.Job = FSkyLightingJob{std::make_shared<FSkyLightingGeneration>(), Completion, {}};
@@ -2594,7 +2594,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingChangedAuthorityNeverPublishesCom
 TEST_F(FRendererSceneContractTests, RetirementReleasesCompletedWorkDuringCollection)
 {
     using namespace Durin;
-    FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
+    FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FRendererResourceRetirementQueue Retirement;
     auto Resource = std::make_shared<int>(7);
     const std::weak_ptr<int> Lease = Resource;
@@ -2613,7 +2613,7 @@ TEST_F(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasin
     using namespace Durin;
     Testing::FVisibilityReadbackContext Context;
     FRHICommandListExecutor Executor(Context);
-    FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
+    FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FRendererResourceRetirementQueue Retirement;
     const auto Completion = Timeline.Reserve();
     std::shared_ptr<int> Resource(new int(7), [&](int* Value) {
@@ -2634,7 +2634,7 @@ TEST_F(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasin
 TEST_F(FRendererSceneContractTests, RetirementNeedsNeitherSceneNorNewWorkAndHonorsCanceledPrefix)
 {
     using namespace Durin;
-    FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
+    FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FRendererResourceRetirementQueue Retirement;
     const auto Prior = Timeline.Reserve();
     const auto Canceled = Timeline.Reserve();

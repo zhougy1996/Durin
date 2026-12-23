@@ -51,7 +51,7 @@ namespace Durin
 				WithRDGShaderBinding(MakeRDGTextureAccessMetadata<FInstanceShaderAccessParameters, decltype(Texture)>(
 					"Texture", offsetof(FInstanceShaderAccessParameters, Texture)), ERHIBindingType::Texture, "Texture"),
 				WithRDGShaderBinding(MakeRDGBufferAccessMetadata<FInstanceShaderAccessParameters, decltype(Buffer)>(
-					"Buffer", offsetof(FInstanceShaderAccessParameters, Buffer)), ERHIBindingType::StorageBuffer, "Buffer")};
+					"Buffer", offsetof(FInstanceShaderAccessParameters, Buffer)), ERHIBindingType::BufferSRV, "Buffer")};
 			static const auto Metadata = MakeInlineRDGParametersMetadata<FInstanceShaderAccessParameters>(
 				"FInstanceShaderAccessParameters", Members);
 			return &Metadata;

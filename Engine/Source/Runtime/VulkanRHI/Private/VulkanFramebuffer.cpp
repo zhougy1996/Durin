@@ -19,13 +19,11 @@ namespace Durin::VulkanRHI
 			return Texture != nullptr ? static_cast<const FVulkanTexture*>(Texture)->Image : vk::Image{};
 		}
 
-		auto GetAttachmentHandle(FRHITexture* Target, FRHITextureView* ExplicitView) -> vk::ImageView
+		auto GetAttachmentHandle(FRHITexture* Target, const std::optional<FRHITextureSubresourceRange>& Range) -> vk::ImageView
 		{
-			auto* View = static_cast<FVulkanTextureView*>(ExplicitView);
-			if (View && View->GetHandle()) return View->GetHandle();
 			auto* Texture = static_cast<FVulkanTexture*>(Target);
 			return Texture->HasExternalBacking() ? static_cast<FVulkanBackBuffer*>(Texture)->GetCurrentAttachmentView()
-				: Texture->GetDefaultAttachmentView();
+				: Texture->GetAttachmentView(Range);
 		}
 	}
 
@@ -39,10 +37,10 @@ namespace Durin::VulkanRHI
 		NumColorRenderTargets = RPInfo.RenderTargetLayout.NumColorRenderTargets;
 
 		AttachmentViews.reserve(InRenderPass.GetAttachmentCount());
-		auto AddView = [this](FRHITexture* Target, FRHITextureView* ExplicitView) {
+		auto AddView = [this](FRHITexture* Target, const std::optional<FRHITextureSubresourceRange>& Range) {
 			if (AttachmentViews.empty())
 			{
-				const auto Size = ExplicitView ? ExplicitView->GetExtent() : FIntPoint(Target->GetSizeX(), Target->GetSizeY());
+				const auto Size = GetAttachmentExtent(Target, Range);
 				Extent = vk::Extent2D(Size.x, Size.y);
 			}
 			if (const auto* Dummy = FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Target)))
@@ -50,8 +48,7 @@ namespace Durin::VulkanRHI
 				Extent.width = std::min(Extent.width, Dummy->GetSizeX());
 				Extent.height = std::min(Extent.height, Dummy->GetSizeY());
 			}
-			if (ExplicitView) static_cast<FVulkanTextureView*>(ExplicitView)->MarkUsedByFramebuffer();
-			const auto Handle = GetAttachmentHandle(Target, ExplicitView);
+			const auto Handle = GetAttachmentHandle(Target, Range);
 			check(Handle);
 			AttachmentViews.push_back(Handle);
 		};
@@ -59,11 +56,11 @@ namespace Durin::VulkanRHI
 		for (uint32 Index = 0; Index < NumColorRenderTargets; ++Index)
 		{
 			ColorRenderTargetImages[Index] = GetImage(RPInfo.ColorRenderTargets[Index]);
-			AddView(RPInfo.ColorRenderTargets[Index], RPInfo.ColorRenderTargetViews[Index]);
+			AddView(RPInfo.ColorRenderTargets[Index], RPInfo.ColorRenderTargetRanges[Index]);
 			if (RPInfo.RenderTargetLayout.ColorAttachments[Index].bHasResolveTarget)
 			{
 				ColorResolveTargetImages[Index] = GetImage(RPInfo.ColorResolveTargets[Index]);
-				AddView(RPInfo.ColorResolveTargets[Index], RPInfo.ColorResolveTargetViews[Index]);
+				AddView(RPInfo.ColorResolveTargets[Index], RPInfo.ColorResolveTargetRanges[Index]);
 				++NumColorAttachments;
 			}
 			++NumColorAttachments;
@@ -73,7 +70,7 @@ namespace Durin::VulkanRHI
 		{
 			auto* Texture = static_cast<FVulkanTexture*>(RPInfo.DepthStencilRenderTarget);
 			DepthStencilRenderTargetImage = Texture->Image;
-			AddView(RPInfo.DepthStencilRenderTarget, RPInfo.DepthStencilRenderTargetView);
+			AddView(RPInfo.DepthStencilRenderTarget, RPInfo.DepthStencilRange);
 		}
 
 		vk::FramebufferCreateInfo CreateInfo;
@@ -125,11 +122,11 @@ namespace Durin::VulkanRHI
 		size_t Attachment = 0;
 		for (uint32 Index = 0; Index < NumColorRenderTargets; ++Index)
 		{
-			if (AttachmentViews[Attachment++] != GetAttachmentHandle(RPInfo.ColorRenderTargets[Index], RPInfo.ColorRenderTargetViews[Index])) return false;
+			if (AttachmentViews[Attachment++] != GetAttachmentHandle(RPInfo.ColorRenderTargets[Index], RPInfo.ColorRenderTargetRanges[Index])) return false;
 			if (RPInfo.RenderTargetLayout.ColorAttachments[Index].bHasResolveTarget
-				&& AttachmentViews[Attachment++] != GetAttachmentHandle(RPInfo.ColorResolveTargets[Index], RPInfo.ColorResolveTargetViews[Index])) return false;
+				&& AttachmentViews[Attachment++] != GetAttachmentHandle(RPInfo.ColorResolveTargets[Index], RPInfo.ColorResolveTargetRanges[Index])) return false;
 		}
 		return !RPInfo.RenderTargetLayout.bHasDepthStencil
-			|| AttachmentViews[Attachment] == GetAttachmentHandle(RPInfo.DepthStencilRenderTarget, RPInfo.DepthStencilRenderTargetView);
+			|| AttachmentViews[Attachment] == GetAttachmentHandle(RPInfo.DepthStencilRenderTarget, RPInfo.DepthStencilRange);
 	}
 } // namespace Durin::VulkanRHI

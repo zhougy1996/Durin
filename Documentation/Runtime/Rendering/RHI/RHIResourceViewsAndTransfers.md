@@ -13,24 +13,45 @@ class or rendering readback is required. The scene-level policy is specified in
 
 ## Counted View Contract
 
-`FRHIBufferView` and `FRHITextureView` are immutable counted RHI resources.
-Each explicit view retains its parent and identifies a fixed subresource range.
+Use `FRHIViewDesc::CreateBufferSRV`, `CreateBufferUAV`, `CreateTextureSRV`
+or `CreateTextureUAV` to describe shader access. `GetViewInfo` resolves
+defaults against the parent and returns a recoverable error for invalid
+portable requests. Command-list `CreateShaderResourceView` and
+`CreateUnorderedAccessView` require success. Their counted `FRHIView`
+objects retain the parent and expose immutable resolved information.
+Both dynamic RHI factories receive the recording `FRHICommandListBase&`.
+Pass the actual recording list through range helpers, caches and validation.
 
-A buffer view selects a byte offset and size. Uniform and storage ranges are
-unformatted; formatted-buffer views additionally name a pixel format and
-require the parent `FormattedBuffer` usage. Validation checks nonempty and
-overflow-safe bounds, required alignment, view type, format compatibility, and
-the parent usage needed by uniform, storage, or formatted interpretation.
+Vulkan enqueues initialization of a renameable buffer view on that list
+with an enabled mutation fence. Submit creation before consumer lists.
+The command owns the view until replay or discard. Discarding creation
+also discards the initialization, so do not publish such a view to users
+of another list. Fixed buffers and textures initialize directly and can
+be prepared by independent recorders without submitting their lists.
 
-A texture view selects aspect, first mip and mip count, first array layer and
-layer count, dimension, format, and sampled, storage, or attachment usage.
-Validation checks exact parent bounds, aspect/format compatibility, dimension,
-sample count, cube face grouping, usage, and format reinterpretation. The
-current backend supports 2D and cube identities selected by the published
-texture capability contract.
+Structured buffers use the parent stride. Raw elements occupy four bytes.
+An omitted count selects the entire buffer at offset zero. Explicit ranges
+must be nonempty, divisible by the stride and in bounds. A UAV requires
+unordered access usage. For a Vulkan texel view, give the parent
+`FormattedBuffer` usage and set `FRHIViewDesc::EBufferType::Typed` and
+the pixel format on the SRV or UAV request. An element occupies one texel.
+The device checks the role-specific format feature, offset alignment and
+element limit. Metal rejects formatted views and shader declarations.
+Counters, append buffers, acceleration structures and bindless handles are
+unavailable.
 
-Vulkan allocates a native buffer view for formatted buffers. Native views are
-retired through deferred deletion.
+A sampled view selects one aspect and a valid mip range. Depth is the sampled
+default for depth/stencil. Cube array indices count cubes in the builder and
+physical faces in the resolved range. Use a 2D view for a single face. A
+storage view selects one color mip, default zero, and one layer. Vulkan also
+supports a 3D mip as a single volume. Multisampled textures are read-only
+through shader views. Resolve destinations have independent ranges.
+
+`FRHIUniformBufferView` retains a native uniform range. Attachments and
+copies carry ranges by value. Commands retain the underlying textures.
+Only shader views participate in the backing's shader cache. Shader
+lookup compares the parent and resolved role, format, dimension and range.
+Vulkan resolves external images at replay and defers deletion of owned handles.
 
 ## Experimental Transient Aliasing
 
@@ -80,11 +101,9 @@ allocation cannot make an undersized binding valid.
 
 Structured and byte-address shader data use ordinary `FRHIBuffer` resources
 created through `RHICreateBuffer` with
-`FRHIBufferCreateDesc`. Usage flags select supported operations; buffer views
-select an exact range and its structured, byte-address, uniform, or formatted
-interpretation. Storage is a shader binding category, not a resource subclass
-or separate resource identity. `FRHIStorageBufferRange` remains a shader
-parameter range over an ordinary buffer.
+`FRHIBufferCreateDesc`. Usage flags gate view creation. A single allocation
+can have read-only and writable views. State and queue ownership cover the
+entire current buffer generation. Each view retains its own byte bounds.
 
 `WriteBuffer` copies a patch into command-owned storage, or retains an immutable
 owned payload without copying its bytes, and applies it during ordered replay.
@@ -107,14 +126,26 @@ and the applicable access contracts.
 
 `LockBuffer(WriteOnly)` retains the ordinary patch semantics. A
 `WriteOnlyDiscard` lock replaces contents and leaves bytes outside its range
-undefined. Dynamic vertex/index buffers can opt into bounded native mapped
-versions with `CPUWriteDiscard`; unsupported backends or exhausted pools use
-the existing temporary-byte upload, moving those bytes into the command at
-unlock. Neither lock path waits for GPU completion. Unlock records the commit;
-ordered replay leaves the written range in `TransferWrite` in both paths.
-Callers transition explicitly. Vulkan refreshes current vertex and index
-bindings at rename. Recorded commands retain earlier versions until GPU
-completion. Mapped versions cannot
+undefined. Vulkan dynamic vertex, index, structured, byte-address and
+formatted buffers can opt into mapped versions with `CPUWriteDiscard`.
+Source, destination copy and indirect usage can accompany these bindings.
+Unsupported combinations and exhausted pools use command-owned staging.
+Neither path waits for GPU completion at lock. Unlock records the commit.
+Replay leaves the written range in `TransferWrite`. Callers transition
+explicitly.
+
+A rename keeps the logical buffer and shader views alive and switches the
+active allocation in command order. Vulkan refreshes current vertex and
+index bindings and walks the buffer's linked SRVs and UAVs. Structured
+and raw views store the current native buffer, handle ID, absolute offset
+and range. Typed views rebuild their native texel handle and receive a
+fresh view ID. The shader view retains the parent. The reverse links are
+non-owning. Registration and rename execute in serial command order.
+Deferred resource deletion unlinks initialized views on the RHI executor
+or during drained shutdown. Fixed allocations need no reverse links.
+Copies and indirect arguments include the page base.
+Earlier commands retain the previous native allocation through completion.
+Mapped versions cannot
 be reacquired while CPU locks, recorded commands, active versions or bindings
 retain them, or while any GPU use is awaiting retirement. Failed/device-lost
 GPU uses never authorize normal reuse.
@@ -181,9 +212,11 @@ identity. An ordinary texture uses its default shader view. An explicit texture
 view selects its own mip, layer and aspect range. The selected range must be in
 the access state required by the shader binding.
 
-A bare render-pass attachment selects mip zero and layer zero. RDG resolves
-explicit attachment ranges through the texture backing's view cache. A pooled
-texture keeps that cache across executions. Vulkan selects the acquired
+A bare render-pass attachment selects mip zero and layer zero. RDG passes
+explicit ranges to `FRHIRenderPassInfo` in `ColorRenderTargetRanges`,
+`ColorResolveTargetRanges` or `DepthStencilRange`. Vulkan caches native
+attachment views on each texture and retires them with it. Metal sets
+the encoder level and slice directly. Vulkan selects the acquired
 swapchain image's attachment view on replay and matches framebuffers by their
 native attachments.
 

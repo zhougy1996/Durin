@@ -173,7 +173,7 @@ namespace Durin::RHICommandListTest
 		{
 			Operations.emplace_back("BeginRenderPass");
 			ObservedColorTarget = Info.ColorRenderTargets[0];
-			bHadExplicitColorView = Info.ColorRenderTargetViews[0] != nullptr;
+			bHadExplicitColorView = Info.ColorRenderTargetRanges[0].has_value();
 			std::copy_n(
 				Info.ColorClearValues[0].ClearValue.Color,
 				4,

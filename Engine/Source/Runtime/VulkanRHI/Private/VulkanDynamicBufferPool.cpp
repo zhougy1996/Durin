@@ -9,7 +9,9 @@ namespace Durin::VulkanRHI
 {
 	FVulkanDynamicBufferPool::FVulkanDynamicBufferPool(FVulkanDevice& InDevice)
 		: Device(InDevice), WriteAlignment([&] {
-			const uint64 Alignment = std::max<uint64>(16, Device.GetGpuProperties().limits.nonCoherentAtomSize);
+			const auto& Limits = Device.GetGpuProperties().limits;
+			const uint64 Alignment = std::max<uint64>({16, Limits.nonCoherentAtomSize,
+				Limits.minStorageBufferOffsetAlignment, Limits.minTexelBufferOffsetAlignment});
 			require(Alignment <= UINT32_MAX);
 			return static_cast<uint32>(Alignment);
 		}()), Pool(MaxPages, MaxBytes) {}
@@ -35,7 +37,9 @@ namespace Durin::VulkanRHI
 		if (Capacity > UINT32_MAX || !Pool.CanAddPage(static_cast<uint32>(Capacity))) Capacity = MinimumCapacity;
 		if (Capacity > UINT32_MAX || !Pool.CanAddPage(static_cast<uint32>(Capacity))) return;
 		auto Desc = FRHIBufferCreateDesc::Create("VulkanDynamicBufferPage", static_cast<uint32>(Capacity), 0,
-			EBufferUsageFlags::Dynamic | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer);
+			EBufferUsageFlags::Dynamic | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer
+				| EBufferUsageFlags::ShaderResource | EBufferUsageFlags::FormattedBuffer
+				| EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DrawIndirect);
 		vk::Result Result;
 		auto Owner = std::make_shared<TRefCountPtr<FVulkanBuffer>>(new FVulkanBuffer(Device, Desc, false, &Result));
 		if (Result != vk::Result::eSuccess)

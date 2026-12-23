@@ -128,7 +128,13 @@ prefers a compute-only family, then queue 1 in the graphics family. Forced
 choices fall back to graphics when unavailable. Independent provisioning
 requires the timeline-semaphore feature and either Vulkan 1.2 or the Vulkan
 1.1 timeline extension; feature and extension enablement use the candidate's
-owned feature chain. Provisioned physical IDs appear in `RHIGetQueueCapabilities`,
+owned feature chain. Non-shipping builds accept
+`DURIN_VULKAN_TIMELINE_SEMAPHORES=off` before initialization to exercise
+single-queue fence fallback. This also disables independent compute queue
+provisioning. Threaded Vulkan with timeline semaphores starts one completion
+thread per device. Set `DURIN_VULKAN_INTERRUPT_THREAD=off` before startup to
+retain RHI-side polling. Inline execution, fence fallback and unavailable
+thread creation also use RHI-side polling. Provisioned physical IDs appear in `RHIGetQueueCapabilities`,
 and `bIndependentCompute` reflects a distinct provisioned compute queue.
 RDG scheduling additionally requires explicit builder/view opt-in and an
 allocator supporting multi-queue lifetime proofs. A later main or

@@ -21,7 +21,7 @@ namespace Durin
 	{
 		static const FRHIUniformBufferLayout Layout{0, {
 #define INSTANCE_CULLING_DRAW_OFFSET(Name)
-#define INSTANCE_CULLING_ID_SRV(Name) {ERHIBindingType::StorageBuffer, #Name},
+#define INSTANCE_CULLING_ID_SRV(Name) {ERHIBindingType::BufferSRV, #Name},
 #include "Material/InstanceCullingStaticSlot.inl"
 #undef INSTANCE_CULLING_ID_SRV
 #undef INSTANCE_CULLING_DRAW_OFFSET
@@ -54,12 +54,29 @@ namespace Durin
 		return Hash.Finalize().HashLow;
 	}
 
+	auto FRHIShader::MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
+		EShaderResourceShape Shape) const -> bool
+	{
+		// Native-only fixtures may supply a pipeline layout without shader reflection.
+		if (ViewBindings.empty()) return true;
+		for (const auto& Binding : ViewBindings)
+		{
+			if (Binding.Set == Set && Binding.Slot == Slot)
+				return Binding.Type == Type && Element < Binding.Count
+					&& (Binding.Shape == EShaderResourceShape::Unknown || Binding.Shape == Shape);
+		}
+		return false;
+	}
+
 	FRHIShader::FRHIShader(const FRHIShaderCreateDesc& Desc)
 		: FRHIShader(Desc, Desc.CodeOwner ? FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection) : FRHIShaderStaticSlotLayout{})
 	{
 		EntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
 		if (!Desc.CodeOwner) return;
 		ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
+		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
+			if (IsBufferBinding(Binding.Type) || Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
+				ViewBindings.push_back({Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type, Binding.ResourceShape});
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
 		ValidationEntryPoint = Desc.CodeOwner->SourceEntryPoint.empty() ? EntryPoint : Desc.CodeOwner->SourceEntryPoint;
@@ -85,7 +102,7 @@ namespace Durin
 		{
 			if (Binding.ArraySize != 1) continue;
 			const FLocation Location{Binding.SetIndex, Binding.BindingIndex};
-#define INSTANCE_CULLING_ID_SRV(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::StorageBuffer) Layout.Storage = Location;
+#define INSTANCE_CULLING_ID_SRV(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::BufferSRV) Layout.Storage = Location;
 #define INSTANCE_CULLING_DRAW_OFFSET(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::UniformBuffer) Layout.DrawOffset = Location;
 #include "Material/InstanceCullingStaticSlot.inl"
 #undef INSTANCE_CULLING_ID_SRV
@@ -308,7 +325,7 @@ namespace Durin
 				&& !EnumHasAnyFlags(Usage, EBufferUsageFlags::UniformBuffer)) return false;
 			if (EnumHasAnyFlags(Access, ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead)
 				&& !EnumHasAnyFlags(Usage, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer
-					| EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::UnorderedAccess)) return false;
+					| EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess)) return false;
 			if (EnumHasAnyFlags(Access, ERHIAccess::TransferRead)
 				&& !EnumHasAnyFlags(Usage, EBufferUsageFlags::SourceCopy)) return false;
 			if (EnumHasAnyFlags(Access, ERHIAccess::HostRead)
@@ -535,7 +552,7 @@ namespace Durin
 				if (Binding.StageFlags == EShaderStageFlags::None
 					|| (static_cast<uint32>(Binding.StageFlags)
 						& ~static_cast<uint32>(KnownStages)) != 0
-					|| Binding.Type > ERHIBindingType::StorageImage
+					|| !IsValidBindingType(Binding.Type)
 					|| Binding.ArraySize == 0)
 					return std::unexpected(ERHIGraphicsPipelineError::InvalidReflectedLayout);
 			}
@@ -901,7 +918,7 @@ namespace Durin
 			for (const FBindingLayoutItem& Binding : Set.BindingLayouts)
 			{
 				if (Binding.StageFlags != EShaderStageFlags::Compute
-					|| Binding.Type > ERHIBindingType::StorageImage
+					|| !IsValidBindingType(Binding.Type)
 					|| Binding.ArraySize == 0)
 					return std::unexpected(ERHIComputePipelineError::InvalidReflectedLayout);
 			}
@@ -1193,7 +1210,7 @@ namespace Durin
 			if (Info.Buffer)
 			{
 				if (auto Result = ValidateBufferEntry(Info, Infos.first(I)); !Result)
-					return std::unexpected(ToString(Result.error()));
+					return std::unexpected(ToString(Result.error()).data());
 				continue;
 			}
 			if (auto Result = ValidateTextureTransition(Info); !Result)
@@ -1268,6 +1285,89 @@ namespace Durin
 		return {.Offset = 0, .Size = Buffer.GetSize(), .Type = Type, .Format = Format};
 	}
 
+	auto FRHIViewDesc::GetViewInfo(const FRHIViewableResource* Resource) const -> std::expected<FViewInfo, const char*>
+	{
+		if (!Resource || Format >= EPixelFormat::Count || Counter || Append || DisableSRGB)
+			return std::unexpected("Missing resource or unsupported shader view option");
+		FViewInfo Info{Type};
+		if (IsBuffer())
+		{
+			if (Resource->GetResourceType() != ERHIResourceType::Buffer || Mips || Slices || Plane || Dimension)
+				return std::unexpected("Expected buffer resource and buffer options");
+			const auto* Parent = static_cast<const FRHIBuffer*>(Resource);
+			if (IsUAV() && !EnumHasAnyFlags(Parent->GetUsage(), EBufferUsageFlags::UnorderedAccess))
+				return std::unexpected("Buffer lacks unordered access usage");
+			auto& Range = Info.Buffer;
+			Range.Format = Format;
+			Range.Offset = Offset.value_or(0);
+			switch (BufferType.value_or(EBufferType::Structured))
+			{
+			case EBufferType::Structured:
+				Range.Type = ERHIBufferViewType::StructuredStorage;
+				Info.Stride = Parent->GetStride();
+				break;
+			case EBufferType::Raw:
+				Range.Type = ERHIBufferViewType::ByteAddressStorage;
+				Info.Stride = 4;
+				break;
+			case EBufferType::Typed:
+				Range.Type = ERHIBufferViewType::Formatted;
+				Info.Stride = GetPixelFormatInfo(Format).BytesPerBlock;
+				break;
+			default:
+				return std::unexpected("Unsupported buffer type");
+			}
+			if (!Info.Stride || (Stride && *Stride != Info.Stride))
+				return std::unexpected("Invalid shader view stride");
+			if ((!Elements && Range.Offset) || (Elements && *Elements > Parent->GetSize() / Info.Stride))
+				return std::unexpected("Invalid shader view element count");
+			Range.Size = Elements ? *Elements * Info.Stride : Parent->GetSize();
+			if (const auto Result = ValidateBufferViewDesc(Parent, Range); !Result)
+				return std::unexpected(ToString(Result.error()).data());
+		}
+		else
+		{
+			if (Resource->GetResourceType() != ERHIResourceType::Texture || Stride || Offset || Elements || BufferType)
+				return std::unexpected("Expected texture resource and texture options");
+			const auto* Parent = static_cast<const FRHITexture*>(Resource);
+			auto& View = Info.Texture;
+			View = MakeDefaultTextureViewDesc(*Parent, IsSRV() ? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage);
+			if (Format != EPixelFormat::Unknown) View.Format = Format;
+			if (Dimension) View.Dimension = *Dimension;
+			auto& Range = View.Range;
+			if (Plane) Range.Aspects = *Plane;
+			if (Mips)
+			{
+				Range.FirstMip = Mips->First;
+				Range.NumMips = Mips->Count;
+			}
+			if (Slices)
+			{
+				const bool Cube = View.Dimension == ERHITextureViewDimension::TextureCube
+					|| View.Dimension == ERHITextureViewDimension::TextureCubeArray;
+				const uint32 Scale = Cube ? TextureCubeFaceCount : 1;
+				if (Slices->First > Parent->GetArraySize() / Scale || Slices->Count > Parent->GetArraySize() / Scale)
+					return std::unexpected("Invalid shader view slice selection");
+				Range.FirstArrayLayer = Slices->First * Scale;
+				Range.NumArrayLayers = Slices->Count * Scale;
+			}
+			if (const auto Result = ValidateTextureViewDesc(Parent, View); !Result)
+				return std::unexpected(ToString(Result.error()).data());
+		}
+		return Info;
+	}
+
+	FRHIView::FRHIView(ERHIResourceType Role, FRHIViewableResource* Parent, const FRHIViewDesc& Request)
+		: FRHIResource(Role), Resource(Parent), Desc([&] {
+			if (Request.IsSRV() != (Role == ERHIResourceType::ShaderResourceView))
+				RHITerminateOnFailure("shader view creation", "incorrect view role");
+			const auto Info = Request.GetViewInfo(Parent);
+			if (!Info) RHITerminateOnFailure("shader view creation", Info.error());
+			return *Info;
+		}())
+	{
+	}
+
 	auto MakeDefaultTextureViewDesc(
 		const FRHITexture& Texture,
 		ERHITextureViewUsage Usage) -> FRHITextureViewDesc
@@ -1295,7 +1395,7 @@ namespace Durin
 				.Aspects = Usage == ERHITextureViewUsage::Sampled && EnumHasAnyFlags(Aspects, ERHITextureAspect::Depth)
 					? ERHITextureAspect::Depth : Aspects,
 				.FirstMip = 0,
-				.NumMips = bAttachment ? 1u : static_cast<uint32>(Texture.GetNumMips()),
+				.NumMips = bAttachment || Usage == ERHITextureViewUsage::Storage ? 1u : static_cast<uint32>(Texture.GetNumMips()),
 				.FirstArrayLayer = 0,
 				.NumArrayLayers = bAttachment ? 1u : static_cast<uint32>(Texture.GetArraySize())}};
 	}
@@ -1344,6 +1444,7 @@ namespace Durin
 			break;
 		case ERHIBufferViewType::Formatted:
 		{
+			if (Desc.Format >= EPixelFormat::Count) return std::unexpected(ERHIBufferViewError::InvalidFormattedFormat);
 			if (!EnumHasAnyFlags(Usage, EBufferUsageFlags::FormattedBuffer))
 				return std::unexpected(ERHIBufferViewError::FormattedUsage);
 			const FPixelFormatInfo& Format = GetPixelFormatInfo(Desc.Format);
@@ -1427,13 +1528,17 @@ namespace Durin
 		switch (Desc.Usage)
 		{
 		case ERHITextureViewUsage::Sampled:
+			if (!std::has_single_bit(static_cast<uint32>(Desc.Range.Aspects)))
+				return std::unexpected(ERHITextureViewError::UnsupportedAspects);
+			if (Texture->GetNumSamples() > 1 && (Desc.Range.FirstMip || Desc.Range.NumMips != 1))
+				return std::unexpected(ERHITextureViewError::MipOutOfBounds);
 			if (!EnumHasAnyFlags(Flags, ETextureCreateFlags::ShaderResource))
 				return std::unexpected(ERHITextureViewError::SampledUsage);
 			break;
 		case ERHITextureViewUsage::Storage:
 			if (!EnumHasAnyFlags(Flags, ETextureCreateFlags::Storage))
 				return std::unexpected(ERHITextureViewError::StorageUsage);
-			if (Texture->GetNumSamples() != 1
+			if (Texture->GetNumSamples() != 1 || Desc.Range.NumMips != 1
 				|| (Desc.Dimension != ERHITextureViewDimension::Texture2D
 					&& Desc.Dimension != ERHITextureViewDimension::Texture3D)
 				|| Desc.Range.Aspects != ERHITextureAspect::Color)

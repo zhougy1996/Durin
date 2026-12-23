@@ -17,11 +17,11 @@ Context `Finalize()` seals recording and returns a uniquely owned payload; it
 does not submit native work. `FVulkanSubmissionCoordinator` is the single
 native submission entry on the existing RHI thread. Explicit flush, frame end,
 presentation, readback and bounded allocator pressure use that entry. Contexts
-never submit one another directly. Each payload owns a logical producer, recorded
-storage and timing-query references. Logical signals bind to that producer
-even when several contexts interleave on one queue. Payloads retain every coalesced logical object;
-callers keep their original references without resolving another handle.
-Discarding an unsubmitted payload cancels its sync point and returns its command buffers for reuse; ambiguous native
+never submit one another directly. Each payload holds a recording sync point,
+the additional sync points supplied at replay, recorded storage and timing
+queries. All its points receive the same accepted value. Discarding an
+unsubmitted payload cancels all of them and returns its command buffers
+for reuse. Ambiguous native
 submission failure transfers ownership to quarantine instead of this path.
 
 The coordinator owns sealed, pending payloads between submission scopes.
@@ -37,7 +37,7 @@ These submission paths seal all participating contexts before submitting a batch
 The coordinator validates dependency authority and success state. It links
 each payload to its preceding payload on the same physical queue in enqueue
 order, placing sealed work before the new tail. Pending waits resolve by
-producer identity, including aliases. A missing producer or dependency cycle
+mapping each sync point to its owning payload. A missing producer or dependency cycle
 rejects the entire batch before any physical values are assigned. Unrelated
 open recordings impose no ordering. Allocation pressure follows the same
 dependency and FIFO edges and leaves unrelated suffixes pending.
@@ -64,39 +64,80 @@ completion requirements are satisfied.
 The default Vulkan topology has one ordered graphics/present queue; diagnostic
 provisioning can add an independent compute queue. Recording leaves the physical
 value at zero. After topological ordering, the queue assigns increasing
-tokens as it constructs native submit infos. Successful `vkQueueSubmit` associates
-a consecutive group on one physical queue with one pooled fence. A new
-native semaphore or cross-queue wait starts another group. Same-queue
-dependencies are satisfied by the validated FIFO order without splitting the group. Each payload keeps its
-own submit info, timeline signal and reservation. All reservations in the
-group become Submitted on acceptance and share quarantine on ambiguous
-failure. Waiting for an interior token uses the first fence whose final
-token covers it. Polling or an exact wait processes all timing results in
-that group before publishing each reservation in order and
-advancing a contiguous completed-token watermark; it cannot skip an older
-unsignaled submission. Submission failure publishes no completion and remains
-terminal. Each physical `FVulkanQueue` owns its completion tracker; queue roles
-may alias the same queue but cannot create a second authority for it. Device
-generation is allocated once per device and shared by its queue timelines.
-Exact waits route by queue ID and verify sync point ownership, including rejection
-of a foreign timeline claiming identical device/queue coordinates. Polling and
+tokens as it constructs native submit infos. Consecutive
+payloads on the same timeline-enabled queue can share one `vkQueueSubmit`.
+Each has its own submit info, waits, signals and completion value. The
+queue signals its timeline semaphore for every payload without a submission
+fence. With no timeline semaphore, each payload gets its own submit and pooled fence.
+Same-queue dependencies use validated FIFO order.
+
+Each payload embeds its queue link, token and optional fence. Successful submission
+transfers ownership only after command buffer submission and timestamp
+registration. An ambiguous native failure quarantines the entire attempted
+group. Each queue publishes only its contiguous completed prefix. A payload's timing results resolve
+before its completion is published. Later work blocked by a semaphore
+can remain pending while earlier payloads retire. Diagnostic
+`PendingSubmissions` counts queued payloads, including those
+sharing a native call. Submission failure publishes no completion and is
+terminal. Each physical `FVulkanQueue` owns its timeline, PendingInterrupt
+FIFO and publication state directly. Aliased roles share the same queue
+and the same completion authority. Queue IDs route exact waits.
+Timeline object identity verifies ownership even when two timelines
+have identical queue indices and values. The queue retains no numeric
+device generation. Polling and
 device teardown enumerate physical queues once. Native payloads may submit only
 through their owning queue. When supported, each queue additionally owns a
-timeline semaphore and signals its private reservation value at native
-submission. Cross-queue payload waits require accepted producer sync points
+timeline semaphore and signals a consecutive value at native submission.
+Only accepted submissions bind those values to shared sync points. Cross-queue payload waits require accepted producer sync points
 from this device; every success
 dependency is validated before native waits are reduced to one maximum per
 producer queue. Binary WSI waits/signals remain distinct and use zero values in
 the mixed timeline submit descriptor. Native queue waits do not substitute for
 resource access/layout barriers or exclusive-family ownership transfers.
 
+In threaded timeline mode the device interrupt thread calls
+`FVulkanQueue::ProcessInterruptQueue` on each physical queue. That method
+retires the completed prefix and returns the next pending value or zero.
+The thread combines those values into a device wait set. Submission wakes the
+consumer at most once per batch when any empty queue gains a head.
+Appending behind an existing head cannot change the active wait set.
+The consumer drains completed prefixes, then waits on the remaining
+heads using Vulkan 1.2 or KHR timeline operations. Multiple physical
+queues also use a CPU timeline semaphore so a new queue head can
+interrupt an existing wait. Single-queue devices omit that semaphore.
+With no work the thread sleeps on the host wake counter. The snapshot precedes the queue scan so a concurrent commit
+cannot be missed. The 10 ms native wait bound permits shutdown even when
+device loss prevents signaling.
+
+The RHI executor is the sole FIFO producer. It reserves a reusable node
+before each native submit, links that group's payloads, then publishes
+the group with a release increment of the pending count. The consumer
+acquires the count before following links and decrements it on pop.
+An append racing the last pop either observes zero and requests a wake
+or leaves a positive count for the next peek. A drained node serves as
+the sentinel until the consumer advances its tail again. Only the producer
+recycles nodes. Serial fence lookup and teardown require exclusive access.
+
+Submission and publication have separate locks. Submission protects
+recording snapshots and acceptance. Publication serializes completion
+against failure and the blocking waiter. Only terminal failure needs both.
+The consumer never edits the recording map. Allocation
+pressure never inspects the consumer's payloads.
+The completion token advances after release. The RHI executor is the only blocking waiter. Exact backend
+waits observe publication through a condition variable and synchronize with
+payload release. The same completion value serves sync point queries,
+waits and diagnostics. Publication follows timing resolution, command
+buffer return and payload destruction. Inline execution, disabled
+interrupt processing and fence fallback keep polling and native waits on
+the RHI executor. No queue has two publishers.
+
 Submitted payloads, [GPU resource leases](RHICommandExecution.md#ownership-through-replay), command buffers, and fences stay
-owned by the completion tracker until their sync point retires. Native buffers,
+owned by their physical queue until their sync point retires. Native buffers,
 images, views, samplers,
 pipelines, layouts, framebuffers, descriptor objects, and other deferred
 handles retain queue-qualified retirement prerequisites. Native deletion
 captures each queue's last outstanding assigned signal and every unassigned
-producer in one snapshot per queue. The assigned signal covers its FIFO prefix.
+sync point in one snapshot per queue. The assigned signal covers its FIFO prefix.
 Creation order provides no such guarantee for unassigned producers. The numeric graphics token is
 retained for graphics-only transfer/timing policy and diagnostic lag, not as a cross-queue
 comparison. Frame number, CPU serial, cache age, and object age are
@@ -104,7 +145,7 @@ not GPU-lifetime evidence. Present fences and semaphores remain owned by each
 viewport's frame resources because presentation completion is a distinct WSI
 contract.
 
-Ordinary maintenance polls without blocking. Blocking is limited to a
+Ordinary maintenance requests no GPU wait. Blocking is limited to a
 synchronous result, reuse after a declared bound is exhausted, frame pacing
 that targets an exact token, or orderly shutdown. These waits are counted; a
 whole-device idle wait is not an ordinary recycling mechanism.
@@ -199,11 +240,20 @@ the CPU range cannot free an interval while a payload still retains it. Reuse
 requires lease expiration, including after unsubmitted payload cancellation;
 failed submissions keep their leases in quarantine. Each page has physical-queue affinity;
 fully free pages may be replaced for another queue within the capacity bound.
-At upload capacity, CPU retirement order selects a retired range. If its
-queue-qualified sync point is pending, the upload context passes the producer
-to the Vulkan submission coordinator's `SubmitPendingContexts` entry. The coordinator waits
-for the completion points of payloads retaining that allocation. Once the lease
-expires, allocation retries under the same page limit.
+At upload capacity, CPU retirement order selects a retired range. An upload
+staging interval belongs to one recording payload. Its queue-qualified
+sync point is stored at allocation and follows the interval into retirement.
+The coordinator's `WaitForUpload` uses that point directly. For sealed work
+it selects the producer, earlier work on the same queue and transitive wait
+producers through the ordinary submission planner. Unrelated suffixes stay
+sealed. Open producers or prerequisites use `SubmitPendingContexts`.
+
+Successful completion includes payload release. The upload path verifies that the lease expired before retrying
+under the same page limit. Dynamic bindings shared by several recordings
+retain their own multiple-use tracking. An upload wait never searches the
+interrupt queue by allocation identity. Serial timeline waits use the
+signal value directly. Only the serial fence fallback can need a token
+lookup for an intermediate native fence.
 Normal pressure does not wait for unrelated device work. Arena teardown
 drains submitted queues before destroying native pages.
 
@@ -286,35 +336,50 @@ queue-qualified prerequisites. Upload allocations do not use those slots: retain
 admission and exact payload ownership govern their reuse.
 
 `Vulkan.BeginFrame.FrameSlotWait` includes completion processing as well as any
-GPU wait. Nested `Vulkan.Completion.Poll`, `WaitForSyncPoint`, `WaitFenceNative`,
-`ObserveThrough`, `ResolveResults`, and `ReleaseCompleted` zones distinguish
-native fence blocking from CPU result processing and recycling. `WaitForSyncPoint`
+GPU wait. `Vulkan.Completion.WaitNative` measures native timeline or
+fence waiting. `Vulkan.Completion.WaitInterrupt` measures waiting for the
+completion thread. The legacy internal FrameFenceWait counters cover these
+paths and feed GPUWaitCount and GPUWaitNanoseconds. `WaitForSyncPoint`
 attaches the physical queue index and target token while Tracy is connected.
 Public uniform/storage ranges remain resource/offset/size values, and
 native backing offsets stay private.
 
-Descriptor allocation rotates between at most two pool batches. Every graphics
-or compute descriptor bind, including cache hits, retains the active batch's
-allocation lease in its payload. Frame retirement drops the allocator's active
-lease; a batch can reset only after all recording and in-flight owners release
-it. Discarding an unsubmitted payload returns its lease; normal GPU completion
-returns submitted leases, and failed submissions keep them quarantined.
-The pool stores no sync point set or completion watermark. If both batches remain
-busy, the coordinator finds the actual submissions holding the oldest retired
-batch and waits their queue-qualified sync points. Unsubmitted external owners are
-rejected as a pressure wait target. This lookup is limited to pressure and
-diagnostics, not ordinary binds. The legacy test token array derives its graphics
-projection from payload ownership and never controls reuse.
-Pool retirement increments an allocation generation. Before each graphics draw
-or compute dispatch, the context invalidates descriptor snapshots from a previous
-generation while preserving pending resource bindings and dynamic offsets. This
-also covers pre-recorded command chunks replayed after retirement without an
-intervening `BeginFrame`; an old cache hit must never bind a retired native set
-or retain the next batch's unrelated allocation lease. Device teardown destroys
-both the pool and its context caches.
-Command-context descriptor snapshots remain bounded
-and frame-local as binding caches, but clearing a snapshot never authorizes an
-in-flight native pool reset.
+Descriptor pools are grouped by the number of sets and the complete counts
+of core Vulkan descriptor types for one allocation. Layout creation
+interns exact requirements into backend-local 32-bit usage IDs, separately
+for individual sets and the full layout. Hash collisions compare full
+keys. A context caches typed pool pointers by ID. The container owns
+the typed pools and the context clears its borrowed pointers on handoff.
+A group starts with
+32 allocations, then grows by 64 and thereafter by 128 allocations per pool.
+An allocation may span several sets. Only the current pool is tried on
+the hot path. Exhaustion advances the cursor. An allocation failure in
+a fresh pool is terminal. Callers supply the handle storage.
+
+Each container has a ceiling of 2,097,152 native sets, derived from the
+former 32 pools times the maximum 65,536 sets per pool. Unused tails and
+inactive groups are released on eligible reset. Each command context acquires
+an exclusive container from the device descriptor pools manager on the
+first allocation. Graphics and compute recorded together use that container.
+Other contexts and concurrent workers acquire separate containers.
+
+Sealing a primary moves its container to the payload and clears the current
+graphics set array without visiting inactive PSOs. Logical parameters and dynamic offsets
+survive. A secondary transfers its container through the render pass child
+to the parent payload. A new recording can allocate immediately, including
+before another `BeginFrame`. No descriptor lease lookup or GPU wait occurs
+at a bind or frame boundary.
+
+The physical queue retires submitted payloads after their queue
+prerequisites complete. Payload destruction returns containers after
+successful retirement or cancellation of unsubmitted commands. Failed
+submissions keep containers unavailable through device teardown. The
+manager resets pools before publishing the container for reuse. End-frame
+collection selects at most one unused container when more than two
+collection cycles have elapsed since acquisition. Age never makes an
+in-flight container eligible. A background task destroys the detached
+container outside the lock. Collection defers a new deletion while that
+task runs. Manager teardown joins it before destroying the device.
 
 Render passes and framebuffers use separate device-wide caches. Concurrent
 recorders share read access. On a miss the recorder takes the exclusive lock
@@ -332,7 +397,7 @@ buffers remain in flight. Completion or discard publishes retired buffers
 to a synchronized free list without calling Vulkan on that pool. The next
 borrower resets a retired buffer before beginning a new recording. A
 secondary remains retained by its parent payload until completion or
-discard. Submission fences return to their pool at completion.
+discard. Fallback submission fences return to their pool at completion.
 
 Live descriptor snapshot and retained-value occupancy belong to the command
 context and change in the same operation that commits insertion, eviction,
@@ -366,17 +431,18 @@ second memory counter store. See
 
 ## Shutdown and Failure
 
-Queue submission prepares its tracker entry, payload vector and fence ownership
-before calling Vulkan. The successful commit allocates no ownership storage.
-If the native call fails, its payloads and fence remain quarantined; neither
+Queue submission prepares the payload links and optional fence ownership
+before calling Vulkan. Handoff allocates no ownership storage.
+If the native call fails, its payloads and any fallback fence remain quarantined; neither
 the signal value nor normal retirement is published. Device teardown stops
 native work (or observes device loss), then destroys quarantined fences without
 reset/reuse and detaches payloads before destroying their command pools.
-Outstanding sync point metadata becomes terminal failure, never synthetic success.
+Failure wakes publication waiters. Outstanding sync points report failure or device loss
+and cannot authorize reuse.
 
 Shutdown stops new work through the existing executor contract, drains CPU
-replay, waits all published completion tokens, destroys command contexts and
-completion-aware arenas/pools, clears deferred native resources, then destroys
+replay, waits for committed payloads and joins the interrupt thread before
+destroying command contexts and completion-aware arenas/pools. It clears deferred native resources, then destroys
 VMA, queues, fences, and the device in dependency order. No completion callback
 or reusable page outlives its device.
 
@@ -398,6 +464,8 @@ terminal behavior.
 ## Related Code
 
 - `Engine/Source/Runtime/RHI/Public/DynamicRHI.h`
+- `Engine/Source/Runtime/VulkanRHI/Private/VulkanQueue.h`
+- `Engine/Source/Runtime/VulkanRHI/Private/VulkanQueue.cpp`
 - `Engine/Source/Runtime/VulkanRHI/Private/VulkanCompletion.h`
 - `Engine/Source/Runtime/VulkanRHI/Private/VulkanCompletion.cpp`
 - `Engine/Source/Runtime/VulkanRHI/Private/VulkanMemory.h`

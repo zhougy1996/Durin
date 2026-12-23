@@ -486,7 +486,7 @@ namespace Durin
 			if (Parameter.Member.bShaderBinding)
 			{
 				const bool bUav = Parameter.Member.ShaderBindingType == ERHIBindingType::StorageImage
-					|| (Parameter.Member.ShaderBindingType == ERHIBindingType::StorageBuffer && Use.Use != ERDGUse::Read);
+					|| IsBufferUAVBinding(Parameter.Member.ShaderBindingType);
 				const ERHIAccess ShaderRead = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
 				const ERHIAccess ShaderWrite = ERHIAccess::GraphicsShaderReadWrite | ERHIAccess::ComputeShaderReadWrite;
 				Check(bUav ? Use.Use != ERDGUse::Read && EnumHasAnyFlags(Use.Access, ShaderWrite)
@@ -498,6 +498,8 @@ namespace Durin
 					&& !EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard | ERHIAccess::Tracked), "managed result access invalid");
 			if (Use.Kind == ERDGResourceKind::Buffer)
 			{
+				if (Use.BufferView) Require(IsTexelBufferBinding(Parameter.Member.ShaderBindingType)
+					== (Use.BufferView->Format != EPixelFormat::Unknown), "buffer view format does not match shader binding");
 				Require(Use.BufferSize > 0 && Use.BufferOffset <= Resource.GraphBuffer->Desc.Size
 					&& Use.BufferSize <= Resource.GraphBuffer->Desc.Size - Use.BufferOffset, "buffer range invalid");
 			}

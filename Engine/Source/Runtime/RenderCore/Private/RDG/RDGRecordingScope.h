@@ -35,8 +35,8 @@ namespace Durin
 		template<ERDGResourceKind Kind>
 		auto GetDeclaredResource(const TRDGResource<Kind>* Resource) const -> typename TRDGResource<Kind>::FNative*;
 		friend struct FGraphUniformBuffer;
-		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*;
-		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*;
+		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIView*;
+		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHIView*;
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
 		auto ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void;
 		auto GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*;

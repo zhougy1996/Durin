@@ -124,12 +124,12 @@ namespace Durin
 				sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
 			ASSERT_NE(Buffer, nullptr);
 			Commands.Transition(std::array{FRHITransitionInfo{Buffer, 0, Bytes, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
-			auto BufferView = GDynamicRHI->RHICreateBufferView(Buffer, {.Offset = 0, .Size = Bytes, .Type = ERHIBufferViewType::StructuredStorage});
+			auto BufferView = Commands.CreateUnorderedAccessView(Buffer, FRHIViewDesc::CreateBufferUAV());
 			ASSERT_NE(BufferView, nullptr);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.SetComputePipelineState(*GCullingDepthPipeline);
 			const std::array Parameters{FRHIShaderParameterResource{.Resource = Source, .SetIndex = GCullingDepthBindings[0].SetIndex, .BindingIndex = GCullingDepthBindings[0].BindingIndex, .Type = ERHIBindingType::Texture},
-				FRHIShaderParameterResource{.Resource = BufferView.GetReference(), .SetIndex = GCullingDepthBindings[1].SetIndex, .BindingIndex = GCullingDepthBindings[1].BindingIndex, .Type = ERHIBindingType::StorageBuffer}};
+				FRHIShaderParameterResource{.Resource = BufferView.GetReference(), .SetIndex = GCullingDepthBindings[1].SetIndex, .BindingIndex = GCullingDepthBindings[1].BindingIndex, .Type = ERHIBindingType::BufferUAV}};
 			Commands.SetShaderParameters(GCullingDepthShader, Parameters);
 			Commands.Dispatch((Source->GetSizeX() + 7) / 8, (Source->GetSizeY() + 7) / 8, 1);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);

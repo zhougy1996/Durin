@@ -326,7 +326,7 @@ namespace Durin
 		/** Buffer can be exposed through a formatted texel view. */
 		FormattedBuffer = 1 << 24,
 
-		/** Opt into bounded mapped discard versions for dynamic vertex/index buffers.
+		/** Opt into bounded mapped discard versions for dynamic vertex, index and shader buffers.
 		 * Unsupported backends and exhausted pools retain temporary-memory uploads. */
 		CPUWriteDiscard = 1 << 25,
 

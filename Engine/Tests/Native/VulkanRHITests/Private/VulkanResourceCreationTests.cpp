@@ -126,15 +126,14 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), Recorded + 1);
 				EXPECT_EQ(Viewport->GetBackBuffer(Commands), BackBuffer);
 				const auto Desc = MakeDefaultTextureViewDesc(*BackBuffer, ERHITextureViewUsage::ColorAttachment);
-				auto View = GDynamicRHI->RHICreateTextureView(BackBuffer, Desc);
-				EXPECT_TRUE(View);
+				EXPECT_TRUE(IsTextureViewDescValid(BackBuffer, Desc));
 				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), Recorded + 2);
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 				auto& Attachment = Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 				Attachment.Format = BackBuffer->GetFormat();
 				Pass.ColorRenderTargets[0] = BackBuffer;
-				Pass.ColorRenderTargetViews[0] = View;
+				Pass.ColorRenderTargetRanges[0] = Desc.Range;
 				Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
 				Commands.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
@@ -287,8 +286,8 @@ namespace Durin::VulkanRHI
 				auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, BufferDesc);
 				auto Texture = GDynamicRHI->RHICreateTexture(Commands, TextureDesc);
 				ASSERT_TRUE(Buffer); ASSERT_TRUE(Texture);
-				const auto BufferViewDesc = MakeDefaultBufferViewDesc(*Buffer, ERHIBufferViewType::Formatted, EPixelFormat::R32_UINT);
-				const auto TextureViewDesc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Sampled);
+				const auto BufferViewDesc = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::R32_UINT);
+				const auto TextureViewDesc = FRHIViewDesc::CreateTextureSRV();
 				const auto& Shader = Compiled.CompiledShaders[0];
 				auto ShaderDesc = FRHIShaderCreateDesc::Create("IndependentShader", Shader.Frequency, Shader.Code, Shader.CodeHash);
 				ShaderDesc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
@@ -297,8 +296,8 @@ namespace Durin::VulkanRHI
 					[&] { return GDynamicRHI->RHICreateSampler({}); },
 					[&] { return GDynamicRHI->RHICreateBuffer(Commands, BufferDesc); },
 					[&] { return GDynamicRHI->RHICreateTexture(Commands, TextureDesc); },
-					[&] { return GDynamicRHI->RHICreateBufferView(Buffer, BufferViewDesc); },
-					[&] { return GDynamicRHI->RHICreateTextureView(Texture, TextureViewDesc); }};
+					[&] { return Commands.CreateShaderResourceView(Buffer, BufferViewDesc); },
+					[&] { return Commands.CreateShaderResourceView(Texture, TextureViewDesc); }};
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 				const auto BeforeMemory = GDynamicRHI->RHIGetMemoryStatistics();
 				std::promise<void> Entered, Release;
@@ -512,10 +511,8 @@ namespace Durin::VulkanRHI
 		FTextureRHIRef Texture =
 			GDynamicRHI->RHICreateTexture(RHICmdList, TextureDesc);
 		ASSERT_TRUE(Texture);
-		const FRHITextureViewDesc TextureViewDesc = MakeDefaultTextureViewDesc(
-			*Texture, ERHITextureViewUsage::Sampled);
-		FTextureViewRHIRef TextureView = GDynamicRHI->RHICreateTextureView(
-			Texture, TextureViewDesc);
+		const auto TextureViewDesc = FRHIViewDesc::CreateTextureSRV();
+		FShaderResourceViewRHIRef TextureView = RHICmdList.CreateShaderResourceView(Texture, TextureViewDesc);
 		ASSERT_TRUE(TextureView);
 		RHICmdList.Transition(std::array{FRHITransitionInfo{
 			Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
@@ -800,10 +797,8 @@ namespace Durin::VulkanRHI
 				Context->RHIBeginRenderPass(PassInfo, "DescriptorArrayDraw");
 				Context->RHISetGraphicsPipelineState(*Pipeline);
 				Context->RHISetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
-				FTextureViewRHIRef TransientTextureView =
-					GDynamicRHI->RHICreateTextureView(Texture,
-						MakeDefaultTextureViewDesc(*Texture,
-							ERHITextureViewUsage::Sampled));
+				FShaderResourceViewRHIRef TransientTextureView =
+					RHICmdList.CreateShaderResourceView(Texture, FRHIViewDesc::CreateTextureSRV());
 				check(TransientTextureView);
 				std::array<FRHIShaderParameterResource, 1> TextureParameters{
 					FRHIShaderParameterResource{.Resource = TransientTextureView.GetReference(),
@@ -836,7 +831,7 @@ namespace Durin::VulkanRHI
 		DrawDescriptorArray(bDescriptorDrawFailed);
 		EXPECT_FALSE(bDescriptorDrawFailed);
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-			SubmitAndRetireDescriptorPoolsForTesting();
+			SubmitImmediateContextForTesting();
 		});
 		const FVulkanMemoryBaselineStatistics DescriptorBaseline =
 			GetVulkanMemoryBaselineStatistics();

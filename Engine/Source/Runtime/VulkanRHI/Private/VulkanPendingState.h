@@ -12,7 +12,6 @@
 
 namespace Durin::VulkanRHI
 {
-	struct FVulkanDescriptorRequirements;
 	class FVulkanCommandListContext;
 	class FVulkanCommandBuffer;
 	class FVulkanDevice;
@@ -20,16 +19,42 @@ namespace Durin::VulkanRHI
 	class FVulkanPendingGraphicsState;
 	class FVulkanComputePipelineState;
 
-	// Context-owned scratch storage; native descriptor writes borrow these arrays only
-	// until updateDescriptorSets returns. Capacity survives subsequent updates.
-	struct FVulkanDescriptorWriteScratch
+	// One dense slot per array element. Native writes borrow the stable payloads.
+	class FVulkanDescriptorSetWriter
 	{
-		std::vector<vk::DescriptorBufferInfo> BufferInfos;
-		std::vector<vk::DescriptorImageInfo> ImageInfos;
+	public:
+		void Initialize(const FPipelineLayoutDesc& Layout);
+		void SetParameters(std::span<const FRHIShaderParameterResource> Parameters);
+		void Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device, const FPipelineLayoutDesc& Layout);
+		void Write(FVulkanDevice& Device, std::span<const vk::DescriptorSet> Sets, uint32 FirstSet = 0);
+		bool IsDirty(uint32 Set) const { return Ranges[Set].Dirty; }
+		size_t Count() const { return Resources.size(); }
+		std::vector<uint32> DynamicOffsets;
+	private:
+		struct FSlot
+		{
+			TRefCountPtr<FRHIResource> Owner;
+			FVulkanUniformBufferBinding Uniform;
+			vk::DescriptorBufferInfo Buffer{};
+			vk::DescriptorImageInfo Image{};
+			vk::BufferView Texel{};
+			uint64 Id = 0;
+			bool Changed = false;
+		};
+		struct FRange
+		{
+			size_t First = 0;
+			size_t Count = 0;
+			bool Dirty = false;
+		};
+		std::vector<FRange> Ranges;
+		std::vector<FSlot> Slots;
+		std::vector<FRHIShaderParameterResource> Resources;
 		std::vector<vk::WriteDescriptorSet> Writes;
+		size_t Missing = 0;
+		bool FullValidation = false;
 	};
 
-	// Accumulates compute bindings and materializes one complete descriptor snapshot.
 	class FVulkanPendingComputeState
 	{
 	public:
@@ -47,7 +72,6 @@ namespace Durin::VulkanRHI
 			uint32 GroupCountX, uint32 GroupCountY, uint32 GroupCountZ) -> void;
 		auto DispatchIndirect(FVulkanCommandListContext& InContext,
 			vk::Buffer ArgumentBuffer, uint64 Offset) -> void;
-		auto ClearDescriptorSetCache() -> void;
 		auto NotifyDeletedPipeline(FVulkanComputePipelineState* PipelineState) -> void;
 		auto GetPipelineState() const -> FVulkanComputePipelineState*
 		{
@@ -58,76 +82,16 @@ namespace Durin::VulkanRHI
 		auto PrepareDescriptors(FVulkanCommandListContext& InContext) -> void;
 
 		FVulkanDevice& Device;
-		FVulkanDescriptorWriteScratch DescriptorWriteScratch;
+		FVulkanDescriptorSetWriter Writer;
+		std::vector<vk::DescriptorSet> Sets;
 		FVulkanComputePipelineState* CurrentPipelineState = nullptr;
-		std::vector<FRHIShaderParameterResource> PendingResources;
-		FVulkanUniformBufferBindings UniformBindings;
-		std::vector<TRefCountPtr<FRHIResource>> PendingOwners;
-		std::vector<FRHIShaderParameterResource> CachedResources;
-		std::vector<TRefCountPtr<FRHIResource>> CachedOwners;
-		std::vector<vk::DescriptorSet> CachedDescriptorSets;
-		std::vector<uint32> DynamicOffsets;
-		uint64 DescriptorPoolGeneration = 0;
-	};
-
-	// Descriptor state owned by one graphics PSO within a command context.
-	class FVulkanGraphicsPipelineDescriptorState
-	{
-	public:
-		explicit FVulkanGraphicsPipelineDescriptorState(FVulkanPendingGraphicsState& InOwner) : Owner(InOwner) {}
-		// Borrows persistent descriptor handles and offsets until the next preparation.
-		struct FDescriptorSetsForDraw
-		{
-			const std::vector<vk::DescriptorSet>* DescriptorSets = nullptr;
-			std::span<const uint32> DynamicOffsets;
-		};
-
-		~FVulkanGraphicsPipelineDescriptorState() { Reset(); }
-
-		auto SetShaderParameters(std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
-
-		auto GetOrCreateDescriptorSetsForDraw(FVulkanCommandListContext& InContext, FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw;
-
-		auto Reset() -> void;
-
-	private:
-		// Caches descriptor-set identity alongside the resolved Vulkan handle.
-		struct FVulkanDescriptorSetCacheEntry
-		{
-			uint64 Hash = 0;
-			std::vector<FRHIShaderParameterResource> Resources;
-			std::vector<TRefCountPtr<FRHIResource>> ResourceOwners;
-			vk::DescriptorSetLayout Layout{};
-			vk::DescriptorSet DescriptorSet{};
-			uint64 LastUsed = 0;
-		};
-
-		struct FPendingSet
-		{
-			std::weak_ptr<FVulkanDescriptorSetCacheEntry> Selected;
-			std::vector<TRefCountPtr<FRHIResource>> ResourceOwners;
-			bool bOwnersDirty = false;
-			size_t FirstResource = 0;
-			size_t ResourceCount = 0;
-		};
-
-		std::vector<FRHIShaderParameterResource> PendingShaderResources;
-		FVulkanUniformBufferBindings UniformBindings;
-		bool bPendingResourcesSorted = true;
-		bool bStructureValidated = false;
-		std::vector<FPendingSet> PendingSets;
-		std::vector<vk::DescriptorSet> ResolvedDescriptorSets;
-		std::vector<uint32> DynamicOffsets;
-		FVulkanPendingGraphicsState& Owner;
-
-		friend class FVulkanPendingGraphicsState;
 	};
 
 	// Accumulates graphics bindings and applies only dirty state before a draw.
 	class FVulkanPendingGraphicsState
 	{
 	public:
-		explicit FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInIndependent = false);
+		explicit FVulkanPendingGraphicsState(FVulkanDevice& InDevice);
 
 		~FVulkanPendingGraphicsState() { Reset(); }
 
@@ -145,15 +109,7 @@ namespace Durin::VulkanRHI
 
 		auto PrepareForDraw(FVulkanCommandListContext& InContext) -> void;
 
-		// Independent primaries release their CPU binding cache at the join.
-		// Only the native descriptor pools follow the sealed payload.
-		auto TakeDescriptorPools() -> std::shared_ptr<void>
-		{
-			if (LocalDescriptorPools.empty()) return {};
-			return std::make_shared<decltype(LocalDescriptorPools)>(std::move(LocalDescriptorPools));
-		}
-
-		auto ClearDescriptorSetCache() -> void;
+		auto InvalidateDescriptorSets() -> void;
 
 		// Removes non-owning state before a graphics PSO can be deleted or its
 		// address reused by a later pipeline.
@@ -165,30 +121,15 @@ namespace Durin::VulkanRHI
 		auto GetPipelineState() const -> FVulkanGraphicsPipelineState* { return CurrentPipelineState; }
 
 	private:
-		friend class FVulkanGraphicsPipelineDescriptorState;
 		auto SetScissorRect(uint32 MinX, uint32 MinY, uint32 Width, uint32 Height) -> void;
 
-		auto FindOrAddDescriptorState(FVulkanGraphicsPipelineState& InPipelineState) -> FVulkanGraphicsPipelineDescriptorState&;
-		auto TouchDescriptorCacheEntry(FVulkanGraphicsPipelineDescriptorState::FVulkanDescriptorSetCacheEntry& Entry) -> void;
-		using FDescriptorEntry = FVulkanGraphicsPipelineDescriptorState::FVulkanDescriptorSetCacheEntry;
-		auto ResolveDescriptorSet(vk::DescriptorSetLayout Layout,
-			std::span<const FRHIShaderParameterResource> Resources,
-			const FVulkanDescriptorRequirements& Requirements, uint32 SetIndex) -> std::shared_ptr<FDescriptorEntry>;
-		auto RebuildDescriptorCacheIndex() -> void;
-		auto EnforceDescriptorCacheBudget() -> void;
-		auto AddDescriptorCacheOccupancy(uint64 EntryCount, uint64 ValueCount) -> void;
-		auto RemoveDescriptorCacheOccupancy(uint64 EntryCount, uint64 ValueCount) -> void;
-		auto VerifyDescriptorCacheOccupancy() const -> void;
-
 		FVulkanDevice& Device;
-		bool bIndependent;
-		std::vector<std::unique_ptr<FVulkanDescriptorPool>> LocalDescriptorPools;
-		auto AllocateDescriptorSet(vk::DescriptorSetLayout Layout, const FVulkanDescriptorRequirements& Requirements) -> vk::DescriptorSet;
-		FVulkanDescriptorWriteScratch DescriptorWriteScratch;
 
 		FVulkanGraphicsPipelineState* CurrentPipelineState = nullptr;
 
-		FVulkanGraphicsPipelineDescriptorState* CurrentDescriptorState = nullptr;
+		FVulkanDescriptorSetWriter* CurrentWriter = nullptr;
+		// Native handles belong only to the current pipeline in this recording.
+		std::vector<vk::DescriptorSet> ResolvedDescriptorSets;
 
 		vk::Viewport Viewport;
 
@@ -198,13 +139,6 @@ namespace Durin::VulkanRHI
 		float DepthBiasSlopeFactor = 0.0f;
 
 		// Owns descriptor states; pipeline keys are non-owning.
-		std::unordered_map<FVulkanGraphicsPipelineState*, std::unique_ptr<FVulkanGraphicsPipelineDescriptorState>> PipelineStates;
-		std::vector<std::shared_ptr<FDescriptorEntry>> DescriptorSetCache;
-		uint64 DescriptorPoolGeneration = 0;
-		std::unordered_multimap<uint64, size_t> DescriptorSetCacheIndex;
-		uint64 DescriptorAccessSerial = 0;
-		uint64 DescriptorEntryOccupancy = 0;
-		uint64 DescriptorValueOccupancy = 0;
-		bool bFullDescriptorValidation = false;
+		std::unordered_map<FVulkanGraphicsPipelineState*, FVulkanDescriptorSetWriter> PipelineStates;
 	};
 } // namespace Durin::VulkanRHI

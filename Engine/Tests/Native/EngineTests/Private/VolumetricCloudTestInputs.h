@@ -7,15 +7,13 @@
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneViewState.h"
 #include "Renderers/VolumetricCloudRendering.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "SceneView.h"
 
 namespace Durin::Tests
 {
 	struct FCloudTestInputs
 	{
-		FRendererResourceCoordinator Coordinator;
-		FRendererRDGAllocator Allocator{Coordinator};
+		FRendererRDGAllocator Allocator;
 		FPreparedVolumetricCloud Cloud;
 		FResolvedVolumetricCloud Resolved;
 

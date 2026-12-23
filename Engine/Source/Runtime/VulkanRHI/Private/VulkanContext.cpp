@@ -8,8 +8,9 @@
 
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
+#include "VulkanDescriptorSets.h"
+#include "VulkanDiagnostics.h"
 #include "VulkanCommandBuffer.h"
-#include "VulkanCompletion.h"
 #include "VulkanGPUTiming.h"
 #include "VulkanPipeline.h"
 #include "VulkanPendingState.h"
@@ -80,24 +81,18 @@ namespace Durin::VulkanRHI
 	}
 	namespace
 	{
-		auto GetAttachmentExtent(const FRHITexture* Texture, const FRHITextureView* View) -> FIntPoint
-		{
-			check(Texture);
-			return View ? View->GetExtent() : FIntPoint(Texture->GetSizeX(), Texture->GetSizeY());
-		}
-
-		auto ValidateAttachment(FVulkanCommandListContext& Context, const FRHIAttachmentLayout& Layout, FRHITexture* Texture, const FRHITextureView* View, FIntPoint Extent, const char* Label,
+		auto ValidateAttachment(FVulkanCommandListContext& Context, const FRHIAttachmentLayout& Layout, FRHITexture* Texture, const std::optional<FRHITextureSubresourceRange>& Selection, FIntPoint Extent, const char* Label,
 			ERHIAccess Expected = ERHIAccess::ColorAttachmentReadWrite) -> void
 		{
 			checkf(Texture != nullptr, "{} attachment texture is null.", Label);
 			checkf(Texture->GetFormat() == Layout.Format, "{} attachment format does not match the render target layout.", Label);
 			checkf(Texture->GetNumSamples() == Layout.NumSamples, "{} attachment sample count does not match the render target layout.", Label);
-			checkf(GetAttachmentExtent(Texture, View) == Extent, "{} attachment extent does not match the render pass extent.", Label);
+			checkf(GetAttachmentExtent(Texture, Selection) == Extent, "{} attachment extent does not match the render pass extent.", Label);
 			const auto Usage = Expected == ERHIAccess::ColorAttachmentReadWrite
 				? ERHITextureViewUsage::ColorAttachment : ERHITextureViewUsage::DepthStencilAttachment;
-			check(!View || View->GetTexture() == Texture);
-			const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
-			check(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
+			auto Desc = MakeDefaultTextureViewDesc(*Texture, Usage);
+			if (Selection) Desc.Range = *Selection;
+			check(IsTextureViewDescValid(Texture, Desc));
 			Context.UseTextureRange(static_cast<FVulkanTexture*>(Texture), Desc.Range);
 		}
 
@@ -108,18 +103,18 @@ namespace Durin::VulkanRHI
 			checkf(Layout.NumColorRenderTargets <= MaxSimultaneousRenderTargets, "Render pass color attachment count exceeds the RHI limit.");
 			checkf(Layout.NumColorRenderTargets > 0 || Layout.bHasDepthStencil, "Render pass must contain at least one attachment.");
 			const auto Extent = Layout.NumColorRenderTargets > 0
-				? GetAttachmentExtent(Info.ColorRenderTargets[0], Info.ColorRenderTargetViews[0])
-				: GetAttachmentExtent(Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView);
+				? GetAttachmentExtent(Info.ColorRenderTargets[0], Info.ColorRenderTargetRanges[0])
+				: GetAttachmentExtent(Info.DepthStencilRenderTarget, Info.DepthStencilRange);
 			uint8 RasterSamples = 0;
 			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
 			{
 				const auto& Color = Layout.ColorAttachments[Index];
-				ValidateAttachment(Context, Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetViews[Index], Extent, "Color");
+				ValidateAttachment(Context, Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetRanges[Index], Extent, "Color");
 				RasterSamples = RasterSamples == 0 ? Color.RenderTarget.NumSamples : RasterSamples;
 				checkf(RasterSamples == Color.RenderTarget.NumSamples, "All primary render attachments must use the same sample count.");
 				if (Color.bHasResolveTarget)
 				{
-					ValidateAttachment(Context, Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetViews[Index], Extent, "Resolve");
+					ValidateAttachment(Context, Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetRanges[Index], Extent, "Resolve");
 					checkf(Color.RenderTarget.NumSamples > 1, "Resolve attachments require a multisampled color attachment.");
 					checkf(Color.ResolveTarget.NumSamples == 1, "Resolve attachments must be single-sampled.");
 					checkf(Color.ResolveTarget.Format == Color.RenderTarget.Format, "Resolve and color attachment formats must match.");
@@ -131,7 +126,7 @@ namespace Durin::VulkanRHI
 			}
 			if (Layout.bHasDepthStencil)
 			{
-				ValidateAttachment(Context, Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView, Extent, "Depth/stencil", Layout.DepthStencilAccess);
+				ValidateAttachment(Context, Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRange, Extent, "Depth/stencil", Layout.DepthStencilAccess);
 				RasterSamples = RasterSamples == 0 ? Layout.DepthStencilAttachment.NumSamples : RasterSamples;
 				checkf(RasterSamples == Layout.DepthStencilAttachment.NumSamples, "Depth and color attachments must use the same sample count.");
 			}
@@ -154,11 +149,15 @@ namespace Durin::VulkanRHI
 		FVulkanRecordedAccess RecordedAccess;
 		FVulkanCommandBuffer* Commands = nullptr;
 		std::unordered_set<std::shared_ptr<void>> Allocations;
-		std::shared_ptr<void> DescriptorPools;
+		explicit FVulkanRenderPassChild(FVulkanQueue& InQueue) : Queue(InQueue) {}
+		FVulkanQueue& Queue;
+		FVulkanDescriptorPoolSetContainer* DescriptorPools = nullptr;
 
 		~FVulkanRenderPassChild() override
 		{
 			if (Commands) Commands->Retire();
+			if (DescriptorPools)
+				Queue.GetDevice().GetDescriptorPoolsManager().ReleasePoolSet(*DescriptorPools);
 		}
 	};
 
@@ -171,8 +170,11 @@ namespace Durin::VulkanRHI
 			const FRHITexture* Texture = nullptr;
 			if (Parameter.Resource->GetResourceType() == ERHIResourceType::Texture)
 				Texture = static_cast<FRHITexture*>(Parameter.Resource);
-			else if (Parameter.Resource->GetResourceType() == ERHIResourceType::TextureView)
-				Texture = static_cast<FRHITextureView*>(Parameter.Resource)->GetTexture();
+			else if (IsShaderView(Parameter.Resource->GetResourceType()))
+			{
+				const auto* View = static_cast<const FRHIView*>(Parameter.Resource);
+				if (!View->GetDesc().IsBuffer()) Texture = View->GetTexture();
+			}
 			if (Texture && static_cast<const FVulkanTexture*>(Texture)->HasExternalBacking()) return false;
 		}
 		return true;
@@ -199,7 +201,7 @@ namespace Durin::VulkanRHI
 		, Device(InDevice)
 		, Queue(InQueue)
 		, bIndependentPrimary(bIndependent)
-		, PendingGfxState(std::make_unique<FVulkanPendingGraphicsState>(InDevice, bIndependent || Level == vk::CommandBufferLevel::eSecondary))
+		, PendingGfxState(std::make_unique<FVulkanPendingGraphicsState>(InDevice))
 		, PendingComputeState(std::make_unique<FVulkanPendingComputeState>(InDevice))
 	{
 		// Direct queue operations may run before a command list binds its logical pipeline.
@@ -238,6 +240,7 @@ namespace Durin::VulkanRHI
 		PendingGfxState.reset();
 		PendingComputeState.reset();
 		if (Secondary) Secondary->Retire();
+		if (CurrentDescriptorPoolSetContainer) Device.GetDescriptorPoolsManager().ReleasePoolSet(*CurrentDescriptorPoolSetContainer);
 		if (Pool) Queue->ReleaseCommandBufferPool(*Pool);
 	}
 
@@ -258,7 +261,7 @@ namespace Durin::VulkanRHI
 		ReplayStorageOwner = std::move(Owner);
 		// Attach to an open payload now. GetPayload attaches this owner to later native work.
 		// Installing a GPU resource lease alone must not reserve a queue signal.
-		if (ReplayStorageOwner && HasPendingCommands() && (bIndependentPrimary || !Queue->GetCompletionTracker().HasFailed())) GetPayload();
+		if (ReplayStorageOwner && HasPendingCommands() && (bIndependentPrimary || !Queue->HasFailed())) GetPayload();
 	}
 
 	auto FVulkanDynamicRHI::RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext
@@ -280,9 +283,10 @@ namespace Durin::VulkanRHI
 			Context.CheckRecordingThread();
 			require(Context.Inheritance);
 			if (Context.Secondary) Context.Secondary->End();
-			auto Child = std::make_unique<FVulkanRenderPassChild>();
+			auto Child = std::make_unique<FVulkanRenderPassChild>(*Context.Queue);
 			Child->RecordedAccess = std::move(Context.RecordedAccess);
-			Child->DescriptorPools = Context.PendingGfxState->TakeDescriptorPools();
+			Context.TypedDescriptorPoolSets.clear();
+			Child->DescriptorPools = std::exchange(Context.CurrentDescriptorPoolSetContainer, nullptr);
 			Child->Allocations = std::move(Context.SecondaryAllocations);
 			Child->Commands = std::exchange(Context.Secondary, nullptr);
 			Result.RenderPassChild = std::move(Child);
@@ -297,8 +301,6 @@ namespace Durin::VulkanRHI
 			auto& Context = static_cast<FVulkanCommandListContext&>(*Encoder);
 			Context.CheckRecordingThread();
 			require(Context.bIndependentPrimary);
-			if (auto Pools = Context.PendingGfxState->TakeDescriptorPools())
-				Context.GetPayload().RetainAllocation(Pools);
 			return Context.RHIFinalizeLocalCommands();
 		};
 		Result.Graphics = Finalize(Args.Graphics);
@@ -345,14 +347,14 @@ namespace Durin::VulkanRHI
 			const auto SyncPoint = Wait;
 			const auto State = SyncPoint.GetState();
 			auto* Producer = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
-			requiref(Producer && Producer->GetCompletionTracker().Owns(SyncPoint)
+			requiref(Producer && Producer->Owns(SyncPoint)
 				&& (State == ERHIGPUSubmissionState::Pending
 					|| State == ERHIGPUSubmissionState::Submitted
 					|| State == ERHIGPUSubmissionState::Complete),
 				"GPU dependency must resolve to live work owned by this device.");
 			// A coalesced signal already belongs to this payload. All other pending
 			// edges must be validated against submission order, even on one queue.
-			if (FRHIGPUSyncPointBackend::GetReservation(SyncPoint) != FRHIGPUSyncPointBackend::GetReservation(Payload.GetSyncPoint())
+			if (!Payload.HasSyncPoint(SyncPoint)
 				&& (Producer != Queue || State == ERHIGPUSubmissionState::Pending))
 				Payload.AddCompletionWait(SyncPoint);
 		}
@@ -369,7 +371,7 @@ namespace Durin::VulkanRHI
 		if (Queue != Device.GetGraphicsQueue())
 			requiref(DiagnosticRegions.empty() && ActiveTimingQueries.empty(),
 				"Diagnostic and timing intervals must close before returning to graphics.");
-		requiref(GetPayload().AttachSignal(Signal),
+		requiref(GetPayload().AddSyncPoint(Signal),
 			"GPU submission signal must be unassociated and live.");
 		bInsideGPUSubmission = false;
 		if (Device.GetQueueCapabilities().Queues.size() > 1)
@@ -435,8 +437,6 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		RHIPollReadbacks();
-		PendingGfxState->ClearDescriptorSetCache();
-		PendingComputeState->ClearDescriptorSetCache();
 		Device.GetPipelineManager().TrimUnusedPipelineStates();
 	}
 
@@ -556,6 +556,11 @@ namespace Durin::VulkanRHI
 				Child.RecordedAccess.CommitOwnership(Family);
 				Child.RecordedAccess = {};
 				if (Child.Commands) Handles.push_back(Child.Commands->GetHandle());
+				if (Child.DescriptorPools)
+				{
+					Payload.DescriptorPoolSetContainers.push_back(Child.DescriptorPools);
+					Child.DescriptorPools = nullptr;
+				}
 				for (const auto& Allocation : Child.Allocations) Payload.RetainAllocation(Allocation);
 				Payload.RetainAllocation(std::shared_ptr<IRHIPlatformRenderPassChild>(std::move(Result)));
 			}
@@ -595,6 +600,7 @@ namespace Durin::VulkanRHI
 #endif
 		auto* Source = FVulkanBuffer::Cast(SourceRHI);
 		auto* Destination = FVulkanBuffer::Cast(DestinationRHI);
+		RetainWriteRange(Source->GetWriteRange());
 		RetainWriteRange(Destination->GetWriteRange());
 		std::vector<vk::BufferCopy> NativeRegions;
 		NativeRegions.reserve(Regions.size());
@@ -626,6 +632,7 @@ namespace Durin::VulkanRHI
 #endif
 		auto* Source = FVulkanBuffer::Cast(SourceRHI);
 		auto* Destination = static_cast<FVulkanTexture*>(DestinationRHI);
+		RetainWriteRange(Source->GetWriteRange());
 		std::vector<vk::BufferImageCopy> NativeRegions;
 		NativeRegions.reserve(Regions.size());
 		for (const auto& Region : Regions)
@@ -637,7 +644,7 @@ namespace Durin::VulkanRHI
 				Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers};
 			UseTextureRange(Destination, Range);
 			NativeRegions.emplace_back(
-				Region.BufferOffset, Region.BufferRowLength, Region.BufferImageHeight,
+				uint64(Source->GetBackingOffset()) + Region.BufferOffset, Region.BufferRowLength, Region.BufferImageHeight,
 				vk::ImageSubresourceLayers(ToVulkanAspectFlags(Region.TextureAspect),
 					Region.TextureMip, Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers),
 				vk::Offset3D(Region.TextureOffset.X, Region.TextureOffset.Y, Region.TextureOffset.Z),
@@ -1190,7 +1197,7 @@ namespace Durin::VulkanRHI
 		}
 		const auto SyncPoint = Match->Range.GetSyncPoint();
 		if (auto* Queue = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue))
-			Queue->GetCompletionTracker().WaitForSyncPoint(SyncPoint, UINT64_MAX);
+			Queue->WaitForSyncPoint(SyncPoint, UINT64_MAX);
 		RHIPollReadbacks();
 	}
 
@@ -1273,7 +1280,8 @@ namespace Durin::VulkanRHI
 		check(PendingComputeState->GetPipelineState());
 		auto* Buffer = FVulkanBuffer::Cast(ArgumentBuffer);
 		UseBufferRange(Buffer, Offset, sizeof(FRHIDispatchIndirectArguments));
-		PendingComputeState->DispatchIndirect(*this, Buffer->GetHandle(), Offset);
+		RetainWriteRange(Buffer->GetWriteRange());
+		PendingComputeState->DispatchIndirect(*this, Buffer->GetHandle(), Buffer->GetBackingOffset() + Offset);
 	}
 
 	auto FVulkanCommandListContext::ValidateDrawBindings(uint32 VertexCount,
@@ -1382,9 +1390,10 @@ namespace Durin::VulkanRHI
 		auto* Buffer = FVulkanBuffer::Cast(ArgumentBuffer);
 		ValidateDrawBindings(0, 0, 0, 0, false, true);
 		UseBufferRange(Buffer, Offset, sizeof(FRHIDrawIndirectArguments));
+		RetainWriteRange(Buffer->GetWriteRange());
 		PendingGfxState->PrepareForDraw(*this);
 		{
-			GetCommandBuffer()->GetHandle().drawIndirect(Buffer->GetHandle(), Offset,
+			GetCommandBuffer()->GetHandle().drawIndirect(Buffer->GetHandle(), Buffer->GetBackingOffset() + Offset,
 				1, sizeof(FRHIDrawIndirectArguments));
 		}
 	}
@@ -1402,10 +1411,11 @@ namespace Durin::VulkanRHI
 		UseBufferRange(FVulkanBuffer::Cast(BoundIndexBuffer.GetReference()), BoundIndexBufferOffset,
 			BoundIndexBuffer->GetSize() - BoundIndexBufferOffset);
 		UseBufferRange(Buffer, Offset, sizeof(FRHIDrawIndexedIndirectArguments));
+		RetainWriteRange(Buffer->GetWriteRange());
 		PendingGfxState->PrepareForDraw(*this);
 		{
 			GetCommandBuffer()->GetHandle().drawIndexedIndirect(Buffer->GetHandle(),
-				Offset, 1, sizeof(FRHIDrawIndexedIndirectArguments));
+				Buffer->GetBackingOffset() + Offset, 1, sizeof(FRHIDrawIndexedIndirectArguments));
 		}
 	}
 
@@ -1506,6 +1516,25 @@ namespace Durin::VulkanRHI
 			RHIBindIndexBuffer(LogicalBuffer, BoundIndexBufferOffset);
 	}
 
+	FVulkanDescriptorPoolSetContainer& FVulkanCommandListContext::GetDescriptorPoolSetContainer()
+	{
+		if (!CurrentDescriptorPoolSetContainer)
+			CurrentDescriptorPoolSetContainer = &Device.GetDescriptorPoolsManager().AcquirePoolSetContainer();
+		return *CurrentDescriptorPoolSetContainer;
+	}
+
+	void FVulkanCommandListContext::AllocateDescriptorSets(const FVulkanDescriptorPoolUsage& Usage,
+		std::span<const vk::DescriptorSetLayout> Layouts, std::span<vk::DescriptorSet> OutSets)
+	{
+		auto* Pool = [&] {
+			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::PoolLookup);
+			auto& Cached = TypedDescriptorPoolSets[Usage.GetTypesUsageID()];
+			if (!Cached) Cached = &GetDescriptorPoolSetContainer().AcquireTypedPoolSet(Usage);
+			return Cached;
+		}();
+		Pool->AllocateDescriptorSets(Device, Layouts, OutSets);
+	}
+
 	auto FVulkanCommandListContext::Finalize() -> std::unique_ptr<FVulkanPayload>
 	{
 		CheckRecordingThread();
@@ -1515,8 +1544,16 @@ namespace Durin::VulkanRHI
 		Commands->End();
 		require(Payloads.size() == 1);
 		std::unique_ptr<FVulkanPayload> Result(Payloads.front());
-		Result->TimingQueries = std::move(PendingTimingQueries);
 		Payloads.clear();
+		Result->TimingQueries = std::move(PendingTimingQueries);
+		if (CurrentDescriptorPoolSetContainer)
+		{
+			// Preserve logical bindings, but never select a native set from a sealed recording.
+			PendingGfxState->InvalidateDescriptorSets();
+			Result->DescriptorPoolSetContainers.push_back(CurrentDescriptorPoolSetContainer);
+			TypedDescriptorPoolSets.clear();
+			CurrentDescriptorPoolSetContainer = nullptr;
+		}
 		return Result;
 	}
 
@@ -1546,14 +1583,9 @@ namespace Durin::VulkanRHI
 			requiref(Result.WaitSyncPoint.GetState() != ERHIGPUSubmissionState::Invalid,
 				"Vulkan transfer arena exhausted without a retireable range: class={}, bytes={}.",
 				static_cast<uint32>(AllocationClass), Size);
-			if (Result.WaitSyncPoint.GetState() == ERHIGPUSubmissionState::Pending)
-			{
-				auto* Producer = Device.GetQueueContext(FRHIGPUSyncPointBackend::GetPoint(Result.WaitSyncPoint).Queue);
-				require(Producer);
-				Device.GetSubmissionCoordinator().SubmitPendingContexts(Producer);
-			}
 			GVulkanMemoryBaselineTracker.RecordArenaWait(AllocationClass);
-			Device.GetSubmissionCoordinator().WaitForAllocation(Result.WaitOwner);
+			Device.GetSubmissionCoordinator().WaitForUpload(Result.WaitSyncPoint);
+			requiref(Result.WaitOwner.expired(), "Upload range retained outside its recording payload.");
 		}
 	}
 
@@ -1619,7 +1651,7 @@ namespace Durin::VulkanRHI
 			require(!Inheritance);
 			Payloads.reserve(1);
 			auto Payload = std::make_unique<FVulkanPayload>(
-				*Queue, Queue->GetCompletionTracker().CreateSyncPoint());
+				*Queue, Queue->CreateSyncPoint());
 			Payloads.push_back(Payload.release());
 		}
 		auto& Payload = *Payloads.back();

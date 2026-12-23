@@ -4,7 +4,6 @@
 #include "DynamicRHI.h"
 #include "Backend/RHIValidation.h"
 #include "PipelineStateCache.h"
-#include "Backend/RHICompletionBackend.h"
 
 #include "RHICommandList.h"
 #include "Profiling/Profiling.h"
@@ -100,15 +99,10 @@ namespace Durin
 		return std::shared_ptr<FRHITransition>(new FRHITransition(std::move(Desc)));
 	}
 
-	auto FDynamicRHI::RHIGetCompletionStatus(const FRHIGPUSyncPointRef& SyncPoint) const
+	auto FDynamicRHI::RHIGetCompletionStatus(const FRHIGPUSyncPointRef&) const
 		-> ERHIGPUSubmissionState
 	{
-		const auto& Capabilities = RHIGetQueueCapabilities();
-		const auto Point = FRHIGPUSyncPointBackend::GetPoint(SyncPoint);
-		if (Point.DeviceGeneration == 0 || Point.DeviceGeneration != Capabilities.DeviceGeneration
-			|| !std::ranges::contains(Capabilities.Queues, Point.Queue, &FRHIQueueInfo::Id))
-			return ERHIGPUSubmissionState::Invalid;
-		return SyncPoint.GetState();
+		return ERHIGPUSubmissionState::Invalid;
 	}
 
 	auto FDynamicRHI::RHIWaitForCompletion(const FRHIGPUSyncPointRef&, uint64)
@@ -200,35 +194,57 @@ namespace Durin
 		FRHICommandListBase::ResetInvalidDiagnosticRegionCount();
 	}
 
-	auto FDynamicRHI::RHICreateBufferView(
+	auto CreateShaderBufferView(FRHICommandListBase& RHICmdList, FRHIBuffer* Buffer, ERHIBindingType Type, uint64 Offset, uint64 Size, EPixelFormat Format)
+		-> TRefCountPtr<FRHIView>
+	{
+		if (!Buffer || !IsBufferBinding(Type) || Format >= EPixelFormat::Count
+			|| IsTexelBufferBinding(Type) != (Format != EPixelFormat::Unknown)) return {};
+		const bool Raw = EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::ByteAddressBuffer);
+		const uint32 Stride = IsTexelBufferBinding(Type) ? GetPixelFormatInfo(Format).BytesPerBlock : Raw ? 4 : Buffer->GetStride();
+		if (!Stride || Size % Stride) return {};
+		auto Request = IsBufferUAVBinding(Type) ? FRHIViewDesc::CreateBufferUAV() : FRHIViewDesc::CreateBufferSRV();
+		using EType = FRHIViewDesc::EBufferType;
+		Request.SetType(IsTexelBufferBinding(Type) ? EType::Typed : Raw ? EType::Raw : EType::Structured)
+			.SetFormat(Format).SetOffsetInBytes(Offset).SetNumElements(Size / Stride);
+		if (!Request.GetViewInfo(Buffer)) return {};
+		if (Request.IsSRV())
+			return GDynamicRHI ? GDynamicRHI->RHICreateShaderResourceView(RHICmdList, Buffer, Request)
+				: FShaderResourceViewRHIRef(new FRHIShaderResourceView(Buffer, Request));
+		return GDynamicRHI ? GDynamicRHI->RHICreateUnorderedAccessView(RHICmdList, Buffer, Request)
+			: FUnorderedAccessViewRHIRef(new FRHIUnorderedAccessView(Buffer, Request));
+	}
+
+	auto FDynamicRHI::RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef
+	{
+		return new FRHIShaderResourceView(Resource, Desc);
+	}
+
+	auto FDynamicRHI::RHICreateUnorderedAccessView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef
+	{
+		return new FRHIUnorderedAccessView(Resource, Desc);
+	}
+
+	auto FDynamicRHI::RHICreateUniformBufferView(
 		FRHIBuffer* Buffer,
 		const FRHIBufferViewDesc& Desc
-	) noexcept -> TRefCountPtr<FRHIBufferView>
+	) noexcept -> TRefCountPtr<FRHIUniformBufferView>
 	{
-		if (!ValidateBufferViewDesc(Buffer, Desc)) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		return new FRHIBufferView(Buffer, Desc);
+		if (Desc.Type != ERHIBufferViewType::Uniform || !ValidateBufferViewDesc(Buffer, Desc)) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+		return new FRHIUniformBufferView(Buffer, Desc);
 	}
 
-	auto FDynamicRHI::RHICreateTextureView(
-		FRHITexture* Texture,
-		const FRHITextureViewDesc& Desc
-	) noexcept -> TRefCountPtr<FRHITextureView>
+	auto FRHITextureViewCache::GetOrCreateShaderView(FRHICommandListBase& RHICmdList, FRHITexture* Resource, const FRHIViewDesc& Desc) -> TRefCountPtr<FRHIView>
 	{
-		if (!ValidateTextureViewDesc(Texture, Desc)) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		return new FRHITextureView(Texture, Desc);
-	}
-
-	auto FRHITextureViewCache::GetOrCreate(FRHITexture* Resource, const FRHITextureViewDesc& Desc) -> FTextureViewRHIRef
-	{
+		const auto Info = Desc.GetViewInfo(Resource);
+		if (!Info) return {};
 		std::lock_guard Lock(Mutex);
-		for (const auto& View : Views)
-		{
-			if (View->GetTexture() == Resource && View->GetDesc() == Desc) return View;
-		}
-		FTextureViewRHIRef View = GDynamicRHI ? GDynamicRHI->RHICreateTextureView(Resource, Desc)
-			: FTextureViewRHIRef(new FRHITextureView(Resource, Desc));
-		Views.push_back(View);
-		return View;
+		for (const auto& View : ShaderViews)
+			if (View->GetResource() == Resource && View->GetDesc() == *Info) return View;
+		if (Desc.IsSRV())
+			return ShaderViews.emplace_back(GDynamicRHI ? GDynamicRHI->RHICreateShaderResourceView(RHICmdList, Resource, Desc)
+				: FShaderResourceViewRHIRef(new FRHIShaderResourceView(Resource, Desc)));
+		return ShaderViews.emplace_back(GDynamicRHI ? GDynamicRHI->RHICreateUnorderedAccessView(RHICmdList, Resource, Desc)
+			: FUnorderedAccessViewRHIRef(new FRHIUnorderedAccessView(Resource, Desc)));
 	}
 
 	FDynamicRHI* GDynamicRHI = nullptr;

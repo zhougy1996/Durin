@@ -48,7 +48,7 @@ namespace
 }
 
 
-TEST(FMaterialCompilerTests, TypedInstructionsUseVersion35CanonicalNodeBytes)
+TEST(FMaterialCompilerTests, TypedInstructionsUseVersion36CanonicalNodeBytes)
 {
 	using namespace Durin;
 	MIR::FModule Module;
@@ -66,7 +66,7 @@ TEST(FMaterialCompilerTests, TypedInstructionsUseVersion35CanonicalNodeBytes)
 	};
 	// The header and node records precede the material domain and roots.
 	static constexpr std::string_view ExpectedPrefix =
-		"447572696e4d6174657269616c50726f6772616d4952002300000007000000"
+		"447572696e4d6174657269616c50726f6772616d4952002400000007000000"
 		"00000300000000000000803e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 		"0100030000000000000000000000000000000000000000000400000054696e7400000000000000000000000000000000000000000000000000000000000000000000000000000000"
 		"05000300020000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
@@ -2427,7 +2427,7 @@ TEST(FMaterialProgramCompilerTests,
 		return Binding.Name == "LocalLights";
 	});
 	ASSERT_NE(LocalLights, ForwardBindings.end());
-	EXPECT_EQ(LocalLights->Type, Durin::ERHIBindingType::StorageBuffer);
+	EXPECT_EQ(LocalLights->Type, Durin::ERHIBindingType::BufferSRV);
 	EXPECT_EQ(FindCompiledMaterialStage(*Compiled, "GeometryFragmentMain").Reflection.ResourceBindings.size(), 14u);
 	EXPECT_TRUE(FindCompiledMaterialStage(*Compiled, "ShadowFragmentMain").Reflection.ResourceBindings.empty());
 

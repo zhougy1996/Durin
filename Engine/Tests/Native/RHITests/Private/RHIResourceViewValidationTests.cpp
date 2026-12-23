@@ -1,3 +1,4 @@
+#include "RHICommandList.h"
 #include "RHIResources.h"
 #include "Backend/RHIValidation.h"
 
@@ -5,6 +6,108 @@
 
 namespace Durin
 {
+	TEST(FRHIResourceViewValidationTests, TypedBufferViewsShareParentAndRejectInvalidRequests)
+	{
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Shared", 64, 8,
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
+		auto Read = FRHIViewDesc::CreateBufferSRV();
+		auto Write = FRHIViewDesc::CreateBufferUAV().SetOffsetInBytes(16).SetNumElements(6);
+		auto SRV = MakeRefCount<FRHIShaderResourceView>(Buffer.GetReference(), Read);
+		auto UAV = MakeRefCount<FRHIUnorderedAccessView>(Buffer.GetReference(), Write);
+		EXPECT_EQ(Buffer->GetRefCount(), 3u);
+		EXPECT_EQ(SRV->GetResourceType(), ERHIResourceType::ShaderResourceView);
+		EXPECT_EQ(UAV->GetResourceType(), ERHIResourceType::UnorderedAccessView);
+		EXPECT_EQ(SRV->GetBuffer(), UAV->GetBuffer());
+		EXPECT_EQ(UAV->GetDesc().Buffer.Size, 48u);
+		EXPECT_EQ(UAV->GetDesc().Stride, 8u);
+		EXPECT_FALSE(SRV->GetBindlessHandle());
+		EXPECT_FALSE(Read.GetViewInfo(nullptr));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureSRV().GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(Read.SetOffsetInBytes(8).GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(Write.SetNumElements(UINT64_MAX).GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(Write.SetNumElements(0).GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(Write.SetNumElements(1).SetStride(4).GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(FRHIViewDesc::CreateBufferUAV().SetAppendBuffer(true).GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(FRHIViewDesc::CreateBufferUAV().SetAtomicCounter(true).GetViewInfo(Buffer.GetReference()));
+		EXPECT_FALSE(FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::AccelerationStructure)
+			.GetViewInfo(Buffer.GetReference()));
+		FRHIBuffer Input(FRHIBufferCreateDesc::Create("ReadOnly", 64, 8, EBufferUsageFlags::StructuredBuffer));
+		EXPECT_FALSE(FRHIViewDesc::CreateBufferUAV().GetViewInfo(&Input));
+		Buffer = nullptr;
+		EXPECT_EQ(UAV->GetBuffer()->GetSize(), 64u);
+	}
+
+	TEST(FRHIResourceViewValidationTests, TypedViewOwnershipEndsOnDeferredDeletion)
+	{
+		auto Parent = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Raw", 32, 0,
+			EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::UnorderedAccess));
+		const auto Raw = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Raw);
+		auto View = MakeRefCount<FRHIShaderResourceView>(Parent, Raw);
+		EXPECT_EQ(View->GetDesc().Stride, 4u);
+		EXPECT_EQ(Parent->GetRefCount(), 2u);
+		EXPECT_DEATH_IF_SUPPORTED((void)MakeRefCount<FRHIUnorderedAccessView>(Parent, Raw), "incorrect view role");
+		EXPECT_DEATH_IF_SUPPORTED((void)View->GetTexture(), "");
+		View = nullptr;
+		std::vector<FRHIResource*> Pending;
+		FRHIResource::GatherResourcesToDelete(Pending);
+		FRHIResource::DeleteResources(Pending);
+		EXPECT_EQ(Parent->GetRefCount(), 1u);
+	}
+
+	TEST(FRHIResourceViewValidationTests, ShaderTexturePreflightRejectsUnsupportedInterpretations)
+	{
+		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("MS", 8, 8, EPixelFormat::RGBA8_UNORM)
+			.SetNumSamples(4).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage));
+		EXPECT_TRUE(FRHIViewDesc::CreateTextureSRV().GetViewInfo(Texture));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureUAV().GetViewInfo(Texture));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureSRV().SetDisableSRGB(true).GetViewInfo(Texture));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureSRV().SetFormat(EPixelFormat::R32_FLOAT).GetViewInfo(Texture));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureSRV().SetPlane(ERHITextureAspect::Depth | ERHITextureAspect::Stencil)
+			.GetViewInfo(Texture));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureSRV().SetMipRange(0, 0).GetViewInfo(Texture));
+		EXPECT_FALSE(FRHIViewDesc::CreateTextureSRV().SetArrayRange(0, 0).GetViewInfo(Texture));
+	}
+
+	TEST(FRHIResourceViewValidationTests, ShaderCacheKeysIncludeRoleParentAndResolvedRange)
+	{
+		const auto Desc = FRHITextureCreateDesc::Create2D("Cached", 8, 8, EPixelFormat::RGBA8_UNORM)
+			.SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage);
+		auto A = MakeRefCount<FRHITexture>(Desc);
+		auto B = MakeRefCount<FRHITexture>(Desc);
+		FRHITextureViewCache Cache;
+		const auto Read = FRHIViewDesc::CreateTextureSRV().SetMipLevel(0);
+		const auto Write = FRHIViewDesc::CreateTextureUAV();
+		FRHICommandList Commands;
+		const auto View = Cache.GetOrCreateShaderView(Commands, A, Read);
+		ASSERT_TRUE(View);
+		EXPECT_EQ(View.GetReference(), Cache.GetOrCreateShaderView(Commands, A,
+			FRHIViewDesc::CreateTextureSRV().SetMipRange(0, 1).SetArrayRange(0, 1)).GetReference());
+		EXPECT_NE(View.GetReference(), Cache.GetOrCreateShaderView(Commands, B, Read).GetReference());
+		EXPECT_NE(View.GetReference(), Cache.GetOrCreateShaderView(Commands, A, Write).GetReference());
+		EXPECT_NE(View.GetReference(), Cache.GetOrCreateShaderView(Commands, A, FRHIViewDesc::CreateTextureSRV().SetMipLevel(1)).GetReference());
+	}
+
+	TEST(FRHIResourceViewValidationTests, TypedTextureViewsResolvePhysicalLayersAndSingleStorageMip)
+	{
+		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::CreateCubeArray("Cubes")
+			.SetExtent(16, 16).SetFormat(EPixelFormat::RGBA8_UNORM).SetArraySize(12).SetNumMips(4)
+			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage));
+		auto Read = FRHIViewDesc::CreateTextureSRV().SetArrayRange(1, 1);
+		auto Write = FRHIViewDesc::CreateTextureUAV().SetDimension(ERHITextureViewDimension::Texture2D).SetArrayRange(7, 1);
+		auto SRV = MakeRefCount<FRHIShaderResourceView>(Texture.GetReference(), Read);
+		auto UAV = MakeRefCount<FRHIUnorderedAccessView>(Texture.GetReference(), Write);
+		EXPECT_EQ(SRV->GetTexture(), UAV->GetTexture());
+		EXPECT_EQ(SRV->GetDesc().Texture.Range.FirstArrayLayer, 6u);
+		EXPECT_EQ(SRV->GetDesc().Texture.Range.NumArrayLayers, 6u);
+		EXPECT_EQ(SRV->GetDesc().Texture.Range.NumMips, 4u);
+		EXPECT_EQ(UAV->GetDesc().Texture.Range.FirstArrayLayer, 7u);
+		EXPECT_EQ(UAV->GetDesc().Texture.Range.NumMips, 1u);
+		EXPECT_FALSE(Read.SetArrayRange(UINT32_MAX, 1).GetViewInfo(Texture.GetReference()));
+		EXPECT_FALSE(Write.SetMipRange(0, 2).GetViewInfo(Texture.GetReference()));
+		EXPECT_FALSE(Write.SetMipLevel(4).GetViewInfo(Texture.GetReference()));
+		EXPECT_FALSE(Write.SetMipLevel(1).SetArrayRange(1, 2).GetViewInfo(Texture.GetReference()));
+	}
+
 	TEST(FRHIResourceViewValidationTests, ByteAddressBuffersUseNativeIdentityAndAlignedViews)
 	{
 		FRHIBuffer Buffer(FRHIBufferCreateDesc::Create("ByteAddress", 32, 4,
@@ -25,15 +128,13 @@ namespace Durin
 	{
 		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 			"MipExtent", 16, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(5)
-			.SetFlags(ETextureCreateFlags::ShaderResource));
-		auto Desc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Sampled);
+			.SetFlags(ETextureCreateFlags::RenderTargetable));
+		auto Desc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::ColorAttachment);
 		Desc.Range.FirstMip = 2;
 		Desc.Range.NumMips = 1;
-		const auto View = MakeRefCount<FRHITextureView>(Texture.GetReference(), Desc);
-		EXPECT_EQ(View->GetExtent(), FIntPoint(4, 2));
+		EXPECT_EQ(GetAttachmentExtent(Texture, Desc.Range), FIntPoint(4, 2));
 		Desc.Range.FirstMip = 4;
-		const auto Tail = MakeRefCount<FRHITextureView>(Texture.GetReference(), Desc);
-		EXPECT_EQ(Tail->GetExtent(), FIntPoint(1, 1));
+		EXPECT_EQ(GetAttachmentExtent(Texture, Desc.Range), FIntPoint(1, 1));
 	}
 
 	TEST(FRHIResourceViewValidationTests, ConcurrentFinalReleaseDefersParentsToDeletionOwner)
@@ -202,7 +303,7 @@ namespace Durin
 		TRefCountPtr<FRHIBuffer> Buffer = new FRHIBuffer(FRHIBufferCreateDesc::Create(
 			"Lifetime", 64, 16, EBufferUsageFlags::UniformBuffer));
 		FRHIBuffer* Parent = Buffer.GetReference();
-		TRefCountPtr<FRHIBufferView> View = new FRHIBufferView(
+		TRefCountPtr<FRHIUniformBufferView> View = new FRHIUniformBufferView(
 			Parent, MakeDefaultBufferViewDesc(*Parent, ERHIBufferViewType::Uniform));
 		EXPECT_EQ(Parent->GetRefCount(), 2u);
 		Buffer = nullptr;

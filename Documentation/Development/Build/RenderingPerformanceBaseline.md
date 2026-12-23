@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-23
 
 ## Selection
 
@@ -25,6 +25,10 @@ so explicitly configure it off and verify `DURIN_WITH_TRACY=0` in the measured
 target's compile definitions. Run correctness gates separately from timing
 acceptance.
 
+For functional regression coverage use `RenderContractTests`,
+`VulkanRHIIntegrationTests` and `DirectionalShadowBaselineVulkanTests`.
+Run the following measurement targets separately from those checks.
+
 ## Measurement Inventory
 
 | Target | Workload and authority | Primary observations |
@@ -35,7 +39,7 @@ acceptance.
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
 | `StaticMeshRenderPreparationQualificationTests` | Mixed StaticMesh/Spline preparation with 64 primitives and 256 draws | preparation median/p95 and owned container capacity |
 | `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and persistent command hits/misses |
-| `DirectionalShadowBaselineVulkanTests` | Single and cascaded shadow preparation plus rendered output | logical/discovery/static preparation, GPU shadow time, output parity |
+| `DirectionalShadowPerformanceVulkanTests` | Single and cascaded shadow preparation plus rendered output | logical/discovery/static preparation, GPU shadow time, output parity |
 | `HDRDisplayMappingQualificationTests` | 1920x1080 copy and FXAA routes | GPU median/p95 and incremental FXAA cost |
 | `GBufferQualificationTests` | 1920x1080 production GBuffer/deferred/AO/shadow/contact/postprocess frame | per-pass and total GPU median/p95, retained and peak memory, output parity |
 | `VolumetricCloudQualificationTests` | Spatial compute/fragment routes and temporal quality tiers | GPU median/p95, samples, route counters, history and retained target bytes, output parity |

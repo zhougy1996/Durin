@@ -9,18 +9,12 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandListContext;
 
 	// Captures immutable Uniform allocations at parameter binding; updates require rebinding.
-	class FVulkanUniformBufferBindings
+	class FVulkanUniformBufferBinding
 	{
 	public:
-		auto Resolve(FRHIShaderParameterResource& Parameter) -> void;
-		auto RetainAllocations(FVulkanCommandListContext& Context) const -> void;
-		auto Clear() -> void { Bindings.clear(); }
+		void Resolve(FRHIShaderParameterResource& Parameter);
+		void Retain(FVulkanCommandListContext& Context) const;
 	private:
-		struct FBinding
-		{
-			uint32 SetIndex, BindingIndex, ArrayElement;
-			std::shared_ptr<FVulkanUniformAllocation> Allocation;
-		};
-		std::vector<FBinding> Bindings;
+		std::shared_ptr<FVulkanUniformAllocation> Allocation;
 	};
 }

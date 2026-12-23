@@ -363,14 +363,11 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(DirectionalShadowBaselineVulkanTests
-	KIND qualification
-	DOMAINS render-performance renderer shadow
+set(_directional_shadow_fixture
 	MODULES asset-forge-builtins engine renderer static-mesh-build
 	BACKENDS vulkan
 	TIMEOUT 900
 	RUNTIME_ONLY_TARGETS VulkanRHI
-	SOURCES Private/DirectionalShadowBaselineVulkanTests.cpp
 	LIBRARIES Core CoreDObject Engine AssetForgeBuiltins ApplicationCore MeshBuilder RenderCore Renderer ShaderBuild
 	DATA_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Data/DirectionalShadowQ0
@@ -381,6 +378,18 @@ durin_add_native_test(DirectionalShadowBaselineVulkanTests
 	EDITOR_ONLY
 	# The fixture registers its depth-capture mount before starting ShaderBuild.
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+)
+durin_add_native_test(DirectionalShadowBaselineVulkanTests
+	KIND qualification
+	DOMAINS renderer shadow
+	SOURCES Private/DirectionalShadowBaselineVulkanTests.cpp
+	${_directional_shadow_fixture}
+)
+durin_add_native_test(DirectionalShadowPerformanceVulkanTests
+	KIND qualification
+	DOMAINS render-performance renderer shadow
+	SOURCES Private/DirectionalShadowPerformanceVulkanTests.cpp
+	${_directional_shadow_fixture}
 )
 
 durin_add_native_test(HDRDisplayMappingQualificationTests

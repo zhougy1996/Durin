@@ -148,6 +148,12 @@ public: \
 	}
 
 #define RDG_SHADER_STORAGE_BUFFER(MemberName, Use) \
+	PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, ERHIBindingType::BufferSRV, ERHIBindingType::BufferUAV)
+
+#define RDG_SHADER_TEXEL_BUFFER(MemberName, Use) \
+	PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, ERHIBindingType::TexelBufferSRV, ERHIBindingType::TexelBufferUAV)
+
+#define PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, ReadType, WriteType) \
 	std::conditional_t<Use == ERDGUse::Read, FRDGBufferSRVRef, FRDGBufferUAVRef> MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
@@ -156,9 +162,9 @@ public: \
 		constexpr auto Access = PassDomain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead : Use == ERDGUse::Read ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite; \
 		return {WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(MemberName), decltype(MemberName)>( \
 			#MemberName, Offset, Use == ERDGUse::Read ? ERDGParameterMemberKind::BufferSRV : ERDGParameterMemberKind::BufferUAV, ERDGResourceKind::Buffer, \
-			ERDGParameterRangeKind::BufferBytes, Use, Access), ERHIBindingType::StorageBuffer), \
+			ERDGParameterRangeKind::BufferBytes, Use, Access), Use == ERDGUse::Read ? ReadType : WriteType), \
 			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \
-				.Type = ERHIBindingType::StorageBuffer, .bGraphResource = true}}; \
+				.Type = Use == ERDGUse::Read ? ReadType : WriteType, .bGraphResource = true}}; \
 	}
 
 #define RENDER_TARGET_BINDING_SLOTS() \

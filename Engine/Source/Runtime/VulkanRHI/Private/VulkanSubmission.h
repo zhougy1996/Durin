@@ -14,6 +14,7 @@
 namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
+	class FVulkanDescriptorPoolSetContainer;
 	class FVulkanCommandBuffer;
 	class FVulkanFence;
 	class FVulkanQueue;
@@ -27,7 +28,6 @@ namespace Durin::VulkanRHI
 		friend class FVulkanQueue;
 		friend class FVulkanCommandListContext;
 		friend class FVulkanFrame;
-		friend class FVulkanCompletionTracker;
 		friend class FVulkanSubmissionCoordinator;
 
 	public:
@@ -36,7 +36,11 @@ namespace Durin::VulkanRHI
 		FVulkanPayload(const FVulkanPayload&) = delete;
 		auto operator=(const FVulkanPayload&) -> FVulkanPayload& = delete;
 		auto GetSyncPoint() const -> const FRHIGPUSyncPointRef& { return SyncPoint; }
-		VULKANRHI_API auto AttachSignal(const FRHIGPUSyncPointRef& Signal) -> bool;
+		VULKANRHI_API auto AddSyncPoint(const FRHIGPUSyncPointRef& Signal) -> bool;
+		bool HasSyncPoint(const FRHIGPUSyncPointRef& Point) const
+		{
+			return SyncPoint == Point || std::ranges::contains(SyncPoints, Point);
+		}
 		auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void
 		{
 			require(Owner);
@@ -50,9 +54,14 @@ namespace Durin::VulkanRHI
 		}
 
 	private:
+		// Intrusive FIFO storage makes handoff allocation-free after vkQueueSubmit.
+		FVulkanPayload* NextInterrupt = nullptr;
+		FVulkanFence* Fence = nullptr;
+		uint64 TimelineSemaphoreValue = 0;
 		FVulkanQueue& Queue;
 		FRHIGPUSyncPointRef SyncPoint;
-		std::vector<FRHIGPUSyncPointRef> Signals;
+		std::vector<FRHIGPUSyncPointRef> SyncPoints;
+		std::vector<FVulkanDescriptorPoolSetContainer*> DescriptorPoolSetContainers;
 		std::unordered_set<std::shared_ptr<void>> AllocationOwners;
 		std::vector<TRefCountPtr<FVulkanGPUTimingQuery>> TimingQueries;
 		std::vector<std::shared_ptr<void>> ReplayStorageOwners;
@@ -90,15 +99,15 @@ namespace Durin::VulkanRHI
 		auto FinalizePendingContexts(FVulkanCommandListContext* CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		void Submit(FBatches Batches) override;
 		VULKANRHI_API auto SubmitPendingContexts(FVulkanCommandListContext* CallingContext = nullptr) -> void;
-		VULKANRHI_API auto GetAllocationUses(const std::shared_ptr<void>& Owner) const -> FRHIRetirementPrerequisites;
-		VULKANRHI_API auto WaitForAllocation(const std::weak_ptr<void>& Owner) -> void;
-		// Only sealed work is eligible; failure leaves recordings and pending ownership intact.
-		VULKANRHI_API auto TrySubmitPendingAllocation(const std::weak_ptr<void>& Owner, const FRHIGPUSyncPointRef& LatestUse) -> bool;
+		// Submit only the sealed producer and its required queue prefixes.
+		VULKANRHI_API auto TrySubmitPending(const FRHIGPUSyncPointRef& Target) -> bool;
+		VULKANRHI_API void WaitForUpload(const FRHIGPUSyncPointRef& Target);
 	private:
 		void SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads);
 		auto Append(std::unique_ptr<FVulkanPayload> Payload) -> void;
 		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
-		auto BuildSubmissionOrder(const std::vector<FVulkanPayload*>& Payloads) -> std::vector<size_t>;
+		auto BuildSubmissionOrder(std::span<const std::unique_ptr<FVulkanPayload>> Payloads,
+			const FRHIGPUSyncPointRef& Target = {}) -> std::vector<size_t>;
 		auto SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void;
 		FVulkanDevice& Device;
 		std::vector<std::unique_ptr<FVulkanPayload>> PendingPayloads;

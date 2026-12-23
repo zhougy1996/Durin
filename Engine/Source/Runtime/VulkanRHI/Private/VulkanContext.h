@@ -19,12 +19,14 @@ namespace Durin::VulkanRHI
 	struct FVulkanParallelRenderPassState;
 	class FVulkanDynamicRHI;
 	class FVulkanDevice;
+	class FVulkanDescriptorPoolSetContainer;
+	class FVulkanDescriptorPoolUsage;
+	class FVulkanTypedDescriptorPoolSet;
 	class FVulkanQueue;
 	class FVulkanGraphicsPipelineState;
 	class FVulkanCommandBufferManager;
 	class FVulkanCommandBuffer;
 	class FVulkanCommandBufferPool;
-	using FVulkanCompletionToken = uint64;
 	class FVulkanSemaphore;
 	class FVulkanPayload;
 	class FVulkanPendingGraphicsState;
@@ -169,6 +171,10 @@ namespace Durin::VulkanRHI
 		auto NotifyDeleted_ComputePipeline(
 			FVulkanComputePipelineState* PipelineState) -> void;
 
+		VULKANRHI_API FVulkanDescriptorPoolSetContainer& GetDescriptorPoolSetContainer();
+		VULKANRHI_API void AllocateDescriptorSets(const FVulkanDescriptorPoolUsage& Usage,
+			std::span<const vk::DescriptorSetLayout> Layouts, std::span<vk::DescriptorSet> OutSets);
+
 		// Seals and transfers ownership; native submission is coordinator-owned.
 		VULKANRHI_API auto Finalize() -> std::unique_ptr<FVulkanPayload>;
 		auto HasPendingCommands() const -> bool { return !Payloads.empty(); }
@@ -215,6 +221,8 @@ namespace Durin::VulkanRHI
 		bool bIndependentPrimary = false;
 		FVulkanRecordedAccess RecordedAccess;
 
+		std::unordered_map<uint32, FVulkanTypedDescriptorPoolSet*> TypedDescriptorPoolSets;
+		FVulkanDescriptorPoolSetContainer* CurrentDescriptorPoolSetContainer = nullptr;
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;
 		struct FPushConstantWord

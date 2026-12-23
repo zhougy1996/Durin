@@ -13,7 +13,6 @@ namespace Durin
 		static constexpr uint32 Capacity = 256;
 		NS::SharedPtr<MTL::CounterSampleBuffer> Buffer;
 		NS::SharedPtr<MTL::Buffer> Marker;
-		uint64 Generation = 0;
 		double NanosecondsPerTick = 0;
 		std::mutex Mutex;
 		std::array<bool, Capacity> Used{};

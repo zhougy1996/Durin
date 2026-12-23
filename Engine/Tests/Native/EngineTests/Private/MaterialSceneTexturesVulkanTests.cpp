@@ -13,7 +13,6 @@
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneViewPreparation.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/GlobalShader.h"
 #include "Shader/ShaderMapPreparation.h"
@@ -119,7 +118,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	EnqueueRenderCommand("MaterialSceneInputsRDG", [&](FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
-		FRendererResourceCoordinator Coordinator; FRendererRDGAllocator Allocator(Coordinator);
+		FRendererRDGAllocator Allocator;
 		FFullscreenGeometryResources Geometry;
 		Geometry.EnsureResources_RenderThread(Commands);
 		for (const uint32 Extent : {8u, 12u})

@@ -10,7 +10,6 @@
 #include <bitset>
 
 #include "RHIResources.h"
-#include "VulkanCompletion.h"
 
 namespace Durin::VulkanRHI
 {
@@ -80,7 +79,7 @@ namespace Durin::VulkanRHI
 		auto End(FVulkanQueue& Queue, FVulkanCommandBuffer& CommandBuffer,
 			FVulkanGPUTimingQuery& Query) -> void;
 		auto MarkSubmitted(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> void;
-		auto ResolveCompleted(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> bool;
+		auto ResolveCompleted(std::vector<TRefCountPtr<FVulkanGPUTimingQuery>>& Queries) -> bool;
 		auto Discard(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> void;
 		VULKANRHI_API auto Snapshot() const -> FVulkanGPUTimingStatistics;
 		auto ResetStatistics() -> void;
@@ -99,6 +98,7 @@ namespace Durin::VulkanRHI
 			uint32 Generation, bool bWasReady) -> void;
 
 		FVulkanDevice& Device;
+		mutable std::mutex Mutex;
 		std::vector<FPage> Pages;
 		double NanosecondsPerTick = 0.0;
 		FVulkanGPUTimingStatistics Statistics;

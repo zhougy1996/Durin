@@ -124,8 +124,10 @@ namespace Durin::VulkanRHI
 						std::promise<void> Marker;
 						auto MarkerFuture = Marker.get_future();
 						auto& Immediate = FRHICommandListImmediate::Get();
+						const auto MarkerSerial = GCommandListExecutor.GetLastSubmittedSerial();
 						Immediate.EnqueueLambda([&] { Marker.set_value(); });
-						Immediate.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread);
+						GCommandListExecutor.Submit(ERHISubmitFlags::None);
+						EXPECT_EQ(GCommandListExecutor.GetLastSubmittedSerial(), MarkerSerial);
 						EXPECT_EQ(MarkerFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 						Layout.PushConstantRanges.clear();
 						const auto Serial = GCommandListExecutor.GetLastSubmittedSerial();

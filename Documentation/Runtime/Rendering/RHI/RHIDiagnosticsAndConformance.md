@@ -116,7 +116,7 @@ waits, resets a query, or changes ordering.
 
 After replay records an interval end, the Vulkan command context retains the
 query until context finalization transfers ownership to its submission payload.
-The physical queue's completion tracker retains that payload through completion
+The physical queue retains that payload through completion
 and resolves its queries before releasing it. Dropping the caller's reference
 between CPU replay and native submission is valid. Discarding an unsubmitted
 payload invalidates its intervals and permits recording them again; failed
@@ -125,8 +125,11 @@ submissions retain their query owners in quarantine until device shutdown.
 Vulkan lazily grows pages of 64 intervals (128 timestamp slots per page) when
 all current slots are live. There is no fixed 1,280-interval admission ceiling. Each pair is reset and written in
 its recording command buffer, retained by the exact submission payload, and
-read without a wait flag after native fence completion, before publishing the
-payload's logical sync points as successfully complete.
+read without a wait flag after the payload timeline value or fallback fence
+completes, before publishing the
+payload's logical sync points as successfully complete. Threaded Vulkan
+serializes interrupt-side resolution with recording, statistics and slot
+reuse. A result may already be ready by the time submission returns.
 The timing manager owns query slots, conversion and statistics; it does not
 maintain a separate completion timeline or pending-query owner list. Slot reuse requires
 completion and a released query generation. Growth does not wait for the GPU;

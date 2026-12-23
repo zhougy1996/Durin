@@ -121,8 +121,8 @@ namespace Durin
 		const bool bCommandsRegistered = Resources.Coordinator.Start(FConsoleCommandRegistry::Get(),
 			[this](ERendererResourceInvalidationCause Cause) {
 				ENQUEUE_RENDER_COMMAND(InvalidateRendererResources)(
-					[this, Cause](FRHICommandListImmediate& Commands) {
-						ApplyResourceInvalidation_RenderThread(Commands, Cause);
+					[this, Cause](FRHICommandListImmediate&) {
+						ApplyResourceInvalidation_RenderThread(Cause);
 					});
 #if DURIN_WITH_EDITOR
 				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
@@ -183,39 +183,16 @@ namespace Durin
 		State.reset();
 	}
 
-	auto FRendererModule::ApplyResourceInvalidation_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		ERendererResourceInvalidationCause Cause
-	) -> void
+	auto FRendererModule::ApplyResourceInvalidation_RenderThread(ERendererResourceInvalidationCause Cause) -> void
 	{
 		check(IsInRenderingThread());
-		auto& Resources = State->Resources;
 		State->MaterialPSORequests.Invalidate();
 #if PSO_PRECACHING_VALIDATE
 		PSOPrecacheValidation::Clear();
 #endif
-		if (Cause == ERendererResourceInvalidationCause::Device)
-			Resources.InvalidateViewStates_RenderThread(
-				ESceneViewDiscontinuity::DeviceInvalidation
-			);
-		else RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources();
-		Resources.Coordinator.Apply_RenderThread(
-			Cause,
-			{
-				.InvalidateShaderResources =
-					CompileGlobalShaderMap,
-				.ReleaseDeviceResources =
-					[&Resources] {
-						Resources.ReleaseDeviceResources_RenderThread();
-					},
-				.RecreateStartupResources =
-					[&Resources, &CommandList] {
-						check(GDynamicRHI != nullptr);
-						Resources.InitializeDefaultResources_RenderThread(CommandList);
-					},
-				.RetryFailedResources = CompileGlobalShaderMap,
-			}
-		);
+		RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources();
+		State->Resources.Coordinator.Apply_RenderThread(Cause);
+		CompileGlobalShaderMap();
 	}
 
 	auto FRendererModule::RequestResourceInvalidation(

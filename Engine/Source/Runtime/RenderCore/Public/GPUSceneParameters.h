@@ -5,12 +5,12 @@
 
 namespace Durin
 {
-	// Borrowed pass bindings. The scene or submission context owns the buffers.
+	// Scene bindings retain their logical SRVs through submission.
 	struct FGPUSceneShaderParameters
 	{
-		FRHIStorageBufferRange GPUScenePrimitiveSceneData;
-		FRHIStorageBufferRange GPUSceneInstanceSceneData;
-		FRHIStorageBufferRange GPUSceneInstancePayloadData;
-		FRHIStorageBufferRange GPUSceneInstanceIds;
+		FShaderResourceViewRHIRef GPUScenePrimitiveSceneData;
+		FShaderResourceViewRHIRef GPUSceneInstanceSceneData;
+		FShaderResourceViewRHIRef GPUSceneInstancePayloadData;
+		FShaderResourceViewRHIRef GPUSceneInstanceIds;
 	};
 }

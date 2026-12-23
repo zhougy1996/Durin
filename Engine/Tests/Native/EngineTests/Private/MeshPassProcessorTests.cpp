@@ -796,7 +796,7 @@ TEST_F(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcro
     };
     const std::array Forward{
         Member("DirectionalShadowSampler", 7, ERHIBindingType::Sampler),
-        Member("LocalLights", 3, ERHIBindingType::StorageBuffer),
+        Member("LocalLights", 3, ERHIBindingType::BufferSRV),
         Member("EnvironmentIrradiance", 5, ERHIBindingType::Texture)};
     const std::array Water{
         Member("EnvironmentIrradiance", 2, ERHIBindingType::Texture),

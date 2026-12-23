@@ -136,7 +136,7 @@ they never retain SceneInfo storage.
 Renderer device-resource release retires preparations and clears command metadata,
 then releases registered scene cache storages, material proxies and uniform resources.
 The instance-culling manager releases compute slots and view contexts through
-the same device/manual/shader invalidation boundary. GPUScene rebuilds native
+explicit resource release. GPUScene rebuilds native
 attributes from current mirrors; graph-local ID lists and indirect arguments
 remain submission-owned. This filtered traversal leaves independently owned
 asset resources untouched.

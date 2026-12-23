@@ -8,7 +8,6 @@
 #include "VulkanTexture.h"
 #include "VulkanDevice.h"
 #include "VulkanQueue.h"
-#include "VulkanCompletion.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
@@ -181,7 +180,7 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		require(State->Phase == FState::EPhase::Prepared && Queue.GetId() == State->Source);
 		require(State->Device.FindQueue(Queue.GetId()) == &Queue);
-		require(Queue.GetCompletionTracker().Owns(SyncPoint) && SyncPoint.GetState() == ERHIGPUSubmissionState::Pending);
+		require(Queue.Owns(SyncPoint) && SyncPoint.GetState() == ERHIGPUSubmissionState::Pending);
 		const auto SourceFamily = Queue.GetFamilyIndex();
 		const auto DestinationFamily = State->Device.FindQueue(State->Destination)->GetFamilyIndex();
 		const bool bSameFamily = SourceFamily == DestinationFamily;

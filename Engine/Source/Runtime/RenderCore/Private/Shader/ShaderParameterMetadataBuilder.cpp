@@ -26,13 +26,11 @@ namespace Durin
 		ERHIBindingType Type, uint32 ArraySize, bool bOptional, std::string_view ShaderType,
 		std::string_view OwnerName, EShaderParameterBindingScope Scope) -> FShaderOperationResult
 	{
-		if (!ArraySize || static_cast<uint8>(Type) > static_cast<uint8>(ERHIBindingType::StorageImage))
+		if (!ArraySize || !IsValidBindingType(Type))
 			return std::unexpected("Invalid data-driven resource shape");
 		const bool Uniform = Type == ERHIBindingType::UniformBuffer || Type == ERHIBindingType::UniformBufferDynamic;
-		const uint32 ElementSize = Uniform ? sizeof(FRHIUniformBufferRange)
-			: Type == ERHIBindingType::StorageBuffer ? sizeof(FRHIStorageBufferRange) : sizeof(FRHIResource*);
-		const uint32 Alignment = Uniform ? alignof(FRHIUniformBufferRange)
-			: Type == ERHIBindingType::StorageBuffer ? alignof(FRHIStorageBufferRange) : alignof(FRHIResource*);
+		const uint32 ElementSize = Uniform ? sizeof(FRHIUniformBufferRange) : sizeof(FRHIResource*);
+		const uint32 Alignment = Uniform ? alignof(FRHIUniformBufferRange) : alignof(FRHIResource*);
 		if (ArraySize > std::numeric_limits<uint32>::max() / ElementSize)
 			return std::unexpected("Data-driven resource array exceeds supported size");
 		auto Added = AddMember(Name, {.Size = ElementSize * ArraySize, .ArraySize = ArraySize,

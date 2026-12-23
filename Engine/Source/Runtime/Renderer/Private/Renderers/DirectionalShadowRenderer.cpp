@@ -27,7 +27,7 @@ namespace Durin
 		uint32 Resolution;
 		uint32 CascadeCount;
 		TRenderResourceCreationSlot<FDirectionalShadowTarget> Resources{
-			ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual};
+			ERenderResourceGenerationDependency::Manual};
 
 		bool Matches(size_t Index, const FPreparedDirectionalShadowView& View) const
 		{
@@ -97,7 +97,7 @@ namespace Durin
 					return FResult::Failure(MakeRendererResourceCreateError(
 						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth atlas",
 						ERenderResourceCreateErrorReason::Unspecified,
-						ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual));
+						ERenderResourceGenerationDependency::Manual));
 				};
 				if (!Layout.IsValidFor(View)) return Failure();
 				Candidate.Views = std::make_shared<FRHITextureViewCache>();
@@ -109,11 +109,10 @@ namespace Durin
 				Candidate.Depth = GDynamicRHI->RHICreateTexture(CommandList, Desc);
 				if (!Candidate.Depth) return Failure();
 				// Metal can reject a sampled view even when the texture was created.
-				const auto Sampled = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::Sampled);
-				if (!Candidate.Views->GetOrCreate(Candidate.Depth, Sampled)) return Failure();
+				if (!Candidate.Views->GetOrCreateShaderView(CommandList, Candidate.Depth, FRHIViewDesc::CreateTextureSRV())) return Failure();
 
 				const auto Attachment = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::DepthStencilAttachment);
-				if (!Candidate.Views->GetOrCreate(Candidate.Depth, Attachment)) return Failure();
+				if (!IsTextureViewDescValid(Candidate.Depth, Attachment)) return Failure();
 				Candidate.Sampler = RHICreateSampler(MakeDirectionalShadowSamplerDesc());
 				if (!Candidate.Sampler) return Failure();
 				const std::array InitialTransition{FRHITransitionInfo::Whole(

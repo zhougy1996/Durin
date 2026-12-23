@@ -3,74 +3,31 @@
 #include "CoreMinimal.h"
 
 #include "RHI.h"
+#include "Threading/Runnable.h"
+#include "VulkanPlatform.h"
 
-#include "VulkanRHIAPI.h"
-#include "Backend/RHICompletionBackend.h"
-#include "RHICompletion.h"
+namespace Durin { class FRunnableThread; }
 
 namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
-	class FVulkanFence;
-	class FVulkanPayload;
 
-	using FVulkanCompletionToken = uint64;
-
-	// Owns per-submit fences and releases payload storage in queue-token order.
-	class FVulkanCompletionTracker
+	// The RHI thread signals Wake when the set of queue heads changes.
+	class FVulkanInterruptThread final : public FRunnable
 	{
 	public:
-		FVulkanCompletionTracker(FVulkanDevice& InDevice, uint64 InDeviceGeneration, FRHIQueueId InQueue);
-
-		VULKANRHI_API auto CreateSyncPoint() -> FRHIGPUSyncPointRef;
-		auto AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> void;
-		auto AppendOutstandingUses(FRHIRetirementPrerequisites& Uses) const -> void;
-		auto CancelUnsubmitted(const FRHIGPUSyncPointRef& SyncPoint) -> void;
-		// Allocate ownership storage before vkQueueSubmit; commit never allocates.
-		auto PrepareSubmission(FVulkanFence* Fence,
-			std::span<FVulkanPayload* const> Payloads) -> void;
-		auto CommitSubmission() -> FVulkanCompletionToken;
-		// Quarantine ambiguous native failure until device teardown, without recycling.
-		auto FailSubmission(bool bDeviceLost = false) -> void;
-		auto ReleaseAfterDeviceStopped() -> void;
-		VULKANRHI_API auto GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef;
-		VULKANRHI_API auto WaitForSyncPoint(const FRHIGPUSyncPointRef& SyncPoint, uint64 TimeoutNanoseconds)
-			-> ERHIGPUWaitResult;
-		auto GetDeviceGeneration() const -> uint64 { return DeviceGeneration; }
-		auto HasFailed() const -> bool { return bFailed; }
-		auto Owns(const FRHIGPUSyncPointRef& SyncPoint) const -> bool { return Timeline.Owns(SyncPoint); }
-		auto Poll() -> void;
-		auto WaitForToken(FVulkanCompletionToken Token) -> void;
-		VULKANRHI_API auto WaitForAll() -> void;
-		auto AppendAllocationUses(const std::shared_ptr<void>& Owner, FRHIRetirementPrerequisites& Uses) const -> void;
-
-		VULKANRHI_API auto GetLastSubmittedToken() const -> FVulkanCompletionToken;
-		VULKANRHI_API auto GetCompletedToken() const -> FVulkanCompletionToken;
-		VULKANRHI_API auto GetPendingSubmissionCount() const -> uint64;
-
+		explicit FVulkanInterruptThread(FVulkanDevice& InDevice);
+		~FVulkanInterruptThread() override;
+		bool Start();
+		void Kick();
+		static bool IsCurrent(const FVulkanDevice& Device);
 	private:
-		struct FSubmission
-		{
-			FVulkanCompletionToken Token = 0;
-			FVulkanFence* Fence = nullptr;
-			std::vector<FVulkanPayload*> Payloads;
-			FRHIGPUSyncPointRef SyncPoint;
-			bool bSubmitted = false;
-		};
-
-		auto ObserveThrough(FVulkanCompletionToken Token) -> void;
-		auto PublishCompletion(FSubmission& Submission) -> bool;
-		auto ReleaseCompleted() -> void;
-
+		uint32 Run() override;
+		void Fail(const vk::SystemError& Error);
 		FVulkanDevice& Device;
-		// Compatibility observation for existing one-queue arenas and statistics.
-		std::atomic<FVulkanCompletionToken> CompletedToken = 0;
-		const uint64 DeviceGeneration;
-		FRHIGPUQueueTimeline Timeline;
-		mutable std::mutex SyncPointMutex;
-		FRHIGPUSyncPointRef LastAssignedSyncPoint;
-		bool bFailed = false;
-		std::deque<FSubmission> Submissions;
-		std::atomic<FVulkanCompletionToken> LastSubmittedToken = 0;
+		std::unique_ptr<FRunnableThread> Thread;
+		vk::Semaphore Wake;
+		std::atomic<uint64> WakeValue{0};
+		std::atomic<bool> Stopping{false};
 	};
 } // namespace Durin::VulkanRHI

@@ -26,9 +26,9 @@ namespace Durin
 					|| Field.QualifiedName.size() > 1024 || Field.QualifiedName.front() == '.'
 					|| Field.QualifiedName.back() == '.' || Field.QualifiedName.find("..") != std::string::npos
 					|| Field.ShaderName.empty() || !Field.ArraySize
-					|| static_cast<uint8>(Field.Type) > static_cast<uint8>(ERHIBindingType::StorageImage)
-					|| Field.RuntimeType > ERHIBindingType::StorageImage || Field.Scope > EShaderParameterBindingScope::Pass
-					|| Field.ResourceShape > EShaderResourceShape::Texture1DArray || Field.ConstantMembers.size() > 2048
+					|| !IsValidBindingType(Field.Type)
+					|| !IsValidBindingType(Field.RuntimeType) || Field.Scope > EShaderParameterBindingScope::Pass
+					|| Field.ResourceShape > EShaderResourceShape::Last || Field.ConstantMembers.size() > 2048
 					|| Field.ConstantBufferSize > 16 * 1024 * 1024
 					|| (Field.Kind != EShaderParameterMemberKind::Resource && Field.Kind != EShaderParameterMemberKind::Value))
 					return std::unexpected("Invalid or ambiguous shader parameter field");
@@ -154,7 +154,8 @@ namespace Durin
 	auto InferShaderParameterResourceShape(std::string_view Type, ERHIBindingType Kind) -> EShaderResourceShape
 	{
 		using S = EShaderResourceShape;
-		if (Kind == ERHIBindingType::StorageBuffer) return S::Buffer;
+		if (IsTexelBufferBinding(Kind)) return S::Unknown;
+		if (IsBufferBinding(Kind)) return S::Buffer;
 		if (Kind != ERHIBindingType::Texture && Kind != ERHIBindingType::StorageImage) return S::Unknown;
 		if (Type.starts_with("RW")) Type.remove_prefix(2);
 		if (Type.starts_with("TextureCubeArray")) return S::TextureCubeArray;

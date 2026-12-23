@@ -51,7 +51,6 @@
 #include "Renderers/InstanceCulling.h"
 #include "MeshReadbackTestSupport.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -4053,8 +4052,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					FViewUniformShaderParameters ViewParameters;
 					ViewParameters.MaterialView.Viewport = FVector4f(0, 0, 64, 64);
 					FMeshDrawCommandBuildInput Input{*Primitive, BindingDraw, Pipeline, PassMaterial};
-					FRendererResourceCoordinator UploadCoordinator;
-                    FRendererRDGAllocator UploadAllocator(UploadCoordinator);
+                    FRendererRDGAllocator UploadAllocator;
                     FGPUSceneDynamicContext SceneContext;
                     std::vector<uint32> DirectIds;
                     const auto SceneData = FGPUScenePrimitiveCollector::Collect(Prepared, SceneContext, &DirectIds);

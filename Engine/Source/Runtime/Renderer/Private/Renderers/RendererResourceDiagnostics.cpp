@@ -43,12 +43,11 @@ namespace Durin
 
 		DURIN_ERROR(
 			"Renderer resource creation failed: category={}, context={}, "
-			"identity={}, generation={}/{}/{}, message={}",
+			"identity={}, shader={}, manual={}, message={}",
 			static_cast<uint8>(Error.Category),
 			Error.Context,
 			Error.Identity,
 			Error.AttemptedGeneration.Shader,
-			Error.AttemptedGeneration.Device,
 			Error.AttemptedGeneration.Manual,
 			FormatRenderResourceCreateError(Error));
 	}

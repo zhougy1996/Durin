@@ -333,12 +333,12 @@ namespace Durin::VulkanRHI
 				Immediate.CopyBuffer(Source, Destination,
 					std::array{FRHIBufferCopyRegion{0, 0, 4096}});
 				Immediate.EndGPUTimingQuery(Query);
+				EXPECT_FALSE(Query->TryReserveRecording());
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
 				EXPECT_FALSE(Query->CommitRecording());
-				EXPECT_FALSE(Query->TryReserveRecording());
-				EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Query).State,
-					ERHIGPUTimingResultState::Pending);
+				EXPECT_NE(GDynamicRHI->RHIGetGPUTimingResult(Query).State,
+					ERHIGPUTimingResultState::Invalid);
 
 				FRHIGPUTimingResult Result;
 				for (uint32 Attempt = 0; Attempt < 500; ++Attempt)
@@ -377,8 +377,8 @@ namespace Durin::VulkanRHI
 				Immediate.EndGPUTimingQuery(Query);
 				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Query).State,
-					ERHIGPUTimingResultState::Pending);
+				EXPECT_NE(GDynamicRHI->RHIGetGPUTimingResult(Query).State,
+					ERHIGPUTimingResultState::Invalid);
 				for (uint32 Attempt = 0; Attempt < 500; ++Attempt)
 				{
 					GCommandListExecutor.ExecuteSynchronousOperation(false, []() {

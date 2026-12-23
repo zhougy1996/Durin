@@ -16,8 +16,7 @@
 namespace Durin
 {
 	FRendererResources::FRendererResources()
-		: RDGAllocator(Coordinator)
-		, EnvironmentLighting(Retirement)
+		: EnvironmentLighting(Retirement)
 		, SurfaceMaterials(DefaultTextures)
 		, DirectionalShadowRenderer(Coordinator)
 		, StaticMeshRenderer(SurfaceMaterials)

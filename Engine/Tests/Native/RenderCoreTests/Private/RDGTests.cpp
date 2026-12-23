@@ -1,6 +1,7 @@
 #include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
 #include "RDGParameterTestSupport.h"
+#include "RDG/RDGShaderParameterStruct.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
@@ -194,7 +195,7 @@ namespace Durin
 			uint32 Offset = 0;
 			for (const auto& Resource : Resources)
 			{
-				const uint32 Size = sizeof(FRHIStorageBufferRange) * Resource.ArraySize;
+				const uint32 Size = sizeof(FRHIAlignedBufferRange) * Resource.ArraySize;
 				Members.push_back({.Name = Resource.Name.c_str(), .Offset = Offset, .Size = Size,
 					.ArraySize = Resource.ArraySize, .Type = Resource.Type, .bGraphResource = Resource.bGraphResource});
 				EXPECT_TRUE(Map.AddParameterAllocation(Resource.Name, {Resource.SetIndex, Resource.BindingIndex, Resource.ArraySize, Resource.Type}));
@@ -1075,14 +1076,14 @@ namespace Durin
 						ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
 						ERDGParameterRangeKind::BufferBytes, ERDGUse::Read,
 						ERHIAccess::ComputeShaderRead),
-						ERHIBindingType::StorageBuffer),
+						ERHIBindingType::BufferSRV),
 					WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
 						FComposedComputeBufferParameters, decltype(OutputBuffer), FRDGBufferParameter>(
 						"OutputBuffer", offsetof(FComposedComputeBufferParameters, OutputBuffer),
 						ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
 						ERDGParameterRangeKind::BufferBytes, ERDGUse::Write,
 						ERHIAccess::ComputeShaderReadWrite, true),
-						ERHIBindingType::StorageBuffer),
+						ERHIBindingType::BufferUAV),
 				};
 				static const auto Metadata =
 					MakeInlineRDGParametersMetadata<
@@ -1454,7 +1455,7 @@ namespace Durin
 				EXPECT_FALSE(bInside);
 				bInside = true;
 				++Begins;
-				EXPECT_EQ(Info.ColorRenderTargetViews[0]->GetDesc().Range.FirstMip, 0u);
+				EXPECT_EQ(Info.ColorRenderTargetRanges[0].value().FirstMip, 0u);
 			}
 			auto RHIEndRenderPass() -> void override { EXPECT_TRUE(bInside); bInside = false; ++Ends; }
 			auto RHITransition(std::span<const FRHITransitionInfo> Transitions) -> void override
@@ -1526,12 +1527,12 @@ namespace Durin
 				const auto& Layout = Info.RenderTargetLayout;
 				ASSERT_EQ(Layout.NumColorRenderTargets, 2u);
 				ASSERT_TRUE(Layout.bHasDepthStencil);
-				ASSERT_TRUE(Info.DepthStencilRenderTargetView);
-				EXPECT_EQ(Info.DepthStencilRenderTargetView->GetDesc().Range.Aspects, ERHITextureAspect::Depth);
+				ASSERT_TRUE(Info.DepthStencilRange);
+				EXPECT_EQ(Info.DepthStencilRange->Aspects, ERHITextureAspect::Depth);
 				for (uint32 Slot = 0; Slot < 2; ++Slot)
 				{
-					ASSERT_TRUE(Info.ColorRenderTargetViews[Slot]);
-					EXPECT_EQ(Info.ColorRenderTargetViews[Slot]->GetDesc().Range.FirstArrayLayer, 1u - Slot);
+					ASSERT_TRUE(Info.ColorRenderTargetRanges[Slot]);
+					EXPECT_EQ(Info.ColorRenderTargetRanges[Slot]->FirstArrayLayer, 1u - Slot);
 					EXPECT_EQ(Layout.ColorAttachments[Slot].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
 				}
 				EXPECT_EQ(Layout.ColorAttachments[1].RenderTarget.StoreAction, ERHIRenderTargetStoreAction::DontCare);
@@ -1574,11 +1575,11 @@ namespace Durin
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo& Info, FName) -> void override
 			{
 				ASSERT_EQ(Info.RenderTargetLayout.NumColorRenderTargets, 1u);
-				ASSERT_TRUE(Info.ColorRenderTargetViews[0]);
-				Colors.push_back(Info.ColorRenderTargetViews[0]->GetDesc().Range);
+				ASSERT_TRUE(Info.ColorRenderTargetRanges[0]);
+				Colors.push_back(Info.ColorRenderTargetRanges[0].value());
 				if (Info.RenderTargetLayout.bHasDepthStencil)
 				{
-					ASSERT_TRUE(Info.DepthStencilRenderTargetView);
+					ASSERT_TRUE(Info.DepthStencilRange);
 					DepthAccesses.push_back(Info.RenderTargetLayout.DepthStencilAccess);
 				}
 			}
@@ -1663,10 +1664,10 @@ namespace Durin
 				ASSERT_EQ(Layout.NumColorRenderTargets, MaxSimultaneousRenderTargets);
 				for (uint32 Slot = 0; Slot < MaxSimultaneousRenderTargets; ++Slot)
 				{
-					ASSERT_TRUE(Info.ColorRenderTargetViews[Slot]);
-					EXPECT_EQ(Info.ColorRenderTargetViews[Slot]->GetDesc().Range.FirstArrayLayer, MaxSimultaneousRenderTargets - 1u - Slot);
+					ASSERT_TRUE(Info.ColorRenderTargetRanges[Slot]);
+					EXPECT_EQ(Info.ColorRenderTargetRanges[Slot]->FirstArrayLayer, MaxSimultaneousRenderTargets - 1u - Slot);
 				}
-				ASSERT_TRUE(Info.DepthStencilRenderTargetView);
+				ASSERT_TRUE(Info.DepthStencilRange);
 				EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilRead);
 				EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 			}
@@ -2036,13 +2037,13 @@ namespace Durin
 				EXPECT_EQ(Attachment.Range.FirstArrayLayer, 1u);
 				EXPECT_FALSE(Values.DepthStencil.GetAttachmentView());
 				const auto Native = MakeRDGNativeAttachmentBinding(Attachment);
-				EXPECT_EQ(Native.View->GetDesc().Range.FirstMip, 1u);
-				EXPECT_EQ(Native.View->GetDesc().Range.FirstArrayLayer, 1u);
+				EXPECT_EQ(Native.Range.FirstMip, 1u);
+				EXPECT_EQ(Native.Range.FirstArrayLayer, 1u);
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 				Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget = Native.Layout;
 				Native.BindColor(Pass, 0);
-				EXPECT_EQ(Pass.ColorRenderTargetViews[0], Native.View.GetReference());
+				EXPECT_EQ(Pass.ColorRenderTargetRanges[0], Native.Range);
 				EXPECT_EQ(Native.Access, ERHIAccess::ColorAttachmentReadWrite);
 				EXPECT_DEATH({ Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
 					Native.BindColor(Pass, 0); }, "does not match");
@@ -2178,7 +2179,7 @@ namespace Durin
 						Pass.RenderTargetLayout.bHasDepthStencil = true;
 						Pass.RenderTargetLayout.DepthStencilAttachment = Native.Layout;
 						Native.BindDepthStencil(Pass);
-						EXPECT_EQ(Pass.DepthStencilRenderTargetView->GetDesc().Range.Aspects, ERHITextureAspect::Depth);
+						EXPECT_EQ(Pass.DepthStencilRange->Aspects, ERHITextureAspect::Depth);
 						auto Copy = Values.DepthStencil;
 						EXPECT_EQ(Copy.GetAttachmentView().Texture, Attachment.Texture);
 						Copy.LoadAction = ERHIRenderTargetLoadAction::Clear;
@@ -2524,7 +2525,7 @@ namespace Durin
 				const std::array Bindings{FShaderParameterBinding{
 					.Name = "Texture", .Type = ERHIBindingType::Texture, .bGraphResource = true},
 					FShaderParameterBinding{.Name = "Buffer", .BindingIndex = 1,
-						.Type = ERHIBindingType::StorageBuffer, .bGraphResource = true}};
+						.Type = ERHIBindingType::BufferSRV, .bGraphResource = true}};
 				SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "FInstanceFixture",
 					EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings), Values.GetRDGParametersMetadata(), nullptr, &Values);
 				EXPECT_GT(Commands.WaitAndGetNumRecordedCommands(), 0u);
@@ -3437,7 +3438,7 @@ namespace Durin
 		Parameters->InputBuffer = {Input, 0, 64};
 		Parameters->OutputBuffer = {Unused, 0, 64};
 		const std::array Resources{FShaderParameterBinding{
-			.Name = "InputBuffer", .Type = ERHIBindingType::StorageBuffer, .ArraySize = 1, .bGraphResource = true}};
+			.Name = "InputBuffer", .Type = ERHIBindingType::BufferSRV, .ArraySize = 1, .bGraphResource = true}};
 		const FPruningTestShader Shader(Resources);
 
 		bool bExecuted = false;
@@ -4096,7 +4097,7 @@ namespace Durin
 		ASSERT_EQ((*Join)->size(), 1u);
 		ASSERT_LT((*Join)->front(), Layout->Leaves.size());
 		EXPECT_NE(Layout->Leaves[(*Join)->front()].Metadata->ReadUniform, nullptr);
-		Resources[0].Type = ERHIBindingType::StorageBuffer;
+		Resources[0].Type = ERHIBindingType::BufferSRV;
 		EXPECT_FALSE(MakeTestShaderBindings(Resources).GetRDGLayoutBindings(*Layout));
 	}
 
@@ -4813,12 +4814,12 @@ namespace Durin
 		const auto& Absent = Capture.Parameters[0];
 		EXPECT_FALSE(Absent.bPresent);
 		EXPECT_EQ(Absent.ShaderBindingName, "InputBuffer");
-		EXPECT_EQ(Absent.ShaderBindingType, ERHIBindingType::StorageBuffer);
+		EXPECT_EQ(Absent.ShaderBindingType, ERHIBindingType::BufferSRV);
 		const auto& Output = Capture.Parameters[1];
 		const auto& Draw = Capture.Parameters[2];
 		EXPECT_EQ(Output.ResourceId, Draw.ResourceId);
 		EXPECT_EQ(Output.ShaderBindingName, "OutputBuffer");
-		EXPECT_EQ(Output.ShaderBindingType, ERHIBindingType::StorageBuffer);
+		EXPECT_EQ(Output.ShaderBindingType, ERHIBindingType::BufferUAV);
 		EXPECT_EQ(Output.BufferOffset, 0u);
 		EXPECT_EQ(Output.BufferSize, 64u);
 		EXPECT_FALSE(Draw.ShaderBindingType.has_value());
@@ -5457,6 +5458,40 @@ namespace Durin
 				EnqueueRDGBufferReadback(Commands, Source, Request);
 			});
 		EXPECT_DEATH(static_cast<void>(Graph.Execute(GetCommandList())), "exceeds its declared transfer read");
+	}
+
+	struct FTypedGraphOutput
+	{
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FTypedGraphOutput, "TypedOutput", ERDGPassType::Compute)
+			RDG_SHADER_TEXEL_BUFFER(Output, ERDGUse::Write)
+		END_RDG_SHADER_PARAMETER_STRUCT()
+	};
+
+	TEST_F(FRDGTests, TexelBindingsPreserveFormatAndRejectUnformattedViews)
+	{
+		auto Run = [&](EPixelFormat Format) {
+			FRDGBuilder Graph;
+			auto Backing = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Result", 512, 4,
+				EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess));
+			const auto Buffer = Graph.RegisterExternalBuffer(Backing, "Result",
+				ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite);
+			auto Parameters = Graph.AllocParameters<FTypedGraphOutput::FParameters>();
+			Parameters->Output = Graph.CreateUAV(Buffer, 256, 16, Format);
+			bool Executed = false;
+			Graph.MarkPassRoot(Graph.AddPass("Produce", ERDGPassType::Compute, Parameters,
+				[&](FRHICommandListImmediate&, const FTypedGraphOutput::FParameters& P) {
+					const auto* View = P.Output->GetRHI();
+					EXPECT_TRUE(MatchesShaderView(View, ERHIBindingType::TexelBufferUAV));
+					EXPECT_EQ(View->GetDesc().Buffer.Format, EPixelFormat::R32_UINT);
+					EXPECT_EQ(View->GetDesc().Buffer.Offset, 256u);
+					EXPECT_EQ(View->GetDesc().Buffer.Size, 16u);
+					Executed = true;
+				}));
+			Graph.Execute(GetCommandList());
+			EXPECT_TRUE(Executed);
+		};
+		EXPECT_DEATH(Run(EPixelFormat::Unknown), "buffer view format does not match shader binding");
+		Run(EPixelFormat::R32_UINT);
 	}
 
 	TEST_F(FRDGTests, GraphReferencesSurviveDeclarationGrowth)
@@ -6589,7 +6624,7 @@ namespace Durin
 		Graph.AddPass("Unused", ERDGPassType::Compute, Unused, [](FRHICommandList&, const FInputs&) {
 			ADD_FAILURE() << "Culled pass recorded";
 		});
-		std::array<FRHITextureView*, 2> SharedViews{};
+		std::array<FRHIView*, 2> SharedViews{};
 		std::array<bool, 2> DetachedRecorders{};
 		for (uint32 I = 0; I < 2; ++I)
 		{
@@ -6600,11 +6635,11 @@ namespace Durin
 					DetachedRecorders[I] = &Commands != &Executor.GetImmediateCommandList();
 					SharedViews[I] = P.Views[0]->GetRHI();
 					ASSERT_TRUE(SharedViews[I]);
-					EXPECT_EQ(SharedViews[I]->GetDesc().Range.Aspects, ERHITextureAspect::Depth);
+					EXPECT_EQ(SharedViews[I]->GetDesc().Texture.Range.Aspects, ERHITextureAspect::Depth);
 					auto* View = P.Views[1]->GetRHI();
 					ASSERT_TRUE(View);
-					EXPECT_EQ(View->GetDesc().Range, PerPass[I]->Range);
-					EXPECT_EQ(View->GetDesc().Usage, ERHITextureViewUsage::Sampled);
+					EXPECT_EQ(View->GetDesc().Texture.Range, PerPass[I]->Range);
+					EXPECT_EQ(View->GetDesc().Texture.Usage, ERHITextureViewUsage::Sampled);
 					EXPECT_EQ(P.Views[1]->GetParentRHI(), View->GetTexture());
 					EXPECT_FALSE(PerPass[1 - I]->GetParentRHI());
 					EXPECT_FALSE(PerPass[1 - I]->GetRHI());

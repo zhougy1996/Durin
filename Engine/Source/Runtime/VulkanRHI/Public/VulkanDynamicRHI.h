@@ -101,8 +101,8 @@ namespace Durin::VulkanRHI
 		auto RHICollectCompletedResources() -> void override;
 		auto RHICreateSampler(const FRHISamplerDesc& CreateDesc) noexcept -> TRefCountPtr<FRHISampler> override;
 		auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef override;
-		auto RHICreateBufferView(FRHIBuffer* Buffer, const FRHIBufferViewDesc& Desc) noexcept -> FBufferViewRHIRef override;
-		auto RHICreateTextureView(FRHITexture* Texture, const FRHITextureViewDesc& Desc) noexcept -> FTextureViewRHIRef override;
+		auto RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef override;
+		auto RHICreateUnorderedAccessView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef override;
 		auto RHICreateShader(const FRHIShaderCreateDesc& InCreateDesc) noexcept -> FShaderRHIRef override;
 
 

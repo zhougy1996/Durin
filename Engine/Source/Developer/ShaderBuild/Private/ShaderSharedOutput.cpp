@@ -62,7 +62,7 @@ namespace Durin::ShaderSharedOutput
 		}
 		auto ValidBinding(const FShaderResourceBinding& Binding) -> bool
 		{
-			if (Binding.ResourceShape > EShaderResourceShape::Texture1DArray || Binding.ConstantBufferSize > 16 * 1024 * 1024
+			if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
 				|| Binding.ConstantMembers.size() > 2048) return false;
 			std::set<std::string_view> Names;
 			uint32 End = 0;
@@ -73,7 +73,7 @@ namespace Durin::ShaderSharedOutput
 			}
 			return Binding.Name.size() <= MaximumStringBytes && ValidFlags(uint32(Binding.StageFlags))
 				&& Binding.SetIndex <= MaximumDescriptorIndex && Binding.BindingIndex <= MaximumDescriptorIndex
-				&& uint32(Binding.Type) <= uint32(ERHIBindingType::StorageImage)
+				&& IsValidBindingType(Binding.Type)
 				&& Binding.ArraySize && Binding.ArraySize <= MaximumReflectionEntries;
 		}
 		auto ValidRange(const FPushConstantRange& Range) -> bool
@@ -108,11 +108,11 @@ namespace Durin::ShaderSharedOutput
 				if (!Reader.ReadString(Binding.Name, MaximumStringBytes) || !Reader.ReadU32(Flags)
 					|| !Reader.ReadU32(Binding.SetIndex) || !Reader.ReadU32(Binding.BindingIndex)
 					|| !Reader.ReadU32(Type) || !Reader.ReadU32(Binding.ArraySize)
-					|| Type > uint32(ERHIBindingType::StorageImage) || !ValidFlags(Flags))
+					|| !IsValidBindingType(Type) || !ValidFlags(Flags))
 					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
 				Binding.StageFlags = EShaderStageFlags(Flags); Binding.Type = ERHIBindingType(Type);
 				uint32 Shape = 0, Members = 0;
-				if (!Reader.ReadU32(Shape) || Shape > uint32(EShaderResourceShape::Texture1DArray)
+				if (!Reader.ReadU32(Shape) || Shape > uint32(EShaderResourceShape::Last)
 					|| !Reader.ReadU32(Binding.ConstantBufferSize) || !Reader.ReadU32(Members) || Members > 2048)
 					return std::unexpected("Invalid shared shader constant layout");
 				Binding.ResourceShape = EShaderResourceShape(Shape);

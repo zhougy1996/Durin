@@ -105,8 +105,7 @@ namespace Durin::VulkanRHI
 	FVulkanTransferArena::~FVulkanTransferArena()
 	{
 		CheckRHIExecutionThread();
-		for (const auto& Queue : Device.GetQueueCapabilities().Queues)
-			Device.FindQueue(Queue.Id)->GetCompletionTracker().WaitForAll();
+		for (auto* Queue : Device.GetPhysicalQueues()) Queue->WaitForAll();
 		ReclaimCompleted();
 		for (auto& Page : OversizePages)
 		{
@@ -127,7 +126,7 @@ namespace Durin::VulkanRHI
 		check(Size > 0 && Size <= std::numeric_limits<uint32>::max()
 			&& Alignment > 0);
 		auto* Queue = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
-		require(Queue && Queue->GetCompletionTracker().Owns(SyncPoint));
+		require(Queue && Queue->Owns(SyncPoint));
 		require(SyncPoint.GetState() == ERHIGPUSubmissionState::Pending
 			|| SyncPoint.GetState() == ERHIGPUSubmissionState::Submitted
 			|| SyncPoint.GetState() == ERHIGPUSubmissionState::Complete);

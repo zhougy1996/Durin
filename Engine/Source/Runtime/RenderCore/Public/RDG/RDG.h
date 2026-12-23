@@ -153,8 +153,8 @@ namespace Durin
 			ERHIAccess FinalAccess) -> FRDGBufferRef;
 		// Borrow the existing graph identity without registering or changing its
 		// access contract. Unknown/null buffers return an invalid handle.
-		RENDERCORE_API auto CreateSRV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferSRVRef;
-		RENDERCORE_API auto CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferUAVRef;
+		RENDERCORE_API auto CreateSRV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EPixelFormat Format = EPixelFormat::Unknown) -> FRDGBufferSRVRef;
+		RENDERCORE_API auto CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EPixelFormat Format = EPixelFormat::Unknown) -> FRDGBufferUAVRef;
 		RENDERCORE_API auto FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferRef;
 		RENDERCORE_API auto CreateBuffer(const FRDGBufferDesc& Desc,
 			std::string_view Name,

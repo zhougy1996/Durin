@@ -736,15 +736,15 @@ namespace Durin
 		ERHIRenderTargetStoreAction StoreAction =
 			ERHIRenderTargetStoreAction::Store;
 		ERHIAccess Access = ERHIAccess::None;
-		FRHITextureViewCache* ViewCache = nullptr;
 
 		explicit operator bool() const { return Texture != nullptr; }
 	};
 
-	// Owns an exact native view until BeginRenderPass records its own references.
+	// Retain the parent until BeginRenderPass records the texture and range.
 	struct FRDGNativeAttachmentBinding final
 	{
-		FTextureViewRHIRef View;
+		FTextureRHIRef Texture;
+		FRHITextureSubresourceRange Range;
 		FRHIAttachmentLayout Layout;
 		ERHIAccess Access;
 		RENDERCORE_API auto BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void;

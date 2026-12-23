@@ -46,8 +46,12 @@ namespace Durin::LevelEditor
 			if (Use.ShaderBindingType)
 			{
 				const auto Type = *Use.ShaderBindingType;
-				const char* Label = Type == ERHIBindingType::Texture ? "Texture" :
-					Type == ERHIBindingType::StorageImage ? "Storage image" : "Storage buffer";
+				const char* Label = Type == ERHIBindingType::Texture ? "Texture SRV" :
+					Type == ERHIBindingType::StorageImage ? "Texture UAV" :
+					Type == ERHIBindingType::TexelBufferSRV ? "Texel buffer SRV" :
+					Type == ERHIBindingType::TexelBufferUAV ? "Texel buffer UAV" :
+					Type == ERHIBindingType::BufferSRV ? "Buffer SRV" :
+					Type == ERHIBindingType::BufferUAV ? "Buffer UAV" : "Unknown";
 				Role = std::format("Shader binding {} ({})", Use.ShaderBindingName, Label);
 			}
 			else

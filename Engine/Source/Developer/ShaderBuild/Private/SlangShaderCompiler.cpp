@@ -403,7 +403,9 @@ namespace Durin
 					case slang::BindingType::RawBuffer:
 					case slang::BindingType::MutableTypedBuffer:
 					case slang::BindingType::MutableRawBuffer:
-						Binding.Type = ERHIBindingType::StorageBuffer;
+						Binding.Type = BindingType == slang::BindingType::MutableRawBuffer
+							|| BindingType == slang::BindingType::MutableTypedBuffer
+							? ERHIBindingType::BufferUAV : ERHIBindingType::BufferSRV;
 						break;
 					case slang::BindingType::Sampler:
 						Binding.Type = ERHIBindingType::Sampler;
@@ -413,7 +415,35 @@ namespace Durin
 					}
 
                     auto* Leaf = TypeLayout->getBindingRangeLeafTypeLayout(BindingRangeIndex);
-                    if (Binding.Type == ERHIBindingType::StorageBuffer) Binding.ResourceShape = EShaderResourceShape::Buffer;
+					if (Leaf && Leaf->getResourceShape() == SLANG_TEXTURE_BUFFER)
+					{
+						const auto Access = Leaf->getResourceAccess();
+						if (Access != SLANG_RESOURCE_ACCESS_READ && Access != SLANG_RESOURCE_ACCESS_READ_WRITE)
+							return std::unexpected(std::format("Unsupported texel access for '{}'", BindingName));
+						Binding.Type = Access == SLANG_RESOURCE_ACCESS_READ
+							? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV;
+						auto* Result = Leaf->getResourceResultType();
+						if (Result && Result->getKind() == slang::TypeReflection::Kind::Vector)
+							Result = Result->getElementType();
+						using Scalar = slang::TypeReflection::ScalarType;
+						switch (Result ? Result->getScalarType() : Scalar::None)
+						{
+						case Scalar::UInt32: Binding.ResourceShape = EShaderResourceShape::TexelUInt; break;
+						case Scalar::Int32: Binding.ResourceShape = EShaderResourceShape::TexelInt; break;
+						case Scalar::Float32: Binding.ResourceShape = EShaderResourceShape::TexelFloat; break;
+						default: return std::unexpected(std::format("Unsupported texel type for '{}'", BindingName));
+						}
+					}
+					else if (IsBufferBinding(Binding.Type))
+					{
+						if (!Leaf || (Leaf->getResourceShape() != SLANG_STRUCTURED_BUFFER
+							&& Leaf->getResourceShape() != SLANG_BYTE_ADDRESS_BUFFER))
+							return std::unexpected(std::format("Unsupported buffer shape for '{}'", BindingName));
+						const auto Access = Leaf->getResourceAccess();
+						if (Access != SLANG_RESOURCE_ACCESS_READ && Access != SLANG_RESOURCE_ACCESS_READ_WRITE)
+							return std::unexpected(std::format("Unsupported buffer access for '{}'", BindingName));
+						Binding.ResourceShape = EShaderResourceShape::Buffer;
+					}
                     if ((Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage) && Leaf) {
                         using S = EShaderResourceShape;
                         switch (Leaf->getResourceShape()) {
@@ -426,7 +456,6 @@ namespace Durin
                         case SLANG_TEXTURE_CUBE_ARRAY: Binding.ResourceShape = S::TextureCubeArray; break;
                         case SLANG_TEXTURE_2D_MULTISAMPLE: Binding.ResourceShape = S::Texture2DMS; break;
                         case SLANG_TEXTURE_2D_MULTISAMPLE_ARRAY: Binding.ResourceShape = S::Texture2DMSArray; break;
-                        case SLANG_TEXTURE_BUFFER: Binding.ResourceShape = S::Buffer; break;
                         default: break;
                         }
                     }
@@ -717,6 +746,12 @@ namespace Durin
 			}
 			if (Options.Target == MetalShaderTarget)
 			{
+				for (const auto& Binding : Output.CompiledShaders[Index].Reflection.ResourceBindings)
+				{
+					if (!IsTexelBufferBinding(Binding.Type)) continue;
+					Output.AddError(std::format("Metal does not support texel buffer '{}'", Binding.Name));
+					return Output;
+				}
 				if (auto Result = TranslateMetalShader(Output.CompiledShaders[Index]); !Result)
 				{
 					Output.AddError(std::move(Result.error()));

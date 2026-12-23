@@ -87,9 +87,9 @@ namespace Durin
 					Transfer.Value(Binding.Scope);
 					Transfer.Value(Binding.ResourceShape); Transfer.Value(Binding.ConstantBufferSize);
 					Transfer.Check(!Binding.Name.empty() && !Binding.QualifiedName.empty() && !Binding.OwnerName.empty());
-					Transfer.Check(Binding.Type <= ERHIBindingType::StorageImage && Binding.RuntimeType <= ERHIBindingType::StorageImage
+					Transfer.Check(IsValidBindingType(Binding.Type) && IsValidBindingType(Binding.RuntimeType)
 						&& Binding.Scope <= EShaderParameterBindingScope::Pass && Binding.ArraySize > 0 && Binding.ArraySize <= 1024);
-					Transfer.Check(Binding.ResourceShape <= EShaderResourceShape::Texture1DArray && Binding.ConstantBufferSize <= 16 * 1024 * 1024);
+					Transfer.Check(Binding.ResourceShape <= EShaderResourceShape::Last && Binding.ConstantBufferSize <= 16 * 1024 * 1024);
 				});
 				Transfer.Value(Entry.ParameterSchemaIdentity); Transfer.Value(Entry.ParameterMapIdentity);
 				auto& Requirements = Entry.Requirements;

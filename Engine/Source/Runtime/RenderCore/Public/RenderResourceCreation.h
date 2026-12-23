@@ -32,8 +32,7 @@ namespace Durin
 	{
 		None = 0,
 		Shader = 1 << 0,
-		Device = 1 << 1,
-		Manual = 1 << 2,
+		Manual = 1 << 1,
 	};
 
 	constexpr auto operator|(
@@ -65,7 +64,6 @@ namespace Durin
 	struct FRenderResourceGeneration
 	{
 		uint64 Shader = 0;
-		uint64 Device = 0;
 		uint64 Manual = 0;
 
 		auto operator==(const FRenderResourceGeneration&) const -> bool = default;
@@ -77,9 +75,6 @@ namespace Durin
 			{
 			case ERenderResourceGenerationDependency::Shader:
 				Counter = &Shader;
-				break;
-			case ERenderResourceGenerationDependency::Device:
-				Counter = &Device;
 				break;
 			case ERenderResourceGenerationDependency::Manual:
 				Counter = &Manual;
@@ -122,20 +117,10 @@ namespace Durin
 		const FRenderResourceGeneration& Later,
 		ERenderResourceGenerationDependency Dependencies) -> bool
 	{
-		return (
-				   HasRenderResourceGenerationDependency(
-					   Dependencies,
-					   ERenderResourceGenerationDependency::Shader)
-				   && Earlier.Shader != Later.Shader)
-			|| (
-				HasRenderResourceGenerationDependency(
-					Dependencies,
-					ERenderResourceGenerationDependency::Device)
-				&& Earlier.Device != Later.Device)
-			|| (
-				HasRenderResourceGenerationDependency(
-					Dependencies,
-					ERenderResourceGenerationDependency::Manual)
+		using EDependency = ERenderResourceGenerationDependency;
+		return (HasRenderResourceGenerationDependency(Dependencies, EDependency::Shader)
+				&& Earlier.Shader != Later.Shader)
+			|| (HasRenderResourceGenerationDependency(Dependencies, EDependency::Manual)
 				&& Earlier.Manual != Later.Manual);
 	}
 
@@ -230,7 +215,6 @@ namespace Durin
 				return GetPayload();
 			}
 
-			ApplyDeviceGeneration(Generation);
 			if (ShouldSuppressAttempt(Generation))
 			{
 				return GetPayload();
@@ -345,42 +329,12 @@ namespace Durin
 			FailureFingerprint.reset();
 			PayloadGeneration = {};
 			AttemptedGeneration = {};
-			ObservedDeviceGeneration.reset();
 			bResolving = false;
 			bFailureReported = false;
 			Availability = ERenderResourceAvailability::Uninitialized;
 		}
 
 	private:
-		auto ApplyDeviceGeneration(
-			const FRenderResourceGeneration& Generation) -> void
-		{
-			if (!HasRenderResourceGenerationDependency(
-					PayloadDependencies,
-					ERenderResourceGenerationDependency::Device))
-			{
-				return;
-			}
-			if (!ObservedDeviceGeneration)
-			{
-				ObservedDeviceGeneration = Generation.Device;
-				return;
-			}
-			if (ObservedDeviceGeneration == Generation.Device)
-			{
-				return;
-			}
-
-			Payload.reset();
-			Failure.reset();
-			FailureFingerprint.reset();
-			PayloadGeneration = {};
-			AttemptedGeneration = {};
-			ObservedDeviceGeneration = Generation.Device;
-			bFailureReported = false;
-			Availability = ERenderResourceAvailability::Uninitialized;
-		}
-
 		auto ShouldSuppressAttempt(
 			const FRenderResourceGeneration& Generation) const -> bool
 		{
@@ -406,7 +360,6 @@ namespace Durin
 		std::optional<size_t> FailureFingerprint;
 		FRenderResourceGeneration PayloadGeneration;
 		FRenderResourceGeneration AttemptedGeneration;
-		std::optional<uint64> ObservedDeviceGeneration;
 		bool bResolving = false;
 		bool bFailureReported = false;
 		ERenderResourceAvailability Availability =

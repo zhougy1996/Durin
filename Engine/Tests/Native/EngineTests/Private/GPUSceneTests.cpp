@@ -36,7 +36,6 @@
 #include "CoreGlobals.h"
 #include "RenderingThread.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include <gtest/gtest.h>
 
 namespace Durin::RendererPrivate
@@ -73,12 +72,18 @@ namespace
 		public:
             std::vector<std::string> RasterOperations;
             uint64 WrittenBytes = 0;
-            FRHIGPUQueueTimeline Timeline{AllocateRHIDeviceGeneration(), {}};
+            FRHIGPUQueueTimeline Timeline{FRHIQueueId{}};
             std::vector<FRHIGPUSyncPointRef> Signals;
             bool bCompleteImmediately = true;
             auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) -> void override {}
             auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override
-            { auto Reservation = Timeline.Reserve(); EXPECT_TRUE(FRHIGPUSyncPointBackend::Attach(Signal, Reservation)); EXPECT_TRUE(Timeline.MarkSubmitted(Reservation)); Signals.push_back(Reservation); if (bCompleteImmediately) EXPECT_TRUE(Timeline.ObserveCompleted(Reservation)); }
+            {
+                ASSERT_TRUE(Timeline.RegisterSyncPoint(Signal));
+                ASSERT_TRUE(Timeline.AssignTimelineValue(Signal));
+                ASSERT_TRUE(Timeline.MarkSubmitted(Signal));
+                Signals.push_back(Signal);
+                if (bCompleteImmediately) EXPECT_TRUE(Timeline.ObserveCompleted(Signal));
+            }
 			std::vector<std::string> BarrierOperations;
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override
 			{ RasterOperations.emplace_back("Begin"); }
@@ -254,8 +259,7 @@ namespace
 		std::vector<std::string> ExpectedRasterOperations;
 		FGPUSceneTestRHI RHI{Backend};
 		FDynamicRHI* Previous = GDynamicRHI;
-		FRendererResourceCoordinator Coordinator;
-		FRendererRDGAllocator Allocator{Coordinator};
+		FRendererRDGAllocator Allocator;
 		FRHICommandListExecutor Executor{Backend};
 		std::unique_ptr<FSceneTestOwner> Scene;
 		auto SetUp() -> void override
@@ -1340,7 +1344,8 @@ namespace
             const auto PrivateIds = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{View});
 
             constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
-            ASSERT_TRUE(Commands.SetStaticUniformBufferNativeView(Slot, {Buffer, 32, 16}));
+            ASSERT_TRUE(Commands.SetStaticUniformBufferNativeView(Slot, MakeRefCount<FRHIShaderResourceView>(Buffer,
+                FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(32).SetNumElements(4))));
             auto Dead = Graph.AllocParameters<FInstanceCullingDrawParams>();
             Dead->Scene = Graph.CreateUniformBuffer(*SceneUB.operator->());
             Graph.AddPass("Culled", ERDGPassType::Graphics, Dead,
@@ -1354,7 +1359,7 @@ namespace
             Graph.MarkPassRoot(Graph.AddPass("FirstUse", ERDGPassType::Graphics, First,
                 [&](FRHICommandListImmediate& List, const FInstanceCullingDrawParams& Data) {
                     EXPECT_FALSE(List.GetStaticUniformBuffer(Slot).Uniform);
-                    EXPECT_FALSE(List.GetStaticUniformBuffer(Slot).NativeView.Buffer);
+                    EXPECT_FALSE(List.GetStaticUniformBuffer(Slot).NativeView);
                     FirstScene = Data.Scene.GetRHI();
                     FirstIds = Data.InstanceIds[Data.Direct].GetRHI();
                     ASSERT_TRUE(FirstScene && FirstIds);
@@ -1378,7 +1383,7 @@ namespace
                         ASSERT_EQ(List.GetStaticUniformBuffer(Slot).Uniform.GetReference(), SharedIds);
                         EXPECT_EQ(List.GetStaticUniformBuffer(Slot).ByteOffset, 0u);
                         List.SetUniformBufferDynamicOffset(Slot, Index * 4);
-                        FRHIStorageBufferRange Range;
+                        FRHIAlignedBufferRange Range;
                         uint32 Offset = 0;
                         ASSERT_TRUE(List.GetStaticUniformBuffer(Slot).ResolveStorageView(0, sizeof(uint32), Range, Offset));
                         EXPECT_EQ(Range.Buffer, Buffer.GetReference());
@@ -1428,8 +1433,8 @@ namespace
                 }), "mesh children");
 
             Graph.Execute(Commands, &Allocator);
-            EXPECT_EQ(Commands.GetStaticUniformBuffer(Slot).NativeView.Buffer, Buffer.GetReference());
-            EXPECT_EQ(Commands.GetStaticUniformBuffer(Slot).NativeView.Offset, 32u);
+            EXPECT_EQ(Commands.GetStaticUniformBuffer(Slot).NativeView->GetBuffer(), Buffer.GetReference());
+            EXPECT_EQ(Commands.GetStaticUniformBuffer(Slot).NativeView->GetDesc().Buffer.Offset, 32u);
             Commands.SetStaticUniformBuffer(Slot, nullptr);
             EXPECT_EQ(Ids.GetRHI(), nullptr);
             EXPECT_EQ(SceneUB.GetRHI(), nullptr);
@@ -1468,7 +1473,7 @@ namespace
                 using namespace RendererPrivate;
                 const auto StorageBinding = [](const char* Name, uint32 Set, uint32 Slot, const char* Owner = "Scene") {
                     return FMaterialShaderBinding{.Name = Name, .OwnerName = Owner, .SetIndex = Set, .BindingIndex = Slot,
-                        .Type = ERHIBindingType::StorageBuffer, .RuntimeType = ERHIBindingType::StorageBuffer,
+                        .Type = ERHIBindingType::BufferSRV, .RuntimeType = ERHIBindingType::BufferSRV,
                         .Scope = EShaderParameterBindingScope::Pass};
                 };
                 const std::array Reflected{StorageBinding("GPUSceneInstancePayloadData", 2, 1),
@@ -1505,12 +1510,12 @@ namespace
                     const std::array DeclaredViews{Data.Scene->GPUSceneInstancePayloadData, Data.Scene->GPUScenePrimitiveSceneData, Data.Scene->GPUSceneInstanceSceneData};
                     const std::array<uint64, 3> Offsets{64, 32, 0}, Sizes{32, 48, 16};
                     for (size_t I = 0; I < Bound.size(); ++I) {
-                        ASSERT_EQ(Bound[I].Resource->GetResourceType(), ERHIResourceType::BufferView);
-                        auto* View = static_cast<FRHIBufferView*>(Bound[I].Resource);
+                        ASSERT_EQ(Bound[I].Resource->GetResourceType(), ERHIResourceType::ShaderResourceView);
+                        auto* View = static_cast<FRHIShaderResourceView*>(Bound[I].Resource);
                         EXPECT_EQ(View->GetBuffer(), Ids.GetReference());
                         EXPECT_EQ(View, DeclaredViews[I]->GetRHI());
-                        EXPECT_EQ(View->GetDesc().Offset, Offsets[I]);
-                        EXPECT_EQ(View->GetDesc().Size, Sizes[I]);
+                        EXPECT_EQ(View->GetDesc().Buffer.Offset, Offsets[I]);
+                        EXPECT_EQ(View->GetDesc().Buffer.Size, Sizes[I]);
                         EXPECT_EQ(Bound[I].SetIndex, Reflected[I].SetIndex);
                         EXPECT_EQ(Bound[I].BindingIndex, Reflected[I].BindingIndex);
                     }
@@ -1524,7 +1529,7 @@ namespace
                         ASSERT_TRUE(Bindings.SetOnCommandList(List, Cache));
                         ASSERT_TRUE(Bindings.SetOnCommandList(List, Cache));
                         EXPECT_TRUE(Cache.Changed.empty());
-                        FRHIStorageBufferRange Range;
+                        FRHIAlignedBufferRange Range;
                         uint32 Offset = 0;
                         ASSERT_TRUE(List.GetStaticUniformBuffer(Slot).ResolveStorageView(0, sizeof(uint32), Range, Offset));
                         EXPECT_EQ(Range.Buffer, Ids.GetReference());
@@ -1549,7 +1554,7 @@ namespace
                     EXPECT_EQ(Undeclared.GetRHI(), nullptr);
                     for (const uint64 Invalid : {2ull, 64ull, UINT64_MAX}) {
                         Recorder.SetUniformBufferDynamicOffset(Slot, Invalid);
-                        FRHIStorageBufferRange Range;
+                        FRHIAlignedBufferRange Range;
                         uint32 Offset = 0;
                         EXPECT_FALSE(Recorder.GetStaticUniformBuffer(Slot).ResolveStorageView(0, sizeof(uint32), Range, Offset));
                     }

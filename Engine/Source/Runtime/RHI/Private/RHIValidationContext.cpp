@@ -60,12 +60,14 @@ namespace Durin
 		std::vector<FRHIShaderParameterResource> Resources;
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 		std::vector<EShaderStageFlags> Written;
+		bool bComplete = false;
 
 		void Reset(std::shared_ptr<const FPipelineLayoutDesc> NewLayout)
 		{
 			Resources.clear();
 			Owners.clear();
 			Written.clear();
+			bComplete = false;
 			Layout = std::move(NewLayout);
 		}
 
@@ -80,6 +82,7 @@ namespace Durin
 				const auto Index = It - Resources.begin();
 				if (It == Resources.end() || Slot(*It) != Slot(P))
 				{
+					bComplete = false;
 					Resources.insert(It, P);
 					Owners.emplace(Owners.begin() + Index, P.Resource);
 				}
@@ -106,14 +109,18 @@ namespace Durin
 			for (auto Word = Offset / 4; Word < End / 4; ++Word) Written[Word] |= Stages;
 		}
 
-		void CheckComplete(FName PassName) const
+		void CheckComplete(FName PassName)
 		{
+			// Slot membership and push coverage only grow until Reset. Replacements
+			// already pass ValidateShaderParameterUpdate and cannot remove a slot.
+			if (bComplete) return;
 			const auto Valid = ValidateShaderBindingCompleteness(*Layout, Resources);
 			RHI_VALIDATION_CHECKF(Valid, "Invalid shader binding snapshot: {} pass={}", ToString(Valid.error()), PassName.ToString());
 			for (const auto& Range : Layout->PushConstantRanges)
 				for (uint64 Byte = Range.Offset; Byte < uint64(Range.Offset) + Range.Size; Byte += 4)
 					RHI_VALIDATION_CHECKF(Byte / 4 < Written.size() && EnumHasAllFlags(Written[Byte / 4], Range.StageFlags),
 						"Missing push constants at offset={} pass={}", Byte, PassName.ToString());
+			bComplete = true;
 		}
 	};
 
@@ -151,13 +158,13 @@ namespace Durin
 			}
 			if (P.Type == ERHIBindingType::Texture || P.Type == ERHIBindingType::StorageImage)
 			{
-				RHI_VALIDATION_CHECK(Type == ERHIResourceType::Texture || Type == ERHIResourceType::TextureView);
-				const auto* View = Type == ERHIResourceType::TextureView ? static_cast<FRHITextureView*>(P.Resource) : nullptr;
-				auto* Texture = View ? View->GetTexture() : static_cast<FRHITexture*>(P.Resource);
 				const bool Sampled = P.Type == ERHIBindingType::Texture;
+				RHI_VALIDATION_CHECK((Sampled && Type == ERHIResourceType::Texture) || MatchesShaderView(P.Resource, P.Type));
+				const auto* View = IsShaderView(Type) ? static_cast<FRHIView*>(P.Resource) : nullptr;
+				auto* Texture = View ? View->GetTexture() : static_cast<FRHITexture*>(P.Resource);
 				const auto Usage = Sampled ? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
-				const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
-				RHI_VALIDATION_CHECK(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
+				const auto Desc = View ? View->GetDesc().Texture : MakeDefaultTextureViewDesc(*Texture, Usage);
+				if (!Consume) RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
 				if (Consume)
 				{
 					const auto Read = IsCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
@@ -173,7 +180,8 @@ namespace Durin
 				RHI_VALIDATION_CHECK(Uniform && P.Offset < Capacity && P.Size <= Capacity - P.Offset);
 				return;
 			}
-			RHI_VALIDATION_CHECK(IsBufferResource(P.Resource) || Type == ERHIResourceType::BufferView);
+			RHI_VALIDATION_CHECK(Uniform ? IsBufferResource(P.Resource) || Type == ERHIResourceType::UniformBufferView
+				: MatchesShaderView(P.Resource, P.Type));
 			const auto [Buffer, Range] = ResolveShaderBufferBinding(P);
 			const uint64 Offset = Range.Offset + (P.Type == ERHIBindingType::UniformBufferDynamic ? uint64(P.Offset) : 0);
 			RHI_VALIDATION_CHECKF(Uniform == (Range.Type == ERHIBufferViewType::Uniform)
@@ -193,12 +201,11 @@ namespace Durin
 				}
 				return;
 			}
-			const auto Access = ShaderBufferAccess(P.Type, *Buffer, IsCompute);
-			WrappedContext->ValidateBufferAccess(Buffer, Offset, Range.Size, Access.value_or(ERHIAccess::GraphicsShaderRead),
-				Access ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::GraphicsStorage);
+			WrappedContext->ValidateBufferAccess(Buffer, Offset, Range.Size, ShaderBufferAccess(P.Type, IsCompute),
+				RHIValidation::EAccessCheck::Binding);
 		}
 
-		void ValidateBindings(const FValidationBindings& Bindings, bool IsCompute)
+		void ValidateBindings(FValidationBindings& Bindings, bool IsCompute)
 		{
 			if (!Bindings.Layout) return;
 			Bindings.CheckComplete(PassName);
@@ -257,17 +264,18 @@ namespace Durin
 			RHI_VALIDATION_CHECK(Layout.IsValid());
 			std::optional<FIntPoint> Extent;
 			std::vector<FRHIResourceRange> Used;
-			auto Add = [&](const FRHIAttachmentLayout& Attachment, FRHITexture* Texture, FRHITextureView* View, ERHIAccess Access) {
-				RHI_VALIDATION_CHECKF(Texture && (!View || View->GetTexture() == Texture)
+			auto Add = [&](const FRHIAttachmentLayout& Attachment, FRHITexture* Texture, const std::optional<FRHITextureSubresourceRange>& Selection, ERHIAccess Access) {
+				RHI_VALIDATION_CHECKF(Texture
 					&& Texture->GetFormat() == Attachment.Format && Texture->GetNumSamples() == Attachment.NumSamples,
 					"Invalid attachment pass={}", Diagnostic.Pass.ToString());
-				const auto Size = View ? View->GetExtent() : FIntPoint(Texture->GetSizeX(), Texture->GetSizeY());
+				const auto Size = GetAttachmentExtent(Texture, Selection);
 				RHI_VALIDATION_CHECK(!Extent || *Extent == Size);
 				Extent = Size;
 				const auto Usage = Access == ERHIAccess::ColorAttachmentReadWrite
 					? ERHITextureViewUsage::ColorAttachment : ERHITextureViewUsage::DepthStencilAttachment;
-				const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
-				RHI_VALIDATION_CHECK(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
+				auto Desc = MakeDefaultTextureViewDesc(*Texture, Usage);
+				if (Selection) Desc.Range = *Selection;
+				RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
 				const FRHIResourceRange Range(Texture, Desc.Range);
 				for (const auto& Prior : Used)
 					RHI_VALIDATION_CHECKF(!Range.Overlaps(Prior), "Overlapping attachments pass={}", Diagnostic.Pass.ToString());
@@ -278,14 +286,14 @@ namespace Durin
 			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
 			{
 				const auto& Color = Layout.ColorAttachments[Index];
-				Add(Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetViews[Index], ERHIAccess::ColorAttachmentReadWrite);
+				Add(Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetRanges[Index], ERHIAccess::ColorAttachmentReadWrite);
 				if (Color.bHasResolveTarget)
-					Add(Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetViews[Index], ERHIAccess::ColorAttachmentReadWrite);
-				else RHI_VALIDATION_CHECK(!Info.ColorResolveTargets[Index] && !Info.ColorResolveTargetViews[Index]);
+					Add(Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetRanges[Index], ERHIAccess::ColorAttachmentReadWrite);
+				else RHI_VALIDATION_CHECK(!Info.ColorResolveTargets[Index] && !Info.ColorResolveTargetRanges[Index]);
 			}
 			if (Layout.bHasDepthStencil)
-				Add(Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView, Layout.DepthStencilAccess);
-			else RHI_VALIDATION_CHECK(!Info.DepthStencilRenderTarget && !Info.DepthStencilRenderTargetView);
+				Add(Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRange, Layout.DepthStencilAccess);
+			else RHI_VALIDATION_CHECK(!Info.DepthStencilRenderTarget && !Info.DepthStencilRange);
 		}
 
 		void ValidateUniform(const FRHIShader& Shader, const FRHIShaderParameterResource& Parameter) const
@@ -309,7 +317,7 @@ namespace Durin
 			}
 			else
 			{
-				RHI_VALIDATION_CHECK(IsBufferResource(Parameter.Resource) || Parameter.Resource->GetResourceType() == ERHIResourceType::BufferView);
+				RHI_VALIDATION_CHECK(IsBufferResource(Parameter.Resource) || Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBufferView);
 				const auto [Buffer, Range] = ResolveShaderBufferBinding(Parameter);
 				Capacity = Buffer->GetSize();
 				Offset = Range.Offset;
@@ -1196,20 +1204,22 @@ namespace Durin
 			return Inner->RHICreateBuffer(RHICmdList, CreateDesc);
 		}
 
-		auto RHICreateBufferView(
-			FRHIBuffer* Buffer,
-			const FRHIBufferViewDesc& Desc
-		) noexcept -> TRefCountPtr<FRHIBufferView> override
+		auto RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef override
 		{
-			return Inner->RHICreateBufferView(Buffer, Desc);
+			return Inner->RHICreateShaderResourceView(RHICmdList, Resource, Desc);
 		}
 
-		auto RHICreateTextureView(
-			FRHITexture* Texture,
-			const FRHITextureViewDesc& Desc
-		) noexcept -> TRefCountPtr<FRHITextureView> override
+		auto RHICreateUnorderedAccessView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef override
 		{
-			return Inner->RHICreateTextureView(Texture, Desc);
+			return Inner->RHICreateUnorderedAccessView(RHICmdList, Resource, Desc);
+		}
+
+		auto RHICreateUniformBufferView(
+			FRHIBuffer* Buffer,
+			const FRHIBufferViewDesc& Desc
+		) noexcept -> TRefCountPtr<FRHIUniformBufferView> override
+		{
+			return Inner->RHICreateUniformBufferView(Buffer, Desc);
 		}
 
 		auto RHIReadTexture2D(

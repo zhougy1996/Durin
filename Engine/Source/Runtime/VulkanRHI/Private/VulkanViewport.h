@@ -68,7 +68,7 @@ namespace Durin::VulkanRHI
 		}
 
 		auto GetCurrentAttachmentView() const -> vk::ImageView;
-		auto ResolveView(const FRHITextureViewDesc& Desc) -> FTextureViewRHIRef;
+		auto ResolveView(const FRHITextureViewDesc& Desc) -> FShaderResourceViewRHIRef;
 		auto OnGetBackBufferImage(FVulkanCommandListContext& Context) -> bool;
 		auto InvalidateSwapchain() -> void;
 		auto CommitPresentedImageState() -> void;

@@ -74,7 +74,9 @@ RenderCore reflection is the source of the pipeline layout. Typed compute shader
 parameters may include storage buffers, storage images, sampled textures,
 samplers, and uniform ranges. Vulkan keeps compute pending state separate from
 graphics dynamic and draw state, binds descriptors with the compute bind point,
-and clears an incompatible snapshot on a compute PSO change or frame reset.
+and clears pending parameters when the compute PSO changes. Each direct or
+indirect dispatch writes fresh descriptor sets from the current parameters.
+Only CPU writer storage is reused across dispatches.
 
 Every reflected descriptor element must be populated before dispatch. The
 active shader must match the compute PSO's target, code format, content hash,

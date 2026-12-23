@@ -1,285 +1,116 @@
 #include "VulkanCompletion.h"
-#include "Backend/RHICompletionBackend.h"
-
-#include "VulkanCommandBuffer.h"
+#include "RHICommandList.h"
 #include "VulkanDevice.h"
-#include "VulkanGPUTiming.h"
-#include "VulkanDiagnostics.h"
-#include "VulkanMemory.h"
+#include "VulkanQueue.h"
+#include "Threading/RunnableThread.h"
 #include "VulkanRHIPrivate.h"
-#include "VulkanSubmission.h"
-#include "Profiling/Profiling.h"
 
 namespace Durin::VulkanRHI
 {
-	FVulkanCompletionTracker::FVulkanCompletionTracker(FVulkanDevice& InDevice,
-		uint64 InDeviceGeneration, FRHIQueueId InQueue)
-		: Device(InDevice)
-		, DeviceGeneration(InDeviceGeneration)
-		, Timeline(DeviceGeneration, InQueue)
+	namespace
 	{
+		thread_local const FVulkanDevice* InterruptDevice = nullptr;
 	}
 
-	auto FVulkanCompletionTracker::CreateSyncPoint() -> FRHIGPUSyncPointRef
+	FVulkanInterruptThread::FVulkanInterruptThread(FVulkanDevice& InDevice) : Device(InDevice) {}
+
+	bool FVulkanInterruptThread::Start()
 	{
-		auto Signal = Timeline.CreateSyncPoint();
-		require(Signal);
-		return Signal;
+		vk::SemaphoreTypeCreateInfo Type(vk::SemaphoreType::eTimeline, 0);
+		vk::SemaphoreCreateInfo Info;
+		Info.setPNext(&Type);
+		// A new tail cannot change the pending wait on a single physical queue.
+		if (Device.GetPhysicalQueues().size() > 1) Wake = Device.GetHandle().createSemaphore(Info);
+		Thread.reset(FRunnableThread::Create(this, "RHIInterruptThread"));
+		return Thread != nullptr;
 	}
 
-	auto FVulkanCompletionTracker::AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> void
+	FVulkanInterruptThread::~FVulkanInterruptThread()
 	{
-		CheckRHIExecutionThread();
-		std::lock_guard Lock(SyncPointMutex);
-		require(Timeline.AssignTimelineValue(Signal));
-		LastAssignedSyncPoint = Signal;
-	}
-
-	auto FVulkanCompletionTracker::AppendOutstandingUses(FRHIRetirementPrerequisites& Uses) const -> void
-	{
-		// Assignment moves a recording into the ordered prefix atomically with this snapshot.
-		std::lock_guard Lock(SyncPointMutex);
-		if (LastAssignedSyncPoint && !LastAssignedSyncPoint.IsRetirementEligible())
-			require(Uses.Add(LastAssignedSyncPoint));
-		Timeline.AppendUnassignedUses(Uses);
-	}
-
-	auto FVulkanCompletionTracker::CancelUnsubmitted(const FRHIGPUSyncPointRef& SyncPoint) -> void
-	{
-		CheckRHIExecutionThread();
-		require(Timeline.Cancel(SyncPoint));
-	}
-
-	auto FVulkanCompletionTracker::GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef
-	{
-		std::lock_guard Lock(SyncPointMutex);
-		return LastAssignedSyncPoint;
-	}
-
-	auto FVulkanCompletionTracker::PrepareSubmission(
-		FVulkanFence* Fence,
-		std::span<FVulkanPayload* const> Payloads) -> void
-	{
-		CheckRHIExecutionThread();
-		require(!bFailed && Fence && !Payloads.empty());
-		require(Submissions.empty() || Submissions.back().bSubmitted);
-		FSubmission Submission;
-		Submission.Fence = Fence;
-		Submission.Payloads.assign(Payloads.begin(), Payloads.end());
-		// The native group shares one fence, including its final timeline value.
-		Submission.SyncPoint = Payloads.back()->GetSyncPoint();
-		Submission.Token = FRHIGPUSyncPointBackend::GetPoint(Submission.SyncPoint).Value;
-		require(Timeline.CanSubmit(Payloads.front()->GetSyncPoint()));
-		Submissions.push_back(std::move(Submission));
-	}
-
-	auto FVulkanCompletionTracker::CommitSubmission() -> FVulkanCompletionToken
-	{
-		CheckRHIExecutionThread();
-		require(!bFailed && !Submissions.empty() && !Submissions.back().bSubmitted);
-		auto& Submission = Submissions.back();
-		for (auto* Payload : Submission.Payloads)
+		if (Thread)
 		{
-			const bool bAccepted = Timeline.MarkSubmitted(Payload->GetSyncPoint());
-			require(bAccepted);
+			Stopping.store(true);
+			Kick();
+			Thread->WaitForCompletion();
 		}
-		Submission.bSubmitted = true;
-		LastSubmittedToken = Submission.Token;
-		return Submission.Token;
+		if (Wake) Device.GetHandle().destroySemaphore(Wake);
 	}
 
-	auto FVulkanCompletionTracker::FailSubmission(bool bDeviceLost) -> void
+	bool FVulkanInterruptThread::IsCurrent(const FVulkanDevice& Device)
 	{
-		CheckRHIExecutionThread();
-		bFailed = true;
-		Timeline.Fail(bDeviceLost);
+		return InterruptDevice == &Device;
 	}
 
-	auto FVulkanCompletionTracker::ReleaseAfterDeviceStopped() -> void
+	void FVulkanInterruptThread::Kick()
 	{
 		CheckRHIExecutionThread();
-		// Teardown is not successful completion. Command buffers remain in their
-		// owning pool; quarantined fences are destroyed without reuse or reset.
-		Timeline.Fail();
-		for (auto& Submission : Submissions)
-		{
-			for (auto* Payload : Submission.Payloads) delete Payload;
-			Device.GetFenceManager().DestroyFenceAfterDeviceStopped(Submission.Fence);
-		}
-		Submissions.clear();
-	}
-
-	auto FVulkanCompletionTracker::Poll() -> void
-	{
-		CheckRHIExecutionThread();
-		if (bFailed) return;
-		for (FSubmission& Submission : Submissions)
-		{
-			if (!Submission.bSubmitted) break;
-			if (!Device.GetFenceManager().IsFenceSignaled(Submission.Fence))
-			{
-				break;
-			}
-			if (!PublishCompletion(Submission)) break;
-		}
-		ReleaseCompleted();
-	}
-
-	auto FVulkanCompletionTracker::WaitForToken(
-		FVulkanCompletionToken Token) -> void
-	{
-		CheckRHIExecutionThread();
-		requiref(!bFailed, "Cannot wait for failed Vulkan submission as normal GPU completion.");
-		if (Token == 0 || Token <= CompletedToken.load(std::memory_order_acquire))
-		{
-			return;
-		}
-		const auto It = std::ranges::lower_bound(Submissions, Token, {}, &FSubmission::Token);
-		requiref(It != Submissions.end(),
-			"Unknown Vulkan completion token: token={}, completed={}, submitted={}",
-			Token, CompletedToken.load(std::memory_order_acquire), LastSubmittedToken.load());
-		const auto WaitStart = std::chrono::steady_clock::now();
-		const bool bCompleted = [&] {
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitFenceNative");
-			return Device.GetFenceManager().WaitForFence(It->Fence, UINT64_MAX);
-		}();
-		requiref(bCompleted, "Failed to wait for Vulkan completion token {}.", Token);
-		const auto WaitDuration = std::chrono::steady_clock::now() - WaitStart;
-		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(
-			std::chrono::duration_cast<std::chrono::nanoseconds>(WaitDuration).count());
-		ObserveThrough(It->Token);
-		ReleaseCompleted();
-	}
-
-	auto FVulkanCompletionTracker::WaitForSyncPoint(const FRHIGPUSyncPointRef& SyncPoint,
-		uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitForSyncPoint");
-		CheckRHIExecutionThread();
-		if (!Timeline.Owns(SyncPoint)) return ERHIGPUWaitResult::Invalid;
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("queue={} token={}",
-			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue.Index,
-			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value));
+		const auto Value = ++WakeValue;
+		WakeValue.notify_one();
+		if (!Wake) return;
+		const vk::SemaphoreSignalInfo Info(Wake, Value);
 		try
 		{
-			Poll();
-			switch (SyncPoint.GetState())
-			{
-			case ERHIGPUSubmissionState::Complete: return ERHIGPUWaitResult::Complete;
-			case ERHIGPUSubmissionState::Pending: return ERHIGPUWaitResult::Pending;
-			case ERHIGPUSubmissionState::Canceled: return ERHIGPUWaitResult::Canceled;
-			case ERHIGPUSubmissionState::Failed: return ERHIGPUWaitResult::Failed;
-			case ERHIGPUSubmissionState::DeviceLost: return ERHIGPUWaitResult::DeviceLost;
-			case ERHIGPUSubmissionState::Invalid: return ERHIGPUWaitResult::Invalid;
-			case ERHIGPUSubmissionState::Submitted: break;
-			}
-			const auto Token = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
-			const auto It = std::ranges::lower_bound(Submissions, Token, {}, &FSubmission::Token);
-			require(It != Submissions.end() && It->bSubmitted);
-			const auto Start = std::chrono::steady_clock::now();
-			const bool bComplete = [&] {
-				DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitFenceNative");
-				return Device.GetFenceManager().WaitForFence(It->Fence, TimeoutNanoseconds);
-			}();
-			GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now() - Start).count());
-			if (!bComplete) return ERHIGPUWaitResult::Timeout;
-			ObserveThrough(It->Token);
-			ReleaseCompleted();
-			return SyncPoint.IsComplete() ? ERHIGPUWaitResult::Complete : ERHIGPUWaitResult::Timeout;
+			if (Device.GetGpuProperties().apiVersion >= VK_API_VERSION_1_2)
+				Device.GetHandle().signalSemaphore(Info);
+			else Device.GetHandle().signalSemaphoreKHR(Info);
 		}
 		catch (const vk::SystemError& Error)
 		{
-			const bool bDeviceLost = Error.code().value() == static_cast<int>(vk::Result::eErrorDeviceLost);
-			FailSubmission(bDeviceLost);
-			return bDeviceLost ? ERHIGPUWaitResult::DeviceLost : ERHIGPUWaitResult::Failed;
+			Fail(Error);
 		}
 	}
 
-	auto FVulkanCompletionTracker::WaitForAll() -> void
+	void FVulkanInterruptThread::Fail(const vk::SystemError& Error)
 	{
-		if (bFailed) return;
-		WaitForToken(LastSubmittedToken.load());
+		Stopping.store(true);
+		const bool Lost = Error.code().value() == static_cast<int>(vk::Result::eErrorDeviceLost);
+		for (auto* Queue : Device.GetPhysicalQueues()) Queue->FailSubmission(Lost);
 	}
 
-	auto FVulkanCompletionTracker::GetLastSubmittedToken() const
-		-> FVulkanCompletionToken
+	uint32 FVulkanInterruptThread::Run()
 	{
-		return LastSubmittedToken.load();
-	}
-
-	auto FVulkanCompletionTracker::GetCompletedToken() const
-		-> FVulkanCompletionToken
-	{
-		return CompletedToken.load(std::memory_order_acquire);
-	}
-
-	auto FVulkanCompletionTracker::GetPendingSubmissionCount() const -> uint64
-	{
-		CheckRHIExecutionThread();
-		return Submissions.size();
-	}
-
-	auto FVulkanCompletionTracker::ObserveThrough(
-		FVulkanCompletionToken Token) -> void
-	{
-		for (FSubmission& Submission : Submissions)
+		InterruptDevice = &Device;
+		const auto Queues = Device.GetPhysicalQueues();
+		std::vector<vk::Semaphore> Semaphores(Queues.size() + 1);
+		std::vector<uint64> Values(Queues.size() + 1);
+		Semaphores[0] = Wake;
+		try
 		{
-			if (Submission.Token > Token)
+			for (;;)
 			{
-				break;
-			}
-			requiref(Device.GetFenceManager().IsFenceSignaled(Submission.Fence),
-				"Vulkan queue completion was not contiguous at token {}.",
-				Submission.Token);
-			if (!PublishCompletion(Submission)) break;
-		}
-	}
-
-	auto FVulkanCompletionTracker::AppendAllocationUses(const std::shared_ptr<void>& Owner,
-		FRHIRetirementPrerequisites& Uses) const -> void
-	{
-		CheckRHIExecutionThread();
-		for (const auto& Submission : Submissions)
-			for (const auto* Payload : Submission.Payloads)
-				if (Payload->AllocationOwners.contains(Owner))
+				// Snapshot before inspecting queue heads so a concurrent commit cannot be lost.
+				Values[0] = WakeValue.load() + 1;
+				if (Stopping.load()) break;
+				uint32 Count = 1;
+				for (auto* Queue : Queues)
 				{
-					require(Uses.Add(Submission.SyncPoint));
-					break;
+					if (const auto Next = Queue->ProcessInterruptQueue())
+					{
+						Semaphores[Count] = Queue->GetTimelineSemaphore();
+						Values[Count++] = Next;
+					}
 				}
-	}
-
-	auto FVulkanCompletionTracker::PublishCompletion(FSubmission& Submission) -> bool
-	{
-		for (auto* Payload : Submission.Payloads)
-			if (!Payload->TimingQueries.empty()
-				&& !Device.GetGPUTimingManager().ResolveCompleted(Payload->TimingQueries)) return false;
-		// The fence covers the group. Publish every reservation in order after resolving results.
-		for (auto* Payload : Submission.Payloads)
-		{
-			const bool bObserved = Timeline.ObserveCompleted(Payload->GetSyncPoint());
-			require(bObserved);
-		}
-		CompletedToken.store(Submission.Token, std::memory_order_release);
-		return true;
-	}
-
-	auto FVulkanCompletionTracker::ReleaseCompleted() -> void
-	{
-		while (!Submissions.empty()
-			&& Submissions.front().SyncPoint.IsRetirementEligible())
-		{
-			FSubmission& Submission = Submissions.front();
-			for (FVulkanPayload* Payload : Submission.Payloads)
-			{
-				for (FVulkanCommandBuffer* CommandBuffer : Payload->CommandBuffers)
+				if (Count == 1)
 				{
-					CommandBuffer->Retire();
+					WakeValue.wait(Values[0] - 1);
+					continue;
 				}
-				delete Payload;
+				const uint32 First = Wake ? 0 : 1;
+				const vk::SemaphoreWaitInfo Info(vk::SemaphoreWaitFlagBits::eAny, Count - First,
+					Semaphores.data() + First, Values.data() + First);
+				// A bounded wait also permits shutdown if a lost device rejects the CPU signal.
+				constexpr uint64 Timeout = 10'000'000;
+				if (Device.GetGpuProperties().apiVersion >= VK_API_VERSION_1_2)
+					(void)Device.GetHandle().waitSemaphores(Info, Timeout);
+				else
+					(void)Device.GetHandle().waitSemaphoresKHR(Info, Timeout);
 			}
-			Device.GetFenceManager().ReleaseFence(Submission.Fence);
-			Submissions.pop_front();
 		}
+		catch (const vk::SystemError& Error)
+		{
+			Fail(Error);
+		}
+		InterruptDevice = nullptr;
+		return 0;
 	}
 } // namespace Durin::VulkanRHI

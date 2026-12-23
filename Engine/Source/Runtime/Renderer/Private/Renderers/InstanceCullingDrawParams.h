@@ -13,7 +13,7 @@ namespace Durin
 		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<P, T, FRDGBufferSRVRef>(
 			Name, Offset, ERDGParameterMemberKind::BufferSRV, ERDGResourceKind::Buffer,
 			ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			ERHIBindingType::StorageBuffer, BindingName);
+			ERHIBindingType::BufferSRV, BindingName);
 	}
 
 	// The draw selects one stream for this shader slot. A compacted stream is produced by the graph.

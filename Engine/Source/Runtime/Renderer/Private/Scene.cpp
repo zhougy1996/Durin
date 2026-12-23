@@ -561,19 +561,10 @@ namespace Durin
 		StaticMeshUpdateIndex = static_cast<int32>(Scene->PrimitivesNeedingStaticMeshUpdate.size());
 		Scene->PrimitivesNeedingStaticMeshUpdate.push_back(this);
 	}
-	void FScene::UpdateSceneUniformBuffers(FRHICommandListBase& Commands, uint64 Device)
+	void FScene::UpdateSceneUniformBuffers(FRHICommandListBase& Commands)
 	{
 		CheckRenderingThread();
-		if (UniformDevice != Device)
-		{
-			UniformDevice = Device;
-			for (auto* Info : Primitives)
-			{
-				if (Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
-					Info->GetSplineMeshProxy().CreateRenderThreadResources(Commands);
-			}
-		}
-		else if (!bCollectionsDirty) return;
+		if (!bCollectionsDirty) return;
 		bCollectionsDirty = false;
 		for (auto& [Id, Collection] : MaterialParameterCollections)
 		{
@@ -625,7 +616,7 @@ namespace Durin
 		require(Graph.GetState() == ERDGBuilderState::Building);
 		WaitForCacheMeshDrawCommandsTask();
 		Resources.SurfaceMaterials.UpdateDeferredMaterials(FRHICommandListImmediate::Get());
-		UpdateSceneUniformBuffers(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread().Device);
+		UpdateSceneUniformBuffers(FRHICommandListImmediate::Get());
 		UpdateAllPrimitiveSceneInfos();
 		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
 		if (!Config.Version) return {};

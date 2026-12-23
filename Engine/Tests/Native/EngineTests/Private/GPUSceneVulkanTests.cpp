@@ -10,7 +10,6 @@
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "Modules/ModuleManager.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -43,8 +42,7 @@ namespace Durin
 
 		void CheckPartialBufferCopy(FRHICommandListImmediate& Commands)
 		{
-			FRendererResourceCoordinator Coordinator;
-			FRendererRDGAllocator Allocator(Coordinator);
+			FRendererRDGAllocator Allocator;
 			FRDGBuilder Graph;
 			Graph.BeginCapture();
 			Graph.Configure({.bEnablePassCulling = true});
@@ -140,8 +138,7 @@ namespace Durin
 			auto Run = [&](bool ExpectUpload, bool Reject = false, bool CancelReadbacks = false,
 				FGPUSceneDynamicAllocation* Recycle = nullptr) {
 				EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate& Commands) {
-					FRendererResourceCoordinator Coordinator;
-					FRendererRDGAllocator Allocator(Coordinator);
+					FRendererRDGAllocator Allocator;
 					Scene->UpdateAllPrimitiveSceneInfos();
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnablePassCulling = true});

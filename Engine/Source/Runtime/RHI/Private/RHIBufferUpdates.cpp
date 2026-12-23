@@ -53,9 +53,15 @@ namespace Durin
 				if (Layout.Resources.empty()) continue;
 				const auto& Member = Layout.Resources[Index];
 				const auto Type = Reference->GetResourceType();
+				if (IsShaderView(Type))
+				{
+					if (!MatchesShaderView(Reference, Member.Type)) return false;
+					continue;
+				}
+				if (IsBufferBinding(Member.Type) || Member.Type == ERHIBindingType::StorageImage) return false;
 				if (Member.Type == ERHIBindingType::Sampler && Type != ERHIResourceType::Sampler) return false;
 				if (Member.Type == ERHIBindingType::Texture && Type != ERHIResourceType::Texture
-					&& Type != ERHIResourceType::TextureReference && Type != ERHIResourceType::TextureView) return false;
+					&& Type != ERHIResourceType::TextureReference) return false;
 			}
 			return true;
 		}

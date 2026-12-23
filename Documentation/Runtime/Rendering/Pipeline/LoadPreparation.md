@@ -126,9 +126,7 @@ when picking is enabled in the renderer configuration.
 Collectors run outside the manager lock with locally owned inputs. Cache
 admission rechecks material, shader and configuration validity and serializes
 with renderer invalidation. An invalidated batch cannot restore retired work.
-Device invalidation retires renderer requests without replacing accepted
-material maps or advancing the shader generation. Shader reload advances
-the shader generation without a device reset. Renderer shutdown closes
+Shader reload advances the shader generation. Renderer shutdown closes
 admission and retires all remaining requests. Failed
 diagnostics remain available, but `IsCurrent` independently prevents reuse.
 

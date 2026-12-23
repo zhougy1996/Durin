@@ -39,7 +39,7 @@ namespace Durin
 		for (const auto& B : Bindings)
 		{
 			if (B.Name.empty() || B.OwnerName.empty() || !B.ArraySize || B.ArraySize > 1024
-				|| B.Type > ERHIBindingType::StorageImage || B.RuntimeType > ERHIBindingType::StorageImage
+				|| !IsValidBindingType(B.Type) || !IsValidBindingType(B.RuntimeType)
 				|| (B.Type != B.RuntimeType && !(B.Type == ERHIBindingType::UniformBuffer && B.RuntimeType == ERHIBindingType::UniformBufferDynamic))
 				|| !Seen.emplace(B.SetIndex, B.BindingIndex).second || !Names.insert(B.Name).second) return;
 			// Scene texture inputs are supplied by the render graph.

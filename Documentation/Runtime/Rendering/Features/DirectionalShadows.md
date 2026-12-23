@@ -4,7 +4,7 @@ Summary: Describes per-light depth atlases, cascade fitting, receiver filtering 
 
 Modules: RenderCore, Renderer, Engine, VulkanRHI
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-23
 
 ## Ownership and selection
 
@@ -210,7 +210,8 @@ atlas limits, overlap and caster membership.
 
 Telemetry separates unique casters from per-cascade submissions. CPU timings
 separate fitting and caster preparation from resource preparation. Optional
-GPU timings isolate shadow depth from Scene Color. `ProfilesFiveBoxesWithPersistentDrawCommands`
+GPU timings isolate shadow depth from Scene Color. In the separate
+`DirectionalShadowPerformanceVulkanTests` target, `ProfilesFiveBoxesWithPersistentDrawCommands`
 and `ProfilesFrozenHighOverlapPreparationFixture` require warm static command
 hits and zero misses with one and three cascades. For a non-shipping
 diagnostic run, set `DURIN_SHADOW_OVERLAP=1`. The high-overlap fixture

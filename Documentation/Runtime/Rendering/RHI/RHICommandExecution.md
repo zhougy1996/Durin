@@ -18,6 +18,9 @@ thread. The registered game thread is accepted only when no rendering thread
 exists, so initialization, shutdown, and synchronous single-threaded operation
 use the same fallback. A live rendering thread never grants game-thread backend
 execution permission. Unknown, worker, and IO threads remain rejected.
+Vulkan's device interrupt thread has no RHI execution privileges. It may
+resolve submitted timestamps and return completed command buffers and
+descriptor pools. Native command buffer reset stays with the pool borrower.
 
 `RHIInit`, `RHIInitWithBackendForTests`, and `RHIExit` require the registered game
 thread and no live rendering thread. Initialization precedes rendering-thread
@@ -526,8 +529,8 @@ leave the shared texture tracker unchanged. Secondary jobs inherit the
 native pass from the enclosing primary. Queue order follows the order of the recorded lists.
 
 Lists share the primary command buffer, descriptor pools and
-resource lease within the job. Full compatible private descriptor pools grow from 32 to 64
-and then 128 sets. Successful results retain native descriptor pools
+resource lease within the job. Typed pools grow from 32 to 64
+and then 128 allocations per pool. Successful results retain native descriptor pools
 through GPU completion. Enqueuing a completed batch does not advance the
 submission fence or trigger an extra GPU submit.
 The translation probe can force serial execution or observe entry to each
@@ -682,7 +685,8 @@ Ordered events execute in this sequence:
 
 At the render-thread fence command, the immediate list’s owning executor seals the current prefix with `SubmitFence`. The returned CPU fence covers that submission and its ordered trailing actions.
 A fence created with no open work captures the last submission event. GPU work may still be in flight.
-Vulkan submission tokens and their pooled fences represent queue completion.
+Vulkan observes queue completion per payload through timeline semaphore
+values or individual fallback fences.
 
 `FRHIGPUSyncPoint` is a noncopyable one-shot metadata object; owning
 `FRHIGPUSyncPointRef` copies retain the same identity from recording through
@@ -693,17 +697,30 @@ result processing. `GetState()` distinguishes Pending, Submitted, Complete,
 Canceled, Failed and DeviceLost; an empty reference reports Invalid. Observers
 survive backend teardown without holding a native fence or backend pointer.
 
-Backend replay attaches each logical signal once to its payload's producer.
-Multiple signals may share that producer. A producer identifies its device
-generation and physical queue immediately. Its value stays zero until ordered
-submission, so pending dependencies use producer identity, never coordinate
-equality. Queue roles can share one physical queue. Foreign or replacement
-devices reject queries even if retained metadata reports completion.
+The recording lease has one writer. Replay registers the original signal
+once with its physical queue. Final discard can cancel an unregistered
+signal only after replay is no longer possible. Registration publishes
+the immutable queue timeline before readers can observe the binding.
+Every signal holds its own value. A single queue watermark and failure
+state determine the outcome of submitted signals, including after device
+shutdown. An already completed prefix remains successful on later failure.
+The payload can own many distinct signals. Pending dependencies use signal
+identity because their values are still zero. Queue roles can share one
+physical queue. Foreign or replacement devices reject queries even if
+retained metadata reports completion.
 
-Only the submission owner calls `AssignTimelineValue` in physical queue order.
-`FRHIGPUQueueTimeline::CanSubmitBatch` checks the resulting assigned prefix
-without mutating it. Unassigned recordings occupy no position in that prefix.
-Native acceptance precedes each `MarkSubmitted` call.
+The general timeline supports assigned reservations and out-of-order
+observations. Only the submission owner calls `AssignTimelineValue` in
+physical queue order. `FRHIGPUQueueTimeline::CanSubmitBatch` checks the
+assigned prefix without mutating it. Native acceptance precedes
+`MarkSubmitted`.
+
+Vulkan uses the FIFO pair exclusively. Native submission uses private
+consecutive values. On success `MarkSubmittedInOrder` binds each value
+to every sync point on that payload. No assigned reservation deque is
+needed. One consumer calls `ObserveCompletedInOrder` in accepted order.
+Failure excludes both writers. Retained submitted signals observe
+failure through the shared timeline even after leaving the recording map.
 
 `FRHIRetirementPrerequisites` retains exact deduplicated logical uses, including
 unassociated recordings. Adding a use may prune already retireable entries.
@@ -717,7 +734,7 @@ retain every producer and never replace failed/canceled output with a later valu
 `RHIWaitForCompletion` waits an exact submitted sync point with a GPU timeout and
 returns separate pending, timeout, cancellation, failure and device-loss
 outcomes. CPU dispatch latency is outside that GPU timeout. The wait does not
-submit pending GPU work or infer completion from another device generation.
+submit pending GPU work or infer completion from another queue timeline.
 `WaitForRHIGPUSyncPoint` first observes terminal metadata and is safe after
 backend shutdown. Pending recordings return Pending without dispatching replay
 or blocking the backend thread on its own work; submitted signals route through
@@ -895,8 +912,9 @@ Frame-critical staging, upload, readback, submission,
 presentation, and admitted native-backing allocation remain terminal unless their own
 public contract explicitly permits failure.
 
-At `BeginFrame`, Vulkan polls completion, waits the exact prerequisites of its
-selected pacing slot, and prepares a completion-eligible descriptor pool batch.
+At `BeginFrame`, Vulkan polls completion and waits the exact prerequisites of
+its selected pacing slot. Descriptor pools follow recording and submission
+lifetimes independently of frame pacing.
 The render thread dispatches this boundary asynchronously through
 `DispatchToRHIThread`; it can prepare later frames while the RHI lane waits.
 The `RHI.BeginFrame.Dispatch` scope measures dispatch.

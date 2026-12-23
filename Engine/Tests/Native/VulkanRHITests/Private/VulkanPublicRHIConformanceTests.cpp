@@ -176,8 +176,7 @@ namespace Durin::VulkanRHI
 					Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
 						EShaderStageFlags::Fragment, 0, ERHIBindingType::Texture);
 					auto ReadPipeline = GDynamicRHI->RHICreateGraphicsPipelineState("SampleDynamicColors", Initializer);
-					auto View = GDynamicRHI->RHICreateTextureView(Target,
-						MakeDefaultTextureViewDesc(*Target, ERHITextureViewUsage::Sampled));
+					auto View = Commands.CreateShaderResourceView(Target, FRHIViewDesc::CreateTextureSRV());
 					auto Output = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("SampledColors", 8, 8, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
@@ -230,9 +229,9 @@ namespace Durin::VulkanRHI
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});
-				// The two sparse empty sets share one descriptor; both color bindings share another.
+				// Each sparse set has its own writer. Changing only dynamic offsets reuses all three.
 				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - CreationsBefore,
-					Order ? 3u : 2u);
+					Order ? 4u : 3u);
 			}
 		};
 		for (const bool FullValidation : {false, true})
@@ -256,7 +255,7 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanValidationTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
+	TEST_F(FVulkanValidationTests, DescriptorWritersReuseUnchangedSetsWithinEachPipeline)
 	{
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
@@ -362,6 +361,12 @@ namespace Durin::VulkanRHI
 				Commands.SetPreparedShaderParameters(AlternateCommon);
 				Commands.SetPreparedShaderParameters(AlternateRed);
 				Commands.Draw({.VertexCount = 3});
+				// Return to the first PSO in the same recording. Its old sets are no longer selectable.
+				Commands.SetGraphicsPipelineState(*Pipeline);
+				Commands.SetPreparedShaderParameters(Common);
+				Commands.SetPreparedShaderParameters(Green);
+				Commands.SetViewport(2, 0, 0, 4, 8, 1);
+				Commands.Draw({.VertexCount = 3});
 				Commands.EndRenderPass();
 				FByteBuffer Pixels;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
@@ -377,14 +382,13 @@ namespace Durin::VulkanRHI
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});
-				// Common, empty, red, green, and the incompatible common layout.
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 5u);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Occupancy, 5u);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorValueOccupancy, 4u);
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Hits, 7u);
+				// Four pipeline selections with three sets each, plus one material replacement.
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 13u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Occupancy, 0u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorValueOccupancy, 0u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Hits, 2u);
 
-				// The serial control can reuse the parent cache. The independent
-				// primary needs all three snapshots even before pool retirement.
+				// Readback sealed the serial payload. Both serial and independent recordings start fresh.
 				std::array<FRHICommandList, 4> Chunks;
 				for (uint32 Index = 0; Index < Chunks.size(); ++Index)
 				{
@@ -403,7 +407,7 @@ namespace Durin::VulkanRHI
 				{
 					if (Index > 1)
 						GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-							SubmitAndRetireDescriptorPoolsForTesting();
+							SubmitImmediateContextForTesting();
 							WaitForAllVulkanSubmissionsForTesting();
 						});
 					std::atomic<size_t> Translated = 0;
@@ -421,7 +425,7 @@ namespace Durin::VulkanRHI
 						Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 					});
 					EXPECT_EQ(Translated.load(), Index == 0 ? 0u : 1u);
-					EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 5u + Index * 3u);
+					EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 16u + Index * 3u);
 				}
 				// Independent recorders publish constants without submitting the creating lists.
 				auto CreateMaterial = [&](uint32 Index) {
@@ -518,10 +522,8 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Other);
 				auto OtherPass = Pass;
 				OtherPass.ColorRenderTargets[0] = Other;
-				auto OtherView = GDynamicRHI->RHICreateTextureView(Other,
-					MakeDefaultTextureViewDesc(*Other, ERHITextureViewUsage::ColorAttachment));
-				ASSERT_TRUE(OtherView);
-				OtherPass.ColorRenderTargetViews[0] = OtherView;
+				OtherPass.ColorRenderTargetRanges[0] = MakeDefaultTextureViewDesc(*Other,
+					ERHITextureViewUsage::ColorAttachment).Range;
 				Commands.Transition(std::array{FRHITransitionInfo::Whole(Other.GetReference(),
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -664,9 +666,7 @@ namespace Durin::VulkanRHI
 				Commands.Transition(std::array{Durin::FRHITransitionInfo{
 					Sampled, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-				FTextureViewRHIRef SampledView = GDynamicRHI->RHICreateTextureView(
-					Sampled, MakeDefaultTextureViewDesc(
-						*Sampled, ERHITextureViewUsage::Sampled));
+				FShaderResourceViewRHIRef SampledView = Commands.CreateShaderResourceView(Sampled, FRHIViewDesc::CreateTextureSRV());
 				TRefCountPtr<FRHISampler> Sampler =
 					GDynamicRHI->RHICreateSampler(FRHISamplerDesc{});
 				ASSERT_TRUE(SampledView && Sampler);
@@ -772,21 +772,21 @@ namespace Durin::VulkanRHI
 				EXPECT_GT(ModeSnapshots[ModeIndex].Timing.ReadyResultCount, 0u);
 				EXPECT_EQ(ModeSnapshots[ModeIndex].Naming.ActiveRegionDepth, 0u);
 				EXPECT_EQ(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorSnapshots.Occupancy, 512u);
+					.DescriptorSnapshots.Occupancy, 0u);
 				EXPECT_EQ(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorValueOccupancy, 1536u);
+					.DescriptorValueOccupancy, 0u);
 				EXPECT_GE(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorSnapshots.Hits, 1u);
-				EXPECT_GE(ModeSnapshots[ModeIndex].PipelineCache
-					.DescriptorSnapshots.Evictions, 1u);
+					.DescriptorSnapshots.Hits, 513u);
+				EXPECT_EQ(ModeSnapshots[ModeIndex].PipelineCache
+					.DescriptorSnapshots.Evictions, 0u);
 
 				FRHIDiagnosticSnapshot StatisticsReset;
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 					GDynamicRHI->RHIResetDiagnosticStatistics();
 					StatisticsReset = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});
-				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Occupancy, 512u);
-				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorValueOccupancy, 1536u);
+				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Occupancy, 0u);
+				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorValueOccupancy, 0u);
 				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Hits, 0u);
 			});
 		}

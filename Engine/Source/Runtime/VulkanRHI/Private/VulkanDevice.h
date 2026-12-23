@@ -18,6 +18,7 @@
 namespace Durin::VulkanRHI
 {
 	class FVulkanSubmissionCoordinator;
+	class FVulkanInterruptThread;
 	struct FVulkanQueueFamilyCandidate
 	{
 		vk::QueueFlags Flags;
@@ -86,9 +87,8 @@ namespace Durin::VulkanRHI
 	class FVulkanGraphicsPipelineState;
 	class FVulkanComputePipelineState;
 	class FVulkanFrame;
-	class FVulkanGlobalDescriptorPool;
+	class FVulkanDescriptorPoolsManager;
 	class FVulkanDescriptorSetLayoutCache;
-	class FVulkanCompletionTracker;
 	class FVulkanTransferArena;
 	class FVulkanUniformBufferPool;
 	class FVulkanDynamicBufferPool;
@@ -220,8 +220,10 @@ namespace Durin::VulkanRHI
 
 		auto GetGraphicsQueue() const -> FVulkanQueue* { return GraphicsQueue; }
 		auto GetQueueCapabilities() const -> const FRHIQueueCapabilities& { return QueueCapabilities; }
-		auto GetDeviceGeneration() const -> uint64 { return DeviceGeneration; }
 		auto FindQueue(FRHIQueueId Id) const -> FVulkanQueue*;
+		auto GetPhysicalQueues() const -> std::span<FVulkanQueue* const> { return PhysicalQueues; }
+		bool UsesInterruptThread() const { return InterruptThread != nullptr; }
+		void KickInterruptThread();
 		VULKANRHI_API auto PollQueues() const -> void;
 		auto WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void;
 		auto GetSubmissionCoordinator() const -> FVulkanSubmissionCoordinator& { return *SubmissionCoordinator; }
@@ -232,7 +234,6 @@ namespace Durin::VulkanRHI
 
 		auto GetFenceManager() -> FVulkanFenceManager& { return FenceManager; }
 		// Graphics-only compatibility path for consumers not yet migrated to use sets.
-		VULKANRHI_API auto GetCompletionTracker() const -> FVulkanCompletionTracker&;
 		auto GetUploadArena() -> FVulkanTransferArena& { return *UploadArena; }
 		auto GetDynamicBufferPool() -> FVulkanDynamicBufferPool& { return *DynamicBufferPool; }
 		auto GetUniformBufferPool() -> FVulkanUniformBufferPool&
@@ -242,7 +243,7 @@ namespace Durin::VulkanRHI
 
 		auto GetPipelineManager() const -> FVulkanPipelineManager& { return *PipelineManager; }
 
-		auto GetGlobalDescriptorPool() const -> FVulkanGlobalDescriptorPool& { return *GlobalDescriptorPool; }
+		auto GetDescriptorPoolsManager() const -> FVulkanDescriptorPoolsManager& { return *DescriptorPoolsManager; }
 
 		auto GetDescriptorSetLayoutCache() const -> FVulkanDescriptorSetLayoutCache& { return *DescriptorSetCache; }
 
@@ -254,8 +255,16 @@ namespace Durin::VulkanRHI
 		auto GetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics
 		{
 			std::lock_guard Lock(PipelineCacheStatisticsMutex);
-			return PipelineCacheStatistics;
+			auto Result = PipelineCacheStatistics;
+			const auto ComputeSets = ComputeSetCount.load(std::memory_order_relaxed);
+			Result.DescriptorSnapshots.Misses += ComputeSets;
+			Result.DescriptorSnapshots.NativeCreations += ComputeSets;
+			Result.DescriptorAllocations += ComputeSets;
+			Result.DescriptorSnapshots.Hits += GraphicsSetHits.load(std::memory_order_relaxed);
+			return Result;
 		}
+		void RecordComputeSets(size_t Count) { ComputeSetCount.fetch_add(Count, std::memory_order_relaxed); }
+		void RecordGraphicsSetHit() { GraphicsSetHits.fetch_add(1, std::memory_order_relaxed); }
 		// Descriptor-cache operations compose on replay; recursive ownership lets
 		// their nested accounting remain one coherent snapshot transaction.
 		class FPipelineStatisticsAccess : public std::unique_lock<std::recursive_mutex>
@@ -300,11 +309,11 @@ namespace Durin::VulkanRHI
 		FVulkanMemoryManager MemoryManager;
 
 		FVulkanFenceManager FenceManager;
-		const uint64 DeviceGeneration = AllocateRHIDeviceGeneration();
 		bool bSupportsTimelineSemaphores = false;
 		uint32 ComputeQueueIndex = 0;
 		// Owns each physical queue once; role pointers may alias these entries.
 		std::vector<FVulkanQueue*> PhysicalQueues;
+		std::unique_ptr<FVulkanInterruptThread> InterruptThread;
 		FVulkanTransferArena* UploadArena = nullptr;
 		FVulkanUniformBufferPool* UniformBufferPool = nullptr;
 		FVulkanDynamicBufferPool* DynamicBufferPool = nullptr;
@@ -315,7 +324,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanPipelineManager* PipelineManager = nullptr;
 
-		FVulkanGlobalDescriptorPool* GlobalDescriptorPool = nullptr;
+		FVulkanDescriptorPoolsManager* DescriptorPoolsManager = nullptr;
 
 		FVulkanDescriptorSetLayoutCache* DescriptorSetCache = nullptr;
 
@@ -325,6 +334,8 @@ namespace Durin::VulkanRHI
 		FRHIPipelineMetadataTracker CacheMetadata;
 		FRHIPipelineMetadataTracker NativeMetadata;
 		FRHIPipelineCacheStatistics PipelineCacheStatistics;
+		std::atomic<uint64> ComputeSetCount{0};
+		std::atomic<uint64> GraphicsSetHits{0};
 		mutable std::recursive_mutex PipelineCacheStatisticsMutex;
 
 		FVulkanQueue* GraphicsQueue = nullptr;

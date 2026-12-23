@@ -262,7 +262,7 @@ depth transfers remain outside the RHI contract.
 routes and valid GPU samples. It reports timing observations.
 [Deferred Directional Lighting](../Features/DeferredDirectionalLighting.md#memory-and-qualification)
 lists the current production budgets. Main, auxiliary, preview, thumbnail,
-Present, offscreen, resize, alternating-extent, reload, device-invalidation,
+Present, offscreen, resize, alternating-extent, reload,
 and shutdown coverage must remain qualified as consumers are added.
 
 Hybrid production qualification measures 120 frames after 30 warm-up frames.

@@ -7,8 +7,6 @@
 
 namespace Durin
 {
-	class FRendererResourceCoordinator;
-
 	// Attributes retained RDG bytes without participating in allocation identity.
 	enum class ERDGAllocationObservation : uint8
 	{
@@ -31,8 +29,7 @@ namespace Durin
 	class RENDERER_API FRendererRDGAllocator final : public FRDGResourceAllocator
 	{
 	public:
-		explicit FRendererRDGAllocator(
-			FRendererResourceCoordinator& InCoordinator);
+		FRendererRDGAllocator();
 		~FRendererRDGAllocator();
 		auto SupportsAsyncCompute() const -> bool override { return true; }
 
@@ -46,7 +43,6 @@ namespace Durin
 
 	private:
 		struct FState;
-		FRendererResourceCoordinator& Coordinator;
 		std::unique_ptr<FState> State;
 	};
 } // namespace Durin

@@ -279,11 +279,10 @@ Shader references come from the same publication. An unavailable class skips onl
 dependent batches. Prepared batches retain their typed shader references and supply their output,
 depth, blend, and shader state to the PSO cache. Persistent vertex and index upload
 buffers grow to bounded power-of-two capacities through required-success
-native factories. Device invalidation releases pipelines,
-declarations, atlas resources, and upload buffers before lazy reconstruction;
-shutdown performs the same ordered release.
+native factories. Renderer shutdown releases pipelines, declarations,
+atlas resources and upload buffers.
 
-Creation slots track their declared shader, device, and manual dependencies. Successful
+Creation slots track their declared shader and manual dependencies. Successful
 payloads remain cached until a relevant generation changes. Shader preparation
 failures retain their owned cause and retry dependencies, suppressing repeated
 attempts until a relevant generation changes. This includes recognized PSO
@@ -312,8 +311,7 @@ frame resources keep their failure boundary. Pending replacements participate in
 preparation waits without turning deferred creation into a failure diagnostic.
 Editor installation may retain an accepted version only through its own explicit
 transaction, such as the texture update protocol above. The generic slot supplies
-no installed-version fallback. Device-generation changes always discard dependent
-RHI payloads. This seam does not recover a lost Vulkan device or a failed RHI executor.
+no installed-version fallback. This seam does not recover a lost Vulkan device or a failed RHI executor.
 
 Engine render data retains the [finalized material map](../Materials/MaterialShaderStages.md#atomic-admission).
 Each material resource owns its collection bindings. Passes reuse both stages from one factory partition of the selected map. Renderer invalidation drops pass bindings and PSOs
@@ -338,7 +336,7 @@ views.
 
 Renderer route-policy changes use the separate configuration version described
 in [Load preparation](LoadPreparation.md#renderer-preparation-configuration).
-They retire obsolete readiness observations without advancing shader/device
+They retire obsolete readiness observations without advancing shader or manual
 generations or clearing exact native PSO cache entries.
 
 Renderer owns these development commands:
@@ -357,29 +355,18 @@ reuse completed shader and pipeline work.
 New failures and changed fingerprints produce one diagnostic, and successful
 retry reports one recovery transition.
 
-`FRendererResourceCoordinator` owns command admission and the shader, device,
-and manual generation counters. It explicitly supplies accepted generations
-to the RenderCore global map while `FRendererModule` fans requests out to its
-remaining concrete owners. Shader and manual invalidation leave
-reconstruction lazy. Device invalidation releases every dependent payload
-before advancing the device generation, recreates only startup defaults, and
-leaves feature resources to rebuild on demand.
+`FRendererResourceCoordinator` owns command admission and the shader and
+manual generation counters. `FRendererModule` invalidates mesh preparation,
+applies the requested generation change and requests global shader compilation.
+Feature resources resolve on demand. A device rebuild is outside this lifecycle.
 
-`FRendererModule` is the explicit cross-module request and focused-test entry
-point. Shutdown stops coordinator admission, releases resources on the render
-thread and flushes queued commands before destroying the module state.
-Feature renderers receive the coordinator by reference. No active coordinator
-pointer or process service-locator path exists.
-
-The device-invalidation request is a tested internal seam, not a claim of
-Vulkan device-loss recovery. Renderer shutdown closes command admission,
-unregisters development commands, enqueues release, and flushes rendering work.
-Texture Editor retains module ownership of its preview slot and releases it
-through its own ordered shutdown.
-
-The renderer device generation tracks invalidation within one RHI session.
-Shutdown drains consumers before releasing shader modules and emptying the
-resource cache. Installed maps have no reuse guarantee across RHI exit.
+Shutdown stops admission, unregisters development commands and waits for
+asynchronous RDG execution before releasing renderer resources on the render
+thread. Explicit release empties the RDG texture and buffer pools. The allocator
+does not consult the coordinator on acquisition. The module flushes queued
+commands before destroying its state. Texture Editor releases its preview
+slot through its own ordered shutdown. Installed maps have no reuse guarantee
+across RHI exit.
 
 ## Creation Measurement Boundaries
 

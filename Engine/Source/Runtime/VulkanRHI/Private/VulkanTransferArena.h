@@ -4,7 +4,7 @@
 
 #include "RHI.h"
 
-#include "VulkanCompletion.h"
+#include "RHICompletion.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanRHIAPI.h"
 

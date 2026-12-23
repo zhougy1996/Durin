@@ -78,20 +78,17 @@ namespace Durin
 				requiref(!Binding.bGraphResource, "RDG uniform buffer '{}' requires pass parameters", Binding.Name);
 				AppendBindingElements<FRHIUniformBufferRange>(Binding, Bytes, Resources);
 				break;
-			case ERHIBindingType::StorageBuffer:
-				AppendBindingElements<FRHIStorageBufferRange>(Binding, Bytes, Resources);
-				break;
 			default:
 				AppendBindingElements<FRHIResource*>(Binding, Bytes, Resources);
 				break;
 			}
 		}
 
-		auto GetPassTextureView(const FRDGRecordingScope& Scope, FRHITexture* Texture, const FRDGTextureParameter& DeclaredView,
-			ERHIBindingType BindingType, std::string_view ShaderName, std::string_view FieldName) -> FTextureViewRHIRef
+		auto GetPassTextureView(FRHICommandListBase& Commands, const FRDGRecordingScope& Scope, FRHITexture* Texture, const FRDGTextureParameter& DeclaredView,
+			ERHIBindingType BindingType, std::string_view ShaderName, std::string_view FieldName) -> TRefCountPtr<FRHIView>
 		{
 			requiref(Texture, "Pass '{}' shader texture '{}' has no backing", Scope.GetPassName(), FieldName);
-			auto View = RDGPrivate::GetOrCreateShaderTextureView(Scope.GetTextureViewCache(DeclaredView.Texture),
+			auto View = RDGPrivate::GetOrCreateShaderTextureView(Commands, Scope.GetTextureViewCache(DeclaredView.Texture),
 				Texture, DeclaredView.Range, BindingType == ERHIBindingType::StorageImage
 					? ERHITextureViewUsage::Storage : ERHITextureViewUsage::Sampled);
 			checkf(View,
@@ -101,7 +98,7 @@ namespace Durin
 			return View;
 		}
 
-		auto AppendRDGShaderBinding(const FRDGRecordingScope& Scope, const FRDGParameterLayoutLeaf& Leaf,
+		auto AppendRDGShaderBinding(FRHICommandListBase& Commands, const FRDGRecordingScope& Scope, const FRDGParameterLayoutLeaf& Leaf,
 			const void* ParameterData, const FShaderParameterBinding& Binding, std::string_view ShaderName,
 			std::vector<FRHIShaderParameterResource>& Resources, std::vector<TRefCountPtr<FRHIResource>>& RetainedTextureViews) -> void
 		{
@@ -149,7 +146,7 @@ namespace Durin
 				{
 					auto Resolve = [&]<typename Wrapper>() {
 						const auto& Field = ReadWrapper.template operator()<Wrapper>();
-						return GetPassTextureView(Scope, Field.Texture->GetRHI(), {Field.Texture, Field.Range},
+						return GetPassTextureView(Commands, Scope, Field.Texture->GetRHI(), {Field.Texture, Field.Range},
 							Binding.Type, ShaderName, Leaf.Path);
 					};
 					auto View = Member.Kind == ERDGParameterMemberKind::TextureAccess
@@ -161,25 +158,20 @@ namespace Durin
 				{
 					auto ResolveBuffer = [&]<typename Wrapper>() {
 						const auto& GraphBuffer = ReadWrapper.template operator()<Wrapper>();
-						const auto& Range = [&]() -> decltype(auto) {
-							if constexpr (std::is_pointer_v<Wrapper>)
-							{
-								auto* View = GraphBuffer->GetRHI();
-								require(View);
-								Parameter.Resource = View->GetBuffer();
-								return View->GetDesc();
-							}
-							else
-							{
-								Parameter.Resource = GraphBuffer.Buffer->GetRHI();
-								return (GraphBuffer);
-							}
-						}();
-						Parameter.Offset = static_cast<uint32>(Range.Offset);
-						Parameter.Size = static_cast<uint32>(Range.Size);
-						checkf(Parameter.Offset == Range.Offset && Parameter.Size == Range.Size,
-							"Render graph pass '{}' parameter '{}' buffer range exceeds "
-							"shader submission limits", Scope.GetPassName(), Leaf.Path);
+						if constexpr (std::is_pointer_v<Wrapper>)
+						{
+							Parameter.Resource = GraphBuffer->GetRHI();
+							require(Parameter.Resource);
+						}
+						else
+						{
+							auto* Buffer = GraphBuffer.Buffer->GetRHI();
+							require(Buffer && GraphBuffer.Offset <= UINT32_MAX && GraphBuffer.Size <= UINT32_MAX);
+							auto View = CreateShaderBufferView(Commands, Buffer, Binding.Type, GraphBuffer.Offset, GraphBuffer.Size);
+							require(View);
+							Parameter.Resource = View.GetReference();
+							RetainedTextureViews.emplace_back(Parameter.Resource);
+						}
 					};
 					if (Member.Kind == ERDGParameterMemberKind::Buffer)
 						ResolveBuffer.template operator()<FRDGBufferParameter>();
@@ -369,7 +361,7 @@ namespace Durin
 			if (LeafIndex != UINT32_MAX)
 			{
 				const auto& Leaf = Layout->Leaves[LeafIndex];
-				AppendRDGShaderBinding(Scope, Leaf, ParameterData, Binding, ShaderName, Resources, RetainedTextureViews);
+				AppendRDGShaderBinding(RHICmdList, Scope, Leaf, ParameterData, Binding, ShaderName, Resources, RetainedTextureViews);
 				continue;
 			}
 

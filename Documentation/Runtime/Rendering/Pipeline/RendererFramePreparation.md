@@ -169,7 +169,7 @@ rows idle for at least 120 frames.
 Material rebinding, structural material publication, instance-list changes
 and primitive removal clear the affected scene's preparation cache. Geometry
 replacement publishes a fresh record and changed publication IDs select fresh
-entries. Shader, device and manual resource invalidation clear the registered
+entries. Shader reload and manual resource invalidation clear the registered
 preparation caches. Scene teardown releases the cache with its draw storage.
 Borrowed values keep their existing reference-counted frame lifetime through
 all these transitions.

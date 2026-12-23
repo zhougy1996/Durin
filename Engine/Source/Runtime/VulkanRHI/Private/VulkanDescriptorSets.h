@@ -4,21 +4,35 @@
 #include "VulkanRHIAPI.h"
 
 #include "VulkanPlatform.h"
+#include "Tasks/Task.h"
 
 #include "RHIResources.h"
-#include "RHICompletion.h"
 
 namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 	class FVulkanLayout;
-	using FVulkanCompletionToken = uint64;
 
 	// Accumulates descriptor counts required to allocate a compatible Vulkan pool.
 	struct FVulkanDescriptorRequirements
 	{
 		uint32 MaxSets = 0;
-		std::unordered_map<vk::DescriptorType, uint32> DescriptorCounts;
+		// All currently supported descriptor types are core Vulkan types.
+		std::array<uint32, static_cast<size_t>(vk::DescriptorType::eInputAttachment) + 1> Counts{};
+		auto operator[](vk::DescriptorType Type) -> uint32&
+		{
+			const auto Index = static_cast<size_t>(Type);
+			require(Index < Counts.size());
+			return Counts[Index];
+		}
+		bool operator==(const FVulkanDescriptorRequirements&) const = default;
+		struct FHasher
+		{
+			size_t operator()(const FVulkanDescriptorRequirements& Key) const
+			{
+				return FXxHash64::HashBuffer(Key.Counts.data(), sizeof(Key.Counts)).HashValue ^ Key.MaxSets;
+			}
+		};
 
 		auto ScaleToSetCapacity(uint32 TargetSetCapacity) const
 			-> FVulkanDescriptorRequirements
@@ -34,14 +48,14 @@ namespace Durin::VulkanRHI
 
 			FVulkanDescriptorRequirements Result;
 			Result.MaxSets = static_cast<uint32>(ScaledSetCapacity);
-			for (const auto& [Type, Count] : DescriptorCounts)
+			for (size_t Index = 0; Index < Counts.size(); ++Index)
 			{
+				const uint32 Count = Counts[Index];
 				const uint64 ScaledCount = AllocationCapacity * Count;
 				checkf(ScaledCount <= std::numeric_limits<uint32>::max(),
 					"Vulkan descriptor pool type capacity overflow: type={}, requestedDescriptors={}, allocations={}",
-					vk::to_string(Type), Count, AllocationCapacity);
-				Result.DescriptorCounts.emplace(
-					Type, static_cast<uint32>(ScaledCount));
+					Index, Count, AllocationCapacity);
+				Result.Counts[Index] = static_cast<uint32>(ScaledCount);
 			}
 			return Result;
 		}
@@ -49,22 +63,26 @@ namespace Durin::VulkanRHI
 		auto Add(const FVulkanDescriptorRequirements& Other) -> void
 		{
 			MaxSets += Other.MaxSets;
-			for (const auto& [Type, Count] : Other.DescriptorCounts)
-			{
-				DescriptorCounts[Type] += Count;
-			}
+			for (size_t Index = 0; Index < Counts.size(); ++Index) Counts[Index] += Other.Counts[Index];
 		}
 	};
 
-	inline constexpr uint32 InitialDescriptorPoolSetCapacity = 512;
-	inline constexpr uint32 MaxDescriptorPoolSetCapacity = 65536;
-
-	constexpr auto GetNextDescriptorPoolSetCapacity(uint32 CurrentCapacity)
-		-> uint32
+	// Registered once per layout. IDs are local to the backend and never serialized.
+	class FVulkanDescriptorPoolUsage
 	{
-		return CurrentCapacity >= MaxDescriptorPoolSetCapacity
-			? MaxDescriptorPoolSetCapacity
-			: std::min(MaxDescriptorPoolSetCapacity, CurrentCapacity * 2u);
+	public:
+		FVulkanDescriptorPoolUsage() = default;
+		VULKANRHI_API explicit FVulkanDescriptorPoolUsage(const FVulkanDescriptorRequirements& InRequirements);
+		uint32 GetTypesUsageID() const { return TypesUsageID; }
+		const FVulkanDescriptorRequirements& GetRequirements() const { return Requirements; }
+	private:
+		FVulkanDescriptorRequirements Requirements;
+		uint32 TypesUsageID = 0;
+	};
+
+	constexpr uint32 DescriptorPoolAllocations(size_t Index)
+	{
+		return 32u << std::min<size_t>(Index, 2);
 	}
 
 	// Describes the array of descriptor set layouts which will be used to create pipeline layouts.
@@ -79,6 +97,7 @@ namespace Durin::VulkanRHI
 		struct FSetLayout
 		{
 			std::vector<vk::DescriptorSetLayoutBinding> LayoutBindings;
+			FVulkanDescriptorPoolUsage Usage;
 			FXxHash64 Hash;
 
 			auto GenerateHash() -> void
@@ -113,7 +132,7 @@ namespace Durin::VulkanRHI
 
 		auto GetLayouts() const -> const std::vector<FSetLayout>& { return SetLayouts; }
 
-		auto GetDescriptorRequirements() const -> FVulkanDescriptorRequirements;
+		auto GetUsage() const -> const FVulkanDescriptorPoolUsage& { return Usage; }
 
 		auto GetHash() const -> uint64 { return Hash.HashValue; }
 
@@ -141,7 +160,7 @@ namespace Durin::VulkanRHI
 		void GenerateHash();
 
 		// The number of descriptors of each type in the layout, used for descriptor pool creation
-		std::unordered_map<vk::DescriptorType, uint32> LayoutTypes;
+		FVulkanDescriptorPoolUsage Usage;
 
 		std::vector<FSetLayout> SetLayouts;
 
@@ -244,11 +263,8 @@ namespace Durin::VulkanRHI
 		auto GetHandle() const -> vk::DescriptorPool { return DescriptorPool; }
 		auto GetMaxSets() const -> uint32 { return MaxDescriptorSets; }
 		auto GetAllocatedSets() const -> uint32 { return NumAllocatedDescriptorSets; }
-		auto GetPeakAllocatedSets() const -> uint32 { return PeakAllocatedDescriptorSets; }
-		auto GetDescriptorCapacity(vk::DescriptorType Type) const -> uint32;
-		auto CanAllocate(const FVulkanDescriptorRequirements& Requirements) const -> bool;
 		auto AllocateSets(std::span<const vk::DescriptorSetLayout> Layouts,
-			const FVulkanDescriptorRequirements& Requirements) -> std::vector<vk::DescriptorSet>;
+			std::span<vk::DescriptorSet> OutSets) -> bool;
 		auto Reset() -> void;
 
 	private:
@@ -258,48 +274,52 @@ namespace Durin::VulkanRHI
 
 		uint32 MaxDescriptorSets;
 		uint32 NumAllocatedDescriptorSets;
-		uint32 PeakAllocatedDescriptorSets;
-		std::unordered_map<vk::DescriptorType, uint32> DescriptorCapacities;
-		std::unordered_map<vk::DescriptorType, uint32> NumAllocatedDescriptors;
 	};
 
-	// Coordinates descriptor allocation and caching across frames for one device.
-	class FVulkanGlobalDescriptorPool
+	class FVulkanTypedDescriptorPoolSet
 	{
 	public:
-		VULKANRHI_API explicit FVulkanGlobalDescriptorPool(FVulkanDevice& InDevice);
-
-		VULKANRHI_API ~FVulkanGlobalDescriptorPool();
-
-		VULKANRHI_API auto AllocateDescriptorSets(
-			std::span<const vk::DescriptorSetLayout> Layouts,
-			const FVulkanDescriptorRequirements& Requirements
-		) -> std::vector<vk::DescriptorSet>;
-
-		VULKANRHI_API auto PrepareForUse() -> void;
-		auto GetAllocationOwner() const -> std::shared_ptr<void> { require(ActiveOwner); return ActiveOwner; }
-		auto GetGeneration() const -> uint64 { return Generation; }
-		VULKANRHI_API auto RetireUsedPools() -> void;
-
+		FVulkanTypedDescriptorPoolSet(const FVulkanDescriptorRequirements& InRequirements, uint64& InCapacity)
+			: Requirements(InRequirements), Capacity(InCapacity) {}
+		void AllocateDescriptorSets(FVulkanDevice& Device, std::span<const vk::DescriptorSetLayout> Layouts,
+			std::span<vk::DescriptorSet> OutSets);
 	private:
-		struct FPoolBatch
-		{
-			std::vector<std::unique_ptr<FVulkanDescriptorPool>> Pools;
-			std::weak_ptr<void> Owner;
-			uint64 RetirementOrder = 0;
-			uint32 ExpansionCount = 0;
-		};
-		auto CreatePool(const FVulkanDescriptorRequirements& Requirements,
-			uint32 TargetMaxSets) -> FVulkanDescriptorPool&;
-		auto GetActiveBatch() -> FPoolBatch&;
+		friend class FVulkanDescriptorPoolSetContainer;
+		FVulkanDescriptorRequirements Requirements;
+		uint64& Capacity;
+		std::vector<std::unique_ptr<FVulkanDescriptorPool>> Pools;
+		size_t Current = 0;
+	};
 
-		FVulkanDevice& Device;
-		std::vector<FPoolBatch> Batches;
-		uint32 ActiveBatchIndex = std::numeric_limits<uint32>::max();
-		uint64 NextRetirementOrder = 1;
-		uint64 Generation = 0;
-		struct FAllocationLease {};
-		std::shared_ptr<void> ActiveOwner;
+	class FVulkanDescriptorPoolSetContainer
+	{
+	public:
+		// Typed pools borrow this container's capacity counter.
+		FVulkanDescriptorPoolSetContainer() = default;
+		FVulkanDescriptorPoolSetContainer(const FVulkanDescriptorPoolSetContainer&) = delete;
+		FVulkanDescriptorPoolSetContainer& operator=(const FVulkanDescriptorPoolSetContainer&) = delete;
+		FVulkanTypedDescriptorPoolSet& AcquireTypedPoolSet(const FVulkanDescriptorPoolUsage& Usage);
+	private:
+		friend class FVulkanDescriptorPoolsManager;
+		void Reset();
+		bool bUsed = true;
+		uint64 LastFrameUsed = 0;
+		uint64 Capacity = 0;
+		std::unordered_map<uint32, FVulkanTypedDescriptorPoolSet> Groups;
+	};
+
+	class FVulkanDescriptorPoolsManager
+	{
+	public:
+		~FVulkanDescriptorPoolsManager();
+		FVulkanDescriptorPoolSetContainer& AcquirePoolSetContainer();
+		void ReleasePoolSet(FVulkanDescriptorPoolSetContainer& Container);
+		VULKANRHI_API bool GC();
+	private:
+		std::mutex Mutex;
+		std::vector<std::unique_ptr<FVulkanDescriptorPoolSetContainer>> PoolSets;
+		uint64 Frame = 0;
+		Tasks::TTask<void> AsyncDeletionTask;
 	};
 } // namespace Durin::VulkanRHI
 

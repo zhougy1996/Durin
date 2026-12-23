@@ -108,19 +108,19 @@ namespace Durin::VulkanRHI
 		return AcquiredView->ImageView;
 	}
 
-	auto FVulkanBackBuffer::ResolveView(const FRHITextureViewDesc& Desc) -> FTextureViewRHIRef
+	auto FVulkanBackBuffer::ResolveView(const FRHITextureViewDesc& Desc) -> FShaderResourceViewRHIRef
 	{
 		CheckRHIExecutionThread();
+		require(Desc == MakeDefaultTextureViewDesc(*this, ERHITextureViewUsage::Sampled));
 		if (GetBoundRenderingBackBuffer(*this))
 		{
-			return new FVulkanTextureView(Device, this, Desc, RenderingBackBuffer->GetDefaultView());
+			return new TVulkanShaderView<FRHIShaderResourceView>(Device, this, RenderingBackBuffer->GetDefaultView());
 		}
 		check(AcquiredView);
 		auto& Acquired = *AcquiredView;
 		check(Acquired.Image == Image);
-		check(Desc.Usage == ERHITextureViewUsage::Sampled);
 		auto& View = Acquired.SampledView;
-		if (!View) View = new FVulkanTextureView(Device, this, Desc, Acquired.ImageView);
+		if (!View) View = new TVulkanShaderView<FRHIShaderResourceView>(Device, this, Acquired.ImageView);
 		return View;
 	}
 

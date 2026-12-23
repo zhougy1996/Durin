@@ -12,41 +12,37 @@ namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 
-	// Owns the optional Vulkan texel-buffer view for one portable counted range.
-	class FVulkanBufferView final : public FRHIBufferView
+	// The shader view owns this record. The buffer only links it while live.
+	struct FVulkanLinkedView
 	{
-	public:
-		FVulkanBufferView(FVulkanDevice& InDevice, FRHIBuffer* InBuffer,
-			const FRHIBufferViewDesc& InDesc, vk::Result& OutResult);
-		~FVulkanBufferView() override;
-
-		auto GetHandle() const -> vk::BufferView { return BufferView; }
-
-	private:
-		FVulkanDevice& Device;
-		vk::BufferView BufferView{};
+		// PreviousLink points to the head or to the preceding view's Next.
+		FVulkanLinkedView** PreviousLink = nullptr;
+		FVulkanLinkedView* Next = nullptr;
+		FRHIBufferViewDesc Desc;
+		vk::DescriptorBufferInfo BufferInfo{};
+		uint64 HandleId = 0;
+		vk::BufferView Handle{};
+		uint64 ViewId = 0;
 	};
 
-	// Owns the Vulkan image view for one exact portable texture subresource range.
-	class FVulkanTextureView final : public FRHITextureView
+	template<class Role>
+	class TVulkanShaderView final : public Role
 	{
 	public:
-		FVulkanTextureView(FVulkanDevice& InDevice, FRHITexture* InTexture,
-			const FRHITextureViewDesc& InDesc, vk::Result& OutResult);
-		FVulkanTextureView(FVulkanDevice& InDevice, FRHITexture* InTexture, const FRHITextureViewDesc& InDesc)
-			: FRHITextureView(InTexture, InDesc), Device(InDevice) {}
-		FVulkanTextureView(FVulkanDevice& InDevice, FRHITexture* InTexture, const FRHITextureViewDesc& InDesc, vk::ImageView BorrowedView)
-			: FRHITextureView(InTexture, InDesc), Device(InDevice), ImageView(BorrowedView), bOwnsImageView(false) {}
-		~FVulkanTextureView() override;
-
-		auto MarkUsedByFramebuffer() -> void { bUsedByFramebuffer = true; }
+		TVulkanShaderView(FRHICommandListBase& RHICmdList, FVulkanDevice& InDevice, FRHIViewableResource* Resource, const FRHIViewDesc& Desc);
+		TVulkanShaderView(FVulkanDevice& InDevice, FRHITexture* Texture, vk::ImageView Borrowed)
+			: Role(Texture, FRHIViewDesc::CreateTextureSRV()), Device(InDevice), ImageView(Borrowed)
+		{
+			check(Texture->HasExternalBacking());
+		}
+		~TVulkanShaderView() override;
+		auto GetBufferView() const -> const FVulkanLinkedView& { return *BufferView; }
 		auto GetHandle() const -> vk::ImageView { return ImageView; }
 
 	private:
 		FVulkanDevice& Device;
 		vk::ImageView ImageView{};
-		bool bOwnsImageView = true;
-		bool bUsedByFramebuffer = false;
+		std::unique_ptr<FVulkanLinkedView> BufferView;
 	};
 
 	// Borrows one Vulkan image/view pair owned by a non-RHI aggregate such as a swapchain.
@@ -54,6 +50,6 @@ namespace Durin::VulkanRHI
 	{
 		vk::Image Image;
 		vk::ImageView ImageView;
-		FTextureViewRHIRef SampledView;
+		FShaderResourceViewRHIRef SampledView;
 	};
 }

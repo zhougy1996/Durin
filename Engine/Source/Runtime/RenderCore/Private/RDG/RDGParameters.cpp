@@ -201,7 +201,8 @@ namespace Durin::RDGPrivate
 				case ERDGParameterMemberKind::BufferSRV:
 				case ERDGParameterMemberKind::BufferUAV:
 					bShapeValid = bBufferKind && Member.RangeKind == ERDGParameterRangeKind::BufferBytes
-						&& Member.bShaderBinding && Member.ShaderBindingType == ERHIBindingType::StorageBuffer
+						&& Member.bShaderBinding && IsBufferBinding(Member.ShaderBindingType)
+						&& IsBufferUAVBinding(Member.ShaderBindingType) == (Member.Kind == ERDGParameterMemberKind::BufferUAV)
 						&& !Member.bPassManagedTransition && Member.ResultAccess == ERHIAccess::None
 						&& (Member.Kind == ERDGParameterMemberKind::BufferSRV
 							? Member.Use == ERDGUse::Read && !Member.bDiscard
@@ -259,12 +260,10 @@ namespace Durin::RDGPrivate
 						|| Member.Kind == ERDGParameterMemberKind::BufferSRV
 						|| Member.Kind == ERDGParameterMemberKind::BufferUAV
 						|| Member.Kind == ERDGParameterMemberKind::BufferAccess)
-						&& Member.ShaderBindingType
-							== ERHIBindingType::StorageBuffer;
+						&& IsBufferBinding(Member.ShaderBindingType);
 					const bool bUav = Member.ShaderBindingType
 						== ERHIBindingType::StorageImage
-						|| (Member.ShaderBindingType == ERHIBindingType::StorageBuffer
-							&& Member.Use != ERDGUse::Read);
+						|| IsBufferUAVBinding(Member.ShaderBindingType);
 					const ERHIAccess ShaderRead = ERHIAccess::GraphicsShaderRead
 						| ERHIAccess::ComputeShaderRead;
 					const ERHIAccess ShaderReadWrite =
@@ -531,35 +530,30 @@ namespace Durin
 		Desc.Range = Attachment.Range;
 		requiref(IsTextureViewDescValid(Attachment.Texture, Desc),
 			"Graph attachment has an unrepresentable exact native view.");
-		FTextureViewRHIRef View = Attachment.ViewCache
-			? Attachment.ViewCache->GetOrCreate(Attachment.Texture, Desc)
-			: GDynamicRHI ? GDynamicRHI->RHICreateTextureView(Attachment.Texture, Desc)
-			: FTextureViewRHIRef(new FRHITextureView(Attachment.Texture, Desc));
-		requiref(View, "Graph attachment could not create its exact native view.");
-		return {std::move(View), MakeRDGAttachmentLayout(Attachment.Texture->GetFormat(),
+		return {Attachment.Texture, Desc.Range, MakeRDGAttachmentLayout(Attachment.Texture->GetFormat(),
 			Attachment.Access, Attachment.LoadAction, Attachment.StoreAction, Attachment.Texture->GetNumSamples()), Attachment.Access};
 	}
 
 	auto FRDGNativeAttachmentBinding::BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void
 	{
-		requiref(View && Index < Pass.RenderTargetLayout.NumColorRenderTargets
-			&& View->GetDesc().Usage == ERHITextureViewUsage::ColorAttachment
+		requiref(Texture && Index < Pass.RenderTargetLayout.NumColorRenderTargets
+			&& Access == ERHIAccess::ColorAttachmentReadWrite
 			&& !Pass.RenderTargetLayout.ColorAttachments[Index].bHasResolveTarget
 			&& Pass.RenderTargetLayout.ColorAttachments[Index].RenderTarget == Layout,
 			"Native color attachment does not match its declared graph layout.");
-		Pass.ColorRenderTargets[Index] = View->GetTexture();
-		Pass.ColorRenderTargetViews[Index] = View.GetReference();
+		Pass.ColorRenderTargets[Index] = Texture.GetReference();
+		Pass.ColorRenderTargetRanges[Index] = Range;
 	}
 
 	auto FRDGNativeAttachmentBinding::BindDepthStencil(FRHIRenderPassInfo& Pass) const -> void
 	{
-		requiref(View && Pass.RenderTargetLayout.bHasDepthStencil
-			&& View->GetDesc().Usage == ERHITextureViewUsage::DepthStencilAttachment
+		requiref(Texture && Pass.RenderTargetLayout.bHasDepthStencil
+			&& Access != ERHIAccess::ColorAttachmentReadWrite
 			&& Pass.RenderTargetLayout.DepthStencilAttachment == Layout
 			&& Pass.RenderTargetLayout.DepthStencilAccess == Access,
 			"Native depth attachment does not match its declared graph layout.");
-		Pass.DepthStencilRenderTarget = View->GetTexture();
-		Pass.DepthStencilRenderTargetView = View.GetReference();
+		Pass.DepthStencilRenderTarget = Texture.GetReference();
+		Pass.DepthStencilRange = Range;
 	}
 
 	auto BuildRDGParameterLayout(const FRDGParametersMetadata* Metadata,
@@ -683,12 +677,12 @@ namespace Durin
 	template auto FRDGTexture::GetRHI() const -> FRHITexture*;
 	template auto FRDGBuffer::GetRHI() const -> FRHIBuffer*;
 
-	auto FRDGBufferView::GetRHI() const -> FRHIBufferView*
+	auto FRDGBufferView::GetRHI() const -> FRHIView*
 	{
 		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredBufferView(this) : nullptr;
 	}
 
-	auto FRDGTextureView::GetRHI() const -> FRHITextureView*
+	auto FRDGTextureView::GetRHI() const -> FRHIView*
 	{
 		return GExecutingPass && GExecutingPass->Resources.DeclaresTextureView(this) ? Native : nullptr;
 	}

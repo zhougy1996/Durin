@@ -52,7 +52,8 @@ namespace Durin
 			{
 			case ERHIBindingType::UniformBuffer:
 			case ERHIBindingType::UniformBufferDynamic:
-			case ERHIBindingType::StorageBuffer:
+			case ERHIBindingType::BufferSRV:
+			case ERHIBindingType::BufferUAV:
 				Next = &NextBuffer; Limit = ShaderFormat::MaximumMetalBuffers; break;
 			case ERHIBindingType::Texture:
 			case ERHIBindingType::StorageImage:
@@ -149,7 +150,8 @@ namespace Durin::ShaderFormat
 			{
 			case ERHIBindingType::UniformBuffer:
 			case ERHIBindingType::UniformBufferDynamic:
-			case ERHIBindingType::StorageBuffer:
+			case ERHIBindingType::BufferSRV:
+			case ERHIBindingType::BufferUAV:
 				Next = &NextBuffer; Limit = MaximumMetalBuffers; break;
 			case ERHIBindingType::Texture:
 			case ERHIBindingType::StorageImage:

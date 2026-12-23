@@ -28,7 +28,6 @@ namespace Durin
 		ViewportRectChange = 1 << 5,
 		ProjectionChange = 1 << 6,
 		InactiveGapExpiry = 1 << 8,
-		DeviceInvalidation = 1 << 9,
 		ManualInvalidation = 1 << 10,
 		DuplicateSubmission = 1 << 11,
 	};
@@ -149,8 +148,7 @@ namespace Durin
 		auto Invalidate(ESceneViewDiscontinuity Cause) -> void
 		{
 			VolumetricCloudHistory.Invalidate(Cause);
-			if (HasAnyViewDiscontinuity(Cause, ESceneViewDiscontinuity::DeviceInvalidation)) HZBOcclusionTester = {};
-			else HZBOcclusionTester.Invalidate();
+			HZBOcclusionTester.Invalidate();
 		}
 		auto GetVolumetricCloudHistory() -> FVolumetricCloudViewHistory&
 		{

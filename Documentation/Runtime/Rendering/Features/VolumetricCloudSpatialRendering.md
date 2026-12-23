@@ -79,7 +79,7 @@ sampled/storage views. Route selection finishes before graph compilation.
 Allocation and retention follow [frame resource lifetimes](../Pipeline/RendererFramePreparation.md#resource-lifetime-classes);
 feature byte costs do not define independent cache quotas.
 
-Shader/device/manual generations control persistent-payload retry and
+Shader and manual generations control persistent-payload retry and
 invalidation. Same-device replacement may retain a compatible complete shader
 or pipeline; transient targets never borrow another view's stale output.
 Shutdown releases feature payloads and the white-weather fallback, while the

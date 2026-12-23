@@ -25,13 +25,16 @@ namespace Durin
 {
 	static auto GetShaderTexture(const FRHIShaderParameterResource& Parameter) -> MTL::Texture*
 	{
-		if (auto* Texture = dynamic_cast<FMetalTexture*>(Parameter.Resource))
+		if (auto* Texture = dynamic_cast<FMetalTexture*>(Parameter.Resource); Texture && Parameter.Type == ERHIBindingType::Texture)
 			return Texture->GetHandle();
-		auto* View = dynamic_cast<FMetalTextureView*>(Parameter.Resource);
-		const auto Usage = Parameter.Type == ERHIBindingType::Texture
-			? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
-		requiref(View && View->GetDesc().Usage == Usage, "Invalid Metal shader texture view.");
-		return View->GetHandle();
+		if (IsShaderView(Parameter.Resource->GetResourceType()))
+		{
+			require(MatchesShaderView(Parameter.Resource, Parameter.Type));
+			return Parameter.Type == ERHIBindingType::Texture
+				? static_cast<TMetalShaderView<FRHIShaderResourceView>*>(Parameter.Resource)->GetHandle()
+				: static_cast<TMetalShaderView<FRHIUnorderedAccessView>*>(Parameter.Resource)->GetHandle();
+		}
+		RHITerminateOnFailure("Metal texture binding", "expected a typed shader view");
 	}
 
 	namespace
@@ -88,9 +91,7 @@ namespace Durin
 					"Metal baseline accepts only graphics queue zero.");
 				for (const auto& Wait : Desc.Waits)
 				{
-					const auto Point = FRHIGPUSyncPointBackend::GetPoint(Wait);
-					requiref(Point.DeviceGeneration == State->Generation
-						&& Point.Queue == Desc.Queue
+					requiref(State->Timeline->Owns(Wait)
 						&& Wait.GetState() != ERHIGPUSubmissionState::Canceled
 						&& Wait.GetState() != ERHIGPUSubmissionState::Failed,
 						"Metal GPU dependency must belong to live work on this queue.");
@@ -119,10 +120,9 @@ namespace Durin
 					"Metal GPU submission end requires an active recording and signal.");
 				{
 					std::lock_guard Lock(State->Mutex);
-					Active->Producer = State->Timeline->CreateSyncPoint();
-					requiref(Active->Producer
-						&& FRHIGPUSyncPointBackend::Attach(Signal, Active->Producer),
-						"Metal GPU signal could not attach to its queue reservation.");
+					requiref(State->Timeline->RegisterSyncPoint(Signal),
+						"Metal GPU signal must be live and unassigned.");
+					Active->Producer = Signal;
 				}
 				Pending.push_back(std::move(*Active));
 				Active.reset();
@@ -201,20 +201,21 @@ namespace Durin
 					&& bool(Info.DepthStencilRenderTarget)
 						== Info.RenderTargetLayout.bHasDepthStencil,
 					"Metal baseline supports up to four color attachments with optional depth.");
-				const auto ValidateAttachment = [](FRHITexture* Target, FRHITextureView* View,
+				const auto ValidateAttachment = [](FRHITexture* Target, const std::optional<FRHITextureSubresourceRange>& Selection,
 					ERHITextureViewUsage Usage) {
 					auto* Texture = dynamic_cast<FMetalTexture*>(Target);
-					require(Texture && (!View || View->GetTexture() == Target));
-					const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Target, Usage);
-					require(Desc.Usage == Usage && IsTextureViewDescValid(Target, Desc));
+					require(Texture);
+					auto Desc = MakeDefaultTextureViewDesc(*Target, Usage);
+					if (Selection) Desc.Range = *Selection;
+					require(IsTextureViewDescValid(Target, Desc));
+					require(Desc.Range.FirstMip == 0);
+					if (Usage == ERHITextureViewUsage::ColorAttachment)
+						require(Target->GetDimension() == ETextureDimension::Texture2D && Desc.Range.FirstArrayLayer == 0);
 					return Desc.Range;
 				};
-				const auto Extent = [](FRHITexture* Texture, FRHITextureView* View) {
-					return View ? View->GetExtent() : FIntPoint(Texture->GetSizeX(), Texture->GetSizeY());
-				};
 				const auto RenderExtent = Info.RenderTargetLayout.NumColorRenderTargets > 0
-					? Extent(Info.ColorRenderTargets[0], Info.ColorRenderTargetViews[0])
-					: Extent(Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView);
+					? GetAttachmentExtent(Info.ColorRenderTargets[0], Info.ColorRenderTargetRanges[0])
+					: GetAttachmentExtent(Info.DepthStencilRenderTarget, Info.DepthStencilRange);
 				auto Desc = NS::RetainPtr(MTL::RenderPassDescriptor::renderPassDescriptor());
 				for (uint32 Index = 0;
 					Index < Info.RenderTargetLayout.NumColorRenderTargets; ++Index)
@@ -231,7 +232,7 @@ namespace Durin
 						&& Target->GetNumSamples() == 1 && Layout.NumSamples == 1
 						&& Target->GetFormat() == Layout.Format
 						&& IsMetalColorRenderFormat(Layout.Format)
-						&& Extent(Target, Info.ColorRenderTargetViews[Index]) == RenderExtent
+						&& GetAttachmentExtent(Target, Info.ColorRenderTargetRanges[Index]) == RenderExtent
 						&& EnumHasAnyFlags(Target->GetFlags(),
 							ETextureCreateFlags::RenderTargetable)
 						&& Info.ColorClearValues[Index].Binding == EClearBinding::Color,
@@ -239,7 +240,7 @@ namespace Durin
 					auto* Texture = static_cast<FMetalTexture*>(Target)->GetHandle();
 					auto* Attachment = Desc->colorAttachments()->object(Index);
 					Attachment->setTexture(Texture);
-					const auto Range = ValidateAttachment(Info.ColorRenderTargets[Index], Info.ColorRenderTargetViews[Index],
+					const auto Range = ValidateAttachment(Info.ColorRenderTargets[Index], Info.ColorRenderTargetRanges[Index],
 						ERHITextureViewUsage::ColorAttachment);
 					Attachment->setLevel(Range.FirstMip);
 					Attachment->setSlice(Range.FirstArrayLayer);
@@ -275,7 +276,7 @@ namespace Durin
 						&& DepthLayout.Format == EPixelFormat::D32
 						&& Depth->GetNumSamples() == 1
 						&& DepthLayout.NumSamples == 1
-						&& Extent(Depth, Info.DepthStencilRenderTargetView) == RenderExtent
+						&& GetAttachmentExtent(Depth, Info.DepthStencilRange) == RenderExtent
 						&& EnumHasAnyFlags(Depth->GetFlags(),
 							ETextureCreateFlags::DepthStencilTargetable)
 						&& Info.DepthStencilClearValue.Binding
@@ -283,7 +284,7 @@ namespace Durin
 						"Metal depth attachment does not match its render pass layout.");
 					DepthTexture = static_cast<FMetalTexture*>(Depth)->GetHandle();
 					Desc->depthAttachment()->setTexture(DepthTexture);
-					const auto Range = ValidateAttachment(Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView,
+					const auto Range = ValidateAttachment(Info.DepthStencilRenderTarget, Info.DepthStencilRange,
 						ERHITextureViewUsage::DepthStencilAttachment);
 					Desc->depthAttachment()->setLevel(Range.FirstMip);
 					Desc->depthAttachment()->setSlice(Range.FirstArrayLayer);
@@ -1116,7 +1117,7 @@ namespace Durin
 				{
 					const auto& Parameter = ComputeParameters.Get(Operation.ParameterIndex);
 					const uint32 Slot = Operation.NativeSlot;
-					if (Parameter.Type == ERHIBindingType::StorageBuffer
+					if (IsBufferBinding(Parameter.Type)
 						|| Parameter.Type == ERHIBindingType::UniformBuffer
 						|| Parameter.Type == ERHIBindingType::UniformBufferDynamic)
 					{
@@ -1314,9 +1315,9 @@ namespace Durin
 			{
 				const auto [Backing, Range] = ResolveShaderBufferBinding(Parameter);
 				const bool bDynamic = Parameter.Type == ERHIBindingType::UniformBufferDynamic;
-				requiref(bDynamic || Parameter.Resource->GetResourceType() != ERHIResourceType::BufferView || Parameter.Offset == 0,
+				requiref(bDynamic || Parameter.Resource->GetResourceType() != ERHIResourceType::UniformBufferView || Parameter.Offset == 0,
 					"A static Metal buffer view already supplies its offset.");
-				requiref(Parameter.Type == ERHIBindingType::StorageBuffer
+				requiref(IsBufferBinding(Parameter.Type)
 						? Range.Type == ERHIBufferViewType::StructuredStorage || Range.Type == ERHIBufferViewType::ByteAddressStorage
 						: Range.Type == ERHIBufferViewType::Uniform,
 					"Metal buffer range is incompatible with its binding type.");
@@ -1375,7 +1376,7 @@ namespace Durin
 					}
 					else if (Parameter.Type == ERHIBindingType::UniformBuffer
 						|| Parameter.Type == ERHIBindingType::UniformBufferDynamic
-						|| Parameter.Type == ERHIBindingType::StorageBuffer)
+						|| IsBufferBinding(Parameter.Type))
 					{
 						if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
 						{

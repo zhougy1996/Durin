@@ -40,7 +40,7 @@ namespace Durin
 
 	private:
 		friend class FScene;
-		auto ApplyResourceInvalidation_RenderThread(FRHICommandListImmediate&, ERendererResourceInvalidationCause) -> void;
+		auto ApplyResourceInvalidation_RenderThread(ERendererResourceInvalidationCause) -> void;
 		std::unique_ptr<FRendererModuleState> State;
 	};
 }

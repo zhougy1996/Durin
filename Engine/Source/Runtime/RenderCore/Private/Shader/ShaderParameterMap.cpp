@@ -68,8 +68,8 @@ namespace Durin
 		-> FShaderOperationResult
 	{
 		if (Name.empty() || !Allocation.Size || ParameterMap.contains(Name)
-			|| static_cast<uint8>(Allocation.Type) > static_cast<uint8>(ERHIBindingType::StorageImage)
-			|| Allocation.ResourceShape > EShaderResourceShape::Texture1DArray || Allocation.ConstantBufferSize > 16 * 1024 * 1024)
+			|| !IsValidBindingType(Allocation.Type)
+			|| Allocation.ResourceShape > EShaderResourceShape::Last || Allocation.ConstantBufferSize > 16 * 1024 * 1024)
 			return std::unexpected("Invalid or duplicate shader parameter allocation");
 		if (std::ranges::any_of(ParameterMap, [&](const auto& Pair) {
 			return Pair.second.SetIndex == Allocation.SetIndex && Pair.second.BaseIndex == Allocation.BaseIndex;

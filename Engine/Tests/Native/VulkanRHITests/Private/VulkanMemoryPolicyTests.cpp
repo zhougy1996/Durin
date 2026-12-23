@@ -14,7 +14,6 @@
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
-#include "VulkanCompletion.h"
 #include "VulkanBuffer.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanDescriptorSets.h"
@@ -123,7 +122,7 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Compute).Queue, Queues.Compute);
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Join).Value, 0u);
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Release).Value, 0u);
-					EXPECT_NE(FRHIGPUSyncPointBackend::GetReservation(Join), FRHIGPUSyncPointBackend::GetReservation(Release));
+					EXPECT_NE(Join, Release);
 					ToCompute.reset(); ToGraphics.reset();
 					FByteBuffer Actual;
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
@@ -233,7 +232,6 @@ namespace Durin::VulkanRHI
 				}
 				EXPECT_TRUE(Result.bCompleted);
 				EXPECT_NE(Result.Producer.Queue, Result.Consumer.Queue);
-				EXPECT_EQ(Result.Producer.DeviceGeneration, Result.Consumer.DeviceGeneration);
 			});
 		}
 	}
@@ -438,47 +436,95 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, DedicatedFamilyOwnershipReadbackMatchesWithLegacyBarriers)
 	{ CheckNativeComputeWait("dedicated", false, false); }
 
+	TEST(FVulkanCompletionIntegrationTests, InterruptPublishesWithoutRHIPollAndJoinsAtShutdown)
+	{
+		for (const char* Mode : {"on", "off"})
+		{
+			SCOPED_TRACE(Mode);
+			Testing::FScopedEnvironmentVariable Override("DURIN_VULKAN_INTERRUPT_THREAD", Mode);
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+			Testing::RunOnRHIRenderingThreadForTests([&] {
+				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+					const auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+					EXPECT_TRUE(TestVulkanInterruptProgress(Device->SupportsTimelineSemaphores() && std::string_view(Mode) == "on"));
+				});
+			});
+		}
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, FenceFallbackRetiresIndividualPayloads)
+	{
+		Testing::FScopedEnvironmentVariable DisableTimeline("DURIN_VULKAN_TIMELINE_SEMAPHORES", "off");
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			ASSERT_FALSE(GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->SupportsTimelineSemaphores());
+			const auto Result = TestVulkanSubmissionBoundary();
+			EXPECT_TRUE(Result.bQueuedStorageRetired);
+			EXPECT_TRUE(Result.bQueuedStorageDiscarded);
+			EXPECT_TRUE(Result.bAllocationReturned);
+		});
+	}
+
+	TEST(FVulkanDescriptorPoolGrowthTests, RegistersExactTypeCountsAcrossWorkers)
+	{
+		FVulkanDescriptorRequirements Requirements{.MaxSets = 1};
+		Requirements[vk::DescriptorType::eSampler] = 3;
+		auto Worker = Tasks::Launch("Test.RegisterDescriptorUsage", [Requirements] {
+			return FVulkanDescriptorPoolUsage(Requirements).GetTypesUsageID();
+		});
+		const auto ID = FVulkanDescriptorPoolUsage(Requirements).GetTypesUsageID();
+		EXPECT_NE(ID, 0u);
+		EXPECT_EQ(ID, Worker.GetResult());
+		Requirements.MaxSets = 2;
+		EXPECT_NE(ID, FVulkanDescriptorPoolUsage(Requirements).GetTypesUsageID());
+		Requirements.MaxSets = 1;
+		Requirements[vk::DescriptorType::eSampler] = 0;
+		Requirements[vk::DescriptorType::eSampledImage] = 3;
+		EXPECT_NE(ID, FVulkanDescriptorPoolUsage(Requirements).GetTypesUsageID());
+	}
+
 	TEST(FVulkanDescriptorPoolGrowthTests,
 		ScalesEveryDescriptorTypeWithAllocationCapacity)
 	{
-		FVulkanDescriptorRequirements Requirements{
-			.MaxSets = 1,
-			.DescriptorCounts = {
-				{vk::DescriptorType::eSampledImage, 1},
-				{vk::DescriptorType::eSampler, 2}}};
+		FVulkanDescriptorRequirements Requirements{.MaxSets = 1};
+		Requirements[vk::DescriptorType::eSampledImage] = 1;
+		Requirements[vk::DescriptorType::eSampler] = 2;
 
 		const FVulkanDescriptorRequirements Scaled =
 			Requirements.ScaleToSetCapacity(512);
 
 		EXPECT_EQ(Scaled.MaxSets, 512u);
-		EXPECT_EQ(Scaled.DescriptorCounts.at(
-			vk::DescriptorType::eSampledImage), 512u);
-		EXPECT_EQ(Scaled.DescriptorCounts.at(
-			vk::DescriptorType::eSampler), 1024u);
+		EXPECT_EQ(Scaled.Counts[static_cast<size_t>(vk::DescriptorType::eSampledImage)], 512u);
+		EXPECT_EQ(Scaled.Counts[static_cast<size_t>(vk::DescriptorType::eSampler)], 1024u);
 	}
 
 	TEST(FVulkanDescriptorPoolGrowthTests,
 		RoundsToWholeAllocationsAndBoundsGeometricGrowth)
 	{
-		FVulkanDescriptorRequirements Requirements{
-			.MaxSets = 3,
-			.DescriptorCounts = {{vk::DescriptorType::eUniformBuffer, 5}}};
+		FVulkanDescriptorRequirements Requirements{.MaxSets = 3};
+		Requirements[vk::DescriptorType::eUniformBuffer] = 5;
 
 		const FVulkanDescriptorRequirements Scaled =
 			Requirements.ScaleToSetCapacity(512);
 
 		EXPECT_EQ(Scaled.MaxSets, 513u);
-		EXPECT_EQ(Scaled.DescriptorCounts.at(
-			vk::DescriptorType::eUniformBuffer), 855u);
-		EXPECT_EQ(GetNextDescriptorPoolSetCapacity(512), 1024u);
-		EXPECT_EQ(GetNextDescriptorPoolSetCapacity(
-			MaxDescriptorPoolSetCapacity), MaxDescriptorPoolSetCapacity);
+		EXPECT_EQ(Scaled.Counts[static_cast<size_t>(vk::DescriptorType::eUniformBuffer)], 855u);
+		EXPECT_EQ(DescriptorPoolAllocations(0), 32u);
+		EXPECT_EQ(DescriptorPoolAllocations(1), 64u);
+		EXPECT_EQ(DescriptorPoolAllocations(2), 128u);
+		EXPECT_EQ(DescriptorPoolAllocations(31), 128u);
+		auto Changed = Requirements;
+		++Changed.MaxSets;
+		EXPECT_NE(Requirements, Changed);
+		Changed = Requirements;
+		++Changed[vk::DescriptorType::eUniformBuffer];
+		EXPECT_NE(Requirements, Changed);
 	}
 
 	TEST(FVulkanCompletionWatermarkTests,
 		AdvancesOnlyAcrossContiguousObservedTokens)
 	{
-		FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
+		FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
 		const auto First = Timeline.Reserve();
 		const auto Second = Timeline.Reserve();
 		const auto Third = Timeline.Reserve();
@@ -497,6 +543,22 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(Third.IsRetirementEligible());
 		ASSERT_TRUE(Timeline.ObserveCompleted(Third));
 		EXPECT_TRUE(Third.IsRetirementEligible());
+	}
+
+	TEST(FVulkanMemoryBaselineTrackerTests, DescriptorPeakSurvivesReleaseBeforeFirstSnapshot)
+	{
+		FVulkanMemoryBaselineTracker Tracker;
+		Tracker.RecordDescriptorPoolCreated(32);
+		Tracker.RecordDescriptorSetsAllocated(9);
+		Tracker.RecordDescriptorPoolReset(9);
+		Tracker.RecordDescriptorSetsAllocated(3);
+		const auto Stats = Tracker.Snapshot();
+		EXPECT_EQ(Stats.DescriptorPeakAllocatedSetCount, 9u);
+		EXPECT_EQ(Stats.DescriptorAllocatedSetCount, 3u);
+		Tracker.ResetCounters();
+		EXPECT_EQ(Tracker.Snapshot().DescriptorPeakAllocatedSetCount, 3u);
+		Tracker.RecordDescriptorPoolDestroyed(32, 3);
+		EXPECT_EQ(Tracker.Snapshot().DescriptorAllocatedSetCount, 0u);
 	}
 
 	TEST(FVulkanMemoryBaselineTrackerTests,
@@ -1059,7 +1121,6 @@ namespace Durin::VulkanRHI
 			ASSERT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(First, Observer);
 			EXPECT_NE(First, Second);
-			EXPECT_EQ(FRHIGPUSyncPointBackend::GetReservation(Second), FRHIGPUSyncPointBackend::GetReservation(First));
 			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Second).Value, 0u);
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Second, 0), ERHIGPUWaitResult::Pending);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -1099,12 +1160,11 @@ namespace Durin::VulkanRHI
 			const auto SyncPoint = GetLastVulkanSyncPointForTesting();
 			EXPECT_EQ(SyncPoint.GetState(), ERHIGPUSubmissionState::Submitted);
 			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value, Submitted.LastSubmittedToken);
-			EXPECT_GT(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).DeviceGeneration, 0u);
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			ASSERT_EQ(Queues.Queues.size(), 1u);
 			EXPECT_EQ(Queues.Graphics, Queues.Compute);
 			EXPECT_FALSE(Queues.bSplitBarriers);
-			EXPECT_EQ(Queues.DeviceGeneration, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).DeviceGeneration);
+			EXPECT_EQ(Queues.Graphics, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
 			EXPECT_EQ(GDynamicRHI->RHIGetCompletionStatus(SyncPoint), ERHIGPUSubmissionState::Submitted);
 			EXPECT_EQ(GDynamicRHI->RHIGetCompletionStatus({}), ERHIGPUSubmissionState::Invalid);
 			EXPECT_FALSE(SyncPoint.IsRetirementEligible());

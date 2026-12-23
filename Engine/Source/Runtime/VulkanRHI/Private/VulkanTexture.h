@@ -60,6 +60,7 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto GetMemoryPropertyFlags() const -> vk::MemoryPropertyFlags;
 
 		auto GetDefaultView() const -> vk::ImageView { return DefaultView; }
+		auto GetAttachmentView(const std::optional<FRHITextureSubresourceRange>& Range) -> vk::ImageView;
 		auto GetDefaultAttachmentView() const -> vk::ImageView { return DefaultAttachmentView; }
 		auto CreateImageView(const FRHITextureViewDesc& Desc, vk::ImageView& ImageView) const -> vk::Result;
 
@@ -94,6 +95,8 @@ namespace Durin::VulkanRHI
 	private:
 		vk::ImageView DefaultView{};
 		vk::ImageView DefaultAttachmentView{};
+		std::mutex AttachmentMutex;
+		std::vector<std::pair<FRHITextureSubresourceRange, vk::ImageView>> AttachmentViews;
 	};
 
 	// Owns immutable Vulkan sampler state derived from an RHI sampler descriptor.

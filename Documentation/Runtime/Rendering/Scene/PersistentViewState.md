@@ -72,12 +72,12 @@ unpublished camera metadata. Skipping reconstruction leaves the previous
 texture, camera, and sequence intact.
 
 Cloud history rejects first use, explicit camera cuts, scene/output/viewport/
-projection/depth changes, inactivity, device/manual invalidation, and interleaved
+projection/depth changes, inactivity, manual invalidation, and interleaved
 use. Projection and extent checks remain conservative because the current cloud
 algorithm does not define a history-resampling policy. These are cloud
 compatibility rules, not a universal validity requirement for future features.
 
-Manual/device invalidation releases cloud GPU history while preserving the
+Manual invalidation releases cloud GPU history while preserving the
 view state. Explicit cuts and hard-reset signals persist until the feature
 publishes a replacement or clear. Disabled consumers publish no candidate; age
 and compatibility are rechecked when they next run. Future temporal features
@@ -142,7 +142,6 @@ Newly exposed objects can still be briefly hidden within those thresholds.
 An origin-only rebase also resets history.
 An explicit cut takes effect when the view is submitted, even if output validation
 rejects the draw.
-Switching device generations drops the entire feedback ring.
 
 The scene maintains each primitive's occlusion eligibility and world-space
 occlusion bounds. Before HZB testing, the scene evaluates `CanBeOccluded()`

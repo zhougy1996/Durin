@@ -17,9 +17,18 @@ namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 	class FVulkanCommandListContext;
+	struct FVulkanLinkedView;
+
+	class FVulkanViewableResource
+	{
+	protected:
+		void LinkHead(FVulkanLinkedView& View);
+		void Unlink(FVulkanLinkedView& View);
+		FVulkanLinkedView* LinkedViews = nullptr;
+	};
 
 	// Owns a Vulkan buffer allocation and enforces its CPU lock lifecycle.
-	class FVulkanBuffer : public FRHIBuffer
+	class FVulkanBuffer : public FRHIBuffer, private FVulkanViewableResource
 	{
 	public:
 		static auto Cast(FRHIBuffer* Resource) -> FVulkanBuffer*
@@ -50,6 +59,14 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto GetBackingBuffer() -> FVulkanBuffer*;
 		VULKANRHI_API auto GetBackingBuffer() const -> const FVulkanBuffer*;
 		auto GetWriteRange() const -> const std::shared_ptr<FRHIDynamicBufferWriteRange>& { return ActiveWriteRange; }
+		auto GetHandleId() const -> uint64
+		{
+			const auto* Backing = GetBackingBuffer();
+			return Backing->PageBuffer ? Backing->PageBuffer->GetHandleId() : Backing->HandleId;
+		}
+		auto CanRename() const -> bool { return bSupportsMappedWrites; }
+		auto LinkView(FVulkanLinkedView& View) -> void;
+		auto UnlinkView(FVulkanLinkedView& View) -> void;
 		auto InitializeMappedWrites() -> void;
 		auto TryAcquireMappedWrite(uint32 Offset, uint32 Size)
 			-> std::shared_ptr<FRHIBufferMappedWrite> override;
@@ -102,6 +119,10 @@ namespace Durin::VulkanRHI
 		uint32 PageSize = 0;
 		std::shared_ptr<FRHIDynamicBufferWriteRange> ActiveWriteRange;
 
+	private:
+		auto Rename(std::shared_ptr<FRHIDynamicBufferWriteRange> Range) -> void;
+		auto UpdateView(FVulkanLinkedView& View) -> void;
+		uint64 HandleId = 0;
 	};
 
 } // namespace Durin::VulkanRHI

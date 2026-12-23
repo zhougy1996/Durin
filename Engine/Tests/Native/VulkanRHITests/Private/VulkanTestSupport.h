@@ -18,6 +18,7 @@ namespace Durin::VulkanRHI
 	};
 
 	auto GetLastVulkanSyncPointForTesting() -> FRHIGPUSyncPointRef;
+	auto TestVulkanInterruptProgress(bool Enabled) -> bool;
 	auto TestVulkanSyncPointStorage() -> bool;
 	struct FVulkanSubmissionBoundaryTestResult
 	{
@@ -78,7 +79,7 @@ namespace Durin::VulkanRHI
 	auto RunVulkanQueueTransferForTesting(bool bSynchronization2) -> FVulkanQueueTransferTestResult;
 	auto GetVulkanCompletionTestStats()
 		-> FVulkanCompletionTestStats;
-	auto SubmitAndRetireDescriptorPoolsForTesting() -> uint64;
+	auto SubmitImmediateContextForTesting() -> uint64;
 	auto WaitForAllVulkanSubmissionsForTesting() -> void;
 	auto ReleaseCompletedVulkanResourcesForTesting() -> void;
 

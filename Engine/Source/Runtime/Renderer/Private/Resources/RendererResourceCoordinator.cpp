@@ -137,9 +137,7 @@ namespace Durin
 			"Queued internal renderer resource invalidation.");
 	}
 
-	auto FRendererResourceCoordinator::Apply_RenderThread(
-		ERendererResourceInvalidationCause Cause,
-		const FRendererResourceInvalidationTargets& Targets) -> void
+	auto FRendererResourceCoordinator::Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void
 	{
 		check(IsInRenderingThread());
 		switch (Cause)
@@ -151,45 +149,18 @@ namespace Durin
 			AdvanceShaderReloadGeneration();
 			NotifyMaterialShaderReload(Cause == ERendererResourceInvalidationCause::ShaderAll
 				? EMaterialShaderReloadScope::All : EMaterialShaderReloadScope::Changed);
-			InvalidateShaderMapPreparations();
-			if (Targets.InvalidateShaderResources)
-			{
-				Targets.InvalidateShaderResources();
-			}
 			break;
-		case ERendererResourceInvalidationCause::Device:
-		{
-			FRenderResourceGeneration NextGeneration = Generation;
-			NextGeneration.Advance(
-				ERenderResourceGenerationDependency::Device);
-			if (Targets.ReleaseDeviceResources)
-			{
-				Targets.ReleaseDeviceResources();
-			}
-			// Renderer invalidation leaves the active RHI and its shader modules intact.
-			Generation = NextGeneration;
-			if (Targets.RecreateStartupResources)
-			{
-				Targets.RecreateStartupResources();
-			}
-			break;
-		}
 		case ERendererResourceInvalidationCause::ManualRetry:
 			Generation.Advance(
 				ERenderResourceGenerationDependency::Manual);
-			InvalidateShaderMapPreparations();
-			if (Targets.RetryFailedResources)
-			{
-				Targets.RetryFailedResources();
-			}
 			break;
 		}
+		InvalidateShaderMapPreparations();
 
 		DURIN_INFO(
-			"Renderer resource invalidation applied: cause={}, generation={}/{}/{}",
+			"Renderer resource invalidation applied: cause={}, shader={}, manual={}",
 			static_cast<uint8>(Cause),
 			Generation.Shader,
-			Generation.Device,
 			Generation.Manual);
 	}
 

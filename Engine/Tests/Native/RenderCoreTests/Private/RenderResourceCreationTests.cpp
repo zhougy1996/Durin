@@ -279,7 +279,7 @@ namespace Durin
 			FRenderResourceCreationTests,
 			InitialFailureIsSuppressedUntilRelevantGenerationChanges)
 		{
-			FSlot Slot(EDependency::Shader | EDependency::Device);
+			FSlot Slot(EDependency::Shader);
 			FRenderResourceGeneration Generation;
 			int Attempts = 0;
 			std::vector<FRenderResourceCreateDiagnostic> Diagnostics;
@@ -325,7 +325,7 @@ namespace Durin
 				int SecondStep = 0;
 			};
 			using FCandidateResult = TRenderResourceCreateResult<FCandidate>;
-			TRenderResourceCreationSlot<FCandidate> Slot(EDependency::Device);
+			TRenderResourceCreationSlot<FCandidate> Slot(EDependency::Manual);
 			FRenderResourceGeneration Generation;
 			auto Reporter = [](const FRenderResourceCreateDiagnostic&) {};
 
@@ -335,7 +335,7 @@ namespace Durin
 					Generation,
 					[&]() {
 						return FCandidateResult::Failure(
-							MakeError(EDependency::Device));
+							MakeError(EDependency::Manual));
 					},
 					Reporter),
 				nullptr);
@@ -346,7 +346,7 @@ namespace Durin
 			FRenderResourceCreationTests,
 			FailedShaderRefreshExposesNoPayload)
 		{
-			FSlot Slot(EDependency::Shader | EDependency::Device);
+			FSlot Slot(EDependency::Shader);
 			FRenderResourceGeneration Generation;
 			int Attempts = 0;
 			auto Reporter = [](const FRenderResourceCreateDiagnostic&) {};

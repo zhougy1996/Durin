@@ -236,15 +236,33 @@ namespace Durin
 	};
 
 	template<>
-	struct TShaderParameterCppType<ERHIBindingType::StorageBuffer>
+	struct TShaderParameterCppType<ERHIBindingType::BufferSRV>
 	{
-		using Type = FRHIStorageBufferRange;
+		using Type = FRHIShaderResourceView*;
+	};
+
+	template<>
+	struct TShaderParameterCppType<ERHIBindingType::BufferUAV>
+	{
+		using Type = FRHIUnorderedAccessView*;
+	};
+
+	template<>
+	struct TShaderParameterCppType<ERHIBindingType::TexelBufferSRV>
+	{
+		using Type = FRHIShaderResourceView*;
+	};
+
+	template<>
+	struct TShaderParameterCppType<ERHIBindingType::TexelBufferUAV>
+	{
+		using Type = FRHIUnorderedAccessView*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::StorageImage>
 	{
-		using Type = FRHITexture*;
+		using Type = FRHIUnorderedAccessView*;
 	};
 
 	template<typename MemberType, typename ExpectedType>
@@ -267,8 +285,7 @@ namespace Durin
 	{
 		using FExpectedType = typename TShaderParameterCppType<BindingType>::Type;
 		constexpr bool bScalar = std::same_as<MemberType, FExpectedType>
-			|| ((BindingType == ERHIBindingType::Texture || BindingType == ERHIBindingType::StorageImage)
-				&& std::same_as<MemberType, FRHITextureView*>);
+			|| (BindingType == ERHIBindingType::Texture && std::same_as<MemberType, FRHIShaderResourceView*>);
 		constexpr bool bArray =
 			TShaderParameterArrayInfo<MemberType, FExpectedType>::IsValid;
 		static_assert(bScalar || bArray,
@@ -402,10 +419,10 @@ namespace Durin
 
 	// Explicit views preserve exact subresource ranges in ordinary typed submission.
 	#define SHADER_PARAMETER_TEXTURE_VIEW(MemberName) \
-		PRIVATE_SHADER_PARAMETER(FRHITextureView*, MemberName, ERHIBindingType::Texture, false)
+		PRIVATE_SHADER_PARAMETER(FRHIShaderResourceView*, MemberName, ERHIBindingType::Texture, false)
 
 	#define SHADER_PARAMETER_STORAGE_IMAGE_VIEW(MemberName) \
-		PRIVATE_SHADER_PARAMETER(FRHITextureView*, MemberName, ERHIBindingType::StorageImage, false)
+		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::StorageImage, false)
 
 	#define SHADER_PARAMETER_GRAPH_TEXTURE(MemberName, ...) \
 		FRHITexture* MemberName = nullptr; \
@@ -434,13 +451,13 @@ namespace Durin
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHISampler*, MemberName, ArrayCount, ERHIBindingType::Sampler, false)
 
 	#define SHADER_PARAMETER_STORAGE_IMAGE(MemberName) \
-		PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::StorageImage, false)
+		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::StorageImage, false)
 
 	#define SHADER_PARAMETER_STORAGE_IMAGE_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::StorageImage, false)
 
 	#define SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(MemberName, ...) \
-		FRHITexture* MemberName = nullptr; \
+		FRHIUnorderedAccessView* MemberName = nullptr; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
 			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::StorageImage, decltype(FParameters::MemberName), false, true>( \
@@ -493,34 +510,47 @@ namespace Durin
 	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBufferDynamic, false)
 
-	#define SHADER_PARAMETER_STORAGE_BUFFER(MemberName) \
-		FRHIStorageBufferRange MemberName; \
+	#define SHADER_PARAMETER_BUFFER_SRV(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIShaderResourceView*, MemberName, ERHIBindingType::BufferSRV, false)
+
+	#define SHADER_PARAMETER_BUFFER_SRV_OPTIONAL(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIShaderResourceView*, MemberName, ERHIBindingType::BufferSRV, true)
+
+	#define SHADER_PARAMETER_BUFFER_SRV_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIShaderResourceView*, MemberName, ArrayCount, ERHIBindingType::BufferSRV, false)
+
+	#define SHADER_PARAMETER_BUFFER_UAV(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::BufferUAV, false)
+
+	#define SHADER_PARAMETER_BUFFER_UAV_OPTIONAL(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::BufferUAV, true)
+
+	#define SHADER_PARAMETER_BUFFER_UAV_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUnorderedAccessView*, MemberName, ArrayCount, ERHIBindingType::BufferUAV, false)
+
+	#define SHADER_PARAMETER_TEXEL_BUFFER_SRV(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIShaderResourceView*, MemberName, ERHIBindingType::TexelBufferSRV, false)
+
+	#define SHADER_PARAMETER_TEXEL_BUFFER_SRV_OPTIONAL(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIShaderResourceView*, MemberName, ERHIBindingType::TexelBufferSRV, true)
+
+	#define SHADER_PARAMETER_TEXEL_BUFFER_SRV_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIShaderResourceView*, MemberName, ArrayCount, ERHIBindingType::TexelBufferSRV, false)
+
+	#define SHADER_PARAMETER_TEXEL_BUFFER_UAV(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::TexelBufferUAV, false)
+
+	#define SHADER_PARAMETER_TEXEL_BUFFER_UAV_OPTIONAL(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::TexelBufferUAV, true)
+
+	#define SHADER_PARAMETER_TEXEL_BUFFER_UAV_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUnorderedAccessView*, MemberName, ArrayCount, ERHIBindingType::TexelBufferUAV, false)
+
+	#define SHADER_PARAMETER_GRAPH_BUFFER_SRV(MemberName) \
+		FRHIShaderResourceView* MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::StorageBuffer, decltype(FParameters::MemberName)>( \
-				#MemberName, \
-				static_cast<uint32>(offsetof(FParameters, MemberName)) \
-			); \
-		}
-
-	#define SHADER_PARAMETER_STORAGE_BUFFER_OPTIONAL(MemberName) \
-		FRHIStorageBufferRange MemberName; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::StorageBuffer, decltype(FParameters::MemberName), true>( \
-				#MemberName, \
-				static_cast<uint32>(offsetof(FParameters, MemberName)) \
-			); \
-		}
-
-	#define SHADER_PARAMETER_STORAGE_BUFFER_ARRAY(MemberName, ArrayCount) \
-		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIStorageBufferRange, MemberName, ArrayCount, ERHIBindingType::StorageBuffer, false)
-
-	#define SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(MemberName) \
-		FRHIStorageBufferRange MemberName; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::StorageBuffer, decltype(FParameters::MemberName), false, true>( \
+			return MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::MemberName), false, true>( \
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
 		}
 

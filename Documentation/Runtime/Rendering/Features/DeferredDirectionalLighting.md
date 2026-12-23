@@ -194,8 +194,7 @@ selection. Use FinalImage to inspect the completed production output.
 
 Injected shader, pipeline, and target failures plus GBuffer unavailability,
 missing-environment fallback, missing/disabled-shadow fallback, resize, reload,
-device invalidation, explicit release, and shutdown follow Renderer resource-
-coordinator generations.
+explicit release and shutdown follow the renderer resource lifecycle.
 Allocation and retention follow [frame resource lifetimes](../Pipeline/RendererFramePreparation.md#resource-lifetime-classes);
 feature byte costs do not define independent cache quotas.
 

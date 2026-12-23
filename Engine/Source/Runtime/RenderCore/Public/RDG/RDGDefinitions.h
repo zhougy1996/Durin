@@ -318,7 +318,7 @@ namespace Durin
 		const FRDGTextureRef Texture;
 		const FRHITextureSubresourceRange Range;
 		FRDGTextureView(const FRDGTextureView&) = delete;
-		RENDERCORE_API auto GetRHI() const -> FRHITextureView*;
+		RENDERCORE_API auto GetRHI() const -> FRHIView*;
 		RENDERCORE_API auto GetParentRHI() const -> FRHITexture*;
 
 	private:
@@ -331,13 +331,17 @@ namespace Durin
 		friend class FRDGPass;
 		mutable uint32 LastPass = UINT32_MAX;
 		// Owned by the backing's cache throughout all recording uses.
-		mutable FRHITextureView* Native = nullptr;
+		mutable FRHIView* Native = nullptr;
 		mutable bool bPrepared = false;
 	};
 
 	template<ERDGParameterMemberKind Kind>
 	struct TRDGTextureView final : FRDGTextureView
 	{
+		using FNativeView = std::conditional_t<Kind == ERDGParameterMemberKind::TextureSRV,
+			FRHIShaderResourceView, FRHIUnorderedAccessView>;
+		auto GetRHI() const -> FNativeView* { return static_cast<FNativeView*>(FRDGTextureView::GetRHI()); }
+
 	private:
 		friend class FRDGBuilder;
 		TRDGTextureView(FRDGTextureRef InTexture, const FRHITextureSubresourceRange& InRange)
@@ -356,26 +360,33 @@ namespace Durin
 		const FRDGBufferRef Buffer;
 		const uint32 Offset;
 		const uint32 Size;
+		const EPixelFormat Format;
 		FRDGBufferView(const FRDGBufferView&) = delete;
-		RENDERCORE_API auto GetRHI() const -> FRHIBufferView*;
+		RENDERCORE_API auto GetRHI() const -> FRHIView*;
 
 	private:
 		friend class FRDGBuilder;
 		template<ERDGParameterMemberKind> friend struct TRDGBufferView;
 		friend class FRDGPassResources;
-		mutable FRHIBufferView* Native = nullptr;
+		mutable FRHIView* Native = nullptr;
 		friend class FRDGPass;
 		mutable uint32 LastPass = UINT32_MAX;
-		FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize);
+		const ERDGParameterMemberKind ViewKind;
+		FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize, ERDGParameterMemberKind InKind, EPixelFormat InFormat);
 		auto GetNativeDesc() const -> FRHIBufferViewDesc;
 	};
 
 	template<ERDGParameterMemberKind Kind>
 	struct TRDGBufferView final : FRDGBufferView
 	{
+		using FNativeView = std::conditional_t<Kind == ERDGParameterMemberKind::BufferSRV,
+			FRHIShaderResourceView, FRHIUnorderedAccessView>;
+		auto GetRHI() const -> FNativeView* { return static_cast<FNativeView*>(FRDGBufferView::GetRHI()); }
+
 	private:
 		friend class FRDGBuilder;
-		using FRDGBufferView::FRDGBufferView;
+		TRDGBufferView(FRDGBufferRef Parent, uint32 First, uint32 Count, EPixelFormat Format)
+			: FRDGBufferView(Parent, First, Count, Kind, Format) {}
 	};
 
 	using FRDGBufferSRV = TRDGBufferView<ERDGParameterMemberKind::BufferSRV>;

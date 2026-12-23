@@ -23,7 +23,6 @@ namespace Durin
 			FreeReadbackBuffers.clear();
 			Queue.reset();
 		}
-		uint64 Generation = 0;
 		std::shared_ptr<FMetalGPUTimingPool> TimingPool;
 		std::mutex Mutex;
 		std::condition_variable Completion;

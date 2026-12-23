@@ -8,12 +8,12 @@
 #include "VulkanContext.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanDevice.h"
+#include "VulkanDiagnostics.h"
 #include "VulkanViewport.h"
 #include "VulkanPipeline.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
 #include "VulkanView.h"
-#include "Backend/RHIShaderParameterValidationInternal.h"
 
 namespace Durin::VulkanRHI
 {
@@ -33,23 +33,147 @@ namespace Durin::VulkanRHI
 				? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
 			return {Texture, Texture->GetDefaultView(), MakeDefaultTextureViewDesc(*Texture, Usage)};
 		}
-		check(Parameter.Resource->GetResourceType() == ERHIResourceType::TextureView);
-		const auto* View = static_cast<const FVulkanTextureView*>(Parameter.Resource);
-		return {static_cast<FVulkanTexture*>(View->GetTexture()), View->GetHandle(), View->GetDesc()};
+		require(MatchesShaderView(Parameter.Resource, Parameter.Type));
+		const auto* View = static_cast<const FRHIView*>(Parameter.Resource);
+		const auto Image = View->GetDesc().IsSRV()
+			? static_cast<const TVulkanShaderView<FRHIShaderResourceView>*>(View)->GetHandle()
+			: static_cast<const TVulkanShaderView<FRHIUnorderedAccessView>*>(View)->GetHandle();
+		return {static_cast<FVulkanTexture*>(View->GetTexture()), Image, View->GetDesc().Texture};
 	}
 
-	// Descriptor cache hits still use resources, including dynamic subranges.
-	static void CheckDescriptorAccess(FVulkanCommandListContext& Context, FVulkanDevice& Device,
-		std::span<const FRHIShaderParameterResource> Resources, std::vector<uint32>& DynamicOffsets)
+	static auto GetLinkedBufferView(const FRHIShaderParameterResource& Resource) -> const FVulkanLinkedView&
 	{
-		DynamicOffsets.clear();
-		for (const auto& Resource : Resources)
+		require(MatchesShaderView(Resource.Resource, Resource.Type));
+		const auto& View = IsBufferUAVBinding(Resource.Type)
+			? static_cast<const TVulkanShaderView<FRHIUnorderedAccessView>*>(Resource.Resource)->GetBufferView()
+			: static_cast<const TVulkanShaderView<FRHIShaderResourceView>*>(Resource.Resource)->GetBufferView();
+		requiref(View.HandleId || View.ViewId, "Buffer view initialization must replay before descriptor use.");
+		return View;
+	}
+
+	static auto ResolveBackBufferBinding(FRHIShaderParameterResource& Parameter,
+		std::vector<FShaderResourceViewRHIRef>& ResolvedViews) -> void
+	{
+		if (!Parameter.Resource) return;
+		const auto Type = Parameter.Resource->GetResourceType();
+		if (Type == ERHIResourceType::Texture)
 		{
-			if (Resource.Type == ERHIBindingType::Sampler) continue;
+			if (!static_cast<FVulkanTexture*>(Parameter.Resource)->HasExternalBacking()) return;
+		}
+		else if (IsShaderView(Type))
+		{
+			const auto* View = static_cast<const FRHIView*>(Parameter.Resource);
+			if (View->GetDesc().IsBuffer() || !View->GetTexture()->HasExternalBacking()) return;
+		}
+		else
+			return;
+		const auto Image = GetDescriptorImage(Parameter);
+		check(Image.Texture->HasExternalBacking());
+		auto* BackBuffer = static_cast<FVulkanBackBuffer*>(Image.Texture);
+		auto& View = ResolvedViews.emplace_back(BackBuffer->ResolveView(Image.Desc));
+		Parameter.Resource = View.GetReference();
+	}
+
+	void FVulkanDescriptorSetWriter::Initialize(const FPipelineLayoutDesc& Layout)
+	{
+		const char* Mode = std::getenv("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION");
+		FullValidation = Mode && std::string_view(Mode) == "on";
+		Resources.clear();
+		Slots.clear();
+		Ranges.clear();
+		Writes.clear();
+		for (const auto& Set : Layout.BindingLayouts)
+		{
+			const auto First = Resources.size();
+			for (const auto& Binding : Set.BindingLayouts)
+				for (uint32 Element = 0; Element < Binding.ArraySize; ++Element)
+					Resources.push_back({.SetIndex = static_cast<uint32>(Ranges.size()),
+						.BindingIndex = Binding.Slot, .ArrayElement = Element, .Type = Binding.Type});
+			Ranges.push_back({First, Resources.size() - First});
+		}
+		Missing = Resources.size();
+		Slots.resize(Missing);
+		Writes.resize(Missing);
+		for (size_t Index = 0; Index < Missing; ++Index)
+		{
+			const auto& Resource = Resources[Index];
+			auto& Slot = Slots[Index];
+			auto& Write = Writes[Index];
+			Write.setDstBinding(Resource.BindingIndex).setDstArrayElement(Resource.ArrayElement)
+				.setDescriptorType(ToVulkan_RHIBindingType(Resource.Type)).setDescriptorCount(1);
+			if (IsTexelBufferBinding(Resource.Type)) Write.setPTexelBufferView(&Slot.Texel);
+			else if (Resource.Type == ERHIBindingType::Sampler || Resource.Type == ERHIBindingType::Texture
+				|| Resource.Type == ERHIBindingType::StorageImage) Write.setImageInfo(Slot.Image);
+			else Write.setBufferInfo(Slot.Buffer);
+		}
+	}
+
+	void FVulkanDescriptorSetWriter::SetParameters(std::span<const FRHIShaderParameterResource> Parameters)
+	{
+		std::vector<FShaderResourceViewRHIRef> ResolvedViews;
+		for (auto P : Parameters)
+		{
+			require(P.Resource && P.SetIndex < Ranges.size());
+			const auto& Range = Ranges[P.SetIndex];
+			auto Set = std::span(Resources).subspan(Range.First, Range.Count);
+			const auto First = std::ranges::lower_bound(Set, P.BindingIndex, {}, &FRHIShaderParameterResource::BindingIndex);
+			require(P.ArrayElement < static_cast<size_t>(Set.end() - First));
+			auto& Current = First[P.ArrayElement];
+			require(Current.BindingIndex == P.BindingIndex && Current.ArrayElement == P.ArrayElement && Current.Type == P.Type);
+			auto& Slot = Slots[&Current - Resources.data()];
+			ResolveBackBufferBinding(P, ResolvedViews);
+			Slot.Uniform.Resolve(P);
+			if (!Current.Resource) --Missing;
+			if (Current.Resource != P.Resource || Current.Offset != P.Offset || Current.Size != P.Size)
+			{
+				if (Current.Resource != P.Resource) Slot.Owner = P.Resource;
+				Current = P;
+				Slot.Changed = true;
+			}
+		}
+	}
+
+	void FVulkanDescriptorSetWriter::Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device,
+		const FPipelineLayoutDesc& Layout)
+	{
+		FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Prepare);
+		if (Missing || FullValidation)
+		{
+			const auto Result = ValidateShaderBindingCompleteness(Layout, Resources);
+			requiref(Result, "Invalid shader binding snapshot: {}", ToString(Result.error()));
+		}
+		DynamicOffsets.clear();
+		for (size_t Index = 0; Index < Resources.size(); ++Index)
+		{
+			const auto& Resource = Resources[Index];
+			auto& Slot = Slots[Index];
+			Slot.Uniform.Retain(Context);
+			bool& Dirty = Ranges[Resource.SetIndex].Dirty;
+			const bool Changed = std::exchange(Slot.Changed, false);
+			auto Assign = [&Dirty](auto& Current, const auto& Value) {
+				if (Current == Value) return;
+				Current = Value;
+				Dirty = true;
+			};
 			if (Resource.Type == ERHIBindingType::Texture || Resource.Type == ERHIBindingType::StorageImage)
 			{
 				const auto Image = GetDescriptorImage(Resource);
 				Context.UseTextureRange(Image.Texture, Image.Desc.Range);
+				if (Changed)
+				{
+					Assign(Slot.Image.imageView, Image.Handle);
+					Assign(Slot.Image.imageLayout, ResolveDepthImageLayout(GetVulkanDescriptorImageLayout(Resource.Type),
+						EnumHasAnyFlags(Image.Texture->GetFlags(), ETextureCreateFlags::DepthStencilTargetable)));
+				}
+				continue;
+			}
+			if (Resource.Type == ERHIBindingType::Sampler)
+			{
+				if (Changed)
+				{
+					require(Resource.Resource->GetResourceType() == ERHIResourceType::Sampler);
+					Assign(Slot.Image.sampler, static_cast<const FVulkanSampler*>(Resource.Resource)->GetHandle());
+				}
 				continue;
 			}
 			const auto [Backing, Range] = ResolveShaderBufferBinding(Resource);
@@ -62,138 +186,48 @@ namespace Durin::VulkanRHI
 				Offset += Resource.Offset;
 				DynamicOffsets.push_back(Resource.Offset);
 			}
+			Context.RetainWriteRange(Buffer->GetWriteRange());
 			Context.UseBufferRange(Buffer, Offset, Range.Size);
-		}
-	}
-
-	static auto ResolveBackBufferBinding(FRHIShaderParameterResource& Parameter,
-		std::vector<FTextureViewRHIRef>& ResolvedViews) -> void
-	{
-		if (!Parameter.Resource) return;
-		const auto Type = Parameter.Resource->GetResourceType();
-		if (Type == ERHIResourceType::Texture)
-		{
-			if (!static_cast<FVulkanTexture*>(Parameter.Resource)->HasExternalBacking()) return;
-		}
-		else if (Type != ERHIResourceType::TextureView || static_cast<FVulkanTextureView*>(Parameter.Resource)->GetHandle())
-			return;
-		const auto Image = GetDescriptorImage(Parameter);
-		check(Image.Texture->HasExternalBacking());
-		auto* BackBuffer = static_cast<FVulkanBackBuffer*>(Image.Texture);
-		auto& View = ResolvedViews.emplace_back(BackBuffer->ResolveView(Image.Desc));
-		Parameter.Resource = View.GetReference();
-	}
-
-	// Descriptor buffer identity is its retained backing and fixed range, not a view wrapper.
-	static auto GetDescriptorResourceIdentity(const FRHIShaderParameterResource& Resource)
-		-> std::tuple<const FRHIResource*, uint64, uint64>
-	{
-		if (Resource.Type == ERHIBindingType::UniformBuffer
-			|| Resource.Type == ERHIBindingType::UniformBufferDynamic
-			|| Resource.Type == ERHIBindingType::StorageBuffer)
-		{
-			const auto [Buffer, Range] = ResolveShaderBufferBinding(Resource);
-			return {Buffer, Range.Offset, Range.Size};
-		}
-		return {Resource.Resource, Resource.Offset, Resource.Size};
-	}
-
-	static auto DescriptorResourcesEqual(const FRHIShaderParameterResource& A,
-		const FRHIShaderParameterResource& B) -> bool
-	{
-		return A.BindingIndex == B.BindingIndex
-			&& A.ArrayElement == B.ArrayElement && A.Type == B.Type
-			&& GetDescriptorResourceIdentity(A) == GetDescriptorResourceIdentity(B);
-	}
-
-	static auto UpdateDescriptorSets(FVulkanDevice& Device, FVulkanDescriptorWriteScratch& Scratch,
-		std::span<const FRHIShaderParameterResource> Resources,
-		std::span<const vk::DescriptorSet> DescriptorSets, uint32 FirstSet = 0) -> void
-	{
-		// Vulkan write descriptors store pointers into these arrays until updateDescriptorSets returns.
-		auto& BufferInfos = Scratch.BufferInfos;
-		auto& ImageInfos = Scratch.ImageInfos;
-		auto& DescriptorWrites = Scratch.Writes;
-		DescriptorWrites.clear();
-		BufferInfos.clear();
-		ImageInfos.clear();
-		BufferInfos.reserve(Resources.size());
-		ImageInfos.reserve(Resources.size());
-		DescriptorWrites.reserve(Resources.size());
-
-		for (const FRHIShaderParameterResource& Resource : Resources)
-		{
-			if (Resource.Resource == nullptr)
+			if (!Changed && !Buffer->CanRename()) continue;
+			if (IsBufferBinding(Resource.Type))
 			{
-				continue;
+				const auto& View = GetLinkedBufferView(Resource);
+				if (IsTexelBufferBinding(Resource.Type))
+				{
+					Assign(Slot.Id, View.ViewId);
+					Assign(Slot.Texel, View.Handle);
+				}
+				else
+				{
+					Assign(Slot.Id, View.HandleId);
+					Assign(Slot.Buffer, View.BufferInfo);
+				}
 			}
-			check(Resource.SetIndex >= FirstSet && Resource.SetIndex - FirstSet < DescriptorSets.size());
-
-			vk::WriteDescriptorSet DescriptorWrite{};
-			DescriptorWrite
-				.setDstSet(DescriptorSets[Resource.SetIndex - FirstSet])
-				.setDstBinding(Resource.BindingIndex)
-				.setDstArrayElement(Resource.ArrayElement)
-				.setDescriptorType(ToVulkan_RHIBindingType(Resource.Type))
-				.setDescriptorCount(1);
-
-			switch (Resource.Type)
+			else
 			{
-			case ERHIBindingType::UniformBuffer:
-			case ERHIBindingType::UniformBufferDynamic:
-			case ERHIBindingType::StorageBuffer:
-				{
-					const auto [Backing, Range] = ResolveShaderBufferBinding(Resource);
-					const auto* Buffer = FVulkanBuffer::Cast(Backing);
-					if (Resource.Type == ERHIBindingType::StorageBuffer)
-					{
-						checkf(
-							EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::ShaderResource),
-							"A storage buffer descriptor requires a buffer created with shader-storage usage");
-					}
-					vk::DescriptorBufferInfo& BufferInfo = BufferInfos.emplace_back();
-					BufferInfo
-						.setBuffer(Buffer->GetHandle())
-						.setOffset(Range.Offset)
-						.setRange(Range.Size);
-					DescriptorWrite.setBufferInfo(BufferInfo);
-					break;
-				}
-			case ERHIBindingType::Texture:
-			case ERHIBindingType::StorageImage:
-				{
-					const auto Image = GetDescriptorImage(Resource);
-					if (Resource.Type == ERHIBindingType::StorageImage)
-					{
-						const auto* Texture = Image.Texture;
-						checkf(EnumHasAnyFlags(Texture->CreateFlags, ETextureCreateFlags::Storage),
-							"A storage image descriptor requires a texture created with ETextureCreateFlags::Storage");
-					}
-					vk::DescriptorImageInfo& ImageInfo = ImageInfos.emplace_back();
-					ImageInfo
-						.setImageView(Image.Handle)
-						.setImageLayout(ResolveDepthImageLayout(GetVulkanDescriptorImageLayout(Resource.Type),
-							EnumHasAnyFlags(Image.Texture->GetFlags(), ETextureCreateFlags::DepthStencilTargetable)));
-					DescriptorWrite.setImageInfo(ImageInfo);
-					break;
-				}
-			case ERHIBindingType::Sampler:
-				{
-					const FVulkanSampler* Sampler = static_cast<const FVulkanSampler*>(Resource.Resource);
-					vk::DescriptorImageInfo& ImageInfo = ImageInfos.emplace_back();
-					ImageInfo.setSampler(Sampler->GetHandle());
-					DescriptorWrite.setImageInfo(ImageInfo);
-					break;
-				}
-			default:
-				checkf(false, "Unsupported shader parameter resource type: {}", static_cast<uint32>(Resource.Type));
-				break;
+				Assign(Slot.Id, Buffer->GetHandleId());
+				Assign(Slot.Buffer, vk::DescriptorBufferInfo(Buffer->GetHandle(),
+					Buffer->GetBackingOffset() + Range.Offset, Range.Size));
 			}
-
-			DescriptorWrites.push_back(DescriptorWrite);
 		}
+	}
 
-		Device.GetHandle().updateDescriptorSets(DescriptorWrites, {});
+	void FVulkanDescriptorSetWriter::Write(FVulkanDevice& Device, std::span<const vk::DescriptorSet> Sets, uint32 FirstSet)
+	{
+		const auto First = Ranges[FirstSet].First;
+		size_t Count = 0;
+		for (const auto Set : Sets)
+		{
+			auto& Range = Ranges[FirstSet++];
+			for (size_t i = 0; i < Range.Count; ++i) Writes[Range.First + i].setDstSet(Set);
+			Count += Range.Count;
+			Range.Dirty = false;
+		}
+		if (Count)
+		{
+			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Update);
+			Device.GetHandle().updateDescriptorSets(static_cast<uint32>(Count), Writes.data() + First, 0, nullptr);
+		}
 	}
 
 	auto FVulkanPendingComputeState::SetComputePipelineState(
@@ -202,10 +236,8 @@ namespace Durin::VulkanRHI
 	{
 		if (CurrentPipelineState != &InPipelineState)
 		{
-			PendingResources.clear();
-			UniformBindings.Clear();
-			PendingOwners.clear();
-			ClearDescriptorSetCache();
+			Writer.Initialize(*InPipelineState.GetKey().PipelineLayout);
+			Sets.resize(InPipelineState.GetDescriptorSetsLayout().GetLayoutHandles().size());
 		}
 		CurrentPipelineState = &InPipelineState;
 		CurrentPipelineState->Bind(InCmdBuffer);
@@ -218,29 +250,7 @@ namespace Durin::VulkanRHI
 		const FComputePipelineStateKey& Key = CurrentPipelineState->GetKey();
 		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
 			"Shader parameter update does not belong to the active compute pipeline.");
-		std::vector<FTextureViewRHIRef> ResolvedViews;
-		for (auto Parameter : InResourceParameters)
-		{
-			ResolveBackBufferBinding(Parameter, ResolvedViews);
-			UniformBindings.Resolve(Parameter);
-			const auto It = std::ranges::find_if(PendingResources,
-				[&](const FRHIShaderParameterResource& Existing) {
-					return Existing.SetIndex == Parameter.SetIndex
-						&& Existing.BindingIndex == Parameter.BindingIndex
-						&& Existing.ArrayElement == Parameter.ArrayElement;
-				});
-			if (It == PendingResources.end()) PendingResources.push_back(Parameter);
-			else *It = Parameter;
-		}
-		// Unchanged bindings may have no owner outside the pending state.
-		// Acquire the replacement owners before releasing the previous snapshot.
-		std::vector<TRefCountPtr<FRHIResource>> NewOwners;
-		NewOwners.reserve(PendingResources.size());
-		for (FRHIShaderParameterResource& Resource : PendingResources)
-		{
-			NewOwners.emplace_back(Resource.Resource);
-		}
-		PendingOwners = std::move(NewOwners);
+		Writer.SetParameters(InResourceParameters);
 	}
 
 	auto FVulkanPendingComputeState::PushConstants(
@@ -263,32 +273,13 @@ namespace Durin::VulkanRHI
 		CurrentPipelineState->PushConstants(InContext, StageFlags, Offset, Size, Data);
 	}
 
-	auto FVulkanPendingComputeState::ClearDescriptorSetCache() -> void
-	{
-		if (!CachedDescriptorSets.empty())
-		{
-			auto StatsAccess = Device.AccessPipelineCacheStatistics();
-			auto& Stats = StatsAccess.Get();
-			check(Stats.DescriptorSnapshots.Occupancy > 0);
-			--Stats.DescriptorSnapshots.Occupancy;
-			check(Stats.DescriptorValueOccupancy >= CachedResources.size());
-			Stats.DescriptorValueOccupancy -= CachedResources.size();
-		}
-		CachedResources.clear();
-		CachedOwners.clear();
-		CachedDescriptorSets.clear();
-	}
-
 	auto FVulkanPendingComputeState::NotifyDeletedPipeline(
 		FVulkanComputePipelineState* PipelineState) -> void
 	{
 		if (CurrentPipelineState == PipelineState)
 		{
 			CurrentPipelineState = nullptr;
-			PendingResources.clear();
-			UniformBindings.Clear();
-			PendingOwners.clear();
-			ClearDescriptorSetCache();
+			Writer.Initialize({});
 		}
 	}
 
@@ -296,77 +287,18 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
-		UniformBindings.RetainAllocations(InContext);
-		const uint64 Generation = Device.GetGlobalDescriptorPool().GetGeneration();
-		if (DescriptorPoolGeneration != Generation)
-		{
-			ClearDescriptorSetCache();
-			DescriptorPoolGeneration = Generation;
-		}
-		std::ranges::sort(PendingResources,
-			[](const FRHIShaderParameterResource& A,
-				const FRHIShaderParameterResource& B) {
-				return std::tie(A.SetIndex, A.BindingIndex, A.ArrayElement)
-					< std::tie(B.SetIndex, B.BindingIndex, B.ArrayElement);
-			});
-#if DO_CHECK
-		const auto ValidationResult = ValidateShaderBindingCompleteness(
-			*CurrentPipelineState->GetKey().PipelineLayout, PendingResources);
-		checkf(ValidationResult,
-			"Invalid compute shader binding snapshot: {}", ToString(ValidationResult.error()));
-#endif
-		const auto ResourcesEqual = [](const auto& A, const auto& B) {
-			if (A.size() != B.size()) return false;
-			for (size_t Index = 0; Index < A.size(); ++Index)
-			{
-				if (A[Index].SetIndex != B[Index].SetIndex
-					|| !DescriptorResourcesEqual(A[Index], B[Index])) return false;
-			}
-			return true;
-		};
-		CheckDescriptorAccess(InContext, Device, PendingResources, DynamicOffsets);
+		Writer.Prepare(InContext, Device, *CurrentPipelineState->GetKey().PipelineLayout);
+		const auto& Layout = CurrentPipelineState->GetDescriptorSetsLayout();
+		const auto& Handles = Layout.GetLayoutHandles();
+		if (Handles.empty()) return;
 
-		auto StatsAccess = Device.AccessPipelineCacheStatistics();
-		auto& Stats = StatsAccess.Get();
-		if (ResourcesEqual(CachedResources, PendingResources)
-			&& !CachedDescriptorSets.empty())
-		{
-			++Stats.DescriptorSnapshots.Hits;
-		}
-		else
-		{
-			ClearDescriptorSetCache();
-			++Stats.DescriptorSnapshots.Misses;
-			const FVulkanDescriptorSetsLayout& Layout =
-				CurrentPipelineState->GetDescriptorSetsLayout();
-			const auto& Handles = Layout.GetLayoutHandles();
-			if (!Handles.empty())
-			{
-				CachedDescriptorSets = Device.GetGlobalDescriptorPool().AllocateDescriptorSets(
-					Handles, Layout.GetInfo().GetDescriptorRequirements());
-				UpdateDescriptorSets(Device, DescriptorWriteScratch, PendingResources, CachedDescriptorSets);
-				CachedResources = PendingResources;
-				CachedOwners.clear();
-				for (FRHIShaderParameterResource& Resource : CachedResources)
-				{
-					CachedOwners.emplace_back(Resource.Resource);
-					Resource.Resource = CachedOwners.back().GetReference();
-				}
-				++Stats.DescriptorSnapshots.NativeCreations;
-				++Stats.DescriptorAllocations;
-				++Stats.DescriptorSnapshots.Occupancy;
-				Stats.DescriptorValueOccupancy += CachedResources.size();
-			}
-		}
-		if (!CachedDescriptorSets.empty())
-		{
-			InContext.GetCommandBuffer();
-			InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
-			InContext.GetCommandBuffer()->BindDescriptorSets(
-				vk::PipelineBindPoint::eCompute,
-				CurrentPipelineState->GetPipelineLayout(),
-				CachedDescriptorSets, DynamicOffsets);
-		}
+		// Desktop Vulkan writes fresh sets for every dispatch, including indirect dispatches.
+		InContext.AllocateDescriptorSets(Layout.GetInfo().GetUsage(), Handles, Sets);
+		Writer.Write(Device, Sets);
+		Device.RecordComputeSets(Sets.size());
+		auto* CmdBuffer = InContext.GetCommandBuffer();
+		CmdBuffer->BindDescriptorSets(vk::PipelineBindPoint::eCompute,
+			CurrentPipelineState->GetPipelineLayout(), Sets, Writer.DynamicOffsets);
 	}
 
 	auto FVulkanPendingComputeState::Dispatch(FVulkanCommandListContext& InContext,
@@ -386,17 +318,21 @@ namespace Durin::VulkanRHI
 			ArgumentBuffer, Offset);
 	}
 
-	FVulkanPendingGraphicsState::FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInIndependent)
-		: Device(InDevice), bIndependent(bInIndependent)
+	FVulkanPendingGraphicsState::FVulkanPendingGraphicsState(FVulkanDevice& InDevice)
+		: Device(InDevice)
 	{
-		const char* Validation = std::getenv("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION");
-		bFullDescriptorValidation = Validation && std::string_view(Validation) == "on";
 	}
 
 	auto FVulkanPendingGraphicsState::SetGraphicsPipelineState(FVulkanGraphicsPipelineState& InPipelineState, FVulkanCommandBuffer& InCmdBuffer) -> void
 	{
-		CurrentPipelineState = &InPipelineState;
-		CurrentDescriptorState = &FindOrAddDescriptorState(InPipelineState);
+		if (CurrentPipelineState != &InPipelineState)
+		{
+			InvalidateDescriptorSets();
+			const auto [It, Inserted] = PipelineStates.try_emplace(&InPipelineState);
+			if (Inserted) It->second.Initialize(*InPipelineState.GetKey().PipelineLayout);
+			CurrentWriter = &It->second;
+			CurrentPipelineState = &InPipelineState;
+		}
 		CurrentPipelineState->Bind(InCmdBuffer);
 	}
 
@@ -430,100 +366,69 @@ namespace Durin::VulkanRHI
 	auto FVulkanPendingGraphicsState::SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void
 	{
 		// Shader resource state is scoped to the currently bound PSO descriptor state.
-		check(CurrentDescriptorState);
+		check(CurrentWriter);
 		check(CurrentPipelineState);
 		check(InShader);
 		const FGraphicsPipelineStateKey& Key = CurrentPipelineState->GetKey();
 		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
 			"Shader parameter update does not belong to the active graphics pipeline.");
-		CurrentDescriptorState->SetShaderParameters(InResourceParameters);
-	}
-
-	auto FVulkanGraphicsPipelineDescriptorState::SetShaderParameters(
-		std::span<const FRHIShaderParameterResource> InResourceParameters) -> void
-	{
-		std::vector<FTextureViewRHIRef> ResolvedViews;
-		for (auto ResourceParameter : InResourceParameters)
-		{
-			ResolveBackBufferBinding(ResourceParameter, ResolvedViews);
-			// Resolve logical updates before deciding whether native descriptor contents changed.
-			UniformBindings.Resolve(ResourceParameter);
-			if (PendingSets.size() <= ResourceParameter.SetIndex)
-				PendingSets.resize(static_cast<size_t>(ResourceParameter.SetIndex) + 1);
-			auto& Set = PendingSets[ResourceParameter.SetIndex];
-			const auto FoundIt = std::ranges::find_if(PendingShaderResources, [&ResourceParameter](const FRHIShaderParameterResource& ExistingParameter) {
-				return ExistingParameter.SetIndex == ResourceParameter.SetIndex
-					&& ExistingParameter.BindingIndex == ResourceParameter.BindingIndex
-					&& ExistingParameter.ArrayElement == ResourceParameter.ArrayElement;
-			});
-
-			if (FoundIt == PendingShaderResources.end())
-			{
-				PendingShaderResources.push_back(ResourceParameter);
-				bPendingResourcesSorted = false;
-				bStructureValidated = false;
-				Set.Selected.reset();
-				Set.bOwnersDirty = true;
-			}
-			else
-			{
-				Set.bOwnersDirty |= FoundIt->Resource != ResourceParameter.Resource;
-				if (FoundIt->Resource != ResourceParameter.Resource
-					|| !DescriptorResourcesEqual(*FoundIt, ResourceParameter))
-				{
-					bStructureValidated = false;
-				}
-				if (!DescriptorResourcesEqual(*FoundIt, ResourceParameter)) Set.Selected.reset();
-				*FoundIt = ResourceParameter;
-			}
-		}
-		for (uint32 SetIndex = 0; SetIndex < PendingSets.size(); ++SetIndex)
-		{
-			auto& Set = PendingSets[SetIndex];
-			if (!Set.bOwnersDirty) continue;
-			std::vector<TRefCountPtr<FRHIResource>> NewOwners;
-			for (const auto& Resource : PendingShaderResources)
-				if (Resource.SetIndex == SetIndex) NewOwners.emplace_back(Resource.Resource);
-			Set.ResourceOwners = std::move(NewOwners);
-			Set.bOwnersDirty = false;
-		}
+		CurrentWriter->SetParameters(InResourceParameters);
 	}
 
 	auto FVulkanPendingGraphicsState::PrepareForDraw(FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
-		check(CurrentDescriptorState);
-		CurrentDescriptorState->UniformBindings.RetainAllocations(InContext);
-		const uint64 Generation = bIndependent ? 0 : Device.GetGlobalDescriptorPool().GetGeneration();
-		if (DescriptorPoolGeneration != Generation)
-		{
-			ClearDescriptorSetCache();
-			DescriptorPoolGeneration = Generation;
-		}
-
+		check(CurrentWriter);
 		FVulkanCommandBuffer* CmdBuffer = InContext.GetCommandBuffer();
 		CmdBuffer->SetGraphicsDynamicState(Viewport, Scissor, DepthBiasConstantFactor,
 			DepthBiasClamp, DepthBiasSlopeFactor);
 
-		FVulkanGraphicsPipelineDescriptorState::FDescriptorSetsForDraw DescriptorSetsForDraw = CurrentDescriptorState->GetOrCreateDescriptorSetsForDraw(InContext, Device, *CurrentPipelineState);
-		if (DescriptorSetsForDraw.DescriptorSets && !DescriptorSetsForDraw.DescriptorSets->empty())
+		const auto& Layout = CurrentPipelineState->GetDescriptorSetsLayout();
+		const auto& Handles = Layout.GetLayoutHandles();
+		if (Handles.empty()) return;
+
+		CurrentWriter->Prepare(InContext, Device, *CurrentPipelineState->GetKey().PipelineLayout);
+		const bool Fresh = ResolvedDescriptorSets.empty();
+		if (Fresh) ResolvedDescriptorSets.resize(Handles.size());
+		uint32 Allocated = 0;
+		for (uint32 Index = 0; Index < Handles.size(); ++Index)
 		{
-			if (!bIndependent) InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
-			CmdBuffer->BindDescriptorSets(
-				vk::PipelineBindPoint::eGraphics,
-				CurrentPipelineState->GetPipelineLayout(),
-				*DescriptorSetsForDraw.DescriptorSets,
-				DescriptorSetsForDraw.DynamicOffsets
-			);
+			if (!Fresh && !CurrentWriter->IsDirty(Index))
+			{
+				Device.RecordGraphicsSetHit();
+				continue;
+			}
+			auto Set = std::span(ResolvedDescriptorSets).subspan(Index, 1);
+			InContext.AllocateDescriptorSets(Layout.GetInfo().GetLayouts()[Index].Usage,
+				std::span(Handles).subspan(Index, 1), Set);
+			CurrentWriter->Write(Device, Set, Index);
+			++Allocated;
 		}
+		if (Allocated)
+		{
+			auto StatsAccess = Device.AccessPipelineCacheStatistics();
+			auto& Stats = StatsAccess.Get();
+			Stats.DescriptorSnapshots.Misses += Allocated;
+			Stats.DescriptorSnapshots.NativeCreations += Allocated;
+			Stats.DescriptorAllocations += Allocated;
+			if (Fresh)
+			{
+				Stats.DescriptorSnapshots.Occupancy += Allocated;
+				Stats.DescriptorValueOccupancy += CurrentWriter->Count();
+			}
+		}
+		CmdBuffer->BindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+			CurrentPipelineState->GetPipelineLayout(), ResolvedDescriptorSets, CurrentWriter->DynamicOffsets);
 	}
 
-	auto FVulkanPendingGraphicsState::ClearDescriptorSetCache() -> void
+	auto FVulkanPendingGraphicsState::InvalidateDescriptorSets() -> void
 	{
-		RemoveDescriptorCacheOccupancy(DescriptorEntryOccupancy, DescriptorValueOccupancy);
-		DescriptorSetCache.clear();
-		DescriptorSetCacheIndex.clear();
-		VerifyDescriptorCacheOccupancy();
+		if (ResolvedDescriptorSets.empty()) return;
+		auto StatsAccess = Device.AccessPipelineCacheStatistics();
+		auto& Stats = StatsAccess.Get();
+		Stats.DescriptorSnapshots.Occupancy -= ResolvedDescriptorSets.size();
+		Stats.DescriptorValueOccupancy -= CurrentWriter->Count();
+		ResolvedDescriptorSets.clear();
 	}
 
 	auto FVulkanPendingGraphicsState::NotifyDeletedPipeline(
@@ -531,34 +436,19 @@ namespace Durin::VulkanRHI
 	{
 		if (CurrentPipelineState == PipelineState)
 		{
+			InvalidateDescriptorSets();
 			CurrentPipelineState = nullptr;
-			CurrentDescriptorState = nullptr;
+			CurrentWriter = nullptr;
 		}
-		if (const auto It = PipelineStates.find(PipelineState);
-			It != PipelineStates.end())
-		{
-			PipelineStates.erase(It);
-			VerifyDescriptorCacheOccupancy();
-		}
+		PipelineStates.erase(PipelineState);
 	}
 
 	auto FVulkanPendingGraphicsState::Reset() -> void
 	{
+		InvalidateDescriptorSets();
 		CurrentPipelineState = nullptr;
-		CurrentDescriptorState = nullptr;
+		CurrentWriter = nullptr;
 		PipelineStates.clear();
-		ClearDescriptorSetCache();
-	}
-
-	auto FVulkanGraphicsPipelineDescriptorState::Reset() -> void
-	{
-		PendingShaderResources.clear();
-		UniformBindings.Clear();
-		bPendingResourcesSorted = true;
-		bStructureValidated = false;
-		PendingSets.clear();
-		ResolvedDescriptorSets.clear();
-		DynamicOffsets.clear();
 	}
 
 	auto FVulkanPendingGraphicsState::SetScissorRect(uint32 MinX, uint32 MinY, uint32 Width, uint32 Height) -> void
@@ -566,262 +456,5 @@ namespace Durin::VulkanRHI
 		Scissor
 			.setOffset({static_cast<int32>(MinX), static_cast<int32>(MinY)})
 			.setExtent({Width, Height});
-	}
-
-	auto FVulkanPendingGraphicsState::FindOrAddDescriptorState(FVulkanGraphicsPipelineState& InPipelineState) -> FVulkanGraphicsPipelineDescriptorState&
-	{
-		if (const auto FoundIt = PipelineStates.find(&InPipelineState); FoundIt != PipelineStates.end())
-		{
-			return *FoundIt->second;
-		}
-
-		const auto [It, bInserted] = PipelineStates.emplace(
-			&InPipelineState, std::make_unique<FVulkanGraphicsPipelineDescriptorState>(*this));
-		return *It->second;
-	}
-
-	static auto SortDescriptorResources(std::vector<FRHIShaderParameterResource>& Resources) -> void
-	{
-		// Deterministic ordering makes descriptor hashes independent of shader parameter update order.
-		std::ranges::sort(Resources, [](const FRHIShaderParameterResource& A, const FRHIShaderParameterResource& B) {
-			if (A.SetIndex != B.SetIndex)
-			{
-				return A.SetIndex < B.SetIndex;
-			}
-			if (A.BindingIndex != B.BindingIndex)
-				return A.BindingIndex < B.BindingIndex;
-			return A.ArrayElement < B.ArrayElement;
-		});
-	}
-
-	auto FVulkanGraphicsPipelineDescriptorState::GetOrCreateDescriptorSetsForDraw(FVulkanCommandListContext& InContext, FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw
-	{
-		const FVulkanDescriptorSetsLayout& DescriptorSetsLayout = PipelineState.GetDescriptorSetsLayout();
-		const std::vector<vk::DescriptorSetLayout>& LayoutHandles = DescriptorSetsLayout.GetLayoutHandles();
-		if (LayoutHandles.empty())
-		{
-			return {};
-		}
-
-		if (!bPendingResourcesSorted)
-		{
-			SortDescriptorResources(PendingShaderResources);
-			bPendingResourcesSorted = true;
-		}
-		if (!bStructureValidated || Owner.bFullDescriptorValidation)
-		{
-			PendingSets.resize(LayoutHandles.size());
-			size_t NextResource = 0;
-			for (uint32 SetIndex = 0; SetIndex < PendingSets.size(); ++SetIndex)
-			{
-				auto& Set = PendingSets[SetIndex];
-				Set.FirstResource = NextResource;
-				while (NextResource < PendingShaderResources.size()
-					&& PendingShaderResources[NextResource].SetIndex == SetIndex) ++NextResource;
-				Set.ResourceCount = NextResource - Set.FirstResource;
-			}
-			uint64 BindingValidationVisits = 0;
-			RHIShaderParameterValidationInternal::VisitOrderedBindingsChecked(
-				*PipelineState.GetKey().PipelineLayout, PendingShaderResources,
-				[&](const RHIShaderParameterValidationInternal::FBindingElement& Element,
-					const FRHIShaderParameterResource& ResourceRecord) {
-						const FBindingLayoutItem& Binding = *Element.Binding;
-						const FRHIResource* Resource = ResourceRecord.Resource;
-						if (Binding.Type == ERHIBindingType::UniformBuffer
-							|| Binding.Type == ERHIBindingType::UniformBufferDynamic
-							|| Binding.Type == ERHIBindingType::StorageBuffer)
-						{
-							const auto Range = ResolveShaderBufferBinding(ResourceRecord).Range;
-							checkf(Binding.Type == ERHIBindingType::StorageBuffer
-									? Range.Type == ERHIBufferViewType::StructuredStorage || Range.Type == ERHIBufferViewType::ByteAddressStorage
-									: Range.Type == ERHIBufferViewType::Uniform,
-								"Buffer descriptor range is incompatible with its binding type.");
-						}
-						else if (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
-						{
-							const auto Image = GetDescriptorImage(ResourceRecord);
-							checkf(Binding.Type == ERHIBindingType::Texture
-									? Image.Desc.Usage == ERHITextureViewUsage::Sampled
-									: Image.Desc.Usage == ERHITextureViewUsage::Storage,
-								"Image descriptor view usage is incompatible with its binding type.");
-						}
-						else
-							checkf(Resource->GetResourceType() == ERHIResourceType::Sampler,
-								"Sampler descriptor requires a sampler resource.");
-					}, &BindingValidationVisits);
-			bStructureValidated = true;
-		}
-		CheckDescriptorAccess(InContext, Device, PendingShaderResources, DynamicOffsets);
-		ResolvedDescriptorSets.resize(LayoutHandles.size());
-		for (uint32 SetIndex = 0; SetIndex < PendingSets.size(); ++SetIndex)
-		{
-			auto& Set = PendingSets[SetIndex];
-			auto Entry = Set.Selected.lock();
-			if (Entry)
-			{
-				++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.Hits;
-				Owner.TouchDescriptorCacheEntry(*Entry);
-			}
-			else
-			{
-				FVulkanDescriptorRequirements Requirements;
-				Requirements.MaxSets = 1;
-				for (const auto& Binding : DescriptorSetsLayout.GetInfo().GetLayouts()[SetIndex].LayoutBindings)
-					Requirements.DescriptorCounts[Binding.descriptorType] += Binding.descriptorCount;
-				Entry = Owner.ResolveDescriptorSet(LayoutHandles[SetIndex],
-					std::span<const FRHIShaderParameterResource>(PendingShaderResources).subspan(Set.FirstResource, Set.ResourceCount),
-					Requirements, SetIndex);
-				Set.Selected = Entry;
-			}
-			ResolvedDescriptorSets[SetIndex] = Entry->DescriptorSet;
-		}
-		return {&ResolvedDescriptorSets, DynamicOffsets};
-	}
-
-	auto FVulkanPendingGraphicsState::AllocateDescriptorSet(vk::DescriptorSetLayout Layout,
-		const FVulkanDescriptorRequirements& Requirements) -> vk::DescriptorSet
-	{
-		if (!bIndependent)
-			return Device.GetGlobalDescriptorPool().AllocateDescriptorSets(std::span(&Layout, 1), Requirements).front();
-		// Each independent encoder uses private pools retained through GPU completion.
-		// Match UE's typed pool growth, in sets per private pool.
-		constexpr uint32 InitialCapacity = 32;
-		constexpr uint32 MaxCapacity = 128;
-		uint32 Capacity = InitialCapacity;
-		for (const auto& Pool : LocalDescriptorPools)
-		{
-			if (Pool->CanAllocate(Requirements))
-				return Pool->AllocateSets(std::span(&Layout, 1), Requirements).front();
-			// Grow only when the previous pool filled up with compatible sets.
-			if (Pool->GetAllocatedSets() == Pool->GetMaxSets()
-				&& std::ranges::all_of(Requirements.DescriptorCounts, [&](const auto& Entry) {
-					return Pool->GetDescriptorCapacity(Entry.first) / Pool->GetMaxSets() >= Entry.second;
-				}))
-				Capacity = std::max(Capacity, std::min(MaxCapacity, Pool->GetMaxSets() * 2));
-		}
-		auto& Pool = LocalDescriptorPools.emplace_back(
-			std::make_unique<FVulkanDescriptorPool>(&Device, Requirements.ScaleToSetCapacity(Capacity)));
-		return Pool->AllocateSets(std::span(&Layout, 1), Requirements).front();
-	}
-
-	auto FVulkanPendingGraphicsState::ResolveDescriptorSet(vk::DescriptorSetLayout Layout,
-		std::span<const FRHIShaderParameterResource> Resources,
-		const FVulkanDescriptorRequirements& Requirements, uint32 SetIndex) -> std::shared_ptr<FDescriptorEntry>
-	{
-		uint64 Hash = 0;
-		auto Entry = [&]() -> std::shared_ptr<FDescriptorEntry> {
-			FXxHash64Builder HashBuilder;
-			HashBuilder.UpdateValue(Layout);
-			for (const auto& Resource : Resources)
-			{
-				HashBuilder.UpdateValue(Resource.BindingIndex);
-				HashBuilder.UpdateValue(Resource.ArrayElement);
-				HashBuilder.UpdateValue(Resource.Type);
-				const auto [Backing, Offset, Range] = GetDescriptorResourceIdentity(Resource);
-				HashBuilder.UpdateValue(reinterpret_cast<uintptr_t>(Backing));
-				HashBuilder.UpdateValue(Offset);
-				HashBuilder.UpdateValue(Range);
-			}
-			Hash = HashBuilder.Finalize().HashValue;
-			const auto [First, Last] = DescriptorSetCacheIndex.equal_range(Hash);
-			for (auto Candidate = First; Candidate != Last; ++Candidate)
-			{
-				auto& Entry = DescriptorSetCache[Candidate->second];
-				// The device layout cache interns complete structural layouts. Set index
-				// is external to descriptor-set compatibility.
-				if (Entry->Layout == Layout && std::ranges::equal(Entry->Resources, Resources,
-					DescriptorResourcesEqual))
-				{
-					return Entry;
-				}
-			}
-			return {};
-		}();
-		if (Entry)
-		{
-			++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.Hits;
-			TouchDescriptorCacheEntry(*Entry);
-			return Entry;
-		}
-		++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.Misses;
-		Entry = std::make_shared<FDescriptorEntry>();
-		Entry->Hash = Hash;
-		Entry->Layout = Layout;
-		Entry->Resources.assign(Resources.begin(), Resources.end());
-		Entry->ResourceOwners.reserve(Resources.size());
-		for (const auto& Resource : Resources) Entry->ResourceOwners.emplace_back(Resource.Resource);
-		Entry->DescriptorSet = AllocateDescriptorSet(Layout, Requirements);
-		UpdateDescriptorSets(Device, DescriptorWriteScratch, Resources, std::span<const vk::DescriptorSet>(&Entry->DescriptorSet, 1), SetIndex);
-		++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.NativeCreations;
-		++Device.AccessPipelineCacheStatistics().Get().DescriptorAllocations;
-		DescriptorSetCache.push_back(Entry);
-		DescriptorSetCacheIndex.emplace(Hash, DescriptorSetCache.size() - 1);
-		AddDescriptorCacheOccupancy(1, Resources.size());
-		TouchDescriptorCacheEntry(*Entry);
-		EnforceDescriptorCacheBudget();
-		return Entry;
-	}
-
-	auto FVulkanPendingGraphicsState::TouchDescriptorCacheEntry(
-		FVulkanGraphicsPipelineDescriptorState::FVulkanDescriptorSetCacheEntry& Entry) -> void
-	{
-		Entry.LastUsed = ++DescriptorAccessSerial;
-	}
-
-	auto FVulkanPendingGraphicsState::AddDescriptorCacheOccupancy(
-		uint64 EntryCount, uint64 ValueCount) -> void
-	{
-		check(DescriptorEntryOccupancy <= std::numeric_limits<uint64>::max() - EntryCount);
-		check(DescriptorValueOccupancy <= std::numeric_limits<uint64>::max() - ValueCount);
-		DescriptorEntryOccupancy += EntryCount;
-		DescriptorValueOccupancy += ValueCount;
-		auto StatsAccess = Device.AccessPipelineCacheStatistics();
-		auto& Stats = StatsAccess.Get();
-		check(Stats.DescriptorSnapshots.Occupancy
-			<= std::numeric_limits<uint64>::max() - EntryCount);
-		check(Stats.DescriptorValueOccupancy
-			<= std::numeric_limits<uint64>::max() - ValueCount);
-		Stats.DescriptorSnapshots.Occupancy += EntryCount;
-		Stats.DescriptorValueOccupancy += ValueCount;
-	}
-
-	auto FVulkanPendingGraphicsState::RemoveDescriptorCacheOccupancy(
-		uint64 EntryCount, uint64 ValueCount) -> void
-	{
-		check(EntryCount <= DescriptorEntryOccupancy);
-		check(ValueCount <= DescriptorValueOccupancy);
-		DescriptorEntryOccupancy -= EntryCount;
-		DescriptorValueOccupancy -= ValueCount;
-		auto StatsAccess = Device.AccessPipelineCacheStatistics();
-		auto& Stats = StatsAccess.Get();
-		check(EntryCount <= Stats.DescriptorSnapshots.Occupancy);
-		check(ValueCount <= Stats.DescriptorValueOccupancy);
-		Stats.DescriptorSnapshots.Occupancy -= EntryCount;
-		Stats.DescriptorValueOccupancy -= ValueCount;
-	}
-
-	auto FVulkanPendingGraphicsState::VerifyDescriptorCacheOccupancy() const -> void
-	{
-	}
-
-	auto FVulkanPendingGraphicsState::EnforceDescriptorCacheBudget() -> void
-	{
-		while (DescriptorEntryOccupancy > 512 || DescriptorValueOccupancy > 8192)
-		{
-			const auto Victim = std::ranges::min_element(DescriptorSetCache, {},
-				[](const auto& Entry) { return Entry->LastUsed; });
-			check(Victim != DescriptorSetCache.end());
-			RemoveDescriptorCacheOccupancy(1, (*Victim)->Resources.size());
-			DescriptorSetCache.erase(Victim);
-			RebuildDescriptorCacheIndex();
-			++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.Evictions;
-		}
-	}
-
-	auto FVulkanPendingGraphicsState::RebuildDescriptorCacheIndex() -> void
-	{
-		DescriptorSetCacheIndex.clear();
-		for (size_t Index = 0; Index < DescriptorSetCache.size(); ++Index)
-			DescriptorSetCacheIndex.emplace(DescriptorSetCache[Index]->Hash, Index);
 	}
 } // namespace Durin::VulkanRHI

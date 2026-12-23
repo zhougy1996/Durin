@@ -12,23 +12,12 @@ namespace Durin
 	{
 		ShaderChanged,
 		ShaderAll,
-		Device,
 		ManualRetry,
 	};
 
 	struct FRendererResourceInvalidationSnapshot
 	{
 		FRenderResourceGeneration Generation;
-	};
-
-	// Supplies the concrete-owner fan-out while the coordinator preserves
-	// generation and invalidation ordering.
-	struct FRendererResourceInvalidationTargets
-	{
-		std::function<void()> InvalidateShaderResources;
-		std::function<void()> ReleaseDeviceResources;
-		std::function<void()> RecreateStartupResources;
-		std::function<void()> RetryFailedResources;
 	};
 
 	// Owns renderer generation state and development-command admission for one
@@ -49,9 +38,7 @@ namespace Durin
 		RENDERER_API auto Request(
 			ERendererResourceInvalidationCause Cause)
 			-> FConsoleCommandResult;
-		RENDERER_API auto Apply_RenderThread(
-			ERendererResourceInvalidationCause Cause,
-			const FRendererResourceInvalidationTargets& Targets) -> void;
+		RENDERER_API auto Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void;
 		RENDERER_API auto GetSnapshot_RenderThread() const
 			-> FRendererResourceInvalidationSnapshot;
 		auto GetGeneration_RenderThread() const

@@ -90,10 +90,7 @@ namespace Durin
 				Queue = std::move(Native.Queue);
 				State = std::make_shared<FMetalSubmissionState>();
 				State->Queue = Queue;
-				State->Generation = AllocateRHIDeviceGeneration();
-				State->Timeline = std::make_unique<FRHIGPUQueueTimeline>(
-					State->Generation, FRHIQueueId{0});
-				QueueCapabilities.DeviceGeneration = State->Generation;
+				State->Timeline = std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0});
 				QueueCapabilities.Queues = {{.Id = {0}, .OwnershipDomain = 0,
 					.bGraphics = true, .bCompute = true, .bCopy = true}};
 				QueueCapabilities.Graphics = {0};
@@ -141,7 +138,6 @@ namespace Durin
 						State->TimingPool = std::make_shared<FMetalGPUTimingPool>();
 						State->TimingPool->Buffer = std::move(Buffer);
 						State->TimingPool->Marker = std::move(Marker);
-						State->TimingPool->Generation = State->Generation;
 						// The admitted Apple GPUs use the mach_absolute_time clock for counters.
 						State->TimingPool->NanosecondsPerTick = double(Timebase.numer) / Timebase.denom;
 						Supported.bSupportsGPUTimestamps = true;
@@ -187,7 +183,6 @@ namespace Durin
 						Next->Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
 						if (!Next->Buffer || !Next->Marker)
 							RHITerminateOnFailure("Metal timestamp pool growth", "native allocation failed");
-						Next->Generation = Pool->Generation;
 						Next->NanosecondsPerTick = Pool->NanosecondsPerTick;
 						Pool->Next = std::move(Next);
 					}
@@ -234,10 +229,7 @@ namespace Durin
 			auto RHIGetCompletionStatus(const FRHIGPUSyncPointRef& Signal) const
 			-> ERHIGPUSubmissionState override
 			{
-				if (!State) return ERHIGPUSubmissionState::Invalid;
-				const auto Point = FRHIGPUSyncPointBackend::GetPoint(Signal);
-				if (Point.DeviceGeneration != State->Generation || Point.Queue != FRHIQueueId{0}
-					|| !State->Timeline->Owns(Signal)) return ERHIGPUSubmissionState::Invalid;
+				if (!State || !State->Timeline->Owns(Signal)) return ERHIGPUSubmissionState::Invalid;
 				return Signal.GetState();
 			}
 			auto RHIWaitForCompletion(const FRHIGPUSyncPointRef& Signal,
@@ -464,49 +456,16 @@ namespace Durin
 					std::memcpy(Buffer->contents(), Desc.InitialData.Data, Desc.InitialData.Size);
 				return FBufferRHIRef(new FMetalBuffer(Desc, std::move(Buffer)));
 			}
-			auto RHICreateBufferView(FRHIBuffer* Buffer, const FRHIBufferViewDesc& Desc) noexcept -> TRefCountPtr<FRHIBufferView> override
-			{
-				if (!Buffer
-					|| !ValidateBufferViewDesc(Buffer, Desc)
-					|| Desc.Type == ERHIBufferViewType::Formatted)
-					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-				return new FRHIBufferView(Buffer, Desc);
-			}
-			auto RHICreateTextureView(FRHITexture* Texture, const FRHITextureViewDesc& Desc) noexcept -> TRefCountPtr<FRHITextureView> override
+			auto RHICreateShaderResourceView(FRHICommandListBase&, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef override
 			{
 				const FMetalAutoreleasePool Pool;
-				if (!Texture || !ValidateTextureViewDesc(Texture, Desc)
-					|| (Desc.Usage != ERHITextureViewUsage::Sampled
-						&& Desc.Usage != ERHITextureViewUsage::Storage
-						&& Desc.Usage != ERHITextureViewUsage::TransferSource
-						&& Desc.Usage != ERHITextureViewUsage::TransferDestination
-						&& Desc.Usage != ERHITextureViewUsage::ColorAttachment
-						&& Desc.Usage != ERHITextureViewUsage::DepthStencilAttachment))
-					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-				if (Desc.Usage == ERHITextureViewUsage::DepthStencilAttachment
-					&& ((Texture->GetDimension() != ETextureDimension::Texture2D
-						 && Texture->GetDimension() != ETextureDimension::Texture2DArray)
-						|| Texture->GetFormat() != EPixelFormat::D32
-						|| Desc.Dimension != ERHITextureViewDimension::Texture2D
-						|| Desc.Range.FirstMip != 0 || Desc.Range.NumMips != 1
-						|| Desc.Range.NumArrayLayers != 1))
-					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-				if (Desc.Usage == ERHITextureViewUsage::Sampled
-					|| Desc.Usage == ERHITextureViewUsage::Storage)
-				{
-					auto View = MakeMetalTextureView(
-						static_cast<FMetalTexture*>(Texture)->GetHandle(), Desc
-					);
-					if (!View) RHITerminateOnFailure("Metal texture view", "native creation failed");
-					return new FMetalTextureView(Texture, Desc, std::move(View));
-				}
-				if (Desc.Usage == ERHITextureViewUsage::ColorAttachment
-					&& (!EnumHasAnyFlags(Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)
-						|| Texture->GetDimension() != ETextureDimension::Texture2D
-						|| Desc.Range.FirstMip != 0 || Desc.Range.NumMips != 1
-						|| Desc.Range.FirstArrayLayer != 0 || Desc.Range.NumArrayLayers != 1))
-					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-				return new FRHITextureView(Texture, Desc);
+				return new TMetalShaderView<FRHIShaderResourceView>(Resource, Desc);
+			}
+
+			auto RHICreateUnorderedAccessView(FRHICommandListBase&, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef override
+			{
+				const FMetalAutoreleasePool Pool;
+				return new TMetalShaderView<FRHIUnorderedAccessView>(Resource, Desc);
 			}
 
 		private:

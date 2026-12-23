@@ -116,9 +116,9 @@ namespace Durin
 	}
 	TEST(ShaderParameterBindings, NestedOffsetsAndCompilerLocationsDriveTypedSubmission)
 	{
-		struct FNested { FRHIStorageBufferRange Buffer; };
+		struct FNested { FRHIShaderResourceView* Buffer; };
 		struct FParameters { uint64 Padding = 0; FNested Pass; };
-		const std::array Members{MakeShaderParameterMemberMetadata<ERHIBindingType::StorageBuffer,
+		const std::array Members{MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV,
 			decltype(FNested::Buffer)>("Buffer", offsetof(FNested, Buffer))};
 		const auto Nested = MakeInlineShaderParametersMetadata<FNested>("Nested", Members);
 		const std::array RootMembers{FShaderParameterMemberMetadata{.Name = "Pass",
@@ -126,22 +126,23 @@ namespace Durin
 			.Kind = EShaderParameterMemberKind::Struct, .StructMetadata = &Nested}};
 		const auto Root = MakeInlineShaderParametersMetadata<FParameters>("Root", RootMembers);
 		FShaderParameterMap Map;
-		ASSERT_TRUE(Map.AddParameterAllocation("Pass_Buffer", {4, 19, 1, ERHIBindingType::StorageBuffer}));
+		ASSERT_TRUE(Map.AddParameterAllocation("Pass_Buffer", {4, 19, 1, ERHIBindingType::BufferSRV}));
 		FShaderParameterBindings Bindings;
 		ASSERT_TRUE(Bindings.Bind(&Root, Map));
 		ASSERT_EQ(Bindings.GetResources().size(), 1u);
 		EXPECT_EQ(Bindings.GetResources()[0].Offset, offsetof(FParameters, Pass) + offsetof(FNested, Buffer));
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("NestedBinding", 64, 4, EBufferUsageFlags::StructuredBuffer));
-		FParameters Parameters{.Pass = {.Buffer = {Buffer.GetReference(), 16, 32}}};
+		auto View = MakeRefCount<FRHIShaderResourceView>(Buffer, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(16).SetNumElements(8));
+		FParameters Parameters{.Pass = {.Buffer = View.GetReference()}};
 		const auto Resources = ResolveShaderParameterResources(Root, Bindings.GetResources(), &Parameters);
 		ASSERT_EQ(Resources.size(), 1u);
-		EXPECT_EQ(Resources[0].Resource, Buffer.GetReference());
+		EXPECT_EQ(Resources[0].Resource, View.GetReference());
 		EXPECT_EQ(Resources[0].SetIndex, 4u);
 		EXPECT_EQ(Resources[0].BindingIndex, 19u);
-		EXPECT_EQ(Resources[0].Offset, 16u);
-		EXPECT_EQ(Resources[0].Size, 32u);
+		EXPECT_EQ(View->GetDesc().Buffer.Offset, 16u);
+		EXPECT_EQ(View->GetDesc().Buffer.Size, 32u);
 		FShaderParameterMap Other;
-		ASSERT_TRUE(Other.AddParameterAllocation("Pass_Buffer", {0, 2, 1, ERHIBindingType::StorageBuffer}));
+		ASSERT_TRUE(Other.AddParameterAllocation("Pass_Buffer", {0, 2, 1, ERHIBindingType::BufferSRV}));
 		ASSERT_TRUE(Bindings.Bind(&Root, Other));
 		EXPECT_EQ(Bindings.GetResources()[0].BindingIndex, 2u);
 		FShaderParameterMap Missing;
@@ -359,7 +360,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_SHADER_PARAMETERS(FStorageFragmentShader)
-				SHADER_PARAMETER_STORAGE_BUFFER(DataBuffer);
+				SHADER_PARAMETER_BUFFER_SRV(DataBuffer);
 				SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
 			END_SHADER_PARAMETERS();
 
@@ -370,7 +371,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_SHADER_PARAMETERS(FComputePipelineFixtureShader)
-				SHADER_PARAMETER_STORAGE_BUFFER(OutputBuffer);
+				SHADER_PARAMETER_BUFFER_UAV(OutputBuffer);
 				SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
 				SHADER_PARAMETER_TEXTURE(SampledInput);
 				SHADER_PARAMETER_UNIFORM_BUFFER(Constants);
@@ -387,7 +388,7 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FGraphComposedFixtureShader)
 				SHADER_PARAMETER_GRAPH_TEXTURE(SampledInput);
 				SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(OutputImage);
-				SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(DataBuffer);
+				SHADER_PARAMETER_GRAPH_BUFFER_SRV(DataBuffer);
 				SHADER_PARAMETER_SAMPLER(InputSampler);
 			END_SHADER_PARAMETERS();
 
@@ -790,7 +791,7 @@ namespace Durin
 		ASSERT_NE(Metadata, nullptr);
 		ASSERT_EQ(Metadata->Members.size(), 4u);
 		EXPECT_EQ(Metadata->Members[0].Type,
-			ERHIBindingType::StorageBuffer);
+			ERHIBindingType::BufferUAV);
 		EXPECT_EQ(Metadata->Members[1].Type,
 			ERHIBindingType::StorageImage);
 		EXPECT_EQ(Metadata->Members[2].Type,
@@ -820,7 +821,7 @@ namespace Durin
 				.Type = ERHIBindingType::StorageImage, .ArraySize = 1},
 			{.Name = "DataBuffer", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 2,
-				.Type = ERHIBindingType::StorageBuffer, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Buffer},
+				.Type = ERHIBindingType::BufferSRV, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Buffer},
 			{.Name = "InputSampler", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 3,
 				.Type = ERHIBindingType::Sampler, .ArraySize = 1}};
@@ -1264,12 +1265,12 @@ namespace Durin
 	{
 		struct FParameters
 		{
-			FRHIStorageBufferRange DataBuffer;
-			FRHITexture* OutputImage = nullptr;
+			FRHIShaderResourceView* DataBuffer;
+			FRHIUnorderedAccessView* OutputImage = nullptr;
 		};
 
 		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::StorageBuffer, decltype(FParameters::DataBuffer)>("DataBuffer", static_cast<uint32>(offsetof(FParameters, DataBuffer))),
+			MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::DataBuffer)>("DataBuffer", static_cast<uint32>(offsetof(FParameters, DataBuffer))),
 			MakeShaderParameterMemberMetadata<ERHIBindingType::StorageImage, decltype(FParameters::OutputImage)>("OutputImage", static_cast<uint32>(offsetof(FParameters, OutputImage)))
 		};
 
@@ -1279,7 +1280,7 @@ namespace Durin
 			.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 1,
 			.BindingIndex = 2,
-			.Type = ERHIBindingType::StorageBuffer,
+			.Type = ERHIBindingType::BufferSRV,
 			.ArraySize = 1
 		});
 		Reflection.ResourceBindings.push_back({
@@ -1296,7 +1297,7 @@ namespace Durin
 		const FShaderParametersMetadata ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
 		ASSERT_TRUE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings))) << std::string(ErrorMessage.error());
 		ASSERT_EQ(Bindings.size(), 2u);
-		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::StorageBuffer);
+		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::BufferSRV);
 		EXPECT_EQ(Bindings[0].SetIndex, 1u);
 		EXPECT_EQ(Bindings[0].BindingIndex, 2u);
 		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::StorageImage);
@@ -1341,12 +1342,12 @@ namespace Durin
 		struct FParameters
 		{
 			FRHIUniformBufferRange Uniform;
-			std::array<FRHIStorageBufferRange, 2> Storage;
+			std::array<FRHIShaderResourceView*, 2> Storage;
 		};
 		const std::array Metadata{
 			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FParameters::Uniform)>(
 				"Uniform", static_cast<uint32>(offsetof(FParameters, Uniform))),
-			MakeShaderParameterMemberMetadata<ERHIBindingType::StorageBuffer, decltype(FParameters::Storage)>(
+			MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::Storage)>(
 				"Storage", static_cast<uint32>(offsetof(FParameters, Storage)))};
 		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
 		FShaderReflectionData Reflection;
@@ -1354,7 +1355,7 @@ namespace Durin
 			{.Name = "Uniform", .StageFlags = EShaderStageFlags::Vertex, .BindingIndex = 0,
 				.Type = ERHIBindingType::UniformBuffer, .ArraySize = 1},
 			{.Name = "Storage", .StageFlags = EShaderStageFlags::Vertex, .BindingIndex = 1,
-				.Type = ERHIBindingType::StorageBuffer, .ArraySize = 2}};
+				.Type = ERHIBindingType::BufferSRV, .ArraySize = 2}};
 		std::vector<FShaderParameterBinding> Bindings;
 		ASSERT_TRUE(BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings));
 		ASSERT_EQ(Bindings.size(), 2u);
@@ -1363,8 +1364,9 @@ namespace Durin
 			ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(64));
 		auto Storage = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("ShaderStorage", 32, 4, EBufferUsageFlags::StructuredBuffer));
 		ASSERT_TRUE(Uniform && Storage);
-		FParameters Parameters{{Uniform.GetReference(), 16, 16},
-			{{{Storage.GetReference(), 0, 16}, {Storage.GetReference(), 16, 16}}}};
+		auto First = MakeRefCount<FRHIShaderResourceView>(Storage, FRHIViewDesc::CreateBufferSRV().SetNumElements(4));
+		auto Second = MakeRefCount<FRHIShaderResourceView>(Storage, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(16).SetNumElements(4));
+		FParameters Parameters{{Uniform.GetReference(), 16, 16}, {First.GetReference(), Second.GetReference()}};
 		const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
 		const auto Batch = PrepareShaderParametersImpl(Shader, ParametersMetadata, Bindings, &Parameters);
 		ASSERT_TRUE(Batch);
@@ -1381,9 +1383,10 @@ namespace Durin
 			}
 			else
 			{
-				EXPECT_EQ(Parameter.Resource, Storage.GetReference());
-				EXPECT_EQ(Parameter.Offset, Index == 2 ? 16u : 0u);
-				EXPECT_EQ(Parameter.Size, 16u);
+				const auto* View = static_cast<FRHIShaderResourceView*>(Parameter.Resource);
+				EXPECT_EQ(View->GetBuffer(), Storage.GetReference());
+				EXPECT_EQ(View->GetDesc().Buffer.Offset, Index == 2 ? 16u : 0u);
+				EXPECT_EQ(View->GetDesc().Buffer.Size, 16u);
 			}
 		}
 		EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
@@ -2333,11 +2336,11 @@ namespace Durin
 		const auto ParameterMetadata = ShaderType.GetParameterMetadata();
 		ASSERT_EQ(ParameterMetadata.size(), 2u);
 		EXPECT_STREQ(ParameterMetadata[0].Name, "DataBuffer");
-		EXPECT_EQ(ParameterMetadata[0].Type, ERHIBindingType::StorageBuffer);
-		EXPECT_EQ(ParameterMetadata[0].Size, sizeof(FRHIStorageBufferRange));
+		EXPECT_EQ(ParameterMetadata[0].Type, ERHIBindingType::BufferSRV);
+		EXPECT_EQ(ParameterMetadata[0].Size, sizeof(FRHIShaderResourceView*));
 		EXPECT_STREQ(ParameterMetadata[1].Name, "OutputImage");
 		EXPECT_EQ(ParameterMetadata[1].Type, ERHIBindingType::StorageImage);
-		EXPECT_EQ(ParameterMetadata[1].Size, sizeof(FRHITexture*));
+		EXPECT_EQ(ParameterMetadata[1].Size, sizeof(FRHIUnorderedAccessView*));
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderDeclarationMacrosUseDefaultAndExplicitTypeNames)

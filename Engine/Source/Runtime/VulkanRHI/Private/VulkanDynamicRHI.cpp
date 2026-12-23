@@ -6,7 +6,7 @@
 #include "VulkanPresentationSupport.h"
 
 #include "VulkanContext.h"
-#include "VulkanCompletion.h"
+#include "VulkanQueue.h"
 #include "VulkanQueueTransfer.h"
 #include "VulkanExtensions.h"
 #include "VulkanDevice.h"
@@ -198,25 +198,23 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHIGetCompletionStatus(const FRHIGPUSyncPointRef& SyncPoint) const
 		-> ERHIGPUSubmissionState
 	{
-		if (Device && FRHIGPUSyncPointBackend::GetPoint(SyncPoint).DeviceGeneration == Device->GetDeviceGeneration())
+		if (Device)
 			if (auto* Queue = Device->FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue))
-				if (Queue->GetCompletionTracker().Owns(SyncPoint)) return SyncPoint.GetState();
+				if (Queue->Owns(SyncPoint)) return SyncPoint.GetState();
 		return ERHIGPUSubmissionState::Invalid;
 	}
 
 	auto FVulkanDynamicRHI::RHIWaitForCompletion(const FRHIGPUSyncPointRef& SyncPoint,
 		uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult
 	{
-		// Do not queue an operation behind the replay that would associate this signal.
-		if (!FRHIGPUSyncPointBackend::GetReservation(SyncPoint))
-			return SyncPoint.GetState() == ERHIGPUSubmissionState::Pending ? ERHIGPUWaitResult::Pending
-				: SyncPoint.GetState() == ERHIGPUSubmissionState::Canceled ? ERHIGPUWaitResult::Canceled
-				: ERHIGPUWaitResult::Invalid;
+		// Pending work cannot be advanced by an exact wait.
+		if (SyncPoint.GetState() == ERHIGPUSubmissionState::Pending) return ERHIGPUWaitResult::Pending;
+		if (SyncPoint.GetState() == ERHIGPUSubmissionState::Canceled) return ERHIGPUWaitResult::Canceled;
 		ERHIGPUWaitResult Result = ERHIGPUWaitResult::Invalid;
 		auto Wait = [&] {
-			if (Device && FRHIGPUSyncPointBackend::GetPoint(SyncPoint).DeviceGeneration == Device->GetDeviceGeneration())
+			if (Device)
 				if (auto* Queue = Device->FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue))
-					Result = Queue->GetCompletionTracker().WaitForSyncPoint(SyncPoint, TimeoutNanoseconds);
+					Result = Queue->WaitForSyncPoint(SyncPoint, TimeoutNanoseconds);
 		};
 		if (IsInRHIThread()) Wait();
 		else GCommandListExecutor.ExecuteSynchronousOperation(false, Wait);
@@ -249,10 +247,6 @@ namespace Durin::VulkanRHI
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.BeginFrame.FrameSlotWait");
 			Frame.Prepare();
 		}
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.BeginFrame.DescriptorPreparation");
-			Device->GetGlobalDescriptorPool().PrepareForUse();
-		}
 		Device->GetImmediateContext()->RHIBeginFrame(Args);
 		if (auto* Compute = Device->GetComputeQueue())
 			Device->GetQueueContext(Compute->GetId())->RHIBeginFrame(Args);
@@ -281,8 +275,8 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		Device->GetImmediateContext()->RHIEndFrame();
-		Device->GetGlobalDescriptorPool().RetireUsedPools();
 		Device->PollQueues();
+		Device->GetDescriptorPoolsManager().GC();
 		Device->GetDeferredDeletionQueue().ReleaseResources();
 	}
 
@@ -314,11 +308,11 @@ namespace Durin::VulkanRHI
 		if (!Device) return Result;
 		Result.PipelineCache = Device->GetPipelineCacheStatistics();
 		Result.Memory = GetRHIMemoryStatistics();
-		const auto& Completion = Device->GetCompletionTracker();
+		const auto& Graphics = *Device->GetGraphicsQueue();
 		Result.Completion = {
-				.LastSubmittedToken = Completion.GetLastSubmittedToken(),
-				.CompletedToken = Completion.GetCompletedToken(),
-				.PendingSubmissions = Completion.GetPendingSubmissionCount(),
+				.LastSubmittedToken = Graphics.GetLastSubmittedTimelineSemaphoreValue(),
+				.CompletedToken = Graphics.GetCompletedTimelineSemaphoreValue(),
+				.PendingSubmissions = Graphics.GetPendingSubmissionCount(),
 		};
 		const FVulkanDebugMessageStatistics Messages =
 			DebugCallbackState.Snapshot();
@@ -626,6 +620,10 @@ namespace Durin::VulkanRHI
 				Gpu.getFeatures2(&Features2);
 				Candidate.Input.bTimelineSemaphoreFeature = TimelineFeatures.timelineSemaphore == vk::True;
 			}
+#if !DURIN_BUILD_SHIPPING
+			if (const char* Mode = std::getenv("DURIN_VULKAN_TIMELINE_SEMAPHORES"); Mode && std::string_view(Mode) == "off")
+				Candidate.Input.bTimelineSemaphoreFeature = false;
+#endif
 			// Provisioning override for topology qualification; RDG async stays gated.
 			if (const char* Policy = std::getenv("DURIN_VULKAN_COMPUTE_QUEUE"))
 			{

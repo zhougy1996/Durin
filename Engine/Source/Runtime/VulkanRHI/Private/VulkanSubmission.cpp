@@ -2,8 +2,8 @@
 #include "Backend/RHICompletionBackend.h"
 
 #include "VulkanCommandBuffer.h"
-#include "VulkanCompletion.h"
 #include "VulkanDevice.h"
+#include "VulkanDescriptorSets.h"
 #include "VulkanContext.h"
 #include "VulkanQueue.h"
 #include "VulkanGPUTiming.h"
@@ -15,27 +15,35 @@ namespace Durin::VulkanRHI
 	FVulkanPayload::FVulkanPayload(FVulkanQueue& InQueue, FRHIGPUSyncPointRef InSyncPoint)
 		: Queue(InQueue), SyncPoint(std::move(InSyncPoint))
 	{
-		require(Queue.GetCompletionTracker().Owns(SyncPoint)
+		require(Queue.Owns(SyncPoint)
 			&& SyncPoint.GetState() == ERHIGPUSubmissionState::Pending);
 	}
 
 	FVulkanPayload::~FVulkanPayload()
 	{
-		if (!TimingQueries.empty()) Queue.GetDevice().GetGPUTimingManager().Discard(TimingQueries);
-		if (SyncPoint.GetState() == ERHIGPUSubmissionState::Pending)
+		const auto State = SyncPoint.GetState();
+		if (!TimingQueries.empty())
+			Queue.GetDevice().GetGPUTimingManager().Discard(TimingQueries);
+		if (State == ERHIGPUSubmissionState::Pending)
 		{
-			Queue.GetCompletionTracker().CancelUnsubmitted(SyncPoint);
+			Queue.CancelUnsubmitted(SyncPoint);
+			for (const auto& Point : SyncPoints) Queue.CancelUnsubmitted(Point);
 			for (auto* CommandBuffer : CommandBuffers) CommandBuffer->Retire();
 		}
+		// Accepted payloads are destroyed by the consumer after native completion,
+		// before publishing the queue value. Failed work stays quarantined.
+		if (State != ERHIGPUSubmissionState::Failed && State != ERHIGPUSubmissionState::DeviceLost)
+			for (auto* Container : DescriptorPoolSetContainers)
+				Queue.GetDevice().GetDescriptorPoolsManager().ReleasePoolSet(*Container);
 	}
 
-	auto FVulkanPayload::AttachSignal(const FRHIGPUSyncPointRef& Signal) -> bool
+	auto FVulkanPayload::AddSyncPoint(const FRHIGPUSyncPointRef& Signal) -> bool
 	{
 		CheckRHIExecutionThread();
 		// Retain the same logical object, allocating storage before publishing its binding.
-		Signals.push_back(Signal);
-		if (FRHIGPUSyncPointBackend::Attach(Signal, SyncPoint)) return true;
-		Signals.pop_back();
+		SyncPoints.push_back(Signal);
+		if (Queue.Timeline.RegisterSyncPoint(Signal)) return true;
+		SyncPoints.pop_back();
 		return false;
 	}
 
@@ -93,67 +101,86 @@ namespace Durin::VulkanRHI
 
 	void FVulkanSubmissionCoordinator::SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads)
 	{
-		std::vector<FVulkanPayload*> Views;
-		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
-		const auto Order = BuildSubmissionOrder(Views);
+		const auto Order = BuildSubmissionOrder(Payloads);
 		std::vector<std::unique_ptr<FVulkanPayload>> Ordered;
 		Ordered.reserve(Order.size());
 		for (size_t Index : Order) Ordered.push_back(std::move(Payloads[Index]));
 		SubmitNative(Ordered);
 	}
 
-	auto FVulkanSubmissionCoordinator::BuildSubmissionOrder(const std::vector<FVulkanPayload*>& Payloads)
-		-> std::vector<size_t>
+	auto FVulkanSubmissionCoordinator::BuildSubmissionOrder(
+		std::span<const std::unique_ptr<FVulkanPayload>> Payloads, const FRHIGPUSyncPointRef& Target) -> std::vector<size_t>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.BuildOrder");
 		// Build the entire dependency order before accepting any native work.
 		// Enqueue order supplies FIFO edges. Logical signals may alias the same
 		// producer and have no numeric timeline coordinate at this point.
-		std::unordered_map<const FRHIGPUReservationState*, size_t> Producers;
+		std::unordered_map<const FRHIGPUSyncPoint*, size_t> Producers;
 		std::unordered_map<FVulkanQueue*, size_t> Tails;
 		std::vector<std::vector<size_t>> Dependencies(Payloads.size());
 		for (size_t Index = 0; Index < Payloads.size(); ++Index)
 		{
-			auto* Payload = Payloads[Index];
+			auto* Payload = Payloads[Index].get();
 			require(Payload && Device.FindQueue(Payload->Queue.GetId()) == &Payload->Queue);
 			const auto& Signal = Payload->SyncPoint;
-			if (!Payload->Queue.GetCompletionTracker().Owns(Signal)
+			if (!Payload->Queue.Owns(Signal)
 				|| Signal.GetState() != ERHIGPUSubmissionState::Pending
 				|| FRHIGPUSyncPointBackend::GetPoint(Signal).Value != 0
-				|| !Producers.emplace(FRHIGPUSyncPointBackend::GetReservation(Signal).get(), Index).second)
+				|| !Producers.emplace(Signal.GetReference(), Index).second)
 				throw std::runtime_error("Vulkan submission requires distinct unassigned queue producers.");
+			for (const auto& Point : Payload->SyncPoints)
+				require(Producers.emplace(Point.GetReference(), Index).second);
 			auto [It, First] = Tails.try_emplace(&Payload->Queue, Index);
 			if (!First) Dependencies[Index].push_back(std::exchange(It->second, Index));
 		}
-		for (size_t Index = 0; Index < Payloads.size(); ++Index)
+		// For pressure, expand only the producer's dependency closure. Unrelated open
+		// waits in a sealed suffix must not force that suffix into this submission.
+		std::vector<size_t> Work;
+		std::vector<bool> Pending(Payloads.size(), !Target);
+		if (Target)
 		{
-			const auto* Payload = Payloads[Index];
+			const auto It = Producers.find(Target.GetReference());
+			if (It == Producers.end()) return {};
+			Work.push_back(It->second);
+			Pending[It->second] = true;
+		}
+		for (size_t Cursor = 0; Cursor < (Target ? Work.size() : Payloads.size()); ++Cursor)
+		{
+			const auto Index = Target ? Work[Cursor] : Cursor;
+			const auto& Payload = Payloads[Index];
 			for (const auto& Wait : Payload->CompletionWaits)
 			{
 				auto* Producer = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(Wait).Queue);
-				if (!Producer || !Producer->GetCompletionTracker().Owns(Wait))
+				if (!Producer || !Producer->Owns(Wait))
 					throw std::runtime_error("Vulkan batch dependency has foreign completion authority.");
 				const auto State = Wait.GetState();
 				if (State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete) continue;
 				if (State != ERHIGPUSubmissionState::Pending)
 					throw std::runtime_error("Vulkan batch dependency cannot complete successfully.");
-				const auto It = Producers.find(FRHIGPUSyncPointBackend::GetReservation(Wait).get());
+				const auto It = Producers.find(Wait.GetReference());
 				if (It == Producers.end())
 					throw std::runtime_error("Vulkan batch is missing an unsubmitted producer.");
 				Dependencies[Index].push_back(It->second);
 			}
+			if (Target)
+				for (size_t Producer : Dependencies[Index])
+					if (!Pending[Producer])
+					{
+						Pending[Producer] = true;
+						Work.push_back(Producer);
+					}
 		}
+		const size_t Count = Target ? Work.size() : Payloads.size();
 		std::vector<size_t> Order;
-		std::vector<bool> Scheduled(Payloads.size(), false);
-		Order.reserve(Payloads.size());
-		while (Order.size() != Payloads.size())
+		Order.reserve(Count);
+		while (Order.size() != Count)
 		{
 			const auto Before = Order.size();
 			for (size_t Index = 0; Index < Payloads.size(); ++Index)
-				if (!Scheduled[Index] && std::ranges::all_of(Dependencies[Index],
-					[&](size_t Producer) { return Scheduled[Producer]; }))
+				if (Pending[Index] && std::ranges::all_of(Dependencies[Index],
+					[&](size_t Producer) { return !Pending[Producer]; }))
 				{
-					Scheduled[Index] = true;
+					Pending[Index] = false;
 					Order.push_back(Index);
 				}
 			if (Order.size() == Before)
@@ -162,59 +189,17 @@ namespace Durin::VulkanRHI
 		return Order;
 	}
 
-	auto FVulkanSubmissionCoordinator::TrySubmitPendingAllocation(
-		const std::weak_ptr<void>& Owner, const FRHIGPUSyncPointRef& LatestUse) -> bool
+	auto FVulkanSubmissionCoordinator::TrySubmitPending(const FRHIGPUSyncPointRef& Target) -> bool
 	{
 		CheckRHIExecutionThread();
-		const auto Retained = Owner.lock();
-		if (!Retained || LatestUse.GetState() != ERHIGPUSubmissionState::Pending) return false;
-		std::unordered_set<FVulkanPayload*> Required;
-		const auto Latest = FRHIGPUSyncPointBackend::GetReservation(LatestUse);
-		bool bIncludesLatest = false;
-		for (const auto& Payload : PendingPayloads)
-			if (Payload->AllocationOwners.contains(Retained))
-			{
-				Required.insert(Payload.get());
-				bIncludesLatest |= FRHIGPUSyncPointBackend::GetReservation(Payload->SyncPoint) == Latest;
-			}
-		// Never submit a lease still used by an open recording.
-		if (!bIncludesLatest) return false;
-
-		// Close over wait producers and their queue prefixes without reordering them.
-		std::vector<FVulkanPayload*> Work(Required.begin(), Required.end());
-		for (size_t Index = 0; Index < Work.size(); ++Index)
-		{
-			const auto* Payload = Work[Index];
-			bool bBefore = true;
-			for (const auto& Candidate : PendingPayloads)
-			{
-				if (Candidate.get() == Payload) bBefore = false;
-				const bool bEarlier = bBefore && &Candidate->Queue == &Payload->Queue;
-				const bool bProducer = std::ranges::any_of(Payload->CompletionWaits, [&](const auto& Wait) {
-					return FRHIGPUSyncPointBackend::GetReservation(Wait)
-						== FRHIGPUSyncPointBackend::GetReservation(Candidate->SyncPoint);
-				});
-				if ((bEarlier || bProducer) && Required.insert(Candidate.get()).second)
-					Work.push_back(Candidate.get());
-			}
-		}
-		std::vector<FVulkanPayload*> Selected;
-		for (const auto& Payload : PendingPayloads)
-			if (Required.contains(Payload.get())) Selected.push_back(Payload.get());
+		if (PendingPayloads.empty() || Target.GetState() != ERHIGPUSubmissionState::Pending) return false;
 		std::vector<size_t> Order;
-		try { Order = BuildSubmissionOrder(Selected); }
+		try { Order = BuildSubmissionOrder(PendingPayloads, Target); }
 		catch (const std::runtime_error&) { return false; }
-		// Allocate every container before transferring ownership. Unrelated pending
-		// work stays queued; native failures retain the ordinary quarantine contract.
+		if (Order.empty()) return false;
 		std::vector<std::unique_ptr<FVulkanPayload>> Batch;
 		Batch.reserve(Order.size());
-		for (size_t Index : Order)
-		{
-			const auto It = std::ranges::find_if(PendingPayloads, [&](const auto& Payload) {
-				return Payload.get() == Selected[Index];
-			});
-			Batch.push_back(std::move(*It));
-		}
+		for (size_t Index : Order) Batch.push_back(std::move(PendingPayloads[Index]));
 		std::erase_if(PendingPayloads, [](const auto& Payload) { return !Payload; });
 		SubmitNative(Batch);
 		return true;
@@ -224,37 +209,25 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.SubmitNative");
 		CheckRHIExecutionThread();
-		std::vector<FVulkanPayload*> Native;
-		Native.reserve(Ordered.size());
-		// Preflight proved same-queue waits are satisfied by FIFO. Only native
-		// waits need a new fence group or an already submitted producer.
-		for (const auto& Payload : Ordered)
-			std::erase_if(Payload->CompletionWaits, [&](const auto& Wait) {
-				return FRHIGPUSyncPointBackend::GetPoint(Wait).Queue == Payload->Queue.GetId();
-			});
-		while (!Ordered.empty())
+		bool Wake = false;
+		try
 		{
-			auto& Queue = Ordered.front()->Queue;
-			Native.clear();
-			// Never extend an earlier fence across a new wait. Each payload keeps its own signals.
-			for (const auto& Payload : Ordered)
+			while (!Ordered.empty())
 			{
-				if (&Payload->Queue != &Queue || (!Native.empty()
-					&& (!Payload->CompletionWaits.empty() || !Payload->WaitSemaphores.empty()))) break;
-				Native.push_back(Payload.get());
+				auto& Queue = Ordered.front()->Queue;
+				size_t Count = 1;
+				if (Queue.GetTimelineSemaphore())
+					while (Count < Ordered.size() && &Ordered[Count]->Queue == &Queue) ++Count;
+				Wake |= Queue.SubmitPayloads(Ordered.first(Count));
+				Ordered = Ordered.subspan(Count);
 			}
-			const auto Group = Ordered.first(Native.size());
-			try { Queue.SubmitPayloads(Native); }
-			catch (...)
-			{
-				// An ambiguous native failure transfers the whole group into quarantine.
-				if (Native.empty()) for (auto& Payload : Group) Payload.release();
-				throw;
-			}
-			for (auto& Payload : Group) Payload.release();
-			for (auto* Payload : Native) Device.GetGPUTimingManager().MarkSubmitted(Payload->TimingQueries);
-			Ordered = Ordered.subspan(Group.size());
 		}
+		catch (...)
+		{
+			if (Wake) Device.KickInterruptThread();
+			throw;
+		}
+		if (Wake) Device.KickInterruptThread();
 	}
 
 	auto FVulkanSubmissionCoordinator::EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef
@@ -297,25 +270,16 @@ namespace Durin::VulkanRHI
 		return CollectPending(std::move(Batch));
 	}
 
-	auto FVulkanSubmissionCoordinator::GetAllocationUses(const std::shared_ptr<void>& Owner) const -> FRHIRetirementPrerequisites
+	void FVulkanSubmissionCoordinator::WaitForUpload(const FRHIGPUSyncPointRef& Target)
 	{
 		CheckRHIExecutionThread();
-		FRHIRetirementPrerequisites Uses;
-		for (const auto& Queue : Device.GetQueueCapabilities().Queues)
-			Device.FindQueue(Queue.Id)->GetCompletionTracker().AppendAllocationUses(Owner, Uses);
-		return Uses;
-	}
-
-	auto FVulkanSubmissionCoordinator::WaitForAllocation(const std::weak_ptr<void>& Owner) -> void
-	{
-		CheckRHIExecutionThread();
-		if (auto Retained = Owner.lock())
-		{
-			const auto Uses = GetAllocationUses(Retained);
-			requiref(!Uses.GetSyncPoints().empty(), "Allocation is still owned by an unsubmitted recording.");
-			Device.WaitForUses(Uses);
-		}
-		requiref(Owner.expired(), "Allocation is still owned outside completed submissions.");
+		const auto Id = FRHIGPUSyncPointBackend::GetPoint(Target).Queue;
+		auto* Queue = Device.FindQueue(Id);
+		require(Queue && Queue->Owns(Target));
+		if (Target.GetState() == ERHIGPUSubmissionState::Pending && !TrySubmitPending(Target))
+			SubmitPendingContexts(Device.GetQueueContext(Id));
+		// Synchronize with payload release even if the public signal already says Complete.
+		require(Queue->WaitForSyncPoint(Target, UINT64_MAX) == ERHIGPUWaitResult::Complete);
 	}
 
 	FVulkanFrame::FVulkanFrame(FVulkanDevice& InDevice)

@@ -438,13 +438,14 @@ namespace Durin
 
 	auto FRDGBufferView::GetNativeDesc() const -> FRHIBufferViewDesc
 	{
+		if (Format != EPixelFormat::Unknown) return {Offset, Size, ERHIBufferViewType::Formatted, Format};
 		const auto Type = EnumHasAnyFlags(Buffer->Desc.Usage, EBufferUsageFlags::ByteAddressBuffer)
 			? ERHIBufferViewType::ByteAddressStorage : ERHIBufferViewType::StructuredStorage;
 		return {Offset, Size, Type};
 	}
 
-	FRDGBufferView::FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize)
-		: Buffer(InBuffer), Offset(InOffset), Size(InSize)
+	FRDGBufferView::FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize, ERDGParameterMemberKind InKind, EPixelFormat InFormat)
+		: Buffer(InBuffer), Offset(InOffset), Size(InSize), Format(InFormat), ViewKind(InKind)
 	{
 		requiref(ValidateBufferViewDesc(Buffer->Desc, GetNativeDesc()).has_value(),
 			"Invalid RDG storage buffer view at byte offset {} with size {} and buffer stride {}.", Offset, Size, Buffer->Desc.Stride);
@@ -458,17 +459,17 @@ namespace Durin
 		requiref(EnumHasAnyFlags(Buffer->Desc.Usage, AllowedUsage), "buffer view usage invalid");
 	}
 
-	auto FRDGBuilder::CreateSRV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferSRVRef
+	auto FRDGBuilder::CreateSRV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EPixelFormat Format) -> FRDGBufferSRVRef
 	{
 		ValidateBufferView(Buffer, Offset, Size, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer
-			| EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::UnorderedAccess);
-		return State->AllocView<FRDGBufferSRV>(Buffer, Offset, Size);
+			| EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess);
+		return State->AllocView<FRDGBufferSRV>(Buffer, Offset, Size, Format);
 	}
 
-	auto FRDGBuilder::CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferUAVRef
+	auto FRDGBuilder::CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EPixelFormat Format) -> FRDGBufferUAVRef
 	{
 		ValidateBufferView(Buffer, Offset, Size, EBufferUsageFlags::UnorderedAccess);
-		return State->AllocView<FRDGBufferUAV>(Buffer, Offset, Size);
+		return State->AllocView<FRDGBufferUAV>(Buffer, Offset, Size, Format);
 	}
 
 	auto FRDGBuilder::FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferRef

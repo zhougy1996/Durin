@@ -28,7 +28,7 @@ namespace Durin
         uint32 ConstantBufferSize = 0;
         auto operator==(const FMaterialShaderBinding&) const -> bool = default;
     };
-    inline constexpr uint32 MaterialBindingSchemaVersion = 4;
+    inline constexpr uint32 MaterialBindingSchemaVersion = 5;
     ENGINE_API auto BuildMaterialBaseParameterSchema(const FMaterialRenderLayout& Layout,
         std::span<const FMaterialParameterCollectionLayout> Collections) -> std::expected<FShaderParameterSchema, std::string>;
     ENGINE_API auto BuildMaterialParameterSchema(std::string_view ShaderType, const FMaterialRenderLayout& Layout,

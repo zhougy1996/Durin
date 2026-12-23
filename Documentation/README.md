@@ -100,7 +100,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Persistent Primitive/Instance GPU storage, dirty scene uploads, or allocation retirement | [GPUScene storage](Runtime/Rendering/Scene/GPUScene.md) |
 | Render-resource state, deferred C++ cleanup, producer teardown, or registry auditing | [Render resource lifecycle](Runtime/Rendering/Pipeline/RenderResourceLifecycle.md) |
 | Loading-time material program, native Shader/PSO preparation, or scene activation readiness | [Load preparation](Runtime/Rendering/Pipeline/LoadPreparation.md) |
-| Renderer resource creation failure, retry, fallback, or device invalidation | [Renderer resource recovery](Runtime/Rendering/Pipeline/RendererResourceRecovery.md) |
+| Renderer resource creation failure, retry, fallback, or shutdown | [Renderer resource recovery](Runtime/Rendering/Pipeline/RendererResourceRecovery.md) |
 | Fixed non-Material shader registration, typed global lookup, atomic shader sets, or shader/pipeline generation coupling | [Global shaders](Runtime/Rendering/Shaders/GlobalShaders.md) |
 | Render Graph, RDG, pass declarations, dependencies, barriers, or graph captures | [Render Graph](Runtime/Rendering/Pipeline/RenderGraph.md) |
 | Render graph compilation order, dependency kinds, barrier batches, submission batching, or queue policy | [Render graph execution](Runtime/Rendering/Pipeline/RenderGraphExecution.md) |

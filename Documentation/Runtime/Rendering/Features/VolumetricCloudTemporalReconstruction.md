@@ -85,7 +85,7 @@ Abort recycles only unfinished candidates and preserves the last published
 texture, camera, and policy. A view discontinuity stages a pending clear;
 successful reconstruction replaces it with a spatial-only candidate. A disabled
 consumer publishes nothing, and rechecks age and compatibility when enabled.
-Manual and device invalidation release retained textures immediately.
+Manual invalidation releases retained textures immediately.
 History expires after more than 120 render frames; other view submissions in the
 same frame do not contribute to its age.
 
@@ -123,7 +123,7 @@ fixed per-route cache quotas. Complete-cloud qualification budgets are owned by
 Resource or shader failure returns the current spatial cloud when possible and
 publishes no temporal candidate. Outer cleanup retains any cloud result already published, and leaves the prior
 history intact when reconstruction produced no candidate. The next successful creation can reuse or replace scratch state
-without a device-idle wait. Renderer shutdown and device invalidation release
+without a device-idle wait. Renderer shutdown releases
 route, composite, temporal-pipeline, and per-view history resources.
 
 ## Qualification

@@ -184,6 +184,11 @@ namespace Durin::VulkanRHI
 	FVulkanTexture::~FVulkanTexture()
 	{
 		CheckRHIExecutionThread();
+		for (const auto& Entry : AttachmentViews)
+		{
+			Device.GetRenderPassManager().NotifyDeletedImageView(Entry.second);
+			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::ImageView, Entry.second);
+		}
 		if (DefaultAttachmentView)
 		{
 			Device.GetRenderPassManager().NotifyDeletedImageView(DefaultAttachmentView);
@@ -413,58 +418,79 @@ namespace Durin::VulkanRHI
 		return Sampler;
 	}
 
-	auto FVulkanDynamicRHI::RHICreateBufferView(
-		FRHIBuffer* Buffer,
-		const FRHIBufferViewDesc& Desc
-	) noexcept -> FBufferViewRHIRef
+	template<class Role>
+	TVulkanShaderView<Role>::TVulkanShaderView(FRHICommandListBase& RHICmdList, FVulkanDevice& InDevice, FRHIViewableResource* Resource, const FRHIViewDesc& Desc)
+		: Role(Resource, Desc), Device(InDevice)
 	{
-
-		const auto ValidationResult = ValidateBufferViewDesc(Buffer, Desc);
-		if (!ValidationResult)
+		const auto& Info = this->GetDesc();
+		if (Info.IsBuffer())
 		{
-			DURIN_ERROR("Failed to create Vulkan buffer view: {}", ToString(ValidationResult.error()));
-			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		}
-		if (Desc.Type == ERHIBufferViewType::Formatted)
-		{
-			const vk::FormatProperties Properties = Device->GetGpu().getFormatProperties(
-				ToVulkan_PixelFormat(Desc.Format)
-			);
-			if (!(Properties.bufferFeatures & (vk::FormatFeatureFlagBits::eUniformTexelBuffer | vk::FormatFeatureFlagBits::eStorageTexelBuffer)))
+			if (Info.Buffer.Type == ERHIBufferViewType::Formatted)
 			{
-				DURIN_ERROR("Failed to create Vulkan formatted buffer view: format has no texel-buffer support.");
-				RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+				const auto Properties = Device.GetGpu().getFormatProperties(ToVulkan_PixelFormat(Info.Buffer.Format));
+				const auto Feature = Info.IsSRV() ? vk::FormatFeatureFlagBits::eUniformTexelBuffer
+					: vk::FormatFeatureFlagBits::eStorageTexelBuffer;
+				const auto& Limits = Device.GetGpuProperties().limits;
+				if (!(Properties.bufferFeatures & Feature) || Info.Buffer.Offset % Limits.minTexelBufferOffsetAlignment
+					|| Info.Buffer.Size / Info.Stride > Limits.maxTexelBufferElements)
+					RHITerminateOnFailure("Vulkan texel view", "unsupported format, offset or range");
 			}
+			BufferView = std::make_unique<FVulkanLinkedView>();
+			BufferView->Desc = Info.Buffer;
+			auto* Buffer = FVulkanBuffer::Cast(this->GetBuffer());
+			// Fixed allocations have no linked state and can be created on independent recorders.
+			if (!Buffer->CanRename()) Buffer->LinkView(*BufferView);
+			else
+			{
+				// The command owns the view (and thus the buffer) until replay or discard.
+				RHICmdList.EnqueueLambda(FRHICommandListBase::EThreadFence::Enabled,
+					[View = TRefCountPtr<TVulkanShaderView>(this)] {
+						FVulkanBuffer::Cast(View->GetBuffer())->LinkView(*View->BufferView);
+					}, 0);
+			}
+			return;
 		}
-		vk::Result CreationResult;
-		FBufferViewRHIRef View = new FVulkanBufferView(*Device, Buffer, Desc, CreationResult);
-		if (CreationResult != vk::Result::eSuccess)
-		{
-			TerminateVulkanFailure(CreationResult, "Vulkan buffer view creation");
-		}
-		return View;
+		auto* Texture = static_cast<FVulkanTexture*>(this->GetTexture());
+		if (Texture->HasExternalBacking()) return;
+		const auto Status = Texture->CreateImageView(Info.Texture, ImageView);
+		if (Status != vk::Result::eSuccess) TerminateVulkanFailure(Status, "Vulkan shader image view creation");
 	}
 
-	auto FVulkanDynamicRHI::RHICreateTextureView(
-		FRHITexture* Texture,
-		const FRHITextureViewDesc& Desc
-	) noexcept -> FTextureViewRHIRef
+	template<class Role>
+	TVulkanShaderView<Role>::~TVulkanShaderView()
 	{
-		const auto ValidationResult = ValidateTextureViewDesc(Texture, Desc);
-		if (!ValidationResult)
-		{
-			DURIN_ERROR("Failed to create Vulkan texture view: {}", ToString(ValidationResult.error()));
-			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		}
-		if (static_cast<FVulkanTexture*>(Texture)->HasExternalBacking())
-			return new FVulkanTextureView(*Device, Texture, Desc);
-		if ((Desc.Usage == ERHITextureViewUsage::ColorAttachment || Desc.Usage == ERHITextureViewUsage::DepthStencilAttachment)
-			&& Desc == MakeDefaultTextureViewDesc(*Texture, Desc.Usage))
-			return new FVulkanTextureView(*Device, Texture, Desc, static_cast<FVulkanTexture*>(Texture)->GetDefaultAttachmentView());
-		vk::Result Status;
-		FTextureViewRHIRef View = new FVulkanTextureView(*Device, Texture, Desc, Status);
-		if (Status != vk::Result::eSuccess) TerminateVulkanFailure(Status, "Vulkan texture view creation");
-		return View;
+		if (BufferView)
+			FVulkanBuffer::Cast(this->GetBuffer())->UnlinkView(*BufferView);
+		if (ImageView && !this->GetTexture()->HasExternalBacking())
+			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::ImageView, ImageView);
+	}
+
+	auto FVulkanDynamicRHI::RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef
+	{
+		return new TVulkanShaderView<FRHIShaderResourceView>(RHICmdList, *Device, Resource, Desc);
+	}
+
+	auto FVulkanDynamicRHI::RHICreateUnorderedAccessView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef
+	{
+		return new TVulkanShaderView<FRHIUnorderedAccessView>(RHICmdList, *Device, Resource, Desc);
+	}
+
+	auto FVulkanTexture::GetAttachmentView(const std::optional<FRHITextureSubresourceRange>& Range) -> vk::ImageView
+	{
+		if (!Range) return DefaultAttachmentView;
+		auto Desc = MakeDefaultTextureViewDesc(*this, EnumHasAnyFlags(GetFlags(), ETextureCreateFlags::DepthStencilTargetable)
+			? ERHITextureViewUsage::DepthStencilAttachment : ERHITextureViewUsage::ColorAttachment);
+		if (Desc.Range == *Range) return DefaultAttachmentView;
+		Desc.Range = *Range;
+		require(IsTextureViewDescValid(this, Desc));
+		std::lock_guard Lock(AttachmentMutex);
+		for (const auto& [Key, Handle] : AttachmentViews)
+			if (Key == *Range) return Handle;
+		vk::ImageView Handle;
+		const auto Status = CreateImageView(Desc, Handle);
+		if (Status != vk::Result::eSuccess) TerminateVulkanFailure(Status, "Vulkan attachment view creation");
+		AttachmentViews.emplace_back(*Range, Handle);
+		return Handle;
 	}
 
 	auto FVulkanDynamicRHI::UpdateTexture2D(

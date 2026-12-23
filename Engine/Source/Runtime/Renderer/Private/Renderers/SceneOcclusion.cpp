@@ -39,7 +39,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBTestBoundsCS, "SceneOcclusion.TestBounds", ERDGPassType::Compute)
-				RDG_SHADER_STORAGE_BUFFER(TestDepthTiles, ERDGUse::ReadWrite)
+				RDG_SHADER_STORAGE_BUFFER(TestDepthTiles, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(TestBounds, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(Occluded, ERDGUse::Write)
 			END_RDG_SHADER_PARAMETER_STRUCT()
@@ -317,7 +317,7 @@ namespace Durin
 		const auto Results = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(ResultBytes, sizeof(uint32),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy)}, "Scene.Occlusion.Results");
 		auto Test = Graph.AllocParameters<FHZBTestBoundsCS::FParameters>();
-		Test->TestDepthTiles = Graph.CreateUAV(Buffer, 0, Bytes);
+		Test->TestDepthTiles = Graph.CreateSRV(Buffer, 0, Bytes);
 		Test->TestBounds = Graph.CreateSRV(Bounds, 0, BoundsBytes);
 		Test->Occluded = Graph.CreateUAV(Results, 0, ResultBytes);
 		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.TestBounds", Test,

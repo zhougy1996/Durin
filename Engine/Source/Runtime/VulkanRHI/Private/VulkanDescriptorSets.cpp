@@ -2,23 +2,30 @@
 
 #include "Backend/RHICreation.h"
 
-#include "Backend/RHICompletionBackend.h"
-
 #include "VulkanDevice.h"
-#include "VulkanSubmission.h"
-#include "VulkanCompletion.h"
-#include "VulkanQueue.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanRHIPrivate.h"
 
 namespace Durin::VulkanRHI
 {
+	FVulkanDescriptorPoolUsage::FVulkanDescriptorPoolUsage(const FVulkanDescriptorRequirements& InRequirements)
+		: Requirements(InRequirements)
+	{
+		static std::mutex Mutex;
+		static std::unordered_map<FVulkanDescriptorRequirements, uint32, FVulkanDescriptorRequirements::FHasher> IDs;
+		std::lock_guard Lock(Mutex);
+		require(Requirements.MaxSets && IDs.size() < UINT32_MAX);
+		TypesUsageID = IDs.try_emplace(Requirements, static_cast<uint32>(IDs.size() + 1)).first->second;
+	}
+
 	FVulkanDescriptorSetsLayoutInfo::FVulkanDescriptorSetsLayoutInfo(const std::vector<FBindingLayout>& InBindingLayouts)
 	{
+		FVulkanDescriptorRequirements Total;
 		for (const auto& InBindingLayout : InBindingLayouts)
 		{
 			FSetLayout SetLayout;
+			FVulkanDescriptorRequirements Requirements{.MaxSets = 1};
 			for (const auto& InBinding : InBindingLayout.BindingLayouts)
 			{
 				vk::DescriptorSetLayoutBinding LayoutBinding{};
@@ -28,14 +35,17 @@ namespace Durin::VulkanRHI
 				LayoutBinding.stageFlags = ToVulkan_ShaderStageFlags(InBinding.StageFlags);
 
 				SetLayout.LayoutBindings.push_back(LayoutBinding);
-				LayoutTypes[ToVulkan_RHIBindingType(InBinding.Type)] += InBinding.ArraySize;
+				Requirements[LayoutBinding.descriptorType] += InBinding.ArraySize;
 			}
 			std::ranges::sort(SetLayout.LayoutBindings, [](const vk::DescriptorSetLayoutBinding& A, const vk::DescriptorSetLayoutBinding& B) {
 				return A.binding < B.binding;
 			});
 			SetLayout.GenerateHash();
+			SetLayout.Usage = FVulkanDescriptorPoolUsage(Requirements);
+			Total.Add(Requirements);
 			SetLayouts.push_back(std::move(SetLayout));
 		}
+		if (Total.MaxSets) Usage = SetLayouts.size() == 1 ? SetLayouts.front().Usage : FVulkanDescriptorPoolUsage(Total);
 		GenerateHash();
 	}
 
@@ -83,14 +93,6 @@ namespace Durin::VulkanRHI
 		Hash = HashBuilder.Finalize();
 	}
 
-	auto FVulkanDescriptorSetsLayoutInfo::GetDescriptorRequirements() const -> FVulkanDescriptorRequirements
-	{
-		FVulkanDescriptorRequirements Requirements;
-		Requirements.MaxSets = static_cast<uint32>(SetLayouts.size());
-		Requirements.DescriptorCounts = LayoutTypes;
-		return Requirements;
-	}
-
 	FVulkanDescriptorSetsLayout::FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, FVulkanDescriptorSetsLayoutInfo InInfo)
 		: Device(InDevice)
 		, Info(std::move(InInfo))
@@ -101,28 +103,15 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	FVulkanGlobalDescriptorPool::FVulkanGlobalDescriptorPool(FVulkanDevice& InDevice)
-		: Device(InDevice)
-	{
-	}
-
-	FVulkanGlobalDescriptorPool::~FVulkanGlobalDescriptorPool()
-	{
-	}
-
 	FVulkanDescriptorPool::FVulkanDescriptorPool(FVulkanDevice* InDevice, const FVulkanDescriptorRequirements& InRequirements)
 		: Device(InDevice)
 		, MaxDescriptorSets(InRequirements.MaxSets)
 		, NumAllocatedDescriptorSets(0)
-		, PeakAllocatedDescriptorSets(0)
 	{
 		std::vector<vk::DescriptorPoolSize> PoolSizes;
-		PoolSizes.reserve(InRequirements.DescriptorCounts.size());
-		for (const auto& [Type, Count] : InRequirements.DescriptorCounts)
-		{
-			DescriptorCapacities.emplace(Type, Count);
-			PoolSizes.emplace_back(Type, Count);
-		}
+		for (size_t Index = 0; Index < InRequirements.Counts.size(); ++Index)
+			if (InRequirements.Counts[Index])
+				PoolSizes.emplace_back(static_cast<vk::DescriptorType>(Index), InRequirements.Counts[Index]);
 
 		vk::DescriptorPoolCreateInfo CreateInfo;
 		CreateInfo
@@ -144,46 +133,24 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanDescriptorPool::GetDescriptorCapacity(vk::DescriptorType Type) const -> uint32
-	{
-		if (const auto It = DescriptorCapacities.find(Type); It != DescriptorCapacities.end())
-		{
-			return It->second;
-		}
-		return 0;
-	}
-
-	auto FVulkanDescriptorPool::CanAllocate(const FVulkanDescriptorRequirements& Requirements) const -> bool
-	{
-		if (NumAllocatedDescriptorSets + Requirements.MaxSets > MaxDescriptorSets)
-		{
-			return false;
-		}
-		for (const auto& [Type, Count] : Requirements.DescriptorCounts)
-		{
-			const auto Capacity = GetDescriptorCapacity(Type);
-			const auto Used = NumAllocatedDescriptors.contains(Type) ? NumAllocatedDescriptors.at(Type) : 0;
-			if (Capacity == 0 || Used + Count > Capacity)
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
 	auto FVulkanDescriptorPool::AllocateSets(std::span<const vk::DescriptorSetLayout> Layouts,
-		const FVulkanDescriptorRequirements& Requirements) -> std::vector<vk::DescriptorSet>
+		std::span<vk::DescriptorSet> OutSets) -> bool
 	{
-		auto Sets = Device->GetHandle().allocateDescriptorSets(vk::DescriptorSetAllocateInfo().setDescriptorPool(DescriptorPool).setSetLayouts(Layouts));
-		NumAllocatedDescriptorSets += Requirements.MaxSets;
-		GVulkanMemoryBaselineTracker.RecordDescriptorSetsAllocated(
-			Requirements.MaxSets);
-		PeakAllocatedDescriptorSets = std::max(PeakAllocatedDescriptorSets, NumAllocatedDescriptorSets);
-		for (const auto& [Type, Count] : Requirements.DescriptorCounts)
+		// All requests to this pool have the same type counts and layout count.
+		if (Layouts.size() > MaxDescriptorSets - NumAllocatedDescriptorSets) return false;
+		vk::DescriptorSetAllocateInfo Info;
+		Info.setDescriptorPool(DescriptorPool).setSetLayouts(Layouts);
+		vk::Result Result;
 		{
-			NumAllocatedDescriptors[Type] += Count;
+			FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Allocate);
+			Result = Device->GetHandle().allocateDescriptorSets(&Info, OutSets.data());
 		}
-		return Sets;
+		if (Result == vk::Result::eErrorOutOfPoolMemory || Result == vk::Result::eErrorFragmentedPool)
+			return false;
+		if (Result != vk::Result::eSuccess) TerminateVulkanFailure(Result, "Vulkan descriptor allocation");
+		NumAllocatedDescriptorSets += static_cast<uint32>(Layouts.size());
+		GVulkanMemoryBaselineTracker.RecordDescriptorSetsAllocated(Layouts.size());
+		return true;
 	}
 
 	auto FVulkanDescriptorPool::Reset() -> void
@@ -192,141 +159,110 @@ namespace Durin::VulkanRHI
 		GVulkanMemoryBaselineTracker.RecordDescriptorPoolReset(
 			NumAllocatedDescriptorSets);
 		NumAllocatedDescriptorSets = 0;
-		NumAllocatedDescriptors.clear();
 	}
 
-	auto FVulkanGlobalDescriptorPool::GetActiveBatch() -> FPoolBatch&
+	FVulkanTypedDescriptorPoolSet& FVulkanDescriptorPoolSetContainer::AcquireTypedPoolSet(const FVulkanDescriptorPoolUsage& Usage)
 	{
-		CheckRHIExecutionThread();
-		check(ActiveBatchIndex < Batches.size());
-		return Batches[ActiveBatchIndex];
+		return Groups.try_emplace(Usage.GetTypesUsageID(), Usage.GetRequirements(), Capacity).first->second;
 	}
 
-	auto FVulkanGlobalDescriptorPool::CreatePool(
-		const FVulkanDescriptorRequirements& Requirements,
-		uint32 TargetMaxSets) -> FVulkanDescriptorPool&
+	void FVulkanTypedDescriptorPoolSet::AllocateDescriptorSets(FVulkanDevice& Device,
+		std::span<const vk::DescriptorSetLayout> Layouts, std::span<vk::DescriptorSet> OutSets)
 	{
-		constexpr uint32 MaxPoolsPerBatch = 32;
-		const FVulkanDescriptorRequirements PoolRequirements =
-			Requirements.ScaleToSetCapacity(TargetMaxSets);
-
-		FPoolBatch& Batch = GetActiveBatch();
-		auto& Pools = Batch.Pools;
-		checkf(Pools.size() < MaxPoolsPerBatch,
-			"Vulkan descriptor pool expansion limit reached: batch={}, poolCount={}, requestedSets={}",
-			ActiveBatchIndex, Pools.size(), Requirements.MaxSets);
-		const bool bIsExpansion = !Pools.empty();
-		Pools.push_back(std::make_unique<FVulkanDescriptorPool>(&Device, PoolRequirements));
-		if (bIsExpansion)
+		require(Layouts.size() == Requirements.MaxSets && Layouts.size() == OutSets.size() && !Layouts.empty());
+		while (Current < Pools.size())
 		{
-			++Batch.ExpansionCount;
-			++Device.AccessPipelineCacheStatistics().Get().DescriptorPoolExpansions;
+			if (Pools[Current]->AllocateSets(Layouts, OutSets)) return;
+			++Current;
 		}
-		DURIN_TRACE("Created Vulkan descriptor pool: batch={}, poolCount={}, maxSets={}, expansions={}",
-			ActiveBatchIndex, Pools.size(), Pools.back()->GetMaxSets(),
-			Batch.ExpansionCount);
-		return *Pools.back();
+
+		// Budget the whole container in native sets, independent of how many types it serves.
+		constexpr uint64 MaxSetsPerContainer = 32ull * 65536;
+		const uint64 Sets = uint64(Requirements.MaxSets) * DescriptorPoolAllocations(Current);
+		requiref(Capacity + Sets <= MaxSetsPerContainer, "Vulkan descriptor pool capacity exceeded: {} + {}", Capacity, Sets);
+		auto& Pool = Pools.emplace_back(std::make_unique<FVulkanDescriptorPool>(
+			&Device, Requirements.ScaleToSetCapacity(static_cast<uint32>(Sets))));
+		if (Capacity) ++Device.AccessPipelineCacheStatistics().Get().DescriptorPoolExpansions;
+		Capacity += Sets;
+		const bool Allocated = Pool->AllocateSets(Layouts, OutSets);
+		requiref(Allocated, "Vulkan descriptor allocation failed in a fresh typed pool.");
 	}
 
-	auto FVulkanGlobalDescriptorPool::AllocateDescriptorSets(
-		std::span<const vk::DescriptorSetLayout> Layouts,
-		const FVulkanDescriptorRequirements& Requirements
-	) -> std::vector<vk::DescriptorSet>
+	void FVulkanDescriptorPoolSetContainer::Reset()
 	{
-		if (Layouts.empty())
+		// Reclaim inactive groups and unused tails only after completion or cancellation.
+		for (auto It = Groups.begin(); It != Groups.end();)
 		{
-			return {};
-		}
-		if (ActiveBatchIndex == std::numeric_limits<uint32>::max())
-		{
-			PrepareForUse();
-		}
-
-		auto& Pools = GetActiveBatch().Pools;
-		for (const auto& Pool : Pools)
-		{
-			if (!Pool->CanAllocate(Requirements))
+			auto& Group = It->second;
+			while (!Group.Pools.empty() && !Group.Pools.back()->GetAllocatedSets())
 			{
-				continue;
+				Capacity -= Group.Pools.back()->GetMaxSets();
+				Group.Pools.pop_back();
 			}
-
-			try
+			if (Group.Pools.empty()) It = Groups.erase(It);
+			else
 			{
-				return Pool->AllocateSets(Layouts, Requirements);
-			}
-			catch (const vk::SystemError& Error)
-			{
-				const auto Result = static_cast<vk::Result>(Error.code().value());
-				if (Result != vk::Result::eErrorOutOfPoolMemory && Result != vk::Result::eErrorFragmentedPool)
-				{
-					throw;
-				}
+				for (const auto& Pool : Group.Pools) Pool->Reset();
+				Group.Current = 0;
+				++It;
 			}
 		}
-
-		uint32 TargetMaxSets = InitialDescriptorPoolSetCapacity;
-		if (!Pools.empty())
-		{
-			TargetMaxSets = GetNextDescriptorPoolSetCapacity(
-				Pools.back()->GetMaxSets());
-		}
-		FVulkanDescriptorPool& NewPool = CreatePool(Requirements, TargetMaxSets);
-		return NewPool.AllocateSets(Layouts, Requirements);
 	}
 
-	auto FVulkanGlobalDescriptorPool::PrepareForUse() -> void
+	FVulkanDescriptorPoolsManager::~FVulkanDescriptorPoolsManager()
 	{
-		CheckRHIExecutionThread();
-		check(ActiveBatchIndex == std::numeric_limits<uint32>::max());
-		Device.PollQueues();
-		for (uint32 Index = 0; Index < Batches.size(); ++Index)
+		if (AsyncDeletionTask.IsValid())
 		{
-			if (Batches[Index].Owner.expired())
+			const bool Joined = AsyncDeletionTask.Wait(std::numeric_limits<double>::infinity());
+			require(Joined);
+		}
+	}
+
+	FVulkanDescriptorPoolSetContainer& FVulkanDescriptorPoolsManager::AcquirePoolSetContainer()
+	{
+		std::lock_guard Lock(Mutex);
+		for (auto& Container : PoolSets)
+		{
+			if (Container->bUsed) continue;
+			Container->bUsed = true;
+			Container->LastFrameUsed = Frame;
+			return *Container;
+		}
+		auto& Container = *PoolSets.emplace_back(std::make_unique<FVulkanDescriptorPoolSetContainer>());
+		Container.LastFrameUsed = Frame;
+		return Container;
+	}
+
+	void FVulkanDescriptorPoolsManager::ReleasePoolSet(FVulkanDescriptorPoolSetContainer& Container)
+	{
+		// Still exclusive until published. Never hold the manager lock across Vulkan calls.
+		Container.Reset();
+		std::lock_guard Lock(Mutex);
+		require(Container.bUsed);
+		Container.bUsed = false;
+	}
+
+	bool FVulkanDescriptorPoolsManager::GC()
+	{
+		// Age controls idle capacity only. GPU completion controls eligibility.
+		constexpr uint64 IdleFrames = 2;
+		std::unique_ptr<FVulkanDescriptorPoolSetContainer> Retired;
+		{
+			std::lock_guard Lock(Mutex);
+			++Frame;
+			if (AsyncDeletionTask.IsValid() && !AsyncDeletionTask.IsCompleted()) return false;
+			for (size_t Index = PoolSets.size(); Index > 0; --Index)
 			{
-				ActiveBatchIndex = Index;
+				auto& Container = PoolSets[Index - 1];
+				if (Container->bUsed || Frame - Container->LastFrameUsed <= IdleFrames) continue;
+				Retired = std::move(Container);
+				PoolSets.erase(PoolSets.begin() + Index - 1);
 				break;
 			}
 		}
-		if (ActiveBatchIndex == std::numeric_limits<uint32>::max()
-			&& Batches.size() < FrameInFlight)
-		{
-			ActiveBatchIndex = static_cast<uint32>(Batches.size());
-			Batches.emplace_back();
-		}
-		if (ActiveBatchIndex == std::numeric_limits<uint32>::max())
-		{
-			const auto Oldest = std::ranges::min_element(
-				Batches, {}, &FPoolBatch::RetirementOrder);
-			check(Oldest != Batches.end());
-			Device.GetSubmissionCoordinator().WaitForAllocation(Oldest->Owner);
-			ActiveBatchIndex = static_cast<uint32>(
-				std::distance(Batches.begin(), Oldest));
-		}
-		FPoolBatch& Batch = GetActiveBatch();
-		require(Batch.Owner.expired());
-		auto Owner = std::make_shared<FAllocationLease>();
-		for (const auto& Pool : Batch.Pools)
-		{
-			Pool->Reset();
-		}
-		ActiveOwner = std::move(Owner);
-		Batch.Owner = ActiveOwner;
+		if (!Retired) return false;
+		AsyncDeletionTask = Tasks::Launch("Vulkan.DeleteDescriptorPools",
+			[Container = std::move(Retired)]() mutable { Container.reset(); }, Tasks::ETaskPriority::BackgroundNormal);
+		return true;
 	}
-
-	auto FVulkanGlobalDescriptorPool::RetireUsedPools() -> void
-	{
-		CheckRHIExecutionThread();
-		if (ActiveBatchIndex == std::numeric_limits<uint32>::max())
-		{
-			return;
-		}
-		FPoolBatch& Batch = GetActiveBatch();
-		Batch.RetirementOrder = NextRetirementOrder++;
-		// Context caches must stop selecting handles from this allocation batch,
-		// even if the next recording chunk arrives before another BeginFrame.
-		++Generation;
-		ActiveOwner.reset();
-		ActiveBatchIndex = std::numeric_limits<uint32>::max();
-	}
-
 } // namespace Durin::VulkanRHI

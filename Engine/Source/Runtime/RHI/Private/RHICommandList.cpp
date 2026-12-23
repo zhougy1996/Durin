@@ -55,12 +55,35 @@ namespace Durin
 			return Left + Right;
 		}
 
-		auto CanonicalizeShaderParameters(
+		auto BufferBindingShape(const FRHIBufferViewDesc& Desc) -> EShaderResourceShape
+		{
+			if (Desc.Type != ERHIBufferViewType::Formatted) return EShaderResourceShape::Buffer;
+			const auto& Format = GetPixelFormatInfo(Desc.Format);
+			if (Format.Kind != EPixelFormatKind::Integer) return EShaderResourceShape::TexelFloat;
+			return Format.bIsSigned ? EShaderResourceShape::TexelInt : EShaderResourceShape::TexelUInt;
+		}
+
+		auto TextureBindingShape(const FRHITexture& Texture, const FRHITextureViewDesc& Desc) -> EShaderResourceShape
+		{
+			using S = EShaderResourceShape;
+			const bool MS = Texture.GetNumSamples() > 1;
+			switch (Desc.Dimension)
+			{
+			case ERHITextureViewDimension::Texture2D: return MS ? S::Texture2DMS : S::Texture2D;
+			case ERHITextureViewDimension::Texture2DArray: return MS ? S::Texture2DMSArray : S::Texture2DArray;
+			case ERHITextureViewDimension::Texture3D: return S::Texture3D;
+			case ERHITextureViewDimension::TextureCube: return S::TextureCube;
+			case ERHITextureViewDimension::TextureCubeArray: return S::TextureCubeArray;
+			}
+			return S::Unknown;
+		}
+
+		auto CanonicalizeShaderParameters(const FRHIShader& Shader,
 			std::span<FRHIShaderParameterResource> Parameters,
 			bool bFallible = false) -> bool
 		{
 			auto Fail = [bFallible](const char* Message) -> bool {
-				if (!bFallible) checkf(false, "{}", Message);
+				if (!bFallible) requiref(false, "{}", Message);
 				return false;
 			};
 			for (FRHIShaderParameterResource& Parameter : Parameters)
@@ -82,10 +105,30 @@ namespace Durin
 					Parameter.ResourceIndex = INDEX_NONE_U32;
 					if (!Parameter.Resource) return Fail("Uniform resource member has no resource.");
 				}
-				if (Parameter.Resource == nullptr || Parameter.Type == ERHIBindingType::Sampler) continue;
-				if (Parameter.Type == ERHIBindingType::Texture || Parameter.Type == ERHIBindingType::StorageImage)
+				if (!Parameter.Resource) continue;
+				auto MatchesSlot = [&](EShaderResourceShape Shape) {
+					return Shader.MatchesViewBinding(Parameter.SetIndex, Parameter.BindingIndex, Parameter.ArrayElement, Parameter.Type, Shape);
+				};
+				if (IsShaderView(Parameter.Resource->GetResourceType()))
 				{
-					if (Parameter.Resource->GetResourceType() == ERHIResourceType::TextureView) continue;
+					if (!MatchesShaderView(Parameter.Resource, Parameter.Type) || Parameter.Offset || Parameter.Size)
+						return Fail("Shader view role, resource kind or explicit range does not match the binding.");
+					const auto* View = static_cast<const FRHIView*>(Parameter.Resource);
+					const auto& Info = View->GetDesc();
+					if (!MatchesSlot(Info.IsBuffer() ? BufferBindingShape(Info.Buffer) : TextureBindingShape(*View->GetTexture(), Info.Texture)))
+						return Fail("Shader view does not match the reflected slot, shape or array extent.");
+					if (Info.IsBuffer() && !IsTexelBufferBinding(Parameter.Type) && GDynamicRHI)
+					{
+						const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+						if (Caps && ((Caps->MinStorageBufferOffsetAlignment && Info.Buffer.Offset % Caps->MinStorageBufferOffsetAlignment)
+							|| (Caps->MaxStorageBufferRange && Info.Buffer.Size > Caps->MaxStorageBufferRange)))
+							return Fail("Shader buffer range exceeds native binding limits.");
+					}
+					continue;
+				}
+				if (Parameter.Type == ERHIBindingType::Sampler) continue;
+				if (Parameter.Type == ERHIBindingType::Texture)
+				{
 					auto* TextureResource = Parameter.Resource;
 					if (TextureResource->GetResourceType() == ERHIResourceType::TextureReference)
 					{
@@ -94,22 +137,18 @@ namespace Durin
 					if (!TextureResource || TextureResource->GetResourceType() != ERHIResourceType::Texture)
 						return Fail("Shader texture binding requires a texture or texture view.");
 					auto* Texture = static_cast<FRHITexture*>(TextureResource);
-					const auto Usage = Parameter.Type == ERHIBindingType::StorageImage
-						? ERHITextureViewUsage::Storage : ERHITextureViewUsage::Sampled;
-					if (!IsTextureViewDescValid(Texture, MakeDefaultTextureViewDesc(*Texture, Usage)))
+					const auto Info = FRHIViewDesc::CreateTextureSRV().GetViewInfo(Texture);
+					if (!Info || !MatchesSlot(TextureBindingShape(*Texture, Info->Texture)))
 						return Fail("Shader texture does not support the requested binding.");
 					Parameter.Resource = Texture;
 					continue;
 				}
 
 				if (Parameter.Type == ERHIBindingType::UniformBuffer
-					|| Parameter.Type == ERHIBindingType::UniformBufferDynamic
-					|| Parameter.Type == ERHIBindingType::StorageBuffer)
+					|| Parameter.Type == ERHIBindingType::UniformBufferDynamic)
 				{
 					if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
 					{
-						if (Parameter.Type == ERHIBindingType::StorageBuffer)
-							return Fail("Uniform parameters cannot be bound as storage.");
 						const auto* Buffer = static_cast<const FRHIUniformBuffer*>(Parameter.Resource);
 						if (Parameter.Offset > Buffer->GetSize()) return Fail("Uniform offset exceeds its size.");
 						if (!Parameter.Size) Parameter.Size = Buffer->GetSize() - Parameter.Offset;
@@ -121,16 +160,13 @@ namespace Durin
 							return Fail("Uniform parameter range exceeds native binding limits.");
 						continue;
 					}
-					const bool bView = Parameter.Resource->GetResourceType() == ERHIResourceType::BufferView;
+					const bool bView = Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBufferView;
 					if (!bView && !IsBufferResource(Parameter.Resource))
 						return Fail("Shader buffer binding requires a buffer or buffer view.");
 					const auto [Buffer, Range] = ResolveShaderBufferBinding(Parameter);
 					const bool bDynamic = Parameter.Type == ERHIBindingType::UniformBufferDynamic;
 					const uint64 DynamicOffset = bDynamic ? Parameter.Offset : 0;
-					const bool bStorage = Range.Type == ERHIBufferViewType::StructuredStorage
-						|| Range.Type == ERHIBufferViewType::ByteAddressStorage;
-					if (!(Parameter.Type == ERHIBindingType::StorageBuffer ? bStorage : Range.Type == ERHIBufferViewType::Uniform)
-						|| !ValidateBufferViewDesc(Buffer, Range))
+					if (Range.Type != ERHIBufferViewType::Uniform || !ValidateBufferViewDesc(Buffer, Range))
 						return Fail("Shader buffer range is incompatible with its binding.");
 					if (DynamicOffset > Buffer->GetSize() - Range.Offset
 						|| Range.Size > Buffer->GetSize() - Range.Offset - DynamicOffset)
@@ -161,7 +197,7 @@ namespace Durin
 		if (!InShader || std::ranges::any_of(InParameters, [](const auto& Parameter) { return !Parameter.Resource; })) return {};
 		auto Batch = std::shared_ptr<FRHIShaderParameterBatch>(new FRHIShaderParameterBatch);
 		Batch->Parameters.assign(InParameters.begin(), InParameters.end());
-		if (!CanonicalizeShaderParameters(Batch->Parameters, true)) return {};
+		if (!CanonicalizeShaderParameters(*InShader, Batch->Parameters, true)) return {};
 		Batch->Shader = InShader;
 		Batch->Resources.reserve(Batch->Parameters.size());
 		for (const auto& Parameter : Batch->Parameters) Batch->Resources.emplace_back(Parameter.Resource);
@@ -2678,12 +2714,9 @@ namespace Durin
 			ColorResolveTargets[Index] = Info.ColorResolveTargets[Index];
 			bExternalTargets |= (ColorRenderTargets[Index] && ColorRenderTargets[Index]->HasExternalBacking())
 				|| (ColorResolveTargets[Index] && ColorResolveTargets[Index]->HasExternalBacking());
-			ColorRenderTargetViews[Index] = Info.ColorRenderTargetViews[Index];
-			ColorResolveTargetViews[Index] = Info.ColorResolveTargetViews[Index];
 		}
 		DepthStencilRenderTarget = Info.DepthStencilRenderTarget;
 		bExternalTargets |= DepthStencilRenderTarget && DepthStencilRenderTarget->HasExternalBacking();
-		DepthStencilRenderTargetView = Info.DepthStencilRenderTargetView;
 	}
 
 	FRHISubCommandList::FRHISubCommandList(FRHIParallelRenderPassRef Pass)
@@ -3477,21 +3510,21 @@ namespace Durin
 			&& InShader->GetFrequency() == EShaderFrequency::Compute),
 			"Compute shader parameters require a compute shader.");
 		auto CanonicalParameters = Storage->CopyArray(InResourceParameters);
-		if (!CanonicalizeShaderParameters(CanonicalParameters)) return;
+		if (!CanonicalizeShaderParameters(*InShader, CanonicalParameters)) return;
 		Storage->TrackBindings(IsInsideRenderPass(), CanonicalParameters);
 		RecordIndependentGraphicsCommand<FCommands::FSetShaderParametersCommand>(InShader, CanonicalParameters);
 	}
 
 	auto FRHIStaticUniformBufferBinding::ResolveStorageView(uint32 MemberIndex, uint32 ElementSize,
-		FRHIStorageBufferRange& Range, uint32& ShaderByteOffset) const -> bool
+		FRHIAlignedBufferRange& Range, uint32& ShaderByteOffset) const -> bool
 	{
 		if (!Uniform || !ElementSize || ByteOffset % ElementSize) return false;
 		const auto Table = Uniform->GetResourceTable();
 		if (MemberIndex >= Table.size() || MemberIndex >= Uniform->GetLayout().Resources.size()
-			|| Uniform->GetLayout().Resources[MemberIndex].Type != ERHIBindingType::StorageBuffer
-			|| !Table[MemberIndex] || Table[MemberIndex]->GetResourceType() != ERHIResourceType::BufferView) return false;
-		const auto* View = static_cast<const FRHIBufferView*>(Table[MemberIndex].GetReference());
-		const auto& Desc = View->GetDesc();
+			|| Uniform->GetLayout().Resources[MemberIndex].Type != ERHIBindingType::BufferSRV
+			|| !Table[MemberIndex] || !MatchesShaderView(Table[MemberIndex].GetReference(), ERHIBindingType::BufferSRV)) return false;
+		const auto* View = static_cast<const FRHIView*>(Table[MemberIndex].GetReference());
+		const auto& Desc = View->GetDesc().Buffer;
 		if (!ValidateBufferViewDesc(View->GetBuffer(), Desc) || Desc.Type != ERHIBufferViewType::StructuredStorage
 			|| View->GetBuffer()->GetStride() != ElementSize
 			|| ByteOffset >= Desc.Size || Desc.Size - ByteOffset < ElementSize) return false;
@@ -3530,14 +3563,20 @@ namespace Durin
 					"InstanceCulling static slot layout mismatch: expected {:#018x}, actual {:#018x}.", Layout.ExpectedLayoutId, Actual);
 			}
 			uint32 ByteOffset = 0;
-			auto View = Binding.NativeView;
+			TRefCountPtr<FRHIView> View = Binding.NativeView;
 			std::array<FRHIShaderParameterResource, 2> Parameters;
 			size_t Count = 0;
 			if (Layout.Storage)
 			{
-				if (Binding.Uniform) require(Binding.ResolveStorageView(0, sizeof(uint32), View, ByteOffset));
-				if (View.Buffer) Parameters[Count++] = {View.Buffer, Layout.Storage->SetIndex, Layout.Storage->BindingIndex,
-					0, ERHIBindingType::StorageBuffer, View.Offset, View.Size};
+				if (Binding.Uniform)
+				{
+					FRHIAlignedBufferRange Range;
+					require(Binding.ResolveStorageView(0, sizeof(uint32), Range, ByteOffset));
+					View = CreateShaderBufferView(*this, Range.Buffer, ERHIBindingType::BufferSRV, Range.Offset, Range.Size);
+					require(View);
+				}
+				if (View) Parameters[Count++] = {View.GetReference(), Layout.Storage->SetIndex, Layout.Storage->BindingIndex,
+					0, ERHIBindingType::BufferSRV};
 			}
 			const std::array<uint32, 4> Payload{ByteOffset, Binding.Uniform ? 1u : 0u, 0, 0};
 			const auto Offset = CreateUniformBufferRange(Payload.data(), sizeof(Payload));
@@ -3547,12 +3586,13 @@ namespace Durin
 		}
 	}
 
-	auto FRHIComputeCommandList::SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIStorageBufferRange View) -> bool
+	auto FRHIComputeCommandList::SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIShaderResourceView* View) -> bool
 	{
 		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
-		if (View.Buffer && (!View.Size || View.Offset % sizeof(uint32) || View.Offset > View.Buffer->GetSize()
-			|| View.Size > View.Buffer->GetSize() - View.Offset)) return false;
-		StaticUniformBuffers[static_cast<size_t>(Slot)] = {.NativeView = View, .NativeOwner = View.Buffer};
+		if (View && (!MatchesShaderView(View, ERHIBindingType::BufferSRV)
+			|| View->GetDesc().Buffer.Type != ERHIBufferViewType::StructuredStorage
+			|| View->GetDesc().Stride != sizeof(uint32))) return false;
+		StaticUniformBuffers[static_cast<size_t>(Slot)] = {.NativeView = View};
 		return true;
 	}
 

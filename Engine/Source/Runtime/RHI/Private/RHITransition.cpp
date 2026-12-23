@@ -68,12 +68,6 @@ namespace Durin::RHIValidation
 	{
 		OutTracked = State.Access;
 		// Raster storage descriptors do not distinguish SRV and UAV usage.
-		if (Mode == EAccessCheck::GraphicsStorage && Expected == ERHIAccess::GraphicsShaderRead)
-		{
-			if (State.Access == ERHIAccess::GraphicsShaderReadWrite)
-				return MatchesPipelines(State.Pipelines, Pipelines, Mode);
-			Mode = EAccessCheck::Binding;
-		}
 		return MatchesPipelines(State.Pipelines, Pipelines, Mode)
 			&& (Expected == ERHIAccess::Discard || MatchesAccess(State.Access, Expected, Mode, ReadMask));
 	}

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Backend/RHICreation.h"
+#include "MetalResourceDescriptors.h"
 #include "MetalAutoreleasePool.h"
 #include "RHIResources.h"
 
@@ -28,19 +30,32 @@ namespace Durin
 		NS::SharedPtr<MTL::Texture> Texture;
 	};
 
-	class FMetalTextureView final : public FRHITextureView
+	template<class Role>
+	class TMetalShaderView final : public Role
 	{
 	public:
-		FMetalTextureView(FRHITexture* InTexture,
-			const FRHITextureViewDesc& InDesc, NS::SharedPtr<MTL::Texture> InView)
-			: FRHITextureView(InTexture, InDesc), View(std::move(InView)) {}
-		~FMetalTextureView() override
+		TMetalShaderView(FRHIViewableResource* Resource, const FRHIViewDesc& Desc)
+			: Role(Resource, Desc)
+		{
+			const auto& Info = this->GetDesc();
+			if (Info.IsBuffer())
+			{
+				if (Info.Buffer.Type == ERHIBufferViewType::Formatted)
+					RHITerminateOnFailure("Metal shader view", "formatted buffers are unsupported");
+				return;
+			}
+			if (Info.Texture.Range.Aspects == ERHITextureAspect::Stencil
+				|| Info.Texture.Dimension == ERHITextureViewDimension::TextureCubeArray
+				|| (!Info.IsSRV() && Info.Texture.Dimension != ERHITextureViewDimension::Texture2D))
+				RHITerminateOnFailure("Metal shader view", "unsupported plane or dimension");
+			View = MakeMetalTextureView(static_cast<FMetalTexture*>(this->GetTexture())->GetHandle(), Info.Texture);
+			if (!View) RHITerminateOnFailure("Metal shader view", "native creation failed");
+		}
+		~TMetalShaderView() override
 		{
 			const FMetalAutoreleasePool Pool;
 			View.reset();
 		}
-
-		// Borrows the view's native owner. FRHITextureView retains the source wrapper.
 		auto GetHandle() const -> MTL::Texture* { return View.get(); }
 
 	private:

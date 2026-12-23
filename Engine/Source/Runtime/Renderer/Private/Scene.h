@@ -160,8 +160,7 @@ namespace Durin
 			bool bDirty = true;
 		};
 		auto InvalidateCollectionBindings(FGuid CollectionId) -> void;
-		void UpdateSceneUniformBuffers(FRHICommandListBase& Commands, uint64 Device);
-		std::optional<uint64> UniformDevice;
+		void UpdateSceneUniformBuffers(FRHICommandListBase& Commands);
 		bool bCollectionsDirty = false;
 		std::unordered_map<FGuid, FSceneCollection> MaterialParameterCollections;
 		std::atomic<ELifecycleState> LifecycleState{ELifecycleState::Active};

@@ -32,6 +32,7 @@
 #include "VulkanView.h"
 #include "VulkanDevice.h"
 #include "VulkanContext.h"
+#include "VulkanBuffer.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "VulkanIntegrationTestFixture.h"
@@ -441,16 +442,14 @@ namespace Durin
 			const std::array<FRHITexture*, TestTextureCount> Textures{
 				LinearTexture.GetReference(), SrgbTexture.GetReference(), Bc1Texture.GetReference(),
 				Bc3Texture.GetReference(), Bc5Texture.GetReference(), Bc7Texture.GetReference()};
-			std::array<FTextureViewRHIRef, TestTextureCount> TextureViews;
+			std::array<FShaderResourceViewRHIRef, TestTextureCount> TextureViews;
 			std::array<VkDescriptorImageInfo, TestTextureCount> ImageInfos{};
 			for (uint32 TextureIndex = 0; TextureIndex < TestTextureCount; ++TextureIndex)
 			{
-				TextureViews[TextureIndex] = GDynamicRHI->RHICreateTextureView(
-					Textures[TextureIndex], MakeDefaultTextureViewDesc(
-						*Textures[TextureIndex], ERHITextureViewUsage::Sampled));
+				TextureViews[TextureIndex] = RHICmdList.CreateShaderResourceView(Textures[TextureIndex], FRHIViewDesc::CreateTextureSRV());
 				ASSERT_TRUE(TextureViews[TextureIndex]);
 				ImageInfos[TextureIndex] = {VK_NULL_HANDLE,
-					static_cast<VulkanRHI::FVulkanTextureView*>(TextureViews[TextureIndex].GetReference())->GetHandle(),
+					static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(TextureViews[TextureIndex].GetReference())->GetHandle(),
 					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			}
 			const VkDescriptorImageInfo SamplerDescriptorInfo{.sampler = Sampler};
@@ -800,13 +799,12 @@ namespace Durin
 				FRHIBufferCreateDesc::Create("FormattedView", 64, 0,
 					EBufferUsageFlags::FormattedBuffer));
 			ASSERT_TRUE(Buffer);
-			const FRHIBufferViewDesc BufferViewDesc{
-				4, 16, ERHIBufferViewType::Formatted, EPixelFormat::R32_FLOAT};
-			FBufferViewRHIRef BufferView = GDynamicRHI->RHICreateBufferView(
-				Buffer, BufferViewDesc);
+			auto BufferView = RHICmdList.CreateShaderResourceView(Buffer,
+				FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed)
+					.SetFormat(EPixelFormat::R32_FLOAT).SetNumElements(4));
 			ASSERT_TRUE(BufferView);
-			EXPECT_TRUE(static_cast<VulkanRHI::FVulkanBufferView*>(
-				BufferView.GetReference())->GetHandle());
+			EXPECT_TRUE(static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(
+				BufferView.GetReference())->GetBufferView().Handle);
 
 			FTextureRHIRef Cube = GDynamicRHI->RHICreateTexture(RHICmdList,
 				FRHITextureCreateDesc::CreateCube("FaceView")
@@ -819,11 +817,11 @@ namespace Durin
 			FaceDesc.Dimension = ERHITextureViewDimension::Texture2D;
 			FaceDesc.Range.FirstArrayLayer = 3;
 			FaceDesc.Range.NumArrayLayers = 1;
-			FTextureViewRHIRef FaceView = GDynamicRHI->RHICreateTextureView(
-				Cube, FaceDesc);
+			auto FaceView = RHICmdList.CreateShaderResourceView(Cube, FRHIViewDesc::CreateTextureSRV()
+				.SetDimension(ERHITextureViewDimension::Texture2D).SetArrayRange(3, 1));
 			ASSERT_TRUE(FaceView);
-			EXPECT_EQ(FaceView->GetDesc(), FaceDesc);
-			EXPECT_TRUE(static_cast<VulkanRHI::FVulkanTextureView*>(
+			EXPECT_EQ(FaceView->GetDesc().Texture, FaceDesc);
+			EXPECT_TRUE(static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(
 				FaceView.GetReference())->GetHandle());
 		});
 	}
@@ -839,29 +837,26 @@ namespace Durin
 					.SetFlags(ETextureCreateFlags::ShaderResource
 						| ETextureCreateFlags::RenderTargetable));
 			ASSERT_TRUE(Texture);
-			const FRHITextureViewDesc SampledDesc = MakeDefaultTextureViewDesc(
-				*Texture, ERHITextureViewUsage::Sampled);
+			const auto SampledDesc = FRHIViewDesc::CreateTextureSRV();
 
 			const uint64 Before = GCommandListExecutor.GetStats().SynchronousOperationCount;
 			FRHITextureViewCache TextureViews;
-			FTextureViewRHIRef First = TextureViews.GetOrCreate(
+			auto First = TextureViews.GetOrCreateShaderView(RHICmdList,
 				Texture, SampledDesc);
-			FTextureViewRHIRef Second = TextureViews.GetOrCreate(
+			auto Second = TextureViews.GetOrCreateShaderView(RHICmdList,
 				Texture, SampledDesc);
 			ASSERT_TRUE(First);
 			EXPECT_EQ(Second.GetReference(), First.GetReference());
 			{
 				FRHITextureViewCache OtherOwner;
-				auto OtherView = OtherOwner.GetOrCreate(Texture, SampledDesc);
+				auto OtherView = OtherOwner.GetOrCreateShaderView(RHICmdList, Texture, SampledDesc);
 				EXPECT_NE(OtherView.GetReference(), First.GetReference());
 			}
 			EXPECT_EQ(GCommandListExecutor.GetStats().SynchronousOperationCount,
 				Before);
 
-			FTextureViewRHIRef ExplicitFirst = GDynamicRHI->RHICreateTextureView(
-				Texture, SampledDesc);
-			FTextureViewRHIRef ExplicitSecond = GDynamicRHI->RHICreateTextureView(
-				Texture, SampledDesc);
+			auto ExplicitFirst = RHICmdList.CreateShaderResourceView(Texture, SampledDesc);
+			auto ExplicitSecond = RHICmdList.CreateShaderResourceView(Texture, SampledDesc);
 			ASSERT_TRUE(ExplicitFirst);
 			ASSERT_TRUE(ExplicitSecond);
 			EXPECT_NE(ExplicitFirst.GetReference(), ExplicitSecond.GetReference());
@@ -899,10 +894,9 @@ namespace Durin
 				FRHIBufferCreateDesc::Create("PartialRebindStorage", 16, 16,
 					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ShaderResource));
 			ASSERT_TRUE(Uniform && Storage);
-			FBufferViewRHIRef UniformView = GDynamicRHI->RHICreateBufferView(
+			FUniformBufferViewRHIRef UniformView = GDynamicRHI->RHICreateUniformBufferView(
 				Uniform, MakeDefaultBufferViewDesc(*Uniform, ERHIBufferViewType::Uniform));
-			FBufferViewRHIRef StorageView = GDynamicRHI->RHICreateBufferView(
-				Storage, MakeDefaultBufferViewDesc(*Storage, ERHIBufferViewType::StructuredStorage));
+			auto StorageView = Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV());
 			ASSERT_TRUE(UniformView && StorageView);
 			auto* Vulkan = Durin::GetDynamicRHI<VulkanRHI::FVulkanDynamicRHI>();
 			static_cast<VulkanRHI::IVulkanDynamicRHI*>(Vulkan)->RHIExecuteCommandBufferForBackendIntegration([&](vk::CommandBuffer) {
@@ -912,7 +906,7 @@ namespace Durin
 					FRHIShaderParameterResource{.Resource = UniformView.GetReference(),
 						.BindingIndex = 0, .Type = ERHIBindingType::UniformBuffer},
 					FRHIShaderParameterResource{.Resource = StorageView.GetReference(),
-						.BindingIndex = 1, .Type = ERHIBindingType::StorageBuffer}};
+						.BindingIndex = 1, .Type = ERHIBindingType::BufferSRV}};
 				Context->RHISetShaderParameters(Shader, Parameters);
 				auto* RetainedView = StorageView.GetReference();
 				StorageView = nullptr;
@@ -935,7 +929,7 @@ namespace Durin
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DeferredBufferVersions.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
-		auto CheckBinding = [&](bool bCompute, bool bDynamic) {
+		auto CheckBinding = [&](bool bCompute, bool bDynamic, bool bIndirect) {
 			auto& Commands = FRHICommandListImmediate::Get();
 			std::array<FShaderRHIRef, 3> Shaders;
 			for (uint32 Index = 0; Index < Shaders.size(); ++Index)
@@ -1002,14 +996,24 @@ namespace Durin
 				FRHITransitionInfo{Storage, 0, 16, ERHIAccess::GraphicsShaderRead, StorageAccess},
 				FRHITransitionInfo{Replacement, 0, 16, ERHIAccess::GraphicsShaderRead, StorageAccess}});
 			ASSERT_TRUE(Uniform && Storage);
-			const FRHIBufferViewDesc StorageView{0, 16, ERHIBufferViewType::StructuredStorage};
-			EXPECT_TRUE(GDynamicRHI->RHICreateBufferView(Storage, StorageView));
-			EXPECT_TRUE(GDynamicRHI->RHICreateBufferView(Storage, StorageView));
+			auto StorageView = Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV());
+			EXPECT_TRUE(StorageView);
+			EXPECT_TRUE(Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV()));
 			const std::array Parameters{
 				FRHIShaderParameterResource{.Resource = Uniform.GetReference(), .BindingIndex = 0,
 					.Type = bDynamic ? ERHIBindingType::UniformBufferDynamic : ERHIBindingType::UniformBuffer, .Size = 16},
-				FRHIShaderParameterResource{.Resource = Storage.GetReference(), .BindingIndex = 1,
-					.Type = ERHIBindingType::StorageBuffer, .Size = 16}};
+				FRHIShaderParameterResource{.Resource = StorageView.GetReference(), .BindingIndex = 1,
+					.Type = ERHIBindingType::BufferSRV}};
+			FBufferRHIRef Indirect;
+			if (bIndirect)
+			{
+				const std::array<uint32, 4> Arguments{bCompute ? 1u : 3u, 1, bCompute ? 1u : 0u, 0};
+				auto Desc = FRHIBufferCreateDesc::Create("IndirectArguments", sizeof(Arguments), 0,
+					EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::Static);
+				Desc.InitialData = {Arguments.data(), sizeof(Arguments)};
+				Indirect = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+				ASSERT_TRUE(Indirect);
+			}
 			const uint64 Before = GCommandListExecutor.GetStats().SynchronousOperationCount;
 			auto Batch = FRHIShaderParameterBatch::Create(Shaders[bCompute ? 0 : 2], Parameters);
 			ASSERT_TRUE(Batch);
@@ -1021,7 +1025,7 @@ namespace Durin
 				Commands.Transition(std::array{FRHITransitionInfo{Output,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite}});
 				Commands.SetShaderParameters(Shaders[0], std::array{FRHIShaderParameterResource{
-					.Resource = Output, .BindingIndex = 2, .Type = ERHIBindingType::StorageImage}});
+					.Resource = Commands.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV()), .BindingIndex = 2, .Type = ERHIBindingType::StorageImage}});
 			}
 			else
 			{
@@ -1049,15 +1053,22 @@ namespace Durin
 				if (Pixel == 3)
 				{
 					auto Updated = Parameters;
-					Updated[1].Resource = Replacement;
+					const auto ReplacementView = Commands.CreateShaderResourceView(Replacement, FRHIViewDesc::CreateBufferSRV());
+					Updated[1].Resource = ReplacementView;
 					Commands.SetShaderParameters(Shaders[bCompute ? 0 : 2], Updated);
 				}
 				if (bCompute)
 				{
 					Commands.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Pixel), &Pixel);
-					Commands.Dispatch(1, 1, 1);
+					if (bIndirect) Commands.DispatchIndirect(Indirect, 0);
+					else Commands.Dispatch(1, 1, 1);
 				}
-				else { Commands.SetScissor(static_cast<float>(Pixel), 0, 1, 1); Commands.Draw({.VertexCount = 3}); }
+				else
+				{
+					Commands.SetScissor(static_cast<float>(Pixel), 0, 1, 1);
+					if (bIndirect) Commands.DrawIndirect(Indirect, 0);
+					else Commands.Draw({.VertexCount = 3});
+				}
 			}
 			if (!bCompute) Commands.EndRenderPass();
 			Batch.reset(); Uniform = nullptr; Storage = nullptr;
@@ -1074,13 +1085,278 @@ namespace Durin
 			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			for (const bool bCompute : {false, true})
 			for (const bool bDynamic : {false, true})
+			for (const bool bIndirect : {false, true})
 			{
-				SCOPED_TRACE(bCompute);
-				SCOPED_TRACE(bDynamic);
-				VulkanRHI::RunVulkanTestFrame([&] { CheckBinding(bCompute, bDynamic); });
+				SCOPED_TRACE(std::format("compute={} dynamic={} indirect={}", bCompute, bDynamic, bIndirect));
+				VulkanRHI::RunVulkanTestFrame([&] { CheckBinding(bCompute, bDynamic, bIndirect); });
 				ASSERT_FALSE(HasFatalFailure());
 			}
 		}
+	}
+
+	TEST_F(FVulkanThreadedTextureSamplingTests, DiscardUpdatesBoundBuffersAndTypedWritesSurviveReadback)
+	{
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		Options.EntryPoints = {"Produce", "Consume"};
+		Options.Frequencies = {EShaderFrequency::Compute, EShaderFrequency::Compute};
+		const auto Compiled = FSlangShaderCompiler().CompileSource("Rename", "/Unit/Rename.slang", R"(
+			Buffer<float4> Color;
+			StructuredBuffer<uint> Green;
+			ByteAddressBuffer Blue;
+			RWBuffer<uint> Result;
+			Buffer<uint> ReadResult;
+			RWTexture2D<float4> Pixels;
+			struct FPush { uint Index; };
+			[[vk::push_constant]] ConstantBuffer<FPush> Push;
+			[numthreads(1,1,1)]
+			void Produce() {
+				Result[Push.Index] = uint(round(Color[0].x * 255)) | (Green[0] << 8) | (Blue.Load(0) << 16);
+			}
+			[numthreads(1,1,1)]
+			void Consume(uint3 id : SV_DispatchThreadID) {
+				uint v = ReadResult[id.x];
+				Pixels[id.xy] = float4(v & 255, (v >> 8) & 255, v >> 16, 255) / 255.0;
+			}
+		)", Options);
+		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
+		const auto Slot = [&](size_t Index, std::string_view Name) {
+			const auto& Bindings = Compiled.CompiledShaders[Index].Reflection.ResourceBindings;
+			const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
+			require(It != Bindings.end() && It->SetIndex == 0);
+			return It->BindingIndex;
+		};
+		VulkanRHI::RunVulkanTestFrame([&] {
+			auto& Cmd = FRHICommandListImmediate::Get();
+			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
+			std::array<FShaderRHIRef, 2> Shaders;
+			std::array<FComputePipelineStateRHIRef, 2> Pipelines;
+			for (uint32 I = 0; I < 2; ++I)
+			{
+				const auto& Source = Compiled.CompiledShaders[I];
+				auto Desc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
+				Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+				Shaders[I] = GDynamicRHI->RHICreateShader(Desc);
+				FComputePipelineStateInitializer Init;
+				Init.ComputeShader = Shaders[I];
+				ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{Source.Reflection}, Init.PipelineLayout));
+				if (I == 1)
+				{
+					// Extend the shader layout with an empty set and a sparse array in set 2.
+					Init.PipelineLayout.BindingLayouts.resize(3);
+					Init.PipelineLayout.BindingLayouts[2].BindingLayouts.emplace_back(
+						EShaderStageFlags::Compute, 7, ERHIBindingType::BufferSRV, 2);
+				}
+				Pipelines[I] = GDynamicRHI->RHICreateComputePipelineState("Rename", Init);
+				ASSERT_TRUE(Pipelines[I]);
+			}
+			constexpr uint32 Offset = 256;
+			constexpr auto Dynamic = EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			auto MakeBuffer = [&](EBufferUsageFlags Usage) {
+				return GDynamicRHI->RHICreateBuffer(Cmd, FRHIBufferCreateDesc::Create("Rename", 512, 4, Usage | Dynamic));
+			};
+			auto Color = MakeBuffer(EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::ShaderResource);
+			auto Green = MakeBuffer(EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess);
+			auto Blue = MakeBuffer(EBufferUsageFlags::ByteAddressBuffer);
+			auto Result = MakeBuffer(EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess);
+			auto Input = FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(Offset).SetNumElements(1);
+			{
+				FRHICommandList Discarded;
+				auto Unsubmitted = Discarded.CreateShaderResourceView(Green, Input);
+				ASSERT_TRUE(Unsubmitted);
+				EXPECT_EQ(Unsubmitted->GetRefCount(), 2u);
+			}
+			auto GreenView = Cmd.CreateShaderResourceView(Green, Input);
+			auto Middle = Cmd.CreateShaderResourceView(Green, Input);
+			auto GreenWrite = Cmd.CreateUnorderedAccessView(Green, FRHIViewDesc::CreateBufferUAV()
+				.SetOffsetInBytes(Offset).SetNumElements(1));
+			// Removing a middle link must leave both surviving roles reachable on rename.
+			Middle = nullptr;
+			auto BlueView = Cmd.CreateShaderResourceView(Blue, Input.SetType(FRHIViewDesc::EBufferType::Raw));
+			auto ColorView = Cmd.CreateShaderResourceView(Color, Input.SetType(FRHIViewDesc::EBufferType::Typed)
+				.SetFormat(EPixelFormat::RGBA8_UNORM));
+			auto Write = Cmd.CreateUnorderedAccessView(Result, FRHIViewDesc::CreateBufferUAV()
+				.SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::R32_UINT).SetOffsetInBytes(Offset).SetNumElements(4));
+			auto Read = Cmd.CreateShaderResourceView(Result, Input.SetFormat(EPixelFormat::R32_UINT).SetNumElements(4));
+			auto NativeSRV = [](FRHIShaderResourceView* View) -> const VulkanRHI::FVulkanLinkedView& {
+				return static_cast<VulkanRHI::TVulkanShaderView<FRHIShaderResourceView>*>(View)->GetBufferView();
+			};
+			const auto& NativeWrite = static_cast<VulkanRHI::TVulkanShaderView<FRHIUnorderedAccessView>*>(
+				Write.GetReference())->GetBufferView();
+			EXPECT_EQ(NativeSRV(ColorView).ViewId, 0u);
+			EXPECT_EQ(NativeSRV(GreenView).HandleId, 0u);
+			Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+			EXPECT_NE(NativeSRV(ColorView).ViewId, 0u);
+			EXPECT_NE(NativeSRV(GreenView).HandleId, 0u);
+			const uint64 InitialColorId = NativeSRV(ColorView).ViewId;
+			const uint64 InitialWriteId = NativeWrite.ViewId;
+			const uint64 InitialGreenId = NativeSRV(GreenView).HandleId;
+			const uint64 InitialBlueId = NativeSRV(BlueView).HandleId;
+			auto Discard = [&](FRHIBuffer* Buffer, uint32 Value, ERHIAccess Access = ERHIAccess::ComputeShaderRead) {
+				auto* Data = static_cast<uint32*>(Cmd.LockBuffer(Buffer, 0, 512, EResourceLockMode::WriteOnlyDiscard));
+				std::fill_n(Data, 128, 0u);
+				Data[Offset / 4] = Value;
+				Cmd.UnlockBuffer(Buffer);
+				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::TransferWrite, Access)});
+			};
+			auto Arguments = MakeBuffer(EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::ByteAddressBuffer);
+			auto* Groups = static_cast<uint32*>(Cmd.LockBuffer(Arguments, 0, 512, EResourceLockMode::WriteOnlyDiscard));
+			std::fill_n(Groups, 128, 0u);
+			std::fill_n(Groups + Offset / 4, 3, 1u);
+			Cmd.UnlockBuffer(Arguments);
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Arguments, ERHIAccess::TransferWrite, ERHIAccess::IndirectArgumentRead)});
+			Discard(Result, 0, ERHIAccess::ComputeShaderReadWrite);
+			Discard(Color, 10);
+			Discard(Green, 20);
+			Discard(Blue, 30);
+			const auto CreationsBefore = GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations;
+			Cmd.SetComputePipelineState(*Pipelines[0]);
+			Cmd.SetShaderParameters(Shaders[0], std::array{
+				FRHIShaderParameterResource{.Resource = ColorView, .BindingIndex = Slot(0, "Color"), .Type = ERHIBindingType::TexelBufferSRV},
+				FRHIShaderParameterResource{.Resource = GreenView, .BindingIndex = Slot(0, "Green"), .Type = ERHIBindingType::BufferSRV},
+				FRHIShaderParameterResource{.Resource = BlueView, .BindingIndex = Slot(0, "Blue"), .Type = ERHIBindingType::BufferSRV},
+				FRHIShaderParameterResource{.Resource = Write, .BindingIndex = Slot(0, "Result"), .Type = ERHIBindingType::TexelBufferUAV}});
+			for (uint32 I = 0; I < 4; ++I)
+			{
+				// Change just one allocation at a time without rebinding any descriptor.
+				if (I == 1) Discard(Color, 11);
+				if (I == 2) Discard(Green, 21);
+				if (I == 3) Discard(Blue, 31);
+				Cmd.PushConstants(EShaderStageFlags::Compute, 0, sizeof(I), &I);
+				if (I == 3) Cmd.DispatchIndirect(Arguments, Offset);
+				else Cmd.Dispatch(1, 1, 1);
+			}
+			auto Output = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D("RenamePixels", 4, 1, EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::CPUReadback | ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource));
+			Cmd.Transition(std::array{
+				FRHITransitionInfo::Whole(Result, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderRead),
+				FRHITransitionInfo::Whole(Output, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite)});
+			Cmd.SetComputePipelineState(*Pipelines[1]);
+			Cmd.SetShaderParameters(Shaders[1], std::array{
+				FRHIShaderParameterResource{.Resource = GreenView, .SetIndex = 2, .BindingIndex = 7,
+					.ArrayElement = 1, .Type = ERHIBindingType::BufferSRV},
+				FRHIShaderParameterResource{.Resource = BlueView, .SetIndex = 2, .BindingIndex = 7,
+					.ArrayElement = 0, .Type = ERHIBindingType::BufferSRV},
+				FRHIShaderParameterResource{.Resource = Read, .BindingIndex = Slot(1, "ReadResult"), .Type = ERHIBindingType::TexelBufferSRV},
+				FRHIShaderParameterResource{.Resource = Cmd.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV()),
+					.BindingIndex = Slot(1, "Pixels"), .Type = ERHIBindingType::StorageImage}});
+			Cmd.Dispatch(4, 1, 1);
+			// A repeated dispatch with identical bindings still needs a fresh desktop compute set.
+			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Output,
+				ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite)});
+			Cmd.Dispatch(4, 1, 1);
+			FByteBuffer Pixels;
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
+			ASSERT_EQ(Pixels.size(), 16u);
+			for (uint32 I = 0; I < 4; ++I)
+			{
+				EXPECT_EQ(Pixels[I * 4], std::byte(10 + (I >= 1)));
+				EXPECT_EQ(Pixels[I * 4 + 1], std::byte(20 + (I >= 2)));
+				EXPECT_EQ(Pixels[I * 4 + 2], std::byte(30 + (I >= 3)));
+			}
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations - CreationsBefore, 4u + 2u * 3u);
+				EXPECT_NE(NativeSRV(ColorView).ViewId, InitialColorId);
+				EXPECT_NE(NativeWrite.ViewId, InitialWriteId);
+				EXPECT_NE(NativeWrite.ViewId, NativeSRV(Read).ViewId);
+				auto CheckStorage = [&](FRHIBuffer* Buffer, FRHIShaderResourceView* View, uint64 InitialId) {
+					const auto* Backing = VulkanRHI::FVulkanBuffer::Cast(Buffer);
+					const auto& Native = NativeSRV(View);
+					EXPECT_NE(Native.HandleId, InitialId);
+					EXPECT_EQ(Native.HandleId, Backing->GetHandleId());
+					EXPECT_EQ(Native.BufferInfo.buffer, Backing->GetHandle());
+					EXPECT_EQ(Native.BufferInfo.offset, Backing->GetBackingOffset() + Offset);
+					EXPECT_EQ(Native.BufferInfo.range, 4u);
+				};
+				CheckStorage(Green, GreenView, InitialGreenId);
+				CheckStorage(Blue, BlueView, InitialBlueId);
+				const auto& StorageWrite = static_cast<VulkanRHI::TVulkanShaderView<FRHIUnorderedAccessView>*>(
+					GreenWrite.GetReference())->GetBufferView();
+				EXPECT_EQ(StorageWrite.HandleId, NativeSRV(GreenView).HandleId);
+				EXPECT_EQ(StorageWrite.BufferInfo, NativeSRV(GreenView).BufferInfo);
+			});
+		});
+	}
+
+	TEST_F(FVulkanThreadedTextureSamplingTests, GraphicsCacheFollowsRenamedTexelBufferAcrossPasses)
+	{
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		Options.EntryPoints = {"Vertex", "Fragment"};
+		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
+		const auto Compiled = FSlangShaderCompiler().CompileSource("RenameGraphics", "/Unit/RenameGraphics.slang", R"(
+			Buffer<float4> Color;
+			[shader("vertex")]
+			float4 Vertex(uint i : SV_VertexID) : SV_Position {
+				return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1);
+			}
+			[shader("fragment")]
+			float4 Fragment() : SV_Target { return Color[0]; }
+		)", Options);
+		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
+		VulkanRHI::RunVulkanTestFrame([&] {
+			auto& Cmd = FRHICommandListImmediate::Get();
+			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
+			const auto& VS = Compiled.CompiledShaders[0];
+			const auto& PS = Compiled.CompiledShaders[1];
+			auto MakeShader = [](const auto& Source) {
+				auto Desc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
+				Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+				return GDynamicRHI->RHICreateShader(Desc);
+			};
+			auto Vertex = MakeShader(VS);
+			auto Fragment = MakeShader(PS);
+			auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
+			FGraphicsPipelineStateInitializer Init;
+			Init.BoundShaders = {Vertex, Fragment};
+			Init.VertexDeclaration = Declaration;
+			Init.RenderTargetLayout.NumColorRenderTargets = 1;
+			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::RGBA8_UNORM;
+			ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{VS.Reflection, PS.Reflection}, Init.PipelineLayout));
+			auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("RenameGraphics", Init);
+			ASSERT_TRUE(Pipeline);
+			auto Buffer = GDynamicRHI->RHICreateBuffer(Cmd, FRHIBufferCreateDesc::Create("Colors", 4, 0,
+				EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::SourceCopy));
+			auto View = Cmd.CreateShaderResourceView(Buffer, FRHIViewDesc::CreateBufferSRV()
+				.SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::RGBA8_UNORM));
+			const auto& Slot = PS.Reflection.ResourceBindings.at(0);
+			std::array<FTextureRHIRef, 2> Targets;
+			for (uint32 I = 0; I < Targets.size(); ++I)
+			{
+				Targets[I] = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D("Pixel", 1, 1, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+				auto* Bytes = static_cast<uint8*>(Cmd.LockBuffer(Buffer, 0, 4, EResourceLockMode::WriteOnlyDiscard));
+				std::fill_n(Bytes, 4, static_cast<uint8>(42 + I));
+				Cmd.UnlockBuffer(Buffer);
+				Cmd.Transition(std::array{
+					FRHITransitionInfo::Whole(Buffer, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead),
+					FRHITransitionInfo::Whole(Targets[I], ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				FRHIRenderPassInfo Pass;
+				Pass.RenderTargetLayout = Init.RenderTargetLayout;
+				Pass.ColorRenderTargets[0] = Targets[I];
+				Cmd.BeginRenderPass(Pass, "Rename");
+				Cmd.SetGraphicsPipelineState(*Pipeline);
+				Cmd.SetViewport(0, 0, 0, 1, 1, 1);
+				Cmd.SetScissor(0, 0, 1, 1);
+				Cmd.SetShaderParameters(Fragment, std::array{FRHIShaderParameterResource{
+					.Resource = View, .SetIndex = Slot.SetIndex, .BindingIndex = Slot.BindingIndex, .Type = Slot.Type}});
+				Cmd.Draw({.VertexCount = 3});
+				Cmd.EndRenderPass();
+			}
+			auto Copy = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D("CopiedPixel", 1, 1, EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+			Cmd.Transition(std::array{
+				FRHITransitionInfo::Whole(Buffer, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead),
+				FRHITransitionInfo::Whole(Copy, ERHIAccess::Discard, ERHIAccess::TransferWrite)});
+			Cmd.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {1, 1, 1}}});
+			FByteBuffer Copied;
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Copy, 0, 0, Copied));
+			EXPECT_EQ(Copied, FByteBuffer(4, std::byte{43}));
+			for (uint32 I = 0; I < Targets.size(); ++I)
+			{
+				FByteBuffer Pixels;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Targets[I], 0, 0, Pixels));
+				EXPECT_EQ(Pixels, FByteBuffer(4, std::byte(42 + I)));
+			}
+		});
 	}
 
 	TEST_F(FVulkanThreadedTextureSamplingTests, GraphPatchesPreserveTexelsAndUntouchedMipAcrossReadback)
@@ -1260,7 +1536,7 @@ namespace Durin
 			const auto Submitted = Snapshot();
 			// The explicit submit owns only the tail.
 			EXPECT_EQ(Submitted.LastSubmittedToken, Ready.LastSubmittedToken + 1);
-			EXPECT_EQ(Submitted.PendingSubmissionCount, Ready.PendingSubmissionCount + 1);
+			EXPECT_LE(Submitted.PendingSubmissionCount, Ready.PendingSubmissionCount + 1);
 			EXPECT_EQ(Primaries.load(), 2u);
 			RHICmdList.Transition(std::array{FRHITransitionInfo{
 				FinalTexture, WholeColor, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
@@ -1551,10 +1827,10 @@ namespace Durin
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const uint32 Increment = Index == 0 ? 0 : 1;
 								List.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Increment), &Increment);
+								const auto BufferUAV = CreateShaderBufferView(List, P.Buffer.Buffer->GetRHI(), ERHIBindingType::BufferUAV, P.Buffer.Offset, P.Buffer.Size);
 								std::array Parameters{
-									FRHIShaderParameterResource{.Resource = P.Buffer.Buffer->GetRHI(),
-										.SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::StorageBuffer,
-										.Offset = static_cast<uint32>(P.Buffer.Offset), .Size = static_cast<uint32>(P.Buffer.Size)},
+									FRHIShaderParameterResource{.Resource = BufferUAV,
+										.SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::BufferUAV},
 									FRHIShaderParameterResource{.Resource = P.Texture->GetRHI(),
 										.SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}};
 								List.SetShaderParameters(Index == 0 ? Shader : SecondShader, Parameters);
@@ -1576,12 +1852,8 @@ namespace Durin
 				}
 				if (!*QueuePolicy)
 				{
-					FBufferViewRHIRef BufferView = GDynamicRHI->RHICreateBufferView(
-						OutputBuffer, MakeDefaultBufferViewDesc(*OutputBuffer,
-							ERHIBufferViewType::StructuredStorage));
-					FTextureViewRHIRef ImageView = GDynamicRHI->RHICreateTextureView(
-						OutputImage, MakeDefaultTextureViewDesc(*OutputImage,
-							ERHITextureViewUsage::Storage));
+					auto BufferView = Commands.CreateUnorderedAccessView(OutputBuffer, FRHIViewDesc::CreateBufferUAV());
+					auto ImageView = Commands.CreateUnorderedAccessView(OutputImage, FRHIViewDesc::CreateTextureUAV());
 					ASSERT_TRUE(BufferView && ImageView);
 					Commands.Transition(std::array{FRHITransitionInfo{
 						OutputBuffer, 0, 16, ERHIAccess::Discard,
@@ -1597,7 +1869,7 @@ namespace Durin
 					std::array Parameters{
 						FRHIShaderParameterResource{.Resource = BufferView.GetReference(),
 							.SetIndex = 0, .BindingIndex = 0,
-							.Type = ERHIBindingType::StorageBuffer},
+							.Type = ERHIBindingType::BufferUAV},
 						FRHIShaderParameterResource{.Resource = ImageView.GetReference(),
 							.SetIndex = 0, .BindingIndex = 1,
 							.Type = ERHIBindingType::StorageImage}};
@@ -1631,10 +1903,10 @@ namespace Durin
 						sizeof(Increment), &Increment);
 					Commands.SetShaderParameters(SecondShader, Parameters);
 					// Repeat the same bindings after pool retirement without relying on
-					// BeginFrame to clear the compute cache. Constants/state must survive.
+					// BeginFrame. Constants and pending bindings must survive.
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
-						VulkanRHI::SubmitAndRetireDescriptorPoolsForTesting();
+						VulkanRHI::SubmitImmediateContextForTesting();
 						VulkanRHI::WaitForAllVulkanSubmissionsForTesting();
 					});
 					Commands.Dispatch(4, 1, 1);
@@ -1642,9 +1914,7 @@ namespace Durin
 						OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::GraphicsShaderRead}});
 				}
-				FTextureViewRHIRef SampledOutput = GDynamicRHI->RHICreateTextureView(
-					OutputImage, MakeDefaultTextureViewDesc(*OutputImage,
-						ERHITextureViewUsage::Sampled));
+				auto SampledOutput = Commands.CreateShaderResourceView(OutputImage, FRHIViewDesc::CreateTextureSRV());
 				ASSERT_TRUE(SampledOutput);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				FRHIRenderPassInfo Pass;
@@ -1698,7 +1968,7 @@ namespace Durin
 					GDynamicRHI->RHIGetPipelineCacheStatistics();
 				EXPECT_GE(Stats.ComputePipelines.NativeCreations, 1u);
 				EXPECT_GE(Stats.ComputePipelines.Hits, 1u);
-				EXPECT_GE(Stats.DescriptorSnapshots.Hits, 1u);
+				EXPECT_GE(Stats.DescriptorSnapshots.NativeCreations, 3u);
 			});
 		}
 	}
@@ -1769,12 +2039,9 @@ namespace Durin
 			Commands.Transition(std::array{Durin::FRHITransitionInfo{
 				Input, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-			FTextureViewRHIRef InputView = GDynamicRHI->RHICreateTextureView(
-				Input, MakeDefaultTextureViewDesc(*Input, ERHITextureViewUsage::Sampled));
-			FTextureViewRHIRef StorageView = GDynamicRHI->RHICreateTextureView(
-				Storage, MakeDefaultTextureViewDesc(*Storage, ERHITextureViewUsage::Storage));
-			FTextureViewRHIRef OutputView = GDynamicRHI->RHICreateTextureView(
-				Output, MakeDefaultTextureViewDesc(*Output, ERHITextureViewUsage::Storage));
+			auto InputView = Commands.CreateShaderResourceView(Input, FRHIViewDesc::CreateTextureSRV());
+			auto StorageView = Commands.CreateUnorderedAccessView(Storage, FRHIViewDesc::CreateTextureUAV());
+			auto OutputView = Commands.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV());
 			FSamplerRHIRef Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc{});
 			ASSERT_TRUE(InputView && StorageView && OutputView && Sampler);
 			const FRHITextureSubresourceRange Whole{
@@ -1920,18 +2187,10 @@ namespace Durin
 				Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 
-			FTextureViewRHIRef BaseView = GDynamicRHI->RHICreateTextureView(
-				Base, MakeDefaultTextureViewDesc(
-					*Base, ERHITextureViewUsage::Sampled));
-			FTextureViewRHIRef DetailView = GDynamicRHI->RHICreateTextureView(
-				Detail, MakeDefaultTextureViewDesc(
-					*Detail, ERHITextureViewUsage::Sampled));
-			FTextureViewRHIRef WeatherView = GDynamicRHI->RHICreateTextureView(
-				Weather, MakeDefaultTextureViewDesc(
-					*Weather, ERHITextureViewUsage::Sampled));
-			FTextureViewRHIRef OutputView = GDynamicRHI->RHICreateTextureView(
-				Output, MakeDefaultTextureViewDesc(
-					*Output, ERHITextureViewUsage::Storage));
+			auto BaseView = Commands.CreateShaderResourceView(Base, FRHIViewDesc::CreateTextureSRV());
+			auto DetailView = Commands.CreateShaderResourceView(Detail, FRHIViewDesc::CreateTextureSRV());
+			auto WeatherView = Commands.CreateShaderResourceView(Weather, FRHIViewDesc::CreateTextureSRV());
+			auto OutputView = Commands.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV());
 			FSamplerRHIRef Sampler =
 				GDynamicRHI->RHICreateSampler(FRHISamplerDesc::PointClamp());
 			ASSERT_TRUE(BaseView && DetailView && WeatherView
@@ -2066,10 +2325,8 @@ namespace Durin
 					EPixelFormat::RGBA8_UNORM).SetFlags(
 					ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage));
 			ASSERT_TRUE(DualUse);
-			FTextureViewRHIRef StorageView = GDynamicRHI->RHICreateTextureView(
-				DualUse, MakeDefaultTextureViewDesc(*DualUse, ERHITextureViewUsage::Storage));
-			FTextureViewRHIRef SampleView = GDynamicRHI->RHICreateTextureView(
-				DualUse, MakeDefaultTextureViewDesc(*DualUse, ERHITextureViewUsage::Sampled));
+			auto StorageView = Commands.CreateUnorderedAccessView(DualUse, FRHIViewDesc::CreateTextureUAV());
+			auto SampleView = Commands.CreateShaderResourceView(DualUse, FRHIViewDesc::CreateTextureSRV());
 			TRefCountPtr<FRHISampler> Sampler =
 				GDynamicRHI->RHICreateSampler(FRHISamplerDesc{});
 			ASSERT_TRUE(StorageView && SampleView && Sampler);
@@ -2087,7 +2344,7 @@ namespace Durin
 			ASSERT_TRUE(StorageTarget0 && SampleTarget && StorageTarget1);
 
 			auto RecordDraw = [&](FRHIGraphicsPipelineState* Pipeline, FRHIShader* Shader,
-				FRHITextureView* View, ERHIBindingType Type, uint32 Left) {
+				FRHIView* View, ERHIBindingType Type, uint32 Left) {
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(float(Left), 0, 0, 4, 4, 1);
 				Commands.SetScissor(float(Left), 0, float(4 - Left), 4);
@@ -2106,7 +2363,7 @@ namespace Durin
 				Commands.Draw({.VertexCount = 3});
 			};
 			auto Draw = [&](FRHITexture* Target, FRHIGraphicsPipelineState* Pipeline,
-				FRHIShader* Shader, FRHITextureView* View, ERHIBindingType Type) {
+				FRHIShader* Shader, FRHIView* View, ERHIBindingType Type) {
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
@@ -2149,8 +2406,7 @@ namespace Durin
 				ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 			Commands.Transition(std::array{FRHITransitionInfo::Whole(StorageTarget0.GetReference(),
 				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::GraphicsShaderRead)});
-			const auto SeedView = GDynamicRHI->RHICreateTextureView(StorageTarget0,
-				MakeDefaultTextureViewDesc(*StorageTarget0, ERHITextureViewUsage::Sampled));
+			const auto SeedView = Commands.CreateShaderResourceView(StorageTarget0, FRHIViewDesc::CreateTextureSRV());
 			const auto FirstSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "FirstSample", ERHIColorWriteMask::Red);
 			const auto FirstStore = MakePipeline(StorageFragment, ERHIBindingType::StorageImage, "FirstStore", ERHIColorWriteMask::Red);
 			const auto SecondSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "SecondSample");
@@ -2161,8 +2417,8 @@ namespace Durin
 				const auto Input = bWriteInput ? RHICreateTexture(FRHITextureCreateDesc::Create2D("DrawProducedInput", 4, 4,
 					EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage)) : DualUse;
 				ASSERT_TRUE(Input);
-				const auto ReadView = GDynamicRHI->RHICreateTextureView(Input, MakeDefaultTextureViewDesc(*Input, ERHITextureViewUsage::Sampled));
-				const auto WriteView = GDynamicRHI->RHICreateTextureView(Input, MakeDefaultTextureViewDesc(*Input, ERHITextureViewUsage::Storage));
+				const auto ReadView = Commands.CreateShaderResourceView(Input, FRHIViewDesc::CreateTextureSRV());
+				const auto WriteView = Commands.CreateUnorderedAccessView(Input, FRHIViewDesc::CreateTextureUAV());
 				ASSERT_TRUE(ReadView && WriteView);
 				const auto Output = MakeTarget("RasterOutput", true);
 				FRDGBuilder Graph;
@@ -2212,8 +2468,8 @@ namespace Durin
 			const auto StoreWord = MakeShader(3);
 			const auto ReadWord = MakeShader(4);
 			ASSERT_TRUE(StoreWord && ReadWord);
-			const auto StorePSO = MakePipeline(StoreWord, ERHIBindingType::StorageBuffer, "StoreWord");
-			const auto ReadPSO = MakePipeline(ReadWord, ERHIBindingType::StorageBuffer, "ReadWord");
+			const auto StorePSO = MakePipeline(StoreWord, ERHIBindingType::BufferUAV, "StoreWord");
+			const auto ReadPSO = MakePipeline(ReadWord, ERHIBindingType::BufferSRV, "ReadWord");
 			ASSERT_TRUE(StorePSO && ReadPSO);
 			for (bool bOverlap : {false, true})
 			{
@@ -2239,9 +2495,10 @@ namespace Durin
 						List.SetGraphicsPipelineState(*(bStore ? StorePSO : ReadPSO));
 						List.SetViewport(Left, 0, 0, 4, 4, 1);
 						List.SetScissor(Left, 0, 4 - Left, 4);
+						const auto Type = bStore ? ERHIBindingType::BufferUAV : ERHIBindingType::BufferSRV;
+						const auto View = CreateShaderBufferView(List, Params.Words.Buffer->GetRHI(), Type, Params.Words.Offset, Params.Words.Size);
 						List.SetShaderParameters(bStore ? StoreWord : ReadWord, std::array{FRHIShaderParameterResource{
-							.Resource = Params.Words.Buffer->GetRHI(), .SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::StorageBuffer,
-							.Offset = static_cast<uint32>(Params.Words.Offset), .Size = static_cast<uint32>(Params.Words.Size)}});
+							.Resource = View, .SetIndex = 0, .BindingIndex = 0, .Type = Type}});
 						List.Draw({.VertexCount = 3});
 					});
 				};

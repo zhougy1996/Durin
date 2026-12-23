@@ -139,8 +139,8 @@ namespace Durin::VulkanRHI
 				auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("EventBuffer", 512, 4,
 					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
 				ASSERT_TRUE(Buffer);
-				auto View = GDynamicRHI->RHICreateBufferView(Buffer,
-					{.Offset = 256, .Size = 256, .Type = ERHIBufferViewType::StructuredStorage});
+				auto View = Commands.CreateUnorderedAccessView(Buffer,
+					FRHIViewDesc::CreateBufferUAV().SetOffsetInBytes(256).SetNumElements(64));
 				ASSERT_TRUE(View);
 				auto Image = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("EventImage", 8, 8, EPixelFormat::RGBA8_UNORM)
@@ -163,7 +163,8 @@ namespace Durin::VulkanRHI
                     return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
                         .BindingIndex = Found->BindingIndex, .Type = Found->Type};
                 };
-                const std::array Parameters{Bind("Values", View.GetReference()), Bind("Image", Image.GetReference())};
+                const auto ImageView = Commands.CreateUnorderedAccessView(Image, FRHIViewDesc::CreateTextureUAV());
+                const std::array Parameters{Bind("Values", View.GetReference()), Bind("Image", ImageView.GetReference())};
 				Commands.SetShaderParameters(Shader, Parameters);
 				Commands.Dispatch(1, 1, 1);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -190,16 +191,19 @@ namespace Durin::VulkanRHI
 					FRHITrackedAccessInfo{Image.GetReference(), ERHIAccess::TransferRead, ERHIPipeline::Graphics}});
 				Commands.CopyBufferToTexture(Buffer, Readback, std::array{FRHIBufferTextureCopyRegion{
 					.BufferOffset = 256, .TextureExtent = {8, 8, 1}}});
-				Commands.EndGPUSubmission();
 				std::weak_ptr<FRHITransition> Weak = Transition;
 				Transition.reset();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				if (Split)
 				{
-					ASSERT_FALSE(Weak.expired()) << "Recorded native event must survive RHI replay until GPU retirement.";
-					auto Native = std::static_pointer_cast<FVulkanTransition>(Weak.lock());
-					ASSERT_TRUE(Native->GetEvent()) << "This gate must actually create a Vulkan event.";
+					// After submission the interrupt thread may already have retired the event.
+					Commands.EnqueueLambda([Weak] {
+						auto Native = std::static_pointer_cast<FVulkanTransition>(Weak.lock());
+						ASSERT_TRUE(Native);
+						ASSERT_TRUE(Native->GetEvent()) << "This gate must actually create a Vulkan event.";
+					}, 0);
 				}
+				Commands.EndGPUSubmission();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				std::array<FByteBuffer, 2> Actual;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Readback, 0, 0, Actual[0]));
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Image, 0, 0, Actual[1]));

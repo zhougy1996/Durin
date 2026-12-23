@@ -71,9 +71,7 @@ namespace Durin
 	private:
 		bool bExternalTargets = false;
 		std::array<FTextureRHIRef, MaxSimultaneousRenderTargets> ColorRenderTargets, ColorResolveTargets;
-		std::array<FTextureViewRHIRef, MaxSimultaneousRenderTargets> ColorRenderTargetViews, ColorResolveTargetViews;
 		FTextureRHIRef DepthStencilRenderTarget;
-		FTextureViewRHIRef DepthStencilRenderTargetView;
 	};
 
 	using FRHIParallelRenderPassRef = std::shared_ptr<const FRHIParallelRenderPassInfo>;
@@ -82,10 +80,9 @@ namespace Durin
 	{
 		TRefCountPtr<FRHIUniformBuffer> Uniform;
 		uint64 ByteOffset = 0;
-		FRHIStorageBufferRange NativeView;
-		FBufferRHIRef NativeOwner;
+		FShaderResourceViewRHIRef NativeView;
 		// Resolve an aligned native descriptor and its remaining shader byte offset.
-		RHI_API auto ResolveStorageView(uint32 MemberIndex, uint32 ElementSize, FRHIStorageBufferRange& Range,
+		RHI_API auto ResolveStorageView(uint32 MemberIndex, uint32 ElementSize, FRHIAlignedBufferRange& Range,
 			uint32& ShaderByteOffset) const -> bool;
 	};
 
@@ -93,6 +90,14 @@ namespace Durin
 	class FRHICommandListBase
 	{
 	public:
+		auto CreateShaderResourceView(FRHIViewableResource* Resource, const FRHIViewDesc& Desc) -> FShaderResourceViewRHIRef
+		{
+			return GDynamicRHI->RHICreateShaderResourceView(*this, Resource, Desc);
+		}
+		auto CreateUnorderedAccessView(FRHIViewableResource* Resource, const FRHIViewDesc& Desc) -> FUnorderedAccessViewRHIRef
+		{
+			return GDynamicRHI->RHICreateUnorderedAccessView(*this, Resource, Desc);
+		}
 		RHI_API virtual ~FRHICommandListBase();
 
 		// Records a signal and owned waits without dispatching or reserving native work.
@@ -363,7 +368,7 @@ namespace Durin
 			-> void;
 		RHI_API auto PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void;
 		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
-		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIStorageBufferRange View) -> bool;
+		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIShaderResourceView* View) -> bool;
 		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
 		RHI_API auto SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void;
 		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&;

@@ -569,7 +569,7 @@ namespace Durin::RHICommandListTest
 		First.PipelineLayout.BindingLayouts.resize(1);
 		First.PipelineLayout.BindingLayouts[0].BindingLayouts = {
 			{EShaderStageFlags::Compute, 3, ERHIBindingType::StorageImage},
-			{EShaderStageFlags::Compute, 1, ERHIBindingType::StorageBuffer}};
+			{EShaderStageFlags::Compute, 1, ERHIBindingType::BufferSRV}};
 		FComputePipelineStateInitializer Second = First;
 		std::ranges::reverse(
 			Second.PipelineLayout.BindingLayouts[0].BindingLayouts);

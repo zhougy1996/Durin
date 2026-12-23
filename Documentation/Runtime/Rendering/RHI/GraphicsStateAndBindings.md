@@ -4,7 +4,7 @@ Summary: Define portable graphics-pipeline identity, draw submission, reflected 
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI, Renderer
 
-Last reviewed: 2026-11-19
+Last reviewed: 2026-12-23
 
 ## Graphics Pipeline Contract
 
@@ -74,7 +74,9 @@ drops both pipelines and all binding state.
 
 Each draw or dispatch requires a complete reflected descriptor snapshot
 and all declared push-constant words for their visible stages. Multiple
-aligned writes may cover one range. Validation records the effective
+aligned writes may cover one range. Once complete, coverage remains valid
+until a reset or insertion. Every replacement still validates its slot,
+role and range. Validation records the effective
 accesses in command order even on a native descriptor cache hit. Direct
 draws use the selected elements. For GPU-selected vertices or indirect
 counts it checks the remaining bound stream starting at the binding
@@ -130,22 +132,28 @@ pending state changes. Updates must also match reflected
 set, binding, array extent, and type. Before descriptor allocation or the
 first write, draw preparation requires every reflected array element and
 scalar to be populated, validates view usage and ranges, and checks dynamic
-uniform alignment. Canonical layout elements and the sorted resource snapshot
-are walked once in set, binding, and array-element order; the same validated
-correspondence validates Vulkan kinds and view usage when bindings change.
-Draw and dispatch check the sorted resources before descriptor reuse.
+uniform alignment. The backend prepares dense slots in
+canonical set, binding and array order. A parameter update locates the
+binding within its set, indexes the array and replaces only that slot's
+owner and uniform allocation. No draw or dispatch sorts bindings.
 Dynamic offsets retain set, binding and array order. Buffer checks include
 the resolved range and dynamic offset. Images use the exact view range.
-Raster storage buffers can bind the same writable allocation for either a
-read or a write. The descriptor does not carry that distinction.
-RHI validation accepts graphics shader read access (including merged
-reads) or graphics shader read/write access for these buffers. The pass
-declaration and transitions specify which one applies. Vulkan checks
-ownership for both uses.
+Reflection distinguishes `BufferSRV` and `BufferUAV` even when Vulkan
+encodes both as storage buffers. `TexelBufferSRV` and `TexelBufferUAV`
+use uniform and storage texel descriptors respectively. Each holds a
+native buffer view with its own format and byte range. A sampled `Texture` takes an SRV or an ordinary
+texture with default sampled identity. `StorageImage` takes a UAV. Reversed
+roles fail during parameter preparation. The role and pipeline select
+`GraphicsShaderRead`, `GraphicsShaderReadWrite`, `ComputeShaderRead` or
+`ComputeShaderReadWrite`. Graphics SRVs accept merged reads. A writable
+allocation can serve an SRV after the appropriate transition. Vulkan checks
+ownership for both roles and includes the logical type in descriptor reuse.
+
 Unchanged Vulkan bindings skip the native structural layout walk. Set
 `DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION=on` before RHI initialization to repeat
-the complete structural walk on every draw for diagnosis; access/range checks
-remain enabled in either mode. The mode is captured by each command context.
+the complete structural walk on every draw and dispatch for diagnosis.
+Access and range checks remain enabled in either mode. Each writer captures
+the setting at initialization.
 Missing, null, mismatched, duplicate, and trailing records therefore retain a
 deterministic rejection point without a per-element snapshot search. Dynamic
 offsets are ordered submission data and do not
@@ -164,46 +172,42 @@ reuse.
 work share this reflected location and snapshot vocabulary.
 
 Binding completeness diagnostic validation is pure and returns typed location
-errors. Internal descriptor processing uses a checked single-pass traversal:
-invalid input is an invariant failure, and visitors cannot receive a recoverable
-result after updating descriptor state.
+errors. Writers count missing slots and run the diagnostic walk on
+incomplete input. Every use records access even when native values match.
 
 ## Bounded Vulkan Caches
 
-Graphics descriptor snapshots contain one set and are scoped to one command
-context and current frame-pool generation. The device's descriptor-layout cache
-interns complete structural layouts and keeps their handles stable for device
-life. A set snapshot can therefore be reused across PSOs only when its layout
-handle and every binding/array resource value match. Hashes are fast rejects;
-complete resource equality confirms hits. The set index and dynamic offsets are
-external to this identity. Every draw selects the full set sequence, including
-sparse empty sets. Each command-buffer recording caches the last pipeline layout,
-complete set sequence, and dynamic offsets separately for graphics and compute;
-only an exact match skips the native bind. Pipeline-layout prefix compatibility
-alone never authorizes implicit inheritance. Viewport, scissor, and depth bias
-are likewise emitted only when their values change within a recording. Starting
-another recording invalidates all these native-state caches. Pending parameters
-remain PSO-local.
+Each command context holds one writer per graphics PSO, with a contiguous
+range of write records per set. The current compute PSO has a separate writer.
+The writer compares the native values of individual bindings before drawing.
+Changing one value replaces only that set. A fresh set receives all writes
+because earlier commands can still reference the previous one. Unchanged
+sets, including sparse empty sets, remain selectable while the same PSO
+is active in the same recording. The context keeps a single native set
+array. Switching PSOs, deleting the active PSO or sealing clears this
+array without scanning the writer map. Returning to a PSO preserves its
+logical parameters and allocates fresh sets even for compatible layouts.
+Repeated selection of the active PSO preserves clean sets.
 
-Each pending set holds a weak selection into the bounded context cache. An
-unchanged selection bypasses hashing and lookup. Changes to a resource, type,
-size or non-dynamic offset invalidate only that set's selection. Pending owner
-arrays rebuild only for sets whose resource membership changes. Material updates
-therefore preserve common-set ownership and descriptors. Binding insertion dirties
-resource ordering; replacement preserves order. Dynamic offsets still undergo
-draw-time validation. Eviction or frame clear expires selections without retaining
-historical snapshots in pipeline state. PSO deletion releases pending parameters;
-compatible cached sets remain bounded and available to other PSOs.
+Buffer checks include the native handle, 64-bit HandleId, absolute byte
+offset and range. Typed views use the native texel handle and 64-bit ViewId.
+Renaming updates these values even without a parameter command. Dynamic
+offsets are checked on each draw and passed at bind time. GPU use of the
+active slice is recorded on both hits and misses.
 
-Each context is bounded to 512 set snapshots and 8192 descriptor values.
-Deterministic least-recently-used eviction releases retained resources. A set
-larger than the value budget can be used for the current draw but is not retained
-in the cache. Beginning the corresponding frame generation clears snapshots
-before another generation uses them. Native descriptor pools belong to bounded batches whose allocation leases are
-retained by recorded and submitted payloads; reset waits for those owners to
-release them after discard or completion.
-`DescriptorSnapshots` and descriptor-allocation statistics count individual
-graphics sets; the compute path still counts complete dispatch snapshots.
+Compute reuses CPU write storage and allocates fresh sets per direct or
+indirect dispatch. Each command-buffer recording tracks the last layout,
+complete set sequence and dynamic offsets separately for graphics and
+compute. Only an exact match skips a native bind. Viewport, scissor and
+depth bias follow the same recording boundary.
+
+`DescriptorSnapshots` counts individual sets. A hit reuses a graphics
+writer's current set. A miss creates a set, including each compute set.
+Occupancy counts selectable graphics sets and their binding values.
+Sealing drops occupancy even while the GPU still uses those sets. The capacity
+fields are zero because there is no separate descriptor LRU budget. Writer
+count follows the active pipeline layouts. The payload owns the native pools
+through GPU completion.
 
 Each device also owns bounded structural-layout and graphics-PSO caches:
 
@@ -217,7 +221,8 @@ complete cache entry or fails without replacing the renderer's current PSO.
 `RHIGetGraphicsCacheStatistics` returns capacity, live occupancy, hits,
 misses, native creations, evictions, failed candidates, descriptor allocation
 and pool-expansion counts, and persistence counters without waiting for the
-GPU. Descriptor entry and retained-value occupancy are updated with the cache
+GPU. Compute set allocations and graphics hits use relaxed counters, merged
+at snapshot time. Descriptor entry and retained-value occupancy follow the cache
 mutation that inserts or removes their owner; insertion, hits, and statistics
 reset do not rescan unrelated pipeline descriptor states. Debug/test cold
 boundaries may independently recompute the totals to check this invariant.
@@ -242,11 +247,11 @@ shutdown ordering.
 
 ## Ownership and Deferred Work
 
-Pipeline, descriptor allocation/update, and driver-cache mutation stay on the
-RHI thread in threaded and inline execution modes. Descriptor snapshots own
-their resources until eviction or frame-generation reset. Native pipelines,
-descriptor pools, and their dependencies retire or reuse only after their exact
-GPU completion token; clearing the CPU snapshot cache is not lifetime evidence.
+Serial and independent encoders own their pending parameters and writers.
+Pending owners preserve unchanged bindings across partial updates. Native
+pipelines, descriptor pools and their dependencies retire or become reusable
+only after the owning payloads are discarded or complete. Invalidating
+writer state cannot release in-flight leases.
 
 ## Related Documentation
 

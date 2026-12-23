@@ -89,11 +89,25 @@ namespace Durin
 	TEST(FShaderFormatTests, RejectsEveryTruncationCorruptFieldAndWrongStage)
 	{
 		const std::array<ShaderFormat::FLogicalBinding, 1> Bindings{
-			ShaderFormat::FLogicalBinding{0, {EShaderStageFlags::Compute, 8, ERHIBindingType::StorageBuffer}}};
+			ShaderFormat::FLogicalBinding{0, {EShaderStageFlags::Compute, 8, ERHIBindingType::BufferSRV}}};
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings, true);
 		ASSERT_TRUE(Map);
 		const auto Encoded = ShaderFormat::EncodeMetalMetadata(EShaderFrequency::Compute, *Map);
 		ASSERT_TRUE(Encoded);
+		FByteBuffer Legacy(Encoded->begin(), Encoded->end());
+		Legacy[0] = std::byte{1};
+		EXPECT_FALSE(ShaderFormat::DecodeMetalMetadata(EShaderFrequency::Compute, Legacy));
+		auto Writable = Bindings;
+		Writable[0].Declaration.Type = ERHIBindingType::BufferUAV;
+		const auto UAVMap = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Writable, true);
+		ASSERT_TRUE(UAVMap);
+		EXPECT_EQ(Map->Bindings.front().Slot, UAVMap->Bindings.front().Slot);
+		EXPECT_NE(Map->Identity, UAVMap->Identity);
+		for (auto Type : {ERHIBindingType::TexelBufferSRV, ERHIBindingType::TexelBufferUAV})
+		{
+			Writable[0].Declaration.Type = Type;
+			EXPECT_FALSE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Writable, true));
+		}
 		for (size_t Size = 0; Size < Encoded->size(); ++Size)
 			EXPECT_FALSE(ShaderFormat::DecodeMetalMetadata(EShaderFrequency::Compute, Encoded->GetBytes().first(Size)));
 		for (const size_t Offset : {0u, 4u, 8u, 12u, 16u, 20u, 24u, 28u, 32u, 36u})

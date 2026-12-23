@@ -1,6 +1,5 @@
 #include "VulkanView.h"
 
-#include "VulkanBuffer.h"
 #include "VulkanDevice.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanResourceState.h"
@@ -10,50 +9,6 @@
 
 namespace Durin::VulkanRHI
 {
-	FVulkanBufferView::FVulkanBufferView(
-		FVulkanDevice& InDevice,
-		FRHIBuffer* InBuffer,
-		const FRHIBufferViewDesc& InDesc, vk::Result& OutResult)
-		: FRHIBufferView(InBuffer, InDesc), Device(InDevice)
-	{
-		require(InBuffer);
-		OutResult = vk::Result::eSuccess;
-		if (InDesc.Type != ERHIBufferViewType::Formatted) return;
-		const auto* Buffer = FVulkanBuffer::Cast(InBuffer);
-		vk::BufferViewCreateInfo CreateInfo;
-		CreateInfo.setBuffer(Buffer->GetHandle())
-			.setFormat(ToVulkan_PixelFormat(InDesc.Format))
-			.setOffset(InDesc.Offset)
-			.setRange(InDesc.Size);
-		OutResult = Device.GetHandle().createBufferView(&CreateInfo, nullptr, &BufferView);
-		if (OutResult != vk::Result::eSuccess)
-		{
-			BufferView = nullptr;
-			return;
-		}
-		Device.GetRHI().GetDebugUtils().NameObjectLazy(BufferView,
-			[&] { return std::format("{}.BufferView", Buffer->GetDebugName()); });
-	}
-
-	FVulkanBufferView::~FVulkanBufferView()
-	{
-		CheckRHIExecutionThread();
-		if (BufferView)
-		{
-			Device.GetDeferredDeletionQueue().EnqueueResource(
-				FDeferredDeletionQueue::EType::BufferView, BufferView);
-		}
-	}
-
-	FVulkanTextureView::FVulkanTextureView(
-		FVulkanDevice& InDevice,
-		FRHITexture* InTexture,
-		const FRHITextureViewDesc& InDesc, vk::Result& OutResult)
-		: FRHITextureView(InTexture, InDesc), Device(InDevice)
-	{
-		OutResult = static_cast<const FVulkanTexture*>(InTexture)->CreateImageView(InDesc, ImageView);
-	}
-
 	auto FVulkanTexture::CreateImageView(const FRHITextureViewDesc& InDesc, vk::ImageView& ImageView) const -> vk::Result
 	{
 		vk::ImageViewCreateInfo CreateInfo;
@@ -77,16 +32,4 @@ namespace Durin::VulkanRHI
 			[&] { return std::format("{}.ImageView", GetDebugName()); });
 		return Result;
 	}
-
-	FVulkanTextureView::~FVulkanTextureView()
-	{
-		CheckRHIExecutionThread();
-		if (ImageView && bOwnsImageView)
-		{
-			if (bUsedByFramebuffer) Device.GetRenderPassManager().NotifyDeletedImageView(ImageView);
-			Device.GetDeferredDeletionQueue().EnqueueResource(
-				FDeferredDeletionQueue::EType::ImageView, ImageView);
-		}
-	}
-
 }

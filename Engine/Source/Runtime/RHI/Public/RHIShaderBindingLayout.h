@@ -13,9 +13,38 @@ namespace Durin
 		Texture = 1,
 		Sampler = 2,
 		UniformBufferDynamic = 3,
-		StorageBuffer = 4,
+		// 4 was the ambiguous storage buffer wire value.
 		StorageImage = 5,
+		BufferSRV = 6,
+		BufferUAV = 7,
+		TexelBufferSRV = 8,
+		TexelBufferUAV = 9,
 	};
+
+	constexpr auto IsTexelBufferBinding(ERHIBindingType Type) -> bool
+	{
+		return Type == ERHIBindingType::TexelBufferSRV || Type == ERHIBindingType::TexelBufferUAV;
+	}
+
+	constexpr auto IsBufferUAVBinding(ERHIBindingType Type) -> bool
+	{
+		return Type == ERHIBindingType::BufferUAV || Type == ERHIBindingType::TexelBufferUAV;
+	}
+
+	constexpr auto IsBufferBinding(ERHIBindingType Type) -> bool
+	{
+		return Type == ERHIBindingType::BufferSRV || Type == ERHIBindingType::BufferUAV || IsTexelBufferBinding(Type);
+	}
+
+	constexpr auto IsValidBindingType(uint32 Value) -> bool
+	{
+		return Value <= uint32(ERHIBindingType::TexelBufferUAV) && Value != 4;
+	}
+
+	constexpr auto IsValidBindingType(ERHIBindingType Type) -> bool
+	{
+		return IsValidBindingType(uint32(Type));
+	}
 
 	// Defines a byte range of push constants visible to selected shader stages.
 	struct FPushConstantRange
@@ -30,8 +59,17 @@ namespace Durin
 	enum class EShaderResourceShape : uint8
 	{
 		Unknown, Buffer, Texture1D, Texture2D, Texture2DArray, Texture3D, TextureCube,
-		TextureCubeArray, Texture2DMS, Texture2DMSArray, Texture1DArray
+		TextureCubeArray, Texture2DMS, Texture2DMSArray, Texture1DArray,
+		TexelUInt, TexelInt, TexelFloat,
+		Last = TexelFloat
 	};
+
+	// Serialized shader reflection must carry a numeric class for each texel descriptor.
+	constexpr auto IsValidReflectedShape(ERHIBindingType Type, uint32 Shape) -> bool
+	{
+		return Shape <= uint32(EShaderResourceShape::Last)
+			&& IsTexelBufferBinding(Type) == (Shape >= uint32(EShaderResourceShape::TexelUInt));
+	}
 
 	// Compiler offsets within a constant buffer, independent of C++ parameter storage.
 	struct FShaderConstantMember

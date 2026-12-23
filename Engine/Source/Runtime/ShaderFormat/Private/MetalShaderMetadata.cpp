@@ -8,7 +8,7 @@ namespace Durin::ShaderFormat
 	{
 		if (!ValidateMetalBindingRemap(Frequency, Map.Bindings, Map.PushConstantBufferSlot, Map.Identity)) return {};
 		FBinaryWriter Writer({.MaximumTotalBytes = MaximumMetadataBytes});
-		Writer.WriteU32(1); Writer.WriteU32(uint32(Frequency));
+		Writer.WriteU32(2); Writer.WriteU32(uint32(Frequency));
 		Writer.WriteU32(Map.PushConstantBufferSlot); Writer.WriteU32(uint32(Map.Bindings.size()));
 		for (const auto& Binding : Map.Bindings)
 		{
@@ -26,7 +26,7 @@ namespace Durin::ShaderFormat
 		FBinaryReader Reader(Bytes, {.MaximumTotalBytes = MaximumMetadataBytes});
 		uint32 Version = 0, Stage = 0, Count = 0;
 		FMetalBindingMap Map;
-		if (Bytes.size() > MaximumMetadataBytes || !Reader.ReadU32(Version) || Version != 1
+		if (Bytes.size() > MaximumMetadataBytes || !Reader.ReadU32(Version) || Version != 2
 			|| !Reader.ReadU32(Stage) || Stage != uint32(Frequency)
 			|| !Reader.ReadU32(Map.PushConstantBufferSlot) || !Reader.ReadU32(Count) || Count > MaximumMetalBindings) return {};
 		Map.Bindings.reserve(Count);
@@ -34,7 +34,7 @@ namespace Durin::ShaderFormat
 		{
 			FMetalShaderBinding Binding; uint32 Type = 0;
 			if (!Reader.ReadU32(Binding.SetIndex) || !Reader.ReadU32(Binding.BindingIndex)
-				|| !Reader.ReadU32(Type) || Type > uint32(ERHIBindingType::StorageImage)
+				|| !Reader.ReadU32(Type) || !IsValidBindingType(Type)
 				|| !Reader.ReadU32(Binding.Slot) || !Reader.ReadU32(Binding.Count)) return {};
 			Binding.Type = ERHIBindingType(Type); Map.Bindings.push_back(Binding);
 		}

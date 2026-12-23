@@ -29,8 +29,12 @@ namespace Durin
 	class FRHICommandListFence;
 	class FRHITexture;
 	class FRHIBuffer;
-	class FRHITextureView;
-	class FRHIBufferView;
+	class FRHIViewableResource;
+	class FRHIView;
+	class FRHIShaderResourceView;
+	class FRHIUnorderedAccessView;
+	struct FRHIViewDesc;
+	class FRHIUniformBufferView;
 
 	using FShaderRHIRef = TRefCountPtr<FRHIShader>;
 	using FRHITextureReferenceRef = TRefCountPtr<FRHITextureReference>;

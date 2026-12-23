@@ -4,7 +4,7 @@ Summary: Define compiler-owned resource allocation, typed binding and graph/RHI 
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-23
 
 ## High-Level Flow
 
@@ -105,10 +105,19 @@ structs are not byte-upload blocks. `SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT`
 can declare expected payload size and named constant members. Compiler layouts
 remain independent of the enclosing C++ resource struct.
 
-`SHADER_PARAMETER_TEXTURE_VIEW` and `...STORAGE_IMAGE_VIEW` retain exact
-counted texture views. Use them for explicit mip/layer/face selection. Graph
-callbacks first resolve declared ranges; writable cube faces use 2D/array views,
-while sampling preserves cube interpretation.
+Use `SHADER_PARAMETER_BUFFER_SRV` for structured or byte-address reads
+and `SHADER_PARAMETER_BUFFER_UAV` for RW declarations, including paths
+that only read. Both support optional fields and descriptor arrays.
+Use `SHADER_PARAMETER_TEXEL_BUFFER_SRV` for `Buffer<T>` and
+`SHADER_PARAMETER_TEXEL_BUFFER_UAV` for `RWBuffer<T>` on Vulkan.
+Both support optional fields and arrays. Reflection distinguishes signed
+integer, unsigned integer and floating-point results. Normalized formats
+produce floating-point shader values. Match the declared storage format
+when binding a writable view.
+`SHADER_PARAMETER_TEXTURE_VIEW` selects a texture SRV. Storage images take
+an explicit UAV. Prepared batches retain the selected views and snapshot
+uniform resource tables. Each array element must agree with the reflected
+role and extent. The former buffer wire value 4 is invalid.
 
 ## Render Graph Composed Submission
 
@@ -156,8 +165,8 @@ capabilities and nullable resource handling belong to
 
 ## Scene resource bindings
 
-Mesh vertex factories bind Primitive, Instance, payload and selected-ID storage
-ranges at accepted locations. The scene and submission own the attributes.
+Mesh vertex factories bind Primitive, Instance, payload and selected-ID buffer
+SRVs at accepted locations. The scene and submission own the attributes.
 Draw domains own the IDs. Cached commands never retain graph handles.
 See [GPUScene](../Scene/GPUScene.md) for packing, draw parameters and retirement.
 

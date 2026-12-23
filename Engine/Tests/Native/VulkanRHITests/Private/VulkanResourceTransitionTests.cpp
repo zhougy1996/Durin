@@ -498,6 +498,7 @@ namespace Durin::VulkanRHI
 						return FRHITextureSubresourceRange{ERHITextureAspect::Color, Index, 1, 0, 1};
 					};
 					// Seed only logical state. No transition has claimed either physical resource.
+					FRHIGPUSyncPointRef PrimarySignal;
 					auto Record = [&](uint32 Index, FRHIParallelRenderPassState* Pass) {
 						FDynamicRHI::FRHIFinalizeContextsArgs Args;
 						Args.bRenderPassChild = Pass != nullptr;
@@ -517,6 +518,7 @@ namespace Durin::VulkanRHI
 						Leases[Index] = Lease;
 						Args.Graphics.Get()->RHISetReplayStorageOwner(Lease);
 						Args.Graphics.Get()->RHIBindVertexBuffer(0, Buffer, Offset);
+						if (!Index) PrimarySignal = Context.GetRecordingSyncPoint();
 						Context.AssertAccess(Bytes, Offset, 16, ERHIAccess::VertexBufferRead);
 						Context.AssertAccess(Texture, Range(Index), ERHIAccess::GraphicsShaderRead);
 						Args.Graphics.Get()->RHISetReplayStorageOwner({});
@@ -553,7 +555,9 @@ namespace Durin::VulkanRHI
 					Check(1, true);
 					Check(2, true);
 					EXPECT_FALSE(Bytes->GetStateTracker().CanUse(Other));
-					for (const auto& Lease : Leases) EXPECT_FALSE(Lease.expired());
+					EXPECT_TRUE(!Leases[0].expired() || PrimarySignal.IsComplete());
+					EXPECT_FALSE(Leases[1].expired());
+					EXPECT_FALSE(Leases[2].expired());
 				});
 				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
 				Commands.GetExecutor().ExecuteSynchronousOperation(false, [] { WaitForAllVulkanSubmissionsForTesting(); });
@@ -993,7 +997,8 @@ namespace Durin::VulkanRHI
 				ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder).size(), Builder.GetExecutionPlan().Batches.size());
 				for (const auto& LogicalSignal : FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder))
 				{
-					EXPECT_EQ(LogicalSignal.GetState(), ERHIGPUSubmissionState::Submitted);
+					const auto State = LogicalSignal.GetState();
+					EXPECT_TRUE(State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete);
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(LogicalSignal), FRHIGPUSyncPointBackend::GetPoint(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder).back()));
 				}
 				auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture.GetReference());

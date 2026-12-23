@@ -149,7 +149,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_FALSE(IsUniformBufferResource(Buffer));
 		const FRHIBufferViewDesc Desc{0, 16, ERHIBufferViewType::StructuredStorage};
 		ASSERT_TRUE(ValidateBufferViewDesc(Buffer, Desc));
-		auto View = MakeRefCount<FRHIBufferView>(Buffer, Desc);
+		auto View = MakeRefCount<FRHIShaderResourceView>(Buffer, FRHIViewDesc::CreateBufferSRV());
 		auto Uniform = Immediate.CreateUniformBuffer({16},
 			ERHIBufferLifetimeUsage::SingleDraw, FByteBuffer(16));
 		std::array<FRHIResource*, 1> Sidecars{View.GetReference()};

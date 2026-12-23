@@ -4,6 +4,6 @@
 
 namespace Durin::RDGPrivate
 {
-	auto GetOrCreateShaderTextureView(FRHITextureViewCache& Cache, FRHITexture* Texture,
-		const FRHITextureSubresourceRange& Range, ERHITextureViewUsage Usage) -> FTextureViewRHIRef;
+	auto GetOrCreateShaderTextureView(FRHICommandListBase& Commands, FRHITextureViewCache& Cache, FRHITexture* Texture,
+		const FRHITextureSubresourceRange& Range, ERHITextureViewUsage Usage) -> TRefCountPtr<FRHIView>;
 }

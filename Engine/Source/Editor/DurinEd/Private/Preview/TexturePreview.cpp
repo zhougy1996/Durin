@@ -128,8 +128,7 @@ namespace Durin
 
 			FRenderResourceGeneration Generation;
 			TRenderResourceCreationSlot<FPayload> Slot{
-				ERenderResourceGenerationDependency::Shader
-					| ERenderResourceGenerationDependency::Device};
+				ERenderResourceGenerationDependency::Shader};
 		};
 
 		FTexturePreviewRendererState<FTexturePreviewFragmentShader> GTexturePreviewRendererState;
@@ -173,7 +172,6 @@ namespace Durin
 							.Cause = std::move(Cause),
 							.RetryDependencies =
 								ERenderResourceGenerationDependency::Shader
-								| ERenderResourceGenerationDependency::Device
 								| ERenderResourceGenerationDependency::Manual,
 						};
 					};
@@ -278,10 +276,9 @@ namespace Durin
 						return;
 					}
 					DURIN_ERROR(
-						"Texture Editor preview resource creation failed: category={}, generation={}/{}/{}, message={}",
+						"Texture Editor preview resource creation failed: category={}, shader={}, manual={}, message={}",
 						static_cast<uint8>(Diagnostic.Error->Category),
 						Diagnostic.Error->AttemptedGeneration.Shader,
-						Diagnostic.Error->AttemptedGeneration.Device,
 						Diagnostic.Error->AttemptedGeneration.Manual,
 						FormatRenderResourceCreateError(*Diagnostic.Error));
 				});

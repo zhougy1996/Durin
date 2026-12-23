@@ -26,7 +26,6 @@ namespace Durin
 	};
 	struct FRHIQueueCapabilities final
 	{
-		uint64 DeviceGeneration = 0;
 		std::vector<FRHIQueueInfo> Queues;
 		FRHIQueueId Graphics;
 		FRHIQueueId Compute;
@@ -52,7 +51,7 @@ namespace Durin
 	};
 
 
-	struct FRHIGPUReservationState;
+	struct FRHIGPUTimelineState;
 	class FRHIGPUQueueTimeline;
 	class FRHIGPUSyncPointBackend;
 	class FRHIGPUSyncPointRef;
@@ -76,9 +75,13 @@ namespace Durin
 		FRHIGPUSyncPoint() = default;
 		~FRHIGPUSyncPoint() = default;
 		mutable std::atomic<uint32> References = 0;
-		mutable std::mutex Mutex;
-		std::shared_ptr<FRHIGPUReservationState> Reservation;
-		bool bCanceled = false;
+		// The recording owner publishes Timeline once. Invalid means unbound
+		// internally and remains Pending to callers until replay or discard.
+		auto GetTimeline() const -> const FRHIGPUTimelineState*;
+		std::shared_ptr<FRHIGPUTimelineState> Timeline;
+		std::atomic<uint64> Value = 0;
+		std::atomic<ERHIGPUSubmissionState> Status = ERHIGPUSubmissionState::Invalid;
+		bool bObserved = false;
 	};
 
 	// Owning RHI reference with null-safe observation for optional signals.

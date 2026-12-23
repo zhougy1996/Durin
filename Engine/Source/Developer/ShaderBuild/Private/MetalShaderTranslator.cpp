@@ -45,7 +45,8 @@ namespace Durin
 				{
 				case ERHIBindingType::UniformBuffer:
 				case ERHIBindingType::UniformBufferDynamic:
-				case ERHIBindingType::StorageBuffer:
+				case ERHIBindingType::BufferSRV:
+				case ERHIBindingType::BufferUAV:
 					NativeBinding.msl_buffer = Binding.Slot; break;
 				case ERHIBindingType::Texture:
 				case ERHIBindingType::StorageImage:

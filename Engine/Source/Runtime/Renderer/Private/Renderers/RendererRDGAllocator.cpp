@@ -1,8 +1,6 @@
 #include "Renderers/RendererRDGAllocator.h"
 
 #include "Logging/LogMacros.h"
-#include "RenderResourceCreation.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "RHI.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
@@ -223,7 +221,6 @@ namespace Durin
 		};
 		TPool<FTextureDescriptorKey, FTextureEntry> Textures;
 		TPool<FBufferDescriptorKey, TEntry<FBufferDescriptorKey, FBufferRHIRef>> Buffers;
-		std::optional<uint64> DeviceGeneration;
 		uint64 NextSequence = 0;
 		uint64 ActiveBytes = 0;
 		uint32 ActiveResources = 0;
@@ -236,10 +233,8 @@ namespace Durin
 		uint32 RetainedResources = 0;
 	};
 
-	FRendererRDGAllocator::FRendererRDGAllocator(
-		FRendererResourceCoordinator& InCoordinator)
-		: Coordinator(InCoordinator),
-		  State(std::make_unique<FState>())
+	FRendererRDGAllocator::FRendererRDGAllocator()
+		: State(std::make_unique<FState>())
 	{
 	}
 
@@ -266,7 +261,6 @@ namespace Durin
 		check(IsInRenderingThread());
 		State->Textures.clear();
 		State->Buffers.clear();
-		State->DeviceGeneration.reset();
 		State->bOverBudget = false;
 		State->NextSequence = 0;
 		State->RetainedBytes = 0;
@@ -277,12 +271,6 @@ namespace Durin
 		std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void
 	{
 		check(IsInRenderingThread());
-		const auto& Generation = Coordinator.GetGeneration_RenderThread();
-		if (State->DeviceGeneration != Generation.Device)
-		{
-			Release_RenderThread();
-			State->DeviceGeneration = Generation.Device;
-		}
 		const bool bAliasable = (AliasSource || Request.bHasAliasSuccessor) && GDynamicRHI->RHISupportsTransientAliasing();
 		auto TextureDesc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
 		static_cast<FRHITextureDesc&>(TextureDesc) = Request.TextureDesc;

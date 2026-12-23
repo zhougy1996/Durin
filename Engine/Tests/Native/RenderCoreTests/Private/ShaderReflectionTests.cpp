@@ -468,6 +468,38 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		}
 	}
 
+	TEST_F(FShaderReflectionTests, ByteAddressAndTexelSlotsPreserveRolesAndNumericClass)
+	{
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		Options.EntryPoints = {"computeMain"};
+		Options.Frequencies = {EShaderFrequency::Compute};
+		FSlangShaderCompiler Compiler;
+		const auto Bytes = Compiler.CompileSource("Bytes", "/Unit/Bytes.slang", R"(
+			ByteAddressBuffer Input;
+			RWByteAddressBuffer Output;
+			[shader("compute")] [numthreads(1,1,1)]
+			void computeMain() { Output.Store(0, Input.Load(0)); }
+		)", Options);
+		ASSERT_TRUE(Bytes) << FormatShaderCompilerErrors(Bytes.Errors);
+		const auto& Bindings = Bytes.CompiledShaders.front().Reflection.ResourceBindings;
+		ASSERT_EQ(Bindings.size(), 2u);
+		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::BufferSRV);
+		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::BufferUAV);
+		const auto Texels = Compiler.CompileSource("Texels", "/Unit/Texels.slang", R"(
+			Buffer<float4> Input;
+			RWBuffer<uint> Output;
+			[shader("compute")] [numthreads(1,1,1)]
+			void computeMain() { Output[0] = uint(Input[0].x); }
+		)", Options);
+		ASSERT_TRUE(Texels) << FormatShaderCompilerErrors(Texels.Errors);
+		const auto& Slots = Texels.CompiledShaders.front().Reflection.ResourceBindings;
+		ASSERT_EQ(Slots.size(), 2u);
+		EXPECT_EQ(Slots[0].Type, ERHIBindingType::TexelBufferSRV);
+		EXPECT_EQ(Slots[0].ResourceShape, EShaderResourceShape::TexelFloat);
+		EXPECT_EQ(Slots[1].Type, ERHIBindingType::TexelBufferUAV);
+		EXPECT_EQ(Slots[1].ResourceShape, EShaderResourceShape::TexelUInt);
+	}
+
 	TEST_F(FShaderReflectionTests, ReflectsStorageBuffersAndImages)
 	{
 		const std::filesystem::path ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "StorageResources.slang";
@@ -483,9 +515,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const auto& Bindings = Output.CompiledShaders[0].Reflection.ResourceBindings;
 		ASSERT_EQ(Bindings.size(), 3u);
 		EXPECT_EQ(Bindings[0].Name, "ReadBuffer");
-		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::StorageBuffer);
+		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::BufferSRV);
 		EXPECT_EQ(Bindings[1].Name, "WriteBuffer");
-		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::StorageBuffer);
+		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::BufferUAV);
 		EXPECT_EQ(Bindings[2].Name, "OutputImage");
 		EXPECT_EQ(Bindings[2].Type, ERHIBindingType::StorageImage);
 	}
@@ -616,7 +648,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			(std::array<uint32, 3>{2, 1, 1}));
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[0], (FMetalShaderBinding{0, 0, ERHIBindingType::Texture, 0, 2}));
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[1], (FMetalShaderBinding{0, 1, ERHIBindingType::Sampler, 0, 2}));
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[2], (FMetalShaderBinding{0, 2, ERHIBindingType::StorageBuffer, 0, 1}));
+		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[2], (FMetalShaderBinding{0, 2, ERHIBindingType::BufferUAV, 0, 1}));
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->PushConstantBufferSlot, 1u);
 	}
 #endif
@@ -800,7 +832,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			"GPUSceneInstancePayloadData", "GPUSceneInstanceIds", "InstanceCullingDrawOffset"}) {
 			const auto* Binding = FindBinding(VertexShader, Name);
 			ASSERT_NE(Binding, nullptr) << Name;
-			EXPECT_EQ(Binding->Type, (std::string_view(Name) == "MaterialView" || std::string_view(Name) == "InstanceCullingDrawOffset") ? ERHIBindingType::UniformBuffer : ERHIBindingType::StorageBuffer);
+			EXPECT_EQ(Binding->Type, (std::string_view(Name) == "MaterialView" || std::string_view(Name) == "InstanceCullingDrawOffset") ? ERHIBindingType::UniformBuffer : ERHIBindingType::BufferSRV);
 			EXPECT_EQ(Binding->ArraySize, 1u);
 			EXPECT_EQ(Binding->StageFlags, EShaderStageFlags::Vertex);
 		}
@@ -956,7 +988,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         }
         struct FReplayParameters {
             FRHITexture* GBufferMaterial; FRHITexture* GBufferNormals; FRHITexture* GBufferSurface;
-            FRHITexture* SceneDepth; FRHIUniformBufferRange Params; FRHITexture* ContactVisibilityOutput;
+            FRHITexture* SceneDepth; FRHIUniformBufferRange Params; FRHIUnorderedAccessView* ContactVisibilityOutput;
         };
         const std::array Members{
             MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, FRHITexture*>("GBufferMaterial", offsetof(FReplayParameters, GBufferMaterial)),
@@ -964,7 +996,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, FRHITexture*>("GBufferSurface", offsetof(FReplayParameters, GBufferSurface)),
             MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, FRHITexture*>("SceneDepth", offsetof(FReplayParameters, SceneDepth)),
             MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, FRHIUniformBufferRange>("Params", offsetof(FReplayParameters, Params)),
-            MakeShaderParameterMemberMetadata<ERHIBindingType::StorageImage, FRHITexture*, true>("ContactVisibilityOutput", offsetof(FReplayParameters, ContactVisibilityOutput))};
+            MakeShaderParameterMemberMetadata<ERHIBindingType::StorageImage, FRHIUnorderedAccessView*, true>("ContactVisibilityOutput", offsetof(FReplayParameters, ContactVisibilityOutput))};
         const auto Metadata = MakeInlineShaderParametersMetadata<FReplayParameters>("Replay", Members);
         for (size_t Index : {1u, 2u}) {
             FShaderType ReplayType(std::format("ContactReplay{}", Index), "/Unit/Replay", Options.Frequencies[Index],
@@ -1016,7 +1048,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		for (const auto* Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData",
 			"SceneDepth", "EnvironmentIrradiance", "EnvironmentPrefiltered", "EnvironmentBrdfLut", "GroundTruthAmbientOcclusionResolved"})
 			ExpectResource(Fragment, Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "LocalLights", ERHIBindingType::StorageBuffer, EShaderStageFlags::Fragment);
+		ExpectResource(Fragment, "LocalLights", ERHIBindingType::BufferSRV, EShaderStageFlags::Fragment);
 		EXPECT_EQ(FindBinding(Fragment, "GroundTruthAmbientOcclusionRaw"), nullptr);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[0], "BasePassColor"), nullptr);
 	}

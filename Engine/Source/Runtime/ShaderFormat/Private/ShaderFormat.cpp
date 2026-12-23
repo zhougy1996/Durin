@@ -27,7 +27,7 @@ namespace Durin::ShaderFormat
 			{
 				const auto& Item = Binding.Declaration;
 				if (Binding.SetIndex > 65535 || Item.Slot > 65535 || Item.ArraySize == 0 || Item.ArraySize > 65536
-					|| uint32(Item.Type) > uint32(ERHIBindingType::StorageImage) || Item.StageFlags != Stage) return false;
+					|| !IsValidBindingType(Item.Type) || Item.StageFlags != Stage) return false;
 				Addresses.push_back((uint64(Binding.SetIndex) << 32) | Item.Slot);
 			}
 			std::ranges::sort(Addresses);
@@ -153,7 +153,7 @@ namespace Durin::ShaderFormat
 			|| !ValidateCodeHash(Shader.Code, Shader.CodeHash)
 			|| Shader.Reflection.ResourceBindings.size() > 65536 || Shader.Reflection.PushConstantRanges.size() > 65536) return false;
 		for (const auto& Binding : Shader.Reflection.ResourceBindings) {
-			if (Binding.ResourceShape > EShaderResourceShape::Texture1DArray || Binding.ConstantBufferSize > 16 * 1024 * 1024
+			if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
 				|| Binding.ConstantMembers.size() > 2048) return false;
 			std::set<std::string_view> Names;
 			uint32 End = 0;

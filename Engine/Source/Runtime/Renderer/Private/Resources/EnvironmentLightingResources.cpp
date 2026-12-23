@@ -185,7 +185,7 @@ namespace Durin
                 // Keep an unavailable face view recoverable before the capture is recorded.
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
                 Desc.Range = Parameters->RenderTargets[0].Range;
-                if (!Views->GetOrCreate(Cube, Desc)) return {};
+                if (!IsTextureViewDescValid(Cube, Desc)) return {};
                 Graph.AddRasterPass(std::format("Sky.MeshCapture.Face{}", Face), Parameters,
                     [&Meshes, &View, &Resolved, Params = &Parameters.Get()](FRHICommandListImmediate& Cmd) {
                         RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);

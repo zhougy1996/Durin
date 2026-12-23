@@ -97,7 +97,6 @@ namespace Durin
 		check(IsInRenderingThread());
 		auto* Scene = static_cast<FScene*>(SceneInterface);
 		auto& Resources = State->Resources;
-		auto& Coordinator = Resources.Coordinator;
 		auto& SurfaceMaterials = Resources.SurfaceMaterials;
 		auto View = Request.View;
 		View.FeatureLevel = Scene ? Scene->GetFeatureLevel() : Resources.PreparationConfigRenderThread.FeatureLevel;
@@ -110,7 +109,7 @@ namespace Durin
 		if (Request.bSceneGeometry)
 		{
 			SurfaceMaterials.UpdateDeferredMaterials(Commands);
-			Scene->UpdateSceneUniformBuffers(Commands, Coordinator.GetGeneration_RenderThread().Device);
+			Scene->UpdateSceneUniformBuffers(Commands);
 			Scene->UpdateAllPrimitiveSceneInfos();
 			PrepareSceneVisibility(*Scene, View, Visibility);
 		}
@@ -289,7 +288,7 @@ namespace Durin
 					}
 				}
 			}, Raster);
-		FRendererRDGAllocator Allocator(Coordinator);
+		FRendererRDGAllocator Allocator;
 		Graph.Execute(Commands, &Allocator);
 		if (!DynamicContext.RegisterGraphUse(Graph) || Graph.GetState() != ERDGBuilderState::Recorded || !bReady) return {};
 		FByteBuffer Pixels;

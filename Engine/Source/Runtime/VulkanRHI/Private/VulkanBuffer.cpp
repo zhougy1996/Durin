@@ -13,6 +13,7 @@
 #include "VulkanDiagnostics.h"
 #include "VulkanContext.h"
 #include "VulkanDynamicBufferPool.h"
+#include "VulkanView.h"
 #include "VulkanQueue.h"
 
 namespace Durin::VulkanRHI
@@ -27,7 +28,7 @@ namespace Durin::VulkanRHI
 			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::VertexBuffer)) Access |= ERHIAccess::VertexBufferRead;
 			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::IndexBuffer)) Access |= ERHIAccess::IndexBufferRead;
 			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::UniformBuffer)) Access |= ERHIAccess::GraphicsUniformRead;
-			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ByteAddressBuffer))
+			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::FormattedBuffer))
 				Access |= ERHIAccess::GraphicsShaderRead;
 			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::SourceCopy)) Access |= ERHIAccess::TransferRead;
 			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::DrawIndirect)) Access |= ERHIAccess::IndirectArgumentRead;
@@ -95,6 +96,8 @@ namespace Durin::VulkanRHI
 		}
 		else Result = MemoryManager.CreateBuffer(Allocation, Buffer, AllocationCandidate,
 			BufferInfo, DebugName.c_str(), bAllowAliasing);
+		static std::atomic<uint64> NextHandleId{1};
+		if (Result == vk::Result::eSuccess) HandleId = NextHandleId.fetch_add(1, std::memory_order_relaxed);
 		if (OutResult) *OutResult = Result;
 		if (Result != vk::Result::eSuccess)
 		{
@@ -149,9 +152,13 @@ namespace Durin::VulkanRHI
 	auto FVulkanBuffer::InitializeMappedWrites() -> void
 	{
 		const auto Required = EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
-		const auto Allowed = Required | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer;
+		const auto Bindings = EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer
+			| EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ByteAddressBuffer
+			| EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::ShaderResource | EBufferUsageFlags::UnorderedAccess;
+		const auto Allowed = Required | Bindings | EBufferUsageFlags::DestinationCopy
+			| EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DrawIndirect;
 		if (!EnumHasAllFlags(GetUsage(), Required) || EnumHasAnyFlags(GetUsage(), ~Allowed)
-			|| !EnumHasAnyFlags(GetUsage(), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer)
+			|| !EnumHasAnyFlags(GetUsage(), Bindings)
 			|| !GetMappedPointer()) return;
 		bSupportsMappedWrites = true;
 		Device.GetDynamicBufferPool().EnsureInitialPage();
@@ -176,10 +183,68 @@ namespace Durin::VulkanRHI
 		return {};
 	}
 
+	void FVulkanViewableResource::LinkHead(FVulkanLinkedView& View)
+	{
+		View.PreviousLink = &LinkedViews;
+		View.Next = LinkedViews;
+		if (LinkedViews) LinkedViews->PreviousLink = &View.Next;
+		LinkedViews = &View;
+	}
+
+	void FVulkanViewableResource::Unlink(FVulkanLinkedView& View)
+	{
+		*View.PreviousLink = View.Next;
+		if (View.Next) View.Next->PreviousLink = View.PreviousLink;
+	}
+
+	auto FVulkanBuffer::LinkView(FVulkanLinkedView& View) -> void
+	{
+		UpdateView(View);
+		if (CanRename()) LinkHead(View);
+	}
+
+	auto FVulkanBuffer::UnlinkView(FVulkanLinkedView& View) -> void
+	{
+		if (View.PreviousLink) Unlink(View);
+		if (View.Handle)
+			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::BufferView, View.Handle);
+	}
+
+	auto FVulkanBuffer::UpdateView(FVulkanLinkedView& View) -> void
+	{
+		const uint64 Offset = GetBackingOffset() + View.Desc.Offset;
+		if (View.Desc.Type != ERHIBufferViewType::Formatted)
+		{
+			View.BufferInfo = vk::DescriptorBufferInfo(GetHandle(), Offset, View.Desc.Size);
+			View.HandleId = GetHandleId();
+			return;
+		}
+		vk::BufferViewCreateInfo Info;
+		Info.setBuffer(GetHandle()).setFormat(ToVulkan_PixelFormat(View.Desc.Format))
+			.setOffset(Offset).setRange(View.Desc.Size);
+		vk::BufferView Handle;
+		const auto Status = Device.GetHandle().createBufferView(&Info, nullptr, &Handle);
+		if (Status != vk::Result::eSuccess) TerminateVulkanFailure(Status, "Vulkan texel view creation");
+		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
+			[&] { return std::format("{}.BufferView", GetDebugName()); });
+		if (View.Handle)
+			Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::BufferView, View.Handle);
+		static std::atomic<uint64> NextViewId{1};
+		View.Handle = Handle;
+		View.ViewId = NextViewId.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	auto FVulkanBuffer::Rename(std::shared_ptr<FRHIDynamicBufferWriteRange> Range) -> void
+	{
+		if (ActiveWriteRange == Range) return;
+		ActiveWriteRange = std::move(Range);
+		for (auto* View = LinkedViews; View; View = View->Next) UpdateView(*View);
+	}
+
 	auto FVulkanBuffer::PrepareDiscardWrite(IRHICommandContext& Context) -> void
 	{
 		CheckRHIExecutionThread();
-		ActiveWriteRange.reset();
+		Rename({});
 		SetTrackedAccess({});
 		Context.RecordValidationAccess({this, 0, GetSize()}, ERHIAccess::None);
 		FVulkanCommandListContext::FromContext(Context).RefreshBufferBindings(this);
@@ -190,7 +255,7 @@ namespace Durin::VulkanRHI
 		std::shared_ptr<FRHIDynamicBufferWriteRange> Range, uint32 Offset, uint32 Size) -> void
 	{
 		CheckRHIExecutionThread();
-		ActiveWriteRange = std::move(Range);
+		Rename(std::move(Range));
 		SetTrackedAccess({});
 		auto* Backing = GetBackingBuffer();
 		Backing->FlushMappedMemory(Offset, Size);
@@ -203,6 +268,7 @@ namespace Durin::VulkanRHI
 
 	FVulkanBuffer::~FVulkanBuffer()
 	{
+		check(!LinkedViews);
 		CheckRHIExecutionThread();
 		if (Buffer && AliasOwner)
 		{

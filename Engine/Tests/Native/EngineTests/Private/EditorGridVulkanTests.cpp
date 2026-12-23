@@ -599,9 +599,7 @@ namespace Durin
 				Commands.Transition(std::array{FRHITransitionInfo{
 					Font.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
-				auto FontView = GDynamicRHI->RHICreateTextureView(
-					Font.GetReference(), MakeDefaultTextureViewDesc(
-						*Font, ERHITextureViewUsage::Sampled));
+				auto FontView = Commands.CreateShaderResourceView(Font.GetReference(), FRHIViewDesc::CreateTextureSRV());
 				auto Sampler = GDynamicRHI->RHICreateSampler(
 					FRHISamplerDesc::PointClamp());
 				ASSERT_TRUE(FontView);
@@ -615,7 +613,7 @@ namespace Durin
 					Commands, UniformDesc);
 				ASSERT_TRUE(UniformResult);
 				auto Uniform = std::move(UniformResult);
-				auto UniformView = GDynamicRHI->RHICreateBufferView(
+				auto UniformView = GDynamicRHI->RHICreateUniformBufferView(
 					Uniform.GetReference(), {.Offset = 0, .Size = sizeof(Projection),
 						.Type = ERHIBufferViewType::Uniform});
 				ASSERT_TRUE(UniformView);
@@ -869,7 +867,7 @@ namespace Durin
 		EnqueueRenderCommand("RDGDescriptorReuseContract",
 			[Captures](FRHICommandListImmediate& CommandList) {
 				FRendererResourceCoordinator Coordinator;
-				FRendererRDGAllocator Allocator(Coordinator);
+				FRendererRDGAllocator Allocator;
 				FTextureRHIRef ExportedTexture;
 				FBufferRHIRef ExportedBuffer;
 				const std::array<std::string_view, 7> Names{
@@ -880,9 +878,9 @@ namespace Durin
 				for (size_t Index = 0; Index < Names.size(); ++Index)
 				{
 					if (Index == 4)
-						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
+						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry);
 					if (Index == 5)
-						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ShaderChanged, {});
+						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ShaderChanged);
 					if (Index == 6) Allocator.Release_RenderThread();
 					FRDGBuilder Builder;
 					Builder.BeginCapture();
@@ -990,7 +988,7 @@ namespace Durin
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
 				if (Cause)
 				{
-					Coordinator.Apply_RenderThread(*Cause, {});
+					Coordinator.Apply_RenderThread(*Cause);
 					Cause.reset();
 				}
 				return bool(Resolve(Draws[Index]));
@@ -1056,7 +1054,6 @@ namespace Durin
 	{
 		CompileGlobalShaderMap();
 
-		FRendererResourceCoordinator Coordinator;
 		FFullscreenGeometryResources FullscreenGeometry;
 		FTextureRHIRef Normals, Surface, Depth;
 		FSceneView View;
@@ -1115,7 +1112,7 @@ namespace Durin
 				const FGBufferGraphOutput GBuffer{
 					.Textures = FGBufferTextures{{SurfaceInput, NormalInput, SurfaceInput}},
 					.Depth = Import(Depth, "GTAO.TestDepth")};
-				FRendererRDGAllocator Allocator(Coordinator);
+				FRendererRDGAllocator Allocator;
 				FSceneRenderTelemetry Telemetry;
 				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
 					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,

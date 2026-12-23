@@ -19,6 +19,9 @@
 #include "VulkanCreationQualificationSupport.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
+#include "VulkanDiagnostics.h"
+#include "VulkanQueue.h"
+#include "VulkanSubmission.h"
 #include "Shader/Shader.h"
 
 namespace Durin::VulkanRHI
@@ -29,7 +32,8 @@ namespace Durin::VulkanRHI
 	protected:
 		auto SetUp() -> void override
 		{
-			ASSERT_TRUE(ValidationConfig.Set(DURIN_BUILD_DEBUG ? "on" : "off"));
+			const char* Mode = std::getenv("DURIN_BINDING_VALIDATION");
+			ASSERT_TRUE(ValidationConfig.Set(Mode ? Mode : (DURIN_BUILD_DEBUG ? "on" : "off")));
 			ASSERT_TRUE(PrepareCreationQualificationValidationLayer());
 			ASSERT_TRUE(ConfigureCreationQualificationAffinity());
 			ASSERT_TRUE(ConfigureCreationQualificationHighQos());
@@ -48,12 +52,35 @@ namespace Durin::VulkanRHI
 		std::optional<Testing::FScopedRHIEnvironment> DeviceScope;
 	};
 
+	TEST_F(FVulkanCreationQualificationTests, InterruptHandoff)
+	{
+		ASSERT_NO_FATAL_FAILURE(StartDevice());
+		GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			auto& Queue = *Device.GetGraphicsQueue();
+			constexpr uint32 Count = 1024;
+			for (uint32 Run = 0; Run < 8; ++Run)
+			{
+				Queue.WaitForAll();
+				const auto Start = VulkanCreationTimestamp();
+				for (uint32 Index = 0; Index < Count; ++Index)
+					Device.GetSubmissionCoordinator().Submit(std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
+				const auto Submitted = VulkanCreationTimestamp();
+				Queue.WaitForAll();
+				const auto End = VulkanCreationTimestamp();
+				std::cout << std::format("Handoff run={} submissions={} submit_ns={} drain_ns={}\n",
+					Run, Count, Submitted - Start, End - Submitted);
+			}
+		});
+	}
+
 	TEST_F(FVulkanCreationQualificationTests, BindingUpdateAndSubmission)
 	{
 		constexpr uint32 DrawCount = 1024;
-		constexpr uint32 Warmup = 30;
-		constexpr uint32 Samples = 120;
-		constexpr uint32 Runs = 6; // Three A/A pairs before comparing a candidate.
+		const bool Short = std::getenv("DURIN_BINDING_SHORT") != nullptr;
+		const uint32 Warmup = Short ? 2 : 30;
+		const uint32 Samples = Short ? 8 : 120;
+		const uint32 Runs = Short ? 2 : 6; // Three A/A pairs before comparing a candidate.
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain", "VertexMain", "FragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Compute, EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -70,7 +97,7 @@ namespace Durin::VulkanRHI
 		Hardware << GetVulkanDeviceDescriptionForTiming();
 		Hardware << "draws=" << DrawCount << " warmup=" << Warmup << " samples=" << Samples
 			<< " runs=" << Runs << "\nexecution=threaded; cache=warm; pipeline_reset=same PSO\n";
-		Raw << "compute,indirect,scenario,run,sample,producer_update_ns,producer_submit_ns,queue_replay_ns,combined_ns\n";
+		Raw << "compute,indirect,scenario,run,sample,producer_update_ns,producer_submit_ns,queue_replay_ns,combined_ns,drain_ns\n";
 		std::array<FShaderRHIRef, 3> Shaders;
 		for (uint32 Index = 0; Index < Shaders.size(); ++Index)
 		{
@@ -96,6 +123,7 @@ namespace Durin::VulkanRHI
 		StorageDesc.InitialData = {Values.data(), sizeof(Values)};
 		auto Storage = GDynamicRHI->RHICreateBuffer(Commands, StorageDesc);
 		ASSERT_TRUE(Storage);
+		auto StorageSRV = Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV());
 		auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 		ASSERT_TRUE(Declaration);
 		FRHIRenderTargetLayout TargetLayout;
@@ -146,18 +174,22 @@ namespace Durin::VulkanRHI
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				if (bCompute) Commands.Transition(std::array{FRHITransitionInfo{Output,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite}});
+				FUnorderedAccessViewRHIRef OutputUAV;
+				if (bCompute) OutputUAV = Commands.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV());
 				const auto Bind = [&] {
 					if (bCompute) Commands.SetComputePipelineState(*Compute);
 					else Commands.SetGraphicsPipelineState(*Graphics);
 					const std::array Parameters{
 						FRHIShaderParameterResource{.Resource = Uniforms[0], .BindingIndex = 0, .Type = ERHIBindingType::UniformBuffer, .Size = 16},
-						FRHIShaderParameterResource{.Resource = Storage, .BindingIndex = 1, .Type = ERHIBindingType::StorageBuffer, .Size = 16}};
+						FRHIShaderParameterResource{.Resource = StorageSRV, .BindingIndex = 1, .Type = ERHIBindingType::BufferSRV}};
 					Commands.SetShaderParameters(Shaders[bCompute ? 0 : 2], Parameters);
 					if (bCompute) Commands.SetShaderParameters(Shaders[0], std::array{FRHIShaderParameterResource{
-						.Resource = Output, .BindingIndex = 2, .Type = ERHIBindingType::StorageImage}});
+						.Resource = OutputUAV, .BindingIndex = 2, .Type = ERHIBindingType::StorageImage}});
 				};
-				std::array<std::array<std::vector<uint64>, 4>, Runs> Timings;
+				std::vector<std::array<std::vector<uint64>, 5>> Timings(Runs);
 				for (auto& Run : Timings) for (auto& Metric : Run) Metric.reserve(Samples);
+				const bool Detailed = std::getenv("DURIN_DESCRIPTOR_TIMING") != nullptr;
+				if (Detailed) GCommandListExecutor.ExecuteSynchronousOperation(false, [] { ExchangeDescriptorTimings(true); });
 				for (uint32 Run = 0; Run < Runs; ++Run)
 				for (uint32 Sample = 0; Sample < Warmup + Samples; ++Sample)
 				{
@@ -208,13 +240,24 @@ namespace Durin::VulkanRHI
 					GDynamicRHI->RHIBlockUntilGPUIdle();
 					if (Sample >= Warmup)
 					{
-						const std::array Values{UpdateTime, SubmitTime, Finished - ReplayStart, Finished - Started};
+						const auto Drain = VulkanCreationTimestamp() - Finished;
+						const std::array Values{UpdateTime, SubmitTime, Finished - ReplayStart, Finished - Started, Drain};
 						for (uint32 Metric = 0; Metric < Values.size(); ++Metric) Timings[Run][Metric].push_back(Values[Metric]);
 						Raw << bCompute << ',' << bIndirect << ',' << Scenario << ',' << Run << ','
-							<< Sample - Warmup << ',' << UpdateTime << ',' << SubmitTime << ',' << Finished - ReplayStart << ',' << Finished - Started << '\n';
+							<< Sample - Warmup << ',' << UpdateTime << ',' << SubmitTime << ',' << Finished - ReplayStart << ',' << Finished - Started << ',' << Drain << '\n';
 					}
 				}
-				constexpr std::array MetricNames{"producer_update", "producer_submit", "queue_replay", "combined"};
+				if (Detailed)
+				{
+					FVulkanDescriptorTimings Counters;
+					GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Counters = ExchangeDescriptorTimings(false); });
+					constexpr std::array Names{"pool_lookup", "allocate", "prepare", "update", "bind"};
+					static_assert(Names.size() == FVulkanDescriptorTimings::Count);
+					for (size_t Index = 0; Index < Names.size(); ++Index)
+						std::cout << std::format("DescriptorTiming compute={} indirect={} scenario={} phase={} calls={} ns={}\n",
+							bCompute, bIndirect, Scenario, Names[Index], Counters.Calls[Index], Counters.Nanoseconds[Index]);
+				}
+				constexpr std::array MetricNames{"producer_update", "producer_submit", "queue_replay", "combined", "drain"};
 				for (uint32 Run = 0; Run < Runs; ++Run)
 				for (uint32 Metric = 0; Metric < MetricNames.size(); ++Metric)
 				{
@@ -419,8 +462,8 @@ namespace Durin::VulkanRHI
 			std::array<TRefCountPtr<FRHISampler>, 64> Samplers;
 			std::array<FBufferRHIRef, 64> Buffers;
 			std::array<FTextureRHIRef, 64> Textures;
-			std::array<FBufferViewRHIRef, 64> BufferViews;
-			std::array<FTextureViewRHIRef, 64> TextureViews;
+			std::array<FShaderResourceViewRHIRef, 64> BufferViews;
+			std::array<FShaderResourceViewRHIRef, 64> TextureViews;
 			std::array<FVertexDeclarationRHIRef, 64> Declarations;
 			const auto Before = GCommandListExecutor.GetStats();
 			FCreationMemorySampler MemorySampler;
@@ -441,10 +484,10 @@ namespace Durin::VulkanRHI
 			for (auto& Result : Textures) Result = GDynamicRHI->RHICreateTexture(Cmd, TextureDesc);
 			for (size_t Index = 0; Index < 64; ++Index)
 			{
-				if (Buffers[Index]) BufferViews[Index] = GDynamicRHI->RHICreateBufferView(Buffers[Index],
-					MakeDefaultBufferViewDesc(*Buffers[Index], ERHIBufferViewType::Formatted, EPixelFormat::R32_UINT));
-				if (Textures[Index]) TextureViews[Index] = GDynamicRHI->RHICreateTextureView(Textures[Index],
-					MakeDefaultTextureViewDesc(*Textures[Index], ERHITextureViewUsage::Sampled));
+				if (Buffers[Index]) BufferViews[Index] = Cmd.CreateShaderResourceView(Buffers[Index],
+					FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::R32_UINT));
+				if (Textures[Index]) TextureViews[Index] = Cmd.CreateShaderResourceView(Textures[Index],
+					FRHIViewDesc::CreateTextureSRV());
 			}
 			for (auto& Result : Declarations) Result = GDynamicRHI->RHICreateVertexDeclaration({});
 			const auto Created = VulkanCreationTimestamp();
@@ -572,7 +615,8 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(NativeCount, Scenario == "hot" ? 0u : Scenario == "distinct16" || Scenario == "batch64" ? Count : 1u);
 			const auto After = GCommandListExecutor.GetStats();
 			EXPECT_EQ(After.SynchronousOperationCount, Before.SynchronousOperationCount);
-			EXPECT_EQ(After.LastSubmittedSerial - Before.LastSubmittedSerial, 1u);
+			// Submit(None) dispatches the marker without closing the open submission.
+			EXPECT_EQ(After.LastSubmittedSerial, Before.LastSubmittedSerial);
 			Rounds << Round << ',' << Scenario << ',' << ComputeKind << ',' << Count << ',' << Admitted - Begin << ',' << Ready - WaitBegin << ',' << Ready - Begin << ',' << NativeCount << ',' << After.SynchronousOperationCount - Before.SynchronousOperationCount << ',' << After.LastSubmittedSerial - Before.LastSubmittedSerial << ',' << MarkerTime - Admitted << ',' << GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetCacheMetadataBytes();
 			WriteCreationMemorySample(Rounds, MemorySample); Rounds << '\n';
 			for (uint32 Index = 0; Index < Count; ++Index) { const auto& R = Records[Index]; Observers << Round << ',' << Scenario << ',' << ComputeKind << ',' << Index << ',' << R.Key << ',' << R.Entry << ',' << R.Returned << ',' << R.Ready << ',' << R.Wait << '\n'; }

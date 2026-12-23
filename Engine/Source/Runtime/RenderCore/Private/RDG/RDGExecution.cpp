@@ -14,18 +14,25 @@
 
 namespace Durin::RDGPrivate
 {
-	auto GetOrCreateShaderTextureView(FRHITextureViewCache& Cache, FRHITexture* Texture,
-		const FRHITextureSubresourceRange& Range, ERHITextureViewUsage Usage) -> FTextureViewRHIRef
+	auto GetOrCreateShaderTextureView(FRHICommandListBase& Commands, FRHITextureViewCache& Cache, FRHITexture* Texture,
+		const FRHITextureSubresourceRange& Range, ERHITextureViewUsage Usage) -> TRefCountPtr<FRHIView>
 	{
 		if (Texture && Texture->GetResourceType() == ERHIResourceType::TextureReference)
 			Texture = static_cast<FRHITextureReference*>(Texture)->GetReferencedTexture_RenderThread();
 		if (!Texture) return {};
-		auto Desc = MakeDefaultTextureViewDesc(*Texture, Usage);
-		Desc.Range = Range;
-		if (Usage == ERHITextureViewUsage::Storage && Texture->GetDimension() == ETextureDimension::TextureCube)
-			Desc.Dimension = Range.NumArrayLayers == 1 ? ERHITextureViewDimension::Texture2D : ERHITextureViewDimension::Texture2DArray;
-		if (!IsTextureViewDescValid(Texture, Desc)) return {};
-		return Cache.GetOrCreate(Texture, Desc);
+		const bool Storage = Usage == ERHITextureViewUsage::Storage;
+		auto Request = Storage ? FRHIViewDesc::CreateTextureUAV() : FRHIViewDesc::CreateTextureSRV();
+		auto Dimension = MakeDefaultTextureViewDesc(*Texture, Usage).Dimension;
+		if (Range.NumArrayLayers == 1 && (Storage || Texture->GetDimension() == ETextureDimension::TextureCube
+			|| Texture->GetDimension() == ETextureDimension::TextureCubeArray)
+			&& Texture->GetDimension() != ETextureDimension::Texture3D)
+			Dimension = ERHITextureViewDimension::Texture2D;
+		const uint32 Scale = Dimension == ERHITextureViewDimension::TextureCube
+			|| Dimension == ERHITextureViewDimension::TextureCubeArray ? TextureCubeFaceCount : 1;
+		if (Range.FirstArrayLayer % Scale || Range.NumArrayLayers % Scale) return {};
+		Request.SetDimension(Dimension).SetPlane(Range.Aspects).SetMipRange(Range.FirstMip, Range.NumMips)
+			.SetArrayRange(Range.FirstArrayLayer / Scale, Range.NumArrayLayers / Scale);
+		return Cache.GetOrCreateShaderView(Commands, Texture, Request);
 	}
 
 	namespace
@@ -102,7 +109,7 @@ namespace Durin
 			}
 			else
 			{
-				require(Member.Kind == ERDGParameterMemberKind::BufferSRV && Member.ShaderBindingType == ERHIBindingType::StorageBuffer);
+				require(Member.Kind == ERDGParameterMemberKind::BufferSRV && Member.ShaderBindingType == ERHIBindingType::BufferSRV);
 				const auto View = *reinterpret_cast<const FRDGBufferSRVRef*>(Address);
 				auto* StorageView = View ? Resources.GetDeclaredBufferView(View) : nullptr;
 				require(!View || StorageView);
@@ -369,7 +376,7 @@ namespace Durin
 			const auto Binding = MakeRDGNativeAttachmentBinding({
 				.Texture = Backing.Texture.GetReference(), .Range = Attachment.TextureRange,
 				.LoadAction = Attachment.LoadAction, .StoreAction = Attachment.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
-				.Access = Attachment.Access, .ViewCache = Backing.TextureViews.get()});
+				.Access = Attachment.Access});
 			if (Attachment.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
 				Layout.NumColorRenderTargets = Attachment.ColorSlot + 1;
@@ -415,7 +422,7 @@ namespace Durin
 				{
 					const auto Slot = static_cast<ERHIUniformBufferStaticSlot>(I);
 					const auto& Binding = Saved[I];
-					if (Binding.NativeView.Buffer) Commands.SetStaticUniformBufferNativeView(Slot, Binding.NativeView);
+					if (Binding.NativeView) Commands.SetStaticUniformBufferNativeView(Slot, Binding.NativeView);
 					else
 					{
 						Commands.SetStaticUniformBuffer(Slot, Binding.Uniform.GetReference());
@@ -431,7 +438,7 @@ namespace Durin
 			{
 				if (View->bPrepared) continue;
 				const auto& Backing = State->Execution.Backings[View->Texture->Index];
-				View->Native = GetOrCreateShaderTextureView(*Backing.TextureViews, Backing.Texture, View->Range, View->Usage).GetReference();
+				View->Native = GetOrCreateShaderTextureView(CommandList, *Backing.TextureViews, Backing.Texture, View->Range, View->Usage).GetReference();
 				View->bPrepared = true;
 				++State->Execution.AllocationStatistics.TextureViewsPrepared;
 			}
@@ -440,9 +447,11 @@ namespace Durin
 				if (View->Native) continue;
 				auto* Buffer = View->Buffer->Native;
 				auto& Views = State->Execution.Backings[View->Buffer->Index].BufferViews;
-				const auto Desc = View->GetNativeDesc();
-				FBufferViewRHIRef Native = GDynamicRHI ? GDynamicRHI->RHICreateBufferView(Buffer, Desc)
-					: FBufferViewRHIRef(new FRHIBufferView(Buffer, Desc));
+				const bool Read = View->ViewKind == ERDGParameterMemberKind::BufferSRV;
+				const auto Type = View->Format == EPixelFormat::Unknown
+					? (Read ? ERHIBindingType::BufferSRV : ERHIBindingType::BufferUAV)
+					: (Read ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV);
+				auto Native = CreateShaderBufferView(CommandList, Buffer, Type, View->Offset, View->Size, View->Format);
 				require(Native);
 				View->Native = Views.emplace_back(std::move(Native)).GetReference();
 			}
@@ -877,13 +886,13 @@ namespace Durin
 		return Resource->Native;
 	}
 
-	auto FRDGPassResources::GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*
+	auto FRDGPassResources::GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIView*
 	{
 		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].Declaration.BufferViews;
 		return std::ranges::contains(Views, View) ? View->Native : nullptr;
 	}
 
-	auto FRDGPassResources::GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*
+	auto FRDGPassResources::GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHIView*
 	{
 		return DeclaresTextureView(View) ? View->Native : nullptr;
 	}
@@ -916,8 +925,7 @@ namespace Durin
 		requiref(bDeclared, "Render graph pass '{}' accessed an undeclared attachment range or action.", Pass.Name);
 		const auto& Backing = Graph.State->Execution.Backings[Texture->Index];
 		require(Backing.Texture);
-		return {Backing.Texture.GetReference(), Range, Load, Store,
-			Access, Backing.TextureViews.get()};
+		return {Backing.Texture.GetReference(), Range, Load, Store, Access};
 	}
 
 	auto FRDGPassResources::GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&

@@ -11,6 +11,39 @@
 
 namespace Durin::VulkanRHI
 {
+	// Opt-in measurements on the serial RHI replay thread. No clock reads on normal runs.
+	struct FVulkanDescriptorTimings
+	{
+		enum EPhase { PoolLookup, Allocate, Prepare, Update, Bind, Count };
+		uint64 Calls[Count]{};
+		uint64 Nanoseconds[Count]{};
+	};
+	VULKANRHI_API auto ExchangeDescriptorTimings(bool Enable) -> FVulkanDescriptorTimings;
+
+	class FVulkanDescriptorTimer
+	{
+	public:
+#if DURIN_BUILD_SHIPPING
+		explicit FVulkanDescriptorTimer(FVulkanDescriptorTimings::EPhase) {}
+#else
+		explicit FVulkanDescriptorTimer(FVulkanDescriptorTimings::EPhase InPhase) : Phase(InPhase)
+		{
+			if (Active) Start = FClock::now();
+		}
+		~FVulkanDescriptorTimer()
+		{
+			if (!Active) return;
+			++Active->Calls[Phase];
+			Active->Nanoseconds[Phase] += std::chrono::duration_cast<std::chrono::nanoseconds>(FClock::now() - Start).count();
+		}
+		static thread_local FVulkanDescriptorTimings* Active;
+	private:
+		using FClock = std::chrono::steady_clock;
+		FClock::time_point Start;
+		FVulkanDescriptorTimings::EPhase Phase;
+#endif
+	};
+
 	enum class EVulkanDebugMessageSeverity : uint8
 	{
 		Verbose,
@@ -281,7 +314,9 @@ namespace Durin::VulkanRHI
 
 	private:
 		mutable std::mutex Mutex;
-		FVulkanMemoryBaselineStatistics Statistics;
+		void FlushDescriptorAllocations() const;
+		mutable std::atomic<uint64> PendingSetAllocations{0};
+		mutable FVulkanMemoryBaselineStatistics Statistics;
 		uint64 CurrentFrameUploadBytes = 0;
 		uint64 CurrentFrameReadbackBytes = 0;
 	};

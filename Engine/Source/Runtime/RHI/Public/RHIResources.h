@@ -30,15 +30,16 @@ namespace Durin
 		Viewport,
 		Buffer,
 		UniformBuffer,
-		BufferView,
+		UniformBufferView,
 		Texture,
-		TextureView,
 		TextureReference,
 		Sampler,
 		Shader,
 		VertexDeclaration,
 		PipelineState,
 		GPUTimingQuery,
+		ShaderResourceView,
+		UnorderedAccessView,
 	};
 
 	// Provides thread-safe intrusive lifetime tracking for backend-owned GPU resources.
@@ -337,6 +338,8 @@ namespace Durin
 		auto GetTarget() const -> const FShaderTargetIdentity& { return Target; }
 		auto GetCodeFormat() const -> EShaderCodeFormat { return CodeFormat; }
 		auto GetShaderIdentity() const -> FXxHash128 { return ShaderIdentity; }
+		RHI_API auto MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
+			EShaderResourceShape Shape) const -> bool;
 		auto GetStaticSlotLayout() const -> const FRHIShaderStaticSlotLayout& { return StaticSlotLayout; }
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 
@@ -354,6 +357,13 @@ namespace Durin
 			: FRHIResource(ERHIResourceType::Shader), Frequency(Desc.Frequency), ComputeThreadGroupSize(Desc.ComputeThreadGroupSize),
 			  Hash(Desc.Hash), Target(Desc.Target), CodeFormat(Desc.CodeFormat), ShaderIdentity(Desc.ShaderIdentity), StaticSlotLayout(Layout) {}
 		const FRHIShaderStaticSlotLayout StaticSlotLayout;
+		struct FViewBinding
+		{
+			uint32 Set, Slot, Count;
+			ERHIBindingType Type;
+			EShaderResourceShape Shape;
+		};
+		std::vector<FViewBinding> ViewBindings;
 #if ENABLE_RHI_VALIDATION
 		friend class FValidationContext;
 		struct FUniformRequirement
@@ -842,10 +852,10 @@ namespace Durin
 		FRHITexture* ColorRenderTargets[MaxSimultaneousRenderTargets]{};
 		FRHITexture* ColorResolveTargets[MaxSimultaneousRenderTargets]{};
 		FRHITexture* DepthStencilRenderTarget = nullptr;
-		// An omitted view selects mip zero and layer zero of the attachment texture.
-		FRHITextureView* ColorRenderTargetViews[MaxSimultaneousRenderTargets]{};
-		FRHITextureView* ColorResolveTargetViews[MaxSimultaneousRenderTargets]{};
-		FRHITextureView* DepthStencilRenderTargetView = nullptr;
+		// An omitted range selects mip zero and layer zero of the attachment texture.
+		std::optional<FRHITextureSubresourceRange> ColorRenderTargetRanges[MaxSimultaneousRenderTargets]{};
+		std::optional<FRHITextureSubresourceRange> ColorResolveTargetRanges[MaxSimultaneousRenderTargets]{};
+		std::optional<FRHITextureSubresourceRange> DepthStencilRange{};
 		FClearValueBinding ColorClearValues[MaxSimultaneousRenderTargets]{};
 		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
 	};
@@ -942,8 +952,8 @@ namespace Durin
 		TRefCountPtr<FRHIResource> ResourceOwner;
 	};
 
-	// References a byte range exposed to shaders as storage.
-	struct FRHIStorageBufferRange
+	// Native static-slot descriptor range after validating the logical SRV.
+	struct FRHIAlignedBufferRange
 	{
 		FRHIBuffer* Buffer = nullptr;
 		uint32 Offset = 0;
@@ -1819,13 +1829,123 @@ namespace Durin
 		auto operator==(const FRHITextureViewDesc&) const -> bool = default;
 	};
 
-	// Retains a buffer allocation together with one validated immutable range identity.
-	class FRHIBufferView : public FRHIResource
+	// Builders distinguish an omitted count from an explicitly empty range.
+	struct FRHIViewDesc
+	{
+		enum class EViewType : uint8 { BufferSRV, BufferUAV, TextureSRV, TextureUAV };
+		enum class EBufferType : uint8 { Structured, Raw, Typed, AccelerationStructure };
+
+		struct FViewInfo
+		{
+			EViewType Type;
+			FRHIBufferViewDesc Buffer{};
+			FRHITextureViewDesc Texture{};
+			uint32 Stride = 0;
+			auto IsBuffer() const -> bool { return Type == EViewType::BufferSRV || Type == EViewType::BufferUAV; }
+			auto IsSRV() const -> bool { return Type == EViewType::BufferSRV || Type == EViewType::TextureSRV; }
+			auto operator==(const FViewInfo&) const -> bool = default;
+		};
+
+		static auto CreateBufferSRV() -> FRHIViewDesc { return FRHIViewDesc(EViewType::BufferSRV); }
+		static auto CreateBufferUAV() -> FRHIViewDesc { return FRHIViewDesc(EViewType::BufferUAV); }
+		static auto CreateTextureSRV() -> FRHIViewDesc { return FRHIViewDesc(EViewType::TextureSRV); }
+		static auto CreateTextureUAV() -> FRHIViewDesc { return FRHIViewDesc(EViewType::TextureUAV); }
+
+		auto IsBuffer() const -> bool { return FViewInfo{Type}.IsBuffer(); }
+		auto IsTexture() const -> bool { return !IsBuffer(); }
+		auto IsSRV() const -> bool { return FViewInfo{Type}.IsSRV(); }
+		auto IsUAV() const -> bool { return !IsSRV(); }
+		auto SetFormat(EPixelFormat Value) -> FRHIViewDesc& { Format = Value; return *this; }
+		auto SetType(EBufferType Value) -> FRHIViewDesc& { BufferType = Value; return *this; }
+		auto SetStride(uint32 Value) -> FRHIViewDesc& { Stride = Value; return *this; }
+		auto SetOffsetInBytes(uint64 Value) -> FRHIViewDesc& { Offset = Value; return *this; }
+		auto SetNumElements(uint64 Value) -> FRHIViewDesc& { Elements = Value; return *this; }
+		auto SetAtomicCounter(bool Value) -> FRHIViewDesc& { Counter = Value; return *this; }
+		auto SetAppendBuffer(bool Value) -> FRHIViewDesc& { Append = Value; return *this; }
+		auto SetDisableSRGB(bool Value) -> FRHIViewDesc& { DisableSRGB = Value; return *this; }
+		auto SetPlane(ERHITextureAspect Value) -> FRHIViewDesc& { Plane = Value; return *this; }
+		auto SetDimension(ERHITextureViewDimension Value) -> FRHIViewDesc& { Dimension = Value; return *this; }
+		auto SetMipLevel(uint32 Mip) -> FRHIViewDesc& { return SetMipRange(Mip, 1); }
+		auto SetMipRange(uint32 First, uint32 Count) -> FRHIViewDesc& { Mips = {First, Count}; return *this; }
+		// Cube dimensions count cubes. All resolved ranges count physical layers.
+		auto SetArrayRange(uint32 First, uint32 Count) -> FRHIViewDesc& { Slices = {First, Count}; return *this; }
+
+		RHI_API auto GetViewInfo(const FRHIViewableResource* Resource) const -> std::expected<FViewInfo, const char*>;
+
+	private:
+		explicit FRHIViewDesc(EViewType InType) : Type(InType) {}
+		EViewType Type;
+		EPixelFormat Format = EPixelFormat::Unknown;
+		std::optional<EBufferType> BufferType;
+		std::optional<uint32> Stride;
+		std::optional<uint64> Offset, Elements;
+		std::optional<ERHITextureAspect> Plane;
+		std::optional<ERHITextureViewDimension> Dimension;
+		struct FRange { uint32 First, Count; };
+		std::optional<FRange> Mips, Slices;
+		bool Counter = false, Append = false, DisableSRGB = false;
+	};
+
+	class FRHIView : public FRHIResource
 	{
 	public:
-		FRHIBufferView(FRHIBuffer* InBuffer, const FRHIBufferViewDesc& InDesc)
-			: FRHIResource(ERHIResourceType::BufferView), Buffer(InBuffer), Desc(InDesc)
+		auto GetResource() const -> FRHIViewableResource* { return Resource.GetReference(); }
+		auto GetDesc() const -> const FRHIViewDesc::FViewInfo& { return Desc; }
+		auto GetBuffer() const -> FRHIBuffer* { require(Desc.IsBuffer()); return static_cast<FRHIBuffer*>(GetResource()); }
+		auto GetTexture() const -> FRHITexture* { require(!Desc.IsBuffer()); return static_cast<FRHITexture*>(GetResource()); }
+		auto GetBindlessHandle() const -> std::optional<uint32> { return std::nullopt; }
+
+	protected:
+		RHI_API FRHIView(ERHIResourceType Role, FRHIViewableResource* Parent, const FRHIViewDesc& Request);
+
+	private:
+		const TRefCountPtr<FRHIViewableResource> Resource;
+		const FRHIViewDesc::FViewInfo Desc;
+	};
+
+	class FRHIShaderResourceView : public FRHIView
+	{
+	public:
+		FRHIShaderResourceView(FRHIViewableResource* Parent, const FRHIViewDesc& Request)
+			: FRHIView(ERHIResourceType::ShaderResourceView, Parent, Request) {}
+	};
+
+	class FRHIUnorderedAccessView : public FRHIView
+	{
+	public:
+		FRHIUnorderedAccessView(FRHIViewableResource* Parent, const FRHIViewDesc& Request)
+			: FRHIView(ERHIResourceType::UnorderedAccessView, Parent, Request) {}
+	};
+
+	inline auto IsShaderView(ERHIResourceType Type) -> bool
+	{
+		return Type == ERHIResourceType::ShaderResourceView || Type == ERHIResourceType::UnorderedAccessView;
+	}
+
+	inline auto MatchesShaderView(const FRHIResource* Resource, ERHIBindingType Binding) -> bool
+	{
+		if (!Resource || !IsShaderView(Resource->GetResourceType())) return false;
+		const auto& Info = static_cast<const FRHIView*>(Resource)->GetDesc();
+		if (Info.IsBuffer())
+			return IsBufferBinding(Binding) && IsBufferUAVBinding(Binding) != Info.IsSRV()
+				&& IsTexelBufferBinding(Binding) == (Info.Buffer.Type == ERHIBufferViewType::Formatted);
+		return Binding == (Info.IsSRV() ? ERHIBindingType::Texture : ERHIBindingType::StorageImage);
+	}
+
+	RHI_API auto CreateShaderBufferView(FRHICommandListBase& RHICmdList, FRHIBuffer* Buffer, ERHIBindingType Type, uint64 Offset, uint64 Size,
+		EPixelFormat Format = EPixelFormat::Unknown) -> TRefCountPtr<FRHIView>;
+
+	using FShaderResourceViewRHIRef = TRefCountPtr<FRHIShaderResourceView>;
+	using FUnorderedAccessViewRHIRef = TRefCountPtr<FRHIUnorderedAccessView>;
+
+	// Retains a uniform range independently of the dynamic bind offset.
+	class FRHIUniformBufferView : public FRHIResource
+	{
+	public:
+		FRHIUniformBufferView(FRHIBuffer* InBuffer, const FRHIBufferViewDesc& InDesc)
+			: FRHIResource(ERHIResourceType::UniformBufferView), Buffer(InBuffer), Desc(InDesc)
 		{
+			require(InBuffer && InDesc.Type == ERHIBufferViewType::Uniform);
 		}
 
 		auto GetBuffer() const -> FRHIBuffer* { return Buffer.GetReference(); }
@@ -1842,28 +1962,14 @@ namespace Durin
 		return Resource && Resource->GetResourceType() == ERHIResourceType::UniformBuffer;
 	}
 
-	// Retains a texture allocation together with one validated immutable subresource identity.
-	class FRHITextureView : public FRHIResource
+	inline auto GetAttachmentExtent(const FRHITexture* Texture,
+		const std::optional<FRHITextureSubresourceRange>& Range) -> FIntPoint
 	{
-	public:
-		FRHITextureView(FRHITexture* InTexture, const FRHITextureViewDesc& InDesc)
-			: FRHIResource(ERHIResourceType::TextureView), Texture(InTexture), Desc(InDesc)
-		{
-		}
-
-		auto GetTexture() const -> FRHITexture* { return Texture.GetReference(); }
-		auto GetDesc() const -> const FRHITextureViewDesc& { return Desc; }
-		auto GetExtent() const -> FIntPoint
-		{
-			const uint32 Shift = std::min(Desc.Range.FirstMip, 31u);
-			return FIntPoint(std::max(1u, Texture->GetSizeX() >> Shift),
-				std::max(1u, Texture->GetSizeY() >> Shift));
-		}
-
-	protected:
-		TRefCountPtr<FRHITexture> Texture;
-		FRHITextureViewDesc Desc;
-	};
+		check(Texture);
+		const uint32 Shift = Range ? std::min(Range->FirstMip, 31u) : 0u;
+		return FIntPoint(std::max(1u, Texture->GetSizeX() >> Shift),
+			std::max(1u, Texture->GetSizeY() >> Shift));
+	}
 
 	RHI_API auto MakeDefaultBufferViewDesc(
 		const FRHIBuffer& Buffer,
@@ -1974,18 +2080,17 @@ namespace Durin
 
 	using FVertexDeclarationRHIRef = TRefCountPtr<FRHIVertexDeclaration>;
 	using FViewportRHIRef = TRefCountPtr<FRHIViewport>;
-	using FTextureViewRHIRef = TRefCountPtr<FRHITextureView>;
 	class FRHITextureViewCache
 	{
 	public:
-		RHI_API auto GetOrCreate(FRHITexture* Resource, const FRHITextureViewDesc& Desc) -> FTextureViewRHIRef;
+		RHI_API auto GetOrCreateShaderView(FRHICommandListBase& RHICmdList, FRHITexture* Resource, const FRHIViewDesc& Desc) -> TRefCountPtr<FRHIView>;
 
 	private:
 		std::mutex Mutex;
-		std::vector<FTextureViewRHIRef> Views;
+		std::vector<TRefCountPtr<FRHIView>> ShaderViews;
 	};
 	using FSamplerRHIRef = TRefCountPtr<FRHISampler>;
-	using FBufferViewRHIRef = TRefCountPtr<FRHIBufferView>;
+	using FUniformBufferViewRHIRef = TRefCountPtr<FRHIUniformBufferView>;
 	using FGraphicsPipelineStateRHIRef = TRefCountPtr<FRHIGraphicsPipelineState>;
 	using FComputePipelineStateRHIRef = TRefCountPtr<FRHIComputePipelineState>;
 	using FGPUTimingQueryRHIRef = TRefCountPtr<FRHIGPUTimingQuery>;

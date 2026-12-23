@@ -28,10 +28,6 @@ namespace Durin::ShaderCompiledOutput
 			return (Value & ~Mask) == 0;
 		}
 
-		auto IsValidBindingType(uint32 Value) -> bool
-		{
-			return Value <= static_cast<uint32>(ERHIBindingType::StorageImage);
-		}
 
 		auto IsValidRequest(const FShaderCompileOptions& Options) -> bool
 		{
@@ -130,7 +126,7 @@ namespace Durin::ShaderCompiledOutput
 				Writer.WriteU32(Binding.BindingIndex);
 				Writer.WriteU32(Type);
 				Writer.WriteU32(Binding.ArraySize);
-                if (Binding.ResourceShape > EShaderResourceShape::Texture1DArray || Binding.ConstantBufferSize > 16 * 1024 * 1024
+                if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
                     || Binding.ConstantMembers.size() > 2048) return std::unexpected("Invalid reflected resource shape or constant layout");
                 Writer.WriteU32(static_cast<uint32>(Binding.ResourceShape)); Writer.WriteU32(Binding.ConstantBufferSize);
                 Writer.WriteU32(static_cast<uint32>(Binding.ConstantMembers.size()));
@@ -261,7 +257,7 @@ namespace Durin::ShaderCompiledOutput
 				Binding.StageFlags = static_cast<EShaderStageFlags>(Flags);
 				Binding.Type = static_cast<ERHIBindingType>(Type);
                 uint32 Shape = 0, Count = 0;
-                if (!Reader.ReadU32(Shape) || Shape > static_cast<uint32>(EShaderResourceShape::Texture1DArray)
+                if (!Reader.ReadU32(Shape) || !IsValidReflectedShape(Binding.Type, Shape)
                     || !Reader.ReadU32(Binding.ConstantBufferSize) || Binding.ConstantBufferSize > 16 * 1024 * 1024
                     || !Reader.ReadU32(Count) || Count > 2048) return std::unexpected("Invalid reflected resource shape or constant layout");
                 Binding.ResourceShape = static_cast<EShaderResourceShape>(Shape);

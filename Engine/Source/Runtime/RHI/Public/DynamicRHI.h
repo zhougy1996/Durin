@@ -359,16 +359,13 @@ namespace Durin
 		virtual auto RHICreateSampler(const FRHISamplerDesc& CreateDesc) noexcept -> TRefCountPtr<FRHISampler> = 0;
 		virtual auto RHICreateShader(const FRHIShaderCreateDesc& CreateDesc) noexcept -> TRefCountPtr<FRHIShader> = 0;
 		virtual auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef = 0;
+		RHI_API virtual auto RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef;
+		RHI_API virtual auto RHICreateUnorderedAccessView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef;
 		// Required-success immutable view creation; validate external descriptions before calling.
-		RHI_API virtual auto RHICreateBufferView(
+		RHI_API virtual auto RHICreateUniformBufferView(
 			FRHIBuffer* Buffer,
 			const FRHIBufferViewDesc& Desc
-		) noexcept -> TRefCountPtr<FRHIBufferView>;
-		// Required-success immutable view creation; validate external descriptions before calling.
-		RHI_API virtual auto RHICreateTextureView(
-			FRHITexture* Texture,
-			const FRHITextureViewDesc& Desc
-		) noexcept -> TRefCountPtr<FRHITextureView>;
+		) noexcept -> TRefCountPtr<FRHIUniformBufferView>;
 		RHI_API auto RHILockBuffer(FRHICommandListImmediate& RHICmdList, FRHIBuffer* Buffer, uint32 Offset, uint32 Size, EResourceLockMode LockMode) -> void*;
 		RHI_API auto RHIUnlockBuffer(FRHICommandListImmediate& RHICmdList, FRHIBuffer* Buffer) -> void;
 		// Synchronizes submitted work and returns one tightly packed subresource.

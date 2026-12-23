@@ -13,34 +13,33 @@ namespace Durin
 		FRHIBufferViewDesc Range;
 	};
 
-	// Raster SRVs and UAVs share a descriptor type. Only the pass knows
-	// whether a writable graphics storage buffer is read or written.
-	inline auto ShaderBufferAccess(ERHIBindingType Type, const FRHIBuffer& Buffer, bool Compute)
-		-> std::optional<ERHIAccess>
+	inline auto ShaderBufferAccess(ERHIBindingType Type, bool Compute) -> ERHIAccess
 	{
-		if (Type != ERHIBindingType::StorageBuffer)
-			return Compute ? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
-		if (!EnumHasAnyFlags(Buffer.GetUsage(), EBufferUsageFlags::UnorderedAccess))
+		if (Type == ERHIBindingType::BufferSRV || Type == ERHIBindingType::TexelBufferSRV)
 			return Compute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
-		if (Compute) return ERHIAccess::ComputeShaderReadWrite;
-		return std::nullopt;
+		if (IsBufferUAVBinding(Type))
+			return Compute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
+		return Compute ? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
 	}
 
 	// Dynamic offsets are supplied at bind time and are excluded from descriptor identity.
 	inline auto ResolveShaderBufferBinding(const FRHIShaderParameterResource& Parameter) -> FRHIShaderBufferBinding
 	{
-		if (Parameter.Resource->GetResourceType() == ERHIResourceType::BufferView)
+		if (IsBufferBinding(Parameter.Type))
 		{
-			const auto* View = static_cast<const FRHIBufferView*>(Parameter.Resource);
+			require(MatchesShaderView(Parameter.Resource, Parameter.Type));
+			const auto* View = static_cast<const FRHIView*>(Parameter.Resource);
+			return {View->GetBuffer(), View->GetDesc().Buffer};
+		}
+		if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBufferView)
+		{
+			const auto* View = static_cast<const FRHIUniformBufferView*>(Parameter.Resource);
 			return {View->GetBuffer(), View->GetDesc()};
 		}
 		check(IsBufferResource(Parameter.Resource));
 		auto* Buffer = static_cast<FRHIBuffer*>(Parameter.Resource);
 		const uint64 Size = Parameter.Size ? Parameter.Size : Buffer->GetSize() - Parameter.Offset;
-		auto Type = ERHIBufferViewType::Uniform;
-		if (Parameter.Type == ERHIBindingType::StorageBuffer)
-			Type = EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::ByteAddressBuffer)
-				? ERHIBufferViewType::ByteAddressStorage : ERHIBufferViewType::StructuredStorage;
-		return {Buffer, {Parameter.Type == ERHIBindingType::UniformBufferDynamic ? 0u : Parameter.Offset, Size, Type}};
+		return {Buffer, {Parameter.Type == ERHIBindingType::UniformBufferDynamic ? 0u : Parameter.Offset,
+			Size, ERHIBufferViewType::Uniform}};
 	}
 }

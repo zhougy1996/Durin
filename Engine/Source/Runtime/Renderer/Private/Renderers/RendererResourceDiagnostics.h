@@ -18,12 +18,9 @@ namespace Durin
 		std::string Context, std::string Identity) -> FRenderResourceCreateError
 	{
 		using EDependency = ERenderResourceGenerationDependency;
-		auto Dependencies = EDependency::Shader | EDependency::Manual;
-		if (Result.FailureCategory == ERenderResourceCreateErrorCategory::RHIResource)
-			Dependencies = Dependencies | EDependency::Device;
 		return {.Category = Result.FailureCategory, .Reason = ERenderResourceCreateErrorReason::ShaderFailure,
 			.Context = std::move(Context), .Identity = std::move(Identity), .Cause = Result.Error,
-			.RetryDependencies = Dependencies};
+			.RetryDependencies = EDependency::Shader | EDependency::Manual};
 	}
 
 	auto ReportRendererResourceCreateDiagnostic(

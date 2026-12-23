@@ -77,7 +77,7 @@ namespace Durin::RendererPrivate
             struct FStaticField { std::string_view Name; ERHIBindingType Type; EStorage Storage; };
             static constexpr FStaticField Fields[] = {
 #define INSTANCE_CULLING_DRAW_OFFSET(Name) {#Name, ERHIBindingType::UniformBuffer, EStorage::StaticOffset},
-#define INSTANCE_CULLING_ID_SRV(Name) {#Name, ERHIBindingType::StorageBuffer, EStorage::StaticStorage},
+#define INSTANCE_CULLING_ID_SRV(Name) {#Name, ERHIBindingType::BufferSRV, EStorage::StaticStorage},
 #include "Material/InstanceCullingStaticSlot.inl"
 #undef INSTANCE_CULLING_ID_SRV
 #undef INSTANCE_CULLING_DRAW_OFFSET
