@@ -626,7 +626,7 @@ namespace Durin::LevelEditor
 			{
 				if (!MonaDetails)
 				{
-					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildComponentNumberRows,
+					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildComponentPropertyRows,
 						[this] { return DetailsPanel && DetailsPanel->RequestDeactivate(); },
 						[this](bool bRedo) {
 							if (!RequestDeactivate()) return;

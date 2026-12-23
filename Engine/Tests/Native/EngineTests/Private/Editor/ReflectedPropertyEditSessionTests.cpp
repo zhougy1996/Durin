@@ -4,6 +4,8 @@
 #include "Components/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "WorldPartition/WorldPartitionStreamingSourceComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "PropertyEditor/PropertyView.h"
 #include "ReflectedPropertyEditingTestSupport.h"
@@ -44,6 +46,87 @@ TEST(FReflectedPropertyEditSessionTests, ScalarHandlesPreviewAndReplayTypedMembe
 	EXPECT_EQ(History->GetQueueLength(), 2u);
 }
 
+TEST(FReflectedPropertyEditSessionTests, DiscreteHandlesAndDoubleUseTypedHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DWorldPartitionStreamingSourceComponent> Source(NewObject<DWorldPartitionStreamingSourceComponent>());
+	auto Force = MakePropertyHandle(*Source.Get(), "bForce2D");
+	auto State = MakePropertyHandle(*Source.Get(), "TargetState");
+	auto Radius = MakePropertyHandle(*Source.Get(), "Radius");
+	const auto Rows = BuildRetainedPropertyRows(*Source.Get());
+	ASSERT_EQ(Rows.size(), 5u);
+	EXPECT_TRUE(std::holds_alternative<std::shared_ptr<FBoolPropertyEdit>>(Rows[1].Binding));
+	EXPECT_TRUE(std::holds_alternative<std::shared_ptr<FNumericPropertyEdit>>(Rows[2].Binding));
+	EXPECT_TRUE(std::holds_alternative<std::shared_ptr<FEnumPropertyEdit>>(Rows[3].Binding));
+	bool Flag = true;
+	ASSERT_EQ(Force->GetValue(Flag), FPropertyAccess::Success);
+	EXPECT_FALSE(Flag);
+	ASSERT_EQ(Force->SetValue(true), FPropertyAccess::Success);
+	ASSERT_EQ(Force->SetValue(true), FPropertyAccess::Success);
+	EXPECT_TRUE(Source->bForce2D);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FALSE(Source->bForce2D);
+	ASSERT_TRUE(History->Redo());
+	FPropertyEnumValue Value;
+	ASSERT_EQ(State->GetValue(Value), FPropertyAccess::Success);
+	ASSERT_NE(Value.Type, nullptr);
+	EXPECT_EQ(Value.Value, uint64(EStreamingSourceTargetState::Activated));
+	TStrongObjectPtr<DSkyLightComponent> Sky(NewObject<DSkyLightComponent>());
+	FPropertyEnumValue Foreign;
+	ASSERT_EQ(MakePropertyHandle(*Sky.Get(), "SourceMode")->GetValue(Foreign), FPropertyAccess::Success);
+	ASSERT_EQ(Foreign.Value, uint64(EStreamingSourceTargetState::Loaded));
+	ASSERT_NE(Foreign.Type, Value.Type);
+	EXPECT_EQ(State->SetValue(Foreign), FPropertyAccess::Fail);
+	EXPECT_EQ(Source->TargetState, EStreamingSourceTargetState::Activated);
+	EXPECT_EQ(State->SetValue(FPropertyEnumValue{}), FPropertyAccess::Fail);
+	EXPECT_EQ(State->SetValue(FPropertyEnumValue{Value.Type, 333}), FPropertyAccess::Fail);
+	EXPECT_EQ(State->SetValue(false), FPropertyAccess::Fail);
+	Value.Value = uint64(EStreamingSourceTargetState::Loaded);
+	ASSERT_EQ(State->SetValue(Value), FPropertyAccess::Success);
+	EXPECT_EQ(Source->TargetState, EStreamingSourceTargetState::Loaded);
+	ASSERT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Source->TargetState, EStreamingSourceTargetState::Activated);
+	ASSERT_TRUE(History->Redo());
+	const double Precise = 12345.000000123;
+	ASSERT_EQ(Radius->SetValue(Precise), FPropertyAccess::Success);
+	EXPECT_EQ(Source->Radius, Precise);
+	TStrongObjectPtr<DVolumetricCloudComponent> Cloud(NewObject<DVolumetricCloudComponent>());
+	auto Distance = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud.Get(), "MaximumDistance"));
+	ASSERT_TRUE(Distance);
+	std::string Error;
+	ASSERT_TRUE(Distance->Begin(Error));
+	EXPECT_FALSE(Distance->Preview(std::numeric_limits<double>::infinity(), Error));
+	ASSERT_TRUE(Distance->Preview(-5, Error));
+	EXPECT_EQ(Distance->Read(), 1.);
+	ASSERT_TRUE(Distance->Preview(Precise, Error));
+	EXPECT_EQ(Distance->Read(), Precise);
+	ASSERT_TRUE(Distance->Finish(true, Error));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Cloud->GetMaximumDistance(), 100000.);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Cloud->GetMaximumDistance(), Precise);
+	int Notices = 0;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent&) {
+		if (&Owner == Source.Get()) ++Notices;
+	});
+	{
+		FScopedTransaction Outer("Streaming settings");
+		EXPECT_EQ(Force->SetValue(false), FPropertyAccess::Success);
+		Value.Value = uint64(EStreamingSourceTargetState::Activated);
+		EXPECT_EQ(State->SetValue(Value), FPropertyAccess::Success);
+		EXPECT_TRUE(Outer.IsRecording());
+	}
+	OnObjectPropertyChanged().Remove(Listener);
+	EXPECT_EQ(Notices, 2);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_TRUE(Source->bForce2D);
+	EXPECT_EQ(Source->TargetState, EStreamingSourceTargetState::Loaded);
+}
+
 TEST(FReflectedPropertyEditSessionTests, ScalarBindingRejectsUnsupportedFieldsAndInvalidProposals)
 {
 	using namespace Durin;
@@ -61,8 +144,8 @@ TEST(FReflectedPropertyEditSessionTests, ScalarBindingRejectsUnsupportedFieldsAn
 	auto Weight = Bind(*Camera.Get(), "PostProcessBlendWeight");
 	auto Priority = Bind(*Cloud.Get(), "Priority");
 	ASSERT_TRUE(Weight && Priority);
-	FNumericPropertyRow FloatRow("Camera", "Weight", Weight);
-	FNumericPropertyRow IntRow("Cloud", "Priority", Priority);
+	const auto FloatRow = Weight->GetParameters();
+	const auto IntRow = Priority->GetParameters();
 	EXPECT_EQ(FloatRow.Minimum, 0);
 	EXPECT_EQ(FloatRow.Maximum, 1);
 	EXPECT_EQ(FloatRow.Step, 0.05);
@@ -152,19 +235,21 @@ TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithout
 	{
 		const auto& Row = Rows[I];
 		FComponentNumberEdit Expected(*Camera.Get(), Fields[I]);
+		const auto& Binding = std::get<std::shared_ptr<FNumericPropertyEdit>>(Row.Binding);
+		const auto Params = Binding->GetParameters();
 		EXPECT_EQ(Row.Label, Labels[I]);
-		EXPECT_EQ(Row.Binding->GetMemberProperty(), Expected.GetMemberProperty());
-		EXPECT_EQ(Row.Binding->GetLeaf(), Expected.GetLeaf());
-		EXPECT_EQ(Row.Binding->Read(), I == 3 ? Camera->GetFieldOfViewDegrees() : double(I + 1));
-		EXPECT_NEAR(Row.Step, 0.1, 1.e-7);
+		EXPECT_EQ(Binding->GetMemberProperty(), Expected.GetMemberProperty());
+		EXPECT_EQ(Binding->GetLeaf(), Expected.GetLeaf());
+		EXPECT_EQ(Binding->Read(), I == 3 ? Camera->GetFieldOfViewDegrees() : double(I + 1));
+		EXPECT_NEAR(Params.Step, 0.1, 1.e-7);
 		if (I == 3) break;
 		EXPECT_EQ(Row.Group, Rows.front().Group);
-		EXPECT_EQ(Row.Precision, 3);
-		EXPECT_TRUE(Row.Units.empty());
-		EXPECT_FALSE(Row.Minimum || Row.Maximum);
+		EXPECT_EQ(Params.Precision, 3);
+		EXPECT_TRUE(Params.Units.empty());
+		EXPECT_FALSE(Params.Minimum || Params.Maximum);
 	}
-	const auto& Fov = Rows.back();
-	EXPECT_NE(Fov.Group, Rows.front().Group);
+	const auto Fov = std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows.back().Binding)->GetParameters();
+	EXPECT_NE(Rows.back().Group, Rows.front().Group);
 	EXPECT_EQ(Fov.Precision, 1);
 	EXPECT_EQ(Fov.Units, "deg");
 	EXPECT_EQ(Fov.Minimum, 1);

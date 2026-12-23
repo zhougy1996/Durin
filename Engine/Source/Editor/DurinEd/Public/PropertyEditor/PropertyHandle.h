@@ -9,7 +9,7 @@
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
 
-namespace Durin { class FPropertyView; class FPropertyValueDraft; }
+namespace Durin { class DEnum; class FPropertyView; class FPropertyValueDraft; }
 
 namespace Durin::PropertyEditor
 {
@@ -20,6 +20,13 @@ namespace Durin::PropertyEditor
 
 	enum class EPropertyWriteFailure { Access, Value };
 
+	struct FPropertyEnumValue
+	{
+		const DEnum* Type = nullptr;
+		uint64 Value = 0;
+		auto operator==(const FPropertyEnumValue&) const -> bool = default;
+	};
+
 	class IPropertyHandle
 	{
 	public:
@@ -27,12 +34,18 @@ namespace Durin::PropertyEditor
 		virtual auto IsEditable() const -> bool = 0;
 		virtual auto GetValue(int32& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(float& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(double& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(bool& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(FPropertyEnumValue& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FVector2& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FVector3& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FVector4& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FLinearColor& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const int32& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const float& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const double& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const bool& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const FPropertyEnumValue& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FVector2& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FVector3& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FVector4& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;

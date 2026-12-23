@@ -1,4 +1,5 @@
 #include "Widgets/MControls.h"
+#include "Fonts/MonaFontServices.h"
 
 namespace Durin
 {
@@ -22,28 +23,192 @@ namespace Durin
 		MLabel::OnPaint(Out, Bounds, Clip);
 	}
 
-	auto MButton::OnInput(const FMonaInput& Event) -> FMonaReply
+	static auto HandlePress(const FMonaInput& Event, bool& bPressed, bool Inside, auto Activate) -> FMonaReply
 	{
 		if (Event.Type == EMonaInput::Down)
 		{
 			bPressed = true;
-			Invalidate(EMonaDirty::Paint);
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
 		}
 		if (bPressed && (Event.Type == EMonaInput::Up || Event.Type == EMonaInput::CaptureLost
 			|| Event.Type == EMonaInput::FocusLost || (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape)))
 		{
 			bPressed = false;
-			Invalidate(EMonaDirty::Paint);
-			if (Event.Type == EMonaInput::Up && GetArrangedClip().Contains(Event.Position) && Click) Click();
+			if (Event.Type == EMonaInput::Up && Inside) Activate();
 			return {.bHandled = true, .bRelease = true};
 		}
 		if (Event.Type == EMonaInput::KeyDown && (Event.Key == EKey::Enter || Event.Key == EKey::Space))
 		{
-			if (!Event.bRepeat && !bPressed && Click) Click();
+			if (!Event.bRepeat && !bPressed) Activate();
 			return {.bHandled = true};
 		}
 		return {};
+	}
+
+	auto MButton::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		auto Reply = HandlePress(Event, bPressed, GetArrangedClip().Contains(Event.Position), [&] { if (Click) Click(); });
+		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
+		return Reply;
+	}
+
+	auto MCheckBox::SetChecked(bool Value) -> void
+	{
+		if (!CanChange() || bChecked == Value) return;
+		bChecked = Value;
+		Invalidate(EMonaDirty::Paint);
+	}
+
+	auto MCheckBox::ComputeDesiredSize() const -> FVector2f
+	{
+		auto Size = MLabel::ComputeDesiredSize();
+		Size.y = std::max(Size.y, GetStyle().FontSize + 2 * GetStyle().Padding);
+		Size.x += GetStyle().FontSize + GetStyle().Padding;
+		return Size;
+	}
+
+	auto MCheckBox::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const auto& Style = GetStyle();
+		PaintControl(Out, Bounds, Clip, Style, HasFocus(), bPressed);
+		const float Side = Style.FontSize;
+		const FVector2f Start{Bounds.Min.x + Style.Padding, (Bounds.Min.y + Bounds.Max.y - Side) * 0.5f};
+		const FVector2f End = Start + FVector2f(Side);
+		Out.push_back({{Start, End}, Clip, bChecked ? Style.Focus : Style.Foreground});
+		const FVector2f Inset(Side * 0.1f);
+		Out.push_back({{Start + Inset, End - Inset}, Clip, Style.Background});
+		if (bChecked) Out.push_back({{Start + 2.f * Inset, End - 2.f * Inset}, Clip, Style.Focus});
+		Bounds.Min.x += Side + Style.Padding;
+		MLabel::OnPaint(Out, Bounds, Clip);
+	}
+
+	auto MCheckBox::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		auto Reply = HandlePress(Event, bPressed, GetArrangedClip().Contains(Event.Position), [&] {
+			if (Change) Change(!bChecked);
+		});
+		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
+		return Reply;
+	}
+
+	MComboBox::MComboBox(std::string InCaption, std::vector<std::string> InOptions,
+		std::function<void(size_t)> OnSelect, FMonaStyle Style)
+		: MLabel({}, std::move(Style)), Caption(std::move(InCaption)), Options(std::move(InOptions)), Select(std::move(OnSelect))
+	{
+		UpdateCaption();
+	}
+
+	auto MComboBox::UpdateCaption() -> void
+	{
+		const auto& Text = bOpen ? Options[Highlight] : Selected ? Options[*Selected] : Unknown;
+		SetText(Caption + "     " + Text);
+	}
+
+	auto MComboBox::SetSelection(std::optional<size_t> Index, std::string_view InUnknown) -> void
+	{
+		if (!CanChange() || (Index && *Index >= Options.size())) return;
+		if (Index == Selected && InUnknown == Unknown) return;
+		Selected = Index;
+		Unknown = InUnknown;
+		SetOpen(false);
+		UpdateCaption();
+	}
+
+	auto MComboBox::SetOpen(bool Open) -> void
+	{
+		if (bOpen == Open) return;
+		bOpen = Open;
+		Highlight = Selected.value_or(0);
+		UpdateCaption();
+		Invalidate(EMonaDirty::MeasureLeaf);
+	}
+
+	auto MComboBox::ComputeDesiredSize() const -> FVector2f
+	{
+		auto Size = MLabel::ComputeDesiredSize();
+		const auto& Style = GetStyle();
+		RowHeight = std::max(Size.y, Style.FontSize + 2 * Style.Padding);
+		Size.x += Style.FontSize + Style.Padding;
+		Size.y = RowHeight;
+		Lines.clear();
+		if (bOpen)
+		{
+			for (const auto& Option : Options)
+			{
+				auto& Line = Lines.emplace_back(Mona::FMonaFontServices::Shape(Option, Style, GetSurfaceScale()));
+				if (Line) Size.x = std::max(Size.x, Line->Size.x + Style.Padding * 3);
+				Size.y += RowHeight;
+			}
+		}
+		return Size;
+	}
+
+	auto MComboBox::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const auto& Style = GetStyle();
+		Bounds.Max.y = Bounds.Min.y + RowHeight;
+		PaintControl(Out, Bounds, Clip, Style, HasFocus(), bPressed);
+		MLabel::OnPaint(Out, Bounds, Clip);
+		const float X = Bounds.Max.x - Style.Padding - 6;
+		for (int I = 0; I < 3; ++I)
+		{
+			const float Y = Bounds.Min.y + RowHeight * 0.5f + (bOpen ? 1 - I : I - 1) * 2;
+			const float Half = 5.f - 2.f * I;
+			Out.push_back({{{X - Half, Y}, {X + Half, Y + 2}}, Clip, Style.Foreground});
+		}
+		if (!bOpen) return;
+		for (size_t I = 0; I < Lines.size(); ++I)
+		{
+			Bounds.Min.y = Bounds.Max.y;
+			Bounds.Max.y += RowHeight;
+			if (Bounds.Min.y >= Clip.Max.y) break;
+			if (Bounds.Max.y <= Clip.Min.y) continue;
+			PaintControl(Out, Bounds, Clip, Style, Selected == I, Highlight == I);
+			const auto& Line = Lines[I];
+			if (!Line || !Line->Mask) continue;
+			const auto Start = Bounds.Min + FVector2f{2 * Style.Padding, Style.Padding};
+			Out.push_back({.Bounds = {Start, Start + Line->Size}, .Clip = Clip, .Color = Style.Foreground, .Text = Line});
+		}
+	}
+
+	auto MComboBox::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		if (Options.empty()) return {};
+		const bool Key = Event.Type == EMonaInput::KeyDown;
+		if (bOpen && (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost
+			|| (Key && Event.Key == EKey::Escape)))
+		{
+			bPressed = false;
+			SetOpen(false);
+			return {.bHandled = true, .bRelease = true};
+		}
+		if (Key && !bPressed && (Event.Key == EKey::Down || Event.Key == EKey::Up))
+		{
+			if (!bOpen) SetOpen(true);
+			else
+			{
+				Highlight = (Highlight + (Event.Key == EKey::Down ? 1 : Options.size() - 1)) % Options.size();
+				UpdateCaption();
+				Invalidate(EMonaDirty::Paint);
+			}
+			return {.bHandled = true};
+		}
+		const bool Inside = GetArrangedClip().Contains(Event.Position);
+		const size_t Row = Inside && RowHeight > 0 ? static_cast<size_t>((Event.Position.y - GetArrangedBounds().Min.y) / RowHeight) : 0;
+		if (Event.Type == EMonaInput::Down) PressedRow = Row;
+		if (bOpen && Event.Type == EMonaInput::Move && Row && Row <= Options.size() && Highlight != Row - 1)
+		{
+			Highlight = Row - 1;
+			Invalidate(EMonaDirty::Paint);
+		}
+		auto Reply = HandlePress(Event, bPressed, Inside && Row == PressedRow, [&] {
+			if (!bOpen || (!Key && !Row)) return SetOpen(!bOpen);
+			const size_t Choice = Key ? Highlight : Row - 1;
+			SetOpen(false);
+			if (Choice < Options.size() && Choice != Selected && Select) Select(Choice);
+		});
+		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
+		return Reply;
 	}
 
 	MNumericDrag::MNumericDrag(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle InStyle)

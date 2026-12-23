@@ -1,6 +1,6 @@
 #include "Editor/PropertyViewTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
-#include "PropertyEditor/NumericPropertyEdit.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -229,6 +229,7 @@ namespace
 	public:
 		using DPropertyViewHostTestObject::DPropertyViewHostTestObject;
 		int32 Values[7]{1, 2, 3, 4, 5, 6, 7};
+		int64 Choice = -7;
 
 		static void __DefaultConstructor(const Durin::FObjectInitializer& Init)
 		{
@@ -263,6 +264,16 @@ namespace
 				Add(3, "Fallback", nullptr, EPropertyFlags::Edit);
 				Add(4, "Hidden", "Empty", EPropertyFlags::Edit | EPropertyFlags::Transient);
 				Add(5, "Array", "Empty", EPropertyFlags::Edit, 2);
+				const FName EnumName("ELayoutTestChoice");
+				auto* Enum = new DEnum(EC_StaticConstructor, EnumName, EnumName, EnumName, "", true,
+					DurinCodeGen::EEnumUnderlyingType::Int64, sizeof(int64),
+					{{"Low", uint64(-7), "Same"}, {"High", (1ull << 54) + 1, "Same"}}, EObjectFlags::Transient);
+				const auto Offset = reinterpret_cast<const uint8*>(&Probe.Choice) - reinterpret_cast<const uint8*>(&Probe);
+				auto* ChoiceField = new FEnumProperty(FFieldVariant(Class), "Choice", EObjectFlags::Transient,
+					EPropertyFlags::Edit, 1, static_cast<uint32>(Offset), sizeof(int64),
+					DurinCodeGen::EPropertyGenFlags::Enum, nullptr, Enum);
+				SetPropertyViewValueLifecycle<int64>(*ChoiceField);
+				Previous->SetNext(ChoiceField);
 				Class->Register(DClass::StaticClass, "", "DLayoutTestObject");
 				DObjectForceRegistration(Class);
 				return Class;
@@ -277,26 +288,55 @@ TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFiel
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
-	const auto Rows = BuildNumericPropertyRows(*Object.Get());
-	const auto Again = BuildNumericPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 5u);
+	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	const auto Again = BuildRetainedPropertyRows(*Object.Get());
+	ASSERT_EQ(Rows.size(), 6u);
 	ASSERT_EQ(Again.size(), Rows.size());
 	constexpr std::array Groups{"Numbers", "A|Shared", "A|Shared", "B|Shared", "General"};
 	constexpr std::array Values{5, 1, 3, 2, 4};
-	for (size_t I = 0; I < Rows.size(); ++I)
+	for (size_t I = 0; I < Values.size(); ++I)
 	{
 		EXPECT_EQ(Rows[I].Group, Groups[I]);
-		EXPECT_EQ(Rows[I].Binding->Read(), Values[I]);
-		EXPECT_EQ(Rows[I].Binding->GetLeaf(), Again[I].Binding->GetLeaf());
+		EXPECT_EQ(std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows[I].Binding)->Read(), Values[I]);
+		EXPECT_EQ(Rows[I].GetMemberProperty(), Again[I].GetMemberProperty());
 	}
-	EXPECT_EQ(Rows.front().Binding->GetLeaf(), GetPropertyViewHostTestReflection().Property);
+	EXPECT_EQ(Rows.front().GetMemberProperty(), GetPropertyViewHostTestReflection().Property);
 	EXPECT_EQ(Rows[1].Label, Rows[3].Label);
 	EXPECT_EQ(Rows[4].Label, "Fallback");
-	EXPECT_FALSE(Rows[3].Binding->IsEditable());
-	const auto Replaced = BuildNumericPropertyRows(*Object.Get(), {{"Custom", "Override", Rows[3].Binding}});
+	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows[3].Binding)->IsEditable());
+	const auto Replaced = BuildRetainedPropertyRows(*Object.Get(), {{"Custom", "Override", Rows[3].Binding}});
 	ASSERT_EQ(Replaced.size(), Rows.size());
 	EXPECT_EQ(Replaced.front().Label, "Override");
 	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.Group == "B|Shared"; }));
+}
+
+TEST(FReflectedPropertyViewTests, EnumChoicesPreserveSignedAndSparseIdentityAcrossHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
+	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	const auto& Binding = std::get<std::shared_ptr<FEnumPropertyEdit>>(Rows.back().Binding);
+	const auto& Options = Binding->GetOptions();
+	ASSERT_EQ(Options.size(), 2u);
+	EXPECT_EQ(Options[0].Label, Options[1].Label);
+	EXPECT_EQ(Binding->Read(), Options[0].Value);
+	std::string Error;
+	ASSERT_TRUE(Binding->Submit(Options[1].Value, Error)) << Error;
+	EXPECT_EQ(Object->Choice, (1ll << 54) + 1);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Object->Choice, -7);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Binding->Read(), Options[1].Value);
+	Object->Choice = -97;
+	const auto Unknown = Binding->Read();
+	ASSERT_TRUE(Unknown);
+	EXPECT_FALSE(Binding->IndexOf(*Unknown));
+	EXPECT_EQ(Binding->Display(*Unknown), "Unknown (-97)");
+	EXPECT_FALSE(Binding->Submit(*Unknown, Error));
+	EXPECT_EQ(Object->Choice, -97);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
 }
 
 TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidationAndRechecksAccess)
@@ -309,7 +349,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	auto Handle = MakePropertyHandle(*Object.Get(), "Value");
 	auto Binding = FNumericPropertyEdit::BindScalar(Handle);
 	ASSERT_TRUE(Binding);
-	FNumericPropertyRow Row("Numbers", "Value", Binding);
+	const auto Row = Binding->GetParameters();
 	EXPECT_EQ(Row.Minimum, 0);
 	EXPECT_EQ(Row.Maximum, 10);
 	std::string Error;
@@ -322,7 +362,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	EXPECT_EQ(Object->Value, 9);
 	ASSERT_TRUE(Binding->Finish(false, Error));
 	EXPECT_EQ(Object->Value, 5);
-	const auto Rows = BuildNumericPropertyRows(*Object.Get());
+	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
 	ASSERT_EQ(Rows.size(), 1u);
 	EXPECT_EQ(Rows[0].Label, "Bounded Value");
 	EXPECT_EQ(Rows[0].Group, "Numbers");
@@ -339,12 +379,12 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Object->Value, 5);
-	const auto Locked = BuildNumericPropertyRows(*Object.Get());
+	const auto Locked = BuildRetainedPropertyRows(*Object.Get());
 	ASSERT_EQ(Locked.size(), 1u);
-	EXPECT_FALSE(Locked.front().Binding->IsEditable());
+	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Locked.front().Binding)->IsEditable());
 	EXPECT_EQ(Binding->Read(), 5);
 	EXPECT_FALSE(Binding->Begin(Error));
-	FNumericPropertyRefresh Refresh;
+	FRetainedPropertyRefresh Refresh;
 	int Published = 0;
 	Refresh.Add(*Object.Get(), Binding, 5, [&](double) { ++Published; });
 	EXPECT_TRUE(Refresh.Refresh(Object.Get()));

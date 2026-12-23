@@ -233,19 +233,23 @@ writing to or closing a replacement recording. A reentrant `Commit()` or
 The host can use `Finish` to distinguish deferred completion from closure.
 Outside an update, finishing during a protected transaction operation is invalid.
 
-## Retained Numeric Properties
+## Retained Property Rows
 
-DurinEd's [BuildNumericPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) walks inherited fields once per form build, base first. It accepts direct Edit float and int32 members and skips transient fields, arrays and accessor-backed values. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It accepts direct Edit bool, enum, float, double and int32 members and skips transient fields, arrays and accessor-backed values. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
 
 Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
 
-`FNumericPropertyEdit` separates typed reads from edit permission. A locked field can display its current value. Keep unsuccessful reads subscribed so recovery can replace the unavailable label. During passive sampling the resolved owner checks CanEditChange even for unchanged values. A change in availability or permission requests a rebuild after traversal. The write path still checks the handle.
+Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve enum descriptors first, then bool, then numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
 
-The row takes units, precision, step and hard bounds from metadata. Ordinary floats default to step 0.05 and precision 3. Integers default to step 1 and precision 0. Slider previews respect UI bounds while allowing an existing outlying value to move back gradually. Direct proposals bypass slider guidance. Reject non-finite numbers, overflow and fractional integer proposals before typed writes. Read back the value accepted by the owner after validation.
+Boolean activation and confirmed enum selection use one typed handle write. Preserve owner validation and any enclosing transaction. Selection highlights and dismissed choices do not publish. Register each binding under its owner in `FRetainedPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. To catch silent writes, sample only the live owner's remaining rows. Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
+
+Bindings separate typed reads from edit permission. A locked field can display its current value. Keep unsuccessful reads subscribed so recovery can replace the unavailable label. During passive sampling the resolved owner checks CanEditChange even for unchanged values. A change in availability or permission requests a rebuild after traversal. The write path still checks the handle.
+
+## Retained Numeric Properties
+
+The [numeric binding](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) takes units, precision, step and hard bounds from metadata. Ordinary floats and doubles default to step 0.05 and precision 3. Integers default to step 1 and precision 0. Slider previews respect UI bounds while allowing an existing outlying value to move back gradually. Direct proposals bypass slider guidance. Reject non-finite numbers, overflow and fractional integer proposals before typed writes. Read back the value accepted by the owner after validation.
 
 One gesture uses one edit session. Request cancellation on abandonment, including binding destruction. If the owner revokes edit permission, end the gesture and report the denial. Restoration requires write access, so the accepted preview remains undoable when recorded. Finish once on release and skip history for a return to the original typed value. An idle binding does not pin the object.
-
-Register each binding under its owner in `FNumericPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. To catch silent writes, sample only the live owner's remaining rows. Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
 
 ## History Submission
 

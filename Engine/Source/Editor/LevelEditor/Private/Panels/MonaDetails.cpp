@@ -168,10 +168,80 @@ namespace Durin::LevelEditor
 		return Binding->Read();
 	}
 
-	auto MakeMonaNumber(const PropertyEditor::FNumericPropertyRow& Row) -> FMonaNumber
+	auto MakeMonaNumber(std::string_view Label, const PropertyEditor::FNumericPropertyEdit& Binding) -> FMonaNumber
 	{
-		return {.Minimum = Row.Minimum, .Maximum = Row.Maximum, .Step = Row.Step, .Precision = Row.Precision,
-			.Caption = Row.Label + "     ", .Units = Row.Units.empty() ? "" : " " + std::string(Row.Units)};
+		const auto Params = Binding.GetParameters();
+		return {.Minimum = Params.Minimum, .Maximum = Params.Maximum, .Step = Params.Step, .Precision = Params.Precision,
+			.Caption = std::string(Label) + "     ", .Units = Params.Units.empty() ? "" : " " + std::string(Params.Units)};
+	}
+
+	auto FMonaDetails::MakeValueWidget(DSceneComponent& Owner, const PropertyEditor::FRetainedPropertyRow& Row)
+		-> std::shared_ptr<MWidget>
+	{
+		using namespace PropertyEditor;
+		const auto Weak = weak_from_this();
+		const auto Version = Generation;
+		auto Submit = [Weak, Version](const auto& Binding, auto Proposal) {
+			auto Self = Weak.lock();
+			if (!Self || Version != Self->Generation || !Self->IsCurrent() || !Self->Settle(true)
+				|| !Self->Prepare() || !Self->IsCurrent() || Version != Self->Generation) return;
+			std::string Error;
+			if (!Binding->Submit(Proposal, Error)) Self->Editor.ReportEditError(std::move(Error));
+		};
+		return std::visit([&]<typename T>(const std::shared_ptr<T>& Binding) -> std::shared_ptr<MWidget> {
+			const auto Value = Binding->Read();
+			if (!Value || !Binding->IsEditable())
+			{
+				auto Label = std::make_shared<MLabel>(Row.Label + "     unavailable");
+				auto Display = [Label, Binding, Name = Row.Label](auto Current) {
+					std::string Text;
+					if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
+					{
+						const auto Format = MakeMonaNumber(Name, *Binding);
+						Text = std::format("{:.{}f}", Current, Format.Precision) + Format.Units;
+					}
+					else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) Text = Current ? "On" : "Off";
+					else Text = Binding->Display(Current);
+					Label->SetText(Name + "     " + Text + " (read only)");
+				};
+				if (Value) Display(*Value);
+				Rows.Add(Owner, Binding, Value, std::move(Display));
+				return Label;
+			}
+			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
+			{
+				auto Control = std::make_shared<MNumericDrag>(*Value, MakeMonaNumber(Row.Label, *Binding),
+					[Weak, Version, Binding](EMonaEdit Phase, double Next) -> std::optional<double> {
+						if (auto Self = Weak.lock(); Self && Version == Self->Generation)
+							return Self->Edit(Binding, Phase, Next);
+						return {};
+					});
+				Rows.Add(Owner, Binding, Value, [Control](double Current) { Control->SetNumber(Current); });
+				return Control;
+			}
+			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>)
+			{
+				auto Control = std::make_shared<MCheckBox>(Row.Label, *Value,
+					[Submit, Binding](bool Next) { Submit(Binding, Next); });
+				Rows.Add(Owner, Binding, Value, [Control](bool Current) { Control->SetChecked(Current); });
+				return Control;
+			}
+			else
+			{
+				std::vector<std::string> Labels;
+				for (const auto& Option : Binding->GetOptions()) Labels.push_back(Option.Label);
+				auto Control = std::make_shared<MComboBox>(Row.Label, std::move(Labels),
+					[Submit, Binding](size_t Index) { Submit(Binding, Binding->GetOptions()[Index].Value); });
+				auto Display = [Control, Binding](FPropertyEnumValue Current) {
+					const auto Index = Binding->IndexOf(Current);
+					if (Index) Control->SetSelection(Index);
+					else Control->SetSelection({}, Binding->Display(Current));
+				};
+				Display(*Value);
+				Rows.Add(Owner, Binding, Value, std::move(Display));
+				return Control;
+			}
+		}, Row.Binding);
 	}
 
 	auto FMonaDetails::Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>
@@ -202,28 +272,7 @@ namespace Durin::LevelEditor
 				std::ranges::replace(Heading, '|', '/');
 				Form->AddChild(std::make_shared<MLabel>(std::move(Heading), Caption));
 			}
-			const auto& Binding = Row.Binding;
-			const auto Value = Binding ? Binding->Read() : std::nullopt;
-			auto Format = MakeMonaNumber(Row);
-			if (!Value || !Binding->IsEditable())
-			{
-				auto Label = std::make_shared<MLabel>(Format.Caption + "unavailable", Caption);
-				Form->AddChild(Label);
-				auto Display = [Label, Format](double Current) {
-					Label->SetText(Format.Caption + std::format("{:.{}f}", Current, Format.Precision) + Format.Units + " (read only)");
-				};
-				if (Value) Display(*Value);
-				if (Binding) Rows.Add(*Target, Binding, Value, std::move(Display));
-				continue;
-			}
-			auto Control = std::make_shared<MNumericDrag>(*Value, std::move(Format),
-				[Weak, Version, Binding](EMonaEdit Phase, double Next) -> std::optional<double> {
-					if (auto Self = Weak.lock(); Self && Version == Self->Generation)
-						return Self->Edit(Binding, Phase, Next);
-					return {};
-				});
-			Rows.Add(*Target, Binding, *Value, [Control](double Current) { Control->SetNumber(Current); });
-			Form->AddChild(Control);
+			Form->AddChild(MakeValueWidget(*Target, Row));
 		}
 		Form->AddChild(std::make_shared<MLabel>("Drag or use arrows   ·   Esc to cancel", Caption));
 		for (bool bRedo : {false, true})

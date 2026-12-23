@@ -27,12 +27,18 @@ namespace Durin::PropertyEditor
 		auto IsEditable() const -> bool override;
 		auto GetValue(int32& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(float& OutValue) const -> FPropertyAccess::Result override;
+		auto GetValue(double& OutValue) const -> FPropertyAccess::Result override;
+		auto GetValue(bool& OutValue) const -> FPropertyAccess::Result override;
+		auto GetValue(FPropertyEnumValue& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FVector2& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FVector3& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FVector4& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FLinearColor& OutValue) const -> FPropertyAccess::Result override;
 		auto SetValue(const int32& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const float& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
+		auto SetValue(const double& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
+		auto SetValue(const bool& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
+		auto SetValue(const FPropertyEnumValue& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FVector2& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FVector3& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FVector4& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;

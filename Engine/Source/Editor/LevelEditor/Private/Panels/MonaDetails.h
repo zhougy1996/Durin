@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Delegates/Delegate.h"
-#include "PropertyEditor/NumericPropertyEdit.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MControls.h"
 
 namespace Durin
@@ -16,13 +16,13 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
-	auto MakeMonaNumber(const PropertyEditor::FNumericPropertyRow& Row) -> FMonaNumber;
+	auto MakeMonaNumber(std::string_view Label, const PropertyEditor::FNumericPropertyEdit& Binding) -> FMonaNumber;
 
 	// Lives with the level toolkit. Widget callbacks only borrow the current binding.
 	class FMonaDetails : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		using FLayout = std::vector<PropertyEditor::FNumericPropertyRow> (*)(DSceneComponent&);
+		using FLayout = std::vector<PropertyEditor::FRetainedPropertyRow> (*)(DSceneComponent&);
 		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, std::function<void(bool)> InReplay)
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Replay(std::move(InReplay)) {}
 		~FMonaDetails();
@@ -34,6 +34,7 @@ namespace Durin::LevelEditor
 
 	private:
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
+		auto MakeValueWidget(DSceneComponent& Owner, const PropertyEditor::FRetainedPropertyRow& Row) -> std::shared_ptr<MWidget>;
 		auto Selected() const -> DSceneComponent*;
 		auto CanEdit(DSceneComponent* Target) const -> bool;
 		auto IsCurrent() const -> bool;
@@ -48,7 +49,7 @@ namespace Durin::LevelEditor
 		TWeakObjectPtr<DSceneComponent> Selection;
 		TWeakObjectPtr<DTransactor> Transactions;
 		FDelegateHandle PropertyChanged, Undo, Redo;
-		PropertyEditor::FNumericPropertyRefresh Rows;
+		PropertyEditor::FRetainedPropertyRefresh Rows;
 		std::shared_ptr<FBinding> Active;
 		uint64 Generation = 0;
 		bool bWritable = false;

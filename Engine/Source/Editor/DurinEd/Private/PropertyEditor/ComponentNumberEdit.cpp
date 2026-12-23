@@ -8,17 +8,17 @@
 
 namespace Durin::PropertyEditor
 {
-	auto BuildComponentNumberRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>
+	auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>
 	{
-		return BuildNumericPropertyRows(Component, BuildCustomComponentRows(Component));
+		return BuildRetainedPropertyRows(Component, BuildCustomComponentRows(Component));
 	}
 
-	auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>
+	auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>
 	{
-		std::vector<FNumericPropertyRow> Rows;
+		std::vector<FRetainedPropertyRow> Rows;
 		Rows.reserve(4);
 		auto Add = [&](EComponentNumber Field, std::string_view Group, std::string_view Label) {
-			Rows.emplace_back(Group, Label, std::make_shared<FComponentNumberEdit>(Component, Field), 0.1);
+			Rows.emplace_back(Group, Label, std::make_shared<FComponentNumberEdit>(Component, Field));
 		};
 		constexpr std::string_view Location = "Transform   /   Relative location";
 		Add(EComponentNumber::X, Location, "X");
@@ -32,6 +32,7 @@ namespace Durin::PropertyEditor
 	FComponentNumberEdit::FComponentNumberEdit(DSceneComponent& Component, EComponentNumber InField)
 		: Field(InField)
 	{
+		DefaultStep = 0.1;
 		const bool bCamera = Field == EComponentNumber::FieldOfView;
 		if (bCamera && !Cast<DCameraComponent>(&Component)) return;
 		auto* Property = static_cast<FStructProperty*>(Component.GetClass()->FindPropertyByName(

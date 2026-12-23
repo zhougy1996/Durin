@@ -54,6 +54,56 @@ namespace Durin
 		bool bPressed = false;
 	};
 
+	// Setters synchronize the display silently. User input requests a change from the owner.
+	class MCheckBox final : public MLabel
+	{
+	public:
+		MCheckBox(std::string Caption, bool Initial, std::function<void(bool)> OnChange, FMonaStyle Style = {})
+			: MLabel(std::move(Caption), std::move(Style)), Change(std::move(OnChange)), bChecked(Initial) {}
+		MONA_API auto SetChecked(bool Value) -> void;
+		auto IsChecked() const -> bool { return bChecked; }
+
+	protected:
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
+		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+
+	private:
+		std::function<void(bool)> Change;
+		bool bChecked;
+		bool bPressed = false;
+	};
+
+	// Options expand in the parent layout. Highlight is tentative until activation.
+	class MComboBox final : public MLabel
+	{
+	public:
+		MONA_API MComboBox(std::string Caption, std::vector<std::string> Options,
+			std::function<void(size_t)> OnSelect, FMonaStyle Style = {});
+		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
+		auto GetSelection() const -> std::optional<size_t> { return Selected; }
+		auto IsOpen() const -> bool { return bOpen; }
+
+	protected:
+		auto SupportsKeyboardFocus() const -> bool override { return !Options.empty(); }
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
+		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+
+	private:
+		auto SetOpen(bool Open) -> void;
+		auto UpdateCaption() -> void;
+		std::string Caption, Unknown;
+		std::vector<std::string> Options;
+		std::function<void(size_t)> Select;
+		std::optional<size_t> Selected;
+		size_t Highlight = 0, PressedRow = 0;
+		bool bPressed = false, bOpen = false;
+		mutable float RowHeight = 0;
+		mutable std::vector<std::shared_ptr<const FMonaTextLayout>> Lines;
+	};
+
 	enum class EMonaEdit { Begin, Preview, Commit, Cancel };
 
 	struct FMonaNumber

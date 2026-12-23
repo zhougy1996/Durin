@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PropertyEditor/NumericPropertyEdit.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 
 namespace Durin { class DSceneComponent; }
 
@@ -23,6 +23,6 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<IPropertyHandle> Member;
 	};
 
-	DURINED_API auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>;
-	DURINED_API auto BuildComponentNumberRows(DSceneComponent& Component) -> std::vector<FNumericPropertyRow>;
+	DURINED_API auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>;
+	DURINED_API auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>;
 }

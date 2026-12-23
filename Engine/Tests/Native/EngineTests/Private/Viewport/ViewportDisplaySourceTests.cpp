@@ -989,6 +989,67 @@ TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
 }
 
+TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({360, 500}, 1));
+	auto Stack = std::make_shared<MVerticalBox>();
+	int Changes = 0;
+	auto Check = std::make_shared<MCheckBox>("Enabled", false, [&](bool Next) {
+		EXPECT_TRUE(Next);
+		++Changes;
+	});
+	std::vector<size_t> Picks;
+	auto Combo = std::make_shared<MComboBox>("State", std::vector<std::string>{"Same", "Same", "Third"},
+		[&](size_t Index) { Picks.push_back(Index); });
+	Combo->SetSelection(0);
+	Stack->AddChild(Check);
+	Stack->AddChild(Combo);
+	ASSERT_TRUE(Root.SetContent(Stack));
+	Root.Update();
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto Press = [&](float Y) { return Root.Dispatch({EMonaInput::Down, {30, Y}}); };
+	auto Release = [&](float Y) { return Root.Dispatch({EMonaInput::Up, {30, Y}}); };
+	ASSERT_TRUE(Press(8));
+	Root.CancelInteraction();
+	Release(8);
+	EXPECT_EQ(Changes, 0);
+	ASSERT_TRUE(Press(8) && Release(8));
+	EXPECT_EQ(Changes, 1);
+	ASSERT_TRUE(Key(EKey::Space));
+	Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Space, .bRepeat = true});
+	Check->SetChecked(true);
+	EXPECT_TRUE(Check->IsChecked());
+	EXPECT_EQ(Changes, 2);
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus(), Combo);
+	const float Height = Combo->GetCachedDesiredSize().y;
+	const float Header = Check->GetCachedDesiredSize().y + Height / 2;
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down));
+	EXPECT_TRUE(Combo->IsOpen());
+	EXPECT_EQ(Combo->GetSelection(), 0u);
+	ASSERT_TRUE(Key(EKey::Escape));
+	EXPECT_FALSE(Combo->IsOpen());
+	ASSERT_TRUE(Key(EKey::Space) && Key(EKey::Down) && Key(EKey::Tab));
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_TRUE(Picks.empty());
+	ASSERT_TRUE(Press(Header) && Release(Header));
+	Root.Update();
+	ASSERT_TRUE(Combo->IsOpen());
+	ASSERT_TRUE(Press(Header + Height * 2));
+	Root.CancelInteraction();
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_TRUE(Picks.empty());
+	ASSERT_TRUE(Press(Header) && Release(Header));
+	ASSERT_TRUE(Press(Header + Height * 2) && Release(Header + Height * 2));
+	EXPECT_EQ(Picks, (std::vector<size_t>{1}));
+	Combo->SetSelection(1);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	EXPECT_EQ(Picks, (std::vector<size_t>{1, 2}));
+	EXPECT_FALSE(Combo->IsOpen());
+}
+
 TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 {
 	using namespace Durin;

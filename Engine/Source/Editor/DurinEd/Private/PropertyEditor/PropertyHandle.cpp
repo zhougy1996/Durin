@@ -42,6 +42,10 @@ namespace Durin::PropertyEditor
 			if (!Property || Property->HasValueAccessors()) return false;
 			if constexpr (std::is_same_v<TValue, int32>) return Property->GetKind() == EPropertyGenFlags::Int32;
 			if constexpr (std::is_same_v<TValue, float>) return Property->GetKind() == EPropertyGenFlags::Float;
+			if constexpr (std::is_same_v<TValue, double>) return Property->GetKind() == EPropertyGenFlags::Double;
+			if constexpr (std::is_same_v<TValue, bool>) return Property->GetKind() == EPropertyGenFlags::Bool;
+			if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
+				return Property->GetKind() == EPropertyGenFlags::Enum && static_cast<const FEnumProperty*>(Property)->GetEnum();
 			if (Property->GetKind() != EPropertyGenFlags::Struct) return false;
 			const auto* Type = static_cast<const FStructProperty*>(Property)->GetStruct();
 			if constexpr (std::is_same_v<TValue, FVector2>) return Type == Z_Construct_DStruct_FVector2();
@@ -59,7 +63,8 @@ namespace Durin::PropertyEditor
 
 		auto IsSupportedMember(const FProperty* Property) -> bool
 		{
-			return MatchesValueType<int32>(Property) || MatchesValueType<float>(Property) || MatchesValueType<FStructValue>(Property);
+			return MatchesValueType<int32>(Property) || MatchesValueType<float>(Property) || MatchesValueType<double>(Property)
+				|| MatchesValueType<bool>(Property) || MatchesValueType<FPropertyEnumValue>(Property) || MatchesValueType<FStructValue>(Property);
 		}
 
 		auto ResolveBoundPath(DObject* Owner, const FPropertyEditTarget& Target, FResolvedPropertyValue& OutValue) -> bool
@@ -84,6 +89,13 @@ namespace Durin::PropertyEditor
 			if (static_cast<const FStructProperty*>(Leaf.Property)->GetStruct() != Value.Type
 				|| !Leaf.Property->CopyAssignValue(Leaf.Property->GetValuePtr(Leaf.Container, Leaf.ArrayIndex), Value.Data))
 				return Reject(OutError, "Incompatible reflected structure.");
+		}
+		else if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
+		{
+			const auto* Field = static_cast<const FEnumProperty*>(Leaf.Property);
+			if (Field->GetEnum() != Value.Type || !Value.Type->FindValueRecordByValue(Value.Value))
+				return Reject(OutError, "Invalid enum choice.");
+			Field->SetValueFromUInt64(Leaf.Container, Value.Value, Leaf.ArrayIndex);
 		}
 		else *Leaf.Property->ContainerPtrToValuePtr<TValue>(Leaf.Container, Leaf.ArrayIndex) = Value;
 		if (const auto Validated = ValidatePropertyEditValue(
@@ -131,6 +143,21 @@ namespace Durin::PropertyEditor
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
 	}
 
+	auto FPropertyHandleBase::GetValue(double& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
+	auto FPropertyHandleBase::GetValue(bool& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
+	auto FPropertyHandleBase::GetValue(FPropertyEnumValue& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
 	auto FPropertyHandleBase::GetValue(FVector2& OutValue) const -> FPropertyAccess::Result
 	{
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
@@ -167,7 +194,12 @@ namespace Durin::PropertyEditor
 			Resolved = {Property, Owner, ArrayIndex.value_or(0)};
 		}
 		if (!MatchesValueType<TValue>(Resolved.Property)) return false;
-		OutValue = *Resolved.Property->ContainerPtrToValuePtr<TValue>(Resolved.Container, Resolved.ArrayIndex);
+		if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
+		{
+			const auto* Field = static_cast<const FEnumProperty*>(Resolved.Property);
+			OutValue = {Field->GetEnum(), Field->GetValueAsUInt64(Resolved.Container, Resolved.ArrayIndex)};
+		}
+		else OutValue = *Resolved.Property->ContainerPtrToValuePtr<TValue>(Resolved.Container, Resolved.ArrayIndex);
 		return true;
 	}
 
@@ -221,6 +253,21 @@ namespace Durin::PropertyEditor
 	}
 
 	auto FPropertyHandleBase::SetValue(const float& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const double& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const bool& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const FPropertyEnumValue& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
 		return SetValueWithFlags(Value, Flags);
 	}

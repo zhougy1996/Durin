@@ -10,6 +10,7 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "LevelEditorModeTestHost.h"
 #include "Components/CameraComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MWindow.h"
@@ -68,7 +69,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	TStrongObjectPtr<DCameraComponent> Other(NewObject<DCameraComponent>());
-	FNumericPropertyRefresh Rows;
+	FRetainedPropertyRefresh Rows;
 	std::weak_ptr<FComponentNumberEdit> LastBinding;
 	double X = 0, Y = 0, Z = 0, OtherX = 0;
 	int Published = 0;
@@ -143,7 +144,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarRefreshSamplesOnlyTheLiveOwner)
 	auto Weight = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Camera.Get(), "PostProcessBlendWeight"));
 	auto Priority = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud.Get(), "Priority"));
 	ASSERT_TRUE(Weight && Priority);
-	FNumericPropertyRefresh Rows;
+	FRetainedPropertyRefresh Rows;
 	std::vector<double> Values;
 	auto Publish = [&](double Value) { Values.push_back(Value); };
 	Rows.Add(*Camera.Get(), Weight, 1, Publish);
@@ -204,11 +205,13 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 	auto Measure = [&](DSceneComponent& Owner, const char* Name) {
 		using Clock = std::chrono::steady_clock;
 		using Us = std::chrono::duration<double, std::micro>;
-		const auto Fields = BuildComponentNumberRows(Owner);
-		FNumericPropertyRefresh Rows;
+		const auto Fields = BuildComponentPropertyRows(Owner);
+		FRetainedPropertyRefresh Rows;
 		int Published = 0;
 		for (const auto& Row : Fields)
-			Rows.Add(Owner, Row.Binding, Row.Binding->Read(), [&](double) { ++Published; });
+			std::visit([&](const auto& Binding) {
+				Rows.Add(Owner, Binding, Binding->Read(), [&](auto) { ++Published; });
+			}, Row.Binding);
 		for (int Frame = 0; Frame < (Path ? 780 : 3); ++Frame)
 		{
 			const auto Start = Clock::now();
@@ -217,7 +220,7 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 			ASSERT_TRUE(Valid);
 			if (!Path) continue;
 			const auto BeginBuild = Clock::now();
-			const auto Fresh = BuildComponentNumberRows(Owner);
+			const auto Fresh = BuildComponentPropertyRows(Owner);
 			const auto EndBuild = Clock::now();
 			ASSERT_EQ(Fresh.size(), Fields.size());
 			Out << Name << ',' << Frame << ',' << Fields.size() << ',' << Us(EndBuild - BeginBuild).count()
@@ -227,6 +230,8 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 	};
 	Measure(*Camera.Get(), "camera");
 	Measure(*Cloud.Get(), "cloud");
+	TStrongObjectPtr<DSkyLightComponent> Sky(NewObject<DSkyLightComponent>());
+	Measure(*Sky.Get(), "sky");
 	if (Path)
 	{
 		Out.close();
@@ -236,11 +241,117 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 	auto Weight = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Camera.Get(), "PostProcessBlendWeight"));
 	ASSERT_TRUE(Weight);
 	ASSERT_FALSE(Weight->Read());
-	FNumericPropertyRefresh Rows;
+	FRetainedPropertyRefresh Rows;
 	Rows.Add(*Camera.Get(), Weight, {}, [](double) { ADD_FAILURE(); });
 	EXPECT_TRUE(Rows.Refresh(Camera.Get()));
 	Camera->PostProcessBlendWeight = 1;
 	EXPECT_FALSE(Rows.Refresh(Camera.Get()));
+}
+
+TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "MixedRowsWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Sky = Cast<DSkyLightComponent>(Actor->AddInstanceComponent(DSkyLightComponent::StaticClass(), "Sky"));
+	auto* Cloud = Cast<DVolumetricCloudComponent>(Actor->AddInstanceComponent(DVolumetricCloudComponent::StaticClass(), "Cloud"));
+	ASSERT_TRUE(Sky && Cloud);
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Selection.SelectComponent(Sky);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [] { return true; }, [](bool) {});
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	const auto Fields = BuildComponentPropertyRows(*Sky);
+	auto Enable = MakePropertyHandle(*Sky, "bEnabled");
+	EXPECT_EQ(std::ranges::count_if(Fields, [](const auto& Row) {
+		return std::holds_alternative<std::shared_ptr<FBoolPropertyEdit>>(Row.Binding);
+	}), 2);
+	for (const auto& Row : Fields)
+	{
+		EXPECT_NE(Row.Label, "TextureCube");
+		EXPECT_NE(Row.Label, "bMeasureGPUTime");
+	}
+	std::shared_ptr<MCheckBox> Check;
+	std::shared_ptr<MComboBox> Combo;
+	for (const auto& Row : Fields)
+	{
+		ASSERT_TRUE(Key(EKey::Tab));
+		if (!Check && std::holds_alternative<std::shared_ptr<FBoolPropertyEdit>>(Row.Binding))
+		{
+			Check = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
+			ASSERT_TRUE(Check);
+			EXPECT_TRUE(Check->IsChecked());
+			ASSERT_TRUE(Key(EKey::Space));
+			Details->Refresh();
+			bool Enabled = true;
+			ASSERT_EQ(Enable->GetValue(Enabled), FPropertyAccess::Success);
+			EXPECT_FALSE(Enabled);
+			EXPECT_FALSE(Check->IsChecked());
+			ASSERT_TRUE(History->Undo());
+			Details->Refresh();
+			EXPECT_TRUE(Check->IsChecked());
+			ASSERT_TRUE(History->Redo());
+			Details->Refresh();
+			EXPECT_FALSE(Check->IsChecked());
+		}
+		Combo = std::dynamic_pointer_cast<MComboBox>(Root.GetFocus());
+		if (Combo) break;
+	}
+	ASSERT_TRUE(Check && Combo);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down));
+	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::SpecifiedCube);
+	ASSERT_TRUE(Key(EKey::Escape));
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	Details->Refresh();
+	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::CapturedSky);
+	EXPECT_EQ(Combo->GetSelection(), 1u);
+	ASSERT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	EXPECT_EQ(Combo->GetSelection(), 0u);
+	ASSERT_TRUE(History->Redo());
+	Details->Refresh();
+	EXPECT_EQ(Combo->GetSelection(), 1u);
+	Sky->SetEnabled(true);
+	Details->Refresh();
+	EXPECT_TRUE(Check->IsChecked());
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Up));
+	Selection.SelectComponent(Cloud);
+	Details->Refresh();
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::CapturedSky);
+	const auto Distance = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud, "MaximumDistance"));
+	ASSERT_TRUE(Distance);
+	std::shared_ptr<MNumericDrag> Drag;
+	for (const auto& Row : BuildComponentPropertyRows(*Cloud))
+	{
+		ASSERT_TRUE(Key(EKey::Tab));
+		if (Row.GetMemberProperty() != Distance->GetLeaf()) continue;
+		Drag = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+		break;
+	}
+	ASSERT_TRUE(Drag);
+	const double Before = Cloud->GetMaximumDistance();
+	ASSERT_TRUE(Key(EKey::Right));
+	EXPECT_GT(Cloud->GetMaximumDistance(), Before);
+	EXPECT_EQ(Drag->GetNumber(), Cloud->GetMaximumDistance());
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	EXPECT_EQ(Drag->GetNumber(), Before);
+	Details->Close();
 }
 
 TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedComponents)
@@ -261,7 +372,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto& Selection = Context.GetMutableSelectionSet();
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentNumberRows, [] { return true; }, [](bool) {});
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [] { return true; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
@@ -270,12 +381,12 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
 		const auto Field = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Name));
-		for (const auto& Row : BuildComponentNumberRows(Owner))
+		for (const auto& Row : BuildComponentPropertyRows(Owner))
 		{
-			if (!Row.Binding->IsEditable() || !Row.Binding->Read()) continue;
+			if (!std::visit([](const auto& Binding) { return Binding->IsEditable() && Binding->Read().has_value(); }, Row.Binding)) continue;
 			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
 			Root.Update();
-			if (Field && Row.Binding->GetLeaf() == Field->GetLeaf())
+			if (Field && Row.GetMemberProperty() == Field->GetLeaf())
 			{
 				EXPECT_EQ(Row.Group, Group);
 				return std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
@@ -343,7 +454,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 		auto Read() const -> std::optional<double> override { return 42.; }
 	};
 	auto LockedLayout = [](DSceneComponent&) {
-		return std::vector<FNumericPropertyRow>{{"Group", "Locked", std::make_shared<FLockedNumber>()}};
+		return std::vector<FRetainedPropertyRow>{{"Group", "Locked", std::make_shared<FLockedNumber>()}};
 	};
 	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, [](bool) {});
 	Details->Attach(Window, *History.Get());
@@ -378,7 +489,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Tests::FLevelEditorModeTestHost Host(Context);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Component);
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentNumberRows,
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
 		[] { return true; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -450,7 +561,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	int Prepared = 0;
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentNumberRows,
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
 		[&] { return ++Prepared > 1; }, [](bool) {});
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -651,8 +762,11 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 
 	const auto Fields = BuildCustomComponentRows(*Camera);
 	ASSERT_EQ(Fields.size(), 4u);
-	const auto& XBinding = Fields.front().Binding;
-	FNumericPropertyRefresh Rows;
+	std::array<std::shared_ptr<FNumericPropertyEdit>, 4> Numbers;
+	for (size_t I = 0; I < Fields.size(); ++I)
+		Numbers[I] = std::get<std::shared_ptr<FNumericPropertyEdit>>(Fields[I].Binding);
+	const auto& XBinding = Numbers.front();
+	FRetainedPropertyRefresh Rows;
 	using FClock = std::chrono::steady_clock;
 	using FMicroseconds = std::chrono::duration<double, std::micro>;
 	std::string Error;
@@ -673,10 +787,10 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	auto Stack = std::make_shared<MVerticalBox>();
 	for (size_t I = 0; I < Fields.size(); ++I)
 	{
-		auto Number = LevelEditor::MakeMonaNumber(Fields[I]);
+		auto Number = LevelEditor::MakeMonaNumber(Fields[I].Label, *Numbers[I]);
 		Formats[I] = std::format("{}%.{}f{}", Number.Caption, Number.Precision, Number.Units);
-		Controls[I] = std::make_shared<MNumericDrag>(Fields[I].Binding->Read().value(), Number, Edit);
-		Rows.Add(*Camera, Fields[I].Binding, Controls[I]->GetNumber(),
+		Controls[I] = std::make_shared<MNumericDrag>(Numbers[I]->Read().value(), Number, Edit);
+		Rows.Add(*Camera, Numbers[I], Controls[I]->GetNumber(),
 			[Control = Controls[I]](double Current) { Control->SetNumber(Current); });
 		ASSERT_TRUE(Stack->AddChild(Controls[I]));
 	}
@@ -748,8 +862,8 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 				for (size_t I = 0; I < Fields.size(); ++I)
 				{
 					// The direct path also needs the current permission to choose its control.
-					if (!Fields[I].Binding->IsEditable()) continue;
-					double Value = Fields[I].Binding->Read().value();
+					if (!Numbers[I]->IsEditable()) continue;
+					double Value = Numbers[I]->Read().value();
 					ImGui::SetNextItemWidth(380);
 					ImGui::PushID(static_cast<int>(I));
 					if (ImGui::DragScalar("##Value", ImGuiDataType_Double, &Value, 0.025f, nullptr, nullptr, Formats[I].c_str()))
