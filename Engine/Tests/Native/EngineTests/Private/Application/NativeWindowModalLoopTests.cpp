@@ -95,7 +95,8 @@ namespace
 
 	auto MakeHiddenWindow(
 		Durin::EWindowDecorationMode DecorationMode =
-			Durin::EWindowDecorationMode::System)
+			Durin::EWindowDecorationMode::System,
+		bool bScaleToMonitor = false)
 		-> std::shared_ptr<Durin::FGenericWindow>
 	{
 		auto Window = Durin::MakePlatformWindow();
@@ -106,6 +107,7 @@ namespace
 		Definition->HeightDesiredOnScreen = 200.0f;
 		Definition->Title = "Native modal-loop test";
 		Definition->DecorationMode = DecorationMode;
+		Definition->bScaleToMonitor = bScaleToMonitor;
 		Window->Initialize(Definition);
 		return Window;
 	}
@@ -138,6 +140,34 @@ namespace
 			Durin::SetModalLoopTickCallback(nullptr);
 		}
 	};
+}
+
+TEST_F(FNativeWindowModalLoopTests, ScaledClientFollowsMonitorWithoutChangingOtherWindows)
+{
+	using namespace Durin;
+	auto Window = MakeHiddenWindow(EWindowDecorationMode::System, true);
+	auto Fixed = MakeHiddenWindow();
+	auto CheckSize = [&] {
+		const float Scale = Window->GetDpiScale();
+		const auto Size = Window->GetWindowSize();
+		EXPECT_NEAR(Size.x, 320 * Scale, 1);
+		EXPECT_NEAR(Size.y, 200 * Scale, 1);
+		EXPECT_EQ(Window->GetViewportSize(), Size);
+		EXPECT_EQ(Fixed->GetWindowSize(), FIntPoint(320, 200));
+	};
+	CheckSize();
+	auto Monitors = EnumerateMonitors();
+	ASSERT_FALSE(Monitors.empty());
+	Monitors.push_back(Monitors.front());
+	for (const auto& Monitor : Monitors)
+	{
+		const auto P = Monitor.WorkPosition;
+		Window->MoveWindowTo(P.x + 40, P.y + 60);
+		Fixed->MoveWindowTo(P.x + 40, P.y + 60);
+		Window->PollEvents();
+		EXPECT_FLOAT_EQ(Window->GetDpiScale(), Monitor.DpiScale);
+		CheckSize();
+	}
 }
 
 TEST_F(FNativeWindowModalLoopTests, BoundsTimerRequestsToModalLifetimeAndIdentity)

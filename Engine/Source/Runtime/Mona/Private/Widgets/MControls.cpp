@@ -92,8 +92,7 @@ namespace Durin
 		if (Format.Maximum) Next = std::min(*Format.Maximum, Next);
 		Value = Next;
 		const auto Number = std::format("{:.{}f}", Value, Format.Precision);
-		const auto Begin = Format.Caption.size();
-		SetTextRun({Format.Caption + Number + Format.Units, Begin, Begin + Number.size()});
+		SetText(Format.Caption + Number + Format.Units);
 	}
 
 	auto MNumericDrag::Preview(double Next) -> void

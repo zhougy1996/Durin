@@ -23,12 +23,32 @@ namespace Durin
 
 	class IViewportDisplaySource;
 
-	// Immutable coverage shared by paint snapshots and render commands.
+	// Published glyph rectangles are immutable. The atlas appends into unused pixels.
+	// Whole-row uploads must exclude concurrent writes to those unused pixels.
 	struct FMonaTextMask
 	{
 		uint32 Width;
 		uint32 Height;
-		std::vector<uint32> Pixels;
+		std::vector<uint8> Pixels; // R8 coverage, one byte per pixel.
+		mutable std::mutex UploadMutex;
+		uint32 Revision = 0;
+		uint32 RowStart = 0;
+		uint32 RowEnd = 0;
+	};
+
+	// The mask is either a complete line or the shared page for the glyph quads.
+	struct FMonaTextLayout
+	{
+		struct FGlyph
+		{
+			FMonaRect Bounds;
+			FMonaRect UV;
+		};
+		FVector2f Size{}; // Logical layout extent, independent of the target DPI.
+		float Scale = 1;
+		FVector2f PixelSize{}; // Raster extent and glyph bounds use physical pixels.
+		std::shared_ptr<const FMonaTextMask> Mask;
+		std::vector<FGlyph> Glyphs;
 	};
 
 	struct FMonaBox
@@ -39,7 +59,7 @@ namespace Durin
 		// An expired image skips drawing. An absent slot denotes a solid box.
 		std::optional<std::weak_ptr<IViewportDisplaySource>> Image{};
 		FMonaRect UV{{0, 0}, {1, 1}};
-		std::shared_ptr<const FMonaTextMask> Text{};
+		std::shared_ptr<const FMonaTextLayout> Text{};
 	};
 
 	using FMonaPaintList = std::vector<FMonaBox>;
@@ -87,6 +107,7 @@ namespace Durin
 		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
 		virtual auto RevealChild(const MWidget&) -> void {}
+		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto HasFocus() const -> bool;
 		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }
 		auto GetArrangedBounds() const -> FMonaRect { return ArrangedBounds; }

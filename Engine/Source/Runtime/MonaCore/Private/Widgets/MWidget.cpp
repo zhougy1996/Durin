@@ -197,6 +197,11 @@ namespace Durin
 		Root->bPaint = true;
 	}
 
+	auto MWidget::GetSurfaceScale() const -> float
+	{
+		return Root ? Root->Scale : 1.f;
+	}
+
 	auto MWidget::HasFocus() const -> bool
 	{
 		return Root && Root->GetFocus().get() == this;

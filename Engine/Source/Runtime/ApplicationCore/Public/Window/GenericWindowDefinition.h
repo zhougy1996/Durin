@@ -15,13 +15,15 @@ namespace Durin
 	// Describes the initial placement and presentation of a platform window.
 	struct FGenericWindowDefinition
 	{
-		// Desired position and client size in screen pixels.
+		// Position is always in platform screen coordinates.
 		float XDesiredPositionOnScreen;
 		float YDesiredPositionOnScreen;
 
 		float WidthDesiredOnScreen;
 		float HeightDesiredOnScreen;
 
+		// Windows can scale the requested logical client size as the monitor DPI changes.
+		bool bScaleToMonitor = false;
 		EWindowDecorationMode DecorationMode = EWindowDecorationMode::System;
 
 		std::string Title;

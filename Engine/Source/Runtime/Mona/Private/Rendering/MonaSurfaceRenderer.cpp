@@ -56,6 +56,7 @@ namespace Durin::Mona
 			Elements[0] = FVertexElement(0, offsetof(FSurfaceVertex, Position), EVertexElementType::Float2, 0, Stride);
 			Elements[1] = FVertexElement(0, offsetof(FSurfaceVertex, UV), EVertexElementType::Float2, 1, Stride);
 			Elements[2] = FVertexElement(0, offsetof(FSurfaceVertex, Color), EVertexElementType::UByte4N, 2, Stride);
+			Elements[3] = FVertexElement(0, offsetof(FSurfaceVertex, IsText), EVertexElementType::Float1, 3, Stride);
 			FGraphicsPipelineStateInitializer Init;
 			Init.RenderTargetLayout = Layout;
 			Init.BoundShaders.VertexShader = VS.GetRHIShader();
@@ -112,15 +113,29 @@ namespace Durin::Mona
 		{
 			if (!Batch.Text) continue;
 			auto& Run = Buffers.Textures[Batch.Text];
-			if (!Run.Texture)
+			const auto& Mask = *Batch.Text;
+			std::lock_guard Lock(Mask.UploadMutex);
+			const bool First = !Run.Texture;
+			if (First)
 			{
-				const auto& Mask = *Batch.Text;
-				Uploaded += Mask.Pixels.size() * sizeof(uint32);
-				auto Desc = FRHITextureCreateDesc::Create2D("MonaText", Mask.Width, Mask.Height, EPixelFormat::RGBA8_UNORM);
+				auto Desc = FRHITextureCreateDesc::Create2D("MonaText", Mask.Width, Mask.Height, EPixelFormat::R8_UNORM);
 				Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
 				Run.Texture = RHICreateTexture(Desc);
-				Cmd.UpdateTexture2D(Run.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask.Width, Mask.Height),
-					Mask.Width * 4, std::as_bytes(std::span(Mask.Pixels)));
+			}
+			else if (Run.Revision != Mask.Revision)
+				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Run.Texture, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferWrite)});
+
+			if (First || Run.Revision != Mask.Revision)
+			{
+				// The last shelf can still grow. Each surface may have missed different rows.
+				const uint32 Y = Run.RowStart;
+				const uint32 Rows = (First ? Mask.Height : Mask.RowEnd) - Y;
+				const auto Data = std::span(Mask.Pixels).subspan(Y * Mask.Width, Rows * Mask.Width);
+				Uploaded += Data.size_bytes();
+				Cmd.UpdateTexture2D(Run.Texture, 0, 0, FUpdateTextureRegion2D(0, Y, 0, 0, Mask.Width, Rows),
+					Mask.Width, std::as_bytes(Data));
+				Run.Revision = Mask.Revision;
+				Run.RowStart = Mask.RowStart;
 				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Run.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
 			}
 			Run.bVisible = true;
@@ -129,7 +144,7 @@ namespace Durin::Mona
 		std::erase_if(Buffers.Textures, [](const auto& Pair) { return !Pair.second.bVisible; });
 	}
 
-	static auto DrawSurface(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,
+	auto DrawSurface(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,
 		FSurfaceBuffers& Buffers, FSurfacePacket& Packet, bool bOverlay, FConsumedViewportOutputs& Outputs) -> bool
 	{
 		if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y) return false;
@@ -168,6 +183,8 @@ namespace Durin::Mona
 			Cmd.SetGraphicsPipelineState(*Pipeline);
 			Cmd.SetViewport(0, 0, 0, Packet.Pixels.x, Packet.Pixels.y, 1);
 			Cmd.BindVertexBuffer(0, Buffer, 0);
+			FMonaSurfacePS::FParameters Params;
+			Params.ImageSampler = R.Sampler;
 			for (const auto& Batch : Packet.Batches)
 			{
 				if (Batch.Receipt)
@@ -178,13 +195,14 @@ namespace Durin::Mona
 				}
 				const auto [X, Y, W, H] = Batch.Scissor;
 				Cmd.SetScissor(X, Y, W, H);
-				FMonaSurfacePS::FParameters Params;
 				Params.Image = Batch.Texture ? Batch.Texture : R.White;
-				Params.ImageSampler = R.Sampler;
 				SetShaderParameters(Cmd, R.PS, Params);
 				Cmd.Draw({.VertexCount = Batch.Count, .FirstVertex = Batch.First});
 				++Draws;
 			}
+			// The shared pipeline retains its last binding even after a window closes.
+			Params.Image = R.White;
+			SetShaderParameters(Cmd, R.PS, Params);
 		}
 		Cmd.EndRenderPass();
 		if (Review::CaptureSurfaces)
@@ -198,9 +216,16 @@ namespace Durin::Mona
 			S.Uploaded = TextBytes + Packet.Vertices.size() * sizeof(FSurfaceVertex);
 			S.Draws = Draws;
 			for (const auto& Slot : Buffers.Vertices) if (Slot) S.Resident += Slot->GetSize();
-			for (const auto& Entry : Buffers.Textures) S.Resident += Entry.first->Pixels.size() * sizeof(uint32) * 2;
+			for (const auto& Entry : Buffers.Textures) S.Resident += Entry.first->Pixels.size() * 2;
 			Review::Append(S);
 		}
+		return true;
+	}
+
+	static auto DrawForPresent(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,
+		FSurfaceBuffers& Buffers, FSurfacePacket& Packet, bool bOverlay, FConsumedViewportOutputs& Outputs) -> bool
+	{
+		if (!DrawSurface(Cmd, Back, R, Buffers, Packet, bOverlay, Outputs)) return false;
 		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
 		return true;
 	}
@@ -212,7 +237,7 @@ namespace Durin::Mona
 			Cmd.BeginDrawingViewport(Target, nullptr);
 			auto Back = GDynamicRHI->RHIGetViewportBackBuffer(Target);
 			FConsumedViewportOutputs Outputs;
-			if (DrawSurface(Cmd, Back, *R, *Buffers, Packet, false, Outputs))
+			if (DrawForPresent(Cmd, Back, *R, *Buffers, Packet, false, Outputs))
 				EndDrawingViewportWithReceipts(Cmd, Target, true, std::move(Outputs));
 			else Cmd.EndDrawingViewport(Target, false, false);
 		});
@@ -238,7 +263,7 @@ namespace Durin::Mona
 		}
 		return [Valid = Live, R = Resources, Storage = Buffers, Packet = std::move(Packet)]
 			(FRHICommandListImmediate& Cmd, FRHITexture* Target, FConsumedViewportOutputs& Outputs) mutable {
-			return Valid->load() && DrawSurface(Cmd, Target, *R, *Storage, Packet, true, Outputs);
+			return Valid->load() && DrawForPresent(Cmd, Target, *R, *Storage, Packet, true, Outputs);
 		};
 	}
 }

@@ -486,8 +486,9 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		BACKENDS vulkan
 		TIMEOUT 900
 		SOURCES Private/EditorGridVulkanTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Mona MonaCore
 		INCLUDE_DIRECTORIES
+			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 

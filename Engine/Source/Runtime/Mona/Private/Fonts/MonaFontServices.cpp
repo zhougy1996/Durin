@@ -6,6 +6,7 @@
 #include "Widgets/MControls.h"
 
 #if defined(_WIN32)
+#include "Fonts/WindowsGlyphAtlas.h"
 #include <Windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -27,146 +28,16 @@ namespace Durin::Mona
 			~FApartment() { if (SUCCEEDED(Result)) CoUninitialize(); }
 		};
 
-		// Keep one short ASCII number layout. A digit's fractional origin depends on
-		// its column, so never move its coverage to a different position.
-		class FDigitColumns
-		{
-			struct FStrip
-			{
-				int Key = -1;
-				std::vector<uint32> Pixels;
-			};
-			struct FColumn
-			{
-				uint32 First, Last, Left, Width;
-				// A prime slot count keeps changes to either decimal place distinct.
-				std::array<FStrip, 17> Strips;
-
-				auto Key(std::string_view Text) const -> int
-				{
-					const int A = Text[First] - '0';
-					return First == Last ? A : 10 * A + (Text[Last] - '0');
-				}
-			};
-			static constexpr size_t MaxLength = 32;
-			std::string Pattern;
-			std::array<float, MaxLength> Advances{};
-			std::vector<FColumn> Columns;
-			std::shared_ptr<const FMonaTextMask> Base;
-
-		public:
-			auto Prepare(const FMonaTextRun& Run, IDWriteTextLayout& Layout, const FMonaTextMask& Mask) -> bool
-			{
-				const auto& Text = Run.Text;
-				if (Run.NumberBegin == Run.NumberEnd || Text.size() > MaxLength || Mask.Width > 192 || Mask.Height > 32)
-					return false;
-				std::string Key = Text;
-				for (size_t I = 0; I < Key.size(); ++I)
-				{
-					char& C = Key[I];
-					if (C < ' ' || C > '~' || C == '#') return false;
-					if (I >= Run.NumberBegin && I < Run.NumberEnd && C >= '0' && C <= '9') C = '#';
-				}
-				DWRITE_CLUSTER_METRICS Metrics[MaxLength];
-				UINT32 Count = 0;
-				if (FAILED(Layout.GetClusterMetrics(Metrics, MaxLength, &Count)) || Count != Text.size()) return false;
-				if (Key == Pattern && Base)
-				{
-					if (Base->Width != Mask.Width || Base->Height != Mask.Height) return false;
-					for (UINT32 I = 0; I < Count; ++I)
-						if (Metrics[I].width != Advances[I]) return false;
-					return true;
-				}
-				Base.reset();
-				Pattern = std::move(Key);
-				Columns.clear();
-				// Ink can cross the advance boundary. Split adjoining digits at
-				// their centers and key each shared edge by both glyphs.
-				float Position = 0;
-				uint32 Start = 0;
-				for (UINT32 I = 0; I < Count; ++I)
-				{
-					Advances[I] = Metrics[I].width;
-					const uint32 Left = static_cast<uint32>(Position);
-					const uint32 Center = static_cast<uint32>(Position + Metrics[I].width / 2);
-					Position += Metrics[I].width;
-					if (Pattern[I] != '#') continue;
-					const bool Previous = I && Pattern[I - 1] == '#';
-					const bool Next = I + 1 < Count && Pattern[I + 1] == '#';
-					if (!Previous) Start = Left ? Left - 1 : 0;
-					if (!Columns.empty() && Start < Columns.back().Left + Columns.back().Width) return false;
-					const uint32 Right = std::min(Mask.Width, static_cast<uint32>(std::ceil(Position)) + 1);
-					if (Start >= Center || Center >= Right) return false;
-					Columns.push_back({Previous ? I - 1 : I, I, Start, (Next ? Center : Right) - Start, {}});
-					Start = Center;
-				}
-				return true;
-			}
-
-			auto Compose(const std::string& Text, FMonaTextMask& Mask) const -> bool
-			{
-				if (!Base) return false;
-				for (const auto& C : Columns)
-				{
-					const int Key = C.Key(Text);
-					if (C.Strips[Key % C.Strips.size()].Key != Key) return false;
-				}
-				Mask.Pixels = Base->Pixels;
-				for (const auto& C : Columns)
-				{
-					const auto* Glyph = C.Strips[C.Key(Text) % C.Strips.size()].Pixels.data();
-					for (uint32 Y = 0; Y < Mask.Height; ++Y)
-						std::memcpy(Mask.Pixels.data() + Y * Mask.Width + C.Left, Glyph + Y * C.Width, C.Width * sizeof(uint32));
-				}
-				return true;
-			}
-
-			auto Learn(const std::string& Text, const std::shared_ptr<const FMonaTextMask>& Mask) -> void
-			{
-				if (!Base) Base = Mask;
-				for (auto& C : Columns)
-				{
-					const int Key = C.Key(Text);
-					auto& Strip = C.Strips[Key % C.Strips.size()];
-					if (Strip.Key == Key) continue;
-					auto& Glyph = Strip.Pixels;
-					Glyph.resize(C.Width * Mask->Height);
-					Strip.Key = Key;
-					for (uint32 Y = 0; Y < Mask->Height; ++Y)
-						std::memcpy(Glyph.data() + Y * C.Width, Mask->Pixels.data() + Y * Mask->Width + C.Left, C.Width * sizeof(uint32));
-				}
-			}
-		};
-
 		class FWindowsFontBackend
 		{
-			struct FRasterTarget
-			{
-				ComPtr<IWICBitmap> Bitmap;
-				ComPtr<ID2D1RenderTarget> Target;
-				ComPtr<ID2D1SolidColorBrush> Brush;
-			};
-
 			// Destroy COM objects before releasing our apartment reference.
 			FApartment Apartment;
 			ComPtr<IDWriteFactory> Write;
 			ComPtr<IWICImagingFactory> Imaging;
 			ComPtr<ID2D1Factory> Draw;
 			FRasterTarget Scratch;
-			FDigitColumns Digits;
+			ComPtr<FWindowsGlyphAtlas> Atlas;
 			ComPtr<IDWriteTextFormat> DefaultFormat;
-
-			// One immutable run per recent caption. Replacing its value keeps a long
-			// drag from evicting all the other rows. Only the default font is eligible.
-			struct FCaptionRun
-			{
-				std::string Text;
-				std::shared_ptr<const FMonaTextMask> Mask;
-			};
-			std::unordered_map<std::string, FCaptionRun> Runs;
-			std::deque<std::string> Captions;
-
-			auto Rasterize(const FMonaTextRun& Run, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
 
 			auto CreateTarget(uint32 Width, uint32 Height) const -> FRasterTarget
 			{
@@ -193,43 +64,14 @@ namespace Durin::Mona
 			}
 
 			DURIN_NONCOPYABLE(FWindowsFontBackend)
-			auto Shape(const FMonaTextRun& Run, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
+			auto Shape(const std::string& Text, const FMonaStyle& Style, float Scale) -> std::shared_ptr<const FMonaTextLayout>;
 		};
 
 		thread_local std::optional<FWindowsFontBackend> Backend;
 
-		auto FWindowsFontBackend::Shape(const FMonaTextRun& Run, const FMonaStyle& Style)
-			-> std::shared_ptr<const FMonaTextMask>
+		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style, float Scale)
+			-> std::shared_ptr<const FMonaTextLayout>
 		{
-			const auto& Text = Run.Text;
-			if (!Backend || Style.Family != "Segoe UI" || Style.FontSize != 16 || Text.size() > 32 || !Run.NumberBegin)
-				return Rasterize(Run, Style);
-
-			auto Caption = Text.substr(0, Run.NumberBegin);
-			auto It = Runs.find(Caption);
-			if (It != Runs.end() && It->second.Text == Text) return It->second.Mask;
-
-			auto Mask = Rasterize(Run, Style);
-			// At most 6 MiB of coverage per application thread, independent of list size.
-			if (!Mask || Mask->Width > 192 || Mask->Height > 32) return Mask;
-			if (It == Runs.end())
-			{
-				if (Captions.size() == 256)
-				{
-					Runs.erase(Captions.front());
-					Captions.pop_front();
-				}
-				Captions.push_back(Caption);
-				It = Runs.try_emplace(std::move(Caption)).first;
-			}
-			It->second = {Text, Mask};
-			return Mask;
-		}
-
-		auto FWindowsFontBackend::Rasterize(const FMonaTextRun& Run, const FMonaStyle& Style)
-			-> std::shared_ptr<const FMonaTextMask>
-		{
-			const auto& Text = Run.Text;
 			if (!Draw) return {};
 			const bool bDefault = Style.Family == "Segoe UI" && Style.FontSize == 16;
 			ComPtr<IDWriteTextFormat> TemporaryFormat;
@@ -253,20 +95,42 @@ namespace Durin::Mona
 			DWRITE_TEXT_METRICS Metrics{};
 			DWRITE_OVERHANG_METRICS Ink{};
 			if (FAILED(Layout->GetMetrics(&Metrics)) || FAILED(Layout->GetOverhangMetrics(&Ink))) return {};
-			const float X = std::ceil(std::max(0.f, Ink.left));
-			const float Y = std::ceil(std::max(0.f, Ink.top));
-			auto Mask = std::make_shared<FMonaTextMask>();
-			Mask->Width = static_cast<uint32>(std::clamp(std::ceil(X + std::max(Metrics.widthIncludingTrailingWhitespace,
-				Metrics.layoutWidth + Ink.right)), 1.f, 4096.f));
-			Mask->Height = static_cast<uint32>(std::clamp(std::ceil(Y + std::max(Metrics.height,
-				Metrics.layoutHeight + Ink.bottom)), 1.f, 1024.f));
+			float X = std::ceil(std::max(0.f, Ink.left));
+			float Y = std::ceil(std::max(0.f, Ink.top));
+			auto Result = std::make_shared<FMonaTextLayout>();
+			Result->Size.x = std::clamp(std::ceil(X + std::max(Metrics.widthIncludingTrailingWhitespace,
+				Metrics.layoutWidth + Ink.right)), 1.f, 4096.f);
+			Result->Size.y = std::clamp(std::ceil(Y + std::max(Metrics.height,
+				Metrics.layoutHeight + Ink.bottom)), 1.f, 1024.f);
+			Result->Scale = Scale;
+			Result->PixelSize = Result->Size;
+			// Keep logical metrics stable. Rasterize at the device size when it fits the mask budget.
+			if (Scale > 1 && Result->Size.x * Scale <= 4096 && Result->Size.y * Scale <= 1024)
+			{
+				if (FAILED(Layout->SetFontSize(Style.FontSize * Scale, {0, static_cast<UINT32>(Content.size())}))) return {};
+				Result->PixelSize = {std::ceil(Result->Size.x * Scale), std::ceil(Result->Size.y * Scale)};
+				X *= Scale;
+				Y *= Scale;
+			}
+			if (Backend && Style.bUseGlyphAtlas)
+			{
+				if (!Atlas)
+				{
+					Atlas = Microsoft::WRL::Make<FWindowsGlyphAtlas>();
+					if (Atlas && SUCCEEDED(Write->CreateRenderingParams(&Atlas->Params)))
+						Atlas->Surface = CreateTarget(FWindowsGlyphAtlas::Tile, FWindowsGlyphAtlas::Tile);
+				}
+				if (Atlas && Atlas->Draw(*Layout.Get(), X, Y, *Result)) return Result;
+				if (Atlas && !Atlas->Surface.Target) Atlas.Reset();
+			}
 
+			auto Mask = std::make_shared<FMonaTextMask>();
+			Mask->Width = static_cast<uint32>(Result->PixelSize.x);
+			Mask->Height = static_cast<uint32>(Result->PixelSize.y);
+			Result->Mask = Mask;
 			// Keep one software target for changing labels. Large masks never grow it.
 			constexpr uint32 ScratchWidth = 256, ScratchHeight = 64;
 			const bool Reuse = Backend && Mask->Width <= ScratchWidth && Mask->Height <= ScratchHeight;
-			const bool Numeric = Reuse && bDefault && X == 0 && Y == 0
-				&& Digits.Prepare(Run, *Layout.Get(), *Mask);
-			if (Numeric && Digits.Compose(Text, *Mask)) return Mask;
 			FRasterTarget Temporary;
 			auto& Surface = Reuse ? Scratch : Temporary;
 			if (!Surface.Target)
@@ -274,22 +138,17 @@ namespace Durin::Mona
 				Surface = Reuse ? CreateTarget(ScratchWidth, ScratchHeight) : CreateTarget(Mask->Width, Mask->Height);
 				if (!Surface.Target) return {};
 			}
-			auto& [Bitmap, Target, Brush] = Surface;
-			const WICRect Region{0, 0, static_cast<INT>(Mask->Width), static_cast<INT>(Mask->Height)};
+			auto& Target = Surface.Target;
 			Mask->Pixels.resize(Mask->Width * Mask->Height);
 			Target->BeginDraw();
 			Target->Clear(D2D1::ColorF(0.f, 0.f, 0.f, 0.f));
-			Target->DrawTextLayout({X, Y}, Layout.Get(), Brush.Get());
-			if (FAILED(Target->EndDraw()) || FAILED(Bitmap->CopyPixels(&Region, Mask->Width * 4, Mask->Width * Mask->Height * 4,
-				reinterpret_cast<BYTE*>(Mask->Pixels.data()))))
+			Target->DrawTextLayout({X, Y}, Layout.Get(), Surface.Brush.Get());
+			if (FAILED(Target->EndDraw()) || !Surface.ReadCoverage(Mask->Width, Mask->Height, Mask->Pixels.data()))
 			{
 				Surface = {};
 				return {};
 			}
-			// Mona samples straight alpha and applies the foreground tint in the shader.
-			for (auto& Pixel : Mask->Pixels) Pixel |= 0x00ffffffu;
-			if (Numeric) Digits.Learn(Text, Mask);
-			return Mask;
+			return Result;
 		}
 	}
 #endif
@@ -299,7 +158,7 @@ namespace Durin::Mona
 #if defined(_WIN32)
 		const double Start = Review::Now();
 		// Exercise the software target as well as the factories before the first widget measures.
-		if (!Backend.emplace().Shape({"A"}, FMonaStyle{}))
+		if (!Backend.emplace().Shape("A", FMonaStyle{}, 1))
 		{
 			Backend.reset();
 			DURIN_WARN("Mona font warmup failed. Labels will retry with scoped resources.");
@@ -315,13 +174,13 @@ namespace Durin::Mona
 #endif
 	}
 
-	auto FMonaFontServices::Shape(const FMonaTextRun& Run, const FMonaStyle& Style)
-		-> std::shared_ptr<const FMonaTextMask>
+	auto FMonaFontServices::Shape(const std::string& Text, const FMonaStyle& Style, float Scale)
+		-> std::shared_ptr<const FMonaTextLayout>
 	{
 #if defined(_WIN32)
-		if (Backend) return Backend->Shape(Run, Style);
+		if (Backend) return Backend->Shape(Text, Style, Scale);
 		// Standalone widget roots can measure before application creation.
-		return FWindowsFontBackend{}.Shape(Run, Style);
+		return FWindowsFontBackend{}.Shape(Text, Style, Scale);
 #else
 		return {};
 #endif

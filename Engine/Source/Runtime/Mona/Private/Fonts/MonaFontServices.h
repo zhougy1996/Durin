@@ -2,11 +2,11 @@
 
 #include "CoreMinimal.h"
 
+#include "Widgets/MWidget.h"
+
 namespace Durin
 {
 	struct FMonaStyle;
-	struct FMonaTextMask;
-	struct FMonaTextRun;
 }
 
 namespace Durin::Mona
@@ -17,6 +17,6 @@ namespace Durin::Mona
 	public:
 		static auto Initialize() -> void;
 		static auto Shutdown() -> void;
-		static auto Shape(const FMonaTextRun& Run, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
+		static auto Shape(const std::string& Text, const FMonaStyle& Style, float Scale) -> std::shared_ptr<const FMonaTextLayout>;
 	};
 }

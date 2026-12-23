@@ -13,6 +13,7 @@ namespace Durin::Mona
 		FVector2f Position;
 		FVector2f UV;
 		uint32 Color;
+		float IsText;
 	};
 
 	struct FSurfaceBatch

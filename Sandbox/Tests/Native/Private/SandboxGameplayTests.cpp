@@ -218,7 +218,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	ASSERT_TRUE(Hud && !Hud->empty());
 	EXPECT_EQ(Host.Paint(Size), Hud);
 #if defined(_WIN32)
-	EXPECT_TRUE(std::ranges::any_of(*Hud, [](const auto& Box) { return Box.Text && !Box.Text->Pixels.empty(); }));
+	EXPECT_TRUE(std::ranges::any_of(*Hud, [](const auto& Box) { return Box.Text && !Box.Text->Mask->Pixels.empty(); }));
 #endif
 	FGameInputState Movement;
 	FGameInputStateTestAccess::EnableAndFocus(Movement);

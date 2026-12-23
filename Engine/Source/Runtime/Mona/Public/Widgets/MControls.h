@@ -15,16 +15,9 @@ namespace Durin
 		uint32 Background = 0xff392d24;
 		uint32 Focus = 0xffedc36a;
 		uint32 Pressed = 0xff786138;
+		// Disable to use whole-line rasterization as a reference.
+		bool bUseGlyphAtlas = true;
 		auto operator==(const FMonaStyle&) const -> bool = default;
-	};
-
-	// UTF-8 byte range of the formatted number. Plain labels have an empty range.
-	struct FMonaTextRun
-	{
-		std::string Text;
-		size_t NumberBegin = 0;
-		size_t NumberEnd = 0;
-		auto operator==(const FMonaTextRun&) const -> bool = default;
 	};
 
 	class MLabel : public MLeafWidget
@@ -35,15 +28,14 @@ namespace Durin
 		MONA_API auto SetStyle(FMonaStyle Value) -> void;
 
 	protected:
-		MONA_API auto SetTextRun(FMonaTextRun Value) -> void;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto GetStyle() const -> const FMonaStyle& { return Style; }
 
 	private:
-		FMonaTextRun Run;
+		std::string Text;
 		FMonaStyle Style;
-		mutable std::shared_ptr<const FMonaTextMask> Mask;
+		mutable std::shared_ptr<const FMonaTextLayout> Layout;
 	};
 
 	class MButton final : public MLabel

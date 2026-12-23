@@ -510,6 +510,21 @@ namespace Durin
 		}
 
 		auto PreviousWindowProc = reinterpret_cast<WNDPROC>(Window->PreviousWindowProcedure);
+		if (Message == WM_GETDPISCALEDSIZE && Window->Definition->bScaleToMonitor)
+		{
+			// Scale the client area, then add the target monitor's frame. Scaling the
+			// outer rect also scales title bar rounding into the content area.
+			RECT Client;
+			::GetClientRect(WindowHandle, &Client);
+			const UINT Dpi = ::GetDpiForWindow(WindowHandle);
+			const UINT Next = static_cast<UINT>(WParam);
+			RECT Bounds{0, 0, MulDiv(Client.right, Next, Dpi), MulDiv(Client.bottom, Next, Dpi)};
+			::AdjustWindowRectExForDpi(&Bounds, ::GetWindowLongW(WindowHandle, GWL_STYLE), FALSE,
+				::GetWindowLongW(WindowHandle, GWL_EXSTYLE), Next);
+			*reinterpret_cast<SIZE*>(LParam) = {Bounds.right - Bounds.left, Bounds.bottom - Bounds.top};
+			return TRUE;
+		}
+
 		if (Message == WM_CAPTURECHANGED && GApp && Window->GlfwWindow)
 		{
 			if (auto PlatformWindow = FindPlatformWindow(Window->GlfwWindow))
@@ -679,6 +694,9 @@ namespace Durin
 		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 		glfwWindowHint(GLFW_RESIZABLE, WindowMode == EWindowMode::Windowed);
 		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#if defined(_WIN32)
+		glfwWindowHint(GLFW_SCALE_TO_MONITOR, Definition->bScaleToMonitor);
+#endif
 		glfwWindowHint(GLFW_DECORATED, Definition->DecorationMode == EWindowDecorationMode::None ? GLFW_FALSE : GLFW_TRUE);
 #if defined(__APPLE__)
 		glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_TRUE);

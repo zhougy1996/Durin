@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Visible-range arrangement clears the scrolling floor against virtualized ImGui. Fixed-height widget recycling bounds live rows through 10,000 properties. Cached caption coverage cuts repeat scrolling costs. First visits remain expensive, and neither scrolling nor drag clears the variability gate against clipped ImGui in the latest captures. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
+The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Visible-range arrangement clears the scrolling floor against virtualized ImGui. Fixed-height widget recycling bounds live rows through 10,000 properties. The historical timings use specialized text caches that the [glyph atlas](#glyph-atlas-feasibility) has since replaced. First visits remain expensive, and neither scrolling nor drag clears the variability gate against clipped ImGui in the latest captures. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
 
 The [P1 baseline](MonaNativeSurface.md) measured the whole editor with a live scene. P3G measured paced game frame intervals. Neither isolates the work of equivalent UI. Use these records to reproduce fixtures only.
 
@@ -385,6 +385,163 @@ After removing probes the five test targets from the previous validation passed 
 
 The subsequent [text refactor](../Runtime/Application/MonaWidgets.md#common-controls) moved numeric boundaries to MNumericDrag. The five test targets passed (`20261223-020740`). MonaViewportTests also passed after expanding pixel comparisons to 780 masks including digits in captions and units (`20261223-020819`). Editor and game builds passed (`20261223-020828`, `20261223-020834`). Timings above predate the refactor.
 
+### Glyph atlas feasibility
+
+The original [Windows prototype](../Runtime/Application/MonaWidgets.md#glyph-atlas) followed Slate's shaped glyph lookup and atlas placement model. It exercised plain labels and numeric controls through the same surface packet path, independently of both specialized caches. At logical scale, reconstruction from the emitted UVs matched DirectWrite alpha for mixed Chinese and Latin text, multiple lines, different font sizes and 130 numeric values. Tests also check shared pages and batching, immutable snapshots, fallback for mixed-direction text, large type and page exhaustion, and recovery on the next label. A rejected callback must invalidate the whole line even if DirectWrite reports success.
+
+The prototype initially retained the old default pending GPU validation. The single-page copy-on-write prototype can keep multiple versions resident. No timing or resource comparison was made. The five native test targets passed (`20261223-021809`), as did the editor and game builds (`20261223-021839`, `20261223-021846`).
+
+The [Vulkan readback test](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) initially found a maximum red-channel difference of 100 at 125% scale. Filtering individual glyphs before blending changed touching edges. Mona now composes cached glyphs in logical pixels before scaling, fractional placement or translucent tint. Opaque pixel-aligned text at 1:1 still samples the atlas directly.
+
+On a GeForce RTX 3090, `FEditorGridVulkanTests.MonaGlyphAtlasMatchesWholeLineAtDisplayScales` passed 30 offscreen comparisons against uncached whole-line rendering at 100%, 125%, 150%, 175%, 200% and 225% (`20261223-023259`). The test changes a signed value inside mixed Chinese and Latin text, returns to zero, and exercises fractional placement, clipping and tint. All RGBA8 channels stayed within one level. This initial run covered surface scaling only.
+
+The atlas is now the Windows application default. The digit columns and caption-indexed whole-line cache were removed. Whole-line rasterization remains the fallback. Five native test targets passed, including 780 dynamic numeric mask comparisons (`20261223-023307`). Editor and game builds passed (`20261223-023322`, `20261223-023330`). These are correctness checks only.
+
+### Monitor transitions and atlas lifetime
+
+The Win64 Debug Sandbox editor ran a temporary native property list with 10,000 camera X bindings, ten visible rows and 3,000 rotating Chinese characters. The panel traversed 1,001 offsets three times, moving between a 3840 × 2160 monitor at 200% and a 2560 × 1440 monitor at 150% every 600 frames. All nine crossings registered. Each display received 3,000 frames. The client and framebuffer stayed at 480 × 380 on both, so this exercised [native 1:1 rendering](../Runtime/Application/MonaWidgets.md#glyph-atlas). The test did not establish automatic physical text resizing.
+
+All offsets and rebinds matched. Every scrolling frame had geometry. At identical offsets, vertex counts agreed across atlas-only frames. The 72 frames with a whole-line mask were excluded from that count comparison. The render cache held at most ten text textures. Weak references to submitted masks peaked at ten in every 600-frame block. Clearing panel content dropped the texture count to zero. The probe still held the list and ten masks. A second run released the list too, leaving only the active font page for the last 101 submissions. These counts describe ownership, not driver allocations or total process memory. Live checks covered geometry and resources. Pixel comparisons used separate offscreen Vulkan targets.
+
+Local evidence in `Build/MonaP4/` includes `AtlasTravel` and `AtlasRelease` with suffixes `.patch`, `.csv` and `.csv.gpu`. Each patch applies separately to `07e24776e`. Build LevelEditor and Mona, set `DURIN_ATLAS_LOG` to a fresh absolute CSV path, and run Sandbox with 6,100 or 1,300 exit ticks respectively. Editor log prefixes are `20261223-024028` and `20261223-024232`. The probes were removed and LevelEditor rebuilt (`20261223-024354`).
+
+The [scrolling test](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) compares 1,024 rebindings against whole-line coverage while alternating 150% and 200%. It checks fallback recovery, immutable queued data and release after packet and application teardown. MonaViewportTests passed (`20261223-024443`). Vulkan readback passed 50 comparisons with independent renderer caches (`20261223-024349`). Returning to 100% reproduced the initial pixels exactly. Replaced scaled masks expired and an empty submission cleared the texture map.
+
+### Native DPI scaling
+
+The [native surface](../Runtime/Application/MonaWidgets.md#native-surfaces) follows Slate's window-root conversion. Windows client pixels divided by monitor scale give logical bounds and pointer coordinates. The existing packet builder maps logical geometry to the actual framebuffer. The earlier 1:1 scrolling capture predates this policy.
+
+In the Sandbox editor, scaling the entire decorated window produced a 598 × 357 client at 150% and 801 × 480 on return to 200% (`20261223-025758`). Scaling the client before adding the new frame fixed the drift. Over seven monitor changes the 400 × 240 logical panel used 600 × 360 and 800 × 480 respectively. All 444 recorded draws had the expected text origin (12 or 16 pixels), first-row clip height (57 or 76 pixels) and final clip edge. Eight scripted pointer drags of 12 logical units each advanced the numeric field by three steps on both displays (`20261223-025837`).
+
+Local evidence under `Build/MonaP4/` includes `NativeTravel.patch` and `NativeTravel1` and `NativeTravel2` logs with `.csv` and `.csv.gpu` suffixes. The temporary probe moves the panel every 60 ticks. Build LevelEditor and Mona, set `DURIN_ATLAS_LOG` to a fresh absolute CSV path and run Sandbox with 450 exit ticks. The probe was removed before the five native test targets passed (`20261223-025949`). The [window test](../../Engine/Tests/Native/EngineTests/Private/Application/NativeWindowModalLoopTests.cpp) uses attached displays. The [surface test](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) simulates 125%, 150% and 200%, including a scale-only change between preparation and submission and cancellation of a captured edit.
+
+The 50-case Vulkan glyph readback passed (`20261223-030052`). Editor targets, including the Vulkan window consumers, built successfully (`20261223-030104`), as did the standalone Sandbox game and plugins (`20261223-030151`).
+
+### High-DPI font clarity
+
+Following Slate's use of the scaled em size in the glyph cache, Mona now measures in logical units and [rasterizes at the surface scale](../Runtime/Application/MonaWidgets.md#glyph-atlas). The original 16-pixel coverage was enlarged by the sampler. The replacement draws at 20, 24, 28, 32 and 36 pixels on 125%, 150%, 175%, 200% and 225% surfaces. It snaps the run origin once, retaining fractional advances. Oversized masks keep the original resolution limit.
+
+The GeForce RTX 3090 Vulkan readbacks used mixed Chinese and Latin text, four numeric values, fractional placement, clipping and translucent tint. All 20 distinct high-DPI outputs matched whole-line DirectWrite at the physical em size and aligned origin byte for byte. The four 100% frames matched the old path, including fractional placement. For a relative edge check, sum squared adjacent red-channel differences horizontally and vertically and divide by the sum of absolute differences. Mean scores over the four values rose from 81.86 to 140.12 at 125%, 71.01 to 127.26 at 150%, 65.68 to 128.04 at 175%, 57.61 to 125.72 at 200% and 53.51 to 125.13 at 225%. This measures edge contrast on this fixture, including alignment effects. Inspection of the unscaled frames confirmed clearer character strokes and decimal points.
+
+Local evidence in `Build/MonaP4/` includes `FontReadback.patch`, `TextBefore/` and `TextAfter/` (`20261223-030555`, `20261223-030832`). The permanent [Vulkan test](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) compares 50 draws against a separate 1:1 whole-line layout at the target font size (`20261223-030945`). Five native test targets passed (`20261223-031010`).
+
+The Sandbox editor repeated the 450-tick native DPI run with `GlyphTravel.patch` and `GlyphTravel.csv` plus `.gpu` under the same directory (`20261223-031052`). Across seven monitor transitions, all 444 recorded draws used 33-pixel text masks at 150% and 44-pixel masks at 200% with a constant 38-unit row. Eight scripted drags advanced the mixed-script numeric field by three steps each. The live probe checked uploaded dimensions, positions, clips and input. Pixel comparisons used offscreen readback.
+
+After probe removal, MonaViewportTests passed with oversized-mask fallback and recovery checks (`20261223-031214`). Editor and standalone game builds including plugins passed (`20261223-031243`, `20261223-031306`).
+
+### Mixed-DPI atlas memory
+
+Two Win64 Debug Sandbox editor windows each displayed six mixed Chinese/Latin numeric rows at logical sizes 12, 14, 16, 18, 21 and 24. One window started on the 200% display and the other on the 150% display. Both changed values for 600 ticks and swapped displays every 60 ticks. The probe closed the windows individually, reopened both twice and checked three intervals with no panels. Each run recorded 1,814 native surface draws.
+
+| Tracked resource | Peak live count | Peak bytes | After both panels closed, fixed run |
+| --- | ---: | ---: | --- |
+| CPU atlas page versions | 18 | 18,874,368 | 1 active page until font shutdown |
+| CPU composed masks | 36 | 1,669,968 | 0 |
+| CPU whole-line fallback masks | 1 | 105,072 | 0 |
+| Vulkan allocations for MonaText images | 60 | 4,290,560 | 0 after two ticks in each observed interval |
+
+These are independent peaks from allocation events. CPU counts cover pixel payload only. Vulkan counts include in-flight images through deferred destruction. They exclude allocator pools, other rendering resources and driver overhead. The results do not measure process memory. The first static pair retained 12 page versions. Updating labels copied pages while earlier layouts remained visible. Each of ten swap intervals peaked at 12 pages at tick boundaries, with 18 briefly live during replacement. Across the run 4,730 page versions were created and all released by shutdown. This is substantial allocation churn even though ownership stayed bounded in this fixture.
+
+Before the fix, one 73,728-byte image survived each close until another surface drew or the application exited. Vulkan's pending graphics descriptor state retained the final shader binding. The [surface renderer](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaSurfaceRenderer.cpp) now restores its shared white texture after drawing. The [readback test](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) reproduced the extra reference after GPU idle (`20261223-032248`) and passed after the fix (`20261223-032339`). [MonaViewportTests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) passed the shared-size, snapshot, scale change and independent release checks (`20261223-032350`).
+
+Local artifacts in `Build/MonaP4/` use stems `AtlasMemory` and `AtlasMemoryIdle` (logs `20261223-031930` and `20261223-032058`). Apply each temporary patch independently to `caa1d57d8`, build LevelEditor, Mona and VulkanRHI, and set `DURIN_ATLAS_LOG` to a fresh absolute CSV path. Run Sandbox with 1,220 exit ticks and use `AtlasMemory.py <stem>` to pair allocations and releases. The instrumented variant rebound the same white texture using separate shader parameters. All instrumentation was removed for the final tests.
+
+### Incremental glyph atlas updates
+
+The [previous run](#mixed-dpi-atlas-memory) copied 1 MiB on the first new ink slot whenever a label, snapshot or packet still shared the current page. Changing sizes, physical scales, glyphs and fractional pen positions all introduce distinct keys. UE 5.8 Slate's `FSlateTextureAtlas::AddTexture` fills one free slot and marks the atlas dirty. Its `FSlateFontAtlasRHI::ConditionalUpdateTexture` still copies the entire atlas. Mona now preserves published slots, including padding, and appends in place. For direct sampling each surface tracks its last uploaded packing row and revision independently. Only the first upload needs a complete page. Subsequent uploads include the last open row and any newer rows.
+
+| Same two-window workload | Copy on write | Append in place |
+| --- | ---: | ---: |
+| CPU pages created | 4,730 | 37 |
+| Static pair, live pages | 12 | 1 |
+| Peak CPU page payload | 18 MiB | 2 MiB |
+| Peak composed mask payload | 1,669,968 B | 1,669,968 B |
+| Peak Vulkan text image allocations | 4,290,560 B | 4,290,560 B |
+
+All 36 replacements followed page exhaustion at 393–430 ink slots. The overflowing line used whole-line fallback. Both high-DPI windows still submit composed coverage. Across 1,814 draws there were 10,884 Vulkan image allocations. At all three closures the masks disappeared within one tick and the images within four. One active CPU page remained until shutdown, then all tracked counts reached zero. The table excludes allocator pools, object overhead and process memory.
+
+The second editor run checked 7,200 atlas layouts against independent whole-line rasterization with identical coverage bytes (3,608 at 150% and 3,592 at 200%). These comparisons took place before submission. The separate Vulkan readback test covers 100–225% scaling and a second texture that skips updates, catches up and replays the original snapshot. It checks output within one channel level of the whole-line reference and exact replay.
+
+Local artifacts in `Build/MonaP4/` use stems `AtlasAppend` and `AtlasAppendCheck` (logs `20261223-033238` and `20261223-033328`). Apply `AtlasAppend.patch` to `a85aa0ab3` for the temporary probes. Use the preceding 1,220-tick procedure and enable `DURIN_ATLAS_CHECK=1` only for the separate pixel comparison. The extra reference masks would distort memory counts.
+
+### Direct high-DPI glyph sampling
+
+UE 5.8 Slate's `ElementBatcher.cpp` uses atlas offsets and pixel-sized glyph quads for bitmap text. Mona now snaps the high-DPI run origin once and uses physical glyph bounds when the target matches the raster scale. Additional resampling, translucent tint and fractional 100% origins keep whole-line composition.
+
+The same six-size, two-window editor fixture swapped 150% and 200% displays ten times. A separate run sampled every thirteenth prepared packet. It rendered the actual packet and the previous composed version of the same paint list into independent RGBA8 targets. All 72 pairs at 600 × 480 and 70 pairs at 800 × 640 matched byte for byte. An initial probe hit an open-buffer assertion during synchronous readback. The completed probe flushed rendering commands after each comparison. Production code adds no flush. The Vulkan automation also checks 100–225% against DirectWrite within one channel level and verifies atlas selection, clipping, fractional positions and texture retirement.
+
+| Tracked resource across 1,814 native draws | Whole-line composition | Direct sampling |
+| --- | ---: | ---: |
+| Temporary composed masks created | 11,004 | 0 |
+| Vulkan text image allocations | 10,884 | 114 |
+| Peak live images | 60 | 5 |
+| Peak Vulkan image bytes | 4,290,560 | 4,399,104 |
+| Median live bytes at ticks 120–719 | 2,445,312 | 2,097,152 |
+| Median live bytes at ticks 735–769, one window | 860,160 | 1,048,576 |
+
+Each surface now holds its own 1 MiB page texture. A small window can use more memory, and old and new pages can coexist with a fallback line during rollover. The 36 full-page fallbacks remained. In-flight image counts depend on scheduling. All text images retired within four ticks of each paired closure and all CPU pages at shutdown. These counts exclude allocator pools and driver overhead.
+
+Compare the preceding `AtlasAppend` baseline with `AtlasPhysical` (memory, `20261223-033929`) and `PhysicalReplay3` (readback, `20261223-034200`) in `Build/MonaP4/`. Apply the corresponding temporary patch independently to `9a3f3b65a` and repeat the 1,220-tick procedure. The readback probe records dimensions, byte and vertex counts, maximum channel delta and differing byte count in `.csv.compare`.
+
+### Single-channel glyph coverage
+
+UE 5.8 Slate selects `PF_A8` for alpha-only font textures. Mona stores the Direct2D alpha byte in `R8_UNORM` for atlas pages, composed masks and whole-line fallback. A text flag selects red-channel coverage in the shared surface shader. Ordinary images retain their RGBA sampling.
+
+The Vulkan test compared 50 mixed Chinese, Latin and changing numeric samples at 100–225% against white RGBA8 textures reconstructed from the same coverage. Output matched exactly. The independent whole-line DirectWrite comparison also passed within one channel level. During ten monitor swaps the two six-size editor windows produced 72 sampled frames at 150% and 70 at 200%. All 142 R8/RGBA8 offscreen pairs matched byte for byte. Readback and memory tracking ran separately.
+
+| Same 1,814 native draws | RGBA8 | R8 |
+| --- | ---: | ---: |
+| CPU pixels per atlas page | 1 MiB | 256 KiB |
+| CPU atlas peak, two live pages | 2 MiB | 512 KiB |
+| Peak CPU whole-line fallback | 105,072 B | 26,268 B |
+| Median Vulkan text images, ticks 120–719 | 2 MiB | 512 KiB |
+| Peak Vulkan text images, including deferred destruction | 4,399,104 B | 1,105,920 B |
+
+Both runs created 37 CPU pages and 114 Vulkan text images. Page exhaustion produced 36 fallback lines in each run. All three paired closures retired all text images within four ticks. One CPU page stayed active until font shutdown, then all tracked counts reached zero. The table excludes unchanged Direct2D BGRA raster targets, allocator pools, driver overhead and vertices. The text flag adds four bytes per vertex (1,872 extra bytes for the largest sampled packet).
+
+Compare `AtlasPhysical` with `R8Memory` (`20261223-035222`) and `R8Replay` (`20261223-035250`) under `Build/MonaP4/`. Apply `R8Memory.patch` to `d2ef7baa7`, rebuild the editor fixture and repeat the 1,220-tick procedure. Enable `DURIN_ATLAS_CHECK=1` only for replay. The temporary probes and synchronous readback are absent from production.
+
+### Full atlas retry
+
+UE 5.8 Slate's `FSlateFontCache::AddNewEntry` tries existing pages, then allocates another page for the glyph. Mona keeps one active page and one texture per layout. When an existing page runs out of space, it replays that layout once on a fresh page using the same DirectWrite layout and raster target. Starting empty already tests whether the layout fits. Old snapshots and packets keep their original page.
+
+The new mixed-DPI rollover test and the 1,024-step scrolling test failed before the change (`20261223-035700`) and passed afterward (`20261223-035756`). Scrolling retained only the intentional RTL fallback. In a separate editor run, all 7,236 atlas layouts matched whole-line DirectWrite coverage. All 173 Vulkan readback pairs matched composed coverage byte for byte (77 at 150%, 96 at 200%). The probe sampled every thirteenth prepared packet and every packet containing both pages, including 36 mixed-page draws.
+
+| Same 1,814 native draws and ten swaps | R8 baseline | With retry |
+| --- | ---: | ---: |
+| Whole-line fallbacks | 36 | 0 |
+| CPU pages created | 37 | 41 |
+| Peak live CPU page pixels | 512 KiB | 512 KiB |
+| Vulkan text images created | 114 | 86 |
+| Median Vulkan text image bytes, ticks 120–719 | 524,288 | 524,288 |
+| Peak Vulkan text image bytes | 1,105,920 | 1,048,576 |
+
+Replaying a complete layout places its glyphs on the new page and can fill it sooner. All 40 rollovers succeeded. Each of three paired closures released all images within four ticks. Only the active CPU page remained until shutdown, when all tracked counts reached zero.
+
+Keep whole-line rendering for layouts that exceed an empty page, unsupported shaping or bounds, and failed glyph rasterization. Standalone roots lack a persistent atlas. Explicit opt-out provides the independent reference. The subsequent [physical bounds check](#physical-glyph-bounds) replaced the size-32 cutoff. Translucent or resampled atlas text uses a separate coverage composition path.
+
+Local artifacts in `Build/MonaP4/` compare `R8Memory` with `RetryMemory` (`20261223-035912`) and `RetryReplay` (`20261223-035928`). Apply `RetryMemory.patch` to `731e3dcf4` and repeat the previous two runs. Only replay enables `DURIN_ATLAS_CHECK=1`.
+
+### Physical glyph bounds
+
+Slate 5.8 uses the rasterized bitmap dimensions in `SlateFontRenderer.cpp` and checks glyph size against atlas capacity in `FSlateFontCache::AddNewEntry`. Mona now uses the resolved face's metrics and physical em size to position the ink inside its 128 × 128 temporary tile. The old centered baseline left only half the tile for ascenders. The final border and line checks still reject clipped ink.
+
+The bounds-only prototype produced coverage differences of two levels on 35 mixed numeric lines at size 64 and 200%. All observed discrepancies occurred in runs for which DirectWrite recommended outline rendering. Those runs now use the whole-line path without dropping the shared atlas. No new logical size cutoff was introduced.
+
+Two editor windows displayed dynamic Chinese/Latin numeric rows at sizes 36, 42, 48, 56, 64 and 80 and swapped between 150% and 200% ten times. At 150% sizes through 64 used atlas coverage. At 200% sizes through 48 did. All 4,824 atlas layouts matched independent DirectWrite coverage exactly. For each display 40 sampled full-window Vulkan readbacks matched the composed coverage reference byte for byte. Automated tests also compare accented text, descenders and mixed glyphs at fractional scales and verify return to an earlier page.
+
+| 1,814 native draws | Logical cutoff 32 | Physical bounds and mode |
+| --- | ---: | ---: |
+| Whole-line masks created | 7,236 | 2,412 |
+| Peak CPU atlas pages | 1 | 4 |
+| Peak combined CPU page and line pixel bytes | 3,948,654 | 3,078,814 |
+| Vulkan text images created | 7,122 | 3,240 |
+| Peak Vulkan text image bytes | 6,094,848 | 5,341,184 |
+
+Large glyphs filled 436 pages during the run. Only the active 256 KiB page remained after closure. In each of three cycles the fallback masks retired within one tick and the images within four. All tracked counts reached zero at shutdown. These event peaks exclude raster targets, allocator pools and other process memory.
+
+Local artifacts under `Build/MonaP4/` use `InkBaseline`, `InkReplay` (bounds only), `InkMode` and `InkModeReplay`. Apply `InkMode.patch` to `778047876` and repeat the 1,220-tick procedure. Set `DURIN_ATLAS_LIMIT=1` only to reproduce the cutoff baseline and `DURIN_ATLAS_CHECK=1` only for the pixel checks.
+
 ### Stationary game comparison
 
 Each pair used 1280 × 720, the startup camera and zero input. Log prefixes in execution order were 201944, 202000, 202016, 202034, 202051, 202107. Each HUD run logged main viewport overlay presentation. Analyzer checks matched target, generation, size and frame for all 1,800 measured overlay rows.
@@ -507,6 +664,17 @@ Requires the frozen baseline and Stage 2 parity table.
 - [x] Split virtual scrolling by stage, compare caption coverage reuse with pixel checks and repeat scrolling and drag against clipped ImGui.
 - [x] Separate row updates from layout traversal and test clipping, cancellation and partial generation.
 - [x] Supply numeric text boundaries from the control and verify caption, value and unit rendering across rebinds.
+- [x] Prototype a shared glyph atlas and compare logical coverage with both specialized caches bypassed.
+- [x] Validate scaled Vulkan output against whole-line rendering and replace both specialized caches.
+- [x] Check [monitor transitions and atlas lifetime](#monitor-transitions-and-atlas-lifetime) during sustained editor scrolling and verify resource release and pixel stability.
+- [x] Apply [native DPI scaling](#native-dpi-scaling) to retained window sizing, layout, text, pointer input and clipping and verify cross-monitor moves.
+- [x] Compare [high-DPI font clarity](#high-dpi-font-clarity) against scaled logical coverage and verify device-size glyphs across displays.
+- [x] Audit [mixed-DPI atlas memory](#mixed-dpi-atlas-memory) through simultaneous windows, repeated moves, closure, reopening and shutdown.
+- [x] Verify [incremental glyph atlas updates](#incremental-glyph-atlas-updates) with delayed uploads, retained snapshots and two moving windows.
+- [x] Compare [direct high-DPI glyph sampling](#direct-high-dpi-glyph-sampling) with composed masks for pixel equality, texture allocation and release.
+- [x] Verify [single-channel glyph coverage](#single-channel-glyph-coverage) against RGBA8 pixels, allocation sizes and resource lifetimes.
+- [x] Verify [full atlas retry](#full-atlas-retry) across displays and review remaining whole-line fallback cases.
+- [x] Validate [physical glyph bounds](#physical-glyph-bounds) for large mixed text, clipping, outline fallback and monitor changes.
 - [ ] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
 - [x] Exit with comparable results or a documented evidence gap for each row. Reject claims below the noise floor. Rerun affected pairs if relevant inputs change.
 

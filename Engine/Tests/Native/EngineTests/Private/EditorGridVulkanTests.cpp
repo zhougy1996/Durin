@@ -20,6 +20,10 @@
 #include "Console/ConsoleCommand.h"
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
+#if defined(_WIN32)
+#include "Rendering/MonaSurfaceRenderer.h"
+#include "Widgets/MControls.h"
+#endif
 #include "DynamicRHI.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialCompileLifecycle.h"
@@ -353,6 +357,184 @@ namespace Durin
 			return Pixels;
 		}
 	} // namespace
+
+#if defined(_WIN32)
+	TEST_F(FEditorGridVulkanTests, MonaGlyphAtlasMatchesWholeLineAtDisplayScales)
+	{
+		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+		});
+		ASSERT_TRUE(Resources);
+		Mona::FMonaApplication::Create();
+		FVector2f Logical{256, 48};
+		FMonaWidgetRoot Root, Reference;
+		FMonaStyle Style{.Padding = 5};
+		auto Drag = std::make_shared<MNumericDrag>(0., FMonaNumber{.Precision = 3, .Caption = "位置 X2=", .Units = " m"},
+			MNumericDrag::FNumericEdit{}, Style);
+		Style.bUseGlyphAtlas = false;
+		auto Label = std::make_shared<MLabel>("", Style);
+		Root.SetContent(Drag);
+		Reference.SetContent(Label);
+		Mona::FSurfaceBuffers AtlasBuffers, PlainBuffers, DelayedBuffers, RGBABuffers;
+		auto Render = [&](Mona::FSurfaceBuffers& Buffers, const FMonaPaintList& Paint, FVector2f Pixels, bool RGBAReference = false) {
+			FByteBuffer Bytes;
+			auto Packet = Mona::PrepareSurfacePacket(Paint, Logical, Pixels);
+			EnqueueRenderCommand("MonaTextReadback", [&](FRHICommandListImmediate& Cmd) {
+				FValidationFrame Frame(Cmd);
+				auto Target = GDynamicRHI->RHICreateTexture(Cmd,
+					FRHITextureCreateDesc::Create2D("MonaReadback", uint32(Pixels.x), uint32(Pixels.y), EPixelFormat::RGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+				ASSERT_TRUE(Target);
+				if (RGBAReference)
+				{
+					// Reconstruct the previous white RGBA mask and sample it as a normal image.
+					for (auto& Batch : Packet.Batches)
+					{
+						if (!Batch.Text) continue;
+						const auto Mask = std::move(Batch.Text);
+						std::vector<uint32> RGBA;
+						RGBA.reserve(Mask->Pixels.size());
+						for (uint8 Alpha : Mask->Pixels) RGBA.push_back(0x00ffffffu | (uint32(Alpha) << 24));
+						Batch.Texture = GDynamicRHI->RHICreateTexture(Cmd,
+							FRHITextureCreateDesc::Create2D("MonaRGBAReference", Mask->Width, Mask->Height, EPixelFormat::RGBA8_UNORM)
+								.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
+						Cmd.UpdateTexture2D(Batch.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask->Width, Mask->Height),
+							Mask->Width * 4, std::as_bytes(std::span(RGBA)));
+						Cmd.Transition(std::array{FRHITransitionInfo::Whole(Batch.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+						for (uint32 I = Batch.First; I < Batch.First + Batch.Count; ++I) Packet.Vertices[I].IsText = 0;
+					}
+				}
+				FConsumedViewportOutputs Outputs;
+				ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, false, Outputs));
+				ASSERT_EQ(Buffers.Textures.size(), Paint.empty() || RGBAReference ? 0u : 1u);
+				if (!Buffers.Textures.empty())
+				{
+					EXPECT_TRUE(Buffers.Textures.contains(Packet.Batches.back().Text));
+					EXPECT_EQ(Packet.Batches.back().Texture->GetFormat(), EPixelFormat::R8_UNORM);
+				}
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
+			});
+			FlushRenderingCommands();
+			return Bytes;
+		};
+		// Reuse the same surfaces across monitor changes, including transitions back to 100%.
+		FByteBuffer Initial;
+		FMonaPaintList Original;
+		FTextureRHIRef DelayedTexture;
+		std::weak_ptr<const FMonaTextMask> PreviousCoverage;
+		for (float Scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.25f, 2.f, 1.5f, 2.f, 1.f})
+		{
+			Root.SetSurface(Logical, Scale);
+			// Independent 1:1 DirectWrite reference at the physical em size.
+			Reference.SetSurface(Logical * Scale, 1);
+			Style.FontSize = 16 * Scale;
+			Label->SetStyle(Style);
+			for (double Value : {0., -12.375, 123.456, 9.875, 0.})
+			{
+				SCOPED_TRACE(std::format("DPI={} value={}", Scale, Value));
+				Drag->SetNumber(Value);
+				Label->SetText(std::format("位置 X2={:.3f} m", Value));
+				auto Atlas = *Root.Update();
+				EXPECT_FALSE(Atlas.back().Text->Glyphs.empty());
+				auto Plain = *Reference.Update();
+				Plain.insert(Plain.begin(), Atlas.front());
+				for (auto* Box : {&Atlas.back(), &Plain.back()})
+				{
+					if (Value < 0)
+					{
+						Box->Bounds.Min += FVector2f{0.5f, 0.25f};
+						Box->Bounds.Max += FVector2f{0.5f, 0.25f};
+					}
+					if (Value == 123.456) Box->Clip.Max.x = 97.5f;
+					if (Value == 9.875) Box->Color = 0xccf6f3ed;
+				}
+				if (Scale > 1)
+				{
+					auto& Box = Plain.back();
+					const auto P = Box.Bounds.Min * Scale;
+					Box.Bounds.Min = FVector2f(std::round(P.x), std::round(P.y)) / Scale;
+					Box.Bounds.Max = Box.Bounds.Min + Box.Text->Size / Scale;
+					Box.Clip = Atlas.back().Clip;
+				}
+				const auto A = Render(AtlasBuffers, Atlas, Logical * Scale);
+				EXPECT_EQ(A, Render(RGBABuffers, Atlas, Logical * Scale, true));
+				EXPECT_TRUE(PreviousCoverage.expired());
+				const bool Direct = Value != 9.875 && (Scale > 1 || Value >= 0);
+				EXPECT_EQ(AtlasBuffers.Textures.contains(Atlas.back().Text->Mask), Direct);
+				if (!Direct && !AtlasBuffers.Textures.empty())
+					PreviousCoverage = AtlasBuffers.Textures.begin()->first;
+				if (Scale == 1.f && Value == 0.)
+				{
+					if (Initial.empty())
+					{
+						Initial = A;
+						Original = Atlas;
+						EXPECT_EQ(Render(DelayedBuffers, Atlas, Logical), A);
+						ASSERT_TRUE(DelayedBuffers.Textures.contains(Atlas.back().Text->Mask));
+						DelayedTexture = DelayedBuffers.Textures.begin()->second.Texture;
+					}
+					else EXPECT_EQ(A, Initial);
+				}
+				// The second surface skips all intermediate updates, including DPI changes.
+				if (Scale == 1 && Value == 123.456)
+				{
+					EXPECT_EQ(Render(DelayedBuffers, Atlas, Logical), A);
+					ASSERT_TRUE(DelayedBuffers.Textures.contains(Original.back().Text->Mask));
+					EXPECT_EQ(DelayedBuffers.Textures.begin()->second.Texture, DelayedTexture);
+					EXPECT_EQ(Render(DelayedBuffers, Original, Logical), Initial);
+				}
+				const auto B = Render(PlainBuffers, Plain, Logical * Scale);
+				EXPECT_EQ(A.size(), size_t(Logical.x * Logical.y * Scale * Scale * 4));
+				EXPECT_EQ(A.size(), B.size());
+				int MaxDelta = 0, Changed = 0, Ink = 0;
+				for (size_t I = 0; I < std::min(A.size(), B.size()); ++I)
+				{
+					const auto Delta = std::abs(int(A[I]) - int(B[I]));
+					MaxDelta = std::max(MaxDelta, Delta);
+					Changed += Delta > 1;
+					Ink += I % 4 == 0 && int(B[I]) > 160;
+				}
+				EXPECT_GT(Ink, 50);
+				EXPECT_LE(MaxDelta, 1) << " changed=" << Changed;
+			}
+		}
+		// The same mixed line fits at 150% and uses whole-line outlines at 200%.
+		Logical = {600, 144};
+		Style.FontSize = 64;
+		Label->SetStyle(Style);
+		Label->SetText("位置 WÁgj");
+		Style.bUseGlyphAtlas = true;
+		Root.SetContent(std::make_shared<MLabel>("位置 WÁgj", Style));
+		for (float Scale : {1.25f, 1.5f, 2.f, 1.5f})
+		{
+			SCOPED_TRACE(Scale);
+			Root.SetSurface(Logical, Scale);
+			Reference.SetSurface(Logical, Scale);
+			auto Paint = Root.Update();
+			EXPECT_EQ(Paint->back().Text->Glyphs.empty(), Scale == 2.f);
+			const auto A = Render(AtlasBuffers, *Paint, Logical * Scale);
+			const auto B = Render(PlainBuffers, *Reference.Update(), Logical * Scale);
+			EXPECT_EQ(A, B);
+		}
+		// The last draw used the reference surface. Retire both caches without a
+		// subsequent textured draw that would replace a stale shader binding.
+		ASSERT_EQ(PlainBuffers.Textures.size(), 1u);
+		auto LastTexture = PlainBuffers.Textures.begin()->second.Texture;
+		ASSERT_EQ(AtlasBuffers.Textures.size(), 1u);
+		auto LastAtlas = AtlasBuffers.Textures.begin()->second.Texture;
+		Render(DelayedBuffers, {}, Logical);
+		Render(AtlasBuffers, {}, Logical);
+		Render(PlainBuffers, {}, Logical);
+		EnqueueRenderCommand("MonaTextRetirement", [&](FRHICommandListImmediate& Cmd) {
+			Cmd.BlockUntilGPUIdle();
+			EXPECT_EQ(LastTexture->GetRefCount(), 1u);
+			EXPECT_EQ(LastAtlas->GetRefCount(), 1u);
+			EXPECT_EQ(DelayedTexture->GetRefCount(), 1u);
+		});
+		FlushRenderingCommands();
+		Mona::FMonaApplication::Shutdown();
+	}
+#endif
 
     TEST_F(FEditorGridVulkanTests, ImGuiAutomaticBindingsPreserveClippingAndColor)
     {

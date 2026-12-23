@@ -2,6 +2,30 @@
 
 namespace Durin::Mona
 {
+	// Filtering each glyph separately changes coverage at touching edges. Compose
+	// in raster pixels before filtering or applying a translucent tint.
+	static auto ComposeCoverage(const FMonaTextLayout& Run) -> std::shared_ptr<const FMonaTextMask>
+	{
+		auto Mask = std::make_shared<FMonaTextMask>();
+		Mask->Width = uint32(Run.PixelSize.x);
+		Mask->Height = uint32(Run.PixelSize.y);
+		Mask->Pixels.resize(Mask->Width * Mask->Height);
+		const auto& Page = *Run.Mask;
+		for (const auto& Glyph : Run.Glyphs)
+		{
+			const uint32 U = uint32(Glyph.UV.Min.x * Page.Width), V = uint32(Glyph.UV.Min.y * Page.Height);
+			const auto Size = Glyph.Bounds.Max - Glyph.Bounds.Min;
+			for (uint32 Y = 0; Y < Size.y; ++Y)
+				for (uint32 X = 0; X < Size.x; ++X)
+				{
+					const auto Alpha = Page.Pixels[(V + Y) * Page.Width + U + X];
+					auto& Pixel = Mask->Pixels[(uint32(Glyph.Bounds.Min.y) + Y) * Mask->Width + uint32(Glyph.Bounds.Min.x) + X];
+					Pixel = uint8(Alpha + (Pixel * (255 - Alpha) + 127) / 255);
+				}
+		}
+		return Mask;
+	}
+
 	auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels) -> FSurfacePacket
 	{
 		FSurfacePacket Packet{Pixels};
@@ -32,20 +56,42 @@ namespace Durin::Mona
 				Source->OnDisplaySubmitted();
 			}
 
+			auto Text = Box.Text ? Box.Text->Mask : nullptr;
+			const bool HasGlyphs = Box.Text && !Box.Text->Glyphs.empty();
+			const auto Start = Box.Bounds.Min;
+			const bool DeviceSize = Box.Text && Box.Text->PixelSize != Box.Text->Size;
+			const float Dpi = DeviceSize ? Box.Text->Scale : 1.f;
+			// Snap the run once. DirectWrite already accounted for fractional glyph advances.
+			const auto Origin = DeviceSize ? FVector2f{std::round(Start.x * Dpi), std::round(Start.y * Dpi)} : Start;
+			const bool Direct = HasGlyphs && Logical == Pixels / Dpi && (Box.Color >> 24) == 255
+				&& Origin.x == std::floor(Origin.x) && Origin.y == std::floor(Origin.y);
+			if (HasGlyphs && !Direct) Text = ComposeCoverage(*Box.Text);
+
 			if (Packet.Batches.empty() || Packet.Batches.back().Scissor != Clip
 				|| Packet.Batches.back().Texture != Texture || Packet.Batches.back().Receipt != Receipt
-				|| Packet.Batches.back().Text != Box.Text)
+				|| Packet.Batches.back().Text != Text)
 			{
-				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt, Box.Text});
+				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt, Text});
 			}
-			Packet.Batches.back().Count += 6;
-			const auto A = Box.Bounds.Min / Logical * 2.f - 1.f;
-			const auto B = Box.Bounds.Max / Logical * 2.f - 1.f;
-			const auto U = Box.UV.Min, V = Box.UV.Max;
-			const FSurfaceVertex TL{A, U, Box.Color}, BR{B, V, Box.Color};
-			Packet.Vertices.insert(Packet.Vertices.end(), {
-				TL, {{B.x, A.y}, {V.x, U.y}, Box.Color}, BR,
-				TL, BR, {{A.x, B.y}, {U.x, V.y}, Box.Color}});
+			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
+				Packet.Batches.back().Count += 6;
+				const auto A = Bounds.Min / Logical * 2.f - 1.f;
+				const auto B = Bounds.Max / Logical * 2.f - 1.f;
+				const auto U = UV.Min, V = UV.Max;
+				const float IsText = Text ? 1.f : 0.f;
+				const FSurfaceVertex TL{A, U, Box.Color, IsText}, BR{B, V, Box.Color, IsText};
+				Packet.Vertices.insert(Packet.Vertices.end(), {
+					TL, {{B.x, A.y}, {V.x, U.y}, Box.Color, IsText}, BR,
+					TL, BR, {{A.x, B.y}, {U.x, V.y}, Box.Color, IsText}});
+			};
+			if (Direct)
+			{
+				for (const auto& Glyph : Box.Text->Glyphs)
+					Emit({(Origin + Glyph.Bounds.Min) / Dpi, (Origin + Glyph.Bounds.Max) / Dpi}, Glyph.UV);
+			}
+			else if (DeviceSize)
+				Emit({Origin / Dpi, (Origin + Box.Text->PixelSize) / Dpi}, Box.UV);
+			else Emit(Box.Bounds, Box.UV);
 		}
 		return Packet;
 	}

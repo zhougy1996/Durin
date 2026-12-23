@@ -116,10 +116,35 @@ namespace Durin::Mona
 
 	struct FNativeSurface
 	{
+		MWindow& Window; // Owned by Root.
 		FMonaWidgetRoot Root;
 		FVector2f Logical{};
+		float Scale = 1;
 		std::optional<FSurfacePacket> Packet;
 		std::function<void(FSurfacePacket)> Submit;
+
+		auto SyncGeometry() -> void
+		{
+			// Windows client coordinates are pixels. Cocoa already delivers points.
+#if defined(_WIN32)
+			const float NewScale = Window.GetNativeWindow()->GetDpiScale();
+#else
+			const float NewScale = 1;
+#endif
+			const auto Size = Window.GetWindowSize() / NewScale;
+			if (Scale == NewScale && Logical == Size) return;
+			Packet.reset();
+			if (Scale != NewScale && Root.GetCapture()) Root.CancelInteraction();
+			Scale = NewScale;
+			Logical = Size;
+			Root.SetSurface(Logical, Scale);
+		}
+
+		auto Dispatch(FMonaInput Event) -> void
+		{
+			SyncGeometry();
+			Root.Dispatch(Event);
+		}
 	};
 
 	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool
@@ -148,7 +173,7 @@ namespace Durin::Mona
 	{
 		if (!Window || !Submit || Window->GetParentWindow() || std::ranges::contains(Windows, Window)) return false;
 		if (Window->GetNativeWindow() && FindWindowByPlatformWindow(Window->GetNativeWindow())) return false;
-		auto Surface = std::make_shared<FNativeSurface>();
+		auto Surface = std::make_shared<FNativeSurface>(*Window);
 		if (!Surface->Root.SetContent(Window)) return false;
 		Surface->Submit = std::move(Submit);
 		AddWindow(Window, false);
@@ -181,13 +206,11 @@ namespace Durin::Mona
 				Surface->Root.CancelInteraction();
 				continue;
 			}
-			// GLFW delivers client coordinates. Only rasterization uses framebuffer pixels.
-			Surface->Logical = Size;
+			Surface->SyncGeometry();
 			const double Start = Review::Now();
 			const auto* Previous = Review::CaptureSurfaces ? Surface->Root.GetSnapshot().get() : nullptr;
-			Surface->Root.SetSurface(Size, 1);
 			auto Paint = Surface->Root.Update();
-			Surface->Packet = PrepareSurfacePacket(*Paint, Size, Pixels);
+			Surface->Packet = PrepareSurfacePacket(*Paint, Surface->Logical, Pixels);
 			if (Review::CaptureSurfaces)
 			{
 				Surface->Packet->PrepareMilliseconds = Review::Now() - Start;
@@ -206,9 +229,9 @@ namespace Durin::Mona
 			auto It = Surfaces.find(Window.get());
 			if (It == Surfaces.end()) continue;
 			auto Surface = It->second;
+			Surface->SyncGeometry();
 			auto Packet = std::exchange(Surface->Packet, std::nullopt);
-			if (!Packet || Window->IsMinimized() || Surface->Logical != Window->GetWindowSize()
-				|| Packet->Pixels != Window->GetViewportSize()) continue;
+			if (!Packet || Window->IsMinimized() || Packet->Pixels != Window->GetViewportSize()) continue;
 			Surface->Submit(std::move(*Packet));
 		}
 	}
@@ -522,6 +545,7 @@ namespace Durin::Mona
 		const auto Definition = std::make_shared<FGenericWindowDefinition>();
 
 		Definition->Title = InMonaWindow->GetTitle();
+		Definition->bScaleToMonitor = InMonaWindow->IsRetainedSurface();
 		Definition->DecorationMode = InMonaWindow->GetWindowDecorationMode();
 
 		const FVector2f DesiredScreenPosition = InMonaWindow->GetDesiredScreenPosition();
@@ -553,7 +577,6 @@ namespace Durin::Mona
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
 			if (bInWasMinimized) Surface->Root.CancelInteraction();
-			Surface->Root.SetSurface({static_cast<float>(InWidth), static_cast<float>(InHeight)}, 1);
 		}
 		else if (MonaEventHandler)
 		{
@@ -608,7 +631,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0,
+			Surface->Dispatch({EMonaInput::KeyDown, {}, Key, 0,
 				(Mods & EKeyModFlags::Shift) != EKeyModFlags::None, IsRepeat});
 			return true;
 		}
@@ -621,7 +644,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Root.Dispatch({EMonaInput::KeyUp, {}, Key});
+			Surface->Dispatch({EMonaInput::KeyUp, {}, Key});
 			if (GameEventHandler) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 			return true;
 		}
@@ -640,7 +663,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Root.Dispatch({EMonaInput::Move, FVector2f(CursorPos)});
+			Surface->Dispatch({EMonaInput::Move, FVector2f(CursorPos)});
 			return true;
 		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseMove(InPlatformWindow, CursorPos);
@@ -680,7 +703,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			if (Button == EMouseButton::Left) Surface->Root.Dispatch({EMonaInput::Down, FVector2f(CursorPos)});
+			if (Button == EMouseButton::Left) Surface->Dispatch({EMonaInput::Down, FVector2f(CursorPos)});
 			return true;
 		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos);
@@ -692,7 +715,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			if (Button == EMouseButton::Left) Surface->Root.Dispatch({EMonaInput::Up, FVector2f(CursorPos)});
+			if (Button == EMouseButton::Left) Surface->Dispatch({EMonaInput::Up, FVector2f(CursorPos)});
 			if (GameEventHandler) GameEventHandler->OnMouseUp(InPlatformWindow, Button, CursorPos);
 			return true;
 		}
@@ -705,7 +728,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Root.Dispatch({EMonaInput::Wheel, FVector2f(InPlatformWindow->GetCursorPosition()),
+			Surface->Dispatch({EMonaInput::Wheel, FVector2f(InPlatformWindow->GetCursorPosition()),
 				EKey::None, static_cast<float>(DeltaY)});
 			return true;
 		}
