@@ -75,6 +75,15 @@ namespace Durin
 		Epilogue
 	};
 
+	// One producer tail and one consumer prologue. Empty ranges still carry
+	// execution order. The owning batch (or graphics preamble) is the producer.
+	struct FRDGTransitionBatch final
+	{
+		FRDGSubmissionId Consumer;
+		std::vector<uint32> HandoffIndices;
+		auto operator==(const FRDGTransitionBatch&) const -> bool = default;
+	};
+
 	// Contiguous scheduled pass interval, or a graph epilogue with no pass callback.
 	struct FRDGSubmissionBatch final
 	{
@@ -84,11 +93,9 @@ namespace Durin
 		uint32 NumPasses = 0;
 		ERDGSubmissionBatchType Type = ERDGSubmissionBatchType::Ordinary;
 		bool bDispatchAfter = false;
-		bool bWaitForInitialTransfer = false;
+		// Predecessors remain the reachability proof for allocation and aliasing.
 		std::vector<FRDGSubmissionId> Predecessors;
-		// Logical candidates indexed into the plan's Handoffs and SplitBarriers.
-		std::vector<uint32> TransferHandoffIndices;
-		std::vector<uint32> SplitBarrierIndices;
+		std::vector<FRDGTransitionBatch> Transitions;
 		auto operator==(const FRDGSubmissionBatch&) const -> bool = default;
 	};
 
@@ -128,16 +135,6 @@ namespace Durin
 		auto operator==(const FRDGResourceHandoff&) const -> bool = default;
 	};
 
-	// Candidate same-physical-queue split. Runtime capabilities decide whether
-	// this relationship lowers to begin/end or remains a full consumer barrier.
-	struct FRDGSplitBarrierBatch final
-	{
-		FRDGSubmissionId Producer;
-		FRDGSubmissionId Consumer;
-		std::vector<uint32> HandoffIndices;
-		auto operator==(const FRDGSplitBarrierBatch&) const -> bool = default;
-	};
-
 	struct FRDGAliasingHandoff final
 	{
 		uint32 BeforeResource = 0;
@@ -160,8 +157,7 @@ namespace Durin
 		std::vector<FRDGSubmissionBatch> Batches;
 		std::vector<FRDGSubmissionDependency> Dependencies;
 		std::vector<FRDGResourceHandoff> Handoffs;
-		std::vector<uint32> InitialTransferHandoffIndices;
-		std::vector<FRDGSplitBarrierBatch> SplitBarriers;
+		std::vector<FRDGTransitionBatch> InitialTransitions;
 		std::vector<FRDGAliasingHandoff> AliasingHandoffs;
 		std::vector<FRDGPassResourceEvents> PassResourceEvents;
 		std::vector<uint32> EpilogueReleases;

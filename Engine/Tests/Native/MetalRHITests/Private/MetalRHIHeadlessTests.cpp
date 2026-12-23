@@ -3,7 +3,6 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "ShaderFormat.h"
 #include "RHITransition.h"
-#include "Experimental/RHITransition.h"
 #include "MetalShaderFixture.h"
 #include "MetalBuffer.h"
 #include "MetalShaderStatistics.h"
@@ -494,8 +493,7 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			Commands.EndDiagnosticRegion();
 			Commands.BeginTransition(Edge);
 			Commands.EndGPUSubmission();
-			const auto Second = Commands.BeginGPUSubmission(
-				{.Queue = Queues.Graphics, .Waits = {First}});
+			const auto Second = Commands.BeginGPUSubmission({.Queue = Queues.Graphics});
 			Commands.EndTransition(Edge);
 			Commands.EndGPUSubmission();
 			EXPECT_EQ(First.GetState(), Durin::ERHIGPUSubmissionState::Pending);
@@ -509,6 +507,8 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Second, 1'000'000'000),
 				Durin::ERHIGPUWaitResult::Complete);
 			EXPECT_EQ(First.GetState(), Durin::ERHIGPUSubmissionState::Complete);
+			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(First, 0), Durin::ERHIGPUWaitResult::Complete);
+			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Second, 0), Durin::ERHIGPUWaitResult::Complete);
 			EXPECT_TRUE(First.IsRetirementEligible());
 			EXPECT_TRUE(Second.IsRetirementEligible());
 		});

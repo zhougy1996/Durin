@@ -4,7 +4,6 @@
 
 #include "RDG/RDG.h"
 #include "RHICommandList.h"
-#include "RHIQueueTransfer.h"
 #include "RHIResources.h"
 
 #include <memory_resource>

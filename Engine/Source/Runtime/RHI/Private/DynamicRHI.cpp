@@ -89,9 +89,6 @@ namespace Durin
 		RHITerminateOnFailure("aliased buffer creation", "transient aliasing unsupported");
 	}
 
-	auto FDynamicRHI::RHICreateQueueTransfer(const FRHIQueueTransferDesc&) -> std::shared_ptr<FRHIQueueTransfer>
-	{ return {}; }
-
 	auto FDynamicRHI::RHICreateTransition(FRHITransitionDesc Desc)
 		-> std::shared_ptr<FRHITransition>
 	{

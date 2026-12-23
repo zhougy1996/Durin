@@ -4,8 +4,7 @@
 
 #include "RHIAPI.h"
 #include "RHICompletion.h"
-#include "RHIQueueTransfer.h"
-#include "Experimental/RHITransition.h"
+#include "RHITransition.h"
 #include "RHIFwd.h"
 #include "RHIContext.h"
 #include "RHIDefinitions.h"
@@ -218,7 +217,6 @@ namespace Durin
 		RHI_API virtual auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities&;
 		// Creates owning metadata without a native submission or an RHI-thread wait.
 		// Unsupported topology or invalid descriptions return null.
-		RHI_API virtual auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer>;
 		// Cross-queue resource handoffs and execution edges are independent of
 		// native event support. A local split can use a full barrier at End.
 		RHI_API virtual auto RHICreateTransition(FRHITransitionDesc Desc)

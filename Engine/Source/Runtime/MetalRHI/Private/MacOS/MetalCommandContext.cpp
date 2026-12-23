@@ -89,13 +89,6 @@ namespace Durin
 				requiref(State && !Active, "Metal GPU submissions cannot nest.");
 				requiref(Desc.Queue == FRHIQueueId{0},
 					"Metal baseline accepts only graphics queue zero.");
-				for (const auto& Wait : Desc.Waits)
-				{
-					requiref(State->Timeline->Owns(Wait)
-						&& Wait.GetState() != ERHIGPUSubmissionState::Canceled
-						&& Wait.GetState() != ERHIGPUSubmissionState::Failed,
-						"Metal GPU dependency must belong to live work on this queue.");
-				}
 				FMetalPendingSubmission Submission;
 				Submission.Command = NS::RetainPtr(State->Queue->commandBuffer());
 				requiref(static_cast<bool>(Submission.Command),

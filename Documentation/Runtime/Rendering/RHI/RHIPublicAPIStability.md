@@ -166,7 +166,7 @@ contracts, including:
 - viewport presentation, initialization, capabilities, diagnostics, and
   typed pipeline-cache identities, descriptor-based binding helpers, and explicit
   pipeline-creation requests for preparation and backend qualification; and
-- queue-qualified GPU completion, explicit queue ownership transfer, and the
+- queue-qualified GPU completion, transition-based execution and ownership, and the
   related `FDynamicRHI`, command-context, RDG allocation, and submission
   recording operations.
 
@@ -198,32 +198,23 @@ The [resource-view contract](RHIResourceViewsAndTransfers.md#uniform-and-storage
 owns this behavior; [the selected migration plan](../../../Plans/Archive/2026-10/UnifiedRhiBuffers.md)
 records implementation and acceptance evidence.
 
+## Stable synchronization boundary
+
+`RHITransition.h` owns `FRHITransitionDesc` and `FRHITransition`.
+`FDynamicRHI::RHICreateTransition`, `BeginTransition` and `EndTransition`
+are stable for the [qualified pipeline combinations](RHIResourceTransitions.md#split-transition-contract).
+The same object orders execution and carries any resource handoff.
+A device can implement a local resource split with a full barrier at End.
+Native event support and performance remain backend choices.
+
+`RHICompletion.h` keeps physical queue selection, exact completion
+observation and retirement. A completion point cannot declare a new GPU
+dependency. Callers must declare each edge at its producer and consumer.
+The [migration record](../../../Plans/RHITransitionArchitecture.md#current-status)
+covers direct recording, RDG joins, lifetime, cancellation, failure,
+backend qualification and remaining platform gates.
+
 ## Current Experimental Families
-
-`Experimental/RHITransition.h` contains the Stage 4 split-barrier transition
-object, descriptor, creation boundary, and command-list begin/end operations.
-It remains experimental while native split lowering and its performance gate
-are open; unsupported backends must preserve the documented full-barrier
-fallback.
-
-The queue-qualified completion and queue-ownership-transfer family was promoted
-to `RHICompletion.h` and `RHIQueueTransfer.h` when Stage 3 of the multi-queue
-plan was accepted for the available macOS scope. Its promotion required:
-
-1. accepted single-queue fallback and independent-queue behavior;
-2. complete resource-retirement, failure, cancellation, and shutdown coverage;
-3. graph-boundary and extraction-readiness semantics;
-4. one qualified production consumer or an explicit decision to freeze only
-   the diagnostic/manual scheduling contract; and
-5. affected native tests and the shared Engine API `all` build on the promotion
-   revision.
-
-The available-host qualification includes the Apple M4 graphics-queue fallback,
-the production contact-shadow opt-in path, Vulkan validation, failure and
-retirement contracts, and the full workspace build. Independent-queue behavior
-is additionally covered by deterministic contracts and earlier native fixtures;
-unavailable macOS queue topologies and the separately deferred Windows Vulkan
-run remain recorded coverage gaps rather than implied passes.
 
 Transient aliasing now has an explicit value boundary in
 `Experimental/RHITransientAliasing.h`. Its creation selectors, DynamicRHI query

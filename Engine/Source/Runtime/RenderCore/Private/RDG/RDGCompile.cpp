@@ -690,18 +690,26 @@ namespace Durin
 			};
 			// Keep cross-queue fork/join points at submission boundaries: moving a
 			// wait earlier or a signal later would serialize independent work.
-			std::vector<bool> SplitBefore(ScheduledCount + 1, false);
+			struct FBoundary
+			{
+				bool bAcquire = false;
+				bool bRelease = false;
+				uint32 RequiredPrefix = 0; // One past the last required pass on the other queue.
+			};
+			std::vector<FBoundary> Boundaries(ScheduledCount + 1);
 			const auto PreserveQueueBoundary = [&](uint32 Before, uint32 After) {
 				if (QueueForPass(Before) == QueueForPass(After)) return;
-				SplitBefore[Before + 1] = true;
-				SplitBefore[After] = true;
+				Boundaries[Before].bRelease = true;
+				auto& Incoming = Boundaries[After];
+				Incoming.bAcquire = true;
+				Incoming.RequiredPrefix = std::max(Incoming.RequiredPrefix, Before + 1);
 			};
 			for (const auto& Transition : Transitions)
 			{
 				const auto& Event = Transition.Event;
 				const uint32 Consumer = Event.bFinal ? ScheduledCount : Event.PassIndex;
 				if (!Event.bFinal && Event.SourceQueue != QueueForPass(Consumer))
-					SplitBefore[Consumer] = true;
+					Boundaries[Consumer].bAcquire = true;
 				for (const uint32 Producer : Transition.Producers)
 					if (Producer != UINT32_MAX) PreserveQueueBoundary(Producer, Consumer);
 			}
@@ -718,17 +726,20 @@ namespace Durin
 				const bool bWait = Producer != UINT32_MAX && Passes[Producer].CrossPipelineConsumers.front() == Declaration;
 				if (!Pass.CrossPipelineConsumers.empty()
 					&& Passes[Pass.CrossPipelineConsumers.front()].CrossPipelineProducer == Declaration)
-					SplitBefore[Index + 1] = true;
+					Boundaries[Index].bRelease = true;
 				const auto Queue = QueueForPass(Index);
 				ScheduledQueues[Declaration] = Queue;
 				const uint64 UploadBytes = Pass.BufferUploadBytes;
-				const bool bCanJoin = Index != 0 && !Batches.back().bDispatchAfter && !bWait;
+				const bool bCanJoin = Index != 0 && !Batches.back().bDispatchAfter && !Boundaries[Index - 1].bRelease && !bWait;
+				// Consecutive uploads can share an acquire already required at the
+				// first upload. Never pull a later wait in front of unrelated copies.
 				const bool bJoinUploads = bCanJoin && UploadBytes != 0 && UploadBatchBytes != 0
 					&& Batches.back().Queue == Queue
+					&& Boundaries[Index].RequiredPrefix <= Boundaries[Batches.back().FirstPass].RequiredPrefix
 					&& Batches.back().NumPasses < MaxUploadBatchCount
 					&& UploadBatchBytes <= MaxUploadBatchBytes
 					&& UploadBytes <= MaxUploadBatchBytes - UploadBatchBytes;
-				const bool bJoinPasses = bCanJoin && !SplitBefore[Index] && UploadBytes == 0 && UploadBatchBytes == 0
+				const bool bJoinPasses = bCanJoin && !Boundaries[Index].bAcquire && UploadBytes == 0 && UploadBatchBytes == 0
 					// Preserve prompt dispatch of the first ordinary pass to the RHI thread.
 					&& (Batches.size() > 1
 						|| (ScheduledPasses[Index - 1].bRaster && ScheduledPasses[Index].bRaster))
@@ -875,47 +886,49 @@ namespace Durin
 					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGSubmissionDependencyCause::QueueJoin});
 				Tail = Batch.Id.Index;
 			}
+			// Group only identical release / acquire boundaries. The other
+			// producers still contribute ordering even when they own no ranges.
+			std::unordered_map<uint64, size_t> EdgeIndices;
+			const auto EdgeFor = [&](FRDGSubmissionBatch* Producer, FRDGSubmissionId Consumer) -> FRDGTransitionBatch& {
+				auto& Edges = Producer ? Producer->Transitions : Execution.InitialTransitions;
+				const uint32 Source = Producer ? Producer->Id.Index : UINT32_MAX;
+				const uint64 Key = (uint64(Source) << 32) | Consumer.Index;
+				const auto [It, Added] = EdgeIndices.try_emplace(Key, Edges.size());
+				if (Added) Edges.emplace_back(Consumer);
+				return Edges[It->second];
+			};
 			for (uint32 Index = 0; Index < Execution.Handoffs.size(); ++Index)
 			{
 				const auto& Handoff = Execution.Handoffs[Index];
-				auto& Consumer = Execution.Batches[Handoff.Consumer.Index];
-				FRDGSubmissionBatch* Source = nullptr;
+				const auto& Consumer = Execution.Batches[Handoff.Consumer.Index];
+				FRDGSubmissionBatch* Owner = nullptr;
 				for (const auto Producer : Handoff.GetProducers())
 				{
 					auto& Batch = Execution.Batches[Producer.Index];
-					if (Batch.Queue == Handoff.SourceQueue) Source = &Batch;
+					if (Batch.Queue == Handoff.SourceQueue) Owner = &Batch;
 					if (Batch.Queue != Consumer.Queue)
 						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
 							ERDGSubmissionDependencyCause::ResourceHandoff});
 				}
 				if (Handoff.SourceQueue != Consumer.Queue)
 				{
-					if (Source) Source->TransferHandoffIndices.push_back(Index);
-					else
-					{
-						require(Handoff.SourceQueue == ERDGQueueAssignment::Graphics);
-						Execution.InitialTransferHandoffIndices.push_back(Index);
-						Consumer.bWaitForInitialTransfer = true;
-					}
+					require(Owner || Handoff.SourceQueue == ERDGQueueAssignment::Graphics);
+					EdgeFor(Owner, Consumer.Id).HandoffIndices.push_back(Index);
 				}
-
-				// A logical queue change may still lower to a split on a single physical queue.
-				if (Handoff.ProducerCount != 1) continue;
-				const auto Producer = Handoff.ProducerStorage[0];
-				auto& Splits = Execution.Batches[Producer.Index].SplitBarrierIndices;
-				const auto Existing = std::ranges::find_if(Splits, [&](uint32 Split) {
-					return Execution.SplitBarriers[Split].Consumer == Handoff.Consumer;
-				});
-				if (Existing == Splits.end())
+				else if (Owner && Handoff.ProducerCount == 1)
 				{
-					Splits.push_back(static_cast<uint32>(Execution.SplitBarriers.size()));
-					Execution.SplitBarriers.push_back({Producer, Handoff.Consumer, {Index}});
+					// Optional same-queue split. Multiple readers require a full prologue.
+					EdgeFor(Owner, Consumer.Id).HandoffIndices.push_back(Index);
 				}
-				else Execution.SplitBarriers[*Existing].HandoffIndices.push_back(Index);
 			}
 
 			for (const auto& Edge : Execution.Dependencies)
-				Execution.Batches[Edge.After.Index].Predecessors.push_back(Edge.Before);
+			{
+				auto& Producer = Execution.Batches[Edge.Before.Index];
+				auto& Consumer = Execution.Batches[Edge.After.Index];
+				Consumer.Predecessors.push_back(Edge.Before);
+				if (Producer.Queue != Consumer.Queue) EdgeFor(&Producer, Consumer.Id);
+			}
 			for (auto& Batch : Execution.Batches)
 			{
 				auto& Inputs = Batch.Predecessors;

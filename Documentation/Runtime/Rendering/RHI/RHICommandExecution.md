@@ -962,8 +962,9 @@ token completes. See [Vulkan memory and GPU completion](VulkanMemoryAndGPUComple
 
 ## Recorded GPU Submissions
 
-`BeginGPUSubmission` copies a physical queue ID and owning dependency sync points
-into the recording and returns a pending `FRHIGPUSyncPointRef`.
+`BeginGPUSubmission` records the physical queue ID from `FRHIGPUSubmissionDesc`
+and returns a pending `FRHIGPUSyncPointRef`. Callers may observe that point
+repeatedly for completion or retirement.
 `EndGPUSubmission` closes the scope; scopes cannot nest or cross a render-pass
 boundary. A regular recorder must close the scope before `FinishRecording`.
 The immediate recorder may replay or submit a CPU segment inside a scope.
@@ -978,21 +979,17 @@ now decides completion or failure. Canceling an unassociated recording never
 cancels already-submitted native work. Sync points certify covered GPU work,
 not the success of a graph callback.
 
-Vulkan accepts provisioned physical queues. Dependencies must identify live or
-completed work owned by this device. Same-queue waits lower to FIFO ordering
-and resource barriers; consecutive logical batches on a single-queue device can
-share one native reservation. Their boundaries do not finalize command buffers or
-interrupt surrounding diagnostic and GPU-timing scopes. Existing explicit
-submission, frame pacing and upload-pressure boundaries still submit payloads.
-Cross-queue dependencies lower to native timeline semaphore waits and preserve
-release/acquire ownership barriers; no per-pass CPU wait is introduced.
+Both direct callers and [RDG](../Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
+use [transitions](RHIResourceTransitions.md#split-transition-contract) to
+declare dependencies. Record Begin before closing the producer scope and
+End before dependent work. Include resource ranges for an ownership
+handoff. An empty edge orders execution alone. A completion point cannot
+retroactively add a dependency to a closed producer.
 
-Explicit `ReleaseQueueOwnership` and `AcquireQueueOwnership` commands retain
-shared transfer pairs through replay and route each side by its physical queue
-identity. Acquire can record after release without an intermediate native submit;
-the coordinator validates and orders their sealed payloads. Their lifetime and placement rules are defined in
-[RHI resource transitions](RHIResourceTransitions.md). This explicit protocol
-does not change GPU submission scope routing or enable production async compute.
+Vulkan can coalesce consecutive scopes on one queue without interrupting
+diagnostic or GPU-timing scopes. Transition participants order cross-queue
+payloads through private timeline waits and release/acquire barriers.
+The coordinator can order sealed payloads without an intervening CPU wait.
 
 ### Queue dependency validation
 
@@ -1017,12 +1014,10 @@ another wait. Native submission, completion and shared timeline values
 cannot satisfy a transition fence. An explicit empty cross-pipeline edge
 uses these operations even when neither side records a resource barrier.
 
-GPU submission scopes use separate, repeatable sync point waits.
-Submission Begin records exact waits. Submission End records its signal
-before the backend can detach the payload. A submitted or completed point
-already satisfies a submission wait. Multiple consumers can wait on one signal. Pending
-signals match by identity because a native timeline value may still
-be unassigned or shared by several logical signals.
+Submission End records a status reference before the backend can detach
+the payload. If replay stalls, a drain checks the blocked suffix for
+failure or device loss and abandons invalid work. Cancellation leaves
+missing producers diagnosable. No submission status advances a fence.
 
 A partial flush accepts the recorded prefix. An unresolved wait holds
 its queue at the first unconsumed operation while other queues advance.

@@ -339,20 +339,6 @@ namespace Durin::VulkanRHI
 		requiref(!bInsideGPUSubmission, "GPU submissions cannot nest.");
 		requiref(Desc.Queue == Queue->GetId(),
 			"GPU submission queue must match its recording context.");
-		for (const auto& SyncPoint : Desc.Waits)
-		{
-			const auto State = SyncPoint.GetState();
-			auto* Producer = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
-			requiref(Producer && Producer->Owns(SyncPoint)
-				&& (State == ERHIGPUSubmissionState::Pending
-					|| State == ERHIGPUSubmissionState::Submitted
-					|| State == ERHIGPUSubmissionState::Complete),
-				"GPU dependency must resolve to live work owned by this device.");
-			// A coalesced signal already belongs to this payload. All other pending
-			// edges must be validated against submission order, even on one queue.
-			if (Producer != Queue || State == ERHIGPUSubmissionState::Pending)
-				AddPayloadWait(SyncPoint);
-		}
 		// Same-queue dependencies use FIFO execution and the recorded resource barriers.
 		// Logical batches can share one native payload without extra CPU or GPU waits.
 		CurrentPayload();

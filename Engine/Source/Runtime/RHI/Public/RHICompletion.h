@@ -103,7 +103,6 @@ namespace Durin
 	struct FRHIGPUSubmissionDesc final
 	{
 		FRHIQueueId Queue;
-		std::vector<FRHIGPUSyncPointRef> Waits;
 	};
 
 	// Exact logical uses, never compressed by caller-visible queue coordinates.

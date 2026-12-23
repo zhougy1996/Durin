@@ -490,25 +490,14 @@ namespace Durin
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 		{
 			Queue = Desc.Queue;
-			for (const auto& Wait : Desc.Waits) Tracker().AddOp(RHIValidation::FWait{Wait});
 			WrappedContext->RHIBeginGPUSubmission(Desc);
 		}
 
 		auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override
 		{
 			// Vulkan may seal this context inside End.
-			Tracker().AddOp(RHIValidation::FSignal{Signal});
+			Tracker().AddOp(RHIValidation::FSubmissionStatus{Signal});
 			WrappedContext->RHIEndGPUSubmission(Signal);
-		}
-
-		auto RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
-		{
-			WrappedContext->RHIReleaseQueueOwnership(Transfer);
-		}
-
-		auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
-		{
-			WrappedContext->RHIAcquireQueueOwnership(Transfer);
 		}
 
 		auto RHITransition(std::span<const FRHITransitionInfo> Infos) -> void override
@@ -1043,11 +1032,6 @@ namespace Durin
 		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override
 		{
 			return Inner->RHIGetQueueCapabilities();
-		}
-
-		auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override
-		{
-			return Inner->RHICreateQueueTransfer(Desc);
 		}
 
 		auto RHICreateTransition(FRHITransitionDesc Desc)

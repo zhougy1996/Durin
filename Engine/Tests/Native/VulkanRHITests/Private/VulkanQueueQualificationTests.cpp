@@ -17,7 +17,6 @@
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Shader/Shader.h"
-#include "Experimental/RHITransition.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanAliasImageAllocator.h"
@@ -274,7 +273,9 @@ namespace Durin::VulkanRHI
 			Graph.MarkPassRoot(Consumer, "native readback");
 			Graph.Execute(Commands);
 
-			ASSERT_EQ(Graph.GetExecutionPlan().SplitBarriers.size(), 2u);
+			size_t TransitionCount = 0;
+			for (const auto& Batch : Graph.GetExecutionPlan().Batches) TransitionCount += Batch.Transitions.size();
+			ASSERT_EQ(TransitionCount, 2u);
 			EXPECT_GE(Graph.GetExecutionPlan().Batches.size(), 2u);
 			FByteBuffer Actual;
 			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Actual));

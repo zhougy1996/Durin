@@ -98,7 +98,6 @@ namespace Durin::RHICommandListTest
 		IRHICommandContext* GraphicsQueue = nullptr;
 		IRHICommandContext* SecondaryQueue = nullptr;
 		bool bStorageAttached = false;
-		std::vector<FRHIGPUSyncPointRef> SubmissionWaits;
 		auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* override
 		{
 			if (!GraphicsQueue) return Queue.Index == 1 ? SecondaryQueue : this;
@@ -106,18 +105,13 @@ namespace Durin::RHICommandListTest
 			Operations.emplace_back("ReturnToGraphics");
 			return GraphicsQueue;
 		}
-		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
+		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) -> void override
 		{
 			EXPECT_TRUE(bStorageAttached);
-			SubmissionWaits = Desc.Waits;
 			Operations.emplace_back("BeginSubmission");
 		}
 		auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) -> void override
 		{ Operations.emplace_back("EndSubmission"); }
-		auto RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
-		{ Operations.emplace_back("ReleaseQueueOwnership"); }
-		auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
-		{ Operations.emplace_back("AcquireQueueOwnership"); }
 		bool bRetainGPUStorage = false;
 		std::vector<std::shared_ptr<void>> GPUStorage;
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override

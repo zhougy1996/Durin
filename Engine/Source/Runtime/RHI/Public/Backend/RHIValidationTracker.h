@@ -87,12 +87,11 @@ namespace Durin::RHIValidation
 	struct FFenceSignal { std::shared_ptr<FTransitionFence> Fence; };
 	struct FFenceWait { std::shared_ptr<FTransitionFence> Fence; };
 
-	// Legacy submission waits may observe one point repeatedly.
-	struct FSignal { FRHIGPUSyncPointRef Point; };
-	struct FWait { FRHIGPUSyncPointRef Point; };
+	// Failure evidence for blocked work. This never signals or waits on a fence.
+	struct FSubmissionStatus { FRHIGPUSyncPointRef Point; };
 
 	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FAliasingOverlap,
-		FFenceSignal, FFenceWait, FSignal, FWait, std::monostate>;
+		FFenceSignal, FFenceWait, FSubmissionStatus, std::monostate>;
 
 	struct FOpQueueState
 	{
@@ -134,7 +133,6 @@ namespace Durin::RHIValidation
 		void Advance();
 		std::vector<FReplayQueue> Queues;
 		std::unordered_set<std::shared_ptr<FTransitionFence>> Outstanding;
-		std::unordered_map<const FRHIGPUSyncPoint*, FRHIGPUSyncPointRef> Observed;
 	};
 
 	class FTracker

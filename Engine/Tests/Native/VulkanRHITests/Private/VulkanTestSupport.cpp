@@ -66,7 +66,7 @@ namespace Durin::VulkanRHI
 		require(Device);
 		return Device->GetUniformBufferPool().Reserve(Size);
 	}
-	auto RunVulkanQueueTransferForTesting(bool bSynchronization2) -> FVulkanQueueTransferTestResult
+	auto RunVulkanQueueHandoffForTesting(bool bSynchronization2) -> FVulkanQueueHandoffTestResult
 	{
 		CheckRHIExecutionThread();
 		auto& RHI = FVulkanDynamicRHI::Get();
@@ -129,7 +129,7 @@ namespace Durin::VulkanRHI
 		const auto Completion = DestinationQueue.GetLastAssignedSyncPoint();
 		std::weak_ptr<FVulkanTransition> Observer = Transfer;
 		Transfer.reset();
-		FVulkanQueueTransferTestResult Result;
+		FVulkanQueueHandoffTestResult Result;
 		Result.bRetainedUntilCompletion = !Observer.expired();
 		require(DestinationQueue.WaitForSyncPoint(Completion, 1'000'000'000) == ERHIGPUWaitResult::Complete);
 		Device.PollQueues();
@@ -413,7 +413,7 @@ namespace Durin::VulkanRHI
 		{
 			// Later recordings must not replace the current recording sync point.
 			// Publishing the earlier recording must not capture the later recording.
-			static_cast<IRHICommandContext&>(Context).RHIBeginGPUSubmission({Context.GetQueue()->GetId(), {}});
+			static_cast<IRHICommandContext&>(Context).RHIBeginGPUSubmission({Context.GetQueue()->GetId()});
 			auto Later = std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint());
 			const auto LogicalSignal = FRHIGPUSyncPoint::Create();
 			static_cast<IRHICommandContext&>(Context).RHIEndGPUSubmission(LogicalSignal);
@@ -575,12 +575,21 @@ namespace Durin::VulkanRHI
 		require(Device.GetComputeQueue());
 		auto& Producer = *Device.GetQueueContext(Device.GetComputeQueue()->GetId());
 		auto& Consumer = *Device.GetImmediateContext();
-		const auto Dependency = GetRecordingSyncPoint(Producer);
+		const auto RecordDependency = [&] {
+			auto Edge = FVulkanTransition::Create(Device, {ERHIPipeline::AsyncCompute, ERHIPipeline::Graphics, {}});
+			require(Edge);
+			const auto Point = GetRecordingSyncPoint(Producer);
+			static_cast<IRHICommandContext&>(Producer).RHIBeginTransition(Edge);
+			auto& Commands = static_cast<IRHICommandContext&>(Consumer);
+			Commands.RHIBeginGPUSubmission({Consumer.GetQueue()->GetId()});
+			Commands.RHIEndTransition(Edge);
+			return Point;
+		};
+		const auto Dependency = RecordDependency();
 		auto Owner = std::make_shared<int>(42);
 		std::weak_ptr<void> Weak = Owner;
 		Consumer.RetainAllocation(Owner);
 		auto& Commands = static_cast<IRHICommandContext&>(Consumer);
-		Commands.RHIBeginGPUSubmission({Consumer.GetQueue()->GetId(), {Dependency}});
 		const auto Target = FRHIGPUSyncPoint::Create();
 		Commands.RHIEndGPUSubmission(Target);
 		Owner.reset();
@@ -589,8 +598,7 @@ namespace Durin::VulkanRHI
 			&& Target.GetState() == ERHIGPUSubmissionState::Pending && Producer.HasPendingCommands();
 		Coordinator.EnqueueContext(Producer);
 		// An unrelated suffix depends on a still-open compute recording.
-		const auto Open = GetRecordingSyncPoint(Producer);
-		Commands.RHIBeginGPUSubmission({Consumer.GetQueue()->GetId(), {Open}});
+		const auto Open = RecordDependency();
 		const auto Suffix = FRHIGPUSyncPoint::Create();
 		Commands.RHIEndGPUSubmission(Suffix);
 		bPassed &= Coordinator.TrySubmitPending(Target)

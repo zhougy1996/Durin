@@ -1,7 +1,6 @@
 #include "Backend/RHIValidation.h"
-#include "Backend/RHICompletionBackend.h"
 #include "Backend/RHITransitionResolution.h"
-#include "Experimental/RHITransition.h"
+#include "RHITransition.h"
 #include "RHIResources.h"
 #include "RHIContext.h"
 
@@ -33,10 +32,10 @@ namespace Durin
 			return Queues.bExecutionTransitions && SrcPipelines != DstPipelines && Valid(SrcPipelines) && Valid(DstPipelines);
 		}
 		if (!ValidateTransitions(Infos)) return false;
+		const bool Async = bAllowAsyncCompute && Queues.HasIndependentComputeQueue();
 		if (SrcPipelines == DstPipelines)
-			return IsSingleRHIPipeline(SrcPipelines)
-				&& ResolveRHIPipelines(SrcPipelines, Queues.HasIndependentComputeQueue()) == SrcPipelines;
-		if (!Queues.bResourceHandoffs || !Queues.HasIndependentComputeQueue()) return false;
+			return IsSingleRHIPipeline(SrcPipelines) && ResolveRHIPipelines(SrcPipelines, Async) == SrcPipelines;
+		if (!Queues.bResourceHandoffs || !Async) return false;
 		if (std::ranges::any_of(Infos, [](const auto& Info) { return Info.Buffer && !Info.IsWholeResource(); }))
 			return false;
 		if (IsSingleRHIPipeline(SrcPipelines) && IsSingleRHIPipeline(DstPipelines)) return true;
@@ -59,8 +58,9 @@ namespace Durin
 	}
 
 	FRHITransition::FRHITransition(FRHITransitionDesc InDesc, const FRHIQueueCapabilities& Queues)
-		: Description{ResolveRHIPipelines(InDesc.SrcPipelines, Queues.HasIndependentComputeQueue()),
-			ResolveRHIPipelines(InDesc.DstPipelines, Queues.HasIndependentComputeQueue()), std::move(InDesc.Infos)}
+		: Description{ResolveRHIPipelines(InDesc.SrcPipelines, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
+			ResolveRHIPipelines(InDesc.DstPipelines, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
+			std::move(InDesc.Infos), InDesc.bAllowAsyncCompute}
 		, Pending(FParticipants{Description.SrcPipelines, Description.DstPipelines})
 	{
 		Owners.reserve(Description.Infos.size());
@@ -449,25 +449,8 @@ namespace Durin::RHIValidation
 			Maximum = std::max(Maximum, Fence.Value);
 			return true;
 		}
-		if (auto* Wait = std::get_if<FWait>(&Op))
-		{
-			const auto State = Wait->Point.GetState();
-			if (State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete)
-				return true;
-			return State == ERHIGPUSubmissionState::Pending && Observed.contains(Wait->Point.GetReference());
-		}
-		if (auto* Signal = std::get_if<FSignal>(&Op))
-		{
-			const auto& Point = Signal->Point;
-			RHI_VALIDATION_CHECK(Point);
-			const auto Producer = FRHIGPUSyncPointBackend::GetPoint(Point).Queue;
-			RHI_VALIDATION_CHECKF(!FRHIGPUSyncPointBackend::IsRegistered(Point) || Producer == Queue,
-				"Wrong producer queue={} expected={} signal={}", Queue.Index, Producer.Index,
-				static_cast<const void*>(Point.GetReference()));
-			const bool Inserted = Observed.emplace(Point.GetReference(), Point).second;
-			RHI_VALIDATION_CHECKF(Inserted, "Repeated signal on queue={}", Queue.Index);
-		}
-		else if (auto* Publication = std::get_if<FSetTrackedAccess>(&Op))
+		if (std::holds_alternative<FSubmissionStatus>(Op)) return true;
+		if (auto* Publication = std::get_if<FSetTrackedAccess>(&Op))
 		{
 			const auto [Access, Pipelines] = Publication->Published;
 			RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines) || Pipelines == ERHIPipeline::All);
@@ -529,17 +512,8 @@ namespace Durin::RHIValidation
 		}
 	}
 
-	static auto NativePoint(const FOperation& Op) -> const FRHIGPUSyncPointRef*
-	{
-		if (const auto* Wait = std::get_if<FWait>(&Op)) return &Wait->Point;
-		if (const auto* Signal = std::get_if<FSignal>(&Op)) return &Signal->Point;
-		return nullptr;
-	}
-
 	static auto DescribeDependency(const FOperation& Op) -> std::string
 	{
-		if (const auto* Point = NativePoint(Op))
-			return std::format("{} state={}", static_cast<const void*>(Point->GetReference()), uint32(Point->GetState()));
 		const auto& Fence = *std::get<FFenceWait>(Op).Fence;
 		return std::format("{} source={} destination={}", static_cast<const void*>(&Fence),
 			Fence.Source.Index, Fence.Destination.Index);
@@ -547,17 +521,8 @@ namespace Durin::RHIValidation
 
 	static bool Produces(const FOperation& Candidate, const FOperation& Blocker)
 	{
-		if (const auto* Wait = std::get_if<FFenceWait>(&Blocker))
-		{
-			const auto* Signal = std::get_if<FFenceSignal>(&Candidate);
-			return Signal && Signal->Fence == Wait->Fence;
-		}
-		if (const auto* Wait = std::get_if<FWait>(&Blocker))
-		{
-			const auto* Signal = std::get_if<FSignal>(&Candidate);
-			return Signal && Signal->Point == Wait->Point;
-		}
-		return false;
+		const auto* Signal = std::get_if<FFenceSignal>(&Candidate);
+		return Signal && Signal->Fence == std::get<FFenceWait>(Blocker).Fence;
 	}
 
 	void FQueueReplay::Drain(bool bIdle)
@@ -568,16 +533,12 @@ namespace Durin::RHIValidation
 			const auto State = Point.GetState();
 			return State == ERHIGPUSubmissionState::Failed || State == ERHIGPUSubmissionState::DeviceLost;
 		};
-		// Native acceptance makes the one-shot signal independently observable.
-		std::erase_if(Observed, [](const auto& Entry) {
-			return Entry.second.GetState() != ERHIGPUSubmissionState::Pending || Entry.second->GetRefCount() == 1;
-		});
 		Advance();
 		auto Blocked = Queues | std::views::filter([](auto& State) { return !State.Pending().empty(); });
 		// A logical wait can hide the failed submission at the end of its segment.
 		for (auto& State : Blocked)
 			for (const auto& Op : State.Pending())
-				if (const auto* Point = NativePoint(Op); Point && Failed(*Point)) return Abandon();
+				if (const auto* Status = std::get_if<FSubmissionStatus>(&Op); Status && Failed(Status->Point)) return Abandon();
 
 		// If every stalled queue depends on another stalled queue, the
 		// remaining finite set necessarily contains a cycle.

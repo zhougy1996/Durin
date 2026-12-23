@@ -68,7 +68,7 @@ namespace Durin::VulkanRHI
 		FRHIGPUCompletionPoint Consumer;
 	};
 	auto RunVulkanCrossQueueWaitForTesting() -> FVulkanCrossQueueWaitTestResult;
-	struct FVulkanQueueTransferTestResult
+	struct FVulkanQueueHandoffTestResult
 	{
 		bool bBufferMatched = false;
 		bool bTextureMatched = false;
@@ -76,7 +76,7 @@ namespace Durin::VulkanRHI
 		bool bReleasedAfterCompletion = false;
 		bool bOwnershipMatched = false;
 	};
-	auto RunVulkanQueueTransferForTesting(bool bSynchronization2) -> FVulkanQueueTransferTestResult;
+	auto RunVulkanQueueHandoffForTesting(bool bSynchronization2) -> FVulkanQueueHandoffTestResult;
 	auto GetVulkanCompletionTestStats()
 		-> FVulkanCompletionTestStats;
 	auto SubmitImmediateContextForTesting() -> uint64;

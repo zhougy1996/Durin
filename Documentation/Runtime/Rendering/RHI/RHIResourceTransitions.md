@@ -36,8 +36,7 @@ The former describes a barrier with a source, destination and discard intent.
 A barrier selects exact bytes or image aspects, mips and layers.
 Publication names a whole `FRHIViewableResource`, its access and the
 pipeline mask. Each texture or buffer holds one `FRHITrackedAccess`.
-Split objects live in
-`Experimental/RHITransition.h`.
+The same header declares `FRHITransitionDesc` and `FRHITransition`.
 
 Public validation rejects null or wrong-kind resources, empty and overflowing
 ranges, out-of-bounds subresources, invalid aspect/format combinations,
@@ -80,8 +79,7 @@ Extraction slots and GPU completion do not update access.
 
 ## Split Transition Contract
 
-`Experimental/RHITransition.h` defines one execution-local, single-use
-transition object. `RHICreateTransition` distinguishes two descriptions.
+`FRHITransition` is an execution-local, single-use object. `RHICreateTransition` distinguishes two descriptions.
 
 - With resources, use effective recording pipelines. Resolve async
   eligibility before creation. A shared queue uses graphics for both
@@ -95,7 +93,9 @@ transition object. `RHICreateTransition` distinguishes two descriptions.
   storage cannot have two simultaneous owners. Reject `All` to `All`.
 - With empty `Infos`, a device advertising `bExecutionTransitions` accepts
   unequal logical masks drawn from `Graphics`, `AsyncCompute` and `All`.
-  The factory resolves both masks to graphics on a shared queue. Use the
+  The factory resolves both masks to graphics on a shared queue or when
+  `bAllowAsyncCompute` is false. This lets an allocator force serial
+  execution on a device that also has a compute queue. Use the
   returned object's effective masks for recording. Equal, unset and unknown
   input masks are rejected. Ordinary empty `Transition(Infos)` remains a no-op.
 
@@ -144,7 +144,8 @@ resolved backing at execution. Ordered replay checks overlap against that
 generation, including across submission boundaries. A fallback that emits
 only an End barrier still records both logical operations.
 
-Resource Begin and End record barriers only. A manual caller that needs subsequent
+Resource Begin and End order the handoff without publishing tracked access.
+A manual caller that needs subsequent
 tracked reads calls `SetTrackedAccess` once with the effective destination
 mask after reconciling all ranges at End. Never publish the state of an old
 generation onto a renamed logical handle. RDG retains its own publication
@@ -152,7 +153,7 @@ boundaries.
 
 Backend split support is published by `FRHIQueueCapabilities::bSplitBarriers`
 independently of queue topology. This flag controls native events only.
-For resource splits without events, Vulkan checks single use at Begin and the original
+For local resource splits without events, Vulkan checks single use at Begin and the original
 physical queue at End. End emits the complete buffer and texture barriers
 used by the ordinary API. This fallback preserves validation,
 state updates, resource retention, and results without claiming overlap.
@@ -169,15 +170,13 @@ retains its active mapped range through GPU completion.
 This also applies before the first mapped write. Discarding the entire
 buffer while a range is in transition still violates the access rule.
 
-RDG compiles candidate begin/end relationships only when one exact producer
-batch precedes the consumer batch. It groups transitions with the same pair,
-resolves all physical backings centrally during execution preparation, and uses
-split lowering only when both batches map to one physical queue and the backend
-publishes support. Begin records after the producer batch; End records before
-the consumer barriers. Cross-queue ranges continue through queue ownership
-transfer, initial transitions and ambiguous multi-producer ranges remain full,
-and transitions within one batch remain full. Consequently begin/end are always
-outside render passes and upload/pass batching cannot separate a pair illegally.
+[RDG](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+groups dependencies with identical producer and consumer boundaries.
+Cross-queue transitions carry initial releases, exact handoff ranges
+or execution alone, including the terminal graphics join. On one queue
+RDG can select native split barriers for an unambiguous producer and
+consumer on distinct batches. Other local barriers remain full.
+Participants execute outside render passes.
 
 The Vulkan backend implements native split lowering with matching
 `vkCmdSetEvent2` and `vkCmdWaitEvents2` dependency descriptions. It publishes
@@ -255,8 +254,8 @@ Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
 Ordered replay resolves a tracked source from the published resource
 without changing the original descriptor. Explicit pairs skip that read.
 A `Tracked` destination restores published access. Fresh resources begin
-at `None`. A destination must resolve to a usable access. Split Begin resolves once for both halves. Queue transfers
-resolve at release against the logical resource before capturing the backing.
+at `None`. A destination must resolve to a usable access. The first Begin resolves against the logical resource before capturing
+the backing for every participant.
 The physical queue pair remains authoritative for ownership.
 The context resolves depth and back-buffer layout
 rules before handing values to the encoder.
@@ -286,8 +285,8 @@ checks and diagnostics. Publication updates the externally visible access at
 execution so later `Tracked` barriers can resolve before submission.
 Ordered replay checks the captured access and pipeline mask at the publication
 point without publishing again. Ordinary transitions
-use the executing pipeline and queue transfers advance validation on
-acquire. Resource implementations can initialize or reset tracked state
+use the executing pipeline. Cross-queue transitions validate the
+release at Begin and the matching acquire at End. Resource implementations can initialize or reset tracked state
 when their backing changes.
 
 Each assertion retains the resolved buffer backing or texture and its
@@ -370,10 +369,9 @@ Synchronization2 and legacy barriers use the same saved mappings. Context
 payloads retain the pair and resources through queue completion. Recorded
 ownership alone cannot establish GPU completion or permit recycling.
 
-The existing `RHICreateQueueTransfer` entry point converts queue IDs and
-typed lists into the same transition. Its command list wrappers select
-the physical queue and use the same execution claims, backing resolution
-and validation fence. A pinned submission must match that queue.
+Select the effective pipeline for each participant. A pinned submission
+must match its physical queue. Put the handoff ranges on the transition
+that orders the work. A separate queue-ID release or acquire is unnecessary.
 A pending producer remains eligible for targeted submission. No CPU
 wait is inserted. Production RDG scheduling
 uses graphics by default; explicitly opted-in async compute additionally requires

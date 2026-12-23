@@ -5,7 +5,6 @@
 #include "RHIResources.h"
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
-#include "RHIQueueTransfer.h"
 #include "Templates/GuardValue.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Pipe.h"
@@ -430,6 +429,8 @@ namespace Durin
 		auto SubmissionQueues(bool bIndependentCompute) -> FRHIQueueCapabilities
 		{
 			auto Queues = SplitBarrierQueues();
+			Queues.bExecutionTransitions = true;
+			Queues.bResourceHandoffs = bIndependentCompute;
 			Queues.Queues.push_back({.Id = Queues.Graphics, .bGraphics = true});
 			if (bIndependentCompute)
 			{
@@ -3220,6 +3221,14 @@ namespace Durin
 			++Acquires;
 		}
 		EXPECT_EQ(Acquires, 2u);
+		ASSERT_EQ(Plan.InitialTransitions.size(), 1u);
+		EXPECT_EQ(Plan.InitialTransitions.front().HandoffIndices.size(), 2u);
+		const auto& Edges = Plan.Batches.front().Transitions;
+		ASSERT_EQ(Edges.size(), 2u);
+		EXPECT_EQ(Edges.front().Consumer.Index, 1u);
+		EXPECT_EQ(Edges.front().HandoffIndices.size(), 2u);
+		EXPECT_EQ(Edges.back().Consumer, Plan.Batches.back().Id);
+		EXPECT_TRUE(Edges.back().HandoffIndices.empty());
 		for (const auto& Edge : Plan.Dependencies) EXPECT_LT(Edge.Before.Index, Edge.After.Index);
 		ExpectCapturedBarriersMatchPlan(Builder);
 	}
@@ -4910,11 +4919,11 @@ namespace Durin
 		Builder.Execute(Executor.GetImmediateCommandList());
 
 		const auto& Plan = Builder.GetExecutionPlan();
-		ASSERT_EQ(Plan.SplitBarriers.size(), 1u);
-		EXPECT_EQ(Plan.SplitBarriers[0].Producer.Index, 0u);
-		EXPECT_EQ(Plan.SplitBarriers[0].Consumer.Index, 1u);
-		ASSERT_EQ(Plan.SplitBarriers[0].HandoffIndices.size(), 1u);
-		EXPECT_LT(Plan.SplitBarriers[0].HandoffIndices[0], Plan.Handoffs.size());
+		const auto& Edges = Plan.Batches.front().Transitions;
+		ASSERT_EQ(Edges.size(), 1u);
+		EXPECT_EQ(Edges.front().Consumer.Index, 1u);
+		ASSERT_EQ(Edges.front().HandoffIndices.size(), 1u);
+		EXPECT_LT(Edges.front().HandoffIndices.front(), Plan.Handoffs.size());
 
 		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{
@@ -6258,7 +6267,10 @@ namespace Durin
 		public:
 			std::vector<FRHIQueueId> Submissions;
 			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
-			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override { Submissions.push_back(Desc.Queue); }
+			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
+			{
+				Submissions.push_back(Desc.Queue);
+			}
 			auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) -> void override {}
 		};
 		for (bool bNeedsSerialAllocator : {false, true})
@@ -6328,49 +6340,110 @@ namespace Durin
 		EXPECT_TRUE(std::ranges::any_of(Plan.Dependencies, [](const auto& Edge) {
 			return Edge.Before.Index == 2 && Edge.After.Index == 4 && Edge.Cause == ERDGSubmissionDependencyCause::ResourceHandoff;
 		}));
+		const auto& Readers = Plan.Batches[2].Transitions;
+		const auto Remote = std::ranges::find(Readers, Handoff->Consumer, &FRDGTransitionBatch::Consumer);
+		ASSERT_NE(Remote, Readers.end());
+		EXPECT_TRUE(Remote->HandoffIndices.empty());
 		ExpectCapturedBarriersMatchPlan(Builder);
+	}
+
+	TEST_F(FRDGTests, EmptyTransitionsMatchCompiledBoundariesIncludingTerminalJoin)
+	{
+		struct FContext final : FBarrierRecordingContext
+		{
+			uint32 Batch = UINT32_MAX;
+			std::vector<std::pair<uint32, uint32>> Edges;
+			std::unordered_map<const FRHITransition*, uint32> Open;
+			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
+			void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override
+			{
+				++Batch;
+			}
+			void RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) override {}
+			void RHIBeginTransition(const std::shared_ptr<FRHITransition>& Edge) override
+			{
+				EXPECT_EQ(Edge->GetSrcPipelines(), GetPipeline());
+				EXPECT_TRUE(Edge->GetInfos().empty());
+				EXPECT_TRUE(Open.emplace(Edge.get(), Batch).second);
+			}
+			void RHIEndTransition(const std::shared_ptr<FRHITransition>& Edge) override
+			{
+				EXPECT_EQ(Edge->GetDstPipelines(), GetPipeline());
+				ASSERT_TRUE(Open.contains(Edge.get()));
+				Edges.emplace_back(Open.at(Edge.get()), Batch);
+				Open.erase(Edge.get());
+			}
+		};
+		for (bool Independent : {false, true})
+		for (bool Events : {false, true})
+		{
+			auto Queues = SubmissionQueues(Independent);
+			Queues.bSplitBarriers = Events;
+			Testing::FStubDynamicRHI RHI(Queues);
+			TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &RHI);
+			FContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
+			const auto A = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Graphics, RDGTest::FEmpty{});
+			const auto B = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute, RDGTest::FEmpty{});
+			Graph.SetPassAsyncComputeEligible(B);
+			Graph.AddPassDependency(A, B);
+			const auto Culled = RDGTest::AddPass(Graph, "Culled", ERDGPassType::Graphics, RDGTest::FEmpty{});
+			Graph.AddPassDependency(B, Culled);
+			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{}));
+			const auto C = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Graphics, RDGTest::FEmpty{});
+			Graph.AddPassDependency(B, C);
+			Graph.MarkPassRoot(C);
+			Graph.Execute(Executor.GetImmediateCommandList());
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_FALSE(Graph.GetPassQueueInfo(Culled));
+			const auto& Plan = Graph.GetExecutionPlan();
+			ASSERT_EQ(Plan.Batches.size(), 5u);
+			EXPECT_TRUE(Plan.Handoffs.empty());
+			EXPECT_TRUE(Backend.Open.empty());
+			std::vector<std::pair<uint32, uint32>> Compiled;
+			for (const auto& Batch : Plan.Batches)
+				for (const auto& Edge : Batch.Transitions)
+					Compiled.emplace_back(Batch.Id.Index, Edge.Consumer.Index);
+			EXPECT_EQ(Compiled, (std::vector<std::pair<uint32, uint32>>{{0, 1}, {1, 3}, {1, 4}}));
+			EXPECT_EQ(Backend.Edges, Compiled);
+		}
 	}
 
 	TEST_F(FRDGTests, PhysicalQueueSelectionLowersEachResolvedHandoffOnce)
 	{
-		struct FTransfer final : FRHIQueueTransfer
-		{
-			explicit FTransfer(const FRHIQueueTransferDesc& Desc) : FRHIQueueTransfer(Desc.Source, Desc.Destination) {}
-		};
-		struct FTestRHI final : Testing::FStubDynamicRHI
-		{
-			using FStubDynamicRHI::FStubDynamicRHI;
-			std::vector<FRHITransitionInfo> Transfers;
-			auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override
-			{
-				EXPECT_NE(Desc.Source, Desc.Destination);
-				EXPECT_TRUE(Desc.Textures.empty());
-				Transfers.insert(Transfers.end(), Desc.Buffers.begin(), Desc.Buffers.end());
-				return std::make_shared<FTransfer>(Desc);
-			}
-		};
 		struct FContext final : FBarrierRecordingContext
 		{
-			std::shared_ptr<FRHIQueueTransfer> Released;
+			std::vector<FRHITransitionInfo> Transfers;
+			std::shared_ptr<FRHITransition> Released;
 			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
-			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) -> void override {}
-			auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) -> void override {}
-			auto RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
+			void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
+			void RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) override {}
+			void RHIBeginTransition(const std::shared_ptr<FRHITransition>& Edge) override
 			{
+				if (Edge->GetSrcPipelines() == Edge->GetDstPipelines()) return FBarrierRecordingContext::RHIBeginTransition(Edge);
 				EXPECT_FALSE(Released);
-				Released = Transfer;
+				EXPECT_EQ(Edge->GetSrcPipelines(), GetPipeline());
+				Released = Edge;
+				Transfers.append_range(Edge->GetInfos());
 				BarrierOperations.emplace_back("Release");
 			}
-			auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
+			void RHIEndTransition(const std::shared_ptr<FRHITransition>& Edge) override
 			{
-				EXPECT_EQ(Released, Transfer);
+				if (Edge->GetSrcPipelines() == Edge->GetDstPipelines()) return FBarrierRecordingContext::RHIEndTransition(Edge);
+				EXPECT_EQ(Edge->GetDstPipelines(), GetPipeline());
+				EXPECT_EQ(Released, Edge);
 				Released.reset();
 				BarrierOperations.emplace_back("Acquire");
 			}
 		};
 		for (bool Independent : {false, true})
+		for (bool Events : {false, true})
 		{
-			FTestRHI RHI(SubmissionQueues(Independent));
+			auto Queues = SubmissionQueues(Independent);
+			Queues.bSplitBarriers = Events;
+			Testing::FStubDynamicRHI RHI(Queues);
 			TGuardValue Override(GDynamicRHI, static_cast<FDynamicRHI*>(&RHI));
 			FContext Backend;
 			FRHICommandListExecutor Executor(Backend);
@@ -6382,26 +6455,34 @@ namespace Durin
 			constexpr auto Read = ERHIAccess::ComputeShaderRead;
 			SeedExternalAccess(Physical.GetReference(), ERHIAccess::TransferRead);
 			const auto Buffer = Graph.RegisterExternalBuffer(Physical, "Transfer", Copy, Copy);
-			const auto Pass = RDGTest::AddPass(Graph, "Read", ERDGPassType::Compute,
-				RDGTest::FBuffer{{Buffer, 16, 16, ERDGUse::Read, Read}});
+			const auto Other = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
+				"Other", 32, 4, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::ShaderResource));
+			SeedExternalAccess(Other.GetReference(), Copy);
+			const auto Second = Graph.RegisterExternalBuffer(Other, "Other", Copy, Copy);
+			const auto Pass = RDGTest::AddPass(Graph, "Read", ERDGPassType::Compute, RDGTest::FBufferPair{
+				{Buffer, 16, 16, ERDGUse::Read, Read}, {Second, 0, 32, ERDGUse::Read, Read}});
 			Graph.SetPassAsyncComputeEligible(Pass);
 			Graph.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			ASSERT_TRUE(Graph.GetPassQueueInfo(Pass));
 			EXPECT_EQ(Graph.GetPassQueueInfo(Pass)->bUsesIndependentCompute, Independent);
 			const std::vector<FRHITransitionInfo> Expected{
-				{Physical.GetReference(), 0, 64, Copy, Read}, {Physical.GetReference(), 0, 64, Read, Copy}};
+				{Physical.GetReference(), 0, 64, Copy, Read}, {Other.GetReference(), 0, 32, Copy, Read},
+				{Physical.GetReference(), 0, 64, Read, Copy}, {Other.GetReference(), 0, 32, Read, Copy}};
 			if (Independent)
 			{
-				EXPECT_EQ(RHI.Transfers, Expected);
+				EXPECT_EQ(Backend.Transfers, Expected);
 				EXPECT_TRUE(Backend.BufferBatches.empty());
 				EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{"Release", "Acquire", "Release", "Acquire"}));
 			}
 			else
 			{
-				EXPECT_TRUE(RHI.Transfers.empty());
-				EXPECT_EQ(Backend.BufferBatches, (std::vector<std::vector<FRHITransitionInfo>>{{Expected[0]}, {Expected[1]}}));
-				EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{"FullBuffer", "BeginSplit", "EndSplit", "FullBuffer"}));
+				EXPECT_TRUE(Backend.Transfers.empty());
+				EXPECT_EQ(Backend.BufferBatches, (std::vector<std::vector<FRHITransitionInfo>>{
+					{Expected[0], Expected[1]}, {Expected[2], Expected[3]}}));
+				if (Events)
+					EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{"FullBuffer", "BeginSplit", "EndSplit", "FullBuffer"}));
+				else EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{"FullBuffer", "FullBuffer"}));
 			}
 		}
 	}
@@ -6427,21 +6508,20 @@ namespace Durin
 			ASSERT_EQ(Plan.Batches.size(), 2u);
 			EXPECT_TRUE(Plan.Batches.front().Predecessors.empty());
 			EXPECT_EQ(Plan.Batches.back().Predecessors, (std::vector<FRDGSubmissionId>{{0}}));
-			EXPECT_EQ(Plan.Batches.front().bWaitForInitialTransfer, bEnabled);
-			EXPECT_FALSE(Plan.Batches.back().bWaitForInitialTransfer);
+			const auto& Outgoing = Plan.Batches.front().Transitions;
 			if (!bEnabled)
 			{
-				EXPECT_TRUE(Plan.InitialTransferHandoffIndices.empty());
-				EXPECT_TRUE(Plan.Batches.front().TransferHandoffIndices.empty());
-				EXPECT_TRUE(Plan.Batches.front().SplitBarrierIndices.empty());
+				EXPECT_TRUE(Plan.InitialTransitions.empty());
+				EXPECT_TRUE(Outgoing.empty());
 			}
-			if (bEnabled)
+			else
 			{
-				EXPECT_EQ(Plan.InitialTransferHandoffIndices, (std::vector<uint32>{0}));
-				EXPECT_EQ(Plan.Batches.front().TransferHandoffIndices, (std::vector<uint32>{1}));
-				ASSERT_EQ(Plan.Batches.front().SplitBarrierIndices, (std::vector<uint32>{0}));
-				ASSERT_EQ(Plan.SplitBarriers.size(), 1u);
-				EXPECT_EQ(Plan.SplitBarriers.front().HandoffIndices, (std::vector<uint32>{1}));
+				ASSERT_EQ(Plan.InitialTransitions.size(), 1u);
+				EXPECT_EQ(Plan.InitialTransitions.front().Consumer.Index, 0u);
+				EXPECT_EQ(Plan.InitialTransitions.front().HandoffIndices, (std::vector<uint32>{0}));
+				ASSERT_EQ(Outgoing.size(), 1u);
+				EXPECT_EQ(Outgoing.front().Consumer, Plan.Batches.back().Id);
+				EXPECT_EQ(Outgoing.front().HandoffIndices, (std::vector<uint32>{1}));
 				EXPECT_EQ(Plan.Handoffs[0].SourceQueue, ERDGQueueAssignment::Graphics);
 				EXPECT_TRUE(Plan.Handoffs[0].GetProducers().empty());
 				EXPECT_EQ(Plan.Handoffs[1].SourceQueue, ERDGQueueAssignment::AsyncCompute);
@@ -6561,7 +6641,7 @@ namespace Durin
 			EXPECT_GE(Handoff.ConsumerPass, 1u);
 			EXPECT_LT(Handoff.ConsumerPass, 4u);
 		}
-		EXPECT_TRUE(Plan.SplitBarriers.empty());
+		for (const auto& Batch : Plan.Batches) EXPECT_TRUE(Batch.Transitions.empty());
 		for (const auto& Edge : Plan.Dependencies) EXPECT_LT(Edge.Before.Index, Edge.After.Index);
 		ExpectCapturedBarriersMatchPlan(Builder);
 	}

@@ -156,7 +156,7 @@ The round-trip test checks bytes and immediate graphics completion,
 then observes the compute signal separately with a bounded wait.
 
 Stage 4 implementation and Windows gates passed on 2026-12-23 against
-base `3f5e1892e`. Stage 5 is next.
+base `3f5e1892e`.
 UE 5.8.2 CL 56702186 `VulkanBarriers.cpp:1286,1483,1514,1632,1653`
 places layout changes on the single side of a fork or join and orders
 release before signal and wait before acquire. `RHIValidation.cpp:2408,2544`
@@ -191,6 +191,84 @@ with synchronization2 and legacy barriers. Direct transition round trips
 use no public submission waits. RHI tests also cover missing acquires,
 reversed arrival and whole-batch rejection. The macOS fallback gate
 remains open. Metal advertises no independent resource handoffs.
+
+Stage 5 implementation and Windows gates passed on 2026-12-23 against
+base `2a4ce9d0f`.
+UE 5.8.2 CL 56702186 `RenderGraphBuilder.cpp:1564-1665` places forks
+and joins at producer epilogues and consumer prologues, including a
+terminal join at the graph epilogue. `RenderGraphPass.cpp:267-369`
+creates transition batches and selects the earliest dependent end per
+pipeline. Durin keeps the compiler's first live consumer and latest
+producer selection. The [execution plan](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
+groups causes and ranges only at identical submission boundaries.
+Distinct edges, including a terminal join at a later boundary, remain
+explicit pending the Stage 7 coverage proof.
+
+RDG no longer writes public submission waits or calls the queue-ID
+transfer API. Predecessors still determine transient alias reachability.
+Initial releases, resource handoffs and empty execution edges now use
+`FRHITransition`. The graphics epilogue ends the compute tail before
+publishing the completion point used for retirement. Local fallback
+retains full barriers or event splits and orders pure execution edges
+on graphics even when allocator policy disables a provisioned queue.
+Upload batching shares an existing wait but cannot move a new one in
+front of independent copies.
+
+Win64-Debug-DurinEditor, RTX 3090, Vulkan 1.4.351. All 14 targets passed
+with RHI validation on and off in `Build/Stage5{on,off}.log`. The selection
+covered the eleven Stage 4 targets plus RendererResourceReloadVulkanTests,
+MaterialRenderingVulkanTests and GBufferQualificationTests. The full
+workspace build passed in `Build/Stage5all.log`. The macOS fallback gate
+is still open.
+
+Validation-on isolation passed all 17 cases without skips. Ten graph
+cases in `Build/Stage5unit.log` checked compiled and recorded boundaries,
+culling, shared queues, allocator fallback, upload grouping and event
+policies. Six Vulkan cases in `Build/Stage5iso.log` covered same-family
+and dedicated resource round trips and a blocked compute queue with
+events off in inline and threaded modes. Unrelated graphics completed
+while compute, the dependent consumer and graph completion stayed
+blocked. The epilogue also waited when there was no consumer.
+`Build/Stage5pool.log` verified the renderer withheld pool reuse until
+the terminal join completed on both topologies.
+
+Stage 6 implementation and Windows gates passed against base `221479e8c`.
+Stage 7 is next. Stage 6 moves the single-use object, descriptor
+and creation and recording operations to the [stable contract](../Runtime/Rendering/RHI/RHIPublicAPIStability.md#stable-synchronization-boundary).
+UE 5.8.2 CL 56702186 exposes the description and factory in
+`RHI/Public/RHITransition.h:355,436`. Command execution consumes each
+pipeline after its backend call in `RHICommandListCommandExecutes.inl:382,394`.
+`RHIValidationContext.h:94,104` orders signals after Begin and waits
+before End. Vulkan keeps semaphore placement inside
+`VulkanBarriers.cpp:1632,1653`. Durin keeps shared command ownership,
+a single-transition recording API and private timeline dependencies.
+
+The Engine and Sandbox source and test audit found no remaining public
+submission wait, queue-transfer adapter, experimental transition include
+or legacy validation wait or signal. The parent/serial-child dependency
+now starts before parent closure. Direct Vulkan tests use transitions
+for handoffs, blocked graphics primaries and pressure submission.
+Discarded commands release both participant references and their resources.
+Coalesced native observations cannot advance validation. A blocked
+submission retains only failure evidence for drain and abandonment.
+
+2026-12-23, Win64-Debug-DurinEditor, RTX 3090, Vulkan 1.4.351.
+With validation enabled, 13 of the Stage 5 targets passed in
+`Build/Stage6on.log`. The new discarded-handoff fixture selected compute
+without installing a dual-queue device. After configuring that fixture
+and using the public factory, RHICommandListTests passed in
+`Build/Stage6retry.log`. The fixes affected only that Windows test
+target. All 14 targets passed with validation disabled in
+`Build/Stage6off.log`. The shared workspace build passed in
+`Build/Stage6all.log`.
+
+All 20 isolated Vulkan cases passed without skips with validation enabled
+in `Build/Stage6iso.log` and `Build/Stage6dedicated.log`. They covered
+same-family and dedicated queues, graphics fallback, inline and threaded
+scopes, both barrier paths, exact ownership readback, deferred acquire,
+producer cancellation, pressure submission, coalesced completion and the
+terminal RDG join. Metal queue-zero FIFO and repeated completion observations
+still require macOS. The Windows run cannot close that gate.
 
 Remaining constraints before expanding participation:
 
@@ -334,16 +412,16 @@ graphics and async compute on one device. Multi-GPU transfers are separate.
 
 ### Public boundary and migration
 
-Choose a breaking migration. Remove `FRHIGPUSubmissionDesc::Waits` and the
-public `FRHIQueueTransfer` family in Stage 6 after qualifying replacements.
-Keep submission scopes for physical queue selection and completion signals.
-Promote the qualified transition surface under the public API rules before
-removing stable entry points. Avoid a permanent compatibility adapter.
+Stage 6 removes `FRHIGPUSubmissionDesc::Waits` and the public
+`FRHIQueueTransfer` family in the same migration that promotes
+`FRHITransition`. Submission scopes keep physical queue selection
+and completion signals. No compatibility adapter remains.
 
 Search at `40b58e2a0` covered submission descriptors, Begin calls, wait
 writes and completion consumers in Engine and Sandbox source and tests.
-Only RDG constructs production public execution waits. No Sandbox caller
-requires an exact retrospective wait.
+At that revision only RDG constructed production public execution waits.
+Stage 5 removed those calls. No Sandbox caller requires an exact
+retrospective wait.
 
 | Caller or boundary | Selected behavior and migration |
 | --- | --- |
@@ -354,11 +432,10 @@ requires an exact retrospective wait.
 | Completion only (`EnvironmentLightingResources.cpp:279,478`, graph extraction, readback and pools) | Preserve empty submissions, repeated observation and exact signal identity. A successful readback establishes readiness of its output. Require explicit observation of each additional signal whose published completion matters. |
 | Backend scheduling (`VulkanSubmission.cpp:111,192`) | Keep private payload waits, pending producer lookup, dependency closure, pressure submission and native retirement. These dependencies cannot discharge a public validation edge. |
 
-Until removal, preserve wait validation and diagnostics in
-`RHIValidationContext.cpp:490` and `RHITransition.cpp:303,419` for legacy
-callers only. Keep their `Observed` and native-status rules isolated from
-transition replay. If a new exact historical caller appears, stop removal
-until its producer can declare the edge or the contract is reviewed again.
+The validation replay cursor blocks only on a transition fence. The old
+`Observed` map and native-success shortcuts are gone. A canceled point
+cannot satisfy a wait. Failed or lost submissions in blocked suffixes
+release validation references without manufacturing a signal.
 
 ### Participation and proof
 
@@ -510,24 +587,24 @@ the same producer boundary unless one wait provably covers the later uses.
 
 ### Stage 5: Migrate RDG execution edges
 
-- [ ] Apply the lowering table at execution. Retain compilation dependencies,
+- [x] Apply the lowering table at execution. Retain compilation dependencies,
   culling, first-use transfers, fan-in, fan-out and terminal retirement.
   Remove duplicate submission waits for each migrated edge in the same change.
-- [ ] **Exit** Compare compiled and executed edges for empty and resource
+- [x] **Exit** Compare compiled and executed edges for empty and resource
   passes, inline and threaded recording, allocator fallback and split policy.
   Prove the final signal covers both tails and no unrelated work is waited on.
 
 ### Stage 6: Retire redundant synchronization interfaces
 
-- [ ] Recheck every workspace consumer against the [migration table](#public-boundary-and-migration).
+- [x] Recheck every workspace consumer against the [migration table](#public-boundary-and-migration).
   Promote qualified transition entry points and migrate direct callers,
   tests and backend implementations atomically. Preserve private payload
   dependencies and completion-only clients.
-- [ ] Remove `Observed` and native-success shortcuts only when no accepted
+- [x] Remove `Observed` and native-success shortcuts only when no accepted
   execution edge depends on them. Retire public submission waits and
   redundant public transfer paths including the Stage 4 adapter
   and update the owning runtime contracts and test doubles together.
-- [ ] **Exit** Demonstrate equivalent coverage for every retired path,
+- [x] **Exit** Demonstrate equivalent coverage for every retired path,
   including direct RHI use, graph completion and failed or canceled work.
   Verify source searches and the shared API build on the final revision.
 
@@ -552,11 +629,9 @@ macOS. Record revision, hardware, policy, validation mode, selection, result
 and missing evidence for each gate. Keep unavailable required gates open.
 
 The [public API rules](../Runtime/Rendering/RHI/RHIPublicAPIStability.md#change-and-promotion-rules)
-classify split transitions as experimental and queue transfer and completion
-as stable. Migrate all affected projects atomically and build `all` for shared
-Engine API migrations. Qualify the stable replacement before retiring the old
-contract. If deprecating, name the replacement and removal milestone in a
-compiler-visible annotation. Keep the experimental aliasing scope separate.
+require workspace-wide migration and an `all` build for shared Engine API
+changes. Stage 6 promotes the qualified replacement and retires the old
+stable operations together. Keep the experimental aliasing scope separate.
 
 Update [split transitions](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract),
 [recorded submissions](../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions),

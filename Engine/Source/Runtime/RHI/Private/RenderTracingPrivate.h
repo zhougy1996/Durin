@@ -17,7 +17,7 @@ namespace Durin::RenderTracing
 	};
 	enum class EMode : uint8 { Serial, Primary, Child };
 	enum class ESplit : uint8 { First, Forced, Budget };
-	enum class EMutation : uint8 { Explicit, Buffer, Texture, Write, Readback, Ownership, Present, Split, Init, Upload };
+	enum class EMutation : uint8 { Explicit, Buffer, Texture, Write, Readback, Present = 6, Split, Init, Upload };
 	enum class EDispatchWork : uint8 { Empty, Transfers, Raster, Serial = 4 };
 
 	void Emit(EEvent Tag, std::initializer_list<uint64> Fields, std::string_view Label = {});

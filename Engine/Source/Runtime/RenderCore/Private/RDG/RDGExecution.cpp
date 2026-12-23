@@ -2,7 +2,6 @@
 #include "RDGBuilderInternal.h"
 #include "Containers/InlineAllocator.h"
 #include "RHITransition.h"
-#include "Experimental/RHITransition.h"
 #include "RHITextureReference.h"
 #include "RDGTextureView.h"
 #include "Backend/RHIValidation.h"
@@ -133,11 +132,9 @@ namespace Durin
 		const FRHIQueueCapabilities* Queues = nullptr;
 		bool bExplicitSubmissions = false;
 		bool bAsync = false;
-		using FTransfers = std::vector<std::shared_ptr<FRHIQueueTransfer>>;
-		std::vector<FTransfers> Acquires, Releases;
 		using FTransitions = std::vector<std::shared_ptr<FRHITransition>>;
-		std::vector<FTransitions> TransitionBegins, TransitionEnds;
-		FTransfers InitialReleases;
+		FTransitions Begins;
+		std::vector<FTransitions> Ends;
 
 		// Compilation may select async work that this execution runs on graphics.
 		static auto ResolvePipeline(std::optional<ERDGQueueAssignment> Queue, bool bAllowAsync) -> ERHIPipeline
@@ -157,10 +154,11 @@ namespace Durin
 			return Pipeline(Queue) == ERHIPipeline::AsyncCompute ? Queues->Compute : Queues->Graphics;
 		}
 
-		auto UsesSplit(const FRDGExecutionPlan& Plan, const FRDGSplitBarrierBatch& Split) const -> bool
+		bool UsesResourceEdge(const FRDGExecutionPlan& Plan, const FRDGResourceHandoff& Handoff) const
 		{
-			return Queues && Queues->bSplitBarriers &&
-				PhysicalQueue(Plan.Batches[Split.Producer.Index].Queue) == PhysicalQueue(Plan.Batches[Split.Consumer.Index].Queue);
+			if (Pipeline(Handoff.SourceQueue) != Pipeline(Plan.Batches[Handoff.Consumer.Index].Queue)) return true;
+			return Queues && Queues->bSplitBarriers && Handoff.ProducerCount == 1
+				&& Plan.Batches[Handoff.ProducerStorage.front().Index].Queue == Handoff.SourceQueue;
 		}
 	};
 
@@ -298,6 +296,7 @@ namespace Durin
 		Context.bExplicitSubmissions = Context.Queues && !Context.Queues->Queues.empty();
 		Context.bAsync = State->Options.bEnableAsyncCompute && Context.bExplicitSubmissions
 			&& Context.Queues->HasIndependentComputeQueue()
+			&& Context.Queues->bExecutionTransitions && Context.Queues->bResourceHandoffs
 			&& (State->Compiled->AllocationRequests.empty() || (Allocator && Allocator->SupportsAsyncCompute()));
 		if (Context.bExplicitSubmissions) State->Execution.GraphicsQueue = Context.PhysicalQueue(ERDGQueueAssignment::Graphics);
 		if (Context.bAsync) State->Execution.IndependentComputeQueue = Context.PhysicalQueue(ERDGQueueAssignment::AsyncCompute);
@@ -327,61 +326,49 @@ namespace Durin
 			if (Bits.empty()) Bits.resize(Handoff.bTexture ? Barriers.GetTextureTransitions().size() : Barriers.GetBufferTransitions().size());
 			Bits[Handoff.TransitionIndex] = true;
 		};
-		if (Context.bAsync)
-			for (const auto& Handoff : Plan.Handoffs)
-				if (Handoff.SourceQueue != Plan.Batches[Handoff.Consumer.Index].Queue) Lower(Handoff);
-		for (const auto& Split : Plan.SplitBarriers)
-			if (Context.UsesSplit(Plan, Split))
-				for (uint32 Index : Split.HandoffIndices) Lower(Plan.Handoffs[Index]);
-		Context.Acquires.resize(State->Compiled->ExecutionPlan.Batches.size());
-		Context.Releases.resize(Context.Acquires.size());
-		Context.TransitionBegins.resize(Context.Acquires.size());
-		Context.TransitionEnds.resize(Context.Acquires.size());
-		if (Context.bExplicitSubmissions)
-			State->Execution.SubmissionSyncPoints.resize(State->Compiled->ExecutionPlan.Batches.size());
+		for (const auto& Handoff : Plan.Handoffs)
+			if (Context.UsesResourceEdge(Plan, Handoff)) Lower(Handoff);
+		Context.Ends.resize(Plan.Batches.size());
+		if (Context.bExplicitSubmissions) State->Execution.SubmissionSyncPoints.resize(Plan.Batches.size());
 	}
 
 	auto FRDGBuilder::PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void
 	{
 		const auto& Plan = State->Compiled->ExecutionPlan;
-		auto Resolve = [&](const FRDGResourceHandoff& Handoff, auto& Destination) {
-			AcquireResource(Context, Handoff.ResourceId);
-			const auto& Resource = State->Execution.Backings[Handoff.ResourceId];
-			const bool bEpilogue = Plan.Batches[Handoff.Consumer.Index].Type == ERDGSubmissionBatchType::Epilogue;
-			const auto& Barriers = bEpilogue ? State->Compiled->FinalBarriers : State->Compiled->Passes[Handoff.ConsumerPass].Barriers;
-			if (Handoff.bTexture) Destination.push_back(ResolveTransition(Barriers.GetTextureTransitions()[Handoff.TransitionIndex], Resource));
-			else Destination.push_back(ResolveTransition(Barriers.GetBufferTransitions()[Handoff.TransitionIndex], Resource));
-		};
-		if (Context.bAsync)
+		Context.Begins.clear();
+		if (!Producer && !Context.bAsync) return;
+		const auto Source = Producer ? Producer->Queue : ERDGQueueAssignment::Graphics;
+		for (const auto& Edge : Producer ? Producer->Transitions : Plan.InitialTransitions)
 		{
-			const auto& Transfers = Producer ? Producer->TransferHandoffIndices : Plan.InitialTransferHandoffIndices;
-			for (uint32 Index : Transfers)
+			const auto& Consumer = Plan.Batches[Edge.Consumer.Index];
+			FRHITransitionDesc Desc{Context.Pipeline(Source), Context.Pipeline(Consumer.Queue)};
+			Desc.Infos.reserve(Edge.HandoffIndices.size());
+			for (uint32 Index : Edge.HandoffIndices)
 			{
 				const auto& Handoff = Plan.Handoffs[Index];
-				const auto& Consumer = Plan.Batches[Handoff.Consumer.Index];
-				FRHIQueueTransferDesc Desc{.Source = Context.PhysicalQueue(Handoff.SourceQueue),
-					.Destination = Context.PhysicalQueue(Consumer.Queue)};
-				Resolve(Handoff, Handoff.bTexture ? Desc.Textures : Desc.Buffers);
-				auto Transfer = GDynamicRHI->RHICreateQueueTransfer(Desc);
-				requiref(Transfer, "RDG queue transfer creation failed.");
-				Context.Acquires[Consumer.Id.Index].push_back(Transfer);
-				auto& Releases = Producer ? Context.Releases[Producer->Id.Index] : Context.InitialReleases;
-				Releases.push_back(std::move(Transfer));
+				if (!Context.UsesResourceEdge(Plan, Handoff)) continue;
+				AcquireResource(Context, Handoff.ResourceId);
+				const auto& Backing = State->Execution.Backings[Handoff.ResourceId];
+				const auto& Barriers = Consumer.Type == ERDGSubmissionBatchType::Epilogue
+					? State->Compiled->FinalBarriers : State->Compiled->Passes[Handoff.ConsumerPass].Barriers;
+				Desc.Infos.push_back(Handoff.bTexture
+					? ResolveTransition(Barriers.GetTextureTransitions()[Handoff.TransitionIndex], Backing)
+					: ResolveTransition(Barriers.GetBufferTransitions()[Handoff.TransitionIndex], Backing));
 			}
-		}
-		if (!Producer) return;
-		for (uint32 Index : Producer->SplitBarrierIndices)
-		{
-			const auto& Split = Plan.SplitBarriers[Index];
-			if (!Context.UsesSplit(Plan, Split)) continue;
-			FRHITransitionDesc Desc{
-				.SrcPipelines = Context.Pipeline(Producer->Queue),
-				.DstPipelines = Context.Pipeline(Plan.Batches[Split.Consumer.Index].Queue)};
-			for (uint32 Handoff : Split.HandoffIndices) Resolve(Plan.Handoffs[Handoff], Desc.Infos);
+			if (Desc.Infos.empty())
+			{
+				// A local resource fallback stays in its original prologue. A
+				// pure logical dependency still needs execution ordering on graphics.
+				if (Source == Consumer.Queue || !Edge.HandoffIndices.empty()
+					|| !Context.Queues || !Context.Queues->bExecutionTransitions) continue;
+				Desc.SrcPipelines = FExecutionContext::ResolvePipeline(Source, true);
+				Desc.DstPipelines = FExecutionContext::ResolvePipeline(Consumer.Queue, true);
+				Desc.bAllowAsyncCompute = Context.bAsync;
+			}
 			auto Transition = GDynamicRHI->RHICreateTransition(std::move(Desc));
-			requiref(Transition, "RDG transition creation failed.");
-			Context.TransitionBegins[Split.Producer.Index].push_back(Transition);
-			Context.TransitionEnds[Split.Consumer.Index].push_back(std::move(Transition));
+			requiref(Transition, "RDG transition creation failed for consumer batch {}.", Edge.Consumer.Index);
+			Context.Ends[Edge.Consumer.Index].push_back(Transition);
+			Context.Begins.push_back(std::move(Transition));
 		}
 	}
 
@@ -617,11 +604,11 @@ namespace Durin
 			}
 		};
 		PrepareHandoffs(Context, nullptr);
-		FRHIGPUSyncPointRef InitialSignal;
-		if (!Context.InitialReleases.empty())
+		if (!Context.Begins.empty())
 		{
-			InitialSignal = CommandList.BeginGPUSubmission({.Queue = Context.Queues->Graphics});
-			for (const auto& Transfer : Context.InitialReleases) CommandList.ReleaseQueueOwnership(Transfer);
+			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
+			CommandList.BeginGPUSubmission({.Queue = Context.Queues->Graphics});
+			for (const auto& Transition : Context.Begins) CommandList.BeginTransition(Transition);
 			CommandList.EndGPUSubmission();
 		}
 		const bool bDispatchWhileRecording = Context.bExplicitSubmissions && CommandList.IsRHIThreadEnabled();
@@ -660,11 +647,8 @@ namespace Durin
 			PrepareHandoffs(Context, &Batch);
 			if (Context.bExplicitSubmissions)
 			{
-				FRHIGPUSubmissionDesc Desc{.Queue = Context.PhysicalQueue(Batch.Queue)};
-				if (Context.bAsync && Batch.bWaitForInitialTransfer) Desc.Waits.push_back(InitialSignal);
-				for (const auto Input : Batch.Predecessors)
-					Desc.Waits.push_back(State->Execution.SubmissionSyncPoints[Input.Index]);
-				State->Execution.SubmissionSyncPoints[Batch.Id.Index] = CommandList.BeginGPUSubmission(Desc);
+				State->Execution.SubmissionSyncPoints[Batch.Id.Index] =
+					CommandList.BeginGPUSubmission({.Queue = Context.PhysicalQueue(Batch.Queue)});
 			}
 			struct FCloseSubmission
 			{
@@ -681,8 +665,7 @@ namespace Durin
 			// Ownership and split ends stay ahead of ordinary pass prologues.
 			CommandList.SwitchPipeline(Context.Pipeline(Batch.Queue));
 			FCloseRaster Raster{CommandList};
-			for (const auto& Transfer : Context.Acquires[Batch.Id.Index]) CommandList.AcquireQueueOwnership(Transfer);
-			for (const auto& Transition : Context.TransitionEnds[Batch.Id.Index]) CommandList.EndTransition(Transition);
+			for (auto& Transition : Context.Ends[Batch.Id.Index]) CommandList.EndTransition(std::move(Transition));
 			switch (Batch.Type)
 			{
 			case ERDGSubmissionBatchType::Epilogue:
@@ -792,8 +775,7 @@ namespace Durin
 				}
 				break;
 			}
-			for (const auto& Transition : Context.TransitionBegins[Batch.Id.Index]) CommandList.BeginTransition(Transition);
-			for (const auto& Transfer : Context.Releases[Batch.Id.Index]) CommandList.ReleaseQueueOwnership(Transfer);
+			for (const auto& Transition : Context.Begins) CommandList.BeginTransition(Transition);
 			CloseSubmission.Close();
 			DispatchCompletedBatch(Batch);
 		}

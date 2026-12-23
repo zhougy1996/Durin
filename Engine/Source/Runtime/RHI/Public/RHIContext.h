@@ -9,7 +9,6 @@
 #include "RHICompletion.h"
 #include "RHIGPUReadback.h"
 #include "RHITextureReadback.h"
-#include "Experimental/RHITransition.h"
 
 namespace Durin
 {
@@ -19,7 +18,6 @@ namespace Durin
 	class FRHIViewport;
 	class FRHITexture;
 	class FRHIGPUTimingQuery;
-	class FRHIQueueTransfer;
 
 	namespace RHIValidation
 	{
@@ -88,16 +86,11 @@ namespace Durin
 		// including intermediate submissions. Command storage retires separately.
 		// Copy borrowed spans during translation. CPU-only contexts need no lease.
 		virtual auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void {}
-		// Explicit execution batches may coalesce on one physical queue. Waits are
-		// GPU ordering requirements, never CPU waits inserted between callbacks.
+		// Explicit execution batches may coalesce on one physical queue.
 		virtual auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void
 		{ requiref(false, "This RHI context does not support explicit GPU submissions."); }
 		virtual auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void
 		{ requiref(false, "This RHI context does not support explicit GPU submissions."); }
-		virtual auto RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
-		{ requiref(false, "This RHI context does not support queue ownership transfers."); }
-		virtual auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
-		{ requiref(false, "This RHI context does not support queue ownership transfers."); }
 		virtual void RHITransition(std::span<const FRHITransitionInfo> Infos) = 0;
 		virtual RHI_API void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos);
 		virtual auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
@@ -105,7 +98,7 @@ namespace Durin
 		virtual auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void {}
 		virtual auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void
 		{
-			RHITransition(Transition->GetResolvedInfos());
+			if (const auto Infos = Transition->GetResolvedInfos(); !Infos.empty()) RHITransition(Infos);
 		}
 		virtual auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
 			std::span<const FRHIBufferCopyRegion> Regions) -> void = 0;
@@ -205,8 +198,6 @@ namespace Durin
 			return *this;
 		}
 
-		RHI_API void RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) override;
-		RHI_API void RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) override;
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.
 		virtual auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* { return this; }

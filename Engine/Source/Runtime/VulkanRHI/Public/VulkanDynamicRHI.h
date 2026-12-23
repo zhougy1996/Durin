@@ -45,7 +45,6 @@ namespace Durin::VulkanRHI
 		auto Init(ERHIInitializationMode Mode) -> void override;
 		auto Shutdown() -> void override;
 		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override;
-		auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override;
 		auto RHICreateTransition(FRHITransitionDesc Desc) -> std::shared_ptr<FRHITransition> override;
 		auto RHIGetCompletionStatus(const FRHIGPUSyncPointRef& SyncPoint) const
 			-> ERHIGPUSubmissionState override;

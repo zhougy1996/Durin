@@ -100,7 +100,7 @@ namespace Durin
 		}
 		RHI_API virtual ~FRHICommandListBase();
 
-		// Records a signal and owned waits without dispatching or reserving native work.
+		// Records a completion point without dispatching or reserving native work.
 		RHI_API auto BeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> FRHIGPUSyncPointRef;
 		RHI_API auto EndGPUSubmission() -> void;
 		// Records an ordered copy without waiting for RHI replay or GPU completion.
@@ -109,8 +109,6 @@ namespace Durin
 			uint32 ArraySlice = 0, std::shared_ptr<FRHITextureReadback> Request = {}) -> std::shared_ptr<FRHITextureReadback>;
 		RHI_API auto PollTextureReadbacks() -> void;
 		RHI_API auto PollReadbacks() -> void;
-		RHI_API auto ReleaseQueueOwnership(std::shared_ptr<FRHIQueueTransfer> Transfer) -> void;
-		RHI_API auto AcquireQueueOwnership(std::shared_ptr<FRHIQueueTransfer> Transfer) -> void;
 
 		FRHICommandListBase(const FRHICommandListBase&) = delete;
 		auto operator=(const FRHICommandListBase&) -> FRHICommandListBase& = delete;

@@ -1,7 +1,6 @@
 #include "RenderTracingPrivate.h"
 #include "Backend/RHIShaderBufferBinding.h"
 #include "RHITransition.h"
-#include "Experimental/RHITransition.h"
 #include "RHITextureReference.h"
 #include "PixelFormat.h"
 #include "Backend/RHITextureUpload.h"
@@ -736,8 +735,6 @@ namespace Durin
 			std::shared_ptr<FGPUSubmissionRecordingLease> Lease;
 			auto Execute(FRHICommandListBase& Context) -> void
 			{ Context.ExecuteBeginGPUSubmission(Desc, Pipeline, Lease->RequiredPipeline); }
-			auto GetOwnedPayloadBytes() const -> size_t
-			{ return Desc.Waits.capacity() * sizeof(FRHIGPUSyncPointRef); }
 		};
 		struct FEndGPUSubmissionCommand final
 		{
@@ -745,28 +742,6 @@ namespace Durin
 			std::shared_ptr<FGPUSubmissionRecordingLease> Lease;
 			auto Execute(FRHICommandListBase& Context) -> void
 			{ Context.ExecuteEndGPUSubmission(Lease->Signal, Pipeline); }
-		};
-
-		struct FQueueOwnershipCommand
-		{
-			std::shared_ptr<FRHIQueueTransfer> Transfer;
-			bool bRelease;
-			auto Execute(FRHICommandListBase& Context) -> void
-			{
-				Context.Retain(Transfer);
-				auto& RHIContext = GDynamicRHI && GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue()
-					? Context.SelectQueue(bRelease ? Transfer->GetSourceQueue() : Transfer->GetDestinationQueue())
-					: Context.GetQueueContext();
-				// The legacy command selects a queue, then uses the same executor
-				// accounting and generation resolution as an explicit transition.
-				if (const auto& Edge = Transfer->Transition)
-				{
-					require(Context.OpenTransitions);
-					Edge->ExecuteParticipant(RHIContext, *Context.OpenTransitions, Edge, bRelease);
-				}
-				else if (bRelease) RHIContext.RHIReleaseQueueOwnership(Transfer);
-				else RHIContext.RHIAcquireQueueOwnership(Transfer);
-			}
 		};
 
 		struct FSwitchPipelineCommand
@@ -2895,14 +2870,6 @@ namespace Durin
 		-> FRHIGPUSyncPointRef
 	{
 		requiref(!ActiveRenderPass && !ActiveGPUSubmissionLease, "GPU submissions cannot nest or begin inside a render pass.");
-		FRHIGPUSubmissionDesc Recorded{.Queue = Desc.Queue};
-		Recorded.Waits.reserve(Desc.Waits.size());
-		for (const auto& Wait : Desc.Waits)
-		{
-			requiref(Wait.GetState() != ERHIGPUSubmissionState::Invalid, "GPU submission has an invalid dependency.");
-			if (!std::ranges::contains(Recorded.Waits, Wait))
-				Recorded.Waits.push_back(Wait);
-		}
 		auto Lease = std::make_shared<FCommands::FGPUSubmissionRecordingLease>();
 		Lease->Queue = Desc.Queue;
 		// An explicit submission pins its physical queue. Scope any necessary
@@ -2920,7 +2887,7 @@ namespace Durin
 				}
 			}
 		}
-		RecordCommand<FCommands::FBeginGPUSubmissionCommand>(std::move(Recorded), ActivePipeline, Lease);
+		RecordCommand<FCommands::FBeginGPUSubmissionCommand>(Desc, ActivePipeline, Lease);
 		ActiveGPUSubmissionLease = Lease;
 		return Lease->Signal;
 	}
@@ -2932,26 +2899,6 @@ namespace Durin
 		if (Lease->PreviousPipeline) SetActivePipeline(*Lease->PreviousPipeline);
 		RecordCommand<FCommands::FEndGPUSubmissionCommand>(ActivePipeline, Lease);
 		ActiveGPUSubmissionLease.reset();
-	}
-
-	auto FRHICommandListBase::ReleaseQueueOwnership(std::shared_ptr<FRHIQueueTransfer> Transfer) -> void
-	{
-		requiref(Transfer && !ActiveRenderPass, "Queue release requires a transfer outside a render pass.");
-		if (ActiveGPUSubmissionLease)
-			requiref(std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->Queue == Transfer->GetSourceQueue(),
-				"Queue release must belong to the active GPU submission queue.");
-		RecordMutation<FCommands::FQueueOwnershipCommand>(std::move(Transfer), true);
-		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Ownership);
-	}
-
-	auto FRHICommandListBase::AcquireQueueOwnership(std::shared_ptr<FRHIQueueTransfer> Transfer) -> void
-	{
-		requiref(Transfer && !ActiveRenderPass, "Queue acquire requires a transfer outside a render pass.");
-		if (ActiveGPUSubmissionLease)
-			requiref(std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->Queue == Transfer->GetDestinationQueue(),
-				"Queue acquire must belong to the active GPU submission queue.");
-		RecordMutation<FCommands::FQueueOwnershipCommand>(std::move(Transfer), false);
-		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Ownership);
 	}
 
 	auto FRHICommandListBase::SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline

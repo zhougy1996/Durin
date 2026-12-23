@@ -56,8 +56,9 @@ Explicit submissions pin the physical queue. On a device with independent
 compute, entering the compute queue scopes compute-only activation to that
 submission. RDG selects the execution pipeline for immediate and owned compute
 passes, including fallback to graphics when the allocator requires it.
-Pass callbacks inherit that selection. Cross-queue work still requires
-explicit waits and resource handoffs.
+Pass callbacks inherit that selection. Cross-queue work uses
+[transitions](RHIResourceTransitions.md#split-transition-contract) for
+execution dependencies and resource handoffs.
 
 ## Binding and State
 

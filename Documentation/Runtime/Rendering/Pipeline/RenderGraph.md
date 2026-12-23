@@ -476,7 +476,7 @@ references on the render thread and records with `FRHICommandList&`. A callback
 requiring live render-thread state, a timing interval spanning passes or final
 GTAO allocator telemetry uses `FRHICommandListImmediate&`.
 
-RDG determines which transitions use queue transfers or split barriers
+RDG selects transition edges for queue handoffs and local splits
 before launching recording tasks. Each owned raster pass records its
 remaining transitions, static bindings and render pass boundaries on its
 set's list. The parent queues lists in pass order and retains aliasing,

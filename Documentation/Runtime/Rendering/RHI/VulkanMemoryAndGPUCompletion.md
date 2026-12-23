@@ -33,6 +33,10 @@ storage and logical completion tokens attach without advancing the phase.
 Finalization preserves signal-only and wait-only payloads without allocating
 a command buffer or restoring graphics state.
 
+Payload waits are private to the backend. Recorded submission scopes
+select the queue and publish completion. Transition Begin and End provide
+the GPU dependency, including when the producer is still pending.
+
 An [execution-only transition](RHIResourceTransitions.md#split-transition-contract)
 captures the producer payload's exact sync point at Begin. End adds that
 point as a dependency of the first dependent payload. Multiple transitions

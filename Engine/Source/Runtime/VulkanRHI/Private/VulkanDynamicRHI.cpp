@@ -7,7 +7,6 @@
 
 #include "VulkanContext.h"
 #include "VulkanQueue.h"
-#include "VulkanQueueTransfer.h"
 #include "VulkanExtensions.h"
 #include "VulkanDevice.h"
 #include "VulkanGPUTiming.h"
@@ -181,11 +180,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities&
 	{
 		return Device ? Device->GetQueueCapabilities() : FDynamicRHI::RHIGetQueueCapabilities();
-	}
-
-	auto FVulkanDynamicRHI::RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer>
-	{
-		return Device ? FVulkanQueueTransfer::Create(*Device, Desc) : nullptr;
 	}
 
 	auto FVulkanDynamicRHI::RHICreateTransition(FRHITransitionDesc Desc)

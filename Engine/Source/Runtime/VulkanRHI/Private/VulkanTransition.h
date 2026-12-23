@@ -8,7 +8,6 @@
 
 #include "VulkanPlatform.h"
 
-#include "Experimental/RHITransition.h"
 #include "RHICompletion.h"
 #include "VulkanCommon.h"
 #include "VulkanRHIAPI.h"

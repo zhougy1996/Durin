@@ -1,6 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
-#include "Experimental/RHITransition.h"
 #include "Tasks/Task.h"
 #include <gtest/gtest.h>
 #include "VulkanTestSupport.h"
@@ -21,7 +20,6 @@
 #include "VulkanDevice.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanMemory.h"
-#include "VulkanQueueTransfer.h"
 #include "VulkanSubmission.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
@@ -62,47 +60,46 @@ namespace Durin::VulkanRHI
 					Commands.Transition(std::array{Durin::FRHITransitionInfo{
 						Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-					FRHIQueueTransferDesc Forward{.Source = Queues.Graphics, .Destination = Queues.Compute,
-						.Textures = {FRHITransitionInfo::Whole(Texture.GetReference(), ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead)}};
-					FRHIQueueTransferDesc Backward{.Source = Queues.Compute, .Destination = Queues.Graphics,
-						.Textures = {FRHITransitionInfo::Whole(Texture.GetReference(), ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead)}};
 					constexpr auto G = ERHIPipeline::Graphics;
 					constexpr auto C = ERHIPipeline::AsyncCompute;
-					auto Tracked = Forward.Textures.front();
+					const FRHITransitionDesc Forward{G, C, {FRHITransitionInfo::Whole(Texture.GetReference(),
+						ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead)}};
+					const FRHITransitionDesc Backward{C, G, {FRHITransitionInfo::Whole(Texture.GetReference(),
+						ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead)}};
+					auto Tracked = Forward.Infos.front();
 					Tracked.ExpectedBefore = ERHIAccess::Tracked;
 					auto ToCompute = GDynamicRHI->RHICreateTransition({G, C, {Tracked}});
-					auto ToGraphics = GDynamicRHI->RHICreateTransition({C, G, Backward.Textures});
+					auto ToGraphics = GDynamicRHI->RHICreateTransition(Backward);
 					ASSERT_TRUE(ToCompute && ToGraphics);
 					auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
-					const auto Reject = [&](const FRHIQueueTransferDesc& Invalid) {
-						EXPECT_FALSE(GDynamicRHI->RHICreateQueueTransfer(Invalid));
-						EXPECT_FALSE(FVulkanQueueTransfer::Create(Device, Invalid, true));
-						EXPECT_FALSE(FVulkanQueueTransfer::Create(Device, Invalid, false));
+					const auto Reject = [&](const FRHITransitionDesc& Invalid) {
+						EXPECT_FALSE(GDynamicRHI->RHICreateTransition(Invalid));
+						EXPECT_FALSE(FVulkanTransition::Create(Device, Invalid, true));
+						EXPECT_FALSE(FVulkanTransition::Create(Device, Invalid, false));
 					};
 					Reject({});
 					auto Invalid = Forward;
-					Invalid.Textures.clear(); Reject(Invalid);
-					Invalid = Forward; Invalid.Destination = Invalid.Source; Reject(Invalid);
-					Invalid = Forward; Invalid.Source = {UINT32_MAX}; Reject(Invalid);
-					Invalid = Forward; Invalid.Destination = {UINT32_MAX}; Reject(Invalid);
-					Invalid = Forward; Invalid.Textures[0].Texture = nullptr; Reject(Invalid);
-					Invalid = Forward; Invalid.Textures[0].Range.NumMips = 0; Reject(Invalid);
-					Invalid = Forward; Invalid.Textures[0].Range.FirstMip = UINT32_MAX; Reject(Invalid);
-					Invalid = Forward; Invalid.Textures[0].Range.Aspects = ERHITextureAspect::Depth; Reject(Invalid);
-					Invalid = Forward; Invalid.Textures.push_back(Invalid.Textures.front()); Reject(Invalid);
+					Reject({G, G, {}});
+					Invalid.SrcPipelines = ERHIPipeline::None; Reject(Invalid);
+					Invalid = Forward; Invalid.DstPipelines = ERHIPipeline::None; Reject(Invalid);
+					Invalid = Forward; Invalid.Infos[0].Texture = nullptr; Reject(Invalid);
+					Invalid = Forward; Invalid.Infos[0].Range.NumMips = 0; Reject(Invalid);
+					Invalid = Forward; Invalid.Infos[0].Range.FirstMip = UINT32_MAX; Reject(Invalid);
+					Invalid = Forward; Invalid.Infos[0].Range.Aspects = ERHITextureAspect::Depth; Reject(Invalid);
+					Invalid = Forward; Invalid.Infos.push_back(Invalid.Infos.front()); Reject(Invalid);
 					auto Buffer = GDynamicRHI->RHICreateBuffer(Commands,
-						FRHIBufferCreateDesc::Create("QueueTransferValidation", 64, 4,
+						FRHIBufferCreateDesc::Create("HandoffValidation", 64, 4,
 							EBufferUsageFlags::Static | EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
 					ASSERT_TRUE(Buffer);
-					FRHIQueueTransferDesc BufferDesc{.Source = Queues.Graphics, .Destination = Queues.Compute,
-						.Buffers = {FRHITransitionInfo::Whole(Buffer, ERHIAccess::None, ERHIAccess::TransferWrite)}};
-					Invalid = BufferDesc; Invalid.Buffers[0].Buffer = nullptr; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Buffers[0].Size = 0; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Buffers[0].Size = 16; Reject(Invalid);
-					Invalid.Buffers[0].Offset = 48; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Buffers[0].Offset = UINT64_MAX; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Buffers[0].RequiredAfter = ERHIAccess::DepthStencilReadWrite; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Buffers.push_back(Invalid.Buffers.front()); Reject(Invalid);
+					FRHITransitionDesc BufferDesc{G, C,
+						{FRHITransitionInfo::Whole(Buffer, ERHIAccess::None, ERHIAccess::TransferWrite)}};
+					Invalid = BufferDesc; Invalid.Infos[0].Buffer = nullptr; Reject(Invalid);
+					Invalid = BufferDesc; Invalid.Infos[0].Size = 0; Reject(Invalid);
+					Invalid = BufferDesc; Invalid.Infos[0].Size = 16; Reject(Invalid);
+					Invalid.Infos[0].Offset = 48; Reject(Invalid);
+					Invalid = BufferDesc; Invalid.Infos[0].Offset = UINT64_MAX; Reject(Invalid);
+					Invalid = BufferDesc; Invalid.Infos[0].RequiredAfter = ERHIAccess::DepthStencilReadWrite; Reject(Invalid);
+					Invalid = BufferDesc; Invalid.Infos.push_back(Invalid.Infos.front()); Reject(Invalid);
 					FRHICommandList Finite;
 					FRHICommandList& Handoff = bFinite ? Finite : static_cast<FRHICommandList&>(Commands);
 					Handoff.SwitchPipeline(G);
@@ -190,7 +187,7 @@ namespace Durin::VulkanRHI
 				{
 					if (*TransferSync2 && !GDynamicRHI->RHIGetCapabilities()->bSupportsSynchronization2)
 						GTEST_SKIP() << "Synchronization2 ownership barriers unavailable";
-					const auto Result = RunVulkanQueueTransferForTesting(*TransferSync2);
+					const auto Result = RunVulkanQueueHandoffForTesting(*TransferSync2);
 					EXPECT_TRUE(Result.bBufferMatched);
 					EXPECT_TRUE(Result.bTextureMatched);
 					EXPECT_TRUE(Result.bRetainedUntilCompletion);
@@ -383,6 +380,50 @@ namespace Durin::VulkanRHI
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_TRUE(bOverlapped);
 		});
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, RDGEmptyEdgesKeepUnrelatedGraphicsOutsideTheFinalJoin)
+	{
+		Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
+		Testing::FScopedEnvironmentVariable Events("DURIN_VULKAN_SPLIT_BARRIERS", "0");
+		for (const auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
+		{
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
+			if (!Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "Independent compute unavailable";
+			Testing::RunOnRHIRenderingThreadForTests([&] {
+				auto& Commands = FRHICommandListImmediate::Get();
+				for (bool WithConsumer : {false, true})
+				RunVulkanComputeGateForTesting([&](const auto& Release) {
+					FRDGBuilder Graph;
+					Graph.Configure({.bEnableAsyncCompute = true});
+					const auto A = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Graphics, RDGTest::FEmpty{});
+					const auto B = RDGTest::AddPass(Graph, "BlockedCompute", ERDGPassType::Compute, RDGTest::FEmpty{});
+					Graph.SetPassAsyncComputeEligible(B);
+					Graph.AddPassDependency(A, B);
+					RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{});
+					if (WithConsumer)
+					{
+						const auto C = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Graphics, RDGTest::FEmpty{});
+						Graph.AddPassDependency(B, C);
+					}
+					Graph.Execute(Commands);
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+					const auto Points = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
+					ASSERT_EQ(Points.size(), WithConsumer ? 5u : 4u);
+					ASSERT_EQ(Graph.GetGPUCompletion(), Points.back());
+					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Points.back()).Queue, Queues.Graphics);
+					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Points[1]).Queue, Queues.Compute);
+					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[2], 1'000'000'000), ERHIGPUWaitResult::Complete);
+					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[1], 0), ERHIGPUWaitResult::Timeout);
+					if (WithConsumer) EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[3], 0), ERHIGPUWaitResult::Timeout);
+					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Graph.GetGPUCompletion(), 0), ERHIGPUWaitResult::Timeout);
+					Release();
+					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Graph.GetGPUCompletion(), 1'000'000'000), ERHIGPUWaitResult::Complete);
+					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Points[1], 1'000'000'000), ERHIGPUWaitResult::Complete);
+				});
+			});
+		}
 	}
 
 	TEST(FVulkanCompletionIntegrationTests, ExecutionEdgesSealOnlyTheRequiredQueuePrefixes)
@@ -584,9 +625,14 @@ namespace Durin::VulkanRHI
 				{
 					SCOPED_TRACE(int(Order));
 					RunVulkanComputeGateForTesting([&](const auto& Release) {
+						auto Edge = GDynamicRHI->RHICreateTransition({ERHIPipeline::AsyncCompute, ERHIPipeline::Graphics, {}});
+						ASSERT_TRUE(Edge);
+						Commands.SwitchPipeline(ERHIPipeline::Graphics);
 						const auto Compute = Commands.BeginGPUSubmission({.Queue = Queues.Compute});
+						Commands.BeginTransition(Edge);
 						Commands.EndGPUSubmission();
-						const auto Graphics = Commands.BeginGPUSubmission({.Queue = Queues.Graphics, .Waits = {Compute}});
+						const auto Graphics = Commands.BeginGPUSubmission({.Queue = Queues.Graphics});
+						Commands.EndTransition(Edge);
 						SubmitPrimaryPair(Record(Targets[0]), Record(Targets[1]), Order);
 						Commands.EndGPUSubmission();
 						Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
@@ -1423,7 +1469,7 @@ namespace Durin::VulkanRHI
 			Commands.DispatchToRHIThread();
 			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(First).Value, 0u);
 			Commands.EndGPUSubmission();
-			const auto Second = Commands.BeginGPUSubmission({.Queue = Queue, .Waits = {First}});
+			const auto Second = Commands.BeginGPUSubmission({.Queue = Queue});
 			Commands.EndGPUSubmission();
 			Commands.DispatchToRHIThread();
 			ASSERT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);

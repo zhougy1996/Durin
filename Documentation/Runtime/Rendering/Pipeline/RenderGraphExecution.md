@@ -194,7 +194,9 @@ queue form one execution-plan submission and owned RHI command list, with
 at most 64 uploads and a 16 MiB grouping threshold. An upload larger than
 that threshold occupies its own list. Pass handles, exact
 uses, dependencies, and barriers between overlapping writes remain distinct.
-Batching stops at other callbacks, queue changes, and either limit. It reduces RHI
+Batching stops at other callbacks, queue changes, either limit, a producer
+release or a new dependency on a later compute prefix. Consecutive uploads
+can share the dependency already required by the first upload. This reduces RHI
 command-list batches without merging destination ranges or GPU copy commands.
 The graph and recorded RHI command share one immutable source allocation.
 Recording does not require another source copy.
@@ -379,15 +381,14 @@ option preserves the graph and maps both roles to graphics.
 Dependencies preserve compiler causes, add FIFO edges within each logical
 queue and join both terminal prefixes at the epilogue. Independent branches on
 different logical queues receive no artificial consecutive-pass edge.
-The compiler derives each batch’s sorted, unique predecessor list from these edges.
-Alias reachability and submission waits share that list. Queue-transfer and split
-barrier candidates are grouped by producer batch, with initial graphics releases
-in their own list. Execution selects candidates using the physical queue mapping
-and split-barrier capability. Split descriptors and command recording use
-the same effective pipelines after resolving async compute fallback to
-graphics. A selected pair can still become a full
-barrier at End under the [Vulkan split contract](../RHI/RHIResourceTransitions.md#split-transition-contract).
-The graph keeps the same producer and consumer boundaries in either case.
+The compiler retains a sorted, unique `Predecessors` list for alias
+reachability. Each producer batch also owns outgoing `Transitions` grouped
+by consumer batch. Multiple causes at the same boundaries share one
+`FRDGTransitionBatch`. Only the current owner contributes a resource range.
+Other required producers still contribute execution order. A transition
+batch with no ranges carries an execution-only edge. Queue order alone
+uses FIFO. `InitialTransitions` groups first-use releases from the graphics
+preamble by consumer.
 Resource handoffs identify exact transition indices in their
 consumer prologue or epilogue without retaining a physical resource pointer.
 `ConsumerPass` identifies the compiled pass owning a prologue transition even
@@ -410,15 +411,28 @@ requested for a transient resource. Disabling async policy removes these
 queue-only transitions. Logical ownership changes are conservatively ordered;
 they do not claim concurrent cross-queue sharing of one range.
 
-Recording resolves barriers against live physical resources. The executor traverses the batch intervals and emits RHI GPU submission scopes with owning
-wait sync points. Physical async lowering requires enabled graph policy, an
-independent queue capability, and either no allocation requests or an allocator
-whose `SupportsAsyncCompute()` explicitly accepts multi-queue reuse. Other
-graphs map both roles to graphics. The allocator default is false.
-The producer submission prepares its cross-queue transfer objects. These owning objects replace their ordinary barrier entries and are
-recorded at the source producer's tail and consumer's prologue. A separate
-graphics preamble releases initially graphics-owned ranges with no graph
-producer; only affected consumers wait its sync point. Transfer creation failure is fatal at the handoff.
+Before recording workers start, RDG decides which ranges to omit from
+ordinary barriers. Physical async execution requires graph opt-in, distinct
+queues, execution and resource transition support, and either no allocation
+requests or an allocator that explicitly supports async compute. Otherwise
+both roles use graphics. Local splits require event support and a single
+producer. Other local ranges stay in the original consumer barrier. Pure
+execution edges can resolve to local execution barriers even when allocator
+policy disables an available compute queue.
+
+Recording resolves ranges against live producer backings and creates one
+[FRHITransition](../RHI/RHIResourceTransitions.md#split-transition-contract)
+per selected edge. The producer records Begin after its work and before
+closing its submission. Each consumer records End before its prologue.
+This includes the graphics preamble and graphics epilogue. A rejected
+transition stops execution. RDG submission scopes select physical queues
+and return completion signals. Only the transitions order the queues.
+
+The epilogue follows the graphics tail in FIFO order. Its incoming
+`QueueJoin` from the last compute batch shares that batch's return handoff
+when present. With no returning resources the join still executes. The
+epilogue signal covers both tails for graph completion and allocation
+retirement. Unrelated earlier graphics batches do not wait for this join.
 The current single-queue Vulkan mapping coalesces same-queue batches into
 native payloads and satisfies their dependencies through FIFO execution and
 resource barriers, without a CPU wait between passes. The native test accessor
