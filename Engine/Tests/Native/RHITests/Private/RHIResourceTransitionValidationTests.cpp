@@ -7,34 +7,36 @@
 
 namespace Durin
 {
-	TEST(FRHIResourceTransitionValidationTests, BufferIntervalsSplitAndMergeDeterministically)
+	TEST(FRHIResourceTransitionValidationTests, DisjointViewsShareBufferState)
 	{
-		RHIValidation::FBufferState Tracker(64);
-		ERHIAccess Tracked = ERHIAccess::Discard;
-		EXPECT_TRUE(Tracker.Validate(8, 16, ERHIAccess::None, Tracked));
-		Tracker.Apply(8, 16, ERHIAccess::TransferWrite);
-		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
-			{0, 8, ERHIAccess::None}, {8, 16, ERHIAccess::TransferWrite}, {24, 40, ERHIAccess::None}}));
-		EXPECT_FALSE(Tracker.Validate(0, 32, ERHIAccess::None, Tracked));
-		EXPECT_TRUE(Tracker.Validate(0, 32, ERHIAccess::Discard, Tracked));
-		Tracker.Apply(0, 32, ERHIAccess::VertexBufferRead);
-		Tracker.Apply(32, 32, ERHIAccess::VertexBufferRead);
-		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
-			{0, 64, ERHIAccess::VertexBufferRead}}));
+#if ENABLE_RHI_VALIDATION
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Views", 64, 4, EBufferUsageFlags::DestinationCopy));
+		const RHIValidation::FResourceIdentity Last(Buffer, 48, 16);
+		RHIValidation::FTracker Tracker;
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 0, 16, ERHIAccess::None, ERHIAccess::TransferWrite}},
+			ERHIPipeline::Graphics);
+		Tracker.Finalize().Replay();
+		EXPECT_TRUE(Last.Validate(ERHIAccess::TransferWrite, ERHIPipeline::Graphics));
+		EXPECT_FALSE(Last.Validate(ERHIAccess::None, ERHIPipeline::Graphics));
+		EXPECT_FALSE(Last.Validate(ERHIAccess::TransferWrite, ERHIPipeline::AsyncCompute));
+		EXPECT_FALSE(RHIValidation::FResourceIdentity(Buffer, 48, 17).Validate(ERHIAccess::Discard, ERHIPipeline::Graphics));
+#endif
 	}
 
-	TEST(FRHIResourceTransitionValidationTests, DrawAccessValidationIgnoresUnusedBufferCapacity)
+	TEST(FRHIResourceTransitionValidationTests, RejectsConflictingFinalAccessAcrossDisjointRanges)
 	{
-		RHIValidation::FBufferState Tracker(64);
-		Tracker.Apply(0, 48, ERHIAccess::IndexBufferRead);
-
-		ERHIAccess Tracked = ERHIAccess::None;
-		EXPECT_TRUE(Tracker.Validate(0, 48, ERHIAccess::IndexBufferRead, Tracked));
-		EXPECT_EQ(Tracked, ERHIAccess::IndexBufferRead);
-		EXPECT_FALSE(Tracker.Validate(0, 64, ERHIAccess::IndexBufferRead, Tracked));
+		FRHIBuffer Buffer(FRHIBufferCreateDesc::Create("Ranges", 64, 4,
+			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy));
+		const std::array Batch{
+			FRHITransitionInfo{&Buffer, 0, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
+			FRHITransitionInfo{&Buffer, 32, 16, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
+		EXPECT_FALSE(ValidateTransitions(Batch));
+		const auto Result = ValidateBufferTransitions(Batch);
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.error().Code, ERHIBufferTransitionError::ConflictingAccess);
 	}
 
-	TEST(FRHIResourceTransitionValidationTests, TextureStateDoesNotBleedAcrossPlanesMipsOrLayers)
+	TEST(FRHIResourceTransitionValidationTests, TextureStateDoesNotBleedTextureStateDoesNotBleedAcrossPlanesMipsOrLayers)
 	{
 		RHIValidation::FTextureState Tracker(3, 2);
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Depth, 1, 1, 1, 1};
@@ -90,13 +92,12 @@ namespace Durin
 		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::DepthStencilRead, Tracked, RHIValidation::EAccessCheck::Binding));
 		EXPECT_FALSE(Texture.Validate(Depth, Graphics, Tracked));
 
-		RHIValidation::FBufferState Buffer(64);
-		Buffer.Apply(0, 32, Vertex | Graphics);
-		Buffer.Apply(32, 32, Vertex);
-		EXPECT_TRUE(Buffer.Validate(0, 64, Vertex, Tracked, RHIValidation::EAccessCheck::Binding));
-		EXPECT_FALSE(Buffer.Validate(0, 64, Graphics, Tracked, RHIValidation::EAccessCheck::Binding));
-		EXPECT_FALSE(Buffer.Validate(0, 32, Vertex, Tracked));
-		EXPECT_TRUE(Buffer.Validate(0, 32, Vertex | Graphics, Tracked));
+		RHIValidation::FBufferState Buffer;
+		Buffer.Apply(Vertex | Graphics);
+		EXPECT_TRUE(Buffer.Validate(Vertex, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_TRUE(Buffer.Validate(Graphics, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Buffer.Validate(Vertex, Tracked));
+		EXPECT_TRUE(Buffer.Validate(Vertex | Graphics, Tracked));
 	}
 
 	TEST(FRHIResourceTransitionValidationTests, AccessFailuresStayInTransitionDomainAndRetainBatchLocation)

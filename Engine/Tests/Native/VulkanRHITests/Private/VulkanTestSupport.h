@@ -73,7 +73,7 @@ namespace Durin::VulkanRHI
 		bool bTextureMatched = false;
 		bool bRetainedUntilCompletion = false;
 		bool bReleasedAfterCompletion = false;
-		bool bUnselectedRangesPreserved = false;
+		bool bOwnershipMatched = false;
 	};
 	auto RunVulkanQueueTransferForTesting(bool bSynchronization2) -> FVulkanQueueTransferTestResult;
 	auto GetVulkanCompletionTestStats()

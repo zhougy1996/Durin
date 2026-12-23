@@ -39,6 +39,7 @@ namespace Durin
 	public:
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		bool MatchesValidationShader(const FRHIShader& InShader) const override { return Shader.GetReference() == &InShader; }
 #endif
 		FMetalComputePipelineState(FRHIShader* InShader,
 			std::shared_ptr<const FPipelineLayoutDesc> InLayout, NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
@@ -101,6 +102,9 @@ namespace Durin
 		auto GetPipeline() const -> MTL::RenderPipelineState* { return Pipeline.get(); }
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		bool MatchesValidationShader(const FRHIShader& InShader) const override
+		{ return Vertex.GetReference() == &InShader || Fragment.GetReference() == &InShader; }
+		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override { return GetVertexElements(); }
 		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
 		{
 			return RenderTargets == Targets;

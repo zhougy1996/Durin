@@ -449,7 +449,12 @@ float4 FragmentMain() : SV_Target
 							17.0f,
 							17.0f);
 						if constexpr (std::same_as<decltype(PipelineState), FGraphicsPipelineStateInitializer>)
+						{
 							SetGraphicsPipelineState(CommandList, PipelineState);
+							// The prewarm variant declares one extra vertex word to distinguish its cache key.
+							const uint32 Word = 0;
+							CommandList.PushConstants(EShaderStageFlags::Vertex, 0, sizeof(Word), &Word);
+						}
 						else CommandList.SetGraphicsPipelineState(*PipelineState);
 						CommandList.BindVertexBuffer(0, InstanceBuffer, 0);
 						CommandList.BindIndexBuffer(

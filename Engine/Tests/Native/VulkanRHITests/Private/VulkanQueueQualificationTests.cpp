@@ -75,7 +75,7 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).IsSuitable());
 	}
 
-	TEST_P(FVulkanQueueQualificationTests, SplitEndPreservesDisjointPatchOnRenamedBuffer)
+	TEST_P(FVulkanQueueQualificationTests, SplitAfterPartialPatchOnRenamedBuffer)
 	{
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers);
@@ -96,17 +96,16 @@ namespace Durin::VulkanRHI
 			Split.Infos.push_back({Buffer, 0, 16, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			auto Transition = GDynamicRHI->RHICreateTransition(Split);
 			ASSERT_TRUE(Transition);
-			Commands.BeginTransition(Transition);
 			const std::array Patch{std::byte{9}};
 			Commands.WriteBuffer(Buffer, 32, Patch);
+			Commands.BeginTransition(Transition);
 			Commands.EndTransition(Transition);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				EXPECT_NE(Logical->GetBackingBuffer(), Logical);
 				ERHIAccess Tracked = ERHIAccess::None;
 #if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
-				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(32, 1, ERHIAccess::TransferWrite, Tracked));
+				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(ERHIAccess::VertexBufferRead, Tracked));
 #endif
 			});
 			EXPECT_FALSE(std::static_pointer_cast<FVulkanTransition>(Transition)->GetEvent());

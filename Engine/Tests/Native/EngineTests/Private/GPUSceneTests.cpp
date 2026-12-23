@@ -1186,11 +1186,15 @@ namespace
             FSceneView View; View.ViewRect.X = 7; View.ViewRect.Y = 9; View.ViewRect.Width = 64; View.ViewRect.Height = 32;
             FDrawOrderContext Replay;
             FRHICommandListExecutor DrawExecutor(Replay);
+            auto Color = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Delayed", 64, 32,
+                EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
             enum class ERecording { CompletePass, OpenPass, Serial };
             for (const auto Mode : {ERecording::CompletePass, ERecording::OpenPass, ERecording::Serial}) {
                 FRHIRenderPassInfo PassInfo;
                 PassInfo.RenderTargetLayout = Description.RenderTargetLayout;
+                PassInfo.ColorRenderTargets[0] = Color;
                 FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics);
+                Parent.Transition(std::array{FRHITransitionInfo::Whole(Color, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
                 const auto CompletePass = Mode == ERecording::CompletePass
                     ? std::make_shared<FRHIParallelRenderPassInfo>(PassInfo, FName("DrawTest")) : nullptr;
                 if (!CompletePass) Parent.BeginRenderPass(PassInfo, "DrawTest");
@@ -1224,8 +1228,6 @@ namespace
             Tasks::FTaskEvent Gate("Test.DelayMeshSetup");
             FMeshDrawCommandPassTestAccess::DelayCompaction(Pass, Gate);
             FRDGBuilder Graph;
-            auto Color = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Delayed", 64, 32,
-                EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
             auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
             Params->Output[0] = {Graph.RegisterExternalTexture(Color, "Delayed", ERHIAccess::Discard,
                 ERHIAccess::ColorAttachmentReadWrite), {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};

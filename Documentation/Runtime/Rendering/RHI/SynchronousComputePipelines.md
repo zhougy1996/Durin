@@ -85,7 +85,10 @@ require `ComputeShaderReadWrite`. Image layout and Vulkan stage/access masks are
 derived exclusively from the shared RHI resource-state mapping.
 
 Compute push constants require compute-only visibility and must fit one
-reflected range owned by the active PSO.
+reflected range owned by the active PSO. The
+[validation context](GraphicsStateAndBindings.md#validation-at-draw-and-dispatch)
+checks descriptor and push coverage before direct and indirect dispatches.
+Changing the compute PSO invalidates both without changing graphics bindings.
 
 ## Synchronization and Consumers
 

@@ -2,6 +2,7 @@
 #include "DynamicRHI.h"
 #include "Templates/GuardValue.h"
 #include "Backend/RHIShaderBufferBinding.h"
+#include "Backend/RHITextureUpload.h"
 
 namespace Durin
 {
@@ -51,6 +52,71 @@ namespace Durin
 		}
 	};
 
+	// One effective value per descriptor element. Native descriptor caches may
+	// survive a pipeline switch, but cannot supply missing logical bindings.
+	struct FValidationBindings
+	{
+		std::shared_ptr<const FPipelineLayoutDesc> Layout;
+		std::vector<FRHIShaderParameterResource> Resources;
+		std::vector<TRefCountPtr<FRHIResource>> Owners;
+		std::vector<EShaderStageFlags> Written;
+
+		void Reset(std::shared_ptr<const FPipelineLayoutDesc> NewLayout)
+		{
+			Resources.clear();
+			Owners.clear();
+			Written.clear();
+			Layout = std::move(NewLayout);
+		}
+
+		void Update(std::span<const FRHIShaderParameterResource> Parameters)
+		{
+			for (const auto& P : Parameters)
+			{
+				const auto Slot = [](const auto& Value) {
+					return std::tuple{Value.SetIndex, Value.BindingIndex, Value.ArrayElement};
+				};
+				auto It = std::ranges::lower_bound(Resources, Slot(P), {}, Slot);
+				const auto Index = It - Resources.begin();
+				if (It == Resources.end() || Slot(*It) != Slot(P))
+				{
+					Resources.insert(It, P);
+					Owners.emplace(Owners.begin() + Index, P.Resource);
+				}
+				else
+				{
+					*It = P;
+					Owners[Index] = P.Resource;
+				}
+			}
+		}
+
+		void Push(EShaderStageFlags Stages, uint32 Offset, uint32 Size)
+		{
+			const uint64 End = uint64(Offset) + Size;
+			RHI_VALIDATION_CHECKF(Stages != EShaderStageFlags::None && Size && !(Offset % 4) && !(Size % 4)
+				&& End <= UINT32_MAX, "Invalid push constant range offset={} size={}", Offset, Size);
+			auto Visible = EShaderStageFlags::None;
+			for (const auto& Range : Layout->PushConstantRanges)
+				if (Offset >= Range.Offset && End <= uint64(Range.Offset) + Range.Size)
+					Visible |= Range.StageFlags;
+			RHI_VALIDATION_CHECKF(EnumHasAllFlags(Visible, Stages),
+				"Push constants outside pipeline layout offset={} size={}", Offset, Size);
+			if (Written.size() < End / 4) Written.resize(End / 4);
+			for (auto Word = Offset / 4; Word < End / 4; ++Word) Written[Word] |= Stages;
+		}
+
+		void CheckComplete(FName PassName) const
+		{
+			const auto Valid = ValidateShaderBindingCompleteness(*Layout, Resources);
+			RHI_VALIDATION_CHECKF(Valid, "Invalid shader binding snapshot: {} pass={}", ToString(Valid.error()), PassName.ToString());
+			for (const auto& Range : Layout->PushConstantRanges)
+				for (uint64 Byte = Range.Offset; Byte < uint64(Range.Offset) + Range.Size; Byte += 4)
+					RHI_VALIDATION_CHECKF(Byte / 4 < Written.size() && EnumHasAllFlags(Written[Byte / 4], Range.StageFlags),
+						"Missing push constants at offset={} pass={}", Byte, PassName.ToString());
+		}
+	};
+
 	class FValidationContext final : public IRHICommandContext
 	{
 		friend class IRHICommandContext;
@@ -60,11 +126,167 @@ namespace Durin
 		auto Tracker() -> RHIValidation::FTracker& { return Serial ? Serial->Tracker : Independent; }
 
 		RHIValidation::FDiagnostic Diagnostic;
-		// Retain immutable layout metadata, never native pipelines or descriptor resources.
-		std::shared_ptr<const FPipelineLayoutDesc> GraphicsLayout;
-		std::shared_ptr<const FPipelineLayoutDesc> ComputeLayout;
+		TRefCountPtr<FRHIGraphicsPipelineState> GraphicsPSO;
+		TRefCountPtr<FRHIComputePipelineState> ComputePSO;
+		FValidationBindings Graphics, Compute;
+		FVertexDeclarationElementList Elements{};
+		struct FStream
+		{
+			FBufferRHIRef Buffer;
+			uint32 Offset = 0;
+		};
+		std::unordered_map<uint32, FStream> Streams;
+		FStream IndexStream;
 		FName PassName;
 		std::optional<FRHIRenderTargetLayout> PassLayout;
+
+		void CheckParameter(const FRHIShaderParameterResource& P, bool IsCompute, bool Consume)
+		{
+			RHI_VALIDATION_CHECKF(P.Resource, "Null resource set={} binding={} pass={}", P.SetIndex, P.BindingIndex, PassName.ToString());
+			const auto Type = P.Resource->GetResourceType();
+			if (P.Type == ERHIBindingType::Sampler)
+			{
+				RHI_VALIDATION_CHECK(Type == ERHIResourceType::Sampler);
+				return;
+			}
+			if (P.Type == ERHIBindingType::Texture || P.Type == ERHIBindingType::StorageImage)
+			{
+				RHI_VALIDATION_CHECK(Type == ERHIResourceType::Texture || Type == ERHIResourceType::TextureView);
+				const auto* View = Type == ERHIResourceType::TextureView ? static_cast<FRHITextureView*>(P.Resource) : nullptr;
+				auto* Texture = View ? View->GetTexture() : static_cast<FRHITexture*>(P.Resource);
+				const bool Sampled = P.Type == ERHIBindingType::Texture;
+				const auto Usage = Sampled ? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
+				const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
+				RHI_VALIDATION_CHECK(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
+				if (Consume)
+				{
+					const auto Read = IsCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
+					const auto Write = IsCompute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
+					WrappedContext->ValidateTextureAccess(Texture, Desc.Range, Sampled ? Read : Write, RHIValidation::EAccessCheck::Binding);
+				}
+				return;
+			}
+			const bool Uniform = P.Type == ERHIBindingType::UniformBuffer || P.Type == ERHIBindingType::UniformBufferDynamic;
+			if (Type == ERHIResourceType::UniformBuffer)
+			{
+				const auto Capacity = static_cast<FRHIUniformBuffer*>(P.Resource)->GetSize();
+				RHI_VALIDATION_CHECK(Uniform && P.Offset < Capacity && P.Size <= Capacity - P.Offset);
+				return;
+			}
+			RHI_VALIDATION_CHECK(IsBufferResource(P.Resource) || Type == ERHIResourceType::BufferView);
+			const auto [Buffer, Range] = ResolveShaderBufferBinding(P);
+			const uint64 Offset = Range.Offset + (P.Type == ERHIBindingType::UniformBufferDynamic ? uint64(P.Offset) : 0);
+			RHI_VALIDATION_CHECKF(Uniform == (Range.Type == ERHIBufferViewType::Uniform)
+				&& Range.Size && Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
+				"Invalid shader buffer range set={} binding={} offset={} size={} capacity={}",
+				P.SetIndex, P.BindingIndex, Offset, Range.Size, Buffer->GetSize());
+			if (!Consume)
+			{
+				RHI_VALIDATION_CHECK(ValidateBufferViewDesc(Buffer, Range));
+				if (Uniform)
+				{
+					const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+					const auto Alignment = std::max(16u, Caps ? Caps->MinUniformBufferOffsetAlignment : 0u);
+					RHI_VALIDATION_CHECKF(Range.Offset % Alignment == 0 && Offset % Alignment == 0
+						&& (!Caps || !Caps->MaxUniformBufferRange || Range.Size <= Caps->MaxUniformBufferRange),
+						"Invalid uniform offset={} size={} alignment={}", Offset, Range.Size, Alignment);
+				}
+				return;
+			}
+			const auto Access = ShaderBufferAccess(P.Type, *Buffer, IsCompute);
+			WrappedContext->ValidateBufferAccess(Buffer, Offset, Range.Size, Access.value_or(ERHIAccess::GraphicsShaderRead),
+				Access ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::GraphicsStorage);
+		}
+
+		void ValidateBindings(const FValidationBindings& Bindings, bool IsCompute)
+		{
+			if (!Bindings.Layout) return;
+			Bindings.CheckComplete(PassName);
+			for (const auto& P : Bindings.Resources) CheckParameter(P, IsCompute, true);
+		}
+
+		void ValidateDispatch()
+		{
+			RHI_VALIDATION_CHECKF(!PassLayout && ComputePSO, "Dispatch requires a compute PSO outside a render pass");
+			ValidateBindings(Compute, true);
+		}
+
+		template<typename TDraw>
+		void ValidateDraw(const TDraw& Args, bool Indirect = false)
+		{
+			constexpr bool Indexed = std::same_as<TDraw, FRHIDrawIndexedArguments>;
+			RHI_VALIDATION_CHECKF(PassLayout && GraphicsPSO, "Draw requires a graphics PSO and render pass={}", PassName.ToString());
+			RHI_VALIDATION_CHECKF(GraphicsPSO->IsCompatibleWithPass(*PassLayout),
+				"Draw inherited incompatible render targets pass={}", PassName.ToString());
+			ValidateBindings(Graphics, false);
+			auto ValidateRange = [&](const FStream& Stream, uint32 Stride, uint64 Start, uint64 Length, bool GPUSelected, ERHIAccess Access) {
+				auto* Buffer = Stream.Buffer.GetReference();
+				RHI_VALIDATION_CHECKF(Buffer && Stride && (!Buffer->GetStride() || Buffer->GetStride() == Stride)
+					&& Stream.Offset % Stride == 0 && Stream.Offset <= Buffer->GetSize()
+					&& (GPUSelected ? 1 : Start + Length) <= (Buffer->GetSize() - Stream.Offset) / Stride,
+					"Invalid draw stream range pass={} first={} count={} stride={}", PassName.ToString(), Start, Length, Stride);
+				const uint64 Offset = Stream.Offset + (GPUSelected ? 0 : Start * Stride);
+				WrappedContext->ValidateBufferAccess(Buffer, Offset, GPUSelected ? Buffer->GetSize() - Offset : Length * Stride,
+					Access, RHIValidation::EAccessCheck::Binding);
+			};
+			if constexpr (Indexed)
+			{
+				RHI_VALIDATION_CHECKF(IndexStream.Buffer, "Indexed draw requires an index buffer pass={}", PassName.ToString());
+				ValidateRange(IndexStream, IndexStream.Buffer->GetStride(), Args.FirstIndex, Args.IndexCount, Indirect, ERHIAccess::IndexBufferRead);
+			}
+			std::array<bool, 256> Checked{};
+			for (const auto& Element : Elements)
+			{
+				if (Element.Type == EVertexElementType::None) break;
+				if (std::exchange(Checked[Element.StreamIndex], true)) continue;
+				const auto It = Streams.find(Element.StreamIndex);
+				RHI_VALIDATION_CHECKF(It != Streams.end(), "Missing vertex stream {} pass={}", Element.StreamIndex, PassName.ToString());
+				if (Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance)
+					ValidateRange(It->second, Element.Stride, Args.FirstInstance, Args.InstanceCount, Indirect, ERHIAccess::VertexBufferRead);
+				else if constexpr (Indexed)
+					ValidateRange(It->second, Element.Stride, 0, 0, true, ERHIAccess::VertexBufferRead);
+				else
+					ValidateRange(It->second, Element.Stride, Args.FirstVertex, Args.VertexCount, Indirect, ERHIAccess::VertexBufferRead);
+			}
+		}
+
+		void ValidateAttachments(const FRHIRenderPassInfo& Info)
+		{
+			const auto& Layout = Info.RenderTargetLayout;
+			if (!Layout.NumColorRenderTargets && !Layout.bHasDepthStencil) return;
+			RHI_VALIDATION_CHECK(Layout.IsValid());
+			std::optional<FIntPoint> Extent;
+			std::vector<FRHIResourceRange> Used;
+			auto Add = [&](const FRHIAttachmentLayout& Attachment, FRHITexture* Texture, FRHITextureView* View, ERHIAccess Access) {
+				RHI_VALIDATION_CHECKF(Texture && (!View || View->GetTexture() == Texture)
+					&& Texture->GetFormat() == Attachment.Format && Texture->GetNumSamples() == Attachment.NumSamples,
+					"Invalid attachment pass={}", Diagnostic.Pass.ToString());
+				const auto Size = View ? View->GetExtent() : FIntPoint(Texture->GetSizeX(), Texture->GetSizeY());
+				RHI_VALIDATION_CHECK(!Extent || *Extent == Size);
+				Extent = Size;
+				const auto Usage = Access == ERHIAccess::ColorAttachmentReadWrite
+					? ERHITextureViewUsage::ColorAttachment : ERHITextureViewUsage::DepthStencilAttachment;
+				const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
+				RHI_VALIDATION_CHECK(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
+				const FRHIResourceRange Range(Texture, Desc.Range);
+				for (const auto& Prior : Used)
+					RHI_VALIDATION_CHECKF(!Range.Overlaps(Prior), "Overlapping attachments pass={}", Diagnostic.Pass.ToString());
+				Used.push_back(Range);
+				WrappedContext->ValidateTextureAccess(Texture, Desc.Range, Access,
+					Access == ERHIAccess::DepthStencilRead ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
+			};
+			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
+			{
+				const auto& Color = Layout.ColorAttachments[Index];
+				Add(Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetViews[Index], ERHIAccess::ColorAttachmentReadWrite);
+				if (Color.bHasResolveTarget)
+					Add(Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetViews[Index], ERHIAccess::ColorAttachmentReadWrite);
+				else RHI_VALIDATION_CHECK(!Info.ColorResolveTargets[Index] && !Info.ColorResolveTargetViews[Index]);
+			}
+			if (Layout.bHasDepthStencil)
+				Add(Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView, Layout.DepthStencilAccess);
+			else RHI_VALIDATION_CHECK(!Info.DepthStencilRenderTarget && !Info.DepthStencilRenderTargetView);
+		}
 
 		void ValidateUniform(const FRHIShader& Shader, const FRHIShaderParameterResource& Parameter) const
 		{
@@ -132,19 +354,31 @@ namespace Durin
 
 		void ResetFrame()
 		{
-			GraphicsLayout.reset();
-			ComputeLayout.reset();
+			GraphicsPSO = nullptr;
+			ComputePSO = nullptr;
+			Graphics.Reset({});
+			Compute.Reset({});
+			Streams.clear();
+			IndexStream = {};
+			PassLayout.reset();
+			PassName = {};
 		}
 
 		auto RHISetComputePipelineState(FRHIComputePipelineState& State) -> void override
 		{
-			ComputeLayout = State.GetValidationLayout();
+			RHI_VALIDATION_CHECK(!PassLayout);
+			if (ComputePSO.GetReference() != &State)
+			{
+				ComputePSO = &State;
+				Compute.Reset(State.GetValidationLayout());
+			}
 			WrappedContext->RHISetComputePipelineState(State);
 		}
 
 		auto RHIDispatch(uint32 X, uint32 Y, uint32 Z) -> void override
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"Dispatch", PassName});
+			if (X && Y && Z) ValidateDispatch();
 			WrappedContext->RHIDispatch(X, Y, Z);
 		}
 
@@ -152,36 +386,52 @@ namespace Durin
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DispatchIndirect", PassName});
 			ValidateIndirect(Buffer, Offset, sizeof(FRHIDispatchIndirectArguments));
+			ValidateDispatch();
 			WrappedContext->RHIDispatchIndirect(Buffer, Offset);
 		}
 
 		auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void override
 		{
+			const bool IsCompute = StageFlags == EShaderStageFlags::Compute;
+			RHI_VALIDATION_CHECKF(Data && (IsCompute ? ComputePSO != nullptr : GraphicsPSO != nullptr),
+				"Push constants require data and a bound PSO pass={}", PassName.ToString());
+			auto& Bindings = IsCompute ? Compute : Graphics;
+			if (Bindings.Layout) Bindings.Push(StageFlags, Offset, Size);
 			WrappedContext->RHIPushConstants(StageFlags, Offset, Size, Data);
 		}
 
 		auto RHISetShaderParameters(FRHIShader* InShader,
 			const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void override
 		{
-			if (InShader)
+			RHI_VALIDATION_CHECK(InShader);
+			const auto Frequency = InShader->GetFrequency();
+			const bool IsCompute = Frequency == EShaderFrequency::Compute;
+			RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO != nullptr : GraphicsPSO != nullptr,
+				"Shader parameters require a bound PSO pass={}", PassName.ToString());
+			auto& Bindings = IsCompute ? Compute : Graphics;
+			const auto& Layout = Bindings.Layout;
+			if (Layout)
 			{
-				const auto Frequency = InShader->GetFrequency();
-				const bool Compute = Frequency == EShaderFrequency::Compute;
-				const auto& Layout = Compute ? ComputeLayout : GraphicsLayout;
-				if (Layout)
-				{
-					const auto Stage = Compute ? EShaderStageFlags::Compute
-						: Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
-						: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment
-						: EShaderStageFlags::None;
-					const auto Result = ValidateShaderParameterUpdate(*Layout, Stage, InResourceParameters);
-					RHI_VALIDATION_CHECKF(Result, "Invalid shader parameter update: {} pass={} shader={}",
-						ToString(Result.error()), PassName.ToString(), InShader->GetEntryPoint());
-				}
-				if (!InShader->UniformRequirements.empty())
-					for (const auto& Parameter : InResourceParameters)
-						ValidateUniform(*InShader, Parameter);
+				const auto Stage = IsCompute ? EShaderStageFlags::Compute
+					: Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
+					: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment
+					: EShaderStageFlags::None;
+				const auto Result = ValidateShaderParameterUpdate(*Layout, Stage, InResourceParameters);
+				RHI_VALIDATION_CHECKF(Result, "Invalid shader parameter update: {} pass={} shader={}",
+					ToString(Result.error()), PassName.ToString(), InShader->GetEntryPoint());
+				RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO->MatchesValidationShader(*InShader) : GraphicsPSO->MatchesValidationShader(*InShader),
+					"Shader parameter update does not belong to active pipeline pass={} shader={}", PassName.ToString(), InShader->GetEntryPoint());
 			}
+			for (const auto& Parameter : InResourceParameters)
+			{
+				ValidateUniform(*InShader, Parameter);
+				// A merged graphics slot must cover every stage that consumes it.
+				if (!IsCompute)
+					for (const auto& Shader : GraphicsPSO->GetShaders())
+						if (Shader && Shader.GetReference() != InShader) ValidateUniform(*Shader, Parameter);
+				if (Layout) CheckParameter(Parameter, IsCompute, false);
+			}
+			if (Layout) Bindings.Update(InResourceParameters);
 			WrappedContext->RHISetShaderParameters(InShader, InResourceParameters);
 		}
 
@@ -240,12 +490,16 @@ namespace Durin
 		{
 			for (const auto& Info : Infos)
 			{
+				RHI_VALIDATION_CHECK(Info.Resource && Info.Access != ERHIAccess::Tracked);
+				RHI_VALIDATION_CHECKF(IsSingleRHIPipeline(Info.Pipelines) || Info.Pipelines == ERHIPipeline::All,
+					"Invalid access publication pipeline mask: {}", uint32(Info.Pipelines));
 				const auto Whole = Info.Resource->GetResourceType() == ERHIResourceType::Buffer
 					? FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Info.Resource), Info.Access, Info.Access)
 					: FRHITransitionInfo::Whole(static_cast<FRHITexture*>(Info.Resource), Info.Access, Info.Access);
 				Tracker().AddOp(RHIValidation::FSetTrackedAccess{RHIValidation::FResourceIdentity(Whole),
 					{Info.Access, Info.Pipelines}});
 			}
+			// Tracked barriers resolve against this publication during execution. Validation follows submission order.
 			WrappedContext->RHISetTrackedAccess(Infos);
 		}
 
@@ -355,6 +609,7 @@ namespace Durin
 
 		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
 		{
+			RHI_VALIDATION_CHECK(Buffer && Offset <= Buffer->GetSize() && Data.size() <= Buffer->GetSize() - Offset);
 			WrappedContext->RHIWriteBuffer(Buffer, Offset, Data);
 		}
 
@@ -370,6 +625,10 @@ namespace Durin
 			uint32 SourcePitch,
 			FByteView SourceData) -> void override
 		{
+			RHI_VALIDATION_CHECK(Texture && ValidateTexture2DUpdate(GetTextureUploadDesc(*Texture), MipIndex, ArraySlice, UpdateRegion, SourcePitch));
+			const FUpdateTextureRegion3D Region{UpdateRegion.DestX, UpdateRegion.DestY, 0,
+				UpdateRegion.SrcX, UpdateRegion.SrcY, 0, UpdateRegion.Width, UpdateRegion.Height, 1};
+			RHI_VALIDATION_CHECK(ComputeTextureUploadLayout(Texture->GetFormat(), Region, SourcePitch, 0, SourceData.size()));
 			WrappedContext->RHIUpdateTexture2D(Texture, MipIndex, ArraySlice, UpdateRegion, SourcePitch, SourceData);
 		}
 
@@ -380,6 +639,8 @@ namespace Durin
 			uint32 SourceDepthPitch,
 			FByteView SourceData) -> void override
 		{
+			RHI_VALIDATION_CHECK(Texture && ValidateTexture3DUpdate(GetTextureUploadDesc(*Texture), MipIndex, UpdateRegion, SourceRowPitch, SourceDepthPitch));
+			RHI_VALIDATION_CHECK(ComputeTextureUploadLayout(Texture->GetFormat(), UpdateRegion, SourceRowPitch, SourceDepthPitch, SourceData.size()));
 			WrappedContext->RHIUpdateTexture3D(Texture, MipIndex, UpdateRegion, SourceRowPitch, SourceDepthPitch, SourceData);
 		}
 
@@ -406,6 +667,7 @@ namespace Durin
 			uint32 Size,
 			std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 		{
+			RHI_VALIDATION_CHECK(Buffer && Size && Offset <= Buffer->GetSize() && Size <= Buffer->GetSize() - Offset);
 			WrappedContext->RHIEnqueueBufferReadback(Buffer, Offset, Size, std::move(Request));
 		}
 
@@ -472,6 +734,7 @@ namespace Durin
 
 		auto RHIEndFrame() -> void override
 		{
+			RHI_VALIDATION_CHECK(!PassLayout);
 			WrappedContext->RHIEndFrame();
 			ResetFrame();
 		}
@@ -482,11 +745,13 @@ namespace Durin
 			PassLayout = InInfo.RenderTargetLayout;
 			PassName = InName;
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"BeginRenderPass", PassName});
+			ValidateAttachments(InInfo);
 			WrappedContext->RHIBeginRenderPass(InInfo, InName);
 		}
 
 		auto RHIEndRenderPass() -> void override
 		{
+			RHI_VALIDATION_CHECK(PassLayout);
 			WrappedContext->RHIEndRenderPass();
 			// A compatible PSO may be reused across passes. Its immutable layout
 			// remains valid until the next bind or frame boundary.
@@ -523,29 +788,51 @@ namespace Durin
 		{
 			RHI_VALIDATION_CHECKF(!PassLayout || InGraphicsPipelineState.IsCompatibleWithPass(*PassLayout),
 				"SetGraphicsPipelineState incompatible render targets pass={}", PassName.ToString());
-			GraphicsLayout = InGraphicsPipelineState.GetValidationLayout();
+			if (GraphicsPSO.GetReference() != &InGraphicsPipelineState)
+			{
+				GraphicsPSO = &InGraphicsPipelineState;
+				Graphics.Reset(InGraphicsPipelineState.GetValidationLayout());
+				Elements = InGraphicsPipelineState.GetValidationVertexElements();
+			}
 			WrappedContext->RHISetGraphicsPipelineState(InGraphicsPipelineState);
 		}
 
 		auto RHIBindVertexBuffer(uint32 StreamIndex, FRHIBuffer* VertexBuffer, uint32 Offset) -> void override
 		{
+			if (VertexBuffer)
+			{
+				RHI_VALIDATION_CHECK(EnumHasAnyFlags(VertexBuffer->GetUsage(), EBufferUsageFlags::VertexBuffer) && Offset <= VertexBuffer->GetSize());
+				Streams[StreamIndex] = {VertexBuffer, Offset};
+			}
+			else Streams.erase(StreamIndex);
 			WrappedContext->RHIBindVertexBuffer(StreamIndex, VertexBuffer, Offset);
 		}
 
 		auto RHIBindIndexBuffer(FRHIBuffer* IndexBuffer, uint32 Offset) -> void override
 		{
+			if (IndexBuffer)
+			{
+				const auto Stride = IndexBuffer->GetStride();
+				RHI_VALIDATION_CHECK(EnumHasAnyFlags(IndexBuffer->GetUsage(), EBufferUsageFlags::IndexBuffer)
+					&& (Stride == 2 || Stride == 4) && Offset <= IndexBuffer->GetSize() && Offset % Stride == 0);
+			}
+			IndexStream = {IndexBuffer, Offset};
 			WrappedContext->RHIBindIndexBuffer(IndexBuffer, Offset);
 		}
 
 		auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"Draw", PassName});
+			if (Arguments.VertexCount && Arguments.InstanceCount)
+				ValidateDraw(Arguments);
 			WrappedContext->RHIDraw(Arguments);
 		}
 
 		auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DrawIndexed", PassName});
+			if (Arguments.IndexCount && Arguments.InstanceCount)
+				ValidateDraw(Arguments);
 			WrappedContext->RHIDrawIndexed(Arguments);
 		}
 
@@ -553,6 +840,7 @@ namespace Durin
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DrawIndirect", PassName});
 			ValidateIndirect(Buffer, Offset, sizeof(FRHIDrawIndirectArguments));
+			ValidateDraw(FRHIDrawArguments{}, true);
 			WrappedContext->RHIDrawIndirect(Buffer, Offset);
 		}
 
@@ -560,6 +848,7 @@ namespace Durin
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"DrawIndexedIndirect", PassName});
 			ValidateIndirect(Buffer, Offset, sizeof(FRHIDrawIndexedIndirectArguments));
+			ValidateDraw(FRHIDrawIndexedArguments{}, true);
 			WrappedContext->RHIDrawIndexedIndirect(Buffer, Offset);
 		}
 
@@ -567,9 +856,13 @@ namespace Durin
 			-> std::unique_ptr<FRHIParallelRenderPassState> override
 		{
 			TGuardValue Scope(Diagnostic, RHIValidation::FDiagnostic{"BeginParallelRenderPass", Name});
+			RHI_VALIDATION_CHECK(!PassLayout);
+			ValidateAttachments(Info);
 			auto Pass = WrappedContext->RHIBeginParallelRenderPass(Info, Name);
 			if (Pass)
 			{
+				PassLayout = Info.RenderTargetLayout;
+				PassName = Name;
 				Pass->ValidationLayout = Info.RenderTargetLayout;
 				Pass->ValidationPassName = Name;
 			}
@@ -585,6 +878,9 @@ namespace Durin
 				Native.push_back(std::move(static_cast<FValidationRenderPassChild&>(*Child).Native));
 
 			// Publish only accepted children, in execution order regardless of worker completion.
+			RHI_VALIDATION_CHECK(PassLayout && *PassLayout == Pass.ValidationLayout);
+			PassLayout.reset();
+			PassName = {};
 			WrappedContext->RHIEndParallelRenderPass(Pass, Native);
 			for (auto& Child : Children)
 				Tracker().Append(std::move(static_cast<FValidationRenderPassChild&>(*Child).Operations));
@@ -605,11 +901,10 @@ namespace Durin
 		Outer.Tracker().AddOp(std::move(Op));
 	}
 
-	void IRHICommandContext::RecordValidationTransfer(std::span<const FRHITransitionInfo> Infos,
-		ERHIPipeline Pipeline, RHIValidation::ETransitionPhase Phase)
+	void IRHICommandContext::RecordValidationTransfer(RHIValidation::FTransition Transition)
 	{
 		if (WrappingContext)
-			static_cast<FValidationContext&>(*WrappingContext).Tracker().Transition(Infos, Pipeline, Phase);
+			static_cast<FValidationContext&>(*WrappingContext).Tracker().AddOp(std::move(Transition));
 	}
 
 	void IRHICommandContext::RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access)

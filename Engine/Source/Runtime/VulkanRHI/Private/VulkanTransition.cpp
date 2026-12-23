@@ -1,5 +1,4 @@
 #include "VulkanTransition.h"
-#include "Backend/RHIValidation.h"
 #include "VulkanBuffer.h"
 #include "VulkanDevice.h"
 #include "VulkanTexture.h"
@@ -7,26 +6,14 @@
 
 namespace Durin::VulkanRHI
 {
-	auto FVulkanTransitionBatch::Validate(uint32 Family) const -> std::expected<void, std::string>
-	{
-		if (auto Result = ValidateOwnership(Family); !Result) return Result;
-		return ValidateAccess();
-	}
-
-	auto FVulkanTransitionBatch::ValidateAccess() const -> std::expected<void, std::string>
-	{
-		for (const auto& Entry : Infos)
-			if (auto Result = RHIValidation::CheckTransition(Entry); !Result) return Result;
-		return {};
-	}
-
 	auto FVulkanTransitionBatch::ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>
 	{
 		for (const auto& Entry : Infos)
 		{
 			if (!Entry.Buffer) continue;
-			auto& Tracker = FVulkanBuffer::Cast(Entry.Buffer)->GetStateTracker();
-			if (!Tracker.CanUse(Entry.Offset, Entry.Size, Family))
+			const auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
+			if (!Entry.Size || Entry.Offset > Buffer->GetSize() || Entry.Size > Buffer->GetSize() - Entry.Offset
+				|| (!Buffer->IsUniformPage() && !Buffer->GetStateTracker().CanUse(Family)))
 				return std::unexpected(std::format("Vulkan buffer ownership mismatch: resource={}, offset={}, size={}, family={}.",
 					static_cast<const void*>(Entry.Buffer), Entry.Offset, Entry.Size, Family));
 		}
@@ -49,8 +36,8 @@ namespace Durin::VulkanRHI
 		for (const auto& Entry : Infos)
 		{
 			if (!Entry.Buffer) continue;
-			auto& Tracker = FVulkanBuffer::Cast(Entry.Buffer)->GetStateTracker();
-			require(Tracker.Claim(Entry.Offset, Entry.Size, Family));
+			auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
+			if (!Buffer->IsUniformPage()) require(Buffer->GetStateTracker().Claim(Family));
 		}
 		for (const auto& Entry : Infos)
 		{
@@ -62,24 +49,21 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanRecordedAccess::ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>
 	{
-		for (const auto& Use : Buffers)
-			if (!Use.Owner->CanUse(Use.Offset, Use.Size, Family))
-				return std::unexpected(std::format("Vulkan buffer use ownership mismatch: offset={}, size={}, family={}.",
-					Use.Offset, Use.Size, Family));
+		for (const auto* Owner : Buffers)
+			if (!Owner->CanUse(Family))
+				return std::unexpected(std::format("Vulkan buffer use ownership mismatch: owner={}, family={}.",
+					static_cast<const void*>(Owner), Family));
 		for (const auto& Use : Images)
 			if (!Use.Owner->CanUseOwnership(Use.Range, Family))
 				return std::unexpected(std::format("Vulkan image use ownership mismatch: mip={}, layer={}, family={}.",
 					Use.Range.FirstMip, Use.Range.FirstArrayLayer, Family));
-		for (const auto& Barrier : Barriers)
-			if (auto Result = FVulkanTransitionBatch{Barrier.Infos}.ValidateOwnership(Family); !Result) return Result;
 		return {};
 	}
 
 	void FVulkanRecordedAccess::CommitOwnership(uint32 Family)
 	{
-		for (const auto& Use : Buffers) require(Use.Owner->Claim(Use.Offset, Use.Size, Family));
+		for (auto* Owner : Buffers) require(Owner->Claim(Family));
 		for (const auto& Use : Images) require(Use.Owner->ClaimOwnership(Use.Range, Family));
-		for (const auto& Barrier : Barriers) FVulkanTransitionBatch{Barrier.Infos}.CommitBarrier(Family);
 	}
 
 	FVulkanTransition::FVulkanTransition(FVulkanDevice& InDevice, FRHITransitionDesc Desc)

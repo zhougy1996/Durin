@@ -168,8 +168,7 @@ namespace Durin
 		// Backend-internal drains must accept the serial prefix before bypassing submission.
 #if ENABLE_RHI_VALIDATION
 		RHI_API void FlushValidation();
-		RHI_API void RecordValidationTransfer(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
-			RHIValidation::ETransitionPhase Phase);
+		RHI_API void RecordValidationTransfer(RHIValidation::FTransition Transition);
 		RHI_API void RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access);
 #else
 		void FlushValidation() {}

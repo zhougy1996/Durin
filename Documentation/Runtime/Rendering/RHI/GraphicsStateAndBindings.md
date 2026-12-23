@@ -54,6 +54,34 @@ complete PSO and the usual vertex/index/descriptor state. One exact
 `IndirectArgumentRead` range supplies one native command; multi-draw is neither
 published nor emulated.
 
+## Validation at Draw and Dispatch
+
+With RHI validation enabled, each command context keeps separate graphics
+and compute bindings. An independent pass child inherits the pass name and
+target layout and starts with no PSO, streams or descriptor values. A
+serial context may reuse a PSO across passes. Binding inside a pass checks
+compatibility immediately. An inherited graphics PSO must match at draw,
+so the caller can replace it after beginning a different pass.
+
+A PSO change clears descriptor values and push coverage for that bind
+point. Rebinding the same PSO preserves validation state. A partial update
+replaces just the specified set, binding and array element. Static slots
+resolve into shader parameters on the recording list before draw. The
+context validates those resolved parameters like explicit updates. It
+retains bound resources until replacement, unbind, frame reset or context
+destruction. Vertex and index streams survive PSO changes. Frame reset
+drops both pipelines and all binding state.
+
+Each draw or dispatch requires a complete reflected descriptor snapshot
+and all declared push-constant words for their visible stages. Multiple
+aligned writes may cover one range. Validation records the effective
+accesses in command order even on a native descriptor cache hit. Direct
+draws use the selected elements. For GPU-selected vertices or indirect
+counts it checks the remaining bound stream starting at the binding
+offset. The indirect argument record retains its exact byte range.
+Backend encoders still own native descriptor allocation, backing lifetime,
+queue ownership and device limits.
+
 ## Reflected Binding Snapshots
 
 Descriptor set/binding numbers at the RHI boundary are resolved compiler output.
@@ -109,10 +137,12 @@ Draw and dispatch check the sorted resources before descriptor reuse.
 Dynamic offsets retain set, binding and array order. Buffer checks include
 the resolved range and dynamic offset. Images use the exact view range.
 Raster storage buffers can bind the same writable allocation for either a
-read or a write. The descriptor does not carry that distinction. Vulkan
-checks ownership for both uses and leaves the specific access to the
-pass declaration and transitions. Allocation flags alone cannot select it.
-Unchanged bindings skip the structural layout walk. Set
+read or a write. The descriptor does not carry that distinction.
+RHI validation accepts graphics shader read access (including merged
+reads) or graphics shader read/write access for these buffers. The pass
+declaration and transitions specify which one applies. Vulkan checks
+ownership for both uses.
+Unchanged Vulkan bindings skip the native structural layout walk. Set
 `DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION=on` before RHI initialization to repeat
 the complete structural walk on every draw for diagnosis; access/range checks
 remain enabled in either mode. The mode is captured by each command context.

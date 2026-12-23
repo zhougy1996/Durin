@@ -1052,7 +1052,7 @@ namespace Durin
 #if ENABLE_RHI_VALIDATION
 	auto FRHIBuffer::GetValidationState() const -> RHIValidation::FBufferState&
 	{
-		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FBufferState>(GetSize());
+		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FBufferState>();
 		return *ValidationState;
 	}
 #endif
@@ -1168,6 +1168,23 @@ namespace Durin
 		return ValidateTextureAccess(Info, Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents);
 	}
 
+	static auto ValidateBufferEntry(const FRHITransitionInfo& Info, std::span<const FRHITransitionInfo> Prior)
+		-> std::expected<void, FRHIBufferTransitionError>
+	{
+		const auto Index = uint32(Prior.size());
+		if (auto Result = ValidateBufferTransition(Info); !Result)
+			return std::unexpected(FRHIBufferTransitionError{Result.error(), Index});
+		for (size_t I = 0; I < Prior.size(); ++I)
+		{
+			if (Info.Buffer != Prior[I].Buffer) continue;
+			if (Info.Overlaps(Prior[I]))
+				return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::OverlappingRanges, Index, uint32(I)});
+			if (Info.RequiredAfter != Prior[I].RequiredAfter)
+				return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::ConflictingAccess, Index, uint32(I)});
+		}
+		return {};
+	}
+
 	auto ValidateTransitions(std::span<const FRHITransitionInfo> Infos) -> std::expected<void, std::string>
 	{
 		for (size_t I = 0; I < Infos.size(); ++I)
@@ -1175,10 +1192,11 @@ namespace Durin
 			const auto& Info = Infos[I];
 			if (Info.Buffer)
 			{
-				if (auto Result = ValidateBufferTransition(Info); !Result)
-					return std::unexpected(ToString(FRHIBufferTransitionError{Result.error(), uint32(I)}));
+				if (auto Result = ValidateBufferEntry(Info, Infos.first(I)); !Result)
+					return std::unexpected(ToString(Result.error()));
+				continue;
 			}
-			else if (auto Result = ValidateTextureTransition(Info); !Result)
+			if (auto Result = ValidateTextureTransition(Info); !Result)
 				return std::unexpected(ToString(FRHITextureTransitionError{Result.error(), uint32(I)}));
 			for (const auto& Prior : Infos.first(I))
 				if (Info.Overlaps(Prior)) return std::unexpected(std::format("Overlapping resource ranges at index {}.", I));
@@ -1217,17 +1235,8 @@ namespace Durin
 	{
 		for (size_t Index = 0; Index < Transitions.size(); ++Index)
 		{
-			if (auto Validation = ValidateBufferTransition(Transitions[Index]); !Validation)
-			{
-				return std::unexpected(FRHIBufferTransitionError{Validation.error(), static_cast<uint32>(Index)});
-			}
-			for (size_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
-			{
-				if (Transitions[Index].Overlaps(Transitions[OtherIndex]))
-				{
-					return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::OverlappingRanges, static_cast<uint32>(Index), static_cast<uint32>(OtherIndex)});
-				}
-			}
+			if (auto Result = ValidateBufferEntry(Transitions[Index], Transitions.first(Index)); !Result)
+				return Result;
 		}
 		return {};
 	}

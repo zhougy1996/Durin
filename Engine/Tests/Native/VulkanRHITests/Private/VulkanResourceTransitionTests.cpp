@@ -72,46 +72,40 @@ namespace Durin::VulkanRHI
 		};
 	} // namespace
 
-	TEST(FVulkanQueueOwnershipTests, RequiresExactAcquireAndPreservesUntransferredRanges)
+	TEST(FVulkanQueueOwnershipTests, WholeBackingRequiresExactAcquire)
 	{
-		FVulkanQueueOwnershipTracker State(64);
-		ASSERT_TRUE(State.Claim(0, 64, 0));
-		ASSERT_TRUE(State.Release(16, 16, 0, 2, 1));
-		EXPECT_FALSE(State.CanUse(16, 16, 0));
-		EXPECT_FALSE(State.CanUse(16, 16, 2));
-		EXPECT_FALSE(State.Acquire(16, 8, 0, 2, 1));
-		EXPECT_FALSE(State.Acquire(16, 16, 0, 1, 1));
-		EXPECT_FALSE(State.Acquire(16, 16, 1, 2, 1));
-		EXPECT_FALSE(State.Acquire(16, 16, 0, 2, 2));
-		EXPECT_FALSE(State.Release(16, 16, 0, 2, 2));
-		EXPECT_FALSE(State.Claim(16, 16, 0));
-		EXPECT_TRUE(State.CanUse(0, 16, 0));
-		EXPECT_TRUE(State.CanUse(32, 32, 0));
-		ASSERT_TRUE(State.Acquire(16, 16, 0, 2, 1));
-		EXPECT_FALSE(State.Acquire(16, 16, 0, 2, 1));
-		EXPECT_TRUE(State.CanUse(16, 16, 2));
-		EXPECT_FALSE(State.CanUse(0, 64, 0));
-		EXPECT_FALSE(State.CanUse(0, 64, 2));
-		ASSERT_TRUE(State.Release(16, 16, 2, 0, 3));
-		ASSERT_TRUE(State.Acquire(16, 16, 2, 0, 3));
-		EXPECT_TRUE(State.CanUse(0, 64, 0));
+		FVulkanBufferOwnership State;
+		EXPECT_FALSE(State.Claim(VK_QUEUE_FAMILY_IGNORED));
+		ASSERT_TRUE(State.Claim(0));
+		EXPECT_TRUE(State.Claim(0));
+		EXPECT_FALSE(State.CanUse(2));
+		EXPECT_FALSE(State.Release(0, 0, 1));
+		EXPECT_FALSE(State.Release(0, 2, 0));
+		ASSERT_TRUE(State.Release(0, 2, 1));
+		EXPECT_FALSE(State.CanUse(0));
+		EXPECT_FALSE(State.CanUse(2));
+		EXPECT_FALSE(State.Claim(0));
+		EXPECT_FALSE(State.Release(0, 2, 2));
+		EXPECT_FALSE(State.Acquire(0, 1, 1));
+		EXPECT_FALSE(State.Acquire(1, 2, 1));
+		EXPECT_FALSE(State.Acquire(0, 2, 2));
+		ASSERT_TRUE(State.Acquire(0, 2, 1));
+		EXPECT_FALSE(State.Acquire(0, 2, 1));
+		EXPECT_TRUE(State.CanUse(2));
+		EXPECT_FALSE(State.CanUse(0));
+		ASSERT_TRUE(State.Release(2, 0, 3));
+		ASSERT_TRUE(State.Acquire(2, 0, 3));
+		EXPECT_TRUE(State.CanUse(0));
 	}
 
-	TEST(FVulkanQueueOwnershipTests, IndependentTransfersAndInvalidRangesDoNotMutateOwnership)
+	TEST(FVulkanQueueOwnershipTests, FirstReleaseOnlyClaimsItsOwnBacking)
 	{
-		FVulkanQueueOwnershipTracker State(64);
-		ASSERT_TRUE(State.Release(0, 16, 0, 2, 1));
-		ASSERT_TRUE(State.Release(32, 16, 0, 1, 2));
-		EXPECT_FALSE(State.Release(16, 16, 0, 1, 1));
-		EXPECT_FALSE(State.Release(63, UINT64_MAX, 0, 1, 3));
-		EXPECT_FALSE(State.Claim(64, 1, 0));
-		EXPECT_FALSE(State.Claim(0, 0, 0));
-		EXPECT_FALSE(State.Claim(16, 16, VK_QUEUE_FAMILY_IGNORED));
-		ASSERT_TRUE(State.Acquire(32, 16, 0, 1, 2));
-		EXPECT_TRUE(State.CanUse(32, 16, 1));
-		EXPECT_TRUE(State.IsReleased(0, 16));
-		EXPECT_TRUE(State.Claim(16, 16, 2));
-		EXPECT_FALSE(State.Claim(16, 16, 0));
+		FVulkanBufferOwnership First, Neighbor;
+		ASSERT_TRUE(First.Release(0, 2, 1));
+		ASSERT_TRUE(Neighbor.Claim(0));
+		EXPECT_FALSE(First.CanUse(0));
+		ASSERT_TRUE(First.Acquire(0, 2, 1));
+		EXPECT_FALSE(Neighbor.CanUse(2));
 	}
 
 	TEST(FVulkanQueueOwnershipTests, TextureOwnershipSeparatesAspectsLayersAndMips)
@@ -515,7 +509,7 @@ namespace Durin::VulkanRHI
 #if ENABLE_RHI_VALIDATION
 						if (RHIValidation::IsEnabled())
 						{
-							Bytes->GetValidationState().Apply(Offset, 16, ERHIAccess::VertexBufferRead);
+							Bytes->GetValidationState().Apply(ERHIAccess::VertexBufferRead);
 							Texture->GetValidationState().Apply(Range(Index), ERHIAccess::GraphicsShaderRead);
 						}
 #endif
@@ -529,7 +523,7 @@ namespace Durin::VulkanRHI
 						return GDynamicRHI->RHIFinalizeContexts(std::move(Args));
 					};
 					auto Check = [&](uint32 Index, bool Claimed) {
-						EXPECT_EQ(Bytes->GetStateTracker().CanUse(Index * 16, 16, Other), !Claimed);
+						EXPECT_EQ(Bytes->GetStateTracker().CanUse(Other), Index == 0 && !Claimed);
 						EXPECT_EQ(Texture->GetStateTracker().CanUseOwnership(Range(Index), Other), !Claimed);
 						EXPECT_EQ(Buffer->GetTrackedAccess().Access, ERHIAccess::None);
 						EXPECT_EQ(Image->GetTrackedAccess().Access, ERHIAccess::None);
@@ -558,7 +552,7 @@ namespace Durin::VulkanRHI
 					Parent->RHIEndParallelRenderPass(*Pass, Children);
 					Check(1, true);
 					Check(2, true);
-					EXPECT_TRUE(Bytes->GetStateTracker().CanUse(48, 16, Other));
+					EXPECT_FALSE(Bytes->GetStateTracker().CanUse(Other));
 					for (const auto& Lease : Leases) EXPECT_FALSE(Lease.expired());
 				});
 				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
@@ -588,16 +582,16 @@ namespace Durin::VulkanRHI
 					Args.Graphics.Get()->RHICopyBuffer(Source, Destination, Regions);
 					auto Batch = GDynamicRHI->RHIFinalizeContexts(std::move(Args)).Graphics;
 					ASSERT_TRUE(Batch);
-					// Only the second region is invalid. No payload may enter the native queue.
-					Source->GetValidationState().Apply(0, bWrongSource ? 16 : 48, ERHIAccess::TransferRead);
-					Destination->GetValidationState().Apply(0, bWrongSource ? 48 : 16, ERHIAccess::TransferWrite);
+					// Seed the wrong state after recording but before ordered replay.
+					if (bWrongSource) Destination->GetValidationState().Apply(ERHIAccess::TransferWrite);
+					else Source->GetValidationState().Apply(ERHIAccess::TransferRead);
 					GDynamicRHI->RHIGetDefaultContext()->RHISubmitCommands(std::move(Batch));
 				});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			});
 		};
-		EXPECT_DEATH(Replay(true), "Copy source region 1");
-		EXPECT_DEATH(Replay(false), "Copy destination region 1");
+		EXPECT_DEATH(Replay(true), "Copy source region 0");
+		EXPECT_DEATH(Replay(false), "Copy destination region 0");
 #endif
 	}
 
@@ -620,85 +614,82 @@ namespace Durin::VulkanRHI
 			constexpr FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
 			constexpr FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 0, 1};
 #if ENABLE_RHI_VALIDATION
-			Bytes.Apply(0, 32, Reads);
-			Bytes.Apply(32, 32, Write);
+			Bytes.Apply(Reads);
 			Image.Apply(First, Write);
 			Image.Apply(Last, Write);
-			const auto Prefix = Bytes.GetIntervals();
+			ERHIAccess Tracked{};
 #endif
 			std::array Infos{
 				FRHITransitionInfo{Buffer, 0, 16, Reads, Write},
-				FRHITransitionInfo{Buffer, 32, 16, ERHIAccess::VertexBufferRead, Reads},
+				FRHITransitionInfo{Buffer, 32, 16, ERHIAccess::VertexBufferRead, Write},
 				FRHITransitionInfo{Texture, First, Write, ERHIAccess::GraphicsShaderRead, true},
 				FRHITransitionInfo{Texture, Last, ERHIAccess::GraphicsShaderRead, Write}};
 			const FVulkanTransitionBatch Batch{Infos};
 			auto CheckPrefix = [&] {
 #if ENABLE_RHI_VALIDATION
-				EXPECT_EQ(Bytes.GetIntervals(), Prefix);
+				EXPECT_TRUE(Bytes.Validate(Reads, Tracked));
 #endif
-				EXPECT_TRUE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(0, 64, 1));
+				EXPECT_TRUE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(1));
 				EXPECT_TRUE(Ownership.CanUseOwnership(First, 1));
 #if ENABLE_RHI_VALIDATION
 				EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 0, 0), Write);
 				EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 1, 0), Write);
 #endif
 			};
-			if (RHIValidation::IsEnabled())
-			{
-				auto Result = Batch.Validate(0);
+			auto Replay = [&]() -> std::expected<void, std::string> {
+#if ENABLE_RHI_VALIDATION
+				if (RHIValidation::IsEnabled())
+					return RHIValidation::FTransition::Capture(Infos, ERHIPipeline::Graphics).TryReplay();
+#endif
+				return {};
+			};
+			auto Reject = [&](std::string_view Location) {
+				if (!RHIValidation::IsEnabled()) return;
+				const auto Result = Replay();
 				ASSERT_FALSE(Result);
-				EXPECT_NE(Result.error().find("offset=32"), std::string::npos);
+				EXPECT_NE(Result.error().find(Location), std::string::npos);
 				CheckPrefix();
-			}
-			Infos[1].ExpectedBefore = Write;
-			if (RHIValidation::IsEnabled())
-			{
-				auto Result = Batch.Validate(0);
-				ASSERT_FALSE(Result);
-				EXPECT_NE(Result.error().find("mip=1+1"), std::string::npos);
-				CheckPrefix();
-			}
+			};
+			Reject("offset=32");
+			Infos[1].ExpectedBefore = Reads;
+			Reject("mip=1+1");
 			Infos.back().ExpectedBefore = ERHIAccess::Discard;
 			ASSERT_TRUE(Ownership.ClaimOwnership(Last, 0));
 			ASSERT_TRUE(Ownership.ReleaseOwnership(Last, 0, 1, 42));
-			EXPECT_FALSE(Batch.Validate(0));
+			EXPECT_FALSE(Batch.ValidateOwnership(0));
 			FVulkanRecordedAccess Chain;
-			Chain.Barriers.push_back({.Infos = {Infos[0]}});
-			Chain.Barriers.push_back({.Infos = {Infos.back()}});
-			EXPECT_FALSE(Chain.ValidateOwnership(0));
-			CheckPrefix();
-			Chain.Barriers.pop_back();
+			auto& BufferOwner = FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker();
+			Chain.Buffers.push_back(&BufferOwner);
 			Chain.Images.push_back({&Ownership, Last});
 			EXPECT_FALSE(Chain.ValidateOwnership(0));
+			CheckPrefix();
 			Chain.Images.back().Range = First;
 			EXPECT_TRUE(Chain.ValidateOwnership(0));
-			auto* NativeBuffer = FVulkanBuffer::Cast(Buffer.GetReference());
-			auto& BufferOwner = NativeBuffer->GetStateTracker();
-			ASSERT_TRUE(BufferOwner.Claim(48, 16, 0));
-			ASSERT_TRUE(BufferOwner.Release(48, 16, 0, 1, 44));
-			Chain.Buffers.push_back({&BufferOwner, 48, 16});
+			FVulkanBufferOwnership Tail;
+			ASSERT_TRUE(Tail.Release(0, 1, 44));
+			Chain.Buffers.push_back(&Tail);
 			EXPECT_FALSE(Chain.ValidateOwnership(0));
-			EXPECT_TRUE(BufferOwner.CanUse(0, 16, 1));
-			ASSERT_TRUE(BufferOwner.Acquire(48, 16, 0, 1, 44));
-			ASSERT_TRUE(BufferOwner.Release(48, 16, 1, 0, 45));
-			ASSERT_TRUE(BufferOwner.Acquire(48, 16, 1, 0, 45));
+			CheckPrefix();
+			ASSERT_TRUE(Tail.Acquire(0, 1, 44));
+			ASSERT_TRUE(Tail.Release(1, 0, 45));
+			ASSERT_TRUE(Tail.Acquire(1, 0, 45));
 			EXPECT_TRUE(Chain.ValidateOwnership(0));
 			ASSERT_TRUE(Ownership.AcquireOwnership(Last, 0, 1, 42));
 			ASSERT_TRUE(Ownership.ReleaseOwnership(Last, 1, 0, 43));
 			ASSERT_TRUE(Ownership.AcquireOwnership(Last, 1, 0, 43));
-			ASSERT_TRUE(Batch.Validate(0));
+			ASSERT_TRUE(Batch.ValidateOwnership(0));
+			ASSERT_TRUE(Replay());
 			Batch.CommitBarrier(0);
-			for (const auto& Info : Infos) RHIValidation::Commit(Info, ERHIPipeline::Graphics);
 			EXPECT_EQ(Buffer->GetTrackedAccess().Access, ERHIAccess::None);
-			EXPECT_FALSE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(0, 16, 1));
-			EXPECT_TRUE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(16, 16, 1));
+			EXPECT_FALSE(BufferOwner.CanUse(1));
+			EXPECT_TRUE(BufferOwner.CanUse(0));
 			EXPECT_FALSE(Ownership.CanUseOwnership(First, 1));
 			EXPECT_EQ(Texture->GetTrackedAccess().Access, ERHIAccess::None);
-			if (RHIValidation::IsEnabled()) EXPECT_FALSE(Batch.Validate(0));
+			if (RHIValidation::IsEnabled()) EXPECT_FALSE(Replay());
 		});
 	}
 
-	TEST_F(FVulkanThreadedResourceTransitionTests, UploadBetweenTransitionsUpdatesOnlyThePatchedInterval)
+	TEST_F(FVulkanThreadedResourceTransitionTests, PartialUploadChangesWholeBufferAccess)
 	{
 		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
@@ -712,18 +703,13 @@ namespace Durin::VulkanRHI
 			Commands.BindVertexBuffer(0, Buffer, 0);
 			const std::array<std::byte, 16> Patch{std::byte{19}};
 			Commands.WriteBuffer(Buffer, 16, Patch);
-			const std::array Patched{
-				FRHITransitionInfo{Buffer, 16, 16, Write, Vertex},
-				FRHITransitionInfo{Buffer, 32, 32, Vertex, ERHIAccess::TransferRead}};
-			Commands.TransitionInternal(Patched);
+			Commands.TransitionInternal(std::array{FRHITransitionInfo::Whole(Buffer, Write, Vertex)});
 			Commands.BindVertexBuffer(0, nullptr, 0);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 			EXPECT_EQ(Buffer->GetTrackedAccess().Access, Vertex);
 #if ENABLE_RHI_VALIDATION
 			if (!RHIValidation::IsEnabled()) return;
-			const auto& Tracker = Buffer->GetValidationState();
-			EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
-				{0, 32, Vertex}, {32, 32, ERHIAccess::TransferRead}}));
+			EXPECT_TRUE(RHIValidation::FResourceIdentity(Buffer, 32, 32).Validate(Vertex, ERHIPipeline::Graphics));
 #endif
 		});
 	}

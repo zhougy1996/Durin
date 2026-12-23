@@ -56,8 +56,49 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto EncodeLegacy(FVulkanLegacyStages& Stages) const -> vk::ImageMemoryBarrier;
 	};
 
-	// One backend writer tracks exclusive ownership in byte/subresource units.
-	// A release removes access until the exact matching acquire is recorded.
+	// One owner per exclusive backing, including a logical slice of a shared page.
+	class FVulkanBufferOwnership final
+	{
+	public:
+		bool CanUse(uint32 Family) const
+		{
+			return Family != VK_QUEUE_FAMILY_IGNORED && !PendingId
+				&& (Owner == VK_QUEUE_FAMILY_IGNORED || Owner == Family);
+		}
+		bool Claim(uint32 Family)
+		{
+			if (!CanUse(Family)) return false;
+			Owner = Family;
+			return true;
+		}
+		bool Release(uint32 Source, uint32 Destination, uint64 Id)
+		{
+			if (Source == Destination || Destination == VK_QUEUE_FAMILY_IGNORED || !Id || !CanUse(Source)) return false;
+			Owner = Source;
+			PendingId = Id;
+			PendingFamily = Destination;
+			return true;
+		}
+		bool CanAcquire(uint32 Source, uint32 Destination, uint64 Id) const
+		{
+			return Id && Owner == Source && PendingId == Id && PendingFamily == Destination;
+		}
+		bool Acquire(uint32 Source, uint32 Destination, uint64 Id)
+		{
+			if (!CanAcquire(Source, Destination, Id)) return false;
+			Owner = Destination;
+			PendingId = 0;
+			PendingFamily = VK_QUEUE_FAMILY_IGNORED;
+			return true;
+		}
+
+	private:
+		uint32 Owner = VK_QUEUE_FAMILY_IGNORED;
+		uint32 PendingFamily = VK_QUEUE_FAMILY_IGNORED;
+		uint64 PendingId = 0;
+	};
+
+	// Texture planes, mips and layers map to intervals of subresource indices.
 	class FVulkanQueueOwnershipTracker final
 	{
 	public:
@@ -70,10 +111,6 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto CanUse(uint64 Offset, uint64 Size, uint32 Family) const -> bool;
 		VULKANRHI_API auto IsReleased(uint64 Offset, uint64 Size) const -> bool;
 		VULKANRHI_API auto Claim(uint64 Offset, uint64 Size, uint32 Family) -> bool;
-		VULKANRHI_API auto Release(uint64 Offset, uint64 Size, uint32 Source,
-			uint32 Destination, uint64 TransferId) -> bool;
-		VULKANRHI_API auto Acquire(uint64 Offset, uint64 Size, uint32 Source,
-			uint32 Destination, uint64 TransferId) -> bool;
 		VULKANRHI_API auto ReleaseRanges(std::span<const FRange> Ranges, uint32 Source,
 			uint32 Destination, uint64 TransferId) -> bool;
 		VULKANRHI_API auto AcquireRanges(std::span<const FRange> Ranges, uint32 Source,

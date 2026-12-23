@@ -216,6 +216,7 @@ namespace Durin::VulkanRHI
 				const auto* B = FVulkanBuffer::Cast(Second.GetReference());
 				EXPECT_EQ(A->GetHandle(), B->GetHandle());
 				EXPECT_NE(A->GetBackingOffset(), B->GetBackingOffset());
+				EXPECT_NE(&A->GetStateTracker(), &B->GetStateTracker());
 				EXPECT_EQ(A->GetMappedSize(), 256u);
 				EXPECT_EQ(A->GetSize(), 256u);
 			});
@@ -236,12 +237,13 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Bytes[32], std::byte{9});
 				ERHIAccess Tracked = ERHIAccess::None;
 #if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled()) EXPECT_TRUE(A->GetValidationState().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
+				if (RHIValidation::IsEnabled()) EXPECT_TRUE(A->GetValidationState().Validate(ERHIAccess::VertexBufferRead, Tracked));
 #endif
 				EXPECT_EQ(static_cast<const std::byte*>(B->GetMappedPointer())[0], std::byte{7});
 			});
 			// Two renames while bound must not recycle a slice retained by earlier commands.
 			const void* PreviousSlice = nullptr;
+			TRefCountPtr<const FVulkanBuffer> PreviousBacking;
 			for (int Value : {11, 13})
 			{
 				std::memset(Commands.LockBuffer(First, 0, 16, EResourceLockMode::WriteOnlyDiscard), Value, 16);
@@ -255,6 +257,9 @@ namespace Durin::VulkanRHI
 					EXPECT_NE(Bytes, PreviousSlice);
 					EXPECT_EQ(Bytes[0], static_cast<std::byte>(Value));
 					PreviousSlice = Bytes;
+					if (PreviousBacking)
+						EXPECT_NE(&A->GetStateTracker(), &PreviousBacking->GetStateTracker());
+					PreviousBacking = A->GetBackingBuffer();
 				});
 			}
 			Commands.BindVertexBuffer(0, nullptr, 0);

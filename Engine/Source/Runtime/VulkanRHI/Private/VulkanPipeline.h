@@ -12,6 +12,7 @@
 #include "VulkanDescriptorSets.h"
 #include "VulkanShader.h"
 #include "RHIPipelineCreation.h"
+#include "Backend/RHIValidation.h"
 
 namespace Durin::VulkanRHI
 {
@@ -43,6 +44,7 @@ namespace Durin::VulkanRHI
 	public:
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
+		bool MatchesValidationShader(const FRHIShader& Shader) const override { return MatchesPipelineShaderIdentity(Shader, Key); }
 #endif
 		~FVulkanComputePipelineState() override;
 
@@ -82,6 +84,18 @@ namespace Durin::VulkanRHI
 		auto GetKey() const -> const FGraphicsPipelineStateKey& { return Key; }
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
+		bool MatchesValidationShader(const FRHIShader& Shader) const override { return MatchesPipelineShaderIdentity(Shader, Key); }
+		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override
+		{
+			FVertexDeclarationElementList Elements{};
+			if (Key.VertexElements)
+			{
+				size_t Index = 0;
+				for (const auto& E : *Key.VertexElements)
+					Elements[Index++] = {E.StreamIndex, E.Offset, E.Type, E.AttributeIndex, E.Stride, E.InputRate};
+			}
+			return Elements;
+		}
 		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
 		{
 			const auto Samples = Targets.NumColorRenderTargets

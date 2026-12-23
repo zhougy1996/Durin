@@ -26,10 +26,7 @@ namespace Durin::VulkanRHI
 	{
 		std::span<const FRHITransitionInfo> Infos;
 
-		auto ValidateAccess() const -> std::expected<void, std::string>;
-		auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
-		VULKANRHI_API auto Validate(uint32 Family) const -> std::expected<void, std::string>;
-
+		VULKANRHI_API auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
 		VULKANRHI_API void CommitBarrier(uint32 Family) const;
 	};
 
@@ -37,22 +34,12 @@ namespace Durin::VulkanRHI
 	// No release/acquire can occur within an independent chain or a render pass.
 	struct FVulkanRecordedAccess
 	{
-		struct FBarrier
-		{
-			std::vector<FRHITransitionInfo> Infos;
-		};
-		struct FBufferRange
-		{
-			FVulkanQueueOwnershipTracker* Owner;
-			uint64 Offset, Size;
-		};
 		struct FImageRange
 		{
 			FVulkanTextureOwnership* Owner;
 			FRHITextureSubresourceRange Range;
 		};
-		std::vector<FBarrier> Barriers;
-		std::vector<FBufferRange> Buffers;
+		std::vector<FVulkanBufferOwnership*> Buffers;
 		std::vector<FImageRange> Images;
 		VULKANRHI_API auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
 		void CommitOwnership(uint32 Family);

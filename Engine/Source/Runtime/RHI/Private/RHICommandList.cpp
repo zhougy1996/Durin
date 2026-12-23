@@ -996,16 +996,10 @@ namespace Durin
 			uint32 Offset;
 		};
 
-		static void CheckAccess(const FRHICommandListBase& List, auto Infos)
+		static void CheckBarrierScope(const FRHICommandListBase& List)
 		{
 			requiref(IsSingleRHIPipeline(List.ActivePipeline) && !List.ActiveRenderPass,
 				"Resource barriers and publication require an active pipeline outside a render pass.");
-			for (const auto& Active : List.ActiveTransitions)
-				for (const auto& Entry : Infos)
-					for (const auto& Pending : Active->GetInfos())
-						if constexpr (std::is_same_v<std::remove_cvref_t<decltype(Entry)>, FRHITrackedAccessInfo>)
-							requiref(Entry.Resource != Pending.GetResource(), "Cannot publish during a split transition.");
-						else requiref(!Entry.Overlaps(Pending), "Cannot change a resource while its split transition is open.");
 		}
 
 		template<typename T>
@@ -3123,7 +3117,7 @@ namespace Durin
 	void FRHIComputeCommandList::Transition(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (Infos.empty()) return;
-		FCommands::CheckAccess(*this, Infos);
+		FCommands::CheckBarrierScope(*this);
 		const auto Valid = ValidateTransitions(Infos);
 		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
 		for (const auto& Info : Infos)
@@ -3135,7 +3129,7 @@ namespace Durin
 	void FRHIComputeCommandList::TransitionInternal(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (Infos.empty()) return;
-		FCommands::CheckAccess(*this, Infos);
+		FCommands::CheckBarrierScope(*this);
 		const auto Valid = ValidateTransitions(Infos);
 		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
 		// Only explicit inputs can be encoded without consulting the ordered owner.
@@ -3161,7 +3155,7 @@ namespace Durin
 	void FRHIComputeCommandList::SetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos)
 	{
 		if (Infos.empty()) return;
-		FCommands::CheckAccess(*this, Infos);
+		FCommands::CheckBarrierScope(*this);
 		const auto Valid = ValidateTrackedAccess(Infos);
 		requiref(Valid, "Invalid tracked access: {}", Valid.error());
 		RecordMutation<FCommands::FSetTrackedAccessCommand>(Infos);
@@ -3180,17 +3174,11 @@ namespace Durin
 	auto FRHIComputeCommandList::BeginTransition(
 		std::shared_ptr<FRHITransition> Transition) -> void
 	{
-		requiref(Transition && !ActiveRenderPass,
-			"Split transition begin requires a valid object outside a render pass.");
+		requiref(Transition, "Split transition begin requires a valid object.");
 		requiref(!std::ranges::contains(ActiveTransitions, Transition),
 			"Split transition begin cannot record the same object twice.");
-		for (const auto& Active : ActiveTransitions)
-		{
-			for (const auto& A : Active->GetInfos())
-				for (const auto& B : Transition->GetInfos())
-					requiref(!A.Overlaps(B), "Open split transitions cannot overlap one resource range.");
-		}
-		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
+		// Only pair the recorded objects here. Resource generations and overlap are resolved during execution.
+		FCommands::CheckBarrierScope(*this);
 		ActiveTransitions.push_back(Transition);
 		RecordCommand<FCommands::FBeginTransitionCommand>(std::move(Transition));
 	}
@@ -3198,12 +3186,10 @@ namespace Durin
 	auto FRHIComputeCommandList::EndTransition(
 		std::shared_ptr<FRHITransition> Transition) -> void
 	{
-		requiref(Transition && !ActiveRenderPass,
-			"Split transition end requires a valid object outside a render pass.");
+		FCommands::CheckBarrierScope(*this);
 		const auto It = std::ranges::find(ActiveTransitions, Transition);
 		requiref(It != ActiveTransitions.end(),
 			"Split transition end requires a matching begin on this command list.");
-		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		ActiveTransitions.erase(It);
 		RecordCommand<FCommands::FEndTransitionCommand>(std::move(Transition));
 	}

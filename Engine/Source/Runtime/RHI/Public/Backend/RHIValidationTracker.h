@@ -60,7 +60,9 @@ namespace Durin::RHIValidation
 		std::vector<FEntry> Entries;
 		ERHIPipeline Pipeline;
 		ETransitionPhase Phase;
-		void Replay() const;
+		RHI_API static auto Capture(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
+			ETransitionPhase Phase = ETransitionPhase::Full) -> FTransition;
+		[[nodiscard]] RHI_API auto TryReplay() const -> std::expected<void, std::string>;
 	};
 
 	struct FSetTrackedAccess

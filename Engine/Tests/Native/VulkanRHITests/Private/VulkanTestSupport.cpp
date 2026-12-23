@@ -77,11 +77,15 @@ namespace Durin::VulkanRHI
 		require(Device.GetComputeQueue());
 		auto& DestinationQueue = *Device.GetComputeQueue();
 		require(&SourceQueue != &DestinationQueue);
-		TRefCountPtr<FVulkanBuffer> Shared = new FVulkanBuffer(Device,
-			FRHIBufferCreateDesc::Create("QueueHandoffBuffer", 64, 4,
-				EBufferUsageFlags::Static | EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
+		const auto Usage = EBufferUsageFlags::Static | EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy;
+		TRefCountPtr<FVulkanBuffer> Page = new FVulkanBuffer(Device,
+			FRHIBufferCreateDesc::Create("QueueHandoffPage", 128, 4, Usage));
+		const auto Slice = FRHIBufferCreateDesc::Create("QueueHandoffBuffer", 64, 4, Usage);
+		TRefCountPtr<FVulkanBuffer> Neighbor = new FVulkanBuffer(Device, Slice, Page, 0, 64);
+		TRefCountPtr<FVulkanBuffer> Shared = new FVulkanBuffer(Device, Slice, Page, 64, 64);
+		require(Neighbor->GetStateTracker().Claim(SourceQueue.GetFamilyIndex()));
 		TRefCountPtr<FVulkanBuffer> Readback = new FVulkanBuffer(Device,
-			FRHIBufferCreateDesc::Create("QueueHandoffReadback", 64, 4,
+			FRHIBufferCreateDesc::Create("QueueHandoffReadback", 80, 4,
 				EBufferUsageFlags::Dynamic | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::KeepCPUAccessible));
 		TRefCountPtr<FVulkanTexture> Texture = new FVulkanTexture(Device,
 			FRHITextureCreateDesc::Create2D("QueueHandoffTexture", 4, 4, EPixelFormat::RGBA8_UNORM)
@@ -97,10 +101,10 @@ namespace Durin::VulkanRHI
 		const std::array InitializeTexture{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		Graphics.GetHighestLevelContext().RHITransition(InitializeBuffer);
 		Graphics.GetHighestLevelContext().RHITransition(InitializeTexture);
-		Graphics.GetCommandBuffer()->GetHandle().fillBuffer(Shared->GetHandle(), 0, 64, 0x12345678, GetVulkanTestDispatcher());
+		Graphics.GetCommandBuffer()->GetHandle().fillBuffer(Shared->GetHandle(), Shared->GetBackingOffset(), 64, 0x12345678, GetVulkanTestDispatcher());
 		Graphics.GetCommandBuffer()->GetHandle().clearColorImage(Texture->Image, vk::ImageLayout::eTransferDstOptimal,
 			vk::ClearColorValue(std::array<float, 4>{1, 0, 0, 1}), vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 1, 1, 0, 1), GetVulkanTestDispatcher());
-		const std::array BufferTransitions{FRHITransitionInfo{Shared.GetReference(), 16, 16, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
+		const std::array BufferTransitions{FRHITransitionInfo::Whole(Shared.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::TransferRead)};
 		const std::array TextureTransitions{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
 		FRHIQueueTransferDesc Desc{.Source = SourceQueue.GetId(), .Destination = DestinationQueue.GetId()};
 		Desc.Buffers.assign(BufferTransitions.begin(), BufferTransitions.end());
@@ -115,12 +119,12 @@ namespace Durin::VulkanRHI
 		Device.GetSubmissionCoordinator().EnqueueContext(Graphics);
 		Graphics.GetHighestLevelContext().RHIGetQueueContext(DestinationQueue.GetId());
 		Compute.AcquireQueueOwnership(Transfer);
-		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
+		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 80, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		Compute.GetHighestLevelContext().RHITransition(InitializeReadback);
-		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(16, 0, 16), GetVulkanTestDispatcher());
-		const vk::BufferImageCopy ImageCopy(16, 0, 0, {vk::ImageAspectFlagBits::eColor, 1, 0, 1}, {0, 0, 0}, {2, 2, 1});
+		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(Shared->GetBackingOffset(), 0, 64), GetVulkanTestDispatcher());
+		const vk::BufferImageCopy ImageCopy(64, 0, 0, {vk::ImageAspectFlagBits::eColor, 1, 0, 1}, {0, 0, 0}, {2, 2, 1});
 		Compute.GetCommandBuffer()->GetHandle().copyImageToBuffer(Texture->Image, vk::ImageLayout::eTransferSrcOptimal, Readback->GetHandle(), ImageCopy, GetVulkanTestDispatcher());
-		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
+		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), 0, 80, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		Compute.GetHighestLevelContext().RHITransition(HostRead);
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
 		Device.GetSubmissionCoordinator().SubmitPendingContexts(&Compute);
@@ -132,11 +136,14 @@ namespace Durin::VulkanRHI
 		require(DestinationQueue.GetCompletionTracker().WaitForSyncPoint(Completion, 1'000'000'000) == ERHIGPUWaitResult::Complete);
 		Device.PollQueues();
 		Result.bReleasedAfterCompletion = Observer.expired();
-		Readback->InvalidateMappedMemory(0, 32);
+		Readback->InvalidateMappedMemory(0, 80);
 		const auto* Words = static_cast<const uint32*>(Readback->GetMappedPointer());
-		Result.bBufferMatched = std::ranges::all_of(std::span{Words, 4}, [](uint32 Value) { return Value == 0x12345678; });
-		Result.bTextureMatched = std::ranges::all_of(std::span{Words + 4, 4}, [](uint32 Value) { return Value == 0xff0000ff; });
-		Result.bUnselectedRangesPreserved = Shared->GetStateTracker().CanUse(0, 16, SourceQueue.GetFamilyIndex())
+		Result.bBufferMatched = std::ranges::all_of(std::span{Words, 16}, [](uint32 Value) { return Value == 0x12345678; });
+		Result.bTextureMatched = std::ranges::all_of(std::span{Words + 16, 4}, [](uint32 Value) { return Value == 0xff0000ff; });
+		Result.bOwnershipMatched = Shared->GetStateTracker().CanUse(DestinationQueue.GetFamilyIndex())
+			&& (SourceQueue.GetFamilyIndex() == DestinationQueue.GetFamilyIndex()
+				|| !Shared->GetStateTracker().CanUse(SourceQueue.GetFamilyIndex()))
+			&& Neighbor->GetStateTracker().CanUse(SourceQueue.GetFamilyIndex())
 			&& Texture->GetStateTracker().CanUseOwnership({ERHITextureAspect::Color, 0, 1, 0, 1}, SourceQueue.GetFamilyIndex());
 		return Result;
 	}

@@ -89,9 +89,17 @@ namespace Durin::RHICommandListTest
 				Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::RGBA8_UNORM;
 			}
 
-			auto MakePass() const -> FRHIRenderPassInfo
+			FTextureRHIRef Target;
+			auto MakePass() -> FRHIRenderPassInfo
 			{
+				Target = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
+					"PipelineTest", 1, 1, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
+#if ENABLE_RHI_VALIDATION
+				if (RHIValidation::IsEnabled())
+					Target->GetValidationState().Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::ColorAttachmentReadWrite);
+#endif
 				FRHIRenderPassInfo Pass;
+				Pass.ColorRenderTargets[0] = Target;
 				Pass.RenderTargetLayout = Initializer.RenderTargetLayout;
 				return Pass;
 			}

@@ -92,6 +92,8 @@ namespace Durin::VulkanRHI
 						.Buffers = {FRHITransitionInfo::Whole(Buffer, ERHIAccess::None, ERHIAccess::TransferWrite)}};
 					Invalid = BufferDesc; Invalid.Buffers[0].Buffer = nullptr; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Buffers[0].Size = 0; Reject(Invalid);
+					Invalid = BufferDesc; Invalid.Buffers[0].Size = 16; Reject(Invalid);
+					Invalid.Buffers[0].Offset = 48; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Buffers[0].Offset = UINT64_MAX; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Buffers[0].RequiredAfter = ERHIAccess::DepthStencilReadWrite; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Buffers.push_back(Invalid.Buffers.front()); Reject(Invalid);
@@ -174,7 +176,7 @@ namespace Durin::VulkanRHI
 					EXPECT_TRUE(Result.bTextureMatched);
 					EXPECT_TRUE(Result.bRetainedUntilCompletion);
 					EXPECT_TRUE(Result.bReleasedAfterCompletion);
-					EXPECT_TRUE(Result.bUnselectedRangesPreserved);
+					EXPECT_TRUE(Result.bOwnershipMatched);
 					return;
 				}
 				RunVulkanComputeGateForTesting([&](const std::function<void()>&) {

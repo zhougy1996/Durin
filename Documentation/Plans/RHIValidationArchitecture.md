@@ -2,16 +2,103 @@
 
 Summary: Move RHI validation into a UE-style device and context decorator with ordered resource operations, submission replay and queue synchronization across Vulkan and Metal.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 Status: Active
 Completed:
 
 ## Current Status
 
-Stage 3 complete on 2026-12-22. Next is Stage 4, including transition
-and publication conformance. Tested `28992f0dc` plus the source and test
-changes in this commit. On Win64-Debug-DurinEditor using the Stage 0
+Stage 5 completed on 2026-12-23. Stage 6 is next.
+
+Following UE 5.8.2 `ValidateDrawing` and `ValidateDispatch` in
+`RHI/Private/RHIValidation.cpp`, the context checks the effective PSO
+and bindings at consumption. Durin already expands static slots at
+record time. Validation retains bound resources and uses validation-only
+PSO queries for shader identity and vertex elements. See
+[validation at draw and dispatch](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md#validation-at-draw-and-dispatch).
+Native descriptor encoding and device safety remain backend responsibilities.
+
+Raster storage descriptors do not distinguish reads from writes. The pass
+declares the access. GPU-selected indices and counts permit only a check
+of the remaining stream. All declared push words need initialization per
+visible stage. Synthetic scheduling, scene and prewarm tests now provide
+the required pass, attachment, pipeline, stream or push state.
+
+Tested `be2fa41dc` plus the Stage 5 changes on Win64-Debug-DurinEditor
+with Vulkan and 16 slots. The `all` build passed. With `--report`,
+`DURIN_RHI_VALIDATION=on` and `off` each completed 912 cases across
+16 full targets with no failures or skips. These cover the ten Stage 3.5
+targets plus RHIPipelineCreationTests, RHIInitializationTests,
+RendererSceneContractTests, EditorGridVulkanTests,
+MaterialSceneTexturesVulkanTests and RendererResourceReloadVulkanTests.
+Local receipts are `Build/Stage5All.log`, `Build/Stage5FinalOn.log` and
+`Build/Stage5FinalOff.log`. Metal on macOS and compiled-out validation
+remain Stage 8 gates.
+
+Stage 4.5 completed on 2026-12-23. This supersedes the
+Stage 0 and Stage 3.5 byte-interval requirement for Vulkan buffer ownership.
+See [Vulkan state authority](../Runtime/Rendering/RHI/RHIResourceTransitions.md#vulkan-state-authority).
+
+RDG already emits whole-buffer transfers. The direct Vulkan test helper
+was the only partial handoff found in Engine and Sandbox. Vulkan now
+rejects partial transfers at creation. Independent owners need distinct
+buffers. Ordinary barriers and operations retain byte bounds. As in UE
+5.8.2, a handoff covers the current allocation, including its page offset.
+Durin keeps explicit paired submissions and captures the resolved owner
+and validation identity at release to survive rename. Same-family queues
+still synchronize. Only cross-family texture handoffs copy interval maps.
+
+Tested `6aca30c6b` plus the Stage 4.5 source and test changes on
+Win64-Debug-DurinEditor with Vulkan and 16 slots. Both
+`DURIN_RHI_VALIDATION=on` and `off` passed the ten full targets listed
+for Stage 3.5 with `--report`. CPU cases cover queue selection and
+ownership rejection. GPU cases exercised same-family and dedicated-family
+waits and readbacks with synchronization2 and legacy barriers, including
+a nonzero buffer slice and an independent texture mip. All 122 Vulkan integration cases completed in each mode. Local receipts
+are `Build/Stage45FinalEnabled.log` and `Build/Stage45FinalOff.log`.
+Stage 8 still owns other hardware, compiled-out validation, macOS and
+timing qualification.
+
+Stage 4 completed on 2026-12-23.
+
+Stage 4 tested `b5ad57158` plus the Stage 4 source and test changes on
+Win64-Debug-DurinEditor,
+Vulkan, 16 slots. Both default and `DURIN_RHI_VALIDATION=off` runs passed
+the same ten full targets and `--report` selection listed for Stage 3.5.
+Local receipts are `Build/Stage4FinalEnabled.log` and
+`Build/Stage4FinalOff.log`. Metal fixtures were migrated by inspection.
+macOS execution, compiled-out validation, independent hardware queue
+qualification and timing remain open.
+
+Stage 3.5 completed on 2026-12-23. The whole-buffer
+decision supersedes the Stage 0 and Stage 1 interval requirements.
+See [RHI resource transitions](../Runtime/Rendering/RHI/RHIResourceTransitions.md#exact-transition-descriptors).
+
+Tested `b9d374f13` plus the Stage 3.5 source and test diff on
+Win64-Debug-DurinEditor with Vulkan and 16 slots. Default and
+`DURIN_RHI_VALIDATION=off` runs each passed all ten full targets with
+`--report`: RHICommandListTests, RHIResourceTransitionValidationTests,
+RHIResourceViewValidationTests, RHITransferValidationTests,
+VulkanRHIIntegrationTests, VulkanQueueQualificationTests,
+RenderContractTests, RendererRDGAllocatorTests,
+StaticMeshRenderPreparationVulkanTests and MaterialRenderingVulkanTests.
+Local receipts are `Build/Stage35FinalEnabled.log` and
+`Build/Stage35FinalOff.log`. Metal fixtures were migrated but require
+macOS for compilation and execution. Compiled-out validation, independent
+hardware queues and timing remain separate gates.
+
+The audit found one tracking state per RDG buffer and no required Renderer
+or Sandbox call changes. Vulkan and Metal already report partial writes
+through the common validation path. Native suballocation, flush and
+ownership ranges stay exact. The Vulkan rename fixture now patches before
+split Begin. Separate negative tests reject a second split and disjoint
+use while the first split is open. Second-region copy diagnostics use
+independent texture subresources.
+
+Stage 3 completed on 2026-12-22.
+Stage 3 tested `28992f0dc` plus the source and test changes in
+`8855eaff4`. On Win64-Debug-DurinEditor using the Stage 0
 hardware, Tracy and 14 slots, default and `DURIN_RHI_VALIDATION=off`
 processes each passed 1,078 cases in 14 targets, zero skipped.
 The Stage 2 selection now has 204 RHICommandListTests cases. Added
@@ -83,15 +170,16 @@ submission order, independent of translation worker completion order.
 Reference UE 5.8.0 CL 53629095 under
 `E:/Programs/Epic Games/UE_5.8/Engine/Source/Runtime/RHI`. Use the symbols
 below to relocate the reference on other hosts. Match behavior and ownership
-while preserving Durin's range precision, RAII and submission model.
+while preserving Durin's byte bounds checks, RAII and submission model.
 
 | UE source and symbol | Durin decision |
 | --- | --- |
 | `Public/RHIValidation.h`, `FValidationRHI` | Install one device decorator at initialization. It owns wrapping, resource initialization, finalization and validation queues. Disabled devices expose the native RHI directly. |
 | `Public/RHIValidationContext.h`, `FValidationContext`, `FValidationComputeContext` | One decorator with distinct graphics and compute state for Durin's combined interface. Check pass, PSO, binding and argument contracts at execution. |
-| `Public/RHIValidationCommon.h`, `FResource`, `FResourceIdentity`, `FTracker` | Associate state with the actual resource. Record operations against normalized ranges. Keep interval and texture subresource algorithms that pass conformance. Replace the current tracker. |
+| `Public/RHIValidationCommon.h`, `FResource::GetWholeResourceIdentity`, `FResourceIdentity`, `FTracker` | Track each resolved buffer generation as a whole. Keep texture state per aspect, mip and layer. |
 | `Private/RHIValidation.cpp`, `FValidationCommandList`, `RHICloseTranslateChain`, `RHISubmitCommandLists` | Seal operations before native context reuse. Pair them with optional native batches or pass children. Submit each ready prefix and the serial tail through the same consumer. |
 | `Private/RHIValidation.cpp`, `FOperation::Replay`, `FOpQueueState::Execute`, `FTracker::SubmitValidationOps` | Replay per logical pipeline with a resumable cursor and explicit dependencies. Keep native queue scheduling in the backend. |
+| `../VulkanRHI/Private/VulkanBarriers.cpp`, `GetCurrentAllocation()`, `NeedsQueueFamilyOwnershipTransfers()` | Follow UE 5.8.2's whole-allocation buffer barrier and distinguish queue synchronization from queue-family transfer. Keep Durin's explicit handoff API. |
 
 Keep implementation types private to RHI where possible. Expose only required
 backend events and resource hooks. Preserve general checks, native bounds,
@@ -109,7 +197,7 @@ Stage 0 before assigning coverage.
 | Serial execution can resume between parallel runs. | Submit complete batches before Vulkan extracts payloads. Preserve order across resumed handoff and empty native batches. | 3 |
 | `PriorUses` currently connects resource assertions to Vulkan barriers. Metal validates transitions during encoding. | Migrate both sides of each ordered dependency together. Keep physical ownership checks independent. | 3, 4 |
 | Final descriptor offsets and backing changes may only be known inside a backend. | Reuse resolved metadata or emit a narrow event at the point of resolution. Never mirror native descriptor caches. | 5, 7 |
-| Logical pipelines, physical queues and queue families may differ. | Map waits to the actual sync point and logical producer. Keep native scheduling and ownership authoritative. | 6 |
+| Logical pipelines, physical queues and queue families may differ. | Map waits to the actual sync point and logical producer. Keep native scheduling and ownership authoritative. | 4.5, 6 |
 | macOS execution requires a Metal-capable host. | Retain a separate macOS gate and report unavailable hardware explicitly. | 8 |
 
 ## Execution and evidence
@@ -375,37 +463,116 @@ ownership on failed preflight. Cross-queue blocking and resumption remain
 in Stage 6. Backend-only submission and opaque Vulkan integration drain
 the serial prefix at their entry boundaries.
 
+### Stage 3.5: Track buffer access and pipeline state per whole resource
+
+Follow UE's `GetWholeResourceIdentity()` for buffer assertions. Independent
+byte states require interval splitting and merging throughout replay, while
+copy bounds and native synchronization already carry their own byte ranges.
+
+- [x] Replace `FBufferState` intervals with one access and pipeline mask per
+  resolved buffer generation. Remove interval updates and use the same whole
+  identity for assertions, transitions, pending splits and publication.
+  Retain the captured backing across rename and keep texture subresources
+  independent.
+- [x] Audit RHI, RDG, renderer and backend callers for partial transitions.
+  Migrate incompatible simultaneous uses to distinct logical buffers or
+  order them with whole-buffer transitions. Reject conflicting after-states
+  for one generation in a batch before applying any changes.
+- [x] Adapt Vulkan and Metal uploads, mapped writes, staging and readback
+  reuse. Preserve byte offsets and sizes for views, copies, draw bounds,
+  diagnostics, RDG overlap checks, native barriers and physical queue
+  ownership. Keep independent staging allocations safe during reuse.
+- [x] **Exit** Replace interval-layout tests with observable behavior.
+  A transition through one view changes the state seen through a disjoint
+  view of the same generation. A stale prior state or use through either
+  view during a split fails. Verify rename isolation, independent texture
+  subresources, partial upload and readback contents, out-of-bounds rejection
+  and exact native ownership ranges. Exercise serial and deferred replay
+  and confirm valid transfers still work with validation off.
+
 ### Stage 4: Move transitions and access publication into ordered replay
 
-- [ ] Record assertions and full barriers in one stream. Validate a transition
+- [x] Record assertions and full barriers in one stream. Validate a transition
   batch against its required pre-state before applying its effects. Preserve
   ordering relative to copies, host updates and backend-generated initialization.
-- [ ] Move split bookkeeping from `RHICommandList.cpp` to validation context
+- [x] Move split bookkeeping from `RHICommandList.cpp` to validation context
   operations. Resolve resources at execution. Preserve the open interval
   between begin and end even when the backend emits a full barrier fallback.
-- [ ] Separate logical validation of `RHISetTrackedAccess` from externally
+- [x] Separate logical validation of `RHISetTrackedAccess` from externally
   visible publication. Preserve the existing publication point and masks.
   Keep the single Vulkan stream introduced in Stage 1 and remove Metal's
   duplicate logical commits. Keep native layout transitions and queue
   family checks intact.
-- [ ] **Exit** Test use before barrier, use after barrier, wrong prior state,
-  unmatched end, overlapping split, disjoint access during a split, invalid
+- [x] **Exit** Test use before barrier, use after barrier, wrong prior state,
+  unmatched end, overlapping split, legal access to another buffer or a
+  disjoint texture subresource during a split, invalid
   publication mask and a failing later entry in a batch. Serial and deferred
   paths agree. Failed preflight leaves ownership unchanged. Physical ownership
   violations still fail with RHI validation off.
 
+UE 5.8.2 CL 56702186 records split operations and tracked access in
+`FValidationContext`. Durin already had the ordered stream in Stage 3.
+The command list retains the same-list pairing and seal checks required
+by the recording contract. Resource conflicts now use the captured
+generation at replay. The split batch test retries a rejected End and
+verifies a third mip remains usable. The publication test observes the
+external value before replay and the logical value after submission.
+
+The audit found no remaining Metal logical commit during barrier encoding.
+Metal and Vulkan tests now exercise the common replay implementation.
+Vulkan still preflights physical ownership independently of validation.
+A failed native preflight makes no claims in its batch. Deferred logical
+failure is terminal and does not undo earlier serial encoding or claims.
+See [transition ordering](../Runtime/Rendering/RHI/RHIResourceTransitions.md#vulkan-state-authority).
+
+### Stage 4.5: Track Vulkan buffer ownership per backing and simplify same-family handoffs
+
+Build on Stage 4 before centralizing draw and dispatch checks. RDG and RHI
+validation already track one state per buffer generation. Neither can
+represent independent pipeline states for disjoint views of one buffer.
+
+- [x] Replace buffer interval splitting, merging and range-set matching with
+  one owner family and at most one pending handoff per exclusive buffer
+  backing. Keep the shared interval tracker for texture aspects, mips and
+  layers. Preserve concurrent uniform-page sharing.
+- [x] Audit `FRHIQueueTransferDesc` producers in RDG, direct RHI callers
+  and tests. Require whole-buffer handoffs and reject partial requests at
+  creation before recording. Migrate callers that need independent owners
+  to distinct buffers. Retain exact byte bounds for views, copies, mapped
+  writes, readbacks and ordinary barriers.
+- [x] Resolve and retain the backing at release. Use its allocation offset
+  and full logical size on both sides, including after rename. Never widen
+  a handoff to adjacent allocations in a shared native buffer. Use the same
+  ownership unit for serial claims, independent primaries and pass children.
+- [x] Keep single-queue work on ordinary barriers. Between distinct queues
+  in the same family, use `VK_QUEUE_FAMILY_IGNORED` and skip family changes
+  and ownership state copies. Preserve first-use and wrong-family checks,
+  handoff pairing, producer waits, memory dependencies and validation events.
+- [x] Across families, keep matched release and acquire barriers for exclusive
+  buffers in both synchronization2 and legacy paths. Preflight the entire
+  batch before changing owners. Reject use while released, wrong family or
+  token, and duplicate acquire even with RHI validation off.
+- [x] **Exit** Replace partial buffer ownership expectations with whole-buffer
+  rejection and round-trip tests. Cover disjoint views, rename, neighboring
+  suballocations, failed batch tails and independent texture subresources.
+  Verify same-family synchronization and cross-family data preservation
+  with validation on and off. Exercise both barrier encoders. Use CPU tests
+  for all queue topologies and run GPU cases on supporting hardware. Record
+  unsupported configurations for Stage 8. Update the
+  [Vulkan ownership contract](../Runtime/Rendering/RHI/RHIResourceTransitions.md#vulkan-state-authority).
+
 ### Stage 5: Centralize graphics, compute and transfer validation
 
-- [ ] Track pass scope, compatible PSO reuse, shader requirements, static
+- [x] Track pass scope, compatible PSO reuse, shader requirements, static
   slots, push constants, vertex and index streams and effective resource
   bindings. Define invalidation on rebind, pass inheritance and frame reset.
-- [ ] Validate updates at bind time and complete effective bindings at draw
+- [x] Validate updates at bind time and complete effective bindings at draw
   or dispatch. Record actual read and write ranges including dynamic offsets,
   views and indirect argument buffers. Preserve partial updates and array slots.
-- [ ] Centralize copy regions, footprints, attachment accesses and uniform
+- [x] Centralize copy regions, footprints, attachment accesses and uniform
   bounds. Share existing range helpers. Keep backend-specific encoding,
   native descriptor allocation and physical safety checks local.
-- [ ] **Exit** Exercise valid PSO reuse, incompatible layouts, missing slots,
+- [x] **Exit** Exercise valid PSO reuse, incompatible layouts, missing slots,
   undersized uniforms, stale bindings after PSO change, dynamic offsets,
   indexed and indirect bounds, attachment conflicts and invalid copy regions.
   A backend without native descriptor validation catches the same logical
@@ -415,7 +582,9 @@ the serial prefix at their entry boundaries.
 
 - [ ] Add per-device logical queues with ordered lists, cursors and observed
   synchronization values. Record waits and signals from GPU submission
-  boundaries and model ownership release and acquire against the same ranges.
+  boundaries. Match handoffs by buffer generation or texture subresource
+  range. Retain waits between distinct queues even when Stage 4.5 skips
+  a queue-family transfer.
 - [ ] Advance ready queues until progress stops. Resume a blocked list at its
   wait when a producer arrives. Distinguish shared physical queues from
   independent queues and respect capabilities. Preserve native submission
@@ -440,7 +609,8 @@ the serial prefix at their entry boundaries.
   generation across renames. Release validation references independently
   from native GPU completion retention.
 - [ ] **Exit** Reject stale access after discard, missing alias handoff and
-  reads from the wrong generation. Accept legal reuse and independent ranges.
+  reads from the wrong generation. Accept legal reuse, independent buffers
+  and disjoint texture subresources.
   Verify delayed replay across rename, cancelled uploads, viewport recreation
   and device restart. No stale state survives resource or device reuse.
 

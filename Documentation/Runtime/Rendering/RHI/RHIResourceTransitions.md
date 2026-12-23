@@ -3,7 +3,7 @@
 Summary: Define portable buffer and texture access handoffs, exact range
 semantics, recorded command behavior, and the authoritative Vulkan state model.
 
-Modules: RHI, VulkanRHI
+Modules: RHI, VulkanRHI, MetalRHI
 
 ## Portable Access Contract
 
@@ -25,7 +25,8 @@ producer is known, `bDiscardContents` drops contents while retaining its
 exact source scope. Queue family transfers still require matching handoffs.
 
 An exact `ExpectedBefore` supplies the source scope. Enabled logical
-validation checks it against the current range. Recording the barrier alone
+validation checks it against the buffer generation or selected texture
+subresources. Recording the barrier alone
 does not publish the requested access.
 
 ## Exact Transition Descriptors
@@ -41,8 +42,16 @@ Split objects live in
 Public validation rejects null or wrong-kind resources, empty and overflowing
 ranges, out-of-bounds subresources, invalid aspect/format combinations,
 unsupported access combinations, access incompatible with resource usage, and
-overlapping ranges for the same resource in one batch. Disjoint buffer ranges
-and texture aspects, mips, or layers remain independently tracked.
+overlapping ranges for the same resource in one batch. Disjoint ranges of
+one buffer must agree on the destination access. Each resolved backing has
+one logical access and pipeline mask shared by all its views. A partial
+transition changes that state for the whole backing. Texture aspects, mips
+and layers retain independent states.
+
+Native synchronization still covers the specified bytes. A logical state
+change cannot make bytes outside a barrier visible to another consumer.
+Cover all hazards with the native ranges, or use a whole-buffer barrier.
+Use distinct buffers for simultaneous uses that require incompatible states.
 
 ## Recording and Replay
 
@@ -75,11 +84,17 @@ Extraction slots and GPU completion do not update access.
 transition object. `RHICreateTransition` validates and copies its exact buffer
 and texture ranges, and the object retains every resource through its final
 recorded and backend use. `BeginTransition` and `EndTransition` must pair on the
-same command list, cannot nest the same object, cannot overlap another open
-transition on the same range, and are illegal inside a render pass. A command
-list cannot be sealed while a transition remains open. Graph and manual callers
-must not access a transitioned range between the pair; overlapping ordinary
-transition commands and publications are rejected while it is open.
+same command list outside a render pass. A command list cannot be sealed
+while a transition remains open. Until End, each selected buffer is blocked
+in full, including views disjoint from the native barrier. Textures block
+only the selected subresources. This applies to accesses, ordinary barriers
+and other split transitions. Publication requires the entire resource to be free.
+Recording checks object pairing and command-list scope even when optional
+validation is off. With validation enabled the context captures each
+resolved backing at execution. Ordered replay checks overlap against that
+generation, including across submission boundaries. A fallback that emits
+only an End barrier still records both logical operations.
+
 Begin and End record barriers only. A manual caller that needs subsequent
 tracked reads calls `SetTrackedAccess` after reconciling all ranges at End.
 
@@ -137,21 +152,24 @@ state updates require no separate native barrier. Ending transfer/compute encode
 and the existing command ordering preserve native hazard synchronization. Split
 transition fallback uses the same checked ordinary transition path.
 
-Raw uploads leave the written range in `TransferWrite`. The caller
+Raw buffer uploads leave the buffer in `TransferWrite`. The caller
 transitions to the next use. Render passes validate attachment access
 without changing it. Native hazard tracking does not replace these
 portable state preconditions.
 
 ## Vulkan State Authority
 
-Vulkan tracks physical ownership by byte range or aspect, mip and layer.
+Vulkan tracks one exclusive owner family per resolved buffer backing.
+All views of that backing share the owner, including disjoint byte ranges.
+Separate allocations in a shared native buffer have independent owners.
+Texture ownership remains per aspect, mip and layer.
 Logical access checks use optional RHI validation. Sources for execution
 come from explicit barriers or resource-level RHI publication. The swapchain
 keeps present state per image across wrapper rebinding.
 
 Barrier source checks compare the complete tracked mask, subject to the
 documented wildcards. When a binding consumes a merged read-only state,
-each selected buffer interval or texture subresource must include the
+each buffer or selected texture subresource must include the
 requested read bits. A sampled image can combine graphics and compute
 shader reads. Write bindings still require an exact state, and released
 queue ownership prevents use even if the access mask matches.
@@ -159,22 +177,21 @@ queue ownership prevents use even if the access mask matches.
 RHI recording validates transition descriptors. Vulkan checks physical
 ownership across the full batch before encoding on the serial context.
 [Independent graphics primaries](RHICommandExecution.md) encode internal
-barriers privately. On submission Vulkan checks the recorded ranges against
+barriers privately. On submission Vulkan checks the recorded owners against
 the queue family before claiming them. The parent checks every child
 against the pass queue before accepting the first child. Queue transfers
 cannot occur inside a chain or a parallel pass. Logical uses and barriers
 retain command order even when a context spans several lists. Discarding
 an unsubmitted batch releases its commands and operations.
 
-An exclusive range can first acquire ownership through a use without a
-barrier. Workers record the physical tracker and byte interval or image
-range. They never use the current owner to infer a dependency. Replay
-leases keep that backing alive. Serial contexts claim directly. Uniform
-pages shared by all active families need no exclusive claim. Draw and
-dispatch check resolved descriptor ranges even on cache hits, including
-dynamic offsets. For GPU-selected indices or indirect arguments the
-ownership check covers the remaining bound vertex or index range. A
-logical access check never infers which elements the GPU will select.
+First use can claim an exclusive backing or image range without a
+barrier. Workers record the resolved buffer owner or image tracker and
+subresource range. Replay leases keep the backing alive. Serial contexts
+claim directly. Uniform pages shared by all active families need no
+exclusive claim. Views, copies, mapped writes, readbacks and ordinary
+buffer barriers retain their exact byte bounds. Draw and dispatch check
+resolved descriptor ranges even on cache hits, including dynamic offsets.
+GPU-selected indices and indirect arguments do not narrow ownership.
 Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
 Ordered replay resolves a tracked source from the published resource
 without changing the original descriptor. Explicit pairs skip that read.
@@ -192,10 +209,11 @@ selects one native representation. Synchronization2 carries stage masks
 per barrier. Legacy calls accumulate them across the operation. Vectors
 reserve only the current batch size and stay local to the operation.
 The same synchronization2 encoder supplies same-queue split events.
-Split Begin validates without publishing. End checks the logical inputs again before recording
-the wait or full barrier. Successful ordered acceptance claims queue ownership
-and advances optional validation state. Only explicit publication changes
-the access read by later unknown sources. Queue transfer, host writes,
+Vulkan checks physical ownership before encoding an event wait or a full
+barrier. A failed ownership preflight claims no ranges in that batch.
+Serial claims can precede logical replay. A terminal validation error
+stops submission and cannot roll back commands already encoded or their
+physical claims. Queue transfer, host writes,
 renames and image acquisition keep their own ordered responsibilities.
 
 `IndirectArgumentRead` is a buffer-only, combinable read intent admitted only
@@ -203,10 +221,12 @@ for `DrawIndirect` resources. Vulkan maps it to draw-indirect stage and
 indirect-command-read access in both synchronization2 and legacy forms; it is
 not a graphics or compute shader read.
 
-With RHI validation enabled, RHI keeps diagnostic byte intervals and per-plane, mip and layer states
-on demand. Publication updates the externally visible access at execution.
-The ordered validation operation checks the published access and pipeline
-mask against every range at that position in the stream. Ordinary transitions
+With RHI validation enabled, RHI tracks access per buffer backing and per
+texture plane, mip and layer. Byte ranges remain available for bounds
+checks and diagnostics. Publication updates the externally visible access at
+execution so later `Tracked` barriers can resolve before submission.
+Ordered replay checks the captured access and pipeline mask at the publication
+point without publishing again. Ordinary transitions
 use the executing pipeline and queue transfers advance validation on
 acquire. Resource implementations can initialize or reset tracked state
 when their backing changes.
@@ -219,6 +239,9 @@ A shared pipeline mask permits either consumer, but publication still
 requires exact equality. Serial and independent contexts record assertions,
 transitions, split markers and publication checks in execution order.
 Each transition batch checks every source before applying its destinations.
+Split Begin installs markers only after all entries pass. End requires matching
+markers and source states for the entire batch before removing any marker or
+changing access. An invalid tail leaves the earlier entries unchanged.
 The validation decorator submits the operations before the corresponding
 native batches. Physical queue ownership remains a backend responsibility.
 
@@ -226,7 +249,7 @@ native batches. Physical queue ownership remains a backend responsibility.
 Release and zero in Shipping. A build override must be identical across
 modules because it changes public RHI types. Zero removes context links,
 shader validation metadata, per-resource states and deferred operation lists.
-The standalone range algorithms remain available for CPU conformance tests.
+The standalone state algorithms remain available for CPU conformance tests.
 
 When compiled in, validation is on unless `DURIN_RHI_VALIDATION=off` is set
 before startup. RHI caches this decision for the process. Disabling validation
@@ -243,7 +266,9 @@ setting. Preserved image ranges must have a single source layout.
 
 Color and resolve targets require `ColorAttachmentReadWrite`. The pass declares
 `DepthStencilAccess` for depth/stencil targets, including read-only and sampled
-depth. Begin declares the selected view ranges for validation. End leaves these states intact.
+depth. At Begin the validation context checks attachment formats, sample counts,
+extents and view usage, rejects overlapping subresources and records each
+selected range once, including the parent of a parallel pass. End leaves these states intact.
 Load and store actions control preservation of contents. Clearing or discarding
 does not replace the entry barrier or remove synchronization with prior writes.
 
@@ -259,27 +284,31 @@ acquire and present do not imply queue-family ownership transfer.
 
 ## Boundary and Follow-ups
 
-Vulkan additionally tracks exclusive queue-family ownership by buffer byte
-range and texture aspect/mip/layer range. Ordinary barriers claim unowned
-ranges only after encoding and ownership checks succeed. The ownership state machine can release a
-range set under a transfer identity and acquire only the identical set with
-matching source and destination families. Released ranges reject accesses,
-including discard; unrelated ranges retain their prior ownership. Multi-range
-release/acquire rejects mismatches before mutation and rolls metadata back if
-allocation fails. Ownership state is recorded execution order, not GPU
-completion or permission to recycle storage.
+Use ordinary barriers on a single queue. Between distinct queues,
+`FRHIQueueTransferDesc::Buffers` requires whole logical buffers. Vulkan
+rejects partial handoffs and concurrent uniform pages at creation. Use
+separate buffers when views need independent owners. Release resolves
+the current backing once. Both halves retain its native handle, allocation
+offset and full logical size, even across a rename. Validation captures
+the same generation for Begin and End.
 
-`FVulkanQueueTransfer` owns an immutable resource/range description and a
-single-use native release/acquire pair. Source recording captures actual
-access scopes and layouts; both sides retain identical ranges, and distinct
-families retain identical source/destination family indices and old/new
-layouts. Shared-family handoffs omit ownership indices and perform the image
-layout change once, on release. Acquire waits for the accepted release sync point
-through the native queue's timeline dependencies. Synchronization2 and legacy
-lowering use the same saved access mapping. Context payloads retain the pair
-and its resource references until their respective queue completions. State
-changes are prepared on copies before recording and committed afterward, so
-allocation or pairing rejection cannot partially change the tracked resources.
+`FVulkanQueueTransfer` pairs one release with one acquire. Distinct queues
+in a single family still check the owner and claim first use. They use
+`VK_QUEUE_FAMILY_IGNORED`, skip family changes and tracker copies, and
+perform image layout changes once on release. Pairing and producer waits
+remain mandatory. The family tracker cannot detect unordered uses within
+one family. Logical split checks run when RHI validation is enabled.
+
+Across families, both barriers carry matching families, ranges and layouts.
+Each exclusive buffer permits one pending transfer. Only its source,
+destination and token can complete it. Released resources reject all uses,
+including discard. Textures match exact subresource sets and preserve other
+subresources. Each half checks the entire batch before changing any owner.
+Only cross-family texture changes require temporary tracker copies.
+Synchronization2 and legacy barriers use the same saved mappings. Context
+payloads retain the pair and resources through queue completion. Recorded
+ownership alone cannot establish GPU completion or permit recycling.
+
 `RHICreateQueueTransfer` exposes this protocol as a shared `FRHIQueueTransfer`.
 Creation copies metadata and retains resources without submitting GPU work or
 waiting for RHI replay. Invalid or unsupported descriptions return null.

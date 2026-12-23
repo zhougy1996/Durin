@@ -81,8 +81,8 @@ namespace Durin::VulkanRHI
 		auto GetValidationState() const -> RHIValidation::FBufferState& override
 		{ return GetBackingBuffer()->FRHIBuffer::GetValidationState(); }
 #endif
-		auto GetStateTracker() -> FVulkanQueueOwnershipTracker& { return GetBackingBuffer()->StateTracker; }
-		auto GetStateTracker() const -> const FVulkanQueueOwnershipTracker& { return GetBackingBuffer()->StateTracker; }
+		auto GetStateTracker() -> FVulkanBufferOwnership& { return GetBackingBuffer()->StateTracker; }
+		auto GetStateTracker() const -> const FVulkanBufferOwnership& { return GetBackingBuffer()->StateTracker; }
 
 	protected:
 		FVulkanDevice& Device;
@@ -93,7 +93,7 @@ namespace Durin::VulkanRHI
 		TRefCountPtr<FVulkanBuffer> AliasOwner;
 		bool bAllowAliasing = false;
 
-		FVulkanQueueOwnershipTracker StateTracker;
+		FVulkanBufferOwnership StateTracker;
 		std::string DebugName;
 		const bool bUniformBacking = false;
 		bool bSupportsMappedWrites = false;

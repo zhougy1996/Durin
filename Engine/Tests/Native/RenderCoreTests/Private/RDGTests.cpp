@@ -481,6 +481,7 @@ namespace Durin
 			std::vector<std::pair<FRHIBuffer*, uint64>> IndirectOperations;
 			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override
 			{ Operations.emplace_back("GraphicsPipeline"); }
+			void RHIBindIndexBuffer(FRHIBuffer*, uint32) override { Operations.emplace_back("IndexBuffer"); }
 			auto RHISetComputePipelineState(FRHIComputePipelineState&) -> void override
 			{ Operations.emplace_back("ComputePipeline"); }
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override
@@ -4838,8 +4839,11 @@ namespace Durin
 		Graph.Configure({.bEnablePassCulling = true});
 		const auto Draw = [](FRHICommandList& Commands) {
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.BeginRenderPass({}, "Counter");
+			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			Commands.Draw({.VertexCount = 0, .InstanceCount = 1});
 			Commands.Draw({.VertexCount = 3, .InstanceCount = 1});
+			Commands.EndRenderPass();
 		};
 		const auto Add = [&](FRHIDrawCounter* Counter, auto Record) {
 			Graph.SetDrawCounter(Counter);
@@ -4896,7 +4900,10 @@ namespace Durin
 				const FIndirectArgumentParameters& Parameters) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetGraphicsPipelineState(*GraphicsPipeline);
+				auto Indices = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Indices", 64, 4, EBufferUsageFlags::IndexBuffer));
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Indices, ERHIAccess::Discard, ERHIAccess::IndexBufferRead)});
 				Commands.BeginRenderPass(FRHIRenderPassInfo{}, "RDGIndirectDraw");
+				Commands.BindIndexBuffer(Indices, 0);
 				Commands.DrawIndexedIndirect(
 					Parameters.Arguments.Buffer->GetRHI(),
 					Parameters.Arguments.Offset);

@@ -1950,6 +1950,8 @@ namespace Durin
 		auto GetShaders() const -> const auto& { return Shaders; }
 #if ENABLE_RHI_VALIDATION
 		virtual auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return {}; }
+		virtual bool MatchesValidationShader(const FRHIShader&) const { return true; }
+		virtual auto GetValidationVertexElements() const -> FVertexDeclarationElementList { return {}; }
 		virtual auto IsCompatibleWithPass(const FRHIRenderTargetLayout&) const -> bool { return true; }
 #endif
 	private:
@@ -1962,6 +1964,7 @@ namespace Durin
 	public:
 #if ENABLE_RHI_VALIDATION
 		virtual auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return {}; }
+		virtual bool MatchesValidationShader(const FRHIShader&) const { return true; }
 #endif
 		FRHIComputePipelineState()
 			: FRHIResource(ERHIResourceType::PipelineState)

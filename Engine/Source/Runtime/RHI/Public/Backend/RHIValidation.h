@@ -46,21 +46,14 @@ namespace Durin::RHIValidation
 				::Durin::RHIValidation::ReportValidationFailure("RHI validation: " #Expression, std::source_location::current(), __VA_ARGS__); \
 		} while (false)
 
-	RHI_API auto CheckTransition(const FRHITransitionInfo& Info, ERHIPipeline Pipelines = ERHIPipeline::None) -> std::expected<void, std::string>;
 	RHI_API void SetAccess(const FRHIResourceRange& Resource, ERHIAccess Access, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
 	RHI_API void Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
-	RHI_API void BeginSplit(std::span<const FRHITransitionInfo> Infos);
-	RHI_API void EndSplit(std::span<const FRHITransitionInfo> Infos);
 #else
 	#define RHI_VALIDATION_CHECK(Expression) ((void)0)
 	#define RHI_VALIDATION_CHECKF(Expression, ...) ((void)0)
 
-	inline auto CheckTransition(const FRHITransitionInfo&, ERHIPipeline = ERHIPipeline::None)
-		-> std::expected<void, std::string> { return {}; }
 	inline void SetAccess(const FRHIResourceRange&, ERHIAccess, ERHIPipeline = ERHIPipeline::Graphics) {}
 	inline void Commit(const FRHITransitionInfo&, ERHIPipeline = ERHIPipeline::Graphics) {}
-	inline void BeginSplit(std::span<const FRHITransitionInfo>) {}
-	inline void EndSplit(std::span<const FRHITransitionInfo>) {}
 #endif
 
 	// The containing state identifies the generation. Never keep a borrowed
@@ -76,30 +69,17 @@ namespace Durin::RHIValidation
 		auto operator==(const FPendingSplit&) const -> bool = default;
 	};
 
-	// Value-only range algorithms are also used independently by conformance tests.
 	class RHI_API FBufferState
 	{
 	public:
+		// Split tokens retain native ranges for matching. Any open token blocks the entire backing.
 		std::vector<FPendingSplit> PendingSplits;
-		struct FInterval
-		{
-			uint64 Offset = 0;
-			uint64 Size = 0;
-			ERHIAccess Access = ERHIAccess::None;
-			ERHIPipeline Pipelines = ERHIPipeline::Graphics;
-
-			auto operator==(const FInterval&) const -> bool = default;
-		};
-
-		explicit FBufferState(uint64 Size);
-
-		auto Validate(uint64 Offset, uint64 Size, ERHIAccess Expected, ERHIAccess& OutTracked,
+		auto Validate(ERHIAccess Expected, ERHIAccess& OutTracked,
 			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const -> bool;
-		auto Apply(uint64 Offset, uint64 Size, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics) -> void;
-		auto GetIntervals() const -> const std::vector<FInterval>& { return Intervals; }
+		void Apply(ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics) { State = {Access, Pipelines}; }
+
 	private:
-		static void Update(std::vector<FInterval>& Ranges, uint64 Offset, uint64 Size, ERHIAccess Access, ERHIPipeline Pipelines);
-		std::vector<FInterval> Intervals;
+		FRHITrackedAccess State{ERHIAccess::None, ERHIPipeline::Graphics};
 	};
 
 	class RHI_API FTextureState
@@ -224,6 +204,7 @@ namespace Durin
 		InvalidAccess,
 		IncompatibleUsage,
 		OverlappingRanges,
+		ConflictingAccess,
 	};
 
 	RHI_API auto ToString(ERHIBufferTransitionError Error) -> std::string_view;

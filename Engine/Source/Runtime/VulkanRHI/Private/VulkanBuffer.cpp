@@ -39,7 +39,6 @@ namespace Durin::VulkanRHI
 		bool bUniformPage, vk::Result* OutResult, FVulkanBuffer* AliasSource)
 		: FRHIBuffer(InCreateDesc)
 		, Device(InDevice)
-		, StateTracker(InCreateDesc.Size)
 		, DebugName(Device.GetRHI().GetDebugUtils().CanNameObjects()
 			? (InCreateDesc.DebugName ? std::string(InCreateDesc.DebugName)
 				: Device.GetRHI().GetDebugUtils().MakeInternalName("Buffer")) : std::string{})
@@ -108,7 +107,7 @@ namespace Durin::VulkanRHI
 
 	FVulkanBuffer::FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InDesc,
 		TRefCountPtr<FVulkanBuffer> Page, uint32 Offset, uint32 MappedSize)
-		: FRHIBuffer(InDesc), Device(InDevice), StateTracker(InDesc.Size),
+		: FRHIBuffer(InDesc), Device(InDevice),
 		PageBuffer(std::move(Page)), PageOffset(Offset), PageSize(MappedSize)
 	{
 		require(PageBuffer && MappedSize == InDesc.Size && uint64(Offset) + MappedSize <= PageBuffer->GetSize());

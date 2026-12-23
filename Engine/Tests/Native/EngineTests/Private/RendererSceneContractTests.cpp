@@ -424,6 +424,7 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 			ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredLocalLightParameters>(), Map));
 			const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 			SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "DeferredLights", EShaderFrequency::Fragment,
 				Bindings, P.GetRDGParametersMetadata(), nullptr, &P);
 		});
@@ -485,6 +486,7 @@ TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV
 			const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 			const FDrawLocalLightsFixture::FParameters Draw{.LocalLights = {DrawBuffer.GetReference(), 64, 32}};
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 			SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "DrawLights", EShaderFrequency::Fragment,
 				Bindings, P.GetRDGParametersMetadata(), Metadata, &P, &Draw);
 		});

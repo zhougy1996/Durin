@@ -87,6 +87,7 @@ namespace Durin
 		case ERHIBufferTransitionError::EmptyRange: return "Buffer transition size must be nonzero.";
 		case ERHIBufferTransitionError::RangeOutOfBounds: return "Buffer transition range exceeds the resource size.";
 		case ERHIBufferTransitionError::IncompatibleUsage: return "Buffer transition access is incompatible with resource usage.";
+		case ERHIBufferTransitionError::ConflictingAccess: return "BufferTransition batch requires conflicting final access for one buffer.";
 		case ERHIBufferTransitionError::OverlappingRanges: return "BufferTransition batch contains overlapping ranges.";
 		}
 		return {};

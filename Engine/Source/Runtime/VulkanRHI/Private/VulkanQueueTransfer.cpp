@@ -29,7 +29,54 @@ namespace Durin::VulkanRHI
 		std::vector<vk::ImageMemoryBarrier2> TextureBarriers;
 		std::vector<FVulkanResourceStateMapping> BufferSources, BufferDestinations;
 		std::vector<FVulkanResourceStateMapping> TextureSources, TextureDestinations;
-		std::vector<uint64> BufferIds, TextureIds;
+		std::vector<FVulkanBufferOwnership*> BufferStates;
+		uint64 BufferId = 0;
+		std::vector<uint64> TextureIds;
+#if ENABLE_RHI_VALIDATION
+		std::optional<RHIValidation::FTransition> ValidationEnd;
+#endif
+
+		void RecordHandoff(vk::CommandBuffer Commands, uint32 SourceFamily, uint32 DestinationFamily, bool bRelease)
+		{
+			const bool bSameFamily = SourceFamily == DestinationFamily;
+			for (const auto* Owner : BufferStates)
+			{
+				if (bSameFamily || bRelease) require(Owner->CanUse(SourceFamily));
+				else require(Owner->CanAcquire(SourceFamily, DestinationFamily, BufferId));
+			}
+
+			// Only cross-family texture transfers need a candidate interval map.
+			std::unordered_map<FVulkanTexture*, FVulkanTextureOwnership> Candidates;
+			for (size_t Index = 0; Index < Textures.size(); ++Index)
+			{
+				auto* Texture = static_cast<FVulkanTexture*>(Textures[Index].Texture);
+				const auto& Range = Textures[Index].Range;
+				auto& Owner = Texture->GetStateTracker();
+				if (bSameFamily)
+				{
+					require(Owner.CanUseOwnership(Range, SourceFamily));
+					continue;
+				}
+				auto& Candidate = Candidates.try_emplace(Texture, Owner).first->second;
+				require(bRelease
+					? Candidate.ReleaseOwnership(Range, SourceFamily, DestinationFamily, TextureIds[Index])
+					: Candidate.AcquireOwnership(Range, SourceFamily, DestinationFamily, TextureIds[Index]));
+			}
+
+			Emit(Commands, bRelease);
+			if (bSameFamily)
+			{
+				if (!bRelease) return;
+				for (auto* Owner : BufferStates) require(Owner->Claim(SourceFamily));
+				for (const auto& Info : Textures)
+					require(static_cast<FVulkanTexture*>(Info.Texture)->GetStateTracker().ClaimOwnership(Info.Range, SourceFamily));
+				return;
+			}
+			for (auto* Owner : BufferStates)
+				require(bRelease ? Owner->Release(SourceFamily, DestinationFamily, BufferId)
+					: Owner->Acquire(SourceFamily, DestinationFamily, BufferId));
+			for (auto& [Texture, Candidate] : Candidates) Texture->GetStateTracker() = std::move(Candidate);
+		}
 
 		auto Emit(vk::CommandBuffer Commands, bool bRelease) const -> void
 		{
@@ -96,6 +143,8 @@ namespace Durin::VulkanRHI
 		if (Desc.Source == Desc.Destination || !Device.FindQueue(Desc.Source)
 			|| !Device.FindQueue(Desc.Destination) || (Desc.Buffers.empty() && Desc.Textures.empty())) return {};
 		if (!ValidateBufferTransitions(Desc.Buffers) || !ValidateTextureTransitions(Desc.Textures)) return {};
+		for (const auto& Info : Desc.Buffers)
+			if (!Info.IsWholeResource() || FVulkanBuffer::Cast(Info.Buffer)->IsUniformPage()) return {};
 		return std::shared_ptr<FVulkanQueueTransfer>(new FVulkanQueueTransfer(Device, Desc, bUseSynchronization2));
 	}
 
@@ -106,18 +155,20 @@ namespace Durin::VulkanRHI
 	{
 		State->Buffers = Desc.Buffers;
 		State->Textures = Desc.Textures;
+		for (const auto& Transition : Desc.Buffers) State->BufferOwners.emplace_back(Transition.Buffer);
+		for (const auto& Transition : Desc.Textures) State->TextureOwners.emplace_back(Transition.Texture);
+		if (Device.FindQueue(Desc.Source)->GetFamilyIndex() == Device.FindQueue(Desc.Destination)->GetFamilyIndex()) return;
+
 		static std::atomic<uint64> NextId = 1;
-		for (const auto& Transition : Desc.Buffers)
+		if (!Desc.Buffers.empty())
 		{
-			State->BufferOwners.emplace_back(Transition.Buffer);
-			State->BufferIds.push_back(NextId.fetch_add(1));
-			require(State->BufferIds.back() != 0);
+			State->BufferId = NextId.fetch_add(1);
+			require(State->BufferId);
 		}
-		for (const auto& Transition : Desc.Textures)
+		for (size_t Index = 0; Index < Desc.Textures.size(); ++Index)
 		{
-			State->TextureOwners.emplace_back(Transition.Texture);
 			State->TextureIds.push_back(NextId.fetch_add(1));
-			require(State->TextureIds.back() != 0);
+			require(State->TextureIds.back());
 		}
 	}
 
@@ -134,27 +185,23 @@ namespace Durin::VulkanRHI
 		const auto SourceFamily = Queue.GetFamilyIndex();
 		const auto DestinationFamily = State->Device.FindQueue(State->Destination)->GetFamilyIndex();
 		const bool bSameFamily = SourceFamily == DestinationFamily;
-		std::unordered_map<FVulkanBuffer*, FVulkanQueueOwnershipTracker> BufferStates;
-		std::unordered_map<FVulkanTexture*, FVulkanTextureOwnership> TextureStates;
-		State->BufferBarriers.clear(); State->TextureBarriers.clear();
-		State->BufferSources.clear(); State->BufferDestinations.clear();
-		State->TextureSources.clear(); State->TextureDestinations.clear();
-		for (size_t Index = 0; Index < State->Buffers.size(); ++Index)
+		State->BufferStates.reserve(State->Buffers.size());
+		for (auto& Transition : State->Buffers)
 		{
-			auto& Transition = State->Buffers[Index];
 			Transition = RHIPrivate::ResolveTransition(Transition);
 			auto* Buffer = FVulkanBuffer::Cast(Transition.Buffer);
 			if (const auto& Range = Buffer->GetWriteRange())
 			{
 				Range->AddGPUUse(SyncPoint);
 				State->WriteRanges.push_back(Range);
-				Buffer = Buffer->GetBackingBuffer();
-				Transition.Buffer = Buffer; // Acquire must use the release's physical version.
 			}
-			auto& Candidate = BufferStates.try_emplace(Buffer, Buffer->GetStateTracker()).first->second;
+			Buffer = Buffer->GetBackingBuffer();
+			Transition.Buffer = Buffer;
+			auto* Owner = &Buffer->GetStateTracker();
+			require(!std::ranges::contains(State->BufferStates, Owner));
+			State->BufferStates.push_back(Owner);
 			const auto Source = MapVulkanResourceState(Transition.ExpectedBefore);
 			const auto Destination = MapVulkanResourceState(Transition.RequiredAfter);
-			require(Candidate.Release(Transition.Offset, Transition.Size, SourceFamily, DestinationFamily, State->BufferIds[Index]));
 			State->BufferSources.push_back(Source);
 			State->BufferDestinations.push_back(Destination);
 			State->BufferBarriers.push_back(vk::BufferMemoryBarrier2()
@@ -162,19 +209,16 @@ namespace Durin::VulkanRHI
 				.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2)
 				.setSrcQueueFamilyIndex(bSameFamily ? VK_QUEUE_FAMILY_IGNORED : SourceFamily)
 				.setDstQueueFamilyIndex(bSameFamily ? VK_QUEUE_FAMILY_IGNORED : DestinationFamily)
-				.setBuffer(Buffer->GetHandle()).setOffset(uint64(Buffer->GetBackingOffset()) + Transition.Offset).setSize(Transition.Size));
+				.setBuffer(Buffer->GetHandle()).setOffset(Buffer->GetBackingOffset()).setSize(Buffer->GetSize()));
 		}
-		for (size_t Index = 0; Index < State->Textures.size(); ++Index)
+		for (auto& Transition : State->Textures)
 		{
-			auto& Transition = State->Textures[Index];
 			Transition = RHIPrivate::ResolveTransition(Transition);
 			auto* Texture = static_cast<FVulkanTexture*>(Transition.Texture);
-			auto& Candidate = TextureStates.try_emplace(Texture, Texture->GetStateTracker()).first->second;
 			const bool Discard = Transition.bDiscardContents || Transition.ExpectedBefore == ERHIAccess::Discard;
 			auto Source = MapVulkanResourceState(Transition.ExpectedBefore);
 			if (Discard) Source.Layout = vk::ImageLayout::eUndefined;
 			const auto Destination = MapVulkanResourceState(Transition.RequiredAfter);
-			require(Candidate.ReleaseOwnership(Transition.Range, SourceFamily, DestinationFamily, State->TextureIds[Index]));
 			State->TextureSources.push_back(Source);
 			State->TextureDestinations.push_back(Destination);
 			State->TextureBarriers.push_back(vk::ImageMemoryBarrier2()
@@ -186,15 +230,19 @@ namespace Durin::VulkanRHI
 				.setImage(Texture->Image).setSubresourceRange({ToVulkanAspectFlags(Transition.Range.Aspects),
 					Transition.Range.FirstMip, Transition.Range.NumMips, Transition.Range.FirstArrayLayer, Transition.Range.NumArrayLayers}));
 		}
-		State->Emit(Commands, true);
-		for (auto& [Buffer, Candidate] : BufferStates) Buffer->GetStateTracker() = std::move(Candidate);
-		for (auto& [Texture, Candidate] : TextureStates) Texture->GetStateTracker() = std::move(Candidate);
+		State->RecordHandoff(Commands, SourceFamily, DestinationFamily, true);
 #if ENABLE_RHI_VALIDATION
-		auto& Context = *State->Device.GetQueueContext(State->Source);
-		const auto Source = State->Source == State->Device.GetQueueCapabilities().Graphics
-			? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
-		Context.RecordValidationTransfer(State->Buffers, Source, RHIValidation::ETransitionPhase::Begin);
-		Context.RecordValidationTransfer(State->Textures, Source, RHIValidation::ETransitionPhase::Begin);
+		if (RHIValidation::IsEnabled())
+		{
+			// Capture both halves now. Even a self-backed buffer can be renamed before acquire.
+			const auto Source = State->Source == State->Device.GetQueueCapabilities().Graphics
+				? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
+			auto Infos = std::move(State->Buffers);
+			Infos.append_range(State->Textures);
+			auto Begin = RHIValidation::FTransition::Capture(Infos, Source, RHIValidation::ETransitionPhase::Begin);
+			State->ValidationEnd = Begin;
+			State->Device.GetQueueContext(State->Source)->RecordValidationTransfer(std::move(Begin));
+		}
 #endif
 		State->Signal = SyncPoint;
 		State->Phase = FState::EPhase::Released;
@@ -212,31 +260,17 @@ namespace Durin::VulkanRHI
 			|| Status == ERHIGPUSubmissionState::Submitted || Status == ERHIGPUSubmissionState::Complete);
 		const auto SourceFamily = State->Device.FindQueue(State->Source)->GetFamilyIndex();
 		const auto DestinationFamily = Queue.GetFamilyIndex();
-		std::unordered_map<FVulkanBuffer*, FVulkanQueueOwnershipTracker> BufferStates;
-		std::unordered_map<FVulkanTexture*, FVulkanTextureOwnership> TextureStates;
-		for (size_t Index = 0; Index < State->Buffers.size(); ++Index)
-		{
-			const auto& Transition = State->Buffers[Index];
-			auto* Buffer = FVulkanBuffer::Cast(Transition.Buffer);
-			auto& Candidate = BufferStates.try_emplace(Buffer, Buffer->GetStateTracker()).first->second;
-			require(Candidate.Acquire(Transition.Offset, Transition.Size, SourceFamily, DestinationFamily, State->BufferIds[Index]));
-		}
-		for (size_t Index = 0; Index < State->Textures.size(); ++Index)
-		{
-			const auto& Transition = State->Textures[Index];
-			auto* Texture = static_cast<FVulkanTexture*>(Transition.Texture);
-			auto& Candidate = TextureStates.try_emplace(Texture, Texture->GetStateTracker()).first->second;
-			require(Candidate.AcquireOwnership(Transition.Range, SourceFamily, DestinationFamily, State->TextureIds[Index]));
-		}
-		State->Emit(Commands, false);
-		for (auto& [Buffer, Candidate] : BufferStates) Buffer->GetStateTracker() = std::move(Candidate);
-		for (auto& [Texture, Candidate] : TextureStates) Texture->GetStateTracker() = std::move(Candidate);
+		State->RecordHandoff(Commands, SourceFamily, DestinationFamily, false);
 #if ENABLE_RHI_VALIDATION
-		auto& Context = *State->Device.GetQueueContext(State->Destination);
-		const auto Destination = State->Destination == State->Device.GetQueueCapabilities().Graphics
-			? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
-		Context.RecordValidationTransfer(State->Buffers, Destination, RHIValidation::ETransitionPhase::End);
-		Context.RecordValidationTransfer(State->Textures, Destination, RHIValidation::ETransitionPhase::End);
+		if (State->ValidationEnd)
+		{
+			auto& End = *State->ValidationEnd;
+			End.Pipeline = State->Destination == State->Device.GetQueueCapabilities().Graphics
+				? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
+			End.Phase = RHIValidation::ETransitionPhase::End;
+			State->Device.GetQueueContext(State->Destination)->RecordValidationTransfer(std::move(End));
+			State->ValidationEnd.reset();
+		}
 #endif
 		State->Phase = FState::EPhase::Acquired;
 	}

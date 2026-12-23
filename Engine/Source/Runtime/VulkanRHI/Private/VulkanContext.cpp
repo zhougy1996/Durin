@@ -98,8 +98,7 @@ namespace Durin::VulkanRHI
 			check(!View || View->GetTexture() == Texture);
 			const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
 			check(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
-			const auto Check = Expected == ERHIAccess::DepthStencilRead ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact;
-			Context.AssertAccess(static_cast<FVulkanTexture*>(Texture), Desc.Range, Expected, Check);
+			Context.UseTextureRange(static_cast<FVulkanTexture*>(Texture), Desc.Range);
 		}
 
 		auto ValidateRenderPassInfo(FVulkanCommandListContext& Context, const FRHIRenderPassInfo& Info) -> void
@@ -520,15 +519,6 @@ namespace Durin::VulkanRHI
 	{
 		CheckRecordingThread();
 		ValidateRenderPassInfo(*this, RenderPassInfo);
-#if ENABLE_RHI_VALIDATION
-		// Vulkan allows a pipeline bound before this pass. It may still be
-		// replaced before the first draw, so only reject it on consumption.
-		const auto* Inherited = PendingGfxState->GetPipelineState();
-		if (HasValidationContext() && Inherited && !Inherited->IsCompatibleWithPass(RenderPassInfo.RenderTargetLayout))
-			IncompatibleInheritedPass = DebugName;
-		else
-			IncompatibleInheritedPass.reset();
-#endif
 		// Pass names are deliberately excluded from render-pass identity and only annotate GPU work.
 		FVulkanRenderPassManager& RenderPassManager = Device.GetRenderPassManager();
 		FVulkanRenderPass* RenderPass = RenderPassManager.GetOrCreateRenderPass(RenderPassInfo.RenderTargetLayout);
@@ -780,9 +770,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHISetGraphicsPipelineState(FRHIGraphicsPipelineState& GraphicsPipelineState) -> void
 	{
 		CheckRecordingThread();
-#if ENABLE_RHI_VALIDATION
-		IncompatibleInheritedPass.reset();
-#endif
 		const auto* Previous = PendingGfxState->GetPipelineState();
 		if (!Previous || Previous->GetKey().PipelineLayout != static_cast<FVulkanGraphicsPipelineState&>(GraphicsPipelineState).GetKey().PipelineLayout)
 			GraphicsPushConstants.clear();
@@ -864,9 +851,9 @@ namespace Durin::VulkanRHI
 		{
 			auto& Owner = Buffer->GetStateTracker();
 			if (bIndependentPrimary || Inheritance)
-				RecordedAccess.Buffers.push_back({&Owner, Offset, Size});
+				RecordedAccess.Buffers.push_back(&Owner);
 			else
-				require(Owner.Claim(Offset, Size, Queue->GetFamilyIndex()));
+				require(Owner.Claim(Queue->GetFamilyIndex()));
 		}
 	}
 
@@ -904,8 +891,12 @@ namespace Durin::VulkanRHI
 		if (bIndependentPrimary)
 		{
 			require(Queue == Device.GetGraphicsQueue() && GetPipeline() == ERHIPipeline::Graphics);
-			auto& Barrier = RecordedAccess.Barriers.emplace_back();
-			Barrier.Infos.assign(Batch.Infos.begin(), Batch.Infos.end());
+			// Capture the same owners as ordinary uses before a later rename can redirect a handle.
+			for (const auto& Entry : Batch.Infos)
+			{
+				if (Entry.Buffer) UseBufferRange(FVulkanBuffer::Cast(Entry.Buffer), Entry.Offset, Entry.Size);
+				else UseTextureRange(static_cast<FVulkanTexture*>(Entry.Texture), Entry.Range);
+			}
 		}
 		else
 		{
@@ -1292,10 +1283,6 @@ namespace Durin::VulkanRHI
 		const FVulkanGraphicsPipelineState* PipelineState =
 			PendingGfxState->GetPipelineState();
 		checkf(PipelineState, "Draw requires an active graphics pipeline.");
-#if ENABLE_RHI_VALIDATION
-		if (IncompatibleInheritedPass)
-			requiref(false, "Draw inherited incompatible render targets pass={}", IncompatibleInheritedPass->ToString());
-#endif
 		std::unordered_set<uint32> ValidatedStreams;
 		for (const FRHIVertexElementIdentity& Element :
 			*PipelineState->GetKey().VertexElements)
@@ -1319,12 +1306,6 @@ namespace Durin::VulkanRHI
 				checkf(Element.Stride <= Buffer->GetSize() - It->second.Offset,
 					"Draw vertex stream {} has no complete element.", Element.StreamIndex);
 				UseBufferRange(VulkanBuffer, It->second.Offset, Buffer->GetSize() - It->second.Offset);
-				// Keep the existing first-element diagnostic for direct indexed draws.
-#if ENABLE_RHI_VALIDATION
-				if (!bIndirect)
-					ValidateBufferAccess(VulkanBuffer, It->second.Offset, Element.Stride,
-						ERHIAccess::VertexBufferRead, RHIValidation::EAccessCheck::Binding);
-#endif
 				continue;
 			}
 			const uint64 ElementCount = PerInstance ? InstanceCount : VertexCount;
@@ -1340,7 +1321,7 @@ namespace Durin::VulkanRHI
 			checkf(VulkanBuffer->GetSize() >= ValidationOffset
 				&& ValidationSize <= VulkanBuffer->GetSize() - ValidationOffset,
 				"Draw vertex stream exceeds the buffer size.");
-			AssertAccess(VulkanBuffer, ValidationOffset, ValidationSize, ERHIAccess::VertexBufferRead, RHIValidation::EAccessCheck::Binding);
+			UseBufferRange(VulkanBuffer, ValidationOffset, ValidationSize);
 		}
 	}
 
@@ -1380,7 +1361,7 @@ namespace Durin::VulkanRHI
 			checkf(VulkanIndexBuffer->GetSize() >= IndexValidationOffset
 				&& IndexValidationSize <= VulkanIndexBuffer->GetSize() - IndexValidationOffset,
 				"Indexed draw exceeds the buffer size.");
-			AssertAccess(VulkanIndexBuffer, IndexValidationOffset, IndexValidationSize, ERHIAccess::IndexBufferRead, RHIValidation::EAccessCheck::Binding);
+			UseBufferRange(VulkanIndexBuffer, IndexValidationOffset, IndexValidationSize);
 		}
 		ValidateDrawBindings(Arguments.IndexCount, Arguments.InstanceCount, 0,
 			Arguments.FirstInstance, true);

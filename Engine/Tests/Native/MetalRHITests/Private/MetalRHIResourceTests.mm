@@ -3007,7 +3007,7 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
 		const FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 1, 1};
 		Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 		const std::array BufferTransitions{
-			FRHITransitionInfo{Buffer.GetReference(), 0, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
+			FRHITransitionInfo{Buffer.GetReference(), 0, 16, ERHIAccess::None, ERHIAccess::TransferRead},
 			FRHITransitionInfo{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferRead}};
 		Commands.TransitionInternal(BufferTransitions);
 		const std::array TextureTransitions{
@@ -3020,23 +3020,22 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
 #if ENABLE_RHI_VALIDATION
 			if (!RHIValidation::IsEnabled()) return;
 			ERHIAccess Tracked = ERHIAccess::None;
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(16, 16, ERHIAccess::None, Tracked));
-			EXPECT_FALSE(NativeBuffer->GetValidationState().Validate(0, 64, ERHIAccess::TransferWrite, Tracked));
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(0, 64, ERHIAccess::Discard, Tracked));
+			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(ERHIAccess::TransferRead, Tracked));
+			EXPECT_FALSE(NativeBuffer->GetValidationState().Validate(ERHIAccess::TransferWrite, Tracked));
+			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(ERHIAccess::Discard, Tracked));
 			const std::array InvalidBuffers{
-				FRHITransitionInfo{Buffer.GetReference(), 16, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
+				FRHITransitionInfo{Buffer.GetReference(), 16, 16, ERHIAccess::TransferRead, ERHIAccess::TransferWrite},
 				FRHITransitionInfo{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferWrite}};
 			auto Check = [](std::span<const FRHITransitionInfo> Infos) -> std::optional<std::string> {
 				if (auto Error = ValidateMetalTransitions(Infos)) return Error;
-				for (const auto& Info : Infos)
-					if (auto Valid = RHIValidation::CheckTransition(Info); !Valid) return Valid.error();
+				if (auto Valid = RHIValidation::FTransition::Capture(Infos, ERHIPipeline::Graphics).TryReplay(); !Valid)
+					return Valid.error();
 				return {};
 			};
 			const auto BufferError = Check(InvalidBuffers);
 			ASSERT_TRUE(BufferError);
 			EXPECT_NE(BufferError->find("offset=32"), std::string::npos);
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(16, 16, ERHIAccess::None, Tracked));
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(32, 16, ERHIAccess::TransferRead, Tracked));
+			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(ERHIAccess::TransferRead, Tracked));
 			const FRHITextureSubresourceRange Untouched{ERHITextureAspect::Color, 1, 1, 0, 1};
 			EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Untouched, ERHIAccess::None, Tracked));
 			const std::array InvalidTextures{

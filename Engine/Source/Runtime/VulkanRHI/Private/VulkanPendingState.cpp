@@ -40,19 +40,16 @@ namespace Durin::VulkanRHI
 
 	// Descriptor cache hits still use resources, including dynamic subranges.
 	static void CheckDescriptorAccess(FVulkanCommandListContext& Context, FVulkanDevice& Device,
-		std::span<const FRHIShaderParameterResource> Resources, std::vector<uint32>& DynamicOffsets, bool Compute)
+		std::span<const FRHIShaderParameterResource> Resources, std::vector<uint32>& DynamicOffsets)
 	{
 		DynamicOffsets.clear();
-		const auto Read = Compute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
-		const auto Write = Compute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
 		for (const auto& Resource : Resources)
 		{
 			if (Resource.Type == ERHIBindingType::Sampler) continue;
 			if (Resource.Type == ERHIBindingType::Texture || Resource.Type == ERHIBindingType::StorageImage)
 			{
 				const auto Image = GetDescriptorImage(Resource);
-				Context.AssertAccess(Image.Texture, Image.Desc.Range,
-					Resource.Type == ERHIBindingType::Texture ? Read : Write, RHIValidation::EAccessCheck::Binding);
+				Context.UseTextureRange(Image.Texture, Image.Desc.Range);
 				continue;
 			}
 			const auto [Backing, Range] = ResolveShaderBufferBinding(Resource);
@@ -65,10 +62,7 @@ namespace Durin::VulkanRHI
 				Offset += Resource.Offset;
 				DynamicOffsets.push_back(Resource.Offset);
 			}
-			if (auto Access = ShaderBufferAccess(Resource.Type, *Buffer, Compute))
-				Context.AssertAccess(Buffer, Offset, Range.Size, *Access, RHIValidation::EAccessCheck::Binding);
-			else
-				Context.UseBufferRange(Buffer, Offset, Range.Size);
+			Context.UseBufferRange(Buffer, Offset, Range.Size);
 		}
 	}
 
@@ -330,7 +324,7 @@ namespace Durin::VulkanRHI
 			}
 			return true;
 		};
-		CheckDescriptorAccess(InContext, Device, PendingResources, DynamicOffsets, true);
+		CheckDescriptorAccess(InContext, Device, PendingResources, DynamicOffsets);
 
 		auto StatsAccess = Device.AccessPipelineCacheStatistics();
 		auto& Stats = StatsAccess.Get();
@@ -657,7 +651,7 @@ namespace Durin::VulkanRHI
 					}, &BindingValidationVisits);
 			bStructureValidated = true;
 		}
-		CheckDescriptorAccess(InContext, Device, PendingShaderResources, DynamicOffsets, false);
+		CheckDescriptorAccess(InContext, Device, PendingShaderResources, DynamicOffsets);
 		ResolvedDescriptorSets.resize(LayoutHandles.size());
 		for (uint32 SetIndex = 0; SetIndex < PendingSets.size(); ++SetIndex)
 		{

@@ -216,9 +216,6 @@ namespace Durin::VulkanRHI
 		FVulkanRecordedAccess RecordedAccess;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
-#if ENABLE_RHI_VALIDATION
-		std::optional<FName> IncompatibleInheritedPass;
-#endif
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;
 		struct FPushConstantWord
 		{

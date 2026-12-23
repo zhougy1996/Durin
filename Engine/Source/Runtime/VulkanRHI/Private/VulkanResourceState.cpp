@@ -79,20 +79,6 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanQueueOwnershipTracker::Release(uint64 Offset, uint64 Size, uint32 Source,
-		uint32 Destination, uint64 TransferId) -> bool
-	{
-		const FRange Range{Offset, Size};
-		return ReleaseRanges(std::span{&Range, 1}, Source, Destination, TransferId);
-	}
-
-	auto FVulkanQueueOwnershipTracker::Acquire(uint64 Offset, uint64 Size, uint32 Source,
-		uint32 Destination, uint64 TransferId) -> bool
-	{
-		const FRange Range{Offset, Size};
-		return AcquireRanges(std::span{&Range, 1}, Source, Destination, TransferId);
-	}
-
 	auto FVulkanQueueOwnershipTracker::ReleaseRanges(std::span<const FRange> Ranges,
 		uint32 Source, uint32 Destination, uint64 TransferId) -> bool
 	{

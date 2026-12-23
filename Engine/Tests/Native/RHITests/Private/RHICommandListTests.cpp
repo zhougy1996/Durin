@@ -97,6 +97,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_FALSE(Commands.CanDispatchToRHIThread());
 			auto Buffer = MakeRefCount<FTestBuffer>(16);
 			Commands.BindVertexBuffer(0, Buffer, 0);
+			Commands.BindVertexBuffer(0, nullptr, 0);
 			auto Capture = std::make_shared<int>(7);
 			std::weak_ptr<int> CPU = Capture;
 			Commands.EnqueueLambda([Capture] { EXPECT_EQ(*Capture, 7); }, sizeof(int));
@@ -113,7 +114,7 @@ namespace Durin::RHICommandListTest
 			Executor.Submit(ERHISubmitFlags::SubmitToGPU);
 			Executor.CreateFence().Wait();
 			EXPECT_EQ(Secondary.Operations, (std::vector<std::string>{
-				"BeginSubmission", "VertexBuffer", "Viewport1", "BeginRegion:Secondary", "EndRegion", "Viewport2", "EndSubmission"}));
+				"BeginSubmission", "VertexBuffer", "VertexBuffer", "Viewport1", "BeginRegion:Secondary", "EndRegion", "Viewport2", "EndSubmission"}));
 			EXPECT_EQ(Primary.Operations, (std::vector<std::string>{"Viewport3", "SubmitToGPU"}));
 			EXPECT_FALSE(Primary.bStorageAttached);
 			EXPECT_FALSE(Secondary.bStorageAttached);
@@ -472,13 +473,14 @@ namespace Durin::RHICommandListTest
 		auto& First = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 		auto& Second = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 		Second.EnqueueLambda([&] { Order.push_back(2); });
+		Second.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Second.Draw(FRHIDrawArguments{.VertexCount = 3});
 		Second.FinishRecording();
 		First.EnqueueLambda([Owned = std::unique_ptr<int, FCountedDelete>(new int(1), FCountedDelete{&Destroyed}), &Order] { Order.push_back(*Owned); }, sizeof(int));
 		First.FinishRecording();
 		Parent.InsertParallelRenderPass(Pass, std::move(Children));
 		Pass.reset();
-		EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before + 5); // Begin, three child commands and end.
+		EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before + 6); // Begin, four child commands and end.
 		EXPECT_EQ(Parent.WaitAndGetNumRecordedDrawCommands(), 1u);
 		EXPECT_FALSE(Parent.IsInsideRenderPass());
 		EXPECT_EQ(Destroyed, 0);
@@ -495,13 +497,24 @@ namespace Durin::RHICommandListTest
 
 	namespace
 	{
+		void BeginIndexedDraw(FRHICommandList& List)
+		{
+			auto Indices = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Indices", 128, 4, EBufferUsageFlags::IndexBuffer));
+#if ENABLE_RHI_VALIDATION
+			if (RHIValidation::IsEnabled()) Indices->GetValidationState().Apply(ERHIAccess::IndexBufferRead);
+#endif
+			List.BeginRenderPass({}, "IndexedDraw");
+			List.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+			List.BindIndexBuffer(Indices, 0);
+		}
+
 		// Recording fixtures capture commands without executing the producer transitions.
 		void PrepareRecordedCopy(FRHIBuffer* Source, FRHIBuffer* Destination)
 		{
 #if ENABLE_RHI_VALIDATION
 			if (!RHIValidation::IsEnabled()) return;
-			Source->GetValidationState().Apply(0, Source->GetSize(), ERHIAccess::TransferRead);
-			Destination->GetValidationState().Apply(0, Destination->GetSize(), ERHIAccess::TransferWrite);
+			Source->GetValidationState().Apply(ERHIAccess::TransferRead);
+			Destination->GetValidationState().Apply(ERHIAccess::TransferWrite);
 #endif
 		}
 
@@ -549,10 +562,10 @@ namespace Durin::RHICommandListTest
 					if (Parent.ChildHistory)
 					{
 						const bool First = Args.VertexCount == 1;
-						RecordValidationTransfer(std::array{FRHITransitionInfo{Parent.ChildHistory, 0, 16,
+						RecordValidationTransfer(RHIValidation::FTransition::Capture(std::array{FRHITransitionInfo{Parent.ChildHistory, 0, 16,
 							First ? ERHIAccess::Discard : ERHIAccess::TransferRead,
 							First ? ERHIAccess::TransferRead : ERHIAccess::TransferWrite}},
-							ERHIPipeline::Graphics, RHIValidation::ETransitionPhase::Full);
+							ERHIPipeline::Graphics));
 					}
 #endif
 					if (Args.VertexCount == 1)
@@ -629,6 +642,7 @@ namespace Durin::RHICommandListTest
 			for (uint32 Id : {1u, 2u})
 			{
 				auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+				Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				Child.Draw({.VertexCount = Id});
 				if (Id == 2 && LambdaExecuted) Child.EnqueueLambda([LambdaExecuted] { *LambdaExecuted = true; });
 				Child.FinishRecording();
@@ -777,6 +791,7 @@ namespace Durin::RHICommandListTest
 			});
 			Check("binding", false, [&](auto& List) {
 				List.BeginRenderPass({}, "Binding");
+				List.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				List.SetPreparedShaderParameters(Batch);
 				List.EndRenderPass();
 			});
@@ -798,7 +813,7 @@ namespace Durin::RHICommandListTest
 			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 			EXPECT_EQ(Context.ChildAcquisitions.load(), Mask & 2 ? 2u : 0u);
 			EXPECT_TRUE(Context.Backend.Order.empty());
-			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass"}));
 		}
 	}
 
@@ -890,6 +905,7 @@ namespace Durin::RHICommandListTest
 		{
 			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 			Child.BindVertexBuffer(0, Id == 1 ? First : Second, 0);
+			Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			Child.Draw({.VertexCount = Id});
 			Child.FinishRecording();
 		}
@@ -918,15 +934,16 @@ namespace Durin::RHICommandListTest
 		for (uint32 Id : {9u, 8u, 7u, 1u, 6u, 5u, 2u})
 		{
 			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			Child.Draw({.VertexCount = Id});
 			Child.FinishRecording();
 		}
 		Parent.InsertParallelRenderPass(std::move(Pass), std::move(Children));
-		FScopedTranslateBudget Budget(4);
+		FScopedTranslateBudget Budget(8);
 		Executor.Submit(ERHISubmitFlags::FlushRHIThread);
 		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw9", "Draw8", "Draw7",
-			"Draw1", "Draw6", "Draw5", "Draw2", "EndRenderPass"}));
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw9", "PipelineState", "Draw8", "PipelineState", "Draw7",
+			"PipelineState", "Draw1", "PipelineState", "Draw6", "PipelineState", "Draw5", "PipelineState", "Draw2", "EndRenderPass"}));
 	}
 
 	TEST_F(FScheduledCommandListTests, TranslationBudgetKeepsExactFitAndOversizedListsIntact)
@@ -940,7 +957,7 @@ namespace Durin::RHICommandListTest
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Budget");
 		FRHICommandList::FChildren Children;
 		constexpr uint32 Limit = 4;
-		FScopedTranslateBudget Budget(Limit);
+		FScopedTranslateBudget Budget(2 * Limit);
 		std::vector<std::string> Expected{"BeginRenderPass"};
 		uint32 Id = 3;
 		for (const uint32 Commands : {1u, Limit - 1, Limit + 1, 1u})
@@ -948,11 +965,13 @@ namespace Durin::RHICommandListTest
 			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 			for (uint32 Index = 0; Index < Commands; ++Index)
 			{
+				Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				Child.Draw({.VertexCount = Id});
+				Expected.emplace_back("PipelineState");
 				Expected.push_back(std::format("Draw{}", Id));
 			}
 			Child.FinishRecording();
-			ASSERT_EQ(Child.WaitAndGetNumRecordedCommands(), Commands);
+			ASSERT_EQ(Child.WaitAndGetNumRecordedCommands(), 2 * Commands);
 			++Id;
 		}
 		Parent.InsertParallelRenderPass(Pass, std::move(Children));
@@ -1006,6 +1025,7 @@ namespace Durin::RHICommandListTest
 			std::atomic<bool> SuffixExecuted = false;
 			Parent.EnqueueLambda([&] { SuffixExecuted = true; });
 			auto Fence = Executor.SubmitFence(ERHISubmitFlags::None);
+			WriterA.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			WriterA.Get().Draw({.VertexCount = 1});
 			WriterA.Get().FinishRecording();
 			EXPECT_TRUE(Context.FirstEntered.WaitFor(5));
@@ -1013,6 +1033,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Retired.load(), 1);
 			EXPECT_FALSE(Parent.TryGetNumRecordedDrawCommands());
 			EXPECT_EQ(Context.ChildAcquisitions.load(), 1u);
+			WriterC.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			WriterC.Get().Draw({.VertexCount = 3});
 			WriterC.Get().FinishRecording();
 			FThreadEvent LocalRan;
@@ -1031,6 +1052,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_TRUE(MainRan.WaitFor(5));
 			EXPECT_FALSE(SuffixExecuted.load());
 			Thread.BeginDrain();
+			WriterB.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			WriterB.Get().Draw({.VertexCount = 2});
 			WriterB.Get().FinishRecording();
 			Fence.Wait();
@@ -1042,7 +1064,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_NE(Context.TranslateThreads[0], Context.ParentThread);
 			EXPECT_EQ(Context.ChildAcquisitions.load(), Budget < 0 ? 3u : 1u);
 			EXPECT_EQ(Context.Finalized.size(), Budget < 0 ? 3u : 1u);
-			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "Draw3", "EndRenderPass"}));
+			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "PipelineState", "Draw3", "EndRenderPass"}));
 		}
 	}
 
@@ -1064,18 +1086,20 @@ namespace Durin::RHICommandListTest
 		auto First = AddPass();
 		auto Second = AddPass();
 		EXPECT_FALSE(Parent.TryGetNumRecordedCommands());
+		Second.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Second.Get().Draw({.VertexCount = 2});
 		Second.Get().FinishRecording();
 		// The second dispatch prerequisite sealed the first pass. Draws still span both.
-		EXPECT_EQ(Parent.TryGetNumRecordedCommands(), 3u);
+		EXPECT_EQ(Parent.TryGetNumRecordedCommands(), 4u);
 		EXPECT_FALSE(Parent.TryGetNumRecordedDrawCommands());
+		First.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		First.Get().Draw({.VertexCount = 1});
 		First.Get().FinishRecording();
 		for (int Index = 0; Index < 2; ++Index)
 		{
-			EXPECT_EQ(Parent.TryGetNumRecordedCommands(), 3u);
+			EXPECT_EQ(Parent.TryGetNumRecordedCommands(), 4u);
 			EXPECT_EQ(Parent.TryGetNumRecordedDrawCommands(), 2u);
-			EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), 3u);
+			EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), 4u);
 			EXPECT_EQ(Parent.WaitAndGetNumRecordedDrawCommands(), 2u);
 		}
 		auto Third = AddPass();
@@ -1085,12 +1109,13 @@ namespace Durin::RHICommandListTest
 		Parent.QueueCommandList(std::move(Tail));
 		EXPECT_EQ(Parent.TryGetNumRecordedCommands(), 0u);
 		EXPECT_FALSE(Parent.TryGetNumRecordedDrawCommands());
+		Third.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Third.Get().Draw({.VertexCount = 3});
 		Third.Get().FinishRecording();
 		EXPECT_EQ(Parent.TryGetNumRecordedDrawCommands(), 3u);
 		Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 		EXPECT_EQ(Parent.WaitAndGetNumRecordedDrawCommands(), 3u);
-		EXPECT_EQ(Executor.GetStats().RecordedCommandCount, Before + 10);
+		EXPECT_EQ(Executor.GetStats().RecordedCommandCount, Before + 13);
 	}
 
 	TEST_F(FScheduledCommandListTests, RecordingWaitIncludesRestrictedChildrenWithoutWaitingForReplay)
@@ -1114,6 +1139,7 @@ namespace Durin::RHICommandListTest
 			auto& C = *Children.emplace_back(std::make_unique<FRHIIndependentSubCommandList>(Pass));
 			auto WriterB = B.AcquireWriter();
 			auto WriterC = C.AcquireWriter();
+			A.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			A.Draw({.VertexCount = 1});
 			A.FinishRecording();
 			FThreadEvent ReleaseReplay, ReleaseB;
@@ -1155,11 +1181,13 @@ namespace Durin::RHICommandListTest
 				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
 			EXPECT_TRUE(Named.WaitFor(5));
 			EXPECT_TRUE(Work.Wait(5));
+			WriterC.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			WriterC.Get().Draw({.VertexCount = 3});
 			WriterC.Get().FinishRecording();
 			std::atomic<bool> Recorded = false;
 			std::jthread Producer([&] {
 				EXPECT_TRUE(ReleaseB.WaitFor(5));
+				WriterB.Get().SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				WriterB.Get().Draw({.VertexCount = 2});
 				Recorded = true;
 				WriterB.Get().FinishRecording();
@@ -1177,7 +1205,7 @@ namespace Durin::RHICommandListTest
 			Executor.CreateFence().Wait();
 			EXPECT_TRUE(Open.IsCompleted());
 			EXPECT_EQ(Suffix.load(), 1);
-			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "Draw3", "EndRenderPass"}));
+			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "PipelineState", "Draw3", "EndRenderPass"}));
 		}
 	}
 
@@ -1201,12 +1229,14 @@ namespace Durin::RHICommandListTest
 			Context.bExpectSecondFinalize = !LateSerial;
 			FRHICommandList::FChildren Children;
 			auto& First = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			First.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			First.Draw({.VertexCount = 1});
 			First.FinishRecording();
 			auto& Second = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 			bool SerialCommand = false;
 			auto SecondDone = Tasks::Launch("Test.RecordSecond", [&, Writer = Second.AcquireWriter()] {
 				auto& Recorder = Writer.Get();
+				Recorder.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				Recorder.Draw({.VertexCount = 2});
 				if (LateSerial) Recorder.EnqueueLambda([&] { SerialCommand = true; });
 				Recorder.FinishRecording();
@@ -1214,7 +1244,7 @@ namespace Durin::RHICommandListTest
 			Parent.InsertParallelRenderPass(Pass, std::move(Children));
 			bool Suffix = false;
 			Parent.EnqueueLambda([&] {
-				EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+				EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass"}));
 				Suffix = true;
 			});
 			auto Fence = Executor.SubmitFence(ERHISubmitFlags::None);
@@ -1283,7 +1313,7 @@ namespace Durin::RHICommandListTest
 			}
 #endif
 			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-				"CPU", "Primary", "BeginRenderPass", "Draw1", "Draw2", "EndRenderPass",
+				"CPU", "Primary", "BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass",
 				"Primary", "Suffix", "SubmitToGPU"}));
 		}
 	}
@@ -1342,7 +1372,7 @@ namespace Durin::RHICommandListTest
 		Later.Wait();
 		EXPECT_TRUE(Independent.Wait());
 		EXPECT_TRUE(First.IsComplete());
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2",
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2",
 			"EndRenderPass", "Suffix", "SubmitToGPU", "Later"}));
 	}
 
@@ -1364,10 +1394,12 @@ namespace Durin::RHICommandListTest
 			{
 				FRHICommandList::FChildren Children;
 				auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Parent.GetActiveRenderPass()));
+				Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				Child.Draw({.VertexCount = Id});
 				Child.FinishRecording();
 				Parent.ExecuteRenderPassChildren(std::move(Children));
 			}
+			Parent.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			Parent.Draw({.VertexCount = 5});
 			Parent.EndRenderPass();
 			RecordTwoChildDraws(Parent);
@@ -1381,9 +1413,9 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Context.ParallelBegins, 2u);
 			EXPECT_EQ(Context.ChildAcquisitions.load(), Budget < 0 ? 4u : 2u);
 			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-				"BeginSubmission", "BeginRenderPass", "Draw1", "Draw2", "EndRenderPass",
-				"BeginRenderPass", "Draw3", "Draw4", "Draw5", "EndRenderPass",
-				"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass", "EndSubmission", "SubmitToGPU"}));
+				"BeginSubmission", "BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass",
+				"BeginRenderPass", "PipelineState", "Draw3", "PipelineState", "Draw4", "PipelineState", "Draw5", "EndRenderPass",
+				"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass", "EndSubmission", "SubmitToGPU"}));
 		}
 	}
 
@@ -1432,6 +1464,7 @@ namespace Durin::RHICommandListTest
 				for (uint32 Id = 1; Id <= Count; ++Id)
 				{
 					auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+					Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 					Child.Draw({.VertexCount = Id});
 					Child.FinishRecording();
 				}
@@ -1445,10 +1478,12 @@ namespace Durin::RHICommandListTest
 			{
 				FRHICommandList::FChildren Children;
 				auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Parent.GetActiveRenderPass()));
+				Child.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				Child.Draw({.VertexCount = Id});
 				Child.FinishRecording();
 				Parent.ExecuteRenderPassChildren(std::move(Children));
 			}
+			Parent.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			Parent.Draw({.VertexCount = 5});
 			Parent.EndRenderPass();
 			Parent.SetViewport(6, 0, 0, 16, 16, 1);
@@ -1477,9 +1512,9 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Default.Operations, (std::vector<std::string>{"Viewport7"}));
 			EXPECT_EQ(Submission.ParallelBegins, 1u);
 			EXPECT_EQ(Submission.Operations, (std::vector<std::string>{
-				"BeginSubmission", "BeginRenderPass", "Draw1", "Draw2", "EndRenderPass",
-				"BeginRenderPass", "EndRenderPass", "BeginRenderPass", "Draw1", "EndRenderPass",
-				"BeginRenderPass", "Draw3", "Draw4", "Draw5", "EndRenderPass", "Viewport6", "EndSubmission"}));
+				"BeginSubmission", "BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass",
+				"BeginRenderPass", "EndRenderPass", "BeginRenderPass", "PipelineState", "Draw1", "EndRenderPass",
+				"BeginRenderPass", "PipelineState", "Draw3", "PipelineState", "Draw4", "PipelineState", "Draw5", "EndRenderPass", "Viewport6", "EndSubmission"}));
 		}
 	}
 
@@ -1489,7 +1524,7 @@ namespace Durin::RHICommandListTest
 		FRHICommandListExecutor Executor(Context);
 		RecordTwoChildDraws(Executor.GetImmediateCommandList());
 		Executor.Submit(ERHISubmitFlags::None);
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass"}));
 	}
 
 	TEST_F(FScheduledCommandListTests, ChildLambdaKeepsTheEntirePassOnSerialReplay)
@@ -1503,7 +1538,7 @@ namespace Durin::RHICommandListTest
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_TRUE(bExecuted);
 		EXPECT_EQ(Context.ParallelBegins, 0u);
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2", "EndRenderPass"}));
 	}
 
 	TEST(FRHICommandListTests, AbandonedParallelPassReleasesAttachmentsAndChildrenWithoutReplay)
@@ -1619,6 +1654,7 @@ namespace Durin::RHICommandListTest
 			auto Buffer = MakeRefCount<FTestBuffer>(16);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.BindVertexBuffer(0, Buffer, 0);
+			Commands.BindVertexBuffer(0, nullptr, 0);
 			int Releases = 0;
 			Commands.EnqueueLambda([Owned = std::unique_ptr<int, FCountedDelete>(new int(7), {&Releases})]
 			{
@@ -1763,6 +1799,7 @@ namespace Durin::RHICommandListTest
 		auto Buffer = MakeRefCount<FTestBuffer>(16);
 		Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
 		Executor.GetImmediateCommandList().BindVertexBuffer(0, Buffer, 0);
+		Executor.GetImmediateCommandList().BindVertexBuffer(0, nullptr, 0);
 		Resource = nullptr;
 		Executor.Submit(ERHISubmitFlags::DeleteResources);
 		EXPECT_EQ(Executor.GetCompletedSerial(), Executor.GetLastSubmittedSerial());
@@ -1998,7 +2035,10 @@ namespace Durin::RHICommandListTest
 			Commands.BeginDrawingViewport(nullptr, nullptr);
 			FRHICommandList LastDraw;
 			LastDraw.SwitchPipeline(ERHIPipeline::Graphics);
+			LastDraw.BeginRenderPass({}, "LastDraw");
+			LastDraw.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			LastDraw.Draw({.VertexCount = 3});
+			LastDraw.EndRenderPass();
 			LastDraw.FinishRecording();
 			Commands.QueueCommandList(std::move(LastDraw));
 			const uint64 SerialBeforePresent = Executor.GetLastSubmittedSerial();
@@ -2011,7 +2051,7 @@ namespace Durin::RHICommandListTest
 			Executor.CreateFence().Wait();
 			EXPECT_EQ(Executor.GetFrameNumber(), 1u);
 			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-				"BeginFrame", "SealOffscreen", "SubmitToGPU", "BeginDrawingViewport", "Draw3",
+				"BeginFrame", "SealOffscreen", "SubmitToGPU", "BeginDrawingViewport", "BeginRenderPass", "PipelineState", "Draw3", "EndRenderPass",
 				"SealPresent", "SubmitToGPU", "EndDrawingViewport", "EndDrawingViewport",
 				"SealFrame", "SubmitToGPU", "EndFrame"}));
 		});
@@ -2619,11 +2659,15 @@ namespace Durin::RHICommandListTest
 			First.SwitchPipeline(ERHIPipeline::None);
 			First.FinishRecording();
 			Second.SwitchPipeline(ERHIPipeline::Graphics);
+			BeginIndexedDraw(Second);
 			Second.DrawIndexed(2, 0, 0);
+			Second.EndRenderPass();
 			Second.FinishRecording();
 			Immediate.QueueCommandList(std::move(First));
 			Immediate.QueueCommandList(std::move(Second));
+			BeginIndexedDraw(Immediate);
 			Immediate.DrawIndexed(3, 0, 0);
+			Immediate.EndRenderPass();
 
 			EXPECT_TRUE(Context.Operations.empty());
 			const auto Completion = Executor.Submit(ERHISubmitFlags::None);
@@ -2631,7 +2675,9 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Executor.GetCompletedSerial(), 1u);
 			EXPECT_TRUE(Completion.IsCompleted());
 			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-				"Viewport1", "DepthBias3", "Scissor2", "Draw2", "Draw3"}));
+				"Viewport1", "DepthBias3", "Scissor2",
+				"BeginRenderPass", "PipelineState", "IndexBuffer", "Draw2", "EndRenderPass",
+				"BeginRenderPass", "PipelineState", "IndexBuffer", "Draw3", "EndRenderPass"}));
 		});
 	}
 
@@ -2650,8 +2696,10 @@ namespace Durin::RHICommandListTest
 
 		const FRHIDrawArguments DrawArguments{7, 3, 2, 5};
 		const FRHIDrawIndexedArguments IndexedArguments{9, 4, 6, -2, 8};
+		BeginIndexedDraw(Immediate);
 		Immediate.Draw(DrawArguments);
 		Immediate.DrawIndexed(IndexedArguments);
+		Immediate.EndRenderPass();
 		EXPECT_EQ(Immediate.WaitAndGetNumRecordedDrawCommands(), DrawsBeforeNoOps + 2);
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Immediate.WaitAndGetNumRecordedDrawCommands(), DrawsBeforeNoOps + 2);
@@ -2664,8 +2712,10 @@ namespace Durin::RHICommandListTest
 	{
 		FRHICommandList Source;
 		Source.SwitchPipeline(ERHIPipeline::Graphics);
+		BeginIndexedDraw(Source);
 		Source.Draw({.VertexCount = 3});
 		Source.DrawIndexed({.IndexCount = 6, .InstanceCount = 2});
+		Source.EndRenderPass();
 		EXPECT_EQ(Source.WaitAndGetNumRecordedDrawCommands(), 2u);
 
 		FRHICommandList Destination(std::move(Source));
@@ -2710,6 +2760,7 @@ namespace Durin::RHICommandListTest
 		FRHIShaderParameterResource Bindings[]{
 			{.Resource = Context.Expected, .Size = 16},
 			{.Resource = Context.Expected, .BindingIndex = 1, .Size = 16}};
+		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		for (uint32 Index = 0; Index < 1024; ++Index)
 			Commands.SetShaderParameters(Shader, Bindings);
 		Bindings[0] = {};
@@ -2741,6 +2792,7 @@ namespace Durin::RHICommandListTest
 
 		auto& Commands = Executor.GetImmediateCommandList();
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Commands.SetShaderParameters(Shader, Bindings);
 		Commands.SetShaderParameters(Shader, std::span(Bindings).last(1));
 		Executor.Submit(ERHISubmitFlags::None);
@@ -2762,6 +2814,7 @@ namespace Durin::RHICommandListTest
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			FRHIShaderParameterResource Bindings[2]{};
 			uint32 Words[2]{};
+			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 			Commands.SetShaderParameters(Shader, std::span(Bindings).first(Count));
 			Commands.PushConstants(EShaderStageFlags::Vertex, 0, static_cast<uint32>(Count * sizeof(uint32)), Words);
 			Executor.Submit(ERHISubmitFlags::None);
@@ -2805,6 +2858,7 @@ namespace Durin::RHICommandListTest
 		Parameters[0].Resource = nullptr;
 		Parameters[0].Offset = 48;
 		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
+		Immediate.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Immediate.SetPreparedShaderParameters(Batch);
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.ObservedShaderParameters.size(), 1u);
@@ -2902,7 +2956,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Texture->GetRefCount(), 1u);
 		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 		EXPECT_EQ(Shader->GetRefCount(), 1u);
-		EXPECT_EQ(PipelineState->GetRefCount(), 1u);
+		EXPECT_EQ(PipelineState->GetRefCount(), RHIValidation::IsEnabled() ? 2u : 1u);
 	}
 
 	static auto CommandListQueues(bool bIndependent) -> FRHIQueueCapabilities
@@ -3072,7 +3126,7 @@ namespace Durin::RHICommandListTest
 		Parent.EndDiagnosticRegion();
 		Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 		EXPECT_EQ(Graphics.Operations, (std::vector<std::string>{
-			"BeginRegion:Split", "BeginTiming", "BeginRenderPass", "Draw1", "Draw2",
+			"BeginRegion:Split", "BeginTiming", "BeginRenderPass", "PipelineState", "Draw1", "PipelineState", "Draw2",
 			"EndRenderPass", "EndTiming", "EndRegion"}));
 		EXPECT_TRUE(Async.Operations.empty());
 	}
@@ -3346,7 +3400,7 @@ namespace Durin::RHICommandListTest
 		};
 	}
 
-	TEST(FRHICommandListTests, PublicationAndSplitChecksUseAcceptedLogicalAccess)
+	TEST(FRHICommandListTests, PublicationIsVisibleBeforeOrderedValidation)
 	{
 		auto Buffer = MakeRefCount<FTestBuffer>(64, EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy);
 		auto* Raw = Buffer.GetReference();
@@ -3354,26 +3408,29 @@ namespace Durin::RHICommandListTest
 		constexpr auto Write = ERHIAccess::TransferWrite;
 		const FRHITrackedAccessInfo Publication{Raw, Read, ERHIPipeline::Graphics};
 		FPublicationContext Context;
-		const auto Init = FRHITransitionInfo::Whole(Raw, ERHIAccess::Discard, Write);
-		RHIValidation::Commit(Init);
+		auto* Outer = Context.Scope.Get(&Context);
+		Outer->RHITransition(std::array{FRHITransitionInfo::Whole(Raw, ERHIAccess::Discard, Write)});
 #if ENABLE_RHI_VALIDATION
 		if (RHIValidation::IsEnabled())
 		{
 			EXPECT_DEATH(Context.Publish(std::array{Publication}), "Invalid access publication");
-			const std::array Split{FRHITransitionInfo{Raw, 0, 16, Write, Read}};
-			RHIValidation::BeginSplit(Split);
-			EXPECT_FALSE(RHIValidation::CheckTransition(Init));
-			const auto Use = [&](uint64 Offset) {
-				return RHIValidation::FResourceIdentity(Raw, Offset, 4).Validate(Write, ERHIPipeline::Graphics);
-			};
-			EXPECT_FALSE(Use(0));
-			EXPECT_TRUE(Use(32));
-			RHIValidation::EndSplit(Split);
-			EXPECT_TRUE(RHIValidation::CheckTransition(Init));
+			auto Invalid = Publication;
+			Invalid.Pipelines = ERHIPipeline::None;
+			EXPECT_DEATH(Outer->RHISetTrackedAccess(std::array{Invalid}), "Invalid access publication pipeline mask");
 		}
 #endif
-		RHIValidation::Commit(FRHITransitionInfo::Whole(Raw, Write, Read));
-		Context.Publish(std::array{Publication});
+		Outer->RHITransition(std::array{FRHITransitionInfo::Whole(Raw, Write, Read)});
+		Outer->RHISetTrackedAccess(std::array{Publication});
+		// A following Tracked barrier must see publication before submission drains validation.
+		EXPECT_EQ(Raw->GetTrackedAccess().Access, Read);
+#if ENABLE_RHI_VALIDATION
+		const RHIValidation::FResourceIdentity Identity(Raw, 0, 64);
+		if (RHIValidation::IsEnabled()) EXPECT_TRUE(Identity.Validate(ERHIAccess::None, ERHIPipeline::Graphics));
+#endif
+		Outer->RHISubmitCommands();
+#if ENABLE_RHI_VALIDATION
+		if (RHIValidation::IsEnabled()) EXPECT_TRUE(Identity.Validate(Read, ERHIPipeline::Graphics));
+#endif
 		EXPECT_EQ(Raw->GetTrackedAccess().Access, Read);
 		EXPECT_EQ(Raw->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 	}
@@ -3390,12 +3447,12 @@ namespace Durin::RHICommandListTest
 		const auto Whole = FRHITransitionInfo::Whole(Raw, ERHIAccess::Discard, Read);
 		RHIValidation::Commit(Whole, Graphics);
 		RHIValidation::Commit({Raw, 16, 16, Read, Read}, Async);
-		EXPECT_EQ(Raw->GetValidationState().GetIntervals().size(), 3u);
+		EXPECT_TRUE(RHIValidation::FResourceIdentity(Raw, 48, 16).Validate(Read, Async));
 		FPublicationContext Context;
 		const std::array Publication{FRHITrackedAccessInfo{Raw, Read, Graphics}};
 		EXPECT_DEATH(Context.Publish(Publication), "Invalid access publication");
 		RHIValidation::Commit({Raw, 16, 16, Read, Read}, Graphics);
-		EXPECT_EQ(Raw->GetValidationState().GetIntervals().size(), 1u);
+		EXPECT_TRUE(RHIValidation::FResourceIdentity(Raw, 48, 16).Validate(Read, Graphics));
 		Context.Publish(Publication);
 
 		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
@@ -3487,17 +3544,30 @@ namespace Durin::RHICommandListTest
 	{
 		struct FTransition final : FRHITransition
 		{
-			explicit FTransition(FRHIBuffer* Buffer) : FRHITransition(FRHITransitionDesc{
-				.Infos = {FRHITransitionInfo::Whole(Buffer,
-					ERHIAccess::Discard, ERHIAccess::VertexBufferRead)}}) {}
+			FTransition(FRHIBuffer* Buffer, uint64 Offset) : FRHITransition(FRHITransitionDesc{
+				.Infos = {FRHITransitionInfo{Buffer, Offset, 16,
+					ERHIAccess::Discard, ERHIAccess::VertexBufferRead}}}) {}
 		};
 		auto Buffer = MakeRefCount<FTestBuffer>(32);
-		auto Transition = std::make_shared<FTransition>(Buffer.GetReference());
+		auto Transition = std::make_shared<FTransition>(Buffer.GetReference(), 0);
+		const auto Other = std::make_shared<FTransition>(Buffer.GetReference(), 16);
 		EXPECT_DEATH({ FRHICommandList Commands; Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.BeginTransition(Transition);
-			const std::array Full{FRHITransitionInfo::Whole(Buffer.GetReference(),
-				ERHIAccess::Discard, ERHIAccess::VertexBufferRead)};
-			Commands.Transition(Full); }, "while its split transition is open");
+			Commands.EndTransition(Other); }, "requires a matching begin");
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		FPublicationContext Context;
+		auto* Outer = Context.Scope.Get(&Context);
+		Outer->RHIBeginTransition(Transition);
+		Outer->RHISubmitCommands();
+		const auto Full = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::VertexBufferRead);
+		EXPECT_DEATH({ Outer->RHIBeginTransition(Other); Outer->RHISubmitCommands(); }, "overlaps an open split");
+		EXPECT_DEATH({ Outer->RHITransition(std::array{Full}); Outer->RHISubmitCommands(); }, "overlaps an open split");
+		EXPECT_DEATH(Context.Publish(std::array{FRHITrackedAccessInfo{Buffer, Full.RequiredAfter, ERHIPipeline::Graphics}}),
+			"Invalid access publication.*open split");
+		Outer->RHIEndTransition(Transition);
+		Outer->RHISubmitCommands();
+		EXPECT_TRUE(RHIValidation::FResourceIdentity(Buffer, 16, 16).Validate(Full.RequiredAfter, ERHIPipeline::Graphics));
+#endif
 	}
 
 	TEST(FRHICommandListTests, DestroyingRecorderReleasesTransitionResources)
@@ -3538,14 +3608,19 @@ namespace Durin::RHICommandListTest
 		{
 			const std::array Infos{
 				FRHITransitionInfo{View, 0, 16, ERHIAccess::Discard, Read},
-				FRHITransitionInfo{View, 16, 16, ERHIAccess::Discard, Write}};
+				FRHITransitionInfo{View, 16, 16, ERHIAccess::Discard, Read}};
+			auto Conflict = Infos;
+			Conflict.back() = FRHITransitionInfo{A, 16, 16, ERHIAccess::Discard, Write};
+			EXPECT_DEATH(Tracker.Transition(Conflict, Graphics), "Conflicting buffer access");
+			Conflict.back() = FRHITransitionInfo{A, 8, 16, ERHIAccess::Discard, Read};
+			EXPECT_FALSE(FTransition::Capture(Conflict, Graphics, ETransitionPhase::Begin).TryReplay());
 			Tracker.Transition(Infos, Graphics);
 			auto Cancelled = Tracker.Finalize();
 			Tracker.Transition(Infos, Graphics);
 		}
 		EXPECT_TRUE(FResourceIdentity(A, 0, 32).Validate(ERHIAccess::None, Graphics));
 		Tracker.AddOp(FAssert{{View, 8, 8}, Read, Graphics});
-		Tracker.AddOp(FSetTrackedAccess{{View, 16, 16}, {Write, Graphics}});
+		Tracker.AddOp(FSetTrackedAccess{{View, 16, 16}, {Read, Graphics}});
 		auto List = Tracker.Finalize();
 		EXPECT_TRUE(Tracker.Finalize().empty());
 		View->Backing = B.GetReference();
@@ -3553,8 +3628,8 @@ namespace Durin::RHICommandListTest
 		List.Replay();
 		EXPECT_TRUE(List.empty());
 		EXPECT_TRUE(FResourceIdentity(A, 0, 16).Validate(Read, Graphics));
-		EXPECT_FALSE(FResourceIdentity(A, 8, 16).Validate(Read, Graphics));
-		EXPECT_TRUE(FResourceIdentity(A, 32, 32).Validate(ERHIAccess::None, Graphics));
+		EXPECT_TRUE(FResourceIdentity(A, 8, 16).Validate(Read, Graphics));
+		EXPECT_TRUE(FResourceIdentity(A, 32, 32).Validate(Read, Graphics));
 		EXPECT_TRUE(FResourceIdentity(B, 0, 32).Validate(ERHIAccess::None, Graphics));
 		EXPECT_EQ(A->GetRefCount(), 1u);
 	}
@@ -3587,6 +3662,42 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(State.Get(ERHITextureAspect::Depth, 1, 0), ERHIAccess::None);
 	}
 
+	TEST(FRHICommandListTests, SplitReplayRejectsTheEntireBatchWithoutChangingItsPrefix)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		constexpr auto Graphics = ERHIPipeline::Graphics;
+		constexpr auto Read = ERHIAccess::GraphicsShaderRead;
+		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
+			"SplitMips", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(3)
+			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
+		constexpr auto Write = ERHIAccess::TransferWrite;
+		const std::array Init{FRHITransitionInfo::Whole(Texture, ERHIAccess::None, Write)};
+		ASSERT_TRUE(FTransition::Capture(Init, Graphics).TryReplay());
+		auto Mip = [&](uint32 Index) {
+			return FRHITransitionInfo{Texture, {ERHITextureAspect::Color, Index, 1, 0, 1}, Write, Read};
+		};
+		const std::array Pair{Mip(0), Mip(1)};
+		const FResourceIdentity First(Pair[0]), Second(Pair[1]);
+		auto Wrong = Pair;
+		Wrong.back().ExpectedBefore = Read;
+		EXPECT_FALSE(FTransition::Capture(Wrong, Graphics, ETransitionPhase::Begin).TryReplay());
+		EXPECT_TRUE(First.Validate(Write, Graphics));
+		EXPECT_TRUE(Second.Validate(Write, Graphics));
+		ASSERT_TRUE(FTransition::Capture(Pair, Graphics, ETransitionPhase::Begin).TryReplay());
+		EXPECT_FALSE(First.Validate(Write, Graphics));
+		EXPECT_FALSE(FTransition::Capture(std::array{Mip(0)}, Graphics, ETransitionPhase::Begin).TryReplay());
+		ASSERT_TRUE(FTransition::Capture(std::array{Mip(2)}, Graphics).TryReplay());
+		EXPECT_TRUE(FResourceIdentity(Mip(2)).Validate(Read, Graphics));
+		EXPECT_FALSE(FTransition::Capture(Wrong, Graphics, ETransitionPhase::End).TryReplay());
+		EXPECT_FALSE(First.Validate(ERHIAccess::Discard, Graphics));
+		EXPECT_FALSE(Second.Validate(ERHIAccess::Discard, Graphics));
+		ASSERT_TRUE(FTransition::Capture(Pair, Graphics, ETransitionPhase::End).TryReplay());
+		EXPECT_TRUE(First.Validate(Read, Graphics));
+		EXPECT_TRUE(Second.Validate(Read, Graphics));
+		EXPECT_FALSE(FTransition::Capture(Pair, Graphics, ETransitionPhase::End).TryReplay());
+	}
+
 	TEST(FRHICommandListTests, ValidationReplayResumesSplitAtWaitWithoutRepeatingPrefix)
 	{
 		using namespace RHIValidation;
@@ -3605,7 +3716,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_FALSE(Consumer.TryReplay());
 		EXPECT_FALSE(Consumer.TryReplay());
 		EXPECT_FALSE(FResourceIdentity(Buffer, 16, 16).Validate(ERHIAccess::None, Graphics));
-		EXPECT_TRUE(FResourceIdentity(Buffer, 24, 16).Validate(ERHIAccess::None, Graphics));
+		EXPECT_FALSE(FResourceIdentity(Buffer, 24, 16).Validate(ERHIAccess::None, Graphics));
 		auto Wrong = Split;
 		Wrong.front().RequiredAfter = ERHIAccess::TransferWrite;
 		EXPECT_DEATH({
@@ -3631,6 +3742,11 @@ namespace Durin::RHICommandListTest
 			void Record(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After)
 			{
 				GetHighestLevelContext().RHITransition(std::array{FRHITransitionInfo{Buffer, 0, 16, Before, After}});
+			}
+			auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo&, FName)
+				-> std::unique_ptr<FRHIParallelRenderPassState> override
+			{
+				return std::make_unique<FRHIParallelRenderPassState>();
 			}
 			void RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
 				std::span<std::unique_ptr<IRHIPlatformRenderPassChild>>) override
@@ -3685,13 +3801,14 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 
 		{
-			FRHIParallelRenderPassState Pass;
+			auto Pass = Parent.RHIBeginParallelRenderPass({}, "Rejected");
+			ASSERT_TRUE(Pass);
 			FDynamicRHI::FRHIFinalizeContextsArgs Args;
 			Args.bRenderPassChild = true;
-			Args.Graphics = Device->RHIGetParallelCommandContext(Pass);
+			Args.Graphics = Device->RHIGetParallelCommandContext(*Pass);
 			static_cast<FContext&>(*Args.Graphics.Native).Record(Buffer, ERHIAccess::Discard, Write);
 			std::array Children{Device->RHIFinalizeContexts(std::move(Args)).RenderPassChild};
-			EXPECT_THROW(Parent.RHIEndParallelRenderPass(Pass, Children), std::runtime_error);
+			EXPECT_THROW(Parent.RHIEndParallelRenderPass(*Pass, Children), std::runtime_error);
 		}
 		EXPECT_FALSE(Parent.RHIFinalizeLocalCommands());
 		EXPECT_EQ(Buffer->GetRefCount(), 1u);
@@ -3768,8 +3885,9 @@ namespace Durin::RHICommandListTest
 		const std::array Bytes{FRHIBufferCopyRegion{16, 32, 16}, FRHIBufferCopyRegion{48, 64, 16}};
 		const std::array Mixed{FRHIBufferTextureCopyRegion{.BufferOffset = 16, .BufferRowLength = 8,
 			.BufferImageHeight = 5, .TextureMip = 1, .TextureFirstArrayLayer = 1, .TextureExtent = {4, 4, 1}}};
-		const std::array Pixels{FRHITextureCopyRegion{.SourceMip = 1, .SourceFirstArrayLayer = 1,
-			.DestinationFirstArrayLayer = 2, .Extent = {4, 4, 1}}};
+		const std::array Pixels{
+			FRHITextureCopyRegion{.SourceMip = 1, .SourceFirstArrayLayer = 1, .DestinationFirstArrayLayer = 2, .Extent = {4, 4, 1}},
+			FRHITextureCopyRegion{.SourceMip = 1, .SourceFirstArrayLayer = 0, .DestinationFirstArrayLayer = 0, .Extent = {4, 4, 1}}};
 
 #if ENABLE_RHI_VALIDATION
 		if (RHIValidation::IsEnabled())
@@ -3798,26 +3916,25 @@ namespace Durin::RHICommandListTest
 		EXPECT_FALSE(Args.Graphics.Get());
 		EXPECT_DEATH(Submit(), "Copy source region 0");
 		const FRHITextureSubresourceRange Subresource{ERHITextureAspect::Color, 1, 1, 1, 1};
-		// The padded footprint is 8 * 5 * 4 bytes, including the last row's padding.
-		Source->GetValidationState().Apply(16, 159, ERHIAccess::TransferRead);
-		EXPECT_DEATH({
-			Destination->GetValidationState().Apply(16, 160, ERHIAccess::TransferWrite);
-			Submit();
-		}, "Copy source region 0");
-		Source->GetValidationState().Apply(175, 1, ERHIAccess::TransferRead);
-		Image->GetValidationState().Apply(Subresource, ERHIAccess::TransferRead);
+		Source->GetValidationState().Apply(ERHIAccess::TransferRead);
 		EXPECT_DEATH(Submit(), "Copy destination region 0");
-		Destination->GetValidationState().Apply(32, 16, ERHIAccess::TransferWrite);
-		EXPECT_DEATH(Submit(), "Copy destination region 1");
-		Destination->GetValidationState().Apply(16, 160, ERHIAccess::TransferWrite);
+		Destination->GetValidationState().Apply(ERHIAccess::TransferWrite);
+		Image->GetValidationState().Apply(Subresource, ERHIAccess::TransferRead);
 		Target->GetValidationState().Apply(Subresource, ERHIAccess::TransferWrite);
 		EXPECT_DEATH(Submit(), "Copy destination region 0");
 		Target->GetValidationState().Apply({ERHITextureAspect::Color, 0, 1, 2, 1}, ERHIAccess::TransferWrite);
+		EXPECT_DEATH(Submit(), "Copy source region 1");
+		Image->GetValidationState().Apply({ERHITextureAspect::Color, 1, 1, 0, 1}, ERHIAccess::TransferRead);
+		EXPECT_DEATH(Submit(), "Copy destination region 1");
+		Target->GetValidationState().Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::TransferWrite);
 		const std::array Split{FRHITransitionInfo{Source.GetReference(), 16, 16,
 			ERHIAccess::TransferRead, ERHIAccess::TransferWrite}};
-		RHIValidation::BeginSplit(Split);
-		EXPECT_DEATH(Submit(), "Copy source region 0: Buffer use overlaps an open split");
-		RHIValidation::EndSplit(Split);
+		EXPECT_DEATH({
+			RHIValidation::FTracker Tracker;
+			Tracker.Transition(Split, ERHIPipeline::Graphics, RHIValidation::ETransitionPhase::Begin);
+			Tracker.Finalize().Replay();
+			Submit();
+		}, "Copy source region 0: Buffer use overlaps an open split");
 		Submit();
 		EXPECT_FALSE(Result.Graphics);
 		EXPECT_EQ(Source->GetRefCount(), 1u);
@@ -3847,10 +3964,9 @@ namespace Durin::RHICommandListTest
 		Regions[1].DestinationOffset = 32;
 		Context->RHICopyBuffer(Source, Destination, Regions);
 		EXPECT_DEATH(Context->RHISubmitCommands(), "Copy source region 0");
-		Source->GetValidationState().Apply(0, 48, ERHIAccess::TransferRead);
-		Destination->GetValidationState().Apply(0, 16, ERHIAccess::TransferWrite);
-		EXPECT_DEATH(Context->RHISubmitCommands(), "Copy destination region 1");
-		Destination->GetValidationState().Apply(32, 16, ERHIAccess::TransferWrite);
+		Source->GetValidationState().Apply(ERHIAccess::TransferRead);
+		EXPECT_DEATH(Context->RHISubmitCommands(), "Copy destination region 0");
+		Destination->GetValidationState().Apply(ERHIAccess::TransferWrite);
 		Context->RHISubmitCommands();
 		EXPECT_EQ(Native.ObservedBufferCopyRegions.size(), 2u);
 #endif
@@ -4303,6 +4419,7 @@ namespace Durin::RHICommandListTest
 				{.Resource = Uniform.GetReference(), .BindingIndex = 1, .Type = ERHIBindingType::Sampler, .ResourceIndex = 0}}};
 			auto Record = [&](FRHICommandList& List) {
 				List.SwitchPipeline(ERHIPipeline::Graphics);
+				List.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 				List.SetShaderParameters(Shader, Bindings);
 			};
 			FRHICommandList First, Update, Second;
@@ -4346,6 +4463,7 @@ namespace Durin::RHICommandListTest
 		const FRHIUniformBufferLayout Layout{16, {{ERHIBindingType::Sampler}}};
 		const auto Uniform = Commands.CreateUniformBuffer(Layout, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(16), References);
 		const FRHIShaderParameterResource Parameter{.Resource = Uniform.GetReference(), .Type = ERHIBindingType::Sampler, .ResourceIndex = 0};
+		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Commands.SetShaderParameters(Shader, std::span(&Parameter, 1));
 		References[0] = B.GetReference();
 		Commands.UpdateUniformBuffer(Uniform, FByteBuffer(16), References);
@@ -4534,6 +4652,7 @@ namespace Durin::RHICommandListTest
 		std::array Parameters{
 			FRHIShaderParameterResource{Buffer, 1, 2, 0, ERHIBindingType::UniformBuffer, 0, 80},
 			FRHIShaderParameterResource{Buffer, 1, 2, 1, ERHIBindingType::UniformBufferDynamic, 192, 0}};
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		auto Bind = [&] { Context->RHISetShaderParameters(Shader, Parameters); };
 		Bind();
 		auto& Last = Parameters.back();
@@ -4652,6 +4771,209 @@ namespace Durin::RHICommandListTest
 		Context->RHISetShaderParameters(Shader, Update);
 		Context->RHIEndRenderPass();
 		EXPECT_EQ(std::ranges::count(Native.Operations, "ShaderParameters"), RHIValidation::IsEnabled() ? 2u : 3u);
+	}
+
+	TEST(FRHICommandListTests, DrawChecksEffectiveBindingsAcrossPassesAndPipelineChanges)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		struct FPipeline final : FRHIGraphicsPipelineState
+		{
+			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
+			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		};
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+		auto PSO = MakeRefCount<FPipeline>();
+		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+			EShaderStageFlags::Fragment, 2, ERHIBindingType::UniformBufferDynamic, 2);
+		const auto Desc = FRHIBufferCreateDesc::Create("Constants", 128, 16, EBufferUsageFlags::UniformBuffer);
+		auto Buffer = MakeRefCount<FRHIBuffer>(Desc);
+		Buffer->GetValidationState().Apply(ERHIAccess::GraphicsUniformRead);
+		auto View = MakeRefCount<FRHIBufferView>(Buffer, FRHIBufferViewDesc{16, 32, ERHIBufferViewType::Uniform});
+		std::array Slot{FRHIShaderParameterResource{View, 0, 2, 1, ERHIBindingType::UniformBufferDynamic, 32, 32}};
+		auto Draw = [&] { Context->RHIDraw({.VertexCount = 3}); };
+		Context->RHIBeginRenderPass({}, "First");
+		EXPECT_DEATH(Draw(), "graphics PSO");
+		EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Slot), "require a bound PSO");
+		Context->RHISetGraphicsPipelineState(*PSO);
+		Context->RHISetShaderParameters(Shader, Slot);
+		EXPECT_DEATH(Draw(), "Invalid shader binding snapshot.*pass=First");
+		Slot[0].ArrayElement = 0;
+		Slot[0].Offset = 96;
+		EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Slot), "offset=112 size=32");
+		Slot[0].Offset = 48;
+		Context->RHISetShaderParameters(Shader, Slot);
+		Draw();
+		Context->RHIEndRenderPass();
+		Context->RHIBeginRenderPass({}, "Reuse");
+		Draw();
+		Context->RHISubmitCommands();
+		Buffer->GetValidationState().Apply(ERHIAccess::TransferWrite);
+		EXPECT_DEATH({ Draw(); Context->RHISubmitCommands(); }, "Draw pass=Reuse.*offset=64, size=32");
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FPipeline>());
+		Context->RHISetGraphicsPipelineState(*PSO);
+		EXPECT_DEATH(Draw(), "Invalid shader binding snapshot.*pass=Reuse");
+		Context->RHIEndRenderPass();
+		EXPECT_EQ(std::ranges::count(Native.Operations, "Draw3"), 2);
+#endif
+	}
+
+	TEST(FRHICommandListTests, DispatchChecksPartialPushWritesAndResetsAtFrameEnd)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		struct FPipeline final : FRHIComputePipelineState
+		{
+			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
+			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		};
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto PSO = MakeRefCount<FPipeline>();
+		PSO->Layout->PushConstantRanges.push_back({EShaderStageFlags::Compute, 4, 8});
+		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+			EShaderStageFlags::Compute, 0, ERHIBindingType::StorageBuffer);
+		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, FXxHash128{}));
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Output", 64, 4,
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
+		const std::array Output{FRHIShaderParameterResource{Buffer, 0, 0, 0, ERHIBindingType::StorageBuffer, 16, 32}};
+		uint32 Value = 7;
+		auto Push = [&](uint32 Offset) { Context->RHIPushConstants(EShaderStageFlags::Compute, Offset, 4, &Value); };
+		auto Dispatch = [&] { Context->RHIDispatch(1, 1, 1); };
+		Context->RHISetComputePipelineState(*PSO);
+		EXPECT_DEATH(Dispatch(), "Invalid shader binding snapshot");
+		Context->RHISetShaderParameters(Shader, Output);
+		EXPECT_DEATH(Push(0), "outside pipeline layout");
+		Push(8);
+		EXPECT_DEATH(Dispatch(), "Missing push constants at offset=4");
+		Push(4);
+		EXPECT_DEATH({ Dispatch(); Context->RHISubmitCommands(); }, "Dispatch.*offset=16, size=32");
+		Buffer->GetValidationState().Apply(ERHIAccess::ComputeShaderReadWrite);
+		Dispatch();
+		Context->RHISubmitCommands();
+		Context->RHIEndFrame();
+		EXPECT_DEATH(Dispatch(), "compute PSO");
+		Context->RHISetComputePipelineState(*PSO);
+		EXPECT_DEATH(Dispatch(), "Invalid shader binding snapshot");
+#endif
+	}
+
+	TEST(FRHICommandListTests, IndexedDrawValidatesStreamBoundsAndUnbinds)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		struct FPipeline final : FRHIGraphicsPipelineState
+		{
+			auto GetValidationVertexElements() const -> FVertexDeclarationElementList override
+			{ return {FVertexElement{2, 0, EVertexElementType::Float2, 0, 8}}; }
+		};
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto Vertices = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Stream", 32, 8, EBufferUsageFlags::VertexBuffer));
+		auto Indices = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Indices", 16, 2, EBufferUsageFlags::IndexBuffer));
+		Vertices->GetValidationState().Apply(ERHIAccess::VertexBufferRead);
+		Indices->GetValidationState().Apply(ERHIAccess::IndexBufferRead);
+		Context->RHIBeginRenderPass({}, "Geometry");
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FPipeline>());
+		auto Draw = [&] { Context->RHIDrawIndexed({.IndexCount = 3, .FirstIndex = 4}); };
+		EXPECT_DEATH(Draw(), "requires an index buffer");
+		Context->RHIBindIndexBuffer(Indices, 4);
+		EXPECT_DEATH(Draw(), "Invalid draw stream range");
+		Context->RHIBindIndexBuffer(Indices, 2);
+		EXPECT_DEATH(Draw(), "Missing vertex stream 2");
+		Context->RHIBindVertexBuffer(2, Vertices, 8);
+		Draw();
+		EXPECT_DEATH(Context->RHIDraw({.VertexCount = 4}), "Invalid draw stream range");
+		Context->RHIBindVertexBuffer(2, nullptr, 0);
+		EXPECT_DEATH(Draw(), "Missing vertex stream 2");
+		Context->RHIEndRenderPass();
+		Context->RHISubmitCommands();
+#endif
+	}
+
+	TEST(FRHICommandListTests, RasterStorageAcceptsEitherDeclaredGraphicsUseOnly)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		struct FPipeline final : FRHIGraphicsPipelineState
+		{
+			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
+			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		};
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto PSO = MakeRefCount<FPipeline>();
+		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+			EShaderStageFlags::Fragment, 0, ERHIBindingType::StorageBuffer);
+		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Storage", 64, 4,
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
+		const std::array Slot{FRHIShaderParameterResource{Buffer, 0, 0, 0, ERHIBindingType::StorageBuffer, 4, 16}};
+		Context->RHISetGraphicsPipelineState(*PSO);
+		Context->RHISetShaderParameters(Shader, Slot);
+		auto Use = [&](ERHIAccess Access) {
+			Buffer->GetValidationState().Apply(Access);
+			Context->RHIBeginRenderPass({}, "Storage");
+			Context->RHIDraw({.VertexCount = 3});
+			Context->RHIEndRenderPass();
+			Context->RHISubmitCommands();
+		};
+		Use(ERHIAccess::GraphicsShaderRead | ERHIAccess::TransferRead);
+		Use(ERHIAccess::GraphicsShaderReadWrite);
+		EXPECT_DEATH(Use(ERHIAccess::TransferWrite), "Draw pass=Storage.*offset=4, size=16");
+#endif
+	}
+
+	TEST(FRHICommandListTests, UploadChecksSourceFootprintBeforeForwarding)
+	{
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Upload", 2, 2,
+			EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy));
+		auto Upload = [&](uint32 Size) {
+			Context->RHIUpdateTexture2D(Image, 0, 0, {0, 0, 0, 0, 2, 2}, 8, FByteBuffer(Size));
+		};
+		if (RHIValidation::IsEnabled()) EXPECT_DEATH(Upload(15), "ComputeTextureUploadLayout");
+		Upload(16);
+		EXPECT_EQ(Native.ObservedTextureData.size(), 16u);
+	}
+
+	TEST(FRHICommandListTests, AttachmentValidationRejectsOverlapsAndIncompatibleInheritedPipeline)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		struct FPipeline final : FRHIGraphicsPipelineState
+		{
+			bool IsCompatibleWithPass(const FRHIRenderTargetLayout& Layout) const override { return Layout.NumColorRenderTargets == 2; }
+		};
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto Target = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Color", 4, 4,
+			EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
+		FRHIRenderPassInfo Info;
+		Info.RenderTargetLayout.NumColorRenderTargets = 2;
+		for (uint32 Index = 0; Index < 2; ++Index)
+		{
+			Info.RenderTargetLayout.ColorAttachments[Index].RenderTarget.Format = Target->GetFormat();
+			Info.ColorRenderTargets[Index] = Target;
+		}
+		EXPECT_DEATH(Context->RHIBeginRenderPass(Info, "Conflict"), "Overlapping attachments pass=Conflict");
+		Info.RenderTargetLayout.NumColorRenderTargets = 1;
+		Info.ColorRenderTargets[1] = nullptr;
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FPipeline>());
+		Context->RHIBeginRenderPass(Info, "Replacement");
+		EXPECT_DEATH(Context->RHIDraw({.VertexCount = 3}), "inherited incompatible render targets pass=Replacement");
+		EXPECT_DEATH(Context->RHISubmitCommands(), "BeginRenderPass pass=Replacement.*texture use mismatch");
+		Context->RHIEndRenderPass();
+#endif
 	}
 
 	TEST(FRHICommandListTests, ReflectedBindingArraysValidateUpdateAndCompleteness)
@@ -4788,6 +5110,7 @@ namespace Durin::RHICommandListTest
 		auto Arguments = MakeRefCount<FTestBuffer>(64, EBufferUsageFlags::DrawIndirect);
 		Context->RHIBeginRenderPass({}, "InvalidPass");
 		EXPECT_DEATH(Context->RHISetGraphicsPipelineState(*Pipeline), "incompatible render targets pass=InvalidPass");
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		Context->RHIDrawIndirect(Arguments, 4);
 		Context->RHIEndRenderPass();
 		EXPECT_DEATH(Context->RHISubmitCommands(), "DrawIndirect pass=InvalidPass.*offset=4, size=16");
@@ -4803,15 +5126,13 @@ namespace Durin::RHICommandListTest
 		auto& Commands = Executor.GetImmediateCommandList();
 		auto Arguments = MakeRefCount<FTestBuffer>(64,
 			EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::UnorderedAccess);
-		auto GraphicsPipeline = MakeRefCount<FRHIGraphicsPipelineState>();
 		auto ComputePipeline = MakeRefCount<FRHIComputePipelineState>();
 
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
-		Commands.SetGraphicsPipelineState(*GraphicsPipeline);
 #if ENABLE_RHI_VALIDATION
-		Arguments->GetValidationState().Apply(4, 40, ERHIAccess::IndirectArgumentRead);
+		Arguments->GetValidationState().Apply(ERHIAccess::IndirectArgumentRead);
 #endif
-		Commands.BeginRenderPass(FRHIRenderPassInfo{}, "IndirectReplay");
+		BeginIndexedDraw(Commands);
 		Commands.DrawIndirect(Arguments, 4);
 		Commands.DrawIndexedIndirect(Arguments, 24);
 		Commands.EndRenderPass();
@@ -4822,7 +5143,7 @@ namespace Durin::RHICommandListTest
 		Executor.Submit(ERHISubmitFlags::None);
 
 		EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-			"PipelineState", "BeginRenderPass", "DrawIndirect",
+			"BeginRenderPass", "PipelineState", "IndexBuffer", "DrawIndirect",
 			"DrawIndexedIndirect", "EndRenderPass", "ComputePipelineState",
 			"DispatchIndirect"}));
 		EXPECT_EQ(Context.ObservedIndirectBuffer, Arguments.GetReference());
