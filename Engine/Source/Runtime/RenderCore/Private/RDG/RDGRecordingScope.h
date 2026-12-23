@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RDG/RDGParameters.h"
+#include "RDG/RDG.h"
 #include "Tasks/Task.h"
 
 namespace Durin
@@ -19,7 +19,7 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
-		explicit FRDGPassResources(const FRDGBuilder& InGraph,
+		explicit FRDGPassResources(const FRDGBuilder::FState& InGraph,
 			uint32 InPassIndex)
 			: Graph(InGraph), PassIndex(InPassIndex)
 		{
@@ -43,7 +43,7 @@ namespace Durin
 		auto GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
 			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView;
 
-		const FRDGBuilder& Graph;
+		const FRDGBuilder::FState& Graph;
 		uint32 PassIndex = 0;
 	};
 
@@ -81,8 +81,7 @@ namespace Durin
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,
 			ERDGPassType InPassType);
 
-		// Only the immediate parallel raster callback can transfer child lifetimes.
-		std::vector<Tasks::FTask>* DispatchTasks = nullptr;
+		struct FRDGPassRecording* Recording = nullptr;
 		const FRDGRecordingScope* Previous;
 		const FRHICommandListBase& Commands;
 		const FRDGPassResources& Resources;

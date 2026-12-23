@@ -12,25 +12,18 @@ namespace Durin
 	struct FGPUSceneUpdate
 	{
 		const FRDGBuilder* Graph = nullptr;
+		std::weak_ptr<void> BuilderLifetime;
 		FBufferRHIRef Primitive, Instance, Payload;
 		FGPUSceneResourceParameters Parameters;
 		uint64 ResourceGeneration = 0;
 		bool bRebuilt = false;
 		bool bCompleted = false;
-	};
 
-	namespace
-	{
-		struct FGPUSceneUpdateLifetime
+		auto BelongsTo(const FRDGBuilder& Builder) const -> bool
 		{
-			std::shared_ptr<FGPUSceneUpdate> Update;
-			~FGPUSceneUpdateLifetime()
-			{
-				Update->bCompleted = true;
-				Update->Graph = nullptr;
-			}
-		};
-	}
+			return !BuilderLifetime.expired() && Graph == &Builder;
+		}
+	};
 
 	struct FGPUScene::FState
 	{
@@ -93,14 +86,14 @@ namespace Durin
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
 		std::weak_ptr<FGPUSceneUpdate> Pending;
-		uint64 Revision = 0, ResourceGeneration = 1;
+		uint64 Revision = 0, PersistentRevision = 1, ResourceGeneration = 1;
 		std::unordered_map<uint64, FGPUSceneDynamicAllocation> DynamicAllocations;
         FGPUSceneStatistics Statistics;
 
 		auto RequireNoPendingUpdate() const -> void
 		{
 			const auto Active = Pending.lock();
-			requiref(!Active || Active->bCompleted, "GPUScene mutation must follow graph completion or abandonment.");
+			requiref(!Active || Active->bCompleted || Active->BuilderLifetime.expired(), "GPUScene mutation must follow graph completion or abandonment.");
 		}
 		static auto TakeRange(std::vector<FFreeRange>& Free, uint32 Count) -> std::optional<uint32>
 		{
@@ -211,6 +204,7 @@ namespace Durin
 
 	FGPUScene::FGPUScene() : State(std::make_unique<FState>()) {}
 	FGPUScene::~FGPUScene() = default;
+	auto FGPUScene::GetPersistentRevision() const -> uint64 { return State->PersistentRevision; }
 
 	auto FGPUScene::AllocateDynamicPrimitiveRange(uint32 Count) -> FGPUSceneDynamicAllocation
 	{
@@ -300,6 +294,7 @@ namespace Durin
 		Entry.Info = &Info; ++Entry.Generation; Entry.DirtyState = static_cast<uint8>(EGPUSceneDirtyState::Added);
 		Info.GPUSceneHandle = {{Index}, Entry.Generation};
 		State->PrimitivesToUpdate.push_back({Info.GPUSceneHandle});
+		++State->PersistentRevision;
 		++State->Revision;
 	}
 
@@ -314,6 +309,7 @@ namespace Durin
 		{
 			if (!Entry.DirtyState) State->PrimitivesToUpdate.push_back({{PrimitiveIndex, Entry.Generation}});
 			Entry.DirtyState |= static_cast<uint8>(Dirty);
+			++State->PersistentRevision;
 			++State->Revision;
 		}
 		return true;
@@ -326,6 +322,7 @@ namespace Durin
 		if (FindPrimitiveByHandle(Info.GPUSceneHandle) != &Info) return;
 		if (State->Entries[Info.GetPersistentIndex().Index].WillRefreshInstances()) return;
 		State->PrimitivesToUpdate.push_back({Info.GPUSceneHandle, Id});
+		++State->PersistentRevision;
 		++State->Revision;
 	}
 
@@ -342,6 +339,7 @@ namespace Durin
 		Entry.Info = nullptr; Entry.DirtyState = 0;
 		Entry.InstanceIds.clear();
 		Info.GPUSceneHandle = {};
+		++State->PersistentRevision;
 		++State->Revision;
 	}
 
@@ -375,7 +373,7 @@ namespace Durin
 	{
 		State->RequireNoPendingUpdate();
 		if (const auto Previous = State->Pending.lock())
-			requiref(Previous->Graph != &Graph, "GPUScene update requires a fresh graph");
+			requiref(!Previous->BelongsTo(Graph), "GPUScene update requires a fresh graph");
 		requiref(State->PrimitivesToUpdate.empty(), "Publish scene changes before recording GPUScene uploads.");
 		if (!IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 
@@ -404,7 +402,8 @@ namespace Durin
 
 		Transaction->Graph = &Graph;
 		Transaction->ResourceGeneration = State->ResourceGeneration;
-		Graph.AllocObject<FGPUSceneUpdateLifetime>(Transaction);
+		Transaction->BuilderLifetime = Graph.GetBuilderLifetime();
+		Graph.AllocObject<std::shared_ptr<FGPUSceneUpdate>>(Transaction);
 		State->Pending = Transaction;
 		FGPUSceneUpdateResult Result;
 		Result.Update = Transaction; Result.Revision = State->Revision;
@@ -452,7 +451,7 @@ namespace Durin
 	auto FGPUScene::GetShaderParameters(FRDGBuilder& Graph) const -> FGPUSceneResourceParameters
 	{
 		CheckRenderingThread();
-		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted && Pending->Graph == &Graph)
+		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted && Pending->BelongsTo(Graph))
 		{
 			require(Pending->ResourceGeneration == State->ResourceGeneration);
 			return Pending->Parameters;
@@ -468,7 +467,7 @@ namespace Durin
 		CheckRenderingThread();
 		const auto& Pending = Result.Update;
 		if (!Pending) return false;
-		require(State->Pending.lock() == Pending && !Pending->bCompleted && Pending->Graph == &Graph);
+		require(State->Pending.lock() == Pending && !Pending->bCompleted && Pending->BelongsTo(Graph));
 		Pending->bCompleted = true;
 		if (Graph.GetState() != ERDGBuilderState::Recorded || Pending->ResourceGeneration != State->ResourceGeneration)
 		{

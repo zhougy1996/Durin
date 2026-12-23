@@ -30,7 +30,7 @@ namespace Durin
 		auto Parameters = Graph.AllocParameters<FSceneColorPassResources>();
 		Parameters->View = Inputs.Record.View.GetShaderParameters();
 		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
-		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
+		Parameters->InstanceCulling = Inputs.Resolved.Receiver.GetInstanceCullingDrawParams(
 			Graph, Inputs.Resolved.SceneUniformBuffer);
 		Parameters->RenderTargets[0] = {
 			.Texture = Inputs.BaseScene.Color.Texture,
@@ -53,21 +53,14 @@ namespace Durin
 		}
 		const auto* Params = &Parameters.Get();
 		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
-			[Params, &View = Inputs.Record.View, &Translucent = Inputs.Record.Receiver.StaticMeshes.Translucent, &StaticMeshRenderer = Inputs.StaticMeshes,
-			 &Meshes = Inputs.Resolved.Receiver.StaticMeshes, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList) {
+			[Params, &View = Inputs.Record.View, &StaticMeshRenderer = Inputs.StaticMeshes,
+			 &Meshes = Inputs.Resolved.Receiver, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 					|| View.Settings.Mode.RasterMode != ERasterMode::Solid)
 					return;
 				RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
-				FMeshDrawCommandStateCache TranslucentBindings;
-				for (const FPreparedStaticMeshDraw& Draw : Translucent)
-				{
-					StaticMeshRenderer.ExecutePreparedDraw_RenderThread(CommandList, Draw,
-						Meshes, RendererPrivate::EMeshPipelinePass::SortedTranslucency, &TranslucentBindings, &Params->InstanceCulling);
-				}
-				// Lit opaque/masked sections were already consumed by GBuffer + deferred
-				// lighting, so the retained-forward attempted count intentionally does not
-				// equal every prepared section as it does in the all-forward finalizer.
+				StaticMeshRenderer.ExecutePass_RenderThread(CommandList, Meshes,
+					RendererPrivate::EMeshPipelinePass::SortedTranslucency, EMeshBasePass::Translucent, View, &Params->InstanceCulling);
 				StaticMeshRenderer.FinalizeExecution_RenderThread(Meshes);
 				++Stats.HybridDeferredEnabledViews;
 			});

@@ -2,7 +2,7 @@
 
 Summary: Align RDG recording, RHI translation and ordered backend submission with UE 5.8 by making resource dependencies explicit.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-23
 
 Status: Active
 Completed:
@@ -11,8 +11,8 @@ Completed:
 
 P0–P14 are complete. [P15 attribution](../Plans/Archive/2026-12/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
-only. P15 closed without adopting optional tuning. Renderer P4–P6 own
-the former P21 preparation work. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
+only. P15 closed without adopting optional tuning. [Frame flow replacement](../Plans/UE58RendererFrameFlow.md)
+owns remaining P21 integration. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
 replaced the temporary sink and retained Tracy. P16 verified resolved
 transition inputs, correlated texture gates with declared ranges and
 isolated Vulkan barrier encoding. Serial replay now validates complete
@@ -114,10 +114,10 @@ distinguish worker participation from overlap and whole-call gain.
 - [ ] P20: Compute translation coverage. Advance ahead of P19 only if new traces identify material serial compute. Verify independent
   graphics-queue compute first, then mixed queues with explicit waits.
   Defer with coverage evidence if no supported workload benefits.
-- P21 merged into [Renderer P4–P6](UE58RendererArchitecture.md#milestones).
-  P4 measures overlap between receiver and shadow work. P5 and P6 verify
-  stable mesh reuse and equivalent visibility and draws at both scales.
-  Use the renderer results for this handoff. Performance remains unverified.
+- P21 merged into [Renderer P5–P8](UE58RendererArchitecture.md#milestones).
+  Reuse P4 and P6 evidence only for unchanged inputs. Check recording
+  prerequisites, ordered translation and equivalent draws in the replacement.
+  The Renderer qualification plans retain performance controls at both scales.
 
 ## Cross-plan constraints
 

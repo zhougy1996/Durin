@@ -11,7 +11,7 @@
 #include "Materials/MaterialCompiledLayout.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Shader/GlobalShader.h"
@@ -81,13 +81,6 @@ namespace Durin
 			return Layout;
 		}
 
-		struct FHitProxyDraw
-		{
-			const FPreparedStaticMeshPrimitive* Primitive = nullptr;
-			FResolvedStaticMeshView::FMaterialUniform Material;
-			FMeshPassShaderBindings ShaderBindings;
-			FRHIUniformBufferRange Id;
-		};
 	}
 
 	auto FRendererModule::RenderHitProxies(FRHICommandListImmediate& Commands,
@@ -111,74 +104,20 @@ namespace Durin
 			SurfaceMaterials.UpdateDeferredMaterials(Commands);
 			Scene->UpdateSceneUniformBuffers(Commands);
 			Scene->UpdateAllPrimitiveSceneInfos();
-			PrepareSceneVisibility(*Scene, View, Visibility);
+			Visibility = GatherAuxiliaryView(*Scene, View, ERenderPreparationMode::HitProxy);
 		}
-		const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visibility.SceneInfos, View, ERasterMode::Solid, ERenderPreparationMode::HitProxy);
-		if (Prepared.HasResourceFailure()) return {};
-		SurfaceMaterials.UpdateDeferredMaterials(Commands);
-		std::unordered_map<uint64, uint32> Ids;
+		FHitProxyPassBindings Picking;
 		for (const auto& Entry : Request.Primitives)
 		{
-			if (!Entry.Id || !Entry.PrimitiveId || !Ids.emplace(Entry.PrimitiveId, Entry.Id.Value).second) { return {}; }
+			if (!Entry.Id || !Entry.PrimitiveId || !Picking.Ids.emplace(Entry.PrimitiveId, Entry.Id.Value).second) { return {}; }
 		}
 		FGPUSceneDynamicContext DynamicContext(Scene ? Scene->GPUScene : nullptr);
-		FResolvedStaticMeshView SceneData;
-		std::vector<uint32> DirectIds;
-		SceneData.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, DynamicContext, &DirectIds);
-		if (SceneData.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()
-			|| !SceneData.GPUScenePrimitives.MatchesSubmission(DynamicContext)) return {};
-		std::vector<FHitProxyDraw> Draws;
+		FMeshDrawCommandPassSet SceneData;
+		if (Request.bSceneGeometry && !Resources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, View,
+			Visibility, DynamicContext, SceneData, ERenderPreparationMode::HitProxy, {}, &Picking)) return {};
+		auto& CommandPass = SceneData.Get(EMeshPipelinePass::HitProxy);
+		const auto& DirectIds = Picking.DirectIds;
 		bool bReady = true;
-		bool bFrameDependent = false;
-		FParallelMeshDrawCommandPass CommandPass(EMeshPipelinePass::HitProxy);
-		FDynamicPassMeshDrawListContext BindingContext(CommandPass);
-		auto LocalProcessor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy, &BindingContext);
-		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {
-			for (const auto& Draw : Bucket)
-			{
-				if (!bReady) break;
-				FHitProxyDraw Item;
-				Item.Primitive = Prepared.GetPrimitive(Draw);
-				const auto Factory = FindMeshVertexFactory(Draw.Command->PipelineKey.FactoryKey);
-
-				if (!Item.Primitive || !Factory) { bReady = false; break; }
-				const auto& Processor = *LocalProcessor;
-				const FMeshPassProcessorBatch Batch{Draw.Command->Material->GetRenderingThreadProperties(), *Factory,
-					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer};
-				if (!Processor.ShouldDrawBatch(Batch)) continue;
-				if (!Draw.Command->Material->IsRenderingThreadShaderMapComplete()) { bReady = false; break; }
-				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
-				if (!Program || Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()) { bReady = false; break; }
-				for (const auto& Texture : Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation.GetResources())
-					if (Texture.Reference)
-						bFrameDependent |= EnumHasAnyFlags(Texture.Reference->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
-				FMeshPassShaders Shaders;
-				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, Shaders);
-				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", ShaderCompletion.error()); bReady = false; break; }
-				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
-				const auto& Proxy = *Draw.Command->MaterialRenderProxy;
-				const auto& Cache = Proxy.GetUniformExpressionCache();
-				if (!Cache.IsUpToDate(Program.get())) { bReady = false; break; }
-				Item.Material.Uniform = Cache.GetRetainedUniformRange();
-				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.ShaderBindings)) { bReady = false; break; }
-				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
-				struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
-				const FIdUniform Id{{It == Ids.end() ? 0u : It->second, 0, 0, 0}, FVector4f(0.f)};
-				Item.Id = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
-				if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Program, Item.Material.CollectionUniforms))
-				{
-					bReady = false;
-					break;
-				}
-				FMeshDrawCommandBuildInput Input{*Item.Primitive, Draw, Item.ShaderBindings, Item.Material, Item.Id};
-				const auto& GPU = SceneData.GPUScenePrimitives.Records[Draw.PrimitiveIndex];
-				if (!GPU.HasInstanceId()) { bReady = false; break; }
-				Input.InstanceIdOffset = GPU.InstanceIdOffset;
-				if (!LocalProcessor->BuildMeshDrawCommands(Batch, Input)) { bReady = false; break; }
-				Draws.push_back(std::move(Item));
-			}
-		});
-		if (!bReady) { return {}; }
 		if (Request.Overlays.size() > 65536) { return {}; }
 		TShaderMapRef<FHitProxyOverlayFragmentShader> OverlayFragment;
 		std::vector<FHitProxyOverlayVertex> Vertices;
@@ -248,7 +187,7 @@ namespace Durin
 			Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(std::span(Vertices)));
 			Pass->OverlayVertices = {Buffer, 0, Bytes, ERDGUse::Read, ERHIAccess::VertexBufferRead};
 		}
-		if (SceneData.GPUScenePrimitives.Context)
+		if (!DirectIds.empty())
 		{
 			SceneData.DirectInstanceIds = DynamicContext.UploadInstanceIds(Graph, DirectIds);
 			if (!SceneData.DirectInstanceIds || !DynamicContext.Upload(Graph))
@@ -293,7 +232,7 @@ namespace Durin
 		if (!DynamicContext.RegisterGraphUse(Graph) || Graph.GetState() != ERDGBuilderState::Recorded || !bReady) return {};
 		FByteBuffer Pixels;
 		if (!Commands.ReadTexture2D(Color, 0, 0, Pixels)) return {};
-		return FHitProxyMap::Create(uint32(Width), uint32(Height), std::move(Pixels), bFrameDependent);
+		return FHitProxyMap::Create(uint32(Width), uint32(Height), std::move(Pixels), Picking.bFrameDependent);
 	}
 }
 

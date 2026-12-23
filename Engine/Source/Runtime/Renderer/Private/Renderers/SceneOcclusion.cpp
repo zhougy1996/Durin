@@ -5,7 +5,7 @@
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "Renderers/GBufferRendering.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Shader/GlobalShader.h"
@@ -276,7 +276,7 @@ namespace Durin
 		return Feedback;
 	}
 
-	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FResolvedStaticMeshView& Meshes,
+	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FStaticMeshRenderObservations& Meshes,
 		const std::shared_ptr<FOcclusionFeedback>& Feedback) -> void
 	{
 		if (!Feedback || !GBuffer.Textures || !GBuffer.bHasDrawCommands) return;
@@ -327,7 +327,7 @@ namespace Durin
 		Copy->Source = RDGCopySource({Results, 0, ResultBytes});
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
 			[Feedback, &Meshes, &Graph](FRHICommandListImmediate& Commands, const P& Params) {
-				if (Meshes.CanPublishGBufferFeedback(Graph) && !Meshes.Observations.ResourcePreparationRejectedDraws)
+				if (Meshes.CanPublishGBufferFeedback(Graph) && !Meshes.ResourcePreparationRejectedDraws)
 					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback);
 			});
 		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");

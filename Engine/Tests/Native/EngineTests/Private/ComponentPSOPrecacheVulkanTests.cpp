@@ -43,7 +43,8 @@
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Components/SplineMeshComponent.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/SceneVisibility.h"
+#include "Rendering/StaticMeshBatchPublication.h"
 #include "Renderers/SceneViewPreparation.h"
 #include <gtest/gtest.h>
 
@@ -284,15 +285,13 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 				FSceneView View;
 				View.Settings.Mode.RenderMode = Mode;
 				View.ViewRect.Width = View.ViewRect.Height = 64;
-				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
-					ERasterMode::Solid, ERenderPreparationMode::Full);
-				EXPECT_FALSE(Prepared.HasResourceFailure());
-				ASSERT_FALSE(Prepared.Opaque.empty());
-				const auto& ExpectedProxy = bUseDefault ? DefaultMaterialProxy : MaterialProxy;
-				const auto* Expected = ExpectedProxy->GetMaterialNoFallback(ExpectedProxy->GetFeatureLevel());
-				ASSERT_NE(Expected, nullptr);
-				EXPECT_EQ(Prepared.Opaque.front().Command->Material->GetRenderingThreadShaderMap(), Expected->GetRenderingThreadShaderMap());
-				EXPECT_EQ(&Prepared.Opaque.front().Command->MaterialRenderProxy->GetUniformExpressionCache(), &ExpectedProxy->GetUniformExpressionCache());
+				ASSERT_FALSE(Scene.GetPrimitiveSceneInfos().empty());
+				const auto& Meshes = Scene.GetPrimitiveSceneInfos().front()->GetStaticMeshes();
+				ASSERT_TRUE(Meshes && !Meshes->Meshes.empty());
+				FStaticMeshBatchCaptureContext Materials;
+				const auto* Selected = Materials.ResolveMaterial(Meshes->Meshes.front().RequestedMaterial);
+				EXPECT_EQ(Selected, bUseDefault ? DefaultMaterialProxy : MaterialProxy);
+				ASSERT_TRUE(Selected && Selected->GetMaterialNoFallback(Scene.GetFeatureLevel()));
 				EXPECT_FALSE(Scope.HasPending());
 			});
 		};
@@ -368,23 +367,9 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bRenderInMainPass, bMain);
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bCastShadow, bShadow);
 				}
-				const auto Main = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
-					ERasterMode::Solid, ERenderPreparationMode::Full);
-				const auto Shadow = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
-					ERasterMode::Solid, ERenderPreparationMode::ShadowDepth);
-				EXPECT_EQ(Main.GetNumSections() != 0, bMain);
-				EXPECT_EQ(Shadow.GetNumSections() != 0, bShadow);
-				const auto CandidateCount = Scene.GetPrimitiveSceneInfos().size();
-				EXPECT_EQ(Main.VisibleCandidates, CandidateCount);
-				EXPECT_EQ(Shadow.VisibleCandidates, CandidateCount);
-				if (!bMain) {
-					EXPECT_EQ(Main.RejectedPrimitives, CandidateCount);
-					EXPECT_EQ(Main.SubmissionOutcomes[static_cast<size_t>(EGeometrySubmissionOutcome::Excluded)], CandidateCount);
-				}
-				if (!bShadow) {
-					EXPECT_EQ(Shadow.RejectedPrimitives, CandidateCount);
-					EXPECT_EQ(Shadow.SubmissionOutcomes[static_cast<size_t>(EGeometrySubmissionOutcome::Excluded)], CandidateCount);
-				}
+				View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+				const auto Visibility = PrepareSceneVisibility(Scene, View);
+				EXPECT_EQ(Visibility.Counts.DrawRelevantPrimitives != 0, bMain);
 			});
 			FlushRenderingCommands();
 		};

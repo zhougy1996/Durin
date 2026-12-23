@@ -348,6 +348,17 @@ namespace
 			   << HighMotion[0] << ", " << HighMotion[1] << "]\n}\n";
 		ASSERT_TRUE(Stream.good()) << Path.string();
 	}
+	bool HasMainShadowCaster(const Durin::FViewInfo& Snapshot, uint64_t Id)
+	{
+		const auto& Shadow = Snapshot.Resolved.Scene.DirectionalShadows.front();
+		for (const auto& Cascade : Shadow.Cascades)
+		{
+			const auto& Pass = Cascade.Passes.Get(Durin::RendererPrivate::EMeshPipelinePass::ShadowDepth);
+			for (const auto& Input : Pass.GetInstances())
+				if (Input.PrimitiveId == Id) return true;
+		}
+		return false;
+	}
 } // namespace
 
 TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMotion)
@@ -740,15 +751,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				// Contact-shadow supplement stays off for the shadow-map-only baseline.
 				View.Settings.DirectionalShadow.bEnableContactShadows = false;
 				if (Fixture.bCullCamera && Fixture.bCastShadows)
-					Capture.InspectPlan = [&](const Durin::FSceneRenderPlan& Plan) {
-						const auto& Camera = Plan.Receiver.StaticMeshes;
-						ASSERT_EQ(Camera.GetNumSections(), 1u);
-						EXPECT_EQ(Camera.GetPrimitive(Camera.GetDraw(0))->PrimitiveId.Value, 1u);
+					Capture.InspectView = [&](const Durin::FViewInfo& Snapshot) {
+						const auto& Plan = *Snapshot.Logical.PreparedView;
+						using P = Durin::RendererPrivate::EMeshPipelinePass;
+						const auto& Camera = Snapshot.Resolved.Scene.Receiver;
+						const auto Draws = Camera.Get(Snapshot.Settings.Mode.UsesDeferredSceneColor() ? P::GBuffer : P::Forward).GetInstances();
+						ASSERT_EQ(Draws.size(), 1u);
+						EXPECT_EQ(Draws.front().PrimitiveId, 1u);
 						ASSERT_TRUE(Plan.GetMainShadow());
-						bool FoundCaster = false;
-						for (const auto& Cascade : Plan.GetMainShadow()->StaticMeshes)
-							for (uint32 Index = 0; Index < Cascade.GetNumSections(); ++Index)
-								FoundCaster |= Cascade.GetPrimitive(Cascade.GetDraw(Index))->PrimitiveId.Value == 2u;
+						const bool FoundCaster = HasMainShadowCaster(Snapshot, 2u);
 						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
 					};
 				Durin::FSceneViewFamily Family(&Scene, View);
@@ -831,15 +842,19 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				EXPECT_EQ(ShadowIDs.GPUCullingCandidates, 0u);
 				EXPECT_EQ(ShadowIDs.GPUCullingCommands, 0u);
 				EXPECT_FALSE(ShadowIDs.GPUCullingVisibility);
-				EXPECT_EQ(std::ranges::count(Capture.Passes, "Scene.InstanceCulling.Deferred", &Durin::FRDGPassCapture::Name), 1);
-				const auto IDs = std::ranges::find(Capture.Resources, "Scene.InstanceCulling.VisibleInstances", &Durin::FRDGResourceCapture::Name);
-				ASSERT_NE(IDs, Capture.Resources.end());
+				// Each raster consumer must read IDs produced by an earlier culling dispatch.
+				// A receiver need not share the atlas cascades' buffer.
 				for (const auto& Pass : Capture.Passes)
 				{
 					if (!Pass.Name.starts_with("Scene.DirectionalShadow.Cascade") && Pass.Name != "Scene.GBuffer") continue;
 					EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
-						return Use.PassDeclarationIndex == Pass.DeclarationIndex && Use.ResourceId == IDs->ResourceId
-							&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
+						if (Use.PassDeclarationIndex != Pass.DeclarationIndex
+							|| Use.Access != Durin::ERHIAccess::GraphicsShaderRead || Use.ResourceId >= Capture.Resources.size()
+							|| Capture.Resources[Use.ResourceId].Name != "Scene.InstanceCulling.VisibleInstances") return false;
+						return std::ranges::any_of(Capture.Parameters, [&](const auto& Writer) {
+							return Writer.ResourceId == Use.ResourceId && Writer.PassDeclarationIndex < Pass.DeclarationIndex
+								&& Writer.Access == Durin::ERHIAccess::ComputeShaderReadWrite;
+						});
 					})) << Pass.Name;
 				}
 				uint32 AtlasReadbacks = 0;
@@ -1428,18 +1443,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					FRHITextureCreateDesc::Create2D("SceneOcclusionTest", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				Durin::Tests::FPassCapture Capture;
-				Capture.InspectPlan = [&](const FSceneRenderPlan& Plan) {
-					auto ContainsReceiver = [](const auto& Meshes) {
-						for (uint32 Index = 0; Index < Meshes.GetNumSections(); ++Index)
-							if (Meshes.GetPrimitive(Meshes.GetDraw(Index))->PrimitiveId.Value == 2u) return true;
-						return false;
-					};
-					const auto& Meshes = Plan.Receiver.StaticMeshes;
+				Capture.InspectView = [&](const FViewInfo& Snapshot) {
+					const auto& Plan = *Snapshot.Logical.PreparedView;
+					const auto& Pass = Snapshot.Resolved.Scene.Receiver.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
 					MainPrimitiveIds.clear();
-					for (uint32 Index = 0; Index < Meshes.GetNumSections(); ++Index)
-						MainPrimitiveIds.push_back(Meshes.GetPrimitive(Meshes.GetDraw(Index))->PrimitiveId.Value);
+					for (const auto& Input : Pass.GetInstances()) MainPrimitiveIds.push_back(Input.PrimitiveId);
 					ReceiverPresent = std::ranges::find(MainPrimitiveIds, 2u) != MainPrimitiveIds.end();
-					CasterPresent = Plan.GetMainShadow() && std::ranges::any_of(Plan.GetMainShadow()->StaticMeshes, ContainsReceiver);
+					CasterPresent = Plan.GetMainShadow() && HasMainShadowCaster(Snapshot, 2u);
 				};
 				Durin::FSceneViewFamily Family(Scene, View, Options);
 				Capture.AttachTo(Family);

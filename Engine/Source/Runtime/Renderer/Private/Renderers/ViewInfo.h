@@ -15,7 +15,7 @@
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "Renderers/SceneRenderPlan.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/SceneRenderGraphTypes.h"
@@ -33,19 +33,7 @@ namespace Durin
 			FMainViewCullingPolicy MainViewCulling;
 			FSceneVisibilityResult Visibility;
 			std::optional<FSceneRenderPlan> PreparedView;
-			struct FMeshPreparation
-			{
-				FStaticMeshPreparationCache Cache;
-				std::deque<FShadowCasterPacket> Casters;
-				uint64 ReceiverStart = 0, ReceiverEnd = 0;
-				// Receiver followed by cascades in light order.
-				std::vector<FStaticMeshPreparationWork> Work;
-				~FMeshPreparation()
-				{
-					if (Cache.Commands) Cache.Commands->EndSubmission();
-				}
-			};
-			std::unique_ptr<FMeshPreparation> MeshPreparation;
+			std::deque<FShadowCasterPacket> Casters;
 			RendererEditorAssistance::FPrepared EditorAssistance;
 		};
 

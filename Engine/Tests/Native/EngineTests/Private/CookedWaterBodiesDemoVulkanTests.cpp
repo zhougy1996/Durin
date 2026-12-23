@@ -17,7 +17,7 @@
 #include "NativeTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "SceneInfo.h"
 #include "Shader/ShaderData.h"
 #include "Texture/Texture2D.h"
 #include "WaterBodyActor.h"
@@ -161,32 +161,27 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		else Reads->PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
 			return AddPreDisplayReadbackPass(Builder, Inputs, &Color);
 		};
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, &Graph, Reads), ERenderViewResult::Success);
-		ASSERT_EQ(Color.size(), Size * Size * 8u);
 		if (RiverSeamLODs)
-		{
-			EnqueueRenderCommand("InspectDemoRiverLOD", [&](FRHICommandListImmediate& Commands) {
-				FSceneView SceneView(View);
-				SceneView.SetViewRectangle(View.UnconstrainedViewRect);
-				Scene->UpdateAllPrimitiveSceneInfos();
-				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
-					SceneView, ERasterMode::Solid, ERenderPreparationMode::Full);
-				for (const auto& Mesh : Prepared.Primitives)
+			Reads->InspectView = [&](const FViewInfo& Snapshot) {
+				const auto& Map = Snapshot.Logical.Visibility.PrimitiveViewRelevanceMap;
+				for (const auto* Info : Scene->GetPrimitiveSceneInfos())
 				{
-					const auto& Bounds = Mesh.WorldBounds;
-					if (!Mesh.StaticMeshes) continue;
+					const auto& Item = Map[Info->GetIndex()];
+					if (!Item.bStaticRelevance || !Item.ViewFact.LOD) continue;
+					const auto& Bounds = Info->GetWorldBounds();
+					const auto LOD = Item.ViewFact.LOD->Selected;
 					if (std::abs(Bounds.Min.x) < .001 && std::abs(Bounds.Max.x - 16) < .001
 						&& std::abs(Bounds.Min.y + 16) < .001 && std::abs(Bounds.Max.y) < .001)
-						(*RiverSeamLODs)[3] = Mesh.SelectedLODIndex;
+						(*RiverSeamLODs)[3] = LOD;
 					if (Bounds.Min.y >= -9 || Bounds.Max.y <= -12 || Bounds.Max.y >= -5) continue;
-					if (std::abs(Bounds.Max.x + 16) < .001) (*RiverSeamLODs)[0] = Mesh.SelectedLODIndex;
-					if (std::abs(Bounds.Min.x + 16) < .001) (*RiverSeamLODs)[1] = Mesh.SelectedLODIndex;
+					if (std::abs(Bounds.Max.x + 16) < .001) (*RiverSeamLODs)[0] = LOD;
+					if (std::abs(Bounds.Min.x + 16) < .001) (*RiverSeamLODs)[1] = LOD;
 					if (std::abs(Bounds.Min.x) < .001 && std::abs(Bounds.Max.x - 3) < .001)
-						(*RiverSeamLODs)[2] = Mesh.SelectedLODIndex;
+						(*RiverSeamLODs)[2] = LOD;
 				}
-			});
-			FlushRenderingCommands();
-		}
+			};
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, &Graph, Reads), ERenderViewResult::Success);
+		ASSERT_EQ(Color.size(), Size * Size * 8u);
 	};
 	FRDGCapture WetGraph, AutomaticGraph, OceanGraph, DryGraph;
 	FByteBuffer WetColor, AutomaticColor, OceanColor, DryColor;
@@ -219,9 +214,8 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 					{
 						EXPECT_EQ(Work->Frame, GRenderFrameCounterRenderThread);
 						EXPECT_EQ(Work->StaticHits, 30u);
-						EXPECT_EQ(Work->ReceiverCaptures, 0u);
-						EXPECT_EQ(Work->ReceiverSectionArrays, 0u);
-						EXPECT_EQ(Work->ReceiverMaterialSelections, 0u);
+						EXPECT_EQ(Work->UncachedStaticMeshes, 0u);
+						EXPECT_EQ(Work->MaterialChecks, 0u);
 						EXPECT_EQ(Work->DynamicBuilds, 0u);
 						EXPECT_EQ(Work->ShaderSelections, 0u);
 						EXPECT_EQ(Work->Pipelines, 0u);

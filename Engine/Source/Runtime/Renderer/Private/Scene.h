@@ -19,7 +19,6 @@ namespace Durin
 	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
 	class FScene;
 	class FRDGBuilder;
-	class FMeshDrawDescriptionCache;
 	class FGPUScene;
 	class FRendererModule;
 	struct FRendererResources;
@@ -60,7 +59,6 @@ namespace Durin
 		) -> void override;
 		RENDERER_API auto UpdateSkyLighting() -> void override;
 		std::shared_ptr<FSkyLightingSceneState> SkyLighting = std::make_shared<FSkyLightingSceneState>();
-		auto FindMeshPreparation() -> FMeshDrawDescriptionCache*;
 		auto WaitForCacheMeshDrawCommandsTask() -> void;
 		RENDERER_API auto FindCachedMeshDrawCommands() -> RendererPrivate::FCachedMeshDrawCommandStorage*;
 		RENDERER_API auto GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
@@ -141,7 +139,6 @@ namespace Durin
 		auto AttachPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		auto CheckPrimitiveArrays() const -> void;
 		auto DetachPrimitive(FPrimitiveSceneInfo& Info) -> void;
-		auto InvalidateMeshPreparation() -> void;
 		std::shared_ptr<RendererPrivate::FCachedMeshDrawCommandStorage> CachedDrawLists;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
 		std::vector<FPrimitiveSceneInfo*> AddedPrimitives;

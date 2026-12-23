@@ -61,7 +61,7 @@ namespace Durin
 			auto& Resources = State->Resources;
 			const auto& Previous = Resources.PreparationConfigRenderThread.Settings;
 			if (Previous.bForward != Config.Settings.bForward || Previous.bHybrid != Config.Settings.bHybrid)
-				RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources(true);
+				RendererPrivate::FCachedMeshDrawCommandStorage::SynchronizeCachedMeshDrawCommands(true);
 			Resources.PreparationConfigRenderThread = Config;
 			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
 			Resources.InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);
@@ -190,7 +190,7 @@ namespace Durin
 #if PSO_PRECACHING_VALIDATE
 		PSOPrecacheValidation::Clear();
 #endif
-		RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources();
+		RendererPrivate::FCachedMeshDrawCommandStorage::SynchronizeCachedMeshDrawCommands();
 		State->Resources.Coordinator.Apply_RenderThread(Cause);
 		CompileGlobalShaderMap();
 	}

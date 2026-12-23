@@ -13,6 +13,7 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RenderResource.h"
+#include "RDG/RDG.h"
 #include "Profiling/Profiling.h"
 
 namespace Durin
@@ -22,6 +23,7 @@ namespace Durin
 		std::map<FRHISamplerDesc, FSamplerRHIRef> TextureSamplers;
 		auto CheckRenderingThreadShutdown() -> void
 		{
+			FRDGBuilder::WaitForAsyncDeleteTask();
 			TextureSamplers.clear();
 			FRHITextureReference::DefaultTexture = nullptr;
 			const bool bResourcesReleased =

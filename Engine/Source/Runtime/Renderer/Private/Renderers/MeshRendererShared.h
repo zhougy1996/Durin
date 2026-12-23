@@ -8,7 +8,7 @@
 
 #include "Renderers/MeshRenderingCommon.h"
 #include "Renderers/SurfaceMaterial.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/DirectionalShadowView.h"
 
@@ -142,82 +142,5 @@ namespace Durin::RendererPrivate
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, ResolveSurfaceBinding, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 
-
-	inline auto MakeMeshDrawSortKey(
-		EMeshBasePass Pass,
-		const FEffectiveMeshPipelineKey& PipelineKey,
-		const FMaterialRenderRepresentation& Representation,
-		uint32 NumVertices,
-		const FVertexDeclarationElementList& Elements,
-		const std::array<uint32, 6>& Geometry,
-		uint64 PrimitiveId,
-		uint32 LODIndex,
-		uint64 SectionIndex,
-		uint64 BatchId = 0
-	) -> FMeshDrawSortKey
-	{
-		FMeshDrawSortKey Result;
-		Result.Pipeline = {
-			static_cast<uint32>(Pass),
-			static_cast<uint32>(PipelineKey.VertexDomain),
-			static_cast<uint32>(PipelineKey.Rasterizer.PolygonMode),
-			static_cast<uint32>(PipelineKey.Rasterizer.CullMode),
-			static_cast<uint32>(PipelineKey.Rasterizer.FrontFace),
-			PipelineKey.Depth.bEnableTest ? 1u : 0u,
-			PipelineKey.Depth.bEnableWrite ? 1u : 0u,
-			static_cast<uint32>(PipelineKey.Depth.CompareOp),
-			PipelineKey.ColorBlend.bEnable ? 1u : 0u,
-			static_cast<uint32>(PipelineKey.ColorBlend.SrcColorFactor),
-			static_cast<uint32>(PipelineKey.ColorBlend.DstColorFactor),
-			static_cast<uint32>(PipelineKey.ColorBlend.ColorOp),
-			static_cast<uint32>(PipelineKey.ColorBlend.SrcAlphaFactor),
-			static_cast<uint32>(PipelineKey.ColorBlend.DstAlphaFactor),
-			static_cast<uint32>(PipelineKey.ColorBlend.AlphaOp),
-			static_cast<uint32>(PipelineKey.ColorBlend.ColorWriteMask),
-			static_cast<uint32>(PipelineKey.FactoryKey.HashValue), static_cast<uint32>(PipelineKey.FactoryKey.HashValue >> 32),
-			static_cast<uint32>(PipelineKey.LayoutKey.HashValue), static_cast<uint32>(PipelineKey.LayoutKey.HashValue >> 32),
-			static_cast<uint32>(PipelineKey.Topology)
-		};
-		Result.MaterialUniform.Representation = Representation;
-
-		if (NumVertices != 0)
-		{
-			size_t LastElement = Elements.size();
-			while (LastElement > 0 && Elements[LastElement - 1].Type == EVertexElementType::None) --LastElement;
-			Result.VertexFactory.resize(1 + LastElement * 6);
-			Result.VertexFactory[0] = NumVertices;
-			for (size_t Index = 0; Index < LastElement; ++Index)
-			{
-				const FVertexElement& Element = Elements[Index];
-				const size_t Base = 1 + Index * 6;
-				if (Element.Type == EVertexElementType::None) continue;
-				Result.VertexFactory[Base] = Element.StreamIndex;
-				Result.VertexFactory[Base + 1] = Element.Offset;
-				Result.VertexFactory[Base + 2] =
-					static_cast<uint32>(Element.Type);
-				Result.VertexFactory[Base + 3] = Element.AttributeIndex;
-				Result.VertexFactory[Base + 4] = Element.Stride;
-				Result.VertexFactory[Base + 5] = static_cast<uint32>(Element.InputRate);
-			}
-		}
-		Result.Geometry = Geometry;
-		Result.PrimitiveId = PrimitiveId;
-		Result.BatchId = BatchId;
-		Result.SelectedLODIndex = LODIndex;
-		Result.SectionIndex = SectionIndex;
-		return Result;
-	}
-
-	inline auto MakeStaticMeshDrawSortKey(
-		const FPreparedStaticMeshPrimitive& Primitive,
-		const FMeshDrawDescription& Draw
-	) -> FMeshDrawSortKey
-	{
-		const auto Elements = Primitive.CollectedBinding != nullptr ? Primitive.CollectedBinding->DeclarationElements : FVertexDeclarationElementList{};
-		const std::array<uint32, 6> Geometry{Draw.Geometry.FirstElement, Draw.Geometry.ElementCount,
-			Draw.Geometry.MinVertexIndex, Draw.Geometry.MaxVertexIndex, Draw.MaterialSlotIndex,
-			Draw.Indices.Range.Stride ? static_cast<uint32>(Draw.Indices.Range.BufferBytes / Draw.Indices.Range.Stride) : 0u};
-		return MakeMeshDrawSortKey(Draw.Pass, Draw.PipelineKey, Draw.MaterialRenderProxy->GetUniformExpressionCache().Representation, Primitive.CollectedBinding != nullptr ? Primitive.CollectedBinding->NumVertices : 0u, Elements, Geometry, Primitive.PrimitiveId.Value, Primitive.SelectedLODIndex, Draw.SectionIndex, Primitive.BatchId);
-	}
 
 } // namespace Durin::RendererPrivate

@@ -7,9 +7,6 @@ namespace Durin
 	class FRendererResourceCoordinator;
 	class FRHICommandListImmediate;
 	struct FViewInfo;
-	class FStaticMeshRenderer;
-	class FGPUSceneDynamicContext;
-	class FScene;
 	struct FPreparedDirectionalShadow;
 	struct FResolvedDirectionalShadow;
 	struct FViewRenderTelemetry;
@@ -22,11 +19,9 @@ namespace Durin
 			FRendererResourceCoordinator& InCoordinator);
 		~FDirectionalShadowRenderer();
 
-		// Returns whether all requested caster resources are complete. The resolved target permits drawing ready casters.
-		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
-			FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
-			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-			const FGPUSceneDynamicContext& ExpectedContext) -> void;
+		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList,
+			size_t LightIndex, const FPreparedDirectionalShadow& Shadow, FResolvedDirectionalShadow& ResolvedShadow,
+			FViewRenderTelemetry& Telemetry) -> void;
 		auto Trim_RenderThread(std::span<const FViewInfo> Views) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 

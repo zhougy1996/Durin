@@ -40,7 +40,7 @@ namespace Durin
 	};
 	struct FMeshInstanceRun
 	{
-		FPrimitiveInstanceId FirstInstance;
+		uint32 FirstRelativeInstance; // Offset in the published primitive range, in GPUScene order.
 		uint32 NumInstances = 0;
 	};
 
@@ -152,7 +152,8 @@ namespace Durin
 		FMatrix LocalToWorld{1.0};
 	};
 
-	// Scene registration collects static batches and their LOD screen sizes.
+	// Static elements must reference the owning scene primitive. Submit frame-local
+	// shader data through CollectMeshBatches instead.
 	class FStaticPrimitiveDrawInterface
 	{
 	public:

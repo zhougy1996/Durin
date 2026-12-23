@@ -147,7 +147,7 @@ namespace Durin::RDGPrivate
 		{
 			bRoot = true;
 		}
-		void Execute(FRHICommandList&, std::shared_ptr<const FRHIParallelRenderPassInfo>) const override
+		void Execute(FRHICommandList&) const override
 		{
 			require(false);
 		}

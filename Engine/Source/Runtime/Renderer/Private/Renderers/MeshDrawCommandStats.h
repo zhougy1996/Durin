@@ -37,15 +37,16 @@ namespace Durin::RendererPrivate
 {
 	struct FVisibleMeshDrawCommandStatsData
 	{
-		uint32 SourceDrawIndex = 0, NumSourceDraws = 0, NativeSubmissions = 0;
+		bool bSpline = false;
+		uint32 NumSourceDraws = 0, NativeSubmissions = 0;
 		bool bSucceeded = false, bIndirect = false;
 	};
 	struct FMeshDrawCommandPassStats
 	{
 		std::vector<FVisibleMeshDrawCommandStatsData> DrawData;
 		std::shared_ptr<const FGPUCullingVisibilityQuery> GPUVisibility;
-		auto Record(uint32 Source, uint32 Count, bool Success, uint32 NativeCalls, bool Indirect) -> void
-		{ DrawData.push_back({Source, Count, NativeCalls, Success, Indirect}); }
+		auto Record(bool bSpline, uint32 Count, bool Success, uint32 NativeCalls, bool Indirect) -> void
+		{ DrawData.push_back({bSpline, Count, NativeCalls, Success, Indirect}); }
 	};
 	// One render invocation owns CPU/GPU requests and pass results. Output handles
 	// retain immutable observations after the command-local manager is destroyed.

@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -231,7 +231,7 @@ supplies the texture, tint and intensity. See [Sky Rendering](../../Assets/Famil
 
 ## Editor Hit Proxies
 
-The render-thread scene supplies visibility and prepared mesh batches to the
+The render-thread scene supplies visibility and mesh batches to the
 on-demand Hit Proxy pass. `FHitProxyRenderRequest` carries request-local numeric
 IDs and detached overlay triangles. The editor retains weak Actor/component
 identities and resolves the synchronous ID readback on the game thread.

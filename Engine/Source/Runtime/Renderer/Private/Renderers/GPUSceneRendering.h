@@ -3,12 +3,15 @@
 #include "CoreMinimal.h"
 #include "RendererAPI.h"
 #include "GPUScene.h"
+#include "Rendering/MeshBatch.h"
+#include "Rendering/PrimitiveCustomData.h"
 #include "PrimitiveSceneShaderData.h"
 #include "InstanceUniformShaderParameters.h"
 #include "RDG/RDG.h"
 
 namespace Durin
 {
+	class FPrimitiveSceneInfo;
 	class FGPUSceneDynamicContext;
 	// Owned by the author of a single scene graph, including standalone captures.
 	class FSceneUniformBuffer
@@ -27,44 +30,40 @@ namespace Durin
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Buffer;
 	};
 
-	struct FGPUSceneInstanceRange
-	{
-		uint32 FirstInstance;
-		uint32 NumInstances;
-	};
 	struct FGPUScenePrimitiveData
 	{
 		uint32 InstanceId = INDEX_NONE_U32;
-		uint32 InstanceIdOffset = INDEX_NONE_U32;
-		std::vector<FGPUSceneInstanceRange> InstanceRanges;
-		uint32 RangeInstanceCount = 0;
+		std::shared_ptr<const FMeshInstanceRuns> Runs;
 		auto HasInstanceId() const -> bool { return InstanceId != INDEX_NONE_U32; }
+		auto GetRunInstanceCount() const -> uint32 { return Runs ? Runs->NumInstances : 0; }
 		auto FitsInstanceCount(uint32 Count) const -> bool
 		{
-			return InstanceId < Count && std::ranges::all_of(InstanceRanges, [Count](const auto& Range) {
-				return uint64(Range.FirstInstance) + Range.NumInstances <= Count;
-			});
+			return InstanceId < Count && (!Runs || std::ranges::all_of(Runs->Runs, [this, Count](const auto& Run) {
+				return uint64(InstanceId) + Run.FirstRelativeInstance + Run.NumInstances <= Count;
+			}));
 		}
 	};
-	struct FPreparedStaticMeshView;
-	// One per view. Only committed records escape Collect.
-	struct FGPUScenePrimitiveCollector
+
+	struct FDynamicPrimitiveShaderData
+	{
+		FMatrix LocalToWorld{1.0};
+		FBox WorldBounds;
+		FPrimitiveCustomData CustomPrimitiveData;
+		FPrimitiveCustomData CustomInstanceData;
+	};
+
+	// Only the submission owns allocations. Passes copy IDs and retain immutable relative runs.
+	struct FGPUSceneView
 	{
 		FGPUSceneDynamicContext* Context = nullptr;
-		std::vector<FGPUScenePrimitiveData> Records;
+		uint64 PersistentRevision = 0;
+		uint32 FirstDynamicInstance = 0;
+		uint32 NumDynamicInstances = 0;
 
-		auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool
-		{
-			if (Context) return Context == &Expected;
-			return Records.empty();
-		}
-
-		RENDERER_API static auto Collect(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext,
-			std::vector<uint32>* DirectIds = nullptr) -> FGPUScenePrimitiveCollector;
-	private:
-		auto Add(uint32 Index) -> void { DynamicIndices.push_back(Index); }
-		auto Commit(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext) -> bool;
-		std::vector<uint32> DynamicIndices;
+		RENDERER_API auto GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const -> FGPUScenePrimitiveData;
+		RENDERER_API auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool;
+		RENDERER_API auto Bind(FGPUSceneDynamicContext& Submission, uint64 Revision,
+			std::span<const FDynamicPrimitiveShaderData> Dynamic) -> bool;
 	};
 	// A submission-scoped upload owner for dynamic/unpublished mesh facts. Scene
 	// members reuse persistent attributes; ID lists belong to this submission.
@@ -83,7 +82,8 @@ namespace Durin
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 
 	private:
-		friend struct FGPUScenePrimitiveCollector;
+		friend struct FGPUSceneView;
+		uint64 BoundRevision = 0;
 		std::shared_ptr<FGPUScene> GPUScene;
 		std::vector<FGPUSceneDynamicAllocation> Allocations;
 		bool bStandaloneScene = false;

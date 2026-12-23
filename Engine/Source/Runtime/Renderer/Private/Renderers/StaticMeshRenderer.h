@@ -19,17 +19,23 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRHICommandList;
 	struct FStaticMeshRenderObservations;
-	struct FPreparedStaticMeshView;
 	struct FInstanceCullingDrawParams;
-	struct FResolvedStaticMeshView;
-	namespace RendererPrivate { struct FMeshPassShaderBindings; class FMeshPassProcessor; }
-	struct FPreparedStaticMeshDraw;
-	struct FPreparedStaticMeshPrimitive;
+	struct FMeshDrawCommandPassSet;
+	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; struct FMeshPassShaderBindings; class FMeshPassProcessor; }
 	enum class ERasterMode : uint8;
 	enum class ERenderMode : uint8;
 	struct FRHIUniformBufferRange;
 	struct FSceneView;
 	enum class EMeshBasePass : uint8;
+
+	struct FSceneVisibilityResult;
+	struct FHitProxyPassBindings
+	{
+		std::unordered_map<uint64, uint32> Ids;
+		std::vector<uint32> DirectIds;
+		std::vector<FRHIUniformBufferRange> IdUniforms;
+		bool bFrameDependent = false;
+	};
 
 	// Selects scene commands and prepares frame-local draws for uncached passes.
 	class FStaticMeshRenderer final
@@ -38,37 +44,23 @@ namespace Durin
 		explicit FStaticMeshRenderer(RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials)
 			: SurfaceMaterials(InSurfaceMaterials) {}
 		// Pure recording over prepared immutable resources; counters belong to the caller.
-		static auto RecordShadow(FRHICommandList& CommandList, FResolvedStaticMeshView& ResolvedView,
+		static auto RecordShadow(FRHICommandList& CommandList, FMeshDrawCommandPassSet& ResolvedView,
 			const FInstanceCullingDrawParams& PassParameters) -> void;
 
 		FStaticMeshRenderer(const FStaticMeshRenderer&) = delete;
 		auto operator=(const FStaticMeshRenderer&)
 			-> FStaticMeshRenderer& = delete;
 
-		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FResolvedStaticMeshView& ResolvedView,
+		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FMeshDrawCommandPassSet& ResolvedView,
 			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
-		auto ExecutePreparedDraw_RenderThread(
-			FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Draw, FResolvedStaticMeshView& ResolvedView, RendererPrivate::EMeshPipelinePass Pass, FMeshDrawCommandStateCache* BindingGroup = nullptr, const FInstanceCullingDrawParams* PassParameters = nullptr
-		) -> void;
-		auto FinalizeExecution_RenderThread(FResolvedStaticMeshView& ResolvedView)
+		auto FinalizeExecution_RenderThread(FMeshDrawCommandPassSet& ResolvedView)
 			-> void;
-		enum class EUniformPreparation : uint8 { Complete, Partial, Failed };
-		enum class EViewPasses : uint8 { Receiver, ReceiverWithGBuffer, Shadow };
-		auto PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FGPUSceneDynamicContext& ExpectedContext, EViewPasses Passes)
-			-> EUniformPreparation;
+		auto BuildMeshPasses(FRHICommandListImmediate& Commands, FScene& Scene, const FSceneView& View,
+			FSceneVisibilityResult& Selection, FGPUSceneDynamicContext& Dynamic, FMeshDrawCommandPassSet& Output,
+			ERenderPreparationMode Mode, std::optional<std::array<float, 3>> Bias = {},
+			FHitProxyPassBindings* Picking = nullptr) -> bool;
 
 	private:
-		struct FMaterialGroup
-		{
-			const FMaterial* ReadyMaterial = nullptr;
-			bool bRequested = false;
-		};
-		auto PrepareUniforms_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::span<FMaterialGroup> Groups) -> EUniformPreparation;
-		auto QueueDrawPasses_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::span<const FMaterialGroup> Groups) -> void;
-
 		RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials;
 	};
 } // namespace Durin

@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-23
 
 ## Compilation and Ordering
 
@@ -235,20 +235,31 @@ still opens and closes its own native render pass and binds its own state.
 A submission boundary (including a dispatch hint) or the start of an
 alias lifetime cuts the set. Compute and copy callbacks keep separate lists.
 
-`RDG.DispatchParallelPassSets` prepares resources before launching up to
-eight set writers. The parent can queue a ready prefix while later sets
-record. Graph dependencies preserve GPU order without forcing a CPU wait
-between sets. Immediate work and uploads end parallel recording.
-An isolated single pass or execution without a scheduler runs inline.
-`RDG.WaitForParallelPassSets` joins writers before last-use releases in
-compiled order. Each set also joins its writer during unwinding.
+The execution thread prepares resources for adjacent owned lists before
+launching their writers. The scheduler worker count bounds lookahead.
+Completed readers free capacity individually. When all slots are occupied
+the producer records the next list itself. Immediate callbacks and uploads
+stop lookahead and can run while earlier independent writers are pending.
+Without a scheduler recording stays synchronous. The parent always queues
+lists in scheduled order. RHI consumes each writer's dispatch prerequisite.
+
+The compiled release events return logical pool slots in pass order. Native
+references remain in graph storage while any recording callback can access
+them. The allocator can reuse a slot according to the compiled queue order
+and retirement fences. Returning it does not invalidate the original pass's
+CPU access. An async owned raster pass gets its own list and completion
+boundary. Owned writers and child recording scopes read the same stable
+graph state. The [delete task](RenderGraph.md#dispatched-raster-recording)
+owns that state after the builder goes away. Renderer observations that
+borrow view data must finish before the view is released.
 
 `SetDrawCounter` associates subsequent declarations with an optional
 `FRHIDrawCounter` until replaced or cleared. Only retained callbacks contribute.
 An explicit counter can force a synchronous draw-count observation at the
 callback boundary, including for complete raster passes.
 The counter must remain alive until recording completes. The caller can read
-the aggregate after execution without retaining per-pass statistics.
+the aggregate after waiting for any async passes that contribute to it.
+Immediate counters may request synchronous draw totals and reduce overlap.
 
 Queued command payloads own their CPU inputs independently of the graph until
 batch translation. [GPU resource leases](../RHI/RHICommandExecution.md#ownership-through-replay)
@@ -293,14 +304,12 @@ predecessor stays live through its successor's first use. Resources needed by fi
 barriers return after the epilogue. Extraction takes counted references before
 returning allocator borrows and publishes destinations after all releases succeed.
 
-[Dispatched raster children](RenderGraph.md#dispatched-raster-recording) can
-outlive the last logical use of any declared attachment, buffer or view.
-The compiler schedules those CPU releases in the existing epilogue, even
-if a later pass also uses the backing or a complete pass finishes inline.
-Logical GPU use and alias barriers retain their original positions.
-Ordinary passes keep their last-use return points. On recording unwind the graph drains readers,
-discards pending publications and returns outstanding borrows. Each backing
-is detached before calling the allocator, including when release throws.
+[Dispatched raster children](RenderGraph.md#dispatched-raster-recording)
+and owned lists can outlive the last logical use of a resource. `Release`
+ends the logical pool borrow. RDG keeps the backing, view caches and barrier
+masks stable until recording finishes. Unwind drains the readers, discards
+unpublished observations and returns outstanding borrows. Each allocation
+is marked returned before calling the allocator, including when release throws.
 Ordinary allocations are borrowed across their recorded uses; preserving their
 contents across executions requires extraction, not merely a strong reference.
 

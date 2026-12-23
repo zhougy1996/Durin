@@ -31,6 +31,7 @@ namespace Durin::RendererPrivate
             Binding->Streams = {{0, Element.Vertices.Buffer, 0, 12}};
             Binding->NumVertices = 3;
             FMeshBatch Batch;
+            Batch.PrimitiveIdMode = EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo;
             Batch.GeometryRecord = FMeshGeometryRecord::Publish(std::move(Binding), {Element}).value();
             Batch.SegmentIndex = 0;
             PDI->DrawMesh(Batch, 1.f, nullptr);
@@ -38,13 +39,11 @@ namespace Durin::RendererPrivate
     };
 
     inline auto AddTestMeshDrawCommand(FParallelMeshDrawCommandPass& Pass,
-        FMeshDrawCommand Initializer, uint32 SourceDrawIndex) -> void
+        FMeshDrawCommand Initializer, uint32 FirstInstanceInput) -> void
     {
-        FPreparedStaticMeshPrimitive Primitive;
-        FPreparedStaticMeshDraw Draw; Draw.ResolvedIndex = SourceDrawIndex;
-        FResolvedStaticMeshView::FMaterialUniform Material;
+        FMeshMaterialUniforms Material;
         const FMeshPassShaderBindings Bindings({}, {Initializer.CachedPipelineId, {.Pass = Pass.GetPass()}});
-        FMeshDrawCommandBuildInput Input{Primitive, Draw, Bindings, Material};
+        FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, nullptr, Bindings, Material, {}, INDEX_NONE_U32, FirstInstanceInput};
         FDynamicPassMeshDrawListContext Context(Pass);
         auto& Command = Context.AddCommand(Initializer);
         Context.FinalizeCommand(Input, Command);

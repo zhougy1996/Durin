@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -93,6 +93,9 @@ failure releases all resources already initialized so a later retry starts
 clean.
 
 Editor viewport picking uses the renderer's HitProxy pass and GPU readback.
+Relevance requests per-view commands for selected meshes. The processor
+binds request-specific IDs and opacity masks. The request keeps ID uniforms
+and direct instance offsets alive through recording.
 LOD resources retain no dedicated CPU picking hierarchy. Collision acceleration
 belongs to PhysicsCore geometry resources published through BodySetup. See
 [Viewport Editing Architecture](../../../Editor/Architecture/LevelEditing/ViewportEditing.md)
@@ -247,7 +250,7 @@ change invalidates every dependent shader artifact.
 
 ### SplineMesh vertex deformation domain
 
-Prepared mesh identity includes factory type and binding-layout keys in
+Mesh command identity includes factory type and binding-layout keys in
 shader-map, effective graphics-pipeline and draw-sort keys. Pipeline identity
 also includes vertex declaration and topology. Local/Spline labels remain in
 diagnostics and ordering; registered factory implementations select and bind
@@ -283,18 +286,23 @@ intersecting, invalid-bounds fallback, invalid-view fallback, or
 culling-disabled classification. Only typed visible family lists feed feature
 preparation. Invalid bounds or frustum inputs stay conservatively visible and
 increment their named fallback counters; finite fully outside bounds never
-reach StaticMesh preparation or a base-pass draw.
+reach mesh command selection or a base-pass draw.
 
 The selected LOD addresses the [published section ranges](StaticMeshBatchPublication.md#publication-boundary).
 A section's geometry, factory and cached pass variants
 are stable until invalidation. Shadow bias and current instance IDs remain view decisions.
 
-Each `FViewInfo` owns the visibility and relevance maps. Collection merges
-static references in packed order and rebases each primitive's first reference.
-Providers that require the render thread finish gathering there. Receiver
-preparation consumes the ordered scene infos and clears the borrowed list.
-Shadow packets select LOD from their own projection and can include casters
-with no receiver relevance. Each view keeps its own prepared work.
+The view owns visibility, LOD and pass decisions. The scene owns published
+geometry until invalidation. Readers must retain resources or protect their
+borrow through use. Each cascade selects from the same publication using its
+own caster LOD. Frame construction accepts explicit build requests only.
+
+Each `FViewInfo` owns its visibility and relevance maps. After publication,
+`ComputeRelevance` selects commands for the chosen LOD into range-local pass
+lists. The receiver merges those lists in packed range order. Only explicit
+uncached meshes and dynamic providers need frame construction. Providers
+requiring the render thread finish gathering there. Shadow packets select LOD
+from their own projection and can include casters with no receiver relevance.
 
 For each `FSceneView`, Renderer walks the visible mesh candidates and projects
 their authoritative world-AABB corners into the fitted content viewport. It
@@ -305,20 +313,14 @@ then higher detail; invalid projection or bounds math conservatively requests
 LOD 0. `FSceneViewSettings::Mode.LODMode` selects automatic behavior or the qualified
 forced-LOD-0 comparison path without process-global state.
 
-Preparation stores transform, diagnostic requested/selected indices, and a
-retained `FVertexFactoryInputBinding` in `FPreparedStaticMeshPrimitive`. Opaque,
-Masked and Translucent records reference that primitive by vector index and own
-checked draw ranges, buffer views, material, pass, shader-map, graphics-state and
-sort facts. The input snapshot retains vertex declarations and streams instead
-of borrowing LOD/section/factory objects. Execution binds those resources and
-forwards direct indexed/non-indexed RHI arguments without rescanning scene
-membership or reading an implicit LOD 0.
-
-`FMeshDrawDescription` owns these logical collection facts; it replaces
-`FStaticMeshDrawCommandTemplate`. Visible records reference descriptions rather
-than copying stable payloads. The description cache retains unused entries
-across visibility changes and evicts unused entries when it exceeds 512;
-descriptions selected by the current submission remain owned independently.
+The view records requested and selected LOD in primitive relevance. A cached
+mesh contributes a command reference and an instance input to each eligible
+pass. Dynamic and uncached elements enter `FMeshPassProcessor::AddMeshBatch`
+with their original batch and element index. The processor reads the factory
+binding, selects the material and pipeline, and writes the draw arguments and
+stream bindings into the pass command. Recording uses those arguments directly.
+The pass set retains dynamic streams and material ranges through recording.
+Scene publication owns retained static streams.
 
 Mesh vertex factories read [GPUScene](GPUScene.md) records for view-independent
 transforms, bounds, determinant parity and split high/low origins.
@@ -346,22 +348,18 @@ Spline and sorted translucency retain individual commands. Staggered cascade
 updates remain outside this contract.
 
 View-local telemetry conserves visible candidates against prepared plus rejected
-primitives. Each prepared primitive records its requested and selected LOD.
+primitives. Primitive relevance records requested and selected LOD.
 Selected section and triangle totals reconcile with their
 Opaque, Masked, and Translucent pass totals. Resource preparation and execution
 separately conserve attempted draws against successful plus rejected draws, so a
 failed shader, pipeline, sampler, or incomplete command remains attributable to
-its rejection phase. Preparation checks that sorting the Opaque and Masked draws
-preserves or reduces the number of state groups in each list. When a detailed
+its rejection phase. When a detailed
 telemetry sink is registered, Renderer publishes a snapshot for each successfully
 submitted view.
 
-Opaque and Masked execute first after deterministic value-based grouping. Their
-keys compare effective pass and pipeline state, validated uniform bytes, vertex-factory declaration facts, section geometry,
-then primitive id, selected LOD, and section index. Pointer addresses and
-unordered-container iteration
-never break ties. Grouping may reduce or preserve state groups but cannot move a
-draw across pass order. Both passes use blending disabled, depth test `Less`,
+Receiver pass setup orders Opaque and Masked commands by base-pass bucket,
+then state bucket and original input order. Grouping stays within each
+base-pass bucket. Both passes use blending disabled, depth test `Less`,
 and automatic depth writes enabled. Translucent executes last with straight-alpha
 color factors `SrcAlpha`/`OneMinusSrcAlpha`, alpha factors
 `One`/`OneMinusSrcAlpha`, and automatic depth writes disabled. Explicit Enabled
@@ -375,12 +373,12 @@ local-to-world determinant parity changes the effective front face from
 clockwise to counter-clockwise. Solid/Wireframe and Lit/Unlit remain orthogonal
 pipeline/shader choices.
 
-Translucent items sort independently per view by descending squared distance
-from the camera to the transformed section-bounds center. Invalid section bounds
-fall back to primitive world bounds and then transformed local origin. Equal
-distance uses the same complete value key, including selected LOD and section
-facts, without weakening distance-first order. This deterministic center metric
-does not provide per-triangle ordering for intersecting geometry.
+Translucent commands sort back to front within each view. The view selects
+signed depth or squared distance. Projection mode uses depth for orthographic
+views and distance for perspective views. The sort point is the transformed
+section center when valid and the world bounds center otherwise. Primitive ID,
+section ID and input order break ties. Intersecting geometry has no
+per-triangle ordering guarantee.
 
 ## Material Binding Contract
 

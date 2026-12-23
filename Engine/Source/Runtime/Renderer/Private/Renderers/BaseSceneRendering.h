@@ -18,12 +18,10 @@ namespace Durin
 	struct FViewInfo;
 	struct FResolvedSceneResources;
 	class FStaticMeshRenderer;
-	struct FPreparedReceiverGeometry;
 
 	struct FSceneGeometryRecordInputs final
 	{
 		const FViewInfo& View;
-		const FPreparedReceiverGeometry& Receiver;
 		const FInstanceCullingDrawParams* MeshPassParameters = nullptr;
 	};
 

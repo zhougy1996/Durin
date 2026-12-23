@@ -13,7 +13,6 @@
 namespace Durin
 {
 	struct FViewInfo;
-	struct FPreparedReceiverGeometry;
 	struct FSceneRenderTelemetry;
 
 	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
@@ -34,7 +33,6 @@ namespace Durin
 	struct FGBufferFeatureInputs final
 	{
 		const FViewInfo& View;
-		const FPreparedReceiverGeometry& Receiver;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;

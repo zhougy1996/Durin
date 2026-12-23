@@ -178,17 +178,14 @@ namespace Durin
 	}
 
 	FRDGBuilder::FRDGBuilder()
-		: Compiled(std::make_unique<FCompiledState>()), State(std::make_unique<FState>())
+		: State(std::make_unique<FState>())
 	{
+		State->Compiled = std::make_unique<FCompiledState>();
 		static std::atomic<uint64> NextOwner{1};
 		State->Owner = NextOwner.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	FRDGBuilder::~FRDGBuilder()
-	{
-		// Abandoned graphs still own all task inputs, including Blackboard and arena objects.
-		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
-	}
+	auto FRDGBuilder::GetBlackboard() -> FRDGBlackboard& { return State->Blackboard; }
 
 	auto FRDGBuilder::AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
 		std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority, bool bCondition,
@@ -826,6 +823,11 @@ namespace Durin
 			"raster binding unsupported: {} has {} color and {} depth attachments", Declaration.Name, Count, DepthIndex.has_value());
 		if (DepthIndex) Slots[Count++] = *DepthIndex;
 		Declaration.Raster = Options;
+		if (Options.bManualRenderPass)
+		{
+			require(Declaration.Mode == FRDGPass::EMode::Immediate);
+			Declaration.Raster->bAllowMerge = false;
+		}
 	}
 
 	auto FRDGBuilder::SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible) -> void

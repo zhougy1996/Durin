@@ -79,9 +79,9 @@ namespace Durin
 	{
 		using RendererPrivate::EMeshPipelinePass;
 		const auto& Scene = View.Resolved.Scene;
-		const auto& Meshes = Scene.Receiver.StaticMeshes;
+		const auto& Meshes = Scene.Receiver;
 		const auto HasDraws = [&](EMeshPipelinePass Pass) {
-			return !Meshes.GetMeshDrawCommandPass(Pass).GetMeshDrawCommands().empty();
+			return !Meshes.Get(Pass).GetMeshDrawCommands().empty();
 		};
 		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
 			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
@@ -106,7 +106,7 @@ namespace Durin
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
 			Resources.View = RecordInputs.View.GetShaderParameters();
 			Resources.BasePass = RecordInputs.View.GraphResources.BasePassUniformBuffer;
-			Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
+			Resources.InstanceCulling = Inputs.Resolved.Receiver.GetInstanceCullingDrawParams(
 				Graph, Inputs.Resolved.SceneUniformBuffer);
 			Resources.RenderTargets[0] = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			Resources.RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
@@ -151,7 +151,7 @@ namespace Durin
 		const auto& View = Inputs.View;
 		check(CommandList.IsInsideRenderPass());
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
-		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
+		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver,
 			RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
 	}
 
@@ -166,24 +166,19 @@ namespace Durin
 		const FSceneView& View = Inputs.View;
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
-		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
+		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver,
 			RendererPrivate::EMeshPipelinePass::Sky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
 		for (const EMeshBasePass Pass : {
 				 EMeshBasePass::Opaque, EMeshBasePass::Masked
 			 })
 		{
-			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
+			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver,
 				RendererPrivate::EMeshPipelinePass::Forward, Pass, View, Inputs.MeshPassParameters);
 		}
-		FMeshDrawCommandStateCache TranslucentBindings;
-		for (const FPreparedStaticMeshDraw& Draw :
-			 Inputs.Receiver.StaticMeshes.Translucent)
-		{
-			StaticMeshRenderer.ExecutePreparedDraw_RenderThread(CommandList, Draw,
-				ResolvedSceneResources.Receiver.StaticMeshes, RendererPrivate::EMeshPipelinePass::Forward, &TranslucentBindings, Inputs.MeshPassParameters);
-		}
+		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver,
+			RendererPrivate::EMeshPipelinePass::Forward, EMeshBasePass::Translucent, View, Inputs.MeshPassParameters);
 		StaticMeshRenderer.FinalizeExecution_RenderThread(
-			ResolvedSceneResources.Receiver.StaticMeshes
+			ResolvedSceneResources.Receiver
 		);
 	}
 } // namespace Durin

@@ -14,7 +14,6 @@ namespace Durin
 	class FInstanceCullingManager;
 	class FRHICommandListImmediate;
 	struct FInstanceCullingTelemetry;
-	struct FPreparedStaticMeshDraw;
 	struct FMeshDrawCommandStateCache;
 	struct FSceneView;
 
@@ -51,7 +50,7 @@ namespace Durin
 		static constexpr size_t MaximumGeneratedBytes = 4 * 1024 * 1024;
 		RENDERER_API FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::EMeshPipelinePass InPass, FInstanceCullingManager& InManager);
 		// Setup borrows the sources. The submission keeps their GPUScene ranges alive through graph registration.
-		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources,
+		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawInstance> Sources,
 			const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr, bool bMerge = false, size_t Budget = MaximumGeneratedBytes) -> bool;
 		RENDERER_API auto BuildRenderingCommands(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility) -> FInstanceCullingDrawParams;
 		RENDERER_API auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
@@ -117,9 +116,9 @@ namespace Durin
 		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources);
 		RENDERER_API auto RegisterView(const FSceneView& View, std::optional<FViewFrustum> Frustum = {}) -> uint32;
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass, bool bCullInstances = true) -> std::shared_ptr<FInstanceCullingContext>;
-		auto AddBatch(FResolvedStaticMeshView& Meshes, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
+		auto AddBatch(FMeshDrawCommandPassSet& Passes, FGPUSceneDynamicContext* Submission, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
 			bool bAsyncCompute, bool bObserveVisibility) -> void;
-		auto EndDeferredCulling() -> bool;
+		auto BuildRenderingCommands(FMeshDrawCommandPassSet& Passes) -> bool;
 		FSceneUniformBuffer& SceneUniforms;
 
 	private:
@@ -131,7 +130,8 @@ namespace Durin
 			FInstanceCullingDrawParams* Output;
 			bool bAsyncCompute;
 			bool bObserveVisibility;
-			FResolvedStaticMeshView* Meshes = nullptr;
+			FMeshDrawCommandPassSet* Passes;
+			FGPUSceneDynamicContext* Submission;
 		};
 
 		auto BuildDeferredBatch(std::span<const FDeferredBatch> Batches) -> void;

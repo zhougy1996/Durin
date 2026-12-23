@@ -79,27 +79,16 @@ cascade owns its instance overlay and LOD selection. Each cascade gathers
 immutable providers independently of siblings and camera collection.
 Spline and explicit instance callbacks remain on the render thread.
 
-Within one receiver and shadow submission, each static publication has
-its own range of admission indices. Compatible cascades reuse successful
-shadow input facts and the resolved batch from the first successful static
-selection. Failed input capture can retry on a later cascade. Reuse requires
-the same admitted snapshot, static section facts and raster mode. A different
-LOD selects its own mesh index. An opaque caster using the default shadow
-material can share that selection within the submission. This does not
-publish the substitution into the persistent section cache. Each cascade
-still supplies its own visibility, projection and depth bias.
+Each cascade selects ShadowDepth directly by published mesh index and pass.
+Overlapping cascades can borrow the same command with different depth biases.
+A different LOD selects its own mesh. Eligible empty slots emit no command.
+The scene owns default shadow material selection and binding invalidation.
 
-All selected shadow draws request ShadowDepth. Initialize that pass mask
-and request every shadow material group together. Receivers still derive
-their masks per draw, including the separate water depth pass.
-
-Uniform preparation checks shader readiness once per material proxy group
-in each view. The representative command owns the material during queueing.
-A group with no ready material rejects its draws. Each draw must match the
-representative material before scene ownership, publication, input binding
-and instance checks. The borrowed material pointer expires when preparation
-returns. Collection and texture changes can take effect between view families
-in the same render frame.
+Only uncached meshes and dynamic providers need frame builds. The render thread
+checks their uniform groups and queues ShadowDepth requests. Pass setup merges
+the resulting commands with the selected references and preserves instance
+runs. A fully cached cascade needs no batch capture, material regrouping or
+prepared draw.
 
 ## Pass and material contract
 
@@ -213,12 +202,9 @@ separate fitting and caster preparation from resource preparation. Optional
 GPU timings isolate shadow depth from Scene Color. In the separate
 `DirectionalShadowPerformanceVulkanTests` target, `ProfilesFiveBoxesWithPersistentDrawCommands`
 and `ProfilesFrozenHighOverlapPreparationFixture` require warm static command
-hits and zero misses with one and three cascades. For a non-shipping
-diagnostic run, set `DURIN_SHADOW_OVERLAP=1`. The high-overlap fixture
-uses 512 primitives and the small fixture keeps five. Each `ShadowOverlap`
-line reports packet gather time, receiver collection through mesh task
-launch and the intersection of the two intervals. Overlaps across cascades
-can coincide, so their sum does not measure frame-time savings. See
+hits, zero misses and zero dynamic builds with one and three cascades.
+The high-overlap fixture uses 512 primitives and the small fixture keeps five.
+Set `DURIN_MESH_WORK_COUNTS=1` for non-shipping command counters. See
 [deferred lighting qualification](DeferredDirectionalLighting.md#memory-and-qualification)
 for production timing references.
 

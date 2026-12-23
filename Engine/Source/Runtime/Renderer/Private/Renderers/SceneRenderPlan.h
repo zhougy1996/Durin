@@ -11,7 +11,7 @@
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/SceneViewState.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 
 #include "IRendererModule.h"
@@ -21,27 +21,12 @@
 
 namespace Durin
 {
-	// Owns immutable receiver geometry.
-	struct FPreparedReceiverGeometry
-	{
-		std::optional<FViewFrustum> CullingFrustum;
-		FPreparedStaticMeshView StaticMeshes;
-	};
-
-	// Owns one complete directional-shadow preparation and its cascade draws.
+	// Light and projection state. Each cascade writes to its resolved pass.
 	struct FPreparedDirectionalShadow
 	{
 		const FDirectionalLightSceneProxy* Light = nullptr;
 		bool bMainLight = false;
 		FPreparedDirectionalShadowView View;
-		std::array<FPreparedStaticMeshView,
-			DirectionalShadowCascadeCount> StaticMeshes;
-	};
-
-	// Owns receiver execution resources separately from immutable logical preparation.
-	struct FResolvedReceiverGeometry
-	{
-		FResolvedStaticMeshView StaticMeshes;
 	};
 
 	// Keep the exact allocation selected for this shadow alive through graph setup.
@@ -56,10 +41,14 @@ namespace Durin
 	struct FResolvedDirectionalShadow
 	{
 		FDirectionalShadowTarget Target;
-		std::array<FInstanceCullingDrawParams, DirectionalShadowCascadeCount> InstanceCulling;
+		struct FCascade
+		{
+			FRDGPassHandle DepthPass;
+			FMeshDrawCommandPassSet Passes;
+			FInstanceCullingDrawParams InstanceCulling;
+		};
+		std::vector<FCascade> Cascades;
 		auto IsEnabled() const -> bool { return Target.Depth != nullptr; }
-		std::array<FResolvedStaticMeshView,
-			DirectionalShadowCascadeCount> StaticMeshes;
 	};
 
 	// Represents one complete optional cloud preparation.
@@ -87,7 +76,6 @@ namespace Durin
 	struct FSceneRenderPlan
 	{
 		FSceneRenderPreparationConfig PreparationConfig;
-		FPreparedReceiverGeometry Receiver;
 		std::shared_ptr<FOcclusionFeedback> OcclusionFeedback;
 		uint32 OcclusionHistoryHits = 0;
 		std::vector<FPreparedDirectionalShadow> DirectionalShadows;

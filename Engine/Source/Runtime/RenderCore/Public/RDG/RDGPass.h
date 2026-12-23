@@ -61,7 +61,7 @@ namespace Durin
 	class FRDGPass
 	{
 	public:
-		enum class EMode : uint8 { Immediate, Owned, ParallelRaster, Sentinel };
+		enum class EMode : uint8 { Immediate, Owned, Sentinel };
 		struct FInitializer
 		{
 			std::string_view Name;
@@ -186,8 +186,7 @@ namespace Durin
 		friend class FRDGBuilder;
 		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource) -> uint32;
 		const FRDGParameterStruct* const Parameters;
-		virtual void Execute(FRHICommandList& Commands,
-			std::shared_ptr<const FRHIParallelRenderPassInfo> Info = {}) const = 0;
+		virtual void Execute(FRHICommandList& Commands) const = 0;
 	};
 
 	template<typename ParameterStruct, typename ExecuteLambdaType, FRDGPass::EMode TaskMode>
@@ -199,16 +198,13 @@ namespace Durin
 			: FRDGPass(Init, TaskMode), ExecuteLambda(std::forward<F>(Callback)) {}
 
 	private:
-		void Execute(FRHICommandList& Commands,
-			std::shared_ptr<const FRHIParallelRenderPassInfo> Info) const override
+		void Execute(FRHICommandList& Commands) const override
 		{
 			using FList = std::conditional_t<TaskMode == EMode::Owned, FRHICommandList, FRHICommandListImmediate>;
 			auto& List = static_cast<FList&>(Commands);
 			const FRHIDrawCounter::FScope CountDraws(DrawCounter, Commands);
 			const auto& Values = *static_cast<const ParameterStruct*>(GetParameters().GetContents());
-			if constexpr (TaskMode == EMode::ParallelRaster)
-				std::invoke(ExecuteLambda, List, Values, std::move(Info));
-			else if constexpr (std::invocable<ExecuteLambdaType&, FList&, const ParameterStruct&>)
+			if constexpr (std::invocable<ExecuteLambdaType&, FList&, const ParameterStruct&>)
 				std::invoke(ExecuteLambda, List, Values);
 			else
 				std::invoke(ExecuteLambda, List);

@@ -150,12 +150,8 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 						{
 							EXPECT_EQ(Work->Frame, Durin::GRenderFrameCounterRenderThread);
 							EXPECT_GE(Work->StaticHits, PrimitiveCount);
-							EXPECT_LE(Work->FactHits, PrimitiveCount);
-							EXPECT_GT(Work->MaterialChecks, 0u);
-							EXPECT_LT(Work->MaterialChecks, PrimitiveCount);
-							EXPECT_EQ(Work->ReceiverCaptures, 0u);
-							EXPECT_EQ(Work->ReceiverSectionArrays, 0u);
-							EXPECT_EQ(Work->ReceiverMaterialSelections, 0u);
+							EXPECT_EQ(Work->UncachedStaticMeshes, 0u);
+							EXPECT_EQ(Work->MaterialChecks, 0u);
 							EXPECT_EQ(Work->Pipelines, 0u);
 							EXPECT_EQ(Work->ShaderSelections, 0u);
 							EXPECT_EQ(Work->Bindings, 0u);
@@ -217,15 +213,6 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		+ ThreeCascades.LastTelemetry.DirectionalShadow.ShadowUniqueEligibleSplineMeshCasters;
 	EXPECT_EQ(UniqueEligible, PrimitiveCount);
 	if (!bBoxes) EXPECT_GE(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowMembershipPopcount * 2u, UniqueEligible * 3u);
-	EXPECT_EQ(
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowStaticSplinePrimitiveFactBuilds,
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowMembershipPopcount);
-	EXPECT_EQ(
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowSelectedLODFactBuilds,
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowMembershipPopcount);
-	EXPECT_EQ(
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowStaticSplineSectionFactBuilds,
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowMembershipPopcount);
 	EXPECT_GT(SingleLogical.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeLogical.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeDiscovery.MedianNanoseconds, 0u);
@@ -240,6 +227,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		EXPECT_GT(Shadow.ShadowMembershipPopcount, 0u);
 		EXPECT_EQ(Shadow.ShadowPersistentCommandHits, Shadow.ShadowMembershipPopcount);
 		EXPECT_EQ(Shadow.ShadowPersistentCommandMisses, 0u);
+		EXPECT_EQ(Shadow.ShadowDynamicBuilds, 0u);
 	}
 	if (bBoxes) EXPECT_GT(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
 	std::cout
@@ -393,7 +381,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						Poll(Frame);
 						Durin::Tests::FPassCapture Capture;
 						std::chrono::steady_clock::time_point Start;
-						if (Frame >= 0) Capture.InspectPlan = [&](const FSceneRenderPlan& Plan) {
+						if (Frame >= 0) Capture.InspectView = [&](const FViewInfo& Snapshot) {
+							const auto& Plan = *Snapshot.Logical.PreparedView;
 							auto& Row = Rows[Frame];
 							Row.Prepare = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 							Row.Feedback = Plan.OcclusionFeedback;
@@ -467,8 +456,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 TEST(FDirectionalShadowBaselineVulkanTests, ProfilesFrozenHighOverlapPreparationFixture)
 {
 	const auto* Counts = std::getenv("DURIN_MESH_WORK_COUNTS");
-	const auto* Overlap = std::getenv("DURIN_SHADOW_OVERLAP");
-	const bool Large = (Counts && std::string_view(Counts) == "1") || (Overlap && std::string_view(Overlap) == "1");
+	const bool Large = Counts && std::string_view(Counts) == "1";
 	ProfileShadowPreparation(Large ? 512u : 128u, false);
 }
 

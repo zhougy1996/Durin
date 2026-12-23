@@ -53,7 +53,7 @@ namespace Durin
 		uint32 TextureViewsPrepared = 0;
 	};
 
-	// The graph owns physical references only while this logical resource is live.
+	// The graph pins native references through CPU recording, independently of pool reuse.
 	struct FRDGResourceBacking final
 	{
 		FTextureRHIRef Texture;
@@ -78,7 +78,8 @@ namespace Durin
 		// Async executions share one retirement proof across all pool borrows.
 		virtual auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,
 			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void = 0;
-		// Ends the recording borrow. Extracted resources have already left the pool.
+		// Ends the logical pool borrow in graph order. Existing recorders may still
+		// read the backing. Extracted resources have already left the pool.
 		virtual auto Release(const FRDGAllocationRequest&, const FRDGResourceBacking&) -> void {}
 	};
 } // namespace Durin

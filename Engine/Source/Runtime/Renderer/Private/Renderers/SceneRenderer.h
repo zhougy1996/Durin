@@ -60,15 +60,14 @@ namespace Durin
 			FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
 			FSceneViewStatistics* Statistics) -> ERenderViewResult;
-		auto PrepareFamilyMeshes(FRHICommandListImmediate& Commands) -> bool;
-		auto FinishViewCollection(FViewInfo& View) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo,
 			FInstanceCullingResources& CullingResources, FInstanceCullingManager& Manager) -> ERenderViewResult;
-		auto FinishViews(FSceneViewFamilyResult& Result) -> void;
+		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void;
 		auto BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult;
+		void LaunchShadowGather(FViewInfo& ViewInfo, const Tasks::FTask& Publication);
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo

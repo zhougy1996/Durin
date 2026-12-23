@@ -13,19 +13,19 @@ namespace Durin::Tests
 	struct FPassCapture final : ISceneViewExtension
 	{
 		std::vector<FRDGTextureCaptureRequest> TextureCaptures;
-		std::function<void(const FSceneRenderPlan&)> InspectPlan;
+		std::function<void(const FViewInfo&)> InspectView;
 		std::function<void(FRDGBuilder&, const FGBufferGraphOutput&)> PostRenderBasePass;
 		std::function<FRDGPassHandle(FRDGBuilder&, const FPreDisplayInputs&)> PreDisplay;
 
 		void AttachTo(FSceneViewFamily& Family) const
 		{
-			if (InspectPlan || !TextureCaptures.empty() || PostRenderBasePass || PreDisplay) Family.AddViewExtension(std::make_shared<FPassCapture>(*this));
+			if (InspectView || !TextureCaptures.empty() || PostRenderBasePass || PreDisplay) Family.AddViewExtension(std::make_shared<FPassCapture>(*this));
 		}
 
 		void PreRenderView_RenderThread(FRDGBuilder& Graph, const FSceneView& View) override
 		{
 			// FSceneRenderer invokes this extension with the prepared FViewInfo after draw admission.
-			if (InspectPlan) InspectPlan(*static_cast<const FViewInfo&>(View).Logical.PreparedView);
+			if (InspectView) InspectView(static_cast<const FViewInfo&>(View));
 			for (const auto& Request : TextureCaptures) Graph.RequestTextureCapture(Request);
 		}
 

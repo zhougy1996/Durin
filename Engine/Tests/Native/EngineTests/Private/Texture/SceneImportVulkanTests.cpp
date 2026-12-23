@@ -683,7 +683,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				Telemetry.StaticMesh.PreparedStaticMeshSections, ExpectedSections[Index]);
 			EXPECT_EQ(
 				Telemetry.StaticMesh.OpaqueStaticMeshSections, ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.StaticMesh.OpaqueStaticMeshStateGroups, 1u);
 			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshResourceAttemptedDraws,
 				ExpectedSections[Index]);
 			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshResourceSuccessfulDraws,

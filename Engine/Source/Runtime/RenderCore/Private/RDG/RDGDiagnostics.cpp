@@ -44,10 +44,10 @@ namespace Durin
 					.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
 			});
 		}
-		for (uint32 Index = 0; Index < Compiled->Resources.size(); ++Index)
+		for (uint32 Index = 0; Index < State->Compiled->Resources.size(); ++Index)
 		{
-			const auto& Resource = Compiled->Resources[Index];
-			const auto& Lifetime = Compiled->ResourceLifetimes[Index];
+			const auto& Resource = State->Compiled->Resources[Index];
+			const auto& Lifetime = State->Compiled->ResourceLifetimes[Index];
 			Result->Resources.push_back({Index, Resource.Name, Resource.Kind, Resource.bExternal, "unused"});
 			auto& Capture = Result->Resources.back();
 			if (Resource.GraphTexture)
@@ -73,13 +73,13 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::GetPasses() const
-		-> std::span<const FRDGCompiledPass> { return Compiled->Passes; }
+		-> std::span<const FRDGCompiledPass> { return State->Compiled->Passes; }
 
 	auto FRDGBuilder::GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>
 	{
 		if (State->Lifecycle != ERDGBuilderState::Recorded || Pass.Owner != State->Owner
 			|| Pass.Index >= State->Passes.size()) return std::nullopt;
-		const auto Scheduled = Compiled->ScheduledQueues[Pass.Index];
+		const auto Scheduled = State->Compiled->ScheduledQueues[Pass.Index];
 		if (!Scheduled) return std::nullopt;
 		const auto& Execution = State->Execution;
 		const bool bIndependent = *Scheduled == ERDGQueueAssignment::AsyncCompute && Execution.IndependentComputeQueue.has_value();
@@ -87,9 +87,9 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::GetFinalBarriers() const -> const FRDGBarrierBatch&
-	{ return Compiled->FinalBarriers; }
+	{ return State->Compiled->FinalBarriers; }
 	auto FRDGBuilder::GetExecutionPlan() const -> const FRDGExecutionPlan&
-	{ return Compiled->ExecutionPlan; }
+	{ return State->Compiled->ExecutionPlan; }
 
 	auto FRDGBuilder::GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>
 	{ return State->Execution.SubmissionSyncPoints; }
@@ -97,21 +97,21 @@ namespace Durin
 	auto FRDGBuilder::GetStatistics() const -> FRDGStatistics
 	{
 		FRDGStatistics Result;
-		Result.DeclaredPasses = static_cast<uint32>(Compiled->ScheduledQueues.size());
+		Result.DeclaredPasses = static_cast<uint32>(State->Compiled->ScheduledQueues.size());
 		Result.CreatedViews = State->CreatedViews;
-		Result.ScheduledPasses = static_cast<uint32>(Compiled->Passes.size());
+		Result.ScheduledPasses = static_cast<uint32>(State->Compiled->Passes.size());
 		Result.CulledPasses = Result.DeclaredPasses - Result.ScheduledPasses;
-		Result.Dependencies = Compiled->DependencyCount;
+		Result.Dependencies = State->Compiled->DependencyCount;
 		Result.BufferTransitions = static_cast<uint32>(
-			Compiled->FinalBarriers.GetBufferTransitions().size());
+			State->Compiled->FinalBarriers.GetBufferTransitions().size());
 		Result.TextureTransitions = static_cast<uint32>(
-			Compiled->FinalBarriers.GetTextureTransitions().size());
+			State->Compiled->FinalBarriers.GetTextureTransitions().size());
 		auto CountSubresources = [&](const FRDGBarrierBatch& Batch) {
 			for (const auto& Transition : Batch.GetTextureTransitions())
 				Result.TextureTransitionSubresources += Transition.Range.NumMips * Transition.Range.NumArrayLayers;
 		};
-		CountSubresources(Compiled->FinalBarriers);
-		for (const auto& Pass : Compiled->Passes)
+		CountSubresources(State->Compiled->FinalBarriers);
+		for (const auto& Pass : State->Compiled->Passes)
 		{
 			CountSubresources(Pass.Barriers);
 			Result.BufferTransitions += static_cast<uint32>(Pass.Barriers.GetBufferTransitions().size());
@@ -134,14 +134,14 @@ namespace Durin
 		Result.Resources = Diagnostics->Resources;
 		Result.Parameters = Diagnostics->Parameters;
 		// Each handoff indexes the final executable batch after raster placement.
-		for (const auto& Handoff : Compiled->ExecutionPlan.Handoffs)
+		for (const auto& Handoff : State->Compiled->ExecutionPlan.Handoffs)
 		{
-			const bool bFinal = Handoff.ConsumerPass == Compiled->Passes.size();
-			const auto& Batch = bFinal ? Compiled->FinalBarriers : Compiled->Passes[Handoff.ConsumerPass].Barriers;
+			const bool bFinal = Handoff.ConsumerPass == State->Compiled->Passes.size();
+			const auto& Batch = bFinal ? State->Compiled->FinalBarriers : State->Compiled->Passes[Handoff.ConsumerPass].Barriers;
 			FRDGTransition Event{.ResourceId = Handoff.ResourceId,
 				.PassIndex = bFinal ? UINT32_MAX : Handoff.ConsumerPass, .bFinal = bFinal,
 				.SourceQueue = Handoff.SourceQueue,
-				.DestinationQueue = Compiled->ExecutionPlan.Batches[Handoff.Consumer.Index].Queue};
+				.DestinationQueue = State->Compiled->ExecutionPlan.Batches[Handoff.Consumer.Index].Queue};
 			if (Handoff.bTexture)
 			{
 				const auto& Barrier = Batch.GetTextureTransitions()[Handoff.TransitionIndex];
@@ -162,12 +162,12 @@ namespace Durin
 			Result.Transitions.push_back(Event);
 		}
 		std::ranges::stable_sort(Result.Transitions, {}, &FRDGTransition::PassIndex);
-		Result.Dependencies.reserve(Compiled->DependencyCount);
-		Result.Passes.reserve(Compiled->Passes.size());
-		for (size_t Index = 0; Index < Compiled->Passes.size(); ++Index)
+		Result.Dependencies.reserve(State->Compiled->DependencyCount);
+		Result.Passes.reserve(State->Compiled->Passes.size());
+		for (size_t Index = 0; Index < State->Compiled->Passes.size(); ++Index)
 		{
-			const auto& Pass = Compiled->Passes[Index];
-			const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
+			const auto& Pass = State->Compiled->Passes[Index];
+			const auto& Declaration = State->Compiled->RuntimePasses[Index].Declaration;
 			for (const auto& Producer : Declaration.Producers)
 				Result.Dependencies.push_back({Producer.PassIndex, Pass.DeclarationIndex,
 					Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
@@ -180,12 +180,12 @@ namespace Durin
 		std::ranges::sort(Result.Dependencies, [](const auto& A, const auto& B) {
 			return std::tie(A.BeforePass, A.AfterPass) < std::tie(B.BeforePass, B.AfterPass);
 		});
-		Result.ResourceLifetimes = Compiled->ResourceLifetimes;
-		Result.CullingDecisions.reserve(Compiled->ScheduledQueues.size());
-		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
+		Result.ResourceLifetimes = State->Compiled->ResourceLifetimes;
+		Result.CullingDecisions.reserve(State->Compiled->ScheduledQueues.size());
+		for (uint32 Index = 0; Index < State->Compiled->ScheduledQueues.size(); ++Index)
 		{
-			const FRDGPass& Pass = *(Index < State->Passes.size() ? State->Passes[Index].get() : &Compiled->ExportPass);
-			const bool bCulled = !Compiled->ScheduledQueues[Index].has_value();
+			const FRDGPass& Pass = *(Index < State->Passes.size() ? State->Passes[Index].get() : &State->Compiled->ExportPass);
+			const bool bCulled = !State->Compiled->ScheduledQueues[Index].has_value();
 			auto& Decision = Result.CullingDecisions.emplace_back(std::string(Pass.Name), bCulled);
 			if (bCulled) Decision.Reason = "unreachable from a root";
 			else if (!Pass.bRoot) Decision.Reason = "producer dependency";
@@ -194,7 +194,7 @@ namespace Durin
 				Decision.Reason = It->second;
 			else Decision.Reason = "external write";
 		}
-		Result.ExecutionPlan = Compiled->ExecutionPlan;
+		Result.ExecutionPlan = State->Compiled->ExecutionPlan;
 		return Result;
 	}
 }

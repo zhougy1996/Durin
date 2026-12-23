@@ -3,6 +3,7 @@
 #include "Templates/GuardValue.h"
 #include "DynamicRHI.h"
 #include "RenderingThread.h"
+#include "Tasks/TaskScheduler.h"
 #include "Profiling/Profiling.h"
 
 namespace Durin::RDGPrivate
@@ -709,15 +710,86 @@ namespace Durin
 	}
 
 	// Render-thread dispatch can outlive its caller. The graph owns pass parameters and names.
-	static std::vector<Tasks::FTask> AsyncExecuteTasks;
+	namespace
+	{
+		// Graphs may be submitted from independent command list executors. Only the
+		// tail updates are serialized. Recordings never depend on earlier graphs.
+		std::mutex AsyncTaskMutex;
+		Tasks::FTask LastAsyncExecute;
+		Tasks::FTask LastAsyncDelete;
+
+		void AppendExecution(const Tasks::FTask& Execution)
+		{
+			std::lock_guard Lock(AsyncTaskMutex);
+			if (LastAsyncExecute.IsCompleted())
+			{
+				LastAsyncExecute = Execution;
+				return;
+			}
+			Tasks::FTaskEvent Join("RDG.AsyncExecute");
+			Join.AddPrerequisites(Tasks::Prerequisites(LastAsyncExecute, Execution));
+			Join.Trigger();
+			LastAsyncExecute = Join;
+		}
+	}
+
+	FRDGBuilder::~FRDGBuilder()
+	{
+		if (State->Lifecycle != ERDGBuilderState::Recorded)
+		{
+			// Abandoned setup can still reference the builder itself.
+			WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
+			return;
+		}
+		// Parallel graphs also offload destruction when all recording was awaited.
+		if (!State->bParallelExecute && !State->AsyncExecute.IsValid()) return;
+		if (!IsTaskSchedulerRunning())
+		{
+			if (!State->AsyncExecute.IsCompleted()) WaitForParallelRecording(State->AsyncExecute);
+			return;
+		}
+		std::lock_guard Lock(AsyncTaskMutex);
+		auto Dependencies = Tasks::Prerequisites(LastAsyncDelete, State->AsyncExecute);
+		LastAsyncDelete = Tasks::Launch("RDG.AsyncDelete", [Storage = std::move(State)]() mutable {
+			// Release inside the task, before its completion becomes observable.
+			Storage.reset();
+		}, Dependencies);
+	}
+
+	void FRDGBuilder::FinishAsyncRecording()
+	{
+		if (!IsTaskSchedulerRunning())
+		{
+			for (auto& Recording : State->Execution.Recordings) Recording.Publish();
+			return;
+		}
+		Tasks::FTaskEvent Done("RDG.GraphExecute");
+		for (auto& Recording : State->Execution.Recordings)
+		{
+			if (!Recording.Publications.empty())
+			{
+				auto Completion = Tasks::Launch("RDG.Publish", [Callbacks = std::exchange(Recording.Publications, {})]() mutable {
+					for (auto& Publish : Callbacks) Publish();
+					Callbacks.clear();
+				}, Recording.Readers);
+				Recording.Readers.assign(1, Completion);
+			}
+			Done.AddPrerequisites(Recording.Readers);
+		}
+		Done.Trigger();
+		State->AsyncExecute = Done;
+		AppendExecution(Done);
+	}
 
 	auto FRDGBuilder::LaunchParallelRecording(const char* Name, const FRHICommandListBase& Parent,
 		FRHISubCommandList& Child, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
 		std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask
 	{
+		// An unrelated native parent inside a callback has no graph bindings to inherit.
 		const auto* Pass = GExecutingPass && &GExecutingPass->Commands == &Parent ? GExecutingPass : nullptr;
+		requiref(!Pass || Pass->Recording, "Only immediate RDG passes can launch child recordings.");
 		// Reserve the graph's handle before a worker can borrow its parameters.
-		auto* Pending = Pass ? Pass->DispatchTasks : nullptr;
+		auto* Pending = Pass ? &Pass->Recording->Readers : nullptr;
 		if (Pending) Pending->emplace_back();
 		auto Task = Tasks::Launch(Name, [Graph = Pass ? &Pass->Resources.Graph : nullptr,
 			Index = Pass ? Pass->Resources.PassIndex : 0u, Parameters = Pass ? &Pass->Parameters : nullptr,
@@ -737,20 +809,15 @@ namespace Durin
 			}
 		}, Prerequisites);
 		if (Pending) Pending->back() = Task;
-		if (IsInRenderingThread() && !Task.IsCompleted())
-		{
-			if (AsyncExecuteTasks.size() == AsyncExecuteTasks.capacity())
-				std::erase_if(AsyncExecuteTasks, [](const auto& Reader) { return Reader.IsCompleted(); });
-			AsyncExecuteTasks.push_back(Task);
-		}
+		else if (!Task.IsCompleted()) AppendExecution(Task);
 		return Task;
 	}
 
 	void FRDGBuilder::AddDispatchCompletion(FRHICommandListImmediate& Parent, TMoveOnlyFunction<void()> Publish)
 	{
 		const auto& Scope = FRDGRecordingScope::ForCommandList(Parent);
-		require(Scope.DispatchTasks && Publish);
-		Scope.Resources.Graph.State->Execution.DispatchCompletions.push_back(std::move(Publish));
+		require(Scope.Recording && Publish);
+		Scope.Recording->Publications.push_back(std::move(Publish));
 	}
 
 	void FRDGBuilder::WaitForParallelRecording(const Tasks::FTask& Task)
@@ -761,27 +828,51 @@ namespace Durin
 		else require(Task.Wait());
 	}
 
-	void FRDGBuilder::FState::FExecutionState::DrainDispatchTasks()
+	void FRDGPassRecording::Drain()
 	{
-		for (const auto& Task : DispatchTasks)
-			if (Task.IsValid()) WaitForParallelRecording(Task);
-		DispatchTasks.clear();
+		for (const auto& Task : Readers)
+			if (!Task.IsCompleted()) FRDGBuilder::WaitForParallelRecording(Task);
+		Readers.clear();
 	}
 
-	void FRDGBuilder::WaitForDispatchPasses()
+	void FRDGPassRecording::Publish()
 	{
-		auto& Execution = State->Execution;
-		if (Execution.DispatchTasks.empty() && Execution.DispatchCompletions.empty()) return;
-		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForDispatchPasses");
-		Execution.DrainDispatchTasks();
-		for (auto& Publish : std::exchange(Execution.DispatchCompletions, {})) Publish();
+		Drain();
+		for (auto& Callback : std::exchange(Publications, {})) Callback();
+	}
+
+	void FRDGBuilder::WaitForPassRecording(FRDGPassHandle Pass)
+	{
+		require(Pass.Owner == State->Owner && Pass.Index < State->Passes.size());
+		auto& Dispatches = State->Execution.Recordings;
+		const auto It = std::ranges::find(Dispatches, Pass.Index, &FRDGPassRecording::DeclarationIndex);
+		if (It != Dispatches.end()) It->Publish();
+	}
+
+	auto FRDGBuilder::GetAsyncExecuteTask() -> Tasks::FTask
+	{
+		std::lock_guard Lock(AsyncTaskMutex);
+		return LastAsyncExecute;
+	}
+
+	auto FRDGBuilder::GetAsyncDeleteTask() -> Tasks::FTask
+	{
+		std::lock_guard Lock(AsyncTaskMutex);
+		return LastAsyncDelete;
 	}
 
 	void FRDGBuilder::WaitForAsyncExecuteTask()
 	{
-		CheckRenderingThread();
-		for (const auto& Reader : AsyncExecuteTasks) require(Reader.Wait());
-		AsyncExecuteTasks.clear();
+		if (auto Task = GetAsyncExecuteTask(); Task.IsValid()) WaitForParallelRecording(Task);
+		std::lock_guard Lock(AsyncTaskMutex);
+		if (LastAsyncExecute.IsCompleted()) LastAsyncExecute = {};
+	}
+
+	void FRDGBuilder::WaitForAsyncDeleteTask()
+	{
+		if (auto Task = GetAsyncDeleteTask(); Task.IsValid()) WaitForParallelRecording(Task);
+		std::lock_guard Lock(AsyncTaskMutex);
+		if (LastAsyncDelete.IsCompleted()) LastAsyncDelete = {};
 	}
 
 	FRDGRecordingScope::~FRDGRecordingScope()

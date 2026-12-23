@@ -28,11 +28,10 @@ namespace
     struct FStoredCommandSource
     {
         Durin::RendererPrivate::FMeshPassShaderBindings Pipeline;
-        Durin::FPreparedStaticMeshDraw Draw{.Command = std::make_shared<Durin::FMeshDrawDescription>(), .StaticMeshIndex = 0};
         explicit FStoredCommandSource(Durin::RendererPrivate::EMeshPipelinePass Pass)
             : Pipeline(Pass, {.VertexDeclaration = new FTestMeshDeclaration}) {}
         auto Key(const Durin::FPrimitiveSceneInfo& Owner) const -> Durin::RendererPrivate::FCachedMeshDrawCommandStorage::FKey
-        { return Durin::RendererPrivate::FCachedMeshDrawCommandStorage::MakeKey(Draw, {.StaticMeshes = Owner.GetStaticMeshes()}, Pipeline); }
+        { return Durin::RendererPrivate::FCachedMeshDrawCommandStorage::MakeKey({Owner.GetStaticMeshes(), 0}, nullptr, Pipeline); }
         auto MakeCommand() const -> Durin::RendererPrivate::FMeshDrawCommand
         {
             using namespace Durin; using namespace RendererPrivate;
@@ -165,10 +164,6 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
         const auto FirstInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
         const auto OtherInfo = DrawLists.Publish(OtherKey, DrawSource.MakeCommand(), *Primitives[1]);
         ASSERT_TRUE(FirstInfo && OtherInfo);
-        const FMeshDrawDescriptionCache::FKey PreparationKey{1};
-        auto Description = std::make_shared<FMeshDrawDescription>();
-        DrawLists.MeshPreparation.Store(PreparationKey, Description);
-        ASSERT_EQ(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material.get(), Description->MaterialRenderProxy), Description);
         auto Program = std::make_shared<FMaterialShaderMap>();
         auto& Expressions = Program->CompilationOutput.UniformExpressionSet;
         const FMaterialFieldKey Amount(std::string_view("Amount"));
@@ -179,7 +174,6 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
         Durin::Testing::InstallTestShaderMap_RenderThread(*A, Program);
         EXPECT_FALSE(DrawLists.GetCommand(FirstInfo)); EXPECT_TRUE(DrawLists.GetCommand(OtherInfo));
         EXPECT_EQ(DrawLists.Num(), 1u);
-        EXPECT_FALSE(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material.get(), Description->MaterialRenderProxy));
         Scene->UpdateStaticMeshes();
         Key = DrawSource.Key(*Primitives[0]);
         const auto RebuiltInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
@@ -208,45 +202,4 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
     FlushRenderingCommands();
     A = nullptr; B = nullptr;
     FlushRenderingCommands();
-}
-
-TEST_F(FRendererSceneVulkanTests, PreparationCacheFollowsSceneAndGenerationLifetime)
-{
-    using namespace Durin;
-    FSceneTestOwner SceneA, SceneB;
-    const FPrimitiveComponentId Id(19);
-    FSceneInterfaceTestAccess::AddPrimitiveProxy(*SceneA, Id,
-        std::make_unique<FStaticMeshSceneProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1));
-    const FMeshDrawDescriptionCache::FKey Key{1};
-    std::weak_ptr<const FMeshDrawDescription> Lifetime;
-    EnqueueRenderCommand("PopulateScenePreparation", [&](FRHICommandListImmediate& Commands) {
-        SceneA->UpdateAllPrimitiveSceneInfos();
-        auto& A = SceneA->GetCachedMeshDrawCommands(Commands, {}).MeshPreparation;
-        auto& B = SceneB->GetCachedMeshDrawCommands(Commands, {}).MeshPreparation;
-        auto Description = std::make_shared<FMeshDrawDescription>();
-        Lifetime = Description;
-        A.Store(Key, Description);
-        EXPECT_FALSE(B.Find(Key, Description->Material.get(), Description->MaterialRenderProxy));
-        B.Store(Key, Description);
-        FRenderResourceGeneration Changed;
-        ++Changed.Manual;
-        EXPECT_EQ(SceneB->GetCachedMeshDrawCommands(Commands, Changed).MeshPreparation.Num(), 0u);
-        EXPECT_EQ(A.Find(Key, Description->Material.get(), Description->MaterialRenderProxy), Description);
-    });
-    FlushRenderingCommands();
-    ASSERT_FALSE(Lifetime.expired());
-    FSceneInterfaceTestAccess::RemovePrimitiveProxy(*SceneA, Id);
-    FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*SceneA);
-    EXPECT_TRUE(Lifetime.expired());
-
-    EnqueueRenderCommand("PopulateSceneForRelease", [&](FRHICommandListImmediate& Commands) {
-        auto Description = std::make_shared<FMeshDrawDescription>();
-        Lifetime = Description;
-        SceneA->GetCachedMeshDrawCommands(Commands, {}).MeshPreparation.Store(Key, std::move(Description));
-    });
-    FlushRenderingCommands();
-    ASSERT_FALSE(Lifetime.expired());
-    SceneA.Reset();
-    FlushRenderingCommands();
-    EXPECT_TRUE(Lifetime.expired());
 }

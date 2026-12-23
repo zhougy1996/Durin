@@ -1201,7 +1201,7 @@ namespace Durin
 		Graph.AddSetupTask([&] { Value *= 2; }, Tasks::Prerequisites(Done));
 		EXPECT_EQ(Value, 42);
 		EXPECT_DEATH(Graph.AddSetupTask([&] { Graph.Configure({}); }), "setup tasks cannot modify");
-		EXPECT_DEATH(Graph.AddSetupTask([&] { Graph.Blackboard.GetOrCreate<int>(); }), "setup tasks cannot modify");
+		EXPECT_DEATH(Graph.AddSetupTask([&] { Graph.GetBlackboard().GetOrCreate<int>(); }), "setup tasks cannot modify");
 		Graph.Execute(GetCommandList());
 		EXPECT_DEATH(Graph.AddSetupTask([] {}), "Building state");
 	}
@@ -1277,7 +1277,23 @@ namespace Durin
 		EXPECT_TRUE(bRecorded);
 	}
 
-	TEST_F(FScheduledRDGTests, DispatchedRasterRetainsTransientUntilReaderOrEpilogue)
+	TEST_F(FRDGTests, OwnedPassCannotLaunchAnUntrackedGraphReader)
+	{
+		FRDGBuilder Graph;
+		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Owned", 16, 16,
+			EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
+		auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		Parameters->Output[0] = {Graph.RegisterExternalTexture(Texture, "Owned", ERHIAccess::Discard,
+			ERHIAccess::ColorAttachmentReadWrite), WholeColor(), ERHIRenderTargetLoadAction::Clear};
+		Graph.AddRasterPass("Owned", Parameters, [](FRHICommandList& Commands) {
+			FRHISubCommandList Child(Commands.GetActiveRenderPass());
+			FRDGBuilder::LaunchParallelRecording("RDG.Test.Nested", Commands, Child,
+				[](FRHISubCommandList& List) { List.FinishRecording(); }, {});
+		});
+		EXPECT_DEATH(Graph.Execute(GetCommandList()), "Only immediate RDG passes");
+	}
+
+	TEST_F(FScheduledRDGTests, RecordingKeepsNativeBackingAfterLogicalPoolReturn)
 	{
 		class FContext final : public FBarrierRecordingContext
 		{
@@ -1290,38 +1306,47 @@ namespace Durin
 		{
 			FContext Backend;
 			FRHICommandListExecutor Executor(Backend);
-			FRDGBuilder Graph;
+			auto Builder = std::make_unique<FRDGBuilder>();
+			auto& Graph = *Builder;
+			auto& Token = Graph.GetBlackboard().GetOrCreate<std::shared_ptr<int>>();
+			Token = std::make_shared<int>(42);
+			std::weak_ptr<int> Alive = Token;
+			auto Lifetime = Graph.GetBuilderLifetime();
 			FTestRDGAllocator Allocator;
 			Tasks::FTaskEvent Gate("RDG.Test.DelayRaster");
 			Tasks::FTask Recording;
 			uint32 Publications = 0, Releases = 0;
 			auto Physical = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Delayed", 16, 16,
 				EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
-			// Consume one batch and start another of identical size inside the next callback.
+			FRDGPassHandle PriorPass;
+			bool PriorPublished = false;
 			if (bReadEarly)
 			{
 				auto Prior = Graph.AllocParameters<FRenderTargetBindingSlots>();
 				Prior->Output[0] = {Graph.RegisterExternalTexture(Physical, "Prior", ERHIAccess::Discard,
 					ERHIAccess::ColorAttachmentReadWrite), WholeColor(), ERHIRenderTargetLoadAction::Clear};
-				Graph.AddParallelRasterPass("Prior", Prior,
-					[](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots&, FRHIParallelRenderPassRef Info) {
+				PriorPass = Graph.AddRasterPass("Prior", Prior,
+					[&](FRHICommandListImmediate& Commands) {
+						auto Info = FRDGBuilder::GetRenderPassInfo(Commands);
 						FRHICommandList::FChildren Children;
 						auto& Child = Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
 						FRDGBuilder::LaunchParallelRecording("RDG.Test.Prior", Commands, *Child,
 							[](FRHISubCommandList& List) { List.FinishRecording(); }, {});
 						Commands.InsertParallelRenderPass(Info, std::move(Children));
-					}, {});
+						FRDGBuilder::AddDispatchCompletion(Commands, [&] { PriorPublished = true; });
+					}, {.bManualRenderPass = true});
 			}
 			const auto Target = CreateTestTexture(Graph, "Delayed", Physical);
 			auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
 			Params->Output[0] = {Target, WholeColor(), ERHIRenderTargetLoadAction::Clear};
-			const auto Pass = Graph.AddParallelRasterPass("Delayed", Params,
-				[&](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots& Values, FRHIParallelRenderPassRef Info) {
-					if (bReadEarly) Graph.WaitForDispatchPasses();
+			const auto Pass = Graph.AddRasterPass("Delayed", Params,
+				[&](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots& Values) {
+					auto Info = FRDGBuilder::GetRenderPassInfo(Commands);
 					FRHICommandList::FChildren Children;
 					auto& Child = Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
 					Recording = FRDGBuilder::LaunchParallelRecording("RDG.Test.Child", Commands, *Child,
 						[&](FRHISubCommandList& List) {
+							EXPECT_EQ(*Token, 42);
 							EXPECT_EQ(Values.Output[0].Texture->GetRHI(), Allocator.CreatedTextures.front().GetReference());
 							List.FinishRecording();
 						}, Tasks::Prerequisites(Gate));
@@ -1330,7 +1355,7 @@ namespace Durin
 						EXPECT_TRUE(Recording.IsCompleted());
 						++Publications;
 					});
-				}, {});
+				}, {.bManualRenderPass = true, .bAsyncRecording = true});
 			Graph.MarkPassRoot(Pass, "Delayed raster");
 			if (bReadEarly)
 			{
@@ -1340,27 +1365,110 @@ namespace Durin
 				Graph.MarkPassRoot(Last, "Later logical last use");
 			}
 			Allocator.OnRelease = [&](uint32) {
-				EXPECT_TRUE(Recording.IsCompleted());
+				EXPECT_FALSE(Recording.IsCompleted());
 				++Releases;
 			};
 			RDGTest::AddPass(Graph, "Next", ERDGPassType::Copy, RDGTest::FEmpty{}, [&](FRHICommandListImmediate&) {
 				EXPECT_TRUE(Recording.IsValid());
 				EXPECT_FALSE(Recording.IsCompleted());
-				EXPECT_EQ(Releases, 0u);
+				EXPECT_EQ(Releases, 1u);
 				EXPECT_EQ(Publications, 0u);
-				Gate.Trigger();
 				if (bReadEarly)
 				{
-					Graph.WaitForDispatchPasses();
+					Graph.WaitForPassRecording(PriorPass);
+					EXPECT_TRUE(PriorPublished);
+					EXPECT_FALSE(Recording.IsCompleted());
+				}
+				if (bReadEarly)
+				{
+					Gate.Trigger();
+					Graph.WaitForPassRecording(Pass);
 					EXPECT_EQ(Publications, 1u);
 				}
 			});
 			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			if (!bReadEarly)
+			{
+				EXPECT_FALSE(Recording.IsCompleted());
+				EXPECT_EQ(Publications, 0u);
+				Builder.reset();
+				EXPECT_TRUE(Lifetime.expired());
+				EXPECT_FALSE(Alive.expired());
+				EXPECT_FALSE(FRDGBuilder::GetAsyncExecuteTask().IsCompleted());
+				EXPECT_FALSE(FRDGBuilder::GetAsyncDeleteTask().IsCompleted());
+				Gate.Trigger();
+			}
+			else
+			{
+				Graph.WaitForPassRecording(Pass);
+				Builder.reset();
+			}
+			FRDGBuilder::WaitForAsyncDeleteTask();
+			EXPECT_TRUE(Alive.expired());
 			EXPECT_EQ(Publications, 1u);
 			EXPECT_EQ(Releases, 1u);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_EQ(Backend.Passes, bReadEarly ? 3u : 1u);
 		}
+	}
+
+	TEST_F(FScheduledRDGTests, OwnedRecordingOutlivesBuilderAndDeletesGraphsInOrder)
+	{
+		class FContext final : public FBarrierRecordingContext
+		{
+		public:
+			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override {}
+			auto RHIEndRenderPass() -> void override {}
+		} Backend;
+		struct FRelease
+		{
+			Tasks::FTaskEvent& DeleteGate;
+			std::atomic<uint32>& Count;
+			uint32 Index;
+			~FRelease()
+			{
+				if (Index == 1) DeleteGate.Wait();
+				EXPECT_EQ(Count.fetch_add(1), Index);
+			}
+		};
+		FRHICommandListExecutor Executor(Backend);
+		Tasks::FTaskEvent RecordGate("RDG.Test.HoldOwnedPass"), DeleteGate("RDG.Test.HoldDelete");
+		std::atomic<uint32> Recorded{0}, Released{0};
+		for (uint32 Index = 0; Index < 2; ++Index)
+		{
+			FRDGBuilder Graph;
+			Graph.AllocObject<FRelease>(DeleteGate, Released, Index);
+			auto Physical = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Owned", 16, 16,
+				EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
+			auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			Parameters->Output[0] = {Graph.RegisterExternalTexture(Physical, "Owned", ERHIAccess::Discard,
+				ERHIAccess::ColorAttachmentReadWrite), WholeColor(), ERHIRenderTargetLoadAction::Clear};
+			Graph.AddRasterPass("Owned", Parameters,
+				[&RecordGate, &Recorded, Physical](FRHICommandList&, const FRenderTargetBindingSlots& Values) {
+					RecordGate.Wait();
+					EXPECT_EQ(Values.Output[0].Texture->GetRHI(), Physical.GetReference());
+					++Recorded;
+				}, {.bAsyncRecording = true});
+			Graph.Execute(Executor.GetImmediateCommandList());
+		}
+		// A parallel graph with no outstanding reader still queues behind earlier deletes.
+		{
+			FRDGBuilder Graph;
+			Graph.AllocObject<FRelease>(DeleteGate, Released, 2u);
+			RDGTest::AddPass(Graph, "Awaited", ERDGPassType::Copy, RDGTest::FEmpty{}, [](FRHICommandListImmediate&) {});
+			Graph.Execute(Executor.GetImmediateCommandList());
+		}
+		EXPECT_EQ(Recorded.load(), 0u);
+		EXPECT_EQ(Released.load(), 0u);
+		RecordGate.Trigger();
+		FRDGBuilder::WaitForAsyncExecuteTask();
+		EXPECT_EQ(Recorded.load(), 2u);
+		EXPECT_LT(Released.load(), 2u);
+		EXPECT_FALSE(FRDGBuilder::GetAsyncDeleteTask().IsCompleted());
+		DeleteGate.Trigger();
+		FRDGBuilder::WaitForAsyncDeleteTask();
+		EXPECT_EQ(Released.load(), 3u);
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 	}
 
 	TEST_F(FScheduledRDGTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
@@ -1373,7 +1481,7 @@ namespace Durin
 				FRDGBuilder Graph;
 				Graph.Configure({.Budget = {.MaxPasses = 0}});
 				RDGTest::AddPass(Graph, "ExceedsBudget", ERDGPassType::Copy, RDGTest::FEmpty{});
-				auto& Input = Graph.Blackboard.GetOrCreate<std::shared_ptr<int>>();
+				auto& Input = Graph.GetBlackboard().GetOrCreate<std::shared_ptr<int>>();
 				Input = std::make_shared<int>(42);
 				Borrowed = Input;
 				Done = Graph.AddSetupTask([Borrowed] {
@@ -1483,9 +1591,10 @@ namespace Durin
 				if (Scenario == 7 && Index == 1)
 				{
 					const auto* Submitted = &Parameters.Get();
-					Builder.AddParallelRasterPass(Name, Parameters,
-						[Submitted](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots& Values,
-							FRHIParallelRenderPassRef CompletePass) {
+					Options.bManualRenderPass = true;
+					Builder.AddRasterPass(Name, Parameters,
+						[Submitted](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots& Values) {
+							auto CompletePass = FRDGBuilder::GetRenderPassInfo(Commands);
 							EXPECT_EQ(&Values, Submitted);
 							EXPECT_FALSE(Commands.IsInsideRenderPass());
 							ASSERT_TRUE(CompletePass);
@@ -3870,6 +3979,38 @@ namespace Durin
 		});
 	}
 
+	TEST_F(FScheduledRDGTests, RecordingCanAdvancePastBlockedWriterWithoutReorderingReplay)
+	{
+		FBarrierRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		FRDGBuilder Graph;
+		FThreadEvent Started, Release;
+		std::vector<uint32> Replay;
+		for (uint32 Index = 0; Index < 12; ++Index)
+		{
+			auto Pass = Graph.AddPass(std::to_string(Index), ERDGPassType::Copy,
+				Graph.AllocParameters<FFirstLifetimeGraphParameters>(), [&, Index](FRHICommandList& Commands) {
+					if (!Index)
+					{
+						Started.Trigger();
+						Release.Wait();
+					}
+					Commands.EnqueueLambda([&, Index] { Replay.push_back(Index); });
+				});
+			Graph.MarkPassRoot(Pass);
+		}
+		auto Tail = Graph.AddPass("Release", ERDGPassType::Copy, Graph.AllocParameters<FFirstLifetimeGraphParameters>(),
+			[&](FRHICommandListImmediate&) {
+				Started.Wait();
+				Release.Trigger();
+			});
+		Graph.MarkPassRoot(Tail);
+		Graph.Execute(Executor.GetImmediateCommandList());
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		ASSERT_EQ(Replay.size(), 12u);
+		for (uint32 Index = 0; Index < Replay.size(); ++Index) EXPECT_EQ(Replay[Index], Index);
+	}
+
 	TEST_F(FScheduledRDGTests, ParallelRecordingRetainsPayloadsAcrossPassSetsAndGraphDestruction)
 	{
 		std::array<std::weak_ptr<int>, 19> Owners;
@@ -4942,7 +5083,6 @@ namespace Durin
 
 		std::vector<uint32> Releases;
 		Allocator.OnRelease = [&](uint32 Id) {
-			EXPECT_EQ(DrawCounter.GetDrawCount(), 1u);
 			Releases.push_back(Id);
 		};
 		Allocator.OnAllocate = [&] {

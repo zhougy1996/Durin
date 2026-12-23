@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "GBufferContract.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewInfo.h"
@@ -467,57 +467,6 @@ namespace Durin
 		EXPECT_DOUBLE_EQ(ComputeTranslucentSortDepth(View, Near), 5.0);
 	}
 
-	TEST(FRendererSceneViewTests,
-		MeshPreparationFinalizesTranslucentOrderAndResolvedIndices)
-	{
-		auto Collected = std::make_shared<FCollectedStaticMeshView>();
-		Collected->Primitives.resize(1);
-		auto Inputs = std::make_shared<FStaticMeshPreparationInputs>();
-		Inputs->Collected = Collected;
-		FStaticMeshPreparationChunk Chunk;
-		Chunk.Inputs = Inputs;
-		Chunk.PrimitiveCount = 1;
-		auto& Prepared = Chunk.Output;
-		Prepared.Primitives.resize(1);
-		Prepared.VisibleCandidates = Prepared.PreparedLocalPrimitives = 1;
-		Prepared.SelectedSections = Prepared.TranslucentSections = 4;
-		FPreparedStaticMeshDraw StaticNear;
-		auto Description = std::make_shared<FMeshDrawDescription>();
-		Description->Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-		auto Proxy = FMaterialRenderProxy::Create();
-		Description->MaterialRenderProxy = Proxy.get();
-		StaticNear.Command = std::move(Description);
-		StaticNear.MaterialUniformIndex = 0;
-		StaticNear.TranslucentSortDepth = 10.0;
-		StaticNear.SortKey.PrimitiveId = 20;
-		Prepared.Translucent.push_back(StaticNear);
-		FPreparedStaticMeshDraw StaticFar = StaticNear;
-		StaticFar.TranslucentSortDepth = 20.0;
-		StaticFar.SortKey.PrimitiveId = 30;
-		Prepared.Translucent.push_back(StaticFar);
-		FPreparedStaticMeshDraw StaticEarlier = StaticNear;
-		StaticEarlier.TranslucentSortDepth = 10.0;
-		StaticEarlier.SortKey.PrimitiveId = 10;
-		Prepared.Translucent.push_back(StaticEarlier);
-		FPreparedStaticMeshDraw ExactTie = StaticNear;
-		ExactTie.TranslucentSortDepth = 10.0;
-		ExactTie.SortKey.PrimitiveId = 20;
-		Prepared.Translucent.push_back(ExactTie);
-
-		std::vector<FStaticMeshPreparationChunk> Chunks;
-		Chunks.push_back(std::move(Chunk));
-		const auto Result = MergeStaticMeshPreparationChunks(std::move(Chunks));
-
-		ASSERT_TRUE(Result.has_value());
-		ASSERT_EQ(Result->Translucent.size(), 4u);
-		const std::array<uint64, 4> ExpectedIds{30, 10, 20, 20};
-		for (uint32 Index = 0; Index < ExpectedIds.size(); ++Index)
-		{
-			EXPECT_EQ(Result->Translucent[Index].SortKey.PrimitiveId, ExpectedIds[Index]);
-			EXPECT_EQ(Result->Translucent[Index].ResolvedIndex, Index);
-			EXPECT_EQ(Result->Translucent[Index].MaterialUniformIndex, 0u);
-		}
-	}
 
 	TEST(FRendererSceneViewTests, FixedAspectViewsAreCenteredPerOutput)
 	{

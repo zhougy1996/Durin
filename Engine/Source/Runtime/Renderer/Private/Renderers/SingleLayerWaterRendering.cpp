@@ -175,17 +175,15 @@ namespace Durin
 	}
 
 	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
-		const FPreparedStaticMeshView& Meshes, FResolvedSceneResources& Resolved,
+		FResolvedSceneResources& Resolved,
 		bool bEnableReflections) -> bool
 	{
-		const auto IsReadyWater = [&](const FPreparedStaticMeshDraw& Draw) {
-			return Resolved.Receiver.StaticMeshes.IsReady(Draw)
-				&& Draw.Command->PipelinePass == EMeshPipelinePass::SingleLayerWater;
-		};
-		if (!std::ranges::any_of(Meshes.Opaque, IsReadyWater) && !std::ranges::any_of(Meshes.Masked, IsReadyWater))
+		const auto& Meshes = Resolved.Receiver;
+		if (!Meshes.Get(EMeshPipelinePass::SingleLayerWater).GetMaxNumDraws()
+			&& !Meshes.Get(EMeshPipelinePass::SingleLayerWaterDepth).GetMaxNumDraws())
 			return true;
 		if (!PrepareWaterSnapshot_RenderThread(Commands, Geometry, Resolved.WaterSnapshot.emplace())) return false;
-		if (bEnableReflections && Resolved.Receiver.StaticMeshes.Environment)
+		if (bEnableReflections && Resolved.Receiver.Environment)
 			Resolved.WaterReflection = PrepareWaterReflection_RenderThread(Geometry);
 		return true;
 	}
@@ -197,9 +195,9 @@ namespace Durin
 		const auto& Base = View.SceneColorOutput;
 		const auto& Resolved = View.Resolved.Scene;
 		const auto& Shared = View.GraphResources;
-		const auto& Meshes = Resolved.Receiver.StaticMeshes;
-		const auto& Draws = Meshes.GetMeshDrawCommandPass(EMeshPipelinePass::SingleLayerWater);
-		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass(EMeshPipelinePass::SingleLayerWaterDepth);
+		const auto& Meshes = Resolved.Receiver;
+		const auto& Draws = Meshes.Get(EMeshPipelinePass::SingleLayerWater);
+		const auto& DepthDraws = Meshes.Get(EMeshPipelinePass::SingleLayerWaterDepth);
 		if (!Resolved.WaterSnapshot || (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty())) return;
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {

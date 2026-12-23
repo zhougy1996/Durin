@@ -1,20 +1,21 @@
 # UE Render Thread Mechanism Alignment Plan
 
-Summary: Qualify rendering CPU critical-path improvements and separate asynchronous draw recording, native translation, and ordered submission.
+Summary: Qualify CPU costs, occlusion, backend behavior and ordered submission after frame flow replacement.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-23
 Status: Active
 Completed:
 
 ## Current Status
 
-Stages 1–3 have functional delivery. Stage 0 still needs quiet Release
-controls and frozen budgets for cache retention, preparation and occlusion.
-The Stage 4 source review at `3384ede11` found the GBuffer handoff,
-Vulkan child recording and ordered translation in production. The remaining
-[Renderer P7](../Roadmaps/UE58RendererArchitecture.md#milestones) work is
-to replace fixed recording waits at their consumers. Stage 5 owns combined
-qualification.
+[Frame flow replacement](UE58RendererFrameFlow.md) owns preparation, dependency
+changes and the remaining Stage 4 recording implementation. This plan retains
+Stages 0–3 measurements, P17 controls, native backend qualification and Stage 5
+integration budgets. Use the final producer and consumer boundaries. Do not
+preserve a join, cache or instrumentation API for comparison. Shared correctness
+results may be reused for unchanged inputs.
+
+The disjoint-view cache probe at `c162daf5f` is a historical control.
 
 The supplied Debug Editor capture `1.tracy` (SHA-256 prefix `36f50fb52ea09995`)
 contains 563 complete ticks. In 557 the first frame fence took longer
@@ -22,14 +23,6 @@ than the second. RenderingThread.cpp waits for RenderThread first and RHI
 second. The 60.79 ms outlier included a 52.73 ms second wait overlapping
 Vulkan frame-slot backpressure. Separate that case from ordinary recording
 costs. The capture has no GPU zones and cannot establish Release gains.
-
-The Stage 1 cache probe is frozen at `c162daf5f`. Its per-frame census scanned
-three tables and built temporary sets solely for the benchmark. The current
-tree tests alternating-view reuse in four draws and checks charged limits and
-eviction separately. These checks do not close the performance gate. For Stage 5,
-apply the frozen disjoint-view fixture and its measurement hooks to both
-comparison builds in isolated checkouts. Verify the probe against the current
-cache layout and record the instrumentation diff with the results.
 
 Implemented contracts:
 
@@ -88,17 +81,13 @@ Depends on the recording prerequisite `345a2fc30`. Use the
 
 ### Stage 1: Make preparation-cache retention stable across views
 
-- [ ] Qualify the shipped default against Stage 0 timing and memory budgets in
-  Stage 5. Compare the disjoint-view cache control and candidate with
-  matching timing settings, and run the memory census separately.
+- [ ] Compare disjoint-view behavior and memory against the frozen control.
+  Attribute retained data to its current owner and report deleted tables.
 
 ### Stage 2: Build a dependency-driven preparation pipeline
 
-- [ ] Qualify RT active CPU and critical-path cost against Stage 0 budgets.
-  Include the three-cascade contention fixture and the proxy-transform
-  follow-up. Keep existing GPUScene joins and the shared pool while measuring
-  worker pickup, RT on-CPU time, and slow-frame frequency. Measure mixed
-  editor/background workloads before considering foreground-worker reservation.
+- [ ] Qualify active CPU and waits on three cascades, transform changes and
+  mixed workloads using the current dependencies. Report overlap separately.
 
 ### Stage 3: Reject occluded work conservatively
 
@@ -114,8 +103,7 @@ and [RHI readback completion](../Runtime/Rendering/RHI/RHICommandExecution.md#fl
 
 ### Stage 4: Separate asynchronous recording, native translation and submission
 
-Keep Stage 2 inputs immutable. Use Stage 0 attribution and the Stage 3
-visibility integration cases before closing this stage.
+Use Stage 0 attribution and Stage 3 visibility cases for qualification.
 
 - [x] [P2](Archive/2026-12/RDGDispatchPassAndRecordingLifetime.md) handed
   GBuffer recording and deferred observation to RDG. GBufferRendering.cpp
@@ -129,15 +117,12 @@ visibility integration cases before closing this stage.
   Reuse the failure, cancellation, PSO and retirement controls for unchanged paths.
 - [x] Keep Metal on the default serial capability in DynamicRHI.h.
   Native qualification remains subject to Stage 5 for changed contracts.
-- [ ] After Renderer P6, replace the dedicated parallel raster route and
-  fixed waits in RDGExecution.cpp (`RDG.WaitForParallelPassSets` and the
-  final dispatch join) with owned prerequisites through the last consumer.
-  Keep synchronous error and output decisions, optional statistics, bounded
-  frame depth, cancellation, failure drain, shutdown and serial fallback.
-- [ ] Delay one recording and prove unrelated work advances. Check draw
-  order, translucent continuation, capture scopes, indirect fallback and
-  queue pressure. Recheck affected P17 controls and measure critical-path
-  waits against Stage 0 before promoting any automatic policy.
+The recording switch, delayed recording proof, ordered output and failure
+drains move to [frame flow replacement](UE58RendererFrameFlow.md), Stages 6–7.
+
+- [ ] Recheck affected P17 controls, capture scopes, indirect fallback,
+  translucent continuation and queue pressure. Measure critical-path waits
+  against Stage 0 before promoting any automatic policy.
 
 ### Stage 5: Integrate, qualify and publish lasting contracts
 

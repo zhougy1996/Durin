@@ -3,7 +3,7 @@
 Summary: Runtime numeric channels vary shared materials per primitive and stable StaticMesh instance without publishing new material owners.
 Modules: Engine, RenderCore, Renderer, MaterialEditor
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-23
 
 ## Numeric contract
 
@@ -104,13 +104,13 @@ selected Instance ID. A grouped fragment never depends on the representative
 draw's numeric channels.
 
 Material vertex shaders classify the optional Material uniform as dynamic, just
-as material fragments do. Geometry preparation leaves that binding to material
+as material fragments do. Mesh pass processors leave that binding to material
 composition. This permits parameter-driven WPO and pixel parameters to share the
 same buffer without conflicting pipeline descriptor types.
 
-Per-view GPU binding canonicalization includes compatible packets restored from
-persistent commands. Mixed cache hits and misses therefore share one packet
-when their full material group, shader and primitive-dependency key agrees.
+Frame commands reuse uniform ranges by effective material proxy. Cached
+commands keep their published bindings. Instancing compares the actual
+command bindings and geometry before merging compatible draws.
 
 [GBuffer GPU grouping](../Pipeline/GBuffer.md#pass-and-resource-lifecycle)
 requires compatible Local indexed draws. Explicit runs and individually emitted

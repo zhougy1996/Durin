@@ -2,15 +2,22 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-23
 
 ## Ownership Boundary
+
+The ownership contract covers current scene identity, ordered resource
+publication, valid borrows through recording, deterministic pass membership
+and transactional output. The packet layouts, snapshots, intermediate
+indices and join locations below describe the current implementation.
+They are private details. No caller may require a particular preparation
+pipeline. Concurrent reads require published immutable data and protection
+against mutation and retirement for the full read interval.
 
 `FRendererModule` owns the material PSO request manager and the shared
 `FRendererResources` containing feature renderers, persistent view state and
 the allocator. Each `FViewInfo` owns its visibility result.
-`FScene` owns its mesh draw command storage and retained mesh
-preparation data through `GetCachedMeshDrawCommands`.
+`FScene` owns its persistent command storage through `GetCachedMeshDrawCommands`.
 A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
 of `FViewInfo` records and the family scene color,
 depth, GBuffer and output handles. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
@@ -28,31 +35,30 @@ After scene update, `BeginInitViews` acquires view states and owns
 `FVisibilityTaskData` for the family. The render thread snapshots
 [completed feedback](../Scene/PersistentViewState.md#main-view-occlusion-history)
 before launching light and frustum work for all views. Before consuming
-frustum results it finishes light visibility and sorts the family lights.
-`ProcessRenderThreadTasks` finalizes relevance at collection. Each range
-selects a LOD during classification. After classification and scene command
-publication it expands the matching sections into mesh indices. Primitives
-recovered from provisional culling append indices through the same helper.
-Command masks, offsets and exclusions stay on the scene. Pass admission
-reads them after checking the live source.
+frustum results it finishes light visibility, sorts the family lights and
+launches shadow gathering for all views. Caster selection depends on scene
+publication and the light projection. It can overlap receiver relevance.
+`ProcessRenderThreadTasks` finishes each view's relevance work. Frustum
+workers project bounds and choose LODs. `ComputeRelevance` reads scene
+command slots after publication. It places visible cached commands and
+instance inputs in range-local pass lists. Primitives recovered from
+provisional culling use the same selection logic. An unavailable eligible
+slot stays pending until publication supplies it.
 `Finish` releases the visibility packets after collection has transferred
 the inputs to view-owned work. A failed submission also drains outstanding
 readers on scope exit. One event covers reduction and the outstanding
-reference continuations for the view.
+command selection continuations for the view.
 
 Normal collection waits at the view boundary. Individual range waits are
 reserved for cleanup after an incomplete launch. Small single views can
 classify inline. With no scheduler the same range bodies run synchronously.
 For each shadow light the scene caster table supplies independent projection
-packets. Eligible packets start before receiver mesh preparation. The render
-thread gathers thread-bound casters after starting the receiver and consumes
-packet results in projection order.
+packets. The render thread gathers thread-bound casters while independent
+packets run. It builds receiver passes before waiting on the first cascade.
+Each cascade consumes its own packet in projection order. Early exits drain
+outstanding readers before releasing the corresponding visibility data.
 
-Collection uses the separate mesh description cache and retained batches.
-After `BeginInitViews`, the family retires the cache handle before entering
-`EndInitViews` or handling an early failure. Dynamic GPUScene range allocation
-in `FinishViewCollection` can resize the slot table checked by the finalizer.
-Readers never perform the merge. Visibility may read immutable LOD ranges
+Visibility may read immutable LOD ranges
 during collection. Relevance readers need the completed task before using
 pass exclusions, command masks or offsets into primitive command storage.
 A dependent setup task may read the captured storage after its cache task
@@ -62,11 +68,11 @@ A later scene update, invalidation or release also orders conflicting access
 after the same task. Resource-free updates publish scene and
 GPUScene CPU changes while leaving dirty commands queued for a resource-bearing
 update.
-`EndInitViews` finishes shadow collection and gathers GPUScene inputs for every
-view. It uploads the shared scene revision, resolves per-view resources,
-dispatches mesh pass setup and begins temporal transactions. After family
-dispatch, deferred culling joins the setup results needed for instance IDs
-and culling batches. The renderer then builds one graph in stages
+Each receiver starts command ordering as soon as its pass inputs exist.
+`EndInitViews` consumes caster packets and starts each cascade's ordering.
+Only dynamic payloads reserve new ranges. Family upload freezes these ranges
+after the last writer. Instance setup depends on both ordering and the uploaded
+scene. The renderer begins temporal transactions and authors one graph
 across those same views and executes it once. After execution, `FinishViews`
 reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
 and owns its resources, temporal transaction, observations and graph outputs.
@@ -85,65 +91,55 @@ is clamped to the same assigned region.
 Features receive only the inputs they consume.
 
 `FSceneRenderPlan` owns immutable environment, lighting,
-receiver/shadow geometry and cloud inputs. It contains no game-thread objects,
-execution resources or telemetry. Material time is resolved once in the fitted
-view. Logical preparation publishes the receiver and cascade descriptors. The
-frame context retains the mesh tasks until GPUScene reads the completed
-receiver and biased cascade draws. Final mesh batch admission filters lists
-before graph authoring, preserving stable resolved indices.
+shadow projections and cloud inputs. It contains no
+game-thread objects, execution resources or telemetry. Material time is
+resolved once in the fitted view. Cascades write directly into resolved passes.
+Each receiver and cascade owns a `FMeshDrawCommandPassSet`. A successful
+processor invocation publishes a command directly to its pass. Pass setup
+orders receiver commands by pass category, state bucket or translucent
+depth and compacts visible commands together with their instance inputs.
 
-[Load preparation](LoadPreparation.md) pumps the same resource phases with a fresh
-snapshot and stops before temporal history or graph submission. Pending resources
-remain retryable; terminal errors and capacity exhaustion fail explicitly.
+[Load preparation](LoadPreparation.md#activation-and-uncovered-work) shares
+resource identity and readiness with rendering. Test warmup submits a real
+draw with disposable view state. Pending resources remain retryable and
+terminal errors propagate to the responsible caller.
 
-Geometry preparation has three boundaries:
+The current geometry implementation uses three boundaries.
 
-1. Each receiver range runs `ComputeRelevance` on surviving bits. It
-   projects bounds once and selects the requested and available static
-   LOD. Each selected section retains its mesh index for pass admission.
-   Dynamic indices belong to the
-   current view and range. Each shadow packet uses its own fitted projection.
-   Auxiliary calls select LOD directly and may defer projection statistics
-   for single-LOD and forced-LOD inputs.
+1. Each receiver range selects the requested and available static LOD.
+   A cache hit needs no prepared draw, section capture, material group or
+   dynamic build. Dynamic providers and uncached variants enter the build
+   list in packed order. Each shadow packet uses its own fitted projection.
+   Cubemap faces and hit proxies use the same frustum and relevance tasks.
+   Each face filters sky meshes and selects the Sky pass. Picking requests
+   frame commands because its ID uniform belongs to the current request.
    Unit-w orthographic views project AABB centers and half-extents. When
    rounding could change the near-plane status or the float used for LOD
    selection, they use the same eight-corner calculation as perspective views.
-   For a solid receiver, collection first tries the retained pass description
-   for the submitted segment, current material inputs and winding. A hit
-   keeps the live transform, bounds and custom data with the published mesh.
-   Only misses enter batch admission and resolved batch storage. Cascades can
-   still share admitted batches, resolved transforms and shadow descriptions
-   when the batch identity, shadow facts and raster mode match. Each view
-   checks its source and keeps its own requested LOD.
+   View-dependent raster variants and unsupported cache paths build frame
+   commands from selected meshes. Cascades borrow ShadowDepth commands
+   independently and supply their own instance inputs and raster bias.
 2. A proxy deriving from `FParallelMeshBatchProvider` supplies immutable
-   LODs, instance data and a reentrant collector. Workers use private
-   collectors and check dynamic stream inputs and factory support in the
-   same range. `FinishGatherDynamicMeshElements` calls other providers on
+   LODs, instance data and a reentrant collector. Workers gather batches in
+   private collectors. `FinishGatherDynamicMeshElements` calls other providers on
    the render thread, including spline geometry and explicit instances.
    Published geometry records carry checked stream facts. Material discovery,
    fallback, uniform updates and mutable caches remain on the render thread.
-3. Shared-cache resolution publishes immutable `FStaticMeshPreparationInputs`.
-   Workers consume these owned facts without scene, proxy, command-list or cache
-   access. Pure chunks merge in original primitive order, then perform one final
-   sort, dense indexing and material grouping. Mixed inputs, missing/overlapping
-   ranges and cancellation publish no partial view. All launched work is drained.
+3. `BuildMeshPasses` appends cached references and binds GPUScene rows.
+   For each explicit mesh request it validates the input, checks factory and
+   material relevance and calls `AddMeshBatch`. The processor selects fallback,
+   resolves uniform ranges and builds the command from the original element.
+   It finalizes only successful commands. Water depth and shading may succeed
+   independently. A missing required capture or picking resource fails that
+   output. Passes retain dynamic batches and uniform ranges through recording.
 
 In non-shipping builds, set `DURIN_MESH_WORK_COUNTS=1` before startup
-to log static admission, dynamic stream checks, section reuse, command
-selection and binding work at the end of InitViews. Counts accumulate
-between reports, including any intervening publication or standalone
-preparation. Layouts count unique vertex binding layout addresses.
-`receiver_captures` counts admitted-cache misses that capture a static
-batch for non-shadow use. `receiver_section_arrays` counts static non-shadow
-section arrays materialized on the batch path. `pipelines` counts calls to
-mesh pass pipeline preparation.
-`receiver_material_selections` counts full material selection calls for
-those static sources. These counters exclude dynamic providers and include
-auxiliary views. Use a single known workload to attribute them to warm hits.
-The high-overlap shadow fixture uses 512 primitives with this probe and
-128 otherwise. The frozen shadow and cooked water fixtures assert that
-measured all-hit frames skip receiver captures, arrays, material selection,
-pipeline and shader preparation, binding construction and dynamic builds.
+to log command selection and binding work at the end of InitViews. Counts
+accumulate between reports. `uncached_static_meshes` counts published mesh
+indices sent to pass processors. Dynamic providers are separate.
+`hits` counts borrowed pass commands, including shadow cascades. The frozen
+shadow and cooked water fixtures check that warm hits need zero uncached
+meshes, frame material checks, pipelines, shader selections, bindings and builds.
 Disable the probe for timing comparisons.
 
 LOD threshold equality selects higher detail. Invalid inputs request LOD zero.
@@ -153,26 +149,6 @@ values retain checked ranges and bindings; release/replacement publishes new rec
 IDs while existing consumers retain their resources. Dynamic providers retain
 collection-time validation. Spline deformation changes invalidate their binding
 publication; material-only changes preserve geometry.
-
-The scene's preparation cache retains static facts, prepared sections and draw
-descriptions on the render thread. Successful lookups refresh a render-frame
-stamp. Receiver and shadow submissions in the same frame share that clock.
-Entries outside a view stay eligible for revisits. Cache admission enforces
-8,192 entries and 8 MiB of charged CPU storage per scene across all three
-tables. Section charges include the facts and descriptions they hold, so shared
-values can be charged multiple times. Scene assets, backend allocations and
-allocator overhead have separate accounting. An oversize entry or a full active
-working set uses the prepared result directly. Pressure can evict rows idle for
-two frames, once per scene per frame. An age sweep every 120 frames removes
-rows idle for at least 120 frames.
-
-Material rebinding, structural material publication, instance-list changes
-and primitive removal clear the affected scene's preparation cache. Geometry
-replacement publishes a fresh record and changed publication IDs select fresh
-entries. Shader reload and manual resource invalidation clear the registered
-preparation caches. Scene teardown releases the cache with its draw storage.
-Borrowed values keep their existing reference-counted frame lifetime through
-all these transitions.
 
 Visibility ranges overwrite disjoint 64-bit words of the view's
 `FrustumVisibilityMap` and publish local counts. Set bits identify packed
@@ -193,58 +169,32 @@ definite bits. Missing feedback keeps candidates visible without that bit.
 Receiver relevance uses main-pass intent and the published static list
 or dynamic provider. Shadow traversal remains independent of receiver
 visibility. Each relevant static primitive gets a base offset into the
-view's mesh mask. Collection marks admitted batches at that offset plus
-the local mesh index for the selected LOD. Receiver collection consumes
-the pointers before scene mutation. Reused views rebuild all masks,
+view's mesh mask. Relevance marks each selected LOD at that offset plus
+the local mesh index. A frame build consumes an explicit mesh index or a
+gathered provider batch before scene mutation. Reused views rebuild all masks,
 counts and optional records, including for empty scenes.
 
-The receiver consumes range outputs in packed scene order. The ordered
-pointer list still feeds the shared collection adapter. P5 owns its removal
-for retained receivers and P6 owns caster reuse. Auxiliary and HitProxy calls retain
-the synchronous adapter for their independent view policies. P3 command
-setup still follows late material discovery and the family GPUScene upload.
+The receiver merges cached pass lists in range order. An empty build list
+skips frame-local command building. Pass setup combines cached
+and newly built commands, partitions base-pass buckets and orders translucent
+commands by view depth or distance with stable ties. Auxiliary and HitProxy
+calls retain independent view policies. Scene upload precedes pass setup.
 
-Each light launches a `FShadowCasterPacket` per cascade before the receiver
-starts mesh preparation. Workers handle static LOD selection and immutable
-providers. The render thread services the other providers while the packets
-run. `PrepareFamilyMeshes` joins pending packets once before shared cache
-admission in view, light and cascade order. HitProxy retains the synchronous
-`PrepareStaticMeshView_RenderThread` entry point.
-
-Resolved shadow references occupy one array per view. Each sharing primitive
-owns an offset into that array. Before publishing aliases to a new batch
-block, resolution reserves space for every static batch in the collection.
-The addresses stay stable when subsequent primitives append more batches.
-
-`StartStaticMeshPreparation` can schedule a receiver or projection directly
-into its stable view-plan slot. In automatic mode, 256 to 1024 primitives
-use one task per slot. This avoids copying each prepared primitive through
-a merge while other views and cascades can run independently. Larger inputs,
-standalone task results and forced task mode use up to eight CPU workers over
-128-primitive chunks and a finalization task with those workers as prerequisites.
-Finalization assembles chunks in input order, sorts and groups draws and
-publishes directly to a stable slot in the view plan. GPUScene allocation
-requires all receiver and cascade counts, so one family wait covers pending
-finalizers. `FinishViewCollection` reads the results without waiting on
-individual children. Shadow preparation counters are reduced at telemetry
-publication. Mutable cache access and RHI resolution stay on the render
-thread. The task path starts at 256 primitives by default.
-Small inputs and an unavailable scheduler use the inline path.
-`DURIN_MESH_PREPARATION=inline|tasks` selects the diagnostic policy.
-
-Standalone callers use `FinishStaticMeshView` to consume the result.
-Cancellation is sampled by the owner at start and finish. Destruction drains
-an outstanding finalizer or, on partial launch, workers without a finalizer.
-Mesh preparation task count reports logical chunks, one for a direct task
-and zero for inline preparation.
+Each light launches a `FShadowCasterPacket` per cascade. Workers select static
+commands and gather immutable providers while the render thread services
+thread-bound providers. `EndInitViews` builds receiver commands for every
+view and waits on a packet immediately before building that cascade with
+its own bias. The shadow plan holds light and
+projection data. Picking IDs belong to the request. Sky capture waits for
+publication and checks successful draws on all six faces.
 
 ### Required recording and invalidation contracts
 
-- Collected view facts and resolved command handles are frame-local. Scene mutation or
-  source release follows joined preparation/recording tasks; snapshots do not
-  authorize later historical submissions.
-- Resolved views retain fallible material, geometry and pipeline resources. Draws
-  borrow retained commands/bindings. Recording performs no shader/reflection work,
+- Frame-local selections expire with their submission. Order scene mutation
+  and source release after the last conflicting reader, including abort.
+  Holding a snapshot does not authorize stale submissions.
+- Keep material, geometry, pipeline resources and borrowed commands alive
+  through recording. Recording performs no shader/reflection work,
   pipeline-cache lookup, material traversal or deformation allocation inside a pass.
 - Once per view family, before collecting any receiver or shadow view, the
   scene drains newly registered and dirty ordinary static meshes. It traverses each primitive's submitted
@@ -272,20 +222,15 @@ and zero for inline preparation.
   Changing forward or hybrid route support marks initialized scene draw lists
   for a full static mesh update. A hit-proxy-only settings change leaves the
   ordinary mesh commands valid.
-- A view selects scene commands after deciding its LOD and pass.
-  `PrepareDrawCommands_RenderThread` stages a pass mask and resolves the
-  material uniform groups. `SelectStaticCommand` reads the current source
-  by mesh index, pass and input. An eligible pass borrows the published command
-  or contributes no draw. Only for ineligible work does the render thread capture a retained
-  material shader map and a reference to the prepared uniform group.
-  The return value reports uniform preparation only. Each pass resolves
-  minimal pipeline state in its own table and builds dynamic commands in its setup task
-  using the [mesh command contract](../Scene/GPUScene.md).
-  All family views dispatch construction before admission joins those tasks.
-  Admission consumes failures before it can remove or move prepared sections.
-  Water snapshot preparation follows final mesh admission. Sky capture publishes
-  pending scene commands even when it precedes the main view. It starts
-  construction for all six faces before consuming face results.
+- A view selects scene commands during relevance after deciding its LOD
+  and pass. `SelectStaticCommand` reads the current source by mesh index and
+  pass. An eligible pass borrows the published command or contributes no draw.
+  The same [pass processor](../Scene/GPUScene.md) builds receiver, shadow,
+  capture and picking commands from dynamic batches and uncached static
+  elements. Resource resolution runs on the render thread before pass setup.
+  Water snapshot preparation requires final water pass eligibility. Sky capture
+  publishes pending scene commands even when it precedes the main view.
+  Scene publication dependencies and graph recording protect borrowed inputs.
   Selection never queues a static update. Registration, changes to batches
   or material resources, and renderer invalidation drive persistent updates.
   A view can request a variant the scene will never publish. Retrying the
@@ -296,7 +241,7 @@ and zero for inline preparation.
   View preparation never inserts those batches into the scene draw cache.
 - The scene drains deferred material updates before adding static meshes.
   View collection can discover new proxies. A second drain publishes them
-  before draw binding. The material group retains the published uniform and
+  before draw binding. The pass set retains the published uniform and
   scene-specific collection ranges once for all passes. Static command
   construction and draw binding only read those resources.
 - Persistent material and Collection uniforms update in command order.
@@ -315,7 +260,8 @@ and zero for inline preparation.
 GPUScene owns Primitive and Instance attributes. Dirty uploads precede mesh
 binding resolution. Every drawing graph declares its exact reads and registers
 terminal completion for retirement. Pass-owned visible lists, CPU/GPU compaction,
-source lookup and optional statistics follow [GPUScene](../Scene/GPUScene.md#cpu-dynamic-instancing).
+pass-local instance ranges and optional statistics follow
+[GPUScene](../Scene/GPUScene.md#cpu-dynamic-instancing).
 Dynamic batches can supply independent transforms and custom data through
 the same scene-data layout. Spline proxies share one deformation buffer across
 LODs and restore it during device recovery.
@@ -327,8 +273,12 @@ Each child owns independent state and statistics. A split
 GBuffer uses `FParallelMeshDrawCommandPass::Dispatch` and borrows the resolved
 view through [RDG recording](RenderGraph.md#dispatched-raster-recording).
 The execution thread reduces results in range order. `CanPublishGBufferFeedback`
-waits before evaluating success for occlusion and indirect argument readbacks.
-Without a feedback reader, graph completion publishes telemetry. Forward
+waits only for that GBuffer recording before evaluating occlusion and indirect argument readbacks.
+Without a feedback reader, `FinishViews` waits for the current view's GBuffer
+and cascade handles before reading counters. A recorded family also joins
+these view readers on a failed GPUScene commit, skipping statistics.
+RDG deletion may proceed after the family releases its views. This lets RHI dispatch and
+GPUScene bookkeeping proceed with recording in flight. Forward
 `DispatchDraw` joins inside its open pass. Small ranges and sorted translucency remain
 serial. The list ownership, prerequisite and comparison-policy contract lives in
 [RHI command execution](../RHI/RHICommandExecution.md#command-list-roles).

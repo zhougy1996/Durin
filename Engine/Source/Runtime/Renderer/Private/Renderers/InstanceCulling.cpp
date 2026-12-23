@@ -10,7 +10,7 @@
 #include "Shader/GlobalShader.h"
 #include "RenderResourcePreparation.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "SceneView.h"
@@ -142,7 +142,7 @@ namespace Durin
 		return Context;
 	}
 	auto FInstanceCullingContext::SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands,
-		std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources,
+		std::span<const RendererPrivate::FMeshDrawInstance> Sources,
 		const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* OutDiagnostics, bool bMerge, size_t MaximumGeneratedBytes) -> bool
 	{
 		require(!bBuilt);
@@ -151,7 +151,7 @@ namespace Durin
 		const uint32 InstanceCount = Instances ? std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
 			static_cast<uint32>(Instances->Size / sizeof(FInstanceSceneShaderData))) : 0;
 		std::vector<RendererPrivate::FMeshDrawCommandRun> DrawRuns;
-		RendererPrivate::GroupMeshDrawCommands(VisibleMeshDrawCommands, Sources, Pass, bMerge, &DrawRuns, InstanceCount);
+		RendererPrivate::GroupMeshDrawCommands(VisibleMeshDrawCommands, Sources, bMerge, &DrawRuns, InstanceCount);
 		ArgumentIndices.assign(VisibleMeshDrawCommands.size(), InvalidArgument);
 		bDispatched = false;
 		SceneCapacityBytes = StandaloneSceneCapacityBytes = 0;
@@ -159,9 +159,9 @@ namespace Durin
 		const bool bMatchesScene = Submission && Manager.SceneUniforms.IsFor(Submission->GetGPUScene());
 		bool bHasAdmittedDraws = false;
 
-		const auto GetInstanceCount = [](std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> DrawSources) {
+		const auto GetInstanceCount = [](std::span<const RendererPrivate::FMeshDrawInstance> DrawSources) {
 			size_t Count = 0;
-			for (const auto& Source : DrawSources) Count += Source.SceneData ? std::max(1u, Source.SceneData->RangeInstanceCount) : 1u;
+			for (const auto& Source : DrawSources) Count += std::max(1u, Source.SceneData.GetRunInstanceCount());
 			return Count;
 		};
 		std::vector<bool> Admitted(VisibleMeshDrawCommands.size());
@@ -170,23 +170,22 @@ namespace Durin
 			const auto& Visible = VisibleMeshDrawCommands[Index];
 			const size_t NumSourceDraws = Visible.NumSourceDraws;
 			const auto* Command = Visible.Command;
-			if (!NumSourceDraws || Visible.SourceDrawIndex > Sources.size() || NumSourceDraws > Sources.size() - Visible.SourceDrawIndex)
+			if (!NumSourceDraws || Visible.FirstInstanceInput > Sources.size() || NumSourceDraws > Sources.size() - Visible.FirstInstanceInput)
 			{ Diagnostics.PreparationUnavailableCandidates += NumSourceDraws; continue; }
-			const auto DrawSources = Sources.subspan(Visible.SourceDrawIndex, NumSourceDraws);
+			const auto DrawSources = Sources.subspan(Visible.FirstInstanceInput, NumSourceDraws);
 			const size_t NumSourceInstances = GetInstanceCount(DrawSources);
 			const bool bCull = DrawSources.front().bSupportsInstanceCulling;
 			if (!Command || (bCull && (!Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)))
 				|| std::ranges::any_of(DrawSources, [this, bCull](const auto& Source) {
 					return !(bCull ? Source.bSupportsInstanceCulling : Source.bSupportsDynamicInstancing)
-						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && (!Source.Draw || !Source.Draw->Command->bSupportsGBuffer));
+						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && !Source.bSupportsGBuffer);
 				}))
 			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
 			// Opaque shadow depth has no fragment material layout.
 			const bool bOpaqueShadow = Pass == RendererPrivate::EMeshPipelinePass::ShadowDepth && Visible.BasePass == EMeshBasePass::Opaque;
 			if (!Submission || !Instances || !View || !Command->CachedPipelineId || (!bOpaqueShadow && !Command->FragmentBindings)
 				|| std::ranges::any_of(DrawSources, [InstanceCount](const auto& Payload) {
-					return !Payload.SceneData
-						|| !Payload.SceneData->FitsInstanceCount(InstanceCount);
+					return !Payload.SceneData.FitsInstanceCount(InstanceCount);
 				}))
 			{ Diagnostics.PreparationUnavailableCandidates += NumSourceInstances; continue; }
 			if (!bMatchesScene)
@@ -215,7 +214,7 @@ namespace Durin
 			for (uint32 Index : Group)
 			{
 				const auto& Item = VisibleMeshDrawCommands[Index];
-				NumInstances += GetInstanceCount(Sources.subspan(Item.SourceDrawIndex, Item.NumSourceDraws));
+				NumInstances += GetInstanceCount(Sources.subspan(Item.FirstInstanceInput, Item.NumSourceDraws));
 			}
 			if (NumInstances > MaximumCandidates - NumOutputInstances)
 			{ Diagnostics.OverflowCandidates += NumInstances; continue; }
@@ -226,13 +225,13 @@ namespace Durin
 			for (const auto Item : Group)
 			{
 				const auto& Visible = VisibleMeshDrawCommands[Item];
-				for (const auto& Source : Sources.subspan(Visible.SourceDrawIndex, Visible.NumSourceDraws))
+				for (const auto& Source : Sources.subspan(Visible.FirstInstanceInput, Visible.NumSourceDraws))
 				{
-					const auto& Data = *Source.SceneData;
-					if (Data.InstanceRanges.empty()) AppendRange(Data.InstanceId, 1, ArgumentIndex);
+					const auto& Data = Source.SceneData;
+					if (!Data.Runs) AppendRange(Data.InstanceId, 1, ArgumentIndex);
 					else
-						for (const auto& Range : Data.InstanceRanges)
-							AppendRange(Range.FirstInstance, Range.NumInstances, ArgumentIndex);
+						for (const auto& Range : Data.Runs->Runs)
+							AppendRange(Data.InstanceId + Range.FirstRelativeInstance, Range.NumInstances, ArgumentIndex);
 				}
 			}
 			if (MeasureCullingBufferBytes(Runs.size(), NumOutputInstances, Arguments.size() + 1) > Budget)
@@ -268,10 +267,9 @@ namespace Durin
 				{
 					const auto& Item = VisibleMeshDrawCommands[First++];
 					Leader.NumSourceDraws += Item.NumSourceDraws;
-					Leader.bSourceReady &= Item.bSourceReady;
 				}
 			}
-			else if (bAdmitted && !Sources[Leader.SourceDrawIndex].bSupportsInstanceCulling)
+			else if (bAdmitted && !Sources[Leader.FirstInstanceInput].bSupportsInstanceCulling)
 			{
 				const auto Count = Leader.NumSourceDraws;
 				if (Count > MaximumCandidates - NumOutputInstances
@@ -281,8 +279,8 @@ namespace Durin
 				{
 					Leader.PrimitiveIdBufferOffset = NumOutputInstances;
 					Leader.InstanceIdStream = FInstanceCullingDrawParams::Visible;
-					for (const auto& Source : Sources.subspan(Leader.SourceDrawIndex, Count))
-						AppendRange(Source.SceneData->InstanceId, 1, static_cast<uint32>(Arguments.size()));
+					for (const auto& Source : Sources.subspan(Leader.FirstInstanceInput, Count))
+						AppendRange(Source.SceneData.InstanceId, 1, static_cast<uint32>(Arguments.size()));
 				}
 			}
 			VisibleMeshDrawCommands[Output] = Leader;
@@ -354,18 +352,36 @@ namespace Durin
 		Telemetry.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
 	}
 
-	auto FInstanceCullingManager::AddBatch(FResolvedStaticMeshView& Meshes, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry,
+	auto FInstanceCullingManager::AddBatch(FMeshDrawCommandPassSet& Passes, FGPUSceneDynamicContext* Submission, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry,
 		FInstanceCullingDrawParams& Output, bool bAsyncCompute, bool bObserveVisibility) -> void
 	{
 		require(!Context || &Context->Manager == this);
-		DeferredBatches.push_back({Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, &Meshes});
+		DeferredBatches.push_back({Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, &Passes, Submission});
 	}
 
-	auto FInstanceCullingManager::EndDeferredCulling() -> bool
+	auto FInstanceCullingManager::BuildRenderingCommands(FMeshDrawCommandPassSet& Passes) -> bool
 	{
-		for (auto& Batch : DeferredBatches)
+		auto Required = std::ranges::find(DeferredBatches, &Passes, &FDeferredBatch::Passes);
+		if (Required == DeferredBatches.end()) return true; // Already emitted in a shared dispatch.
+		// Only the consumer's own ID stream is a prerequisite. Coalesce compatible
+		// culling work that is already complete without blocking on another view.
+		std::vector<FDeferredBatch> Ready{*Required};
+		DeferredBatches.erase(Required);
+		const auto* Context = Ready.front().Context;
+		if (Context)
 		{
-			if (!RendererPrivate::UploadMeshDrawInstanceIds(Graph, *Batch.Meshes)) return false;
+			std::erase_if(DeferredBatches, [&](const FDeferredBatch& Other) {
+				if (!Other.Context || Other.Context->GetPass() != Context->GetPass()
+					|| Other.bAsyncCompute != Ready.front().bAsyncCompute) return false;
+				for (const auto& Entry : Other.Passes->Entries)
+					if (Entry && !Entry->GetSetupTask().IsCompleted()) return false;
+				Ready.push_back(Other);
+				return true;
+			});
+		}
+		for (auto& Batch : Ready)
+		{
+			if (!RendererPrivate::UploadMeshDrawInstanceIds(Graph, *Batch.Passes, Batch.Submission)) return false;
 			if (!Batch.Context) continue;
 			const auto& Admission = Batch.Context->GetAdmission();
 			auto& Stats = *Batch.Telemetry;
@@ -374,8 +390,8 @@ namespace Durin
 			Stats.GPUCullingOverflowCandidates += Admission.OverflowCandidates;
 			if (Batch.Context->GetRuns().empty()) ++Stats.GPUCullingNoEligibleGroupViews;
 		}
-		std::erase_if(DeferredBatches, [](const auto& Batch) { return !Batch.Context || Batch.Context->GetRuns().empty(); });
-		auto Batches = std::span(DeferredBatches);
+		std::erase_if(Ready, [](const auto& Batch) { return !Batch.Context || Batch.Context->GetRuns().empty(); });
+		auto Batches = std::span(Ready);
 		while (!Batches.empty())
 		{
 			const auto& First = Batches.front();
@@ -402,7 +418,6 @@ namespace Durin
 					*First.Telemetry, First.bAsyncCompute, First.bObserveVisibility);
 			Batches = Batches.subspan(Count);
 		}
-		DeferredBatches.clear();
 		return true;
 	}
 
@@ -586,7 +601,7 @@ namespace Durin
 			};
 			const bool Submitted = Submit();
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Index != InvalidArgument);
-			if (Statistics) Statistics->Record(Visible.SourceDrawIndex, Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Index != InvalidArgument);
+			if (Statistics) Statistics->Record(Visible.bSpline, Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Index != InvalidArgument);
 		}
 		return Result;
 	}

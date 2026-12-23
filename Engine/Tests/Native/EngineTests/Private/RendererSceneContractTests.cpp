@@ -208,7 +208,7 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdent
 	EXPECT_EQ(MakeMeshPipelineState(Material, {}).Rasterizer.CullMode, ERHICullMode::None);
 	Material.bTwoSided = false;
 	EXPECT_EQ(MakeMeshPipelineState(Material, {.bOrientationChanging = true}).Rasterizer.CullMode, ERHICullMode::None);
-	FEffectiveMeshPipelineKey Source;
+	FMeshPipelineState Source;
 	Source.Rasterizer = MakeMeshPipelineState(Material, {.bReverseCulling = true}).Rasterizer;
 	Source.Rasterizer.bEnableDepthBias = true;
 	Source.Rasterizer.DepthBiasConstantFactor = 7.f;
@@ -216,37 +216,17 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdent
 	Source.Rasterizer.DepthBiasClamp = 2.f;
 	const auto Key = MakeShadowMeshPipelineState({Source.Rasterizer, Source.Depth, Source.ColorBlend});
 	const auto Description = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth,
-		{Source.Rasterizer, Source.Depth, Source.ColorBlend}, Source.Topology);
+		{Source.Rasterizer, Source.Depth, Source.ColorBlend}, EGeometryTopology::TriangleList);
 	EXPECT_EQ(Description.Rasterizer, Key.Rasterizer);
 	EXPECT_EQ(Description.Depth, Key.Depth);
 	EXPECT_EQ(Description.Rasterizer.FrontFace, ERHIFrontFace::CounterClockwise);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasConstantFactor, 0.f);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasSlopeFactor, 0.f);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasClamp, 0.f);
-	const auto HitProxy = DescribeMeshPipeline(EMeshPipelinePass::HitProxy, {}, Source.Topology);
+	const auto HitProxy = DescribeMeshPipeline(EMeshPipelinePass::HitProxy, {}, EGeometryTopology::TriangleList);
 	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
 }
 
-TEST_F(FRendererSceneContractTests, MeshSortKeyGroupsByEffectiveRasterState)
-{
-	Durin::FEffectiveMeshPipelineKey FirstPipeline;
-	FirstPipeline.Rasterizer.CullMode = Durin::ERHICullMode::None;
-	auto SecondPipeline = FirstPipeline;
-	SecondPipeline.Rasterizer.CullMode = Durin::ERHICullMode::Back;
-	const Durin::FMaterialRenderRepresentation Representation =
-		Durin::FMaterialRenderRepresentation{};
-	const Durin::FVertexDeclarationElementList Elements{};
-	const std::array<uint32, 6> Geometry{};
-	const auto First = Durin::RendererPrivate::MakeMeshDrawSortKey(
-		Durin::EMeshBasePass::Opaque, FirstPipeline, Representation,
-		0, Elements, Geometry, 1, 0, 0
-	);
-	const auto Second = Durin::RendererPrivate::MakeMeshDrawSortKey(
-		Durin::EMeshBasePass::Opaque, SecondPipeline, Representation,
-		0, Elements, Geometry, 1, 0, 0
-	);
-	EXPECT_NE(First.Pipeline, Second.Pipeline);
-}
 
 // View-state ownership must remain unique while movable across viewport owners.
 static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateReference>);
@@ -1325,14 +1305,14 @@ TEST_F(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 {
 	using namespace Durin;
 	FSceneRenderPlan Prepared;
-	Prepared.Receiver.StaticMeshes.PreparedLocalPrimitives = 3;
-	Prepared.Receiver.StaticMeshes.PreparedSplinePrimitives = 1;
-	Prepared.Receiver.StaticMeshes.SelectedTriangles = 17;
-	Prepared.Receiver.StaticMeshes.PreparedSplineTriangles = 5;
 	FViewInfo RenderView;
 	auto& Resolved = RenderView.Resolved.Scene;
-	Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions = 4;
-	Resolved.Receiver.StaticMeshes.Observations.RejectedDraws = 2;
+	Resolved.Receiver.Observations.PreparedLocalPrimitives = 3;
+	Resolved.Receiver.Observations.PreparedSplinePrimitives = 1;
+	Resolved.Receiver.Observations.SelectedTriangles = 17;
+	Resolved.Receiver.Observations.PreparedSplineTriangles = 5;
+	Resolved.Receiver.Observations.NativeDrawSubmissions = 4;
+	Resolved.Receiver.Observations.RejectedDraws = 2;
 
 	for (const bool bStatistics : {false, true})
 		for (const bool bDetailed : {false, true})
@@ -1445,13 +1425,13 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.Visibility.OcclusionCulledPrimitives = 3;
 	Telemetry.Visibility.DrawRelevantPrimitives = 7;
 	Telemetry.Visibility.VisiblePrimitives = 8;
-	Prepared.Receiver.StaticMeshes.PreparedLocalPrimitives = 4;
-	Prepared.Receiver.StaticMeshes.PreparedSplinePrimitives = 1;
-	Prepared.Receiver.StaticMeshes.SelectedTriangles = 120;
-	Prepared.Receiver.StaticMeshes.PreparedSplineTriangles = 20;
+	Resolved.Receiver.Observations.PreparedLocalPrimitives = 4;
+	Resolved.Receiver.Observations.PreparedSplinePrimitives = 1;
+	Resolved.Receiver.Observations.SelectedTriangles = 120;
+	Resolved.Receiver.Observations.PreparedSplineTriangles = 20;
 	Telemetry.DirectionalShadow.ShadowPreparedTriangles = 500;
 	Telemetry.StaticMesh.StaticMeshSuccessfulDraws = 64;
-	Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions = 2;
+	Resolved.Receiver.Observations.NativeDrawSubmissions = 2;
 	Telemetry.GBuffer.GBufferStaticMeshSuccessfulDraws = 3;
 	Telemetry.GBuffer.GBufferSplineMeshSuccessfulDraws = 1;
 	Telemetry.DirectionalShadow.ShadowSuccessfulDraws = 192;
@@ -2130,121 +2110,8 @@ TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContr
 	}
 }
 
-TEST_F(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUnseenEntries)
-{
-	using namespace Durin;
-	FMeshDrawDescriptionCache Cache;
-	Cache.BeginSubmission();
-	auto Command = std::make_shared<FMeshDrawDescription>();
-	Command->Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-	auto Proxy = FMaterialRenderProxy::Create();
-	Command->MaterialRenderProxy = Proxy.get();
-	const FMeshDrawDescriptionCache::FKey Key{11, 2, 1, 0};
-	Cache.Store(Key, Command);
-	Cache.EndSubmission();
-	Cache.BeginSubmission();
-	EXPECT_EQ(Cache.Find(Key, Command->Material.get(), Command->MaterialRenderProxy), Command);
-	const auto ChangedMaterial = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-	const auto ChangedProxy = FMaterialRenderProxy::Create();
-	EXPECT_FALSE(Cache.Find(Key, ChangedMaterial.get(), Command->MaterialRenderProxy));
-	EXPECT_FALSE(Cache.Find(Key, Command->Material.get(), ChangedProxy.get()));
-	for (uint32 Index = 0; Index < Key.size(); ++Index)
-	{
-		auto ChangedKey = Key;
-		++ChangedKey[Index];
-		EXPECT_FALSE(Cache.Find(ChangedKey, Command->Material.get(), Command->MaterialRenderProxy));
-	}
-	Cache.EndSubmission();
-	EXPECT_EQ(Cache.Num(), 1u);
-	std::weak_ptr<const FMeshDrawDescription> Weak = Command;
-	Cache.BeginSubmission();
-	Cache.EndSubmission();
-	EXPECT_EQ(Cache.Num(), 1u);
-	Cache.BeginSubmission();
-	EXPECT_EQ(Cache.Find(Key, Command->Material.get(), Command->MaterialRenderProxy), Command);
-	Cache.EndSubmission();
-	Cache.Reset();
-	EXPECT_FALSE(Weak.expired());
-	Command.reset();
-	EXPECT_TRUE(Weak.expired());
-}
 
-TEST_F(FRendererSceneContractTests, PreparationCacheBoundsRetentionAndAgesIdleEntries)
-{
-	using namespace Durin;
-	FMeshDrawDescriptionCache Cache;
-	Cache.BeginSubmission(1);
-	auto Command = std::make_shared<FMeshDrawDescription>();
-	const FMeshDrawDescriptionCache::FKey First{1};
-	for (size_t Index = 1; Index <= FMeshDrawDescriptionCache::MaxEntries + 1; ++Index)
-		Cache.Store({Index}, Command);
-	ASSERT_GT(Cache.Num(), 0u);
-	EXPECT_LE(Cache.Num(), FMeshDrawDescriptionCache::MaxEntries);
-	EXPECT_LE(Cache.GetBudgetedBytes(), FMeshDrawDescriptionCache::MaxBytes);
-	const FMeshDrawDescriptionCache::FKey Rejected{FMeshDrawDescriptionCache::MaxEntries + 1};
-	EXPECT_FALSE(Cache.Find(Rejected, Command->Material.get(), Command->MaterialRenderProxy));
 
-	Cache.BeginSubmission(2);
-	ASSERT_EQ(Cache.Find(First, Command->Material.get(), Command->MaterialRenderProxy), Command);
-	Cache.BeginSubmission(3);
-	Cache.Store(Rejected, Command);
-	EXPECT_FALSE(Cache.Find({2}, Command->Material.get(), Command->MaterialRenderProxy));
-	EXPECT_EQ(Cache.Find(First, Command->Material.get(), Command->MaterialRenderProxy), Command);
-	EXPECT_EQ(Cache.Find(Rejected, Command->Material.get(), Command->MaterialRenderProxy), Command);
-
-	Cache.BeginSubmission(3 + FMeshDrawDescriptionCache::MaxIdleFrames);
-	Cache.EndSubmission();
-	EXPECT_EQ(Cache.Num(), 0u);
-	EXPECT_EQ(Cache.GetBudgetedBytes(), 0u);
-
-	auto Oversize = std::make_shared<FMeshDrawDescription>();
-	Oversize->SortKey.VertexFactory.reserve(FMeshDrawDescriptionCache::MaxBytes / sizeof(uint32));
-	Cache.Store(First, Oversize);
-	EXPECT_EQ(Cache.Num(), 0u);
-}
-
-TEST_F(FRendererSceneContractTests, CompactOrderingMatchesFullKeysAndRetainsTemplateStorage)
-{
-	using namespace Durin;
-	FMeshDrawSortKey Original;
-	Original.VertexFactory = {3, 7, 1};
-	Original.PrimitiveId = 9;
-	Original.BatchId = 2;
-	Original.SelectedLODIndex = 1;
-	Original.SectionIndex = 4;
-	auto MakeVisible = [](const FMeshDrawSortKey& Full) {
-		auto Owner = std::make_shared<FMeshDrawDescription>();
-		Owner->SortKey = Full;
-		FVisibleMeshDrawSortKey Visible;
-		Visible.State = {Owner, &Owner->SortKey};
-		Visible.PrimitiveId = Full.PrimitiveId;
-		Visible.BatchId = Full.BatchId;
-		Visible.SelectedLODIndex = Full.SelectedLODIndex;
-		return Visible;
-	};
-	const auto Visible = MakeVisible(Original);
-	EXPECT_EQ(Visible.GetState().VertexFactory, Original.VertexFactory);
-	for (uint32 Field = 0; Field < 7; ++Field)
-	{
-		auto Changed = Original;
-		switch (Field)
-		{
-		case 0: Changed.Pipeline[0]++; break;
-		case 1: Changed.VertexFactory[0]++; break;
-		case 2: Changed.Geometry[0]++; break;
-		case 3: Changed.PrimitiveId++; Changed.SectionIndex = 0; break;
-		case 4: Changed.BatchId++; Changed.SectionIndex = 0; break;
-		case 5: Changed.SelectedLODIndex++; Changed.SectionIndex = 0; break;
-		case 6: Changed.SectionIndex++; break;
-		}
-		const auto Other = MakeVisible(Changed);
-		EXPECT_EQ(Visible <=> Other, Original <=> Changed) << Field;
-	}
-	auto Shared = Visible;
-	Shared.PrimitiveId++;
-	EXPECT_LT(Visible, Shared);
-	EXPECT_EQ(Shared.GetState().VertexFactory.data(), Visible.GetState().VertexFactory.data());
-}
 
 TEST_F(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDispatch)
 {
@@ -2651,64 +2518,4 @@ TEST_F(FRendererSceneContractTests, RetirementNeedsNeitherSceneNorNewWorkAndHono
     ASSERT_TRUE(Timeline.ObserveCompleted(Prior));
     Retirement.Collect();
     EXPECT_TRUE(Lease.expired());
-}
-
-TEST_F(FRendererSceneContractTests, OnlyTheUnreadyBatchIsExcludedAcrossPassBuckets)
-{
-    using namespace Durin;
-    FPreparedStaticMeshView Receiver;
-    Receiver.Primitives.resize(3);
-    Receiver.Primitives[0].PrimitiveId = FPrimitiveComponentId(11);
-    Receiver.Primitives[1].PrimitiveId = FPrimitiveComponentId(22);
-    Receiver.Primitives[2].PrimitiveId = FPrimitiveComponentId(11);
-    Receiver.Opaque.push_back({.ResolvedIndex = 0, .PrimitiveIndex = 0});
-    Receiver.Opaque.push_back({.ResolvedIndex = 1, .PrimitiveIndex = 1});
-    Receiver.Masked.push_back({.ResolvedIndex = 2, .PrimitiveIndex = 2});
-    Receiver.Translucent.push_back({.ResolvedIndex = 3, .PrimitiveIndex = 0});
-    Receiver.Opaque[0].SortKey.BatchId = 4;
-    Receiver.Opaque[1].SortKey.BatchId = 7;
-    Receiver.Masked[0].SortKey.BatchId = 7;
-    Receiver.Translucent[0].SortKey.BatchId = 7;
-    const auto Original = Receiver;
-    FResolvedStaticMeshView Resolved;
-    Resolved.Draws.resize(4);
-    for (auto& Draw : Resolved.Draws) Draw.bReady = true;
-    Resolved.Draws[2].bReady = false;
-    EXPECT_EQ(AdmitStaticMeshDraws(Receiver, Resolved), 1u);
-    ASSERT_EQ(Receiver.Opaque.size(), 2u);
-    EXPECT_EQ(Receiver.Opaque.front().ResolvedIndex, 0u);
-    EXPECT_TRUE(Receiver.Masked.empty());
-    EXPECT_TRUE(Receiver.Translucent.empty());
-    // No permanent visibility state: the next submission can admit the component.
-    Receiver = Original;
-    Resolved.Draws[2].bReady = true;
-    AdmitStaticMeshDraws(Receiver, Resolved);
-    EXPECT_EQ(Receiver.GetNumSections(), 4u);
-    Receiver.UnavailableBatches.push_back({FPrimitiveComponentId(22), 7});
-    AdmitStaticMeshDraws(Receiver, Resolved);
-    EXPECT_EQ(Receiver.GetNumSections(), 3u);
-    EXPECT_EQ(Receiver.Opaque.front().ResolvedIndex, 0u);
-}
-
-TEST_F(FRendererSceneContractTests, ShadowOnlyPendingComponentIsExcludedFromItsOwnCascade)
-{
-    using namespace Durin;
-    FPreparedStaticMeshView Receiver;
-    Receiver.Primitives.resize(2);
-    Receiver.Primitives[0].PrimitiveId = FPrimitiveComponentId(1);
-    Receiver.Primitives[1].PrimitiveId = FPrimitiveComponentId(2);
-    Receiver.Opaque = {{.ResolvedIndex = 0, .PrimitiveIndex = 0}, {.ResolvedIndex = 1, .PrimitiveIndex = 1}};
-    FResolvedStaticMeshView Ready;
-    Ready.Draws.resize(2); for (auto& Draw : Ready.Draws) Draw.bReady = true;
-    std::array Shadows{Receiver, Receiver};
-    FResolvedStaticMeshView Pending;
-    Pending.Draws.resize(2);
-    Pending.Draws[1].bReady = true;
-    EXPECT_EQ(AdmitStaticMeshDraws(Receiver, Ready), 0u);
-    EXPECT_EQ(AdmitStaticMeshDraws(Shadows[0], Ready), 0u);
-    EXPECT_EQ(AdmitStaticMeshDraws(Shadows[1], Pending), 1u);
-    EXPECT_EQ(Receiver.Opaque.size(), 2u);
-    EXPECT_EQ(Shadows[0].Opaque.size(), 2u);
-    ASSERT_EQ(Shadows[1].Opaque.size(), 1u);
-    EXPECT_EQ(Shadows[1].Opaque.front().ResolvedIndex, 1u);
 }

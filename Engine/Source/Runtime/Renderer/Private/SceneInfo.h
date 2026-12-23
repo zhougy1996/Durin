@@ -33,10 +33,19 @@ namespace Durin
 		auto CaptureMaterialInputs(FStaticMeshBatchCaptureContext& Context) const -> std::shared_ptr<const FStaticMeshBatchInputs>;
 	};
 
+	enum class EMeshBasePass : uint8;
 	struct FStaticMeshBatchRelevance
 	{
 		uint64 CommandInfosMask = 0;
 		uint32 CommandInfosBase = 0;
+		EMeshBasePass BasePass{};
+		uint32 InstanceCount = 0, Triangles = 0;
+		uint64 SectionId = 0;
+		std::optional<FVector3> LocalSortCenter;
+		bool bSky = false;
+		bool bWater = false;
+		bool bLit = false;
+		bool bCanInstance = false;
 
 		auto GetStaticMeshCommandInfoIndex(RendererPrivate::EMeshPipelinePass Pass) const -> int32
 		{
@@ -76,6 +85,8 @@ namespace Durin
 		uint32 InstanceSceneDataOffset = INDEX_NONE_U32;
 		uint32 NumInstanceSceneDataEntries = 0;
 		bool bHasInactiveInstances = false;
+		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
+		auto GetPublishedDrawLists() const -> const RendererPrivate::FCachedMeshDrawCommandStorage* { return DrawLists; }
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;

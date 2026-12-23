@@ -38,8 +38,7 @@ namespace Durin
 
 	struct FStaticMeshRenderTelemetry
 	{
-		size_t DrawDescriptionReuses = 0;
-		size_t DrawDescriptionBuilds = 0;
+		size_t ReceiverDynamicBuilds = 0;
 
 		size_t WithheldPrimitives = 0;
 		size_t VisibleStaticMeshCandidates = 0;
@@ -55,10 +54,6 @@ namespace Durin
 		size_t OpaqueStaticMeshTriangles = 0;
 		size_t MaskedStaticMeshTriangles = 0;
 		size_t TranslucentStaticMeshTriangles = 0;
-		size_t OpaqueStaticMeshStateGroups = 0;
-		size_t MaskedStaticMeshStateGroups = 0;
-		size_t OpaqueStaticMeshInputStateGroups = 0;
-		size_t MaskedStaticMeshInputStateGroups = 0;
 		size_t StaticMeshResourceAttemptedDraws = 0;
 		size_t StaticMeshResourceSuccessfulDraws = 0;
 		size_t StaticMeshResourceRejectedDraws = 0;
@@ -100,9 +95,7 @@ namespace Durin
 		size_t ShadowUniqueEligibleSplineMeshCasters = 0;
 		size_t ShadowCascadeClassificationTests = 0;
 		size_t ShadowMembershipPopcount = 0;
-		size_t ShadowStaticSplinePrimitiveFactBuilds = 0;
-		size_t ShadowSelectedLODFactBuilds = 0;
-		size_t ShadowStaticSplineSectionFactBuilds = 0;
+		size_t ShadowDynamicBuilds = 0;
 		uint64 ShadowDiscoveryMembershipNanoseconds = 0;
 		uint64 ShadowStaticSplinePreparationNanoseconds = 0;
 		uint64 ShadowLogicalPreparationNanoseconds = 0;

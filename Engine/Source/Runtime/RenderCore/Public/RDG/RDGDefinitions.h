@@ -28,8 +28,12 @@ namespace Durin
 	{
 		std::array<FClearValueBinding, MaxSimultaneousRenderTargets> ColorClearValues{};
 		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
+		// The immediate callback owns attachment begin/end, including complete child lists.
+		bool bManualRenderPass = false;
 		bool bAllowMerge = true;
 		bool bAllowParallelRecording = true;
+		// Capture graph-owned or owned data. External readers must finish before their inputs expire.
+		bool bAsyncRecording = false;
 		// Estimated draw count for CPU recording. Zero keeps an unknown workload on its own list.
 		uint8 Workload = 0;
 	};

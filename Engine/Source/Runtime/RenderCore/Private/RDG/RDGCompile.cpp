@@ -1058,7 +1058,8 @@ namespace Durin
 				Workload = 0;
 				continue;
 			}
-			const uint32 Cost = Pass.Raster ? Pass.Raster->Workload : 0;
+			// Asynchronous callbacks have distinct observation and lifetime boundaries.
+			const uint32 Cost = Pass.Raster && !Pass.Raster->bAsyncRecording ? Pass.Raster->Workload : 0;
 			if (!Cost || !Workload || Workload + Cost > MaxWorkload || PassToSubmission[First] != PassToSubmission[Index]
 				|| !Runtime.AliasBarrierResources.empty())
 			{
@@ -1125,12 +1126,6 @@ namespace Durin
 		for (const auto& Alias : Plan.AliasingHandoffs) ReleasePass[Alias.BeforeResource] = Alias.ConsumerPass;
 		for (const auto& Barrier : FinalBarriers.GetBufferTransitions()) ReleasePass[Barrier.ResourceId] = Epilogue;
 		for (const auto& Barrier : FinalBarriers.GetTextureTransitions()) ReleasePass[Barrier.ResourceId] = Epilogue;
-		// A complete raster callback may return while its children still resolve declared resources.
-		// Extend the CPU borrow only. GPU aliasing and barriers still follow logical use.
-		for (const auto& Pass : RuntimePasses)
-			if (Pass.Declaration.Mode == FRDGPass::EMode::ParallelRaster)
-				Pass.Declaration.EnumerateResources([&](uint32 Id, auto, uint32) { ReleasePass[Id] = Epilogue; });
-
 		for (const auto& Request : AllocationRequests)
 		{
 			if (Request.bExtracted) continue;
@@ -1287,7 +1282,7 @@ namespace Durin
 			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing);
 			CompiledState->PrepareRecording(*PassToSubmission);
 
-			Compiled = std::move(CompiledState);
+			State->Compiled = std::move(CompiledState);
 			State->bCompiled = true;
 			if (Diagnostics) CollectDiagnostics();
 		}

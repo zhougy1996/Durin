@@ -14,7 +14,7 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	struct FGBufferGraphOutput;
 	struct FPrimitiveFlagsCompact;
-	struct FResolvedStaticMeshView;
+	struct FStaticMeshRenderObservations;
 
 	struct FOcclusionViewKey
 	{
@@ -109,7 +109,7 @@ namespace Durin
 			uint64 Frame, double RealTimeSeconds) -> std::shared_ptr<const FHZBOcclusionFrame>;
 		RENDERER_API auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
 			-> std::shared_ptr<FOcclusionFeedback>;
-		auto Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FResolvedStaticMeshView& Meshes,
+		auto Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FStaticMeshRenderObservations& Meshes,
 			const std::shared_ptr<FOcclusionFeedback>& Feedback) -> void;
 	private:
 		auto MapResults(FHZBOcclusionFrame& Frame, double Time) -> void;

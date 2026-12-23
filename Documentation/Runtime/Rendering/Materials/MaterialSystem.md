@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -515,19 +515,17 @@ Keep both observations in the same update interval. See
 Incompatible layouts and RHI teardown require a new binding. Validate the
 current binding before admitting a cached command to a pass.
 
-Draw preparation reads installed properties. PSO collection reads effective
+Mesh pass processors read installed properties. PSO collection reads effective
 properties from the accepted game-thread resource. The
 [request manager](../Pipeline/LoadPreparation.md#material-requests) shares
 work by resolved material resource and request inputs. Distinct resources
-can share a shader map while requiring different depth states. Draws retain
-their map, immutable render representation, and
-uniform-expression cache through submission. Layout or binding validation
-rejects an incompatible packet before it can be drawn. Mesh and post-process
-binding read published ranges and address texture and sampler table members
-by index. Each view shares one set of material and collection ranges across
-its passes for each material group.
-Eviction of a cached map or pipeline releases the cache's ownership while
-prepared draws retain their own references. See
+can share a shader map while requiring different depth states. Pass processors validate
+layout and binding compatibility before publishing commands. Mesh and
+post-process bindings read published ranges and address texture and sampler
+table members by index. Frame-local passes share material and collection
+ranges by effective proxy within each view. Scene publication retains
+resources for cached draws. Commands keep native pipeline state through
+submission and borrow geometry and parameters from their owners. See
 [stage and binding admission](MaterialShaderStages.md#atomic-admission) and
 [frame preparation](../Pipeline/RendererFramePreparation.md#ownership-boundary).
 

@@ -59,11 +59,17 @@ namespace Durin
 			FRHISubCommandList& Child, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
 			std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask;
 		RENDERCORE_API static void WaitForParallelRecording(const Tasks::FTask& Task);
+		RENDERCORE_API static auto GetAsyncExecuteTask() -> Tasks::FTask;
+		RENDERCORE_API static auto GetAsyncDeleteTask() -> Tasks::FTask;
 		RENDERCORE_API static void WaitForAsyncExecuteTask();
+		RENDERCORE_API static void WaitForAsyncDeleteTask();
 
-		// Complete raster passes can defer CPU observations until a reader or the graph epilogue.
+		// An immediate callback can publish observations once its own child recordings finish.
 		RENDERCORE_API static void AddDispatchCompletion(FRHICommandListImmediate& Parent, TMoveOnlyFunction<void()> Publish);
-		RENDERCORE_API void WaitForDispatchPasses();
+		// Publish only this pass. Async raster callbacks may still be recording after Execute.
+		RENDERCORE_API void WaitForPassRecording(FRDGPassHandle Pass);
+		RENDERCORE_API static auto GetRenderPassInfo(FRHICommandListImmediate& Commands)
+			-> std::shared_ptr<const FRHIParallelRenderPassInfo>;
 
 		FRDGBuilder(const FRDGBuilder&) = delete;
 		auto operator=(const FRDGBuilder&)
@@ -101,7 +107,7 @@ namespace Durin
 
 		RENDERCORE_API auto ContainsUniformBuffer(const void* Data) const -> bool;
 
-		// Construct a CPU object in graph storage and destroy it with the builder.
+		// Graph objects may be destroyed on the delete task after the builder goes away.
 		template<class T, class... Args>
 		auto AllocObject(Args&&... Values) -> T*
 		{
@@ -222,11 +228,6 @@ namespace Durin
 		auto AddRasterPass(FRDGEventName Name, const TRDGParametersRef<ParameterStruct>& Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
-		// The callback owns a complete raster pass and inserts its children on the unopened list.
-		template<typename ParameterStruct, typename ExecuteFunction>
-		auto AddParallelRasterPass(FRDGEventName Name, const TRDGParametersRef<ParameterStruct>& Parameters,
-			ExecuteFunction&& Execute, FRDGRasterPassOptions Options) -> FRDGPassHandle;
-
 		// Building only: Producer must precede Consumer in this builder. Retaining
 		// Consumer retains Producer. Independent CPU recording callbacks may overlap.
 		RENDERCORE_API auto AddPassDependency(FRDGPassHandle Producer,
@@ -286,9 +287,8 @@ namespace Durin
 		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
 		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
+		void FinishAsyncRecording();
 		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
-		auto ResolveRasterPassInfo(uint32 Index) -> FRHIRenderPassInfo;
-		auto BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void;
 		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
 		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
 		auto PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void;
@@ -298,7 +298,6 @@ namespace Durin
 			FExecutionContext& Context) -> void;
 		auto PublishExtractions(FExecutionContext& Context) -> void;
 		struct FCompiledState;
-		std::unique_ptr<const FCompiledState> Compiled;
 		struct FDiagnostics;
 		std::unique_ptr<FDiagnostics> Diagnostics;
 
@@ -330,8 +329,16 @@ namespace Durin
 		std::unique_ptr<FState> State;
 
 	public:
-		// Destroy entries before releasing the graph storage they may refer to.
-		FRDGBlackboard Blackboard;
+		RENDERCORE_API auto GetBlackboard() -> FRDGBlackboard&;
+		// Authoring transactions expire with the builder, even when execution storage survives it.
+		auto GetBuilderLifetime() -> std::weak_ptr<void>
+		{
+			if (!BuilderLifetime) BuilderLifetime = std::make_shared<uint8>();
+			return BuilderLifetime;
+		}
+
+	private:
+		std::shared_ptr<void> BuilderLifetime;
 	};
 } // namespace Durin
 

@@ -248,10 +248,10 @@ else()
 	durin_exclude_native_test_sources(Private/CookedWaterBodiesDemoVulkanTests.cpp)
 endif()
 
-durin_add_native_test(StaticMeshPreparationTests
-	DOMAINS static-mesh
+durin_add_native_test(ShadowGatherTests
+	DOMAINS renderer
 	MODULES engine renderer
-	SOURCES Private/StaticMeshPreparationTests.cpp
+	SOURCES Private/ShadowGatherTests.cpp
 	LIBRARIES Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 )

@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 Status: Active
 Completed:
@@ -34,18 +34,12 @@ packets alongside receiver preparation and publishes mesh results directly
 to view plans. [Stage 6](../Plans/Archive/2026-12/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
 verified overlap and closed P4. Warm static preparation improved on the
 qualification host. First publication and ordered multi-view collection
-remain costly. P5 still owns receiver qualification, including the split-view
-and water recording budgets. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
-verified shared caster inputs, per-pass bindings, hit proxies and resource
-recovery against the current receiver implementation. Its Release comparison
-passed with a single shadow draw scan. P5's separate gates remain open.
-P7 owns the remaining RDG recording waits. This incorporates the renderer
-work from RHI P21 without a separate scheduling experiment.
-
-The current reference is `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
-P0c, Shader Stage 8, P3 and P4 Stage 0 used this version.
-P0c, Shader Stage 8, P3 and P4 Stage 0 used `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
-Earlier plans retain their original reference versions and evidence.
+remain costly. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
+covered the earlier cascade and auxiliary paths. Recheck changed consumers.
+[Frame flow replacement](../Plans/UE58RendererFrameFlow.md) now owns P5,
+P7 and structural P8. The two original plans retain separate qualification.
+Stage 0 used UE 5.8.0 CL 53629095. Earlier 5.8.2 CL 56702186 evidence
+remains scoped to its recorded inputs.
 
 ## Outcome
 
@@ -66,18 +60,16 @@ and migrate callers together when existing APIs force earlier waits.
 - Each migrated operation has one production owner. Inline execution uses the
   same work and publication rules. Dynamic providers, unsupported variants and
   backend capability fallbacks remain explicit supported cases.
-- A comparison path needs a named removal stage in its owning plan. Remove it
-  when that consumer switches. P8 audits removal across projects. Avoid adding
-  asynchronous copies of the collected, prepared and resolved view pipeline.
+- Switch each consumer and delete its old path together. Merge dependent
+  changes when splitting requires a compatibility layer. P8 audits the result.
 - Separate command readiness and terminal failures from optional observations.
   Preserve output transactions, cache invalidation, resource retry, deterministic
   draw order and shutdown safety through every migration.
-- Keep existing acceptance gates. The [static selection plan](../Plans/UEStaticMeshCommandSelection.md)
-  owns retained hit admission and consumption, [shadow preparation](../Plans/Archive/2026-12/ShadowPreparationOptimization.md)
-  owns caster reuse and projection, and [render thread alignment](../Plans/UERenderThreadMechanismAlignment.md)
-  owns recording handoff, backend qualification and end-to-end budgets. Reconcile
-  changes in the owning plan before replacing a decision. Reuse P17 and
-  P18 evidence from the [RHI roadmap](RHICommandRecordingAndTranslation.md).
+- [Static selection qualification](../Plans/UEStaticMeshCommandSelection.md)
+  retains split-view, water and reload costs. [Render thread qualification](../Plans/UERenderThreadMechanismAlignment.md)
+  retains occlusion, backend and end-to-end gates. Preserve applicable P17
+  and P18 evidence from the [RHI roadmap](RHICommandRecordingAndTranslation.md).
+  Performance gates remain open independently of the structural migration.
 
 ## Milestones
 
@@ -121,25 +113,21 @@ and migrate callers together when existing APIs force earlier waits.
   Bounds classification can overlap command caching. Exit when
   relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.
-- [ ] P5: [Receiver Command Consumption](../Plans/UEStaticMeshCommandSelection.md).
-  Integrate P4 with the static selection baseline gates. Exit when eligible warm hits require no batch
-  recapture, resolved section arrays or full material resolution. Verify dynamic
-  requests and use one selection path across interactive and prepare-only views.
+- [ ] P5: [Receiver command consumption](../Plans/UE58RendererFrameFlow.md).
+  After P4, select commands during relevance and consume scene instance ranges
+  directly. Exit when no warm receiver enters generic geometry preparation.
 - [x] P6: [Shadow and Remaining Mesh Passes](../Plans/Archive/2026-12/ShadowPreparationOptimization.md).
   After P5, migrate directional cascades, forward, water, translucency
   and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,
   including verified caster reuse, hit proxies and resource recovery.
-- [ ] P7: [Frame Lifecycle and Recording Integration](../Plans/UERenderThreadMechanismAlignment.md#stage-4-separate-asynchronous-recording-native-translation-and-submission).
-  After P6, align scene update, init views, dynamic gathering,
-  GPUScene publication, graph execution
-  and final observation. Exit when the final consumers use completion events,
-  the dedicated parallel raster route and fixed recording-wave joins are
-  retired, and required output decisions still observe errors in time.
-- [ ] P8: Renderer Migration Acceptance. After P7, audit every workspace
-  consumer for duplicate caches, view intermediates, source mappings, switches
-  and legacy task drains. Exit after obsolete paths are gone, retained state
-  has a documented owner, and linked correctness and performance gates pass.
+- [ ] P7: [Frame integration](../Plans/UE58RendererFrameFlow.md). After P5,
+  requalify P6 consumers, delete shared geometry preparation and replace fixed
+  recording joins with dependencies. Exit when output and failure decisions
+  observe completion at their consumers.
+- [ ] P8: After P7, verify the workspace deletion and behavior audit in
+  [frame flow acceptance](../Plans/UE58RendererFrameFlow.md#stage-7-verify-the-final-frame-and-close-the-migration).
+  Close the roadmap when independent qualification gates also pass.
 
 ## Acceptance across plans
 

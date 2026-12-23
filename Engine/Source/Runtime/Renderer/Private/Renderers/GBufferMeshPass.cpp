@@ -1,7 +1,6 @@
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/SurfaceMaterial.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
-#include "Renderers/GBufferMeshPass.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshRendererShared.h"
@@ -44,19 +43,6 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	auto ResolveGBufferPipeline(const FMeshDrawDescription& Draw, FRHIVertexDeclaration* Declaration) -> FMeshPassShaderBindings
-	{
-		const auto& Key = Draw.PipelineKey;
-		if (!Declaration) return {};
-		const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
-		if (!Factory || Factory->GetLayoutKey() != Key.LayoutKey) return {};
-		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-		const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory, {Key.Rasterizer, Key.Depth, {}},
-			Key.Topology, {}, Draw.bSupportsGBuffer};
-		if (!Processor.ShouldDrawBatch(Batch)) return {};
-		return Processor.ResolvePipeline(Batch, Draw.Material->GetRenderingThreadShaderMap(), Declaration);
-	}
-
 	namespace
 	{
 		class FGBufferPassMeshProcessor final : public FMeshPassProcessor

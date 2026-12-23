@@ -21,12 +21,11 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
-#include "PreDisplayReadbackTestSupport.h"
 #include "Texture/Texture2D.h"
 #include <glm/gtc/packing.hpp>
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "PreDisplayReadbackTestSupport.h"
 #include "Rendering/WaterSceneData.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "WaterBodyActor.h"
@@ -223,19 +222,15 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		};
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterZone", Width, Width, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+		Reads->InspectView = [&](const FViewInfo& Snapshot) {
+			LodDraws.fill(0);
+			for (const auto& Item : Snapshot.Logical.Visibility.PrimitiveViewRelevanceMap)
+				if (Item.bStaticRelevance && Item.ViewFact.LOD && Item.ViewFact.LOD->Selected < LodDraws.size())
+					++LodDraws[Item.ViewFact.LOD->Selected];
+		};
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, nullptr, Reads);
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(DepthPixels.size(), Width * Width * sizeof(float));
-		EnqueueRenderCommand("InspectWaterTileLOD", [&](FRHICommandListImmediate& Commands) {
-			FSceneView LODView(View);
-			LODView.SetViewRectangle(View.UnconstrainedViewRect);
-			Scene->UpdateAllPrimitiveSceneInfos();
-			const auto Meshes = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
-				LODView, ERasterMode::Solid, ERenderPreparationMode::Full);
-			for (const auto& Mesh : Meshes.Primitives)
-				if (Mesh.StaticMeshes && Mesh.SelectedLODIndex < LodDraws.size()) ++LodDraws[Mesh.SelectedLODIndex];
-		});
-		FlushRenderingCommands();
 	};
 	double MaxHeightError = 0;
 	const auto CheckPoint = [&](const FByteBuffer& Pixels, double HalfWidth, double RequestedX,

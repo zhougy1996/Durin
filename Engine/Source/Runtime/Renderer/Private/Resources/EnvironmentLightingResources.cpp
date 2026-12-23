@@ -12,7 +12,8 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/RendererResourceDiagnostics.h"
 #include "Renderers/StaticMeshRenderer.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/SceneVisibility.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/InstanceCullingDrawParams.h"
@@ -104,6 +105,7 @@ namespace Durin
             FRDGBuilder Graph;
             // A capture may be the first or only view to consume pending static commands.
             Scene.UpdateAllPrimitiveSceneInfos(Graph, Resources);
+            Scene.WaitForCacheMeshDrawCommandsTask();
             const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
                 ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
             const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
@@ -112,8 +114,7 @@ namespace Durin
             struct FCaptureFace
             {
                 FSceneView View;
-                FPreparedStaticMeshView Prepared;
-                FResolvedStaticMeshView Resolved;
+                FMeshDrawCommandPassSet Resolved;
             };
             std::array<FCaptureFace, 6> Faces;
             const auto WaterData = Resources.GetWaterData(Graph, &Scene);
@@ -135,35 +136,22 @@ namespace Durin
                     Options.FarClipDistance, Options.ProjectionMatrix)) return {};
                 Options.FeatureLevel = Scene.GetFeatureLevel();
                 Options.MaterialTimeSeconds = MaterialTime;
-                auto& [View, Prepared, Resolved] = Faces[Face];
+                auto& [View, Resolved] = Faces[Face];
                 View = FSceneView(Options);
                 View.SetViewRectangle({0, 0, Size, Size});
-                const auto Visible = PrepareSceneVisibility(Scene, View);
-                Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
-                    ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
-                if (Prepared.bPreparationFailed) return {};
-                Resolved.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, Dynamic);
-                if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return {};
+                auto Visible = GatherAuxiliaryView(Scene, View, ERenderPreparationMode::SkyCapture);
+                if (!Meshes.BuildMeshPasses(Commands, Scene, View, Visible, Dynamic, Resolved,
+                    ERenderPreparationMode::SkyCapture)) return {};
             }
 
-            // Sky capture can collect material proxies before any view family runs.
-            Resources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
             if (!Dynamic.Upload(Graph)) return {};
             FSceneUniformBuffer SceneUniforms;
             SceneUniforms.Set(*Scene.GPUScene);
             const auto SceneUniformBuffer = SceneUniforms.GetBuffer(Graph);
-            // Queue every face's upload before opening the immediate timing interval.
-            for (auto& [View, Prepared, Resolved] : Faces)
+            for (auto& Face : Faces)
             {
-                const auto DrawCommands = Meshes.PrepareDrawCommands_RenderThread(Commands, &Scene, Prepared, Resolved,
-                    Dynamic, FStaticMeshRenderer::EViewPasses::Receiver);
-                if (DrawCommands != FStaticMeshRenderer::EUniformPreparation::Complete) return {};
-            }
-            for (auto& [View, Prepared, Resolved] : Faces)
-            {
-                AdmitStaticMeshDraws(Prepared, Resolved);
-                if (Resolved.Observations.ResourcePreparationRejectedDraws) return {};
-                if (!RendererPrivate::SetupMeshDrawCommands(Graph, Prepared, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
+                auto& Resolved = Face.Resolved;
+                if (!RendererPrivate::SetupMeshDrawCommands(Graph, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
             if (Query)
                 Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,
@@ -195,7 +183,7 @@ namespace Durin
             }
             Graph.Execute(Commands, &Allocator);
             if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, [](const FCaptureFace& Face) {
-                return Face.Resolved.Observations.SuccessfulDraws == Face.Prepared.Opaque.size();
+                return Face.Resolved.Observations.SuccessfulDraws == Face.Resolved.Observations.ResourcePreparationSuccessfulDraws;
             }))
             {
                 if (Query) Commands.EndGPUTimingQuery(Query);

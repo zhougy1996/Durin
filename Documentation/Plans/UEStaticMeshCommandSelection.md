@@ -1,13 +1,28 @@
 # UE Static Mesh Command Selection Plan
 
-Summary: Select retained static mesh draw commands during pass relevance and bypass redundant resource preparation for receiver and directional shadow hits.
+Summary: Qualify static command reuse, split-view and water costs and preserve historical receiver evidence.
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-23
 
 Status: Active
 Completed:
 
 ## Current Status
+
+Implementation superseded on 2026-12-23 by [frame flow replacement](UE58RendererFrameFlow.md).
+This plan remains active for qualification only. The original design, ordering,
+switches and preparation structures below describe earlier revisions. They
+impose no implementation requirements on the replacement. Do not revive
+removed probes or preparation paths to reproduce a baseline.
+
+Stage 2 Metal coverage moves to replacement Stage 7. Stage 5 hit cleanup and
+documentation move to Stages 1–7 there. The replacement owns split-view,
+reload, water and mixed-provider correctness. This plan retains Stage 4
+water recording attribution and Stage 5 reload profiling, frozen performance
+budgets and evidence reconciliation. Close only after matching receipts or
+an explicit disposition of each outstanding gate.
+
+### Prior implementation
 
 [UE Texture Samplers and Material Uniform Updates](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md)
 owns default resource borrowing, sampler ownership and texture-driven
@@ -60,21 +75,14 @@ and keep end-to-end performance qualification separate.
 
 ## Goal
 
-For an unchanged eligible static section, select the scene command after LOD,
-pass and variant selection without resolving the pipeline or reconstructing
-material bindings to discover the hit. Preserve visible output, readiness,
-failure reporting and source lifetime. Keep dynamic providers, unsupported
-variants and frame-specific data on their existing paths.
-
-This plan owns early selection and its consumption. Coordinate changes to
-shared preparation with [Shadow Preparation Optimization](Archive/2026-12/ShadowPreparationOptimization.md)
-Stages 2 and 4. Reuse matching evidence and leave its outstanding validation
-and batch-materialization work tracked there. [UE Render Thread Mechanism
-Alignment](UERenderThreadMechanismAlignment.md) owns task scheduling, thread
-overlap and end-to-end budgets. No changes to frame lag, native translation,
-descriptor lifetime, shader appearance or shadow quality are in scope.
+Evaluate the replacement using applicable controls below. Keep timing and
+memory comparisons separate from structural acceptance. Document unavailable
+or obsolete measurements and the reason for each change of metric.
 
 ## Selected design
+
+Historical reference only. The [replacement](UE58RendererFrameFlow.md#selected-design)
+governs new implementation and removal of the earlier storage assumptions.
 
 Use UE 5.8 `Engine/Source/Runtime/Renderer/Private` as a behavioral reference.
 Keep Durin's existing scene storage, processor registrations and pass owners.
@@ -714,8 +722,9 @@ The fifth RGBA8 attachment costs four bytes per pixel on capable devices.
 - [x] Remove the layout bit from static commands and PSO enumeration.
   Verify one command per eligible pass,
   ClearCoat and ordinary rendering, and the five-target capability boundary.
-- [ ] Run the extended Metal headless MRT test on macOS. Confirm creation,
-  encoding and fifth-target readback in both execution modes.
+
+Metal creation, encoding and fifth-target readback in both execution modes
+transferred to [Stage 7](UE58RendererFrameFlow.md#stage-7-verify-the-final-frame-and-close-the-migration).
 
 Win64 Release Editor on `3a7c34619` plus the fixed-layout changes,
 2026-12-19, Tracy off. All 417 cases in 16 threaded targets passed
@@ -1162,17 +1171,12 @@ Depends on Stages 0–4. Close only with evidence for the final relevant inputs.
 - [x] Retire `SelectStaticPipeline` tracing and the comparison switches.
 - [ ] Profile scene traversal during multi-material compile completion and
   shader reload on a quiet host. Record update cost separately from warm frames.
-- [ ] Remove remaining temporary probes and redundant hit-only scans and
-  containers as Stage 2 migrates the receiver. Preserve the frame build
-  path and verify clean error exits and read-scope release after cleanup.
+- Cleanup, dynamic behavior and failure drains transferred to the replacement.
 - [ ] Meet the frozen budgets and correctness checks below. Record tested
   revisions, selections, raw artifact locations, results and any coverage gaps.
   Leave unmet gates open. Link shared evidence in the owning plans.
-- [ ] Update [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md),
-  [static publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md),
-  [resource lifetime](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md),
-  GPUScene and load preparation where behavior changed. Validate documentation
-  and complete the plan only after implementation and evidence agree.
+- Runtime contract updates transferred with each consumer. Link their final
+  evidence before closing qualification.
 
 ## Verification and evidence
 

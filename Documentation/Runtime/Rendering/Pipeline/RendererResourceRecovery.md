@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, asset/shader preparation errors
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-23
 
 ## Required-Success Native Construction
 
@@ -268,8 +268,8 @@ Engine's [Global Shader](../Shaders/GlobalShaders.md) map. Renderer feature
 payloads retain typed shader references from the published map for
 pipeline creation and parameter binding. Graphics and compute initializers identify
 PSOs through the RHI cache. StaticMesh, Shadow and GBuffer use the same mesh
-pass initializer for drawing and precaching. Prepared draws retain their material
-shader map and bindings while compatible draws share the native PSO. Material and vertex-factory/mesh combinations use
+pass initializer for drawing and precaching. Commands retain native pipeline state.
+Scene and pass owners keep binding resources alive through recording. Material and vertex-factory/mesh combinations use
 `TMaterialShaderRef` over the selected stages. Shader lookup uses the
 published content directly. Generation checks still protect cached command
 publication and renderer-owned pipeline resources.

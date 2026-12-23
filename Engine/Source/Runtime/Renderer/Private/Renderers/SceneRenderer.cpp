@@ -129,7 +129,6 @@ namespace Durin
 			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent);
 		}
 
-		if (!InstanceCullingManager.EndDeferredCulling()) return false;
 
 		const auto SetViewScope = [&](size_t Index) {
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
@@ -147,6 +146,7 @@ namespace Durin
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
 			if (!AddLightGridPass(Graph, View, SortedLights)) return false;
+			if (!InstanceCullingManager.BuildRenderingCommands(View.Resolved.Scene.Receiver)) return false;
 			AddBasePasses(Graph, View, Bindings);
 			if (View.GBufferOutput.Textures)
 				for (const auto& Extension : Extensions)
@@ -159,7 +159,12 @@ namespace Durin
 		{
 			auto& View = Views[Index];
 			SetViewScope(Index);
-			if (View.SceneResult == ERenderViewResult::Success) AddLightingPasses(Graph, Commands, View, SortedLights);
+			if (View.SceneResult != ERenderViewResult::Success) continue;
+			for (auto& Shadow : View.Resolved.Scene.DirectionalShadows)
+				if (Shadow.IsEnabled())
+					for (auto& Cascade : Shadow.Cascades)
+						if (!InstanceCullingManager.BuildRenderingCommands(Cascade.Passes)) return false;
+			AddLightingPasses(Graph, Commands, View, SortedLights);
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -187,13 +192,12 @@ namespace Durin
 		auto& Telemetry = View.Observation.Telemetry;
 		PrepareGraphResources(Graph, View);
 		View.GBufferOutput = AddGBufferPasses(Graph, { .View = View,
-			.Receiver = PreparedView.Receiver,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.GBuffer = Bindings});
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
-			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
+			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.Observations, PreparedView.OcclusionFeedback);
 	}
 
 	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
@@ -279,7 +283,7 @@ namespace Durin
 			}
 			View.Observation.SceneColorTiming.SetupDeferred();
 		}
-		const FSceneGeometryRecordInputs GeometryInputs{View, PreparedView.Receiver};
+		const FSceneGeometryRecordInputs GeometryInputs{View};
 		const auto BaseSceneOutput = AddBaseScenePass(Graph, { .Record = GeometryInputs,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,

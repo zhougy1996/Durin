@@ -6,7 +6,7 @@
 
 #include "RDGInternal.h"
 
-// The builder owns declarations, execution state, immutable compiled records, and opt-in diagnostics.
+// The builder transfers the entire graph state to the delete task after asynchronous recording.
 namespace Durin
 {
 	struct FGraphUniformBuffer final
@@ -17,14 +17,33 @@ namespace Durin
 		auto CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void;
 	};
 
+	// Recording completion protects graph storage. RHI consumes lists in insertion order.
+	struct FRDGPassRecording
+	{
+		uint32 DeclarationIndex = UINT32_MAX;
+		std::vector<Tasks::FTask> Readers;
+		std::vector<TMoveOnlyFunction<void()>> Publications;
+		FRDGPassRecording() = default;
+		FRDGPassRecording(FRDGPassRecording&&) noexcept = default;
+		auto operator=(FRDGPassRecording&&) noexcept -> FRDGPassRecording& = default;
+		~FRDGPassRecording() { Drain(); }
+		void Drain();
+		void Publish();
+	};
+
 	struct FRDGBuilder::FState
 	{
+		auto ResolveRasterPassInfo(uint32 Index) const -> FRHIRenderPassInfo;
+		auto BeginRasterPass(FRHICommandList& Commands, uint32 Index) const -> void;
 		struct FExecutionState final
 		{
+			struct FBarrierMask
+			{
+				std::vector<bool> Buffers, Textures;
+			};
+			std::vector<FBarrierMask> Lowered;
 			std::vector<FRDGResourceBacking> Backings;
-			std::vector<Tasks::FTask> DispatchTasks;
-			std::vector<TMoveOnlyFunction<void()>> DispatchCompletions;
-			void DrainDispatchTasks();
+			std::vector<FRDGPassRecording> Recordings;
 			FRDGAllocationStatistics AllocationStatistics;
 			std::optional<FRHIQueueId> GraphicsQueue;
 			std::optional<FRHIQueueId> IndependentComputeQueue;
@@ -93,6 +112,11 @@ namespace Durin
 		std::vector<Tasks::FTask> ExecuteSetupTasks;
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
+		std::unique_ptr<const FCompiledState> Compiled;
+		bool bParallelExecute = false;
+		Tasks::FTask AsyncExecute;
+		// Destroy blackboard entries before the graph storage they may reference.
+		FRDGBlackboard Blackboard;
 	};
 
 	struct FRDGBuilder::FDiagnostics final
@@ -107,7 +131,7 @@ namespace Durin
 		// Frozen callback and resource access information for one scheduled pass.
 		struct FCompiledPassRuntime final
 		{
-			// The builder and compiled export outlive recording. Both are frozen before scheduling.
+			// Graph declarations and the compiled export stay frozen until the last reader finishes.
 			const FRDGPass& Declaration;
 			// Exclusive end on the first pass of each independent command list.
 			uint32 ParallelPassSetEnd = 0;
@@ -116,7 +140,7 @@ namespace Durin
 		};
 
 		uint64 Owner = 0;
-		// Borrows declarations owned by this single-use builder.
+		// Borrows declarations from the enclosing graph state.
 		std::span<RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;
 		std::vector<FCompiledPassRuntime> RuntimePasses;

@@ -29,7 +29,7 @@ namespace Durin
 
 	static auto BuildSceneViewStatistics(
 		const FViewRenderTelemetry& Telemetry,
-		const FPreparedStaticMeshView& Prepared,
+		const FStaticMeshRenderObservations& Prepared,
 		const FViewInfo& RenderView,
 		const FSortedLightSetSceneInfo& SortedLightSet
 	) -> FSceneViewStatistics
@@ -49,7 +49,7 @@ namespace Durin
 		Result.Shadow.Triangles = Telemetry.DirectionalShadow.ShadowPreparedTriangles;
 
 		// Receiver native submissions already include GBuffer and forward/translucent draws.
-		Result.StaticMesh.DrawCalls = Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions;
+		Result.StaticMesh.DrawCalls = Resolved.Receiver.Observations.NativeDrawSubmissions;
 		Result.Shadow.DrawCalls = Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions;
 		Result.Lights.Directional = static_cast<uint32>(RenderView.VisibleDirectionalLights.size());
 		for (const auto& Light : RenderView.GetVisibleLocalLights(SortedLightSet))
@@ -106,8 +106,7 @@ namespace Durin
 	}
 
 	static auto ReduceDetailedStaticMeshTelemetry(
-		const FPreparedStaticMeshView& StaticMeshes,
-		const FResolvedStaticMeshView& Resolved,
+		const FStaticMeshRenderObservations& StaticMeshes,
 		FViewRenderTelemetry& Telemetry
 	) -> void
 	{
@@ -115,10 +114,9 @@ namespace Durin
 		Telemetry.SplineMesh.PreparedSplineMeshPrimitives = StaticMeshes.PreparedSplinePrimitives;
 		Telemetry.StaticMesh.PreparedStaticMeshTriangles = StaticMeshes.SelectedTriangles;
 		Telemetry.SplineMesh.PreparedSplineMeshTriangles = StaticMeshes.PreparedSplineTriangles;
-		Telemetry.StaticMesh.NativeDrawSubmissions = Resolved.Observations.NativeDrawSubmissions;
+		Telemetry.StaticMesh.NativeDrawSubmissions = StaticMeshes.NativeDrawSubmissions;
 		Telemetry.StaticMesh.VisibleStaticMeshCandidates = StaticMeshes.VisibleLocalCandidates;
-		Telemetry.StaticMesh.DrawDescriptionReuses = StaticMeshes.DrawDescriptionReuses;
-		Telemetry.StaticMesh.DrawDescriptionBuilds = StaticMeshes.DrawDescriptionBuilds;
+		Telemetry.StaticMesh.ReceiverDynamicBuilds = StaticMeshes.DynamicBuilds;
 		Telemetry.StaticMesh.RejectedStaticMeshPrimitives = StaticMeshes.RejectedPrimitives
 												- std::min(StaticMeshes.RejectedPrimitives, StaticMeshes.RejectedSplinePrimitives);
 		Telemetry.SplineMesh.VisibleSplineMeshCandidates = StaticMeshes.VisibleSplineCandidates;
@@ -137,31 +135,25 @@ namespace Durin
 		Telemetry.StaticMesh.MaskedStaticMeshTriangles = StaticMeshes.MaskedTriangles;
 		Telemetry.StaticMesh.TranslucentStaticMeshTriangles =
 			StaticMeshes.TranslucentTriangles;
-		Telemetry.StaticMesh.OpaqueStaticMeshStateGroups = StaticMeshes.OpaqueStateGroups;
-		Telemetry.StaticMesh.MaskedStaticMeshStateGroups = StaticMeshes.MaskedStateGroups;
-		Telemetry.StaticMesh.OpaqueStaticMeshInputStateGroups =
-			StaticMeshes.OpaqueInputStateGroups;
-		Telemetry.StaticMesh.MaskedStaticMeshInputStateGroups =
-			StaticMeshes.MaskedInputStateGroups;
 		Telemetry.StaticMesh.StaticMeshResourceAttemptedDraws =
-			Resolved.Observations.ResourcePreparationAttemptedDraws;
+			StaticMeshes.ResourcePreparationAttemptedDraws;
 		Telemetry.StaticMesh.StaticMeshResourceSuccessfulDraws =
-			Resolved.Observations.ResourcePreparationSuccessfulDraws;
+			StaticMeshes.ResourcePreparationSuccessfulDraws;
 		Telemetry.StaticMesh.StaticMeshResourceRejectedDraws =
-			Resolved.Observations.ResourcePreparationRejectedDraws;
-		Telemetry.StaticMesh.StaticMeshAttemptedDraws = Resolved.Observations.AttemptedDraws;
-		Telemetry.StaticMesh.StaticMeshSuccessfulDraws = Resolved.Observations.SuccessfulDraws;
-		Telemetry.StaticMesh.StaticMeshRejectedDraws = Resolved.Observations.RejectedDraws;
-		Telemetry.StaticMesh.PersistentCommandHits = Resolved.Observations.PersistentCommandHits;
-		Telemetry.StaticMesh.PersistentCommandMisses = Resolved.Observations.PersistentCommandMisses;
+			StaticMeshes.ResourcePreparationRejectedDraws;
+		Telemetry.StaticMesh.StaticMeshAttemptedDraws = StaticMeshes.AttemptedDraws;
+		Telemetry.StaticMesh.StaticMeshSuccessfulDraws = StaticMeshes.SuccessfulDraws;
+		Telemetry.StaticMesh.StaticMeshRejectedDraws = StaticMeshes.RejectedDraws;
+		Telemetry.StaticMesh.PersistentCommandHits = StaticMeshes.PersistentCommandHits;
+		Telemetry.StaticMesh.PersistentCommandMisses = StaticMeshes.PersistentCommandMisses;
 	}
 
-	static auto ReduceShadowTelemetry(std::span<const FResolvedStaticMeshView> Cascades,
+	static auto ReduceShadowTelemetry(std::span<const FResolvedDirectionalShadow::FCascade> Cascades,
 		FViewRenderTelemetry& Telemetry, bool bDetailed) -> void
 	{
 		for (uint32 CascadeIndex = 0; CascadeIndex < Cascades.size(); ++CascadeIndex)
 		{
-			const auto& Observations = Cascades[CascadeIndex].Observations;
+			const auto& Observations = Cascades[CascadeIndex].Passes.Observations;
 			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
 			if (!bDetailed) continue;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
@@ -193,10 +185,8 @@ namespace Durin
 			auto& Stats = View.DirectionalShadow;
 			for (uint32 Index = 0; Index < Plan.View.CascadeCount; ++Index)
 			{
-				const auto& Meshes = Plan.StaticMeshes[Index];
-				Stats.ShadowStaticSplinePrimitiveFactBuilds += Meshes.SharedPrimitiveFactBuilds;
-				Stats.ShadowSelectedLODFactBuilds += Meshes.SelectedLODFactBuilds;
-				Stats.ShadowStaticSplineSectionFactBuilds += Meshes.SharedSectionFactBuilds;
+				const auto& Meshes = Shadow.Cascades[Index].Passes.Observations;
+				Stats.ShadowDynamicBuilds += Meshes.DynamicBuilds;
 				auto& Cascade = Stats.ShadowCascades[Index];
 				Cascade.PreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
 				Cascade.PreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
@@ -206,16 +196,16 @@ namespace Durin
 				Stats.ShadowPreparedTriangles += Meshes.SelectedTriangles;
 			}
 			if (Shadow.IsEnabled())
-				ReduceShadowTelemetry(std::span(Shadow.StaticMeshes).first(Prepared.DirectionalShadows[I].View.CascadeCount),
+				ReduceShadowTelemetry(Shadow.Cascades,
 					View, Sink != nullptr);
 		}
 		if (Sink)
 		{
 			View.LocalRecordUploadBytes = Resolved.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);
-			ReduceDetailedStaticMeshTelemetry(Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, View);
+			ReduceDetailedStaticMeshTelemetry(Resolved.Receiver.Observations, View);
 			Sink(View);
 		}
 		if (OutStatistics)
-			*OutStatistics = BuildSceneViewStatistics(View, Prepared.Receiver.StaticMeshes, RenderView, SortedLightSet);
+			*OutStatistics = BuildSceneViewStatistics(View, Resolved.Receiver.Observations, RenderView, SortedLightSet);
 	}
 } // namespace Durin

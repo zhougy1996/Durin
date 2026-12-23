@@ -4,7 +4,7 @@ Summary: Define registration, atomic map publication, typed lookup, reload recov
 
 Modules: Engine, RenderCore, Renderer, ShaderFormat
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-23
 
 ## Category and Ownership
 
@@ -47,7 +47,7 @@ renderer startup resources. The render thread publishes the complete map only af
 every section passes shader-map initialization. Each pass obtains its stages through
 `GetGlobalShaderMap().GetShader<T>()`. A `TShaderMapRef<T>` retains the
 section that owns the shader, including its parameter bindings and code.
-Prepared draws keep the references they use for submission.
+Pass owners retain the references used during submission.
 
 The cook registry supplies each eligible program's exact entry points. A
 graphics pipeline takes the merged layout from its fragment shader's section,

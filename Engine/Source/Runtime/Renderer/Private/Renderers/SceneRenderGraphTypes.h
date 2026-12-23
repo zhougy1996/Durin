@@ -55,7 +55,7 @@ namespace Durin
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
 		std::optional<FPreparedWaterReflection> WaterReflection;
 		FViewLightingUniform Lighting{};
-		FResolvedReceiverGeometry Receiver;
+		FMeshDrawCommandPassSet Receiver;
 		std::vector<FResolvedDirectionalShadow> DirectionalShadows;
 		std::optional<FResolvedVolumetricCloud> VolumetricCloud;
 	};

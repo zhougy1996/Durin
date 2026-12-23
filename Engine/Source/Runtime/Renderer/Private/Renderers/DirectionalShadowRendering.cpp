@@ -53,19 +53,20 @@ namespace Durin
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
 			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, false, Inputs.View->WaterData);
 			if (!P->View.operator->()) return nullptr;
-			P->InstanceCulling = Resolved.StaticMeshes[Cascade].GetInstanceCullingDrawParams(
-				Graph, Inputs.SceneUniformBuffer, Resolved.InstanceCulling[Cascade]);
+			P->InstanceCulling = Resolved.Cascades[Cascade].Passes.GetInstanceCullingDrawParams(
+				Graph, Inputs.SceneUniformBuffer, Resolved.Cascades[Cascade].InstanceCulling);
 			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
 			auto Record = [Params = &P.Get(), Rect = Layout.Regions[Cascade],
-				&Meshes = Resolved.StaticMeshes[Cascade]](FRHICommandList& Cmd) {
+				&Meshes = Resolved.Cascades[Cascade].Passes](FRHICommandList& Cmd) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params->InstanceCulling);
 			};
 			LastCascade = Policy == "immediate" || Query
 				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd) { Record(Cmd); })
-				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial"});
+				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial", .bAsyncRecording = Policy != "serial"});
+			Resolved.Cascades[Cascade].DepthPass = LastCascade;
 			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);
 		}
 		if (Query)

@@ -1247,7 +1247,8 @@ namespace Durin
 			ASSERT_NE(Rival, nullptr);
 			const auto CheckWinner = [&](FLightComponentId Id, const FDirectionalLightSceneData& Data, bool bOpaqueReceiver) {
 				bool bObserved = false;
-				Reads.InspectPlan = [&](const FSceneRenderPlan& Plan) {
+				Reads.InspectView = [&](const FViewInfo& Snapshot) {
+					const auto& Plan = *Snapshot.Logical.PreparedView;
 					ASSERT_EQ(Plan.DirectionalShadows.size(), 2u);
 					ASSERT_TRUE(Plan.GetMainShadow());
 					EXPECT_TRUE(Plan.GetMainShadow()->View.bEnabled);
@@ -1261,7 +1262,7 @@ namespace Durin
 				bContactShadows = true;
 				RenderFrame(true, nullptr, false, false);
 				bContactShadows = false;
-				Reads.InspectPlan = {};
+				Reads.InspectView = {};
 				EXPECT_TRUE(bObserved);
 				const auto& Capture = GraphCaptures.back();
 				for (const auto* Binding : {"DirectionalShadowTexture", "VolumetricCloudVisibility", "ContactVisibility"})
@@ -1298,13 +1299,14 @@ namespace Durin
 			Primary->SetCastShadows(false);
 			Primary->SetCastCloudShadows(false);
 			Component->SetEnabled(true);
-			Reads.InspectPlan = [&](const FSceneRenderPlan& Plan) {
+			Reads.InspectView = [&](const FViewInfo& Snapshot) {
+				const auto& Plan = *Snapshot.Logical.PreparedView;
 				EXPECT_EQ(Plan.GetMainShadow(), nullptr);
 				ASSERT_EQ(Plan.DirectionalShadows.size(), 1u);
 				EXPECT_EQ(Plan.DirectionalShadows.front().View.LightId, RivalId);
 			};
 			RenderFrame(true, nullptr, false, false);
-			Reads.InspectPlan = {};
+			Reads.InspectView = {};
 			EXPECT_EQ(std::ranges::count(GraphCaptures.back().Passes, "Scene.VolumetricCloudShadow", &FRDGPassCapture::Name), 1);
 			Component->SetEnabled(false);
 			Primary->SetCastShadows(true);

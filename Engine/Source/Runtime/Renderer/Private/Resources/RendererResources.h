@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "RDG/RDGDefinitions.h"
 
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "Renderers/DirectionalShadowRenderer.h"

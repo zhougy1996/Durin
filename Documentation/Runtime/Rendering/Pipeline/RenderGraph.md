@@ -65,12 +65,13 @@ Include `RDG/RDGShaderParameters.h` separately for `ClearUnusedGraphResources`
 and the `SetShaderParameters` overloads that bind graph parameters alone or
 alongside draw parameters.
 
-`FRDGBuilder` owns declarations, parameters, callbacks, compiled
-records, and retained resource references for one graph execution. Texture, buffer and view references are borrowed pointers with stable addresses until builder destruction. Pass handles are local to their originating builder. There is no public compile operation
-or independently owned executable graph. Frozen resource declarations
-remain in builder storage; compiled records borrow them and keep physical
-backing and allocation observations in a separate execution table.
-Authors can use `GraphBuilder.Blackboard.GetOrCreate<T>()` to share typed
+`FRDGBuilder` authors one graph. Graph storage owns declarations, parameters,
+callbacks, compiled records and retained references. Texture, buffer and
+view pointers stay stable through the last recording. Pass handles belong
+to the originating builder. Frozen declarations outlive the compiled records
+that borrow them. Backings and allocation observations live in a separate
+execution table in the same storage.
+Authors can use `GraphBuilder.GetBlackboard().GetOrCreate<T>()` to share typed
 construction state in one builder. Entries are destroyed before the graph
 storage they may reference. `GraphBuilder.AllocObject<T>()` constructs an object
 in the graph arena and registers non-trivial destruction with the same
@@ -103,12 +104,14 @@ Graph-created textures and buffers use description-first `CreateTexture`/`Create
 Non-const `Execute(CommandList, Allocator)` compiles the graph, records passes, and publishes extraction outputs. The optional
 `FRDGResourceAllocator*` supplies resource allocation; omitting it is valid only when no
 retained logical RHI resource requires allocation. The allocator acquires each retained resource into its graph-local backing at first use.
-The builder returns ordinary resources after their last recorded use. A merged raster
+The builder returns pool slots at the compiled last use. A merged raster
 pass or parallel pass set acquires its inputs before recording begins. Queue
 transfers, alias handoffs and epilogue barriers extend the physical lifetime as needed.
 
 The thread-confined lifecycle is Building -> Compiling -> Preparing -> Recording
--> Recorded. `Execute` returns void after CPU recording and extraction publication.
+-> Recorded. `Execute` returns after queueing lists, awaiting synchronous
+callbacks and publishing extractions. [Async raster readers](#dispatched-raster-recording)
+can still be active.
 GPU completion is tracked separately. Reentrant or repeated execution is a
 release-enabled contract violation. An exception from user recording code
 terminates the process.
@@ -139,7 +142,7 @@ ordered publication of command slots and their relevance indices. A
 relevance task that consumes either must depend on the same completion
 handle. Independent batch collection can use immutable section ranges.
 The graph retains scheduled tasks even when callers discard every handle.
-Destruction joins outstanding work before releasing the blackboard and arena,
+Destruction joins outstanding setup before releasing the blackboard and arena,
 including on early return, failed compilation and compile-only inspection.
 
 With a false condition or stopped scheduler, registration waits for prerequisites,
@@ -359,10 +362,10 @@ a complete parameter object and a typed callback through `AddPass`. Passes with
 no resource dependencies use an empty parameter structure.
 Dependency analysis and barrier planning share the resolved resource states.
 
-The builder's CPU arena owns parameter storage, destructor records and the
+The graph's CPU arena owns parameter storage, destructor records and the
 resource declaration arrays of authored passes. Parameter references share
 one graph lifetime token. Each submission checks the token, allocation index,
-data address and construction state. The builder invalidates references and
+data address and construction state. Graph teardown invalidates references and
 destroys constructed parameters in reverse allocation order before releasing
 the arena. Culling and early execution returns preserve parameter storage.
 Raster passes keep fixed-capacity indices into the declared uses, with color
@@ -490,19 +493,42 @@ submission stays open.
 
 ### Dispatched raster recording
 
-`AddParallelRasterPass` gives the immediate callback one complete, unmerged
-pass. `FRDGBuilder::LaunchParallelRecording` installs the parent declarations
-and static uniform buffers on each child. Only children of this callback's
-immediate list transfer their task handles to the graph. Insert the children
-in draw order before returning. Each writer must finish recording as its last
-list operation. Its prerequisites must be independent of RHI replay.
+An immediate pass can transfer child recordings to RDG through
+`FRDGBuilder::LaunchParallelRecording`. RDG rejects nested launches from
+owned lists and child scopes because only the immediate pass can register
+their completion dependencies. An unrelated native parent has no RDG scope
+and its children inherit no graph bindings. For a complete attachment scope,
+use `AddRasterPass` with `bManualRenderPass`. RDG disables merging and
+`GetRenderPassInfo` supplies the resolved attachments. The caller inserts
+the children in draw order and owns the native begin and end. Each writer
+finishes recording as its last list operation. Its prerequisites must be
+independent of RHI replay.
 
-Use `AddDispatchCompletion` inside this callback for CPU observations. Capture
-values or borrow graph-lifetime inputs. The execution thread calls
-`WaitForDispatchPasses` before reading observations and automatically at the
-epilogue. It joins the graph's outstanding recorders and publishes callbacks
-once in registration order. This is a graph-wide CPU boundary. Command list
-readiness and GPU retirement remain RHI responsibilities.
+`AddDispatchCompletion` associates CPU observations with the current pass.
+A pass publishes its callbacks in registration order after its readers finish.
+An early `WaitForPassRecording` publishes that pass on the calling thread.
+For async recordings still pending at the end of graph recording, RDG schedules
+publication as a continuation of the pass readers. Independent passes can
+publish concurrently. Each callback must own its inputs or refer to storage
+that survives its completion. Wait on the producing pass before consuming
+its CPU results or releasing external state.
+
+The default recording lifetime ends at `Execute`. A raster pass with
+`bAsyncRecording` may run after both `Execute` and builder destruction.
+Capture graph allocations by pointer or own the data. Never capture the
+builder or depend on progress on its thread. Extraction transfers RHI
+references in graph order independently of CPU recording and GPU completion.
+
+`GetAsyncExecuteTask` returns the completion of previously submitted async
+readers and their publication tasks. Each graph can record independently.
+At builder destruction a parallel graph transfers its storage to a deletion
+task. It depends on that graph's execution and the prior deletion. It releases
+the graph inside the task body, before signaling completion. Passes, parameters,
+native references, barrier masks, blackboard and arena all follow that lifetime.
+`GetAsyncDeleteTask` returns the latest deletion. Resource teardown calls
+`WaitForAsyncDeleteTask` before releasing device state. Parallel
+graphs use the same deletion chain when all passes have already finished. Inline graphs with no async reader
+release storage directly. Abandoned graphs still join their setup tasks.
 
 RDG dispatch drains and mesh draw joins (including early exit) use
 `FRDGBuilder::WaitForParallelRecording`. On the dedicated render thread this
@@ -511,8 +537,7 @@ main commands queued. If the local queue is already processing, the wait can
 only help the target graph. Other threads use ordinary [task waits](../../Core/TaskSystem.md).
 
 Render-thread material and collection mutations use `WaitForAsyncExecuteTask`
-to finish outstanding CPU readers before replacing shared state. This global
-mutation guard does not publish graph observations.
+to finish outstanding CPU readers before replacing shared state. CPU completion leaves command replay and GPU retirement to the RHI.
 
 ### Shader binding and resource trimming
 

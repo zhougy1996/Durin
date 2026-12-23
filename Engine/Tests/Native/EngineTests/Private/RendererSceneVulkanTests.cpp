@@ -27,6 +27,7 @@
 #include "Math/Operations.h"
 #include "RenderingThread.h"
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/MeshPassProcessor.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshRendererShared.h"
 #include "SceneRendererTestAccess.h"
@@ -709,14 +710,12 @@ TEST_F(FRendererSceneVulkanTests, ShadowPacketsGatherIndependentlyAndSkipNonCast
 	using namespace Durin;
 	struct FProvider final : FParallelMeshBatchProvider
 	{
-		Tasks::FTask Delay;
 		mutable std::atomic<uint32> Visits = 0;
 		FMeshLODSelectionSnapshot LODs{{0.5f, false}, {0.25f, true}, {0.0f, true}};
 		auto GetParallelLODs() const -> std::span<const FMeshLODSelectionEntry> override { return LODs; }
 		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-0.01), FVector3(0.01)); }
 		void CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector&) const override
 		{
-			if (Delay.IsValid()) require(Delay.Wait());
 			EXPECT_EQ(Context.Purpose, EMeshCollectionPurpose::Shadow);
 			EXPECT_TRUE(Context.PreparedLOD);
 			++Visits;
@@ -728,7 +727,6 @@ TEST_F(FRendererSceneVulkanTests, ShadowPacketsGatherIndependentlyAndSkipNonCast
 	for (uint32 Index = 0; Index < 3; ++Index)
 	{
 		auto Provider = std::make_unique<FProvider>();
-		if (!Index) Provider->Delay = Gate;
 		Provider->SetRenderParticipation({.bCastShadow = Index != 2, .bRenderInMainPass = false});
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(Index + 1),
 			std::move(Provider), Math::TranslationMatrix(FVector3(4.0, 0.0, 0.0)));
@@ -747,9 +745,21 @@ TEST_F(FRendererSceneVulkanTests, ShadowPacketsGatherIndependentlyAndSkipNonCast
 	Far.ViewRect.Height = 1080;
 	Far.ProjectionMatrix = MakePerspectiveProjection();
 	Far.ViewProjectionMatrix = Far.ProjectionMatrix;
-	FShadowCasterPacket Slow(Near, {Infos[0]}, EStaticMeshPreparationPolicy::Tasks);
-	FShadowCasterPacket Fast(Far, {Infos[1]}, EStaticMeshPreparationPolicy::Tasks);
-	EXPECT_TRUE(Fast.Ready.Wait(5.0));
+	FShadowCasterPacket Slow(Near, {Infos[0]}, EShadowGatherPolicy::Tasks, Gate);
+	FShadowCasterPacket Fast(Far, {Infos[1]}, EShadowGatherPolicy::Tasks);
+	// A pending caster must not prevent receiver commands from reaching sorted pass order.
+	RendererPrivate::FMeshDrawCommand Cached;
+	Cached.bCached = Cached.bFinalized = true;
+	FMeshDrawCommandPassSet Receiver;
+	auto& Base = Receiver.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
+	Base.ReservePassInputs(2);
+	for (int32 Bucket : {3, 1})
+		Base.AddCachedMeshDrawCommand(Cached, {}, Base.AddInstance({.StateBucket = Bucket}));
+	RendererPrivate::DispatchPassSetup(Receiver);
+	EXPECT_TRUE(Base.GetSetupTask().IsValid());
+	EXPECT_TRUE(Base.GetSetupTask().Wait());
+	EXPECT_EQ(Base.GetInstances().front().StateBucket, 1);
+	EXPECT_TRUE(Fast.Ready.Wait());
 	EXPECT_FALSE(Slow.Ready.IsCompleted());
 	Gate.Trigger();
 	ASSERT_TRUE(Slow.Ready.Wait() && Fast.Ready.Wait());

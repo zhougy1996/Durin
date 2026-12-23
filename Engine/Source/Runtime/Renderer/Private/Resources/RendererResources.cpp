@@ -77,6 +77,7 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		FRDGBuilder::WaitForAsyncExecuteTask();
+		FRDGBuilder::WaitForAsyncDeleteTask();
 		EmptyLocalLights = nullptr;
 		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();

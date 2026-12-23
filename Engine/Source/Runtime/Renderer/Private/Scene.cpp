@@ -7,7 +7,6 @@
 #include "Materials/MaterialRenderTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
 #include "UniformBuffer.h"
 #include "Resources/RendererResources.h"
 #include "RendererModule.h"
@@ -404,8 +403,6 @@ namespace Durin
 		FMeshBatch Batch = *this;
 		Batch.StaticInputs = CaptureMaterialInputs(Capture);
 		Batch.PrimitiveId = SceneInfo.GetId();
-		Batch.CustomPrimitiveData = SceneInfo.GetProxy().GetCustomPrimitiveData();
-		Batch.CustomInstanceData = SceneInfo.GetProxy().GetDefaultInstanceCustomData();
 		Batch.Winding = SceneInfo.GetProxy().GetWinding();
 		Batch.WorldBounds = SceneInfo.GetWorldBounds();
 		return Batch;
@@ -444,6 +441,7 @@ namespace Durin
 			bool bCacheCommands = false;
 			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void override
 			{
+				require(Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo);
 				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size() && Mesh.SelectedLOD < Mesh.LODCount);
 				if (List.Meshes.empty() || List.Meshes.back().FactoryKey != Mesh.FactoryKey)
 				{
@@ -551,7 +549,6 @@ namespace Durin
 	}
 	auto FPrimitiveSceneInfo::BeginDeferredUpdateStaticMeshes() -> void
 	{
-		if (Scene) Scene->InvalidateMeshPreparation();
 		RemoveCachedMeshDrawCommands();
 		RequestStaticMeshUpdate();
 	}
@@ -584,7 +581,6 @@ namespace Durin
 		WaitForCacheMeshDrawCommandsTask();
 		if (!RemovedPrimitives.empty())
 		{
-			InvalidateMeshPreparation();
 			for (auto& Info : RemovedPrimitives)
 				if (Info->IsIndexValid()) DetachPrimitive(*Info);
 		}
@@ -736,11 +732,6 @@ namespace Durin
 		CheckPrimitiveArrays();
 	}
 
-	auto FScene::FindMeshPreparation() -> FMeshDrawDescriptionCache*
-	{
-		// View collection writes only the description cache, disjoint from command slots.
-		return CachedDrawLists ? &CachedDrawLists->MeshPreparation : nullptr;
-	}
 	auto FScene::WaitForCacheMeshDrawCommandsTask() -> void
 	{
 		if (CachedDrawLists) CachedDrawLists->WaitForCacheMeshDrawCommandsTask();
@@ -765,11 +756,6 @@ namespace Durin
 		}
 		if (!Storage.IsInitialized()) Storage.InitResource(Commands);
 		return Storage;
-	}
-
-	auto FScene::InvalidateMeshPreparation() -> void
-	{
-		if (CachedDrawLists) CachedDrawLists->MeshPreparation.Reset();
 	}
 
 	auto FScene::OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData& Mesh) -> void
@@ -919,7 +905,7 @@ namespace Durin
 			Proxy->UpdateInstances_RenderThread(std::get<FStaticMeshRenderInstances>(std::move(Changes)));
 
 			++OcclusionRevision;
-			// ISM collects dynamic batches. Instance changes leave static draw descriptions intact.
+			// ISM collects dynamic batches. Instance changes leave published static commands intact.
 			Primitive.RefreshBounds();
 			Primitive.RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
 		});

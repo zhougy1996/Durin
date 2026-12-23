@@ -42,11 +42,11 @@
 #include "GBufferContract.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GBufferRendering.h"
-#include "Renderers/GBufferMeshPass.h"
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Resources/DeferredLightingResources.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -961,7 +961,13 @@ namespace Durin
 		FAssetCompilingManager::Get().FinishCompilationForObject(*MaterialObject);
 		const auto Proxy = MaterialObject->GetRenderProxy();
 		ASSERT_TRUE(Proxy);
-		std::array<FMeshDrawDescription, 2> Draws;
+		struct FVariant
+		{
+			std::shared_ptr<const FMaterial> Material;
+			FXxHash64 FactoryKey;
+			FVertexDeclarationRHIRef VertexDeclaration;
+		};
+		std::array<FVariant, 2> Draws;
 		EnqueueRenderCommand("PrepareGBufferDraws", [&Draws, Proxy](FRHICommandListImmediate&) {
 			const std::array Domains{FStaticMeshBatchBinding{}.GetFactoryKey(), FSplineMeshBatchBinding{}.GetFactoryKey()};
 			for (size_t Index = 0; Index < Draws.size(); ++Index)
@@ -970,21 +976,26 @@ namespace Durin
 				const auto* Material = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
 				ASSERT_TRUE(Material);
 				Draw.Material = Material->shared_from_this();
-				Draw.MaterialRenderProxy = Proxy;
-				Draw.PipelinePass = RendererPrivate::EMeshPipelinePass::GBuffer;
-				auto& Key = Draw.PipelineKey;
-				Key.Depth.bEnableTest = true;
-				Key.Depth.bEnableWrite = true;
-				Key.Depth.CompareOp = ERHIDepthCompareOp::Greater;
-				Key.FactoryKey = Domains[Index];
-				Key.LayoutKey = Index == 0 ? FStaticMeshBatchBinding{}.GetLayoutKey() : FSplineMeshBatchBinding{}.GetLayoutKey();
-				Key.VertexDeclaration = MakeGBufferVertexDeclaration(Key.FactoryKey);
-				ASSERT_NE(Key.VertexDeclaration, nullptr);
+				Draw.FactoryKey = Domains[Index];
+				Draw.VertexDeclaration = MakeGBufferVertexDeclaration(Draw.FactoryKey);
+				ASSERT_NE(Draw.VertexDeclaration, nullptr);
 			}
 		});
 		FlushRenderingCommands();
-		auto Resolve = [&](const FMeshDrawDescription& Draw) {
-			return RendererPrivate::ResolveGBufferPipeline(Draw, Draw.PipelineKey.VertexDeclaration);
+		auto Resolve = [&](const FVariant& Draw) {
+			using namespace RendererPrivate;
+			const auto Factory = FindMeshVertexFactory(Draw.FactoryKey);
+			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
+			FMeshPipelineState State;
+			State.Depth.bEnableTest = State.Depth.bEnableWrite = true;
+			State.Depth.CompareOp = ERHIDepthCompareOp::Greater;
+			const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory,
+				State, EGeometryTopology::TriangleList, {}, true};
+			FMeshPassShaders Shaders;
+			FMeshPassShaderBindings Pipeline;
+			if (Processor.PrepareShaders(Batch, Draw.Material->GetRenderingThreadShaderMap(), Shaders))
+				Processor.PreparePipeline(Batch, Shaders, Draw.VertexDeclaration, Pipeline);
+			return Pipeline;
 		};
 		auto PreparePipeline = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
@@ -1019,7 +1030,7 @@ namespace Durin
 		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
 			if (!Retained) return false;
 			auto Equivalent = Draws[0];
-			Equivalent.PipelineKey.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.PipelineKey.FactoryKey);
+			Equivalent.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.FactoryKey);
 			const auto SameLayout = Resolve(Equivalent);
 			EXPECT_TRUE(SameLayout && SameLayout.GetPipelineId() == Retained.GetPipelineId());
 			if (SameLayout)

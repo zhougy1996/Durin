@@ -92,6 +92,7 @@ namespace Durin
 	public:
 		RENDERER_API FGPUScene();
 		RENDERER_API ~FGPUScene() override;
+		RENDERER_API auto GetPersistentRevision() const -> uint64;
 		RENDERER_API auto AllocateDynamicPrimitiveRange(uint32 Count) -> FGPUSceneDynamicAllocation;
 		RENDERER_API auto WriteDynamicPrimitive(const FGPUSceneDynamicAllocation& Allocation, uint32 Index,
 			const FMatrix& Transform, const FBox& Bounds, const FPrimitiveCustomData& PrimitiveData, const FPrimitiveCustomData& InstanceData) -> bool;

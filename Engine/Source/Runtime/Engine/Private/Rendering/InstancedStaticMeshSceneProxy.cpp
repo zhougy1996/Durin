@@ -110,15 +110,16 @@ namespace Durin
 		InstanceGroups = {};
 		std::array<FMeshInstanceRuns, 2> Groups;
 		std::optional<bool> PreviousReversed;
+		uint32 RelativeIndex = 0;
 		for (uint32 Index : InstanceSceneData.Order)
 		{
-			const auto& Instance = InstanceSceneData.Rows[Index];
 			const auto Winding = InstanceSceneData.World[Index].Winding;
 			if (!Winding) return;
 			const bool bReversed = Winding < 0;
 			auto& Group = Groups[bReversed];
 			if (Group.Runs.empty()) InstanceGroups[bReversed].Representative = Index;
-			if (PreviousReversed != bReversed) Group.Runs.push_back({Instance.Id, 0});
+			if (PreviousReversed != bReversed) Group.Runs.push_back({RelativeIndex, 0});
+			++RelativeIndex;
 			++Group.Runs.back().NumInstances;
 			++Group.NumInstances;
 			PreviousReversed = bReversed;
