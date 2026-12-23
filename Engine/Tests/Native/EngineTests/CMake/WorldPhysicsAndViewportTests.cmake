@@ -90,8 +90,13 @@ durin_add_native_test(MonaCoreBoundaryTests
 durin_add_native_test(MonaViewportTests
 	DOMAINS viewport
 	MODULES mona
-	SOURCES Private/Viewport/ViewportDisplaySourceTests.cpp
-	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
+	PRIVATE_SOURCE_OWNER Launch
+	SOURCES
+		Private/Viewport/ViewportDisplaySourceTests.cpp
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MonaSettings.cpp
+	INCLUDE_DIRECTORIES
+		${CMAKE_CURRENT_SOURCE_DIR}/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private
 	LIBRARIES Core RHI MonaCore Mona
 )
 

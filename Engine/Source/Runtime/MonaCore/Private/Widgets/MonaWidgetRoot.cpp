@@ -77,9 +77,10 @@ namespace Durin
 			|| !std::isfinite(LogicalExtent.x) || !std::isfinite(LogicalExtent.y)) return false;
 		if (Extent != LogicalExtent || Scale != PixelScale)
 		{
+			if (Scale != PixelScale) bMeasure = true;
 			Extent = LogicalExtent;
 			Scale = PixelScale;
-			bPaint = bLayout = bMeasure = true;
+			bPaint = bLayout = true;
 		}
 		return true;
 	}
@@ -191,6 +192,7 @@ namespace Durin
 			bRefreshHover = true;
 			bLayout = false;
 			bTraversing = false;
+			if (auto Captor = GetCapture(); Captor && !Captor->IsCaptureGeometryValid()) LoseCapture();
 			if (Popup && Popup->ArrangedClip.Min.y >= Popup->ArrangedClip.Max.y) ClosePopup();
 
 			bFlushing = true;

@@ -37,9 +37,76 @@ namespace Durin
 		FMonaMargin Padding{};
 		EMonaAlign Horizontal = EMonaAlign::Fill;
 		EMonaAlign Vertical = EMonaAlign::Fill;
-		// Box panels reserve desired size unless a positive fill weight is supplied.
-		std::optional<float> FillWeight;
 		auto operator==(const FMonaSlot&) const -> bool = default;
+	};
+
+	struct FMonaLimits
+	{
+		std::optional<float> Min, Max;
+		auto IsValid() const -> bool
+		{
+			return (!Min || (std::isfinite(*Min) && *Min >= 0)) && (!Max || (std::isfinite(*Max) && *Max >= 0))
+				&& (!Min || !Max || *Min <= *Max);
+		}
+		auto Clamp(float Value) const -> float
+		{
+			return std::clamp(Value, Min.value_or(0), Max.value_or(std::numeric_limits<float>::max()));
+		}
+		auto operator==(const FMonaLimits&) const -> bool = default;
+	};
+
+	struct FMonaDimension
+	{
+		std::optional<float> Override;
+		FMonaLimits Limits;
+		auto IsValid() const -> bool
+		{
+			return Limits.IsValid() && (!Override || (std::isfinite(*Override) && *Override >= 0));
+		}
+		auto Resolve(float Desired) const -> float { return Override.value_or(Limits.Clamp(Desired)); }
+		auto operator==(const FMonaDimension&) const -> bool = default;
+	};
+
+	enum class EMonaSizeRule { Auto, Stretch, StretchContent };
+
+	struct FMonaBoxSize
+	{
+		EMonaSizeRule Rule = EMonaSizeRule::Auto;
+		float Grow = 1, Shrink = 1;
+		FMonaLimits Limits;
+		static auto Fill(float Weight = 1) -> FMonaBoxSize { return {EMonaSizeRule::Stretch, Weight}; }
+		auto IsValid() const -> bool
+		{
+			return Limits.IsValid() && std::isfinite(Grow) && std::isfinite(Shrink) && Grow >= 0 && Shrink >= 0
+				&& (Rule == EMonaSizeRule::Auto || Rule == EMonaSizeRule::StretchContent
+					|| (Rule == EMonaSizeRule::Stretch && Grow > 0));
+		}
+		auto operator==(const FMonaBoxSize&) const -> bool = default;
+	};
+
+	// A missing share reserves the desired length. Fractional tracks divide the remainder.
+	struct FMonaSplitTrack
+	{
+		std::optional<float> Share = 1.f;
+		float Minimum = 0;
+		float Desired = 0;
+		float Length = 0;
+		float Unconstrained = 0; // Proportional length before satisfying neighboring minima.
+	};
+
+	// Excludes handles and collapsed panes. Returns whether the minima fit.
+	MONACORE_API auto AllocateSplitTracks(std::span<FMonaSplitTrack> Tracks, float Available) -> bool;
+
+	struct FMonaGridCell
+	{
+		static constexpr int32 MaxTracks = 4096;
+		int32 Column = 0, Row = 0, ColumnSpan = 1, RowSpan = 1;
+		auto IsValid() const -> bool
+		{
+			return Column >= 0 && Row >= 0 && ColumnSpan > 0 && RowSpan > 0
+				&& Column <= MaxTracks - ColumnSpan && Row <= MaxTracks - RowSpan;
+		}
+		auto operator==(const FMonaGridCell&) const -> bool = default;
 	};
 
 	class IViewportDisplaySource;
@@ -161,6 +228,8 @@ namespace Durin
 	protected:
 		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
 		virtual auto OnHoverChanged(bool Hovered) -> void {}
+		// Checked after arrangement, before routing more events to a captured widget.
+		virtual auto IsCaptureGeometryValid() const -> bool { return true; }
 		// Update presentation values only. Tree structure must remain stable.
 		virtual auto OnStyleChanged() -> void {}
 		MONACORE_API auto GetStyleSet() const -> const FMonaStyleSet*;
@@ -191,11 +260,14 @@ namespace Durin
 	private:
 		friend class FMonaWidgetRoot;
 		friend class MPanel;
+		friend class MFixedPanel;
 		friend class MCompoundWidget;
 		friend class MListView;
-		friend class MBoxPanel;
+		template<typename> friend class TMonaPanel;
+		using FPlacementData = std::variant<std::monostate, FMonaBoxSize, int32, FMonaGridCell>;
+		virtual auto OnSlotsChanged() -> void {}
 		enum class EEdit { Append, Prepend, Replace, Remove, Configure };
-		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot = {}) -> bool;
+		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot = {}, FPlacementData Data = {}) -> bool;
 		auto AlignIn(FMonaRect Bounds) const -> FMonaRect;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto RefreshStyle() -> void;
@@ -206,6 +278,7 @@ namespace Durin
 		std::weak_ptr<MWidget> ParentWidget;
 		// Each child has one incoming edge. Only its parent can configure this slot.
 		FMonaSlot ParentSlot;
+		FPlacementData PlacementData;
 		std::vector<std::shared_ptr<MWidget>> Children;
 		FMonaWidgetRoot* Root = nullptr;
 		FMonaRect ArrangedClip{};
@@ -221,29 +294,91 @@ namespace Durin
 	protected:
 		auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
 		{
-			return !Slot.FillWeight && EditChild(EEdit::Replace, Child, Slot);
+			return EditChild(EEdit::Replace, Child, Slot);
 		}
 	};
 
-	class MPanel : public MWidget
+	class MFixedPanel : public MWidget
+	{
+	protected:
+		auto AppendChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Append, Child); }
+	};
+
+	class MPanel : public MFixedPanel
 	{
 	public:
-		auto AddChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Append, Child); }
+		auto AddChild(const std::shared_ptr<MWidget>& Child) -> bool { return AppendChild(Child); }
 		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Remove, Child); }
 	};
 
-	class MBoxPanel : public MPanel
+	class MSizeBox final : public MCompoundWidget
 	{
 	public:
-		auto AddChild(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
-		{
-			return EditChild(EEdit::Append, Child, Slot);
-		}
-		auto SetSlot(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot) -> bool
-		{
-			return EditChild(EEdit::Configure, Child, Slot);
-		}
+		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
+		MONACORE_API auto SetConstraints(FMonaDimension Width, FMonaDimension Height) -> bool;
 
+	protected:
+		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
+
+	private:
+		FMonaDimension X, Y;
+	};
+
+	// The panel type fixes which placement data may be submitted with a child.
+	template<typename Placement>
+	class TMonaPanel : public MWidget
+	{
+	public:
+		auto AddChild(const std::shared_ptr<MWidget>& Child, Placement Value = {}, FMonaSlot Slot = {}) -> bool
+		{
+			return EditChild(EEdit::Append, Child, Slot, Value);
+		}
+		auto SetSlot(const std::shared_ptr<MWidget>& Child, Placement Value, FMonaSlot Slot = {}) -> bool
+		{
+			return EditChild(EEdit::Configure, Child, Slot, Value);
+		}
+		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Remove, Child); }
+
+	protected:
+		static auto PlacementOf(const MWidget& Child) -> const Placement& { return std::get<Placement>(Child.PlacementData); }
+		static auto LayoutOf(const MWidget& Child) -> const FMonaSlot& { return Child.ParentSlot; }
+		static auto Align(const MWidget& Child, FMonaRect Bounds) -> FMonaRect { return Child.AlignIn(Bounds); }
+	};
+
+	class MOverlay final : public TMonaPanel<int32>
+	{
+	protected:
+		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+		auto OnSlotsChanged() -> void override { Order.clear(); }
+
+	private:
+		mutable std::vector<size_t> Order;
+	};
+
+	class MGridPanel final : public TMonaPanel<FMonaGridCell>
+	{
+	public:
+		MONACORE_API auto SetColumnFill(int32 Index, float Weight) -> bool;
+		MONACORE_API auto SetRowFill(int32 Index, float Weight) -> bool;
+
+	protected:
+		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
+		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+
+	private:
+		struct FTracks
+		{
+			std::vector<float> Desired, Fill;
+			auto Contribute(int32 Start, int32 Span, float Size) -> void;
+			auto Edges(float Start, float End) const -> std::vector<float>;
+			auto Total() const -> float;
+		};
+		auto SetFill(FTracks& Tracks, int32 Index, float Weight) -> bool;
+		mutable FTracks Columns, Rows;
+	};
+
+	class MBoxPanel : public TMonaPanel<FMonaBoxSize>
+	{
 	protected:
 		explicit MBoxPanel(bool Horizontal) : bHorizontal(Horizontal) {}
 		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;

@@ -69,6 +69,12 @@ The [Sandbox layer](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxGameL
 shows the current local pawn's world position. It displays a waiting message
 during respawn. Only the pause menu takes input.
 
+The layer uses [Mona layout slots](../Application/MonaWidgets.md#layout-and-publication).
+An overlay places the HUD below a full-surface shade and the scrolling menu.
+Only the game chooses the outer inset, five percent of the shorter dimension
+capped at 24 logical units. Size boxes request 350 units for the top-left HUD
+and 360 for the centered menu. Both fit the available inset area.
+
 - Press F10 or Start to pause. The pilot reserves F10 before gameplay bindings.
 - Select Resume or Hide/Show HUD with Tab, Shift+Tab, arrows or D-pad up/down.
   Confirm with Enter, Space or A. Click a button to activate it. Scroll over

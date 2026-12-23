@@ -57,6 +57,12 @@ namespace Durin
 		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
 	}
 
+	auto FMonaSplitterStyle::IsValid() const -> bool
+	{
+		return std::isfinite(Thickness) && Thickness >= 0 && std::isfinite(HitWidth) && HitWidth > 0 && HitWidth >= Thickness
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+	}
+
 	auto FMonaNumericStyle::IsValid() const -> bool
 	{
 		return Field.IsValid() && ValidBrush(Range);
@@ -86,6 +92,7 @@ namespace Durin
 		Validate(&FMonaStyles::Combo, "Combo");
 		Validate(&FMonaStyles::Editable, "Editable");
 		Validate(&FMonaStyles::Numeric, "Numeric");
+		Validate(&FMonaStyles::Splitter, "Splitter");
 		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
 	}
 
@@ -108,6 +115,7 @@ namespace Durin
 		Add(Values.Combo.Option.Highlight);
 		Add(Values.Combo.Option.Selected);
 		Add(Values.Numeric.Range);
+		for (const auto* Brush : Values.Splitter.Brushes()) Add(*Brush);
 		return Images;
 	}
 }

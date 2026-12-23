@@ -209,7 +209,7 @@ namespace Durin::LevelEditor
 				auto Line = std::make_shared<MHorizontalBox>();
 				Line->AddChild(std::make_shared<MLabel>(Row.Label));
 				auto Label = std::make_shared<MLabel>("unavailable");
-				Line->AddChild(Label, {.FillWeight = 1.f});
+				Line->AddChild(Label, FMonaBoxSize::Fill());
 				auto Display = [Label, Binding](auto Current) {
 					std::string Text;
 					if constexpr (std::is_same_v<T, FNumericPropertyEdit>)

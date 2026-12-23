@@ -244,6 +244,23 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	EXPECT_FALSE(Engine->GetGameInputState().IsEnabled());
 	const auto Menu = Host.Paint(Size);
 	ASSERT_TRUE(Menu && Menu->size() > Hud->size());
+	for (const auto Extent : {Size, FVector2f{280, 120}})
+	{
+		const auto Frame = Host.Paint(Extent);
+		const float Gap = Extent == Size ? 24.f : 6.f;
+		EXPECT_EQ(Frame->front().Bounds.Min, FVector2f(Gap, Gap));
+		EXPECT_EQ(Frame->front().Bounds.Max.x, Extent == Size ? 374.f : 274.f);
+		const auto Shade = std::ranges::find(*Frame, 0x920e0905u, &FMonaBox::Color);
+		ASSERT_NE(Shade, Frame->end());
+		EXPECT_EQ(Shade->Bounds.Min, FVector2f(0, 0));
+		EXPECT_EQ(Shade->Bounds.Max, Extent);
+		const auto Button = std::ranges::find(*Frame, 0xff605320u, &FMonaBox::Color);
+		ASSERT_NE(Button, Frame->end());
+		EXPECT_EQ(Button->Bounds.Min.x, Extent == Size ? 460.f : Gap);
+		EXPECT_EQ(Button->Bounds.Max.x, Extent.x - Button->Bounds.Min.x);
+		EXPECT_LE(Button->Clip.Max.y, Extent.y - Gap);
+	}
+	Host.Paint(Size);
 	for (float Scale : {1.f, 1.25f, 1.5f})
 	{
 		auto Packet = Mona::PrepareSurfacePacket(*Menu, Size, Size * Scale);

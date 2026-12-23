@@ -19,6 +19,8 @@ namespace Durin
 		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void { RequestedStyle = std::move(Value); }
 		MONACORE_API auto Update() -> std::shared_ptr<const FMonaPaintList>;
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaPaintList> { return Snapshot; }
+		// Visible entries from the last arrangement, including the root and popup.
+		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
 		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;

@@ -1,0 +1,193 @@
+#include "Widgets/MSplitter.h"
+
+namespace Durin
+{
+	class MSplitter::MHandle final : public MLeafWidget
+	{
+	public:
+		explicit MHandle(size_t Index) : Boundary(Index) {}
+		FMonaRect Strip;
+		bool Resizable = false;
+
+	private:
+		auto IsCaptureGeometryValid() const -> bool override
+		{
+			const auto Owner = std::static_pointer_cast<MSplitter>(GetParent());
+			const auto Clip = GetArrangedClip();
+			return Resizable && Clip.Max.x > Clip.Min.x && Clip.Max.y > Clip.Min.y
+				&& Owner->Drag && Owner->Drag->Initial.Matches(Owner->Layout);
+		}
+
+		auto OnPaint(FMonaPaintList& Out, FMonaRect, FMonaRect Clip) const -> void override
+		{
+			const auto Owner = std::static_pointer_cast<MSplitter>(GetParent());
+			const auto& Style = Owner->Style;
+			const auto& Brush = HasCapture() ? Style.Active
+				: Resizable && IsEffectivelyEnabled() && IsHovered() ? Style.Hovered : Style.Normal;
+			Brush.Paint(Out, Strip, Clip);
+		}
+
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (!Resizable && Event.Type != EMonaInput::CaptureLost) return {};
+			return std::static_pointer_cast<MSplitter>(GetParent())->Resize(Boundary, Event);
+		}
+
+		size_t Boundary;
+	};
+
+	auto MSplitter::Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FFinished Finished)
+		-> std::shared_ptr<MSplitter>
+	{
+		auto Result = std::shared_ptr<MSplitter>(new MSplitter(Orientation));
+		Result->Finished = std::move(Finished);
+		for (const auto& Pane : Panes)
+		{
+			if (Pane.Share && (!std::isfinite(*Pane.Share) || *Pane.Share < 0)) return {};
+			if (!std::isfinite(Pane.Minimum) || Pane.Minimum < 0 || !Result->AppendChild(Pane.Content)) return {};
+			Result->Sizes.push_back({Pane.Share, Pane.Minimum});
+		}
+		// Pane order is also keyboard order. Handles are retained above the panes.
+		for (size_t I = 1; I < Panes.size(); ++I)
+			Result->AppendChild(std::make_shared<MHandle>(I - 1));
+		return Result;
+	}
+
+	auto MSplitter::ApplyStyle(const FMonaSplitterStyle& Value) -> void
+	{
+		if (Style == Value) return;
+		const auto Reason = Style.Thickness != Value.Thickness ? EMonaDirty::Layout
+			: Style.HitWidth != Value.HitWidth ? EMonaDirty::Arrange : EMonaDirty::Paint;
+		Style = Value;
+		Invalidate(Reason);
+	}
+
+	auto MSplitter::ComputeDesiredSize() const -> FVector2f
+	{
+		double Length = 0;
+		float Across = 0;
+		bool First = true;
+		for (size_t I = 0; I < Sizes.size(); ++I)
+		{
+			const auto& Child = GetChildren()[I];
+			if (Child->IsCollapsed()) continue;
+			if (!First) Length += Style.Thickness;
+			First = false;
+			const auto Size = Child->GetCachedDesiredSize();
+			Length += std::max(Main(Size), Sizes[I].Minimum);
+			Across = std::max(Across, Cross(Size));
+		}
+		return Point(float(std::min(Length, double(std::numeric_limits<float>::max()))), Across);
+	}
+
+	auto MSplitter::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
+	{
+		const auto& Children = GetChildren();
+		Layout.Bounds = Bounds;
+		Layout.Scale = GetSurfaceScale();
+		Layout.Thickness = Style.Thickness;
+		Layout.HitWidth = Style.HitWidth;
+		auto& Visible = Layout.Visible;
+		auto& Tracks = Layout.Tracks;
+		Visible.clear();
+		Tracks.clear();
+		for (size_t I = 0; I < Sizes.size(); ++I)
+		{
+			if (Children[I]->IsCollapsed()) continue;
+			Visible.push_back(I);
+			auto Track = Sizes[I];
+			if (!Track.Share) Track.Desired = std::max(Track.Minimum, Main(Children[I]->GetCachedDesiredSize()));
+			Tracks.push_back(Track);
+		}
+		if (Tracks.empty()) return;
+		// Apply the preview before allocation. A third pane's minimum can borrow
+		// from this pair, so directly shifting their edges would jump on release.
+		const bool Preview = Drag && Drag->Initial.Matches(Layout);
+		if (Preview)
+		{
+			Tracks[Drag->Boundary].Share = Drag->Left;
+			Tracks[Drag->Boundary + 1].Share = Drag->Right;
+		}
+		const auto Available = Main(Bounds.Max - Bounds.Min) - float(Tracks.size() - 1) * Style.Thickness;
+		const bool Fits = AllocateSplitTracks(Tracks, Available);
+		auto Rect = [&](float Start, float End) -> FMonaRect {
+			return {Point(Start, Cross(Bounds.Min)), Point(End, Cross(Bounds.Max))};
+		};
+		float Edge = Main(Bounds.Min);
+		for (size_t I = 0; I < Tracks.size(); ++I)
+		{
+			const float End = Edge + Tracks[I].Length;
+			Arrange(*Children[Visible[I]], Rect(Edge, End));
+			if (I + 1 == Tracks.size()) break;
+			auto& Handle = static_cast<MHandle&>(*Children[Sizes.size() + I]);
+			Edge = End + Style.Thickness;
+			Handle.Strip = Rect(End, Edge);
+			const auto& A = Tracks[I];
+			const auto& B = Tracks[I + 1];
+			Handle.Resizable = (Preview && Drag->Boundary == I) || (Fits && A.Share && B.Share
+				&& (A.Unconstrained > 0 || B.Unconstrained > 0) && A.Length + B.Length > A.Minimum + B.Minimum);
+		}
+		for (size_t I = 0; I + 1 < Tracks.size(); ++I)
+		{
+			auto& Handle = static_cast<MHandle&>(*Children[Sizes.size() + I]);
+			const float Extra = Handle.Resizable ? (Style.HitWidth - Style.Thickness) * 0.5f : 0;
+			Arrange(Handle, Rect(Main(Handle.Strip.Min) - Extra, Main(Handle.Strip.Max) + Extra));
+		}
+	}
+
+	auto MSplitter::Resize(size_t Boundary, const FMonaInput& Event) -> FMonaReply
+	{
+		const float Position = Main(Event.Position);
+		if (Event.Type == EMonaInput::Down && !Drag && std::isfinite(Position))
+		{
+			// Express the pressed edge relative to the pair's proportional origin.
+			// Earlier panes can already have lent or borrowed space at this point.
+			double Offset = Layout.Tracks[Boundary].Length;
+			for (size_t I = 0; I < Boundary; ++I)
+				Offset += double(Layout.Tracks[I].Length) - Layout.Tracks[I].Unconstrained;
+			Drag.emplace(FDrag{Layout, Boundary, Position,
+				*Layout.Tracks[Boundary].Share, *Layout.Tracks[Boundary + 1].Share, Offset});
+			Invalidate(EMonaDirty::Paint);
+			return {.bHandled = true, .bCapture = true};
+		}
+		if (!Drag || Drag->Boundary != Boundary) return {};
+		if (Event.Type == EMonaInput::CaptureLost || !std::isfinite(Position))
+		{
+			Drag.reset();
+			Invalidate(EMonaDirty::Arrange);
+			return {.bHandled = true, .bRelease = true};
+		}
+		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
+		const auto& A = Drag->Initial.Tracks[Boundary];
+		const auto& B = Drag->Initial.Tracks[Boundary + 1];
+		const float Delta = std::clamp(Position - Drag->Origin, A.Minimum - A.Length, B.Length - B.Minimum);
+		const double Total = double(*A.Share) + *B.Share;
+		const double PairLength = double(A.Unconstrained) + B.Unconstrained;
+		const double Ratio = std::clamp((Drag->InitialOffset + Delta) / PairLength, 0., 1.);
+		const float Left = Delta == 0 ? *A.Share : float(Total * Ratio);
+		const float Right = Delta == 0 ? *B.Share : float(Total * (1 - Ratio));
+		const bool Valid = std::isfinite(Left) && std::isfinite(Right);
+		if (Event.Type == EMonaInput::Move)
+		{
+			if (Valid && (Drag->Left != Left || Drag->Right != Right))
+			{
+				Drag->Left = Left;
+				Drag->Right = Right;
+				Invalidate(EMonaDirty::Arrange);
+			}
+			return {.bHandled = true};
+		}
+
+		const bool Changed = Valid && (Left != *A.Share || Right != *B.Share);
+		Drag.reset();
+		Invalidate(EMonaDirty::Arrange);
+		if (Changed)
+		{
+			const size_t Before = Layout.Visible[Boundary], After = Layout.Visible[Boundary + 1];
+			Sizes[Before].Share = Left;
+			Sizes[After].Share = Right;
+			if (Finished) Finished(Before, Left, After, Right);
+		}
+		return {.bHandled = true, .bRelease = true};
+	}
+}

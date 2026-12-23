@@ -324,7 +324,29 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 		if (Combo) break;
 	}
 	ASSERT_TRUE(Check && Combo);
+	auto ResizeWithFocus = [&](DObject& Owner) {
+		const auto Focused = Root.GetFocus();
+		const auto Count = History->GetQueueLength();
+		int Changes = 0;
+		auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Changed, const FPropertyChangedEvent&) {
+			if (&Changed == &Owner) ++Changes;
+		});
+		for (float Width : {200.f, 720.f, 380.f})
+		{
+			auto Theme = LevelEditor::FMonaDetails::CreateStyleSet()->Values;
+			if (Width < 380) Theme.Caption.Padding += 2;
+			Root.SetStyleSet(FMonaStyleSet::Create(std::move(Theme)));
+			Root.SetSurface({Width, 240}, 1);
+			Root.Update();
+			EXPECT_EQ(Root.GetFocus(), Focused);
+			EXPECT_EQ(History->GetQueueLength(), Count);
+			if (&Owner == Sky) EXPECT_TRUE(Combo->IsOpen());
+		}
+		OnObjectPropertyChanged().Remove(Listener);
+		EXPECT_EQ(Changes, 0);
+	};
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down));
+	ResizeWithFocus(*Sky);
 	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::SpecifiedCube);
 	ASSERT_TRUE(Key(EKey::Escape));
 	ASSERT_EQ(History->GetQueueLength(), 1u);
@@ -376,6 +398,8 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ASSERT_TRUE(Key(EKey::Enter));
 	for (char Ch : std::string_view("12345.000000123"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	ResizeWithFocus(*Cloud);
+	EXPECT_TRUE(Drag->IsEditingText());
 	EXPECT_EQ(Cloud->GetMaximumDistance(), Before);
 	ASSERT_TRUE(Key(EKey::Enter));
 	Details->Refresh();
@@ -449,8 +473,18 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 		}
 		return false;
 	};
+	Root.SetSurface({200, 160}, 1);
 	auto Weight = Focus(*Camera, "PostProcessBlendWeight", "Post Process");
 	ASSERT_TRUE(Weight);
+	bool Visible = false;
+	for (int Y = 0; Y < 160; ++Y)
+		if (PickNumber(Root, {40, float(Y)}) == Weight) Visible = true;
+	EXPECT_TRUE(Visible);
+	Root.SetSurface({720, 160}, 1);
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), Weight);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	Root.SetSurface({380, 160}, 1);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
 	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.95f);
 	ASSERT_TRUE(History->Undo());

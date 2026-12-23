@@ -147,7 +147,7 @@ namespace Durin
 		Check->Indicator = std::make_shared<MStateImage>();
 		Check->Indicator->SetAlternate(Initial);
 		Check->Row->AddChild(Check->Indicator);
-		if (!Check->Row->AddChild(Content, {.Vertical = EMonaAlign::Center, .FillWeight = 1.f})) return {};
+		if (!Check->Row->AddChild(Content, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center})) return {};
 		Check->InitializeStyle(std::move(Style));
 		return Check;
 	}
@@ -159,7 +159,7 @@ namespace Durin
 		auto Text = Style.Button.Label;
 		const float Pad = std::exchange(Text.Padding, 0.f);
 		if (CaptionLabel) CaptionLabel->SetStyle(std::move(Text));
-		Row->SetSlot(Indicator, {.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
+		Row->SetSlot(Indicator, {}, {.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
 		SetContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
 	}
 
@@ -182,7 +182,7 @@ namespace Durin
 		Combo->Arrow = std::make_shared<MStateImage>();
 		Combo->Caption->SetCollapsed(Combo->Caption->GetText().empty());
 		Combo->Row->AddChild(Combo->Caption);
-		Combo->Row->AddChild(Combo->ValueLabel, {.FillWeight = 1.f});
+		Combo->Row->AddChild(Combo->ValueLabel, FMonaBoxSize::Fill());
 		Combo->Row->AddChild(Combo->Arrow);
 		Combo->InitializeStyle(std::move(Style));
 		return Combo;
@@ -268,8 +268,8 @@ namespace Durin
 		Caption->SetStyle(Text);
 		ValueLabel->SetStyle(Text);
 		Arrow->SetStyle(Style.Arrow);
-		Row->SetSlot(Caption, {.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
-		Row->SetSlot(Arrow, {.Padding = {.Left = Pad}, .Vertical = EMonaAlign::Center});
+		Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad}, .Vertical = EMonaAlign::Center});
+		Row->SetSlot(Arrow, {}, {.Padding = {.Left = Pad}, .Vertical = EMonaAlign::Center});
 		SetContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
 		if (auto List = Menu.lock()) List->ApplyStyle(Style.Option);
 	}
@@ -396,8 +396,8 @@ namespace Durin
 		Field->Editor->SetCollapsed(true);
 		Field->Row = std::make_shared<MHorizontalBox>();
 		Field->Row->AddChild(Field->Caption);
-		Field->Row->AddChild(Field->DisplayValue, {.FillWeight = 1.f});
-		Field->Row->AddChild(Field->Editor, {.FillWeight = 1.f});
+		Field->Row->AddChild(Field->DisplayValue, FMonaBoxSize::Fill());
+		Field->Row->AddChild(Field->Editor, FMonaBoxSize::Fill());
 		Field->Row->AddChild(Field->Units);
 		Field->InitializeStyle(std::move(Style));
 		Field->RebindNumber(Initial, std::move(Format), std::move(OnEdit));
@@ -413,8 +413,8 @@ namespace Durin
 		const float Pad = std::exchange(Text.Label.Padding, 0.f);
 		for (auto& Label : {Caption, DisplayValue, Units}) Label->SetStyle(Text.Label);
 		Editor->SetStyle(std::move(Text));
-		Row->SetSlot(Caption, {.Padding = {.Right = Pad}});
-		Row->SetSlot(Units, {.Padding = {.Left = Pad}});
+		Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad}});
+		Row->SetSlot(Units, {}, {.Padding = {.Left = Pad}});
 		ReplaceContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
 	}
 

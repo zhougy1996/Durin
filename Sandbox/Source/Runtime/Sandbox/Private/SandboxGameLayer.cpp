@@ -19,12 +19,21 @@ namespace Durin::Sandbox
 			}
 		};
 
-		class MGameLayers final : public MPanel
+		// Only the responsive safe area is game-specific. Let the slot clamp
+		// the requested width and align the content inside that area.
+		class MGameInset final : public MCompoundWidget
 		{
 		public:
-			std::shared_ptr<MCard> Hud = std::make_shared<MCard>();
-			std::shared_ptr<MBox> Shade = std::make_shared<MBox>(FVector2f{}, 0x920e0905);
-			std::shared_ptr<MScrollBox> Menu = std::make_shared<MScrollBox>();
+			static auto Wrap(const std::shared_ptr<MWidget>& Content, float Width, EMonaAlign Align)
+				-> std::shared_ptr<MGameInset>
+			{
+				auto Box = std::make_shared<MSizeBox>();
+				Box->SetConstraints({.Override = Width}, {});
+				Box->SetContent(Content);
+				auto Inset = std::make_shared<MGameInset>();
+				Inset->ReplaceContent(Box, {.Horizontal = Align, .Vertical = Align});
+				return Inset;
+			}
 
 		protected:
 			auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
@@ -32,24 +41,15 @@ namespace Durin::Sandbox
 				const auto Size = Bounds.Max - Bounds.Min;
 				const float Gap = std::min({24.f, Size.x * 0.05f, Size.y * 0.05f});
 				const FVector2f Inset{Gap, Gap};
-				const auto Start = Bounds.Min + Inset;
-				if (!Hud->IsCollapsed())
-				{
-					const FVector2f Card{std::min(350.f, Size.x - Gap * 2), Hud->GetCachedDesiredSize().y};
-					Arrange(*Hud, {Start, Start + Card});
-				}
-				if (Menu->IsCollapsed()) return;
-				Arrange(*Shade, Bounds);
-				const FVector2f Panel{std::min(360.f, Size.x - Gap * 2),
-					std::min(Menu->GetCachedDesiredSize().y, Size.y - Gap * 2)};
-				const auto Origin = Bounds.Min + (Size - Panel) * 0.5f;
-				Arrange(*Menu, {Origin, Origin + Panel});
+				MCompoundWidget::OnArrangeChildren({Bounds.Min + Inset, Bounds.Max - Inset}, Arrange);
 			}
 		};
 
 		class FSandboxLayer final : public IGameLayer
 		{
-			std::shared_ptr<MGameLayers> Layers = std::make_shared<MGameLayers>();
+			std::shared_ptr<MOverlay> Layers = std::make_shared<MOverlay>();
+			std::shared_ptr<MGameInset> Hud, Menu;
+			std::shared_ptr<MBox> Shade = std::make_shared<MBox>(FVector2f{}, 0x920e0905);
 			std::shared_ptr<MLabel> Position;
 			std::shared_ptr<MButton> Visibility;
 			bool bResume = false;
@@ -74,24 +74,28 @@ namespace Durin::Sandbox
 
 			FSandboxLayer()
 			{
-				Layers->AddChild(Layers->Hud);
-				Layers->AddChild(Layers->Shade);
-				Layers->AddChild(Layers->Menu);
-				Layers->Hud->AddChild(std::make_shared<MLabel>("SANDBOX     /     PLAYER POSITION", &FMonaStyles::Caption));
+				auto Card = std::make_shared<MCard>();
+				auto Scroll = std::make_shared<MScrollBox>();
+				Hud = MGameInset::Wrap(Card, 350, EMonaAlign::Start);
+				Menu = MGameInset::Wrap(Scroll, 360, EMonaAlign::Center);
+				Layers->AddChild(Hud, 0);
+				Layers->AddChild(Shade, 1);
+				Layers->AddChild(Menu, 2);
+				Card->AddChild(std::make_shared<MLabel>("SANDBOX     /     PLAYER POSITION", &FMonaStyles::Caption));
 				Position = std::make_shared<MLabel>("Waiting for player");
-				Layers->Hud->AddChild(Position);
-				Layers->Hud->AddChild(std::make_shared<MLabel>("F10   /   Start        Pause", &FMonaStyles::Caption));
-				Layers->Menu->AddChild(std::make_shared<MLabel>("Paused", &FMonaStyles::Heading));
+				Card->AddChild(Position);
+				Card->AddChild(std::make_shared<MLabel>("F10   /   Start        Pause", &FMonaStyles::Caption));
+				Scroll->AddChild(std::make_shared<MLabel>("Paused", &FMonaStyles::Heading));
 				auto Resume = MButton::Create("Resume", [this] { bResume = true; });
 				Resume->SetStyleRole(&FMonaStyles::Primary);
-				Layers->Menu->AddChild(Resume);
+				Scroll->AddChild(Resume);
 				Visibility = MButton::Create("Hide HUD", [this] {
-					const bool bHide = !Layers->Hud->IsCollapsed();
-					Layers->Hud->SetCollapsed(bHide);
+					const bool bHide = !Hud->IsCollapsed();
+					Hud->SetCollapsed(bHide);
 					Visibility->SetText(bHide ? "Show HUD" : "Hide HUD");
 				});
-				Layers->Menu->AddChild(Visibility);
-				Layers->Menu->AddChild(std::make_shared<MLabel>("Enter / A   Select       Esc / B   Back", &FMonaStyles::Caption));
+				Scroll->AddChild(Visibility);
+				Scroll->AddChild(std::make_shared<MLabel>("Enter / A   Select       Esc / B   Back", &FMonaStyles::Caption));
 				ShowMenu(false);
 			}
 
@@ -100,13 +104,13 @@ namespace Durin::Sandbox
 
 			auto ShowMenu(bool bShow) -> void override
 			{
-				Layers->Menu->SetCollapsed(!bShow);
-				Layers->Shade->SetCollapsed(!bShow);
+				Menu->SetCollapsed(!bShow);
+				Shade->SetCollapsed(!bShow);
 			}
 
 			auto UpdatePosition(std::optional<FVector3> Value) -> void override
 			{
-				if (Layers->Hud->IsCollapsed() || Value == LastPosition) return;
+				if (Hud->IsCollapsed() || Value == LastPosition) return;
 				LastPosition = Value;
 				Position->SetText(Value ? std::format("X {:.1f}    Y {:.1f}    Z {:.1f}", Value->x, Value->y, Value->z)
 					: std::string("Waiting for player"));

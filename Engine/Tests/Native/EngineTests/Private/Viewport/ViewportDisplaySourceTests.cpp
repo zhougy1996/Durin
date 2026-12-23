@@ -9,11 +9,13 @@
 #include "MonaGlobals.h"
 #include "MonaUIBackend.h"
 #include "MonaTestFixtures.h"
+#include "MonaSettings.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/MonaSurface.h"
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MSplitter.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -1006,6 +1008,233 @@ TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
 }
 
+TEST(FMonaControls, SplitterKeepsTheHandleAboveButtonsAndCommitsOnlyOnRelease)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	int Clicks = 0, Finished = 0;
+	auto Button = MButton::Create("Left", [&] { ++Clicks; });
+	auto Other = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
+	auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{Button, 1.f, 20}, {Other, 1.f, 30}},
+		[&](size_t A, float Left, size_t B, float Right) {
+			EXPECT_EQ(A, 0u);
+			EXPECT_EQ(B, 1u);
+			EXPECT_FLOAT_EQ(Left + Right, 2.f);
+			++Finished;
+		});
+	Root.SetSurface({205, 40}, 1);
+	ASSERT_TRUE(Root.SetContent(Split));
+	FMonaSplitterStyle Style;
+	EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 100);
+	EXPECT_EQ(Root.Update()->back().Bounds.Max.x, 105);
+	EXPECT_EQ(Root.Update()->back().Color, Style.Normal.Tint);
+	Root.Dispatch({EMonaInput::Move, {99, 10}});
+	EXPECT_EQ(Root.Update()->back().Color, Style.Hovered.Tint);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {99, 10}}));
+	auto Handle = Root.GetCapture();
+	ASSERT_TRUE(Handle);
+	for (float X : {120.f, 104.f, 124.f})
+	{
+		Root.Dispatch({EMonaInput::Move, {X, 10}});
+		EXPECT_EQ(Root.Update()->back().Bounds.Min.x, X + 1);
+		EXPECT_EQ(Root.Update()->back().Color, Style.Active.Tint);
+		EXPECT_EQ(Root.Pick({X, 10}), Handle);
+		EXPECT_EQ(Split->GetShare(0), 1.f);
+		EXPECT_EQ(Finished, 0);
+	}
+	Root.Dispatch({EMonaInput::Up, {124, 10}});
+	EXPECT_EQ(Split->GetShare(0), 1.25f);
+	EXPECT_EQ(Finished, 1);
+	EXPECT_FALSE(Root.GetCapture());
+	Root.Dispatch({EMonaInput::Down, {125, 10}});
+	Root.Dispatch({EMonaInput::Up, {125, 10}});
+	EXPECT_EQ(Finished, 1);
+	for (float End : {400.f, -50.f})
+	{
+		const float Start = Root.Update()->back().Bounds.Min.x;
+		Root.Dispatch({EMonaInput::Down, {Start, 10}});
+		EXPECT_EQ(Root.GetCapture(), Handle);
+		Root.Dispatch({EMonaInput::Up, {End, 10}});
+		Root.Dispatch({EMonaInput::Up, {End, 10}});
+		EXPECT_FLOAT_EQ(Root.Update()->back().Bounds.Min.x, End > 0 ? 170.f : 20.f);
+	}
+	EXPECT_EQ(Finished, 3);
+	EXPECT_EQ(Clicks, 0);
+	Root.Dispatch({EMonaInput::Down, {10, 10}});
+	Root.Dispatch({EMonaInput::Up, {10, 10}});
+	EXPECT_EQ(Clicks, 1);
+}
+
+TEST(FMonaControls, SplitterPreviewsTheCommittedLayoutWhenAnotherPaneBorrowsSpace)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Box = [] { return std::make_shared<MBox>(FVector2f{20, 40}, 0xffffffff); };
+	auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{Box()}, {Box()}, {Box(), 1.f, 150}});
+	Root.SetSurface({310, 40}, 1);
+	Root.SetContent(Split);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
+	Root.Dispatch({EMonaInput::Move, {91, 10}});
+	EXPECT_FLOAT_EQ(Root.Update()->at(0).Bounds.Max.x, 90);
+	Root.Dispatch({EMonaInput::Move, {111, 10}});
+	const float Preview = Root.Update()->at(0).Bounds.Max.x;
+	EXPECT_FLOAT_EQ(Preview, 110);
+	EXPECT_EQ(Split->GetShare(0), 1.f);
+	Root.Dispatch({EMonaInput::Up, {111, 10}});
+	EXPECT_FLOAT_EQ(Root.Update()->at(0).Bounds.Max.x, Preview);
+	EXPECT_FLOAT_EQ(Root.Update()->at(2).Bounds.Min.x, 160);
+}
+
+TEST(FMonaControls, VerticalSplitterSkipsCollapsedPanesAndKeepsContentFixed)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Box = [] { return std::make_shared<MBox>(FVector2f{20, 40}, 0xffffffff); };
+	auto Hidden = Box();
+	Hidden->SetCollapsed(true);
+	auto Split = MSplitter::Create(EMonaOrientation::Vertical, {{Box(), std::nullopt}, {Box()}, {Hidden}, {Box()}, {Box()}});
+	Root.SetSurface({50, 355}, 1);
+	ASSERT_TRUE(Root.SetContent(Split));
+	auto List = Root.Update();
+	ASSERT_EQ(List->size(), 7u);
+	EXPECT_EQ(List->at(0).Bounds.Max.y, 40);
+	EXPECT_EQ(List->at(1).Bounds.Max.y, 145);
+	Root.Dispatch({EMonaInput::Down, {10, 42}});
+	EXPECT_FALSE(Root.GetCapture());
+	Root.Dispatch({EMonaInput::Up, {10, 42}});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 146}}));
+	Root.Dispatch({EMonaInput::Up, {10, 171}});
+	EXPECT_EQ(Split->GetShare(1), 1.25f);
+	EXPECT_EQ(Split->GetShare(2), 1.f);
+	EXPECT_EQ(Split->GetShare(3), .75f);
+	EXPECT_EQ(Split->GetShare(4), 1.f);
+	EXPECT_EQ(Root.Update()->at(0).Bounds.Max.y, 40);
+	EXPECT_EQ(Root.Update()->at(1).Bounds.Max.y, 170);
+	Root.SetSurface({50, 55}, 1);
+	Root.Dispatch({EMonaInput::Down, {10, 46}});
+	EXPECT_FALSE(Root.GetCapture());
+}
+
+TEST(FMonaControls, SplitterDiscardsStalePreviewsButKeepsPaletteChanges)
+{
+	using namespace Durin;
+	enum class ECancel { Lost, Host, Disabled, Removed, Collapsed, Extent, Scale, Hit, Thickness };
+	for (auto Reason : {ECancel::Lost, ECancel::Host, ECancel::Disabled, ECancel::Removed, ECancel::Collapsed,
+		ECancel::Extent, ECancel::Scale, ECancel::Hit, ECancel::Thickness})
+	{
+		SCOPED_TRACE(int(Reason));
+		FMonaWidgetRoot Root;
+		auto Layers = std::make_shared<MOverlay>();
+		auto A = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
+		auto B = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
+		int Finished = 0;
+		auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{A}, {B}},
+			[&](size_t, float, size_t, float) { ++Finished; });
+		ASSERT_TRUE(Layers->AddChild(Split));
+		Root.SetSurface({205, 40}, 1);
+		Root.SetContent(Layers);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
+		auto Handle = Root.GetCapture();
+		Root.Dispatch({EMonaInput::Move, {131, 10}});
+		FMonaStyles Styles;
+		Styles.Splitter.Active.Tint = 0xff123456;
+		Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+		EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 130);
+		EXPECT_EQ(Root.Update()->back().Color, Styles.Splitter.Active.Tint);
+		ASSERT_EQ(Root.GetCapture(), Handle);
+		switch (Reason)
+		{
+		case ECancel::Lost: Root.LoseCapture(); break;
+		case ECancel::Host: Root.CancelInteraction(); break;
+		case ECancel::Disabled: Split->SetEnabled(false); break;
+		case ECancel::Removed: Layers->RemoveChild(Split); break;
+		case ECancel::Collapsed: A->SetCollapsed(true); break;
+		case ECancel::Extent: Root.SetSurface({220, 40}, 1); break;
+		case ECancel::Scale: Root.SetSurface({205, 40}, 2); break;
+		case ECancel::Hit:
+		case ECancel::Thickness:
+			if (Reason == ECancel::Hit) Styles.Splitter.HitWidth += 2;
+			else Styles.Splitter.Thickness += 2;
+			Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+			break;
+		}
+		Root.Dispatch({EMonaInput::Up, {131, 10}});
+		EXPECT_FALSE(Root.GetCapture());
+		EXPECT_EQ(Finished, 0);
+		EXPECT_EQ(Split->GetShare(0), 1.f);
+		EXPECT_EQ(Split->GetShare(1), 1.f);
+	}
+}
+
+TEST(FMonaControls, NestedGridSharesFractionalEdgesForScissorsAndPicking)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Grid = std::make_shared<MGridPanel>();
+	auto Row = std::make_shared<MHorizontalBox>();
+	auto A = std::make_shared<MBox>(FVector2f{10, 10}, 0xff000001);
+	auto B = std::make_shared<MBox>(FVector2f{10, 10}, 0xff000002);
+	auto C = std::make_shared<MBox>(FVector2f{10, 10}, 0xff000003);
+	ASSERT_TRUE(Row->AddChild(A, FMonaBoxSize::Fill()));
+	ASSERT_TRUE(Row->AddChild(B, FMonaBoxSize::Fill()));
+	ASSERT_TRUE(Grid->AddChild(Row));
+	ASSERT_TRUE(Grid->AddChild(C, {.Column = 1}));
+	Grid->SetColumnFill(0, 3);
+	Grid->SetColumnFill(1, 1);
+	Grid->SetRowFill(0, 1);
+	Root.SetContent(Grid);
+	const FVector2f Size{100, 40};
+	for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+	{
+		Root.SetSurface(Size, Scale);
+		const auto Paint = Root.Update();
+		ASSERT_EQ(Paint->size(), 3u);
+		auto Packet = Mona::PrepareSurfacePacket(*Paint, Size, Size * Scale);
+		ASSERT_EQ(Packet.Batches.size(), 3u);
+		int32 Edge = 0;
+		for (const auto& Batch : Packet.Batches)
+		{
+			EXPECT_EQ(Batch.Scissor[0], Edge);
+			Edge += Batch.Scissor[2];
+		}
+		EXPECT_EQ(Edge, Size.x * Scale);
+		EXPECT_EQ(Root.Pick({37.49f * Scale, 4}), A);
+		EXPECT_EQ(Root.Pick({37.5f * Scale, 4}), B);
+		EXPECT_EQ(Root.Pick({75.f * Scale, 4}), C);
+		EXPECT_EQ(Root.Update(), Paint);
+	}
+}
+
+TEST(FMonaControls, OverlayZOrderLeavesTabOrderAndPopupLayerIntact)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Layers = std::make_shared<MOverlay>();
+	auto First = MButton::Create("First", [] {});
+	auto Combo = MComboBox::Create("Mode", {"A", "B"}, {});
+	const FMonaSlot Top{.Vertical = EMonaAlign::Start};
+	ASSERT_TRUE(Layers->AddChild(First, 10));
+	ASSERT_TRUE(Layers->AddChild(Combo, 0, Top));
+	Root.SetSurface({240, 240}, 1);
+	Root.SetContent(Layers);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(Root.GetFocus(), First);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(Root.GetFocus(), Combo);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Root.Update();
+	ASSERT_TRUE(Combo->IsOpen());
+	const FVector2f Point{5, Combo->GetCachedDesiredSize().y + 5};
+	auto Option = Root.Pick(Point);
+	ASSERT_TRUE(Option);
+	EXPECT_FALSE(Layers->ContainsWidget(Option));
+	Layers->SetSlot(First, -1);
+	EXPECT_EQ(Root.Pick(Point), Option);
+	EXPECT_EQ(Root.GetFocus(), Combo);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	EXPECT_TRUE(First->ContainsWidget(Root.Pick(Point)));
+}
+
 TEST(FMonaControls, InteractionHoverReusesStablePaintAndTracksSiblings)
 {
 	using namespace Durin;
@@ -1017,7 +1246,7 @@ TEST(FMonaControls, InteractionHoverReusesStablePaintAndTracksSiblings)
 	{
 		auto Button = std::make_shared<MButton>([] {});
 		Button->SetContent(std::make_shared<MBox>(FVector2f{12, 12}, 1));
-		Row->AddChild(Button, {.FillWeight = 1.f});
+		Row->AddChild(Button, FMonaBoxSize::Fill());
 	}
 	Root.SetSurface({200, 40}, 1);
 	Root.SetContent(Row);
@@ -1349,7 +1578,7 @@ TEST(FMonaControls, CompoundButtonRoutesContentAndPaddingOnce)
 	auto Row = std::make_shared<MHorizontalBox>();
 	auto Label = std::make_shared<MLabel>("Label", FMonaLabelStyle{.Padding = 0});
 	Row->AddChild(std::make_shared<MBox>(FVector2f{12, 12}, 1));
-	Row->AddChild(Label, {.FillWeight = 1.f});
+	Row->AddChild(Label, FMonaBoxSize::Fill());
 	ASSERT_TRUE(Button->SetContent(Row, {.Padding = {4, 4, 4, 4}}));
 	ASSERT_TRUE(Root.SetContent(Button));
 	const auto Initial = Root.Update();
@@ -2697,12 +2926,10 @@ TEST(FMonaControls, ImageLeafAndFrameKeepPublishedArtIndependentOfTree)
 }
 
 #if defined(_WIN32)
-TEST(FMonaControls, ThemeInvalidationSeparatesPaintLayoutAndShaping)
+namespace
 {
 	using namespace Durin;
-	using Clock = std::chrono::steady_clock;
-	using Us = std::chrono::duration<double, std::micro>;
-	struct FForm final : MVerticalBox
+	struct FLayoutProbe final : MVerticalBox
 	{
 		int StylePasses = 0;
 		mutable int Measures = 0, Arrangements = 0;
@@ -2718,6 +2945,143 @@ TEST(FMonaControls, ThemeInvalidationSeparatesPaintLayoutAndShaping)
 			MVerticalBox::OnArrangeChildren(Bounds, Arrange);
 		}
 	};
+}
+
+#if !DURIN_BUILD_SHIPPING
+TEST(FMonaControls, SettingsAndGridReuseTextAcrossGeometryChanges)
+{
+	using namespace Durin;
+	using Clock = std::chrono::steady_clock;
+	using Us = std::chrono::duration<double, std::micro>;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		std::shared_ptr<FGenericApplication> Previous = GApp;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+	} Restore;
+	Mona::FMonaApplication::Create();
+	const auto Theme = MonaSample::SettingsTheme();
+	// Keyboard navigation should reveal the grid fields and Reset even when
+	// the settings pane is shorter than the form.
+	{
+		FMonaWidgetRoot Root;
+		Root.SetSurface({240, 200}, 1);
+		Root.SetStyleSet(Theme);
+		Root.SetContent(MonaSample::BuildSettings(Theme->Values));
+		const float Edge = Root.Update()->back().Bounds.Min.y;
+		for (int Step = 0; Step < 3; ++Step)
+		{
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+			Root.Update();
+			auto Focus = Root.GetFocus();
+			ASSERT_TRUE(Focus);
+			bool Visible = false;
+			for (int Y = 0; Y < Edge && !Visible; ++Y)
+				Visible = Focus->ContainsWidget(Root.Pick({180, float(Y)}));
+			EXPECT_TRUE(Visible);
+		}
+	}
+	const auto* Path = std::getenv("DURIN_MONA_CONTROLS");
+	std::ofstream Out;
+	if (Path)
+	{
+		Out.open(std::string(Path) + ".layout.csv", std::ios::out | std::ios::noreplace);
+		ASSERT_TRUE(Out);
+		Out << "pair,frame,mode,us,measure,arrange,widgets,runs,reshaped,boxes\n";
+	}
+
+	// Identical four labels and equal tracks in the grid and box reference.
+	auto Table = [](bool Grid) -> std::shared_ptr<MWidget> {
+		auto Cells = std::make_shared<MGridPanel>();
+		auto Stack = std::make_shared<MVerticalBox>();
+		for (int Y = 0; Y < 2; ++Y)
+		{
+			Cells->SetColumnFill(Y, 1);
+			Cells->SetRowFill(Y, 1);
+			auto Row = std::make_shared<MHorizontalBox>();
+			for (int X = 0; X < 2; ++X)
+			{
+				auto Label = std::make_shared<MLabel>(std::format("Cell {} {}", X, Y));
+				if (Grid) Cells->AddChild(Label, {X, Y});
+				else Row->AddChild(Label, FMonaBoxSize::Fill());
+			}
+			if (!Grid) Stack->AddChild(Row, FMonaBoxSize::Fill());
+		}
+		if (Grid) return Cells;
+		return Stack;
+	};
+
+	auto Run = [&](int Pair, std::string_view Mode) {
+		SCOPED_TRACE(std::string(Mode));
+		FMonaWidgetRoot Root;
+		Root.SetSurface({420, 464}, 1);
+		Root.SetStyleSet(Theme);
+		auto Form = std::make_shared<FLayoutProbe>();
+		const bool Sample = Mode != "grid" && Mode != "boxes";
+		Form->AddChild(Sample ? MonaSample::BuildSettings(Theme->Values) : Table(Mode == "grid"), FMonaBoxSize::Fill());
+		ASSERT_TRUE(Root.SetContent(Form));
+		auto Previous = Root.Update();
+		ASSERT_FALSE(Previous->empty());
+		const float Edge = Previous->back().Bounds.Min.y;
+		if (Mode == "drag")
+		{
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {100, Edge}}));
+			ASSERT_TRUE(Root.GetCapture());
+			Previous = Root.Update();
+		}
+		const auto Count = Root.GetArrangedWidgetCount();
+		for (int Frame = 0; Frame < (Path ? 780 : 4); ++Frame)
+		{
+			Form->Measures = Form->Arrangements = 0;
+			const float Shift = Frame % 2 ? -8.f : 8.f;
+			const auto Start = Clock::now();
+			if (Mode == "drag") Root.Dispatch({EMonaInput::Move, {100, Edge + Shift}});
+			else if (Mode != "idle") Root.SetSurface({420 + Shift, 464}, 1);
+			auto Current = Root.Update();
+			const auto Duration = Us(Clock::now() - Start).count();
+
+			EXPECT_EQ(Current == Previous, Mode == "idle");
+			EXPECT_EQ(Form->Measures, 0);
+			EXPECT_EQ(Form->Arrangements, Mode != "idle");
+			EXPECT_EQ(Root.GetArrangedWidgetCount(), Count);
+			ASSERT_EQ(Current->size(), Previous->size());
+			if (Mode == "drag") EXPECT_FLOAT_EQ(Current->back().Bounds.Min.y, Edge + Shift);
+			int Runs = 0, Reshaped = 0;
+			for (size_t I = 0; I < Current->size(); ++I)
+			{
+				if (Current->at(I).Text) ++Runs;
+				if (Current->at(I).Text != Previous->at(I).Text) ++Reshaped;
+			}
+			EXPECT_GE(Runs, Sample ? 8 : 4);
+			EXPECT_EQ(Reshaped, 0);
+			if (Frame >= 180)
+				Out << Pair << ',' << Frame << ',' << Mode << ',' << Duration << ',' << Form->Measures << ','
+					<< Form->Arrangements << ',' << Count << ',' << Runs << ',' << Reshaped << ',' << Current->size() << '\n';
+			Previous = std::move(Current);
+		}
+		if (Mode == "drag")
+		{
+			Root.Dispatch({EMonaInput::Up, {100, Edge - 8}});
+			EXPECT_FALSE(Root.GetCapture());
+			EXPECT_FLOAT_EQ(Root.Update()->back().Bounds.Min.y, Edge - 8);
+		}
+	};
+	for (int Pair = 0; Pair < (Path ? 3 : 1); ++Pair)
+	{
+		Run(Pair, "idle");
+		Run(Pair, "resize");
+		Run(Pair, Pair % 2 ? "grid" : "boxes");
+		Run(Pair, Pair % 2 ? "boxes" : "grid");
+		Run(Pair, "drag");
+	}
+}
+#endif
+
+TEST(FMonaControls, ThemeInvalidationSeparatesPaintLayoutAndShaping)
+{
+	using namespace Durin;
+	using Clock = std::chrono::steady_clock;
+	using Us = std::chrono::duration<double, std::micro>;
 	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 	struct FRestore
 	{
@@ -2728,7 +3092,7 @@ TEST(FMonaControls, ThemeInvalidationSeparatesPaintLayoutAndShaping)
 	FMonaWidgetRoot Root;
 	const FVector2f Size{400, 360};
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
-	auto Form = std::make_shared<FForm>();
+	auto Form = std::make_shared<FLayoutProbe>();
 	Form->AddChild(std::make_shared<MLabel>("Settings", &FMonaStyles::Heading));
 	Form->AddChild(MCheckBox::Create("Show", true, {}));
 	auto Combo = MComboBox::Create("Mode", {"One", "Two"}, {});

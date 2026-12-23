@@ -129,24 +129,35 @@ namespace Durin
 		for (const auto& Child : Children) Child->RefreshStyle();
 	}
 
-	auto MWidget::EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot) -> bool
+	auto MWidget::EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot, FPlacementData Data) -> bool
 	{
 		if (!CanChange()) return false;
 		const auto& P = Slot.Padding;
 		if (P.Left < 0 || P.Top < 0 || P.Right < 0 || P.Bottom < 0
 			|| !std::isfinite(P.Left + P.Right) || !std::isfinite(P.Top + P.Bottom)) return false;
-		if (Slot.FillWeight && (!std::isfinite(*Slot.FillWeight) || *Slot.FillWeight <= 0)) return false;
+		if (const auto* Size = std::get_if<FMonaBoxSize>(&Data); Size && !Size->IsValid()) return false;
+		if (const auto* Cell = std::get_if<FMonaGridCell>(&Data); Cell && !Cell->IsValid()) return false;
 		if (Root && Root->bDispatch)
 		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Edit, Child, Slot] { Self->EditChild(Edit, Child, Slot); });
+			Root->Pending.emplace_back([Self = shared_from_this(), Edit, Child, Slot, Data] { Self->EditChild(Edit, Child, Slot, Data); });
 			return true;
 		}
 		if (Edit == EEdit::Replace && Children.empty() && !Child) return true;
 		if (Edit == EEdit::Configure || (Edit == EEdit::Replace && Child && Child->GetParent().get() == this))
 		{
 			if (!Child || Child->GetParent().get() != this) return false;
-			const auto Old = std::exchange(Child->ParentSlot, Slot);
-			if (Old != Slot) Invalidate(Old.Padding == P ? EMonaDirty::Arrange : EMonaDirty::Layout);
+			if (Child->ParentSlot == Slot && Child->PlacementData == Data) return true;
+			bool MeasureAgain = Child->ParentSlot.Padding != P;
+			if (Child->PlacementData != Data)
+			{
+				if (const auto* Size = std::get_if<FMonaBoxSize>(&Data))
+					MeasureAgain |= Size->Limits != std::get<FMonaBoxSize>(Child->PlacementData).Limits;
+				else MeasureAgain |= std::holds_alternative<FMonaGridCell>(Data);
+				OnSlotsChanged();
+			}
+			Child->ParentSlot = Slot;
+			Child->PlacementData = Data;
+			Invalidate(MeasureAgain ? EMonaDirty::Layout : EMonaDirty::Arrange);
 			return true;
 		}
 		if (!Child && Edit != EEdit::Replace) return false;
@@ -160,6 +171,7 @@ namespace Durin
 			// A loss callback on the previous child may try to adopt the replacement.
 			Child->ParentWidget = weak_from_this();
 			Child->ParentSlot = Slot;
+			Child->PlacementData = Data;
 			Child->SetRoot(Root);
 		}
 
@@ -174,6 +186,7 @@ namespace Durin
 				Old->SetRoot(nullptr);
 				Old->ParentWidget.reset();
 				Old->ParentSlot = {};
+				Old->PlacementData = {};
 				Children.erase(It);
 			}
 		}
@@ -181,6 +194,7 @@ namespace Durin
 			Children.insert(Children.begin(), std::move(Child));
 		else if (Edit != EEdit::Remove && Child)
 			Children.push_back(std::move(Child));
+		OnSlotsChanged();
 		Invalidate(EMonaDirty::Layout);
 		if (Root) Root->FlushEdits();
 		return true;
@@ -289,8 +303,8 @@ namespace Durin
 		{
 			if (Child->IsCollapsed()) continue;
 			const auto Size = Child->Desired + Child->ParentSlot.Padding.Size();
-			Result.x = std::max(Result.x, Size.x);
-			Result.y = std::max(Result.y, Size.y);
+			Result.x = std::min(std::numeric_limits<float>::max(), std::max(Result.x, Size.x));
+			Result.y = std::min(std::numeric_limits<float>::max(), std::max(Result.y, Size.y));
 		}
 		return Result;
 	}
@@ -299,13 +313,18 @@ namespace Durin
 	{
 		auto Align = [](float& Start, float& End, float Size, EMonaAlign Rule) {
 			const float Space = std::max(0.f, End - Start);
-			Size = Rule == EMonaAlign::Fill ? Space : std::min(Space, Size);
+			if (Rule == EMonaAlign::Fill || Size >= Space)
+			{
+				End = std::max(Start, End);
+				return;
+			}
 			if (Rule == EMonaAlign::Center) Start += (Space - Size) * 0.5f;
 			if (Rule == EMonaAlign::End) Start += Space - Size;
 			End = Start + Size;
 		};
 		const auto& P = ParentSlot.Padding;
-		Bounds.Min += FVector2f{P.Left, P.Top};
+		Bounds.Min.x = std::min(Bounds.Max.x, Bounds.Min.x + P.Left);
+		Bounds.Min.y = std::min(Bounds.Max.y, Bounds.Min.y + P.Top);
 		Bounds.Max -= FVector2f{P.Right, P.Bottom};
 		Align(Bounds.Min.x, Bounds.Max.x, Desired.x, ParentSlot.Horizontal);
 		Align(Bounds.Min.y, Bounds.Max.y, Desired.y, ParentSlot.Vertical);
@@ -321,46 +340,6 @@ namespace Durin
 	auto MWidget::Paint(FMonaPaintList& Output, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		OnPaint(Output, Bounds, Clip);
-	}
-
-	auto MBoxPanel::ComputeDesiredSize() const -> FVector2f
-	{
-		FVector2f Result{};
-		for (const auto& Child : GetChildren())
-		{
-			if (Child->IsCollapsed()) continue;
-			const auto Size = Child->Desired + Child->ParentSlot.Padding.Size();
-			Result.x = bHorizontal ? Result.x + Size.x : std::max(Result.x, Size.x);
-			Result.y = bHorizontal ? std::max(Result.y, Size.y) : Result.y + Size.y;
-		}
-		return Result;
-	}
-
-	auto MBoxPanel::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
-	{
-		auto Axis = [this](FVector2f Size) { return bHorizontal ? Size.x : Size.y; };
-		double Weight = 0;
-		float Remaining = Axis(Bounds.Max - Bounds.Min);
-		for (const auto& Child : GetChildren())
-		{
-			if (Child->IsCollapsed()) continue;
-			const auto& Slot = Child->ParentSlot;
-			Remaining -= Axis(Slot.Padding.Size());
-			if (Slot.FillWeight) Weight += *Slot.FillWeight;
-			else Remaining -= Axis(Child->Desired);
-		}
-		const double Unit = Weight > 0 ? std::max(0.f, Remaining) / Weight : 0;
-		auto& Start = bHorizontal ? Bounds.Min.x : Bounds.Min.y;
-		auto& End = bHorizontal ? Bounds.Max.x : Bounds.Max.y;
-		for (const auto& Child : GetChildren())
-		{
-			if (Child->IsCollapsed()) continue;
-			const auto& Slot = Child->ParentSlot;
-			const float Size = Slot.FillWeight ? float(Unit * *Slot.FillWeight) : Axis(Child->Desired);
-			End = Start + Size + Axis(Slot.Padding.Size());
-			Arrange(*Child, Child->AlignIn(Bounds));
-			Start = End;
-		}
 	}
 
 	auto MBox::SetSize(FVector2f Value) -> void
