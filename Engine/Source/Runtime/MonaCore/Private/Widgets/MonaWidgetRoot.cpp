@@ -22,9 +22,10 @@ namespace Durin
 		if (Widget) Widget->SetRoot(this);
 		LoseOwnership(nullptr);
 		Entries.clear();
+		DirtyLeaves.clear();
 		if (Content) Content->SetRoot(nullptr);
 		Content = std::move(Widget);
-		bPaint = bLayout = true;
+		bPaint = bLayout = bMeasure = true;
 		FlushEdits();
 		return true;
 	}
@@ -38,7 +39,7 @@ namespace Durin
 		{
 			Extent = LogicalExtent;
 			Scale = PixelScale;
-			bPaint = bLayout = true;
+			bPaint = bLayout = bMeasure = true;
 		}
 		return true;
 	}
@@ -61,19 +62,53 @@ namespace Durin
 
 	auto FMonaWidgetRoot::RefreshLayout() -> void
 	{
-		if (!bLayout) return;
-		bTraversing = true;
-		// A captured control may scroll fully out of the arrangement before release.
-		if (auto Captor = GetCapture()) Captor->ArrangedClip = {};
-		Entries.clear();
-		if (Content)
+		while (bLayout || !DirtyLeaves.empty())
 		{
-			Content->Measure();
+			bTraversing = true;
+			Measure();
+			if (!bLayout)
+			{
+				bTraversing = false;
+				return;
+			}
+
+			// A clipped ancestor may skip an entire subtree during arrangement.
+			if (auto Captor = GetCapture()) Captor->ArrangedClip = {};
+			for (const auto& Parent : DynamicParents) Parent->ArrangedClip = {};
+			Entries.clear();
 			const FMonaRect Bounds{{}, Extent};
-			Arrange(*Content, Bounds, Bounds);
+			if (Content) Arrange(*Content, Bounds, Bounds);
+			bLayout = false;
+			bTraversing = false;
+
+			bFlushing = true;
+			// Updating one parent can detach other dynamic parents.
+			const auto Parents = DynamicParents;
+			for (const auto& Parent : Parents)
+				if (Parent->Root == this) Parent->UpdateChildrenAfterLayout();
+			bFlushing = false;
+			FlushEdits();
 		}
-		bLayout = false;
-		bTraversing = false;
+	}
+
+	auto FMonaWidgetRoot::Measure() -> void
+	{
+		if (!bMeasure)
+		{
+			for (auto* Leaf : DirtyLeaves)
+			{
+				const auto Previous = Leaf->Desired;
+				Leaf->Measure();
+				if (Leaf->Desired != Previous)
+				{
+					bLayout = bMeasure = true;
+					break;
+				}
+			}
+		}
+		DirtyLeaves.clear();
+		if (bMeasure && Content) Content->Measure();
+		bMeasure = false;
 	}
 
 	auto FMonaWidgetRoot::Update() -> std::shared_ptr<const FMonaPaintList>
@@ -82,6 +117,7 @@ namespace Durin
 		RefreshLayout();
 		bTraversing = true;
 		auto Output = std::make_shared<FMonaPaintList>();
+		if (Snapshot) Output->reserve(Snapshot->size());
 		for (const auto& Entry : Entries)
 			Entry.Widget->Paint(*Output, Entry.Bounds, Entry.Clip);
 		Snapshot = std::move(Output);

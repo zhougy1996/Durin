@@ -55,19 +55,17 @@ namespace Durin::Mona
 			std::shared_ptr<const FMonaTextMask> Base;
 
 		public:
-			auto Prepare(const std::string& Text, IDWriteTextLayout& Layout, const FMonaTextMask& Mask) -> bool
+			auto Prepare(const FMonaTextRun& Run, IDWriteTextLayout& Layout, const FMonaTextMask& Mask) -> bool
 			{
-				if (Text.size() > MaxLength || Mask.Width > 192 || Mask.Height > 32) return false;
-				const auto First = Text.find_first_of("0123456789");
-				if (First == std::string::npos || (First && Text[First - 1] != ' ' && Text[First - 1] != '-')) return false;
-				const auto End = Text.find_first_not_of("0123456789.", First);
-				if (End != std::string::npos && (Text[End] != ' ' || Text.find_first_of("0123456789", End) != std::string::npos))
+				const auto& Text = Run.Text;
+				if (Run.NumberBegin == Run.NumberEnd || Text.size() > MaxLength || Mask.Width > 192 || Mask.Height > 32)
 					return false;
 				std::string Key = Text;
-				for (char& C : Key)
+				for (size_t I = 0; I < Key.size(); ++I)
 				{
-					if (C >= '0' && C <= '9') C = '#';
-					else if (C < ' ' || C > '~' || C == '#') return false;
+					char& C = Key[I];
+					if (C < ' ' || C > '~' || C == '#') return false;
+					if (I >= Run.NumberBegin && I < Run.NumberEnd && C >= '0' && C <= '9') C = '#';
 				}
 				DWRITE_CLUSTER_METRICS Metrics[MaxLength];
 				UINT32 Count = 0;
@@ -156,6 +154,19 @@ namespace Durin::Mona
 			ComPtr<ID2D1Factory> Draw;
 			FRasterTarget Scratch;
 			FDigitColumns Digits;
+			ComPtr<IDWriteTextFormat> DefaultFormat;
+
+			// One immutable run per recent caption. Replacing its value keeps a long
+			// drag from evicting all the other rows. Only the default font is eligible.
+			struct FCaptionRun
+			{
+				std::string Text;
+				std::shared_ptr<const FMonaTextMask> Mask;
+			};
+			std::unordered_map<std::string, FCaptionRun> Runs;
+			std::deque<std::string> Captions;
+
+			auto Rasterize(const FMonaTextRun& Run, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
 
 			auto CreateTarget(uint32 Width, uint32 Height) const -> FRasterTarget
 			{
@@ -182,23 +193,62 @@ namespace Durin::Mona
 			}
 
 			DURIN_NONCOPYABLE(FWindowsFontBackend)
-			auto Shape(const std::string& Text, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
+			auto Shape(const FMonaTextRun& Run, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
 		};
 
 		thread_local std::optional<FWindowsFontBackend> Backend;
 
-		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style)
+		auto FWindowsFontBackend::Shape(const FMonaTextRun& Run, const FMonaStyle& Style)
 			-> std::shared_ptr<const FMonaTextMask>
 		{
+			const auto& Text = Run.Text;
+			if (!Backend || Style.Family != "Segoe UI" || Style.FontSize != 16 || Text.size() > 32 || !Run.NumberBegin)
+				return Rasterize(Run, Style);
+
+			auto Caption = Text.substr(0, Run.NumberBegin);
+			auto It = Runs.find(Caption);
+			if (It != Runs.end() && It->second.Text == Text) return It->second.Mask;
+
+			auto Mask = Rasterize(Run, Style);
+			// At most 6 MiB of coverage per application thread, independent of list size.
+			if (!Mask || Mask->Width > 192 || Mask->Height > 32) return Mask;
+			if (It == Runs.end())
+			{
+				if (Captions.size() == 256)
+				{
+					Runs.erase(Captions.front());
+					Captions.pop_front();
+				}
+				Captions.push_back(Caption);
+				It = Runs.try_emplace(std::move(Caption)).first;
+			}
+			It->second = {Text, Mask};
+			return Mask;
+		}
+
+		auto FWindowsFontBackend::Rasterize(const FMonaTextRun& Run, const FMonaStyle& Style)
+			-> std::shared_ptr<const FMonaTextMask>
+		{
+			const auto& Text = Run.Text;
 			if (!Draw) return {};
-			ComPtr<IDWriteTextFormat> Format;
+			const bool bDefault = Style.Family == "Segoe UI" && Style.FontSize == 16;
+			ComPtr<IDWriteTextFormat> TemporaryFormat;
+			auto& Format = bDefault ? DefaultFormat : TemporaryFormat;
+			if (!Format)
+			{
+				if (FAILED(Write->CreateTextFormat(StringUtils::Utf8ToWide(Style.Family).c_str(), nullptr,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+					Style.FontSize, L"zh-CN", &Format))) return {};
+				if (FAILED(Format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)))
+				{
+					Format.Reset();
+					return {};
+				}
+			}
 			ComPtr<IDWriteTextLayout> Layout;
 			const auto Content = StringUtils::Utf8ToWide(Text);
-			if (FAILED(Write->CreateTextFormat(StringUtils::Utf8ToWide(Style.Family).c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-				DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, Style.FontSize, L"zh-CN", &Format))
-				|| FAILED(Format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP))
-				|| FAILED(Write->CreateTextLayout(Content.data(), static_cast<UINT32>(Content.size()), Format.Get(),
-					4096, 1024, &Layout))) return {};
+			if (FAILED(Write->CreateTextLayout(Content.data(), static_cast<UINT32>(Content.size()), Format.Get(),
+				4096, 1024, &Layout))) return {};
 
 			DWRITE_TEXT_METRICS Metrics{};
 			DWRITE_OVERHANG_METRICS Ink{};
@@ -214,8 +264,8 @@ namespace Durin::Mona
 			// Keep one software target for changing labels. Large masks never grow it.
 			constexpr uint32 ScratchWidth = 256, ScratchHeight = 64;
 			const bool Reuse = Backend && Mask->Width <= ScratchWidth && Mask->Height <= ScratchHeight;
-			const bool Numeric = Reuse && Style.Family == "Segoe UI" && Style.FontSize == 16 && X == 0 && Y == 0
-				&& Digits.Prepare(Text, *Layout.Get(), *Mask);
+			const bool Numeric = Reuse && bDefault && X == 0 && Y == 0
+				&& Digits.Prepare(Run, *Layout.Get(), *Mask);
 			if (Numeric && Digits.Compose(Text, *Mask)) return Mask;
 			FRasterTarget Temporary;
 			auto& Surface = Reuse ? Scratch : Temporary;
@@ -249,7 +299,7 @@ namespace Durin::Mona
 #if defined(_WIN32)
 		const double Start = Review::Now();
 		// Exercise the software target as well as the factories before the first widget measures.
-		if (!Backend.emplace().Shape("A", FMonaStyle{}))
+		if (!Backend.emplace().Shape({"A"}, FMonaStyle{}))
 		{
 			Backend.reset();
 			DURIN_WARN("Mona font warmup failed. Labels will retry with scoped resources.");
@@ -265,13 +315,13 @@ namespace Durin::Mona
 #endif
 	}
 
-	auto FMonaFontServices::Shape(const std::string& Text, const FMonaStyle& Style)
+	auto FMonaFontServices::Shape(const FMonaTextRun& Run, const FMonaStyle& Style)
 		-> std::shared_ptr<const FMonaTextMask>
 	{
 #if defined(_WIN32)
-		if (Backend) return Backend->Shape(Text, Style);
+		if (Backend) return Backend->Shape(Run, Style);
 		// Standalone widget roots can measure before application creation.
-		return FWindowsFontBackend{}.Shape(Text, Style);
+		return FWindowsFontBackend{}.Shape(Run, Style);
 #else
 		return {};
 #endif

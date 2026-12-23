@@ -54,8 +54,16 @@ namespace Durin
 			}, std::move(InStyle)) {}
 
 	MNumericDrag::MNumericDrag(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit, FMonaStyle InStyle)
-		: MLabel({}, std::move(InStyle)), Format(std::move(InFormat)), Edit(std::move(OnEdit))
+		: MLabel({}, std::move(InStyle))
 	{
+		RebindNumber(Initial, std::move(InFormat), std::move(OnEdit));
+	}
+
+	auto MNumericDrag::RebindNumber(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit) -> bool
+	{
+		if (IsMounted() || bEditing) return false;
+		Format = std::move(InFormat);
+		Edit = std::move(OnEdit);
 		if (Format.Minimum && !std::isfinite(*Format.Minimum)) Format.Minimum.reset();
 		if (Format.Maximum && !std::isfinite(*Format.Maximum)) Format.Maximum.reset();
 		if (Format.Minimum && Format.Maximum && *Format.Minimum > *Format.Maximum)
@@ -63,6 +71,7 @@ namespace Durin
 		if (!std::isfinite(Format.Step) || Format.Step <= 0) Format.Step = 1;
 		Format.Precision = std::clamp(Format.Precision, 0, 15);
 		Display(std::isfinite(Initial) ? Initial : 0);
+		return true;
 	}
 
 	auto MNumericDrag::GetValue() const -> int32
@@ -82,7 +91,9 @@ namespace Durin
 		if (Format.Minimum) Next = std::max(*Format.Minimum, Next);
 		if (Format.Maximum) Next = std::min(*Format.Maximum, Next);
 		Value = Next;
-		SetText(std::format("{}{:.{}f}{}", Format.Caption, Value, Format.Precision, Format.Units));
+		const auto Number = std::format("{:.{}f}", Value, Format.Precision);
+		const auto Begin = Format.Caption.size();
+		SetTextRun({Format.Caption + Number + Format.Units, Begin, Begin + Number.size()});
 	}
 
 	auto MNumericDrag::Preview(double Next) -> void
@@ -174,14 +185,38 @@ namespace Durin
 		const float Next = std::clamp(Offset + Delta, 0.f, Limit);
 		if (Next == Offset) return;
 		Offset = Next;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaDirty::Arrange);
+	}
+
+	auto MScrollBox::ComputeDesiredSize() const -> FVector2f
+	{
+		FVector2f Size{};
+		RowEnds.clear();
+		RowEnds.reserve(GetChildren().size());
+		for (const auto& Child : GetChildren())
+		{
+			const auto Desired = Child->GetCachedDesiredSize();
+			Size.x = std::max(Size.x, Desired.x);
+			Size.y += std::max(0.f, Desired.y);
+			RowEnds.push_back(Size.y);
+		}
+		return Size;
 	}
 
 	auto MScrollBox::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
 		Offset = std::min(Offset, std::max(0.f, GetCachedDesiredSize().y - (Bounds.Max.y - Bounds.Min.y)));
-		Bounds.Min.y -= Offset;
-		MVerticalBox::OnArrangeChildren(Bounds, Arrange);
+		const float Origin = Bounds.Min.y - Offset;
+		const auto Clip = GetArrangedClip();
+		const auto First = std::ranges::upper_bound(RowEnds, Clip.Min.y - Origin);
+		const auto& Children = GetChildren();
+		for (size_t I = First - RowEnds.begin(); I < RowEnds.size(); ++I)
+		{
+			Bounds.Min.y = Origin + (I ? RowEnds[I - 1] : 0.f);
+			if (Bounds.Min.y >= Clip.Max.y) break;
+			Bounds.Max.y = Origin + RowEnds[I];
+			if (Bounds.Max.y > Bounds.Min.y) Arrange(*Children[I], Bounds);
+		}
 	}
 
 	auto MScrollBox::RevealChild(const MWidget& Child) -> void

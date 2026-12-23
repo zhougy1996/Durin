@@ -18,6 +18,15 @@ namespace Durin
 		auto operator==(const FMonaStyle&) const -> bool = default;
 	};
 
+	// UTF-8 byte range of the formatted number. Plain labels have an empty range.
+	struct FMonaTextRun
+	{
+		std::string Text;
+		size_t NumberBegin = 0;
+		size_t NumberEnd = 0;
+		auto operator==(const FMonaTextRun&) const -> bool = default;
+	};
+
 	class MLabel : public MLeafWidget
 	{
 	public:
@@ -26,12 +35,13 @@ namespace Durin
 		MONA_API auto SetStyle(FMonaStyle Value) -> void;
 
 	protected:
+		MONA_API auto SetTextRun(FMonaTextRun Value) -> void;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto GetStyle() const -> const FMonaStyle& { return Style; }
 
 	private:
-		std::string Text;
+		FMonaTextRun Run;
 		FMonaStyle Style;
 		mutable std::shared_ptr<const FMonaTextMask> Mask;
 	};
@@ -72,6 +82,8 @@ namespace Durin
 		// Return the accepted value after validation, or nullopt to abort the gesture.
 		using FNumericEdit = std::function<std::optional<double>(EMonaEdit, double)>;
 		MONA_API MNumericDrag(double Initial, FMonaNumber Format, FNumericEdit OnEdit, FMonaStyle InStyle = {});
+		// Only detached, idle controls may switch editing targets.
+		MONA_API auto RebindNumber(double Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
 		auto GetNumber() const -> double { return Value; }
 		MONA_API auto SetNumber(double NewValue) -> void;
 		MONA_API auto GetValue() const -> int32;
@@ -103,11 +115,13 @@ namespace Durin
 		auto GetOffset() const -> float { return Offset; }
 
 	protected:
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		MONA_API auto RevealChild(const MWidget& Child) -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
 		mutable float Offset = 0;
+		mutable std::vector<float> RowEnds;
 	};
 }

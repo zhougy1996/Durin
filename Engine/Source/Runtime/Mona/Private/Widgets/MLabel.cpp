@@ -4,17 +4,22 @@
 
 namespace Durin
 {
-	MLabel::MLabel(std::string InText, FMonaStyle InStyle) : Text(std::move(InText))
+	MLabel::MLabel(std::string InText, FMonaStyle InStyle) : Run{std::move(InText)}
 	{
 		SetStyle(std::move(InStyle));
 	}
 
 	auto MLabel::SetText(std::string Value) -> void
 	{
-		if (!CanChange() || Text == Value) return;
-		Text = std::move(Value);
+		SetTextRun({std::move(Value)});
+	}
+
+	auto MLabel::SetTextRun(FMonaTextRun Value) -> void
+	{
+		if (!CanChange() || Run == Value) return;
+		Run = std::move(Value);
 		Mask.reset();
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaDirty::MeasureLeaf);
 	}
 
 	auto MLabel::SetStyle(FMonaStyle Value) -> void
@@ -30,7 +35,7 @@ namespace Durin
 
 	auto MLabel::ComputeDesiredSize() const -> FVector2f
 	{
-		if (!Mask && !Text.empty()) Mask = Mona::FMonaFontServices::Shape(Text, Style);
+		if (!Mask && !Run.Text.empty()) Mask = Mona::FMonaFontServices::Shape(Run, Style);
 		const float Margin = Style.Padding * 2;
 		return {Margin + (Mask ? Mask->Width : 0), Margin + (Mask ? Mask->Height : 0)};
 	}

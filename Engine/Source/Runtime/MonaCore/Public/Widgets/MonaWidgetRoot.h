@@ -36,6 +36,7 @@ namespace Durin
 		auto FlushEdits() -> void;
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
+		auto Measure() -> void;
 		auto Arrange(MWidget& Widget, FMonaRect Bounds, FMonaRect ParentClip) -> void;
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
@@ -45,11 +46,14 @@ namespace Durin
 		// Track invalidation across deferred detach, reattach and host cancellation.
 		std::weak_ptr<MWidget> Requester;
 		std::vector<FEntry> Entries;
+		std::vector<std::shared_ptr<MWidget>> DynamicParents;
+		std::vector<MWidget*> DirtyLeaves;
 		std::shared_ptr<const FMonaPaintList> Snapshot;
 		std::deque<std::function<void()>> Pending;
 		FVector2f Extent{};
 		float Scale = 1;
 		bool bLayout = true;
+		bool bMeasure = true;
 		bool bPaint = true;
 		bool bTraversing = false;
 		bool bDispatch = false;

@@ -40,6 +40,7 @@ namespace
 		mutable int Measures = 0;
 		mutable int Arrangements = 0;
 		mutable int Paints = 0;
+		auto Remeasure() -> void { Invalidate(EMonaDirty::MeasureLeaf); }
 
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
@@ -116,6 +117,33 @@ TEST_F(FMonaRetainedTests, NestedClipAndPickingShareLogicalEdges)
 	ASSERT_TRUE(Root.SetSurface({}, 1));
 	EXPECT_TRUE(Root.Update()->empty());
 	EXPECT_FALSE(Root.Pick({0, 0}));
+}
+
+TEST_F(FMonaRetainedTests, UnchangedLeafSizeReusesArrangementAndTreeEditsDiscardPendingWork)
+{
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<MVerticalBox>();
+	auto A = std::make_shared<FCountingBox>(FVector2f{30, 20}, 1);
+	auto B = std::make_shared<FCountingBox>(FVector2f{30, 20}, 2);
+	Stack->AddChild(A);
+	Stack->AddChild(B);
+	Root.SetContent(Stack);
+	Root.SetSurface({30, 40}, 1);
+	Root.Update();
+	A->Remeasure();
+	A->Remeasure();
+	Root.Update();
+	EXPECT_EQ(A->Measures, 2);
+	EXPECT_EQ(B->Measures, 1);
+	EXPECT_EQ(A->Arrangements, 1);
+	EXPECT_EQ(A->Paints, 2);
+	A->Remeasure();
+	ASSERT_TRUE(Stack->RemoveChild(A));
+	A.reset();
+	EXPECT_EQ(Root.Pick({5, 5}), B);
+	B->Remeasure();
+	Root.SetContent(nullptr);
+	EXPECT_TRUE(Root.Update()->empty());
 }
 
 TEST_F(FMonaRetainedTests, IdleAndPaintOnlyChangesReuseLayout)

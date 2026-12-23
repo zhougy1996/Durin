@@ -95,6 +95,130 @@ TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTarge
 	}
 }
 
+TEST(FMonaControls, RecycledRowsReuseExactCoverageAndRefreshValues)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	auto Caption = [](int32 Index) { return std::format("Camera {} X     ", Index); };
+	auto MakeFormat = [&](int32 Index) { return FMonaNumber{.Precision = 3, .Caption = Caption(Index)}; };
+	double Value = 0;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({380, 38}, 1);
+	auto List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget> Widget) {
+		auto Row = std::static_pointer_cast<MNumericDrag>(Widget);
+		if (!Row) return std::make_shared<MNumericDrag>(Value, MakeFormat(Index), MNumericDrag::FNumericEdit{});
+		EXPECT_TRUE(Row->RebindNumber(Value, MakeFormat(Index), {}));
+		return Row;
+	});
+	List->RefreshItems(10000);
+	Root.SetContent(List);
+	auto Show = [&](int32 Index) {
+		List->ScrollBy(Index * 38.f - List->GetOffset());
+		return Root.Update()->back().Text;
+	};
+	auto Reference = Show(0);
+	Mona::FMonaApplication::Create();
+	auto Other = Show(1);
+	auto First = Show(0);
+	EXPECT_NE(First, Reference);
+	EXPECT_EQ(Show(1), Other);
+	EXPECT_EQ(Show(0), First);
+	Value = -2.125;
+	Show(1);
+	auto Changed = Show(0);
+	EXPECT_NE(Changed, First);
+	for (int32 I = 2; I < 260; ++I) Show(I);
+	auto Reload = Show(0);
+	EXPECT_NE(Reload, Changed);
+	Mona::FMonaApplication::Shutdown();
+	Show(1);
+	auto Expected = Show(0);
+	ASSERT_TRUE(First && Changed && Reference && Expected && Reload);
+	EXPECT_EQ(First->Pixels, Reference->Pixels);
+	EXPECT_EQ(Changed->Pixels, Expected->Pixels);
+	EXPECT_EQ(Reload->Pixels, Expected->Pixels);
+}
+
+TEST(FMonaControls, CaptionCoverageHonorsFontAndApplicationLifetime)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	auto Measure = [](FMonaStyle Style) {
+		FMonaWidgetRoot Root;
+		Root.SetSurface({380, 80}, 1);
+		Root.SetContent(std::make_shared<MNumericDrag>(1.25,
+			FMonaNumber{.Precision = 3, .Caption = "Exposure", .Units = "EV"},
+			MNumericDrag::FNumericEdit{}, Style));
+		return Root.Update()->back().Text;
+	};
+	Mona::FMonaApplication::Create();
+	auto First = Measure({});
+	EXPECT_EQ(First, Measure({.Padding = 2, .Foreground = 0xff123456}));
+	EXPECT_NE(First, Measure({.FontSize = 18}));
+	EXPECT_NE(First, Measure({.Family = "Arial"}));
+	Mona::FMonaApplication::Shutdown();
+	Mona::FMonaApplication::Create();
+	auto Next = Measure({});
+	Mona::FMonaApplication::Shutdown();
+	ASSERT_TRUE(First && Next);
+	EXPECT_NE(First, Next);
+	EXPECT_EQ(First->Pixels, Next->Pixels);
+}
+
+TEST(FMonaControls, NumericRunsPreserveCaptionsAndUnitsAcrossRebinding)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	FMonaWidgetRoot Root;
+	Root.SetSurface({380, 80}, 1);
+	auto Drag = std::make_shared<MNumericDrag>(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
+	Mona::FMonaApplication::Create();
+	auto Check = [&](std::string Caption, double Value, std::string Units, std::string Expected) {
+		Root.SetContent(std::make_shared<MLabel>(Expected));
+		auto Plain = Root.Update();
+		ASSERT_FALSE(Plain->empty());
+		auto Reference = Plain->front().Text;
+		ASSERT_TRUE(Reference);
+		ASSERT_TRUE(Drag->RebindNumber(Value,
+			{.Precision = 2, .Caption = std::move(Caption), .Units = std::move(Units)}, {}));
+		Root.SetContent(Drag);
+		auto Paint = Root.Update();
+		ASSERT_FALSE(Paint->empty());
+		auto Actual = Paint->back().Text;
+		ASSERT_TRUE(Actual);
+		EXPECT_EQ(Actual->Width, Reference->Width);
+		EXPECT_EQ(Actual->Height, Reference->Height);
+		EXPECT_EQ(Actual->Pixels, Reference->Pixels) << Expected;
+	};
+	Check("X2=", 1.25, "m2", "X2=1.25m2");
+	Check("X2=", 1.25, "cm", "X2=1.25cm");
+	Check("FOV ", 1.25, " deg", "FOV 1.25 deg");
+	Check("位置3", -1.25, "米", "位置3-1.25米");
+	Check("", 0, "", "0.00");
+	Mona::FMonaApplication::Shutdown();
+}
+
+TEST(FMonaControls, PlainNumericLookingTextDoesNotReplaceNumericCoverage)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	FMonaWidgetRoot Root;
+	Root.SetSurface({380, 80}, 1);
+	Mona::FMonaApplication::Create();
+	auto Measure = [&] {
+		Root.SetContent(std::make_shared<MNumericDrag>(1., FMonaNumber{.Caption = "Axis 2 "},
+			MNumericDrag::FNumericEdit{}));
+		return Root.Update()->back().Text;
+	};
+	auto First = Measure();
+	Root.SetContent(std::make_shared<MLabel>("Axis 2 7"));
+	Root.Update();
+	auto Next = Measure();
+	Mona::FMonaApplication::Shutdown();
+	ASSERT_TRUE(First);
+	EXPECT_EQ(First, Next);
+}
+
 TEST(FMonaControls, RecombinedDigitsMatchDirectWriteCoverage)
 {
 	using namespace Durin;
@@ -103,10 +227,12 @@ TEST(FMonaControls, RecombinedDigitsMatchDirectWriteCoverage)
 		FMonaWidgetRoot Root;
 		Root.SetSurface({380, 80}, 1);
 		std::vector<std::shared_ptr<const FMonaTextMask>> Masks;
-		for (const char* Caption : {"X     ", "Y     ", "Z     ", "Field of view     ", ""})
+		for (const auto& [Caption, Units] : std::array{
+			std::pair{"X     ", ""}, std::pair{"Y     ", ""}, std::pair{"Z     ", ""},
+			std::pair{"Field of view     ", ""}, std::pair{"", ""}, std::pair{"Axis2=", "m2"}})
 		{
-			auto Control = std::make_shared<MNumericDrag>(0., FMonaNumber{.Precision = 3, .Caption = Caption},
-				MNumericDrag::FNumericEdit{});
+			auto Control = std::make_shared<MNumericDrag>(0.,
+				FMonaNumber{.Precision = 3, .Caption = Caption, .Units = Units}, MNumericDrag::FNumericEdit{});
 			Root.SetContent(Control);
 			// Populate each column, then combine digits never seen together.
 			for (int I = 0; I < 130; ++I)
@@ -125,7 +251,7 @@ TEST(FMonaControls, RecombinedDigitsMatchDirectWriteCoverage)
 	Mona::FMonaApplication::Create();
 	const auto Actual = Render();
 	Mona::FMonaApplication::Shutdown();
-	ASSERT_EQ(Reference.size(), 650u);
+	ASSERT_EQ(Reference.size(), 780u);
 	ASSERT_EQ(Actual.size(), Reference.size());
 	for (size_t I = 0; I < Actual.size(); ++I)
 	{
@@ -190,6 +316,313 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 	EXPECT_GT(Root.GetSnapshot()->front().Text->Height, Mask->Height);
 }
 #endif
+
+TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 60}, 1);
+	auto Owner = std::make_shared<MPanel>();
+	auto Taken = std::make_shared<MBox>(FVector2f{80, 20}, 99);
+	ASSERT_TRUE(Owner->AddChild(Taken));
+	int32 Reject = 1;
+	auto List = std::make_shared<MListView>(20, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+		if (Index == Reject) return Index == 0 ? Taken : nullptr;
+		return std::make_shared<MBox>(FVector2f{80, 20}, Index);
+	});
+	List->RefreshItems(10);
+	Root.SetContent(List);
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	auto First = List->GetVisibleRow(0);
+	ASSERT_TRUE(First);
+	EXPECT_FALSE(List->GetVisibleRow(1));
+	EXPECT_FALSE(List->GetVisibleRow(2));
+	EXPECT_EQ(Root.Pick({1, 21}), List);
+	Reject = -1;
+	Root.SetSurface({81, 60}, 1);
+	ASSERT_EQ(Root.Update()->size(), 3u);
+	EXPECT_EQ(List->GetVisibleRow(0), First);
+	auto Second = List->GetVisibleRow(1);
+	List->ScrollBy(20);
+	Root.Update();
+	Reject = 0;
+	List->ScrollBy(-20);
+	auto Partial = Root.Update();
+	ASSERT_EQ(Partial->size(), 2u);
+	EXPECT_EQ(Partial->front().Bounds.Min.y, 20);
+	EXPECT_EQ(Root.Pick({1, 21}), Second);
+	EXPECT_EQ(Taken->GetParent(), Owner);
+	Reject = -1;
+	Root.SetSurface({80, 60}, 1);
+	EXPECT_NE(Root.Pick({1, 1}), List);
+	ASSERT_EQ(Root.Update()->size(), 3u);
+	EXPECT_EQ(List->GetVisibleRow(1), Second);
+}
+
+TEST(FMonaControls, NestedListTracksClippingAndReattachment)
+{
+	using namespace Durin;
+	auto Inner = std::make_shared<MListView>(20, [](int32 Index, std::shared_ptr<MWidget>) {
+		return std::make_shared<MBox>(FVector2f{80, 20}, Index);
+	});
+	Inner->RefreshItems(4);
+	auto Outer = std::make_shared<MListView>(40, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+		if (Index == 0) return Inner;
+		return std::make_shared<MBox>(FVector2f{80, 40}, 42);
+	});
+	Outer->RefreshItems(2);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(Outer);
+	ASSERT_EQ(Root.Update()->size(), 2u);
+	Outer->ScrollBy(20);
+	ASSERT_EQ(Root.Update()->size(), 2u);
+	EXPECT_FALSE(Inner->GetVisibleRow(0));
+	EXPECT_EQ(Root.Pick({1, 1}), Inner->GetVisibleRow(1));
+	Outer->ScrollBy(20);
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_FALSE(Inner->GetParent());
+	Inner->RefreshItems(1);
+	Outer->ScrollBy(-40);
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_EQ(Root.Pick({1, 1}), Inner->GetVisibleRow(0));
+	EXPECT_FALSE(Inner->GetVisibleRow(1));
+}
+
+TEST(FMonaControls, ListReleasesHiddenRowsAndCancelsCaptureOnce)
+{
+	using namespace Durin;
+	int Cancels = 0;
+	auto List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget>) {
+		return std::make_shared<MNumericDrag>(Index, 0, 100, [&](EMonaEdit Phase, int32) {
+			if (Phase == EMonaEdit::Cancel) ++Cancels;
+		});
+	});
+	auto Parent = std::make_shared<MPanel>();
+	Parent->AddChild(List);
+	FMonaWidgetRoot Root;
+	Root.SetContent(Parent);
+	Root.SetSurface({150, 76}, 1);
+	List->RefreshItems(8);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
+	Root.Dispatch({EMonaInput::Move, {44, 4}});
+	auto Row = Root.GetCapture();
+	ASSERT_TRUE(Row);
+	Root.SetSurface({0, 0}, 1);
+	EXPECT_TRUE(Root.Update()->empty());
+	EXPECT_FALSE(Row->GetParent());
+	EXPECT_FALSE(List->GetVisibleRow(0));
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(Cancels, 1);
+	List->RefreshItems(0);
+	Root.SetSurface({150, 76}, 1);
+	EXPECT_TRUE(Root.Update()->empty());
+	List->RefreshItems(8);
+	Root.Update();
+	ASSERT_TRUE(List->GetVisibleRow(0));
+	Parent->SetCollapsed(true);
+	Root.Update();
+	EXPECT_FALSE(List->GetVisibleRow(0));
+	Parent->SetCollapsed(false);
+	Root.Update();
+	EXPECT_TRUE(List->GetVisibleRow(0));
+	EXPECT_EQ(Cancels, 1);
+}
+
+TEST(FMonaControls, ListRealizesOnlyVisibleRowsAndPreservesOverlap)
+{
+	using namespace Durin;
+	int Created = 0, Bound = 0;
+	auto List = std::make_shared<MListView>(20, [&](int32 Index, std::shared_ptr<MWidget> Row) {
+		if (!Row)
+		{
+			Row = std::make_shared<MBox>(FVector2f{80, 20}, 0);
+			++Created;
+		}
+		++Bound;
+		std::static_pointer_cast<MBox>(Row)->SetColor(Index);
+		return Row;
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 200}, 1);
+	Root.SetContent(List);
+	EXPECT_TRUE(Root.Update()->empty());
+	for (int Count : {200, 1000, 10000})
+	{
+		List->RefreshItems(Count);
+		EXPECT_EQ(Root.Update()->size(), 10u);
+		EXPECT_EQ(Created, 10);
+	}
+	auto Old = Root.GetSnapshot();
+	auto First = List->GetVisibleRow(0);
+	auto Second = List->GetVisibleRow(1);
+	ASSERT_TRUE(List->ScrollBy(20));
+	EXPECT_EQ(Root.Pick({1, 1}), Second);
+	EXPECT_EQ(List->GetVisibleRow(10), First);
+	EXPECT_FALSE(List->GetVisibleRow(0));
+	EXPECT_EQ(Bound, 31);
+	EXPECT_EQ(Root.Update()->back().Color, 10u);
+	EXPECT_EQ(Old->front().Color, 0u);
+	List->ScrollBy(-0.5f);
+	EXPECT_EQ(Root.Update()->size(), 11u);
+	EXPECT_EQ(Created, 11);
+	EXPECT_EQ(Root.Pick({1, 0}), List->GetVisibleRow(0));
+	EXPECT_EQ(Root.Pick({1, 1}), Second);
+	List->ScrollBy(300000);
+	EXPECT_EQ(Root.Update()->front().Color, 9990u);
+	EXPECT_FALSE(List->ScrollBy(1));
+	EXPECT_EQ(Created, 11);
+	Root.SetSurface({80, 40}, 1);
+	EXPECT_EQ(Root.Update()->size(), 2u);
+	List->RefreshItems(1);
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_EQ(List->GetOffset(), 0);
+	List->RefreshItems(0);
+	EXPECT_TRUE(Root.Update()->empty());
+	EXPECT_FALSE(First->GetParent());
+}
+
+TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
+{
+	using namespace Durin;
+	int Cancelled = -1, Committed = -1;
+	bool ClearOnCancel = false;
+	std::shared_ptr<MListView> List;
+	List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget> Row) {
+		EXPECT_FALSE(ClearOnCancel);
+		auto Edit = [&, Index](EMonaEdit Phase, double Value) -> std::optional<double> {
+			if (Phase == EMonaEdit::Cancel)
+			{
+				Cancelled = Index;
+				if (ClearOnCancel) List->RefreshItems(0);
+			}
+			if (Phase == EMonaEdit::Commit) Committed = Index;
+			return Value;
+		};
+		auto Drag = std::static_pointer_cast<MNumericDrag>(Row);
+		if (Drag)
+			EXPECT_TRUE(Drag->RebindNumber(Index, {}, Edit));
+		else
+			Drag = std::make_shared<MNumericDrag>(Index, FMonaNumber{}, Edit);
+		return Drag;
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({150, 76}, 1);
+	List->RefreshItems(10000);
+	Root.SetContent(List);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 44}}));
+	auto Original = Root.GetCapture();
+	ASSERT_TRUE(Original);
+	EXPECT_FALSE(std::static_pointer_cast<MNumericDrag>(Original)->RebindNumber(0, {}, {}));
+	Root.Dispatch({EMonaInput::Move, {44, 44}});
+	List->ScrollBy(38);
+	Root.Update();
+	EXPECT_EQ(Root.GetCapture(), Original);
+	EXPECT_EQ(Cancelled, -1);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Wheel, {4, 4}, EKey::None, -1}));
+	Root.Update();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(Cancelled, 1);
+	EXPECT_EQ(List->GetVisibleRow(3), Original);
+	Root.Dispatch({EMonaInput::Down, {4, 44}});
+	Root.Dispatch({EMonaInput::Up, {44, 44}});
+	EXPECT_EQ(Committed, 3);
+	List->ScrollBy(-38);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+	EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(1));
+
+	Root.Dispatch({EMonaInput::Down, {4, 4}});
+	Root.Dispatch({EMonaInput::Move, {44, 4}});
+	ClearOnCancel = true;
+	List->ScrollBy(38);
+	EXPECT_TRUE(Root.Update()->empty());
+	EXPECT_FALSE(Root.GetCapture());
+}
+
+TEST(FMonaControls, ScrollReusesMeasurementsAndClipsVariableRowsAfterEdits)
+{
+	using namespace Durin;
+	struct FRow final : MBox
+	{
+		using MBox::MBox;
+		mutable int Measures = 0;
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			++Measures;
+			return MBox::ComputeDesiredSize();
+		}
+	};
+	auto Stack = std::make_shared<MScrollBox>();
+	std::vector<std::shared_ptr<FRow>> Rows;
+	for (uint32 I = 0; I < 200; ++I)
+	{
+		Rows.push_back(std::make_shared<FRow>(FVector2f{80, I % 2 ? 30.f : 10.f}, I));
+		ASSERT_TRUE(Stack->AddChild(Rows.back()));
+	}
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(Stack);
+	auto Initial = Root.Update();
+	ASSERT_EQ(Initial->size(), 2u);
+	Stack->ScrollBy(3800);
+	auto End = Root.Update();
+	ASSERT_EQ(End->size(), 2u);
+	EXPECT_EQ(End->front().Color, 190u);
+	EXPECT_EQ(End->back().Color, 191u);
+	EXPECT_EQ(Root.Pick({5, 10}), Rows[191]);
+	Stack->ScrollBy(5.5f);
+	auto Partial = Root.Update();
+	ASSERT_EQ(Partial->size(), 3u);
+	EXPECT_FLOAT_EQ(Partial->front().Bounds.Min.y, -5.5f);
+	EXPECT_EQ(Partial->front().Clip.Min.y, 0);
+	EXPECT_EQ(Partial->back().Clip.Max.y, 40);
+	EXPECT_EQ(Initial->front().Color, 0u);
+	for (const auto& Row : Rows) EXPECT_EQ(Row->Measures, 1);
+	Rows[190]->SetCollapsed(true);
+	Rows[0]->SetSize({80, 15});
+	Stack->ScrollBy(-0.5f);
+	EXPECT_EQ(Root.Pick({5, 0}), Rows[191]);
+	EXPECT_EQ(Root.Pick({5, 30}), Rows[192]);
+	Stack->ScrollBy(500);
+	Root.Update();
+	EXPECT_EQ(Stack->GetOffset(), 3955);
+	ASSERT_TRUE(Stack->RemoveChild(Rows.back()));
+	EXPECT_EQ(Root.Pick({5, 39}), Rows[198]);
+	EXPECT_EQ(Stack->GetOffset(), 3925);
+	Root.SetSurface({80, 100}, 1);
+	Root.Update();
+	EXPECT_EQ(Stack->GetOffset(), 3865);
+}
+
+TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
+{
+	using namespace Durin;
+	auto Outer = std::make_shared<MScrollBox>();
+	auto Inner = std::make_shared<MScrollBox>();
+	auto Label = std::make_shared<MLabel>("X");
+	Inner->AddChild(Label);
+	auto Bottom = std::make_shared<MBox>(FVector2f{80, 20}, 2);
+	Inner->AddChild(Bottom);
+	Outer->AddChild(std::make_shared<MBox>(FVector2f{80, 10}, 1));
+	Outer->AddChild(Inner);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 20}, 1);
+	Root.SetContent(Outer);
+	Root.Update();
+	Outer->ScrollBy(1000);
+	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
+	const auto OldWidth = Outer->GetCachedDesiredSize().x;
+	Label->SetText("A longer label that changes the desired width");
+	Root.Update();
+	EXPECT_GT(Outer->GetCachedDesiredSize().x, OldWidth);
+	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
+	Label->SetText("");
+	Root.Update();
+	EXPECT_EQ(Outer->GetOffset(), 10 + Label->GetCachedDesiredSize().y);
+	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
+}
 
 TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 {

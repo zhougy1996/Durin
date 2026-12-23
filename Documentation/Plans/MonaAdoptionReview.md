@@ -2,14 +2,14 @@
 
 Summary: Decide where retained Mona UI can expand by comparing correctness, cost and fallback options for Sandbox HUD and editor property editing.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 Status: Active
 Completed:
 
 ## Current Status
 
-The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Virtualized ImGui leads at all three sizes, with gaps sensitive to load. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
+The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Visible-range arrangement clears the scrolling floor against virtualized ImGui. Fixed-height widget recycling bounds live rows through 10,000 properties. Cached caption coverage cuts repeat scrolling costs. First visits remain expensive, and neither scrolling nor drag clears the variability gate against clipped ImGui in the latest captures. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
 
 The [P1 baseline](MonaNativeSurface.md) measured the whole editor with a live scene. P3G measured paced game frame intervals. Neither isolates the work of equivalent UI. Use these records to reproduce fixtures only.
 
@@ -274,6 +274,117 @@ Mona beat full submission in all 1,800 balanced blocks. Against clipped ImGui it
 
 Under `Build/MonaP4/`, apply either `Clip.patch` or `ClipRotate.patch` to the optimized checkout and rebuild LevelEditor. Use the same 2,500-tick capture protocol. Reproduce the reports with `python Build/MonaP4/clip.py ClipLive` and `python Build/MonaP4/clip.py ClipRotate rotate`. See the corresponding .txt reports for individual passes. Log prefixes are `20261223-002050` (DetailAB), `20261223-002318` (ClipLive) and `20261223-002431` (ClipRotate). EditorObjectTests, EditorPropertyTests and ViewportTests passed after probe removal (CTest prefix `20261223-002544`).
 
+### Visible range, measurement and paint
+
+Win64 Debug Sandbox DurinEditor on base `3f17ee21f` plus this change. UE 5.8 reference checked locally in Slate's `SScrollPanel::OnArrangeChildren` and `SListView::ReGenerateItems`. The scroll panel lays out a stack, while the list starts generation at the visible offset. Mona keeps the widget tree for input ownership, Tab navigation and capture. It measures all rows on initial layout, structural edits, surface changes and changed desired size. It caches cumulative row heights, finds the first intersecting row by binary search and arranges through the bottom clip. Pure scrolling requests arrangement alone. Text changes remeasure leaves and keep the arrangement when dimensions match. Paint already visited clipped entries only. Reserve the prior snapshot's element count to avoid repeated vector growth while preserving immutable snapshots.
+
+Local artifacts are under `Build/MonaP4/`. The earlier LayoutBefore trace established the baseline. Exclude LayoutAfter, interrupted 19 frames short of the first complete sequence. Use LayoutPaired for attribution. Apply `LayoutFixture.patch`, `LayoutAfter.patch` and `LayoutRestore/paired.patch` to the optimized checkout for that experiment. Build LevelEditor and use the same CSV variables with 4,840 exit ticks. Run `python Build/MonaP4/layoutab.py LayoutPaired 3`. Compare two independent roots on the same thread and frame. The reference forces the old full measure, vertical stack arrangement and unreserved paint list. Rotate both roots and clipped ImGui through all six orders. Check the first and last hits, scroll positions, visible counts, box bounds, clips, colors and text mask pixels. All 14,040 triples matched across 4,680 focused frames.
+
+The following cells show reference → optimized median µs over three passes of 180 warmup and 600 measured frames per workload and size. Panel totals include applying the change and exclude the common preview. Measure includes shaping a changed label. The 0.1 µs scroll measurement covers the skip check. Zero arrangement means reuse. Paint includes appending boxes. Snapshot includes allocation, reservation and publishing the shared list while the previous snapshot remains referenced. See `LayoutPaired.txt` for p95, cycles and order sensitivity.
+
+| Workload | Rows | Measure | Arrange | Paint | Snapshot | Panel |
+|---|---:|---:|---:|---:|---:|---:|
+| Scroll | 50 | 5.2 → 0.1 | 5.1 → 4.6 | 12.2 → 5.1 | 0.6 → 1.3 | 23.7 → 11.5 |
+| Scroll | 100 | 8.9 → 0.1 | 9.1 → 4.4 | 12.1 → 5.0 | 0.7 → 1.3 | 31.5 → 11.3 |
+| Scroll | 200 | 15.7 → 0.1 | 16.7 → 4.5 | 12.3 → 5.0 | 0.7 → 1.3 | 46.6 → 11.4 |
+| Drag | 50 | 29.7 → 25.5 | 5.7 → 0 | 12.4 → 6.1 | 0.8 → 1.5 | 67.6 → 51.5 |
+| Drag | 100 | 34.1 → 25.2 | 9.6 → 0 | 12.4 → 5.8 | 0.8 → 1.5 | 75.9 → 50.7 |
+| Drag | 200 | 41.9 → 25.8 | 17.3 → 0 | 12.5 → 6.3 | 0.8 → 1.5 | 91.9 → 52.2 |
+
+At 200 rows the optimized panel won all 300 balanced scroll blocks and 295 drag blocks. Paired median cycle ratios were 0.241 and 0.546. The allocation cost rose slightly while paint cost fell. Some 50 and 100-row drag order subsets reversed. The paired savings against the earlier Mona path were below the 50 µs absolute review minimum. Use the separate ImGui comparison for the adoption gate.
+
+### Scroll and drag against clipped ImGui
+
+Use the optimized checkout with only `LayoutVS.patch` and the same 4,840-tick command. Rebuild LevelEditor and run `python Build/MonaP4/layoutvs.py LayoutVS 3`. Remove the full ImGui loop, the reference root and the phase timers. Alternate ABBA per size and reverse in the middle pass. Rotate size order each frame. Scroll one row per frame, reversing at both ends. For drag, replay one coordinate proposal and include its cost in both totals (shared median / p95 125.7 / 206.4 µs). This is a live editor fixture using scripted updates on transient cameras. It excludes pointer routing, native composition, render submission and presentation.
+
+All 14,040 pairs matched geometry, offset, visible row counts, endpoint hits and preview values. ImGuiListClipper submitted exactly ten rows. All 4,680 frames were focused. Raw host frame interval was 6.63 / 8.45 ms. Times below are median / nearest-rank p95 µs. Δ is the median within-frame Mona minus ImGui difference. Cycle ratios include shared work. See `LayoutVS.txt` for per-pass and order results.
+
+| Workload | Rows | Mona | ImGui clipped | Paired Δ | Cycle ratio | Balanced blocks won |
+|---|---:|---:|---:|---:|---:|---:|
+| Scroll | 50 | 11.2 / 28.8 | 115.5 / 192.6 | −98.9 | 0.110 | 450 / 450 |
+| Scroll | 100 | 11.4 / 28.5 | 116.2 / 190.0 | −99.5 | 0.111 | 450 / 450 |
+| Scroll | 200 | 11.3 / 28.9 | 115.8 / 190.2 | −99.5 | 0.110 | 450 / 450 |
+| Drag | 50 | 203.6 / 333.5 | 236.6 / 363.9 | −41.4 | 0.828 | 437 / 450 |
+| Drag | 100 | 201.8 / 329.2 | 236.2 / 363.8 | −41.0 | 0.828 | 430 / 450 |
+| Drag | 200 | 203.1 / 329.0 | 238.2 / 367.5 | −41.5 | 0.828 | 440 / 450 |
+
+All pass and order medians favored Mona, including a sensitivity check excluding the slowest quarter by combined time. Scrolling cleared the 50 µs floor at each size. Drag did not. Earlier runs had much higher frame intervals. Use same-frame comparisons to assess this change. Keep both pilots opt-in until manual input and independent frame gates pass.
+
+Log prefixes are `20261223-010813` for LayoutPaired and `20261223-010939` for LayoutVS. After removing all probes, MonaCoreBoundaryTests, MonaViewportTests, ViewportTests, WorldTests and SandboxGameplayTests passed (CTest prefix `20261223-011043`). Coverage includes fractional scroll offsets, mixed heights, collapse, removal, resize, ancestor clipping, keyboard reveal, capture, hit testing, unchanged leaf measurement and immutable snapshots. Win64-Debug-DurinGame rebuilt SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild (`20261223-011100`).
+
+### Fixed-height row virtualization
+
+MonaCore's opt-in `MListView` keeps the overlapping indices and offers detached widgets to the generator for reuse. This follows the visible-range and item retention approach in UE 5.8 Slate `SListView::ReGenerateItems` and `FWidgetGenerator`. Supply a viewport through the parent, a fixed row height and a generator. Call `RefreshItems(count)` on structural changes, including reorder. For value changes, query `GetVisibleRow(index)` after layout. Read the current model when binding an entering row. Do not retain a widget as a permanent property identity. Focus and capture loss precede rebinding. Tab traverses realized rows only. The heterogeneous four-row pilot still uses its original controls.
+
+The Win64 Debug Sandbox editor fixture shares a prebuilt pool of 10,000 transient camera X bindings. Each column exposes the indicated prefix. Both sides read visible values and show ten 38-unit rows in 380 × 380. The test checks row count, scroll offset, first and last hits, ten total Mona creations per column, clipper submissions, preview events and rollback. Scrolling moves one row per frame in a 60-row sweep near the start, middle and end across passes. Simulated dragging shares one real preview per frame and charges it to both totals. Mona resolves the known changed index directly. These are panel CPU comparisons excluding input routing, host rendering and GPU time.
+
+Initialization covers a fresh root through first snapshot or a fresh ImGui window through first clipped submission in a warm editor. After six warmups, 30 pairs per size alternate order. A separate run measures net UI-thread Debug CRT allocation bytes during the same operation. This excludes shared model construction, existing fonts and host surfaces, non-CRT and GPU allocations. It measures neither process RSS nor peak memory. Process-wide checkpoints were rejected because unrelated frees produced negative deltas.
+
+| Rows | Initial capture Mona / ImGui (ms, median) | Repeat Mona (ms, median / p95) | Repeat ImGui (ms, median / p95) | Mona / ImGui (bytes, median) |
+|---|---:|---:|---:|---:|
+| 200 | 4.109 / 0.464 | 2.621 / 4.070 | 0.257 / 0.482 | 140255 / 31607 |
+| 1000 | 4.317 / 0.504 | 2.810 / 3.451 | 0.233 / 0.507 | 140255 / 31607 |
+| 10000 | 4.258 / 0.454 | 2.695 / 3.932 | 0.268 / 0.517 | 140255 / 31607 |
+
+Each capture used three passes per workload with 180 warmup and 600 measured frames per pass, rotating sizes, alternating mode order and reversing ABBA order. All 4680 frames per capture had continuous identifiers, stable extents and foreground host focus. Host frame intervals (median / p95) were 7.34 / 18.47 ms initially and 6.95 / 9.68 ms on repeat. Both captures retain stalls. The table shows initial medians and repeat median / nearest-rank p95 in µs. Paired deltas are median same-frame Mona minus ImGui. Cycle ratios use the same thread and include shared preview costs.
+
+| Workload | Rows | Initial Mona / ImGui | Repeat Mona | Repeat ImGui | Paired Δ initial / repeat | Cycle ratio initial / repeat |
+|---|---:|---:|---:|---:|---:|---:|
+| Scroll | 200 | 259.5 / 135.0 | 259.0 / 547.0 | 121.9 / 247.3 | +128.7 / +129.6 | 1.988 / 1.963 |
+| Scroll | 1000 | 254.7 / 132.9 | 256.6 / 549.1 | 121.6 / 242.4 | +127.0 / +130.1 | 2.013 / 1.972 |
+| Scroll | 10000 | 256.9 / 131.7 | 257.3 / 550.3 | 120.6 / 251.9 | +128.8 / +129.0 | 2.017 / 1.954 |
+| Drag | 200 | 244.3 / 270.5 | 201.1 / 318.9 | 239.1 / 373.6 | −38.1 / −43.5 | 0.865 / 0.822 |
+| Drag | 1000 | 244.5 / 269.7 | 202.7 / 321.7 | 238.2 / 375.4 | −38.3 / −43.2 | 0.872 / 0.818 |
+| Drag | 10000 | 246.7 / 269.4 | 201.5 / 312.3 | 239.0 / 374.1 | −37.6 / −45.0 | 0.868 / 0.817 |
+
+Both implementations keep panel work nearly flat across these sizes. Mona spends more on initialization and holds 4.44× the measured heap increment. In contrast to the earlier prebuilt list, entering rows now include binding and text preparation. Compare these directly in a future profile before attributing the scrolling gap. The fastest 75% by combined time still show a 105–112 µs scroll deficit and 41–46 µs drag saving. The initial scroll floor rose to 151–165 µs from ImGui pass variability. On repeat the gap clears 50 µs overall, but the first sweep reversed direction (Mona 94–95 µs vs ImGui 115–116 µs). Drag savings stay below the floor in both captures. CPU load and sweep position remain confounded. Keep this path opt-in.
+
+Local artifacts in `Build/MonaP4/` include `Virtual.patch`, `VirtualHeap.csv.init`, `VirtualLive` and `VirtualRepeat` (suffixes `.csv`, `.csv.init`, `Frames.csv` and `.txt`). Run `python Build/MonaP4/virtual.py VirtualRepeat 3` or substitute `VirtualLive` for validations, per-pass distributions and order sensitivity. Log prefixes are `20261223-012354`, `20261223-012407` and `20261223-012507`.
+
+After removing the temporary fixture, MonaCoreBoundaryTests, MonaViewportTests, ViewportTests, WorldTests and SandboxGameplayTests passed (`20261223-012602`). Editor, Sandbox and plugins built (`20261223-012621`), as did SandboxGameReceipt and both plugin targets for Win64-Debug-DurinGame (`20261223-012628`).
+
+The subsequent lifecycle refactor separates arrangement from row updates. Tests cover rejected rows, zero-sized surfaces, collapsed ancestors, capture cancellation and nested list reattachment. The five test targets above passed (`20261223-020304`), along with editor and game builds (`20261223-020331`, `20261223-020347`). The measurements here predate this refactor.
+
+### Virtual scrolling and caption coverage
+
+Win64 Debug on `6c30f154f` with the fixed-height fixture above. The initial uncached profile attributed 78.4–78.5% of repeated scrolling to text. Host median intervals for separate `RecycleBase` and `RecycleCache` captures were 12.65 and 32.92 ms. Do not subtract those runs. Reject `CaptionPaired` for snapshot comparisons because the two paths released their previous snapshot at different points.
+
+The replacement `CaptionMatched` run measured both paths in the same frame with separate roots and Windows font resources. Both held the old snapshot until after timing. It reversed cache order every four ticks, reversed panel order in ABBA blocks and inverted order across passes. It checked all visible mask dimensions and pixels against the original path outside the timers. Each workload had three passes of 180 warmup and 600 measured frames. Sizes rotated across the three slots. Analyze only the first slot in each frame to avoid reusing the same drag value from another column. That leaves 200 samples per size per pass, 600 total for each workload and size. All frame stalls are retained.
+
+Slate's `FSlateFontCache` looks up shaped glyph coverage before generating atlas entries. Mona reuses the complete immutable coverage of a recent numeric label on exact hits, preserving DirectWrite positioning. It retains the default text format on misses. A changed number still goes through the existing digit-strip path. The [Windows coverage limits](../Runtime/Application/MonaWidgets.md#common-controls) bound extra mask payload to 6 MiB per active UI thread. Earlier initialization memory measurements predate this cache.
+
+The matched host interval was 6.95 / 9.66 ms (median / p95). Stage medians in µs below use the same returning rows. Text covers shaping, rasterization or lookup during measurement. Binding includes the reflected read, format and numeric control update. Recycling includes deferred detach and attachment. Layout shows measurement excluding text, then arrangement. Snapshot covers allocation, reserve and publication separately from painting. Individual medians need not sum to the total.
+
+| Rows | Cache | Recycle | Bind | Text | Measure | Arrange | Paint | Snapshot | Total |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 200 | Off | 9.3 | 39.0 | 395.6 | 2.5 | 7.6 | 6.9 | 2.7 | 467.6 |
+| 200 | On | 10.1 | 44.5 | 4.7 | 1.9 | 5.9 | 5.7 | 1.8 | 78.6 |
+| 1000 | Off | 9.3 | 38.6 | 393.8 | 2.3 | 7.3 | 6.5 | 2.7 | 464.6 |
+| 1000 | On | 10.2 | 45.9 | 4.9 | 1.8 | 6.1 | 5.7 | 1.9 | 80.1 |
+| 10000 | Off | 9.0 | 37.4 | 392.7 | 2.3 | 7.3 | 6.6 | 2.7 | 460.0 |
+| 10000 | On | 10.3 | 45.7 | 4.9 | 1.8 | 6.0 | 5.8 | 1.9 | 79.9 |
+
+Paired median scrolling savings were 383.5, 381.5 and 374.5 µs, with thread-cycle ratios 0.184, 0.188 and 0.186. Every pass and order subset saved at least 317 µs. Restricting the check to the fastest 75% by combined time still saved 348–358 µs. Rebinding is now the largest warm stage. During the first 60 ticks per sweep (including jumps and possible shared hits), optimized medians were 452, 431 and 461 µs versus 192, 175 and 189 µs for clipped ImGui. Cache effects reversed by order during this initial sweep and during drag. Do not extrapolate repeated-row savings to unseen labels or changing values.
+
+Without phase timers or a second Mona root, `CaptionLive` and `CaptionRepeat` recorded host intervals of 17.58 / 23.26 and 17.21 / 26.36 ms. Both retained foreground focus and stable geometry throughout 4680 frames. The table reports first-capture medians and repeat median / p95 in µs. Δ is median per-frame Mona minus clipped ImGui. Drag includes the same real preview cost on both sides. This is simulated continuous editing, excluding physical pointer routing and GPU work.
+
+| Workload | Rows | Initial Mona / ImGui | Repeat Mona | Repeat ImGui | Δ initial / repeat | Repeat cycle ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Scroll | 200 | 254.6 / 236.0 | 251.2 / 441.3 | 252.4 / 394.8 | −19.6 / −17.3 | 0.928 |
+| Scroll | 1000 | 245.2 / 240.5 | 255.9 / 433.9 | 248.0 / 408.6 | −27.1 / −12.4 | 0.947 |
+| Scroll | 10000 | 252.7 / 238.4 | 256.1 / 449.5 | 246.4 / 407.1 | −21.3 / −6.7 | 0.961 |
+| Drag | 200 | 802.7 / 610.7 | 794.2 / 1076.1 | 623.0 / 825.3 | +167.8 / +159.1 | 1.249 |
+| Drag | 1000 | 790.2 / 612.3 | 790.6 / 1028.3 | 609.3 / 792.6 | +156.5 / +158.1 | 1.254 |
+| Drag | 10000 | 792.0 / 608.6 | 799.7 / 1056.4 | 620.8 / 803.0 | +159.0 / +161.0 | 1.254 |
+
+The repeat noise floors were 144–167 µs for scrolling and 361–378 µs for drag. Scroll order subsets reversed. Drag used about 25% more cycles than ImGui in both final captures, but the matched cache toggle did not demonstrate a consistent drag regression. No comparison against ImGui clears the variability gate. Retain the opt-in policy. Profile first-time shaping and split the cost of reading a property from numeric formatting next.
+
+Local artifacts in `Build/MonaP4/` include `CaptionMatched.patch` (from the base), `Virtual.patch` (on the optimized code), `first.py`, and the three named captures with suffixes `.csv`, `Frames.csv` and `.txt`. Run `python Build/MonaP4/first.py CaptionMatched 3` or substitute either final capture for frame checks, pass distributions and order sensitivity. Log prefixes are `20261223-014659`, `20261223-014849` and `20261223-015023`.
+
+After removing probes the five test targets from the previous validation passed (`20261223-015218`). Editor, Sandbox and plugin builds passed (`20261223-015232`), along with SandboxGameReceipt and both game plugin targets (`20261223-015237`).
+
+The subsequent [text refactor](../Runtime/Application/MonaWidgets.md#common-controls) moved numeric boundaries to MNumericDrag. The five test targets passed (`20261223-020740`). MonaViewportTests also passed after expanding pixel comparisons to 780 masks including digits in captions and units (`20261223-020819`). Editor and game builds passed (`20261223-020828`, `20261223-020834`). Timings above predate the refactor.
+
 ### Stationary game comparison
 
 Each pair used 1280 × 720, the startup camera and zero input. Log prefixes in execution order were 201944, 202000, 202016, 202034, 202051, 202107. Each HUD run logged main viewport overlay presentation. Analyzer checks matched target, generation, size and frame for all 1,800 measured overlay rows.
@@ -391,6 +502,11 @@ Requires the frozen baseline and Stage 2 parity table.
 - [x] Implement and test incremental refresh with conservative full refresh and rebuild paths. Remeasure live drag and local writes including dirty lookup.
 - [x] Profile preview publication, compare typed coordinate drafts against snapshots and repeat 50, 100 and 200-row drag with phase timers removed.
 - [x] Separate comparison, transaction and notification costs. Validate bitwise coordinate identity, recording and notification paths. Repeat drag against full and clipped ImGui submission.
+- [x] Compare measurement, arrangement, paint and snapshot cost before and after visible-range traversal. Test layout invalidation and repeat scrolling and drag against clipped ImGui.
+- [x] Test visible widget reuse and edit cancellation. Compare initialization, retained heap increments, scroll and drag with clipped ImGui at 200, 1000 and 10000 rows.
+- [x] Split virtual scrolling by stage, compare caption coverage reuse with pixel checks and repeat scrolling and drag against clipped ImGui.
+- [x] Separate row updates from layout traversal and test clipping, cancellation and partial generation.
+- [x] Supply numeric text boundaries from the control and verify caption, value and unit rendering across rebinds.
 - [ ] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
 - [x] Exit with comparable results or a documented evidence gap for each row. Reject claims below the noise floor. Rerun affected pairs if relevant inputs change.
 

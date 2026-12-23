@@ -63,7 +63,8 @@ namespace Durin
 		bool bRelease = false;
 	};
 
-	enum class EMonaDirty { Paint, Layout };
+	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
+	enum class EMonaDirty { Paint, Layout, Arrange, MeasureLeaf };
 
 	class MWidget : public std::enable_shared_from_this<MWidget>
 	{
@@ -96,6 +97,9 @@ namespace Durin
 		MONACORE_API auto Invalidate(EMonaDirty Reason) -> void;
 		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
 		MONACORE_API virtual auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void;
+		virtual auto HasDynamicChildren() const -> bool { return false; }
+		// Runs outside traversal with an empty clip for hidden widgets.
+		virtual auto UpdateChildrenAfterLayout() -> void {}
 		virtual auto OnPaint(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
 
@@ -103,7 +107,8 @@ namespace Durin
 		friend class FMonaWidgetRoot;
 		friend class MPanel;
 		friend class MCompoundWidget;
-		enum class EEdit { Append, Replace, Remove };
+		friend class MListView;
+		enum class EEdit { Append, Prepend, Replace, Remove };
 		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child) -> bool;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto Measure() -> void;
@@ -137,6 +142,35 @@ namespace Durin
 	protected:
 		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+	};
+
+	// Fixed-height rows. Generate receives a detached row to rebind when available.
+	// Indices must stay stable until RefreshItems. Only realized rows participate in Tab order.
+	class MListView final : public MWidget
+	{
+	public:
+		using FGenerate = std::function<std::shared_ptr<MWidget>(int32, std::shared_ptr<MWidget>)>;
+		MONACORE_API MListView(float InRowHeight, FGenerate InGenerate);
+		MONACORE_API auto RefreshItems(int32 Count) -> void;
+		MONACORE_API auto ScrollBy(float Delta) -> bool;
+		auto GetOffset() const -> float { return Offset; }
+		// Reflects the last layout. A recycled widget may represent another item after Update.
+		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>;
+
+	protected:
+		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
+		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+
+	private:
+		auto HasDynamicChildren() const -> bool override { return true; }
+		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
+		FGenerate Generate;
+		float RowHeight;
+		float Offset = 0;
+		int32 ItemCount = 0;
+		int32 First = 0;
+		bool bRefresh = false;
 	};
 
 	class MLeafWidget : public MWidget {};
