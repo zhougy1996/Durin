@@ -268,6 +268,50 @@ TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
 	Mona::FMonaApplication::Shutdown();
 }
 
+TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	Mona::FMonaApplication::Create();
+	std::weak_ptr<const FMonaTextMask> Regular, Large;
+	{
+		const FVector2f Size{800, 100};
+		FMonaWidgetRoot Body, Title;
+		Body.SetSurface(Size, 2.f);
+		Body.SetContent(std::make_shared<MLabel>("位置 8.125 m"));
+		Regular = Body.Update()->front().Text->Mask;
+		auto Label = std::make_shared<MLabel>("MW0123456789", FMonaStyle{.FontSize = 48});
+		Title.SetContent(Label);
+		Title.SetSurface(Size, 1.5f);
+		EXPECT_EQ(Title.Update()->front().Text->Mask, Regular.lock());
+		Title.SetSurface(Size, 2.f);
+		auto First = Title.Update();
+		EXPECT_FALSE(First->front().Text->Glyphs.empty());
+		EXPECT_NE(First->front().Text->Mask, Regular.lock());
+		const auto Saved = LineMask(*First);
+		for (int I = 1; I <= 12; ++I)
+		{
+			Label->SetStyle({.FontSize = 48.f - 0.5f * I});
+			auto Paint = Title.Update();
+			EXPECT_FALSE(Paint->front().Text->Glyphs.empty());
+			Large = Paint->front().Text->Mask;
+		}
+		EXPECT_NE(Large.lock(), First->front().Text->Mask);
+		CheckAtlasCoverage(*First, *Saved);
+		std::weak_ptr<const FMonaTextMask> Old = First->front().Text->Mask;
+		First.reset();
+		EXPECT_TRUE(Old.expired());
+		Label->SetStyle({.FontSize = 48});
+		Title.SetSurface(Size, 1.5f);
+		EXPECT_EQ(Title.Update()->front().Text->Mask, Regular.lock());
+	}
+	EXPECT_FALSE(Regular.expired());
+	EXPECT_FALSE(Large.expired());
+	Mona::FMonaApplication::Shutdown();
+	EXPECT_TRUE(Regular.expired());
+	EXPECT_TRUE(Large.expired());
+}
+
 TEST(FMonaControls, MixedDpiWindowsReleasePagesIndependently)
 {
 	using namespace Durin;

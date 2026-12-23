@@ -36,7 +36,7 @@ namespace Durin::Mona
 			ComPtr<IWICImagingFactory> Imaging;
 			ComPtr<ID2D1Factory> Draw;
 			FRasterTarget Scratch;
-			ComPtr<FWindowsGlyphAtlas> Atlas;
+			ComPtr<FWindowsGlyphAtlas> RegularAtlas, LargeAtlas;
 			ComPtr<IDWriteTextFormat> DefaultFormat;
 
 			auto CreateTarget(uint32 Width, uint32 Height) const -> FRasterTarget
@@ -104,16 +104,21 @@ namespace Durin::Mona
 				Metrics.layoutHeight + Ink.bottom)), 1.f, 1024.f);
 			Result->Scale = Scale;
 			Result->PixelSize = Result->Size;
+			float RasterSize = Style.FontSize;
 			// Keep logical metrics stable. Rasterize at the device size when it fits the mask budget.
 			if (Scale > 1 && Result->Size.x * Scale <= 4096 && Result->Size.y * Scale <= 1024)
 			{
-				if (FAILED(Layout->SetFontSize(Style.FontSize * Scale, {0, static_cast<UINT32>(Content.size())}))) return {};
+				RasterSize *= Scale;
+				if (FAILED(Layout->SetFontSize(RasterSize, {0, static_cast<UINT32>(Content.size())}))) return {};
 				Result->PixelSize = {std::ceil(Result->Size.x * Scale), std::ceil(Result->Size.y * Scale)};
 				X *= Scale;
 				Y *= Scale;
 			}
 			if (Backend && Style.bUseGlyphAtlas)
 			{
+				// Keep large glyphs from evicting the regular page during monitor changes.
+				constexpr float RegularEmPixels = 72.f;
+				auto& Atlas = RasterSize > RegularEmPixels ? LargeAtlas : RegularAtlas;
 				if (!Atlas)
 				{
 					Atlas = Microsoft::WRL::Make<FWindowsGlyphAtlas>();

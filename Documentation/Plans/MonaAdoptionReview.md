@@ -503,7 +503,7 @@ Compare `AtlasPhysical` with `R8Memory` (`20261223-035222`) and `R8Replay` (`202
 
 ### Full atlas retry
 
-UE 5.8 Slate's `FSlateFontCache::AddNewEntry` tries existing pages, then allocates another page for the glyph. Mona keeps one active page and one texture per layout. When an existing page runs out of space, it replays that layout once on a fresh page using the same DirectWrite layout and raster target. Starting empty already tests whether the layout fits. Old snapshots and packets keep their original page.
+UE 5.8 Slate's `FSlateFontCache::AddNewEntry` tries existing pages, then allocates another page for the glyph. Mona keeps one active page per cache and one texture per layout. When an existing page runs out of space, it replays that layout once on a fresh page using the same DirectWrite layout and raster target. Starting empty already tests whether the layout fits. Old snapshots and packets keep their original page.
 
 The new mixed-DPI rollover test and the 1,024-step scrolling test failed before the change (`20261223-035700`) and passed afterward (`20261223-035756`). Scrolling retained only the intentional RTL fallback. In a separate editor run, all 7,236 atlas layouts matched whole-line DirectWrite coverage. All 173 Vulkan readback pairs matched composed coverage byte for byte (77 at 150%, 96 at 200%). The probe sampled every thirteenth prepared packet and every packet containing both pages, including 36 mixed-page draws.
 
@@ -541,6 +541,33 @@ Two editor windows displayed dynamic Chinese/Latin numeric rows at sizes 36, 42,
 Large glyphs filled 436 pages during the run. Only the active 256 KiB page remained after closure. In each of three cycles the fallback masks retired within one tick and the images within four. All tracked counts reached zero at shutdown. These event peaks exclude raster targets, allocator pools and other process memory.
 
 Local artifacts under `Build/MonaP4/` use `InkBaseline`, `InkReplay` (bounds only), `InkMode` and `InkModeReplay`. Apply `InkMode.patch` to `778047876` and repeat the 1,220-tick procedure. Set `DURIN_ATLAS_LIMIT=1` only to reproduce the cutoff baseline and `DURIN_ATLAS_CHECK=1` only for the pixel checks.
+
+### Separate regular and large glyph pages
+
+The single-page cache mixed physical em sizes and fractional phases in one set of rows. Wide glyphs leave less horizontal room, taller glyphs set the next row's height, and every full-page retry clears the lookup table for all sizes. Repeated numeric changes and monitor swaps then repopulate earlier sizes. In the mixed fixture the single page retired 80,755 ink slots across 682 rollovers. With a split at 72 physical pixels it retired 32,971 across 211 rollovers. Counts include repeat insertions.
+
+UE 5.8 Slate's `FSlateFontCache::AddNewEntry` groups pages by content type and searches existing pages. Mona uses two independent single-page caches for grayscale coverage. The 72-pixel split comes from this experiment. Each layout still has one texture. Size 48 at 150% uses the regular cache and at 200% uses the large cache. The glyph bounds and outline checks remain unchanged.
+
+Two 920 × 640 logical windows ran for 1,220 requested ticks with 600 dynamic updates, ten swaps between 150% and 200%, three paired closures and 1,814 native draws. Sizes were 12/14/16/18/21/24 (regular), 14/16/20/36/42/48 (mixed), and 36/42/48/56/64/80 (large). The larger cache accepts em sizes strictly above the selected split.
+
+| Sizes | Split in px | Rollovers | CPU peak KiB | GPU peak KiB | GPU mean KiB | GPU image creations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Regular | Single | 40 | 512 | 1,024 | 595 | 86 |
+| Regular | 72 | 40 | 512 | 1,024 | 595 | 86 |
+| Mixed | Single | 682 | 1,280 | 2,048 | 1,346 | 1,353 |
+| Mixed | 64 | 215 | 1,024 | 2,048 | 1,427 | 441 |
+| Mixed | 72 | 211 | 1,024 | 1,792 | 1,129 | 368 |
+| Large | Single | 436 | 2,766 | 5,216 | 3,433 | 3,240 |
+| Large | 64 | 165 | 2,899 | 4,960 | 3,941 | 2,722 |
+| Large | 72 | 115 | 2,810 | 5,360 | 4,228 | 2,614 |
+
+CPU peaks combine simultaneous page and line pixel payloads. GPU peaks include deferred Vulkan text image destruction. Means sample ticks 120–719. Values exclude allocator overhead, slot metadata and software raster targets. Creating the second renderer adds a 128 × 128 BGRA scratch bitmap (64 KiB). The split reduces rebuilds and mixed-window image residency, at the cost of more simultaneous textures for large-only windows. After both windows closed the single cache retained 256 KiB of CPU page pixels, the split retained 512 KiB when both were used. All paired closures reached zero text images within three ticks. All tracked allocations balanced at shutdown.
+
+All 7,236 mixed and 4,824 large atlas layouts matched DirectWrite coverage exactly. Large text still took 2,412 whole-line fallbacks. The two replay runs matched composed coverage byte for byte across 160 Vulkan readback pairs.
+
+Local artifacts in `Build/MonaP4/` use `SplitRuns.patch` against `294981233` and `Split.py`. Use the previous probe procedure with `DURIN_RHI_EXECUTION=inline`, `MONA_SIZES=normal|mix|large`, `MONA_SPLIT=999|64|72` (999 selects a single cache) and a fresh `DURIN_ATLAS_LOG`. Stems are `INormalBase`, `INormal`, `IMixOne/64/72`, `IFullOne/64/72`. Only `IMixPixels` and `ILargePixels` enabled `DURIN_ATLAS_CHECK=1` at 72.
+
+These are resource and pixel observations only. Process exit validation failed. Threaded runs encountered intermittent RHI submission failures. Uninstrumented five-tick controls with both the original single cache (`20261223-091813`) and the split (`20261223-091735`) hit the same asset shutdown root assertion after Mona shutdown. The comparison harness collected garbage after Mona shutdown before asset teardown. All comparison runs logged engine exit and complete resource traces, then exited with 0xC0000005. No probe or shutdown changes ship. The final MonaViewportTests, SandboxGameplayTests and Vulkan glyph readback passed (`20261223-091645`, `20261223-091707`).
 
 ### Stationary game comparison
 
@@ -675,6 +702,7 @@ Requires the frozen baseline and Stage 2 parity table.
 - [x] Verify [single-channel glyph coverage](#single-channel-glyph-coverage) against RGBA8 pixels, allocation sizes and resource lifetimes.
 - [x] Verify [full atlas retry](#full-atlas-retry) across displays and review remaining whole-line fallback cases.
 - [x] Validate [physical glyph bounds](#physical-glyph-bounds) for large mixed text, clipping, outline fallback and monitor changes.
+- [x] Compare [separate regular and large glyph pages](#separate-regular-and-large-glyph-pages) for rollover, coverage and memory across windows.
 - [ ] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
 - [x] Exit with comparable results or a documented evidence gap for each row. Reject claims below the noise floor. Rerun affected pairs if relevant inputs change.
 
