@@ -642,6 +642,65 @@ TEST_F(FGameStartupTests, DefaultMapCancellationFailsStartupAtTheFrameBoundary)
 	EXPECT_FALSE(Engine->IsGameMouseCaptured());
 }
 
+#if !DURIN_BUILD_SHIPPING && defined(_WIN32)
+TEST_F(FGameStartupTests, PausedTravelReviewRequiresOptInAndRestoresCanceledSource)
+{
+	using namespace Durin;
+	const auto Root = Testing::CreateTestFixtureDirectory("PausedTravelReview");
+	std::filesystem::create_directories(Root / "Configs");
+	std::filesystem::create_directories(Root / "Content");
+	const auto Project = Root / "Review.dproject";
+	std::ofstream(Project) << R"({"ProjectName":"Review","BaseModules":[]})";
+	std::ofstream(Root / "Configs/Project.yaml") << "Game: {DefaultLevel: /Game/Review}\n";
+	ASSERT_TRUE(InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false}));
+	bSelectedProject = true;
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/", true, false);
+	std::string Error;
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	auto* World = CreateWorld();
+	ASSERT_TRUE(World->TryStartPlay());
+	ASSERT_TRUE(Engine->SetWorld(World));
+	struct FRestoreReview
+	{
+		std::string Old;
+		~FRestoreReview() { _putenv_s("DURIN_REVIEW_PAUSED_TRAVEL", Old.c_str()); }
+	} Restore;
+	if (const auto* Old = std::getenv("DURIN_REVIEW_PAUSED_TRAVEL")) Restore.Old = Old;
+	auto Press = [&](bool Repeat = false) { return FGameEngineTestAccess::KeyDown(*Engine, Window, EKey::F9, Repeat); };
+	ASSERT_EQ(_putenv_s("DURIN_REVIEW_PAUSED_TRAVEL", ""), 0);
+	EXPECT_FALSE(Press());
+	ASSERT_EQ(_putenv_s("DURIN_REVIEW_PAUSED_TRAVEL", "1"), 0);
+	EXPECT_TRUE(Press(true));
+	Window->SetFocused(false);
+	EXPECT_TRUE(Press());
+	Window->SetFocused(true);
+	ASSERT_FALSE(Engine->IsPreparingMapChange());
+	ASSERT_FALSE(World->IsPaused());
+	ASSERT_TRUE(Press());
+	ASSERT_TRUE(World->IsPaused());
+	ASSERT_TRUE(Engine->IsPreparingMapChange());
+	const auto Id = Engine->GetMapChangeProgress()->Id;
+	EXPECT_TRUE(Press());
+	EXPECT_EQ(Engine->GetMapChangeProgress()->Id, Id);
+	Engine->CancelPendingMapChange();
+	FMapChangeTestAccess::Tick(*Engine);
+	EXPECT_EQ(Engine->GetWorld(), World);
+	EXPECT_FALSE(World->IsPaused());
+	World->SetPaused(true);
+	EXPECT_TRUE(Press());
+	EXPECT_FALSE(Engine->IsPreparingMapChange());
+	EXPECT_TRUE(World->IsPaused());
+	World->SetPaused(false);
+	ASSERT_TRUE(Press());
+	FMapChangeTestAccess::Tick(*Engine);
+	ASSERT_TRUE(Engine->GetMapChangeProgress());
+	EXPECT_EQ(Engine->GetMapChangeProgress()->Phase, EMapChangePhase::Failed);
+	EXPECT_EQ(Engine->GetWorld(), World);
+	EXPECT_FALSE(World->IsPaused());
+}
+#endif
+
 TEST_F(FGameStartupTests, ShutdownAndExitPreventGameStartup)
 {
 	using namespace Durin;

@@ -1,5 +1,6 @@
 import unittest
 
+from compare_game import compare
 from review import summarize
 
 
@@ -13,6 +14,34 @@ def capture():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_game_pairs_apply_limits_and_preserve_unstable_references(self):
+        hud = list(capture())
+        for frame in hud[::2]:
+            frame["raw_interval"] = 11
+        for overlay in hud[1::2]:
+            overlay.update(prepare=0.25, record=0.5, draws=48, resident=6 * 1024 * 1024)
+        direct = [dict(frame, raw_interval=10) for frame in hud[::2]]
+        runs = [direct, hud, hud, direct, direct, hud]
+        self.assertEqual(compare(runs)[2], [])
+        runs[3] = [dict(frame, raw_interval=12) for frame in direct]
+        runs[-1] = [dict(row) for row in hud]
+        for frame in runs[-1][::2]:
+            frame["raw_interval"] = 11.1
+        for overlay in runs[-1][1::2]:
+            overlay["prepare"] = 0.26
+        runs[-1][-1].update(draws=49, resident=6 * 1024 * 1024 + 1)
+        self.assertEqual(compare(runs)[2], ["pair 3 frame p95 delta", "pair 3 overlay p95",
+                                            "pair 3 draws", "pair 3 resident bytes", "unstable direct p95"])
+
+    def test_game_pairs_reject_incomplete_wrong_order_and_wrong_size(self):
+        hud = list(capture())
+        direct = hud[::2]
+        for runs in ([direct, hud] * 3, [direct, hud, hud, direct], [direct, hud, hud]):
+            with self.assertRaises(ValueError):
+                compare(runs)
+        with self.assertRaisesRegex(ValueError, "1280"):
+            compare([[dict(row, width="800") for row in direct], hud])
+
     def test_camera_pairs_require_matching_geometry_and_trace(self):
         rows = []
         for work in ("idle", "drag"):

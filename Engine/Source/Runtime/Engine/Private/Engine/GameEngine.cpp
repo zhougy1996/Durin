@@ -13,6 +13,8 @@
 #include "Materials/MaterialInterface.h"
 #include "CoreGlobals.h"
 #include "Engine/Level.h"
+#include "Engine/MapChange.h"
+#include "Engine/ProjectGameSettings.h"
 #include "Engine/Actor.h"
 #include "Engine/World.h"
 #include "Application/MonaApplication.h"
@@ -122,11 +124,45 @@ namespace Durin
 		}
 	}
 
+#if !DURIN_BUILD_SHIPPING && defined(_WIN32)
+	// Exercise the same transition in direct and HUD runs without relying on a pause menu.
+	static auto ReviewPausedTravel(DGameEngine& Engine) -> void
+	{
+		auto* World = Engine.GetWorld();
+		if (!World || !World->HasBegunPlay() || World->IsPaused() || Engine.IsPreparingMapChange()) return;
+		const auto& Map = GetGameMapsSettings().GameDefaultMap;
+		if (!Map || !Map->IsValid()) return;
+
+		auto Complete = [Previous = TWeakObjectPtr<DWorld>(World)](const FMapChangeProgress& Progress) {
+			if (Progress.Phase != EMapChangePhase::Committed)
+			{
+				if (auto* Active = Previous.Get()) Active->SetPaused(false);
+			}
+			DURIN_INFO("Paused travel {}: {} {}", Progress.Id, GetMapChangePhaseLabel(Progress.Phase), Progress.Diagnostic);
+		};
+		World->SetPaused(true);
+		if (!Engine.OpenLevel({.Path = FSoftObjectPath(*Map), .bStartPlay = true, .OnComplete = std::move(Complete)}))
+			World->SetPaused(false);
+	}
+#endif
+
 	auto DGameEngine::HandleGameInputKeyDown(
-		const std::shared_ptr<FGenericWindow>&,
+		[[maybe_unused]] const std::shared_ptr<FGenericWindow>& Window,
 		EKey Key,
 		bool bRepeat) -> bool
 	{
+#if !DURIN_BUILD_SHIPPING && defined(_WIN32)
+		if (Key == EKey::F9)
+		{
+			const auto* Review = std::getenv("DURIN_REVIEW_PAUSED_TRAVEL");
+			if (Review && std::string_view(Review) == "1")
+			{
+				if (!bRepeat && Window && Window->IsFocused() && GameInputWindow.lock() == Window)
+					ReviewPausedTravel(*this);
+				return true;
+			}
+		}
+#endif
 		if (Key != EKey::Escape || bRepeat || CapturedMouseWindow.expired()) return false;
 		ReleaseGameMouseCapture();
 		return true;
