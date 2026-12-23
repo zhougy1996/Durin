@@ -11,7 +11,7 @@ Completed:
 
 The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Visible-range arrangement clears the scrolling floor against virtualized ImGui. Fixed-height widget recycling bounds live rows through 10,000 properties. The historical timings use specialized text caches that the [glyph atlas](#glyph-atlas-feasibility) has since replaced. First visits remain expensive, and neither scrolling nor drag clears the variability gate against clipped ImGui in the latest captures. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
 
-The [P1 baseline](MonaNativeSurface.md) measured the whole editor with a live scene. P3G measured paced game frame intervals. Neither isolates the work of equivalent UI. Use these records to reproduce fixtures only.
+The [P1 baseline](Archive/2026-12/MonaNativeSurface.md) measured the whole editor with a live scene. P3G measured paced game frame intervals. Neither isolates the work of equivalent UI. Use these records to reproduce fixtures only.
 
 ### Evidence and limitations
 
@@ -51,8 +51,8 @@ Cells give median / p95 milliseconds. Game p95 spread was 0.571 ms against a 1.7
 
 | Area | Evidence applicable to this revision | Remaining check and owner |
 | --- | --- | --- |
-| Editor properties | [P3E](MonaPropertyEditing.md) tested coordinate and FOV writes, sibling preservation, transaction settlement, undo/redo, save, invalidation and user acceptance. The P4 probes do not change the edit session. Immediate startup works. | LevelEditor and DurinEd need matched four-row idle and drag traces including action counts and undo results. Open a camera component and repeat X drag, cancel, change target, save and undo under both hosts. |
-| Game interaction | [P3G](MonaGameSurface.md) user acceptance plus simulated input, respawn and in-memory replacement. Pilot-off game startup and exit passed. | Engine and Sandbox need separate physical pad reconnect, held input and mixed DPI evidence. Pause with movement held, switch devices, then resume on each scale. |
+| Editor properties | [P3E](Archive/2026-12/MonaPropertyEditing.md) tested coordinate and FOV writes, sibling preservation, transaction settlement, undo/redo, save, invalidation and user acceptance. The P4 probes do not change the edit session. Immediate startup works. | LevelEditor and DurinEd need matched four-row idle and drag traces including action counts and undo results. Open a camera component and repeat X drag, cancel, change target, save and undo under both hosts. |
+| Game interaction | [P3G](Archive/2026-12/MonaGameSurface.md) user acceptance plus simulated input, respawn and in-memory replacement. Pilot-off game startup and exit passed. | Engine and Sandbox need separate physical pad reconnect, held input and mixed DPI evidence. Pause with movement held, switch devices, then resume on each scale. |
 | Presentation | P3G verified a single presentation owner. MonaViewportTests and SandboxGameplayTests passed with P4 instrumentation. | Engine and Mona need forced stale extent, failed load, minimized restore, paused reload and viewport retirement while commands are queued. Verify one live HUD, old world collection and no stale receipts. |
 
 The following checks extend this initial parity table. Remaining gaps block expansion.

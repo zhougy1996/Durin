@@ -4,15 +4,15 @@ Summary: Make material owners responsible for ending asset access, order proxy d
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-21
 
 ## Current Status
 
 Planned against Durin `4b5ae5c0d` and local UE 5.8.2 (CL 56702186).
-Stages 0–5 complete. The [dispatch cleanup](Archive/2026-12/UEMaterialRenderProxyUpdateDispatch.md#current-status)
+Stages 0–5 complete. The [dispatch cleanup](UEMaterialRenderProxyUpdateDispatch.md#current-status)
 established ordered installation and independent Uniform demand.
-[Material proxy lifetime Stages 0–3](Archive/2026-12/UEMaterialProxyLifetimeCleanup.md#implementation-stages)
+[Material proxy lifetime Stages 0–3](UEMaterialProxyLifetimeCleanup.md#implementation-stages)
 established texture borrow and GC ordering. The independent
 [object cleanup](UEObjectPointerAndGCReferenceCleanup.md) owns pointer,
 collector and index work.
@@ -21,7 +21,7 @@ collector and index work.
 
 The follow-up to `c0620d969` moves material slot reimport, proxy and preview
 lifetimes, renderer scene contracts, sky lights and clouds onto the headless
-Vulkan fixture. [Scene ownership](../Runtime/Rendering/Scene/SceneRepresentation.md#ownership-model)
+Vulkan fixture. [Scene ownership](../../../Runtime/Rendering/Scene/SceneRepresentation.md#ownership-model)
 requires an active RHI at concrete scene construction. Light grid, occlusion
 and mesh submission use that device. The reimport and inherited permutation
 cases now retire owners without an extra render-thread wait after unregister.
@@ -58,7 +58,7 @@ mesh targets in `StaticMeshSplitInline.xml` and three threaded repeats in
 ### Stage 5 component discovery on 2026-12-22
 
 The follow-up to `1835251e1` shares mesh and material traversal with the
-[component queries](../Runtime/Rendering/Materials/MaterialQueries.md#component-queries).
+[component queries](../../../Runtime/Rendering/Materials/MaterialQueries.md#component-queries).
 UE 5.8.2 centralizes these lookups in `Private/ObjectCacheContext.cpp`
 (lines 619–657 and 958–975). Durin keeps GC and overwrite results scoped
 to a single callback. Live-only iterators would skip a garbage-marked
@@ -90,7 +90,7 @@ Durin also eliminates references during marking and supports compatible
 named overwrite without GC. A pre-mark update alone misses both paths.
 `OnObjectsPendingDestruction` lets the World queue primitive removal
 before any owner release in a batch. Surviving components recreate at the
-next [publication boundary](../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-primitive-recreation).
+next [publication boundary](../../../Runtime/Rendering/Scene/SceneRepresentation.md#deferred-primitive-recreation).
 This avoids creating resources during collection. Named replacement checks
 GT assignments, including unpublished and garbage-marked objects. There is
 no new reverse registry or global flush.
@@ -256,7 +256,7 @@ requests. Deferred storage cleanup covers the detached drain.
 - **Compatible overwrite.** The weak-owner check alone failed after
   reconstruction in `AssetCompilingManagerTests` (initial run in
   `Build/Ownership5ViewFull.xml`). The
-  [object system](../Runtime/ObjectSystem/GarbageCollection.md#object-registry-and-outer-index) deliberately
+  [object system](../../../Runtime/ObjectSystem/GarbageCollection.md#object-registry-and-outer-index) deliberately
   preserves the slot and serial on compatible named overwrite. Comparing
   proxy addresses would also admit allocator reuse. The earlier prohibition
   on adding identity must therefore allow one non-owning view binding ID
@@ -267,11 +267,11 @@ requests. Deferred storage cleanup covers the detached drain.
   `BlendableInterface.h`, resolves it in `PostProcessMaterial.cpp` and
   traces pooled MIDs in `SceneViewState.cpp`. Durin restricts object lookup
   to GT. Resolve before enqueue, including direct test submissions. See
-  [per-view submission](../Runtime/Rendering/Materials/MaterialSceneInputs.md#per-view-slot-and-preview).
+  [per-view submission](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#per-view-slot-and-preview).
 - **Scene and worker lifetime (resolved).** Providers must expose all
   persistent slots to the scene. Frozen proxy addresses may only be read
   through ordered recording. A texture fence alone cannot protect CPU
-  readers. See [static mesh lifetime](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#lifetime).
+  readers. See [static mesh lifetime](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#lifetime).
 - **Destruction and fixtures (resolved).** UE queues deletion from finish
   destruction. Durin transfers entries at begin destruction. Test-only
   late writes run inside a controlled interval before deferred cleanup.
@@ -503,8 +503,8 @@ gap. Record any adapter blocked by module layering and its consumers.
 
 ### Stage 5: Remove intrusive proxy ownership and verify ordered deletion
 
-Depends on Stage 4. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Reuse unchanged evidence.
+Depends on Stage 4. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Reuse unchanged evidence.
 
 The target is UE-style owner deletion. A counted proxy at a proven
 boundary was previously an allowed endpoint. It is now an intermediate
@@ -531,9 +531,9 @@ count, add a global wait or change RenderCore cleanup semantics.
   rejected reload, RHI recreation and bounded startup and shutdown.
   Run Game preparation and draws with fresh cooked inputs if runtime
   inputs change. Report untested backends and avoid unmeasured speed claims.
-- [x] Update [Material System](../Runtime/Rendering/Materials/MaterialSystem.md#renderer-boundary),
-  [static mesh publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
-  and affected [texture guidance](../Runtime/Assets/Families/TextureSystem.md).
+- [x] Update [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md#renderer-boundary),
+  [static mesh publication](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
+  and affected [texture guidance](../../../Runtime/Assets/Families/TextureSystem.md).
   Record final revision, inputs, reports, deletions and remaining resource owners.
 
 Exit when every asset borrow ends in order, retained draws remain valid

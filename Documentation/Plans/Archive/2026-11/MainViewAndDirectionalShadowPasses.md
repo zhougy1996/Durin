@@ -10,7 +10,7 @@ Completed: 2026-11-11
 ## Current Status
 
 Both stages passed on 2026-11-11. The existing
-[shadow preparation optimization plan](../../ShadowPreparationOptimization.md) owns
+[shadow preparation optimization plan](../2026-12/ShadowPreparationOptimization.md) owns
 collection cost, cache reuse and cascade LOD optimization. This plan owns demand
 and admission semantics. Reuse its command-local caches and qualified fixtures.
 If the new flow changes a measured workload, record the changed inputs before

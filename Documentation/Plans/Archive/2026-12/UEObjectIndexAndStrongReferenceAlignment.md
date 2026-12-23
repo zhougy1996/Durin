@@ -4,15 +4,15 @@ Summary: Replace address lookup and native strong-reference tables with object i
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
 
-All four stages are complete. The [object registry](../Runtime/ObjectSystem/GarbageCollection.md#object-registry-and-outer-index)
+All four stages are complete. The [object registry](../../../Runtime/ObjectSystem/GarbageCollection.md#object-registry-and-outer-index)
 uses `DObject::InternalIndex` and `FObjectSlot::StrongReferenceCount`.
 Native owners protect marked allocations and their Outer chains until final
-release. [Transaction records](../Runtime/ObjectSystem/Transactions.md#coredobject-boundary)
+release. [Transaction records](../../../Runtime/ObjectSystem/Transactions.md#coredobject-boundary)
 retain objects through collector traversal.
 
 Win64 Debug DurinEditor at `dcadadc76` plus Stage 3 passed the Editor `all`
@@ -23,8 +23,8 @@ shutdown case. See [Stage 3](#stage-3-move-counts-into-slots) for receipts.
 
 Follow UE 5.8 object indexing and strong ownership while protecting delayed
 access, undo, replacement and shutdown. Keep each migration independently
-testable. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows.
+testable. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows.
 
 ## Implementation Stages
 

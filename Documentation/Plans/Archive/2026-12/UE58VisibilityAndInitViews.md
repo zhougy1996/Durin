@@ -76,7 +76,7 @@ Local reference `D:/Programs/UE_5.8`, 5.8.2 CL 56702186 from
 P1 owns the single [command publisher](SceneStaticMeshCommandPublication.md).
 P2 and P3 own recording joins and pass setup. P4 supplies their inputs. P5 owns
 [receiver command consumption](../../UEStaticMeshCommandSelection.md) and P6 owns
-remaining pass migration, including [cascade reuse](../../ShadowPreparationOptimization.md).
+remaining pass migration, including [cascade reuse](ShadowPreparationOptimization.md).
 P4 changes scheduling and relevance for those consumers without adding a
 second static selector, recording mechanism or command cache.
 

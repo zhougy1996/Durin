@@ -26,7 +26,7 @@ without waiting for unrelated work.
 
 [UE Static Mesh Command Selection](../../UEStaticMeshCommandSelection.md)
 owns receiver and caster admission after publication. Preserve its baseline
-and parity gates. [Shadow Preparation Optimization](../../ShadowPreparationOptimization.md)
+and parity gates. [Shadow Preparation Optimization](ShadowPreparationOptimization.md)
 owns cascade-specific work. [UE Render Thread Mechanism Alignment](../../UERenderThreadMechanismAlignment.md)
 owns recording and backend qualification.
 

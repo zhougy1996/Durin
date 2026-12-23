@@ -48,7 +48,7 @@ Implemented contracts:
   scene data, command identity, and grouping. The
   [UE-Aligned GPU Scene plan](Archive/2026-12/UEAlignedGPUScene.md) records the earlier implementation
   and qualification results.
-- [Shadow Preparation Optimization](ShadowPreparationOptimization.md) owns
+- [Shadow Preparation Optimization](Archive/2026-12/ShadowPreparationOptimization.md) owns
   receiver/cascade reuse and projection. Use its fixtures and shared results.
 - [RHI Creation Contract Tightening](RHICreationContractTightening.md) owns
   PSO readiness and terminal submission outcomes.

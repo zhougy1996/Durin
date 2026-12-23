@@ -35,7 +35,7 @@ to view plans. [Stage 6](../Plans/Archive/2026-12/UE58VisibilityAndInitViews.md#
 verified overlap and closed P4. Warm static preparation improved on the
 qualification host. First publication and ordered multi-view collection
 remain costly. P5 still owns receiver qualification, including the split-view
-and water recording budgets. [P6 acceptance](../Plans/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
+and water recording budgets. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
 verified shared caster inputs, per-pass bindings, hit proxies and resource
 recovery against the current receiver implementation. Its Release comparison
 passed with a single shadow draw scan. P5's separate gates remain open.
@@ -73,7 +73,7 @@ and migrate callers together when existing APIs force earlier waits.
   Preserve output transactions, cache invalidation, resource retry, deterministic
   draw order and shutdown safety through every migration.
 - Keep existing acceptance gates. The [static selection plan](../Plans/UEStaticMeshCommandSelection.md)
-  owns retained hit admission and consumption, [shadow preparation](../Plans/ShadowPreparationOptimization.md)
+  owns retained hit admission and consumption, [shadow preparation](../Plans/Archive/2026-12/ShadowPreparationOptimization.md)
   owns caster reuse and projection, and [render thread alignment](../Plans/UERenderThreadMechanismAlignment.md)
   owns recording handoff, backend qualification and end-to-end budgets. Reconcile
   changes in the owning plan before replacing a decision. Reuse P17 and
@@ -125,7 +125,7 @@ and migrate callers together when existing APIs force earlier waits.
   Integrate P4 with the static selection baseline gates. Exit when eligible warm hits require no batch
   recapture, resolved section arrays or full material resolution. Verify dynamic
   requests and use one selection path across interactive and prepare-only views.
-- [x] P6: [Shadow and Remaining Mesh Passes](../Plans/ShadowPreparationOptimization.md).
+- [x] P6: [Shadow and Remaining Mesh Passes](../Plans/Archive/2026-12/ShadowPreparationOptimization.md).
   After P5, migrate directional cascades, forward, water, translucency
   and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,

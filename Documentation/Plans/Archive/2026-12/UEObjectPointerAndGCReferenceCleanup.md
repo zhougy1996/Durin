@@ -4,7 +4,7 @@ Summary: Simplify object resolution and GC traversal, then evaluate the lifetime
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
@@ -13,12 +13,12 @@ Stage 4 shipped in `f0ee8f0b5`. Stage 5 recommends replacing both tables
 after migrating the affected lifetime contracts. The
 [follow-up plan](UEObjectIndexAndStrongReferenceAlignment.md) owns those changes.
 Stage numbers follow the
-[material lifetime handoff](Archive/2026-12/UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
+[material lifetime handoff](UEMaterialProxyLifetimeCleanup.md#stage-3-verify-the-rendering-handoff)
 to preserve references to the original work.
 
 ## Goal
 
-Keep the [object lifetime contract](../Runtime/ObjectSystem/GarbageCollection.md#lifecycle-api)
+Keep the [object lifetime contract](../../../Runtime/ObjectSystem/GarbageCollection.md#lifecycle-api)
 stable during Stage 4. Compare UE 5.8 behavior before deciding whether
 contract changes justify a storage migration in a separate plan.
 
@@ -26,7 +26,7 @@ contract changes justify a storage migration in a separate plan.
 
 ### Stage 4: Remove redundant pointer and collector work
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows.
 
 - [x] Let `FObjectKey::ResolveObjectPtr()` own game-thread, generation and
   pending-kill checks. Remove duplicate checks in strong acquisition, reads,
@@ -49,8 +49,8 @@ Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) wo
 
 Exit with one owner for each surviving check, passing stale-generation,
 forced-GC, undo and replacement cases, and updated
-[GC](../Runtime/ObjectSystem/GarbageCollection.md) and
-[transaction](../Runtime/ObjectSystem/Transactions.md) guidance as needed.
+[GC](../../../Runtime/ObjectSystem/GarbageCollection.md) and
+[transaction](../../../Runtime/ObjectSystem/Transactions.md) guidance as needed.
 
 #### Pointer validation on 2026-12-22
 

@@ -13,7 +13,7 @@ Stages 0–3 completed in `5e00be08c`. [Win64 Debug verification](#verification-
 covered threaded and inline rendering, shutdown and cooked game draws.
 [Sampler selection](UETextureSamplersAndMaterialUniformUpdates.md#stage-4-select-sampler-sources-and-migrate-content)
 continued separately. On 2026-12-22, Stages 4 and 5 moved to the
-[object pointer and GC plan](../../UEObjectPointerAndGCReferenceCleanup.md).
+[object pointer and GC plan](UEObjectPointerAndGCReferenceCleanup.md).
 
 ## Goal
 

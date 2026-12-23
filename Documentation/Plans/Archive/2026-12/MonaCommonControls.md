@@ -4,12 +4,12 @@ Summary: Build a keyboard and pointer operated retained settings form with mixed
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
 
-[P1](MonaNativeSurface.md) passed manual acceptance. P2 of the [roadmap](../Roadmaps/MonaRetainedUI.md) is implemented on Windows. The user confirmed normal behavior in the manual editor checks on 2026-12-22 after implementation commit `6f6375e95`.
+[P1](MonaNativeSurface.md) passed manual acceptance. P2 of the [roadmap](../../../Roadmaps/MonaRetainedUI.md) is implemented on Windows. The user confirmed normal behavior in the manual editor checks on 2026-12-22 after implementation commit `6f6375e95`.
 
 ### Evidence
 
@@ -17,7 +17,7 @@ On 2026-12-22, Win64 Debug editor built all targets. MonaCoreBoundaryTests, Mona
 
 ### Manual acceptance
 
-- [x] In Command Prompt at the repository root, run `set "DURIN_MONA_SAMPLE=controls"` then `DevTool.bat run --project Sandbox\Sandbox.dproject`. Follow the [common controls checks](../Runtime/Application/MonaWidgets.md#common-controls), including mixed-script legibility, focus loss during a drag and closing the editor with the form open. Clear the override with `set "DURIN_MONA_SAMPLE="`.
+- [x] In Command Prompt at the repository root, run `set "DURIN_MONA_SAMPLE=controls"` then `DevTool.bat run --project Sandbox\Sandbox.dproject`. Follow the [common controls checks](../../../Runtime/Application/MonaWidgets.md#common-controls), including mixed-script legibility, focus loss during a drag and closing the editor with the form open. Clear the override with `set "DURIN_MONA_SAMPLE="`.
 
 ## Goal
 
@@ -37,5 +37,5 @@ Use Mona controls in the editor and game host without an immediate backend depen
 
 ### Stage 2: Exercise the settings form
 
-- [x] Mount an opt-in bilingual settings form with working controls on the P1 host. Preserve the P1 sample, defaults and approved close behavior. Document usage and interaction checks in the [widget guide](../Runtime/Application/MonaWidgets.md).
-- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows. Build the editor and game consumers of the changed widget ABI and run Mona boundary and viewport tests. Check native presentation in the game host. Leave interactive editor acceptance to the user.
+- [x] Mount an opt-in bilingual settings form with working controls on the P1 host. Preserve the P1 sample, defaults and approved close behavior. Document usage and interaction checks in the [widget guide](../../../Runtime/Application/MonaWidgets.md).
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows. Build the editor and game consumers of the changed widget ABI and run Mona boundary and viewport tests. Check native presentation in the game host. Leave interactive editor acceptance to the user.

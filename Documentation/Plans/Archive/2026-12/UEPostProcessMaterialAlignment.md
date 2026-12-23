@@ -4,7 +4,7 @@ Summary: Align Durin scene texture reads, post-process inputs, material chains a
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
@@ -142,7 +142,7 @@ This covers Windows Vulkan. Other platform checks remain in Stage 6.
 Base `8a444da40` plus this stage. The six packages below share the prefix
 `/Engine/BufferVisualization/` and live directly in
 `Engine/Content/BufferVisualization/` as leaf-named .dasset files. See the
-[package paths and pass contract](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials).
+[package paths and pass contract](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials).
 The inspection fixture explicitly loads the graphs at High quality. It uses
 `PostProcess::PrepareMaterial` and `AddPostProcessMaterialPass` with
 `bAllowSceneColorInputAsOutput = false` on a fixed pre-bloom input set.
@@ -237,7 +237,7 @@ to make an unavailable input appear supported.
 
 ### Material semantics
 
-Extend [EMaterialSceneTextureId](../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
+Extend [EMaterialSceneTextureId](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
 in place. Preserve Durin asset identities independently of UE enum ordinals.
 Use one typed description per logical ID for label, valid domain, filter and
 value shape. MIR, compiler validation and editor choices consume it. Renderer
@@ -258,8 +258,8 @@ graph nodes or allocate a texture for each semantic.
 | AmbientOcclusion | Replicated final screen-space factor | Resolved AO for the current view |
 
 Use point reads for depth, packed GBuffer and AO. Reuse
-[GBufferDecode.slang](../../Engine/Shaders/Slang/Material/GBufferDecode.slang)
-and the [record contract](../Runtime/Rendering/Pipeline/GBuffer.md#record-encoding).
+[GBufferDecode.slang](../../../../Engine/Shaders/Slang/Material/GBufferDecode.slang)
+and the [record contract](../../../Runtime/Rendering/Pipeline/GBuffer.md#record-encoding).
 Factor field helpers out of the shared decoder if a whole-record load would
 force extra SRVs. A nonreceiver returns zero for material properties and
 model ID. A missing attachment is a pass availability failure. Never infer
@@ -274,7 +274,7 @@ Only `SceneTexture(DeviceDepth)` exposes raw D32 through the generic node.
 Keep range normalization in the visualization graph.
 
 The current generic ID 1 reads device depth in
-[MaterialProgramGenerator.cpp](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialProgramGenerator.cpp).
+[MaterialProgramGenerator.cpp](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialProgramGenerator.cpp).
 Keep that numeric payload for DeviceDepth and allocate a new ID for linear
 SceneDepth. Migrate old symbolic names using the asset version when needed.
 Distinguish the dedicated depth opcode before migrating generic lookups.
@@ -315,7 +315,7 @@ auto AddPostProcessMaterialChain(FRDGBuilder& Graph, const FSceneView& View,
 
 - `FPostProcessMaterialInputs` provides `SetInput`, `GetInput`, `Validate`,
   `GetSceneColorOutput` and `ReturnUntouchedSceneColorForPostProcessing`.
-  Carry [FScreenPassTexture](../../Engine/Source/Runtime/Renderer/Private/Renderers/ScreenPassTexture.h)
+  Carry [FScreenPassTexture](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/ScreenPassTexture.h)
   with its rect per slot. Keep scene attachments separate from numbered
   inputs. A valid slot 0 is mandatory. Validate graph ownership, format,
   sampling, rect bounds and each declared required read before drawing.
@@ -330,7 +330,7 @@ auto AddPostProcessMaterialChain(FRDGBuilder& Graph, const FSceneView& View,
   `OutputFormat` requests an intermediate format. Reject both set together.
   Check format against prepared PSO and target capabilities. Respect
   `bAllowSceneColorInputAsOutput` only when no read aliases the write.
-  Durin's current [fragment entry](../../Engine/Shaders/Slang/Material/PostProcessPass.slang)
+  Durin's current [fragment entry](../../../../Engine/Shaders/Slang/Material/PostProcessPass.slang)
   reads Input0 for inherited alpha or out-of-rect pixels. Keep a distinct output.
   Preserve untouched pixels outside the output rect and avoid reading a
   write-only back buffer.
@@ -367,7 +367,7 @@ Camera and editor preview use FPostProcessSettings. FSceneView delegates
 enabled entries to DMaterialInterface::OverrideBlendableSettings. Persistent
 view settings balance compile demand for each entry, including repeats.
 
-The [display shader](../../Engine/Shaders/Slang/PostProcess.slang) currently
+The [display shader](../../../../Engine/Shaders/Slang/PostProcess.slang) currently
 combines display evaluation with FXAA samples. Preserve the fused fast path
 when possible. Materialize a sampleable result only when another consumer
 requires it. A replacement must provide display-referred color before FXAA.
@@ -424,7 +424,7 @@ Depends on Stage 0. Deliver versioned, typed logical reads.
 
 Depends on Stage 1. Deliver verified shader reads on the existing single pass.
 
-- [x] Extend [MaterialSceneTextures.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/MaterialSceneTextures.cpp),
+- [x] Extend [MaterialSceneTextures.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/MaterialSceneTextures.cpp),
   `SceneTexturesParameters.inl` and `SceneTextures.slang`. Replace the
   two-entry required array with usage-driven physical bindings. Keep the
   uniform layout synchronized with Slang and reflection.
@@ -442,7 +442,7 @@ Depends on Stage 1. Deliver verified shader reads on the existing single pass.
 
 Depends on Stage 2. Deliver a callable single-pass API for chains and tools.
 
-- [x] Extract the local pass in [PostProcessRendering.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessRendering.cpp).
+- [x] Extract the local pass in [PostProcessRendering.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessRendering.cpp).
   Adapt `FMaterialSceneTextureInputs` from the typed pass inputs at one
   boundary. Reuse shader resolution, prepared bindings and fullscreen draws
   from `PostProcessPasses.cpp`. Retain counted prepared state in RDG lambdas.
@@ -475,9 +475,9 @@ Instance parameter interpolation remains out of scope.
   the broad public header and link change with an all build. Exercise
   camera, editor preview, hit-proxy and renderer consumers.
 
-- [x] Replace the single proxy in [SceneView.h](../../Engine/Source/Runtime/Engine/Public/SceneView.h)
+- [x] Replace the single proxy in [SceneView.h](../../../../Engine/Source/Runtime/Engine/Public/SceneView.h)
   and single prepared draw with the collection and prepared chains.
-  Migrate [ViewportClient.cpp](../../Engine/Source/Runtime/Engine/Private/Client/ViewportClient.cpp)
+  Migrate [ViewportClient.cpp](../../../../Engine/Source/Runtime/Engine/Private/Client/ViewportClient.cpp)
   and every direct settings consumer. Test copy, assignment, repeated
   references, replacement, retirement during queued work and destruction.
 - [x] Filter by location, stable-sort signed priorities and advance only
@@ -501,7 +501,7 @@ Depends on Stage 4. Deliver editable, reloadable and cookable effects.
 
 - [x] Expose location, priority and output alpha for the post-process domain.
   Verify UE defaults on new assets and explicit legacy values on old ones.
-  Expand the depth choices in [MaterialGraphInputDetails.cpp](../../Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphInputDetails.cpp)
+  Expand the depth choices in [MaterialGraphInputDetails.cpp](../../../../Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphInputDetails.cpp)
   with the shared semantic list. Show filter availability, output units and
   unsupported-location diagnostics. Support undo, redo, duplication and
   domain changes without stale shader usage.
@@ -539,7 +539,7 @@ Supply one explicit inspection range parameter for depth with a nonzero default.
   unpacking and include nonreceivers. Prove the six assets can share one
   view without rerendering geometry, modifying production color or requiring
   Buffer Visualization code. Keep them out of ordinary runtime residency.
-- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Cover EngineTests material expressions, MaterialSceneTexturesVulkanTests,
   PostProcessVulkanTests and GBuffer qualification, affected RenderCoreTests,
   shader format tests, MaterialEditor, DurinEditor and discovered Engine
@@ -555,8 +555,8 @@ Supply one explicit inspection range parameter for depth with a nonzero default.
   Record revision, fixtures, package paths, range defaults, format, numeric
   tolerances, backend, tested selections and artifact locations in Current
   Status. Keep raw samples under ignored `Build/` or CI storage. Apply the
-  [result reuse policy](../Agents/Testing.md#choose-execution).
+  [result reuse policy](../../../Agents/Testing.md#choose-execution).
 - [x] Confirm the downstream plan can resolve the six exact packages and
   use the shared pass with reuse disabled. Record the passing handoff and
-  close under the [plan lifecycle](AGENTS.md#status-maintenance). Leave
+  close under the [plan lifecycle](../../AGENTS.md#status-maintenance). Leave
   the dependent plan blocked if any required acceptance gate remains open.

@@ -4,7 +4,7 @@ Summary: Bring UE 5.8 world post-process volumes, distance-based material instan
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
@@ -58,7 +58,7 @@ packages including /MaterialTests/Fade, FadeRed and FadeGreen. The warm
 run hit all four. The subsequent combined inspection corpus lives under
 Build/VolumeReplay/Cooked. Set DURIN_MATERIAL_GAME_CORPUS_DIR to the
 absolute Build/VolumeReplay directory for both commands in
-[material replay](../Runtime/Rendering/Materials/MaterialSystem.md).
+[material replay](../../../Runtime/Rendering/Materials/MaterialSystem.md).
 The cooked game loaded the map and shared the red instance with the
 camera. ShaderBuild remained unloaded. No cross-platform run.
 
@@ -91,8 +91,8 @@ Amount at 0.8125 and changed RGB from (0.0625, 0.25, 0.5) to
 
 ### Stage 6 handoff
 
-Through f0728a6d2, the [authoring guide](../Editor/Guides/PostProcessVolumes.md)
-and [composition contract](../Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition)
+Through f0728a6d2, the [authoring guide](../../../Editor/Guides/PostProcessVolumes.md)
+and [composition contract](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition)
 describe the supported workflow. The original Stage 3 walkthrough covers
 the global effect. The waiver covers camera preview, save and reopen,
 deletion and overlapping local volumes in the editor. See the Stage 5 restart follow-up for queued proxy lifetime coverage.
@@ -287,10 +287,10 @@ Reference source is the local promoted UE 5.8.0 build
 | UE source and behavior | Durin integration |
 | --- | --- |
 | `Runtime/Engine/Classes/Interfaces/Interface_PostProcessVolume.h` defines the property snapshot and distance query | Engine owns `FPostProcessVolumeProperties` and `IInterface_PostProcessVolume` |
-| `Runtime/Engine/Classes/Engine/PostProcessVolume.h` and `Private/PostProcessVolume.cpp` under Runtime/Engine define the actor, defaults and registration lifetime | `APostProcessVolume` owns settings and a non-colliding `DBoxComponent` root. Use the existing [actor lifecycle](../Runtime/World/LevelSystem.md) |
+| `Runtime/Engine/Classes/Engine/PostProcessVolume.h` and `Private/PostProcessVolume.cpp` under Runtime/Engine define the actor, defaults and registration lifetime | `APostProcessVolume` owns settings and a non-colliding `DBoxComponent` root. Use the existing [actor lifecycle](../../../Runtime/World/LevelSystem.md) |
 | `Runtime/Engine/Private/World.cpp` implements `PostProcessVolumeLess`, insertion, removal, `DoPostProcessVolume` and `AddPostProcessingSettings` | `DWorld` owns a sorted weak registry and applies contributions on the game thread |
 | `Runtime/Engine/Private/SceneView.cpp`, `Runtime/Engine/Private/LocalPlayer.cpp` and `Editor/UnrealEd/Private/EditorViewportClient.cpp` finalize world settings before camera overrides | Share one Engine path across `Engine.cpp`, `LevelEditorViewportClient.cpp` and `CameraPreviewViewportClient.cpp` |
-| `Runtime/Engine/Private/Materials/Material.cpp` and `MaterialInstance.cpp` implement `OverrideBlendableSettings` and `FindExistingBlendablePostProcessNode` | Extend existing `PostProcessSettings.cpp` and `DMaterialInstanceDynamic` support. Keep the [material submission contract](../Runtime/Rendering/Materials/MaterialSceneInputs.md#per-view-slot-and-preview) |
+| `Runtime/Engine/Private/Materials/Material.cpp` and `MaterialInstance.cpp` implement `OverrideBlendableSettings` and `FindExistingBlendablePostProcessNode` | Extend existing `PostProcessSettings.cpp` and `DMaterialInstanceDynamic` support. Keep the [material submission contract](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#per-view-slot-and-preview) |
 | UE brush bounds, persistent volume GUID and reusable view-state MIDs | Use an analytic oriented box, persisted actor GUID and Engine-owned per-view dynamic material instances (MIDs). RenderCore keeps its opaque view-state identity |
 
 ## Selected contracts
@@ -371,10 +371,10 @@ Reference source is the local promoted UE 5.8.0 build
 
 ## Implementation Stages
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows throughout. Each stage depends on the preceding stage. Record
 revision, selections, observations and remaining differences in Current
-Status. Use the [workspace module map](../Workspace/CodeModules.md) and
+Status. Use the [workspace module map](../../../Workspace/CodeModules.md) and
 search every workspace project's sources and tests when changing shared
 interfaces. Keep a working scene and reusable assertions across stages.
 
@@ -431,7 +431,7 @@ interfaces. Keep a working scene and reusable assertions across stages.
   constructor's camera-only override into the shared ordering. Preserve
   existing explicit view nodes without copying the previous frame's
   accumulated list. Keep lookup context game-thread-only.
-- [x] Route the [game and editor viewports](../Runtime/Rendering/Pipeline/ViewportRendering.md)
+- [x] Route the [game and editor viewports](../../../Runtime/Rendering/Pipeline/ViewportRendering.md)
   through the same composition path. Use the actual view origin for
   perspective and orthographic views. Use each preview's own world.
   Keep asset studios, thumbnails, isolated diagnostics and explicit
@@ -454,7 +454,7 @@ interfaces. Keep a working scene and reusable assertions across stages.
   using editor-only primitives. Keep the unbound actor selectable without
   drawing an infinite box or affecting scene depth.
 - [x] Expose the volume controls, exposure override and Post Process
-  Materials through [Level Editor Details](../Editor/Architecture/LevelEditing/LevelEditorDetails.md).
+  Materials through [Level Editor Details](../../../Editor/Architecture/LevelEditing/LevelEditorDetails.md).
   Share weighted-entry editing with camera settings. Support add, remove,
   reorder, reset, weight editing, material and instance selection, clearing
   and missing references. Filter by effective PostProcess domain and
@@ -519,7 +519,7 @@ interfaces. Keep a working scene and reusable assertions across stages.
   replay, plus discovered Sandbox consumers. Use a broad build if shared
   World or SceneView header changes prevent bounded consumer coverage.
   Record host, backend and any platform gaps. Apply the
-  [result reuse policy](../Agents/Testing.md#choose-execution).
+  [result reuse policy](../../../Agents/Testing.md#choose-execution).
 
 ### Stage 6: Publish the workflow and hand off
 
@@ -536,4 +536,4 @@ interfaces. Keep a working scene and reusable assertions across stages.
   cases. Leave its registry and UI to its own plan.
 - [x] Record final validation evidence and the visual acceptance waiver
   in Current Status and follow the
-  [plan lifecycle](AGENTS.md#status-maintenance).
+  [plan lifecycle](../../AGENTS.md#status-maintenance).

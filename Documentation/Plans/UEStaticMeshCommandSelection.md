@@ -39,7 +39,7 @@ The late lookup below describes the intermediate implementation.
 
 Source review at `3384ede11` found water depth and shading recording from
 prepared mesh passes. The comparison switches are gone. A smaller selection
-trace remains. [Shadow preparation](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+trace remains. [Shadow preparation](Archive/2026-12/ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
 owns the shared-caster proof. Stage 2 receiver implementation and Win64
 qualification are complete. One platform check remains open for Metal MRT
 readback on macOS. Stage 3 has adopted common lookup. Stage 4 timing remains open.
@@ -67,7 +67,7 @@ failure reporting and source lifetime. Keep dynamic providers, unsupported
 variants and frame-specific data on their existing paths.
 
 This plan owns early selection and its consumption. Coordinate changes to
-shared preparation with [Shadow Preparation Optimization](ShadowPreparationOptimization.md)
+shared preparation with [Shadow Preparation Optimization](Archive/2026-12/ShadowPreparationOptimization.md)
 Stages 2 and 4. Reuse matching evidence and leave its outstanding validation
 and batch-materialization work tracked there. [UE Render Thread Mechanism
 Alignment](UERenderThreadMechanismAlignment.md) owns task scheduling, thread
@@ -1112,7 +1112,7 @@ Depends on Stage 2. Use the same selection and fallback decisions for shadows.
   shadow batches, masked casters, per-cascade visibility, bias and LOD.
   Keep separate source validation and current frame data for each pass.
 
-The [shadow plan](ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
+The [shadow plan](Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
 owns mixed-LOD reuse, invalidation, image and overlap acceptance. Link its
 results here before closing Stage 5.
 
@@ -1152,7 +1152,7 @@ same check and matches the retained result. MaterialRenderingVulkanTests
 samplers and material replacement. StaticMeshRenderPreparationVulkanTests
 (14), StaticMeshPreparationTests (3) and EditorRenderingTests (76) cover
 publication, resource replacement, admission and editor consumers.
-See the [cascade verification](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+See the [cascade verification](Archive/2026-12/ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
 for the shared workload. This receipt makes no Release timing claim.
 
 ### Stage 5: Qualify and retire superseded preparation

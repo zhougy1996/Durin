@@ -4,7 +4,7 @@ Summary: Align Durin viewport buffer selection, post-process visualization mater
 
 Last reviewed: 2026-12-23
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-23
 
 ## Current Status
@@ -56,8 +56,8 @@ using the Stage 6B corpus and tolerances (`Build/bv7debuggame.log`,
 Without opt-in the catalog rejected an available FinalImage entry and its
 package stayed unloaded. Explicit opt-in replayed the cooked materials.
 
-Published [display and ownership rules](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
-and the [viewport guide](../Editor/Guides/BufferVisualization.md).
+Published [display and ownership rules](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
+and the [viewport guide](../../../Editor/Guides/BufferVisualization.md).
 Updated the GBuffer and deferred lighting references.
 
 ### Stage 7 diagnostic samples
@@ -66,7 +66,7 @@ Win64 Debug Vulkan on RTX 3090 with a competing game. For an optional
 timing baseline, repeat `MaterialRenderingVulkanTests` case
 `FMaterialRenderingVulkanTests.InspectionGraphsReadOneDeferredViewIndependently`
 alone with `DURIN_BUFFER_VISUALIZATION_EVIDENCE_DIR` set to a fresh absolute
-output directory on a [quiet GPU](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
+output directory on a [quiet GPU](../../../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
 Keep `Build/BV7-Diagnostic/buffers.csv` and `Build/bv7perfDiagnostic.log`
 separate from acceptance evidence.
 
@@ -199,7 +199,7 @@ its ordinary output when only the left view selected WorldNormal.
 
 Use the default rendering permutation for ordinary views. Pin feature level
 and quality only for explicit overrides, since the initialized view's SM5
-default can differ from the actual scene. See the [runtime contract](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials).
+default can differ from the actual scene. See the [runtime contract](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials).
 Stage 2 passed on 7ef69f030 plus this stage. Win64 Debug Vulkan native
 targets MaterialRenderingVulkanTests, MaterialSceneVulkanTests,
 RendererSceneContractTests, RendererSceneVulkanTests, ViewportTests and
@@ -208,7 +208,7 @@ WorldTests passed (Build/bv2check.log). The final renderer reproduced all
 after removing temporary capture code and strengthening the fixed-input
 checks (Build/bv2final.log). Other tested inputs were unchanged.
 
-The [Level viewport controls](../Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md#buffer-visualization)
+The [Level viewport controls](../../../Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md#buffer-visualization)
 enumerate 14 entries. BufferSelectionIsLocalAndPreservesShadingAndRasterModes
 covers repeated Lit, Unlit and wireframe changes. SeedsAndIsolatesNewWindowRenderSettingsPerSession
 checks that the PIE client drops the selection. No editor executable was
@@ -403,7 +403,7 @@ UE checkout at runtime.
   `IsDifferentToCurrentOverviewMaterialNames` on the parsed-list cache.
   Use the same enumeration for editor commands and name validation.
   Avoid a second Renderer registry.
-- In [SceneView.h](../../Engine/Source/Runtime/Engine/Public/SceneView.h),
+- In [SceneView.h](../../../../Engine/Source/Runtime/Engine/Public/SceneView.h),
   carry the equivalent of `EngineShowFlags.VisualizeBuffer` as
   `bVisualizeBuffer` and `FName CurrentBufferVisualizationMode` in per-view
   settings. Keep the Lit/Unlit and raster settings intact. Do not add a
@@ -455,7 +455,7 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
    `AddPostProcessMaterialPass`. Store the result in the context. Never
    feed a tile into another tile or into `AddPostProcessMaterialChain`.
    Preserve the view's active rect and select float output for raw captures.
-4. Integrate with [PostProcessRendering.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessRendering.cpp).
+4. Integrate with [PostProcessRendering.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessRendering.cpp).
    Preserve production material, history and capture inputs. Select display
    once, after normal display processing for the overview. Supply a separate
    output or a safe final viewport target. Keep the underlying scene for
@@ -476,10 +476,10 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
 
 ### Target mapping
 
-Use [GBuffer encoding](../Runtime/Rendering/Pipeline/GBuffer.md#record-encoding)
-and the shared [decode shader](../../Engine/Shaders/Slang/Material/GBufferDecode.slang).
+Use [GBuffer encoding](../../../Runtime/Rendering/Pipeline/GBuffer.md#record-encoding)
+and the shared [decode shader](../../../../Engine/Shaders/Slang/Material/GBufferDecode.slang).
 The names in the first column are stable request keys. Register the six
-[prerequisite assets](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
+[prerequisite assets](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
 from `/Engine/BufferVisualization/M_PP_<Key>` under their names without the
 `M_PP_` prefix. Retain the same pre-bloom inputs for every draw and set
 `bAllowSceneColorInputAsOutput = false`. Author
@@ -568,7 +568,7 @@ Depends on Stage 1. Deliver named GBuffer, depth and scene views.
   cannot unexpectedly replace the requested target. Remove the family
   GBuffer enum, shader, display branches and diagnostic-only tests.
   Keep direct attachment readback for production qualification.
-- [x] Extend [ViewportPresentation.cpp](../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPresentation.cpp)
+- [x] Extend [ViewportPresentation.cpp](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPresentation.cpp)
   with a Buffer Visualization submenu, active label, checked action, return
   action and unavailable reason. Enable Overview when Stage 3 lands.
   Keep asset previews and PIE independent of the Level viewport selection.
@@ -686,8 +686,8 @@ production effects. Use the completed image so inspection includes them.
 Depends on Stages 1 through 6, 6A and 6B. Qualify the simplified paths
 and `FinalImage` together. Deliver final evidence and durable documentation.
 
-- [x] Follow the [build workflow](../Agents/BuildAndRun.md) and
-  [test workflow](../Agents/Testing.md). Cover ViewportTests for view
+- [x] Follow the [build workflow](../../../Agents/BuildAndRun.md) and
+  [test workflow](../../../Agents/Testing.md). Cover ViewportTests for view
   values, EngineTests for renderer and material readbacks including
   `GBufferQualificationTests.cpp`, affected shader tests, DurinEditor and
   the Engine and Sandbox consumers found in Stage 0. Use the repository
@@ -710,9 +710,9 @@ and `FinalImage` together. Deliver final evidence and durable documentation.
 - [x] Record revision, selections, settings, tolerances, comparison results,
   artifact locations and remaining gates in Current Status. Keep raw samples
   under ignored `Build/` or retrievable CI storage. Apply the
-  [result reuse policy](../Agents/Testing.md#choose-execution).
+  [result reuse policy](../../../Agents/Testing.md#choose-execution).
 - [x] Publish runtime ownership and display rules under Runtime/Rendering,
   viewport behavior under Editor/Guides and update existing GBuffer and
   deferred references. Validate documentation.
 - [x] Close after all required gates pass under the
-  [plan lifecycle](AGENTS.md#status-maintenance).
+  [plan lifecycle](../../AGENTS.md#status-maintenance).

@@ -4,18 +4,18 @@ Summary: Reduce repeated StaticMesh collection, resource resolution and command-
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
 
-[Renderer P6](../Roadmaps/UE58RendererArchitecture.md#milestones) passed
+[Renderer P6](../../../Roadmaps/UE58RendererArchitecture.md#milestones) passed
 [final acceptance](#stage-4-final-acceptance-and-handoff) on 2026-12-22.
 Retain the submission-local shadow facts, flat admission indices, borrowed
 bindings and per-view material checks. Shadow depth has one pass for all
 draws, so uniform preparation can validate the groups directly and queue
 draws in one scan. The existing Stage 3 projection specialization stays in
-place. [P4](Archive/2026-12/UE58VisibilityAndInitViews.md) owns task scheduling.
+place. [P4](UE58VisibilityAndInitViews.md) owns task scheduling.
 
 The [quiet Release comparison](#quiet-release-qualification) reduced
 three-cascade resource preparation by 9.71–10.34% in each round. The
@@ -29,7 +29,7 @@ Retained draw selection uses the submitted batch index and the pass variant. Rep
 The proxy builds section and unified shadow mesh elements from published LOD resources. Scene-owned static batches extend the submitted mesh batch directly. The Win64 Debug build, StaticMeshTests, RendererSceneContractTests and all 29 isolated StaticMeshRenderPreparationVulkanTests cases passed. The single-process Vulkan suite exited with an access violation. A debugger run stopped in an NVIDIA driver thread during repeated device initialization.
 
 Ordinary static meshes now share admitted batches between the receiver and its
-cascades. See [render-thread alignment Stage 2](UERenderThreadMechanismAlignment.md#stage-2-build-a-dependency-driven-preparation-pipeline)
+cascades. See [render-thread alignment Stage 2](../../UERenderThreadMechanismAlignment.md#stage-2-build-a-dependency-driven-preparation-pipeline)
 for the workload comparison. Stage 3 now projects unit-w orthographic bounds
 by center and half-extent, with the general path resolving ambiguous boundaries.
 The renderer reuses the existing pass bindings directly when the draw command
@@ -80,8 +80,8 @@ resource preparation within a command and across cascades. Dependency comparison
 matched Release CPU diagnostics, final regression and source cleanup passed.
 
 The existing implementation contract remains
-[retained StaticMesh batch inputs](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
-The [directional shadow contract](../Runtime/Rendering/Features/DirectionalShadows.md)
+[retained StaticMesh batch inputs](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
+The [directional shadow contract](../../../Runtime/Rendering/Features/DirectionalShadows.md)
 describes submission and view lifetimes for shared inputs.
 
 ## Goal
@@ -309,7 +309,7 @@ exact retained run. The first unretained A/B qualification run was excluded from
 timing evidence; the saver now requires CSVs from the run named in its test log.
 Temporary comparison tests, controls and counters were removed before final
 regression. The implemented contract lives in
-[command-local Section resources](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#command-local-section-resources).
+[command-local Section resources](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#command-local-section-resources).
 
 Final validation used `3e9c43a5b` plus this implementation and the independent
 fixture fix `1dceb941b`. Final relevant source hashes and capture comparisons
@@ -944,7 +944,7 @@ submissions. The test checks one draw per cascade, two admitted snapshots,
 shared batch and command identity for LOD 2 and a distinct slot and command
 for LOD 0. The wireframe and replaced-list controls remain in place.
 
-The [P5 run](UEStaticMeshCommandSelection.md#stage-4-separate-material-and-water-pass-bindings)
+The [P5 run](../../UEStaticMeshCommandSelection.md#stage-4-separate-material-and-water-pass-bindings)
 covers the final production inputs. The directional shadow fixture now
 initializes default materials before registering the sky dome and sends
 world updates before sky captures so the material override and light toggle
@@ -1168,8 +1168,8 @@ Raw run summaries and the removed probe are under ignored
 Depends on all retained implementation stages. Outcome: validated final sources,
 durable contracts, retrievable evidence and no temporary comparison machinery.
 
-- [x] Follow [build selection](../Agents/BuildAndRun.md) and
-  [test/result reuse](../Agents/Testing.md). Validate owning modules and affected
+- [x] Follow [build selection](../../../Agents/BuildAndRun.md) and
+  [test/result reuse](../../../Agents/Testing.md). Validate owning modules and affected
   consumers; require one incremental `all` build when public layout/ABI or
   foundational changes prevent reliable bounded consumer coverage.
 - [x] Run focused StaticMesh preparation, renderer scene contracts, Spline and
@@ -1181,7 +1181,7 @@ durable contracts, retrievable evidence and no temporary comparison machinery.
 - [x] Alternate reference/new paths in matched small/high-overlap fixtures with
   three rounds of warm-up and samples; report median/P95, phase boundaries and
   aggregate cost. Confirm the result in the selected optimized configuration.
-- [x] If task behavior changes, reuse the [P4 workload](Archive/2026-12/UE58VisibilityAndInitViews.md)
+- [x] If task behavior changes, reuse the [P4 workload](UE58VisibilityAndInitViews.md)
   with more than 256 candidates. Verify caster membership and draws at both
   scales and report worker work and waits separately from wall time.
 - [x] Remove temporary tests, reference switches and detailed probes, restore the

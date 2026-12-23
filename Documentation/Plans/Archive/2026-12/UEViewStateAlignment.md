@@ -4,7 +4,7 @@ Summary: Unify per-view ownership in Renderer and replace per-draw ID lookup wit
 
 Last reviewed: 2026-12-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-22
 
 ## Current Status
@@ -98,8 +98,8 @@ passed (Build/vsall.log and Build/vsgame.log). MaterialCookTests and game
 replay shared DURIN_MATERIAL_GAME_CORPUS_DIR set to the absolute path of
 Build/VolumeReplay. A second full MaterialRenderingVulkanTests rerun also
 passed (Build/vsrepeat.log). Only documentation changed after validation.
-The [persistent view contract](../Runtime/Rendering/Scene/PersistentViewState.md)
-and [material composition rules](../Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition)
+The [persistent view contract](../../../Runtime/Rendering/Scene/PersistentViewState.md)
+and [material composition rules](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition)
 record the final behavior. Durin explicitly detaches outstanding owners on
 module shutdown and checks live renderer provenance. No multi-view origin
 sharing or post-retirement replay support was added.
@@ -123,7 +123,7 @@ preserve safe retirement across queued work, world changes and shutdown.
 
 Keep a Renderer-local collection of live states only where bulk invalidation,
 diagnostics or shutdown require enumeration. Ordinary draws must not search
-it. Preserve the existing [material composition rules](../Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition).
+it. Preserve the existing [material composition rules](../../../Runtime/Rendering/Materials/MaterialSceneInputs.md#volume-and-camera-composition).
 Changes to shader compatibility, stateless material previews, temporal
 algorithms, multi-view origin sharing and new rendering features are outside
 this migration.
@@ -149,9 +149,9 @@ owner and a queued delete for the same object.
 
 Execute in order. Keep each stage buildable. Update Current Status with
 the decision, changed callers, tested revision, results and remaining
-risks. Follow the [build](../Agents/BuildAndRun.md) and
-[test](../Agents/Testing.md) workflows. Apply the
-[result reuse policy](../Agents/Testing.md#choose-execution) to final inputs.
+risks. Follow the [build](../../../Agents/BuildAndRun.md) and
+[test](../../../Agents/Testing.md) workflows. Apply the
+[result reuse policy](../../../Agents/Testing.md#choose-execution) to final inputs.
 
 ### Stage 0: Freeze lifetime and compatibility contracts
 
@@ -232,7 +232,7 @@ risks. Follow the [build](../Agents/BuildAndRun.md) and
   Keep explicit offscreen stateless use available.
 - [x] Replace per-ID and bulk invalidation operations. Exercise camera,
   device and manual resets with active, retiring and unrelated views.
-  Preserve distinct [cloud and HZB reset rules](../Runtime/Rendering/Scene/PersistentViewState.md#feature-publication-and-reset-rules).
+  Preserve distinct [cloud and HZB reset rules](../../../Runtime/Rendering/Scene/PersistentViewState.md#feature-publication-and-reset-rules).
 - [x] Drain accepted work and detach references before releasing Renderer
   resources. Exercise shutdown, late owner destruction, restart and
   world travel with queued views. Prove a new renderer cannot inherit
@@ -271,5 +271,5 @@ risks. Follow the [build](../Agents/BuildAndRun.md) and
   `Build/`. Make performance claims only with comparable measurements.
 - [x] Update the owning persistent view and material documentation.
   Record deviations from UE, evidence and final acceptance in Current
-  Status. Close using the [plan lifecycle](AGENTS.md#status-maintenance)
+  Status. Close using the [plan lifecycle](../../AGENTS.md#status-maintenance)
   only after the final inputs satisfy the gates.
