@@ -104,7 +104,8 @@ namespace Durin
 			if (Action == EMenuAction::Back) Toggle();
 			else if (Action == EMenuAction::Confirm) Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
 			else if (Action == EMenuAction::Previous || Action == EMenuAction::Next)
-				Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, Action == EMenuAction::Previous});
+				Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0,
+					Action == EMenuAction::Previous ? EKeyModFlags::Shift : EKeyModFlags::None});
 		}
 	}
 
@@ -158,7 +159,7 @@ namespace Durin
 		const bool bPrevious = Key == EKey::Up || Key == EKey::Left;
 		const bool bNext = Key == EKey::Down || Key == EKey::Right;
 		Dispatch({EMonaInput::KeyDown, {}, bPrevious || bNext ? EKey::Tab : Key, 0,
-			bPrevious || (Mods & EKeyModFlags::Shift) != EKeyModFlags::None, bRepeat});
+			bPrevious ? Mods | EKeyModFlags::Shift : Mods, bRepeat});
 		return true;
 	}
 

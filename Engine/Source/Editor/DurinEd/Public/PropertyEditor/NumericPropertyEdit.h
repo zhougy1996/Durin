@@ -29,6 +29,7 @@ namespace Durin::PropertyEditor
 		// During passive refresh the form already resolved the live owner.
 		DURINED_API virtual auto IsEditable(const DObject* LiveOwner = nullptr) const -> bool;
 		auto IsActive() const -> bool { return Session.IsActive(); }
+		auto IsInteger() const -> bool { return Storage == EStorage::Int32; }
 		auto GetLeaf() const -> const FProperty* { return Leaf; }
 		auto GetMemberProperty() const -> const FProperty* { return MemberProperty; }
 

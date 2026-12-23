@@ -64,15 +64,20 @@ namespace Durin
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Wheel, CaptureLost, FocusLost };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, CaptureLost, FocusLost, FocusReceived };
+	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	struct FMonaInput
 	{
 		EMonaInput Type;
 		FVector2f Position{}; // Logical surface coordinates
 		EKey Key = EKey::None;
 		float WheelDelta = 0;
-		bool bShift = false;
+		EKeyModFlags Mods = EKeyModFlags::None;
 		bool bRepeat = false;
+		uint32 Codepoint = 0;
+		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
+
+		auto Has(EKeyModFlags Flag) const -> bool { return (Mods & Flag) != EKeyModFlags::None; }
 	};
 
 	struct FMonaReply
@@ -107,6 +112,11 @@ namespace Durin
 		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
 		virtual auto RevealChild(const MWidget&) -> void {}
+		// A popup is attached to the surface, outside the anchor's measured subtree.
+		using FPlacement = FMonaRect (*)(FMonaRect Anchor, FVector2f Desired, FVector2f Extent);
+		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content, FPlacement Place) -> bool;
+		MONACORE_API auto DismissPopup() -> void;
+		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto HasFocus() const -> bool;
 		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }

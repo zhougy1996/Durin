@@ -1050,6 +1050,112 @@ TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
 	EXPECT_FALSE(Combo->IsOpen());
 }
 
+TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({240, 400}, 1));
+	auto Stack = std::make_shared<MVerticalBox>();
+	int Clicks = 0;
+	auto First = std::make_shared<MButton>("First", [&] { ++Clicks; });
+	Stack->AddChild(First);
+	for (int I = 0; I < 3; ++I) Stack->AddChild(std::make_shared<MLabel>("Row"));
+	std::vector<size_t> Picks;
+	auto Combo = std::make_shared<MComboBox>("State", std::vector<std::string>(20, "Same"),
+		[&](size_t Index) {
+			Picks.push_back(Index);
+			Root.SetContent(std::make_shared<MLabel>("Replacement"));
+		});
+	Stack->AddChild(Combo);
+	auto Last = std::make_shared<MButton>("Last", [&] { ++Clicks; });
+	Stack->AddChild(Last);
+	ASSERT_TRUE(Root.SetContent(Stack));
+	ASSERT_TRUE(Root.SetFocus(Combo));
+	Root.Update();
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	const auto Size = Stack->GetCachedDesiredSize();
+	const float Bottom = Size.y - Last->GetCachedDesiredSize().y / 2;
+	ASSERT_TRUE(Root.SetSurface({240, Size.y}, 1));
+	ASSERT_TRUE(Key(EKey::Enter));
+	const auto Open = Root.Update();
+	EXPECT_EQ(Root.Update(), Open);
+	EXPECT_EQ(Stack->GetCachedDesiredSize(), Size);
+	EXPECT_NE(Root.Pick({10, 5}), First);
+	EXPECT_EQ(Root.Pick({10, Bottom}), Last);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, Bottom}}));
+	Root.Dispatch({EMonaInput::Up, {10, Bottom}});
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_EQ(Clicks, 0);
+	EXPECT_EQ(Root.GetFocus(), Combo);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Up));
+	ASSERT_TRUE(Root.SetSurface({240, Size.y}, 1.5f));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Wheel, {12, 12}, {}, 1}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {12, 12}}));
+	ASSERT_TRUE(Root.GetCapture());
+	Root.CancelInteraction();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_TRUE(Picks.empty());
+	ASSERT_TRUE(Root.SetFocus(Combo));
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Up) && Key(EKey::Enter));
+	EXPECT_EQ(Picks, (std::vector<size_t>{19}));
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_FALSE(Root.GetFocus());
+}
+
+TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
+{
+	using namespace Durin;
+	using Clock = std::chrono::steady_clock;
+	using Us = std::chrono::duration<double, std::micro>;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestoreApplication
+	{
+		std::shared_ptr<FGenericApplication> Previous = GApp;
+		~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+	} Restore;
+	Mona::FMonaApplication::Create();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({240, 200}, 1));
+	auto Stack = std::make_shared<MVerticalBox>();
+	auto Field = std::make_shared<MEditableText>("seed", MEditableText::FCommit{});
+	auto Combo = std::make_shared<MComboBox>("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
+	Stack->AddChild(Field);
+	Stack->AddChild(Combo);
+	ASSERT_TRUE(Root.SetContent(Stack));
+	const auto* Path = std::getenv("DURIN_MONA_CONTROLS");
+	std::ofstream Out;
+	if (Path)
+	{
+		Out.open(Path, std::ios::out | std::ios::noreplace);
+		ASSERT_TRUE(Out);
+		Out << "typing_us,popup_us,idle_us\n";
+	}
+	for (int I = 0; I < (Path ? 120 : 1); ++I)
+	{
+		ASSERT_TRUE(Root.SetFocus(Field));
+		Root.Update();
+		const auto Start = Clock::now();
+		const bool Typed = Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'x'});
+		Root.Update();
+		const auto Typing = Us(Clock::now() - Start).count();
+		ASSERT_TRUE(Typed);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+		ASSERT_TRUE(Root.SetFocus(Combo));
+		Root.Update();
+		const auto Before = Clock::now();
+		const bool Opened = Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		const auto Snapshot = Root.Update();
+		const auto End = Clock::now();
+		const auto Clean = Root.Update();
+		const auto Idle = Us(Clock::now() - End).count();
+		ASSERT_TRUE(Opened && Combo->IsOpen());
+		EXPECT_EQ(Snapshot, Clean);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+		if (I >= 20) Out << Typing << ',' << Us(End - Before).count() << ',' << Idle << '\n';
+	}
+}
+
 TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 {
 	using namespace Durin;
@@ -1066,12 +1172,12 @@ TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	EXPECT_EQ(Root.GetFocus(), First);
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
-	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter, 0, false, true});
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter, 0, EKeyModFlags::None, true});
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
 	EXPECT_EQ(Root.GetFocus(), Last);
 	EXPECT_GT(Stack->GetOffset(), 0);
 	EXPECT_EQ(Root.Pick({5, 59}), Last);
-	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, true});
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift});
 	EXPECT_EQ(Root.GetFocus(), First);
 	EXPECT_EQ(Stack->GetOffset(), 0);
 	Root.Dispatch({EMonaInput::Down, {5, 5}});
@@ -1119,6 +1225,128 @@ TEST(FMonaControls, FractionalDragKeepsPrecisionAndReleasesOnRejection)
 	EXPECT_EQ(Cancels, 1);
 }
 
+TEST(FMonaControls, SingleLineTextKeepsUnicodeDraftLocalUntilAccepted)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({90, 42}, 1.5f));
+	std::vector<EMonaTextCommit> Commits;
+	auto Text = std::make_shared<MEditableText>("seed", [&](const std::string& Value, EMonaTextCommit Reason) {
+		if (Value == "!") return false;
+		Commits.push_back(Reason);
+		return true;
+	});
+	ASSERT_TRUE(Root.SetContent(Text));
+	ASSERT_TRUE(Root.SetFocus(Text));
+	auto Key = [&](EKey Code, EKeyModFlags Mods = EKeyModFlags::None) {
+		return Root.Dispatch({EMonaInput::KeyDown, {}, Code, 0, Mods});
+	};
+	auto Type = [&](uint32 Code) { return Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = Code}); };
+	ASSERT_TRUE(Key(EKey::A, EKeyModFlags::Control));
+	ASSERT_TRUE(Type(0x4e2d) && Type(0x1f680) && Type('\n'));
+	EXPECT_EQ(Text->GetDraft().size(), 7u);
+	ASSERT_TRUE(Key(EKey::Backspace));
+	EXPECT_EQ(Text->GetDraft().size(), 3u);
+	ASSERT_TRUE(Key(EKey::Z, EKeyModFlags::Control));
+	EXPECT_EQ(Text->GetDraft().size(), 7u);
+	ASSERT_TRUE(Key(EKey::Y, EKeyModFlags::Control));
+	EXPECT_EQ(Text->GetDraft().size(), 3u);
+	ASSERT_TRUE(Key(EKey::Home) && Key(EKey::Right, EKeyModFlags::Shift) && Type('!'));
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_TRUE(Text->HasValidationError());
+	EXPECT_EQ(Text->GetText(), "seed");
+	ASSERT_TRUE(Key(EKey::Escape));
+	ASSERT_TRUE(Key(EKey::A, EKeyModFlags::Control));
+	ASSERT_TRUE(Type('x') && Type(' ') && Type('y'));
+	ASSERT_TRUE(Key(EKey::Home) && Key(EKey::Delete) && Key(EKey::End));
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(Text->GetText(), " y");
+	ASSERT_TRUE(Root.SetFocus({}));
+	EXPECT_EQ(Commits, (std::vector{EMonaTextCommit::Enter}));
+	ASSERT_TRUE(Root.SetFocus(Text));
+	ASSERT_TRUE(Type('z'));
+	ASSERT_TRUE(Root.SetFocus({}));
+	EXPECT_EQ(Text->GetText(), " yz");
+	EXPECT_EQ(Commits.back(), EMonaTextCommit::FocusTransfer);
+	ASSERT_TRUE(Root.SetFocus(Text));
+	Text->SetText("reset");
+	ASSERT_TRUE(Type('e') && Type(0x301));
+#if defined(_WIN32)
+	ASSERT_TRUE(Key(EKey::Backspace));
+	EXPECT_EQ(Text->GetDraft(), "reset");
+#endif
+	for (int I = 0; I < 15; ++I) ASSERT_TRUE(Type('W'));
+	const auto Stable = Root.Update();
+	EXPECT_EQ(Root.Update(), Stable);
+	FMonaStyle Style;
+	Text->SetStyle(Style);
+	EXPECT_EQ(Root.Update(), Stable);
+	const auto Size = Text->GetCachedDesiredSize();
+	Style.Selection ^= 0x00ffffff;
+	Text->SetStyle(Style);
+	EXPECT_NE(Root.Update(), Stable);
+	EXPECT_EQ(Text->GetCachedDesiredSize(), Size);
+	Style.Padding += 2;
+	Text->SetStyle(Style);
+	Root.Update();
+	EXPECT_GT(Text->GetCachedDesiredSize().y, Size.y);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {30, 18}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {80, 18}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {80, 18}}));
+	Root.CancelInteraction();
+	EXPECT_EQ(Text->GetText(), "reset");
+	Text->SetReadOnly(true);
+	EXPECT_FALSE(Root.SetFocus(Text));
+	EXPECT_EQ(Commits.size(), 2u);
+}
+
+TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({200, 40}, 1));
+	std::vector<EMonaEdit> Events;
+	const double Original = 1.234567890123;
+	auto Number = std::make_shared<MNumericDrag>(Original, FMonaNumber{.Precision = 1, .Caption = "Range", .Units = "m"},
+		[&](EMonaEdit Phase, double Value) { Events.push_back(Phase); return std::optional(Value); });
+	ASSERT_TRUE(Root.SetContent(Number));
+	ASSERT_TRUE(Root.SetFocus(Number));
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto Type = [&](std::string_view Input) {
+		for (char Code : Input) EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Code)}));
+	};
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	EXPECT_EQ(Number->GetNumber(), Original);
+	EXPECT_TRUE(Events.empty());
+	for (auto Invalid : {"-", "1a", "1e500", "nan", "inf"})
+	{
+		ASSERT_TRUE(Key(EKey::Enter));
+		Type(Invalid);
+		ASSERT_TRUE(Key(EKey::Enter));
+		EXPECT_TRUE(Number->HasValidationError());
+		ASSERT_TRUE(Key(EKey::Escape));
+	}
+	EXPECT_TRUE(Events.empty());
+	ASSERT_TRUE(Key(EKey::Enter));
+	Type("7.5");
+	Number->SetNumber(3.);
+	EXPECT_FALSE(Number->IsEditingText());
+	ASSERT_TRUE(Key(EKey::Enter));
+	Type("-1.25");
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(Number->GetNumber(), -1.25);
+	EXPECT_EQ(Events, (std::vector{EMonaEdit::Begin, EMonaEdit::PreviewText, EMonaEdit::Commit}));
+	auto Integer = std::make_shared<MNumericDrag>(2, -10, 10, MNumericDrag::FEdit{});
+	ASSERT_TRUE(Root.SetContent(Integer));
+	ASSERT_TRUE(Root.SetFocus(Integer));
+	ASSERT_TRUE(Key(EKey::Enter));
+	Type("3.5");
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_TRUE(Integer->HasValidationError());
+	ASSERT_TRUE(Root.SetFocus({}));
+	EXPECT_EQ(Integer->GetNumber(), 2);
+}
+
 TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 {
 	using namespace Durin;
@@ -1130,6 +1358,8 @@ TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 	Root.Dispatch({EMonaInput::Down, {8, 4}});
 	Root.Dispatch({EMonaInput::Up, {8, 4}});
 	EXPECT_TRUE(Events.empty());
+	ASSERT_TRUE(Drag->IsEditingText());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
 	for (int Case = 0; Case < 3; ++Case)
 	{
 		Events.clear();
@@ -1662,8 +1892,10 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	{
 		FProbe() : MBox({100, 100}, 1) {}
 		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
+		std::vector<uint32> Characters;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
+			if (Event.Type == EMonaInput::Character) Characters.push_back(Event.Codepoint);
 			if (Event.Type == EMonaInput::Down)
 			{
 				++Begins;
@@ -1671,6 +1903,8 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 			}
 			if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape)
 			{
+				EXPECT_TRUE(Event.Has(EKeyModFlags::Control));
+				EXPECT_TRUE(Event.bRepeat);
 				++Escapes;
 				return {.bHandled = true, .bRelease = true};
 			}
@@ -1682,6 +1916,17 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	struct FObserver final : Mona::FMonaEventHandler
 	{
 		int Down = 0, Up = 0;
+		int Characters = 0, Releases = 0;
+		auto OnKeyChar(const std::shared_ptr<FGenericWindow>&, uint32) -> bool override
+		{
+			++Characters;
+			return true;
+		}
+		auto OnKeyUp(const std::shared_ptr<FGenericWindow>&, EKey, EKeyModFlags) -> bool override
+		{
+			++Releases;
+			return true;
+		}
 		auto OnMouseDown(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
 		{
 			++Down;
@@ -1775,8 +2020,14 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Immediate->Down, 1);
 	EXPECT_EQ(Probe->Begins, 1);
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
-	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::None, false);
+	EXPECT_TRUE(Handler->OnKeyChar(Native, 0x1f680));
+	EXPECT_TRUE(Handler->OnKeyChar(Native, 0xd800));
+	EXPECT_EQ(Probe->Characters, (std::vector<uint32>{0x1f680}));
+	EXPECT_EQ(Immediate->Characters + Gameplay->Characters, 0);
+	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::Control, true);
 	Handler->OnKeyUp(Native, EKey::Escape, EKeyModFlags::None);
+	EXPECT_EQ(Gameplay->Releases, 1);
+	EXPECT_EQ(Immediate->Releases, 0);
 	Handler->OnMouseCaptureLost(Native);
 	EXPECT_EQ(Probe->Escapes, 1);
 	EXPECT_EQ(Probe->Losses, 0);

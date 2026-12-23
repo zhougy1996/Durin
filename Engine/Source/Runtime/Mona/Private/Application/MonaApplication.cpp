@@ -631,8 +631,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Dispatch({EMonaInput::KeyDown, {}, Key, 0,
-				(Mods & EKeyModFlags::Shift) != EKeyModFlags::None, IsRepeat});
+			Surface->Dispatch({EMonaInput::KeyDown, {}, Key, 0, Mods, IsRepeat});
 			return true;
 		}
 		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnKeyDown(InPlatformWindow, Key, Mods, IsRepeat);
@@ -644,7 +643,7 @@ namespace Durin::Mona
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			Surface->Dispatch({EMonaInput::KeyUp, {}, Key});
+			Surface->Dispatch({EMonaInput::KeyUp, {}, Key, 0, Mods});
 			if (GameEventHandler) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 			return true;
 		}
@@ -655,7 +654,11 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool
 	{
-		if (FindSurface(InPlatformWindow)) return true;
+		if (auto Surface = FindSurface(InPlatformWindow))
+		{
+			Surface->Dispatch({.Type = EMonaInput::Character, .Codepoint = Codepoint});
+			return true;
+		}
 		return MonaEventHandler ? MonaEventHandler->OnKeyChar(InPlatformWindow, Codepoint) : false;
 	}
 

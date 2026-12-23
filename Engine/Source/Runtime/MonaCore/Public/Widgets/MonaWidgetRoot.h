@@ -21,6 +21,7 @@ namespace Durin
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
 		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
 		MONACORE_API auto CancelInteraction() -> void;
+		MONACORE_API auto SetFocus(const std::shared_ptr<MWidget>& Target) -> bool;
 		auto GetFocus() const -> std::shared_ptr<MWidget> { return Focus.lock(); }
 		auto GetCapture() const -> std::shared_ptr<MWidget> { return Capture.lock(); }
 
@@ -34,6 +35,8 @@ namespace Durin
 		};
 
 		auto FlushEdits() -> void;
+		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> void;
+		auto ClosePopup() -> void;
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
 		auto Measure() -> void;
@@ -41,6 +44,9 @@ namespace Durin
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
 		std::shared_ptr<MWidget> Content;
+		std::shared_ptr<MWidget> Popup;
+		std::weak_ptr<MWidget> Anchor;
+		MWidget::FPlacement PlacePopup = nullptr;
 		std::weak_ptr<MWidget> Focus;
 		std::weak_ptr<MWidget> Capture;
 		// Track invalidation across deferred detach, reattach and host cancellation.

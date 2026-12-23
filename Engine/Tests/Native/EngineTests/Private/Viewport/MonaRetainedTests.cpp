@@ -379,6 +379,60 @@ TEST_F(FMonaRetainedTests, RemovedRequesterDoesNotTakeFocus)
 	EXPECT_EQ(Root.Pick({0, 0}), First);
 }
 
+TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTransfers)
+{
+	struct FField final : MBox
+	{
+		FField() : MBox({60, 24}, 1) {}
+		std::vector<FMonaInput> Events;
+		std::function<void()> Lost;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			Events.push_back(Event);
+			if (Event.Type == EMonaInput::FocusLost && Lost) Lost();
+			return {.bHandled = true, .bFocus = Event.Type == EMonaInput::Down};
+		}
+	};
+	FMonaWidgetRoot Root, Other;
+	auto Stack = std::make_shared<MVerticalBox>();
+	auto A = std::make_shared<FField>();
+	auto B = std::make_shared<FField>();
+	Stack->AddChild(A);
+	Stack->AddChild(B);
+	ASSERT_TRUE(Root.SetSurface({120, 80}, 1));
+	ASSERT_TRUE(Root.SetContent(Stack));
+	ASSERT_FALSE(Other.SetFocus(A));
+	ASSERT_TRUE(Root.SetFocus(A));
+	EXPECT_EQ(A->Events.back().Type, EMonaInput::FocusReceived);
+	const auto Clean = Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::A, 0, EKeyModFlags::Control, true}));
+	EXPECT_TRUE(A->Events.back().Has(EKeyModFlags::Control));
+	EXPECT_TRUE(A->Events.back().bRepeat);
+	for (uint32 Code : {0x4e2du, 0x1f680u})
+	{
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = Code}));
+		EXPECT_EQ(A->Events.back().Codepoint, Code);
+		EXPECT_FALSE(Other.Dispatch({.Type = EMonaInput::Character, .Codepoint = Code}));
+	}
+	EXPECT_FALSE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 0xd800}));
+	EXPECT_FALSE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 0x110000}));
+	EXPECT_EQ(A->Events.size(), 4u);
+	EXPECT_EQ(Root.Update(), Clean);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 28}}));
+	EXPECT_EQ(A->Events.back().FocusCause, EMonaFocusCause::Pointer);
+	EXPECT_EQ(Root.GetFocus(), B);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
+	EXPECT_EQ(A->Events.back().FocusCause, EMonaFocusCause::Navigation);
+	A->Lost = [&] { Stack->RemoveChild(B); };
+	EXPECT_FALSE(Root.SetFocus(B));
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(B->Events.back().FocusCause, EMonaFocusCause::Cancel);
+	EXPECT_FALSE(Root.SetFocus(B));
+	ASSERT_TRUE(Stack->SetCollapsed(true));
+	EXPECT_FALSE(Root.SetFocus(A));
+}
+
 TEST_F(FMonaRetainedTests, HostCancellationDuringDownInvalidatesPendingReply)
 {
 	FMonaWidgetRoot Root;

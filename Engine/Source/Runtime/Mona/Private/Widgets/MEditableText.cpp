@@ -1,0 +1,282 @@
+#include "Widgets/MControls.h"
+
+#include "Fonts/MonaFontServices.h"
+#include "Misc/StringConvert.h"
+
+namespace Durin
+{
+	struct MTextEntry::FDraft
+	{
+		struct FState
+		{
+			std::string Text;
+			size_t Anchor = 0, Caret = 0;
+		};
+		FState Current;
+		std::string Baseline;
+		std::vector<FState> Undo, Redo;
+		bool Selecting = false, Invalid = false;
+		std::shared_ptr<const FMonaTextLayout> Layout;
+		std::vector<Mona::FCaretStop> Stops;
+		float Scroll = 0;
+
+		auto Measure(const FMonaStyle& Style, float Scale) -> FVector2f
+		{
+			Stops.clear();
+			Layout = Mona::FMonaFontServices::Shape(Current.Text, Style, Scale, &Stops);
+			if (Stops.empty())
+			{
+				// Standalone backends without shaping still navigate entire UTF-8 scalars.
+				Stops.push_back({0, 0});
+				for (size_t I = 0; I < Current.Text.size();)
+				{
+					do { ++I; } while (I < Current.Text.size() && (Current.Text[I] & 0xc0) == 0x80);
+					Stops.push_back({I, float(Stops.size()) * Style.FontSize * 0.6f});
+				}
+			}
+			Current.Caret = Stop(Current.Caret)->Byte;
+			Current.Anchor = Stop(Current.Anchor)->Byte;
+			const auto Size = Layout ? Layout->Size : FVector2f{Stops.back().X, Style.FontSize};
+			return Size + FVector2f{Style.Padding * 2 + 2, Style.Padding * 2};
+		}
+
+		auto Stop(size_t Byte) const -> std::vector<Mona::FCaretStop>::const_iterator
+		{
+			auto It = std::ranges::lower_bound(Stops, Byte, {}, &Mona::FCaretStop::Byte);
+			return It == Stops.end() ? std::prev(It) : It;
+		}
+
+		auto Replace(std::string_view Insert, std::optional<size_t> Other = {}) -> void
+		{
+			const size_t Anchor = Other.value_or(Current.Anchor);
+			const size_t From = std::min(Anchor, Current.Caret);
+			const size_t To = std::max(Anchor, Current.Caret);
+			if (From == To && Insert.empty()) return;
+			if (Undo.size() == 64) Undo.erase(Undo.begin());
+			Undo.push_back(Current);
+			Redo.clear();
+			Current.Text.replace(From, To - From, Insert);
+			Current.Anchor = Current.Caret = From + Insert.size();
+		}
+
+		auto Command(const FMonaInput& Event) -> bool
+		{
+			auto& [Text, Anchor, Caret] = Current;
+			const auto Key = Event.Key;
+			const bool Shift = Event.Has(EKeyModFlags::Shift);
+			if (Event.Type == EMonaInput::Character)
+			{
+				const auto Code = Event.Codepoint;
+				if (Code < 32 || (Code >= 127 && Code <= 159) || Code == 0x2028 || Code == 0x2029) return true;
+				Replace(StringUtils::CodepointToUtf8(Code));
+				return true;
+			}
+			if (Event.Type != EMonaInput::KeyDown) return false;
+			if (Event.Has(EKeyModFlags::Control | EKeyModFlags::Super))
+			{
+				if (Key == EKey::A)
+				{
+					Anchor = 0;
+					Caret = Text.size();
+					return true;
+				}
+				if (Key != EKey::Z && Key != EKey::Y) return false;
+				const bool Forward = Key == EKey::Y || Shift;
+				auto& From = Forward ? Redo : Undo;
+				auto& To = Forward ? Undo : Redo;
+				if (!From.empty())
+				{
+					To.push_back(std::move(Current));
+					Current = std::move(From.back());
+					From.pop_back();
+				}
+				return true;
+			}
+			const auto It = Stop(Caret);
+			const size_t Left = It == Stops.begin() ? 0 : std::prev(It)->Byte;
+			const size_t Right = std::next(It) == Stops.end() ? Text.size() : std::next(It)->Byte;
+			switch (Key)
+			{
+			case EKey::Home: Caret = 0; break;
+			case EKey::End: Caret = Text.size(); break;
+			case EKey::Left: Caret = !Shift && Caret != Anchor ? std::min(Caret, Anchor) : Left; break;
+			case EKey::Right: Caret = !Shift && Caret != Anchor ? std::max(Caret, Anchor) : Right; break;
+			case EKey::Backspace:
+			case EKey::Delete:
+				Replace({}, Caret != Anchor ? Anchor : Key == EKey::Backspace ? Left : Right);
+				return true;
+			default: return false;
+			}
+			if (!Shift) Anchor = Caret;
+			return true;
+		}
+	};
+
+	auto MTextEntry::BeginText(std::string Initial, bool SelectAll) -> void
+	{
+		if (Draft) return;
+		Draft = std::make_shared<FDraft>();
+		Draft->Baseline = Initial;
+		Draft->Current.Caret = Initial.size();
+		Draft->Current.Anchor = SelectAll ? 0 : Initial.size();
+		Draft->Current.Text = std::move(Initial);
+		Invalidate(EMonaDirty::MeasureLeaf);
+	}
+
+	auto MTextEntry::GetDraft() const -> std::string_view
+	{
+		return Draft ? std::string_view(Draft->Current.Text) : std::string_view{};
+	}
+
+	auto MTextEntry::HasValidationError() const -> bool { return Draft && Draft->Invalid; }
+
+	auto MTextEntry::CancelText() -> void
+	{
+		Draft.reset();
+		if (CanChange()) Invalidate(EMonaDirty::MeasureLeaf);
+	}
+
+	auto MTextEntry::ComputeDesiredSize() const -> FVector2f
+	{
+		return Draft ? Draft->Measure(GetStyle(), GetSurfaceScale()) : MLabel::ComputeDesiredSize();
+	}
+
+	auto MTextEntry::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		if (!Draft) return {};
+		auto& State = Draft->Current;
+		const bool Key = Event.Type == EMonaInput::KeyDown;
+		if (Event.Type == EMonaInput::CaptureLost || (Key && Event.Key == EKey::Escape)
+			|| (Event.Type == EMonaInput::FocusLost && Event.FocusCause == EMonaFocusCause::Cancel))
+		{
+			CancelText();
+			return {.bHandled = true, .bRelease = true};
+		}
+		if (Event.Type == EMonaInput::FocusLost || (Key && Event.Key == EKey::Enter))
+		{
+			auto Editing = Draft;
+			const auto Reason = Key ? EMonaTextCommit::Enter : EMonaTextCommit::FocusTransfer;
+			const bool Accepted = State.Text == Editing->Baseline || AcceptText(State.Text, Reason);
+			if (Editing == Draft)
+			{
+				if (Accepted || !Key) CancelText();
+				else
+				{
+					Draft->Invalid = true;
+					Invalidate(EMonaDirty::Paint);
+				}
+			}
+			return {.bHandled = true, .bRelease = true};
+		}
+		if (Draft->Stops.empty()) Draft->Measure(GetStyle(), GetSurfaceScale());
+		if (Event.Type == EMonaInput::Down || (Draft->Selecting && (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)))
+		{
+			const auto X = Event.Position.x - GetArrangedBounds().Min.x - GetStyle().Padding + Draft->Scroll;
+			State.Caret = std::ranges::min_element(Draft->Stops, {}, [X](auto Stop) { return std::abs(Stop.X - X); })->Byte;
+			const bool Down = Event.Type == EMonaInput::Down;
+			if (Down) State.Anchor = State.Caret;
+			Draft->Selecting = Event.Type != EMonaInput::Up;
+			Invalidate(EMonaDirty::Paint);
+			return {.bHandled = true, .bFocus = Down, .bCapture = Down, .bRelease = !Draft->Selecting};
+		}
+		if (Event.Type != EMonaInput::KeyDown && Event.Type != EMonaInput::Character) return {};
+		const auto Before = State.Text;
+		if (!Draft->Command(Event)) return {};
+		if (Before != State.Text)
+		{
+			Draft->Invalid = false;
+			Invalidate(EMonaDirty::MeasureLeaf);
+		}
+		else Invalidate(EMonaDirty::Paint);
+		return {.bHandled = true};
+	}
+
+	auto MTextEntry::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const auto& Style = GetStyle();
+		Out.push_back({Bounds, Clip, Style.Background});
+		if (!Draft)
+		{
+			MLabel::OnPaint(Out, Bounds, Clip);
+			return;
+		}
+		const auto& State = Draft->Current;
+		const auto X = Draft->Stop(State.Caret)->X;
+		const auto Anchor = Draft->Stop(State.Anchor)->X;
+		const auto Start = Bounds.Min + FVector2f(Style.Padding);
+		const float Width = std::max(0.f, Bounds.Max.x - Style.Padding - Start.x - 2);
+		Draft->Scroll = std::clamp(Draft->Scroll, std::max(0.f, X - Width), std::max(0.f, X));
+		const float Left = Start.x - Draft->Scroll;
+		const float End = Bounds.Max.y - Style.Padding;
+		if (State.Caret != State.Anchor)
+			Out.push_back({{{Left + std::min(X, Anchor), Start.y}, {Left + std::max(X, Anchor), End}}, Clip, Style.Selection});
+		if (const auto& Layout = Draft->Layout; Layout && Layout->Mask)
+		{
+			const FVector2f Origin{Left, Start.y};
+			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = Style.Foreground, .Text = Layout});
+		}
+		if (HasFocus())
+		{
+			Out.push_back({{{Left + X, Start.y}, {Left + X + 1, End}}, Clip, Style.Foreground});
+			Bounds.Min.y = Bounds.Max.y - 2;
+			Out.push_back({Bounds, Clip, Draft->Invalid ? Style.Error : Style.Focus});
+		}
+	}
+
+	static auto SingleLine(std::string Text) -> std::string
+	{
+		std::erase_if(Text, [](char Ch) { return Ch == '\r' || Ch == '\n'; });
+		return Text;
+	}
+
+	MEditableText::MEditableText(std::string Initial, FCommit OnCommit, FMonaStyle Style)
+		: MTextEntry(SingleLine(std::move(Initial)), std::move(Style)), Commit(std::move(OnCommit)) {}
+
+	auto MEditableText::SetText(std::string Value) -> void
+	{
+		Value = SingleLine(std::move(Value));
+		if (!CanChange() || Value == GetText()) return;
+		if (IsEditingText()) CancelText();
+		MLabel::SetText(std::move(Value));
+	}
+
+	auto MEditableText::SetReadOnly(bool ReadOnly) -> void
+	{
+		if (!CanChange() || bReadOnly == ReadOnly) return;
+		bReadOnly = ReadOnly;
+		if (ReadOnly && IsEditingText()) CancelText();
+		Invalidate(EMonaDirty::Paint);
+	}
+
+	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		if (bReadOnly) return {};
+		if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
+			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && Event.Key != EKey::Escape))
+			BeginText(GetText(), false);
+		return MTextEntry::OnInput(Event);
+	}
+
+	auto MEditableText::AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool
+	{
+		if (Commit && !Commit(Text, Reason)) return false;
+		if (IsEditingText()) SetText(Text);
+		return true;
+	}
+
+	auto MEditableText::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		MTextEntry::OnPaint(Out, Bounds, Clip);
+		if (HasFocus() && !IsEditingText())
+		{
+			auto Line = Bounds;
+			Line.Min.y = Line.Max.y - 2;
+			Out.push_back({Line, Clip, GetStyle().Focus});
+		}
+		if (bReadOnly)
+		{
+			Bounds.Max.x = Bounds.Min.x + 3;
+			Out.push_back({Bounds, Clip, GetStyle().Disabled});
+		}
+	}
+}

@@ -1,5 +1,4 @@
 #include "Widgets/MControls.h"
-#include "Fonts/MonaFontServices.h"
 
 namespace Durin
 {
@@ -100,7 +99,7 @@ namespace Durin
 
 	auto MComboBox::UpdateCaption() -> void
 	{
-		const auto& Text = bOpen ? Options[Highlight] : Selected ? Options[*Selected] : Unknown;
+		const auto& Text = Selected ? Options[*Selected] : Unknown;
 		SetText(Caption + "     " + Text);
 	}
 
@@ -110,64 +109,107 @@ namespace Durin
 		if (Index == Selected && InUnknown == Unknown) return;
 		Selected = Index;
 		Unknown = InUnknown;
-		SetOpen(false);
+		DismissPopup();
 		UpdateCaption();
 	}
 
-	auto MComboBox::SetOpen(bool Open) -> void
+	class MComboBox::MOption final : public MLabel
 	{
-		if (bOpen == Open) return;
-		bOpen = Open;
+	public:
+		MOption(const std::shared_ptr<MComboBox>& Combo, size_t InIndex, const FMonaStyle& Style)
+			: MLabel(Combo->Options[InIndex], Style), Owner(Combo), Index(InIndex) {}
+
+	private:
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			auto Size = MLabel::ComputeDesiredSize();
+			Size.y = std::max(Size.y, GetStyle().FontSize + 2 * GetStyle().Padding);
+			return Size;
+		}
+
+		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			if (auto Combo = Owner.lock())
+			{
+				PaintControl(Out, Bounds, Clip, GetStyle(), Combo->Selected == Index, Combo->Highlight == Index);
+				MLabel::OnPaint(Out, Bounds, Clip);
+			}
+		}
+
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			auto Combo = Owner.lock();
+			if (!Combo || !Combo->IsOpen()) return {};
+			const bool Inside = GetArrangedClip().Contains(Event.Position);
+			if (Inside && Event.Type == EMonaInput::Move && Combo->Highlight != Index)
+			{
+				Combo->Highlight = Index;
+				Invalidate(EMonaDirty::Paint);
+			}
+			auto Reply = HandlePress(Event, Pressed, Inside, [&] { Combo->Choose(Index); });
+			Reply.bFocus = false;
+			return Reply;
+		}
+
+		std::weak_ptr<MComboBox> Owner;
+		size_t Index;
+		bool Pressed = false;
+	};
+
+	auto MComboBox::OpenMenu() -> void
+	{
+		auto Self = std::static_pointer_cast<MComboBox>(shared_from_this());
+		auto List = std::make_shared<MScrollBox>();
+		for (size_t I = 0; I < Options.size(); ++I) List->AddChild(std::make_shared<MOption>(Self, I, GetStyle()));
+		auto Place = [](FMonaRect Anchor, FVector2f Desired, FVector2f Extent) {
+			const float Below = Extent.y - Anchor.Max.y;
+			const bool Above = Desired.y > Below && Anchor.Min.y > Below;
+			const float Height = std::min(Desired.y, Above ? Anchor.Min.y : Below);
+			const float Width = std::min(Extent.x, std::max(Desired.x, Anchor.Max.x - Anchor.Min.x));
+			const float X = std::min(Anchor.Min.x, Extent.x - Width);
+			const float Y = Above ? Anchor.Min.y - Height : Anchor.Max.y;
+			return FMonaRect{{X, Y}, {X + Width, Y + Height}};
+		};
+		if (!ShowPopup(List, Place)) return;
+		Menu = List;
 		Highlight = Selected.value_or(0);
-		UpdateCaption();
-		Invalidate(EMonaDirty::MeasureLeaf);
+		List->RevealRow(Highlight);
+		Invalidate(EMonaDirty::Paint);
+	}
+
+	auto MComboBox::OnPopupDismissed() -> void
+	{
+		Menu.reset();
+		bPressed = false;
+		Invalidate(EMonaDirty::Paint);
+	}
+
+	auto MComboBox::Choose(size_t Index) -> void
+	{
+		DismissPopup();
+		if (Index != Selected && Select) Select(Index);
 	}
 
 	auto MComboBox::ComputeDesiredSize() const -> FVector2f
 	{
-		auto Size = MLabel::ComputeDesiredSize();
 		const auto& Style = GetStyle();
-		RowHeight = std::max(Size.y, Style.FontSize + 2 * Style.Padding);
+		auto Size = MLabel::ComputeDesiredSize();
 		Size.x += Style.FontSize + Style.Padding;
-		Size.y = RowHeight;
-		Lines.clear();
-		if (bOpen)
-		{
-			for (const auto& Option : Options)
-			{
-				auto& Line = Lines.emplace_back(Mona::FMonaFontServices::Shape(Option, Style, GetSurfaceScale()));
-				if (Line) Size.x = std::max(Size.x, Line->Size.x + Style.Padding * 3);
-				Size.y += RowHeight;
-			}
-		}
+		Size.y = std::max(Size.y, Style.FontSize + 2 * Style.Padding);
 		return Size;
 	}
 
 	auto MComboBox::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
-		Bounds.Max.y = Bounds.Min.y + RowHeight;
 		PaintControl(Out, Bounds, Clip, Style, HasFocus(), bPressed);
 		MLabel::OnPaint(Out, Bounds, Clip);
 		const float X = Bounds.Max.x - Style.Padding - 6;
 		for (int I = 0; I < 3; ++I)
 		{
-			const float Y = Bounds.Min.y + RowHeight * 0.5f + (bOpen ? 1 - I : I - 1) * 2;
+			const float Y = (Bounds.Min.y + Bounds.Max.y) * 0.5f + (IsOpen() ? 1 - I : I - 1) * 2;
 			const float Half = 5.f - 2.f * I;
 			Out.push_back({{{X - Half, Y}, {X + Half, Y + 2}}, Clip, Style.Foreground});
-		}
-		if (!bOpen) return;
-		for (size_t I = 0; I < Lines.size(); ++I)
-		{
-			Bounds.Min.y = Bounds.Max.y;
-			Bounds.Max.y += RowHeight;
-			if (Bounds.Min.y >= Clip.Max.y) break;
-			if (Bounds.Max.y <= Clip.Min.y) continue;
-			PaintControl(Out, Bounds, Clip, Style, Selected == I, Highlight == I);
-			const auto& Line = Lines[I];
-			if (!Line || !Line->Mask) continue;
-			const auto Start = Bounds.Min + FVector2f{2 * Style.Padding, Style.Padding};
-			Out.push_back({.Bounds = {Start, Start + Line->Size}, .Clip = Clip, .Color = Style.Foreground, .Text = Line});
 		}
 	}
 
@@ -175,58 +217,47 @@ namespace Durin
 	{
 		if (Options.empty()) return {};
 		const bool Key = Event.Type == EMonaInput::KeyDown;
-		if (bOpen && (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost
+		if (IsOpen() && (Event.Type == EMonaInput::CaptureLost
 			|| (Key && Event.Key == EKey::Escape)))
 		{
-			bPressed = false;
-			SetOpen(false);
+			DismissPopup();
 			return {.bHandled = true, .bRelease = true};
 		}
 		if (Key && !bPressed && (Event.Key == EKey::Down || Event.Key == EKey::Up))
 		{
-			if (!bOpen) SetOpen(true);
-			else
+			if (auto List = Menu.lock())
 			{
 				Highlight = (Highlight + (Event.Key == EKey::Down ? 1 : Options.size() - 1)) % Options.size();
-				UpdateCaption();
-				Invalidate(EMonaDirty::Paint);
+				List->RevealRow(Highlight);
 			}
+			else OpenMenu();
 			return {.bHandled = true};
 		}
-		const bool Inside = GetArrangedClip().Contains(Event.Position);
-		const size_t Row = Inside && RowHeight > 0 ? static_cast<size_t>((Event.Position.y - GetArrangedBounds().Min.y) / RowHeight) : 0;
-		if (Event.Type == EMonaInput::Down) PressedRow = Row;
-		if (bOpen && Event.Type == EMonaInput::Move && Row && Row <= Options.size() && Highlight != Row - 1)
-		{
-			Highlight = Row - 1;
-			Invalidate(EMonaDirty::Paint);
-		}
-		auto Reply = HandlePress(Event, bPressed, Inside && Row == PressedRow, [&] {
-			if (!bOpen || (!Key && !Row)) return SetOpen(!bOpen);
-			const size_t Choice = Key ? Highlight : Row - 1;
-			SetOpen(false);
-			if (Choice < Options.size() && Choice != Selected && Select) Select(Choice);
+		auto Reply = HandlePress(Event, bPressed, GetArrangedClip().Contains(Event.Position), [&] {
+			if (!IsOpen()) OpenMenu();
+			else if (Key) Choose(Highlight);
+			else DismissPopup();
 		});
 		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
 		return Reply;
 	}
 
 	MNumericDrag::MNumericDrag(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle InStyle)
-		: MNumericDrag(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max},
+		: MNumericDrag(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
 			[Handler = std::move(OnEdit)](EMonaEdit Phase, double Next) {
 				if (Handler) Handler(Phase, static_cast<int32>(Next));
 				return Next;
 			}, std::move(InStyle)) {}
 
 	MNumericDrag::MNumericDrag(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit, FMonaStyle InStyle)
-		: MLabel({}, std::move(InStyle))
+		: MTextEntry({}, std::move(InStyle))
 	{
 		RebindNumber(Initial, std::move(InFormat), std::move(OnEdit));
 	}
 
 	auto MNumericDrag::RebindNumber(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit) -> bool
 	{
-		if (IsMounted() || bEditing) return false;
+		if (IsMounted() || bEditing || IsEditingText()) return false;
 		Format = std::move(InFormat);
 		Edit = std::move(OnEdit);
 		if (Format.Minimum && !std::isfinite(*Format.Minimum)) Format.Minimum.reset();
@@ -248,7 +279,9 @@ namespace Durin
 
 	auto MNumericDrag::SetNumber(double NewValue) -> void
 	{
-		if (CanChange() && !bEditing && std::isfinite(NewValue) && Value != NewValue) Display(NewValue);
+		if (!CanChange() || bEditing || !std::isfinite(NewValue) || Value == NewValue) return;
+		if (IsEditingText()) CancelText();
+		Display(NewValue);
 	}
 
 	auto MNumericDrag::Display(double Next) -> void
@@ -260,21 +293,30 @@ namespace Durin
 		SetText(Format.Caption + Number + Format.Units);
 	}
 
-	auto MNumericDrag::Preview(double Next) -> void
+	auto MNumericDrag::Preview(double Next, EMonaEdit Phase) -> bool
 	{
-		if (!std::isfinite(Next)) return;
+		if (!std::isfinite(Next)) return false;
 		if (Format.Minimum) Next = std::max(*Format.Minimum, Next);
 		if (Format.Maximum) Next = std::min(*Format.Maximum, Next);
-		if (Next == Proposed) return;
+		if (Next == Proposed) return true;
 		if (!bChanged)
 		{
-			if (Edit && !Edit(EMonaEdit::Begin, Original)) return Finish(false);
+			if (Edit && !Edit(EMonaEdit::Begin, Original))
+			{
+				Finish(false);
+				return false;
+			}
 			bChanged = true;
 		}
 		Proposed = Next;
-		const auto Accepted = Edit ? Edit(EMonaEdit::Preview, Next) : std::optional(Next);
-		if (!Accepted || !std::isfinite(*Accepted)) return Finish(false);
+		const auto Accepted = Edit ? Edit(Phase, Next) : std::optional(Next);
+		if (!Accepted || !std::isfinite(*Accepted))
+		{
+			Finish(false);
+			return false;
+		}
 		Display(*Accepted);
+		return true;
 	}
 
 	auto MNumericDrag::Finish(bool bAccept) -> void
@@ -289,8 +331,35 @@ namespace Durin
 		Display(Accepted && std::isfinite(*Accepted) ? *Accepted : Original);
 	}
 
+	auto MNumericDrag::AcceptText(const std::string& Text, EMonaTextCommit) -> bool
+	{
+		double Next = 0;
+		const auto End = Text.data() + Text.size();
+		auto Parse = [&](auto& ValueToParse) {
+			const auto Result = std::from_chars(Text.data(), End, ValueToParse);
+			return Result.ec == std::errc{} && Result.ptr == End;
+		};
+		if (Format.bInteger)
+		{
+			int32 Integer;
+			if (!Parse(Integer)) return false;
+			Next = Integer;
+		}
+		else if (!Parse(Next) || !std::isfinite(Next)) return false;
+		Original = Proposed = Value;
+		if (!Preview(Next, EMonaEdit::PreviewText)) return false;
+		Finish(true);
+		return true;
+	}
+
 	auto MNumericDrag::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
+		if (IsEditingText()) return MTextEntry::OnInput(Event);
+		if (!bEditing && Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Enter && !Event.bRepeat)
+		{
+			BeginText(std::format("{}", Value), true);
+			return {.bHandled = true};
+		}
 		if (!bEditing && Event.Type == EMonaInput::Down)
 		{
 			Proposed = Original = Value;
@@ -305,7 +374,12 @@ namespace Durin
 			{
 				const double Delta = std::round((double(Event.Position.x) - Origin) / 4.0);
 				Preview(Original + Delta * Format.Step);
-				if (bEditing && Event.Type == EMonaInput::Up) Finish(true);
+				if (bEditing && Event.Type == EMonaInput::Up)
+				{
+					const bool Click = !bChanged && Delta == 0 && GetArrangedClip().Contains(Event.Position);
+					Finish(true);
+					if (Click) BeginText(std::format("{}", Value), true);
+				}
 				return {.bHandled = true, .bRelease = !bEditing};
 			}
 			if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
@@ -329,6 +403,7 @@ namespace Durin
 
 	auto MNumericDrag::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
+		if (IsEditingText()) return MTextEntry::OnPaint(Out, Bounds, Clip);
 		PaintControl(Out, Bounds, Clip, GetStyle(), HasFocus(), bEditing);
 		if (Format.Minimum && Format.Maximum && *Format.Maximum > *Format.Minimum)
 		{
@@ -339,6 +414,13 @@ namespace Durin
 			if (Ratio > 0) Out.push_back({Bar, Clip, GetStyle().Focus});
 		}
 		MLabel::OnPaint(Out, Bounds, Clip);
+	}
+
+	auto MScrollBox::RevealRow(size_t Index) -> void
+	{
+		if (!CanChange()) return;
+		RequestedRow = Index;
+		Invalidate(EMonaDirty::Arrange);
 	}
 
 	auto MScrollBox::ScrollBy(float Delta) -> void
@@ -369,7 +451,13 @@ namespace Durin
 
 	auto MScrollBox::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
-		Offset = std::min(Offset, std::max(0.f, GetCachedDesiredSize().y - (Bounds.Max.y - Bounds.Min.y)));
+		const float Height = Bounds.Max.y - Bounds.Min.y;
+		if (auto Index = std::exchange(RequestedRow, {}); Index && *Index < RowEnds.size())
+		{
+			const float Top = *Index ? RowEnds[*Index - 1] : 0;
+			Offset = std::min(Top, std::max(Offset, RowEnds[*Index] - Height));
+		}
+		Offset = std::min(Offset, std::max(0.f, GetCachedDesiredSize().y - Height));
 		const float Origin = Bounds.Min.y - Offset;
 		const auto Clip = GetArrangedClip();
 		const auto First = std::ranges::upper_bound(RowEnds, Clip.Min.y - Origin);

@@ -146,9 +146,11 @@ namespace Durin::LevelEditor
 			Active = Binding;
 		}
 		else if (Active != Binding) return {};
-		else if (Phase == EMonaEdit::Preview)
+		else if (Phase == EMonaEdit::Preview || Phase == EMonaEdit::PreviewText)
 		{
-			if (!IsCurrent() || !Binding->PreviewSlider(Value, Error) || !IsCurrent() || Active != Binding)
+			const bool Accepted = IsCurrent() && (Phase == EMonaEdit::PreviewText
+				? Binding->Preview(Value, Error) : Binding->PreviewSlider(Value, Error));
+			if (!Accepted || !IsCurrent() || Active != Binding)
 			{
 				Settle(false);
 				if (!Error.empty()) Editor.ReportEditError(std::move(Error));
@@ -172,7 +174,8 @@ namespace Durin::LevelEditor
 	{
 		const auto Params = Binding.GetParameters();
 		return {.Minimum = Params.Minimum, .Maximum = Params.Maximum, .Step = Params.Step, .Precision = Params.Precision,
-			.Caption = std::string(Label) + "     ", .Units = Params.Units.empty() ? "" : " " + std::string(Params.Units)};
+			.Caption = std::string(Label) + "     ", .Units = Params.Units.empty() ? "" : " " + std::string(Params.Units),
+			.bInteger = Binding.IsInteger()};
 	}
 
 	auto FMonaDetails::MakeValueWidget(DSceneComponent& Owner, const PropertyEditor::FRetainedPropertyRow& Row)
@@ -274,7 +277,7 @@ namespace Durin::LevelEditor
 			}
 			Form->AddChild(MakeValueWidget(*Target, Row));
 		}
-		Form->AddChild(std::make_shared<MLabel>("Drag or use arrows   ·   Esc to cancel", Caption));
+		Form->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", Caption));
 		for (bool bRedo : {false, true})
 			Form->AddChild(std::make_shared<MButton>(bRedo ? "Redo" : "Undo", [Weak, Version, bRedo] {
 				if (auto Self = Weak.lock(); Self && Version == Self->Generation)

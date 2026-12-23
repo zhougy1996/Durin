@@ -64,12 +64,13 @@ namespace Durin::Mona
 			}
 
 			DURIN_NONCOPYABLE(FWindowsFontBackend)
-			auto Shape(const std::string& Text, const FMonaStyle& Style, float Scale) -> std::shared_ptr<const FMonaTextLayout>;
+			auto Shape(const std::string& Text, const FMonaStyle& Style, float Scale,
+				std::vector<FCaretStop>* Stops = nullptr) -> std::shared_ptr<const FMonaTextLayout>;
 		};
 
 		thread_local std::optional<FWindowsFontBackend> Backend;
 
-		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style, float Scale)
+		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
 			-> std::shared_ptr<const FMonaTextLayout>
 		{
 			if (!Draw) return {};
@@ -97,6 +98,29 @@ namespace Durin::Mona
 			if (FAILED(Layout->GetMetrics(&Metrics)) || FAILED(Layout->GetOverhangMetrics(&Ink))) return {};
 			float X = std::ceil(std::max(0.f, Ink.left));
 			float Y = std::ceil(std::max(0.f, Ink.top));
+			if (Stops)
+			{
+				// Map DirectWrite clusters to UTF-8 before raster scaling. Whitespace has no atlas quads.
+				Stops->push_back({0, X});
+				size_t Byte = 0;
+				for (UINT32 Pos = 0; Pos < Content.size();)
+				{
+					DWRITE_HIT_TEST_METRICS Hit{};
+					float Right, Top;
+					if (FAILED(Layout->HitTestTextPosition(Pos, TRUE, &Right, &Top, &Hit)) || !Hit.length)
+					{
+						Stops->clear();
+						break;
+					}
+					Pos += Hit.length;
+					for (UINT32 Units = 0; Units < Hit.length && Byte < Text.size();)
+					{
+						Units += static_cast<uint8>(Text[Byte]) >= 0xf0 ? 2 : 1;
+						do { ++Byte; } while (Byte < Text.size() && (Text[Byte] & 0xc0) == 0x80);
+					}
+					Stops->push_back({Byte, X + Right});
+				}
+			}
 			auto Result = std::make_shared<FMonaTextLayout>();
 			Result->Size.x = std::clamp(std::ceil(X + std::max(Metrics.widthIncludingTrailingWhitespace,
 				Metrics.layoutWidth + Ink.right)), 1.f, 4096.f);
@@ -179,13 +203,13 @@ namespace Durin::Mona
 #endif
 	}
 
-	auto FMonaFontServices::Shape(const std::string& Text, const FMonaStyle& Style, float Scale)
+	auto FMonaFontServices::Shape(const std::string& Text, const FMonaStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
 		-> std::shared_ptr<const FMonaTextLayout>
 	{
 #if defined(_WIN32)
-		if (Backend) return Backend->Shape(Text, Style, Scale);
+		if (Backend) return Backend->Shape(Text, Style, Scale, Stops);
 		// Standalone widget roots can measure before application creation.
-		return FWindowsFontBackend{}.Shape(Text, Style, Scale);
+		return FWindowsFontBackend{}.Shape(Text, Style, Scale, Stops);
 #else
 		return {};
 #endif

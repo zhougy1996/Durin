@@ -351,6 +351,28 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ASSERT_TRUE(History->Undo());
 	Details->Refresh();
 	EXPECT_EQ(Drag->GetNumber(), Before);
+	ASSERT_TRUE(Key(EKey::Enter));
+	for (char Ch : std::string_view("12345.000000123"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	EXPECT_EQ(Cloud->GetMaximumDistance(), Before);
+	ASSERT_TRUE(Key(EKey::Enter));
+	Details->Refresh();
+	EXPECT_EQ(Drag->GetNumber(), Cloud->GetMaximumDistance());
+	EXPECT_NE(Drag->GetNumber(), Before);
+	ASSERT_EQ(History->GetQueueLength(), 3u);
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	EXPECT_EQ(Drag->GetNumber(), Before);
+	ASSERT_TRUE(History->Redo());
+	Details->Refresh();
+	const auto Accepted = Cloud->GetMaximumDistance();
+	ASSERT_TRUE(Key(EKey::Enter));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '9'}));
+	Selection.SelectComponent(Sky);
+	Details->Refresh();
+	EXPECT_FALSE(Drag->IsEditingText());
+	EXPECT_EQ(Cloud->GetMaximumDistance(), Accepted);
+	EXPECT_EQ(History->GetQueueLength(), 3u);
 	Details->Close();
 }
 
