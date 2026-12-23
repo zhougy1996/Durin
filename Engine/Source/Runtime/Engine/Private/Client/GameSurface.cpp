@@ -36,7 +36,12 @@ namespace Durin
 
 	auto FGameLayerHost::Detach() -> void
 	{
-		Root.SetContent(nullptr);
+		if (Layer)
+		{
+			Root.SetContent(nullptr);
+			// A detached host may never paint again. Release its last HUD snapshot now.
+			Root.Update();
+		}
 		if (bPausedHere && World.IsValid()) World.Get()->SetPaused(false);
 		bPausedHere = bMenu = bRestoreCapture = bRestoreInput = false;
 		Layer.reset();

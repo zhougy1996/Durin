@@ -302,7 +302,7 @@ namespace Durin::VulkanRHI
 		{
 			MarkSwapchainNeedsRecreate();
 			PrepareSwapchain();
-			if (Swapchain == nullptr || RHIBackBuffer.GetReference() != &Target)
+			if (bSwapchainNeedsRecreate || Swapchain == nullptr || RHIBackBuffer.GetReference() != &Target)
 			{
 				return nullptr;
 			}

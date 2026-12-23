@@ -19,6 +19,7 @@ def summarize_camera_rows(rows):
     if len(rows) != 12 * 780:
         raise ValueError("expected six complete camera row pairs")
     height = float(rows[0]["height"])
+    has_refresh = "refresh_us" in rows[0]
     if not 0 < height <= 60:
         raise ValueError("camera rows outside the fixture")
     result = {}
@@ -38,11 +39,15 @@ def summarize_camera_rows(rows):
                     preview = float(row["preview_us"])
                     update = float(row["root_update_us"]) if host == "retained" else 0
                     total = float(row["total_us"])
-                    if not (math.isfinite(total) and 0 <= preview <= total and 0 <= update <= total - preview + 1e-6):
+                    refresh = float(row["refresh_us"]) if has_refresh and host == "retained" else 0
+                    if not (math.isfinite(total) and 0 <= preview <= total and 0 <= refresh
+                            and 0 <= update <= total - preview - refresh + 1e-6):
                         raise ValueError("invalid nested camera row timings")
                 fields = ["total_us", "preview_us"]
                 if host == "retained":
                     fields.append("root_update_us")
+                    if has_refresh:
+                        fields.append("refresh_us")
                 result[key] = {k: distribution(float(r[k]) for r in run[180:]) for k in fields}
     return result
 

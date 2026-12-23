@@ -29,7 +29,7 @@ namespace Durin::LevelEditor
 		auto Add(DObject& Owner, const std::shared_ptr<FBinding>& Binding, const std::shared_ptr<MNumericDrag>& Control) -> void;
 		auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
 		auto InvalidateAll() -> void { bAll = true; }
-		auto Refresh() -> bool;
+		auto Refresh(const DSceneComponent* LiveOwner = nullptr) -> bool;
 		auto Clear() -> void;
 
 	private:
@@ -37,6 +37,7 @@ namespace Durin::LevelEditor
 		{
 			std::shared_ptr<FBinding> Binding;
 			std::shared_ptr<MNumericDrag> Control;
+			double LastValue;
 			bool bDirty = false;
 		};
 		std::unordered_multimap<const DObject*, FRow> ByOwner;

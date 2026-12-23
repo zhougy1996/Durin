@@ -4,7 +4,7 @@ Summary: Define Actor/Component inspection targets, component aggregation, gener
 
 Modules: LevelEditor, DurinEd, Engine, Mona
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
 ## Host Ownership
 
@@ -20,6 +20,13 @@ In the Windows Level Editor, **Window → Panels → Mona Details** opens or foc
 The companion shows relative location and, on cameras, the field of view from ProjectionSettings. Its [numeric bindings](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/ComponentNumberEdit.cpp) settle immediate input before opening a [preview session](../PropertyEditing/ReflectedPropertyEditing.md#edit-session-lifecycle). A location proposal updates one coordinate in a fresh detached vector. The handle targets the reflected coordinate so cancelling restores just that axis. Display precision never defines the undo boundary.
 
 Object changes and history replay mark values for silent refresh. Selection and access changes replace the rows. A generation check rejects callbacks from retired rows. On release the accepted net change joins the current transaction or creates one independent record. Escape, capture loss, deactivation and companion close cancel the preview. The level toolkit settles edits before component deletion and map teardown. Saving the current level requests commit on a still-current target. The companion's Undo and Redo buttons use the toolkit history commands.
+
+Direct setters such as viewport gizmo writes can bypass property notifications.
+Each numeric binding compares its component getter with the last model value
+held by the row. A mismatch, a pending notification or history replay triggers
+the same reflected read and silent control update. The comparison only skips
+unchanged samples. Edit sessions still validate through property handles.
+Moving a parent alone leaves the child's relative coordinates unchanged.
 
 ## Actor And Component Targets
 

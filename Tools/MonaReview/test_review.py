@@ -23,6 +23,11 @@ class ReviewTests(unittest.TestCase):
                                      x=min(step, 120 - step) / 10, preview_us=0, total_us=i, root_update_us=0))
         report = summarize(rows, "rows")
         self.assertEqual(report["drag", "3", "retained"]["total_us"], (479, 749, 779))
+        for row in rows:
+            row["refresh_us"] = row["frame"] if row["host"] == "retained" else ""
+        self.assertEqual(summarize(rows, "rows")["idle", "1", "retained"]["refresh_us"], (479, 749, 779))
+        with self.assertRaises(ValueError):
+            summarize(rows[:-1] + [dict(rows[-1], root_update_us=1)], "rows")
         for field, value in (("x", 0), ("height", 39), ("frame", 778), ("preview_us", 800)):
             with self.assertRaises(ValueError):
                 summarize(rows[:-1] + [dict(rows[-1], **{field: value})], "rows")

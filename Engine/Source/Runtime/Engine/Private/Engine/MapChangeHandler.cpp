@@ -15,6 +15,7 @@
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Archive.h"
 #include "IRendererModule.h"
 #include "Rendering/SceneInterface.h"
@@ -207,14 +208,23 @@ namespace Durin
 			if (auto Result = Preflight(); !Result) return Fail(Result.error());
 			if (Phase != EMapChangePhase::Preflight) return;
 			SetPhase(EMapChangePhase::LoadingAssets);
-			if (Host.GetWorld()) Host.ForceGarbageCollection();
-			Host.ReleaseSceneWorld();
-			if (Host.IsShutdownRequested()) return;
-			Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, Path.IsPackage() ? nullptr : DWorld::StaticClass());
-			if (Path.IsPackage())
-				Assets->SetLoadCompletedCallback([this](FStreamableHandle& Handle) { CapturePackagedWorld(Handle); });
-			return;
+			if (Host.GetWorld())
+			{
+				Host.ReleaseSceneWorld();
+				// The frame owner must purge the old generation before reusing its package names.
+				Host.ForceGarbageCollection(true);
+				return;
+			}
+			[[fallthrough]];
 		case EMapChangePhase::LoadingAssets:
+			if (!Assets)
+			{
+				if (Host.IsShutdownRequested() || Private::IsFullPurgeRequested()) return;
+				Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, Path.IsPackage() ? nullptr : DWorld::StaticClass());
+				if (Path.IsPackage())
+					Assets->SetLoadCompletedCallback([this](FStreamableHandle& Handle) { CapturePackagedWorld(Handle); });
+				return;
+			}
 			if (!Assets->IsComplete() || (Preload && !Preload->IsComplete())) return;
 			if (Preload)
 			{

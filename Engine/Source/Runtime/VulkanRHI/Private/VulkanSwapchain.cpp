@@ -297,39 +297,35 @@ namespace Durin::VulkanRHI
 	auto FVulkanSwapchain::AcquireImageIndex(FVulkanSemaphore** OutImageAcquiredSemaphore) -> uint32
 	{
 		CheckRHIExecutionThread();
-		FVulkanSemaphore* CurrentSemaphore = ImageAcquiredSemaphores[NextSemaphoreIndex];
-		NextSemaphoreIndex = (NextSemaphoreIndex + 1) % ImageAcquiredSemaphores.size();
-
-		const vk::ResultValue<uint32> Result = [&] {
+		FVulkanSemaphore* CurrentSemaphore = ImageAcquiredSemaphores[Acquisition.NextSemaphoreIndex];
+		const vk::Result Result = [&] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Presentation.AcquireImage");
-			return Device.GetHandle().acquireNextImageKHR(Swapchain,
-				GetSwapchainAcquireTimeout(PresentationPolicy),
-				CurrentSemaphore->GetHandle(), nullptr);
+			return Acquisition.Acquire(Device.GetHandle(), Swapchain, GetSwapchainAcquireTimeout(PresentationPolicy),
+				CurrentSemaphore->GetHandle(), ImageAcquiredSemaphores.size(), VULKAN_HPP_DEFAULT_DISPATCHER);
 		}();
 
-		if (Result.result != vk::Result::eSuccess && Result.result != vk::Result::eSuboptimalKHR)
+		if (Acquisition.CurrentImageIndex < 0)
 		{
-			CurrentImageIndex = -1;
-			if (IsTemporarilyUnavailableAcquireResult(Result.result))
+			if (IsTemporarilyUnavailableAcquireResult(Result))
 			{
 				if (!bAcquireTimeoutReported)
 				{
 					DURIN_WARN("Vulkan swapchain image acquisition is temporarily unavailable: result={}, extent={}x{}, policy={}; skipping this viewport frame.",
-						vk::to_string(Result.result), Extent.width, Extent.height,
+						vk::to_string(Result), Extent.width, Extent.height,
 						PresentationPolicyName(PresentationPolicy));
 					bAcquireTimeoutReported = true;
 				}
 			}
-			else if (IsRecoverableSwapchainResult(Result.result))
+			else if (IsRecoverableSwapchainResult(Result))
 			{
-				MarkNeedsRecreate("acquire", Result.result);
+				MarkNeedsRecreate("acquire", Result);
 			}
 			else
 			{
 				DURIN_ERROR("Failed to acquire a Vulkan swapchain image: result={}, extent={}x{}.",
-					vk::to_string(Result.result), Extent.width, Extent.height);
+					vk::to_string(Result), Extent.width, Extent.height);
 				throw vk::SystemError(
-					vk::make_error_code(Result.result),
+					vk::make_error_code(Result),
 					"Vulkan swapchain image acquisition failed");
 			}
 			*OutImageAcquiredSemaphore = nullptr;
@@ -341,20 +337,19 @@ namespace Durin::VulkanRHI
 				Extent.width, Extent.height, PresentationPolicyName(PresentationPolicy));
 			bAcquireTimeoutReported = false;
 		}
-		if (Result.result == vk::Result::eSuboptimalKHR)
+		if (Result == vk::Result::eSuboptimalKHR)
 		{
-			MarkNeedsRecreate("acquire", Result.result);
+			MarkNeedsRecreate("acquire", Result);
 		}
-		CurrentImageIndex = static_cast<int32>(Result.value);
 		*OutImageAcquiredSemaphore = CurrentSemaphore;
 
-		return static_cast<uint32>(CurrentImageIndex);
+		return static_cast<uint32>(Acquisition.CurrentImageIndex);
 	}
 
 	auto FVulkanSwapchain::Present(FVulkanQueue* PresentQueue, FVulkanSemaphore* BackBufferRenderingDoneSemaphore, vk::Fence PresentFence) -> FVulkanPresentOutcome
 	{
 		CheckRHIExecutionThread();
-		if (CurrentImageIndex < 0)
+		if (Acquisition.CurrentImageIndex < 0)
 		{
 			return {};
 		}
@@ -362,7 +357,7 @@ namespace Durin::VulkanRHI
 		vk::PresentInfoKHR PresentInfo;
 		auto Semaphore = BackBufferRenderingDoneSemaphore->GetHandle();
 
-		uint32 ImageIndex = static_cast<uint32>(CurrentImageIndex);
+		uint32 ImageIndex = static_cast<uint32>(Acquisition.CurrentImageIndex);
 		PresentInfo
 			.setWaitSemaphores(Semaphore)
 			.setSwapchains(Swapchain)
@@ -383,7 +378,7 @@ namespace Durin::VulkanRHI
 		catch (const vk::SystemError& Error)
 		{
 			const vk::Result ErrorResult = GetSystemErrorResult(Error);
-			CurrentImageIndex = -1;
+			Acquisition.CurrentImageIndex = -1;
 			if (IsRecoverableSwapchainResult(ErrorResult))
 			{
 				MarkNeedsRecreate("present", ErrorResult);
@@ -414,7 +409,7 @@ namespace Durin::VulkanRHI
 					vk::make_error_code(Result),
 					"Vulkan swapchain presentation failed");
 			}
-			CurrentImageIndex = -1;
+			Acquisition.CurrentImageIndex = -1;
 			return {
 				.bPresented = false,
 				.bQueueOperationsEnqueued = ArePresentQueueOperationsEnqueued(Result)
@@ -425,7 +420,7 @@ namespace Durin::VulkanRHI
 			MarkNeedsRecreate("present", Result);
 		}
 
-		CurrentImageIndex = -1;
+		Acquisition.CurrentImageIndex = -1;
 		return {
 			.bPresented = true,
 			.bQueueOperationsEnqueued = true

@@ -143,6 +143,49 @@ namespace Durin::VulkanRHI
 			vk::Format::eB8G8R8A8Srgb);
 	}
 
+	TEST(FVulkanSwapchainSelectionTests, OutOfDateAcquireKeepsSemaphoreAndDropsStaleImageUntilRecovery)
+	{
+		struct FDispatch
+		{
+			VkResult Result;
+			auto getVkHeaderVersion() const -> uint32 { return VK_HEADER_VERSION; }
+			auto vkAcquireNextImageKHR(VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence, uint32_t* Image) const -> VkResult
+			{
+				*Image = Result == VK_SUCCESS ? 2 : 1;
+				return Result;
+			}
+		};
+		FSwapchainAcquireState State;
+		auto Acquire = [&](VkResult Result) {
+			return State.Acquire({}, {}, BestEffortAcquireTimeoutNanoseconds, {}, 2, FDispatch{Result});
+		};
+		ASSERT_EQ(Acquire(VK_SUCCESS), vk::Result::eSuccess);
+		EXPECT_EQ(State.CurrentImageIndex, 2);
+		for (auto Failure : {VK_ERROR_OUT_OF_DATE_KHR, VK_ERROR_OUT_OF_DATE_KHR, VK_NOT_READY, VK_TIMEOUT})
+		{
+			EXPECT_EQ(Acquire(Failure), static_cast<vk::Result>(Failure));
+			EXPECT_EQ(State.CurrentImageIndex, -1);
+			EXPECT_EQ(State.NextSemaphoreIndex, 1u);
+		}
+		ASSERT_EQ(Acquire(VK_SUBOPTIMAL_KHR), vk::Result::eSuboptimalKHR);
+		EXPECT_EQ(State.CurrentImageIndex, 1);
+		EXPECT_EQ(State.NextSemaphoreIndex, 0u);
+		ASSERT_EQ(Acquire(VK_SUCCESS), vk::Result::eSuccess);
+		EXPECT_EQ(State.CurrentImageIndex, 2);
+		EXPECT_EQ(State.NextSemaphoreIndex, 1u);
+	}
+
+	TEST(FVulkanSwapchainSelectionTests, WaitsForDrawableExtentAfterMinimize)
+	{
+		auto Input = MakeInput();
+		Input.Capabilities.currentExtent = vk::Extent2D{0, 0};
+		EXPECT_FALSE(SelectVulkanSwapchainConfiguration(Input).has_value());
+		Input.Capabilities.currentExtent = vk::Extent2D{1280, 720};
+		const auto Restored = SelectVulkanSwapchainConfiguration(Input);
+		ASSERT_TRUE(Restored.has_value());
+		EXPECT_EQ(Restored->Extent, Input.Capabilities.currentExtent);
+	}
+
 	TEST(FVulkanSwapchainSelectionTests, RejectsIncompleteSurfaceSnapshots)
 	{
 		for (uint32 Case = 0; Case < 4; ++Case)

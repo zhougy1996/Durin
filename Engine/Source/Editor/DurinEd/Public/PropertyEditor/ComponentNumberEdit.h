@@ -19,6 +19,8 @@ namespace Durin::PropertyEditor
 		DURINED_API FComponentNumberEdit(DSceneComponent& Component, EComponentNumber Field);
 		DURINED_API ~FComponentNumberEdit();
 		DURINED_API auto Read() const -> std::optional<double>;
+		// Check for silent model changes only. Edits and invalidations still require Read().
+		DURINED_API auto MatchesValue(const DSceneComponent& Owner, double Value) const -> bool;
 		DURINED_API auto Begin(std::string& Error) -> bool;
 		DURINED_API auto Preview(double Proposal, std::string& Error) -> bool;
 		DURINED_API auto Finish(bool bCommit, std::string& Error) -> bool;

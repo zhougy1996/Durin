@@ -80,6 +80,10 @@ during respawn. Only the pause menu takes input.
   Focus loss cancels a pressed button. Resume restores prior mouse capture
   only in a focused window. After a world change click to recapture if needed.
 
+When the game layer detaches, the host releases its last HUD paint list even
+if there is no replacement world. Consumers that already hold a snapshot can
+finish using it. The detached host accepts no further menu input.
+
 ## Movement and camera tuning
 
 The fixed first-slice tune is:

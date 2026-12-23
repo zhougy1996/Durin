@@ -1,6 +1,7 @@
 #include "PropertyEditor/ComponentNumberEdit.h"
 
 #include "Components/CameraComponent.h"
+#include "Components/SceneComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "PropertyEditor/PropertyValueDraft.h"
@@ -27,6 +28,16 @@ namespace Durin::PropertyEditor
 	FComponentNumberEdit::~FComponentNumberEdit()
 	{
 		if (IsActive()) Session.Cancel();
+	}
+
+	auto FComponentNumberEdit::MatchesValue(const DSceneComponent& Owner, double Value) const -> bool
+	{
+		if (Field == EComponentNumber::FieldOfView)
+		{
+			const auto* Camera = Cast<DCameraComponent>(&Owner);
+			return Camera && Camera->GetFieldOfViewDegrees() == Value;
+		}
+		return Owner.GetRelativeLocation()[static_cast<int>(Field)] == Value;
 	}
 
 	auto FComponentNumberEdit::Read() const -> std::optional<double>

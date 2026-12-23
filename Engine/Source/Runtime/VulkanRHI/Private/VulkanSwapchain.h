@@ -27,6 +27,28 @@ namespace Durin::VulkanRHI
 			? BestEffortAcquireTimeoutNanoseconds : UINT64_MAX;
 	}
 
+	struct FSwapchainAcquireState
+	{
+		uint32 NextSemaphoreIndex = 0;
+		int32 CurrentImageIndex = -1;
+
+		template<typename TDispatch>
+		auto Acquire(vk::Device Device, vk::SwapchainKHR Chain, uint64 Timeout, vk::Semaphore Semaphore,
+			size_t SemaphoreCount, const TDispatch& Dispatch) -> vk::Result
+		{
+			// The output-parameter overload returns out-of-date to the recovery path.
+			uint32 ImageIndex = INDEX_NONE_U32;
+			const auto Result = Device.acquireNextImageKHR(Chain, Timeout, Semaphore, nullptr, &ImageIndex, Dispatch);
+			CurrentImageIndex = -1;
+			if (Result == vk::Result::eSuccess || Result == vk::Result::eSuboptimalKHR)
+			{
+				CurrentImageIndex = static_cast<int32>(ImageIndex);
+				NextSemaphoreIndex = (NextSemaphoreIndex + 1) % SemaphoreCount;
+			}
+			return Result;
+		}
+	};
+
 	struct FVulkanSwapchainSelectionInput
 	{
 		vk::SurfaceCapabilitiesKHR Capabilities{};
@@ -110,9 +132,7 @@ namespace Durin::VulkanRHI
 		EViewportPresentationPolicy PresentationPolicy = EViewportPresentationPolicy::FramePaced;
 		vk::PresentModeKHR PresentMode = vk::PresentModeKHR::eFifo;
 
-		int32 CurrentImageIndex = -1;
-
-		uint32 NextSemaphoreIndex{};
+		FSwapchainAcquireState Acquisition;
 
 		bool bNeedsRecreate = false;
 

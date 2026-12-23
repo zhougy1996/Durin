@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-23
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -318,10 +318,12 @@ level package. Runtime callers can also request a top-level World object path.
    mode checks. Only this phase accepts `CancelPendingMapChange`. Cancellation
    releases the handler's preload reference and leaves the caller's handle
    usable. Preflight failure or cancellation preserves the previous session.
-2. Entering `LoadingAssets` closes cancellation. Engine requests deferred GC
-   for the departing World. EndPlay observes the old World through both Actor
-   and Engine. Cleanup, deselection and scene release precede the asynchronous
-   map request. `GetWorld()` can return null across frames. Package completion
+2. Entering `LoadingAssets` closes cancellation. EndPlay observes the departing
+   World through both Actor and Engine. After cleanup, deselection and scene
+   release, Engine requests a full purge at the frame-end GC safe point.
+   The asynchronous map request waits for the purge so the old package
+   registration cannot collide with a same-map reload. Initial startup has
+   no departing World to purge. `GetWorld()` can return null across frames. Package completion
    retains the selected World across redirects and collection. The handler
    checks the loaded root, requests primary preload when applicable and
    resolves any outstanding default mode selection.

@@ -2,6 +2,8 @@
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Panels/MonaDetails.h"
+#include "Viewport/TransformGizmoStateTarget.h"
+#include "Viewport/TransformProxy.h"
 #include "PropertyEditor/ComponentNumberEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -18,6 +20,7 @@
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -84,6 +87,77 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	Mark(EComponentNumber::X);
 	Rows.Clear();
 	ASSERT_TRUE(Rows.Refresh());
+}
+
+TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "GizmoDetailsWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Parent = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Parent"));
+	ASSERT_TRUE(Parent);
+	auto* Component = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Target"));
+	ASSERT_TRUE(Component);
+	ASSERT_EQ(Component->GetAttachParent(), Parent);
+	Parent->SetRelativeLocation({100, 10, -5});
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Component);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, [] { return true; }, [](bool) {});
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	Root.Update();
+	std::array<std::shared_ptr<MNumericDrag>, 3> Axes;
+	for (auto& Axis : Axes)
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		Axis = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+		ASSERT_TRUE(Axis);
+	}
+	auto CheckLocation = [&](FVector3 Expected) {
+		Details->Refresh();
+		EXPECT_EQ(Component->GetRelativeLocation(), Expected);
+		for (int Axis = 0; Axis < 3; ++Axis)
+			EXPECT_DOUBLE_EQ(Axes[Axis]->GetNumber(), Expected[Axis]);
+	};
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
+	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
+	Proxy->AddComponent(Component);
+	auto BeginMove = [&] {
+		State->Initialize(Proxy.Get(), FTransformGizmoTransactionProvider(History.Get()), "Move component");
+		return State->BeginUpdate();
+	};
+	ASSERT_TRUE(BeginMove());
+	auto Frame = Proxy->GetTransform();
+	const FVector3 Offset{4, -2, 1};
+	Frame.Translation += Offset;
+	Proxy->SetTransform(Frame);
+	CheckLocation(Offset);
+	State->CancelUpdate();
+	CheckLocation(FVector3(0));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+
+	ASSERT_TRUE(BeginMove());
+	Proxy->SetTransform(Frame);
+	// Release before the panel has seen the final motion.
+	ASSERT_TRUE(State->EndUpdate());
+	CheckLocation(Offset);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	CheckLocation(FVector3(0));
+	ASSERT_TRUE(History->Redo());
+	CheckLocation(Offset);
+	Parent->SetRelativeLocation({200, 30, 0});
+	CheckLocation(Offset);
+	Details->Close();
 }
 
 TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLifetime)
@@ -164,6 +238,15 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
 	ASSERT_TRUE(Tab() && Tab());
 	const float Original = Camera->GetFieldOfViewDegrees();
+	auto Fov = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(Fov);
+	Camera->SetFieldOfViewDegrees(Original - 5.f);
+	Details->Refresh();
+	EXPECT_DOUBLE_EQ(Fov->GetNumber(), Original - 5.f);
+	Camera->SetFieldOfViewDegrees(Original);
+	Details->Refresh();
+	EXPECT_DOUBLE_EQ(Fov->GetNumber(), Original);
+	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), Original + 0.1f);
 
@@ -245,7 +328,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	ASSERT_TRUE(std::filesystem::exists(Font));
 	std::ofstream Out(Path, std::ios::out | std::ios::noreplace);
 	ASSERT_TRUE(Out);
-	Out << "workload,pair,host,frame,preview_us,total_us,root_update_us,x,height\n";
+	Out << "workload,pair,host,frame,preview_us,total_us,root_update_us,x,height,refresh_us\n";
 
 	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 	struct FRestoreApplication
@@ -281,7 +364,8 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 
 	constexpr std::array Fields{EComponentNumber::X, EComponentNumber::Y, EComponentNumber::Z, EComponentNumber::FieldOfView};
 	constexpr std::array Captions{"X     ", "Y     ", "Z     ", "Field of view     "};
-	std::array<std::unique_ptr<FComponentNumberEdit>, 4> Bindings;
+	std::array<std::shared_ptr<FComponentNumberEdit>, 4> Bindings;
+	LevelEditor::FMonaDetailRows Rows;
 	using FClock = std::chrono::steady_clock;
 	using FMicroseconds = std::chrono::duration<double, std::micro>;
 	std::string Error;
@@ -302,7 +386,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	auto Stack = std::make_shared<MVerticalBox>();
 	for (size_t I = 0; I < Fields.size(); ++I)
 	{
-		Bindings[I] = std::make_unique<FComponentNumberEdit>(*Camera, Fields[I]);
+		Bindings[I] = std::make_shared<FComponentNumberEdit>(*Camera, Fields[I]);
 		const bool Fov = Fields[I] == EComponentNumber::FieldOfView;
 		FMonaNumber Number{.Step = 0.1, .Precision = Fov ? 1 : 3, .Caption = Captions[I]};
 		if (Fov)
@@ -313,6 +397,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 		}
 		Formats[I] = Number.Caption + (Fov ? "%.1f deg" : "%.3f");
 		Controls[I] = std::make_shared<MNumericDrag>(Bindings[I]->Read().value(), Number, Edit);
+		Rows.Add(*Camera, Bindings[I], Controls[I]);
 		ASSERT_TRUE(Stack->AddChild(Controls[I]));
 	}
 	FMonaWidgetRoot Root;
@@ -322,12 +407,21 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	const float Height = Controls.front()->GetCachedDesiredSize().y;
 	ASSERT_LE(Height * 4, IO.DisplaySize.y);
 	Style.FramePadding = {8, (Height - 16) / 2};
-	struct FSample { double Preview, Total, Update, X; };
+	struct FSample { double Preview, Total, Update, X, Refresh; };
 	for (bool Changing : {false, true})
 	for (int Pair = 1; Pair <= 3; ++Pair)
 	for (bool Retained : {Pair == 2, Pair != 2})
 	{
 		std::array<FSample, 780> Samples;
+		struct FScopedListener
+		{
+			FDelegateHandle Handle;
+			~FScopedListener() { if (Handle.IsValid()) OnObjectPropertyChanged().Remove(Handle); }
+		} Listener;
+		if (Retained)
+			Listener.Handle = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+				if (&Owner == Camera) Rows.Invalidate(Owner, Event);
+			});
 		Controls.front()->SetNumber(0);
 		Root.Update();
 		ASSERT_EQ(Context.GetSelectionSet().GetSelectedComponent(), Camera);
@@ -357,14 +451,15 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 			Writes = 0;
 			Preview = 0;
 			FClock::time_point Update;
+			FClock::time_point BeforeRefresh;
+			bool Valid = true;
 			const auto Start = FClock::now();
 			if (Retained)
 			{
 				if (Changing)
-				{
 					Root.Dispatch({Press ? EMonaInput::Down : Release ? EMonaInput::Up : EMonaInput::Move, Position});
-					for (size_t I = 0; I < Fields.size(); ++I) Controls[I]->SetNumber(Bindings[I]->Read().value());
-				}
+				BeforeRefresh = FClock::now();
+				Valid = Rows.Refresh(Camera);
 				Update = FClock::now();
 				Root.Update();
 			}
@@ -393,9 +488,11 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 			ASSERT_EQ(Writes, int(Changing && Moving)) << Frame << " " << Error;
 			ASSERT_NEAR(X, Offset * 0.1, 1e-6);
 			if (Moving) Samples[Frame] = {Preview, FMicroseconds(End - Start).count(),
-				Retained ? FMicroseconds(End - Update).count() : 0, X};
+				Retained ? FMicroseconds(End - Update).count() : 0, X,
+				Retained ? FMicroseconds(Update - BeforeRefresh).count() : 0};
 			if (Retained)
 			{
+				ASSERT_TRUE(Valid);
 				ASSERT_DOUBLE_EQ(Controls.front()->GetNumber(), X);
 			}
 		}
@@ -413,7 +510,9 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 			Out << (Changing ? "drag" : "idle") << ',' << Pair << ',' << (Retained ? "retained" : "immediate")
 				<< ',' << I << ',' << S.Preview << ',' << S.Total << ',';
 			if (Retained) Out << S.Update;
-			Out << ',' << S.X << ',' << Height << '\n';
+			Out << ',' << S.X << ',' << Height << ',';
+			if (Retained) Out << S.Refresh;
+			Out << '\n';
 		}
 	}
 	Out.close();

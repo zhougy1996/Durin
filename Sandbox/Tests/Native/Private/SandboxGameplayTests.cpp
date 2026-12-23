@@ -38,9 +38,9 @@ namespace Durin
 			Input.SetFocused(true);
 		}
 
-		static auto SetKey(FGameInputState& Input, EKey Key, bool bDown) -> void
+		static auto SetKey(FGameInputState& Input, EKey Key, bool bDown, bool bRepeat = false) -> void
 		{
-			Input.SetKey(Key, bDown);
+			Input.SetKey(Key, bDown, bRepeat);
 		}
 
 		static auto SetMousePosition(FGameInputState& Input, FVector2d Position) -> void
@@ -322,6 +322,83 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	EXPECT_FALSE(Host.Paint(Size));
 	Engine->ClearGameInputWindow();
 	Engine->SetWorld(nullptr);
+	Engine->PreExit();
+	MarkObjectHierarchyAsGarbage(Engine.Get());
+	Engine.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FSandboxGameLayerTests, RebindingReleasesOldHudAndRequiresFreshMovementAfterPause)
+{
+	using namespace Durin;
+	struct FFocusedWindow final : FGenericWindow
+	{
+		auto IsFocused() const -> bool override { return true; }
+	};
+	auto Window = std::make_shared<FFocusedWindow>();
+	TStrongObjectPtr<DGameEngine> Engine(NewObject<DGameEngine>());
+	Engine->SetGameInputWindow(Window);
+	auto& Input = const_cast<FGameInputState&>(Engine->GetGameInputState());
+	FGameLayerHost Host(*Engine.Get());
+	const FVector2f Size{1280, 720};
+	for (int Cycle = 0; Cycle < 3; ++Cycle)
+	{
+		SCOPED_TRACE(Cycle);
+		auto* World = CreateGameplayWorld();
+		auto* Pawn = BeginGameplay(*World);
+		ASSERT_NE(Pawn, nullptr);
+		ASSERT_TRUE(Engine->SetWorld(World));
+		ASSERT_TRUE(Engine->RequestGameMouseCapture(Window));
+		EXPECT_FALSE(Host.Key(EKey::F10, {}, false));
+		EXPECT_FALSE(Host.Paint(Size));
+		Host.Bind(Window);
+		auto Hud = Host.Paint(Size);
+		ASSERT_TRUE(Hud && !Hud->empty());
+		EXPECT_EQ(Host.Paint(Size), Hud);
+		FGameInputStateTestAccess::SetKey(Input, EKey::W, true);
+		ASSERT_TRUE(Input.IsKeyDown(EKey::W));
+		ASSERT_TRUE(Host.Key(EKey::F10, {}, false));
+		EXPECT_TRUE(Host.Key(EKey::F10, {}, true));
+		ASSERT_TRUE(World->IsPaused());
+		EXPECT_FALSE(Input.IsKeyDown(EKey::W));
+		const auto Menu = Host.Paint(Size);
+		ASSERT_TRUE(Menu && Menu->size() > Hud->size());
+		Host.Navigate(EMenuAction::Confirm);
+		ASSERT_FALSE(Host.IsModal());
+		ASSERT_FALSE(World->IsPaused());
+		ASSERT_TRUE(Engine->IsGameMouseCaptured());
+		FGameInputStateTestAccess::SetKey(Input, EKey::W, true, true);
+		EXPECT_FALSE(Input.IsKeyDown(EKey::W));
+		auto Advance = [&] {
+			World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+			FGameInputStateTestAccess::FinishTick(Input);
+		};
+		const auto Start = Pawn->GetActorTransform().Translation.x;
+		Advance();
+		EXPECT_DOUBLE_EQ(Pawn->GetActorTransform().Translation.x, Start);
+		FGameInputStateTestAccess::SetKey(Input, EKey::W, true);
+		for (int Frame = 0; Frame < 20; ++Frame) Advance();
+		EXPECT_GT(Pawn->GetActorTransform().Translation.x, Start);
+		auto Moving = Host.Paint(Size);
+		ASSERT_TRUE(Moving && Moving->size() == Hud->size());
+		std::weak_ptr<const FMonaPaintList> Retired = Moving;
+		Host.Detach();
+		// An in-flight consumer can still read its own snapshot after detachment.
+		EXPECT_FALSE(Mona::PrepareSurfacePacket(*Moving, Size, Size).Vertices.empty());
+		Moving.reset();
+		EXPECT_TRUE(Retired.expired());
+		EXPECT_FALSE(Host.Paint(Size));
+		EXPECT_FALSE(Host.Key(EKey::F10, {}, false));
+		const auto DirectStart = Pawn->GetActorTransform().Translation.x;
+		Advance();
+		EXPECT_GT(Pawn->GetActorTransform().Translation.x, DirectStart);
+		Engine->ReleaseGameMouseCapture();
+		Engine->SetWorld(nullptr);
+		TWeakObjectPtr<DWorld> Departing(World);
+		DestroyWorld(World);
+		EXPECT_FALSE(Departing.IsValid());
+	}
+	Engine->ClearGameInputWindow();
 	Engine->PreExit();
 	MarkObjectHierarchyAsGarbage(Engine.Get());
 	Engine.Reset();

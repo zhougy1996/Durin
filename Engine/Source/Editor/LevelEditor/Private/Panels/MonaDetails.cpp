@@ -20,7 +20,7 @@ namespace Durin::LevelEditor
 	auto FMonaDetailRows::Add(DObject& Owner, const std::shared_ptr<FBinding>& Binding,
 		const std::shared_ptr<MNumericDrag>& Control) -> void
 	{
-		ByOwner.emplace(&Owner, FRow{Binding, Control});
+		ByOwner.emplace(&Owner, FRow{Binding, Control, Control->GetNumber()});
 	}
 
 	auto FMonaDetailRows::Clear() -> void
@@ -57,13 +57,14 @@ namespace Durin::LevelEditor
 		if (!bMatched) InvalidateAll();
 	}
 
-	auto FMonaDetailRows::Refresh() -> bool
+	auto FMonaDetailRows::Refresh(const DSceneComponent* LiveOwner) -> bool
 	{
 		auto Update = [](FRow& Row) {
 			Row.bDirty = false;
 			const auto Value = Row.Binding->Read();
 			if (!Value) return false;
-			Row.Control->SetNumber(*Value);
+			Row.LastValue = *Value;
+			Row.Control->SetNumber(Row.LastValue);
 			return true;
 		};
 		bool bValid = true;
@@ -73,6 +74,17 @@ namespace Durin::LevelEditor
 		}
 		else
 		{
+			// Direct component setters (including gizmos) can bypass property notifications.
+			if (LiveOwner)
+			{
+				const auto [First, Last] = ByOwner.equal_range(LiveOwner);
+				for (auto It = First; It != Last; ++It)
+				{
+					auto& Row = It->second;
+					if (!Row.bDirty && !Row.Binding->MatchesValue(*LiveOwner, Row.LastValue))
+						bValid &= Update(Row);
+				}
+			}
 			for (auto* Row : Pending) bValid &= Update(*Row);
 		}
 		Pending.clear();
@@ -199,7 +211,7 @@ namespace Durin::LevelEditor
 			bRebuild = false;
 			Panel->SetContent(Build(Target));
 		}
-		else if (!Rows.Refresh()) bRebuild = true;
+		else if (!Rows.Refresh(Target)) bRebuild = true;
 	}
 
 	auto FMonaDetails::Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value)
