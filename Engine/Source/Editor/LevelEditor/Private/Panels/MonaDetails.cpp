@@ -3,6 +3,7 @@
 #include "Components/CameraComponent.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Property.h"
+#include "DObject/PropertyChange.h"
 #include "Engine/Actor.h"
 #include "ILevelEditor.h"
 #include "LevelEditorSelectionSet.h"
@@ -16,6 +17,68 @@
 
 namespace Durin::LevelEditor
 {
+	auto FMonaDetailRows::Add(DObject& Owner, const std::shared_ptr<FBinding>& Binding,
+		const std::shared_ptr<MNumericDrag>& Control) -> void
+	{
+		ByOwner.emplace(&Owner, FRow{Binding, Control});
+	}
+
+	auto FMonaDetailRows::Clear() -> void
+	{
+		Pending.clear();
+		ByOwner.clear();
+		bAll = false;
+	}
+
+	auto FMonaDetailRows::Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void
+	{
+		if (bAll) return;
+		const auto [First, Last] = ByOwner.equal_range(&Owner);
+		if (First == Last) return;
+		// Only plain member and member.leaf writes identify a safe subset.
+		const auto Path = Event.Path;
+		const bool bMember = Event.MemberProperty == Event.LeafProperty;
+		if (Event.Origin != EPropertyChangeOrigin::Edit || !Event.MemberProperty || !Event.LeafProperty
+			|| (Event.ChangeType != EPropertyChangeType::ValueSet && Event.ChangeType != EPropertyChangeType::Interactive)
+			|| Path.size() != (bMember ? 1u : 2u) || Path.front().Property != Event.MemberProperty
+			|| Path.back().Property != Event.LeafProperty || Path.front().Selector != EPropertyPathSelector::None
+			|| Path.back().Selector != EPropertyPathSelector::None)
+			return InvalidateAll();
+
+		bool bMatched = false;
+		for (auto It = First; It != Last; ++It)
+		{
+			auto& Row = It->second;
+			if (Row.Binding->GetMemberProperty() != Event.MemberProperty
+				|| (!bMember && Row.Binding->GetLeaf() != Event.LeafProperty)) continue;
+			bMatched = true;
+			if (!std::exchange(Row.bDirty, true)) Pending.push_back(&Row);
+		}
+		if (!bMatched) InvalidateAll();
+	}
+
+	auto FMonaDetailRows::Refresh() -> bool
+	{
+		auto Update = [](FRow& Row) {
+			Row.bDirty = false;
+			const auto Value = Row.Binding->Read();
+			if (!Value) return false;
+			Row.Control->SetNumber(*Value);
+			return true;
+		};
+		bool bValid = true;
+		if (std::exchange(bAll, false))
+		{
+			for (auto& [Owner, Row] : ByOwner) bValid &= Update(Row);
+		}
+		else
+		{
+			for (auto* Row : Pending) bValid &= Update(*Row);
+		}
+		Pending.clear();
+		return bValid;
+	}
+
 	FMonaDetails::~FMonaDetails() { Close(); }
 
 	auto FMonaDetails::Open(DTransactor& History) -> void
@@ -51,12 +114,12 @@ namespace Durin::LevelEditor
 		Panel->SetCloseRequestHandler([Weak] {
 			if (auto Self = Weak.lock(); Self && Self->Settle(false)) Self->Close();
 		});
-		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto&) {
-			if (auto Self = Weak.lock(); Self && Self->Selection.Get() == &Object) Self->bRefresh = true;
+		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
+			if (auto Self = Weak.lock(); Self && Self->Selection.Get() == &Object) Self->Rows.Invalidate(Object, Event);
 		});
 		Transactions = &History;
 		auto Changed = [Weak](const FTransactionContext&, bool Success) {
-			if (auto Self = Weak.lock(); Self && Success) Self->bRefresh = true;
+			if (auto Self = Weak.lock(); Self && Success) Self->Rows.InvalidateAll();
 		};
 		Undo = History.OnUndo().AddLambda(Changed);
 		Redo = History.OnRedo().AddLambda(Changed);
@@ -82,7 +145,7 @@ namespace Durin::LevelEditor
 		}
 		Window.reset();
 		Selection.Reset();
-		Rows.clear();
+		Rows.Clear();
 		bRebuild = true;
 		++Generation;
 	}
@@ -129,29 +192,20 @@ namespace Durin::LevelEditor
 		{
 			if (!Settle(false)) return;
 			++Generation;
-			Rows.clear();
+			Rows.Clear();
 			Target = Selected();
 			Selection = Target;
 			bWritable = CanEdit(Target);
 			bRebuild = false;
 			Panel->SetContent(Build(Target));
 		}
-		else if (bRefresh)
-		{
-			for (auto& Row : Rows)
-			{
-				if (const auto Value = Row.Binding->Read()) Row.Control->SetNumber(*Value);
-				else bRebuild = true;
-			}
-		}
-		bRefresh = false;
+		else if (!Rows.Refresh()) bRebuild = true;
 	}
 
 	auto FMonaDetails::Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value)
 		-> std::optional<double>
 	{
 		std::string Error;
-		bRefresh = true;
 		if (Phase == EMonaEdit::Begin)
 		{
 			if (Active || !IsCurrent() || !Prepare() || !IsCurrent() || Binding->Read() != Value) return {};
@@ -228,7 +282,7 @@ namespace Durin::LevelEditor
 						return Self->Edit(Binding, Phase, Next);
 					return {};
 				});
-			Rows.push_back({Binding, Control});
+			Rows.Add(*Target, Binding, Control);
 			Form->AddChild(Control);
 		};
 		Form->AddChild(std::make_shared<MLabel>("Transform   /   Relative location", Caption));

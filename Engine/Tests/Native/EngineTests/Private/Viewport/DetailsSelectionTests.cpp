@@ -14,6 +14,7 @@
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
 #include "DObject/Package.h"
+#include "DObject/PropertyChange.h"
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
@@ -26,6 +27,64 @@
 #include "DObject/DObjectGlobals.h"
 
 #include <gtest/gtest.h>
+
+TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBackForStructure)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DCameraComponent> Other(NewObject<DCameraComponent>());
+	LevelEditor::FMonaDetailRows Rows;
+	auto Add = [&](DCameraComponent& Owner, EComponentNumber Field) {
+		auto Binding = std::make_shared<FComponentNumberEdit>(Owner, Field);
+		auto Control = std::make_shared<MNumericDrag>(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
+		Rows.Add(Owner, Binding, Control);
+		return Control;
+	};
+	auto X = Add(*Camera.Get(), EComponentNumber::X);
+	auto Y = Add(*Camera.Get(), EComponentNumber::Y);
+	auto Z = Add(*Camera.Get(), EComponentNumber::Z);
+	auto OtherX = Add(*Other.Get(), EComponentNumber::X);
+	// Silent changes make any unintended sibling or cross-object refresh observable.
+	Camera->SetRelativeLocation({1, 2, 3});
+	Other->SetRelativeLocation({4, 0, 0});
+	auto Member = FComponentNumberEdit(*Camera.Get(), EComponentNumber::X).GetMemberProperty();
+	auto Mark = [&](EComponentNumber Field, EPropertyChangeType::Type Type = EPropertyChangeType::Interactive) {
+		FComponentNumberEdit Binding(*Camera.Get(), Field);
+		const FPropertyPathSegment Path[] = {{Member}, {Binding.GetLeaf()}};
+		Rows.Invalidate(*Camera.Get(), {Member, Binding.GetLeaf(), Path, Type});
+	};
+	Mark(EComponentNumber::X);
+	Mark(EComponentNumber::X);
+	Mark(EComponentNumber::Z);
+	ASSERT_TRUE(Rows.Refresh());
+	EXPECT_EQ(X->GetNumber(), 1);
+	EXPECT_EQ(Y->GetNumber(), 0);
+	EXPECT_EQ(Z->GetNumber(), 3);
+	EXPECT_EQ(OtherX->GetNumber(), 0);
+	Camera->SetRelativeLocation({5, 6, 7});
+	ASSERT_TRUE(Rows.Refresh());
+	EXPECT_EQ(X->GetNumber(), 1);
+	const FPropertyPathSegment Path[] = {{Member}};
+	Rows.Invalidate(*Camera.Get(), {Member, Member, Path});
+	ASSERT_TRUE(Rows.Refresh());
+	EXPECT_EQ(X->GetNumber(), 5);
+	EXPECT_EQ(Y->GetNumber(), 6);
+	EXPECT_EQ(Z->GetNumber(), 7);
+	EXPECT_EQ(OtherX->GetNumber(), 0);
+	Mark(EComponentNumber::X);
+	Mark(EComponentNumber::X, EPropertyChangeType::ArrayRemove);
+	ASSERT_TRUE(Rows.Refresh());
+	EXPECT_EQ(OtherX->GetNumber(), 4);
+	Other->SetRelativeLocation({8, 0, 0});
+	Rows.Invalidate(*Camera.Get(), {});
+	Mark(EComponentNumber::X);
+	ASSERT_TRUE(Rows.Refresh());
+	EXPECT_EQ(OtherX->GetNumber(), 8);
+	Mark(EComponentNumber::X);
+	Rows.Clear();
+	ASSERT_TRUE(Rows.Refresh());
+}
 
 TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLifetime)
 {
@@ -66,10 +125,31 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
 	EXPECT_EQ(Prepared, 2);
+	ASSERT_TRUE(Tab());
+	auto Y = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(Y);
+	Y->SetNumber(42);
+	Details->Refresh();
+	EXPECT_EQ(Y->GetNumber(), 42);
 	ASSERT_TRUE(History.Get()->Undo());
 	Details->Refresh();
 	EXPECT_EQ(X->GetNumber(), 0);
+	EXPECT_EQ(Y->GetNumber(), 0);
+	Y->SetNumber(42);
 	ASSERT_TRUE(History.Get()->Redo());
+	Details->Refresh();
+	EXPECT_EQ(Y->GetNumber(), 0);
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
+	// A preview from a second editor must reach X through the notification alone.
+	PropertyEditor::FComponentNumberEdit External(*Camera, PropertyEditor::EComponentNumber::X);
+	std::string Error;
+	ASSERT_TRUE(External.Begin(Error)) << Error;
+	Y->SetNumber(42);
+	ASSERT_TRUE(External.Preview(3.25, Error)) << Error;
+	Details->Refresh();
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 3.25);
+	EXPECT_EQ(Y->GetNumber(), 42);
+	ASSERT_TRUE(External.Finish(false, Error)) << Error;
 	Details->Refresh();
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
 	auto OtherView = PropertyEditor::MakePropertyHandle(*Camera, "RelativeLocation");
@@ -79,9 +159,10 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 			PropertyEditor::FPropertyAccess::Success);
 		Details->Refresh();
 		EXPECT_DOUBLE_EQ(X->GetNumber(), Value);
+		EXPECT_EQ(Y->GetNumber(), 0);
 	}
 	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
-	ASSERT_TRUE(Tab() && Tab() && Tab());
+	ASSERT_TRUE(Tab() && Tab());
 	const float Original = Camera->GetFieldOfViewDegrees();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), Original + 0.1f);

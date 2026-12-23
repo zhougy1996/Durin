@@ -56,6 +56,66 @@ TEST(FReflectedPropertyEditSessionTests, ComponentNumericBindingPublishesAndRead
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 }
 
+TEST(FReflectedPropertyEditSessionTests, CoordinatePreviewsReadFreshSiblingsAndRejectInvalidInput)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	Camera->SetRelativeLocation({1, 2, 3});
+	FComponentNumberEdit Z(*Camera.Get(), EComponentNumber::Z);
+	std::string Error;
+	ASSERT_TRUE(Z.Begin(Error)) << Error;
+	ASSERT_TRUE(Z.Preview(4, Error)) << Error;
+	Camera->SetRelativeLocation({7, 8, 4});
+	EXPECT_FALSE(Z.Preview(std::numeric_limits<double>::infinity(), Error));
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(7, 8, 4));
+	ASSERT_TRUE(Z.Preview(-9.125, Error)) << Error;
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(7, 8, -9.125));
+	ASSERT_TRUE(Z.Finish(false, Error)) << Error;
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(7, 8, 3));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+
+	FComponentNumberEdit Y(*Camera.Get(), EComponentNumber::Y);
+	ASSERT_TRUE(Y.Begin(Error)) << Error;
+	for (int Step = 1; Step <= 64; ++Step)
+		ASSERT_TRUE(Y.Preview(Step * 0.25, Error)) << Error;
+	ASSERT_TRUE(Y.Finish(true, Error)) << Error;
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(7, 16, 3));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(7, 8, 3));
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(7, 16, 3));
+}
+
+TEST(FReflectedPropertyEditSessionTests, CoordinateIdentityPreservesSignedZeroAndReportsOnlyChangedPreviews)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	FComponentNumberEdit X(*Camera.Get(), EComponentNumber::X);
+	std::string Error;
+	ASSERT_TRUE(X.Begin(Error)) << Error;
+	std::vector<uint64> Published;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+		if (&Owner != Camera.Get() || Event.ChangeType != EPropertyChangeType::Interactive) return;
+		ASSERT_EQ(Event.Path.size(), 2u);
+		EXPECT_EQ(Event.Path.front().Property, X.GetMemberProperty());
+		EXPECT_EQ(Event.Path.back().Property, X.GetLeaf());
+		Published.push_back(std::bit_cast<uint64>(Camera->GetRelativeLocation().x));
+	});
+	for (double Value : {0., -0., -0., 0., 2., 2.})
+		EXPECT_TRUE(X.Preview(Value, Error)) << Error;
+	OnObjectPropertyChanged().Remove(Listener);
+	EXPECT_EQ(Published, (std::vector<uint64>{
+		std::bit_cast<uint64>(-0.), std::bit_cast<uint64>(0.), std::bit_cast<uint64>(2.)}));
+	ASSERT_TRUE(X.Finish(true, Error)) << Error;
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(std::bit_cast<uint64>(Camera->GetRelativeLocation().x), std::bit_cast<uint64>(0.));
+}
+
 TEST(FReflectedPropertyEditSessionTests, NumericNotificationsDeferReentrantCancellationAndKeepOuterHistory)
 {
 	using namespace Durin;
@@ -74,6 +134,7 @@ TEST(FReflectedPropertyEditSessionTests, NumericNotificationsDeferReentrantCance
 	{
 		FScopedTransaction Outer("Component batch");
 		EXPECT_TRUE(Edit.Begin(Error));
+		EXPECT_TRUE(Edit.Preview(2, Error));
 		EXPECT_TRUE(Edit.Preview(2, Error));
 		EXPECT_TRUE(Edit.Preview(3, Error));
 		EXPECT_TRUE(Edit.Finish(true, Error));

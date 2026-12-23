@@ -18,6 +18,7 @@ namespace Durin::PropertyEditor
 		static constexpr const char* Names[] = {"x", "y", "z", "FieldOfViewDegrees"};
 		Leaf = Property->GetStruct()->FindPropertyByName(FName(Names[static_cast<int>(Field)]));
 		if (!Leaf) return;
+		MemberProperty = Property;
 		const auto Target = FPropertyEditTarget::ForMember(&Component, Property);
 		Member = MakePropertyHandle(Target);
 		Handle = MakePropertyHandle(Target.ForStructMember(Leaf));
@@ -57,7 +58,7 @@ namespace Durin::PropertyEditor
 
 	auto FComponentNumberEdit::Preview(double Proposal, std::string& Error) -> bool
 	{
-		if (!IsActive() || !std::isfinite(Proposal) || !Read())
+		if (!IsActive() || !std::isfinite(Proposal) || (Field == EComponentNumber::FieldOfView && !Read()))
 		{
 			Error = "Invalid component property preview.";
 			return false;
@@ -72,26 +73,22 @@ namespace Durin::PropertyEditor
 			return Session.Update(static_cast<float>(Proposal), &Error) && IsActive();
 		}
 
-		// Vector coordinates have accessors. Publish a fresh detached root snapshot
+		// Vector coordinates have accessors. Publish a fresh detached root draft
 		// through the axis handle so cancellation restores only the edited leaf.
-		const auto Target = Session.ResolveTarget();
-		FPropertyValueDraft Draft(Target);
+		FVector3 Coordinates;
+		if (!Member->IsEditable() || Member->GetValue(Coordinates) != FPropertyAccess::Success)
+		{
+			Error = "The selected component property is no longer editable.";
+			return false;
+		}
+		Coordinates[static_cast<int>(Field)] = Proposal;
+		FPropertyValueDraft Draft(Session.ResolveTarget(), Coordinates);
 		if (!Draft.IsValid())
 		{
 			Error = FormatPropertyValueDraftError(Draft.GetError());
 			return false;
 		}
-		auto* Vector = Draft.GetRootProperty()->ContainerPtrToValuePtr<FVector3>(
-			Draft.GetRootContainer(), Draft.GetRootArrayIndex());
-		(*Vector)[static_cast<int>(Field)] = Proposal;
-		FPropertyValueSnapshot Snapshot;
-		if (auto Result = CapturePropertyValue(Draft.GetRootProperty(), Draft.GetRootContainer(),
-			Draft.GetRootArrayIndex(), Snapshot); !Result)
-		{
-			Error = ToString(Result.error());
-			return false;
-		}
-		return Session.Update(Snapshot, &Error) && IsActive();
+		return Session.UpdateDraft(Draft, nullptr, &Error) && IsActive();
 	}
 
 	auto FComponentNumberEdit::Finish(bool bCommit, std::string& Error) -> bool

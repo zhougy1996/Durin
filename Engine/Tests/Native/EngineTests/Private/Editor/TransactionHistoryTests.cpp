@@ -1190,6 +1190,13 @@ TEST(FTransBufferTests, IsTransientQueriesFinalizedRecordsWithoutRemovingThem)
 	EXPECT_TRUE(Query.IsTransient());
 	ASSERT_TRUE(Transaction.BeginOperation());
 	Transaction.SaveObject(Target.Get());
+	EXPECT_TRUE(Query.ContainsObject(Target.Get()));
+	TStrongObjectPtr<DTransactionRecordParticipant> Other(NewObject<DTransactionRecordParticipant>());
+	EXPECT_FALSE(Query.ContainsObject(Other.Get()));
+	const auto InitialSaves = Target->SerializationSaves;
+	Transaction.SaveObject(Target.Get());
+	EXPECT_EQ(Target->SerializationSaves, InitialSaves);
+	EXPECT_EQ(Transaction.GetRecordCount(), 1u);
 	Transaction.Finalize();
 	ASSERT_TRUE(Transaction.EndOperation());
 	ASSERT_EQ(Transaction.GetRecordCount(), 1u);

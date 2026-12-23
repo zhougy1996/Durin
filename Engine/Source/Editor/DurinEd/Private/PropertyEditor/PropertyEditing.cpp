@@ -1,11 +1,13 @@
 #include "PropertyEditor/PropertyHandleImpl.h"
 
 #include "PropertyEditor/PropertyValueDraft.h"
+#include "Containers/InlineAllocator.h"
 #include "Editor/EditorEngine.h"
 
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DurinPropertyTypes.h"
+#include "DObject/MathStructs.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
@@ -19,6 +21,15 @@ namespace Durin
 {
 	namespace
 	{
+		// Reflected doubles use bit identity (including signed zero and NaN payloads).
+		// Compare the three authored components only, never vector padding.
+		auto IdenticalCoordinates(const FVector3& A, const FVector3& B) -> bool
+		{
+			return std::bit_cast<uint64>(A.x) == std::bit_cast<uint64>(B.x)
+				&& std::bit_cast<uint64>(A.y) == std::bit_cast<uint64>(B.y)
+				&& std::bit_cast<uint64>(A.z) == std::bit_cast<uint64>(B.z);
+		}
+
 		struct FResolveMapEntryContext
 		{
 			FProperty* KeyProperty = nullptr;
@@ -58,15 +69,6 @@ namespace Durin
 		{
 			return RestorePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
 				Target.SnapshotArrayIndex, Snapshot, bPreserveOmittedFields);
-		}
-
-		auto MakeEventPath(const FPropertyEditTarget& Target) -> std::vector<FPropertyPathSegment>
-		{
-			std::vector<FPropertyPathSegment> Result;
-			Result.reserve(Target.Path.size());
-			for (const FPropertyEditPathSegment& Segment : Target.Path)
-				Result.push_back({Segment.Property, Segment.Selector, Segment.Index, Segment.MapKeyData});
-			return Result;
 		}
 
 		thread_local std::vector<const FPropertyEditTarget*> GActiveGenericMutations;
@@ -130,12 +132,14 @@ namespace Durin
 	) -> void
 	{
 		const TStrongObjectPtr<DObject> Owner(Target.Object);
-		const auto Path = MakeEventPath(Target);
+		TInlineArray<FPropertyPathSegment, 2> Path;
+		for (const auto& Segment : Target.Path)
+			Path.Push({Segment.Property, Segment.Selector, Segment.Index, Segment.MapKeyData});
 		auto ChangeType = Target.ChangeType;
 		if (Flags & PropertyEditor::EPropertyValueSetFlags::InteractiveChange)
 			ChangeType = ChangeType == EPropertyChangeType::ValueSet
 				? EPropertyChangeType::Interactive : ChangeType | EPropertyChangeType::Interactive;
-		const FPropertyChangedEvent Event{Target.MemberProperty, Target.LeafProperty, Path, ChangeType};
+		const FPropertyChangedEvent Event{Target.MemberProperty, Target.LeafProperty, Path.View(), ChangeType};
 		Owner->PostEditChangeProperty(Event);
 	}
 
@@ -451,6 +455,29 @@ namespace Durin
 		return ChangeType == Other.ChangeType && IsSameMutationTarget(Other);
 	}
 
+	FPropertyValueDraft::FPropertyValueDraft(const FPropertyEditTarget& Target, const FVector3& Coordinates)
+		: Property(Target.SnapshotProperty), ArrayIndex(Target.SnapshotArrayIndex)
+	{
+		if (!Target.Object || !Property || Property != Target.MemberProperty || Target.SnapshotContainer != Target.Object
+			|| Target.Path.size() != 2 || Property->HasValueAccessors()
+			|| Target.Path.front().Selector != EPropertyPathSelector::None
+			|| Target.Path.back().Selector != EPropertyPathSelector::None
+			|| Property->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct
+			|| static_cast<const FStructProperty*>(Property)->GetStruct() != Z_Construct_DStruct_FVector3())
+		{
+			InitializationError = Reject(EPropertyValueDraftError::RootMismatch).error();
+			return;
+		}
+		if (const auto Result = Storage.CopyConstruct(Property, &Coordinates, ArrayIndex); !Result)
+		{
+			InitializationError = Reject(EPropertyValueDraftError::Storage).error();
+			InitializationError.ValueCause = Result.error();
+			return;
+		}
+		Memory = Storage.GetContainer();
+		bCoordinates = true;
+	}
+
 	auto PropertyEditor::FPropertyHandleBase::WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
 		FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>
 	{
@@ -485,8 +512,11 @@ namespace Durin
 			return std::unexpected(ToString(Validation.error()));
 
 		FPropertyValueSnapshotPayload Normalized;
-		if (const auto Result = Draft.Capture(Normalized); !Result)
-			return std::unexpected(FormatPropertyValueDraftError(Result.error()));
+		if (!Draft.IsCoordinateDraft())
+		{
+			if (const auto Result = Draft.Capture(Normalized); !Result)
+				return std::unexpected(FormatPropertyValueDraftError(Result.error()));
+		}
 		Object = TargetObject.Get();
 		if (!Object) return std::unexpected(Unavailable);
 		// Proposal hooks can retire a document, target or endpoint. Check live authority
@@ -503,7 +533,14 @@ namespace Durin
 			if (auto* Script = FScopedEditorScriptCall::Current()) Script->Reject(ReadOnly);
 			return std::unexpected(ReadOnly);
 		}
-		if (Normalized == LiveValue) return false;
+		const auto* Root = WriteTarget.SnapshotProperty;
+		const auto Index = WriteTarget.SnapshotArrayIndex;
+		if (Draft.IsCoordinateDraft())
+		{
+			if (IdenticalCoordinates(*Root->ContainerPtrToValuePtr<FVector3>(Object, Index),
+				*Root->ContainerPtrToValuePtr<FVector3>(Draft.GetRootContainer(), Index))) return false;
+		}
+		else if (Normalized == LiveValue) return false;
 		constexpr auto Stale = "The property transaction is no longer active.";
 		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
 		if (WriteTarget.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional))
@@ -512,6 +549,14 @@ namespace Durin
 			(void)Object->Modify();
 		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
 		if (!TargetObject.IsValid()) return std::unexpected(Unavailable);
+		// A direct FVector3 member has no setter or omitted fields. Assignment
+		// publishes exactly the normalized value already compared above.
+		if (Draft.IsCoordinateDraft())
+		{
+			*Root->ContainerPtrToValuePtr<FVector3>(Object, Index) =
+				*Root->ContainerPtrToValuePtr<FVector3>(Draft.GetRootContainer(), Index);
+			return true;
+		}
 		// A hook may have changed a keyed container after the draft was resolved.
 		// Publishing that draft would overwrite the new rows or resurrect a removed one.
 		if (WriteTarget.MatchesRow || IsMapKeyTarget(WriteTarget))

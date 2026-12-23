@@ -61,6 +61,80 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 	}
 }
 
+TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTargetReuse)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	auto Render = [] {
+		FMonaWidgetRoot Root;
+		Root.SetSurface({1024, 256}, 1);
+		auto Label = std::make_shared<MLabel>("X     8.888");
+		Root.SetContent(Label);
+		std::vector<std::shared_ptr<const FMonaTextMask>> Masks;
+		for (const auto& Text : {std::string("X     8.888"), std::string("X     1.111"),
+			std::string("位置 Y"), std::string(48, 'W'), std::string("X     0.000")})
+		{
+			Label->SetText(Text);
+			auto List = Root.Update();
+			if (List && List->size() == 1 && List->front().Text) Masks.push_back(List->front().Text);
+		}
+		return Masks;
+	};
+	const auto Reference = Render();
+	ASSERT_EQ(Reference.size(), 5u);
+	ASSERT_GT(Reference[3]->Width, 256u);
+	Mona::FMonaApplication::Create();
+	const auto Actual = Render();
+	Mona::FMonaApplication::Shutdown();
+	ASSERT_EQ(Actual.size(), Reference.size());
+	for (size_t I = 0; I < Actual.size(); ++I)
+	{
+		EXPECT_EQ(Actual[I]->Width, Reference[I]->Width);
+		EXPECT_EQ(Actual[I]->Height, Reference[I]->Height);
+		EXPECT_EQ(Actual[I]->Pixels, Reference[I]->Pixels) << I;
+	}
+}
+
+TEST(FMonaControls, RecombinedDigitsMatchDirectWriteCoverage)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	auto Render = [] {
+		FMonaWidgetRoot Root;
+		Root.SetSurface({380, 80}, 1);
+		std::vector<std::shared_ptr<const FMonaTextMask>> Masks;
+		for (const char* Caption : {"X     ", "Y     ", "Z     ", "Field of view     ", ""})
+		{
+			auto Control = std::make_shared<MNumericDrag>(0., FMonaNumber{.Precision = 3, .Caption = Caption},
+				MNumericDrag::FNumericEdit{});
+			Root.SetContent(Control);
+			// Populate each column, then combine digits never seen together.
+			for (int I = 0; I < 130; ++I)
+			{
+				double Value = ((I * 7919) % 10000) / 1000.;
+				if (I < 10) Value = I * 1.111;
+				else if (I < 20) Value = (I - 10) + (19 - I) * 0.111;
+				Control->SetNumber(I < 110 ? Value : -10 - Value);
+				auto List = Root.Update();
+				if (List && !List->empty() && List->back().Text) Masks.push_back(List->back().Text);
+			}
+		}
+		return Masks;
+	};
+	const auto Reference = Render();
+	Mona::FMonaApplication::Create();
+	const auto Actual = Render();
+	Mona::FMonaApplication::Shutdown();
+	ASSERT_EQ(Reference.size(), 650u);
+	ASSERT_EQ(Actual.size(), Reference.size());
+	for (size_t I = 0; I < Actual.size(); ++I)
+	{
+		ASSERT_EQ(Actual[I]->Width, Reference[I]->Width);
+		ASSERT_EQ(Actual[I]->Height, Reference[I]->Height);
+		ASSERT_EQ(Actual[I]->Pixels, Reference[I]->Pixels) << I;
+	}
+}
+
 TEST(FMonaControls, NumericLabelPaintsIndependentlyOfRangeBar)
 {
 	using namespace Durin;

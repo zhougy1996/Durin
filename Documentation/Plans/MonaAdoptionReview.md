@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Retained idle savings fall below the frozen minimum and simulated X dragging costs more. Stage 2 still needs interactive and integrated game coverage. Stage 3 still needs foreground interaction measurements. Windows font factory reuse and startup warmup are implemented. The final steady-state frame regression gate requires a stable rerun.
+The foreground baseline, stationary game comparison, automated lifecycle checks and four-row CPU diagnostic are complete. Keep both pilots opt-in. Reusing digit coverage and publishing coordinate drafts directly reduced simulated drag costs. In the four-row fixture retained drag still costs more and idle savings fall below the frozen minimum. Stage 2 still needs interactive and integrated game coverage. Stage 3 now includes paired 50, 100 and 200-row live editor probes. Idle and scrolling clear the row CPU floor. Incremental refresh clears the row CPU floor for local updates. Mona beats full ImGui submission on live drag. Virtualized ImGui leads at all three sizes, with gaps sensitive to load. Manual foreground gestures remain open. The final steady-state frame regression gate requires a stable rerun.
 
 The [P1 baseline](MonaNativeSurface.md) measured the whole editor with a live scene. P3G measured paced game frame intervals. Neither isolates the work of equivalent UI. Use these records to reproduce fixtures only.
 
@@ -84,6 +84,195 @@ Nearest-rank median / p95 in microseconds. Delta is retained minus immediate. Ro
 | Drag 3 | 223.7 / 324.4 | 517.9 / 697.9 | +294.2 / +373.5 | 231.7 / 318.4 |
 
 Idle retained medians hit timer resolution. Reference median spreads were 2.3 and 5.6 µs, leaving the 50 µs minimum in force. Neither workload clears it. During drag the common preview call also varied by host, with immediate medians of 191.0–195.7 µs and retained medians of 245.6–250.1 µs. Profile changing label measurement separately from layout and paint before selecting an optimization.
+
+### Dynamic text follow-up
+
+Win64 Debug, base `0ea7d4e30` and the same four-row trace. Raw captures and temporary instrumentation patches are under `Build/MonaP4/`. The earlier cold-start trial found little benefit from sharing a target. This steady-state drag repeatedly rasterizes a changed label. Reuse one UI-thread WIC bitmap, Direct2D target and brush for masks up to 256 × 64 (64 KiB bitmap payload plus backend resources). Larger runs use temporary targets. No text history or GPU cache was added.
+
+The same instrumented binary recorded `RowsNoReuse.csv` and `RowsReuse.csv` with `Comparison.patch` applied to the base and `DURIN_TEST_NO_REUSE` set to 1 then unset. Values are pooled nearest-rank median / p95 µs for 1,800 steady retained drag updates per condition. Measurement includes font work. Root update includes measurement, arrangement and paint. The preview runs inside input dispatch and is excluded from the dispatch row.
+
+| Phase | Fresh target | Reused target |
+| --- | ---: | ---: |
+| Property preview | 250.5 / 369.7 | 240.6 / 362.3 |
+| Other input dispatch | 12.0 / 15.5 | 10.9 / 16.2 |
+| Refresh four bindings | 24.0 / 27.6 | 24.1 / 33.8 |
+| Text format and layout creation | 7.9 / 9.8 | 7.2 / 10.8 |
+| Text metrics and bounds | 20.0 / 25.1 | 19.0 / 26.9 |
+| Target and brush preparation | 15.0 / 19.3 | 0.2 / 0.3 |
+| Direct2D clear, draw and EndDraw | 170.9 / 297.3 | 72.0 / 140.8 |
+| Pixel allocation and copy | 2.8 / 4.1 | 2.5 / 4.3 |
+| Straight alpha conversion | 1.0 / 1.2 | 1.1 / 1.5 |
+| Widget measurement | 231.2 / 380.4 | 108.0 / 190.7 |
+| Arrangement | 2.1 / 2.5 | 1.9 / 2.6 |
+| Paint snapshot | 11.2 / 13.6 | 10.1 / 15.5 |
+| Root update | 245.3 / 397.0 | 120.7 / 212.6 |
+
+To control for CPU variability, `Cycles.patch` on the base alternated fresh and reused targets in ABBA or BAAB blocks within each drag. `RowsCyclesA.csv` and `RowsCyclesB.csv` invert the assignment with `DURIN_INVERT` unset then set to 1. Each condition covers every measured frame index once per pair across both files. Compare the sums of the two samples per condition in each four-frame block. Root thread cycles from QueryThreadCycleTime fell in 900 of 900 blocks, with pooled medians of 783,064 and 402,299. Total cycles fell in 898 blocks. Root wall time fell from 235.6 to 119.3 µs and total time from 520.4 to 405.4 µs. Preview medians stayed at 245.9 and 246.6 µs. The target change explains the root improvement. The preview gap between hosts remains unattributed.
+
+Without temporary instrumentation, `RowsTextBase.csv`, `RowsTextFinal.csv` and `RowsTextConfirm.csv` use the standard rows analyzer. Retained drag median / p95 µs were 524.7 / 729.4 before, 389.8 / 479.2 after and 404.0 / 562.6 on repeat. Immediate results were 227.8 / 284.6, 233.0 / 341.7 and 233.9 / 343.2 respectively. Retained root medians were 235.7, 116.7 and 122.4. The final three retained pair medians were 386.9, 390.1 and 392.4 µs. Immediate p95 varied from 313.1 to 516.3 µs across those pairs. An exploratory `RowsScratch.csv` run also had an elevated immediate median of 460.2 µs. Keep tail estimates diagnostic. No foreground adoption gate is cleared.
+
+After removing probes, MonaViewportTests, ViewportTests and SandboxGameplayTests passed (CTest prefix `20261222-225303`). Standalone and reused masks match pixel for pixel through changing digits, mixed scripts, oversized text and shutdown. Win64-Debug-DurinGame built SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild with the same runtime sources (build prefix `20261222-224948`). No cooked game or full editor timing was collected here.
+
+### Digit coverage and coordinate previews
+
+Win64 Debug on base `800d3cc24` plus this change. The user reported a concurrent game. Treat all timings as diagnostic. Keep the original paired four-row fixture and add a monotonic drag from 0.1 to 78.0 with 780 distinct values, including 180 warmup samples. Both paths use the same component binding. Raw files below are under `Build/MonaP4/`.
+
+The first prototype cut digits at rounded advances. The 650-mask test found antialiasing differences near 4. Reject all `RowsDigit*` prototype results. The final [Windows text provider](../Runtime/Application/MonaWidgets.md#common-controls) cuts through digit centers and keys shared edges by both digits. It preserves the existing layout and immutable mask interface. Across both orderings the cache supplied all 1,800 eligible steady updates on the original trace and 1,440 of 1,800 on the monotonic trace. The latter cannot benefit from repeated whole numbers.
+
+For attribution, apply `StripProbe.patch` to the base and run the existing camera filter. `RowsStripAB.csv` and `RowsStripBA.csv` use forward and inverted assignments (`DURIN_INVERT` unset or 1). `RowsStripLinear.csv` and `RowsStripLinearB.csv` repeat with `DURIN_LINEAR=1`. Each eight-frame block visits all combinations of reuse and direct draft publication twice in mirrored order. Rotate assignments between blocks. Use `compare_digits.py` with the four filename stems excluding Rows, and `strip_pool.py` for pooled medians. Each trace covers 450 blocks across two orders. QueryThreadCycleTime measures the calling thread only.
+
+| Median thread cycles, disabled → enabled | Reversing | Monotonic |
+| --- | ---: | ---: |
+| Retained root, digit reuse | 458,012 → 166,799 | 437,845 → 168,849 |
+| Retained preview, direct draft | 863,728 → 690,778 | 865,096 → 688,044 |
+| Immediate preview, direct draft | 770,075 → 576,958 | 735,554 → 558,501 |
+| Retained total, both changes together | 1,409,927 → 1,025,399 | 1,391,810 → 1,039,073 |
+
+Root cycles fell in all 900 blocks. Retained preview cycles fell in 764 of 900 blocks and immediate preview cycles in 771. Coordinate publication previously captured a snapshot from a fresh detached draft and then reconstructed a second draft. Passing the original draft through the session keeps handle validation, normalization, notifications and undo ownership. This common cost affected both hosts.
+
+The previous frame also affects the timed write. With `Preview.patch` on the base, adding a changing Mona label after selected immediate frames increased next-frame preview cycles in 392 of 450 adjacent blocks (`RowsPreview.csv`, `DURIN_EXTRA=1`). The control without the extra label recorded 198 of 450 (`RowsPreviewBase.csv`). In the final reversing experiment, with direct drafts enabled, preview medians after fresh rasterization versus reuse were 722,224 versus 586,528 cycles. The corresponding monotonic figures were 715,046 versus 607,720. Attribute part of the host gap to preceding text work. These observations cannot identify a particular processor cache or scheduler mechanism.
+
+After removing switches, `RowsStripFinal.csv` and `RowsStripRepeat.csv` gave pooled drag median / p95 µs of 235.0 / 566.8 and 233.2 / 574.5 for retained, 197.6 / 496.5 and 201.1 / 529.3 for immediate. Retained preview medians were 168.5 and 166.7 versus 161.1 and 163.6. Retained root medians were 33.2 and 33.0. Keep the hold pending quiet foreground comparisons.
+
+EditorObjectTests, EditorPropertyTests, MonaViewportTests, ViewportTests and SandboxGameplayTests passed including repeated proposals, transaction history and 650 pixel comparisons (CTest prefix `20261222-231612`). Win64-Debug-DurinGame built SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild (`20261222-231646`). No full editor or game frame timing was collected.
+
+### Live editor property scaling
+
+Win64 Debug Sandbox DurinEditor on base `02b492f3c` with a temporary LevelEditor probe. Local artifacts under `Build/MonaP4/` include `Scale.patch`, `ScaleLive.csv`, `ScaleLiveFrames.csv`, `scale.py` and `ScaleReport.txt`. Apply the patch locally and rebuild LevelEditor. Set `DURIN_MONA_SCALE` and `DURIN_MONA_REVIEW` to fresh absolute filenames with a common stem and suffixes `.csv` and `Frames.csv` respectively. Run `DevTool run --project Sandbox/Sandbox.dproject -- --exit-after-ticks=11860` via the host launcher. Analyze with `python Build/MonaP4/scale.py Build/MonaP4/ScaleLive.csv`. Short validation run ScaleSmoke4 and earlier startup failures are excluded. The full run log prefix is `20261222-233059`.
+
+The live editor drew three ImGui windows and one native Mona companion with three columns alongside the scene. Each pair displayed ten 380 × 38 rows of the same reflected camera X coordinates on transient components. Both panels use dedicated fixtures. ImGui reads all bindings and submits every DragScalar with normal item clipping and no list virtualization. Mona uses MScrollBox and MNumericDrag. Measure through immediate row emission or retained root update. Exclude window setup, snapshot composition, render submission, presentation and input routing. This isolates row scaling and cannot predict separate host FPS or latency.
+
+- Idle holds the snapshot. Scroll advances one row per frame and reverses at either end. Drag replays one 0.1-unit preview per frame on the first row through the real edit session and cancels at the end. Count that single shared write in both totals. No pointer events or undo commits.
+- Local changes only the fifth coordinate externally each frame. Exclude the setter. Both drag and local follow the full binding scan in `FMonaDetails::Refresh`. Targeted repeats local with a known dirty row and no dirty lookup overhead. It is a best-case experiment.
+- Rotate size order each frame and workload order each pass. Reverse ABBA within-frame execution order on the second pass. Each cell has three passes of 180 warmup and 600 measured frames. Keep stalls. Check paired deltas against thread cycles, order subsets and the fastest 75% by combined pair time. Thread cycles are diagnostic and still sensitive to frequency and contention.
+
+All 11,700 frames had focus and stable surface identities, with a 3042 × 1866 scene, 3840 × 2064 shell and 1140 × 380 companion. All 35,100 pairs matched visible counts, scroll offset and updated value checks. The table gives pooled nearest-rank median / p95 in µs for each host and the within-frame Mona minus ImGui difference. The next column shows each pass's median of 150 four-frame mean differences to balance order. The last column uses the frozen saving formula with the median of three ImGui pass medians as reference. See ScaleReport for individual pass distributions before adding preview, order effects and variability. The shared drag preview alone took 778.2 / 1458.1 µs.
+
+| Workload | Rows | Mona | ImGui | Paired Δ | Balanced Δ by pass | Saving floor |
+|---|---:|---:|---:|---:|---:|---:|
+| idle | 50 | 1.7 / 5.9 | 776.2 / 1410.2 | -773.1 / -595.9 | -817.7 / -901.0 / -805.7 | 224.2 |
+| idle | 100 | 1.4 / 5.7 | 1706.1 / 2744.5 | -1707.2 / -1167.9 | -1658.0 / -1765.1 / -1650.5 | 190.8 |
+| idle | 200 | 2.1 / 6.0 | 2888.8 / 4717.2 | -2885.5 / -2302.3 | -2887.3 / -3150.3 / -2854.2 | 714.4 |
+| scroll | 50 | 63.2 / 134.1 | 790.2 / 1366.6 | -705.1 / -555.9 | -788.0 / -757.3 / -725.5 | 246.8 |
+| scroll | 100 | 83.3 / 161.9 | 1559.4 / 2635.3 | -1468.9 / -1114.9 | -1552.9 / -1559.8 / -1452.0 | 241.8 |
+| scroll | 200 | 126.6 / 243.5 | 2808.1 / 4457.4 | -2658.6 / -2196.4 | -2862.7 / -2819.1 / -2606.7 | 718.8 |
+| drag | 50 | 1851.6 / 3072.8 | 1667.0 / 2680.8 | 158.3 / 761.5 | 258.5 / 136.6 / 186.1 | 468.8 |
+| drag | 100 | 2656.8 / 4305.3 | 2505.6 / 3977.2 | 138.0 / 830.8 | 228.5 / 83.5 / 195.6 | 542.6 |
+| drag | 200 | 4616.7 / 7210.8 | 4379.5 / 6673.4 | 286.1 / 1759.8 | 347.2 / 107.8 / 422.3 | 679.2 |
+| local | 50 | 1095.3 / 1671.6 | 875.6 / 1359.0 | 201.0 / 614.4 | 245.8 / 171.4 / 204.3 | 112.4 |
+| local | 100 | 1892.7 / 2937.2 | 1695.4 / 2635.9 | 195.6 / 743.2 | 247.2 / 161.8 / 205.9 | 305.6 |
+| local | 200 | 3716.6 / 5528.8 | 3469.7 / 5114.5 | 268.8 / 1371.5 | 335.1 / 239.5 / 212.2 | 515.0 |
+| targeted | 50 | 343.1 / 1578.1 | 951.2 / 6333.1 | -534.6 / 285.5 | -562.3 / -587.6 / -609.8 | 773.6 |
+| targeted | 100 | 352.5 / 1865.4 | 1862.7 / 11436.9 | -1417.5 / -653.1 | -1303.7 / -1604.1 / -1627.4 | 1309.4 |
+| targeted | 200 | 422.2 / 2442.0 | 3534.7 / 18233.9 | -2943.9 / -2075.3 | -2520.6 / -3793.1 / -3536.6 | 3376.0 |
+
+Idle and scroll clear the row CPU floor at every size. Mona won every measured pair by elapsed time and thread cycles. Idle reused every snapshot. Scrolling still visits all children for arrangement. ImGui rereads every binding even when clipped, so this result does not extend to a virtualized list.
+
+Drag and local cost more in all balanced passes. Median paired cycle ratios were 1.10 / 1.06 / 1.07 for drag and 1.23 / 1.12 / 1.08 for local. Excluding the slowest quarter by combined elapsed time kept all 15 directions. At 200 rows drag differences ranged from −363 to +808 µs across pass and execution order subsets. No drag difference exceeded the floor. Only 50-row local exceeded it in the slower direction. Shared preview time cancels from paired differences.
+
+The targeted experiment reduced the growth with row count. At 200 rows it won all 1,800 cycle pairs, but frame interval p95 ranged from 18.6 to 139.2 ms across passes. Only the 100-row targeted saving clears the variability floor. Treat this as evidence for testing dirty-row propagation with a full refresh fallback for structural changes, undo and ambiguous notifications. Keep both pilots opt-in.
+
+Companion preparation and render recording across the full trace took 0.193 / 0.399 and 0.570 / 1.076 ms respectively. Steady idle tracked payload was 814,848 bytes and peak was 826,640 bytes. Median geometry and text upload was 7,200 bytes idle and 47,592 during drag for all three columns together. These costs are outside the row comparison. Both hosts shared a frame, so independent frame regression and manual interaction gates remain open.
+
+### Incremental property refresh
+
+On base `afe2acc55` plus this change, Mona Details queues matching rows once per tick by owner, member and leaf. A complete RelativeLocation write refreshes its displayed axes. History, structural changes and ambiguous paths request a full read. Selection and editability changes still rebuild the form and discard pending work. ViewportTests and EditorPropertyTests passed after removing the temporary probe (CTest log prefix `20261222-235017`). Coverage includes external preview and cancellation, sibling and object isolation, queued changes, undo/redo, selection replacement, removal and close.
+
+Repeat the live fixture above with `Build/MonaP4/Dirty.patch`, 4,840 exit ticks and the two workloads only. Use `python Build/MonaP4/dirty.py Build/MonaP4/DirtyLive.csv` for the detailed per-pass report saved as `DirtyReport.txt`. The probe copies the plain path from a real notification, then times invalidation, owner lookup, binding reads, control updates and root update for each column. Local uses a non-transactional RelativeLocation handle write outside the timed pair. Drag includes one shared X preview in both totals. This is a comparison with the non-virtualized ImGui fixture in the same frame. Changes in host load and the external setter preclude a precise speedup relative to the preceding process.
+
+DirtyLive (log prefix `20261222-234143`) passed focus, geometry, value and visibility checks for all 4,680 frames and 14,040 pairs. Same warmup, order rotation and measurement counts per cell as above. Times are pooled median / p95 µs. Δ is the median paired difference. Cycle ratio is the median of paired Mona / ImGui thread cycles including shared work.
+
+| Workload | Rows | Mona | ImGui | Δ | Cycle ratio | Saving floor |
+|---|---:|---:|---:|---:|---:|---:|
+| Drag | 50 | 1803.8 / 2939.5 | 2186.7 / 3426.2 | −403.5 | 0.81 | 1022.4 |
+| Drag | 100 | 1781.4 / 2874.7 | 3014.9 / 4989.7 | −1187.9 | 0.59 | 1282.8 |
+| Drag | 200 | 1931.0 / 3056.8 | 4719.2 / 8057.4 | −2753.3 | 0.41 | 2077.2 |
+| Local | 50 | 577.2 / 1025.7 | 935.9 / 1629.0 | −406.4 | 0.58 | 265.0 |
+| Local | 100 | 559.7 / 1017.5 | 1763.0 / 3047.9 | −1194.4 | 0.31 | 459.0 |
+| Local | 200 | 706.9 / 1183.9 | 3489.8 / 5933.4 | −2760.7 | 0.20 | 1148.0 |
+
+All passes and both execution orders favored incremental refresh at the median. Removing the slowest quarter by combined elapsed time kept every direction. Only 200-row drag and all three local cases cleared the variability floor. Shared preview alone took 1214.3 / 2058.9 µs. Native tracked payload stayed at 814,848 bytes through measurement. Keep the foreground gate open for independent frame timing and manual input.
+
+Reject DirtyRepeat (log prefix `20261222-234440`) from the comparison. It lost focus for 2,189 of 4,680 frames and had large stalls. Preserve its CSVs and `DirtyRepeatReport.txt` for diagnosis only.
+
+### Coordinate preview publication
+
+Win64 Debug Sandbox editor on base `63bbe12ea` plus this change. UE 5.8 reference checked locally in `PropertyEditor/Private/PropertyHandleImpl.cpp` around lines 545–570. It distinguishes ongoing interactive changes from transaction start. Durin already groups input in `FPropertyEditSession::BeginInput`. The costly work here was repeated conversion of a three-double reflected root to archive payloads, including restoring two detached values for each snapshot comparison.
+
+Keep a fresh, independent FVector3 draft copied from the current member for every coordinate proposal. Compare the normalized draft with live storage using reflected identity and assign the exact typed value after admission, transaction and lifetime checks. Keep property hooks, no-op suppression, axis notifications and snapshot-based cancellation. Other edits including FOV still use generic publication. EditorObjectTests, EditorPropertyTests and ViewportTests passed, including fresh sibling reads, non-finite input rejection, cancellation, 64 previews in one history entry, undo/redo and reentrant settlement.
+
+Local files under `Build/MonaP4/` use the incremental fixture with `PreviewLive.patch`, drag only and 2,500 exit ticks. PreviewStage isolated the old path first. For PreviewAB also apply `PreviewBackup/AB.patch` and copy its sibling `PreviewTiming.h` beside ComponentNumberEdit.cpp. Alternate old and typed previews ABBA within one gesture and reverse order in pass two. Both paths read the latest coordinates. Check `python Build/MonaP4/ab.py PreviewAB` and `PreviewAB.txt`. All 2,340 frames had focus. Exclude 180 warmup frames per pass and retain 900 samples per implementation. Phase times are median / nearest-rank p95 µs, excluding CSV serialization. Individual percentiles do not sum.
+
+| Phase | Snapshot | Typed |
+|---|---:|---:|
+| Read and guards | 86.7 / 169.8 | 72.5 / 155.4 |
+| Detached draft | 288.3 / 547.7 | 34.3 / 70.8 |
+| Session input | 19.3 / 42.8 | 17.8 / 36.3 |
+| Resolve and admit | 67.4 / 158.4 | 63.1 / 139.8 |
+| Live snapshot boundary | 39.0 / 114.1 | 3.1 / 6.2 |
+| Leaf resolution and proposal hook | 41.8 / 86.6 | 46.0 / 85.1 |
+| Normalized snapshot boundary | 33.6 / 86.8 | 1.3 / 4.5 |
+| Authority | 0.9 / 2.6 | 0.9 / 2.5 |
+| Compare, Modify and transaction checks | 181.7 / 329.5 | 165.6 / 301.8 |
+| Publish | 33.8 / 105.0 | 0.2 / 1.1 |
+| Readback comparison and return | 117.4 / 288.8 | 4.6 / 9.8 |
+| Notification | 99.8 / 196.1 | 96.2 / 172.6 |
+| Exit | 20.9 / 49.0 | 15.6 / 32.5 |
+| Total | 1100.5 / 2205.8 | 548.6 / 986.1 |
+
+Typed publication won 440 of 450 balanced four-frame blocks by time and all 450 by thread cycles. Per-pass median block time ratios were 0.538, 0.447 and 0.468. Outer thread cycle counts include the phase logger. Inner elapsed measurements end before logging. Treat sub-microsecond phase measurements as timer resolution. The typed path skips both snapshot captures and post-write verification.
+
+PreviewLive removed all write instrumentation. Run `python Build/MonaP4/preview.py Build/MonaP4/PreviewLive.csv` for `PreviewLive.txt`. Logs use prefixes `20261223-000219` (AB), `20261223-000359` (live) and `20261223-000532` (final tests after probe removal). All 2,340 live frames had focus and unchanged geometry. All 7,020 pairs passed value and visibility checks. Use the same three passes, warmup, ABBA host order and median / p95 µs convention. Both totals include the same preview (289.9 / 489.5 µs). Use the interleaved AB trace above to attribute write savings across load changes.
+
+| Rows | Mona | ImGui | Median paired Δ | Cycle ratio | Saving floor |
+|---|---:|---:|---:|---:|---:|
+| 50 | 501.4 / 812.3 | 918.4 / 1460.3 | −383.2 | 0.57 | 262.0 |
+| 100 | 507.9 / 802.4 | 1462.0 / 2369.4 | −925.5 | 0.36 | 317.6 |
+| 200 | 555.0 / 878.0 | 2574.3 / 4011.7 | −1986.0 | 0.22 | 666.6 |
+
+All three row counts cleared the saving floor in this run. Every balanced block favored Mona. Dropping the slowest quarter by combined time for sensitivity only preserved all directions. Native tracked payload was 814,848 bytes. Raw frame interval p95 varied from 62.6 to 78.4 ms. Keep frame acceptance open. These measurements compare simulated continuous previews with non-virtualized ImGui in the same scene. They exclude input routing and presentation.
+
+### Comparison, transaction and notification costs
+
+Win64 Debug Sandbox editor on base `ab1f41b90`. UE 5.8's `UnrealEd/Private/EditorTransaction.cpp` (SaveObject, line 701) checks package state and records an object's baseline on first save. Durin likewise retains one baseline. Keep all transaction guards, dirty tracking and subscriber callbacks. An exact live object key contains its generation and needs no second resolution. Logical references still require instance checks after reinstancing.
+
+The largest avoidable cost was the generic reflected comparison. Direct coordinate drafts now compare the bits of all three authored doubles, preserving signed zero and excluding padding. Property change paths store up to two segments inline and grow for deeper paths. Tests cover signed zero, repeated values, member/leaf paths, a four-segment path with a static array index and repeated saves with one unchanged baseline.
+
+Local evidence under `Build/MonaP4/` includes `Breakdown.patch` and DetailBefore for attribution. To reproduce DetailAB from the base, apply `PreviewLive.patch` and `DetailAB.patch`, rebuild LevelEditor and run the same 2,500-tick fixture with fresh CSVs. Run `python Build/MonaP4/detailab.py DetailAB`. All 2,340 frames were focused. Alternate old and optimized writes ABBA, reversing in pass two. Retain 900 samples per path after three warmups. Times below are median / nearest-rank p95 µs. See `DetailAB.txt` for all markers.
+
+| Phase | Before | After |
+|---|---:|---:|
+| Admission through normalization and authority | 144.9 / 253.1 | 145.7 / 254.7 |
+| Coordinate comparison | 61.5 / 117.4 | 0.6 / 1.3 |
+| First transaction check | 4.2 / 11.4 | 3.2 / 9.3 |
+| Modify through save admission | 2.9 / 5.1 | 3.1 / 5.3 |
+| Package lookup | 0.9 / 1.7 | 1.0 / 2.0 |
+| Save package | 1.0 / 2.1 | 1.0 / 2.0 |
+| Object lookup and return | 11.9 / 24.4 | 10.6 / 20.0 |
+| Final transaction and lifetime checks | 3.2 / 8.5 | 3.1 / 8.4 |
+| Notification path and event | 6.7 / 12.9 | 2.7 / 4.9 |
+| Broadcast including subscribers | 33.2 / 63.9 | 35.2 / 63.8 |
+| Transform propagation | 5.7 / 10.4 | 5.1 / 9.5 |
+| Complete preview | 305.0 / 497.9 | 235.0 / 379.0 |
+
+Optimized writes won 383 of 450 balanced blocks by time and 360 by thread cycles. Median block time ratios by pass were 0.788, 0.751 and 0.773. Cycle counts include the logger. The transaction difference is small and broadcast shows no reliable improvement. The 70 µs overall saving is below twice the spread of the three baseline block medians. Treat its magnitude as diagnostic.
+
+### Virtualized drag reference
+
+With phase probes removed, compare the retained incremental panel, the full ImGui loop and an additional ImGuiListClipper loop in each frame of the same Sandbox fixture. Include Begin/Step on the clipper with the known 38 px row height inside row timing. All three displayed the same ten rows. The clipper submitted exactly ten including the first row receiving the shared X preview. Each size used all six host orders in every six-frame block. ClipRotate additionally shifted the order each block to vary which size ran first for each permutation. Use 180 warmup and 600 measured frames per pass, three passes per batch. All 4,680 sampled frames had focus and stable geometry. All 14,040 triples passed value and visibility checks. Durations include the shared preview once per implementation and exclude window setup, input routing and presentation.
+
+| Batch | Rows | Mona µs median / p95 | ImGui full | ImGui clipped | Paired Mona − clipped median | Cycle ratio | Clipped floor µs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ClipLive | 50 | 492.4 / 733.3 | 981.5 / 1547.4 | 448.8 / 672.5 | +34.9 | 1.081 | 50.0 |
+| ClipLive | 100 | 497.6 / 733.9 | 1692.6 / 2579.4 | 454.5 / 678.6 | +34.4 | 1.081 | 50.0 |
+| ClipLive | 200 | 541.8 / 816.4 | 2969.4 / 4519.3 | 455.3 / 681.2 | +81.5 | 1.182 | 50.0 |
+| ClipRotate | 50 | 454.0 / 713.2 | 887.6 / 1414.8 | 415.2 / 631.3 | +41.0 | 1.102 | 178.8 |
+| ClipRotate | 100 | 459.8 / 728.1 | 1503.3 / 2350.1 | 417.6 / 632.8 | +40.4 | 1.099 | 167.2 |
+| ClipRotate | 200 | 512.0 / 779.0 | 2722.2 / 4050.2 | 420.8 / 635.6 | +84.4 | 1.203 | 170.2 |
+
+Mona beat full submission in all 1,800 balanced blocks. Against clipped ImGui it won only 8 of 600 blocks at 200 rows. All six passes favored clipped ImGui by median block time and cycles at each size. The fastest 75% of pairs preserved direction. Differences sometimes reversed in individual order subsets. Only the first 200-row clipped gap exceeded the frozen floor. Frame interval p95 was 17.79 and 32.23 ms respectively. Keep both pilots opt-in. Profile retained layout and paint traversal against this visible-row reference before changing adoption scope.
+
+Under `Build/MonaP4/`, apply either `Clip.patch` or `ClipRotate.patch` to the optimized checkout and rebuild LevelEditor. Use the same 2,500-tick capture protocol. Reproduce the reports with `python Build/MonaP4/clip.py ClipLive` and `python Build/MonaP4/clip.py ClipRotate rotate`. See the corresponding .txt reports for individual passes. Log prefixes are `20261223-002050` (DetailAB), `20261223-002318` (ClipLive) and `20261223-002431` (ClipRotate). EditorObjectTests, EditorPropertyTests and ViewportTests passed after probe removal (CTest prefix `20261223-002544`).
 
 ### Stationary game comparison
 
@@ -196,6 +385,12 @@ Requires the frozen baseline and Stage 2 parity table.
 
 - [x] Alternate run order across at least three paired repetitions. Start with 180 warmup frames and 600 measured frames per run. Use the same input trace or record actual action counts and reject mismatched runs. Preserve stalls and document exclusions. Separate cold creation from steady state.
 - [x] Compare isolated camera rows during idle and simulated X drag with matched previews and undo. Publish raw sample location, paired CPU distributions and threshold decision.
+- [x] Separate dynamic text costs from property previews, optimize Windows software target reuse and check pixels, thread cycles and uninstrumented drag timing.
+- [x] Verify digit reuse on repeated and unique values, isolate preceding text work and compare direct draft publication under both controls.
+- [x] Measure 50, 100 and 200 reflected rows in the running editor during idle, scrolling, continuous preview and single-property changes. Report paired variability and compare targeted refresh.
+- [x] Implement and test incremental refresh with conservative full refresh and rebuild paths. Remeasure live drag and local writes including dirty lookup.
+- [x] Profile preview publication, compare typed coordinate drafts against snapshots and repeat 50, 100 and 200-row drag with phase timers removed.
+- [x] Separate comparison, transaction and notification costs. Validate bitwise coordinate identity, recording and notification paths. Repeat drag against full and clipped ImGui submission.
 - [ ] Record raw frame samples and run metadata under ignored `Build/` or in retrievable CI artifacts. Publish paths, per-run median and nearest-rank p95, paired deltas, variability, peak and steady cache memory, and budget results. Check idle reuse against dirty updates and identify whether text, uploads, submission or waits dominate.
 - [x] Exit with comparable results or a documented evidence gap for each row. Reject claims below the noise floor. Rerun affected pairs if relevant inputs change.
 

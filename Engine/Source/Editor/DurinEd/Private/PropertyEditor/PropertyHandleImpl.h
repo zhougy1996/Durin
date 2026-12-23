@@ -42,7 +42,8 @@ namespace Durin::PropertyEditor
 		auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 			-> std::expected<bool, EPropertyWriteFailure> override;
 		template<typename TWrite>
-		auto PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write) -> std::expected<bool, EPropertyWriteFailure>;
+		auto PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot = true)
+			-> std::expected<bool, EPropertyWriteFailure>;
 		auto FinishInteractiveChange() -> void override;
 		auto WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
 			FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>;

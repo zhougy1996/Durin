@@ -27,13 +27,148 @@ namespace Durin::Mona
 			~FApartment() { if (SUCCEEDED(Result)) CoUninitialize(); }
 		};
 
+		// Keep one short ASCII number layout. A digit's fractional origin depends on
+		// its column, so never move its coverage to a different position.
+		class FDigitColumns
+		{
+			struct FStrip
+			{
+				int Key = -1;
+				std::vector<uint32> Pixels;
+			};
+			struct FColumn
+			{
+				uint32 First, Last, Left, Width;
+				// A prime slot count keeps changes to either decimal place distinct.
+				std::array<FStrip, 17> Strips;
+
+				auto Key(std::string_view Text) const -> int
+				{
+					const int A = Text[First] - '0';
+					return First == Last ? A : 10 * A + (Text[Last] - '0');
+				}
+			};
+			static constexpr size_t MaxLength = 32;
+			std::string Pattern;
+			std::array<float, MaxLength> Advances{};
+			std::vector<FColumn> Columns;
+			std::shared_ptr<const FMonaTextMask> Base;
+
+		public:
+			auto Prepare(const std::string& Text, IDWriteTextLayout& Layout, const FMonaTextMask& Mask) -> bool
+			{
+				if (Text.size() > MaxLength || Mask.Width > 192 || Mask.Height > 32) return false;
+				const auto First = Text.find_first_of("0123456789");
+				if (First == std::string::npos || (First && Text[First - 1] != ' ' && Text[First - 1] != '-')) return false;
+				const auto End = Text.find_first_not_of("0123456789.", First);
+				if (End != std::string::npos && (Text[End] != ' ' || Text.find_first_of("0123456789", End) != std::string::npos))
+					return false;
+				std::string Key = Text;
+				for (char& C : Key)
+				{
+					if (C >= '0' && C <= '9') C = '#';
+					else if (C < ' ' || C > '~' || C == '#') return false;
+				}
+				DWRITE_CLUSTER_METRICS Metrics[MaxLength];
+				UINT32 Count = 0;
+				if (FAILED(Layout.GetClusterMetrics(Metrics, MaxLength, &Count)) || Count != Text.size()) return false;
+				if (Key == Pattern && Base)
+				{
+					if (Base->Width != Mask.Width || Base->Height != Mask.Height) return false;
+					for (UINT32 I = 0; I < Count; ++I)
+						if (Metrics[I].width != Advances[I]) return false;
+					return true;
+				}
+				Base.reset();
+				Pattern = std::move(Key);
+				Columns.clear();
+				// Ink can cross the advance boundary. Split adjoining digits at
+				// their centers and key each shared edge by both glyphs.
+				float Position = 0;
+				uint32 Start = 0;
+				for (UINT32 I = 0; I < Count; ++I)
+				{
+					Advances[I] = Metrics[I].width;
+					const uint32 Left = static_cast<uint32>(Position);
+					const uint32 Center = static_cast<uint32>(Position + Metrics[I].width / 2);
+					Position += Metrics[I].width;
+					if (Pattern[I] != '#') continue;
+					const bool Previous = I && Pattern[I - 1] == '#';
+					const bool Next = I + 1 < Count && Pattern[I + 1] == '#';
+					if (!Previous) Start = Left ? Left - 1 : 0;
+					if (!Columns.empty() && Start < Columns.back().Left + Columns.back().Width) return false;
+					const uint32 Right = std::min(Mask.Width, static_cast<uint32>(std::ceil(Position)) + 1);
+					if (Start >= Center || Center >= Right) return false;
+					Columns.push_back({Previous ? I - 1 : I, I, Start, (Next ? Center : Right) - Start, {}});
+					Start = Center;
+				}
+				return true;
+			}
+
+			auto Compose(const std::string& Text, FMonaTextMask& Mask) const -> bool
+			{
+				if (!Base) return false;
+				for (const auto& C : Columns)
+				{
+					const int Key = C.Key(Text);
+					if (C.Strips[Key % C.Strips.size()].Key != Key) return false;
+				}
+				Mask.Pixels = Base->Pixels;
+				for (const auto& C : Columns)
+				{
+					const auto* Glyph = C.Strips[C.Key(Text) % C.Strips.size()].Pixels.data();
+					for (uint32 Y = 0; Y < Mask.Height; ++Y)
+						std::memcpy(Mask.Pixels.data() + Y * Mask.Width + C.Left, Glyph + Y * C.Width, C.Width * sizeof(uint32));
+				}
+				return true;
+			}
+
+			auto Learn(const std::string& Text, const std::shared_ptr<const FMonaTextMask>& Mask) -> void
+			{
+				if (!Base) Base = Mask;
+				for (auto& C : Columns)
+				{
+					const int Key = C.Key(Text);
+					auto& Strip = C.Strips[Key % C.Strips.size()];
+					if (Strip.Key == Key) continue;
+					auto& Glyph = Strip.Pixels;
+					Glyph.resize(C.Width * Mask->Height);
+					Strip.Key = Key;
+					for (uint32 Y = 0; Y < Mask->Height; ++Y)
+						std::memcpy(Glyph.data() + Y * C.Width, Mask->Pixels.data() + Y * Mask->Width + C.Left, C.Width * sizeof(uint32));
+				}
+			}
+		};
+
 		class FWindowsFontBackend
 		{
+			struct FRasterTarget
+			{
+				ComPtr<IWICBitmap> Bitmap;
+				ComPtr<ID2D1RenderTarget> Target;
+				ComPtr<ID2D1SolidColorBrush> Brush;
+			};
+
 			// Destroy COM objects before releasing our apartment reference.
 			FApartment Apartment;
 			ComPtr<IDWriteFactory> Write;
 			ComPtr<IWICImagingFactory> Imaging;
 			ComPtr<ID2D1Factory> Draw;
+			FRasterTarget Scratch;
+			FDigitColumns Digits;
+
+			auto CreateTarget(uint32 Width, uint32 Height) const -> FRasterTarget
+			{
+				FRasterTarget Result;
+				const auto Props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+				if (FAILED(Imaging->CreateBitmap(Width, Height, GUID_WICPixelFormat32bppPBGRA,
+						WICBitmapCacheOnLoad, &Result.Bitmap))
+					|| FAILED(Draw->CreateWicBitmapRenderTarget(Result.Bitmap.Get(), Props, &Result.Target))
+					|| FAILED(Result.Target->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &Result.Brush))) return {};
+				Result.Target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+				return Result;
+			}
 
 		public:
 			FWindowsFontBackend()
@@ -47,12 +182,12 @@ namespace Durin::Mona
 			}
 
 			DURIN_NONCOPYABLE(FWindowsFontBackend)
-			auto Shape(const std::string& Text, const FMonaStyle& Style) const -> std::shared_ptr<const FMonaTextMask>;
+			auto Shape(const std::string& Text, const FMonaStyle& Style) -> std::shared_ptr<const FMonaTextMask>;
 		};
 
 		thread_local std::optional<FWindowsFontBackend> Backend;
 
-		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style) const
+		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style)
 			-> std::shared_ptr<const FMonaTextMask>
 		{
 			if (!Draw) return {};
@@ -76,25 +211,34 @@ namespace Durin::Mona
 			Mask->Height = static_cast<uint32>(std::clamp(std::ceil(Y + std::max(Metrics.height,
 				Metrics.layoutHeight + Ink.bottom)), 1.f, 1024.f));
 
-			ComPtr<IWICBitmap> Bitmap;
-			ComPtr<ID2D1RenderTarget> Target;
-			ComPtr<ID2D1SolidColorBrush> Brush;
-			const auto Props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-				D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-			if (FAILED(Imaging->CreateBitmap(Mask->Width, Mask->Height, GUID_WICPixelFormat32bppPBGRA,
-					WICBitmapCacheOnLoad, &Bitmap))
-				|| FAILED(Draw->CreateWicBitmapRenderTarget(Bitmap.Get(), Props, &Target))
-				|| FAILED(Target->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &Brush))) return {};
-			Target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+			// Keep one software target for changing labels. Large masks never grow it.
+			constexpr uint32 ScratchWidth = 256, ScratchHeight = 64;
+			const bool Reuse = Backend && Mask->Width <= ScratchWidth && Mask->Height <= ScratchHeight;
+			const bool Numeric = Reuse && Style.Family == "Segoe UI" && Style.FontSize == 16 && X == 0 && Y == 0
+				&& Digits.Prepare(Text, *Layout.Get(), *Mask);
+			if (Numeric && Digits.Compose(Text, *Mask)) return Mask;
+			FRasterTarget Temporary;
+			auto& Surface = Reuse ? Scratch : Temporary;
+			if (!Surface.Target)
+			{
+				Surface = Reuse ? CreateTarget(ScratchWidth, ScratchHeight) : CreateTarget(Mask->Width, Mask->Height);
+				if (!Surface.Target) return {};
+			}
+			auto& [Bitmap, Target, Brush] = Surface;
+			const WICRect Region{0, 0, static_cast<INT>(Mask->Width), static_cast<INT>(Mask->Height)};
+			Mask->Pixels.resize(Mask->Width * Mask->Height);
 			Target->BeginDraw();
 			Target->Clear(D2D1::ColorF(0.f, 0.f, 0.f, 0.f));
 			Target->DrawTextLayout({X, Y}, Layout.Get(), Brush.Get());
-			if (FAILED(Target->EndDraw())) return {};
-			Mask->Pixels.resize(Mask->Width * Mask->Height);
-			if (FAILED(Bitmap->CopyPixels(nullptr, Mask->Width * 4, Mask->Width * Mask->Height * 4,
-				reinterpret_cast<BYTE*>(Mask->Pixels.data())))) return {};
+			if (FAILED(Target->EndDraw()) || FAILED(Bitmap->CopyPixels(&Region, Mask->Width * 4, Mask->Width * Mask->Height * 4,
+				reinterpret_cast<BYTE*>(Mask->Pixels.data()))))
+			{
+				Surface = {};
+				return {};
+			}
 			// Mona samples straight alpha and applies the foreground tint in the shader.
 			for (auto& Pixel : Mask->Pixels) Pixel |= 0x00ffffffu;
+			if (Numeric) Digits.Learn(Text, Mask);
 			return Mask;
 		}
 	}

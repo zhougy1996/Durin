@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DObject/Property.h"
+#include "Math/Vector.h"
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transactor.h"
 
@@ -26,6 +27,11 @@ namespace Durin
 	class FPropertyValueDraft
 	{
 	public:
+		// Only component coordinates opt into typed publication. Other roots can have
+		// omitted fields, references or custom serialization and need snapshots.
+		FPropertyValueDraft(const FPropertyEditTarget& Target, const FVector3& Coordinates);
+		auto IsCoordinateDraft() const -> bool { return bCoordinates; }
+
 		explicit FPropertyValueDraft(const FPropertyEditTarget& Target, const FPropertyValueSnapshotPayload* InitialValue = nullptr)
 			: Property(Target.SnapshotProperty), ArrayIndex(Target.SnapshotArrayIndex)
 		{
@@ -142,6 +148,7 @@ namespace Durin
 		const FProperty* Property = nullptr;
 		uint32 ArrayIndex = 0;
 		FReflectedValueStorage Storage;
+		bool bCoordinates = false;
 		void* Memory = nullptr;
 		std::optional<FPropertyValueSnapshot> RenamedKey;
 		FPropertyValueDraftError Context;

@@ -17,8 +17,10 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
+#include "DObject/PropertyChange.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Transactions/Transaction.h"
@@ -184,9 +186,25 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	const auto Camera = FPropertyEditTarget::ForMember(Component, BodyInstance)
 		.ForStructMember(Responses, 0).ForStructMember(Table, 0)
 		.ForStructMember(Channels, static_cast<uint32>(ECollisionChannel::Camera));
-	ASSERT_TRUE(View.SubmitPropertyValueEdit({}, Camera, [](FProperty* Leaf, void* Container, uint32 Index) {
+	// This path outgrows inline notification storage and ends in a static array.
+	int Notifications = 0;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+		if (&Owner != Component || Event.LeafProperty != Channels) return;
+		++Notifications;
+		ASSERT_EQ(Event.Path.size(), Camera.Path.size());
+		for (size_t I = 0; I < Camera.Path.size(); ++I)
+		{
+			EXPECT_EQ(Event.Path[I].Property, Camera.Path[I].Property);
+			EXPECT_EQ(Event.Path[I].Selector, Camera.Path[I].Selector);
+			EXPECT_EQ(Event.Path[I].Index, Camera.Path[I].Index);
+		}
+	});
+	const bool bEdited = View.SubmitPropertyValueEdit({}, Camera, [](FProperty* Leaf, void* Container, uint32 Index) {
 		*Leaf->ContainerPtrToValuePtr<ECollisionResponse>(Container, Index) = ECollisionResponse::Ignore;
-	}, false));
+	}, false);
+	OnObjectPropertyChanged().Remove(Listener);
+	ASSERT_TRUE(bEdited);
+	EXPECT_EQ(Notifications, 1);
 	EXPECT_TRUE(Component->GetCollisionProfileName().IsNone());
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Pawn), ECollisionResponse::Overlap);

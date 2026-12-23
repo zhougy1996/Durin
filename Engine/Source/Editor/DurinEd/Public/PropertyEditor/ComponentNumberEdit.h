@@ -24,10 +24,12 @@ namespace Durin::PropertyEditor
 		DURINED_API auto Finish(bool bCommit, std::string& Error) -> bool;
 		auto IsActive() const -> bool { return Session.IsActive(); }
 		auto GetLeaf() const -> const FProperty* { return Leaf; }
+		auto GetMemberProperty() const -> const FProperty* { return MemberProperty; }
 
 	private:
 		EComponentNumber Field;
 		const FProperty* Leaf = nullptr;
+		const FProperty* MemberProperty = nullptr;
 		std::shared_ptr<IPropertyHandle> Member;
 		std::shared_ptr<IPropertyHandle> Handle;
 		FPropertyEditSession Session;

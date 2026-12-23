@@ -10,12 +10,40 @@ namespace Durin
 	class DSceneComponent;
 	class DTransactor;
 	class MWindow;
+	class FProperty;
+	struct FPropertyChangedEvent;
 	namespace PropertyEditor { class FComponentNumberEdit; }
 }
 
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
+
+	// Rows live until the form is rebuilt. An object can expose several leaves of one member.
+	class FMonaDetailRows
+	{
+	public:
+		FMonaDetailRows() = default;
+		DURIN_NONCOPYABLE(FMonaDetailRows)
+		using FBinding = PropertyEditor::FComponentNumberEdit;
+		auto Add(DObject& Owner, const std::shared_ptr<FBinding>& Binding, const std::shared_ptr<MNumericDrag>& Control) -> void;
+		auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
+		auto InvalidateAll() -> void { bAll = true; }
+		auto Refresh() -> bool;
+		auto Clear() -> void;
+
+	private:
+		struct FRow
+		{
+			std::shared_ptr<FBinding> Binding;
+			std::shared_ptr<MNumericDrag> Control;
+			bool bDirty = false;
+		};
+		std::unordered_multimap<const DObject*, FRow> ByOwner;
+		// Node addresses survive rehash. Clear pending work before destroying the rows.
+		std::vector<FRow*> Pending;
+		bool bAll = false;
+	};
 
 	// Lives with the level toolkit. Widget callbacks only borrow the current binding.
 	class FMonaDetails : public std::enable_shared_from_this<FMonaDetails>
@@ -32,11 +60,6 @@ namespace Durin::LevelEditor
 
 	private:
 		using FBinding = PropertyEditor::FComponentNumberEdit;
-		struct FRow
-		{
-			std::shared_ptr<FBinding> Binding;
-			std::shared_ptr<MNumericDrag> Control;
-		};
 		auto Selected() const -> DSceneComponent*;
 		auto CanEdit(DSceneComponent* Target) const -> bool;
 		auto IsCurrent() const -> bool;
@@ -50,11 +73,10 @@ namespace Durin::LevelEditor
 		TWeakObjectPtr<DSceneComponent> Selection;
 		TWeakObjectPtr<DTransactor> Transactions;
 		FDelegateHandle PropertyChanged, Undo, Redo;
-		std::vector<FRow> Rows;
+		FMonaDetailRows Rows;
 		std::shared_ptr<FBinding> Active;
 		uint64 Generation = 0;
 		bool bWritable = false;
 		bool bRebuild = true;
-		bool bRefresh = false;
 	};
 }

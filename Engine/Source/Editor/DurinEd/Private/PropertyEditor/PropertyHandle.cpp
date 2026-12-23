@@ -285,7 +285,7 @@ namespace Durin::PropertyEditor
 	{
 		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
 			return WriteDraft(Target, Draft, Flags, Before);
-		});
+		}, !Draft.IsCoordinateDraft());
 		if (Result.value_or(false) && PathTarget && Draft.GetRenamedKey())
 		{
 			auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
@@ -296,7 +296,7 @@ namespace Durin::PropertyEditor
 	}
 
 	template<typename TWrite>
-	auto FPropertyHandleBase::PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write)
+	auto FPropertyHandleBase::PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
 		LastError.clear();
@@ -319,9 +319,12 @@ namespace Durin::PropertyEditor
 		if (!IsEditablePath(Target))
 			return Fail(EPropertyWriteFailure::Access, "The property is no longer editable.");
 		FPropertyValueSnapshotPayload Before;
-		if (auto Capture = CapturePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
-			Target.SnapshotArrayIndex, Before); !Capture)
-			return Fail(EPropertyWriteFailure::Value, ToString(Capture.error()));
+		if (bCaptureSnapshot)
+		{
+			if (auto Capture = CapturePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
+				Target.SnapshotArrayIndex, Before); !Capture)
+				return Fail(EPropertyWriteFailure::Value, ToString(Capture.error()));
+		}
 		auto Result = Write(Target, Before);
 		if (!Result) return Fail(EPropertyWriteFailure::Value, std::move(Result.error()));
 		NotifyValueSet(Target, Flags, *Result);

@@ -193,14 +193,14 @@ namespace Durin
 	auto FTransaction::ContainsObject(const DObject* Object) const -> bool
 	{
 		if (!IsValid(Object)) return false;
-		const auto Matches = [&](const FPersistentObjectRef& Ref) {
-			const auto It = ObjectRecordsMap.find(Ref);
-			return It != ObjectRecordsMap.end() && It->first.Get() == Object;
-		};
 		const auto Exact = FPersistentObjectRef::FromKey(FObjectKey(Object));
-		if (Matches(Exact)) return true;
+		// The live object's exact key already includes its generation. Only logical
+		// references can resolve to a different instance after reinstancing.
+		if (ObjectRecordsMap.contains(Exact)) return true;
 		const auto Logical = FPersistentObjectRef(const_cast<DObject*>(Object));
-		return Logical != Exact && Matches(Logical);
+		if (Logical == Exact) return false;
+		const auto It = ObjectRecordsMap.find(Logical);
+		return It != ObjectRecordsMap.end() && It->first.Get() == Object;
 	}
 
 	auto FTransaction::SaveObject(DObject* Object) -> void
