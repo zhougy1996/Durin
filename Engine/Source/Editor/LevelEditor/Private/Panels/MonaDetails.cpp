@@ -174,7 +174,7 @@ namespace Durin::LevelEditor
 	{
 		const auto Params = Binding.GetParameters();
 		return {.Minimum = Params.Minimum, .Maximum = Params.Maximum, .Step = Params.Step, .Precision = Params.Precision,
-			.Caption = std::string(Label) + "     ", .Units = Params.Units.empty() ? "" : " " + std::string(Params.Units),
+			.Caption = std::string(Label), .Units = std::string(Params.Units),
 			.bInteger = Binding.IsInteger()};
 	}
 
@@ -195,25 +195,29 @@ namespace Durin::LevelEditor
 			const auto Value = Binding->Read();
 			if (!Value || !Binding->IsEditable())
 			{
-				auto Label = std::make_shared<MLabel>(Row.Label + "     unavailable");
-				auto Display = [Label, Binding, Name = Row.Label](auto Current) {
+				auto Line = std::make_shared<MHorizontalBox>();
+				Line->AddChild(std::make_shared<MLabel>(Row.Label));
+				auto Label = std::make_shared<MLabel>("unavailable");
+				Line->AddChild(Label, {.FillWeight = 1.f});
+				auto Display = [Label, Binding](auto Current) {
 					std::string Text;
 					if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 					{
-						const auto Format = MakeMonaNumber(Name, *Binding);
-						Text = std::format("{:.{}f}", Current, Format.Precision) + Format.Units;
+						const auto Params = Binding->GetParameters();
+						Text = std::format("{:.{}f}", Current, Params.Precision);
+						if (!Params.Units.empty()) Text += std::format(" {}", Params.Units);
 					}
 					else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) Text = Current ? "On" : "Off";
 					else Text = Binding->Display(Current);
-					Label->SetText(Name + "     " + Text + " (read only)");
+					Label->SetText(Text + " (read only)");
 				};
 				if (Value) Display(*Value);
 				Rows.Add(Owner, Binding, Value, std::move(Display));
-				return Label;
+				return Line;
 			}
 			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 			{
-				auto Control = std::make_shared<MNumericDrag>(*Value, MakeMonaNumber(Row.Label, *Binding),
+				auto Control = MNumericDrag::Create(*Value, MakeMonaNumber(Row.Label, *Binding),
 					[Weak, Version, Binding](EMonaEdit Phase, double Next) -> std::optional<double> {
 						if (auto Self = Weak.lock(); Self && Version == Self->Generation)
 							return Self->Edit(Binding, Phase, Next);
@@ -251,10 +255,10 @@ namespace Durin::LevelEditor
 	{
 		auto Form = std::make_shared<MScrollBox>();
 		FMonaStyle Title;
-		Title.FontSize = 21;
+		Title.Text.FontSize = 21;
 		Title.Padding = 14;
 		FMonaStyle Caption;
-		Caption.Foreground = 0xffe6c087;
+		Caption.Text.Foreground = 0xffe6c087;
 		Caption.Padding = 12;
 		Form->AddChild(std::make_shared<MLabel>(Target ? Target->GetName() : "Component details", Title));
 		if (!bWritable)
@@ -279,7 +283,7 @@ namespace Durin::LevelEditor
 		}
 		Form->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", Caption));
 		for (bool bRedo : {false, true})
-			Form->AddChild(std::make_shared<MButton>(bRedo ? "Redo" : "Undo", [Weak, Version, bRedo] {
+			Form->AddChild(MButton::Create(bRedo ? "Redo" : "Undo", [Weak, Version, bRedo] {
 				if (auto Self = Weak.lock(); Self && Version == Self->Generation)
 					Self->Replay(bRedo);
 			}));

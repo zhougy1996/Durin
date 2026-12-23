@@ -64,13 +64,13 @@ namespace Durin::Mona
 			}
 
 			DURIN_NONCOPYABLE(FWindowsFontBackend)
-			auto Shape(const std::string& Text, const FMonaStyle& Style, float Scale,
+			auto Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale,
 				std::vector<FCaretStop>* Stops = nullptr) -> std::shared_ptr<const FMonaTextLayout>;
 		};
 
 		thread_local std::optional<FWindowsFontBackend> Backend;
 
-		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
+		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
 			-> std::shared_ptr<const FMonaTextLayout>
 		{
 			if (!Draw) return {};
@@ -187,7 +187,7 @@ namespace Durin::Mona
 #if defined(_WIN32)
 		const double Start = Review::Now();
 		// Exercise the software target as well as the factories before the first widget measures.
-		if (!Backend.emplace().Shape("A", FMonaStyle{}, 1))
+		if (!Backend.emplace().Shape("A", FMonaTextStyle{}, 1))
 		{
 			Backend.reset();
 			DURIN_WARN("Mona font warmup failed. Labels will retry with scoped resources.");
@@ -203,7 +203,7 @@ namespace Durin::Mona
 #endif
 	}
 
-	auto FMonaFontServices::Shape(const std::string& Text, const FMonaStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
+	auto FMonaFontServices::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
 		-> std::shared_ptr<const FMonaTextLayout>
 	{
 #if defined(_WIN32)

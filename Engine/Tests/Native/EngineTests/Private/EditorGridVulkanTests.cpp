@@ -369,11 +369,13 @@ namespace Durin
 		FVector2f Logical{256, 48};
 		FMonaWidgetRoot Root, Reference;
 		FMonaStyle Style{.Padding = 5};
-		auto Drag = std::make_shared<MNumericDrag>(0., FMonaNumber{.Precision = 3, .Caption = "位置 X2=", .Units = " m"},
-			MNumericDrag::FNumericEdit{}, Style);
-		Style.bUseGlyphAtlas = false;
+		// Exercise one continuous glyph run independently of numeric slot geometry.
+		auto Run = std::make_shared<MLabel>("", Style);
+		auto Background = std::make_shared<MBorder>();
+		Background->SetContent(Run);
+		Style.Text.bUseGlyphAtlas = false;
 		auto Label = std::make_shared<MLabel>("", Style);
-		Root.SetContent(Drag);
+		Root.SetContent(Background);
 		Reference.SetContent(Label);
 		Mona::FSurfaceBuffers AtlasBuffers, PlainBuffers, DelayedBuffers, RGBABuffers;
 		auto Render = [&](Mona::FSurfaceBuffers& Buffers, const FMonaPaintList& Paint, FVector2f Pixels, bool RGBAReference = false) {
@@ -427,12 +429,12 @@ namespace Durin
 			Root.SetSurface(Logical, Scale);
 			// Independent 1:1 DirectWrite reference at the physical em size.
 			Reference.SetSurface(Logical * Scale, 1);
-			Style.FontSize = 16 * Scale;
+			Style.Text.FontSize = 16 * Scale;
 			Label->SetStyle(Style);
 			for (double Value : {0., -12.375, 123.456, 9.875, 0.})
 			{
 				SCOPED_TRACE(std::format("DPI={} value={}", Scale, Value));
-				Drag->SetNumber(Value);
+				Run->SetText(std::format("位置 X2={:.3f} m", Value));
 				Label->SetText(std::format("位置 X2={:.3f} m", Value));
 				auto Atlas = *Root.Update();
 				EXPECT_FALSE(Atlas.back().Text->Glyphs.empty());
@@ -500,10 +502,10 @@ namespace Durin
 		}
 		// The same mixed line fits at 150% and uses whole-line outlines at 200%.
 		Logical = {600, 144};
-		Style.FontSize = 64;
+		Style.Text.FontSize = 64;
 		Label->SetStyle(Style);
 		Label->SetText("位置 WÁgj");
-		Style.bUseGlyphAtlas = true;
+		Style.Text.bUseGlyphAtlas = true;
 		Root.SetContent(std::make_shared<MLabel>("位置 WÁgj", Style));
 		for (float Scale : {1.25f, 1.5f, 2.f, 1.5f})
 		{

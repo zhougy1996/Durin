@@ -21,6 +21,25 @@ namespace Durin
 		}
 	};
 
+	enum class EMonaAlign { Start, Center, End, Fill };
+
+	struct FMonaMargin
+	{
+		float Left = 0, Top = 0, Right = 0, Bottom = 0;
+		auto Size() const -> FVector2f { return {Left + Right, Top + Bottom}; }
+		auto operator==(const FMonaMargin&) const -> bool = default;
+	};
+
+	struct FMonaSlot
+	{
+		FMonaMargin Padding{};
+		EMonaAlign Horizontal = EMonaAlign::Fill;
+		EMonaAlign Vertical = EMonaAlign::Fill;
+		// Box panels reserve desired size unless a positive fill weight is supplied.
+		std::optional<float> FillWeight;
+		auto operator==(const FMonaSlot&) const -> bool = default;
+	};
+
 	class IViewportDisplaySource;
 
 	// Published glyph rectangles are immutable. The atlas appends into unused pixels.
@@ -119,6 +138,7 @@ namespace Durin
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto HasFocus() const -> bool;
+		MONACORE_API auto RequestFocus() -> void;
 		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }
 		auto GetArrangedBounds() const -> FMonaRect { return ArrangedBounds; }
 		virtual auto CanMount() const -> bool { return true; }
@@ -139,14 +159,18 @@ namespace Durin
 		friend class MPanel;
 		friend class MCompoundWidget;
 		friend class MListView;
-		enum class EEdit { Append, Prepend, Replace, Remove };
-		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child) -> bool;
+		friend class MBoxPanel;
+		enum class EEdit { Append, Prepend, Replace, Remove, Configure };
+		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot = {}) -> bool;
+		auto AlignIn(FMonaRect Bounds) const -> FMonaRect;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto Measure() -> void;
 		auto Paint(FMonaPaintList& Output, FMonaRect Bounds, FMonaRect Clip) const -> void;
 
 		FName Name;
 		std::weak_ptr<MWidget> ParentWidget;
+		// Each child has one incoming edge. Only its parent can configure this slot.
+		FMonaSlot ParentSlot;
 		std::vector<std::shared_ptr<MWidget>> Children;
 		FMonaWidgetRoot* Root = nullptr;
 		FMonaRect ArrangedClip{};
@@ -158,7 +182,10 @@ namespace Durin
 	class MCompoundWidget : public MWidget
 	{
 	protected:
-		auto ReplaceContent(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Replace, Child); }
+		auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
+		{
+			return !Slot.FillWeight && EditChild(EEdit::Replace, Child, Slot);
+		}
 	};
 
 	class MPanel : public MWidget
@@ -168,11 +195,37 @@ namespace Durin
 		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Remove, Child); }
 	};
 
-	class MVerticalBox : public MPanel
+	class MBoxPanel : public MPanel
 	{
+	public:
+		auto AddChild(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
+		{
+			return EditChild(EEdit::Append, Child, Slot);
+		}
+		auto SetSlot(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot) -> bool
+		{
+			return EditChild(EEdit::Configure, Child, Slot);
+		}
+
 	protected:
+		explicit MBoxPanel(bool Horizontal) : bHorizontal(Horizontal) {}
 		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+
+	private:
+		bool bHorizontal;
+	};
+
+	class MVerticalBox : public MBoxPanel
+	{
+	public:
+		MVerticalBox() : MBoxPanel(false) {}
+	};
+
+	class MHorizontalBox : public MBoxPanel
+	{
+	public:
+		MHorizontalBox() : MBoxPanel(true) {}
 	};
 
 	// Fixed-height rows. Generate receives a detached row to rebind when available.

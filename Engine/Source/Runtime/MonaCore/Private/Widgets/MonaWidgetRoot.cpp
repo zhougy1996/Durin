@@ -239,6 +239,18 @@ namespace Durin
 		FlushEdits();
 	}
 
+	auto MWidget::RequestFocus() -> void
+	{
+		if (!Root || !CanChange()) return;
+		if (Root->bDispatch)
+		{
+			Root->Pending.emplace_back([Owner = Root, Self = shared_from_this()] {
+				if (Self->Root == Owner) Owner->SetFocus(Self);
+			});
+		}
+		else Root->SetFocus(shared_from_this());
+	}
+
 	auto FMonaWidgetRoot::SetFocus(const std::shared_ptr<MWidget>& Target) -> bool
 	{
 		if (bTraversing || bDispatch) return false;

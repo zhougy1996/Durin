@@ -6,17 +6,28 @@
 
 namespace Durin
 {
-	struct FMonaStyle
+	struct FMonaTextStyle
 	{
 		std::string Family = "Segoe UI";
 		float FontSize = 16;
-		float Padding = 8;
 		uint32 Foreground = 0xfff6f3ed;
+		bool bUseGlyphAtlas = true;
+		auto operator==(const FMonaTextStyle&) const -> bool = default;
+	};
+
+	struct FMonaFrameStyle
+	{
 		uint32 Background = 0xff392d24;
 		uint32 Focus = 0xffedc36a;
 		uint32 Pressed = 0xff786138;
-		// Disable to use whole-line rasterization as a reference.
-		bool bUseGlyphAtlas = true;
+		auto operator==(const FMonaFrameStyle&) const -> bool = default;
+	};
+
+	struct FMonaStyle
+	{
+		FMonaTextStyle Text;
+		float Padding = 8;
+		FMonaFrameStyle Frame;
 		uint32 Selection = 0xff744930;
 		uint32 Error = 0xff7777ff;
 		uint32 Disabled = 0xff999999;
@@ -28,7 +39,7 @@ namespace Durin
 	public:
 		MONA_API explicit MLabel(std::string InText, FMonaStyle InStyle = {});
 		MONA_API auto SetText(std::string Value) -> void;
-		MONA_API auto SetStyle(FMonaStyle Value) -> void;
+		MONA_API virtual auto SetStyle(FMonaStyle Value) -> void;
 		auto GetText() const -> const std::string& { return Text; }
 
 	protected:
@@ -42,16 +53,37 @@ namespace Durin
 		mutable std::shared_ptr<const FMonaTextLayout> Layout;
 	};
 
-	class MButton final : public MLabel
+	class MBorder : public MCompoundWidget
 	{
 	public:
-		MButton(std::string Caption, std::function<void()> OnClick, FMonaStyle Style = {})
-			: MLabel(std::move(Caption), std::move(Style)), Click(std::move(OnClick)) {}
+		explicit MBorder(FMonaFrameStyle Style = {}) : Frame(Style) {}
+		auto SetContent(const std::shared_ptr<MWidget>& Content, FMonaSlot Slot = {}) -> bool
+		{
+			return ReplaceContent(Content, Slot);
+		}
+		MONA_API auto SetFrameStyle(FMonaFrameStyle Style) -> void;
+
+	protected:
+		virtual auto IsPressed() const -> bool { return false; }
+		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+
+	private:
+		FMonaFrameStyle Frame;
+	};
+
+	class MButton final : public MBorder
+	{
+	public:
+		explicit MButton(std::function<void()> OnClick, FMonaFrameStyle Style = {})
+			: MBorder(Style), Click(std::move(OnClick)) {}
+		MONA_API static auto Create(std::string Caption, std::function<void()> OnClick, FMonaStyle Style = {})
+			-> std::shared_ptr<MButton>;
+		MONA_API auto SetText(std::string Caption) -> void;
 
 	protected:
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto IsPressed() const -> bool override { return bPressed; }
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
 		std::function<void()> Click;
@@ -86,6 +118,7 @@ namespace Durin
 	public:
 		MONA_API MComboBox(std::string Caption, std::vector<std::string> Options,
 			std::function<void(size_t)> OnSelect, FMonaStyle Style = {});
+		MONA_API auto SetStyle(FMonaStyle Value) -> void override;
 		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected; }
 		auto IsOpen() const -> bool { return !Menu.expired(); }
@@ -98,6 +131,7 @@ namespace Durin
 
 	private:
 		class MOption;
+		class MMenu;
 		auto OpenMenu() -> void;
 		auto Choose(size_t Index) -> void;
 		MONA_API auto OnPopupDismissed() -> void override;
@@ -108,7 +142,7 @@ namespace Durin
 		std::optional<size_t> Selected;
 		size_t Highlight = 0;
 		bool bPressed = false;
-		std::weak_ptr<MScrollBox> Menu;
+		std::weak_ptr<MMenu> Menu;
 	};
 
 	enum class EMonaTextCommit { Enter, FocusTransfer };
@@ -168,28 +202,38 @@ namespace Durin
 		bool bInteger = false;
 	};
 
-	class MNumericDrag final : public MTextEntry
+	class MNumericDrag final : public MCompoundWidget
 	{
 	public:
 		using FEdit = std::function<void(EMonaEdit, int32)>;
-		MONA_API MNumericDrag(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle InStyle = {});
-		// Return the accepted value after validation, or nullopt to abort the gesture.
+		MONA_API static auto Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle Style = {})
+			-> std::shared_ptr<MNumericDrag>;
 		using FNumericEdit = std::function<std::optional<double>(EMonaEdit, double)>;
-		MONA_API MNumericDrag(double Initial, FMonaNumber Format, FNumericEdit OnEdit, FMonaStyle InStyle = {});
+		MONA_API static auto Create(double Initial, FMonaNumber Format, FNumericEdit OnEdit, FMonaStyle Style = {})
+			-> std::shared_ptr<MNumericDrag>;
 		// Only detached, idle controls may switch editing targets.
 		MONA_API auto RebindNumber(double Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
 		auto GetNumber() const -> double { return Value; }
 		MONA_API auto SetNumber(double NewValue) -> void;
 		MONA_API auto GetValue() const -> int32;
 		MONA_API auto SetValue(int32 NewValue) -> void;
+		MONA_API auto IsEditingText() const -> bool;
+		MONA_API auto HasValidationError() const -> bool;
 
 	protected:
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto SupportsKeyboardFocus() const -> bool override { return !IsEditingText(); }
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
-		MONA_API auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool override;
+		class MNumberEditor;
+		MNumericDrag() = default;
+		auto AcceptText(const std::string& Text) -> bool;
+		auto ShowEditor() -> void;
+		auto ShowDisplay(bool RestoreFocus) -> void;
+		std::shared_ptr<MLabel> Caption, DisplayValue, Units;
+		std::shared_ptr<MNumberEditor> Editor;
+		FMonaFrameStyle Frame;
 		auto Display(double Next) -> void;
 		auto Preview(double Next, EMonaEdit Phase = EMonaEdit::Preview) -> bool;
 		auto Finish(bool bAccept) -> void;
@@ -203,7 +247,7 @@ namespace Durin
 		FNumericEdit Edit;
 	};
 
-	class MScrollBox final : public MVerticalBox
+	class MScrollBox : public MPanel
 	{
 	public:
 		MONA_API auto RevealRow(size_t Index) -> void;

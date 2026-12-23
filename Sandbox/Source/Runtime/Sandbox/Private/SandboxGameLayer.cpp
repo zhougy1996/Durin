@@ -58,16 +58,16 @@ namespace Durin::Sandbox
 			FSandboxLayer()
 			{
 				FMonaStyle Accent;
-				Accent.FontSize = 14;
+				Accent.Text.FontSize = 14;
 				Accent.Padding = 12;
-				Accent.Foreground = 0xffcbd35e;
+				Accent.Text.Foreground = 0xffcbd35e;
 				FMonaStyle Body;
 				Body.Padding = 12;
-				Body.FontSize = 17;
+				Body.Text.FontSize = 17;
 				FMonaStyle Heading = Body;
-				Heading.FontSize = 30;
+				Heading.Text.FontSize = 30;
 				FMonaStyle Primary = Body;
-				Primary.Background = 0xff605320;
+				Primary.Frame.Background = 0xff605320;
 				Layers->AddChild(Layers->Hud);
 				Layers->AddChild(Layers->Shade);
 				Layers->AddChild(Layers->Menu);
@@ -76,8 +76,8 @@ namespace Durin::Sandbox
 				Layers->Hud->AddChild(Position);
 				Layers->Hud->AddChild(std::make_shared<MLabel>("F10   /   Start        Pause", Accent));
 				Layers->Menu->AddChild(std::make_shared<MLabel>("Paused", Heading));
-				Layers->Menu->AddChild(std::make_shared<MButton>("Resume", [this] { bResume = true; }, Primary));
-				Visibility = std::make_shared<MButton>("Hide HUD", [this] {
+				Layers->Menu->AddChild(MButton::Create("Resume", [this] { bResume = true; }, Primary));
+				Visibility = MButton::Create("Hide HUD", [this] {
 					const bool bHide = !Layers->Hud->IsCollapsed();
 					Layers->Hud->SetCollapsed(bHide);
 					Visibility->SetText(bHide ? "Show HUD" : "Hide HUD");

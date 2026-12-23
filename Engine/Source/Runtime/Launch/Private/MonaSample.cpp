@@ -114,15 +114,15 @@ namespace Durin::MonaSample
 		{
 			auto Form = std::make_shared<MScrollBox>();
 			FMonaStyle Title;
-			Title.FontSize = 24;
+			Title.Text.FontSize = 24;
 			Title.Padding = 14;
 			FMonaStyle Caption;
-			Caption.Foreground = 0xffe6c087;
+			Caption.Text.Foreground = 0xffe6c087;
 			Caption.Padding = 12;
 			FMonaStyle Row;
 			Row.Padding = 12;
 			FMonaStyle Action = Row;
-			Action.Background = 0xff695128;
+			Action.Frame.Background = 0xff695128;
 
 			Form->AddChild(std::make_shared<MLabel>("文字设置   Typography", Title));
 			Form->AddChild(std::make_shared<MLabel>("拖动或按 ← → 调整    Tab 切换控件", Caption));
@@ -136,17 +136,17 @@ namespace Durin::MonaSample
 			auto Settings = std::make_shared<FSettings>();
 			auto Refresh = [Settings, Preview, Title] {
 				auto Style = Title;
-				Style.FontSize = static_cast<float>(Settings->Size);
-				Style.Foreground = 0x00ffffffu | (static_cast<uint32>(Settings->Opacity * 255 / 100) << 24);
+				Style.Text.FontSize = static_cast<float>(Settings->Size);
+				Style.Text.Foreground = 0x00ffffffu | (static_cast<uint32>(Settings->Opacity * 255 / 100) << 24);
 				Preview->SetStyle(std::move(Style));
 			};
 			Refresh();
-			auto Size = std::make_shared<MNumericDrag>(Settings->Size, 12, 32,
+			auto Size = MNumericDrag::Create(Settings->Size, 12, 32,
 				[Settings, Refresh](EMonaEdit, int32 Value) {
 					Settings->Size = Value;
 					Refresh();
 				}, Row);
-			auto Opacity = std::make_shared<MNumericDrag>(Settings->Opacity, 20, 100,
+			auto Opacity = MNumericDrag::Create(Settings->Opacity, 20, 100,
 				[Settings, Refresh](EMonaEdit, int32 Value) {
 					Settings->Opacity = Value;
 					Refresh();
@@ -156,7 +156,7 @@ namespace Durin::MonaSample
 			Form->AddChild(std::make_shared<MLabel>("不透明度   Opacity (%)", Caption));
 			Form->AddChild(Opacity);
 			Form->AddChild(std::make_shared<MBox>(FVector2f{1, 16}, 0));
-			Form->AddChild(std::make_shared<MButton>("恢复默认   Reset",
+			Form->AddChild(MButton::Create("恢复默认   Reset",
 				[Settings, Size, Opacity, Refresh] {
 					*Settings = {};
 					Size->SetValue(Settings->Size);

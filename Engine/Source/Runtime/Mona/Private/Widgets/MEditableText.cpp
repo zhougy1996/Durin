@@ -23,7 +23,7 @@ namespace Durin
 		auto Measure(const FMonaStyle& Style, float Scale) -> FVector2f
 		{
 			Stops.clear();
-			Layout = Mona::FMonaFontServices::Shape(Current.Text, Style, Scale, &Stops);
+			Layout = Mona::FMonaFontServices::Shape(Current.Text, Style.Text, Scale, &Stops);
 			if (Stops.empty())
 			{
 				// Standalone backends without shaping still navigate entire UTF-8 scalars.
@@ -31,12 +31,12 @@ namespace Durin
 				for (size_t I = 0; I < Current.Text.size();)
 				{
 					do { ++I; } while (I < Current.Text.size() && (Current.Text[I] & 0xc0) == 0x80);
-					Stops.push_back({I, float(Stops.size()) * Style.FontSize * 0.6f});
+					Stops.push_back({I, float(Stops.size()) * Style.Text.FontSize * 0.6f});
 				}
 			}
 			Current.Caret = Stop(Current.Caret)->Byte;
 			Current.Anchor = Stop(Current.Anchor)->Byte;
-			const auto Size = Layout ? Layout->Size : FVector2f{Stops.back().X, Style.FontSize};
+			const auto Size = Layout ? Layout->Size : FVector2f{Stops.back().X, Style.Text.FontSize};
 			return Size + FVector2f{Style.Padding * 2 + 2, Style.Padding * 2};
 		}
 
@@ -194,7 +194,7 @@ namespace Durin
 	auto MTextEntry::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
-		Out.push_back({Bounds, Clip, Style.Background});
+		Out.push_back({Bounds, Clip, Style.Frame.Background});
 		if (!Draft)
 		{
 			MLabel::OnPaint(Out, Bounds, Clip);
@@ -213,13 +213,13 @@ namespace Durin
 		if (const auto& Layout = Draft->Layout; Layout && Layout->Mask)
 		{
 			const FVector2f Origin{Left, Start.y};
-			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = Style.Foreground, .Text = Layout});
+			Out.push_back({.Bounds = {Origin, Origin + Layout->Size}, .Clip = Clip, .Color = Style.Text.Foreground, .Text = Layout});
 		}
 		if (HasFocus())
 		{
-			Out.push_back({{{Left + X, Start.y}, {Left + X + 1, End}}, Clip, Style.Foreground});
+			Out.push_back({{{Left + X, Start.y}, {Left + X + 1, End}}, Clip, Style.Text.Foreground});
 			Bounds.Min.y = Bounds.Max.y - 2;
-			Out.push_back({Bounds, Clip, Draft->Invalid ? Style.Error : Style.Focus});
+			Out.push_back({Bounds, Clip, Draft->Invalid ? Style.Error : Style.Frame.Focus});
 		}
 	}
 
@@ -271,7 +271,7 @@ namespace Durin
 		{
 			auto Line = Bounds;
 			Line.Min.y = Line.Max.y - 2;
-			Out.push_back({Line, Clip, GetStyle().Focus});
+			Out.push_back({Line, Clip, GetStyle().Frame.Focus});
 		}
 		if (bReadOnly)
 		{

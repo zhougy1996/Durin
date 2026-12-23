@@ -5,7 +5,7 @@ namespace Durin
 	namespace
 	{
 		auto PaintControl(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip,
-			const FMonaStyle& Style, bool bFocused, bool bPressed) -> void
+			const FMonaFrameStyle& Style, bool bFocused, bool bPressed) -> void
 		{
 			Out.push_back({Bounds, Clip, bPressed ? Style.Pressed : Style.Background});
 			if (bFocused)
@@ -16,10 +16,34 @@ namespace Durin
 		}
 	}
 
-	auto MButton::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MBorder::SetFrameStyle(FMonaFrameStyle Style) -> void
 	{
-		PaintControl(Out, Bounds, Clip, GetStyle(), HasFocus(), bPressed);
-		MLabel::OnPaint(Out, Bounds, Clip);
+		if (!CanChange() || Frame == Style) return;
+		Frame = Style;
+		Invalidate(EMonaDirty::Paint);
+	}
+
+	auto MBorder::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		PaintControl(Out, Bounds, Clip, Frame, HasFocus(), IsPressed());
+	}
+
+	auto MButton::Create(std::string Caption, std::function<void()> OnClick, FMonaStyle Style)
+		-> std::shared_ptr<MButton>
+	{
+		auto Button = std::make_shared<MButton>(std::move(OnClick), Style.Frame);
+		const float Pad = std::isfinite(Style.Padding) && Style.Padding >= 0 ? Style.Padding : 0;
+		Style.Padding = 0;
+		auto Label = std::make_shared<MLabel>(std::move(Caption), std::move(Style));
+		Button->SetContent(Label, {.Padding = {Pad, Pad, Pad, Pad}});
+		return Button;
+	}
+
+	auto MButton::SetText(std::string Caption) -> void
+	{
+		if (GetChildren().empty()) return;
+		if (auto Label = std::dynamic_pointer_cast<MLabel>(GetChildren().front()))
+			Label->SetText(std::move(Caption));
 	}
 
 	static auto HandlePress(const FMonaInput& Event, bool& bPressed, bool Inside, auto Activate) -> FMonaReply
@@ -61,22 +85,22 @@ namespace Durin
 	auto MCheckBox::ComputeDesiredSize() const -> FVector2f
 	{
 		auto Size = MLabel::ComputeDesiredSize();
-		Size.y = std::max(Size.y, GetStyle().FontSize + 2 * GetStyle().Padding);
-		Size.x += GetStyle().FontSize + GetStyle().Padding;
+		Size.y = std::max(Size.y, GetStyle().Text.FontSize + 2 * GetStyle().Padding);
+		Size.x += GetStyle().Text.FontSize + GetStyle().Padding;
 		return Size;
 	}
 
 	auto MCheckBox::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
-		PaintControl(Out, Bounds, Clip, Style, HasFocus(), bPressed);
-		const float Side = Style.FontSize;
+		PaintControl(Out, Bounds, Clip, Style.Frame, HasFocus(), bPressed);
+		const float Side = Style.Text.FontSize;
 		const FVector2f Start{Bounds.Min.x + Style.Padding, (Bounds.Min.y + Bounds.Max.y - Side) * 0.5f};
 		const FVector2f End = Start + FVector2f(Side);
-		Out.push_back({{Start, End}, Clip, bChecked ? Style.Focus : Style.Foreground});
+		Out.push_back({{Start, End}, Clip, bChecked ? Style.Frame.Focus : Style.Text.Foreground});
 		const FVector2f Inset(Side * 0.1f);
-		Out.push_back({{Start + Inset, End - Inset}, Clip, Style.Background});
-		if (bChecked) Out.push_back({{Start + 2.f * Inset, End - 2.f * Inset}, Clip, Style.Focus});
+		Out.push_back({{Start + Inset, End - Inset}, Clip, Style.Frame.Background});
+		if (bChecked) Out.push_back({{Start + 2.f * Inset, End - 2.f * Inset}, Clip, Style.Frame.Focus});
 		Bounds.Min.x += Side + Style.Padding;
 		MLabel::OnPaint(Out, Bounds, Clip);
 	}
@@ -123,7 +147,7 @@ namespace Durin
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
 			auto Size = MLabel::ComputeDesiredSize();
-			Size.y = std::max(Size.y, GetStyle().FontSize + 2 * GetStyle().Padding);
+			Size.y = std::max(Size.y, GetStyle().Text.FontSize + 2 * GetStyle().Padding);
 			return Size;
 		}
 
@@ -131,7 +155,7 @@ namespace Durin
 		{
 			if (auto Combo = Owner.lock())
 			{
-				PaintControl(Out, Bounds, Clip, GetStyle(), Combo->Selected == Index, Combo->Highlight == Index);
+				PaintControl(Out, Bounds, Clip, GetStyle().Frame, Combo->Selected == Index, Combo->Highlight == Index);
 				MLabel::OnPaint(Out, Bounds, Clip);
 			}
 		}
@@ -156,10 +180,27 @@ namespace Durin
 		bool Pressed = false;
 	};
 
+	class MComboBox::MMenu final : public MScrollBox
+	{
+	public:
+		auto ApplyStyle(const FMonaStyle& Style) -> void
+		{
+			for (const auto& Item : GetChildren())
+				std::static_pointer_cast<MOption>(Item)->SetStyle(Style);
+		}
+	};
+
+	auto MComboBox::SetStyle(FMonaStyle Value) -> void
+	{
+		if (!CanChange() || GetStyle() == Value) return;
+		MLabel::SetStyle(std::move(Value));
+		if (auto List = Menu.lock()) List->ApplyStyle(GetStyle());
+	}
+
 	auto MComboBox::OpenMenu() -> void
 	{
 		auto Self = std::static_pointer_cast<MComboBox>(shared_from_this());
-		auto List = std::make_shared<MScrollBox>();
+		auto List = std::make_shared<MMenu>();
 		for (size_t I = 0; I < Options.size(); ++I) List->AddChild(std::make_shared<MOption>(Self, I, GetStyle()));
 		auto Place = [](FMonaRect Anchor, FVector2f Desired, FVector2f Extent) {
 			const float Below = Extent.y - Anchor.Max.y;
@@ -194,22 +235,22 @@ namespace Durin
 	{
 		const auto& Style = GetStyle();
 		auto Size = MLabel::ComputeDesiredSize();
-		Size.x += Style.FontSize + Style.Padding;
-		Size.y = std::max(Size.y, Style.FontSize + 2 * Style.Padding);
+		Size.x += Style.Text.FontSize + Style.Padding;
+		Size.y = std::max(Size.y, Style.Text.FontSize + 2 * Style.Padding);
 		return Size;
 	}
 
 	auto MComboBox::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
-		PaintControl(Out, Bounds, Clip, Style, HasFocus(), bPressed);
+		PaintControl(Out, Bounds, Clip, Style.Frame, HasFocus(), bPressed);
 		MLabel::OnPaint(Out, Bounds, Clip);
 		const float X = Bounds.Max.x - Style.Padding - 6;
 		for (int I = 0; I < 3; ++I)
 		{
 			const float Y = (Bounds.Min.y + Bounds.Max.y) * 0.5f + (IsOpen() ? 1 - I : I - 1) * 2;
 			const float Half = 5.f - 2.f * I;
-			Out.push_back({{{X - Half, Y}, {X + Half, Y + 2}}, Clip, Style.Foreground});
+			Out.push_back({{{X - Half, Y}, {X + Half, Y + 2}}, Clip, Style.Text.Foreground});
 		}
 	}
 
@@ -242,23 +283,100 @@ namespace Durin
 		return Reply;
 	}
 
-	MNumericDrag::MNumericDrag(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle InStyle)
-		: MNumericDrag(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
+	class MNumericDrag::MNumberEditor final : public MTextEntry
+	{
+	public:
+		MNumberEditor(const std::shared_ptr<MNumericDrag>& Field, FMonaStyle Style)
+			: MTextEntry({}, std::move(Style)), Owner(Field) {}
+
+		auto Start(double Value) -> void
+		{
+			BeginText(std::format("{}", Value), true);
+			SetCollapsed(false);
+			RequestFocus();
+		}
+
+		auto Stop() -> void
+		{
+			if (IsEditingText()) CancelText();
+			SetCollapsed(true);
+		}
+
+	private:
+		auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override
+		{
+			auto Field = Owner.lock();
+			return Field && Field->AcceptText(Text);
+		}
+
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			const bool Editing = IsEditingText();
+			auto Reply = MTextEntry::OnInput(Event);
+			if (Editing && !IsEditingText())
+				if (auto Field = Owner.lock()) Field->ShowDisplay(HasFocus());
+			return Reply;
+		}
+
+		std::weak_ptr<MNumericDrag> Owner;
+	};
+
+	auto MNumericDrag::Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, FMonaStyle Style)
+		-> std::shared_ptr<MNumericDrag>
+	{
+		return Create(Initial, FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
 			[Handler = std::move(OnEdit)](EMonaEdit Phase, double Next) {
 				if (Handler) Handler(Phase, static_cast<int32>(Next));
 				return Next;
-			}, std::move(InStyle)) {}
+			}, std::move(Style));
+	}
 
-	MNumericDrag::MNumericDrag(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit, FMonaStyle InStyle)
-		: MTextEntry({}, std::move(InStyle))
+	auto MNumericDrag::Create(double Initial, FMonaNumber Format, FNumericEdit OnEdit, FMonaStyle Style)
+		-> std::shared_ptr<MNumericDrag>
 	{
-		RebindNumber(Initial, std::move(InFormat), std::move(OnEdit));
+		auto Field = std::shared_ptr<MNumericDrag>(new MNumericDrag);
+		const float Pad = std::isfinite(Style.Padding) && Style.Padding >= 0 ? Style.Padding : 0;
+		Style.Padding = 0;
+		Field->Frame = Style.Frame;
+		Field->Caption = std::make_shared<MLabel>("", Style);
+		Field->DisplayValue = std::make_shared<MLabel>("", Style);
+		Field->Units = std::make_shared<MLabel>("", Style);
+		Field->Editor = std::make_shared<MNumberEditor>(Field, Style);
+		Field->Editor->SetCollapsed(true);
+		auto Row = std::make_shared<MHorizontalBox>();
+		Row->AddChild(Field->Caption, {.Padding = {.Right = Pad}});
+		Row->AddChild(Field->DisplayValue, {.FillWeight = 1.f});
+		Row->AddChild(Field->Editor, {.FillWeight = 1.f});
+		Row->AddChild(Field->Units, {.Padding = {.Left = Pad}});
+		Field->ReplaceContent(Row, {.Padding = {Pad, Pad, Pad, Pad}});
+		Field->RebindNumber(Initial, std::move(Format), std::move(OnEdit));
+		return Field;
+	}
+
+	auto MNumericDrag::IsEditingText() const -> bool { return Editor->IsEditingText(); }
+	auto MNumericDrag::HasValidationError() const -> bool { return Editor->HasValidationError(); }
+
+	auto MNumericDrag::ShowEditor() -> void
+	{
+		DisplayValue->SetCollapsed(true);
+		Editor->Start(Value);
+	}
+
+	auto MNumericDrag::ShowDisplay(bool RestoreFocus) -> void
+	{
+		Editor->Stop();
+		DisplayValue->SetCollapsed(false);
+		if (RestoreFocus) RequestFocus();
 	}
 
 	auto MNumericDrag::RebindNumber(double Initial, FMonaNumber InFormat, FNumericEdit OnEdit) -> bool
 	{
 		if (IsMounted() || bEditing || IsEditingText()) return false;
 		Format = std::move(InFormat);
+		Caption->SetText(Format.Caption);
+		Caption->SetCollapsed(Format.Caption.empty());
+		Units->SetText(Format.Units);
+		Units->SetCollapsed(Format.Units.empty());
 		Edit = std::move(OnEdit);
 		if (Format.Minimum && !std::isfinite(*Format.Minimum)) Format.Minimum.reset();
 		if (Format.Maximum && !std::isfinite(*Format.Maximum)) Format.Maximum.reset();
@@ -280,7 +398,7 @@ namespace Durin
 	auto MNumericDrag::SetNumber(double NewValue) -> void
 	{
 		if (!CanChange() || bEditing || !std::isfinite(NewValue) || Value == NewValue) return;
-		if (IsEditingText()) CancelText();
+		if (IsEditingText()) ShowDisplay(true);
 		Display(NewValue);
 	}
 
@@ -290,7 +408,7 @@ namespace Durin
 		if (Format.Maximum) Next = std::min(*Format.Maximum, Next);
 		Value = Next;
 		const auto Number = std::format("{:.{}f}", Value, Format.Precision);
-		SetText(Format.Caption + Number + Format.Units);
+		DisplayValue->SetText(Number);
 	}
 
 	auto MNumericDrag::Preview(double Next, EMonaEdit Phase) -> bool
@@ -331,7 +449,7 @@ namespace Durin
 		Display(Accepted && std::isfinite(*Accepted) ? *Accepted : Original);
 	}
 
-	auto MNumericDrag::AcceptText(const std::string& Text, EMonaTextCommit) -> bool
+	auto MNumericDrag::AcceptText(const std::string& Text) -> bool
 	{
 		double Next = 0;
 		const auto End = Text.data() + Text.size();
@@ -354,10 +472,10 @@ namespace Durin
 
 	auto MNumericDrag::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (IsEditingText()) return MTextEntry::OnInput(Event);
+		if (IsEditingText()) return {};
 		if (!bEditing && Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Enter && !Event.bRepeat)
 		{
-			BeginText(std::format("{}", Value), true);
+			ShowEditor();
 			return {.bHandled = true};
 		}
 		if (!bEditing && Event.Type == EMonaInput::Down)
@@ -378,7 +496,7 @@ namespace Durin
 				{
 					const bool Click = !bChanged && Delta == 0 && GetArrangedClip().Contains(Event.Position);
 					Finish(true);
-					if (Click) BeginText(std::format("{}", Value), true);
+					if (Click) ShowEditor();
 				}
 				return {.bHandled = true, .bRelease = !bEditing};
 			}
@@ -403,17 +521,15 @@ namespace Durin
 
 	auto MNumericDrag::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
-		if (IsEditingText()) return MTextEntry::OnPaint(Out, Bounds, Clip);
-		PaintControl(Out, Bounds, Clip, GetStyle(), HasFocus(), bEditing);
+		PaintControl(Out, Bounds, Clip, Frame, HasFocus() || IsEditingText(), bEditing);
 		if (Format.Minimum && Format.Maximum && *Format.Maximum > *Format.Minimum)
 		{
 			const float Ratio = static_cast<float>((Value - *Format.Minimum) / (*Format.Maximum - *Format.Minimum));
 			FMonaRect Bar = Bounds;
 			Bar.Min.y = Bar.Max.y - 2;
 			Bar.Max.x = Bar.Min.x + (Bar.Max.x - Bar.Min.x) * Ratio;
-			if (Ratio > 0) Out.push_back({Bar, Clip, GetStyle().Focus});
+			if (Ratio > 0) Out.push_back({Bar, Clip, Frame.Focus});
 		}
-		MLabel::OnPaint(Out, Bounds, Clip);
 	}
 
 	auto MScrollBox::RevealRow(size_t Index) -> void

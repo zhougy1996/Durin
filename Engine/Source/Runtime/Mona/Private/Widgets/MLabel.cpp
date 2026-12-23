@@ -19,10 +19,10 @@ namespace Durin
 
 	auto MLabel::SetStyle(FMonaStyle Value) -> void
 	{
-		if (!CanChange() || Style == Value || !std::isfinite(Value.FontSize) || Value.FontSize <= 0
+		if (!CanChange() || Style == Value || !std::isfinite(Value.Text.FontSize) || Value.Text.FontSize <= 0
 			|| !std::isfinite(Value.Padding) || Value.Padding < 0) return;
-		const bool bFont = Style.Family != Value.Family || Style.FontSize != Value.FontSize
-			|| Style.bUseGlyphAtlas != Value.bUseGlyphAtlas;
+		const bool bFont = Style.Text.Family != Value.Text.Family || Style.Text.FontSize != Value.Text.FontSize
+			|| Style.Text.bUseGlyphAtlas != Value.Text.bUseGlyphAtlas;
 		const bool bLayout = bFont || Style.Padding != Value.Padding;
 		if (bFont) Layout.reset();
 		Style = std::move(Value);
@@ -33,7 +33,7 @@ namespace Durin
 	{
 		const float Scale = GetSurfaceScale();
 		if (!Text.empty() && (!Layout || Layout->Scale != Scale))
-			Layout = Mona::FMonaFontServices::Shape(Text, Style, Scale);
+			Layout = Mona::FMonaFontServices::Shape(Text, Style.Text, Scale);
 		const float Margin = Style.Padding * 2;
 		return FVector2f{Margin, Margin} + (Layout ? Layout->Size : FVector2f{});
 	}
@@ -42,7 +42,7 @@ namespace Durin
 	{
 		if (!Layout || !Layout->Mask) return;
 		const FVector2f Start = Bounds.Min + FVector2f{Style.Padding, Style.Padding};
-		Out.push_back({.Bounds = {Start, Start + Layout->Size}, .Clip = Clip, .Color = Style.Foreground,
+		Out.push_back({.Bounds = {Start, Start + Layout->Size}, .Clip = Clip, .Color = Style.Text.Foreground,
 			.Text = Layout});
 	}
 }

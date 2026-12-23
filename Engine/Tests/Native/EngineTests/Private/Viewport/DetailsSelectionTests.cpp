@@ -34,6 +34,18 @@
 
 #include <gtest/gtest.h>
 
+namespace
+{
+	using namespace Durin;
+
+	auto PickNumber(FMonaWidgetRoot& Root, FVector2f Position) -> std::shared_ptr<MNumericDrag>
+	{
+		for (auto Hit = Root.Pick(Position); Hit; Hit = Hit->GetParent())
+			if (auto Number = std::dynamic_pointer_cast<MNumericDrag>(Hit)) return Number;
+		return {};
+	}
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditableSelection)
 {
 	using namespace Durin;
@@ -419,7 +431,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto Drag = [&](const std::shared_ptr<MNumericDrag>& Control, float End) {
 		for (int Y = 0; Y < 160; ++Y)
 		{
-			if (Root.Pick({40, float(Y)}) != Control) continue;
+			if (PickNumber(Root, {40, float(Y)}) != Control) continue;
 			Root.Dispatch({EMonaInput::Down, {40, float(Y)}});
 			Root.Dispatch({EMonaInput::Move, {End, float(Y)}});
 			return Root.GetCapture() == Control;
@@ -488,7 +500,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Root.Update();
 	EXPECT_EQ(Root.GetFocus(), Button);
 	for (int Y = 0; Y < 160; ++Y)
-		EXPECT_FALSE(std::dynamic_pointer_cast<MNumericDrag>(Root.Pick({40, float(Y)})));
+		EXPECT_FALSE(PickNumber(Root, {40, float(Y)}));
 	Details->Close();
 }
 
@@ -658,7 +670,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	auto StartDrag = [&] {
 		for (int Y = 0; Y < 600; ++Y)
 		{
-			if (Root.Pick({10, float(Y)}) != X) continue;
+			if (PickNumber(Root, {10, float(Y)}) != X) continue;
 			Root.Dispatch({EMonaInput::Down, {10, float(Y)}});
 			Root.Dispatch({EMonaInput::Move, {50, float(Y)}});
 			return Root.GetCapture() == X;
@@ -810,8 +822,9 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	for (size_t I = 0; I < Fields.size(); ++I)
 	{
 		auto Number = LevelEditor::MakeMonaNumber(Fields[I].Label, *Numbers[I]);
-		Formats[I] = std::format("{}%.{}f{}", Number.Caption, Number.Precision, Number.Units);
-		Controls[I] = std::make_shared<MNumericDrag>(Numbers[I]->Read().value(), Number, Edit);
+		Formats[I] = std::format("{}     %.{}f{}{}", Number.Caption, Number.Precision,
+			Number.Units.empty() ? "" : " ", Number.Units);
+		Controls[I] = MNumericDrag::Create(Numbers[I]->Read().value(), Number, Edit);
 		Rows.Add(*Camera, Numbers[I], Controls[I]->GetNumber(),
 			[Control = Controls[I]](double Current) { Control->SetNumber(Current); });
 		ASSERT_TRUE(Stack->AddChild(Controls[I]));

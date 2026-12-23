@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	struct FMonaStyle;
+	struct FMonaTextStyle;
 }
 
 namespace Durin::Mona
@@ -22,7 +22,7 @@ namespace Durin::Mona
 	public:
 		static auto Initialize() -> void;
 		static auto Shutdown() -> void;
-		static auto Shape(const std::string& Text, const FMonaStyle& Style, float Scale,
+		static auto Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale,
 			std::vector<FCaretStop>* Stops = nullptr) -> std::shared_ptr<const FMonaTextLayout>;
 	};
 }

@@ -29,7 +29,7 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 	auto Measure = []() -> std::shared_ptr<const FMonaTextMask> {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({500, 100}, 1);
-		Root.SetContent(std::make_shared<MLabel>("Display 显示", FMonaStyle{.bUseGlyphAtlas = false}));
+		Root.SetContent(std::make_shared<MLabel>("Display 显示", FMonaStyle{.Text = {.bUseGlyphAtlas = false}}));
 		auto List = Root.Update();
 		return List && List->size() == 1 ? List->front().Text->Mask : nullptr;
 	};
@@ -69,7 +69,7 @@ TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTarge
 	auto Render = [] {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({1024, 256}, 1);
-		auto Label = std::make_shared<MLabel>("X     8.888", FMonaStyle{.bUseGlyphAtlas = false});
+		auto Label = std::make_shared<MLabel>("X     8.888", FMonaStyle{.Text = {.bUseGlyphAtlas = false}});
 		Root.SetContent(Label);
 		std::vector<std::shared_ptr<const FMonaTextMask>> Masks;
 		for (const auto& Text : {std::string("X     8.888"), std::string("X     1.111"),
@@ -126,7 +126,7 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 	Root.SetSurface({380, 38}, 1);
 	auto List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget> Widget) {
 		auto Row = std::static_pointer_cast<MNumericDrag>(Widget);
-		if (!Row) return std::make_shared<MNumericDrag>(Value, MakeFormat(Index), MNumericDrag::FNumericEdit{});
+		if (!Row) return MNumericDrag::Create(Value, MakeFormat(Index), MNumericDrag::FNumericEdit{});
 		EXPECT_TRUE(Row->RebindNumber(Value, MakeFormat(Index), {}));
 		return Row;
 	});
@@ -134,24 +134,25 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 	Root.SetContent(List);
 	auto Show = [&](int32 Index) {
 		List->ScrollBy(Index * 38.f - List->GetOffset());
-		return LineMask(*Root.Update());
+		const auto Paint = Root.Update();
+		return std::pair{LineMask({Paint->at(1)}), LineMask({Paint->at(2)})};
 	};
 	auto Reference = Show(0);
 	Mona::FMonaApplication::Create();
 	auto Other = Show(1);
 	auto First = Show(0);
-	EXPECT_NE(First->Pixels, Other->Pixels);
-	EXPECT_EQ(Show(1)->Pixels, Other->Pixels);
+	EXPECT_NE(First.first->Pixels, Other.first->Pixels);
+	EXPECT_EQ(Show(1).first->Pixels, Other.first->Pixels);
 	Value = -2.125;
 	Show(1);
 	auto Changed = Show(0);
-	EXPECT_NE(Changed->Pixels, First->Pixels);
+	EXPECT_NE(Changed.second->Pixels, First.second->Pixels);
 	Mona::FMonaApplication::Shutdown();
 	Show(1);
 	auto Expected = Show(0);
-	ASSERT_TRUE(First && Changed && Reference && Expected);
-	EXPECT_EQ(First->Pixels, Reference->Pixels);
-	EXPECT_EQ(Changed->Pixels, Expected->Pixels);
+	EXPECT_EQ(First.first->Pixels, Reference.first->Pixels);
+	EXPECT_EQ(First.second->Pixels, Reference.second->Pixels);
+	EXPECT_EQ(Changed.second->Pixels, Expected.second->Pixels);
 }
 
 TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
@@ -160,6 +161,7 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 	Mona::FMonaApplication::Create();
 	std::weak_ptr<const FMonaTextMask> LastPage;
+	std::vector<std::weak_ptr<const FMonaTextMask>> Retired;
 	{
 		const FVector2f Size{640, 52};
 		FMonaWidgetRoot Root, Plain;
@@ -173,7 +175,7 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 		auto List = std::make_shared<MListView>(Size.y, [&](int Index, std::shared_ptr<MWidget> Old) {
 			auto Row = std::static_pointer_cast<MNumericDrag>(Old);
 			FMonaNumber Format{.Precision = 3, .Caption = Caption(Index), .Units = " m"};
-			if (!Row) return std::make_shared<MNumericDrag>(Index * 0.125, Format, MNumericDrag::FNumericEdit{}, Style);
+			if (!Row) return MNumericDrag::Create(Index * 0.125, Format, MNumericDrag::FNumericEdit{}, Style);
 			EXPECT_TRUE(Row->RebindNumber(Index * 0.125, Format, {}));
 			return Row;
 		});
@@ -182,13 +184,13 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 		Root.SetContent(List);
 		auto First = Root.Update();
 		auto Packet = Mona::PrepareSurfacePacket(*First, Size, Size);
-		std::weak_ptr<const FMonaTextMask> Pinned = First->back().Text->Mask;
-		EXPECT_FALSE(First->back().Text->Glyphs.empty());
-		const auto Glyphs = First->back().Text->Glyphs;
-		const auto Saved = First->back().Text->Mask->Pixels;
+		std::weak_ptr<const FMonaTextMask> Pinned = First->at(1).Text->Mask;
+		EXPECT_FALSE(First->at(1).Text->Glyphs.empty());
+		const auto Glyphs = First->at(1).Text->Glyphs;
+		const auto Saved = First->at(1).Text->Mask->Pixels;
 		First.reset();
 
-		auto Label = std::make_shared<MLabel>("", FMonaStyle{.Padding = 2, .bUseGlyphAtlas = false});
+		auto Label = std::make_shared<MLabel>("", FMonaStyle{.Text = {.bUseGlyphAtlas = false}, .Padding = 2});
 		Plain.SetContent(Label);
 		for (int Step = 1; Step <= 1024; ++Step)
 		{
@@ -198,22 +200,31 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 			Plain.SetSurface(Size, Scale);
 			List->ScrollBy(Index * Size.y - List->GetOffset());
 			auto Paint = Root.Update();
-			const auto& Layout = Paint->back().Text;
+			const auto& Layout = Paint->at(1).Text;
 			EXPECT_EQ(Layout->Glyphs.empty(), Index == 512) << Index;
 			if (Index == 512)
 				EXPECT_FALSE(LastPage.expired()); // RTL fallback leaves the current page active.
 			else
 			{
 				if (auto Previous = LastPage.lock(); Previous && Previous != Layout->Mask)
-					EXPECT_EQ(Previous, Pinned.lock()) << Index;
+					Retired.push_back(Previous);
 				LastPage = Layout->Mask;
 			}
-			Label->SetText(std::format("{}{:.3f} m", Caption(Index), Index * 0.125));
+			// A stable sibling can still use the old page across a caption rollover.
+			std::erase_if(Retired, [](const auto& Page) { return Page.expired(); });
+			for (const auto& Page : Retired)
+			{
+				const auto Mask = Page.lock();
+				EXPECT_TRUE(Mask == Pinned.lock() || std::ranges::any_of(*Paint, [&](const auto& Element) {
+					return Element.Text && Element.Text->Mask == Mask;
+				})) << Index;
+			}
+			Label->SetText(Caption(Index));
 			auto Expected = Plain.Update()->front().Text->Mask;
-			auto Actual = LineMask(*Paint);
+			auto Actual = LineMask({Paint->at(1)});
 			EXPECT_EQ(Actual->Pixels, Expected->Pixels) << Index;
 		}
-		const auto& Page = *Packet.Batches.back().Text;
+		const auto& Page = *Packet.Batches.at(1).Text;
 		for (const auto& Glyph : Glyphs)
 		{
 			const uint32 U = uint32(Glyph.UV.Min.x * Page.Width), V = uint32(Glyph.UV.Min.y * Page.Height);
@@ -229,6 +240,7 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 	}
 	Mona::FMonaApplication::Shutdown();
 	EXPECT_TRUE(LastPage.expired());
+	for (const auto& Page : Retired) EXPECT_TRUE(Page.expired());
 }
 
 TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
@@ -251,11 +263,11 @@ TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
 	B.SetContent(Label);
 	for (int SizeIndex = 0; SizeIndex < 64; ++SizeIndex)
 	{
-		FMonaStyle Style{.FontSize = 16.f + SizeIndex * 0.125f};
+		FMonaStyle Style{.Text = {.FontSize = 16.f + SizeIndex * 0.125f}};
 		Label->SetStyle(Style);
 		auto Paint = B.Update();
 		if (Paint->front().Text->Mask == First.lock()) continue;
-		Style.bUseGlyphAtlas = false;
+		Style.Text.bUseGlyphAtlas = false;
 		Reference.SetContent(std::make_shared<MLabel>(Text, Style));
 		CheckAtlasCoverage(*Paint, *Reference.Update()->front().Text->Mask);
 		break;
@@ -280,7 +292,7 @@ TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 		Body.SetSurface(Size, 2.f);
 		Body.SetContent(std::make_shared<MLabel>("位置 8.125 m"));
 		Regular = Body.Update()->front().Text->Mask;
-		auto Label = std::make_shared<MLabel>("MW0123456789", FMonaStyle{.FontSize = 48});
+		auto Label = std::make_shared<MLabel>("MW0123456789", FMonaStyle{.Text = {.FontSize = 48}});
 		Title.SetContent(Label);
 		Title.SetSurface(Size, 1.5f);
 		EXPECT_EQ(Title.Update()->front().Text->Mask, Regular.lock());
@@ -291,7 +303,7 @@ TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 		const auto Saved = LineMask(*First);
 		for (int I = 1; I <= 12; ++I)
 		{
-			Label->SetStyle({.FontSize = 48.f - 0.5f * I});
+			Label->SetStyle({.Text = {.FontSize = 48.f - 0.5f * I}});
 			auto Paint = Title.Update();
 			EXPECT_FALSE(Paint->front().Text->Glyphs.empty());
 			Large = Paint->front().Text->Mask;
@@ -301,7 +313,7 @@ TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 		std::weak_ptr<const FMonaTextMask> Old = First->front().Text->Mask;
 		First.reset();
 		EXPECT_TRUE(Old.expired());
-		Label->SetStyle({.FontSize = 48});
+		Label->SetStyle({.Text = {.FontSize = 48}});
 		Title.SetSurface(Size, 1.5f);
 		EXPECT_EQ(Title.Update()->front().Text->Mask, Regular.lock());
 	}
@@ -322,7 +334,7 @@ TEST(FMonaControls, MixedDpiWindowsReleasePagesIndependently)
 		auto Window = std::make_shared<MWindow>();
 		auto Form = std::make_shared<MScrollBox>();
 		for (float Font : {FontSize, FontSize * 1.25f})
-			Form->AddChild(std::make_shared<MLabel>("位置 X=12.375 m", FMonaStyle{.FontSize = Font}));
+			Form->AddChild(std::make_shared<MLabel>("位置 X=12.375 m", FMonaStyle{.Text = {.FontSize = Font}}));
 		Window->SetContent(Form);
 		Root.SetContent(Window);
 		Root.SetSurface(Size, Scale);
@@ -371,20 +383,20 @@ TEST(FMonaControls, AtlasHonorsFontAndApplicationLifetime)
 	auto Measure = [](FMonaStyle Style) {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({380, 80}, 1);
-		Root.SetContent(std::make_shared<MNumericDrag>(1.25,
+		Root.SetContent(MNumericDrag::Create(1.25,
 			FMonaNumber{.Precision = 3, .Caption = "Exposure", .Units = "EV"},
 			MNumericDrag::FNumericEdit{}, Style));
 		return Root.Update()->back().Text->Mask;
 	};
 	Mona::FMonaApplication::Create();
 	auto First = Measure({});
-	EXPECT_EQ(First, Measure({.Padding = 2, .Foreground = 0xff123456}));
+	EXPECT_EQ(First, Measure({.Text = {.Foreground = 0xff123456}, .Padding = 2}));
 	const auto Original = First->Pixels;
 	auto Revision = First->Revision;
-	EXPECT_EQ(First, Measure({.FontSize = 18}));
+	EXPECT_EQ(First, Measure({.Text = {.FontSize = 18}}));
 	EXPECT_GT(First->Revision, Revision);
 	Revision = First->Revision;
-	EXPECT_EQ(First, Measure({.Family = "Arial"}));
+	EXPECT_EQ(First, Measure({.Text = {.Family = "Arial"}}));
 	EXPECT_GT(First->Revision, Revision);
 	Mona::FMonaApplication::Shutdown();
 	Mona::FMonaApplication::Create();
@@ -406,10 +418,10 @@ TEST(FMonaControls, AtlasGlyphsMatchDirectWriteAcrossScales)
 	auto Check = [](const std::string& Text, float Size) {
 		SCOPED_TRACE(Text);
 		FMonaWidgetRoot Root, Plain;
-		FMonaStyle Style{.FontSize = Size, .Padding = 0};
+		FMonaStyle Style{.Text = {.FontSize = Size}, .Padding = 0};
 		auto Label = std::make_shared<MLabel>(Text, Style);
 		Root.SetContent(Label);
-		Style.bUseGlyphAtlas = false;
+		Style.Text.bUseGlyphAtlas = false;
 		Plain.SetContent(std::make_shared<MLabel>(Text, Style));
 		Plain.SetSurface({800, 120}, 1);
 		auto Initial = Plain.Update();
@@ -450,9 +462,9 @@ TEST(FMonaControls, PhysicalInkBoundsSelectAtlasOrWholeLineAcrossDisplays)
 	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 	Mona::FMonaApplication::Create();
 	FMonaWidgetRoot Root, Reference;
-	FMonaStyle Style{.FontSize = 64};
+	FMonaStyle Style{.Text = {.FontSize = 64}};
 	auto Label = std::make_shared<MLabel>("", Style);
-	Style.bUseGlyphAtlas = false;
+	Style.Text.bUseGlyphAtlas = false;
 	auto Plain = std::make_shared<MLabel>("", Style);
 	Root.SetContent(Label);
 	Reference.SetContent(Plain);
@@ -483,12 +495,12 @@ TEST(FMonaControls, AtlasFallsBackForUnsupportedRunsAndRecovers)
 	Mona::FMonaApplication::Create();
 	FMonaWidgetRoot Root;
 	Root.SetSurface({4096, 1024}, 1);
-	auto Label = std::make_shared<MLabel>("ABC العربية", FMonaStyle{.FontSize = 32, .bUseGlyphAtlas = true});
+	auto Label = std::make_shared<MLabel>("ABC العربية", FMonaStyle{.Text = {.FontSize = 32, .bUseGlyphAtlas = true}});
 	Root.SetContent(Label);
 	auto RTL = Root.Update();
-	Label->SetStyle({.FontSize = 32, .bUseGlyphAtlas = false});
+	Label->SetStyle({.Text = {.FontSize = 32, .bUseGlyphAtlas = false}});
 	auto Expected = Root.Update();
-	Label->SetStyle({.FontSize = 32, .bUseGlyphAtlas = true});
+	Label->SetStyle({.Text = {.FontSize = 32, .bUseGlyphAtlas = true}});
 	std::string Many;
 	for (int Line = 0; Line < 25; ++Line)
 	{
@@ -497,9 +509,9 @@ TEST(FMonaControls, AtlasFallsBackForUnsupportedRunsAndRecovers)
 	}
 	Label->SetText(Many);
 	auto Full = Root.Update();
-	Label->SetStyle({.FontSize = 32, .bUseGlyphAtlas = false});
+	Label->SetStyle({.Text = {.FontSize = 32, .bUseGlyphAtlas = false}});
 	EXPECT_EQ(Full->front().Text->Mask->Pixels, Root.Update()->front().Text->Mask->Pixels);
-	Label->SetStyle({.FontSize = 32});
+	Label->SetStyle({.Text = {.FontSize = 32}});
 	Root.SetSurface({4096, 1024}, 2);
 	auto Oversized = Root.Update();
 	EXPECT_EQ(Oversized->front().Text->PixelSize, Full->front().Text->Size);
@@ -523,7 +535,7 @@ TEST(FMonaControls, AtlasAppendsWithoutChangingPublishedGlyphs)
 	Mona::FMonaApplication::Create();
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 50}, 1);
-	FMonaStyle Style{.bUseGlyphAtlas = true};
+	FMonaStyle Style{.Text = {.bUseGlyphAtlas = true}};
 	auto Label = std::make_shared<MLabel>("XY", Style);
 	Root.SetContent(Label);
 	auto First = Root.Update();
@@ -532,7 +544,7 @@ TEST(FMonaControls, AtlasAppendsWithoutChangingPublishedGlyphs)
 	const auto Original = LineMask(*First);
 	Label->SetText("XZ");
 	auto Extended = Root.Update();
-	Style.FontSize = 42;
+	Style.Text.FontSize = 42;
 	Label->SetStyle(Style);
 	auto Large = Root.Update();
 	Mona::FMonaApplication::Shutdown();
@@ -561,26 +573,30 @@ TEST(FMonaControls, NumericRunsPreserveCaptionsAndUnitsAcrossRebinding)
 	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 80}, 1);
-	auto Drag = std::make_shared<MNumericDrag>(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
+	auto Drag = MNumericDrag::Create(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
 	Mona::FMonaApplication::Create();
-	auto Check = [&](std::string Caption, double Value, std::string Units, std::string Expected) {
-		Root.SetContent(std::make_shared<MLabel>(Expected, FMonaStyle{.bUseGlyphAtlas = false}));
-		auto Plain = Root.Update();
-		ASSERT_FALSE(Plain->empty());
-		auto Reference = Plain->front().Text->Mask;
-		ASSERT_TRUE(Reference);
-		ASSERT_TRUE(Drag->RebindNumber(Value,
-			{.Precision = 2, .Caption = std::move(Caption), .Units = std::move(Units)}, {}));
+	auto Check = [&](std::string Caption, double Value, std::string Units) {
+		Root.SetContent({});
+		ASSERT_TRUE(Drag->RebindNumber(Value, {.Precision = 2, .Caption = Caption, .Units = Units}, {}));
 		Root.SetContent(Drag);
 		auto Paint = Root.Update();
-		ASSERT_FALSE(Paint->empty());
-		CheckAtlasCoverage(*Paint, *Reference);
+		size_t Index = 1;
+		for (const auto& Run : {Caption, std::format("{:.2f}", Value), Units})
+		{
+			if (Run.empty()) continue;
+			FMonaWidgetRoot Plain;
+			Plain.SetSurface({380, 80}, 1);
+			Plain.SetContent(std::make_shared<MLabel>(Run, FMonaStyle{.Text = {.bUseGlyphAtlas = false}}));
+			ASSERT_LT(Index, Paint->size());
+			CheckAtlasCoverage({Paint->at(Index++)}, *Plain.Update()->front().Text->Mask);
+		}
+		EXPECT_EQ(Index, Paint->size());
 	};
-	Check("X2=", 1.25, "m2", "X2=1.25m2");
-	Check("X2=", 1.25, "cm", "X2=1.25cm");
-	Check("FOV ", 1.25, " deg", "FOV 1.25 deg");
-	Check("位置3", -1.25, "米", "位置3-1.25米");
-	Check("", 0, "", "0.00");
+	Check("X2=", 1.25, "m2");
+	Check("X2=", 1.25, "cm");
+	Check("FOV", 1.25, "deg");
+	Check("位置3", -1.25, "米");
+	Check("", 0, "");
 	Mona::FMonaApplication::Shutdown();
 }
 
@@ -596,7 +612,7 @@ TEST(FMonaControls, AtlasDynamicNumbersMatchDirectWriteCoverage)
 			std::pair{"X     ", ""}, std::pair{"Y     ", ""}, std::pair{"Z     ", ""},
 			std::pair{"Field of view     ", ""}, std::pair{"", ""}, std::pair{"Axis2=", "m2"}})
 		{
-			auto Control = std::make_shared<MNumericDrag>(0.,
+			auto Control = MNumericDrag::Create(0.,
 				FMonaNumber{.Precision = 3, .Caption = Caption, .Units = Units}, MNumericDrag::FNumericEdit{});
 			Root.SetContent(Control);
 			for (int I = 0; I < 130; ++I)
@@ -606,8 +622,9 @@ TEST(FMonaControls, AtlasDynamicNumbersMatchDirectWriteCoverage)
 				else if (I < 20) Value = (I - 10) + (19 - I) * 0.111;
 				Control->SetNumber(I < 110 ? Value : -10 - Value);
 				auto List = Root.Update();
-				if (Mona::FMonaApplication::IsInitialized()) EXPECT_FALSE(List->back().Text->Glyphs.empty());
-				Masks.push_back(LineMask(*List));
+				const auto& Digits = List->at(*Caption ? 2 : 1);
+				if (Mona::FMonaApplication::IsInitialized()) EXPECT_FALSE(Digits.Text->Glyphs.empty());
+				Masks.push_back(LineMask({Digits}));
 			}
 		}
 		return Masks;
@@ -634,13 +651,13 @@ TEST(FMonaControls, NumericLabelPaintsIndependentlyOfRangeBar)
 	{
 		Format.Caption = "X     ";
 		Format.Precision = 3;
-		auto Row = std::make_shared<MNumericDrag>(0., Format, MNumericDrag::FNumericEdit{});
+		auto Row = MNumericDrag::Create(0., Format, MNumericDrag::FNumericEdit{});
 		FMonaWidgetRoot Root;
 		Root.SetSurface({380, 40}, 1);
 		ASSERT_TRUE(Root.SetContent(Row));
 		auto Paint = Root.Update();
 		const bool bBar = Format.Minimum && Format.Maximum && *Format.Maximum > *Format.Minimum;
-		ASSERT_EQ(Paint->size(), bBar ? 3u : 2u);
+		ASSERT_EQ(Paint->size(), bBar ? 4u : 3u);
 		ASSERT_TRUE(Paint->back().Text);
 		EXPECT_TRUE(std::ranges::any_of(Paint->back().Text->Mask->Pixels, [](uint8 Pixel) { return Pixel != 0; }));
 	}
@@ -669,13 +686,13 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 	Label->SetText("Display 显示");
 	Label->SetStyle(Style);
 	EXPECT_EQ(Root.Update(), Paint);
-	Style.Foreground = 0xffabcdef;
+	Style.Text.Foreground = 0xffabcdef;
 	Label->SetStyle(Style);
 	auto Repaint = Root.Update();
 	ASSERT_EQ(Repaint->size(), 1u);
 	EXPECT_EQ(Repaint->front().Text->Mask, Mask);
-	EXPECT_EQ(Repaint->front().Color, Style.Foreground);
-	Style.FontSize *= 2;
+	EXPECT_EQ(Repaint->front().Color, Style.Text.Foreground);
+	Style.Text.FontSize *= 2;
 	Label->SetStyle(Style);
 	ASSERT_EQ(Root.Update()->size(), 1u);
 	EXPECT_GT(Root.GetSnapshot()->front().Text->Mask->Height, Mask->Height);
@@ -759,7 +776,7 @@ TEST(FMonaControls, ListReleasesHiddenRowsAndCancelsCaptureOnce)
 	using namespace Durin;
 	int Cancels = 0;
 	auto List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget>) {
-		return std::make_shared<MNumericDrag>(Index, 0, 100, [&](EMonaEdit Phase, int32) {
+		return MNumericDrag::Create(Index, 0, 100, [&](EMonaEdit Phase, int32) {
 			if (Phase == EMonaEdit::Cancel) ++Cancels;
 		});
 	});
@@ -869,7 +886,7 @@ TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
 		if (Drag)
 			EXPECT_TRUE(Drag->RebindNumber(Index, {}, Edit));
 		else
-			Drag = std::make_shared<MNumericDrag>(Index, FMonaNumber{}, Edit);
+			Drag = MNumericDrag::Create(Index, FMonaNumber{}, Edit);
 		return Drag;
 	});
 	FMonaWidgetRoot Root;
@@ -1057,7 +1074,7 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 	ASSERT_TRUE(Root.SetSurface({240, 400}, 1));
 	auto Stack = std::make_shared<MVerticalBox>();
 	int Clicks = 0;
-	auto First = std::make_shared<MButton>("First", [&] { ++Clicks; });
+	auto First = MButton::Create("First", [&] { ++Clicks; });
 	Stack->AddChild(First);
 	for (int I = 0; I < 3; ++I) Stack->AddChild(std::make_shared<MLabel>("Row"));
 	std::vector<size_t> Picks;
@@ -1067,7 +1084,7 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 			Root.SetContent(std::make_shared<MLabel>("Replacement"));
 		});
 	Stack->AddChild(Combo);
-	auto Last = std::make_shared<MButton>("Last", [&] { ++Clicks; });
+	auto Last = MButton::Create("Last", [&] { ++Clicks; });
 	Stack->AddChild(Last);
 	ASSERT_TRUE(Root.SetContent(Stack));
 	ASSERT_TRUE(Root.SetFocus(Combo));
@@ -1080,8 +1097,13 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 	const auto Open = Root.Update();
 	EXPECT_EQ(Root.Update(), Open);
 	EXPECT_EQ(Stack->GetCachedDesiredSize(), Size);
+	Combo->SetStyle({.Text = {.Foreground = 0xff997733}});
+	const auto Recolored = Root.Update();
+	EXPECT_EQ(Recolored->back().Color, 0xff997733u);
+	EXPECT_EQ(Recolored->back().Text, Open->back().Text);
 	EXPECT_NE(Root.Pick({10, 5}), First);
-	EXPECT_EQ(Root.Pick({10, Bottom}), Last);
+	ASSERT_TRUE(Root.Pick({10, Bottom}));
+	EXPECT_EQ(Root.Pick({10, Bottom})->GetParent(), Last);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, Bottom}}));
 	Root.Dispatch({EMonaInput::Up, {10, Bottom}});
 	EXPECT_FALSE(Combo->IsOpen());
@@ -1119,9 +1141,7 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 	ASSERT_TRUE(Root.SetSurface({240, 200}, 1));
 	auto Stack = std::make_shared<MVerticalBox>();
 	auto Field = std::make_shared<MEditableText>("seed", MEditableText::FCommit{});
-	auto Combo = std::make_shared<MComboBox>("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
 	Stack->AddChild(Field);
-	Stack->AddChild(Combo);
 	ASSERT_TRUE(Root.SetContent(Stack));
 	const auto* Path = std::getenv("DURIN_MONA_CONTROLS");
 	std::ofstream Out;
@@ -1129,10 +1149,12 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 	{
 		Out.open(Path, std::ios::out | std::ios::noreplace);
 		ASSERT_TRUE(Out);
-		Out << "typing_us,popup_us,idle_us\n";
+		Out << "typing_us,popup_us,idle_us,reopen_us\n";
 	}
 	for (int I = 0; I < (Path ? 120 : 1); ++I)
 	{
+		auto Combo = std::make_shared<MComboBox>("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
+		ASSERT_TRUE(Stack->AddChild(Combo));
 		ASSERT_TRUE(Root.SetFocus(Field));
 		Root.Update();
 		const auto Start = Clock::now();
@@ -1152,8 +1174,58 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 		ASSERT_TRUE(Opened && Combo->IsOpen());
 		EXPECT_EQ(Snapshot, Clean);
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-		if (I >= 20) Out << Typing << ',' << Us(End - Before).count() << ',' << Idle << '\n';
+		Root.Update();
+		const auto Again = Clock::now();
+		const bool Reopened = Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		Root.Update();
+		const auto Reopen = Us(Clock::now() - Again).count();
+		ASSERT_TRUE(Reopened && Combo->IsOpen());
+		ASSERT_TRUE(Stack->RemoveChild(Combo));
+		EXPECT_FALSE(Combo->IsOpen());
+		if (I >= 20) Out << Typing << ',' << Us(End - Before).count() << ',' << Idle << ',' << Reopen << '\n';
 	}
+}
+
+TEST(FMonaControls, CompoundButtonRoutesContentAndPaddingOnce)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({180, 50}, 1));
+	int Outer = 0, Inner = 0;
+	auto Nested = MButton::Create("Child", [&] { ++Inner; });
+	std::shared_ptr<MButton> Button;
+	Button = std::make_shared<MButton>([&] {
+		if (++Outer == 2) Button->SetContent(Nested);
+	});
+	auto Row = std::make_shared<MHorizontalBox>();
+	auto Label = std::make_shared<MLabel>("Label", FMonaStyle{.Padding = 0});
+	Row->AddChild(std::make_shared<MBox>(FVector2f{12, 12}, 1));
+	Row->AddChild(Label, {.FillWeight = 1.f});
+	ASSERT_TRUE(Button->SetContent(Row, {.Padding = {4, 4, 4, 4}}));
+	ASSERT_TRUE(Root.SetContent(Button));
+	const auto Initial = Root.Update();
+	const auto Size = Button->GetCachedDesiredSize();
+	Button->SetFrameStyle({.Background = 0xff123456});
+	const auto Repaint = Root.Update();
+	EXPECT_EQ(Repaint->front().Color, 0xff123456u);
+	EXPECT_EQ(Initial->back().Text, Repaint->back().Text);
+	EXPECT_EQ(Repaint, Root.Update());
+	EXPECT_EQ(Root.Pick({30, 12}), Label);
+	auto Press = [&](float X) { return Root.Dispatch({EMonaInput::Down, {X, 12}}); };
+	auto Release = [&](float X) { return Root.Dispatch({EMonaInput::Up, {X, 12}}); };
+	ASSERT_TRUE(Press(30));
+	EXPECT_EQ(Root.GetCapture(), Button);
+	Root.Update();
+	EXPECT_EQ(Size, Button->GetCachedDesiredSize());
+	Root.CancelInteraction();
+	Release(30);
+	EXPECT_EQ(Outer, 0);
+	ASSERT_TRUE(Press(30) && Release(30));
+	ASSERT_TRUE(Press(1) && Release(1));
+	EXPECT_FALSE(Row->GetParent());
+	ASSERT_TRUE(Press(30) && Release(30));
+	EXPECT_EQ(Inner, 1);
+	EXPECT_EQ(Outer, 2);
 }
 
 TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
@@ -1161,8 +1233,8 @@ TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 	using namespace Durin;
 	int Clicks = 0;
 	auto Stack = std::make_shared<MScrollBox>();
-	auto First = std::make_shared<MButton>("First", [&] { ++Clicks; });
-	auto Last = std::make_shared<MButton>("Last", [&] { ++Clicks; });
+	auto First = MButton::Create("First", [&] { ++Clicks; });
+	auto Last = MButton::Create("Last", [&] { ++Clicks; });
 	Stack->AddChild(First);
 	Stack->AddChild(std::make_shared<MBox>(FVector2f{20, 100}, 0));
 	Stack->AddChild(Last);
@@ -1199,7 +1271,7 @@ TEST(FMonaControls, FractionalDragKeepsPrecisionAndReleasesOnRejection)
 {
 	using namespace Durin;
 	int Begins = 0, Commits = 0, Cancels = 0;
-	auto Drag = std::make_shared<MNumericDrag>(-1.125, FMonaNumber{.Maximum = 1, .Step = 0.1, .Precision = 1},
+	auto Drag = MNumericDrag::Create(-1.125, FMonaNumber{.Maximum = 1, .Step = 0.1, .Precision = 1},
 		[&](EMonaEdit Phase, double Value) -> std::optional<double> {
 			if (Phase == EMonaEdit::Begin) ++Begins;
 			if (Phase == EMonaEdit::Commit) ++Commits;
@@ -1307,7 +1379,7 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	ASSERT_TRUE(Root.SetSurface({200, 40}, 1));
 	std::vector<EMonaEdit> Events;
 	const double Original = 1.234567890123;
-	auto Number = std::make_shared<MNumericDrag>(Original, FMonaNumber{.Precision = 1, .Caption = "Range", .Units = "m"},
+	auto Number = MNumericDrag::Create(Original, FMonaNumber{.Precision = 1, .Caption = "Range", .Units = "m"},
 		[&](EMonaEdit Phase, double Value) { Events.push_back(Phase); return std::optional(Value); });
 	ASSERT_TRUE(Root.SetContent(Number));
 	ASSERT_TRUE(Root.SetFocus(Number));
@@ -1336,7 +1408,7 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	ASSERT_TRUE(Key(EKey::Enter));
 	EXPECT_EQ(Number->GetNumber(), -1.25);
 	EXPECT_EQ(Events, (std::vector{EMonaEdit::Begin, EMonaEdit::PreviewText, EMonaEdit::Commit}));
-	auto Integer = std::make_shared<MNumericDrag>(2, -10, 10, MNumericDrag::FEdit{});
+	auto Integer = MNumericDrag::Create(2, -10, 10, MNumericDrag::FEdit{});
 	ASSERT_TRUE(Root.SetContent(Integer));
 	ASSERT_TRUE(Root.SetFocus(Integer));
 	ASSERT_TRUE(Key(EKey::Enter));
@@ -1347,11 +1419,57 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	EXPECT_EQ(Integer->GetNumber(), 2);
 }
 
+TEST(FMonaControls, NumericCompositionKeepsSiblingsAndOneTabStop)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<MScrollBox>();
+	int Commits = 0;
+	auto Number = MNumericDrag::Create(3., {.Caption = "Size", .Units = "cm"},
+		[&](EMonaEdit Phase, double Value) {
+			if (Phase == EMonaEdit::Commit) ++Commits;
+			return std::optional(Value);
+		});
+	auto Next = MButton::Create("Next", [] {});
+	Stack->AddChild(Number);
+	Stack->AddChild(Next);
+	Root.SetSurface({240, 48}, 1.25f);
+	Root.SetContent(Stack);
+	const auto A = Root.Update();
+	Number->SetNumber(100.);
+	const auto B = Root.Update();
+	ASSERT_GE(B->size(), 4u);
+	EXPECT_EQ(A->at(1).Text, B->at(1).Text);
+	EXPECT_NE(A->at(2).Text, B->at(2).Text);
+	EXPECT_EQ(A->at(3).Text, B->at(3).Text);
+	EXPECT_EQ(A->at(3).Bounds.Min, B->at(3).Bounds.Min);
+	auto Key = [&](EKey Code, EKeyModFlags Mods = EKeyModFlags::None) {
+		return Root.Dispatch({EMonaInput::KeyDown, {}, Code, 0, Mods});
+	};
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	ASSERT_TRUE(Number->IsEditingText());
+	EXPECT_NE(Root.GetFocus(), Number);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '7'}));
+	ASSERT_TRUE(Key(EKey::Tab));
+	EXPECT_EQ(Number->GetNumber(), 7.);
+	EXPECT_EQ(Commits, 1);
+	EXPECT_EQ(Root.GetFocus(), Next);
+	ASSERT_TRUE(Key(EKey::Tab, EKeyModFlags::Shift));
+	EXPECT_EQ(Root.GetFocus(), Number);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Escape));
+	EXPECT_EQ(Root.GetFocus(), Number);
+	ASSERT_TRUE(Key(EKey::Enter));
+	Root.CancelInteraction();
+	EXPECT_FALSE(Number->IsEditingText());
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(Commits, 1);
+}
+
 TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 {
 	using namespace Durin;
 	std::vector<EMonaEdit> Events;
-	auto Drag = std::make_shared<MNumericDrag>(5, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	auto Drag = MNumericDrag::Create(5, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 40}, 1);
 	Root.SetContent(Drag);
@@ -1826,7 +1944,7 @@ TEST(FMonaSurfaceTests, NativeDpiUnifiesLayoutTextClippingAndInput)
 	auto Window = std::make_shared<MWindow>();
 	Window->SetNativeWindow(Native);
 	auto Form = std::make_shared<MScrollBox>();
-	auto Drag = std::make_shared<MNumericDrag>(0., FMonaNumber{.Caption = "位置 X="}, MNumericDrag::FNumericEdit{});
+	auto Drag = MNumericDrag::Create(0., FMonaNumber{.Caption = "位置 X="}, MNumericDrag::FNumericEdit{});
 	Form->AddChild(Drag);
 	for (int I = 0; I < 5; ++I) Form->AddChild(std::make_shared<MLabel>("Camera"));
 	Window->SetContent(Form);
