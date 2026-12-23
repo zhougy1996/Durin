@@ -78,7 +78,6 @@ namespace Durin::VulkanRHI
 		FVulkanView* AcquiredView = nullptr;
 		// Retain this generation's compatible dummy for commands recorded before a resize.
 		TRefCountPtr<FVulkanTexture> RenderingBackBuffer;
-		std::vector<std::pair<vk::Image, ERHIAccess>> ImageStates;
 	};
 
 	// Coordinates swapchain recreation, image acquisition, and presentation for a window.

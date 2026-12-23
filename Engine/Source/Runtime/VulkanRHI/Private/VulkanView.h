@@ -51,5 +51,9 @@ namespace Durin::VulkanRHI
 		vk::Image Image;
 		vk::ImageView ImageView;
 		FShaderResourceViewRHIRef SampledView;
+		ERHIAccess PresentedAccess = ERHIAccess::None;
+#if ENABLE_RHI_VALIDATION
+		std::shared_ptr<RHIValidation::FTextureState> ValidationGeneration;
+#endif
 	};
 }

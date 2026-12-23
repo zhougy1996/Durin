@@ -1069,8 +1069,10 @@ namespace Durin
 #if ENABLE_RHI_VALIDATION
 	auto FRHIBuffer::GetBackingState() const -> RHIValidation::FBufferState&
 	{
-		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FBufferState>();
-		return *ValidationState;
+		auto State = ValidationState.Load();
+		if (State) return *State;
+		auto Initial = std::make_shared<RHIValidation::FBufferState>();
+		return *(ValidationState.CompareExchange(State, Initial) ? Initial : State);
 	}
 #endif
 

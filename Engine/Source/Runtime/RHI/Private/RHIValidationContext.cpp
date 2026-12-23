@@ -525,6 +525,7 @@ namespace Durin
 
 		auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void override
 		{
+			Tracker().AddOp(RHIValidation::FTransientLifetime(Barrier));
 			WrappedContext->RHIAliasingBarrier(Barrier);
 		}
 
@@ -1173,7 +1174,10 @@ namespace Durin
 
 		auto RHICreateTexture(FRHICommandListBase& RHICmdList, const FRHITextureCreateDesc& CreateDesc) noexcept -> FTextureRHIRef override
 		{
-			return Inner->RHICreateTexture(RHICmdList, CreateDesc);
+			auto Resource = Inner->RHICreateTexture(RHICmdList, CreateDesc);
+			if (Resource && CreateDesc.Aliasing == ERHITransientAliasing::Enabled)
+				Resource->GetValidationState().InitTransient();
+			return Resource;
 		}
 
 		auto RHISupportsTransientAliasing() const -> bool override
@@ -1183,12 +1187,16 @@ namespace Durin
 
 		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override
 		{
-			return Inner->RHICreateAliasedTexture(Desc, Source);
+			auto Alias = Inner->RHICreateAliasedTexture(Desc, Source);
+			if (Alias) Alias->GetValidationState().InitTransient(&Source->GetValidationState());
+			return Alias;
 		}
 
 		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override
 		{
-			return Inner->RHICreateAliasedBuffer(Desc, Source);
+			auto Alias = Inner->RHICreateAliasedBuffer(Desc, Source);
+			if (Alias) Alias->GetValidationState().InitTransient(&Source->GetValidationState());
+			return Alias;
 		}
 
 		auto RHICollectCompletedResources() -> void override
@@ -1230,7 +1238,10 @@ namespace Durin
 
 		auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef override
 		{
-			return Inner->RHICreateBuffer(RHICmdList, CreateDesc);
+			auto Resource = Inner->RHICreateBuffer(RHICmdList, CreateDesc);
+			if (Resource && CreateDesc.Aliasing == ERHITransientAliasing::Enabled)
+				Resource->GetValidationState().InitTransient();
+			return Resource;
 		}
 
 		auto RHICreateShaderResourceView(FRHICommandListBase& RHICmdList, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef override

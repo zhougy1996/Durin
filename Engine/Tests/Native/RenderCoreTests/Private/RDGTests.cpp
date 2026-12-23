@@ -615,6 +615,13 @@ namespace Durin
 									Request.BufferDesc)));
 					Backing.Buffer = std::move(Buffer);
 				}
+#if ENABLE_RHI_VALIDATION
+				if (bAliasResources && (Source || Request.bHasAliasSuccessor))
+				{
+					if (Backing.Buffer) Backing.Buffer->GetValidationState().InitTransient(Source ? &Source->Buffer->GetValidationState() : nullptr);
+					else Backing.Texture->GetValidationState().InitTransient(Source ? &Source->Texture->GetValidationState() : nullptr);
+				}
+#endif
 			}
 		};
 
@@ -2020,7 +2027,7 @@ namespace Durin
 
 	TEST_F(FRDGTests, TransientAliasingRequiresAllTerminalQueueUsersAndExcludesExports)
 	{
-		for (uint32 Scenario = 0; Scenario != 5; ++Scenario)
+		for (uint32 Scenario = 0; Scenario != 6; ++Scenario)
 		{
 			FRDGBuilder Builder;
 			Builder.Configure({.bEnableAsyncCompute = Scenario != 0, .bEnableTransientAliasing = true});
@@ -2043,6 +2050,8 @@ namespace Durin
 			const auto WriteB = RDGTest::AddPass(Builder, "WriteB", ERDGPassType::Compute,
 				RDGTest::FBuffer{{B, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 			if (Scenario >= 2) Builder.AddPassDependency(AsyncRead, WriteB);
+			// B's release would be recorded before A's very first use.
+			if (Scenario == 5) Builder.SetPassAsyncComputeEligible(WriteB);
 			FBufferRHIRef Export;
 			if (Scenario == 3) Builder.QueueBufferExtraction(A, &Export, ERHIAccess::GraphicsShaderRead);
 			if (Scenario == 4) Builder.QueueBufferExtraction(B, &Export, ERHIAccess::GraphicsShaderRead);
@@ -2058,7 +2067,7 @@ namespace Durin
 				EXPECT_EQ(Events.Release, (std::vector<uint32>{0u, 1u}));
 			}
 			if (Scenario == 1) EXPECT_EQ(Plan.EpilogueReleases, (std::vector<uint32>{0u}));
-			if (Scenario >= 3)
+			if (Scenario == 3 || Scenario == 4)
 			{
 				const uint32 ExportId = Scenario == 3 ? 0u : 1u;
 				for (const auto& Events : Plan.PassResourceEvents)
@@ -2099,9 +2108,14 @@ namespace Durin
 		class FContext final : public FBarrierRecordingContext
 		{
 		public:
-			uint32 Acquires = 0, Handoffs = 0;
+			uint32 Acquires = 0, Handoffs = 0, Discards = 0;
 			auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void override
-			{ EXPECT_NE(Barrier.Before, Barrier.After); if (Barrier.Before) ++Handoffs; else ++Acquires; }
+			{
+				EXPECT_NE(Barrier.Before, Barrier.After);
+				if (!Barrier.Before) ++Acquires;
+				else if (!Barrier.After) ++Discards;
+				else ++Handoffs;
+			}
 		};
 		for (bool bAlias : {false, true})
 		{
@@ -2123,6 +2137,7 @@ namespace Durin
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_EQ(Backend.Acquires, bAlias ? 1u : 0u);
 			EXPECT_EQ(Backend.Handoffs, bAlias ? 2u : 0u);
+			EXPECT_EQ(Backend.Discards, bAlias ? 1u : 0u);
 		}
 	}
 

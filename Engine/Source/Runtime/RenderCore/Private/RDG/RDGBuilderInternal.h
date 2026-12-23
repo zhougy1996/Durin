@@ -135,8 +135,8 @@ namespace Durin
 			const FRDGPass& Declaration;
 			// Exclusive end on the first pass of each independent command list.
 			uint32 ParallelPassSetEnd = 0;
-			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.
-			std::vector<uint32> AliasBarrierResources;
+			// Keep native alias barriers outside independently recorded pass sets.
+			bool bBeginsAliasLifetime = false;
 		};
 
 		uint64 Owner = 0;

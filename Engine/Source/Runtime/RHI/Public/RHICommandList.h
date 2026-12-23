@@ -371,7 +371,10 @@ namespace Durin
 		RHI_API auto SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void;
 		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&;
 		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
-		// Orders all previous backing accesses before a distinct aliased resource's first use.
+#if ENABLE_RHI_VALIDATION
+		RHI_API void ValidatePoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event);
+#endif
+		// Acquire a transient root, transfer its allocation or discard its last owner.
 		RHI_API auto AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void;
 		// Manual transitions publish whole resources. Internal barriers and
 		// split Begin/End do not publish access.

@@ -1021,6 +1021,12 @@ namespace Durin
 			std::span<FRDGAllocationRequest> Requests, const auto& GetPassDeclaration) -> std::vector<FRDGAliasingHandoff>
 		{
 			const auto Reachable = BuildSubmissionReachability(Plan);
+			// A graphics preamble release touches the allocation before any pass.
+			// Such a resource can head a chain, but cannot follow another occupant.
+			std::vector<bool> StartsInPreamble(Resources.size());
+			for (const auto& Edge : Plan.InitialTransitions)
+				for (uint32 Index : Edge.HandoffIndices)
+					StartsInPreamble[Plan.Handoffs[Index].ResourceId] = true;
 			std::vector<FQueueFrontier> LastUsers(Resources.size(), {0, 0});
 			for (uint32 Index = 0; Index < ScheduledPasses.size(); ++Index)
 			{
@@ -1054,7 +1060,7 @@ namespace Durin
 
 				const auto& Frontier = Reachable[PassToSubmission[Request.FirstPass].Index];
 				auto& Tails = BucketTails[GetAliasingBucket(Request)];
-				const auto Tail = std::ranges::find_if(Tails, [&](size_t PriorIndex) {
+				const auto Tail = StartsInPreamble[Request.ResourceId] ? Tails.end() : std::ranges::find_if(Tails, [&](size_t PriorIndex) {
 					const auto& Prior = Requests[PriorIndex];
 					if (Prior.Kind != Request.Kind || Prior.LastPass >= Request.FirstPass) return false;
 					const bool bDescriptorsMatch = Request.Kind == ERDGResourceKind::Texture
@@ -1099,7 +1105,7 @@ namespace Durin
 			// Asynchronous callbacks have distinct observation and lifetime boundaries.
 			const uint32 Cost = Pass.Raster && !Pass.Raster->bAsyncRecording ? Pass.Raster->Workload : 0;
 			if (!Cost || !Workload || Workload + Cost > MaxWorkload || PassToSubmission[First] != PassToSubmission[Index]
-				|| !Runtime.AliasBarrierResources.empty())
+				|| Runtime.bBeginsAliasLifetime)
 			{
 				First = Index;
 				Workload = 0;
@@ -1157,7 +1163,7 @@ namespace Durin
 			AllocationRequestIndices[Request.ResourceId] = Index;
 			Plan.PassResourceEvents[Request.FirstPass].Acquire.push_back(Request.ResourceId);
 			if (Request.bHasAliasSuccessor || Request.AliasSourceId != UINT32_MAX)
-				RuntimePasses[Request.FirstPass].AliasBarrierResources.push_back(Request.ResourceId);
+				RuntimePasses[Request.FirstPass].bBeginsAliasLifetime = true;
 			ReleasePass[Request.ResourceId] = Request.LastPass;
 		}
 

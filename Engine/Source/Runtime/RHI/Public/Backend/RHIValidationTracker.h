@@ -79,10 +79,13 @@ namespace Durin::RHIValidation
 		FResourceIdentity Identity;
 		FRHITrackedAccess Published;
 	};
-	struct FAliasingOverlap
+	struct FTransientLifetime
 	{
-		std::optional<FResourceIdentity> Before;
-		FResourceIdentity After;
+		std::optional<FResourceIdentity> Before, After;
+		std::optional<EPoolEvent> Pool;
+		RHI_API explicit FTransientLifetime(const FRHITransientAliasingBarrier& Barrier);
+		RHI_API FTransientLifetime(FRHIResource* Resource, EPoolEvent Event);
+		[[nodiscard]] RHI_API auto TryReplay(ERHIPipeline Pipeline = ERHIPipeline::Graphics) const -> std::expected<void, std::string>;
 	};
 
 	// Detached operations own the edge independently of command and resource lifetimes.
@@ -93,7 +96,7 @@ namespace Durin::RHIValidation
 	// Failure evidence for blocked work. This never signals or waits on a fence.
 	struct FSubmissionStatus { FRHIGPUSyncPointRef Point; };
 
-	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FAliasingOverlap,
+	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FTransientLifetime,
 		FFenceSignal, FFenceWait, FSubmissionStatus, std::monostate>;
 
 	struct FOpQueueState

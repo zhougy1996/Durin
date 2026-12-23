@@ -1085,6 +1085,19 @@ namespace Durin
 			std::shared_ptr<FRHITransition> Transition;
 		};
 
+#if ENABLE_RHI_VALIDATION
+		struct FPoolEventCommand
+		{
+			TRefCountPtr<FRHIResource> Resource;
+			RHIValidation::EPoolEvent Event;
+			void Execute(FRHICommandListBase& List)
+			{
+				List.GetQueueContext().GetLowestLevelContext().RecordValidationTransfer(
+					RHIValidation::FTransientLifetime(Resource.GetReference(), Event));
+			}
+		};
+#endif
+
 		struct FAliasingBarrierCommand
 		{
 			FAliasingBarrierCommand(FRHIResource* InBefore, FRHIResource* InAfter)
@@ -3153,12 +3166,20 @@ namespace Durin
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = Infos.front().GetResource()->GetResourceType() == ERHIResourceType::Buffer ? EMutation::Buffer : EMutation::Texture);
 	}
 
+#if ENABLE_RHI_VALIDATION
+	void FRHIComputeCommandList::ValidatePoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event)
+	{
+		if (RHIValidation::IsEnabled())
+			RecordCommand<FCommands::FPoolEventCommand>(TRefCountPtr<FRHIResource>(Resource), Event);
+	}
+#endif
+
 	auto FRHIComputeCommandList::AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
 	{
 		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		const auto [Before, After] = Barrier;
-		requiref(After && Before != After && !ActiveRenderPass,
-			"Aliasing requires distinct resources outside render passes.");
+		requiref(Before != After && !ActiveRenderPass,
+			"Transient acquire, handoff or discard requires distinct endpoints outside render passes.");
 		RecordCommand<FCommands::FAliasingBarrierCommand>(Before, After);
 	}
 

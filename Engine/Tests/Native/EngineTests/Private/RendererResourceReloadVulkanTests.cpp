@@ -4,6 +4,7 @@
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "RHITransition.h"
+#include "Backend/RHIValidation.h"
 #include "RHIGlobals.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Tasks/TaskScheduler.h"
@@ -165,7 +166,8 @@ float4 FragmentMain() : SV_Target
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
 				FRendererRDGAllocator Allocator;
-				auto Record = [&] {
+				FBufferRHIRef Observed;
+				auto Record = [&](FBufferRHIRef* Export = nullptr) {
 					FRDGBuilder Graph;
 					Graph.BeginCapture();
 					Graph.Configure({.bEnableAsyncCompute = true});
@@ -173,8 +175,11 @@ float4 FragmentMain() : SV_Target
 					auto Params = Graph.AllocParameters<FPoolWriteParameters>();
 					Params->Buffer = {Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
 					const auto Pass = Graph.AddPass("Write", ERDGPassType::Compute, Params,
-						[](FRHICommandListImmediate&, const FPoolWriteParameters&) {});
+						[&Observed](FRHICommandListImmediate&, const FPoolWriteParameters& P) {
+							Observed = P.Buffer.Buffer->GetRHI();
+						});
 					Graph.SetPassAsyncComputeEligible(Pass);
+					if (Export) Graph.QueueBufferExtraction(Buffer, Export, ERHIAccess::ComputeShaderReadWrite);
 
 					Graph.Execute(Commands, &Allocator);
 					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).back()};
@@ -185,6 +190,11 @@ float4 FragmentMain() : SV_Target
 				EXPECT_EQ(First.second.GetState(), ERHIGPUSubmissionState::Pending);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Second.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+#if ENABLE_RHI_VALIDATION
+				if (RHIValidation::IsEnabled())
+					EXPECT_FALSE(RHIValidation::FResourceIdentity(Observed, 0, 64).Validate(
+						ERHIAccess::Discard, ERHIPipeline::None));
+#endif
 				const auto Third = Record();
 				EXPECT_EQ(Third.first, First.first);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -204,6 +214,17 @@ float4 FragmentMain() : SV_Target
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Reused.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				});
+				FBufferRHIRef Export;
+				const auto Promoted = Record(&Export);
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Promoted.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				ASSERT_TRUE(Export);
+				EXPECT_EQ(Export, Observed);
+#if ENABLE_RHI_VALIDATION
+				if (RHIValidation::IsEnabled())
+					EXPECT_TRUE(RHIValidation::FResourceIdentity(Export, 0, 64).Validate(
+						ERHIAccess::ComputeShaderReadWrite, ERHIPipeline::Graphics));
+#endif
 				Allocator.Release_RenderThread();
 			});
 			FlushRenderingCommands();

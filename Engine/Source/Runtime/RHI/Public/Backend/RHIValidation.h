@@ -93,6 +93,15 @@ namespace Durin::RHIValidation
 	// exactly even when access tracking uses the whole resource.
 	struct FResourceState
 	{
+#if ENABLE_RHI_VALIDATION
+		enum class ELifetime : uint8 { Persistent, Acquired, Discarded };
+		ELifetime Lifetime = ELifetime::Persistent;
+		// Allocation occupancy is independent of any native handle's reference count.
+		struct FAliasAllocation { bool bOccupied = false; };
+		std::shared_ptr<FAliasAllocation> Allocation;
+		bool bAliasRoot = false;
+		RHI_API void InitTransient(const FResourceState* Source = nullptr);
+#endif
 		std::vector<FPendingSplit> PendingSplits;
 		FSubresourceState Whole;
 	};
@@ -121,6 +130,7 @@ namespace Durin::RHIValidation
 
 	private:
 		friend struct FResourceIdentity;
+		friend struct FTransientLifetime;
 		const FRHITextureSubresourceRange FullRange;
 		std::vector<FSubresourceState> States;
 		auto GetIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> size_t;

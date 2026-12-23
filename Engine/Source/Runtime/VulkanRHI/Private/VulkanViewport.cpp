@@ -85,10 +85,17 @@ namespace Durin::VulkanRHI
 			SwapAccess(*RenderingBackBuffer);
 		}
 		SetExternalImage(AcquiredView->Image);
-		const auto Found = std::ranges::find(ImageStates, Image, &std::pair<vk::Image, ERHIAccess>::first);
-		const ERHIAccess Access = Found == ImageStates.end() ? ERHIAccess::None : Found->second;
-		SetTrackedAccess({Access, ERHIPipeline::Graphics});
-		Context.RecordValidationAccess({this, {ERHITextureAspect::Color, 0, 1, 0, 1}}, Access);
+		SetTrackedAccess({AcquiredView->PresentedAccess, ERHIPipeline::Graphics});
+#if ENABLE_RHI_VALIDATION
+		// Each swapchain image owns a separate generation. Detached lists
+		// keep the previous state alive through both rotation and recreation.
+		if (RHIValidation::IsEnabled())
+		{
+			auto& Generation = AcquiredView->ValidationGeneration;
+			if (!Generation) Generation = std::make_shared<RHIValidation::FTextureState>(1, 1, ERHITextureAspect::Color);
+			ValidationState.Store(Generation);
+		}
+#endif
 		if (Viewport->AcquiredSemaphore != nullptr)
 		{
 			// The acquire lambda retires after translation. Its semaphore belongs to
@@ -130,9 +137,8 @@ namespace Durin::VulkanRHI
 		const ERHIAccess Access = GetTrackedAccess().Access;
 		checkf(Access == ERHIAccess::Present,
 			"Swapchain presentation requires the acquired image to be in Present state.");
-		const auto Found = std::ranges::find(ImageStates, Image, &std::pair<vk::Image, ERHIAccess>::first);
-		if (Found == ImageStates.end()) ImageStates.emplace_back(Image, Access);
-		else Found->second = Access;
+		check(AcquiredView && AcquiredView->Image == Image);
+		AcquiredView->PresentedAccess = Access;
 	}
 
 	FVulkanViewport::FVulkanViewport(FVulkanDevice& InDevice,

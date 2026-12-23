@@ -485,8 +485,22 @@ namespace Durin
 				++State->Execution.AllocationStatistics.UniformBuffersCreated;
 			}
 		};
+		auto Physical = [](const FRDGResourceBacking& Resource) -> FRHIResource* {
+			if (Resource.Texture) return Resource.Texture.GetReference();
+			return Resource.Buffer.GetReference();
+		};
+		auto Release = [&](uint32 Id) {
+			const auto& Backing = State->Execution.Backings[Id];
+#if ENABLE_RHI_VALIDATION
+			if (Backing.bPooled) CommandList.ValidatePoolEvent(Physical(Backing), RHIValidation::EPoolEvent::Return);
+#endif
+			if (Backing.AliasSourceId != UINT32_MAX
+				&& !State->Compiled->AllocationRequests[State->Compiled->AllocationRequestIndices[Id]].bHasAliasSuccessor)
+				CommandList.AliasingBarrier({Physical(Backing), nullptr});
+			ReleaseResource(Context, Id);
+		};
 		auto ReleasePass = [&](uint32 Index) {
-			for (uint32 Id : State->Compiled->ExecutionPlan.PassResourceEvents[Index].Release) ReleaseResource(Context, Id);
+			for (uint32 Id : State->Compiled->ExecutionPlan.PassResourceEvents[Index].Release) Release(Id);
 		};
 		auto RecordBarriers = [Storage = State.get()
 #if !DURIN_BUILD_SHIPPING
@@ -510,18 +524,24 @@ namespace Durin
 			Emit(Logical.GetBufferTransitions(), Mask.Buffers);
 			Emit(Logical.GetTextureTransitions(), Mask.Textures);
 		};
-		auto RecordAliases = [Storage = State.get()](FRHIComputeCommandList& Commands, uint32 Index) {
-			auto Physical = [](const FRDGResourceBacking& Resource) -> FRHIResource* {
-				if (Resource.Texture) return Resource.Texture.GetReference();
-				return Resource.Buffer.GetReference();
-			};
-			for (uint32 Id : Storage->Compiled->RuntimePasses[Index].AliasBarrierResources)
+		std::unordered_set<uint32> PreambleAcquires;
+		auto RecordAcquire = [&](FRHIComputeCommandList& Commands, uint32 Id) {
+			const auto& After = State->Execution.Backings[Id];
+#if ENABLE_RHI_VALIDATION
+			if (After.bPooled)
 			{
-				const auto& After = Storage->Execution.Backings[Id];
-				if (After.bAliasRoot) Commands.AliasingBarrier({nullptr, Physical(After)});
-				if (After.AliasSourceId != UINT32_MAX)
-					Commands.AliasingBarrier({Physical(Storage->Execution.Backings[After.AliasSourceId]), Physical(After)});
+				const auto& Request = State->Compiled->AllocationRequests[State->Compiled->AllocationRequestIndices[Id]];
+				Commands.ValidatePoolEvent(Physical(After), Request.bExtracted
+					? RHIValidation::EPoolEvent::Export : RHIValidation::EPoolEvent::Acquire);
 			}
+#endif
+			if (After.bAliasRoot) Commands.AliasingBarrier({nullptr, Physical(After)});
+			if (After.AliasSourceId != UINT32_MAX)
+				Commands.AliasingBarrier({Physical(State->Execution.Backings[After.AliasSourceId]), Physical(After)});
+		};
+		auto RecordAcquires = [&](FRHIComputeCommandList& Commands, uint32 Index) {
+			for (uint32 Id : State->Compiled->ExecutionPlan.PassResourceEvents[Index].Acquire)
+				if (!PreambleAcquires.contains(Id)) RecordAcquire(Commands, Id);
 		};
 		auto RecordOwnedPassCommands = [Storage = State.get(), bAsync = Context.bAsync, RecordBarriers
 #if !DURIN_BUILD_SHIPPING
@@ -611,6 +631,13 @@ namespace Durin
 		{
 			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 			CommandList.BeginGPUSubmission({.Queue = Context.Queues->Graphics});
+			const auto& Plan = State->Compiled->ExecutionPlan;
+			for (const auto& Edge : Plan.InitialTransitions)
+				for (uint32 Index : Edge.HandoffIndices)
+				{
+					const uint32 Id = Plan.Handoffs[Index].ResourceId;
+					if (PreambleAcquires.insert(Id).second) RecordAcquire(CommandList, Id);
+				}
 			for (const auto& Transition : Context.Begins) CommandList.BeginTransition(Transition);
 			CommandList.EndGPUSubmission();
 		}
@@ -689,7 +716,7 @@ namespace Durin
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
 					// Keep barriers between uploads, including overlapping writes.
 					AcquirePass(UploadIndex);
-					RecordAliases(Uploads, UploadIndex);
+					RecordAcquires(Uploads, UploadIndex);
 					RecordBarriers(Uploads, UploadIndex);
 					const FRDGPassResources Resources(*State, UploadIndex);
 					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
@@ -715,12 +742,13 @@ namespace Durin
 					const auto& Pass = State->Compiled->Passes[Index];
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
 					const auto& Declaration = State->Compiled->RuntimePasses[Index].Declaration;
-					RecordAliases(CommandList, Index);
+					RecordAcquires(CommandList, Index);
 					if (!Pass.bRaster || !Declaration.RecordsOwnedList()) RecordBarriers(CommandList, Index);
 					const uint32 Limit = State->Compiled->RuntimePasses[Index].ParallelPassSetEnd;
 					if (!Queued.empty())
 					{
 						require(Limit > Index && Limit <= Batch.FirstPass + Batch.NumPasses);
+						for (uint32 Next = Index + 1; Next < Limit; ++Next) RecordAcquires(CommandList, Next);
 						CommandList.QueueCommandList(std::move(Queued.front()));
 						Queued.pop_front();
 						for (; Index < Limit; ++Index) ReleasePass(Index);
@@ -798,7 +826,7 @@ namespace Durin
 			CommandList.SwitchPipeline(FGraphResource::EpiloguePipeline);
 			CommandList.SetTrackedAccess(FinalAccess);
 		}
-		for (uint32 Id : State->Compiled->ExecutionPlan.EpilogueReleases) ReleaseResource(Context, Id);
+		for (uint32 Id : State->Compiled->ExecutionPlan.EpilogueReleases) Release(Id);
 	}
 
 	auto FRDGBuilder::PublishExtractions(FExecutionContext& Context) -> void

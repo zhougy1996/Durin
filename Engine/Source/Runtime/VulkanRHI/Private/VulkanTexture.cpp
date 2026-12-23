@@ -301,7 +301,9 @@ namespace Durin::VulkanRHI
 		{
 			TerminateVulkanFailure(CreationResult, "Vulkan texture allocation");
 		}
-		if (EnumHasAnyFlags(NormalizedDesc.Flags, ETextureCreateFlags::Storage))
+		// Transient images get their first layout only after acquiring the allocation.
+		if (NormalizedDesc.Aliasing == ERHITransientAliasing::Disabled
+			&& EnumHasAnyFlags(NormalizedDesc.Flags, ETextureCreateFlags::Storage))
 		{
 			RHICmdList.InitializeTexture(Texture.GetReference());
 		}

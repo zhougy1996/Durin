@@ -65,6 +65,8 @@ namespace Durin
 		std::string AllocationDisposition;
 		// The root needs an acquire barrier when the allocator enables native aliasing.
 		bool bAliasRoot = false;
+		// The allocator can return this fixed backing to its descriptor pool.
+		bool bPooled = false;
 	};
 
 	// Reuse requires ordered GPU uses on the same RHI timeline, or explicit GPU

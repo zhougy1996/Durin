@@ -151,6 +151,14 @@ namespace Durin::VulkanRHI
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_FALSE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Current.GetReference())));
 				EXPECT_TRUE(static_cast<FVulkanTexture*>(Current.GetReference())->Image);
+#if ENABLE_RHI_VALIDATION
+				if (RHIValidation::IsEnabled())
+				{
+					EXPECT_NE(Current->GetValidationGeneration(), BackBuffer->GetValidationGeneration());
+					EXPECT_EQ(BackBuffer->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::Present);
+					EXPECT_EQ(Current->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
+				}
+#endif
 				Extent = {static_cast<int32>(BackBuffer->GetSizeX()),
 					static_cast<int32>(BackBuffer->GetSizeY())};
 			});

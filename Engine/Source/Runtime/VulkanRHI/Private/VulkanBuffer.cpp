@@ -385,6 +385,9 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanDynamicRHI::RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef
 	{
+		if (CreateDesc.Aliasing == ERHITransientAliasing::Enabled && (CreateDesc.InitialData.Data ||
+			EnumHasAnyFlags(CreateDesc.Usage, EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible)))
+			RHITerminateOnFailure("transient buffer creation", "alias roots require device-local storage and ordered initialization");
 		FRHIBufferCreateDesc NormalizedDesc = CreateDesc;
 		if (EnumHasAnyFlags(NormalizedDesc.Usage, EBufferUsageFlags::Static | EBufferUsageFlags::CPUWriteDiscard)
 			|| NormalizedDesc.InitialData.Data != nullptr)

@@ -237,6 +237,39 @@ begin a join while the other still awaits the fork. A join checks both
 readers before committing a single destination. A partial fork completion
 cannot replace the other reader's state or publish the shared result.
 
+## Transient ownership and reuse
+
+The [RDG allocator](../Pipeline/RenderGraph.md#transient-backing-aliasing)
+may lend the same fixed backing repeatedly. The validation decorator binds
+an alias root to a new allocation before exposing it. Each successful
+aliased creation shares that allocation with its source. Ordinary fixed
+pool entries use the same lifetime checks without a native alias barrier.
+A generation is persistent, acquired or discarded. Allocation occupancy
+survives handle destruction without holding a reference to the handle.
+
+| Ordered event | Preconditions and effect |
+| --- | --- |
+| `AliasingBarrier({nullptr, Root})` | Acquire an unoccupied allocation through its root. |
+| `AliasingBarrier({Before, After})` | Discard the current owner and acquire a distinct generation of the same allocation. |
+| `AliasingBarrier({Last, nullptr})` | Discard the last owner. Its next acquisition supplies the native memory dependency. |
+| Pool acquire or return | Start a fresh lifetime or close the current borrow. A later use of a returned backing fails validation. |
+| Pool export | Start a fresh persistent lifetime outside the pool. Counted references own the exported resource. |
+
+Preflight both endpoints before committing either change. An open split
+blocks a lifetime change. Join all outstanding pipeline participants
+before discard. Reacquisition resets whole access, expanded texture
+states and transition fence values. Every access, publication and
+transition checks the captured generation, even when the requested
+before access is `Discard`. Discarding contents does not transfer ownership.
+A whole-allocation handoff covers every aspect, mip and layer. A view
+or partial transition cannot release part of the allocation.
+
+Only recorded operations affect replay. Canceling a recorder releases
+its references without changing ownership. Consuming an operation drops
+its validation references independently of the backend's [GPU retirement](VulkanMemoryAndGPUCompletion.md#completion-domains).
+Neither an alias barrier nor returning a pool borrow orders different
+queues or proves that a native allocation can be destroyed.
+
 ## Metal State Authority
 
 Metal checks the entire batch for descriptor validity and native identity.
@@ -376,8 +409,11 @@ layout at both ends of a pass. Its single subpass adds no external dependencies.
 Consecutive writes to the same attachment require a barrier even when the
 access remains unchanged. Uploads leave transfer write access. Readback
 uses transfer read and restores the requested source state when needed.
-Swapchain state is retained per native image across wrapper rebinding;
-acquire and present do not imply queue-family ownership transfer.
+Each Vulkan swapchain image view retains its own presented access and
+validation generation. Rebinding the wrapper selects that generation.
+Recreation allocates fresh views even if native handles are recycled.
+The fallback rendering image keeps its state through the wrapper swap.
+Acquire and present do not imply queue-family ownership transfer.
 
 ## Boundary and Follow-ups
 

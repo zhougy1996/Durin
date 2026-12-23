@@ -9,10 +9,9 @@ Completed:
 
 ## Current Status
 
-Stage 6 completed on 2026-12-23. Complete the independent
-[RHI Transition Architecture plan](RHITransitionArchitecture.md) before
-starting Stage 7. Its [coverage proof](RHITransitionArchitecture.md#stage-7-qualify-synchronization-coverage-and-fence-elision)
-leaves the macOS fallback gate open. For lifetime and alias checks use
+Stage 7 completed on 2026-12-24 using the
+[RHI Transition Architecture contracts](RHITransitionArchitecture.md).
+The macOS fallback gate stays open independently. For lifetime checks use
 the [captured generation and pipeline state](../Runtime/Rendering/RHI/RHIResourceTransitions.md#validation-identity-and-subresources)
 from transition Stage 8 and the device queues from
 [Stage 9](RHITransitionArchitecture.md#stage-9-align-queue-lifetime-and-transition-fence-validation).
@@ -198,6 +197,52 @@ original parity evidence, test-device decisions and outstanding macOS Metal
 gate. This plan owns subsequent architecture changes and their regression
 coverage. Keep the failure semantics of [RHI Creation Contract Tightening](RHICreationContractTightening.md).
 No test removal or change to Renderer or RDG call syntax is required.
+
+Stage 7 builds on `1c6a89a0d`. UE 5.8.2 `RHIValidationCommon.h:291-335`
+and `RHIValidation.cpp:896-915,2278-2336,2365-2379` separate transient
+acquisition, discard, overlap checks and state reset. Durin transfers
+whole allocations, so an overlap checks both endpoints and commits
+discard and acquisition together. A terminal discard ends the last
+owner. [Pool events](../Runtime/Rendering/RHI/RHIResourceTransitions.md#transient-ownership-and-reuse)
+use the same generation state without adding GPU barriers. The renderer
+retains the native completion and borrower checks. Independent allocations,
+renamable CPU buffers and exports do not join alias chains.
+
+The creation audit retained initial private access seeding, ordered Vulkan
+staging and mapped write events and the Metal transfer hook. Aliasable
+storage images defer their first layout transition until acquired. Buffer
+state initialization publishes one backing even with concurrent first
+users. Presented access and validation state live on the swapchain view.
+Ordered validation holds the selected generation independently of native
+retirement. Two Vulkan tests previously read a returned texture through
+allocator-held references. Both now snapshot the last alias inside RDG.
+
+Stage 7 passed on 2026-12-24 with Win64-Debug-DurinEditor, RTX 3090
+and Vulkan 1.4.351. The workspace build passed (`Build/Validation7all.log`).
+With `DURIN_RHI_VALIDATION` set to `on` and `off`, each run passed all 20
+targets (`Build/Validation7on.log` and `Build/Validation7off.log`).
+
+```text
+RHICommandListTests RHIResourceTransitionValidationTests
+RHIThreadTests RHIInitializationTests
+RenderContractTests VulkanRHIIntegrationTests
+VulkanQueueQualificationTests GPUSceneVulkanTests
+EditorGridVulkanTests ViewportTests
+RendererResourceReloadVulkanTests RendererSceneContractTests
+MaterialRenderingVulkanTests GBufferQualificationTests
+RHIResourceViewValidationTests RHITransferValidationTests
+RendererRDGAllocatorTests StaticMeshRenderPreparationVulkanTests
+MaterialSceneTexturesVulkanTests RHIPipelineCreationTests
+```
+
+With validation enabled, 40 isolated cases passed across command lists
+(17), initialization (4), RDG (5), Vulkan integration (8), renderer pool
+reuse (1) and allocation (5). The Vulkan queue characterization target
+also passed as a whole. Local logs use `Build/Validation7<group>.log`
+with groups `life`, `init`, `graph`, `gpu`, `pool`, `alloc` and `queues`.
+Pool coverage includes inline and threaded execution with same-family
+and dedicated queues. Compiled-out validation and Metal remain open
+for Stage 8.
 
 ## Goal
 
@@ -641,18 +686,18 @@ represent independent pipeline states for disjoint views of one buffer.
 
 ### Stage 7: Close resource lifetime and aliasing gaps
 
-- [ ] **Prerequisite** Confirm [RHI Transition Architecture](RHITransitionArchitecture.md)
-  has completed. Use its qualified transition and synchronization contracts
-  for lifetime and aliasing validation.
-- [ ] Route native-only initial contents, staging uploads, mapped writes,
+- [x] **Prerequisite** Use the transition contracts through Stage 9.
+  Keep the Stage 3 macOS gate in the transition plan and the final
+  Metal qualification in Stage 8.
+- [x] Route native-only initial contents, staging uploads, mapped writes,
   backing replacement and swapchain changes through the resource hooks
   identified in Stage 0. Distinguish initialization before exposure from
   ordered updates after publication.
-- [ ] Validate alias handoff and transient acquire, discard and reuse for
+- [x] Validate alias handoff and transient acquire, discard and reuse for
   supported resource paths. Tie outstanding operations to the correct
   generation across renames. Release validation references independently
   from native GPU completion retention.
-- [ ] **Exit** Reject stale access after discard, missing alias handoff and
+- [x] **Exit** Reject stale access after discard, missing alias handoff and
   reads from the wrong generation. Accept legal reuse, independent buffers
   and disjoint texture subresources.
   Verify delayed replay across rename, cancelled uploads, viewport recreation

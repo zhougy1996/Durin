@@ -301,8 +301,13 @@ return to the pool when those references expire. Renderer may promote an
 existing compatible pool entry into an export.
 The compiled plan lists resource IDs to acquire and release at each pass. A merged
 raster group acquires its members’ backing at group entry and returns it after the
-native render pass ends. Aliasing barriers follow the original first-use pass. An alias
-predecessor stays live through its successor's first use. Resources needed by final
+native render pass ends. A resource released by the graphics preamble
+must be acquired before that release. Other acquisitions follow the pass
+resource events. A physical alias predecessor stays live through the
+handoff to its successor. RDG records the last owner's discard before
+returning its allocation. For ordinary renderer pool entries with stable
+backing, validation records [acquire, return and export](../RHI/RHIResourceTransitions.md#transient-ownership-and-reuse)
+in command order. Renamable buffers follow their selected write backing. Resources needed by final
 barriers return after the epilogue. Extraction takes counted references before
 returning allocator borrows and publishes destinations after all releases succeed.
 

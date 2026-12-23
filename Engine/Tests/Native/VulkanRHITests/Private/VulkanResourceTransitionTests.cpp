@@ -18,6 +18,7 @@
 #include "RHIContext.h"
 #include "RHIGlobals.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanAliasImageAllocator.h"
 #include "VulkanBuffer.h"
@@ -895,6 +896,7 @@ namespace Durin::VulkanRHI
 				Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
 				Commands.Transition(std::array{FRHITransitionInfo{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.CopyBufferToTexture(Alias, Texture, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {4, 4, 1}}});
+				Commands.AliasingBarrier({Alias, nullptr});
 				FByteBuffer Actual;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
 				EXPECT_EQ(Actual, Expected);
@@ -915,10 +917,11 @@ namespace Durin::VulkanRHI
 				FRDGBuilder Graph;
 				Graph.Configure({.bEnableTransientAliasing = true});
 				const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+				auto Snapshot = std::make_shared<FByteBuffer>();
 				for (uint32 Index = 0; Index != 3; ++Index)
 				{
 					const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasColor", 8, 8, EPixelFormat::RGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)}, std::format("Color{}", Index));
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, std::format("Color{}", Index));
 					auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
 					Parameters->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
@@ -926,6 +929,9 @@ namespace Durin::VulkanRHI
 					Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
 					Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
 						[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
+					if (Index == 2)
+						AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
+							[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });
 				}
 				Graph.Execute(Commands, &Allocator);
 
@@ -938,10 +944,10 @@ namespace Durin::VulkanRHI
 					EXPECT_TRUE(Alias->SharesBackingAllocationWith(*Root));
 					if (Alias != Root) EXPECT_NE(Alias->Image, Root->Image);
 				}
-				FByteBuffer Bytes;
-				auto* Last = Allocator.Textures.rbegin()->second.GetReference();
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Last, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::TransferRead)});
-				ASSERT_TRUE(Commands.ReadTexture2D(Last, 0, 0, Bytes));
+				Commands.BlockUntilGPUIdle();
+				Commands.PollReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				const auto& Bytes = *Snapshot;
 				ASSERT_EQ(Bytes.size(), 8u * 8u * 4u);
 				for (size_t Index = 0; Index < Bytes.size(); Index += 4)
 				{

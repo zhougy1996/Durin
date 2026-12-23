@@ -901,7 +901,14 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIAliasingBarrier(const FRHITransientAliasingBarrier& Handoff) -> void
 	{
 		CheckRHIExecutionThread();
-		require(Handoff.After);
+		// A pooled handle must not resolve Tracked against its previous occupant.
+		for (auto* Resource : {Handoff.Before, Handoff.After})
+		{
+			if (!Resource) continue;
+			require(Resource->GetResourceType() == ERHIResourceType::Texture || Resource->GetResourceType() == ERHIResourceType::Buffer);
+			PublishTrackedAccess({static_cast<FRHIViewableResource*>(Resource), ERHIAccess::None, ERHIPipeline::None});
+		}
+		if (!Handoff.After) return; // No memory dependency until the next acquisition.
 		const vk::MemoryBarrier Barrier(vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
 			vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
 		GetCommandBuffer()->GetHandle().pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,

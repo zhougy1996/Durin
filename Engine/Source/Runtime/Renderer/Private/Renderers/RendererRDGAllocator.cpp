@@ -335,6 +335,9 @@ namespace Durin
 		else
 		{
 			Backing.bAliasRoot = bAliasable;
+			// Renamable CPU buffers follow their actual write generations.
+			Backing.bPooled = !bAliasable && (bTexture || !EnumHasAnyFlags(BufferDesc.Usage,
+				EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible));
 			auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
 				typename std::remove_reference_t<decltype(Pool)>::FEntry* Entry = nullptr;
 				const auto Bucket = Pool.Buckets.find(Key);

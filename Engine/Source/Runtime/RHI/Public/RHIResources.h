@@ -1737,7 +1737,7 @@ namespace Durin
 	private:
 		friend struct RHIValidation::FResourceIdentity;
 		RHI_API auto GetBackingState() const -> RHIValidation::FBufferState&;
-		mutable std::unique_ptr<RHIValidation::FBufferState> ValidationState;
+		mutable TAtomicSharedPtr<RHIValidation::FBufferState> ValidationState;
 #endif
 	};
 

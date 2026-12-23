@@ -254,7 +254,9 @@ false. Renderer forwards `FSceneViewRenderOptions::bEnableTransientAliasing`, al
 false by default. Compatible texture or device-local buffer descriptions are
 bucketed deterministically. Each candidate must follow every prior user on both
 logical queues, including epilogue transitions; first/last scalar positions are
-only an additional same-submission ordering check. Planning adds no waits to
+only an additional same-submission ordering check. A resource used by
+a graphics preamble transition may head an alias chain but cannot follow
+another occupant. Planning adds no waits to
 force reuse. External, extracted, explicitly finalized, CPU-accessible resources
 and acquisitions inside merged raster passes are excluded.
 
@@ -263,7 +265,11 @@ proof. Capable allocators return distinct resource objects sharing one allocatio
 ID and explicitly identify `AliasSourceId`; independent allocation remains the
 fallback. Execution validates this relation when acquiring the successor. Recording acquires
 reused pooled backing at its first use and emits memory handoffs before alias
-pass bodies, alongside the required queue acquires and initial transitions. Texture layouts and buffer state remain per resource.
+pass bodies, alongside the required queue acquires and initial transitions.
+The last physical owner is discarded at the compiled release boundary.
+Read back transient data through a graph pass before discard. Keeping
+a reference to the native object cannot extend that logical lifetime.
+Texture layouts and buffer state remain per resource.
 Native resource owners and existing retirement proofs keep backing alive through
 all GPU uses; a planned handoff is never a CPU recycling/completion proof.
 Captures distinguish planned handoffs from actual `AliasSourceId` publication.

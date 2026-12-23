@@ -18,6 +18,7 @@
 #include "Shader/ShaderCompilingManager.h"
 #include "Shader/Shader.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanAliasImageAllocator.h"
 #include "VulkanDevice.h"
@@ -311,6 +312,7 @@ namespace Durin::VulkanRHI
 				Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 256, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
 				Commands.Transition(std::array{FRHITransitionInfo{Readback, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.CopyBufferToTexture(Alias, Readback, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {8, 8, 1}}});
+				Commands.AliasingBarrier({Alias, nullptr});
 				FByteBuffer Actual;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Readback, 0, 0, Actual));
 				EXPECT_EQ(Actual, Expected);
@@ -320,10 +322,11 @@ namespace Durin::VulkanRHI
 			{
 				FRDGBuilder Graph;
 				Graph.Configure({.bEnableTransientAliasing = true});
+				auto Snapshot = std::make_shared<FByteBuffer>();
 				for (uint32 Index = 0; Index < 3; ++Index)
 				{
 					const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasImage", 8, 8, EPixelFormat::RGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback)}, std::format("Color{}", Index));
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy)}, std::format("Color{}", Index));
 					auto P = Graph.AllocParameters<FRenderTargetBindingSlots>();
 					P->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					FRDGRasterPassOptions Options;
@@ -337,16 +340,19 @@ namespace Durin::VulkanRHI
 						Options.Workload = 1;
 						Graph.AddRasterPass(std::format("Clear{}", Index), P, [](FRHICommandList&) {}, Options);
 					}
+					if (Index == 2)
+						AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
+							[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });
 				}
 				Graph.Execute(Commands, &Allocator);
 
 				EXPECT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
 				for (const auto& [Id, Texture] : Allocator.Textures)
 					EXPECT_TRUE(static_cast<FVulkanTexture*>(Texture.GetReference())->SharesBackingAllocationWith(*static_cast<FVulkanTexture*>(Allocator.Root.GetReference())));
-				FByteBuffer Pixels;
-				auto* Last = Allocator.Textures.rbegin()->second.GetReference();
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Last, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::TransferRead)});
-				ASSERT_TRUE(Commands.ReadTexture2D(Last, 0, 0, Pixels));
+				Commands.BlockUntilGPUIdle();
+				Commands.PollReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				const auto& Pixels = *Snapshot;
 				ASSERT_EQ(Pixels.size(), 256u);
 				for (size_t I = 0; I < Pixels.size(); I += 4)
 				{

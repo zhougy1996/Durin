@@ -271,10 +271,112 @@ namespace Durin::RHIValidation
 	{
 	}
 
+	template<class F>
+	void FResourceIdentity::VisitStates(F&& Function) const
+	{
+		if (const auto* Image = std::get_if<FTexture>(&Resource))
+		{
+			RHI_VALIDATION_CHECK(Image->State->Contains(Image->Range));
+			FTextureState::Visit(std::as_const(*Image->State), Image->Range, Function);
+		}
+		else Function(std::as_const(GetState().Whole), ERHITextureAspect::None, 0u, 0u);
+	}
+
+	void FResourceState::InitTransient(const FResourceState* Source)
+	{
+		RHI_VALIDATION_CHECK(!Allocation && Lifetime == ELifetime::Persistent);
+		RHI_VALIDATION_CHECKF(!Source || Source->Allocation, "Alias source is not transient.");
+		Allocation = Source ? Source->Allocation : std::make_shared<FAliasAllocation>();
+		bAliasRoot = !Source;
+		Lifetime = ELifetime::Discarded;
+	}
+
+	static auto CaptureWhole(FRHIResource* Resource) -> std::optional<FResourceIdentity>
+	{
+		if (!Resource) return {};
+		RHI_VALIDATION_CHECK(Resource->GetResourceType() == ERHIResourceType::Buffer
+			|| Resource->GetResourceType() == ERHIResourceType::Texture);
+		constexpr auto None = ERHIAccess::None;
+		return FResourceIdentity(Resource->GetResourceType() == ERHIResourceType::Buffer
+			? FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Resource), None, None)
+			: FRHITransitionInfo::Whole(static_cast<FRHITexture*>(Resource), None, None));
+	}
+
+	FTransientLifetime::FTransientLifetime(const FRHITransientAliasingBarrier& Barrier)
+		: Before(CaptureWhole(Barrier.Before)), After(CaptureWhole(Barrier.After)) {}
+
+	FTransientLifetime::FTransientLifetime(FRHIResource* Resource, EPoolEvent Event) : Pool(Event)
+	{
+		(Event == EPoolEvent::Return ? Before : After) = CaptureWhole(Resource);
+	}
+
+	auto FTransientLifetime::TryReplay(ERHIPipeline Pipeline) const -> std::expected<void, std::string>
+	{
+		using ELifetime = FResourceState::ELifetime;
+		auto* Previous = Before ? &Before->GetState() : nullptr;
+		auto* Next = After ? &After->GetState() : nullptr;
+		if (Previous == Next) return std::unexpected("Transient handoff requires distinct generations.");
+		const auto ValidKind = [&](const FResourceState* State) {
+			return !State || (Pool ? !State->Allocation : State->Allocation != nullptr);
+		};
+		if (!ValidKind(Previous) || !ValidKind(Next))
+			return std::unexpected("Transient allocation does not match the pool or alias operation.");
+		if ((Previous && !Previous->PendingSplits.empty()) || (Next && !Next->PendingSplits.empty()))
+			return std::unexpected("Transient barrier overlaps an open split.");
+		if (Previous)
+		{
+			if (Previous->Lifetime != ELifetime::Acquired)
+				return std::unexpected("Transient discard without acquire or stale alias source.");
+			bool Joined = true;
+			Before->VisitStates([&](const FSubresourceState& State, auto...) {
+				Joined &= State.Pipelines == ERHIPipeline::None || State.Pipelines == Pipeline;
+			});
+			if (!Joined) return std::unexpected("Transient discard requires all users to join the releasing pipeline.");
+		}
+		if (Next)
+		{
+			if (Previous && Previous->Allocation != Next->Allocation)
+				return std::unexpected("Transient handoff between unrelated allocations.");
+			if (!Pool && !Previous && !Next->bAliasRoot)
+				return std::unexpected("Transient alias requires its predecessor.");
+			if (Next->Lifetime == ELifetime::Acquired || (!Previous && Next->Allocation && Next->Allocation->bOccupied))
+				return std::unexpected("Transient allocation already acquired.");
+		}
+
+		// Commit only after both endpoints pass. A new occupancy inherits
+		// neither access nor fence values from an earlier use of this handle.
+		if (Previous)
+		{
+			Previous->Lifetime = ELifetime::Discarded;
+			if (Previous->Allocation) Previous->Allocation->bOccupied = false;
+		}
+		if (Next)
+		{
+			Next->Whole = {};
+			if (const auto* Image = std::get_if<FResourceIdentity::FTexture>(&After->Resource))
+				Image->State->States.clear();
+			Next->Lifetime = Pool == EPoolEvent::Export ? ELifetime::Persistent : ELifetime::Acquired;
+			if (Next->Allocation) Next->Allocation->bOccupied = true;
+		}
+		return {};
+	}
+
 	static auto ValidateUse(const FResourceIdentity& Identity, ERHIAccess Access, ERHIPipeline Pipeline,
 		EAccessCheck Mode, bool bClosingSplit = false)
 		-> std::expected<void, std::string>
 	{
+		const auto& Generation = Identity.GetState();
+		if (Generation.Lifetime == FResourceState::ELifetime::Discarded)
+		{
+			const auto Range = std::visit([](const auto& Part) {
+				if constexpr (requires { Part.Range; })
+					return std::format("aspects={} mip={}+{} layer={}+{}", uint32(Part.Range.Aspects),
+						Part.Range.FirstMip, Part.Range.NumMips, Part.Range.FirstArrayLayer, Part.Range.NumArrayLayers);
+				else return std::format("offset={} size={}", Part.Offset, Part.Size);
+			}, Identity.Resource);
+			return std::unexpected(std::format("Transient use outside acquire/discard: generation={} {} pipeline={} access={}.",
+				static_cast<const void*>(&Generation), Range, uint32(Pipeline), uint32(Access)));
+		}
 		const auto Blocks = [&](const FPendingSplit& Split) {
 			// A discard write can detach a leased generation. Any write to the
 			// same backing is still checked by the following access operation.
@@ -289,7 +391,7 @@ namespace Durin::RHIValidation
 			if (!Size || Offset > Buffer->GetSize() || Size > Buffer->GetSize() - Offset)
 				return std::unexpected("Invalid buffer use range.");
 			// A buffer that originally backed itself may now redirect to a new allocation.
-			const auto& Tracker = Identity.GetState();
+			const auto& Tracker = Generation;
 			if (!bClosingSplit && std::ranges::any_of(Tracker.PendingSplits, Blocks))
 				return std::unexpected("Buffer use overlaps an open split.");
 			if (!Tracker.Whole.Validate(Access, Tracked, Mode, Pipeline, ReadMask))
@@ -391,17 +493,6 @@ namespace Durin::RHIValidation
 			Batch.Entries.push_back({std::move(Identity), Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents});
 		}
 		return Batch;
-	}
-
-	template<class F>
-	void FResourceIdentity::VisitStates(F&& Function) const
-	{
-		if (const auto* Image = std::get_if<FTexture>(&Resource))
-		{
-			RHI_VALIDATION_CHECK(Image->State->Contains(Image->Range));
-			FTextureState::Visit(std::as_const(*Image->State), Image->Range, Function);
-		}
-		else Function(std::as_const(GetState().Whole), ERHITextureAspect::None, 0u, 0u);
 	}
 
 	static auto SplitInfo(const FTransition::FEntry& Entry)
@@ -565,13 +656,12 @@ namespace Durin::RHIValidation
 			const auto Valid = Publication->Identity.Validate(Access, Pipelines, EAccessCheck::Publication);
 			RHI_VALIDATION_CHECKF(Valid, "Invalid access publication: {}", Valid.error());
 		}
-		else if (auto* Alias = std::get_if<FAliasingOverlap>(&Op))
+		else if (auto* Lifetime = std::get_if<FTransientLifetime>(&Op))
 		{
-			if (Alias->Before)
-				RHI_VALIDATION_CHECK(Alias->Before->Validate(ERHIAccess::Discard, ERHIPipeline::None));
-			RHI_VALIDATION_CHECK(Alias->After.Validate(ERHIAccess::Discard, ERHIPipeline::None));
-			if (Alias->Before) Alias->Before->Apply(ERHIAccess::None, ERHIPipeline::All);
-			Alias->After.Apply(ERHIAccess::None, ERHIPipeline::All);
+			const auto Result = Lifetime->TryReplay(Queue == Queues[0].Queue ? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute);
+			RHI_VALIDATION_CHECKF(Result, "Invalid transient lifetime queue={} before={} after={}: {}",
+				Queue.Index, Lifetime->Before ? static_cast<const void*>(&Lifetime->Before->GetState()) : nullptr,
+				Lifetime->After ? static_cast<const void*>(&Lifetime->After->GetState()) : nullptr, Result.error());
 		}
 		else if (auto* Transition = std::get_if<FTransition>(&Op))
 		{
@@ -593,7 +683,7 @@ namespace Durin::RHIValidation
 					});
 			}
 			const auto Result = Transition->TryReplay();
-			RHI_VALIDATION_CHECKF(Result, "Invalid transition: {}", Result.error());
+			RHI_VALIDATION_CHECKF(Result, "Invalid transition: {} queue={} executing pipeline={}", Result.error(), Queue.Index, uint32(Pipeline));
 			if (Transition->Phase != ETransitionPhase::Begin)
 				for (const auto& Entry : Transition->Entries)
 					Entry.Identity.RecordTransition(Pipeline, Current.FenceValue);

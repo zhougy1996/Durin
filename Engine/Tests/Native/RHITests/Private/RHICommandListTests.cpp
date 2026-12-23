@@ -3960,6 +3960,153 @@ namespace Durin::RHICommandListTest
 	}
 
 #if ENABLE_RHI_VALIDATION
+	TEST(FRHICommandListTests, TransientAliasRequiresTheCurrentOwnerAndExplicitDiscard)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto Read = ERHIAccess::TransferRead;
+		auto Root = MakeRefCount<FTestBuffer>(64);
+		auto Alias = MakeRefCount<FTestBuffer>(64);
+		auto Other = MakeRefCount<FTestBuffer>(64);
+		auto Ordinary = MakeRefCount<FTestBuffer>(64);
+		auto& State = Root->GetValidationState();
+		State.InitTransient();
+		Alias->GetValidationState().InitTransient(&State);
+		Other->GetValidationState().InitTransient();
+		FResourceIdentity Original(Root, 0, 64), Replacement(Alias, 0, 64);
+		const auto Change = [](FRHIResource* Before, FRHIResource* After) {
+			return FTransientLifetime({Before, After}).TryReplay();
+		};
+		EXPECT_FALSE(Change(nullptr, Ordinary));
+		EXPECT_FALSE(Change(nullptr, Alias));
+		EXPECT_FALSE(Change(Root, Alias));
+		EXPECT_FALSE(Original.Validate(ERHIAccess::Discard, G));
+		ASSERT_TRUE(Change(nullptr, Root));
+		State.Apply(Read);
+		State.Whole.LastTransitionFences[0] = 9;
+		EXPECT_FALSE(Change(nullptr, Root));
+		EXPECT_FALSE(Change(Root, Other));
+		EXPECT_FALSE(Change(Root, Root));
+		EXPECT_TRUE(Original.Validate(Read, G));
+		ASSERT_TRUE(Change(nullptr, Other));
+		EXPECT_FALSE(Replacement.Validate(ERHIAccess::Discard, G));
+		ASSERT_TRUE(Change(Root, Alias));
+		EXPECT_FALSE(Original.Validate(Read, G));
+		EXPECT_FALSE(Change(nullptr, Root));
+		EXPECT_FALSE(Change(Root, Alias));
+		EXPECT_FALSE(Change(Root, nullptr));
+		ASSERT_TRUE(Change(Alias, nullptr));
+		EXPECT_FALSE(Change(Alias, nullptr));
+		ASSERT_TRUE(Change(nullptr, Root));
+		EXPECT_FALSE(Original.Validate(Read, G));
+		EXPECT_EQ(State.Whole.LastTransitionFences[0], 0u);
+		EXPECT_TRUE(Change(Root, nullptr));
+		EXPECT_TRUE(Change(Other, nullptr));
+	}
+
+	TEST(FRHICommandListTests, TransientPoolReturnInvalidatesReadsUntilReuseOrExport)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto Read = ERHIAccess::TransferRead;
+		auto Buffer = MakeRefCount<FTestBuffer>(64);
+		const FTransientLifetime Acquire(Buffer, EPoolEvent::Acquire), Return(Buffer, EPoolEvent::Return);
+		const FTransientLifetime Export(Buffer, EPoolEvent::Export);
+		const FResourceIdentity Identity(Buffer, 0, 64);
+		EXPECT_FALSE(Return.TryReplay());
+		ASSERT_TRUE(Acquire.TryReplay());
+		Buffer->GetValidationState().Apply(Read);
+		EXPECT_FALSE(Acquire.TryReplay());
+		EXPECT_FALSE(Export.TryReplay());
+		EXPECT_FALSE(Return.TryReplay(ERHIPipeline::AsyncCompute));
+		EXPECT_TRUE(Identity.Validate(Read, G));
+		ASSERT_TRUE(Return.TryReplay());
+		EXPECT_FALSE(Identity.Validate(Read, G));
+		EXPECT_FALSE(Return.TryReplay());
+		ASSERT_TRUE(Acquire.TryReplay());
+		EXPECT_FALSE(Identity.Validate(Read, G));
+		ASSERT_TRUE(Return.TryReplay());
+		ASSERT_TRUE(Export.TryReplay());
+		Buffer->GetValidationState().Apply(Read);
+		EXPECT_TRUE(Identity.Validate(Read, G));
+		EXPECT_FALSE(Return.TryReplay());
+	}
+
+	TEST(FRHICommandListTests, TransientImageHandoffChecksEveryRangeBeforeReset)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		const auto Desc = FRHITextureCreateDesc::Create2D("Alias", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2);
+		auto Root = MakeRefCount<FRHITexture>(Desc);
+		auto Alias = MakeRefCount<FRHITexture>(Desc);
+		auto& State = Root->GetValidationState();
+		State.InitTransient();
+		Alias->GetValidationState().InitTransient(&State);
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto Read = ERHIAccess::TransferRead;
+		const FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 0, 1};
+		const FTransientLifetime Acquire({nullptr, Root}), Transfer({Root, Alias}), Discard({Alias, nullptr});
+		ASSERT_TRUE(Acquire.TryReplay());
+		State.Apply(First, Read);
+		const std::array Infos{FRHITransitionInfo{Root, Last, ERHIAccess::Discard, Read}};
+		ASSERT_TRUE(FTransition::Capture(Infos, G, ETransitionPhase::Begin).TryReplay());
+		EXPECT_FALSE(Transfer.TryReplay());
+		EXPECT_TRUE(FResourceIdentity(Root, First).Validate(Read, G));
+		ASSERT_TRUE(FTransition::Capture(Infos, G, ETransitionPhase::End).TryReplay());
+		State.Apply(Last, Read, ERHIPipeline::All);
+		EXPECT_FALSE(Transfer.TryReplay());
+		State.Apply(Last, Read, G);
+		ASSERT_TRUE(Transfer.TryReplay());
+		EXPECT_FALSE(FResourceIdentity(Root, First).Validate(Read, G));
+		EXPECT_FALSE(FResourceIdentity(Root, Last).Validate(Read, G));
+		ASSERT_TRUE(Discard.TryReplay());
+		ASSERT_TRUE(Acquire.TryReplay());
+		EXPECT_EQ(State.GetExpandedStateCount(), 0u);
+		EXPECT_FALSE(FResourceIdentity(Root, First).Validate(Read, G));
+		ASSERT_TRUE(FTransientLifetime({Root, nullptr}).TryReplay());
+	}
+
+	TEST(FRHICommandListTests, TransientReplayOwnsCanceledAndDetachedGenerations)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		auto Root = MakeRefCount<FTestBuffer>(64);
+		auto Alias = MakeRefCount<FTestBuffer>(64);
+		Root->GetValidationState().InitTransient();
+		Alias->GetValidationState().InitTransient(&Root->GetValidationState());
+		FTracker Tracker;
+		FQueueReplay Replay;
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto Read = ERHIAccess::TransferRead;
+		const std::array Init{FRHITransitionInfo::Whole(Root.GetReference(), ERHIAccess::Discard, Read)};
+		Tracker.AddOp(FTransientLifetime({nullptr, Root}));
+		Tracker.Transition(Init, G);
+		Replay.Submit(Tracker.Finalize());
+		{
+			Tracker.AddOp(FTransientLifetime({Root, Alias}));
+			auto Canceled = Tracker.Finalize();
+			EXPECT_FALSE(Canceled.empty());
+		}
+		EXPECT_TRUE(FResourceIdentity(Root, 0, 64).Validate(Read, G));
+		EXPECT_DEATH({
+			Tracker.AddOp(FTransientLifetime({Root, Alias}));
+			Tracker.Transition(Init, G);
+			Replay.Submit(Tracker.Finalize());
+		}, "Transient use outside acquire/discard");
+		Tracker.AddOp(FTransientLifetime({Root, Alias}));
+		Tracker.AddOp(FTransientLifetime({Alias, nullptr}));
+		auto Detached = Tracker.Finalize();
+		EXPECT_GT(Root->GetRefCount(), 1u);
+		Replay.Submit(std::move(Detached));
+		EXPECT_EQ(Root->GetRefCount(), 1u);
+		EXPECT_EQ(Alias->GetRefCount(), 1u);
+		EXPECT_FALSE(FResourceIdentity(Root, 0, 64).Validate(Read, G));
+		Replay.Drain(true);
+	}
+
 	TEST(FRHICommandListTests, ValidationReplayPinsBackingAcrossRenameAndCancellation)
 	{
 		using namespace RHIValidation;
@@ -4106,7 +4253,7 @@ namespace Durin::RHICommandListTest
 		Replay.Drain(true);
 		EXPECT_EQ(Replay.MaxAwaited({0}, {1}), 1u);
 		EXPECT_TRUE(FResourceIdentity(Buffer, 8, 16).Validate(Read, Graphics));
-		Tracker.AddOp(FAliasingOverlap{FResourceIdentity(Buffer, 8, 16), {Buffer, 32, 16}});
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 32, 16, Read, ERHIAccess::TransferWrite}}, Graphics);
 		Replay.Submit(Tracker.Finalize());
 		EXPECT_FALSE(FResourceIdentity(Buffer, 8, 16).Validate(Read, Graphics));
 	}
