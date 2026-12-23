@@ -46,10 +46,10 @@ namespace Durin
 		ENGINE_API void Cancel();
 		ENGINE_API void Fail(std::string Error);
 		ENGINE_API void Begin(FBufferCaptureResult Metadata);
-		ENGINE_API void Receive(FName Name, FByteBuffer Pixels);
+		ENGINE_API void Receive(std::vector<size_t> Slots, FByteBuffer Pixels);
 
 	private:
-		void Deliver(FName Name, FByteBuffer Pixels);
+		void Deliver(std::vector<size_t> Slots, FByteBuffer Pixels);
 		std::mutex Mutex;
 		std::atomic<EBufferCaptureState> State{EBufferCaptureState::Requested};
 		size_t Remaining = 0;

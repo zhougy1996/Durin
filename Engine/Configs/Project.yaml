@@ -60,6 +60,11 @@ Engine.BufferVisualizationMaterials:
     Material: /Engine/BufferVisualization/M_PP_PostTonemapHDRColor.M_PP_PostTonemapHDRColor
     Name: Post-Tonemap HDR Color
     Units: linear RGB
+  FinalImage:
+    Material: /Engine/BufferVisualization/M_PP_FinalImage.M_PP_FinalImage
+    Name: Final Image
+    Units: display-linear RGB
+    UseFinalImage: true
   AmbientOcclusion:
     Material: /Engine/BufferVisualization/M_PP_AmbientOcclusion.M_PP_AmbientOcclusion
     Name: Ambient Occlusion

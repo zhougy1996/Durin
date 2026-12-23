@@ -61,6 +61,7 @@ namespace Durin
 		FPostProcessMaterialChain BeforeBloom;
 		std::shared_ptr<const FPreparedPostProcessMaterial> ReplacingTonemapper;
 		FPostProcessMaterialChain AfterTonemapping;
+		float ExposureScale = 1.f;
 		bool bDisplayReferred = false;
 		FVector2f DisplayRange{0.f, 1.f};
 	};
@@ -96,7 +97,7 @@ namespace Durin
 			EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto ConfigureDisplay(FPreparedPostProcess& Draw, bool FXAA, EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
-			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
+			const FPreparedPostProcess& Prepared, const FSceneView& View,
 			FRDGTextureRef SceneColor)
 			-> FRDGTextureSRVRef;
 		auto DescribeSceneTargets(uint32 Width, uint32 Height)

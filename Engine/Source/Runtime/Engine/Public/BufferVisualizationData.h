@@ -24,6 +24,7 @@ namespace Durin
 			FName InspectionTarget;
 			std::string Units;
 			bool bDecodeNormal = false;
+			bool bUseFinalImage = false;
 
 			auto DecodePixel(FVector4f Value) const -> FVector4f
 			{
@@ -44,9 +45,6 @@ namespace Durin
 		ENGINE_API DMaterialInterface* GetMaterial(FName Name) const;
 		ENGINE_API std::string_view GetMaterialDisplayName(FName Name) const;
 		static constexpr std::string_view GetMaterialDefaultDisplayName() { return "Overview"; }
-		ENGINE_API bool GetMaterialApplyAutoExposure(FName Name) const;
-		ENGINE_API bool GetMaterialEnableOnMobile(FName Name) const;
-		static constexpr std::string_view GetVisualizationTargetConsoleCommandName() { return "r.BufferVisualizationTarget"; }
 
 		template<class T> void IterateOverAvailableMaterials(T& Iterator) const
 		{

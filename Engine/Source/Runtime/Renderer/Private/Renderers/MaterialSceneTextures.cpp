@@ -147,7 +147,10 @@ namespace Durin
 			Output = Graph.CreateSRV(Source.Texture, {Format == EPixelFormat::D32 ? ERHITextureAspect::Depth : ERHITextureAspect::Color, 0, 1, 0, 1});
 			return true;
 		};
-		if (!Bind(Inputs.PostProcessInput0, EPixelFormat::RGBA16_FLOAT, Uniform.Input0Viewport, Uniform.Input0TextureSize, Parameters.PostProcessInput0))
+		if (!Inputs.PostProcessInput0 || !Inputs.PostProcessInput0->Texture) return false;
+		const auto Color = Graph.GetTextureDesc(Inputs.PostProcessInput0->Texture);
+		if (!Color || (Color->Format != EPixelFormat::RGBA16_FLOAT && Color->Format != EPixelFormat::RGBA32_FLOAT)
+			|| !Bind(Inputs.PostProcessInput0, Color->Format, Uniform.Input0Viewport, Uniform.Input0TextureSize, Parameters.PostProcessInput0))
 			return false;
 		if (Input2)
 		{

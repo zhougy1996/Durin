@@ -20,18 +20,20 @@ namespace Durin
 	namespace
 	{
 		auto AddDisplayIntermediate(FRDGBuilder& Graph, const FPostProcessFeatureInputs& Inputs,
-			const FPreparedPostProcess& Source, FScreenPassTexture Color, FRDGTextureSRVRef Bloom, bool FXAA, bool Mapped)
+			const FPreparedPostProcess& Source, FScreenPassTexture Color, FRDGTextureSRVRef Bloom, bool FXAA, bool Mapped,
+			EPixelFormat Format = EPixelFormat::RGBA16_FLOAT)
 			-> FScreenPassTexture
 		{
 			FPreparedPostProcess Pass;
 			Pass.VertexDeclaration = Source.VertexDeclaration;
 			Pass.SceneColorSampler = Source.SceneColorSampler;
+			Pass.ExposureScale = Source.ExposureScale;
 			Pass.bDisplayReferred = Mapped;
-			if (!PostProcess::ConfigureDisplay(Pass, FXAA, EPixelFormat::RGBA16_FLOAT, ERHIRenderTargetLoadAction::Clear))
+			if (!PostProcess::ConfigureDisplay(Pass, FXAA, Format, ERHIRenderTargetLoadAction::Clear))
 				return {};
 			const auto Extent = Color.Texture->Desc.Extent;
 			const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				"PostProcessIntermediate", Extent.x, Extent.y, EPixelFormat::RGBA16_FLOAT)
+				"PostProcessIntermediate", Extent.x, Extent.y, Format)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)},
 				"Material.DisplayInput");
 			constexpr FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -85,22 +87,23 @@ namespace Durin
 		FVisualizeBufferContext Visualization;
 		const auto& Targets = View.GetBufferVisualizationSettings().Materials;
 		if (!Targets.empty()) BeginVisualizeBuffer(Graph, Visualization, Inputs);
-		const auto AfterTone = [](const auto& Target) {
-			return Target.Location == EBlendableLocation::BL_SceneColorAfterTonemapping;
+		using EStage = EBufferVisualizationStage;
+		const auto Requested = [&](EStage Stage) {
+			return std::ranges::contains(Targets, Stage, &FBufferVisualizationMaterial::Stage);
 		};
-		const bool bVisualizeAfterTone = std::ranges::any_of(Targets, AfterTone);
-		const auto ApplyPostProcessMaterials = [&](const FPostProcessMaterialInputs& MaterialInputs,
+		const bool bVisualizeAfterTone = Requested(EStage::AfterTonemap);
+		const auto ApplyPostProcessMaterials = [&](EStage Stage, const FPostProcessMaterialInputs& MaterialInputs,
 			const FPostProcessMaterialChain& Chain) {
 			if (!Targets.empty())
-				AddVisualizeBufferMaterialPass(Graph, Commands, Inputs, MaterialInputs, Visualization);
+				AddVisualizeBufferMaterialPass(Graph, Commands, Inputs, Stage, MaterialInputs, Visualization);
 			return Chain.empty() ? MaterialInputs.GetSceneColorOutput() :
 				AddPostProcessMaterialChain(Graph, Commands, Inputs.FullscreenGeometry, View, MaterialInputs, Chain);
 		};
-		if (!std::ranges::all_of(Targets, AfterTone) || !Draw.BeforeBloom.empty())
-			CurrentColor = ApplyPostProcessMaterials(GetPostProcessMaterialInputs(Inputs), Draw.BeforeBloom);
+		if (Requested(EStage::BeforeBloom) || !Draw.BeforeBloom.empty())
+			CurrentColor = ApplyPostProcessMaterials(EStage::BeforeBloom, GetPostProcessMaterialInputs(Inputs), Draw.BeforeBloom);
 		if (Draw.Bloom)
 			Parameters->Bloom = PostProcess::AddBloomPasses(
-				Graph, Commands, Inputs.FullscreenGeometry, Draw.Bloom, View, CurrentColor.Texture);
+				Graph, Commands, Inputs.FullscreenGeometry, Draw, View, CurrentColor.Texture);
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		const auto Attachment = Draw.PipelineInitializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 		Parameters->RenderTargets[0] = {Inputs.Output, ColorRange, Attachment.LoadAction, Attachment.StoreAction};
@@ -111,6 +114,7 @@ namespace Durin
 			if (auto Pass = Extension->PreDisplay_RenderThread(Graph, DisplayInputs))
 				BeforeDisplay.push_back(Pass);
 
+		bool bAfterChainComplete = false;
 		if (Draw.ReplacingTonemapper || bVisualizeAfterTone || !Draw.AfterTonemapping.empty())
 		{
 			auto MaterialInputs = GetPostProcessMaterialInputs(Inputs);
@@ -154,14 +158,34 @@ namespace Durin
 					MaterialInputs.SetInput(EPostProcessMaterialInput::SceneColor, Filtered);
 					MaterialInputs.SetInput(EPostProcessMaterialInput::PreTonemapHDRColor, BeforeTone);
 					MaterialInputs.SetInput(EPostProcessMaterialInput::PostTonemapHDRColor, Mapped);
-					const auto Output = ApplyPostProcessMaterials(MaterialInputs, Draw.AfterTonemapping);
+					const auto Output = ApplyPostProcessMaterials(EStage::AfterTonemap, MaterialInputs, Draw.AfterTonemapping);
 					if (!Draw.AfterTonemapping.empty())
 					{
+						bAfterChainComplete = true;
 						CurrentColor = Output;
 						Draw.bDisplayReferred = true;
 						Parameters->Bloom = nullptr;
 					}
 				}
+			}
+		}
+		if (Requested(EStage::FinalImage))
+		{
+			// Reuse the last production material. Otherwise finish the fused display pass
+			// once at shader precision so capture cannot round the presented color to half.
+			const auto Final = bAfterChainComplete ? CurrentColor : AddDisplayIntermediate(Graph, Inputs, Draw,
+				CurrentColor, Parameters->Bloom, View.Settings.PostProcess.bEnableFXAA,
+				Draw.bDisplayReferred, EPixelFormat::RGBA32_FLOAT);
+			if (Final.Texture && (bAfterChainComplete ||
+				PostProcess::ConfigureDisplay(Draw, false, Inputs.Output->Desc.Format, Attachment.LoadAction)))
+			{
+				CurrentColor = Final;
+				Draw.bDisplayReferred = true;
+				Parameters->Bloom = nullptr;
+				auto MaterialInputs = GetPostProcessMaterialInputs(Inputs);
+				MaterialInputs.Context = EPostProcessMaterialInputContext::AfterTonemap;
+				MaterialInputs.SetInput(EPostProcessMaterialInput::SceneColor, Final);
+				AddVisualizeBufferMaterialPass(Graph, Commands, Inputs, EStage::FinalImage, MaterialInputs, Visualization);
 			}
 		}
 		// Pre-display extensions and the ordinary chain always see production inputs.
@@ -182,7 +206,7 @@ namespace Durin
 				Timing.Commit();
 			}, Raster);
 		for (const auto Pass : BeforeDisplay) Graph.AddPassDependency(Pass, Display);
-		if (!View.GetBufferVisualizationSettings().OutputMaterials.empty())
+		if (View.GetBufferVisualizationSettings().OutputCount)
 			FinalizeBufferCapture(View, Inputs.ViewIndex, Visualization);
 		if (Visualization.Inputs && !Visualization.OverviewBuffers.empty())
 			AddVisualizeBufferPass(Graph, Commands, OutputRect, Visualization);

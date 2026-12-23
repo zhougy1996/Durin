@@ -129,8 +129,15 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		struct FCatalogScope { ~FCatalogScope() { GetBufferVisualizationData().Shutdown(); } } CatalogScope;
 		auto& Data = GetBufferVisualizationData();
 		FYamlDocument Config;
-		ASSERT_TRUE(Config.Parse("Engine.BufferVisualizationMaterials: {}"));
+		// A packaged material alone must not opt a cooked game into debug views.
+		constexpr auto Final = "/Engine/BufferVisualization/M_PP_FinalImage";
+		ASSERT_FALSE(FindPackage(Final));
+		ASSERT_TRUE(Config.Parse(R"(Engine.BufferVisualizationMaterials:
+  FinalImage: {Material: /Engine/BufferVisualization/M_PP_FinalImage.M_PP_FinalImage, UseFinalImage: true}
+)"));
 		EXPECT_FALSE(Data.Initialize(Config.GetRootView()));
+		EXPECT_FALSE(Data.GetRecord("FinalImage"));
+		EXPECT_FALSE(FindPackage(Final));
 		ASSERT_TRUE(Config.LoadFromFile(Output.parent_path() / "Project.yaml"));
 		ASSERT_TRUE(Data.Initialize(Config.GetRootView()));
 		EXPECT_FALSE(Data.GetMaterial("Outside"));

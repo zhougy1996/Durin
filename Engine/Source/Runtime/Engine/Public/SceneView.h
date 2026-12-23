@@ -337,20 +337,25 @@ namespace Durin
 		std::optional<FMatrix> ViewProjectionMatrixOverride;
 	};
 
+	enum class EBufferVisualizationStage : uint8 { BeforeBloom, AfterTonemap, FinalImage };
+
 	struct FBufferVisualizationMaterial
 	{
 		FName Name;
 		const FMaterialRenderProxy* Material = nullptr;
-		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
+		EBufferVisualizationStage Stage = EBufferVisualizationStage::BeforeBloom;
 		bool bApplyAutoExposure = false;
+		bool bActive = false;
+		std::vector<size_t> OverviewSlots;
+		std::vector<size_t> OutputSlots;
 	};
 
 	// One evaluation per canonical name. Layout and output consumers keep their own order.
 	struct FBufferVisualizationSettings
 	{
 		std::vector<FBufferVisualizationMaterial> Materials;
-		std::vector<FName> OverviewMaterials;
-		std::vector<FName> OutputMaterials;
+		size_t OverviewSlotCount = 0;
+		size_t OutputCount = 0;
 	};
 
 	struct FSceneView : FSceneViewParameters

@@ -101,10 +101,16 @@ namespace Durin
 				DURIN_WARN("Unavailable, unsupported or ambiguous buffer visualization material for '{}'", Item.GetKey());
 				continue;
 			}
+			const bool bFinal = Item.GetView("UseFinalImage").GetBool();
+			if (bFinal && Material->GetStaticProperties().BlendableLocation != EBlendableLocation::BL_SceneColorAfterTonemapping)
+			{
+				DURIN_WARN("Final image material '{}' must run after tonemapping", Key.ToString());
+				continue;
+			}
 			Records.push_back({Key, Material, Item.GetView("Name").GetString(Key.ToString()),
-				Item.GetView("ApplyAutoExposure").GetBool(), Item.GetView("EnableOnMobile").GetBool(true),
+				!bFinal && Item.GetView("ApplyAutoExposure").GetBool(), Item.GetView("EnableOnMobile").GetBool(true),
 				FName(Item.GetView("InspectionTarget").GetString(Key.ToString())),
-				Item.GetView("Units").GetString(), Item.GetView("DecodeNormal").GetBool()});
+				Item.GetView("Units").GetString(), Item.GetView("DecodeNormal").GetBool(), bFinal});
 		}
 		bInitialized = true;
 		if (const auto Names = Config.GetView("r.BufferVisualizationOverviewTargets"); Names.IsValid())
@@ -139,18 +145,6 @@ namespace Durin
 	{
 		if (const auto* Entry = GetRecord(Name)) return Entry->DisplayName;
 		return IsOverview(Name) ? GetMaterialDefaultDisplayName() : std::string_view{};
-	}
-
-	bool FBufferVisualizationData::GetMaterialApplyAutoExposure(FName Name) const
-	{
-		const auto* Entry = GetRecord(Name);
-		return Entry && Entry->bApplyAutoExposure;
-	}
-
-	bool FBufferVisualizationData::GetMaterialEnableOnMobile(FName Name) const
-	{
-		const auto* Entry = GetRecord(Name);
-		return Entry && Entry->bEnableOnMobile;
 	}
 
 	std::string_view FBufferVisualizationData::GetUnavailableReason(const FSceneViewSettings& Settings) const
@@ -202,16 +196,18 @@ namespace Durin
 
 	void FSceneView::ConfigureBufferVisualizationSettings()
 	{
-		auto& [Materials, Overview, Outputs] = BufferVisualization;
+		auto& [Materials, OverviewSlotCount, OutputCount] = BufferVisualization;
 		Materials.clear();
-		Overview.clear();
-		Outputs.clear();
+		OverviewSlotCount = OutputCount = 0;
 		const auto& Capture = Settings.BufferCapture;
 		const bool bCapture = Capture && Capture->GetState() == EBufferCaptureState::Requested;
 		if (!Settings.bVisualizeBuffer && !bCapture) return;
 		auto& Data = GetBufferVisualizationData();
 		auto& Mode = Settings.CurrentBufferVisualizationMode;
-		if (!Data.Initialize() || (Settings.bVisualizeBuffer && !IsOverview(Mode) && !Data.GetRecord(Mode)))
+		const bool bSingle = Settings.bVisualizeBuffer && !IsOverview(Mode);
+		const bool bReady = Data.Initialize();
+		const auto* Active = bReady && bSingle ? Data.GetRecord(Mode) : nullptr;
+		if (!bReady || (bSingle && !Active))
 		{
 			DURIN_WARN("Buffer visualization target '{}' is no longer available", Mode.ToString());
 			if (bCapture) Capture->Fail("Buffer visualization unavailable.");
@@ -219,15 +215,18 @@ namespace Durin
 			Mode = {};
 			return;
 		}
-		const auto Resolve = [&](FName Name) {
-			const auto* Record = Data.GetRecord(Name);
-			if (!Record || std::ranges::contains(Materials, Record->Name, &FBufferVisualizationMaterial::Name)) return;
+		const auto Resolve = [&](const FBufferVisualizationData::FRecord& Record) -> FBufferVisualizationMaterial& {
+			auto It = std::ranges::find(Materials, Record.Name, &FBufferVisualizationMaterial::Name);
+			if (It != Materials.end()) return *It;
 			auto& Target = Materials.emplace_back();
-			Target.Name = Record->Name;
-			Target.bApplyAutoExposure = Record->bApplyAutoExposure;
-			auto* Material = Record->Material.Get();
-			if (!Material) return;
-			Target.Location = Material->GetStaticProperties().BlendableLocation;
+			Target.Name = Record.Name;
+			Target.bApplyAutoExposure = Record.bApplyAutoExposure;
+			auto* Material = Record.Material.Get();
+			if (!Material) return Target;
+			if (Record.bUseFinalImage)
+				Target.Stage = EBufferVisualizationStage::FinalImage;
+			else if (Material->GetStaticProperties().BlendableLocation == EBlendableLocation::BL_SceneColorAfterTonemapping)
+				Target.Stage = EBufferVisualizationStage::AfterTonemap;
 			if (MaterialQualityOverride)
 			{
 				Material->CacheResourceShadersForRendering(GetFeatureLevel(), *MaterialQualityOverride);
@@ -238,21 +237,21 @@ namespace Durin
 				Material->CacheResourceShadersForRendering();
 				Target.Material = Material->GetRenderProxy();
 			}
+			return Target;
 		};
-		if (Settings.bVisualizeBuffer)
+		if (Active)
 		{
-			if (IsOverview(Mode))
+			Mode = Active->Name;
+			Resolve(*Active).bActive = true;
+		}
+		else if (Settings.bVisualizeBuffer)
+		{
+			Mode = {};
+			for (FName Name : Data.GetOverviewMaterials())
 			{
-				Mode = {};
-				const auto Slots = Data.GetOverviewMaterials();
-				Overview.assign(Slots.begin(), Slots.end());
-				for (FName Name : Overview)
-					if (!Name.IsNone()) Resolve(Name);
-			}
-			else
-			{
-				Mode = Data.GetRecord(Mode)->Name;
-				Resolve(Mode);
+				if (const auto* Record = Data.GetRecord(Name))
+					Resolve(*Record).OverviewSlots.push_back(OverviewSlotCount);
+				++OverviewSlotCount;
 			}
 		}
 		if (!bCapture) return;
@@ -260,12 +259,8 @@ namespace Durin
 		{
 			const auto* Record = Data.GetRecord(Name);
 			if (!Record)
-			{
-				Outputs.clear();
 				return Capture->Fail(std::format("Unknown buffer '{}'", Name.ToString()));
-			}
-			Outputs.push_back(Record->Name);
+			Resolve(*Record).OutputSlots.push_back(OutputCount++);
 		}
-		for (FName Name : Outputs) Resolve(Name);
 	}
 }

@@ -39,6 +39,7 @@ Engine.BufferVisualizationMaterials:
   Outside: {Material: /MaterialTests/DebugExtra/M_Outside.M_Outside}
   Missing: {Material: /MaterialTests/NotInstalled.NotInstalled}
   SurfaceMix: {Material: /MaterialTests/Debug/M_Mix.M_Mix, Name: Surface Mix, Display: r.ShowMix}
+  FinalImage: {Material: /Engine/BufferVisualization/M_PP_FinalImage.M_PP_FinalImage, UseFinalImage: true}
   AfterMix: {Material: /MaterialTests/Debug/M_After.M_After}
   Hidden: {Material: /MaterialTests/Debug/M_Hidden.M_Hidden, Display: r.Hidden}
 r.ShowMix: true

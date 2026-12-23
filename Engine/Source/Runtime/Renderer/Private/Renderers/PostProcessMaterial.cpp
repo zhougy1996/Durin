@@ -36,7 +36,8 @@ namespace Durin
 		const auto Color = GetSceneColorOutput();
 		if (!Color.Texture) return false;
 		const auto Source = Graph.GetTextureDesc(Color.Texture);
-		if (!Source || !ValidRect(Color, *Source) || Source->Format != EPixelFormat::RGBA16_FLOAT
+		if (!Source || !ValidRect(Color, *Source) || (Source->Format != EPixelFormat::RGBA16_FLOAT
+				&& !(Context == EPostProcessMaterialInputContext::AfterTonemap && Source->Format == EPixelFormat::RGBA32_FLOAT))
 			|| !(Source->Flags & ETextureCreateFlags::ShaderResource)) return false;
 		if (SceneTextures.PostProcessInput2 && Context == EPostProcessMaterialInputContext::Scene) return false;
 		if (SceneTextures.PostProcessInput3 && Context != EPostProcessMaterialInputContext::AfterTonemap) return false;

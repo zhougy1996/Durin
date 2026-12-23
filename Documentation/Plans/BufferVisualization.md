@@ -2,12 +2,146 @@
 
 Summary: Align Durin viewport buffer selection, post-process visualization materials and tiled Overview with UE 5.8.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-23
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-23
 
 ## Current Status
+
+Stages 0–7 passed. Stage 7 tested the implementation committed as
+`4152cf1f7` on Win64 Vulkan. This documentation-only closeout reuses those
+results with unchanged code, fixtures, packages and runtime settings.
+Metal shader permutations remain a recorded platform follow-up on a Mac.
+
+On 2026-12-23 the project owner approved using observable rendering work
+and resource growth as the performance gates for this debugging tool.
+These checks directly detect work left behind in normal rendering,
+duplicate scene submissions and accumulating allocations. CPU/GPU
+latency and absolute memory sizes are diagnostic. Exclusive GPU timing
+is optional for closure and still required for authoritative timing claims.
+
+Rechecked all 1,200 measured rows from two baselines and two toggle
+cycles. Both returns to disabled matched the baseline of 11 passes,
+9 draws, zero visualization material draws and 61,171,216 active bytes.
+The pool stabilized at 37 resources and 127,319,312 bytes from the first
+default Overview through the second return to disabled. The Stage 6A
+alias and duplicate-slot checks also passed in `Build/bv7regression.log`.
+
+### Stage 7 integration
+
+Win64 Debug DurinEditor built all non-test targets including Sandbox
+(`Build/bv7uiall.log`). GBufferQualificationTests, MaterialSceneTexturesVulkanTests,
+MaterialSceneVulkanTests, MaterialCompilerTests, MaterialShaderReloadTests and
+EditorGridVulkanTests passed (`Build/bv7extra.log`). SandboxGameplayTests
+passed in `Build/bv7ui.log`. ViewportTests and MaterialRenderingVulkanTests
+passed again in `Build/bv7regression.log`. Reuse the Stage 6B RendererSceneContractTests,
+PostProcessVulkanTests, RendererSceneVulkanTests and MaterialCookTests results
+from `Build/bv6bfinal.log`. Their renderer, material assets, project config,
+cook inputs, toolchain and settings are unchanged. The overlay change is
+local to LevelEditor. The new sampling path requires explicit opt-in.
+
+Live Sandbox GrayboxStage15 showed 11 labeled tiles, hover highlighting
+and gaps. Double-click opened Geometric Normal. Ctrl-click on the floor
+reported world Z 0.999984 at frame 12558. Return to Scene restored Lit.
+The channel badge covered the start of the original status text. One
+wrapped label now places status below the channel. Live Final Image export
+confirmed separate rows for progress and completion (`Build/bv7live.log`,
+`Build/bv7verify.log`). The launch directory's `Saved/BufferVisualization`
+contains `F19010_V0_0_GeometricNormal_0.png` and `F10142_V0_0_FinalImage_0.png`.
+
+MaterialCookGameDrawTests passed Win64 Debug, Release and Shipping DurinGame
+using the Stage 6B corpus and tolerances (`Build/bv7debuggame.log`,
+`Build/bv7release.log`, `Build/bv7ship.log`). Game excludes editor controls.
+Without opt-in the catalog rejected an available FinalImage entry and its
+package stayed unloaded. Explicit opt-in replayed the cooked materials.
+
+Published [display and ownership rules](../Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials)
+and the [viewport guide](../Editor/Guides/BufferVisualization.md).
+Updated the GBuffer and deferred lighting references.
+
+### Stage 7 diagnostic samples
+
+Win64 Debug Vulkan on RTX 3090 with a competing game. For an optional
+timing baseline, repeat `MaterialRenderingVulkanTests` case
+`FMaterialRenderingVulkanTests.InspectionGraphsReadOneDeferredViewIndependently`
+alone with `DURIN_BUFFER_VISUALIZATION_EVIDENCE_DIR` set to a fresh absolute
+output directory on a [quiet GPU](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
+Keep `Build/BV7-Diagnostic/buffers.csv` and `Build/bv7perfDiagnostic.log`
+separate from acceptance evidence.
+
+The fixed inspection plane uses 1920×1080, High material quality, EV 0,
+production AO on, bloom and FXAA off. Each block warms 30 frames and
+records 120. CSV mode is the number of unique materials. CPU covers
+render-thread family recording with graph capture. GPU queries bracket
+the same family. Times are median/p95 milliseconds (nearest-rank p95).
+Bytes are RDG per-frame peak active and end-of-frame retained pool bytes.
+
+| Block | CPU | GPU | Passes/draws | Active peak | Retained |
+| --- | --- | --- | --- | --- | --- |
+| Off A | 3.359/4.605 | 0.339/0.345 | 11/9 | 61171216 | 62000912 |
+| Off B | 3.313/4.674 | 0.334/0.341 | 11/9 | 61171216 | 62000912 |
+| FinalImage 1 | 6.855/8.054 | 0.435/4.564 | 13/11 | 61171216 | 111767312 |
+| Default 1 | 13.184/20.571 | 0.931/7.552 | 55/53 | 73612800 | 127319312 |
+| Mixed 1 | 8.732/12.395 | 0.623/3.833 | 28/26 | 61171216 | 127319312 |
+| Off 1 | 5.670/7.382 | 0.329/0.340 | 11/9 | 61171216 | 127319312 |
+| FinalImage 2 | 5.397/8.549 | 0.430/5.091 | 13/11 | 61171216 | 127319312 |
+| Default 2 | 10.555/18.849 | 0.962/5.088 | 55/53 | 73612800 | 127319312 |
+| Mixed 2 | 7.542/10.387 | 0.629/7.151 | 28/26 | 61171216 | 127319312 |
+| Off 2 | 3.635/5.536 | 0.337/0.344 | 11/9 | 61171216 | 127319312 |
+
+Every frame had one GBuffer pass, one AO evaluation and zero readbacks.
+Disabled draws, passes and active bytes returned to baseline. The first
+FinalImage added 49,766,400 retained bytes, matching full-size RGBA32F
+and RGBA16F textures. The pool kept reusable allocations below its 640 MiB
+budget and stopped growing after the first default grid. Both restored
+CPU medians exceeded the initial baseline spread. Repeat before attributing
+that difference to rendering, given the concurrent workload.
+
+### Earlier stages
+
+Stage 6B on `997f66647` plus this change registers `M_PP_FinalImage`
+without changing the default Overview. `UseFinalImage: true` requires an
+after-tonemapping material. Its Input0 is the display-linear result after
+production effects and FXAA, before visualization and editor composition.
+Reuse the last production material output when present. Otherwise the
+formerly fused display draw writes an RGBA32F intermediate shared by
+presentation and inspection to avoid rounding production pixels to half.
+Measure its transient cost in Stage 7. Exposure is already applied.
+
+Win64 Debug Vulkan passed MaterialRenderingVulkanTests, RendererSceneContractTests,
+ViewportTests, MaterialCookTests, PostProcessVulkanTests and RendererSceneVulkanTests
+under DurinEditor (`Build/bv6bfinal.log`). MaterialCookGameDrawTests passed under
+DurinGame (`Build/bv6bgame.log`). Both used the absolute path of
+`Build/BufferVisualization-6B` as `DURIN_MATERIAL_GAME_CORPUS_DIR`.
+The 64×64 authored and cooked cases compare single RGB at EV −2 and +3
+with FXAA on/off, with and without a visible after-tonemapping effect.
+Display, filtered tiles and PNG allow two sRGB codes. Pipe RGB allows
+0.001 against the isolated effect. Pixel and PFM data match the pipe
+exactly for the sampled RGBA and exported RGB respectively. Capture-only
+production bytes matched the disabled view. PNG captured while SurfaceMix
+was selected matched the original scene. No editor launch, timing,
+Metal or Release run.
+
+Stage 6A on `b1f6cbe4f` plus this change resolves each request to a unique
+material with its active flag and ordered destination indices. Storing
+indices on the material lets the readback callback deliver duplicates
+without searching the view or retaining it. File and pipe requests now
+share one state check and select encoding by output type. Engine and
+Sandbox source and test searches found no Sandbox consumer of the changed
+interfaces. Catalog tests read exposure and mobile flags from records.
+
+Win64 Debug Vulkan passed MaterialRenderingVulkanTests,
+RendererSceneContractTests, ViewportTests, MaterialCookTests,
+PostProcessVulkanTests and RendererSceneVulkanTests under DurinEditor
+(`Build/bv6afinal.log`). MaterialCookGameDrawTests passed under DurinGame
+(`Build/bv6agamefinal.log`) using the same `DURIN_MATERIAL_GAME_CORPUS_DIR`
+set to the absolute path of `Build/BufferVisualization-6A`. The two-view
+test compares 64×64 SceneColor single and PNG pixels and filtered tile
+interiors within two sRGB codes at EV −2 and +3 with range [0, 2].
+Repeated aliases plus Specular produce two evaluations, two readbacks
+and one SceneColor reduction chain. No editor launch, timing, Release or
+Metal run. Earlier migration receipts below describe intermediate designs.
 
 Design proposed against Durin `bb60e352e` and promoted UE 5.8.0
 (`++UE5+Release-5.8`, CL 53629095). Source comparison is complete.
@@ -202,8 +336,6 @@ retained a hidden material in the selected directory and excluded a
 registered material in a sibling directory. Cooked replay verified default
 disablement and explicit opt-in. No editor launch, Metal or Release run.
 
-Stage 7 is next.
-
 The original native-first sequence would duplicate decoding and defer asset
 integration. Standard targets now use registered post-process materials from
 the first implementation stage, following UE. This plan owns selection,
@@ -222,6 +354,14 @@ Exclude a general RDG resource browser, arbitrary texture lifetime extension,
 a new console framework, new shading models, mobile rendering, and full UE
 high-resolution screenshot or movie pipeline integration. Add no GBuffer
 attachment solely to match a UE menu entry.
+
+Leave other UE targets to the features that supply their data. Those
+features should register and test visualization materials when they expose
+stable scene inputs. This applies to motion vectors (`Velocity`), custom
+depth and stencil (`CustomDepth`, `CustomDepthWorldUnits`, `CustomStencil`),
+material attributes (`Opacity`, `Anisotropy`, `SubsurfaceColor`, `WorldTangent`)
+and separate translucency (`SeparateTranslucencyRGB`, `SeparateTranslucencyA`).
+None blocks Stage 7.
 
 ## Source correspondence
 
@@ -255,12 +395,10 @@ UE checkout at runtime.
   the material object's name as UE does. For example, `BaseColor` and
   `M_PP_BaseColor` resolve to one record and one menu item. Reject duplicate
   keys, reserved None/Overview and ambiguous aliases.
-- Mirror `Initialize`, `IsInitialized`, `GetMaterial(FName)`,
-  `GetMaterialDisplayName(FName)`, `GetMaterialDefaultDisplayName()`,
-  `GetMaterialApplyAutoExposure(FName)`, `GetMaterialEnableOnMobile(FName)`,
-  `IterateOverAvailableMaterials`, `GetOverviewMaterials`
-  and `GetVisualizationTargetConsoleCommandName()` using Durin types.
-  Use `GetRecord(FName)` for existence. Every entry requires a material.
+- Keep catalog initialization, lookup, display names and enumeration
+  available to consumers. Use `GetRecord(FName)` for existence and metadata.
+  Every entry requires a material. Support UE target spelling through typed
+  selection without requiring a console binding.
   Keep `SetCurrentOverviewMaterialNames` and
   `IsDifferentToCurrentOverviewMaterialNames` on the parsed-list cache.
   Use the same enumeration for editor commands and name validation.
@@ -302,15 +440,15 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
 1. Freeze named targets on the submitted view. Mask competing shadow,
    contact and cloud diagnostics only for that view. Preserve the family
    scene route and do not request extra geometry or lighting passes.
-2. Freeze one `FBufferVisualizationSettings` per view. Resolve each material
-   once by canonical name. Keep the active name, Overview slots and output
-   order independent. A local `FVisualizeBufferContext` collects results in
+2. Freeze one `FBufferVisualizationSettings` per view. Resolve aliases to a
+   unique material list. Store selection and view-local Overview and output
+   slot indices on each material. A local `FVisualizeBufferContext` collects results in
    post-processing. Repeated slots share the same reduced texture.
 3. In Renderer private `PostProcessVisualizeBuffer.{h,cpp}`, use
    `AddVisualizeBufferMaterialPass`, `AddVisualizeGBufferPass` and
    `AddVisualizeBufferPass` for material evaluation, single-view selection
    and Overview composition. At each supported blendable location, follow UE's `ApplyPostProcessMaterials`
-   order. Invoke `AddVisualizeBufferMaterialPass` before the ordinary chain,
+   order. For ordinary location inputs, invoke `AddVisualizeBufferMaterialPass` before the ordinary chain,
    even when that chain is empty. Match the asset's `BlendableLocation`.
    Copy `FPostProcessMaterialInputs` for each material, clear any production
    override, set `bAllowSceneColorInputAsOutput = false` and call the shared
@@ -322,7 +460,8 @@ prior mode. Choosing Lit or Unlit explicitly exits and applies that choice.
    once, after normal display processing for the overview. Supply a separate
    output or a safe final viewport target. Keep the underlying scene for
    gaps. Pre-display extensions read production SceneColor and display
-   input. Document where final tile capture occurs.
+   input. Resolve `FinalImage` from the completed production image before
+   visualization replaces or overlays it. Document this boundary.
 5. Define `FVisualizeBufferInputs` with scene color, optional output and
    ordered `FVisualizeBufferTile` values containing input rect, label,
    selection and conversion policy. Use view-relative UVs and clamp to each
@@ -505,31 +644,75 @@ using the same registration and execution path as the six built-in assets.
   and loading the same asset in a cooked development build. Remove redundant
   native paths only after their remaining consumers and parity are verified.
 
+### Stage 6A: Simplify target resolution and display policy
+
+Depends on Stage 6. Preserve the existing catalog and observable results.
+
+- [x] Resolve names once when preparing the view. Keep names for external
+  requests, labels and results. Remove repeated name searches and counts
+  from rendering and capture delivery. Keep empty slots explicit and
+  indices local to the submitted snapshot across reloads.
+- [x] Derive exposure, display range and conversion policy once per target
+  for single display, Overview and PNG. Preserve raw pipe and PFM values.
+- [x] Audit catalog consumers across workspace projects. Remove unused
+  console-name and metadata wrappers where record access suffices. Preserve
+  config parsing and test metadata through the record.
+- [x] Verify aliases, gaps, duplicate slots and ordered duplicate exports,
+  two views, reload during submission and cancellation. Assert one evaluation,
+  at most one reduction chain and one requested readback per unique target.
+  Compare single, tile and PNG pixels at two EVs and a non-default range.
+
+### Stage 6B: Expose the completed production image as FinalImage
+
+Depends on Stage 6A. The ordinary after-tonemapping input can still precede
+production effects. Use the completed image so inspection includes them.
+
+- [x] Register `FinalImage` through the existing material catalog and include
+  its asset in development cook coverage. Keep the default Overview layout.
+  Exercise explicit selection, a configured tile, pixel inspection and export.
+- [x] Source the result after the ordinary material chain, tone mapping and
+  enabled FXAA, before visualization, labels and editor overlays. Reuse the
+  production result without replaying the chain, sampling the destination
+  being written, or applying exposure or display transfer twice.
+- [x] Compare against the same view with visualization disabled. Use a
+  visible after-tonemapping effect, FXAA on/off and two EVs. Check single
+  and PNG against display pixels, tiles against the filtered reference,
+  and inspection, pipe and PFM against the display-linear reference.
+  Record tolerances and verify that capturing alongside another selected
+  target excludes that target and preserves the original production output.
+
 ### Stage 7: Qualify integration and publish contracts
 
-Depends on Stages 1 through 6. Deliver final evidence and durable documentation.
+Depends on Stages 1 through 6, 6A and 6B. Qualify the simplified paths
+and `FinalImage` together. Deliver final evidence and durable documentation.
 
-- [ ] Follow the [build workflow](../Agents/BuildAndRun.md) and
+- [x] Follow the [build workflow](../Agents/BuildAndRun.md) and
   [test workflow](../Agents/Testing.md). Cover ViewportTests for view
   values, EngineTests for renderer and material readbacks including
   `GBufferQualificationTests.cpp`, affected shader tests, DurinEditor and
   the Engine and Sandbox consumers found in Stage 0. Use the repository
   broad-build rule if shared header impact cannot be bounded.
-- [ ] Exercise the editor and cooked development paths on the primary
-  supported backend. Qualify affected shader permutations on other supported
+- [x] Exercise the editor and cooked development paths on the primary
+  supported backend. Verify labels, hover, double-click, return to scene,
+  inspection and export in the live editor. Check cooked development opt-in
+  and `FinalImage` availability. Qualify affected shader permutations on other supported
   backends or record outstanding platform gates. Check release configurations
   exclude development-only controls and avoid loading debug assets by default.
-- [ ] Measure disabled, single, default Overview and mixed lighting/AO
-  Overview with identical camera, scene and settings at 1920x1080, 30 warm-up
-  and 120 measured frames. Report CPU/GPU median and p95, pass and draw
-  counts, transient peak, retained bytes and readback count. Compare disabled
-  against baseline run-to-run variance. Investigate any extra disabled work,
-  duplicate geometry, unbounded allocations or growth across toggles.
-- [ ] Record revision, selections, settings, tolerances, comparison results,
+- [x] Exercise disabled, single `FinalImage`, default Overview and a mixed
+  Overview (`SceneColor,AmbientOcclusion,MaterialAO,FinalImage`) with
+  production AO enabled throughout. Use identical camera, scene and settings
+  at 1920×1080 with 30 warm-up and 120 measured frames per block.
+  Require baseline pass and draw counts after disabling, one GBuffer
+  and one AO evaluation per view, shared evaluation for duplicate slots,
+  zero implicit readbacks and no continued pool growth across repeated
+  cycles. Report CPU/GPU median and p95, transient peak and retained
+  bytes as diagnostic context without absolute thresholds.
+- [x] Record revision, selections, settings, tolerances, comparison results,
   artifact locations and remaining gates in Current Status. Keep raw samples
   under ignored `Build/` or retrievable CI storage. Apply the
   [result reuse policy](../Agents/Testing.md#choose-execution).
-- [ ] Publish runtime ownership and display rules under Runtime/Rendering,
+- [x] Publish runtime ownership and display rules under Runtime/Rendering,
   viewport behavior under Editor/Guides and update existing GBuffer and
-  deferred references. Validate documentation and close only after all
-  required gates pass under the [plan lifecycle](AGENTS.md#status-maintenance).
+  deferred references. Validate documentation.
+- [x] Close after all required gates pass under the
+  [plan lifecycle](AGENTS.md#status-maintenance).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InspectionMaterials.h"
+#include "Image/ImageDecoder.h"
 #include "BufferVisualizationData.h"
 #include "BufferVisualizationCapture.h"
 #include "QualificationViewPreparation.h"
@@ -261,7 +262,7 @@ namespace Durin::Tests::Inspection
 		ASSERT_TRUE(std::ranges::equal(Data.GetOverviewMaterials(), Slots));
 		const auto Level = Fixture.Scene->GetFeatureLevel();
 		const auto Quality = EMaterialQualityLevel::High;
-		for (auto Name : {"SurfaceMix", "AfterMix"})
+		for (auto Name : {"SurfaceMix", "AfterMix", "FinalImage"})
 		{
 			auto* Material = Data.GetMaterial(Name);
 			ASSERT_TRUE(Material);
@@ -274,14 +275,20 @@ namespace Durin::Tests::Inspection
 		}
 
 		FInputs Reference;
+		float EV = 3.f;
+		bool FXAA = true, Effect = false;
 		const auto Render = [&](const char* Name, FByteBuffer& Out, std::shared_ptr<FBufferVisualizationCapture> Pipe = {}) {
 			auto View = MakeView(64, 64);
 			View.FeatureLevel = Level;
 			if (Name)
 			{
-				ASSERT_TRUE(Data.SetVisualizationTarget(View.Settings, Name));
-				View.Settings.PostProcess.ExposureEV = 3.f;
-				View.Settings.PostProcess.bEnableBloom = View.Settings.PostProcess.bEnableFXAA = true;
+				if (*Name) { ASSERT_TRUE(Data.SetVisualizationTarget(View.Settings, Name)); }
+				View.Settings.PostProcess.ExposureEV = EV;
+				View.Settings.PostProcess.bEnableBloom = true;
+				View.Settings.PostProcess.bEnableFXAA = FXAA;
+				if (Effect)
+					View.Settings.PostProcess.Materials.emplace_back(*Data.GetMaterial("AfterMix"), Level, Quality)
+						.Location = EBlendableLocation::BL_SceneColorAfterTonemapping;
 			}
 			FSceneViewFamily Family(&*Fixture.Scene, View, {});
 			auto& Submitted = Family.GetViews().front();
@@ -289,7 +296,7 @@ namespace Durin::Tests::Inspection
 			Submitted.Settings.BufferCapture = Pipe;
 			Submitted.ResolvePostProcessMaterials_GameThread();
 			const auto& Visualization = Submitted.GetBufferVisualizationSettings();
-			if (Pipe) { ASSERT_EQ(Visualization.OutputMaterials.size(), 2u); }
+			if (Pipe) { ASSERT_EQ(Visualization.OutputCount, Pipe->Request.Targets.size()); }
 			for (const auto& Entry : Visualization.Materials)
 				ASSERT_EQ(Entry.Material, Data.GetMaterial(Entry.Name)->GetRenderProxy(Level, Quality));
 			auto* Proxy = Data.GetMaterial("SurfaceMix")->GetRenderProxy(Level, Quality);
@@ -347,19 +354,104 @@ namespace Durin::Tests::Inspection
 			}
 		}
 		EXPECT_TRUE(ExtraPrecision);
-		for (int Y = 1; Y < 15; ++Y)
-			for (int X = 1; X < 15; ++X)
-				for (int C = 0; C < 3; ++C)
-				{
-					float Sum = 0;
-					for (int J = 0; J < 4; ++J)
-						for (int I = 0; I < 4; ++I)
-							Sum += Linear(((4 * Y + J) * 64 + 4 * X + I) * 4 + C);
-					for (int Slot : {0, 2, 4})
+		const auto CheckTiles = [&](std::initializer_list<int> TileSlots) {
+			for (int Y = 1; Y < 15; ++Y)
+				for (int X = 1; X < 15; ++X)
+					for (int C = 0; C < 3; ++C)
 					{
-						const int Offset = ((Slot / 4 * 16 + Y) * 64 + Slot % 4 * 16 + X) * 4 + C;
-						ASSERT_NEAR(std::to_integer<int>(Grid[Offset]), SRGB(Sum / 16), 2) << Slot;
+						float Sum = 0;
+						for (int J = 0; J < 4; ++J)
+							for (int I = 0; I < 4; ++I)
+								Sum += Linear(((4 * Y + J) * 64 + 4 * X + I) * 4 + C);
+						for (int Slot : TileSlots)
+						{
+							const int Offset = ((Slot / 4 * 16 + Y) * 64 + Slot % 4 * 16 + X) * 4 + C;
+							ASSERT_NEAR(std::to_integer<int>(Grid[Offset]), SRGB(Sum / 16), 2) << Slot;
+						}
 					}
-				}
+		};
+		ASSERT_NO_FATAL_FAILURE(CheckTiles({0, 2, 4}));
+
+		// FinalImage must see the normal fused display pass, or the last production
+		// material when present. The latter replaces RGB with the known mix above.
+		const auto Compare = [](const FByteBuffer& A, const FByteBuffer& B) {
+			ASSERT_EQ(A.size(), B.size());
+			for (size_t I = 0; I < A.size(); ++I)
+				if (I % 4 != 3) ASSERT_NEAR(std::to_integer<int>(A[I]), std::to_integer<int>(B[I]), 2) << I;
+		};
+		FByteBuffer Production, Final, Selected;
+		for (float Exposure : {-2.f, 3.f})
+		{
+			EV = Exposure;
+			for (bool Filter : {false, true})
+			{
+				SCOPED_TRACE(std::format("EV={} FXAA={}", Exposure, Filter));
+				FXAA = Filter;
+				Effect = false;
+				ASSERT_NO_FATAL_FAILURE(Render("", Plain));
+				auto Probe = std::make_shared<FBufferVisualizationCapture>(
+					FBufferCaptureRequest{.Targets = {"FinalImage"}, .Pixel = FIntPoint{32, 32}});
+				ASSERT_NO_FATAL_FAILURE(Render("", Selected, Probe));
+				ASSERT_EQ(Wait(Probe), EBufferCaptureState::Complete);
+				EXPECT_TRUE(Plain == Selected) << "Capture changed production bytes";
+				ASSERT_NO_FATAL_FAILURE(Render("FinalImage", Final));
+				ASSERT_NO_FATAL_FAILURE(Compare(Plain, Final));
+				Effect = true;
+				ASSERT_NO_FATAL_FAILURE(Render("", Production));
+				EXPECT_NE(Plain, Production);
+				ASSERT_NO_FATAL_FAILURE(Render("M_PP_FinalImage", Final));
+				ASSERT_NO_FATAL_FAILURE(Compare(Production, Final));
+				ASSERT_NO_FATAL_FAILURE(Compare(After, Final));
+			}
+		}
+
+		Data.SetCurrentOverviewMaterialNames("FinalImage,,M_PP_FinalImage");
+		FBufferCaptureRequest Request{.Targets = {"FinalImage"}, .Directory = std::filesystem::current_path() / "FinalImage"};
+		auto Raw = std::make_shared<FBufferVisualizationCapture>(Request);
+		ASSERT_NO_FATAL_FAILURE(Render("Overview", Grid, Raw));
+		ASSERT_EQ(Wait(Raw), EBufferCaptureState::Complete) << Raw->GetResult().Error;
+		const auto& Pixels = Raw->GetResult().Images.front().Pixels;
+		ASSERT_EQ(Pixels.size(), 64u * 64 * 16);
+		for (int I = 0; I < 64 * 64 * 4; ++I)
+		{
+			if (I % 4 == 3) continue;
+			float Value;
+			std::memcpy(&Value, Pixels.data() + I * 4, 4);
+			ASSERT_NEAR(Value, Linear(I), .001f);
+		}
+		ASSERT_NO_FATAL_FAILURE(CheckTiles({0, 2}));
+		Request.Pixel = FIntPoint{32, 32};
+		auto Pixel = std::make_shared<FBufferVisualizationCapture>(Request);
+		ASSERT_NO_FATAL_FAILURE(Render("", Selected, Pixel));
+		EXPECT_EQ(Production, Selected);
+		ASSERT_EQ(Wait(Pixel), EBufferCaptureState::Complete);
+		const auto& Value = Pixel->GetResult().Images.front().Pixels;
+		ASSERT_EQ(Value.size(), 16u);
+		EXPECT_EQ(std::memcmp(Value.data(), Pixels.data() + (32 * 64 + 32) * 16, 16), 0);
+
+		Request.Pixel.reset();
+		Request.Output = EBufferCaptureOutput::LinearPFM;
+		auto File = std::make_shared<FBufferVisualizationCapture>(Request);
+		ASSERT_NO_FATAL_FAILURE(Render("", Selected, File));
+		ASSERT_EQ(Wait(File), EBufferCaptureState::Complete);
+		const auto PFM = FFileHelper::LoadFileToArray(File->GetResult().Images.front().File);
+		ASSERT_TRUE(PFM);
+		constexpr size_t Header = std::string_view("PF\n64 64\n-1.0\n").size();
+		ASSERT_EQ(PFM->size(), Header + 64*64*12);
+		for (int Y = 0; Y < 64; ++Y)
+			for (int X = 0; X < 64; ++X)
+				ASSERT_EQ(std::memcmp(PFM->data() + Header + ((63-Y)*64+X)*12, Pixels.data() + (Y*64+X)*16, 12), 0);
+
+		Effect = false;
+		Request.Output = EBufferCaptureOutput::PNG;
+		auto PNG = std::make_shared<FBufferVisualizationCapture>(Request);
+		ASSERT_NO_FATAL_FAILURE(Render("SurfaceMix", Selected, PNG));
+		ASSERT_EQ(Wait(PNG), EBufferCaptureState::Complete);
+		ASSERT_NO_FATAL_FAILURE(Compare(Single, Selected));
+		EXPECT_NE(Plain, Selected);
+		auto Decoded = Image::DecodeImageFromFile(PNG->GetResult().Images.front().File.string());
+		ASSERT_TRUE(Decoded);
+		ASSERT_NO_FATAL_FAILURE(Compare(Plain, Decoded->Pixels));
+		Data.SetCurrentOverviewMaterialNames("SurfaceMix,,M_After,Missing,M_Mix");
 	}
 }

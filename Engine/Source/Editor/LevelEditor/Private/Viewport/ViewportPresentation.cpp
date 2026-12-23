@@ -1200,13 +1200,19 @@ namespace Durin::LevelEditor
 		if (!ActiveBuffer.empty())
 		{
 			const auto Reason = GetBufferVisualizationData().GetUnavailableReason(ViewportClient->GetViewSettings());
-			const auto Label = Reason.empty() ? std::string(ActiveBuffer) : std::format("{} — {}", ActiveBuffer, Reason);
+			auto Label = Reason.empty() ? std::string(ActiveBuffer) : std::format("{} — {}", ActiveBuffer, Reason);
+			if (const auto& Status = ViewportClient->GetBufferCaptureStatus(); !Status.empty())
+				Label += "\n" + Status;
 			const ImVec2 Position(Layout.ViewModeButtonPosition.x, Layout.BackgroundMax.y + MonaImGui::ScaleUI(5.f));
-			const auto Size = ImGui::CalcTextSize(Label.c_str());
 			const auto Padding = ImGui::GetStyle().FramePadding;
+			const auto Stats = CalculateViewportStatisticsOverlayLayout(ViewportMin, ViewportMax, true);
+			const float Right = Stats.bPanelVisible ? Stats.PanelMin.x : ViewportMax.x;
+			const float Wrap = std::max(ImGui::GetFontSize(), Right - Position.x - Padding.x * 3.f);
+			const auto Size = ImGui::CalcTextSize(Label.c_str(), nullptr, false, Wrap);
 			DrawList->PushClipRect(ViewportMin, ViewportMax, true);
 			DrawList->AddRectFilled(Position, Add(Position, Add(Size, Mul(Padding, 2.f))), ImGui::GetColorU32(ImGuiCol_PopupBg));
-			DrawList->AddText(Add(Position, Padding), ImGui::GetColorU32(ImGuiCol_Text), Label.c_str());
+			DrawList->AddText(nullptr, 0.f, Add(Position, Padding), ImGui::GetColorU32(ImGuiCol_Text),
+				Label.c_str(), nullptr, Wrap);
 			DrawList->PopClipRect();
 		}
 		const std::string ViewModeTooltip = std::format(

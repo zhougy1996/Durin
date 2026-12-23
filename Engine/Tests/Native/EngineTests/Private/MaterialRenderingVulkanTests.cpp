@@ -4134,6 +4134,20 @@ TEST_F(FMaterialRenderingVulkanTests, ProjectVisualizationSurvivesQueuedPackageR
 	EXPECT_FALSE(Data.GetMaterial("Specular"));
 }
 
+// Reference for two 2x reductions of a 64x64 sRGB image in display-linear space.
+static float FilterTileChannel(const Durin::FByteBuffer& Pixels, int X, int Y, int C)
+{
+	float Sum = 0;
+	for (int J = 0; J < 4; ++J)
+		for (int I = 0; I < 4; ++I)
+		{
+			const float V = std::to_integer<int>(Pixels[((4*Y+J)*64 + 4*X+I)*4+C]) / 255.f;
+			Sum += V <= .04045f ? V / 12.92f : std::pow((V+.055f)/1.055f, 2.4f);
+		}
+	const float V = Sum / 16;
+	return V <= .0031308f ? V*12.92f : 1.055f*std::pow(V, 1.f/2.4f)-.055f;
+}
+
 TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisplayAndRouteChanges)
 {
 	using namespace Durin;
@@ -4152,7 +4166,7 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	ASSERT_NO_FATAL_FAILURE(Fixture.Init());
 	const auto Level = Fixture.Scene->GetFeatureLevel();
 	for (const auto* Name : {"Specular", "GeometricNormal", "ShadingModel", "SceneDepthWorldUnits",
-		"DeviceDepth", "SceneColor", "PreTonemapHDRColor", "PostTonemapHDRColor", "AmbientOcclusion"})
+		"DeviceDepth", "SceneColor", "PreTonemapHDRColor", "PostTonemapHDRColor", "FinalImage", "AmbientOcclusion"})
 	{
 		SCOPED_TRACE(Name);
 		auto* Material = Data.GetMaterial(Name);
@@ -4291,6 +4305,10 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	EXPECT_EQ(Scene, Plain);
 	EXPECT_EQ(Pre, Plain);
 	EXPECT_EQ(Post, Plain);
+	FByteBuffer Final;
+	ASSERT_NO_FATAL_FAILURE(Capture("M_PP_FinalImage", Final));
+	for (size_t I = 0; I < Plain.size(); ++I)
+		if (I % 4 != 3) ASSERT_NEAR(std::to_integer<int>(Final[I]), std::to_integer<int>(Plain[I]), 1);
 
 	// Input0 at the first HDR location precedes the production BaseColor effect.
 	// Fixed inputs 2 and 3 include that effect, with exactly one display transform.
@@ -4324,15 +4342,7 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 			for (int X = 1; X < 15; ++X)
 				for (int C = 0; C < 3; ++C)
 				{
-					float Sum = 0;
-					for (int J = 0; J < 4; ++J)
-						for (int I = 0; I < 4; ++I)
-						{
-							const float V = std::to_integer<int>(Single[((4*Y+J)*64 + 4*X+I)*4+C]) / 255.f;
-							Sum += V <= .04045f ? V / 12.92f : std::pow((V+.055f)/1.055f, 2.4f);
-						}
-					const float V = Sum / 16;
-					const float Expected = V <= .0031308f ? V*12.92f : 1.055f*std::pow(V, 1.f/2.4f)-.055f;
+					const float Expected = FilterTileChannel(Single, X, Y, C);
 					const auto Offset = ((Slot/4*16+Y)*64 + Slot%4*16+X)*4+C;
 					ASSERT_NEAR(std::to_integer<int>(Grid[Offset]), Expected * 255, 2) << Slot << " " << X << " " << Y;
 				}
@@ -4445,14 +4455,14 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationResolvesIndependentView
 	Data.IterateOverAvailableMaterials(Iterator);
 	EXPECT_EQ(Iterator.Names, (std::vector<FName>{"BaseColor", "WorldNormal", "Roughness", "Metallic", "SceneDepth", "MaterialAO",
 		"Specular", "GeometricNormal", "ShadingModel", "SceneDepthWorldUnits", "DeviceDepth", "SceneColor",
-		"PreTonemapHDRColor", "PostTonemapHDRColor", "AmbientOcclusion"}));
+		"PreTonemapHDRColor", "PostTonemapHDRColor", "FinalImage", "AmbientOcclusion"}));
 	ASSERT_EQ(Data.GetOverviewMaterials().size(), 16u);
 	EXPECT_EQ(Data.GetOverviewMaterials()[9], FName("AmbientOcclusion"));
 	EXPECT_EQ(Data.GetOverviewMaterials()[12], FName("SceneDepth"));
 	EXPECT_EQ(Data.GetRecord("WorldNormal"), Data.GetRecord("M_PP_WorldNormal"));
 	EXPECT_EQ(Data.GetMaterialDisplayName("M_PP_WorldNormal"), "World Normal");
-	EXPECT_TRUE(Data.GetMaterialEnableOnMobile("WorldNormal"));
-	EXPECT_FALSE(Data.GetMaterialApplyAutoExposure("WorldNormal"));
+	EXPECT_TRUE(Data.GetRecord("WorldNormal")->bEnableOnMobile);
+	EXPECT_FALSE(Data.GetRecord("WorldNormal")->bApplyAutoExposure);
 	EXPECT_EQ(Data.GetRecord("SceneDepth")->InspectionTarget, FName("SceneDepthWorldUnits"));
 	EXPECT_EQ(Data.GetRecord("M_PP_WorldNormal")->DecodePixel({0.f, .5f, 1.f, .25f}), FVector4f(-1, 0, 1, .25f));
 
@@ -4472,11 +4482,11 @@ r.ShowTest: false
 	FBufferVisualizationData Local;
 	ASSERT_TRUE(Local.Initialize(Config.GetRootView()));
 	EXPECT_EQ(Local.GetMaterial("Test"), Data.GetMaterial("BaseColor"));
-	EXPECT_TRUE(Local.GetMaterialApplyAutoExposure("Test"));
+	EXPECT_TRUE(Local.GetRecord("Test")->bApplyAutoExposure);
 	EXPECT_EQ(Local.GetRecord("Test")->InspectionTarget, FName("Test"));
 	EXPECT_TRUE(Local.GetRecord("Test")->Units.empty());
 	EXPECT_EQ(Local.GetRecord("Test")->DecodePixel({0.f, .5f, 1.f, .25f}), FVector4f(0, .5f, 1, .25f));
-	EXPECT_FALSE(Local.GetMaterialEnableOnMobile("Test"));
+	EXPECT_FALSE(Local.GetRecord("Test")->bEnableOnMobile);
 	Iterator.Names.clear();
 	Local.IterateOverAvailableMaterials(Iterator);
 	ASSERT_FALSE(Iterator.Names.empty());
@@ -4492,20 +4502,23 @@ r.ShowTest: false
 	Snapshot.ConfigureBufferVisualizationSettings();
 	Data.SetCurrentOverviewMaterialNames(" SceneDepth, ,M_PP_WorldNormal");
 	const auto& Visualization = Snapshot.GetBufferVisualizationSettings();
-	ASSERT_EQ(Visualization.OverviewMaterials.size(), 16u);
-	EXPECT_EQ(Visualization.OverviewMaterials[3], FName("WorldNormal"));
+	ASSERT_EQ(Visualization.OverviewSlotCount, 16u);
+	ASSERT_GE(Visualization.Materials.size(), 4u);
+	EXPECT_EQ(Visualization.Materials[3].Name, FName("WorldNormal"));
+	EXPECT_EQ(Visualization.Materials[3].OverviewSlots, std::vector<size_t>{3});
 	EXPECT_EQ(Visualization.Materials.size(), 11u);
 	Snapshot.ConfigureBufferVisualizationSettings();
-	ASSERT_EQ(Visualization.OverviewMaterials.size(), 3u);
-	EXPECT_TRUE(Visualization.OverviewMaterials[1].IsNone());
+	ASSERT_EQ(Visualization.OverviewSlotCount, 3u);
 	ASSERT_EQ(Visualization.Materials.size(), 2u);
+	EXPECT_EQ(Visualization.Materials[0].OverviewSlots, std::vector<size_t>{0});
+	EXPECT_EQ(Visualization.Materials[1].OverviewSlots, std::vector<size_t>{2});
 	EXPECT_EQ(Visualization.Materials[0].Material, Fixture.Proxies[4]);
 	EXPECT_EQ(Visualization.Materials[1].Material, Fixture.Proxies[1]);
 	Snapshot.Settings.CurrentBufferVisualizationMode = "Retired";
 	Snapshot.ConfigureBufferVisualizationSettings();
 	EXPECT_FALSE(Snapshot.Settings.bVisualizeBuffer);
 	EXPECT_TRUE(Visualization.Materials.empty());
-	EXPECT_TRUE(Visualization.OverviewMaterials.empty());
+	EXPECT_EQ(Visualization.OverviewSlotCount, 0u);
 
 	auto& Renderer = Rendering->GetRenderer();
 	struct FResult
@@ -4515,7 +4528,8 @@ r.ShowTest: false
 		uint64 Frame = 0;
 	};
 	const auto Render = [&](bool Left, bool Right, FResult& Out, bool Overview = false,
-		std::shared_ptr<FBufferVisualizationCapture> Capture = {}, uint32 Size = 64, FVector2f Range = {0, 1}) {
+		std::shared_ptr<FBufferVisualizationCapture> Capture = {}, uint32 Size = 64, FVector2f Range = {0, 1},
+		const char* RightTarget = " SceneDepth ", float EV = 0.f) {
 		FSceneViewFamily Family;
 		Family.Scene = &*Fixture.Scene;
 		Family.bCaptureGraph = true;
@@ -4525,13 +4539,14 @@ r.ShowTest: false
 			Eye.ViewFamily = &Family;
 			Eye.UnconstrainedViewRect.X = I * Size;
 			Eye.MaterialTimeSeconds = 0;
-			ASSERT_TRUE(Data.SetVisualizationTarget(Eye.Settings, Overview ? "Overview" : I ? " SceneDepth " : "M_PP_WorldNormal"));
+			ASSERT_TRUE(Data.SetVisualizationTarget(Eye.Settings, Overview ? "Overview" : I ? RightTarget : "M_PP_WorldNormal"));
 			EXPECT_FALSE(Data.SetVisualizationTarget(Eye.Settings, "Missing"));
 			Eye.Settings.bVisualizeBuffer = I ? Right : Left;
 			if (I)
 			{
 				Eye.Settings.BufferCapture = Capture;
 				Eye.Settings.BufferVisualizationRange = Range;
+				Eye.Settings.PostProcess.ExposureEV = EV;
 			}
 			AddSceneView(std::move(Eye));
 		}
@@ -4549,6 +4564,9 @@ r.ShowTest: false
 			ASSERT_TRUE(Result.GraphCapture);
 			const auto& Graph = *Result.GraphCapture;
 			EXPECT_EQ(std::ranges::count(Graph.Passes, "View[1]/Scene.BufferReadback", &FRDGPassCapture::Name), Capture ? 2 : 0);
+			if (Right && std::string_view(RightTarget) == "Overview")
+				for (const auto* Stage : {"View[1]/Scene.MaterialHalfSize", "View[1]/Scene.MaterialQuarterSize"})
+					EXPECT_EQ(std::ranges::count(Graph.Passes, Stage, &FRDGPassCapture::Name), 1);
 			Out.Passes = Graph.Passes.size();
 			Out.Resources = Graph.Resources.size();
 			for (int I = 0; I < 2; ++I)
@@ -4627,6 +4645,9 @@ r.ShowTest: false
 	EXPECT_EQ(Captured.Image, Pair.Image);
 	EXPECT_EQ(Batch.Width, 63u);
 	EXPECT_EQ(Batch.Height, 61u);
+	EXPECT_EQ(Batch.Images[0].Name, FName("WorldNormal"));
+	EXPECT_EQ(Batch.Images[1].Name, FName("SceneDepthWorldUnits"));
+	EXPECT_EQ(Batch.Images[2].Name, Batch.Images[0].Name);
 	EXPECT_EQ(Batch.Images[0].Pixels, Batch.Images[2].Pixels);
 	ASSERT_EQ(Batch.Images[1].Pixels.size(), 63u * 61 * 16);
 	const auto Read = [](const FByteBuffer& Data, size_t Offset) {
@@ -4656,6 +4677,36 @@ r.ShowTest: false
 	ASSERT_TRUE(Decoded);
 	EXPECT_EQ(Decoded->Width, 63u);
 	EXPECT_NEAR(std::to_integer<int>(Decoded->Pixels[0]), 188, 1);
+	// Compare the right view at full resolution with the first tile and its PNG.
+	Data.SetCurrentOverviewMaterialNames("SceneColor,,M_PP_SceneColor");
+	for (float EV : {-2.f, 3.f})
+	{
+		const FVector2f Range{0.f, 2.f};
+		auto Export = Request;
+		Export.Targets = {"M_PP_SceneColor", "Specular", "SceneColor"};
+		auto Images = std::make_shared<FBufferVisualizationCapture>(Export);
+		FResult SingleColor, Tiles;
+		ASSERT_NO_FATAL_FAILURE(Render(false, true, SingleColor, false, {}, 64, Range, "SceneColor", EV));
+		ASSERT_NO_FATAL_FAILURE(Render(false, true, Tiles, false, Images, 64, Range, "Overview", EV));
+		ASSERT_EQ(Wait(Images), EBufferCaptureState::Complete) << Images->GetResult().Error;
+		auto Color = Image::DecodeImageFromFile(Images->GetResult().Images.front().File.string());
+		ASSERT_TRUE(Color);
+		ASSERT_EQ(Color->Pixels.size(), 64u * 64 * 4);
+		for (int Y = 0; Y < 64; ++Y)
+			for (int X = 0; X < 64; ++X)
+				for (int C = 0; C < 3; ++C)
+					ASSERT_NEAR(std::to_integer<int>(Color->Pixels[(Y*64+X)*4+C]),
+						std::to_integer<int>(SingleColor.Image[(Y*128+64+X)*4+C]), 2);
+		for (int Y = 1; Y < 15; ++Y)
+			for (int X = 1; X < 15; ++X)
+				for (int C = 0; C < 3; ++C)
+				{
+					const auto Offset = (Y*128+64+X)*4+C;
+					EXPECT_EQ(Tiles.Image[Offset], Tiles.Image[Offset+32*4]);
+					const float Expected = FilterTileChannel(Color->Pixels, X, Y, C);
+					ASSERT_NEAR(std::to_integer<int>(Tiles.Image[Offset]), Expected * 255, 2);
+				}
+	}
 	Request.Output = EBufferCaptureOutput::LinearPFM;
 	auto Linear = std::make_shared<FBufferVisualizationCapture>(Request);
 	ASSERT_NO_FATAL_FAILURE(Render(false, false, Captured, true, Linear));
@@ -4671,7 +4722,7 @@ r.ShowTest: false
 	auto Canceled = std::make_shared<FBufferVisualizationCapture>(Request);
 	Canceled->Begin({.Width = 1, .Height = 1, .Images = {{FName("WorldNormal")}}});
 	Canceled->Cancel();
-	Canceled->Receive("WorldNormal", FByteBuffer(16));
+	Canceled->Receive({0}, FByteBuffer(16));
 	EXPECT_EQ(Canceled->GetState(), EBufferCaptureState::Canceled);
 
 	// An invalid submission must not leave the caller waiting for a future frame.
@@ -4763,6 +4814,11 @@ TEST_F(FMaterialRenderingVulkanTests, InspectionGraphsReadOneDeferredViewIndepen
 	Properties.bIsBlendable = false;
 	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
 	ASSERT_NO_FATAL_FAILURE(Tests::VerifyVolumeTrack(Rendering->GetRenderer(), Fixture, *World, Camera, true));
+	if (const auto* Directory = std::getenv("DURIN_BUFFER_VISUALIZATION_EVIDENCE_DIR"))
+	{
+		struct FCleanup { ~FCleanup() { GetBufferVisualizationData().Shutdown(); } } Cleanup;
+		Tests::Inspection::Measure(Rendering->GetRenderer(), Fixture, Directory, true);
+	}
 	if (const auto* Directory = std::getenv("DURIN_INSPECTION_EVIDENCE_DIR"))
 		Tests::Inspection::Measure(Rendering->GetRenderer(), Fixture, Directory);
 }

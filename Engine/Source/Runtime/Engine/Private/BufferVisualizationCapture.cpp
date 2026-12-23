@@ -42,20 +42,22 @@ namespace Durin
 		State = EState::Processing;
 	}
 
-	void FBufferVisualizationCapture::Receive(FName Name, FByteBuffer Pixels)
+	void FBufferVisualizationCapture::Receive(std::vector<size_t> Slots, FByteBuffer Pixels)
 	{
 		if (State != EState::Processing) return;
+		if (Slots.empty() || std::ranges::any_of(Slots, [&](size_t I) { return I >= Result.Images.size(); }))
+			return Fail("Invalid capture output slot.");
 		const auto Expected = size_t(Result.Width) * Result.Height * (Request.Output == EBufferCaptureOutput::PNG ? 4 : 16);
 		if (!Expected || Pixels.size() != Expected) return Fail("GPU readback failed.");
-		auto Work = [Self = shared_from_this(), Name, Pixels = std::move(Pixels)]() mutable {
-			Self->Deliver(Name, std::move(Pixels));
+		auto Work = [Self = shared_from_this(), Slots = std::move(Slots), Pixels = std::move(Pixels)]() mutable {
+			Self->Deliver(std::move(Slots), std::move(Pixels));
 		};
 		if (IsTaskSchedulerRunning()) (void)Tasks::Launch("BufferVisualization.Export", std::move(Work));
 		else Work();
 	}
 
 	// Each canonical material delivers once. Duplicate slots share readback and encoding.
-	void FBufferVisualizationCapture::Deliver(FName Channel, FByteBuffer Pixels)
+	void FBufferVisualizationCapture::Deliver(std::vector<size_t> Slots, FByteBuffer Pixels)
 	{
 		if (State != EState::Processing) return;
 		FByteBuffer Encoded;
@@ -66,15 +68,13 @@ namespace Durin
 				: Image::EncodeRgba32fPfm(Pixels, Result.Width, Result.Height, Encoded);
 			if (!Encode) return Fail("Buffer encoding failed.");
 		}
-		auto Copies = std::ranges::count(Result.Images, Channel, &FBufferCaptureImage::Name);
-		for (size_t I = 0; I < Result.Images.size(); ++I)
+		for (size_t I : Slots)
 		{
 			auto& Image = Result.Images[I];
-			if (Image.Name != Channel) continue;
 			std::filesystem::path File;
 			if (Request.Output != EBufferCaptureOutput::Pipe)
 			{
-				std::string Name(Channel.ToString());
+				std::string Name(Image.Name.ToString());
 				for (auto& C : Name)
 					if (!std::isalnum(static_cast<unsigned char>(C))) C = '_';
 				Name.resize(std::min<size_t>(Name.size(), 80));
@@ -94,7 +94,7 @@ namespace Durin
 			}
 			FByteBuffer Output;
 			if (Request.Output == EBufferCaptureOutput::Pipe)
-				Output = --Copies ? Pixels : std::move(Pixels);
+				Output = I == Slots.back() ? std::move(Pixels) : Pixels;
 			std::lock_guard Lock(Mutex);
 			if (State != EState::Processing) return;
 			Image.File = std::move(File);

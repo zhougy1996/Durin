@@ -10,29 +10,20 @@ namespace Durin
 	struct FPreparedPostProcess;
 	struct FVisualizeBufferInputs;
 
+	struct FBufferDisplay
+	{
+		float Exposure = 0.f; // Zero bypasses tone mapping.
+		FVector2f Range{0.f, 1.f};
+	};
+
 	struct FVisualizeBufferContext
 	{
 		FScreenPassTexture Buffer;
 		std::vector<FScreenPassTexture> OverviewBuffers;
 		FVisualizeBufferInputs* Inputs = nullptr;
 		size_t DumpCount = 0;
-		bool bUnavailable = false;
-		bool bApplyAutoExposure = false;
+		FBufferDisplay Display;
 	};
-
-	inline bool IsVisualizeGBufferDumpToFileEnabled(const FSceneView& View)
-	{
-		const auto& Capture = View.Settings.BufferCapture;
-		return Capture && Capture->GetState() == EBufferCaptureState::Requested
-			&& Capture->Request.Output != EBufferCaptureOutput::Pipe;
-	}
-
-	inline bool IsVisualizeGBufferDumpToPipeEnabled(const FSceneView& View)
-	{
-		const auto& Capture = View.Settings.BufferCapture;
-		return Capture && Capture->GetState() == EBufferCaptureState::Requested
-			&& Capture->Request.Output == EBufferCaptureOutput::Pipe;
-	}
 
 	void FinalizeBufferCapture(const FSceneView& View, uint32 ViewIndex, const FVisualizeBufferContext& Context);
 
@@ -44,6 +35,6 @@ namespace Durin
 		FVisualizeBufferContext& Context, FRDGTextureRef Production, FRDGTextureSRVRef& Bloom) -> FRDGTextureRef;
 
 	void AddVisualizeBufferMaterialPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FPostProcessFeatureInputs& Inputs, FPostProcessMaterialInputs MaterialInputs,
+		const FPostProcessFeatureInputs& Inputs, EBufferVisualizationStage Stage, FPostProcessMaterialInputs MaterialInputs,
 		FVisualizeBufferContext& Context);
 }

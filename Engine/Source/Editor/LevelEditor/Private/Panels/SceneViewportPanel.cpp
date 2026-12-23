@@ -694,15 +694,6 @@ namespace Durin::LevelEditor
 			|| !ViewportClient->BuildViewMatrices(ViewWidth, ViewHeight, SceneView)) return;
 		ViewportClient->UpdateBufferCapture(ViewWidth, ViewHeight);
 		if (Input.bCancel) ViewportClient->CancelBufferCapture();
-		const auto& Status = ViewportClient->GetBufferCaptureStatus();
-		if (!Status.empty())
-		{
-			auto* List = ImGui::GetWindowDrawList();
-			const ImVec2 Min{ViewportMin.x + 8, ToolbarLayout.BackgroundMax.y + 6};
-			const auto Size = ImGui::CalcTextSize(Status.c_str());
-			List->AddRectFilled(Min, {Min.x + Size.x + 10, Min.y + Size.y + 8}, IM_COL32(0, 0, 0, 210), 3.f);
-			List->AddText({Min.x + 5, Min.y + 4}, IM_COL32_WHITE, Status.c_str());
-		}
 		if (bInspect)
 		{
 			const auto& Settings = ViewportClient->GetViewSettings();

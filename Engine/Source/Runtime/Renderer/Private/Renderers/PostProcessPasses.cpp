@@ -345,6 +345,7 @@ namespace Durin::PostProcess
 			Resources.SceneColorSampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
 
 		FPreparedPostProcess Draw;
+		Draw.ExposureScale = DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
 		const bool bEnableFXAA = View.Settings.PostProcess.bEnableFXAA;
 		Draw.bClearFamilyOutput = OutputLoad == EPostProcessOutputLoad::ClearFamily;
 		const auto LoadAction = OutputLoad == EPostProcessOutputLoad::Load
@@ -381,7 +382,7 @@ namespace Durin::PostProcess
 	}
 
 	auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
-		const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
+		const FPreparedPostProcess& Prepared, const FSceneView& View,
 		FRDGTextureRef SceneColor) -> FRDGTextureSRVRef
 	{
 		using FParameters = FBloomFragmentShader::FParameters;
@@ -390,7 +391,7 @@ namespace Durin::PostProcess
 		const uint32 LevelLimit = bQuarter ? MaxLevels - 1 : MaxLevels;
 		const EBloomStage ExtractStage = bQuarter ? EBloomStage::ExtractQuarter : EBloomStage::Extract;
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		const float ExposureScale = DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
+		const auto& Draw = Prepared.Bloom;
 		auto AddPass = [&](std::string Name, EBloomStage Stage, FIntPoint Extent,
 			FRDGTextureSRVRef Source, FRDGTextureSRVRef Detail = nullptr) -> FRDGTextureSRVRef
 		{
@@ -409,7 +410,7 @@ namespace Durin::PostProcess
 				static_cast<uint32>(SourceExtent.x), static_cast<uint32>(SourceExtent.y)};
 			const FVector2f InvSourceSize(1.0f / SourceExtent.x, 1.0f / SourceExtent.y);
 			const FBloomPassUniform Uniform{GetViewRectUV(SourceRect, InvSourceSize), InvSourceSize,
-				ExposureScale, static_cast<uint32>(Stage)};
+				Prepared.ExposureScale, static_cast<uint32>(Stage)};
 			Parameters->BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 
 			const FSceneViewRect Rect{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)};
@@ -483,8 +484,7 @@ namespace Durin::PostProcess
 					1.0f / static_cast<float>(Extent.y));
 				ViewUniform.SourceRect = GetViewRectUV(OutputRect, ViewUniform.InvRenderTargetSize);
 				ViewUniform.DisplayReferred = {Draw.bDisplayReferred ? 1.f : 0.f, Draw.DisplayRange.x, Draw.DisplayRange.y, 0.f};
-				ViewUniform.ExposureScale =
-					DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
+				ViewUniform.ExposureScale = Draw.ExposureScale;
 				if (Bloom)
 				{
 					ViewUniform.BloomIntensity = 0.15f;

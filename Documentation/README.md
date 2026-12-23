@@ -110,6 +110,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Production frame preparation, feature ordering, transient allocation, or output transactions | [Renderer frame preparation](Runtime/Rendering/Pipeline/RendererFramePreparation.md) |
 | Rendering statistics overlay, diagnostics panel, or sampled graph inspection UI | [Viewport rendering diagnostics](Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md) |
 | GBuffer encoding, reconstruction, diagnostics, memory, or lifecycle | [Minimal GBuffer contract](Runtime/Rendering/Pipeline/GBuffer.md) |
+| Buffer Visualization, Overview tiles, pixel inspection or FinalImage export | [Viewport guide](Editor/Guides/BufferVisualization.md) and [material inputs](Runtime/Rendering/Materials/MaterialSceneInputs.md#independent-inspection-materials) |
 | Deferred directional lighting, parity, diagnostics, memory, or qualification | [Deferred directional lighting](Runtime/Rendering/Features/DeferredDirectionalLighting.md) |
 | Volumetric-cloud components, eligibility, scene selection, or texture-reference recovery | [Volumetric cloud scene contract](Runtime/Rendering/Features/VolumetricCloudSceneContract.md) |
 | Volumetric-cloud spatial inputs, compute/fragment fallback, composition order, target budget, or recovery | [Volumetric cloud spatial rendering](Runtime/Rendering/Features/VolumetricCloudSpatialRendering.md) |

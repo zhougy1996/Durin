@@ -4,6 +4,8 @@ Summary: Defines deferred lighting ownership, composition, shader inputs, lifecy
 
 Modules: Renderer, RenderCore
 
+Last reviewed: 2026-12-22
+
 The deferred lighting path evaluates opaque and masked DefaultLit/ClearCoat material records
 over the [minimal GBuffer](../Pipeline/GBuffer.md). Every solid Lit
 view requires deferred opaque ownership; no complete forward Lit route or
@@ -183,9 +185,12 @@ invalid records and background depth. Sorted translucency follows lighting.
 ## Diagnostics and lifecycle
 
 Per-view counters report production availability. Qualification reads HDR
-SceneColor before display mapping. Buffer Visualization reads production
-AO through the material path and leaves light visibility, shadow setup
-and grid selection unchanged.
+SceneColor before display mapping.
+[Buffer Visualization](../Materials/MaterialSceneInputs.md#independent-inspection-materials)
+reads resolved screen-space visibility through AmbientOcclusion. Disabled
+AO yields white. MaterialAO reads the authored material channel. Neither
+selection forces GTAO or changes light visibility, shadow setup or grid
+selection. Use FinalImage to inspect the completed production output.
 
 Injected shader, pipeline, and target failures plus GBuffer unavailability,
 missing-environment fallback, missing/disabled-shadow fallback, resize, reload,

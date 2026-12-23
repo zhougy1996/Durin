@@ -257,8 +257,33 @@ it changes and preserves gaps within the first 16 entries. An empty list
 leaves the scene visible. Set `bVisualizeBuffer` to false to restore normal
 rendering.
 
-Overview evaluates each distinct canonical target once per view at its
-authored location. Every evaluation reads the same inputs as its isolated
+Engine resolves each submitted view into unique materials and their
+destination slots. Renderer evaluates each material once per view for
+single display, Overview and explicit capture together. A duplicate
+slot shares the same result and readback. LevelEditor owns selection,
+label placement, hit testing and status in the
+[viewport guide](../../../Editor/Guides/BufferVisualization.md).
+
+The input boundary determines which effects the result contains.
+
+| Target | Source | Display |
+| --- | --- | --- |
+| SceneColor | Input0 before the ordinary before-bloom chain | Apply manual exposure and display mapping |
+| PreTonemapHDRColor | Fixed Input2 before tone mapping | Apply manual exposure and display mapping |
+| PostTonemapHDRColor | Fixed Input3 after tone mapping and before FXAA | Already display-linear |
+| FinalImage | Input0 after production effects including enabled FXAA and the after-tonemapping chain | Already display-linear, before visualization and editor overlays |
+
+Set `UseFinalImage: true` only on an after-tonemapping visualization
+material. Renderer reuses the completed production material output. When
+the ordinary final draw fuses display mapping and FXAA, it writes an
+RGBA32F intermediate shared by presentation and the requested material.
+This preserves precision before display encoding. The catalog suppresses
+`ApplyAutoExposure` for this stage. For other stages the flag selects the
+view's manual EV scale. Data channels bypass the HDR transform. Single
+display, tiles and PNG normalize the selected range before conversion.
+Floating-point output ignores the display range.
+
+Every Overview evaluation reads the same inputs as its isolated
 view. The first reduction applies manual exposure and display mapping to
 HDR samples before filtering. The second reduction produces a quarter-size
 RGBA16F texture shared by repeated slots. Each step rounds dimensions up

@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-12
+Last reviewed: 2026-12-22
 
 ## Scope and Ownership
 
@@ -224,7 +224,10 @@ attachment and retained bytes. Tests can read the four records and the
 RGBA16F SceneColor seed in the post-base-pass extension before lighting.
 Production allocates no separate emissive texture. Use WorldNormal and
 GeometricNormal for decoded normals, DeviceDepth for raw D32, and
-SceneDepthWorldUnits for linear view depth.
+SceneDepthWorldUnits for linear view depth. The
+[visualization catalog](../Materials/MaterialSceneInputs.md#independent-inspection-materials)
+uses the shared material decode for these channels. Repeated tiles and
+exports share one geometry submission per view.
 
 Per-view GPU-culling diagnostics report policy-disabled, unsupported,
 no eligible groups, incompatible inputs, capacity, preparation and dispatch-admission outcomes,
