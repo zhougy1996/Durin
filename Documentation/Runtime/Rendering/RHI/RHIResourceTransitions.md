@@ -81,16 +81,36 @@ Extraction slots and GPU completion do not update access.
 ## Split Transition Contract
 
 `Experimental/RHITransition.h` defines one execution-local, single-use
-transition object. `RHICreateTransition` validates and copies its exact buffer
+transition object. Set `FRHITransitionDesc::SrcPipelines` and `DstPipelines`
+to the effective recording pipelines. RDG resolves graphics fallback before
+creation. Both endpoints must currently name the same single pipeline.
+`AsyncCompute` requires an independent compute queue. The factory rejects
+unset, combined or unknown masks, cross-pipeline pairs and empty resource
+lists. An ordinary empty `Transition` remains a no-op.
+
+`RHICreateTransition` validates and owns the description's exact buffer
 and texture ranges, and the object retains every resource through its final
-recorded and backend use. `BeginTransition` and `EndTransition` must pair on the
-same command list outside a render pass. A command list cannot be sealed
-while a transition remains open. Until End, each selected buffer is blocked
+recorded and backend use. Each object accepts one `BeginTransition` and one
+`EndTransition` outside render passes. Recording checks pipeline and scope
+and holds a reference. Only execution consumes each side, exactly once.
+Discard of an unfinished recorder releases its reference without changing
+the transition. A replacement recorder may still supply that side.
+Canceling replay with an executed Begin still open is terminal because
+there is no backend rollback.
+
+Either side can be recorded first. The same [executor](RHICommandExecution.md#command-list-roles)
+must execute Begin before End. Immediate and finite lists may share a pair
+across dispatches. End checks that Begin finished on this executor before
+calling the backend. Each executed Begin must close by frame end or executor
+teardown, even if a caller retains a reference to the transition.
+Ordered Begin resolves tracked access once. Both commands retain the object
+through their replay storage and backend use. Until End, each selected buffer is blocked
 in full, including views disjoint from the native barrier. Textures block
 only the selected subresources. This applies to accesses, ordinary barriers
 and other split transitions. Publication requires the entire resource to be free.
-Recording checks object pairing and command-list scope even when optional
-validation is off. With validation enabled the context captures each
+Recording checks the active pipeline against the source at Begin and the
+destination at End. Participation, scope and execution ordering checks remain
+active with optional validation off. With validation enabled the context captures each
 resolved backing at execution. Ordered replay checks overlap against that
 generation, including across submission boundaries. A fallback that emits
 only an End barrier still records both logical operations.
@@ -99,16 +119,21 @@ Begin and End record barriers only. A manual caller that needs subsequent
 tracked reads calls `SetTrackedAccess` after reconciling all ranges at End.
 
 Backend split support is published by `FRHIQueueCapabilities::bSplitBarriers`
-independently of independent-compute or queue-family support. An unsupported
-backend records Begin as a no-op and lowers End to the same complete buffer and
-texture barriers used by the ordinary API. This fallback preserves validation,
+independently of queue topology. This flag controls native events only.
+Without events, Vulkan still checks single use at Begin and the original
+physical queue at End. End emits the complete buffer and texture barriers
+used by the ordinary API. This fallback preserves validation,
 state updates, resource retention, and results without claiming overlap.
 
 On event-capable Vulkan queues, Begin validates the whole batch and
 records the physical queue. If any buffer permits `CPUWriteDiscard`, the
 batch uses no event. A discard lock can replace the entire allocation.
-End must run on the original queue, validate both
-resource groups and record full barriers against the current backing.
+Before mapped and fallback discard writes, optional validation captures the
+outgoing backing. Ordered validation replay rejects a discard overlapping
+an open split on that backing. This diagnostic can occur after native encoding.
+Without validation the caller remains responsible for the access rule.
+Vulkan records the full barrier against the current allocation at End and
+retains its active mapped range through GPU completion.
 This also applies before the first mapped write. Discarding the entire
 buffer while a range is in transition still violates the access rule.
 

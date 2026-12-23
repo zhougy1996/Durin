@@ -92,14 +92,33 @@ namespace Durin::VulkanRHI
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				EXPECT_EQ(Logical->GetMappedSize(), 256u);
 			});
-			FRHITransitionDesc Split;
+			FRHITransitionDesc Split{ERHIPipeline::Graphics, ERHIPipeline::Graphics};
 			Split.Infos.push_back({Buffer, 0, 16, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			auto Transition = GDynamicRHI->RHICreateTransition(Split);
 			ASSERT_TRUE(Transition);
+#if ENABLE_RHI_VALIDATION
+			if (RHIValidation::IsEnabled())
+			{
+				EXPECT_DEATH({
+					Commands.BeginTransition(Transition);
+					std::memset(Commands.LockBuffer(Buffer, 0, 16, EResourceLockMode::WriteOnlyDiscard), 8, 16);
+					Commands.UnlockBuffer(Buffer);
+					Commands.EndTransition(Transition);
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				}, "Buffer use overlaps an open split");
+			}
+#endif
 			const std::array Patch{std::byte{9}};
 			Commands.WriteBuffer(Buffer, 32, Patch);
-			Commands.BeginTransition(Transition);
-			Commands.EndTransition(Transition);
+			FRHICommandList Producer, Consumer;
+			Consumer.SwitchPipeline(ERHIPipeline::Graphics);
+			Consumer.EndTransition(Transition);
+			Consumer.FinishRecording();
+			Producer.SwitchPipeline(ERHIPipeline::Graphics);
+			Producer.BeginTransition(Transition);
+			Producer.FinishRecording();
+			Commands.QueueCommandList(std::move(Producer));
+			Commands.QueueCommandList(std::move(Consumer));
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				EXPECT_NE(Logical->GetBackingBuffer(), Logical);
@@ -168,7 +187,7 @@ namespace Durin::VulkanRHI
 				Commands.SetShaderParameters(Shader, Parameters);
 				Commands.Dispatch(1, 1, 1);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				FRHITransitionDesc Desc;
+				FRHITransitionDesc Desc{ERHIPipeline::Graphics, ERHIPipeline::Graphics};
 				const FRHITransitionInfo BufferBarrier{Buffer, 256, 256, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
 				const FRHITransitionInfo ImageBarrier{Image, Whole, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
 				if (Shape != 1) Desc.Infos.push_back(BufferBarrier);

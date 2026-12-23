@@ -1090,16 +1090,15 @@ namespace Durin
 			}
 		};
 
-		struct FBeginTransitionCommand
+		template<bool Begin>
+		struct TSplitTransitionCommand
 		{
-			explicit FBeginTransitionCommand(std::shared_ptr<FRHITransition> InTransition)
-				: Transition(std::move(InTransition)) {}
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
+			void Execute(FRHICommandListBase& List)
 			{
-				ExecutingList.Retain(Transition);
-				Transition->Resolve();
-				ExecutingList.GetComputeContext()
-					.RHIBeginTransition(Transition);
+				require(List.OpenTransitions);
+				List.Retain(Transition);
+				if constexpr (Begin) Transition->ExecuteBegin(List.GetComputeContext(), *List.OpenTransitions, Transition);
+				else Transition->ExecuteEnd(List.GetComputeContext(), *List.OpenTransitions, Transition);
 			}
 			std::shared_ptr<FRHITransition> Transition;
 		};
@@ -1114,19 +1113,6 @@ namespace Durin
 					.RHIAliasingBarrier({ExecutingList.Retain(Before), ExecutingList.Retain(After)});
 			}
 			TRefCountPtr<FRHIResource> Before, After;
-		};
-
-		struct FEndTransitionCommand
-		{
-			explicit FEndTransitionCommand(std::shared_ptr<FRHITransition> InTransition)
-				: Transition(std::move(InTransition)) {}
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
-			{
-				ExecutingList.Retain(Transition);
-				ExecutingList.GetComputeContext()
-					.RHIEndTransition(Transition);
-			}
-			std::shared_ptr<FRHITransition> Transition;
 		};
 
 		template<typename RegionType>
@@ -1366,7 +1352,11 @@ namespace Durin
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
 				auto& Context = ExecutingList.GetQueueContext();
-				if (bDiscard) Buffer->PrepareDiscardWrite(Context);
+				if (bDiscard)
+				{
+					Context.ValidateBufferDiscard(Buffer);
+					Buffer->PrepareDiscardWrite(Context);
+				}
 				Context.RHIWriteBuffer(ExecutingList.Retain(Buffer), Offset, Data->GetData());
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return Data->GetOwnedPayloadBytes(); }
@@ -1380,8 +1370,9 @@ namespace Durin
 			std::shared_ptr<FRHIBufferMappedWrite> Write;
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				Write->Commit(ExecutingList.GetQueueContext(),
-					ExecutingList.Retain(Buffer), Offset, Size);
+				auto& Context = ExecutingList.GetQueueContext();
+				Context.ValidateBufferDiscard(Buffer);
+				Write->Commit(Context, ExecutingList.Retain(Buffer), Offset, Size);
 			}
 		};
 
@@ -1593,9 +1584,9 @@ namespace Durin
 		class FTranslationExecutor
 		{
 		public:
-			FTranslationExecutor(FEncoderState& State, bool Threaded, std::atomic<uint64>& Duration)
+			FTranslationExecutor(FEncoderState& State, size_t& InOpenTransitions, bool Threaded, std::atomic<uint64>& Duration)
 				: SubmitPipe(Threaded ? FTaskPipe::ETarget::RHIThread : FTaskPipe::ETarget::Caller)
-				, Immediate(State), bThreaded(Threaded), ReplayDuration(Duration)
+				, Immediate(State), OpenTransitions(InOpenTransitions), bThreaded(Threaded), ReplayDuration(Duration)
 			{
 				const auto* Probe = GTranslationProbe.load();
 				if (!GDynamicRHI || (Probe && Probe->bForceSerial) || GetTaskSchedulerWorkerCount() < 2) return;
@@ -2039,7 +2030,10 @@ namespace Durin
 				// Only children can arrive in slices. They use the parent graphics context
 				// without changing the immediate bindings. Commit only after successful replay.
 				auto Encoder = Pass ? FEncoderState{.Override = Pass->Encoder.Active} : Immediate;
-				TranslateSlice(Slice, [&](FRHICommandList& List) { Translate(List, Chain, Encoder); });
+				TranslateSlice(Slice, [&](FRHICommandList& List) {
+					List.OpenTransitions = &OpenTransitions;
+					Translate(List, Chain, Encoder);
+				});
 				if (Close) DURIN_RENDER_TRACE(RHITranslation, Emit(EEvent::Finalize, {Chain.ChainId}));
 				if (!Pass) Immediate = Encoder;
 				if (Close && Chain.ParentReady) Chain.ParentReady->Trigger();
@@ -2099,6 +2093,7 @@ namespace Durin
 			}
 
 			FEncoderState& Immediate;
+			size_t& OpenTransitions;
 			bool bThreaded;
 			std::atomic<uint64>& ReplayDuration;
 			bool AllowParallel = false;
@@ -2151,7 +2146,7 @@ namespace Durin
 		public:
 			explicit FSubmitState(FState& InOwner)
 				: Owner(InOwner)
-				, Executor(Owner.Immediate, Owner.RHIThread != nullptr, Owner.ReplayDurationNanoseconds)
+				, Executor(Owner.Immediate, Owner.OpenTransitions, Owner.RHIThread != nullptr, Owner.ReplayDurationNanoseconds)
 				, DispatchPipe(Owner.RHIThread ? FTaskPipe::ETarget::Worker : FTaskPipe::ETarget::Caller)
 			{
 			}
@@ -2268,6 +2263,7 @@ namespace Durin
 				if (EnumHasAnyFlags(Flags, ERHISubmitFlags::EndFrame))
 				{
 					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.EndFrame.Replay");
+					requiref(!Owner.OpenTransitions, "Frame ended with an open split transition.");
 					const bool HasOverride = Owner.Immediate.Override != nullptr;
 					check(HasOverride || GDynamicRHI);
 					auto* FrameContext = HasOverride ? &Owner.Immediate.GetSubmissionContext()
@@ -2314,6 +2310,7 @@ namespace Durin
 				}
 				SignalFrameStart();
 				Executor.Cancel();
+				requiref(!Owner.OpenTransitions, "Cannot cancel replay with an open split transition.");
 				if (Resources) Resources->Detach();
 			}
 
@@ -2401,6 +2398,8 @@ namespace Durin
 
 		RHIValidation::FContextScope OverrideContexts;
 		FEncoderState Immediate;
+		// Only the ordered replay owner mutates this count. Dispatches may split a pair.
+		size_t OpenTransitions = 0;
 		FRHIThread* RHIThread = nullptr;
 		std::atomic<uint64> LastSubmittedSerial = 0;
 		std::atomic<uint64> CompletedSerial = 0;
@@ -2451,7 +2450,7 @@ namespace Durin
 	{
 		if (this != &Other)
 		{
-			check(RecordingState == ERecordingState::MovedFrom
+			require(RecordingState == ERecordingState::MovedFrom
 				|| (RecordingState == ERecordingState::Recording && Storage && Storage->GetTotalCommands() == 0));
 			Storage = std::move(Other.Storage);
 			RecordingState = std::exchange(Other.RecordingState, ERecordingState::MovedFrom);
@@ -2476,7 +2475,6 @@ namespace Durin
 		ActiveGPUTimingQueries = std::move(Other.ActiveGPUTimingQueries);
 		ActiveGPUTimingReservations =
 			std::move(Other.ActiveGPUTimingReservations);
-		ActiveTransitions = std::move(Other.ActiveTransitions);
 		NumRecordedDrawCommands = Other.NumRecordedDrawCommands;
 		PendingDrawCounts = std::move(Other.PendingDrawCounts);
 		Other.ActivePipeline = ERHIPipeline::None;
@@ -2485,7 +2483,6 @@ namespace Durin
 		Other.DiagnosticRegionDepth = 0;
 		Other.ActiveGPUTimingQueries.clear();
 		Other.ActiveGPUTimingReservations.clear();
-		Other.ActiveTransitions.clear();
 		Other.NumRecordedDrawCommands = 0;
 	}
 
@@ -2624,16 +2621,23 @@ namespace Durin
 
 	auto FRHICommandList::FRelease::operator()(FRHICommandList* List) const noexcept -> void
 	{
-		// Inline failure may discard a suffix before the caller releases its writers.
+		// Classify the release now. A deferred deletion may run after publication
+		// on a different thread with no exception in flight.
+		Release(List, !List->DispatchEvent.IsCompleted() || std::uncaught_exceptions() != 0);
+	}
+
+	void FRHICommandList::FRelease::Release(FRHICommandList* List, bool bAbandoned)
+	{
 		std::vector<Tasks::FTask> Pending;
 		List->GatherPendingRecordings(Pending);
 		if (!Pending.empty())
 		{
 			// A root discarded before admission can still attach writers before it finishes.
-			Tasks::Launch("RHI.DiscardRecording", [List] { FRelease{}(List); }, Pending,
+			Tasks::Launch("RHI.DiscardRecording", [List, bAbandoned] { Release(List, bAbandoned); }, Pending,
 				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 			return;
 		}
+		if (bAbandoned && List->IsFinished()) List->RecordingState = ERecordingState::Canceled;
 		delete List;
 	}
 
@@ -2662,6 +2666,8 @@ namespace Durin
 	FRHICommandList::~FRHICommandList()
 	{
 		if (DispatchEvent.IsValid() && !DispatchEvent.IsCompleted()) CancelRecording();
+		else if (IsFinished() && !bRenderPassChild && std::uncaught_exceptions() == 0)
+			requiref(Storage->GetTotalCommands() == 0, "Finished command list was not submitted.");
 	}
 
 	FRHICommandList::FRHICommandList(FRHIComputeCommandList&& Prefix) noexcept
@@ -2694,8 +2700,6 @@ namespace Durin
 		while (DiagnosticRegionDepth != 0) EndDiagnosticRegion();
 		checkf(ActiveGPUTimingQueries.empty(),
 			"FinishRecording cannot seal a command list with an open GPU timing query.");
-		checkf(ActiveTransitions.empty(),
-			"FinishRecording cannot seal a command list with an open split transition.");
 		RecordingState = ERecordingState::Finished;
 		PublishRecording();
 	}
@@ -3208,23 +3212,18 @@ namespace Durin
 		std::shared_ptr<FRHITransition> Transition) -> void
 	{
 		requiref(Transition, "Split transition begin requires a valid object.");
-		requiref(!std::ranges::contains(ActiveTransitions, Transition),
-			"Split transition begin cannot record the same object twice.");
-		// Only pair the recorded objects here. Resource generations and overlap are resolved during execution.
 		FCommands::CheckBarrierScope(*this);
-		ActiveTransitions.push_back(Transition);
-		RecordCommand<FCommands::FBeginTransitionCommand>(std::move(Transition));
+		requiref(ActivePipeline == Transition->GetSrcPipelines(), "Transition begin requires its source pipeline.");
+		RecordCommand<FCommands::TSplitTransitionCommand<true>>(std::move(Transition));
 	}
 
 	auto FRHIComputeCommandList::EndTransition(
 		std::shared_ptr<FRHITransition> Transition) -> void
 	{
+		requiref(Transition, "Split transition end requires a valid object.");
 		FCommands::CheckBarrierScope(*this);
-		const auto It = std::ranges::find(ActiveTransitions, Transition);
-		requiref(It != ActiveTransitions.end(),
-			"Split transition end requires a matching begin on this command list.");
-		ActiveTransitions.erase(It);
-		RecordCommand<FCommands::FEndTransitionCommand>(std::move(Transition));
+		requiref(ActivePipeline == Transition->GetDstPipelines(), "Transition end requires its destination pipeline.");
+		RecordCommand<FCommands::TSplitTransitionCommand<false>>(std::move(Transition));
 	}
 
 	auto FRHICommandList::CopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
@@ -3894,6 +3893,7 @@ namespace Durin
 	{
 		State->CloseSubmission();
 		if (State->RHIThread) WaitForCompletion(State->GetLastCompletion());
+		requiref(!State->OpenTransitions, "Executor closed with an open split transition.");
 	}
 
 	auto FRHICommandListExecutor::GetImmediateCommandList()

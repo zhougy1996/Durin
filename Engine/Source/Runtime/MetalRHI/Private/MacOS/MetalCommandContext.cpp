@@ -1258,7 +1258,7 @@ namespace Durin
 		private:
 			void CommitStandalone(const NS::SharedPtr<MTL::CommandBuffer>& Command)
 			{
-				FlushValidation();
+				FlushValidation(true);
 				Command->commit();
 			}
 

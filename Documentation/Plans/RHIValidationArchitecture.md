@@ -9,9 +9,42 @@ Completed:
 
 ## Current Status
 
-Stage 5 completed on 2026-12-23. Stage 6 is next in this plan.
-Schedule the independent [RHI Resource Views plan](RHIResourceViews.md)
-first so queue replay can consume explicit SRV and UAV accesses.
+Stage 6 completed on 2026-12-23. Complete the independent
+[RHI Transition Architecture plan](RHITransitionArchitecture.md) before
+starting Stage 7. Follow its current stage and acceptance gates.
+The Vulkan and renderer work in [RHI Resource Views](RHIResourceViews.md)
+landed in `bb43372e6`.
+See [queue replay](../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation)
+for submission and drain boundaries.
+
+The Stage 6 follow-up uses the single replay loop and resumable cursor of
+UE 5.8.0 CL 53629095 (`FOpQueueState::Execute` and
+`FTracker::SubmitValidationOps`). Durin retains physical queue identity and
+repeatable sync point waits. UE's validation fence is consumed by one wait.
+Durin's backend may coalesce signals or assign timeline values later.
+
+Tested `2821221a8` plus the queue simplification and mixed-queue regression
+with the configuration and selection below. Each mode passed 741 cases
+with no failures or skips. With validation enabled, the new case checks
+that replay stops at the second wait and releases the completed prefix.
+Local receipts are
+`Build/Stage6Queueon.cases.log` and `Build/Stage6Queueoff.cases.log`.
+
+Tested `bb43372e6` plus the Stage 6 runtime and test changes with
+Win64-Debug-DurinEditor, 14 slots, GTX 1060 6GB, Vulkan 1.4.312 and driver
+`0x91908000`. Ran the ten full targets listed for Stage 3.5 plus
+RHIThreadTests with `--report`. Separate `DURIN_RHI_VALIDATION=on` and
+`off` runs each passed 740 cases with no failures or skips. Local receipts
+are `Build/Stage6Finalon.cases.log` and `Build/Stage6Finaloff.cases.log`.
+The 128 Vulkan integration cases include independent same-family and
+dedicated-family queue waits, ownership round trips and readbacks.
+CPU tests cover consumer-first partial flushes, repeated waits, wrong
+producers, cycles, missing acquires, cancellation and device loss.
+The first run exposed a canceled signal in the parallel translation
+fixture. Its producer now registers the signal on a test timeline.
+Metal execution, compiled-out validation and timing remain Stage 8 gates.
+
+Stage 5 completed on 2026-12-23.
 
 Following UE 5.8.2 `ValidateDrawing` and `ValidateDispatch` in
 `RHI/Private/RHIValidation.cpp`, the context checks the effective PSO
@@ -582,19 +615,19 @@ represent independent pipeline states for disjoint views of one buffer.
 
 ### Stage 6: Replay cross-queue dependencies
 
-- [ ] Add per-device logical queues with ordered lists, cursors and observed
+- [x] Add per-device logical queues with ordered lists, cursors and observed
   synchronization values. Record waits and signals from GPU submission
   boundaries. Match handoffs by buffer generation or texture subresource
   range. Retain waits between distinct queues even when Stage 4.5 skips
   a queue-family transfer.
-- [ ] Advance ready queues until progress stops. Resume a blocked list at its
+- [x] Advance ready queues until progress stops. Resume a blocked list at its
   wait when a producer arrives. Distinguish shared physical queues from
   independent queues and respect capabilities. Preserve native submission
   ordering, synchronization and device failure handling.
-- [ ] Diagnose missing producers, cycles and incomplete transfers at the
+- [x] Diagnose missing producers, cycles and incomplete transfers at the
   drain boundary selected in Stage 0. Release blocked references on device
   failure or teardown without pretending the GPU completed.
-- [ ] **Exit** Cover graphics to compute to graphics, consumer submitted
+- [x] **Exit** Cover graphics to compute to graphics, consumer submitted
   first, repeated waits, wrong producer, missing acquire, cycles and
   cancellation. A temporarily blocked consumer resumes exactly once.
   A permanently blocked drain reports the queue and dependency without
@@ -602,6 +635,9 @@ represent independent pipeline states for disjoint views of one buffer.
 
 ### Stage 7: Close resource lifetime and aliasing gaps
 
+- [ ] **Prerequisite** Confirm [RHI Transition Architecture](RHITransitionArchitecture.md)
+  has completed. Use its qualified transition and synchronization contracts
+  for lifetime and aliasing validation.
 - [ ] Route native-only initial contents, staging uploads, mapped writes,
   backing replacement and swapchain changes through the resource hooks
   identified in Stage 0. Distinguish initialization before exposure from

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/InlineAllocator.h"
 #include "RHIResources.h"
+#include "RHICompletion.h"
 #include "RHITransition.h"
 
 #if ENABLE_RHI_VALIDATION
@@ -77,43 +79,85 @@ namespace Durin::RHIValidation
 	};
 
 	// Logical ordering only. Native GPU completion is independent.
-	struct FFence { bool bSignaled = false; };
-	struct FSignal { std::shared_ptr<FFence> Fence; };
-	struct FWait { std::shared_ptr<FFence> Fence; };
+	struct FSignal { FRHIGPUSyncPointRef Point; };
+	struct FWait { FRHIGPUSyncPointRef Point; };
 
-	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FAliasingOverlap, FSignal, FWait>;
+	// Both halves share the exact backing/ranges resolved at release.
+	struct FHandoff
+	{
+		FRHIQueueId Source, Destination;
+		FRHIGPUSyncPointRef Producer;
+		FTransition Transition;
+	};
+	struct FTransfer { std::shared_ptr<FHandoff> Handoff; bool bAcquire; };
+
+	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FAliasingOverlap,
+		FSignal, FWait, FTransfer, std::monostate>;
+
+	struct FOpQueueState
+	{
+		FRHIQueueId Queue;
+		std::vector<FOperation> Operations;
+		size_t Cursor = 0;
+
+		auto Pending() { return std::span(Operations).subspan(Cursor); }
+	};
 
 	class FOperationList
 	{
 	public:
-		FOperationList() = default;
-		FOperationList(FOperationList&&) noexcept = default;
-		auto operator=(FOperationList&&) noexcept -> FOperationList& = default;
-
-		bool empty() const { return Operations.empty(); }
-		auto size() const { return Operations.size(); }
-		// A blocked wait leaves the unconsumed suffix available for the next queue advance.
-		RHI_API bool TryReplay();
+		bool empty() const { return Segments.View().empty(); }
 		RHI_API void Replay();
 
 	private:
 		friend class FTracker;
-		std::vector<FOperation> Operations;
+		friend class FQueueReplay;
+		// Independent recordings use one queue. Serial recording may switch.
+		TInlineArray<FOpQueueState, 1> Segments;
+	};
+
+	class FQueueReplay
+	{
+	public:
+		RHI_API void Submit(FOperationList List);
+		RHI_API void Drain(bool bIdle);
+		RHI_API void Abandon();
+
+	private:
+		bool Replay(FRHIQueueId Queue, const FOperation& Op);
+		void Advance();
+		std::vector<FOpQueueState> Queues;
+		std::unordered_map<const FRHIGPUSyncPoint*, FRHIGPUSyncPointRef> Observed;
+		std::vector<std::shared_ptr<FHandoff>> Released;
 	};
 
 	class FTracker
 	{
 	public:
-		void AddOp(FOperation Op) { Current.Operations.push_back(std::move(Op)); }
+		void SelectQueue(FRHIQueueId Id) { Queue = Id; }
+		void AddOp(FOperation Op)
+		{
+			auto& Segments = Current.Segments;
+			if (Segments.View().empty() || Segments.View().back().Queue != Queue)
+				Segments.Push({Queue});
+			Segments.View().back().Operations.push_back(std::move(Op));
+		}
 		RHI_API void Transition(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
 			ETransitionPhase Phase = ETransitionPhase::Full);
 		void Append(FOperationList List)
 		{
-			Current.Operations.append_range(std::move(List.Operations) | std::views::as_rvalue);
+			// A parallel pass child runs on its parent's physical queue.
+			for (auto& Segment : List.Segments.View())
+				Current.Segments.Push({Queue, std::move(Segment.Operations)});
 		}
-		auto Finalize() -> FOperationList { return std::exchange(Current, {}); }
+		auto Finalize() -> FOperationList
+		{
+			Queue = {};
+			return std::exchange(Current, {});
+		}
 
 	private:
+		FRHIQueueId Queue{};
 		FOperationList Current;
 	};
 }

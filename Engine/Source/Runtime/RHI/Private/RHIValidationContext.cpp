@@ -33,9 +33,11 @@ namespace Durin
 	class FValidationSubmission final : public IRHICommandSubmission
 	{
 		IRHICommandSubmission& Inner;
+		RHIValidation::FQueueReplay& Replay;
 
 	public:
-		explicit FValidationSubmission(IRHICommandSubmission& Native) : Inner(Native) {}
+		FValidationSubmission(IRHICommandSubmission& Native, RHIValidation::FQueueReplay& InReplay)
+			: Inner(Native), Replay(InReplay) {}
 
 		void Submit(FBatches Batches) override
 		{
@@ -45,10 +47,14 @@ namespace Durin
 			{
 				auto Owner = std::move(Batch);
 				auto& Outer = static_cast<FValidationCommandBatch&>(*Owner);
-				Outer.Operations.Replay();
+				Replay.Submit(std::move(Outer.Operations));
 				if (Outer.Native) Batches[Count++] = std::move(Outer.Native);
 			}
-			if (Count) Inner.Submit(Batches.first(Count));
+			if (Count)
+			{
+				Replay.Drain(false);
+				Inner.Submit(Batches.first(Count));
+			}
 		}
 	};
 
@@ -130,7 +136,20 @@ namespace Durin
 		friend class FValidationRHI;
 		RHIValidation::FContextScope* Serial;
 		RHIValidation::FTracker Independent;
-		auto Tracker() -> RHIValidation::FTracker& { return Serial ? Serial->Tracker : Independent; }
+		FRHIQueueId Queue{};
+		auto Tracker() -> RHIValidation::FTracker&
+		{
+			auto& Recorder = Serial ? Serial->Tracker : Independent;
+			Recorder.SelectQueue(Queue);
+			return Recorder;
+		}
+
+		void Flush(bool bSubmitting)
+		{
+			require(Serial);
+			Serial->Replay.Submit(Serial->Tracker.Finalize());
+			if (bSubmitting) Serial->Replay.Drain(false);
+		}
 
 		RHIValidation::FDiagnostic Diagnostic;
 		TRefCountPtr<FRHIGraphicsPipelineState> GraphicsPSO;
@@ -470,11 +489,15 @@ namespace Durin
 
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 		{
+			Queue = Desc.Queue;
+			for (const auto& Wait : Desc.Waits) Tracker().AddOp(RHIValidation::FWait{Wait});
 			WrappedContext->RHIBeginGPUSubmission(Desc);
 		}
 
 		auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override
 		{
+			// Vulkan may seal this context inside End.
+			Tracker().AddOp(RHIValidation::FSignal{Signal});
 			WrappedContext->RHIEndGPUSubmission(Signal);
 		}
 
@@ -686,15 +709,19 @@ namespace Durin
 
 		auto RHIBlockUntilGPUIdle() -> void override
 		{
+			Flush(false);
+			Serial->Replay.Drain(true);
 			WrappedContext->RHIBlockUntilGPUIdle();
 		}
 
-		auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* override
+		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override
 		{
-			auto* Selected = WrappedContext->RHIGetQueueContext(Queue);
-			if (Selected == WrappedContext) return this;
-			require(Serial || !Selected);
-			return Selected ? Serial->Get(Selected) : nullptr;
+			auto* Selected = WrappedContext->RHIGetQueueContext(Id);
+			if (!Selected) return nullptr;
+			require(Serial || Selected == WrappedContext);
+			auto* Outer = Selected == WrappedContext ? this : static_cast<FValidationContext*>(Serial->Get(Selected));
+			Outer->Queue = Id;
+			return Outer;
 		}
 
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
@@ -718,7 +745,7 @@ namespace Durin
 		{
 			require(Serial);
 			if (!Serial->Submission)
-				Serial->Submission = std::make_unique<FValidationSubmission>(WrappedContext->RHIGetCommandSubmission());
+				Serial->Submission = std::make_unique<FValidationSubmission>(WrappedContext->RHIGetCommandSubmission(), Serial->Replay);
 			return *Serial->Submission;
 		}
 
@@ -895,10 +922,10 @@ namespace Durin
 		}
 	};
 
-	void IRHICommandContext::FlushValidation()
+	void IRHICommandContext::FlushValidation(bool bSubmitting)
 	{
 		if (auto* Outer = GetLowestLevelContext().WrappingContext)
-			static_cast<FValidationContext&>(*Outer).Tracker().Finalize().Replay();
+			static_cast<FValidationContext&>(*Outer).Flush(bSubmitting);
 	}
 
 	void IRHICommandContext::ValidateAccess(RHIValidation::FResourceIdentity Identity, ERHIAccess Access,
@@ -909,10 +936,10 @@ namespace Durin
 		Outer.Tracker().AddOp(std::move(Op));
 	}
 
-	void IRHICommandContext::RecordValidationTransfer(RHIValidation::FTransition Transition)
+	void IRHICommandContext::RecordValidationTransfer(RHIValidation::FOperation Operation)
 	{
 		if (WrappingContext)
-			static_cast<FValidationContext&>(*WrappingContext).Tracker().AddOp(std::move(Transition));
+			static_cast<FValidationContext&>(*WrappingContext).Tracker().AddOp(std::move(Operation));
 	}
 
 	void IRHICommandContext::RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access)
@@ -953,6 +980,8 @@ namespace Durin
 		void Shutdown() override
 		{
 			Serial.Tracker = {};
+			Serial.Replay.Drain(true);
+			Serial.Replay.Abandon();
 			Serial.Submission.reset();
 			Serial.Contexts.clear();
 			Inner->Shutdown();
@@ -966,12 +995,19 @@ namespace Durin
 
 		auto RHIGetDefaultContext() -> IRHICommandContext* override
 		{
-			return Serial.Get(Inner->RHIGetDefaultContext());
+			auto* Context = static_cast<FValidationContext*>(Serial.Get(Inner->RHIGetDefaultContext()));
+			if (Context) Context->Queue = Inner->RHIGetQueueCapabilities().Graphics;
+			return Context;
 		}
 
 		auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext override
 		{
-			return Decorate(Inner->RHIGetCommandContext(Pipeline));
+			auto Slot = Decorate(Inner->RHIGetCommandContext(Pipeline));
+			const auto& Caps = Inner->RHIGetQueueCapabilities();
+			if (Slot.Validation)
+				static_cast<FValidationContext&>(*Slot.Validation).Queue =
+					Pipeline == ERHIPipeline::AsyncCompute && Caps.HasIndependentComputeQueue() ? Caps.Compute : Caps.Graphics;
+			return Slot;
 		}
 
 		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> FRecordingContext override

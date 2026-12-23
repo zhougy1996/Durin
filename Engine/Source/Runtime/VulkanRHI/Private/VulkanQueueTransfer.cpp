@@ -32,7 +32,7 @@ namespace Durin::VulkanRHI
 		uint64 BufferId = 0;
 		std::vector<uint64> TextureIds;
 #if ENABLE_RHI_VALIDATION
-		std::optional<RHIValidation::FTransition> ValidationEnd;
+		std::shared_ptr<RHIValidation::FHandoff> ValidationHandoff;
 #endif
 
 		void RecordHandoff(vk::CommandBuffer Commands, uint32 SourceFamily, uint32 DestinationFamily, bool bRelease)
@@ -239,8 +239,10 @@ namespace Durin::VulkanRHI
 			auto Infos = std::move(State->Buffers);
 			Infos.append_range(State->Textures);
 			auto Begin = RHIValidation::FTransition::Capture(Infos, Source, RHIValidation::ETransitionPhase::Begin);
-			State->ValidationEnd = Begin;
-			State->Device.GetQueueContext(State->Source)->RecordValidationTransfer(std::move(Begin));
+			State->ValidationHandoff = std::make_shared<RHIValidation::FHandoff>(
+				State->Source, State->Destination, SyncPoint, std::move(Begin));
+			State->Device.GetQueueContext(State->Source)->RecordValidationTransfer(
+				RHIValidation::FTransfer{State->ValidationHandoff, false});
 		}
 #endif
 		State->Signal = SyncPoint;
@@ -261,15 +263,9 @@ namespace Durin::VulkanRHI
 		const auto DestinationFamily = Queue.GetFamilyIndex();
 		State->RecordHandoff(Commands, SourceFamily, DestinationFamily, false);
 #if ENABLE_RHI_VALIDATION
-		if (State->ValidationEnd)
-		{
-			auto& End = *State->ValidationEnd;
-			End.Pipeline = State->Destination == State->Device.GetQueueCapabilities().Graphics
-				? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
-			End.Phase = RHIValidation::ETransitionPhase::End;
-			State->Device.GetQueueContext(State->Destination)->RecordValidationTransfer(std::move(End));
-			State->ValidationEnd.reset();
-		}
+		if (State->ValidationHandoff)
+			State->Device.GetQueueContext(State->Destination)->RecordValidationTransfer(
+				RHIValidation::FTransfer{std::move(State->ValidationHandoff), true});
 #endif
 		State->Phase = FState::EPhase::Acquired;
 	}

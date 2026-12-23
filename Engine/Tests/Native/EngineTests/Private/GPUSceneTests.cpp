@@ -298,6 +298,7 @@ namespace
 			if (const auto Buffer = Context.UploadInstanceIds(Graph, Ids))
 				Graph.QueueBufferExtraction(Buffer, &Result, ERHIAccess::GraphicsShaderRead);
 			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			Executor.Submit(ERHISubmitFlags::None);
 			EXPECT_TRUE(Context.RegisterGraphUse(Graph));
 			return Result;
 		}
@@ -547,6 +548,7 @@ namespace
 			FRDGBuilder UpdateGraph;
 			const auto Update = GPU.Update(UpdateGraph);
 			UpdateGraph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			Executor.Submit(ERHISubmitFlags::None);
 			ASSERT_TRUE(GPU.CompleteUpdate(UpdateGraph, Update));
 			FRDGBuilder NewGraph;
 			const auto New = GPU.GetShaderParameters(NewGraph);
@@ -586,6 +588,7 @@ namespace
 			EXPECT_TRUE(GPU.IsDirty());
 			const auto Retry = GPU.Update(*Graph);
 			Graph->Execute(Executor.GetImmediateCommandList(), &Allocator);
+			Executor.Submit(ERHISubmitFlags::None);
 			EXPECT_TRUE(GPU.CompleteUpdate(*Graph, Retry));
 			GPU.ReleaseDynamicPrimitiveRange(Allocation);
 		});
@@ -705,6 +708,7 @@ namespace
 						Graph.MarkPassRoot(Pass, "view reads");
 					}
 					Graph.Execute(Commands, &Allocator);
+					Executor.Submit(ERHISubmitFlags::None);
 					EXPECT_TRUE(SceneBindings[0]);
 					EXPECT_EQ(SceneBindings[0], SceneBindings[1]);
 					EXPECT_TRUE(InstanceBindings[0] && InstanceBindings[1]);
@@ -904,6 +908,7 @@ namespace
 			EXPECT_NE(GPU->GetResourceBuffers()[1].GetReference(), OldBuffer);
 			EXPECT_EQ(Growth.FindExternalBuffer(GPU->GetResourceBuffers()[1]), Updated.GPUSceneInstanceSceneData->Buffer);
 			PreviousGraph.Execute(Commands, &Allocator);
+			Executor.Submit(ERHISubmitFlags::None);
 			EXPECT_EQ(Extracted.GetReference(), OldBuffer);
 
 			auto OtherGPU = CreateRenderResource<FGPUScene>();
@@ -1267,6 +1272,17 @@ namespace
 
     using FParallelRecordingTests = Durin::Testing::FRenderingThreadTest;
 
+    static void SubmitRecordedPass(FRHICommandList&& Parent)
+    {
+        FGPUSceneRecordingContext Context;
+        FRHICommandListExecutor Executor(Context);
+        Parent.FinishRecording();
+        Executor.GetImmediateCommandList().QueueCommandList(std::move(Parent));
+        Executor.Submit(ERHISubmitFlags::None);
+        ASSERT_FALSE(Context.RasterOperations.empty());
+        EXPECT_EQ(Context.RasterOperations.back(), "End");
+    }
+
     TEST_F(FParallelRecordingTests, ParallelRecordingGroupHonorsPrerequisites)
     {
         using namespace RendererPrivate;
@@ -1282,7 +1298,7 @@ namespace
             });
             EXPECT_TRUE(Set.Dispatch()); EXPECT_TRUE(bVisited);
             EXPECT_GT(Parent.WaitAndGetNumRecordedCommands(), Before);
-            Parent.EndRenderPass(); Parent.FinishRecording();
+            Parent.EndRenderPass(); SubmitRecordedPass(std::move(Parent));
         });
         FlushRenderingCommands();
     }
@@ -1300,7 +1316,7 @@ namespace
             EXPECT_FALSE(Set.Dispatch());
             EXPECT_TRUE(Sibling.IsCompleted());
             EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
-            Parent.EndRenderPass(); Parent.FinishRecording();
+            Parent.EndRenderPass(); SubmitRecordedPass(std::move(Parent));
         });
         FlushRenderingCommands();
     }
@@ -1322,7 +1338,7 @@ namespace
             EXPECT_TRUE(Recording.IsCompleted());
             EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
             Parent.EndRenderPass();
-            Parent.FinishRecording();
+            SubmitRecordedPass(std::move(Parent));
         });
         FlushRenderingCommands();
     }
@@ -1429,7 +1445,7 @@ namespace
                     EXPECT_TRUE(NativeWorkers.Dispatch());
                     EXPECT_EQ(Ids.GetRHI(), FirstIds.GetReference());
                     NativeParent.EndRenderPass();
-                    NativeParent.FinishRecording();
+                    SubmitRecordedPass(std::move(NativeParent));
                 }), "mesh children");
 
             Graph.Execute(Commands, &Allocator);
@@ -1558,7 +1574,7 @@ namespace
                         uint32 Offset = 0;
                         EXPECT_FALSE(Recorder.GetStaticUniformBuffer(Slot).ResolveStorageView(0, sizeof(uint32), Range, Offset));
                     }
-                    Recorder.FinishRecording();
+                    // The invalid offsets above are recording-only probes.
 
                     Parent.SwitchPipeline(ERHIPipeline::Graphics);
                     Parent.BeginRenderPass({}, "ParallelSceneUniform");

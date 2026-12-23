@@ -17,6 +17,10 @@ namespace Durin
 	class FRHIGPUSyncPointBackend final
 	{
 	public:
+		static auto IsRegistered(const FRHIGPUSyncPointRef& Signal) -> bool
+		{
+			return Signal && Signal->GetTimeline();
+		}
 		RHI_API static auto GetPoint(const FRHIGPUSyncPointRef& Signal) -> FRHIGPUCompletionPoint;
 		// Only executable recording leases may cancel an unassociated recording.
 		RHI_API static auto CancelUnassociated(const FRHIGPUSyncPointRef& Signal) -> void;

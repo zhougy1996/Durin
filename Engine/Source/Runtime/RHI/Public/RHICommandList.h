@@ -317,6 +317,7 @@ namespace Durin
 		auto AttachStorage(IRHIComputeContext& Context) -> void;
 
 		std::shared_ptr<FRHIReplayResources> StorageOwner;
+		size_t* OpenTransitions = nullptr; // Bound only during serial replay.
 		IRHICommandContext* SubmissionContext = nullptr;
 		IRHICommandContext* GraphicsContextOverride = nullptr;
 		ERHIPipeline RequiredPipeline = ERHIPipeline::None;
@@ -340,7 +341,6 @@ namespace Durin
 		uint32 DiagnosticRegionDepth = 0;
 		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
 		std::vector<std::shared_ptr<void>> ActiveGPUTimingReservations;
-		std::vector<std::shared_ptr<FRHITransition>> ActiveTransitions;
 		mutable uint64 NumRecordedDrawCommands = 0;
 		mutable std::vector<std::shared_ptr<FRHIChildRecordingCounts>> PendingDrawCounts;
 
@@ -434,10 +434,13 @@ namespace Durin
 			float SlopeFactor) -> void;
 		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
 
-		// A pending owner may be queued or dropped while the producer is still recording.
+		// An owner may be dropped before publication. Once finished, a nonempty
+		// ordinary list must be submitted, including lists owned by value.
 		struct FRelease
 		{
 			RHI_API auto operator()(FRHICommandList* List) const noexcept -> void;
+		private:
+			static void Release(FRHICommandList* List, bool bAbandoned);
 		};
 		using FOwner = std::unique_ptr<FRHICommandList, FRelease>;
 

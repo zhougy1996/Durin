@@ -141,10 +141,16 @@ namespace Durin
 		std::vector<FTransitions> TransitionBegins, TransitionEnds;
 		FTransfers InitialReleases;
 
-		auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
+		// Compilation may select async work that this execution runs on graphics.
+		auto Pipeline(std::optional<ERDGQueueAssignment> Queue) const -> ERHIPipeline
 		{
 			return bAsync && Queue == ERDGQueueAssignment::AsyncCompute
-				? Queues->Compute : Queues->Graphics;
+				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+		}
+
+		auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
+		{
+			return Pipeline(Queue) == ERHIPipeline::AsyncCompute ? Queues->Compute : Queues->Graphics;
 		}
 
 		auto UsesSplit(const FRDGExecutionPlan& Plan, const FRDGSplitBarrierBatch& Split) const -> bool
@@ -354,7 +360,9 @@ namespace Durin
 		{
 			const auto& Split = Plan.SplitBarriers[Index];
 			if (!Context.UsesSplit(Plan, Split)) continue;
-			FRHITransitionDesc Desc;
+			FRHITransitionDesc Desc{
+				.SrcPipelines = Context.Pipeline(Producer->Queue),
+				.DstPipelines = Context.Pipeline(Plan.Batches[Split.Consumer.Index].Queue)};
 			for (uint32 Handoff : Split.HandoffIndices) Resolve(Plan.Handoffs[Handoff], Desc.Infos);
 			auto Transition = GDynamicRHI->RHICreateTransition(std::move(Desc));
 			requiref(Transition, "RDG transition creation failed.");
@@ -496,12 +504,7 @@ namespace Durin
 					Commands.AliasingBarrier({Physical(State->Execution.Backings[After.AliasSourceId]), Physical(After)});
 			}
 		};
-		// The compiled schedule may fall back to graphics for this execution.
-		auto ComputePipeline = [this, bAsync = Context.bAsync](const FRDGCompiledPass& Pass) {
-			return bAsync && Compiled->ScheduledQueues[Pass.DeclarationIndex] == ERDGQueueAssignment::AsyncCompute
-				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
-		};
-		auto RecordOwnedPassCommands = [this, ComputePipeline, RecordBarriers
+		auto RecordOwnedPassCommands = [this, &Context, RecordBarriers
 #if !DURIN_BUILD_SHIPPING
 			, Graph
 #endif
@@ -511,7 +514,8 @@ namespace Durin
 			const auto& Body = Compiled->RuntimePasses[PassIndex].Declaration;
 			const FRDGPassResources Resources(*this, PassIndex);
 			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
-			if (Pass.Type == ERDGPassType::Compute) PassCommands.SwitchPipeline(ComputePipeline(Pass));
+			if (Pass.Type == ERDGPassType::Compute)
+				PassCommands.SwitchPipeline(Context.Pipeline(Compiled->ScheduledQueues[Pass.DeclarationIndex]));
 			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
 			if (Pass.bRaster)
 			{
@@ -659,8 +663,7 @@ namespace Durin
 				~FCloseSubmission() { Close(); }
 			} CloseSubmission{CommandList, Context.bExplicitSubmissions};
 			// Ownership and split ends stay ahead of ordinary pass prologues.
-			CommandList.SwitchPipeline(Context.bAsync && Batch.Queue == ERDGQueueAssignment::AsyncCompute
-				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics);
+			CommandList.SwitchPipeline(Context.Pipeline(Batch.Queue));
 			FCloseRaster Raster{CommandList};
 			for (const auto& Transfer : Context.Acquires[Batch.Id.Index]) CommandList.AcquireQueueOwnership(Transfer);
 			for (const auto& Transition : Context.TransitionEnds[Batch.Id.Index]) CommandList.EndTransition(Transition);

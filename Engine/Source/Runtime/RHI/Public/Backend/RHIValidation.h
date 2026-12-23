@@ -26,6 +26,7 @@ namespace Durin::RHIValidation
 		friend class Durin::FValidationRHI;
 		friend class Durin::FValidationContext;
 		FTracker Tracker;
+		FQueueReplay Replay;
 		std::unique_ptr<IRHICommandSubmission> Submission;
 		std::vector<std::unique_ptr<IRHICommandContext>> Contexts;
 #endif

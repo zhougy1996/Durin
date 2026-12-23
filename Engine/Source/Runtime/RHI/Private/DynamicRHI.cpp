@@ -95,7 +95,7 @@ namespace Durin
 	auto FDynamicRHI::RHICreateTransition(FRHITransitionDesc Desc)
 		-> std::shared_ptr<FRHITransition>
 	{
-		if (Desc.Infos.empty() || !ValidateTransitions(Desc.Infos)) return {};
+		if (!Desc.IsSupported(RHIGetQueueCapabilities())) return {};
 		return std::shared_ptr<FRHITransition>(new FRHITransition(std::move(Desc)));
 	}
 

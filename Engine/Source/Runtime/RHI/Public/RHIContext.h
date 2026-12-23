@@ -165,13 +165,21 @@ namespace Durin
 		}
 #endif
 	public:
+		// Capture the outgoing backing before either discard path changes it.
+		void ValidateBufferDiscard(const FRHIBuffer* Buffer)
+		{
+#if ENABLE_RHI_VALIDATION
+			GetLowestLevelContext().ValidateBufferAccess(Buffer, 0, Buffer->GetSize(), ERHIAccess::Discard);
+#endif
+		}
+
 		// Backend-internal drains must accept the serial prefix before bypassing submission.
 #if ENABLE_RHI_VALIDATION
-		RHI_API void FlushValidation();
-		RHI_API void RecordValidationTransfer(RHIValidation::FTransition Transition);
+		RHI_API void FlushValidation(bool bSubmitting = false);
+		RHI_API void RecordValidationTransfer(RHIValidation::FOperation Operation);
 		RHI_API void RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access);
 #else
-		void FlushValidation() {}
+		void FlushValidation(bool bSubmitting = false) {}
 		void RecordValidationAccess(const FRHIResourceRange&, ERHIAccess) {}
 #endif
 		// Native helpers may submit another public operation through the existing chain.

@@ -964,11 +964,11 @@ namespace Durin::VulkanRHI
 		const std::shared_ptr<FRHITransition>& Transition) -> void
 	{
 		CheckRHIExecutionThread();
-		if (!RHI->RHIGetQueueCapabilities().bSplitBarriers) return;
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
 		requiref(VulkanTransition, "Vulkan split transition has an incompatible backend object.");
 		requiref(VulkanTransition->BeginOn(Queue->GetId()),
 			"Vulkan split transition begin is not single-use.");
+		if (!Device.GetQueueCapabilities().bSplitBarriers) return;
 		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
 		const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
 		requiref(Valid, "{}", Valid.error());
@@ -992,11 +992,6 @@ namespace Durin::VulkanRHI
 		const std::shared_ptr<FRHITransition>& Transition) -> void
 	{
 		CheckRHIExecutionThread();
-		if (!RHI->RHIGetQueueCapabilities().bSplitBarriers)
-		{
-			RecordBarriers({Transition->GetResolvedInfos()});
-			return;
-		}
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
 		requiref(VulkanTransition && VulkanTransition->EndOn(Queue->GetId()),
 			"Vulkan split transition must end on the physical queue where it began.");

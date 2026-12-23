@@ -1,5 +1,6 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
+#include "Experimental/RHITransition.h"
 #include "Tasks/Task.h"
 #include <gtest/gtest.h>
 #include "VulkanTestSupport.h"
@@ -23,6 +24,7 @@
 #include "VulkanQueueTransfer.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
+#include "VulkanTransition.h"
 #include "VulkanTransferArena.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
@@ -238,6 +240,34 @@ namespace Durin::VulkanRHI
 
 	using FVulkanInlineCompletionTests = TVulkanRHITest<ERHIExecutionMode::Inline>;
 	using FVulkanThreadedCompletionTests = TVulkanRHITest<ERHIExecutionMode::Threaded>;
+
+	TEST_F(FVulkanInlineCompletionTests, SameQueueTransitionWithoutEventsPreservesUpload)
+	{
+		RunVulkanTestFrame([&] {
+			ASSERT_FALSE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers);
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("NoEvent", 4, 4, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Texture);
+			std::array<uint8, 64> Expected;
+			Expected.fill(71);
+			const auto Bytes = std::as_bytes(std::span{Expected});
+			Commands.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 4, 4), 16, Bytes);
+			auto Split = GDynamicRHI->RHICreateTransition({ERHIPipeline::Graphics, ERHIPipeline::Graphics,
+				{FRHITransitionInfo::Whole(Texture.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::TransferRead)}});
+			ASSERT_TRUE(Split);
+			Commands.BeginTransition(Split);
+			Commands.EndTransition(Split);
+			Commands.SetTrackedAccess(std::array{
+				FRHITrackedAccessInfo{Texture.GetReference(), ERHIAccess::TransferRead, ERHIPipeline::Graphics}});
+			FByteBuffer Actual;
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
+			EXPECT_EQ(Actual, (FByteBuffer(Bytes.begin(), Bytes.end())));
+			EXPECT_FALSE(std::static_pointer_cast<FVulkanTransition>(Split)->GetEvent());
+		});
+	}
 
 	TEST_F(FVulkanInlineCompletionTests, SealingOwnsRecordingWithoutSubmittingAndDiscardCancels)
 	{

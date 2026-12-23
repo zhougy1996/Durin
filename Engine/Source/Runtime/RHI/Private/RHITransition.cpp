@@ -1,4 +1,5 @@
 #include "Backend/RHIValidation.h"
+#include "Backend/RHICompletionBackend.h"
 #include "Backend/RHITransitionResolution.h"
 #include "Experimental/RHITransition.h"
 #include "RHIResources.h"
@@ -17,16 +18,42 @@ namespace Durin
 	}
 #endif
 
-	FRHITransition::FRHITransition(FRHITransitionDesc Desc)
-		: Infos(std::move(Desc.Infos))
+	bool FRHITransitionDesc::IsSupported(const FRHIQueueCapabilities& Queues) const
 	{
-		Owners.reserve(Infos.size());
-		for (const auto& Info : Infos) Owners.emplace_back(Info.GetResource());
+		// Native split events are optional. A full barrier at End can only
+		// implement a resource transition on the same execution pipeline.
+		if (!IsSingleRHIPipeline(SrcPipelines) || SrcPipelines != DstPipelines) return false;
+		if (SrcPipelines == ERHIPipeline::AsyncCompute && !Queues.HasIndependentComputeQueue()) return false;
+		return !Infos.empty() && ValidateTransitions(Infos).has_value();
 	}
 
-	void FRHITransition::Resolve()
+	FRHITransition::FRHITransition(FRHITransitionDesc InDesc)
+		: Description(std::move(InDesc))
 	{
-		Resolved = RHIPrivate::ResolveTransitions(Infos);
+		Owners.reserve(Description.Infos.size());
+		for (const auto& Info : Description.Infos) Owners.emplace_back(Info.GetResource());
+	}
+
+	void FRHITransition::ExecuteBegin(IRHIComputeContext& Context, size_t& Open, const std::shared_ptr<FRHITransition>& Self)
+	{
+		auto Expected = EState::Ready;
+		const bool First = State.compare_exchange_strong(Expected, EState::Beginning);
+		requiref(First, "Transition begin already executed.");
+		ReplayOwner = &Open;
+		++Open;
+		Resolved = RHIPrivate::ResolveTransitions(Description.Infos);
+		Context.RHIBeginTransition(Self);
+		State.store(EState::Begun);
+	}
+
+	void FRHITransition::ExecuteEnd(IRHIComputeContext& Context, size_t& Open, const std::shared_ptr<FRHITransition>& Self)
+	{
+		auto Expected = EState::Begun;
+		const bool Matched = State.compare_exchange_strong(Expected, EState::Ended);
+		requiref(Matched && ReplayOwner == &Open,
+			"Transition end requires a matching begin on this executor and can execute only once.");
+		Context.RHIEndTransition(Self);
+		--Open;
 	}
 
 	FRHITransition::~FRHITransition() = default;
@@ -190,7 +217,8 @@ namespace Durin::RHIValidation
 	void FAssert::Replay() const
 	{
 		RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipeline));
-		const auto Result = Identity.Validate(Access, Pipeline, Mode);
+		// Discard replaces the allocation without requiring its prior access or pipeline.
+		const auto Result = Identity.Validate(Access, Access == ERHIAccess::Discard ? ERHIPipeline::None : Pipeline, Mode);
 		if (!Result && CopyRegion != UINT32_MAX)
 			RHI_VALIDATION_CHECKF(false, "Copy {} region {}: {}", Access == ERHIAccess::TransferRead ? "source" : "destination",
 				CopyRegion, Result.error());
@@ -272,55 +300,181 @@ namespace Durin::RHIValidation
 		return {};
 	}
 
-	bool FOperationList::TryReplay()
+	bool FQueueReplay::Replay(FRHIQueueId Queue, const FOperation& Op)
 	{
-		for (auto It = Operations.begin(); It != Operations.end(); ++It)
+		if (auto* Wait = std::get_if<FWait>(&Op))
 		{
-			if (auto* Wait = std::get_if<FWait>(&*It))
-			{
-				RHI_VALIDATION_CHECK(Wait->Fence);
-				if (!Wait->Fence->bSignaled)
-				{
-					Operations.erase(Operations.begin(), It);
-					return false;
-				}
-			}
-			else if (auto* Signal = std::get_if<FSignal>(&*It))
-			{
-				RHI_VALIDATION_CHECK(Signal->Fence && !Signal->Fence->bSignaled);
-				Signal->Fence->bSignaled = true;
-			}
-			else if (auto* Publication = std::get_if<FSetTrackedAccess>(&*It))
-			{
-				const auto [Access, Pipelines] = Publication->Published;
-				RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines) || Pipelines == ERHIPipeline::All);
-				const auto Valid = Publication->Identity.Validate(Access, Pipelines, EAccessCheck::Publication);
-				RHI_VALIDATION_CHECKF(Valid, "Invalid access publication: {}", Valid.error());
-			}
-			else if (auto* Alias = std::get_if<FAliasingOverlap>(&*It))
-			{
-				if (Alias->Before)
-					RHI_VALIDATION_CHECK(Alias->Before->Validate(ERHIAccess::Discard, ERHIPipeline::None));
-				RHI_VALIDATION_CHECK(Alias->After.Validate(ERHIAccess::Discard, ERHIPipeline::None));
-				if (Alias->Before) Alias->Before->Apply(ERHIAccess::None, ERHIPipeline::All);
-				Alias->After.Apply(ERHIAccess::None, ERHIPipeline::All);
-			}
-			else if (auto* Transition = std::get_if<FTransition>(&*It))
-			{
-				const auto Result = Transition->TryReplay();
-				RHI_VALIDATION_CHECKF(Result, "Invalid transition: {}", Result.error());
-			}
-			else
-				std::get<FAssert>(*It).Replay();
+			const auto State = Wait->Point.GetState();
+			if (State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete)
+				return true;
+			return State == ERHIGPUSubmissionState::Pending && Observed.contains(Wait->Point.GetReference());
 		}
-		Operations.clear();
+		if (auto* Signal = std::get_if<FSignal>(&Op))
+		{
+			const auto& Point = Signal->Point;
+			RHI_VALIDATION_CHECK(Point);
+			const auto Producer = FRHIGPUSyncPointBackend::GetPoint(Point).Queue;
+			RHI_VALIDATION_CHECKF(!FRHIGPUSyncPointBackend::IsRegistered(Point) || Producer == Queue,
+				"Wrong producer queue={} expected={} signal={}", Queue.Index, Producer.Index,
+				static_cast<const void*>(Point.GetReference()));
+			const bool Inserted = Observed.emplace(Point.GetReference(), Point).second;
+			RHI_VALIDATION_CHECKF(Inserted, "Repeated signal on queue={}", Queue.Index);
+		}
+		else if (auto* Transfer = std::get_if<FTransfer>(&Op))
+		{
+			auto& Pair = *Transfer->Handoff;
+			const auto Expected = Transfer->bAcquire ? Pair.Destination : Pair.Source;
+			RHI_VALIDATION_CHECKF(Queue == Expected && Pair.Source != Pair.Destination && !Pair.Transition.Entries.empty()
+				&& FRHIGPUSyncPointBackend::GetPoint(Pair.Producer).Queue == Pair.Source,
+				"Wrong handoff queue={} source={} destination={}", Queue.Index, Pair.Source.Index, Pair.Destination.Index);
+			auto& Barrier = Pair.Transition;
+			if (Transfer->bAcquire)
+			{
+				if (!std::ranges::contains(Released, Transfer->Handoff)) return false;
+				Barrier.Phase = ETransitionPhase::End;
+				Barrier.Pipeline = Barrier.Pipeline == ERHIPipeline::Graphics
+					? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+			}
+			const auto Result = Barrier.TryReplay();
+			RHI_VALIDATION_CHECKF(Result, "Invalid handoff queue={}: {}", Queue.Index, Result.error());
+			if (Transfer->bAcquire) std::erase(Released, Transfer->Handoff);
+			else Released.push_back(Transfer->Handoff);
+		}
+		else if (auto* Publication = std::get_if<FSetTrackedAccess>(&Op))
+		{
+			const auto [Access, Pipelines] = Publication->Published;
+			RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines) || Pipelines == ERHIPipeline::All);
+			const auto Valid = Publication->Identity.Validate(Access, Pipelines, EAccessCheck::Publication);
+			RHI_VALIDATION_CHECKF(Valid, "Invalid access publication: {}", Valid.error());
+		}
+		else if (auto* Alias = std::get_if<FAliasingOverlap>(&Op))
+		{
+			if (Alias->Before)
+				RHI_VALIDATION_CHECK(Alias->Before->Validate(ERHIAccess::Discard, ERHIPipeline::None));
+			RHI_VALIDATION_CHECK(Alias->After.Validate(ERHIAccess::Discard, ERHIPipeline::None));
+			if (Alias->Before) Alias->Before->Apply(ERHIAccess::None, ERHIPipeline::All);
+			Alias->After.Apply(ERHIAccess::None, ERHIPipeline::All);
+		}
+		else if (auto* Transition = std::get_if<FTransition>(&Op))
+		{
+			const auto Result = Transition->TryReplay();
+			RHI_VALIDATION_CHECKF(Result, "Invalid transition: {}", Result.error());
+		}
+		else
+			std::get<FAssert>(Op).Replay();
 		return true;
+	}
+
+	void FQueueReplay::Advance()
+	{
+		bool Progress;
+		do
+		{
+			Progress = false;
+			for (auto& State : Queues)
+			{
+				if (State.Pending().empty()) continue;
+				for (auto& Op : State.Pending())
+				{
+					if (!Replay(State.Queue, Op)) break;
+					Op.emplace<std::monostate>(); // Release owners even if the next wait stalls.
+					++State.Cursor;
+					Progress = true;
+				}
+				if (State.Pending().empty()) State = {State.Queue};
+			}
+		} while (Progress);
+	}
+
+	void FQueueReplay::Submit(FOperationList List)
+	{
+		for (auto& Segment : List.Segments.View())
+		{
+			auto It = std::ranges::find(Queues, Segment.Queue, &FOpQueueState::Queue);
+			if (It == Queues.end()) Queues.push_back(std::move(Segment));
+			else if (It->Pending().empty()) *It = std::move(Segment);
+			else It->Operations.append_range(Segment.Operations | std::views::as_rvalue);
+			Advance();
+		}
+	}
+
+	static auto Dependency(const FOperation& Op) -> const FRHIGPUSyncPointRef&
+	{
+		if (const auto* Wait = std::get_if<FWait>(&Op)) return Wait->Point;
+		return std::get<FTransfer>(Op).Handoff->Producer;
+	}
+
+	static bool Produces(const FOperation& Candidate, const FOperation& Blocker)
+	{
+		if (const auto* Wait = std::get_if<FWait>(&Blocker))
+		{
+			const auto* Signal = std::get_if<FSignal>(&Candidate);
+			return Signal && Signal->Point == Wait->Point;
+		}
+		const auto* Release = std::get_if<FTransfer>(&Candidate);
+		return Release && !Release->bAcquire && Release->Handoff == std::get<FTransfer>(Blocker).Handoff;
+	}
+
+	void FQueueReplay::Drain(bool bIdle)
+	{
+		// A terminal native failure invalidates the device, including blocked
+		// work. Never synthesize a signal to release a validation reference.
+		const auto Failed = [](const FRHIGPUSyncPointRef& Point) {
+			const auto State = Point.GetState();
+			return State == ERHIGPUSubmissionState::Failed || State == ERHIGPUSubmissionState::DeviceLost;
+		};
+		for (const auto& Pair : Released)
+			if (Failed(Pair->Producer)) return Abandon();
+		// Native acceptance makes the one-shot signal independently observable.
+		std::erase_if(Observed, [](const auto& Entry) {
+			return Entry.second.GetState() != ERHIGPUSubmissionState::Pending || Entry.second->GetRefCount() == 1;
+		});
+		Advance();
+		auto Blocked = Queues | std::views::filter([](auto& State) { return !State.Pending().empty(); });
+		for (auto& State : Blocked)
+			if (Failed(Dependency(State.Pending().front()))) return Abandon();
+
+		// If every stalled queue depends on another stalled queue, the
+		// remaining finite set necessarily contains a cycle.
+		for (auto& State : Blocked)
+		{
+			const auto& Head = State.Pending().front();
+			const bool Found = std::ranges::any_of(Blocked, [&](auto& Other) {
+				return std::ranges::any_of(Other.Pending(), [&](const auto& Op) { return Produces(Op, Head); });
+			});
+			RHI_VALIDATION_CHECKF(Found, "Missing producer queue={} dependency={} state={}", State.Queue.Index,
+				static_cast<const void*>(Dependency(Head).GetReference()), uint32(Dependency(Head).GetState()));
+		}
+		if (!Blocked.empty())
+			RHI_VALIDATION_CHECKF(false, "Dependency cycle queue={} dependency={}", Blocked.front().Queue.Index,
+				static_cast<const void*>(Dependency(Blocked.front().Pending().front()).GetReference()));
+		if (bIdle && !Released.empty())
+		{
+			const auto& Pair = *Released.front();
+			const auto& Entry = Pair.Transition.Entries.front();
+			const auto Prefix = std::format("Missing acquire source={} destination={} dependency={} pipeline={}",
+				Pair.Source.Index, Pair.Destination.Index, static_cast<const void*>(Pair.Producer.GetReference()),
+				uint32(Pair.Transition.Pipeline));
+			if (const auto* Bytes = std::get_if<FResourceIdentity::FBuffer>(&Entry.Identity.Resource))
+				RHI_VALIDATION_CHECKF(false, "{} buffer={} offset={} size={}", Prefix,
+					static_cast<const void*>(Bytes->Backing.GetReference()), Bytes->Offset, Bytes->Size);
+			const auto& [Image, State, Range] = std::get<FResourceIdentity::FTexture>(Entry.Identity.Resource);
+			RHI_VALIDATION_CHECKF(false, "{} texture={} aspects={} mip={}+{} layer={}+{}", Prefix,
+				static_cast<const void*>(Image.GetReference()), uint32(Range.Aspects), Range.FirstMip,
+				Range.NumMips, Range.FirstArrayLayer, Range.NumArrayLayers);
+		}
+	}
+
+	void FQueueReplay::Abandon()
+	{
+		*this = {};
 	}
 
 	void FOperationList::Replay()
 	{
-		const bool Complete = TryReplay();
-		RHI_VALIDATION_CHECKF(Complete, "Unresolved validation wait at ordered replay.");
+		FQueueReplay Replay;
+		Replay.Submit(std::move(*this));
+		Replay.Drain(true);
 	}
 #endif
 }

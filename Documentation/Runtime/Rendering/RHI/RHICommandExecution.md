@@ -89,6 +89,11 @@ types always use the same typed command representation:
   the queue. For concurrent recording, `CreateRecording()` returns a stable
   list owner and one move-only writer. Move the writer into the producer
   and use `Writer.Get()` to record. Transfer the owner before or after finish.
+  A [split transition](RHIResourceTransitions.md#split-transition-contract)
+  may span lists and dispatches on the same executor. Queue the producer first.
+  A ready producer may replay while its consumer is still recording. Dispatch
+  treats both as ordinary lists. Serial replay checks object identity and order.
+  The executor counts open pairs and requires zero at frame end and teardown.
 - `FRHISubCommandList` records graphics inside one specific parent render-pass
   invocation. It inherits pass placement, but no pipeline/binding state. It
   cannot begin or end a render pass, change pipeline domain, or be submitted as
@@ -144,9 +149,10 @@ and transferring the child to the parent. The writer preserves the child's
 static interface. For either role, `FinishRecording()` validates scopes
 and publishes once as the producer's final access. Inline continuations
 can destroy the list immediately. Dropping an unfinished writer cancels
-recording. A required canceled stream fails before replay. An abandoned
-queued owner defers release through outstanding writers, including children
-attached after queueing. A standalone parent still drains its children.
+recording. A required canceled stream fails before replay. Dropping a root
+owner before publication abandons that recording. The owner remembers this
+decision through deferred release, including children attached after the
+owner was dropped. A standalone parent still drains its children.
 
 `QueueCommandList` seals the earlier immediate segment and transfers a
 finished value or a stable owner. Each `FBatch` owns its list at registration.
@@ -275,6 +281,15 @@ Regular recorders follow `Recording -> Finished -> Admitted` or
 `Recording -> Canceled`. Queue ownership can transfer during recording.
 Admission for execution requires successful publication. Only value lists
 can move their storage. Published identities stay at a stable address.
+
+Finishing a nonempty ordinary list commits the caller to submit it. Transfer
+the finished value or recording owner to the executor and dispatch the queue.
+Destroying a finished list without submission is a contract error, including
+when a queue still holds it at normal teardown. An empty list has no such
+obligation. Abandon a recording before publication if its result is optional.
+Render-pass children remain subject to group acceptance. Exception unwinding
+and interrupted replay still destroy unplayed commands and release their GPU
+reservations without executing them.
 
 ## Submission And Completion
 
@@ -977,6 +992,30 @@ identity. Acquire can record after release without an intermediate native submit
 the coordinator validates and orders their sealed payloads. Their lifetime and placement rules are defined in
 [RHI resource transitions](RHIResourceTransitions.md). This explicit protocol
 does not change GPU submission scope routing or enable production async compute.
+
+### Queue dependency validation
+
+The recorder seals consecutive operations for the same physical queue
+together. Each device or executor keeps one FIFO and replay cursor per
+physical queue in use. Logical roles sharing a queue share its cursor.
+Distinct queues retain waits even in the same ownership domain.
+Begin records exact sync point waits. End records its signal before the
+backend can detach the payload. A submitted or completed point already
+satisfies a wait. Multiple consumers can wait on one signal. Pending
+signals match by identity because a native timeline value may still
+be unassigned or shared by several logical signals.
+
+A partial flush accepts the recorded prefix. An unresolved wait holds
+its queue at the first unconsumed operation while other queues advance.
+A signal or matching [ownership release](RHIResourceTransitions.md#boundary-and-follow-ups)
+resumes ready queues. Each handoff shares the resource generation and
+subresource ranges captured at release. Validation never signals the GPU
+or changes native submission order.
+
+A sealed native submission checks for missing producers and cycles.
+An idle or shutdown drain also checks for missing acquires. Polls and
+targeted allocation waits do not drain unrelated queues. Device failure
+releases blocked validation references without publishing completion.
 
 ## Runtime Drain And Diagnostics
 

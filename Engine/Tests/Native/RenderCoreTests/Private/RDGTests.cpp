@@ -2662,7 +2662,10 @@ namespace Durin
 			});
 		for (uint32 Index = 0; Index < 32; ++Index)
 			RDGTest::AddPass(Graph, "Grow", ERDGPassType::Copy, RDGTest::FEmpty{});
-		Graph.Execute(GetCommandList());
+		FBarrierRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		Graph.Execute(Executor.GetImmediateCommandList());
+		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(ImmediateCalls, 1u);
 		EXPECT_EQ(OwnedCalls, 2u);
 	}
@@ -3650,7 +3653,10 @@ namespace Durin
 					Recorded.push_back(Index);
 				});
 		}
-		Builder.Execute(GetCommandList());
+		FBarrierRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		Builder.Execute(Executor.GetImmediateCommandList());
+		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Recorded, (std::vector<uint32>{0, 1, 2}));
 	}
 
