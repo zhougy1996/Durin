@@ -96,7 +96,7 @@ namespace Durin::VulkanRHI
 			~FDrainBeforePoolDestruction() { try { Device.WaitUtilIdle(); } catch (const vk::SystemError&) {} }
 		} Drain{Device};
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 1, 1, 0, 1};
-		const std::array InitializeBuffer{FRHITransitionInfo{Shared.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
+		const std::array InitializeBuffer{FRHITransitionInfo{Shared.GetReference(), ERHIAccess::None, ERHIAccess::TransferWrite}};
 		const std::array InitializeTexture{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		Graphics.GetHighestLevelContext().RHITransition(InitializeBuffer);
 		Graphics.GetHighestLevelContext().RHITransition(InitializeTexture);
@@ -117,12 +117,12 @@ namespace Durin::VulkanRHI
 		Device.GetSubmissionCoordinator().EnqueueContext(Graphics);
 		Graphics.GetHighestLevelContext().RHIGetQueueContext(DestinationQueue.GetId());
 		Compute.GetHighestLevelContext().RHIEndTransition(Transfer);
-		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 80, ERHIAccess::None, ERHIAccess::TransferWrite}};
+		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), ERHIAccess::None, ERHIAccess::TransferWrite}};
 		Compute.GetHighestLevelContext().RHITransition(InitializeReadback);
 		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(Shared->GetBackingOffset(), 0, 64), GetVulkanTestDispatcher());
 		const vk::BufferImageCopy ImageCopy(64, 0, 0, {vk::ImageAspectFlagBits::eColor, 1, 0, 1}, {0, 0, 0}, {2, 2, 1});
 		Compute.GetCommandBuffer()->GetHandle().copyImageToBuffer(Texture->Image, vk::ImageLayout::eTransferSrcOptimal, Readback->GetHandle(), ImageCopy, GetVulkanTestDispatcher());
-		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), 0, 80, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
+		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		Compute.GetHighestLevelContext().RHITransition(HostRead);
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
 		Device.GetSubmissionCoordinator().SubmitPendingContexts(&Compute);

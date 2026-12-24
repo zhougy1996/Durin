@@ -31,7 +31,7 @@ namespace Durin
 		{
 			const auto CanonicalAccess = GetMetalCanonicalBufferAccess(Desc.Usage);
 			const auto Access = CanonicalAccess == ERHIAccess::None ? ERHIAccess::HostWrite : CanonicalAccess;
-			RHIValidation::SetAccess({this, 0, Desc.InitialData.Size}, Access);
+			RHIValidation::SetAccess({this}, Access);
 			if (Desc.InitialData.Size == Desc.Size) SetTrackedAccess({Access, ERHIPipeline::Graphics});
 		}
 	}

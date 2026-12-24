@@ -364,16 +364,16 @@ namespace Durin::VulkanRHI
 
 					FRHICommandList A, B;
 					A.SwitchPipeline(ERHIPipeline::Graphics);
-					A.TransitionInternal(std::array{FRHITransitionInfo{Source, 8, 16, Write, Read},
+					A.TransitionInternal(std::array{FRHITransitionInfo{Source, Write, Read},
 						FRHITransitionInfo::Whole(Texture, Write, Sample)});
 					A.CopyBuffer(Source, Middle, std::array{FRHIBufferCopyRegion{8, 12, 16}});
-					A.TransitionInternal({Source, 8, 16, Read, Write});
+					A.TransitionInternal({Source, Read, Write});
 					A.FinishRecording();
 					B.SwitchPipeline(ERHIPipeline::Graphics);
-					B.TransitionInternal(std::array{FRHITransitionInfo{Middle, 12, 16, Write, Read},
+					B.TransitionInternal(std::array{FRHITransitionInfo{Middle, Write, Read},
 						FRHITransitionInfo::Whole(Texture, Sample, Write)});
 					B.CopyBuffer(Middle, Output, std::array{FRHIBufferCopyRegion{12, 4, 16}});
-					B.TransitionInternal({Output, 4, 16, Write, Read});
+					B.TransitionInternal({Output, Write, Read});
 					B.FinishRecording();
 
 					SubmitPrimaryPair(std::move(A), std::move(B), Order);
@@ -407,8 +407,8 @@ namespace Durin::VulkanRHI
 			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			FRHICommandList List;
 			List.SwitchPipeline(ERHIPipeline::Graphics);
-			List.TransitionInternal({Buffer, 0, 16, Write, Read});
-			List.TransitionInternal({Buffer, 0, 16, Read, ERHIAccess::Tracked});
+			List.TransitionInternal({Buffer, Write, Read});
+			List.TransitionInternal({Buffer, Read, ERHIAccess::Tracked});
 			List.FinishRecording();
 			std::atomic<int> Primaries = 0;
 			FRHIRenderPassTranslationProbe Probe;
@@ -432,7 +432,7 @@ namespace Durin::VulkanRHI
 			constexpr auto Write = ERHIAccess::TransferWrite;
 			constexpr auto Read = ERHIAccess::VertexBufferRead;
 			Commands.Transition({Buffer, ERHIAccess::Discard, Write});
-			Commands.TransitionInternal({Buffer, 0, 16, Write, Read});
+			Commands.TransitionInternal({Buffer, Write, Read});
 			Commands.EnqueueLambda([&] {
 				auto* Bytes = FVulkanBuffer::Cast(Buffer.GetReference());
 				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
@@ -440,7 +440,7 @@ namespace Durin::VulkanRHI
 				FDynamicRHI::FRHIFinalizeContextsArgs Uses;
 				Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
 				FVulkanCommandListContext::FromContext(*Uses.Graphics.Get()).UseBufferRange(Bytes, 0, 16);
-				Uses.Graphics.Get()->ValidateAccess({Bytes, 0, 16}, Read);
+				Uses.Graphics.Get()->ValidateAccess({Bytes}, Read);
 				auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
 				ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
 #if ENABLE_RHI_VALIDATION
@@ -456,7 +456,7 @@ namespace Durin::VulkanRHI
 #endif
 				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
 			});
-			Commands.TransitionInternal({Buffer, 0, 16, Read, Write});
+			Commands.TransitionInternal({Buffer, Read, Write});
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 		});
 	}
@@ -520,7 +520,7 @@ namespace Durin::VulkanRHI
 						Args.Graphics.Get()->RHIBindVertexBuffer(0, Buffer, Offset);
 						if (!Index) PrimarySignal = Context.GetRecordingSyncPoint();
 						Context.UseBufferRange(Bytes, Offset, 16);
-						Args.Graphics.Get()->ValidateAccess({Bytes, Offset, 16}, ERHIAccess::VertexBufferRead);
+						Args.Graphics.Get()->ValidateAccess({Bytes}, ERHIAccess::VertexBufferRead);
 						Context.UseTextureRange(Texture, Range(Index));
 						Args.Graphics.Get()->ValidateAccess({Texture, Range(Index)}, ERHIAccess::GraphicsShaderRead);
 						Args.Graphics.Get()->RHISetReplayStorageOwner({});
@@ -626,8 +626,7 @@ namespace Durin::VulkanRHI
 			ERHIAccess Tracked{};
 #endif
 			std::array Infos{
-				FRHITransitionInfo{Buffer, 0, 16, Reads, Write},
-				FRHITransitionInfo{Buffer, 32, 16, ERHIAccess::VertexBufferRead, Write},
+				FRHITransitionInfo{Buffer, ERHIAccess::VertexBufferRead, Write},
 				FRHITransitionInfo{Texture, First, Write, ERHIAccess::GraphicsShaderRead, true},
 				FRHITransitionInfo{Texture, Last, ERHIAccess::GraphicsShaderRead, Write}};
 			const FVulkanTransitionBatch Batch{Infos};
@@ -656,8 +655,8 @@ namespace Durin::VulkanRHI
 				EXPECT_NE(Result.error().find(Location), std::string::npos);
 				CheckPrefix();
 			};
-			Reject("offset=32");
-			Infos[1].ExpectedBefore = Reads;
+			Reject("buffer use mismatch");
+			Infos[0].ExpectedBefore = Reads;
 			Reject("mip=1+1");
 			Infos.back().ExpectedBefore = ERHIAccess::Discard;
 			ASSERT_TRUE(Ownership.ClaimOwnership(Last, 0));
@@ -794,13 +793,10 @@ namespace Durin::VulkanRHI
 			FBufferRHIRef Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create(
 				"TransitionHardwareBuffer", 64, 4,
 				EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer));
-			FBufferRHIRef BurstBuffer = RHICreateBuffer(FRHIBufferCreateDesc::Create(
-				"TransitionBurstBuffer", 64, 1,
-				EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer));
 			FTextureRHIRef Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D(
 				"TransitionHardwareTexture", 8, 8, EPixelFormat::RGBA8_UNORM)
 				.SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource));
-			ASSERT_TRUE(Buffer && BurstBuffer && Texture);
+			ASSERT_TRUE(Buffer && Texture);
 
 			const FRHITextureSubresourceRange Mip{ERHITextureAspect::Color, 1, 1, 0, 1};
 			Commands.Transition({Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::TransferWrite});
@@ -809,11 +805,15 @@ namespace Durin::VulkanRHI
 			Commands.TransitionInternal({Texture.GetReference(), Mip, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			std::vector<FRHITransitionInfo> BurstWriteTransitions;
 			std::vector<FRHITransitionInfo> BurstReadTransitions;
-			for (uint64 Offset = 0; Offset < 64; ++Offset)
+			std::array<FBufferRHIRef, 64> BurstBuffers;
+			for (auto& BurstBuffer : BurstBuffers)
 			{
-				BurstWriteTransitions.push_back({BurstBuffer.GetReference(), Offset, 1,
+				BurstBuffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("TransitionBurstBuffer", 64, 1,
+					EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer));
+				ASSERT_TRUE(BurstBuffer);
+				BurstWriteTransitions.push_back({BurstBuffer.GetReference(),
 					ERHIAccess::Discard, ERHIAccess::TransferWrite});
-				BurstReadTransitions.push_back({BurstBuffer.GetReference(), Offset, 1,
+				BurstReadTransitions.push_back({BurstBuffer.GetReference(),
 					ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			}
 			Commands.TransitionInternal(BurstWriteTransitions);
@@ -879,7 +879,7 @@ namespace Durin::VulkanRHI
 				Commands.WriteBuffer(Root, 0, Initial);
 				Commands.AliasingBarrier({Root, Alias});
 				Commands.WriteBuffer(Alias, 0, Expected);
-				Commands.Transition({Alias, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+				Commands.Transition({Alias, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
 				Commands.Transition({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 				Commands.CopyBufferToTexture(Alias, Texture, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {4, 4, 1}}});
 				Commands.AliasingBarrier({Alias, nullptr});

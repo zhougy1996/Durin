@@ -976,7 +976,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					};
 					for (const auto& Entry : Graph.Transitions)
 						if (!Entry.bFinal && Entry.TextureRange.Aspects != ERHITextureAspect::None)
-							Write("batch", Entry.PassIndex, Entry.ResourceId, Entry.TextureRange, Entry.Before, Entry.After, Entry.bDiscardContents);
+							Write("batch", Entry.PassIndex, Entry.ResourceId, Entry.TextureRange, Entry.Before, Entry.After, Entry.bDiscardTextureContents);
 					std::vector<uint32> Scheduled(Graph.Statistics.DeclaredPasses, UINT32_MAX);
 					for (uint32 Index = 0; Index < Graph.Passes.size(); ++Index)
 						Scheduled.at(Graph.Passes[Index].DeclarationIndex) = Index;

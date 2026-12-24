@@ -326,10 +326,8 @@ namespace Durin::VulkanRHI
 				Immediate.BeginGPUTimingQuery(Query);
 				EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
 				Immediate.Transition(std::array{
-					FRHITransitionInfo{Source, 0, 4096,
-						ERHIAccess::Discard, ERHIAccess::TransferRead},
-					FRHITransitionInfo{Destination, 0, 4096,
-						ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+					FRHITransitionInfo{Source, ERHIAccess::Discard, ERHIAccess::TransferRead},
+					FRHITransitionInfo{Destination, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Immediate.CopyBuffer(Source, Destination,
 					std::array{FRHIBufferCopyRegion{0, 0, 4096}});
 				Immediate.EndGPUTimingQuery(Query);

@@ -9,13 +9,12 @@ Completed:
 
 ## Current Status
 
-[Stage 8E](#stage-8e-simplify-transition-calls-and-validation-internals) passed on Windows on 2026-12-24.
-The [UAV write decay](../Runtime/Rendering/RHI/RHIResourceTransitions.md#uav-write-decay)
-follow-up passed on Windows on 2026-12-24. macOS consumer builds and
-Metal integration remain required for Stage 8 exit.
-Metal test barriers have source review only.
+[Stage 8F](#stage-8f-use-whole-buffer-barriers) passed on Windows on 2026-12-24.
+Metal changes have source review only. macOS consumer builds and Metal
+integration remain required for Stage 8 exit.
 
-Tested `bca0f8459` plus the UAV changes on GTX 1060 6GB, Vulkan 1.4.312.
+Tested [UAV write decay](../Runtime/Rendering/RHI/RHIResourceTransitions.md#uav-write-decay)
+on `bca0f8459` plus the UAV changes on GTX 1060 6GB, Vulkan 1.4.312.
 The first Vulkan run caught a repeated dispatch writing mip 0 without a
 barrier. Repaired the direct command producers. Reports and logs use
 `Build/UAV<run>.{xml,cases.log}`.
@@ -386,6 +385,35 @@ Five Debug and three Shipping qualification targets were compile-only.
 Rechecked both contract suites after aligning PSO tests with their feature
 guard, expecting unconditional RDG failures and comparing GPUScene ownership
 after deferred releases. No runtime checks were relaxed.
+
+#### Stage 8F: Use whole-buffer barriers
+
+Follow UE's `VulkanBarriers.cpp` current allocation rule. A transition covers
+one logical buffer on its current backing, including its base offset.
+
+- [x] Remove byte-range buffer transitions from RHI and RDG without an
+  adapter. Reject duplicate buffers and preserve texture subresources.
+- [x] Migrate backends and consumers. Preserve byte bounds on views,
+  transfers and readback slices. Check shared Vulkan backing and discard.
+- [x] **Exit** Build Win64 Debug Editor and Shipping Game `all`, exercise
+  RHI, RDG and Vulkan consumers with validation on, off and compiled out,
+  and review Metal sources pending macOS integration.
+
+Tested `f896750ae` plus Stage 8F on 2026-12-24. Local reports use
+`Build/Stage8F<run>.{xml,cases.log}`. Both Win64 `all` builds passed.
+Shipping omitted the validation switch, UAV and replay markers present in Debug.
+
+| Run | Coverage | Passed |
+| --- | --- | --- |
+| On, Off | Both RHI suites, RenderContractTests, Vulkan integration and queue qualification, GPUScene, renderer scene, volumetric cloud scene and Sandbox gameplay | 760 per mode |
+| Binding | Vulkan BindingUpdateAndSubmission with `DURIN_BINDING_SHORT=1` | 1 |
+| Shipping | Both RHI suites, RenderContractTests, RendererSceneContractTests, RendererSceneVulkanTests and SandboxGameplayTests with validation requested on | 714 |
+
+GPUScene checked partial copy, concurrent readback requests, cancellation
+and surrounding bytes. The Vulkan burst uses 64 distinct buffers. A first
+queue qualification run ended in an access violation with no matching crash
+report. All nine cases passed in isolation and in both reruns. The cause
+remains unknown. This stage makes no timing claim.
 
 ## Earlier validation results
 

@@ -36,8 +36,6 @@ namespace Durin
 		if (SrcPipelines == DstPipelines)
 			return IsSingleRHIPipeline(SrcPipelines) && ResolveRHIPipelines(SrcPipelines, Async) == SrcPipelines;
 		if (!Queues.bResourceHandoffs || !Async) return false;
-		if (std::ranges::any_of(Infos, [](const auto& Info) { return Info.Buffer && !Info.IsWholeResource(); }))
-			return false;
 		if (IsSingleRHIPipeline(SrcPipelines) && IsSingleRHIPipeline(DstPipelines)) return true;
 
 		// Both roles can share reads only inside one ownership domain.
@@ -49,7 +47,7 @@ namespace Durin
 		return Graphics != Queues.Queues.end() && Compute != Queues.Queues.end()
 			&& Graphics->OwnershipDomain == Compute->OwnershipDomain
 			&& std::ranges::all_of(Infos, [Fork](const auto& Info) {
-				if (!Fork && Info.bDiscardContents) return false;
+				if (!Fork && Info.bDiscardTextureContents) return false;
 				const auto Access = Fork ? Info.RequiredAfter : Info.ExpectedBefore;
 				return Access == ERHIAccess::TransferRead
 					|| Access == (ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead)
@@ -272,7 +270,7 @@ namespace Durin::RHIValidation
 	}
 
 	FResourceIdentity::FResourceIdentity(const FRHIResourceRange& Range)
-		: FResourceIdentity(Range.Buffer ? FResourceIdentity(Range.Buffer, Range.Offset, Range.Size)
+		: FResourceIdentity(Range.Buffer ? FResourceIdentity(Range.Buffer, 0, Range.Buffer->GetSize())
 			: FResourceIdentity(Range.Texture, Range.Range))
 	{
 	}
@@ -501,10 +499,10 @@ namespace Durin::RHIValidation
 			if (const auto* Buffer = std::get_if<FResourceIdentity::FBuffer>(&Identity.Resource))
 				for (const auto& Prior : Batch.Entries)
 					if (const auto* Other = std::get_if<FResourceIdentity::FBuffer>(&Prior.Identity.Resource))
-						RHI_VALIDATION_CHECKF(Buffer->Backing != Other->Backing || Prior.After == Info.RequiredAfter,
-							"Conflicting buffer access: resource={}, offset={}, size={}.",
-							static_cast<const void*>(Buffer->Backing.GetReference()), Info.Offset, Info.Size);
-			Batch.Entries.push_back({std::move(Identity), Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents});
+						RHI_VALIDATION_CHECKF(Buffer->Backing != Other->Backing,
+							"Duplicate buffer backing: resource={}.",
+							static_cast<const void*>(Buffer->Backing.GetReference()));
+			Batch.Entries.push_back({std::move(Identity), Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardTextureContents});
 		}
 		return Batch;
 	}
@@ -512,12 +510,9 @@ namespace Durin::RHIValidation
 	static auto SplitInfo(const FTransition::FEntry& Entry)
 		-> std::pair<std::vector<FPendingSplit>&, FPendingSplit>
 	{
-		if (const auto* Bytes = std::get_if<FResourceIdentity::FBuffer>(&Entry.Identity.Resource))
-			return {Entry.Identity.GetState().PendingSplits,
-				FPendingSplit{Bytes->Offset, Bytes->Size, {}, Entry.Before, Entry.After, Entry.bDiscardContents}};
-		const auto& Texture = std::get<FResourceIdentity::FTexture>(Entry.Identity.Resource);
-		return {Texture.State->PendingSplits,
-			FPendingSplit{0, 0, Texture.Range, Entry.Before, Entry.After, Entry.bDiscardContents}};
+		const auto* Texture = std::get_if<FResourceIdentity::FTexture>(&Entry.Identity.Resource);
+		return {Entry.Identity.GetState().PendingSplits,
+			FPendingSplit{Texture ? Texture->Range : FRHITextureSubresourceRange{}, Entry.Before, Entry.After, Entry.bDiscardTextureContents}};
 	}
 
 	auto FTransition::TryReplay() const -> std::expected<void, std::string>
@@ -566,7 +561,7 @@ namespace Durin::RHIValidation
 				for (const auto& Prior : std::span(Entries).first(Index))
 				{
 					const auto [Other, Token] = SplitInfo(Prior);
-					if (&Other == &Pending && (Split.Size ? Token.Overlaps(Split.Offset, Split.Size) : Token.Overlaps(Split.Range)))
+					if (&Other == &Pending && (std::holds_alternative<FResourceIdentity::FBuffer>(Entry.Identity.Resource) || Token.Overlaps(Split.Range)))
 						return std::unexpected(std::format("Overlapping split ranges at index {}.", Index));
 				}
 			}

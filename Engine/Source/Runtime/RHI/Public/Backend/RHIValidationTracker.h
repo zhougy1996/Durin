@@ -72,7 +72,7 @@ namespace Durin::RHIValidation
 		{
 			FResourceIdentity Identity;
 			ERHIAccess Before, After;
-			bool bDiscardContents;
+			bool bDiscardTextureContents;
 		};
 		std::vector<FEntry> Entries;
 		ERHIPipeline Pipeline;

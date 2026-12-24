@@ -364,7 +364,7 @@ namespace Durin
 			EXPECT_EQ(std::ranges::count_if(First.Transitions, [&](const FRDGTransition& T) {
 				return T.ResourceId == Color->ResourceId && T.TextureRange == BaselineMipRange(Mip)
 					&& T.Before == ERHIAccess::ComputeShaderReadWrite && T.After == ERHIAccess::ComputeShaderRead
-					&& !T.bFinal && !T.bDiscardContents;
+					&& !T.bFinal && !T.bDiscardTextureContents;
 			}), 1);
 		}
 

@@ -986,10 +986,10 @@ namespace Durin
 			const uint32 Green = 40;
 			Commands.WriteBuffer(Replacement, 4, std::as_bytes(std::span{&Green, 1}));
 			const auto StorageAccess = bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
-			Commands.TransitionInternal({Replacement, 4, 4, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
+			Commands.TransitionInternal({Replacement, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			if (bCompute) Commands.Transition(std::array{
-				FRHITransitionInfo{Storage, 0, 16, ERHIAccess::GraphicsShaderRead, StorageAccess},
-				FRHITransitionInfo{Replacement, 0, 16, ERHIAccess::GraphicsShaderRead, StorageAccess}});
+				FRHITransitionInfo{Storage, ERHIAccess::GraphicsShaderRead, StorageAccess},
+				FRHITransitionInfo{Replacement, ERHIAccess::GraphicsShaderRead, StorageAccess}});
 			ASSERT_TRUE(Uniform && Storage);
 			auto StorageView = Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV());
 			EXPECT_TRUE(StorageView);
@@ -1480,15 +1480,13 @@ namespace Durin
 					.Extent = {2, 4, 1}}};
 			RHICmdList.CopyTexture(SourceTexture, MiddleTexture, TextureRegions);
 			RHICmdList.Transition({MiddleTexture, WholeColor, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
-			RHICmdList.Transition({FirstBuffer, 0, 64, ERHIAccess::Discard, ERHIAccess::TransferWrite});
+			RHICmdList.Transition({FirstBuffer, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 			const std::array BufferTextureRegion{FRHIBufferTextureCopyRegion{
 				.TextureExtent = {4, 4, 1}}};
 			RHICmdList.CopyTextureToBuffer(MiddleTexture, FirstBuffer, BufferTextureRegion);
 			RHICmdList.Transition(std::array{
-				FRHITransitionInfo{FirstBuffer, 0, 64,
-					ERHIAccess::TransferWrite, ERHIAccess::TransferRead},
-				FRHITransitionInfo{SecondBuffer, 0, 64,
-					ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				FRHITransitionInfo{FirstBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead},
+				FRHITransitionInfo{SecondBuffer, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 			// One serial multi-region copy and two isolated primaries write
 			// disjoint ranges between the same two ordered barriers.
 			RHICmdList.CopyBuffer(FirstBuffer, SecondBuffer,
@@ -1515,7 +1513,7 @@ namespace Durin
 				Copy.FinishRecording();
 				RHICmdList.QueueCommandList(std::move(Copy));
 			}
-			RHICmdList.Transition({SecondBuffer, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+			RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			SetRenderPassTranslationProbe(nullptr);
 			// The serial prefix and both translated primaries submit as they become ready.
@@ -1836,7 +1834,7 @@ namespace Durin
 					auto BufferView = Commands.CreateUnorderedAccessView(OutputBuffer, FRHIViewDesc::CreateBufferUAV());
 					auto ImageView = Commands.CreateUnorderedAccessView(OutputImage, FRHIViewDesc::CreateTextureUAV());
 					ASSERT_TRUE(BufferView && ImageView);
-					Commands.Transition({OutputBuffer, 0, 16, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
+					Commands.Transition({OutputBuffer, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
 					Commands.Transition({OutputImage, WholeColor, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*Pipeline);
@@ -1854,7 +1852,7 @@ namespace Durin
 					// A native boundary must preserve pipeline, descriptors and constants.
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					Commands.Dispatch(4, 1, 1);
-					Commands.Transition({OutputBuffer, 0, 16, ERHIAccess::ComputeShaderReadWrite,
+					Commands.Transition({OutputBuffer, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite});
 					Commands.Transition({OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite});
@@ -1866,7 +1864,7 @@ namespace Durin
 					Commands.SetShaderParameters(SecondShader, Parameters);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					Commands.Dispatch(4, 1, 1);
-					Commands.Transition({OutputBuffer, 0, 16, ERHIAccess::ComputeShaderReadWrite,
+					Commands.Transition({OutputBuffer, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite});
 					Commands.Transition({OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite});
@@ -1903,7 +1901,7 @@ namespace Durin
 				Commands.SetShaderParameters(InteropFragment, SampleParameter);
 				Commands.Draw({.VertexCount = 3});
 				Commands.EndRenderPass();
-				Commands.Transition({OutputBuffer, 0, 16, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
+				Commands.Transition({OutputBuffer, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
 				Commands.Transition(std::array{
 					FRHITransitionInfo{OutputImage, WholeColor,
 						ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead},

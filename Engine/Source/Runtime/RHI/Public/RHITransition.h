@@ -11,17 +11,14 @@ namespace Durin
 {
 	class FRHIViewableResource;
 	namespace RHIValidation { enum class EAccessCheck : uint8 { Exact, Binding, Publication, Rename }; }
-	// One physical resource and an exact byte or image range.
+	// A whole buffer or a texture subresource range.
 	struct FRHIResourceRange
 	{
 		FRHIBuffer* Buffer = nullptr;
 		FRHITexture* Texture = nullptr;
-		uint64 Offset = 0;
-		uint64 Size = 0;
 		FRHITextureSubresourceRange Range{};
 
-		FRHIResourceRange(FRHIBuffer* InBuffer, uint64 InOffset, uint64 InSize)
-			: Buffer(InBuffer), Offset(InOffset), Size(InSize) {}
+		FRHIResourceRange(FRHIBuffer* InBuffer) : Buffer(InBuffer) {}
 		FRHIResourceRange(FRHITexture* InTexture, FRHITextureSubresourceRange InRange)
 			: Texture(InTexture), Range(InRange) {}
 
@@ -49,16 +46,14 @@ namespace Durin
 	{
 		ERHIAccess ExpectedBefore;
 		ERHIAccess RequiredAfter;
-		bool bDiscardContents;
+		bool bDiscardTextureContents = false;
 
-		FRHITransitionInfo(FRHIBuffer* InBuffer, uint64 InOffset, uint64 InSize,
-			ERHIAccess Before, ERHIAccess After, bool Discard = false)
-			: FRHIResourceRange(InBuffer, InOffset, InSize), ExpectedBefore(Before), RequiredAfter(After), bDiscardContents(Discard) {}
+		FRHITransitionInfo(FRHIBuffer* InBuffer, ERHIAccess Before, ERHIAccess After)
+			: FRHIResourceRange(InBuffer), ExpectedBefore(Before), RequiredAfter(After) {}
 		FRHITransitionInfo(FRHITexture* InTexture, FRHITextureSubresourceRange InRange,
 			ERHIAccess Before, ERHIAccess After, bool Discard = false)
-			: FRHIResourceRange(InTexture, InRange), ExpectedBefore(Before), RequiredAfter(After), bDiscardContents(Discard) {}
+			: FRHIResourceRange(InTexture, InRange), ExpectedBefore(Before), RequiredAfter(After), bDiscardTextureContents(Discard) {}
 
-		RHI_API FRHITransitionInfo(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After);
 		RHI_API FRHITransitionInfo(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After);
 
 		static auto Whole(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo { return {Buffer, Before, After}; }

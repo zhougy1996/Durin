@@ -64,14 +64,12 @@ namespace Durin::RHIValidation
 	// resource pointer between the begin and end of a split.
 	struct FPendingSplit
 	{
-		uint64 Offset, Size;
 		FRHITextureSubresourceRange Range;
 		ERHIAccess Before, After;
-		bool bDiscardContents;
+		bool bDiscardTextureContents;
 		ERHIPipeline Blocked = ERHIPipeline::All;
 		ERHIPipeline Sources = ERHIPipeline::None;
 		ERHIPipeline Destinations = ERHIPipeline::None;
-		bool Overlaps(uint64 Start, uint64 Length) const;
 		bool Overlaps(const FRHITextureSubresourceRange& Other) const;
 		auto operator==(const FPendingSplit&) const -> bool = default;
 	};
@@ -236,12 +234,9 @@ namespace Durin
 	{
 		NullResource,
 		InvalidResourceType,
-		EmptyRange,
-		RangeOutOfBounds,
 		InvalidAccess,
 		IncompatibleUsage,
-		OverlappingRanges,
-		ConflictingAccess,
+		DuplicateBuffer,
 	};
 
 	RHI_API auto ToString(ERHIBufferTransitionError Error) -> std::string_view;

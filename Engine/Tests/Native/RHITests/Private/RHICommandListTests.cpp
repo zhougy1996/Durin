@@ -575,8 +575,7 @@ namespace Durin::RHICommandListTest
 					if (Parent.ChildHistory)
 					{
 						const bool First = Args.VertexCount == 1;
-						GetHighestLevelContext().RHITransition(std::array{FRHITransitionInfo{Parent.ChildHistory, 0, 16,
-							First ? ERHIAccess::Discard : ERHIAccess::TransferRead,
+						GetHighestLevelContext().RHITransition(std::array{FRHITransitionInfo{Parent.ChildHistory, First ? ERHIAccess::Discard : ERHIAccess::TransferRead,
 							First ? ERHIAccess::TransferRead : ERHIAccess::TransferWrite}});
 					}
 #endif
@@ -759,7 +758,7 @@ namespace Durin::RHICommandListTest
 				Context.Backend.Order.clear();
 			};
 			auto Barrier = [&](FRHICommandList& List) {
-				List.TransitionInternal({Dest, 8, 16, ERHIAccess::TransferWrite, ERHIAccess::TransferWrite});
+				List.TransitionInternal({Dest, ERHIAccess::TransferWrite, ERHIAccess::TransferWrite});
 			};
 			auto Wrapped = [&](FRHICommandList& List) { Barrier(List); Raster(List); Barrier(List); };
 			Check("pipeline only", false, [](auto&) {});
@@ -3049,7 +3048,7 @@ namespace Durin::RHICommandListTest
 					constexpr auto Read = ERHIAccess::ComputeShaderRead;
 					const auto Bytes = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::Discard, Read);
 					const auto Texture = FRHITransitionInfo::Whole(Image.GetReference(), ERHIAccess::Discard, Read);
-					auto UseBuffer = [&] { Compute.ValidateAccess({Buffer, 0, 64}, Read); };
+					auto UseBuffer = [&] { Compute.ValidateAccess({Buffer}, Read); };
 					auto UseImage = [&] {
 						Compute.ValidateAccess({Image, Texture.Range}, Read, RHIValidation::EAccessCheck::Binding);
 					};
@@ -3334,7 +3333,7 @@ namespace Durin::RHICommandListTest
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		Commands.Transition(Infos);
 		Commands.FinishRecording();
-		Infos[0].Offset = 40;
+		Infos[0].RequiredAfter = ERHIAccess::TransferWrite;
 		Infos[1].RequiredAfter = ERHIAccess::TransferWrite;
 		EXPECT_EQ(Buffer->GetRefCount(), 2u);
 		EXPECT_EQ(Texture->GetRefCount(), 2u);
@@ -3426,12 +3425,12 @@ namespace Durin::RHICommandListTest
 		constexpr auto Async = ERHIPipeline::AsyncCompute;
 		const auto Whole = FRHITransitionInfo::Whole(Raw, ERHIAccess::Discard, Read);
 		RHIValidation::SetAccess(Whole, Read, Graphics);
-		RHIValidation::SetAccess({Raw, 16, 16}, Read, Async);
+		RHIValidation::SetAccess({Raw}, Read, Async);
 		EXPECT_TRUE(RHIValidation::FResourceIdentity(Raw, 48, 16).Validate(Read, Async));
 		FPublicationContext Context;
 		const std::array Publication{FRHITrackedAccessInfo{Raw, Read, Graphics}};
 		EXPECT_DEATH(Context.Publish(Publication), "Invalid access publication");
-		RHIValidation::SetAccess({Raw, 16, 16}, Read, Graphics);
+		RHIValidation::SetAccess({Raw}, Read, Graphics);
 		EXPECT_TRUE(RHIValidation::FResourceIdentity(Raw, 48, 16).Validate(Read, Graphics));
 		Context.Publish(Publication);
 
@@ -3458,12 +3457,9 @@ namespace Durin::RHICommandListTest
 		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 			"Mips", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource));
 		const auto Whole = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::VertexBufferRead);
-		const FRHITransitionInfo Bytes{Buffer.GetReference(), 0, 32, ERHIAccess::Discard, ERHIAccess::VertexBufferRead};
 		const FRHITransitionInfo Mip{Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
 			ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead};
 		const std::array Mixed{Whole, Mip};
-		EXPECT_DEATH({ FRHICommandList List; List.SwitchPipeline(ERHIPipeline::Graphics);
-			List.Transition(Bytes); }, "whole resources");
 		EXPECT_DEATH({ FRHICommandList List; List.SwitchPipeline(ERHIPipeline::Graphics);
 			List.Transition(Mixed); }, "whole resources");
 
@@ -3471,11 +3467,11 @@ namespace Durin::RHICommandListTest
 		FRHICommandListExecutor Executor(Context);
 		auto& List = Executor.GetImmediateCommandList();
 		List.SwitchPipeline(ERHIPipeline::Graphics);
-		List.TransitionInternal(std::array{Bytes, Mip});
+		List.TransitionInternal(Mixed);
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_TRUE(Context.PublishedAccesses.empty());
 		ASSERT_EQ(Context.ObservedBufferTransitions.size(), 1u);
-		EXPECT_EQ(Context.ObservedBufferTransitions.front(), Bytes);
+		EXPECT_EQ(Context.ObservedBufferTransitions.front(), Whole);
 		ASSERT_EQ(Context.ObservedTextureTransitions.size(), 1u);
 		EXPECT_EQ(Context.ObservedTextureTransitions.front(), Mip);
 		List.Transition({Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
@@ -3928,12 +3924,12 @@ namespace Durin::RHICommandListTest
 	{
 		FIndirectTestRHI RHI;
 		auto Buffer = MakeRefCount<FTestBuffer>(32);
-		auto Split = [&](uint64 Offset) {
+		auto Split = [&] {
 			return RHI.RHICreateTransition({ERHIPipeline::Graphics, ERHIPipeline::Graphics,
-				{FRHITransitionInfo{Buffer, Offset, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead}}});
+				{FRHITransitionInfo{Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead}}});
 		};
-		auto Transition = Split(0);
-		const auto Other = Split(16);
+		auto Transition = Split();
+		const auto Other = Split();
 		ASSERT_TRUE(Transition && Other);
 		EXPECT_DEATH({
 			FRecordingCommandContext Backend;
@@ -4140,14 +4136,11 @@ namespace Durin::RHICommandListTest
 		constexpr auto Graphics = ERHIPipeline::Graphics;
 		FTracker Tracker;
 		{
-			const std::array Infos{
-				FRHITransitionInfo{View, 0, 16, ERHIAccess::Discard, Read},
-				FRHITransitionInfo{View, 16, 16, ERHIAccess::Discard, Read}};
-			auto Conflict = Infos;
-			Conflict.back() = FRHITransitionInfo{A, 16, 16, ERHIAccess::Discard, Write};
-			EXPECT_DEATH(Tracker.Transition(Conflict, Graphics), "Conflicting buffer access");
-			Conflict.back() = FRHITransitionInfo{A, 8, 16, ERHIAccess::Discard, Read};
-			EXPECT_FALSE(FTransition::Capture(Conflict, Graphics, ETransitionPhase::Begin).TryReplay());
+			const std::array Infos{FRHITransitionInfo{View, ERHIAccess::Discard, Read}};
+			const std::array Conflict{Infos.front(), FRHITransitionInfo{A, ERHIAccess::Discard, Write}};
+			EXPECT_DEATH(Tracker.Transition(Conflict, Graphics), "Duplicate buffer backing");
+			const std::array Alias{Infos.front(), FRHITransitionInfo{A, ERHIAccess::Discard, Read}};
+			EXPECT_DEATH(Tracker.Transition(Alias, Graphics), "Duplicate buffer backing");
 			Tracker.Transition(Infos, Graphics);
 			auto Cancelled = Tracker.Finalize();
 			Tracker.Transition(Infos, Graphics);
@@ -4255,7 +4248,7 @@ namespace Durin::RHICommandListTest
 		auto Buffer = MakeRefCount<FTestBuffer>(64);
 		constexpr auto Read = ERHIAccess::VertexBufferRead;
 		constexpr auto Graphics = ERHIPipeline::Graphics;
-		const std::array Split{FRHITransitionInfo{Buffer, 8, 16, ERHIAccess::Discard, Read}};
+		const std::array Split{FRHITransitionInfo{Buffer, ERHIAccess::Discard, Read}};
 		FParticipantTransition Fence({ERHIPipeline::AsyncCompute, Graphics, {}});
 		FQueueReplay Replay;
 		FTracker Tracker;
@@ -4278,7 +4271,7 @@ namespace Durin::RHICommandListTest
 		Replay.Drain();
 		EXPECT_EQ(Replay.MaxAwaited({0}, {1}), 1u);
 		EXPECT_TRUE(FResourceIdentity(Buffer, 8, 16).Validate(Read, Graphics));
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 32, 16, Read, ERHIAccess::TransferWrite}}, Graphics);
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, Read, ERHIAccess::TransferWrite}}, Graphics);
 		Replay.Submit(Tracker.Finalize());
 		EXPECT_FALSE(FResourceIdentity(Buffer, 8, 16).Validate(Read, Graphics));
 	}
@@ -4506,7 +4499,7 @@ namespace Durin::RHICommandListTest
 		FQueueReplay Replay(Queues.Graphics, Queues.Compute);
 		FTracker Tracker;
 		Tracker.SelectQueue({3});
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 0, 16, ERHIAccess::Discard, Read}}, G);
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::Discard, Read}}, G);
 		Tracker.SplitTransition(First, G, ETransitionPhase::Begin);
 		Tracker.AddOp(FAssert{{Buffer, 0, 16}, Read, G});
 		Tracker.SelectQueue({7});
@@ -4514,7 +4507,7 @@ namespace Durin::RHICommandListTest
 		Replay.Submit(Tracker.Finalize());
 		const auto Overwrite = [&] {
 			Tracker.SelectQueue({7});
-			Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 32, 16, ERHIAccess::Discard, ERHIAccess::TransferWrite}}, C);
+			Tracker.Transition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::Discard, ERHIAccess::TransferWrite}}, C);
 			Replay.Submit(Tracker.Finalize());
 		};
 		EXPECT_DEATH(Overwrite(), "source pipelines mismatch");
@@ -4695,7 +4688,7 @@ namespace Durin::RHICommandListTest
 		FParticipantTransition Done({C, G, {FRHITransitionInfo::Whole(Buffer.GetReference(), Read, Write)}});
 		FQueueReplay Replay;
 		FTracker Tracker;
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 0, 64, ERHIAccess::Discard, Write}}, G);
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::Discard, Write}}, G);
 		Tracker.SplitTransition(Ready, G, ETransitionPhase::Begin);
 		auto Producer = Tracker.Finalize();
 		Tracker.SelectQueue({1});
@@ -4730,12 +4723,12 @@ namespace Durin::RHICommandListTest
 		constexpr auto Write = ERHIAccess::TransferWrite;
 		Tracker.SelectQueue({7});
 		Tracker.SplitTransition(First, C, ETransitionPhase::End);
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 0, 64, ERHIAccess::Discard, Write}}, ERHIPipeline::AsyncCompute);
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::Discard, Write}}, ERHIPipeline::AsyncCompute);
 		Tracker.SplitTransition(Second, C, ETransitionPhase::End);
 		Tracker.SelectQueue({3});
 		Tracker.SplitTransition(First, G, ETransitionPhase::Begin);
 		Tracker.SelectQueue({7});
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 0, 64, Write, Read}}, ERHIPipeline::AsyncCompute);
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, Write, Read}}, ERHIPipeline::AsyncCompute);
 		Replay.Submit(Tracker.Finalize());
 		EXPECT_TRUE(FResourceIdentity(Buffer, 0, 64).Validate(Write, ERHIPipeline::AsyncCompute));
 		EXPECT_EQ(Buffer->GetRefCount(), 2u);
@@ -4774,8 +4767,8 @@ namespace Durin::RHICommandListTest
 		auto Edge = std::make_shared<FParticipantTransition>(FRHITransitionDesc{G, C, {}});
 		Destination->RHIBeginGPUSubmission({{1}});
 		Destination->RHIEndTransition(Edge);
-		Destination->RHITransition(std::array{FRHITransitionInfo{Buffer, 0, 64, ERHIAccess::Discard, Write}});
-		Destination->RHITransition(std::array{FRHITransitionInfo{Buffer, 0, 64, Write, Read}});
+		Destination->RHITransition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::Discard, Write}});
+		Destination->RHITransition(std::array{FRHITransitionInfo{Buffer, Write, Read}});
 		Destination->RHIEndGPUSubmission(Done);
 		EXPECT_TRUE(FResourceIdentity(Buffer, 0, 64).Validate(ERHIAccess::None, ERHIPipeline::Graphics));
 		Source->RHIBeginGPUSubmission({});
@@ -4797,8 +4790,6 @@ namespace Durin::RHICommandListTest
 		auto Buffer = MakeRefCount<FTestBuffer>(64, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy);
 		const auto Enter = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
 		const auto Leave = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::TransferRead, ERHIAccess::TransferWrite);
-		auto Partial = Enter;
-		Partial.Size /= 2;
 		for (uint32 Family : {0u, 1u})
 		{
 			Queues.Queues.back().OwnershipDomain = Family;
@@ -4807,8 +4798,7 @@ namespace Durin::RHICommandListTest
 			{
 				const auto Destination = Source == G ? C : G;
 				EXPECT_TRUE(Device.RHICreateTransition({Source, Destination, {Enter}}));
-				EXPECT_FALSE(Device.RHICreateTransition({Source, Destination, {Partial}}));
-				EXPECT_FALSE(Device.RHICreateTransition({Source, Destination, {Enter, Partial}}));
+				EXPECT_FALSE(Device.RHICreateTransition({Source, Destination, {Enter, Enter}}));
 				EXPECT_EQ(bool(Device.RHICreateTransition({Source, All, {Enter}})), Family == 0);
 				EXPECT_EQ(bool(Device.RHICreateTransition({All, Destination, {Leave}})), Family == 0);
 				EXPECT_FALSE(Device.RHICreateTransition({Source, All, {Leave}}));
@@ -4985,7 +4975,7 @@ namespace Durin::RHICommandListTest
 			void RHITransition(std::span<const FRHITransitionInfo>) override {}
 			void Record(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After)
 			{
-				GetHighestLevelContext().RHITransition(std::array{FRHITransitionInfo{Buffer, 0, 16, Before, After}});
+				GetHighestLevelContext().RHITransition(std::array{FRHITransitionInfo{Buffer, Before, After}});
 			}
 			auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo&, FName)
 				-> std::unique_ptr<FRHIParallelRenderPassState> override
@@ -5067,19 +5057,19 @@ namespace Durin::RHICommandListTest
 		EXPECT_TRUE(Is(ERHIAccess::None));
 		std::array Ready{std::move(Prefix), std::move(First), std::move(Second)};
 		EXPECT_DEATH({
-			Parent.ValidateAccess({Buffer, 0, 16}, Read);
-			Parent.ValidateAccess({Buffer, 16, 16}, Write);
+			Parent.ValidateAccess({Buffer}, Read);
+			Parent.ValidateAccess({Buffer}, Write);
 			auto Invalid = Parent.RHIFinalizeLocalCommands();
 			std::swap(Ready.back(), Invalid);
 			Submission.Submit(Ready);
-		}, "RHI buffer use mismatch.*offset=0, size=16");
+		}, "RHI buffer use mismatch.*offset=0, size=64");
 		EXPECT_DEATH({
 			Native.Default.Record(Buffer, ERHIAccess::Discard, Read);
 			Native.Default.Record(Buffer, Read, Write);
-			Parent.ValidateAccess({Buffer, 0, 16}, Read);
-			Parent.ValidateAccess({Buffer, 16, 16}, Write);
+			Parent.ValidateAccess({Buffer}, Read);
+			Parent.ValidateAccess({Buffer}, Write);
 			Parent.RHISubmitCommands();
-		}, "RHI buffer use mismatch.*offset=0, size=16");
+		}, "RHI buffer use mismatch.*offset=0, size=64");
 		Submission.Submit(Ready);
 		EXPECT_TRUE(Is(Read));
 		Native.Default.Record(Buffer, Read, Write);
@@ -5171,8 +5161,7 @@ namespace Durin::RHICommandListTest
 		Image->GetValidationState().Apply({ERHITextureAspect::Color, 1, 1, 0, 1}, ERHIAccess::TransferRead);
 		EXPECT_DEATH(Submit(), "Copy destination region 1");
 		Target->GetValidationState().Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::TransferWrite);
-		const std::array Split{FRHITransitionInfo{Source.GetReference(), 16, 16,
-			ERHIAccess::TransferRead, ERHIAccess::TransferWrite}};
+		const std::array Split{FRHITransitionInfo{Source.GetReference(), ERHIAccess::TransferRead, ERHIAccess::TransferWrite}};
 		EXPECT_DEATH({
 			RHIValidation::FTracker Tracker;
 			Tracker.Transition(Split, ERHIPipeline::Graphics, RHIValidation::ETransitionPhase::Begin);
@@ -6520,8 +6509,7 @@ namespace Durin::RHICommandListTest
 			ERHIIndirectCommandError::RangeOutOfBounds);
 		EXPECT_EQ(ValidateIndirectArgumentBuffer(&Arguments, 0, 12, false).error(),
 			ERHIIndirectCommandError::Unsupported);
-		EXPECT_TRUE(ValidateBufferTransition({&Arguments, 0, 20,
-			ERHIAccess::ComputeShaderReadWrite,
+		EXPECT_TRUE(ValidateBufferTransition({&Arguments, ERHIAccess::ComputeShaderReadWrite,
 			ERHIAccess::IndirectArgumentRead}));
 	}
 

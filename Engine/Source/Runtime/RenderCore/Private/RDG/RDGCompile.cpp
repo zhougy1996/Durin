@@ -192,19 +192,6 @@ namespace Durin::RDGPrivate
 		return Use != ERDGUse::Read;
 	}
 
-	auto CanDiscardContents(const FRDGPass& Pass, const FSubresourceState& Use, const FResourceRange& Range) -> bool
-	{
-		if (!Use.bDiscard) return false;
-		if (Use.Kind == ERDGResourceKind::Texture) return true;
-
-		// Only a single discard binding survives access merging. Its write intent
-		// does not authorize discarding untouched bytes of the physical buffer.
-		FLoweredParameter Binding;
-		require(Pass.GetParameters().GetAccess(*Use.Element, Binding));
-		const auto Bytes = Binding.BufferBinding.GetRange();
-		return Bytes.Offset == 0 && Bytes.Size == Range.BufferSize;
-	}
-
 	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access, bool bDiscard) -> bool
 	{
 		// Equal writable access still requires a memory dependency.
@@ -328,7 +315,7 @@ namespace Durin
 		Merge(FSubresourceState{Declaration.Element, Declaration.ResourceIndex, Declaration.Access,
 			Declaration.ResultAccess, Declaration.Kind,
 			Declaration.Kind == ERDGResourceKind::Buffer && Declaration.bDiscard ? ERDGUse::Write : Declaration.Use,
-			Declaration.bDiscard,
+			Declaration.Kind == ERDGResourceKind::Texture && Declaration.bDiscard,
 			Declaration.bStore, Declaration.bPassManagedTransition});
 	}
 
@@ -648,7 +635,7 @@ namespace Durin
 					if (A.ResourceId != B.ResourceId
 						|| A.Before != B.Before
 						|| A.After != B.After
-						|| A.bDiscardContents != B.bDiscardContents
+						|| A.bDiscardTextureContents != B.bDiscardTextureContents
 						// Different origin or destination queues need distinct ownership
 						// transfers even when the access pair matches.
 						|| A.SourceQueue != B.SourceQueue
@@ -860,10 +847,10 @@ namespace Durin
 						[&](uint32 Producer) { return Producer != UINT32_MAX && Producer >= GroupBegin; });
 					if (!Transition.bTexture)
 					{
-						if (AccessHasWrite(Barrier.After) || Barrier.bDiscardContents || bUsedInGroup) return false;
+						if (AccessHasWrite(Barrier.After) || bUsedInGroup) return false;
 						continue;
 					}
-					if (Barrier.After == ERHIAccess::GraphicsShaderRead && !Barrier.bDiscardContents)
+					if (Barrier.After == ERHIAccess::GraphicsShaderRead && !Barrier.bDiscardTextureContents)
 					{
 						// Moving this transition ahead of any earlier user of the same subresources
 						// would change the layout observed by that user.
@@ -873,7 +860,7 @@ namespace Durin
 					else if (!std::ranges::any_of(GetRasterAttachments(Before), [&](const FLoweredParameter& Use) {
 						return Use.ResourceIndex == Barrier.ResourceId && Use.TextureRange == Barrier.TextureRange
 							&& Barrier.Before == Use.Access && Barrier.After == Use.Access
-							&& !Barrier.bDiscardContents;
+							&& !Barrier.bDiscardTextureContents;
 					})) return false;
 				}
 				return true;
@@ -903,9 +890,9 @@ namespace Durin
 				auto& Batch = Event.bFinal ? FinalBarriers : Passes[ConsumerPass].Barriers;
 				const auto Index = Transition.bTexture ? Batch.GetTextureTransitions().size() : Batch.GetBufferTransitions().size();
 				if (Transition.bTexture)
-					Batch.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange, Event.Before, Event.After, Event.bDiscardContents});
+					Batch.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange, Event.Before, Event.After, Event.bDiscardTextureContents});
 				else
-					Batch.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.BufferOffset, Event.BufferSize, Event.Before, Event.After, Event.bDiscardContents});
+					Batch.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.Before, Event.After});
 				FRDGResourceHandoff Handoff{Event.ResourceId, PassToSubmission[ConsumerPass], static_cast<uint32>(Index), Transition.bTexture};
 				Handoff.ConsumerPass = ConsumerPass;
 				Handoff.SourceQueue = Event.SourceQueue;

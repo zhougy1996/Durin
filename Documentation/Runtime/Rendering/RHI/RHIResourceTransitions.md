@@ -23,8 +23,9 @@ apart from the deliberately named shader read/write states. `None` represents
 an uninitialized tracked state. Vulkan maps a fresh `None` source without
 consulting previous accesses. `Discard` as a source orders all commands
 and memory reads and writes with undefined old image layout. When the
-producer is known, `bDiscardContents` drops contents while retaining its
-exact source scope. Queue family transfers still require matching handoffs.
+texture producer is known, `bDiscardTextureContents` drops the selected
+texture contents while retaining the exact source scope. Queue family
+transfers still require matching handoffs.
 
 An exact `ExpectedBefore` supplies the source scope. Enabled logical
 validation checks it against the buffer generation or selected texture
@@ -34,25 +35,23 @@ does not publish the requested access.
 ## Exact Transition Descriptors
 
 Include `RHITransition.h` for `FRHITransitionInfo` and `FRHITrackedAccessInfo`.
-The former describes a barrier with a source, destination and discard intent.
-A barrier selects exact bytes or image aspects, mips and layers.
+The former describes a barrier with source and destination access.
+A barrier selects a whole buffer or exact texture aspects, mips and layers.
 Publication names a whole `FRHIViewableResource`, its access and the
 pipeline mask. Each texture or buffer holds one `FRHITrackedAccess`.
 The same header declares `FRHITransitionDesc` and `FRHITransition`.
 
-Public validation rejects null or wrong-kind resources, empty and overflowing
-ranges, out-of-bounds subresources, invalid aspect/format combinations,
-unsupported access combinations, access incompatible with resource usage, and
-overlapping ranges for the same resource in one batch. Disjoint ranges of
-one buffer must agree on the destination access. Each resolved backing has
-one logical access and pipeline mask shared by all its views. A partial
-transition changes that state for the whole backing. Texture aspects, mips
-and layers retain independent states.
+Public validation rejects null or wrong-kind resources, invalid access or
+usage, invalid texture ranges, overlapping texture subresources and repeated
+buffers in one batch. Even identical buffer entries are duplicates. Views of
+one buffer generation share its access and pipeline mask. Texture aspects,
+mips and layers retain independent states.
 
-Native synchronization still covers the specified bytes. A logical state
-change cannot make bytes outside a barrier visible to another consumer.
-Cover all hazards with the native ranges, or use a whole-buffer barrier.
-Use distinct buffers for simultaneous uses that require incompatible states.
+A Vulkan buffer barrier starts at the current backing offset and covers the
+logical buffer size. A suballocation does not cover neighboring allocations.
+Copies, mapped writes, readback slices and views retain their byte bounds.
+Widening synchronization never widens the data transferred or authorizes a
+partial write to discard surrounding contents.
 
 ## Recording and Replay
 
@@ -65,7 +64,7 @@ before recording. One command owns the mixed descriptors and references,
 encodes barriers, then publishes under a mutation fence.
 
 Use `TransitionInternal` for a single explicit barrier or a batch, including
-partial ranges such as `Commands.TransitionInternal({Texture, Range, Before, After})`.
+texture ranges such as `Commands.TransitionInternal({Texture, Range, Before, After})`.
 It shares the backend operation with manual transitions. It leaves access
 publication to the owner. `SetTrackedAccess` takes publication descriptors
 without source or discard fields. Repeated resources and empty pipeline
@@ -117,8 +116,8 @@ Vulkan uses [payload dependencies](VulkanMemoryAndGPUCompletion.md#completion-do
 even with native events disabled. A destination that also participated
 as a source gets a local execution barrier, including on graphics fallback.
 
-`RHICreateTransition` validates and owns the description's exact buffer
-and texture ranges, and the object retains every resource through its final
+`RHICreateTransition` validates and owns the description's whole buffers
+and exact texture ranges, and the object retains every resource through its final
 recorded and backend use. Recording checks pipeline membership and scope
 outside render passes and holds a reference. Only execution consumes a
 participant. The internal replay model tracks pending source and destination
@@ -339,8 +338,8 @@ First use can claim an exclusive backing or image range without a
 barrier. Workers record the resolved buffer owner or image tracker and
 subresource range. Replay leases keep the backing alive. Serial contexts
 claim directly. Uniform pages shared by all active families need no
-exclusive claim. Views, copies, mapped writes, readbacks and ordinary
-buffer barriers retain their exact byte bounds. Draw and dispatch check
+exclusive claim. Views, copies, mapped writes and readbacks retain their
+exact byte bounds. Draw and dispatch check
 resolved descriptor ranges even on cache hits, including dynamic offsets.
 GPU-selected indices and indirect arguments do not narrow ownership.
 Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
@@ -433,8 +432,8 @@ Acquire and present do not imply queue-family ownership transfer.
 
 ## Boundary and Follow-ups
 
-Use `RHICreateTransition` for a resource handoff. Vulkan rejects partial
-buffers and concurrent uniform pages. Use separate buffers when views
+Use `RHICreateTransition` for a resource handoff. Vulkan rejects concurrent
+uniform pages. Use separate buffers when views
 need independent owners. The first Begin captures the physical backing,
 native handle, allocation offset, full logical size and mapped range lease.
 Acquire never resolves the logical handle again. Both payloads register

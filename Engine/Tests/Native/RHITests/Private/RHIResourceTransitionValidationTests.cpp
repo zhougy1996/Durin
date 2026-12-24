@@ -7,13 +7,15 @@
 
 namespace Durin
 {
+	static_assert(!std::is_constructible_v<FRHITransitionInfo, FRHIBuffer*, ERHIAccess, ERHIAccess, bool>);
+
 	TEST(FRHIResourceTransitionValidationTests, DisjointViewsShareBufferState)
 	{
 #if ENABLE_RHI_VALIDATION
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Views", 64, 4, EBufferUsageFlags::DestinationCopy));
 		const RHIValidation::FResourceIdentity Last(Buffer, 48, 16);
 		RHIValidation::FTracker Tracker;
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, 0, 16, ERHIAccess::None, ERHIAccess::TransferWrite}},
+		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::None, ERHIAccess::TransferWrite}},
 			ERHIPipeline::Graphics);
 		RHIValidation::FQueueReplay Replay;
 		Replay.Submit(Tracker.Finalize());
@@ -25,17 +27,17 @@ namespace Durin
 #endif
 	}
 
-	TEST(FRHIResourceTransitionValidationTests, RejectsConflictingFinalAccessAcrossDisjointRanges)
+	TEST(FRHIResourceTransitionValidationTests, RejectsDuplicateBufferWithDifferentAccess)
 	{
 		FRHIBuffer Buffer(FRHIBufferCreateDesc::Create("Ranges", 64, 4,
 			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy));
 		const std::array Batch{
-			FRHITransitionInfo{&Buffer, 0, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
-			FRHITransitionInfo{&Buffer, 32, 16, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
+			FRHITransitionInfo{&Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
+			FRHITransitionInfo{&Buffer, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
 		EXPECT_FALSE(ValidateTransitions(Batch));
 		const auto Result = ValidateBufferTransitions(Batch);
 		ASSERT_FALSE(Result);
-		EXPECT_EQ(Result.error().Code, ERHIBufferTransitionError::ConflictingAccess);
+		EXPECT_EQ(Result.error().Code, ERHIBufferTransitionError::DuplicateBuffer);
 	}
 
 	TEST(FRHIResourceTransitionValidationTests, WholeTextureExpandsOnlyForPartialChangesAndRejoins)
@@ -156,8 +158,8 @@ namespace Durin
 		EXPECT_TRUE(ValidateBufferTransition(FRHITransitionInfo::Whole(&Buffer, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
 
 		const std::array Transitions{
-			FRHITransitionInfo{&Buffer, 0, 32, ERHIAccess::None, ERHIAccess::TransferWrite},
-			FRHITransitionInfo{&Buffer, 32, 32, ERHIAccess::TransferWrite,
+			FRHITransitionInfo{&Buffer, ERHIAccess::None, ERHIAccess::TransferWrite},
+			FRHITransitionInfo{&Buffer, ERHIAccess::TransferWrite,
 				ERHIAccess::TransferRead | ERHIAccess::TransferWrite}};
 		const auto Batch = ValidateBufferTransitions(Transitions);
 		ASSERT_FALSE(Batch);
@@ -185,7 +187,7 @@ namespace Durin
 			ERHIAccess::GraphicsShaderRead | ERHIAccess::TransferRead, Layout));
 	}
 
-	TEST(FRHIResourceTransitionValidationTests, ValidatesBufferStatesRangesAndWholeHelper)
+	TEST(FRHIResourceTransitionValidationTests, ValidatesBufferStatesAndWholeHelper)
 	{
 		FRHIBuffer Buffer(FRHIBufferCreateDesc::Create(
 			"CombinedReadBuffer", 256, 16,
@@ -195,21 +197,12 @@ namespace Durin
 			| ERHIAccess::GraphicsUniformRead | ERHIAccess::TransferRead;
 		const FRHITransitionInfo Whole = FRHITransitionInfo::Whole(
 			&Buffer, ERHIAccess::Discard, CombinedRead);
-		EXPECT_EQ(Whole.Offset, 0u);
-		EXPECT_EQ(Whole.Size, 256u);
+		EXPECT_TRUE(Whole.IsWholeResource());
+		static_assert(!std::is_constructible_v<FRHITransitionInfo, FRHIBuffer*, uint64, uint64, ERHIAccess, ERHIAccess>);
 		const auto BufferTransitionResult = ValidateBufferTransition(Whole);
 		EXPECT_TRUE(BufferTransitionResult) << ToString(BufferTransitionResult.error());
 
 		FRHITransitionInfo Invalid = Whole;
-		Invalid.Size = 0;
-		const auto BufferTransitionResult2 = ValidateBufferTransition(Invalid);
-		ASSERT_FALSE(BufferTransitionResult2);
-		Invalid = Whole;
-		Invalid.Offset = std::numeric_limits<uint64>::max();
-		Invalid.Size = 2;
-		const auto BufferTransitionResult3 = ValidateBufferTransition(Invalid);
-		ASSERT_FALSE(BufferTransitionResult3);
-		Invalid = Whole;
 		Invalid.RequiredAfter = ERHIAccess::Discard;
 		const auto BufferTransitionResult4 = ValidateBufferTransition(Invalid);
 		ASSERT_FALSE(BufferTransitionResult4);
@@ -267,7 +260,7 @@ namespace Durin
 		EXPECT_EQ(Entry.ExpectedBefore, Read);
 		Entry.ExpectedBefore = ERHIAccess::Tracked;
 		EXPECT_FALSE(ValidateTextureTransition(Entry));
-		Entry.bDiscardContents = false;
+		Entry.bDiscardTextureContents = false;
 		for (auto Source : {ERHIAccess::None, ERHIAccess::Discard, ERHIAccess::Tracked})
 		{
 			Entry.ExpectedBefore = Source;
@@ -281,29 +274,22 @@ namespace Durin
 		Entry.Range.FirstArrayLayer = 0;
 		Entry.Range.NumMips = UINT32_MAX;
 		EXPECT_FALSE(ValidateTextureTransition(Entry));
-		FRHIBuffer Buffer(FRHIBufferCreateDesc::CreateVertex("Overflow", 64));
-		EXPECT_FALSE(ValidateBufferTransition({&Buffer, 1, UINT64_MAX, ERHIAccess::None, ERHIAccess::VertexBufferRead}));
 	}
 
-	TEST(FRHIResourceTransitionValidationTests, RejectsBufferOverlapButAllowsAdjacency)
+	TEST(FRHIResourceTransitionValidationTests, RejectsDuplicateBufferEvenWithIdenticalAccess)
 	{
-		FRHIBuffer Buffer(FRHIBufferCreateDesc::CreateVertex("Ranges", 64));
+		FRHIBuffer A(FRHIBufferCreateDesc::CreateVertex("A", 64));
+		FRHIBuffer B(FRHIBufferCreateDesc::CreateVertex("B", 64));
 		std::array Transitions{
-			FRHITransitionInfo{&Buffer, 0, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
-			FRHITransitionInfo{&Buffer, 16, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead}};
-		const auto BufferTransitionsResult = ValidateBufferTransitions(Transitions);
-		EXPECT_TRUE(BufferTransitionsResult) << ToString(BufferTransitionsResult.error());
-		Transitions[1].Offset = 15;
-		const auto BufferTransitionsResult2 = ValidateBufferTransitions(Transitions);
-		ASSERT_FALSE(BufferTransitionsResult2);
-		EXPECT_EQ(BufferTransitionsResult2.error().Code, ERHIBufferTransitionError::OverlappingRanges);
-		EXPECT_EQ(BufferTransitionsResult2.error().Index, 1u);
-		EXPECT_EQ(BufferTransitionsResult2.error().OtherIndex, 0u);
-		Transitions[1].Size = 0;
-		const auto EmptyRange = ValidateBufferTransitions(Transitions);
-		ASSERT_FALSE(EmptyRange);
-		EXPECT_EQ(EmptyRange.error().Code, ERHIBufferTransitionError::EmptyRange);
-		EXPECT_EQ(EmptyRange.error().Index, 1u);
+			FRHITransitionInfo{&A, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
+			FRHITransitionInfo{&B, ERHIAccess::Discard, ERHIAccess::VertexBufferRead}};
+		EXPECT_TRUE(ValidateBufferTransitions(Transitions));
+		Transitions[1] = Transitions[0];
+		const auto Result = ValidateBufferTransitions(Transitions);
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.error().Code, ERHIBufferTransitionError::DuplicateBuffer);
+		EXPECT_EQ(Result.error().Index, 1u);
+		EXPECT_EQ(Result.error().OtherIndex, 0u);
 	}
 
 	TEST(FRHIResourceTransitionValidationTests, ValidatesTextureAspectsEdgesAndWholeHelper)

@@ -229,7 +229,7 @@ namespace Durin::VulkanRHI
 			});
 			const std::array Patch{std::byte{9}};
 			Commands.WriteBuffer(First, 32, Patch);
-			Commands.TransitionInternal({First, 32, 1, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
+			Commands.TransitionInternal({First, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			Commands.BlockUntilGPUIdle();
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				auto* A = FVulkanBuffer::Cast(First.GetReference());

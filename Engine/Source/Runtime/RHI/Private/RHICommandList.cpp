@@ -1348,7 +1348,7 @@ namespace Durin
 		static void ValidateBufferDiscard(IRHICommandContext& Context, FRHIBuffer* Buffer)
 		{
 #if ENABLE_RHI_VALIDATION
-			Context.ValidateAccess({Buffer, 0, Buffer->GetSize()}, ERHIAccess::Discard, RHIValidation::EAccessCheck::Rename);
+			Context.ValidateAccess({Buffer}, ERHIAccess::Discard, RHIValidation::EAccessCheck::Rename);
 #endif
 		}
 
@@ -3168,7 +3168,7 @@ namespace Durin
 			// Local image discard changes the old layout, not the backing. Discard
 			// without a known producer already encodes a conservative source scope.
 			if (Info.Texture) return !Info.Texture->HasExternalBacking();
-			return Info.ExpectedBefore != ERHIAccess::Discard && !Info.bDiscardContents
+			return Info.ExpectedBefore != ERHIAccess::Discard
 				&& !EnumHasAnyFlags(Info.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard);
 		});
 		if (Independent)

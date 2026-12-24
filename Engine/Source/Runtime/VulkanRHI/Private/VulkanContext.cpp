@@ -46,8 +46,8 @@ namespace Durin::VulkanRHI
 				if (!Entry.Buffer) continue;
 				auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
 				const auto Source = MapVulkanResourceState(Entry.ExpectedBefore);
-				Emit(FVulkanBufferBarrier{Buffer->GetHandle(), uint64(Buffer->GetBackingOffset()) + Entry.Offset,
-					Entry.Size, Source, MapVulkanResourceState(Entry.RequiredAfter)});
+				Emit(FVulkanBufferBarrier{Buffer->GetHandle(), Buffer->GetBackingOffset(),
+					Buffer->GetSize(), Source, MapVulkanResourceState(Entry.RequiredAfter)});
 			}
 		}
 
@@ -57,7 +57,7 @@ namespace Durin::VulkanRHI
 			{
 				if (!Entry.Texture) continue;
 				auto* Texture = static_cast<FVulkanTexture*>(Entry.Texture);
-				const bool Discard = Entry.bDiscardContents || Entry.ExpectedBefore == ERHIAccess::Discard;
+				const bool Discard = Entry.bDiscardTextureContents || Entry.ExpectedBefore == ERHIAccess::Discard;
 				auto Source = MapVulkanResourceState(Entry.ExpectedBefore);
 				auto Destination = MapVulkanResourceState(Entry.RequiredAfter);
 				Source.Layout = FVulkanBackBuffer::ResolveLayout(*Texture, Source.Layout);
@@ -831,7 +831,7 @@ namespace Durin::VulkanRHI
 			// Capture the same owners as ordinary uses before a later rename can redirect a handle.
 			for (const auto& Entry : Batch.Infos)
 			{
-				if (Entry.Buffer) UseBufferRange(FVulkanBuffer::Cast(Entry.Buffer), Entry.Offset, Entry.Size);
+				if (Entry.Buffer) UseBufferRange(FVulkanBuffer::Cast(Entry.Buffer), 0, Entry.Buffer->GetSize());
 				else UseTextureRange(static_cast<FVulkanTexture*>(Entry.Texture), Entry.Range);
 			}
 		}
@@ -1070,11 +1070,11 @@ namespace Durin::VulkanRHI
 		auto Range = TryAcquireReadbackRange(NumBytes, std::max<uint64>(16, Device.GetGpuProperties().limits.nonCoherentAtomSize));
 		if (!Range) { Request->Fail(); return; }
 		GVulkanMemoryBaselineTracker.RecordReadback(NumBytes);
-		const std::array Before{FRHITransitionInfo{Range.GetBuffer(), Range.GetOffset(), NumBytes, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
+		const std::array Before{FRHITransitionInfo{Range.GetBuffer(), ERHIAccess::Discard, ERHIAccess::TransferWrite}};
 		GetHighestLevelContext().RHITransition(Before);
 		const std::array Regions{FRHIBufferCopyRegion{Offset, Range.GetOffset(), NumBytes}};
 		GetHighestLevelContext().RHICopyBuffer(Source, Range.GetBuffer(), Regions);
-		const std::array After{FRHITransitionInfo{Range.GetBuffer(), Range.GetOffset(), NumBytes, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
+		const std::array After{FRHITransitionInfo{Range.GetBuffer(), ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		GetHighestLevelContext().RHITransition(After);
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitBufferCopy");

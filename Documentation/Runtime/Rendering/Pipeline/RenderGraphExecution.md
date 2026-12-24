@@ -161,13 +161,12 @@ captured field accesses retain the original declarations. Capture reads the fina
 
 Each compiled pass owns the buffer and texture transition batches that precede
 its callback. Textures track each aspect, mip and array layer. Every buffer
-uses one inline tracking state. A buffer discard declares a write to its
-binding. When emitting a transition, RDG looks up the sole discard field
-in the pass parameters and compares its interval with the whole buffer.
-Only a full overwrite can set `bDiscardContents`. Multiple fields clear
-discard eligibility even if their union covers the buffer. A tracked
-import preserves contents on its first transition. Discard preserves the
-prior compiled access, including
+uses one inline tracking state. RDG interprets a buffer parameter with
+`bDiscard` as a write that consumes no previous value from its binding.
+Full and partial writes retain the prior producer and use the same
+whole-buffer synchronization. Only texture transitions carry discard
+intent. A tracked texture import preserves contents on its first
+transition. Discard preserves the prior compiled access, including
 after a `DontCare` store. Content validity and value reachability are separate
 from execution dependencies and access state. Only a logical resource's first
 use carries the compatibility `Discard` wildcard so the backend can recover

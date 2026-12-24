@@ -226,6 +226,9 @@ to signal one from a completion point.
 ## Stable synchronization boundary
 
 `RHITransition.h` owns `FRHITransitionDesc` and `FRHITransition`.
+Buffer barriers use `FRHITransitionInfo{Buffer, Before, After}` for the
+whole buffer. Only texture barriers accept a discard flag.
+Keep offsets and sizes on the actual view or copy.
 The single-descriptor and span overloads of `Transition` and
 `TransitionInternal` share [recording and publication rules](RHIResourceTransitions.md#recording-and-replay).
 `FDynamicRHI::RHICreateTransition`, `BeginTransition` and `EndTransition`

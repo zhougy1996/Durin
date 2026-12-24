@@ -739,7 +739,7 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			// Exercise an upload recorded before any explicit GPU submission.
 			Commands.WriteBuffer(VertexBuffer.GetReference(), Positions,
 				sizeof(Positions), 0);
-			Commands.Transition({VertexBuffer.GetReference(), 0, sizeof(Positions),
+			Commands.Transition({VertexBuffer.GetReference(),
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::VertexBufferRead});
 			auto TextureDesc = Durin::FRHITextureCreateDesc::Create2D(
 				"Metal triangle target", 8, 8, Durin::EPixelFormat::RGBA8_UNORM);

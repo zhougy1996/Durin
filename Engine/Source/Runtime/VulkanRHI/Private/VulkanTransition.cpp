@@ -15,10 +15,9 @@ namespace Durin::VulkanRHI
 		{
 			if (!Entry.Buffer) continue;
 			const auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
-			if (!Entry.Size || Entry.Offset > Buffer->GetSize() || Entry.Size > Buffer->GetSize() - Entry.Offset
-				|| (!Buffer->IsUniformPage() && !Buffer->GetStateTracker().CanUse(Family)))
-				return std::unexpected(std::format("Vulkan buffer ownership mismatch: resource={}, offset={}, size={}, family={}.",
-					static_cast<const void*>(Entry.Buffer), Entry.Offset, Entry.Size, Family));
+			if (!Buffer->IsUniformPage() && !Buffer->GetStateTracker().CanUse(Family))
+				return std::unexpected(std::format("Vulkan buffer ownership mismatch: resource={}, family={}.",
+					static_cast<const void*>(Entry.Buffer), Family));
 		}
 		for (const auto& Entry : Infos)
 		{
@@ -302,7 +301,7 @@ namespace Durin::VulkanRHI
 		for (const auto& Transition : State.Textures)
 		{
 			auto* Texture = static_cast<FVulkanTexture*>(Transition.Texture);
-			const bool Discard = Transition.bDiscardContents || Transition.ExpectedBefore == ERHIAccess::Discard;
+			const bool Discard = Transition.bDiscardTextureContents || Transition.ExpectedBefore == ERHIAccess::Discard;
 			auto Source = MapVulkanResourceState(Transition.ExpectedBefore);
 			if (Discard) Source.Layout = vk::ImageLayout::eUndefined;
 			const auto Destination = MapVulkanResourceState(Transition.RequiredAfter);

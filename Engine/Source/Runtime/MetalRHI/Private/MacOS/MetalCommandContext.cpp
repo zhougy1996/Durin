@@ -668,7 +668,7 @@ namespace Durin
 				requiref(static_cast<bool>(Encoder), "Metal buffer upload encoder creation failed.");
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.size());
 				Encoder->endEncoding();
-				RecordValidationAccess({Target, Offset, Data.size()}, ERHIAccess::TransferWrite);
+				RecordValidationAccess({Target}, ERHIAccess::TransferWrite);
 				Active->NativeResources.push_back(NS::RetainPtr(Staging));
 				Active->NativeResources.push_back(NS::RetainPtr(Target->GetHandle()));
 				Active->ResourceOwners.emplace_back(Buffer);

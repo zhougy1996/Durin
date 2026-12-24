@@ -66,14 +66,6 @@ namespace Durin::RDGPrivate
 
 	class FRDGAllocator;
 
-	// Reconstructed only for transitions and explicit diagnostics.
-	struct FResourceRange final
-	{
-		FRHITextureSubresourceRange TextureRange{};
-		uint64 BufferOffset = 0;
-		uint64 BufferSize = 0;
-	};
-
 	struct FGraphResource
 	{
 		std::string Name;
@@ -103,12 +95,12 @@ namespace Durin::RDGPrivate
 				return GraphTexture->LastDeclaredPass != UINT32_MAX ? GraphTexture->GetSubresourceCount() : 0;
 			return GraphBuffer && GraphBuffer->LastDeclaredPass != UINT32_MAX ? 1u : 0u;
 		}
-		auto GetRange(size_t Index) const -> FResourceRange
+		auto GetTextureRange(size_t Index) const -> FRHITextureSubresourceRange
 		{
 			check(Index < GetTrackingStates().size());
-			if (GraphTexture) return {GraphTexture->GetSubresourceRange(static_cast<uint32>(Index))};
+			if (GraphTexture) return GraphTexture->GetSubresourceRange(static_cast<uint32>(Index));
 			check(GraphBuffer);
-			return {{}, 0, GraphBuffer->GetDesc().Size};
+			return {};
 		}
 		ERHIAccess InitialAccess = ERHIAccess::Discard;
 		ERHIAccess DeclaredFinalAccess = ERHIAccess::None;
@@ -269,7 +261,6 @@ namespace Durin::RDGPrivate
 	auto SafetyLimit(std::string_view Dimension, size_t Actual, size_t Limit) -> std::string;
 
 	using FSubresourceState = FRDGPass::FSubresourceState;
-	auto CanDiscardContents(const FRDGPass& Pass, const FSubresourceState& Use, const FResourceRange& Range) -> bool;
 
 	// Coalesce layers before mips. Both the resource index and the compact
 	// pass slot remain mip-contiguous, even for a partial selection.
@@ -376,11 +367,11 @@ namespace Durin::RDGPrivate
 					if (bFirstSubresource && !OnUseBegin(DeclarationIndex)) return false;
 					if (NeedsRangeBarrier(History, Access, Use.bDiscard) || History.Queue != Queue)
 					{
-						const auto Range = Resource.GetRange(SubresourceIndex);
+						const auto Range = Resource.GetTextureRange(SubresourceIndex);
 						// A tracked import keeps its contents until the pass records its clear.
 						if (!OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
-							Range.TextureRange, Range.BufferOffset, Range.BufferSize, false,
-							History.Access != ERHIAccess::Tracked && CanDiscardContents(Pass, Use, Range),
+							Range, false,
+							Use.bDiscard && History.Access != ERHIAccess::Tracked,
 							History.Queue, Queue}, History.LastUsers)) return false;
 					}
 					History.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
@@ -412,10 +403,10 @@ namespace Durin::RDGPrivate
 				const auto& History = Resource.GetTrackingState(I).Barrier;
 				if (History.Queue == ERDGQueueAssignment::Graphics
 					&& (FinalAccess == ERHIAccess::None || FinalAccess == History.Access)) return true;
-				const auto Range = Resource.GetRange(I);
+				const auto Range = Resource.GetTextureRange(I);
 				return OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
 					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,
-					Range.TextureRange, Range.BufferOffset, Range.BufferSize, true, false,
+					Range, true, false,
 					History.Queue, ERDGQueueAssignment::Graphics}, History.LastUsers);
 			};
 			if (Resource.GraphTexture && Resource.GetTrackingStates().size() > 1)

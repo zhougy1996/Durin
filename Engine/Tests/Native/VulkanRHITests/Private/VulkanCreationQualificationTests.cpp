@@ -152,9 +152,9 @@ namespace Durin::VulkanRHI
 			const auto Access = bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
 			if (bCompute)
 				Commands.Transition(std::array{
-					FRHITransitionInfo{Uniforms[0], 0, 16, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
-					FRHITransitionInfo{Uniforms[1], 0, 16, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
-					FRHITransitionInfo{Storage, 0, 16, ERHIAccess::GraphicsShaderRead, Access}});
+					FRHITransitionInfo{Uniforms[0], ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
+					FRHITransitionInfo{Uniforms[1], ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
+					FRHITransitionInfo{Storage, ERHIAccess::GraphicsShaderRead, Access}});
 			const std::array<uint32, 4> Arguments = bCompute
 				? std::array<uint32, 4>{1, 1, 1, 0} : std::array<uint32, 4>{3, 1, 0, 0};
 			auto ArgumentDesc = FRHIBufferCreateDesc::Create("BindingTimingIndirect", sizeof(Arguments), 0,

@@ -90,10 +90,10 @@ declaration order. An opaque sampler pointer contributes a resource reference
 without a graph transition. A single opaque member marked as a dynamic uniform
 binding supplies the constant bytes. Unbound opaque fields remain CPU-only.
 
-Compiled passes and the final epilogue own `FRDGBarrierBatch` records. Each
-`FRDGBufferTransition` or `FRDGTextureTransition` carries its graph-local
-resource ID, exact range, access handoff, and discard intent together. There
-are no parallel resource-ID arrays or physical pointers in these batches.
+Compiled passes and the final epilogue own `FRDGBarrierBatch` records.
+`FRDGBufferTransition` carries the graph-local buffer ID and the access
+handoff for the whole buffer. `FRDGTextureTransition` also carries the
+subresource range and discard intent. Both records use logical IDs only.
 `GetPasses()` and `GetFinalBarriers()` expose the same logical plan before and
 after preparation and recording. Each recording boundary resolves live
 backings into reusable temporary RHI batches; command recording copies those

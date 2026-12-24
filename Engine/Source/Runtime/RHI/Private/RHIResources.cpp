@@ -1076,9 +1076,6 @@ namespace Durin
 	}
 #endif
 
-	FRHITransitionInfo::FRHITransitionInfo(FRHIBuffer* InBuffer, ERHIAccess Before, ERHIAccess After)
-		: FRHITransitionInfo(InBuffer, 0, InBuffer ? InBuffer->GetSize() : 0, Before, After) {}
-
 	FRHITransitionInfo::FRHITransitionInfo(FRHITexture* InTexture, ERHIAccess Before, ERHIAccess After)
 		: FRHITransitionInfo(InTexture, {InTexture ? GetTextureAspects(InTexture->GetFormat()) : ERHITextureAspect::None,
 			0, InTexture ? uint32(InTexture->GetNumMips()) : 0u, 0, InTexture ? uint32(InTexture->GetArraySize()) : 0u}, Before, After) {}
@@ -1091,7 +1088,7 @@ namespace Durin
 
 	bool FRHIResourceRange::IsWholeResource() const
 	{
-		if (Buffer) return !Texture && !Offset && Size == Buffer->GetSize();
+		if (Buffer) return !Texture;
 		return Texture && Range.Aspects == GetTextureAspects(Texture->GetFormat())
 			&& !Range.FirstMip && Range.NumMips == Texture->GetNumMips()
 			&& !Range.FirstArrayLayer && Range.NumArrayLayers == Texture->GetArraySize();
@@ -1106,13 +1103,8 @@ namespace Durin
 
 	bool FRHIResourceRange::Overlaps(const FRHIResourceRange& Other) const
 	{
-		if (Buffer) return Buffer == Other.Buffer && RangesOverlap(Offset, Size, Other.Offset, Other.Size);
+		if (Buffer) return Buffer == Other.Buffer;
 		return Texture == Other.Texture && TextureRangesOverlap(Range, Other.Range);
-	}
-
-	bool RHIValidation::FPendingSplit::Overlaps(uint64 Start, uint64 Length) const
-	{
-		return RangesOverlap(Offset, Size, Start, Length);
 	}
 
 	bool RHIValidation::FPendingSplit::Overlaps(const FRHITextureSubresourceRange& Other) const
@@ -1124,10 +1116,6 @@ namespace Durin
 	{
 		if (Transition.Buffer == nullptr) return std::unexpected(ERHIBufferTransitionError::NullResource);
 		if (Transition.Texture || !IsBufferResource(Transition.Buffer)) return std::unexpected(ERHIBufferTransitionError::InvalidResourceType);
-		if (Transition.Size == 0) return std::unexpected(ERHIBufferTransitionError::EmptyRange);
-		const uint64 ResourceSize = Transition.Buffer->GetSize();
-		if (Transition.Offset > ResourceSize || Transition.Size > ResourceSize - Transition.Offset)
-			return std::unexpected(ERHIBufferTransitionError::RangeOutOfBounds);
 		if ((Before != ERHIAccess::Tracked && !IsValidAccessShape(Before, true))
 			|| (After != ERHIAccess::Tracked && !IsValidAccessShape(After, false)))
 			return std::unexpected(ERHIBufferTransitionError::InvalidAccess);
@@ -1179,7 +1167,7 @@ namespace Durin
 
 	auto ValidateTextureTransition(const FRHITransitionInfo& Info) -> std::expected<void, ERHITextureTransitionError>
 	{
-		return ValidateTextureAccess(Info, Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents);
+		return ValidateTextureAccess(Info, Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardTextureContents);
 	}
 
 	static auto ValidateBufferEntry(const FRHITransitionInfo& Info, std::span<const FRHITransitionInfo> Prior)
@@ -1189,13 +1177,8 @@ namespace Durin
 		if (auto Result = ValidateBufferTransition(Info); !Result)
 			return std::unexpected(FRHIBufferTransitionError{Result.error(), Index});
 		for (size_t I = 0; I < Prior.size(); ++I)
-		{
-			if (Info.Buffer != Prior[I].Buffer) continue;
-			if (Info.Overlaps(Prior[I]))
-				return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::OverlappingRanges, Index, uint32(I)});
-			if (Info.RequiredAfter != Prior[I].RequiredAfter)
-				return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::ConflictingAccess, Index, uint32(I)});
-		}
+			if (Info.Buffer == Prior[I].Buffer)
+				return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::DuplicateBuffer, Index, uint32(I)});
 		return {};
 	}
 

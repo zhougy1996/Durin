@@ -17,10 +17,8 @@ namespace Durin
 		ERHIAccess Before = ERHIAccess::None;
 		ERHIAccess After = ERHIAccess::None;
 		FRHITextureSubresourceRange TextureRange{};
-		uint64 BufferOffset = 0;
-		uint64 BufferSize = 0;
 		bool bFinal = false;
-		bool bDiscardContents = false;
+		bool bDiscardTextureContents = false;
 		ERDGQueueAssignment SourceQueue = ERDGQueueAssignment::Graphics;
 		ERDGQueueAssignment DestinationQueue = ERDGQueueAssignment::Graphics;
 	};
@@ -182,11 +180,8 @@ namespace Durin
 	struct FRDGBufferTransition final
 	{
 		uint32 ResourceId = std::numeric_limits<uint32>::max();
-		uint64 Offset = 0;
-		uint64 Size = 0;
 		ERHIAccess ExpectedBefore = ERHIAccess::None;
 		ERHIAccess RequiredAfter = ERHIAccess::None;
-		bool bDiscardContents = false;
 
 		auto operator==(const FRDGBufferTransition&) const -> bool = default;
 	};

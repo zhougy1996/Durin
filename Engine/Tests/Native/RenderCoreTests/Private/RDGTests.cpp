@@ -297,14 +297,13 @@ namespace Durin
 						ASSERT_LT(TextureIndex, Textures.size());
 						const auto& Barrier = Textures[TextureIndex++];
 						EXPECT_EQ(Barrier, (FRDGTextureTransition{Event.ResourceId, Event.TextureRange,
-							Event.Before, Event.After, Event.bDiscardContents}));
+							Event.Before, Event.After, Event.bDiscardTextureContents}));
 					}
 					else
 					{
 						ASSERT_LT(BufferIndex, Buffers.size());
 						const auto& Barrier = Buffers[BufferIndex++];
-						EXPECT_EQ(Barrier, (FRDGBufferTransition{Event.ResourceId, Event.BufferOffset,
-							Event.BufferSize, Event.Before, Event.After, Event.bDiscardContents}));
+						EXPECT_EQ(Barrier, (FRDGBufferTransition{Event.ResourceId, Event.Before, Event.After}));
 					}
 				}
 				EXPECT_EQ(BufferIndex, Buffers.size());
@@ -1918,7 +1917,7 @@ namespace Durin
 			{
 				for (const auto& T : Transitions)
 					if (T.Buffer && T.RequiredAfter == ERHIAccess::GraphicsShaderRead)
-						Events.push_back(std::format("read {}+{}", T.Offset, T.Size));
+						Events.emplace_back("read");
 			}
 		};
 		for (bool bOverlap : {false, true})
@@ -1946,7 +1945,7 @@ namespace Durin
 			Graph.Execute(Executor.GetImmediateCommandList());
 			ExpectCapturedBarriersMatchPlan(Graph);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			const std::vector<std::string> Expected{"begin", "end", "read 0+1280", "begin", "end"};
+			const std::vector<std::string> Expected{"begin", "end", "read", "begin", "end"};
 			EXPECT_EQ(Context.Events, Expected);
 		}
 	}
@@ -2903,7 +2902,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, DeferredUploadsMatchFixedRangesAndDiscardOnlyCompleteParents)
+	TEST_F(FRDGTests, DeferredAndFixedUploadsPreserveRangesAndWriteDependencies)
 	{
 		for (bool Deferred : {false, true})
 		{
@@ -2938,8 +2937,7 @@ namespace Durin
 			ASSERT_EQ(Graph.GetPasses().size(), 2u);
 			ASSERT_EQ(Graph.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);
 			ASSERT_EQ(Graph.GetPasses()[1].Barriers.GetBufferTransitions().size(), 1u);
-			EXPECT_TRUE(Graph.GetPasses()[0].Barriers.GetBufferTransitions().front().bDiscardContents);
-			EXPECT_FALSE(Graph.GetPasses()[1].Barriers.GetBufferTransitions().front().bDiscardContents);
+			EXPECT_EQ(Graph.GetPasses()[1].Barriers.GetBufferTransitions().front().ExpectedBefore, ERHIAccess::TransferWrite);
 		}
 	}
 
@@ -4826,8 +4824,8 @@ namespace Durin
 					ASSERT_TRUE(Logical.ResourceId == 0 || Logical.ResourceId == 3);
 					EXPECT_EQ(Recorded[Index], (FRHITransitionInfo{
 						Logical.ResourceId == 0 ? BufferA.GetReference() : BufferB.GetReference(),
-						Logical.Offset, Logical.Size, Logical.ExpectedBefore,
-						Logical.RequiredAfter, Logical.bDiscardContents}));
+						Logical.ExpectedBefore,
+						Logical.RequiredAfter}));
 				}
 			}
 			if (!Batch.GetTextureTransitions().empty())
@@ -4913,8 +4911,6 @@ namespace Durin
 			Builder.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Transitions.size(), 1u);
 		const auto& Transition = Transitions[0];
-		EXPECT_EQ(Transition.Offset, 0u);
-		EXPECT_EQ(Transition.Size, 64u);
 		EXPECT_EQ(Transition.ExpectedBefore,
 			ERHIAccess::ComputeShaderReadWrite);
 		EXPECT_EQ(Transition.RequiredAfter,
@@ -5369,7 +5365,6 @@ namespace Durin
 			ERHIAccess::ComputeShaderReadWrite);
 		EXPECT_EQ(Builder.GetPasses()[2].Barriers.GetBufferTransitions()[0].ExpectedBefore,
 			ERHIAccess::TransferRead);
-		EXPECT_TRUE(Builder.GetPasses()[2].Barriers.GetBufferTransitions()[0].bDiscardContents);
 	}
 
 	TEST_F(FRDGTests, SameStateWritesSynchronizeWholeBuffersAndExactTextureSubresources)
@@ -5399,7 +5394,7 @@ namespace Durin
 			const auto& Pass = Builder.GetPasses()[1];
 			ASSERT_EQ(Pass.Barriers.GetBufferTransitions().size(), 1u);
 			EXPECT_EQ(Pass.Barriers.GetBufferTransitions()[0], (FRDGBufferTransition{
-				0, 0, 64, ERHIAccess::ComputeShaderReadWrite,
+				0, ERHIAccess::ComputeShaderReadWrite,
 				ERHIAccess::ComputeShaderReadWrite}));
 			ASSERT_EQ(Pass.Barriers.GetTextureTransitions().size(), 1u);
 			EXPECT_EQ(Pass.Barriers.GetTextureTransitions()[0], (FRDGTextureTransition{
@@ -5882,8 +5877,6 @@ namespace Durin
 		EXPECT_EQ(Fields.back().Access, ERHIAccess::IndirectArgumentRead);
 		const auto Inspect = Graph.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Inspect.size(), 1u);
-		EXPECT_EQ(Inspect[0].Offset, 0u);
-		EXPECT_EQ(Inspect[0].Size, 64u);
 		EXPECT_EQ(Inspect[0].RequiredAfter, ERHIAccess::ComputeShaderRead | ERHIAccess::IndirectArgumentRead);
 		EXPECT_TRUE(Graph.GetPasses()[2].Barriers.GetBufferTransitions().empty());
 		ExpectCapturedBarriersMatchPlan(Graph);
@@ -5908,8 +5901,6 @@ namespace Durin
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		const auto Barriers = Graph.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Barriers.size(), 1u);
-		EXPECT_EQ(Barriers[0].Offset, 0u);
-		EXPECT_EQ(Barriers[0].Size, 64u);
 		EXPECT_EQ(Barriers[0].RequiredAfter, Shader | Indirect);
 		const auto Capture = Graph.Capture();
 		const auto Fields = PresentFields(Capture);
@@ -6465,8 +6456,8 @@ namespace Durin
 			ASSERT_TRUE(Graph.GetPassQueueInfo(Pass));
 			EXPECT_EQ(Graph.GetPassQueueInfo(Pass)->bUsesIndependentCompute, Independent);
 			const std::vector<FRHITransitionInfo> Expected{
-				{Physical.GetReference(), 0, 64, Copy, Read}, {Other.GetReference(), 0, 32, Copy, Read},
-				{Physical.GetReference(), 0, 64, Read, Copy}, {Other.GetReference(), 0, 32, Read, Copy}};
+				{Physical.GetReference(), Copy, Read}, {Other.GetReference(), Copy, Read},
+				{Physical.GetReference(), Read, Copy}, {Other.GetReference(), Read, Copy}};
 			if (Independent)
 			{
 				EXPECT_EQ(Backend.Transfers, Expected);
@@ -7368,7 +7359,6 @@ namespace Durin
 		ASSERT_EQ(Builder.GetPasses().size(), 2u);
 		const auto& Barriers = Builder.GetPasses()[0].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Barriers.size(), 1u);
-		EXPECT_FALSE(Barriers[0].bDiscardContents);
 		ExpectCapturedBarriersMatchPlan(Builder);
 	}
 
@@ -7396,9 +7386,8 @@ namespace Durin
 			EXPECT_EQ(Snapshot.Dependencies[0], (FRDGDependency{0, 1, "Buffer"}));
 			const auto& Barriers = Builder.GetPasses()[1].Barriers.GetBufferTransitions();
 			ASSERT_EQ(Barriers.size(), 1u);
-			EXPECT_EQ(Barriers[0].Offset, 0u);
-			EXPECT_EQ(Barriers[0].Size, 64u);
-			EXPECT_EQ(Barriers[0].bDiscardContents, WrittenSize == 64);
+			EXPECT_EQ(Barriers[0].ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
+			EXPECT_EQ(Barriers[0].RequiredAfter, ERHIAccess::ComputeShaderReadWrite);
 			const auto Fields = PresentFields(Snapshot);
 			ASSERT_EQ(Fields.size(), 2u);
 			EXPECT_TRUE(Fields[1].bDiscard);
@@ -7578,8 +7567,6 @@ namespace Durin
 					ASSERT_EQ(Export.Barriers.GetBufferTransitions().size(), 1u);
 					const auto& Transition = Export.Barriers.GetBufferTransitions()[0];
 					EXPECT_EQ(Transition.RequiredAfter, ERHIAccess::IndirectArgumentRead);
-					EXPECT_EQ(Transition.Offset, 0u);
-					EXPECT_EQ(Transition.Size, 64u);
 					EXPECT_EQ(OutTexture, Texture);
 					EXPECT_EQ(OutBuffer, Buffer);
 				}
@@ -8235,7 +8222,7 @@ namespace Durin
 						EXPECT_FALSE(Covered[Mip][Layer]);
 						EXPECT_EQ(Event.Before, Written[Mip][Layer] ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::Discard);
 						EXPECT_EQ(Event.After, ERHIAccess::ComputeShaderReadWrite);
-						EXPECT_TRUE(Event.bDiscardContents);
+						EXPECT_TRUE(Event.bDiscardTextureContents);
 						Covered[Mip][Layer] = Written[Mip][Layer] = true;
 					}
 			}
@@ -8271,9 +8258,7 @@ namespace Durin
 			EXPECT_EQ(Fields[Index].ResourceId, 1u);
 			EXPECT_EQ(Fields[Index].BufferOffset, Ranges[Index].first);
 			EXPECT_EQ(Fields[Index].BufferSize, Ranges[Index].second);
-			EXPECT_EQ(Capture.Transitions[Index].BufferOffset, 0u);
-			EXPECT_EQ(Capture.Transitions[Index].BufferSize, 64u);
-			EXPECT_FALSE(Capture.Transitions[Index].bDiscardContents);
+			EXPECT_TRUE(Fields[Index].bDiscard);
 		}
 	}
 
@@ -8302,9 +8287,6 @@ namespace Durin
 		ASSERT_EQ(Barriers.size(), 1u);
 		EXPECT_EQ(Barriers[0].RequiredAfter,
 			ERHIAccess::ComputeShaderRead | ERHIAccess::ComputeShaderReadWrite);
-		EXPECT_EQ(Barriers[0].Offset, 0u);
-		EXPECT_EQ(Barriers[0].Size, 64u);
-		EXPECT_FALSE(Barriers[0].bDiscardContents);
 		const auto Capture = Builder.Capture();
 		const auto Fields = PresentFields(Capture);
 		ASSERT_EQ(Fields.size(), 4u);

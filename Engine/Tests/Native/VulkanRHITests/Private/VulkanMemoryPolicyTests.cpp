@@ -93,10 +93,6 @@ namespace Durin::VulkanRHI
 					FRHITransitionDesc BufferDesc{G, C,
 						{FRHITransitionInfo::Whole(Buffer, ERHIAccess::None, ERHIAccess::TransferWrite)}};
 					Invalid = BufferDesc; Invalid.Infos[0].Buffer = nullptr; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Infos[0].Size = 0; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Infos[0].Size = 16; Reject(Invalid);
-					Invalid.Infos[0].Offset = 48; Reject(Invalid);
-					Invalid = BufferDesc; Invalid.Infos[0].Offset = UINT64_MAX; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Infos[0].RequiredAfter = ERHIAccess::DepthStencilReadWrite; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Infos.push_back(Invalid.Infos.front()); Reject(Invalid);
 					FRHICommandList Finite;

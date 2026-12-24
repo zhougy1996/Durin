@@ -84,11 +84,8 @@ namespace Durin
 		case ERHIBufferTransitionError::InvalidAccess: return "Transition access state is invalid.";
 		case ERHIBufferTransitionError::NullResource: return "Buffer transition resource is null.";
 		case ERHIBufferTransitionError::InvalidResourceType: return "Buffer transition resource type is invalid.";
-		case ERHIBufferTransitionError::EmptyRange: return "Buffer transition size must be nonzero.";
-		case ERHIBufferTransitionError::RangeOutOfBounds: return "Buffer transition range exceeds the resource size.";
 		case ERHIBufferTransitionError::IncompatibleUsage: return "Buffer transition access is incompatible with resource usage.";
-		case ERHIBufferTransitionError::ConflictingAccess: return "BufferTransition batch requires conflicting final access for one buffer.";
-		case ERHIBufferTransitionError::OverlappingRanges: return "BufferTransition batch contains overlapping ranges.";
+		case ERHIBufferTransitionError::DuplicateBuffer: return "Duplicate buffer in transition batch.";
 		}
 		return {};
 	}

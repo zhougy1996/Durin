@@ -40,8 +40,8 @@ namespace Durin::RDGPrivate
 	{
 		auto ResolveTransition(const FRDGBufferTransition& Transition, const FRDGResourceBacking& Backing) -> FRHITransitionInfo
 		{
-			return {Backing.Buffer.GetReference(), Transition.Offset, Transition.Size, Transition.ExpectedBefore,
-				Transition.RequiredAfter, Transition.bDiscardContents};
+			return {Backing.Buffer.GetReference(), Transition.ExpectedBefore,
+				Transition.RequiredAfter};
 		}
 
 		auto ResolveTransition(const FRDGTextureTransition& Transition, const FRDGResourceBacking& Backing) -> FRHITransitionInfo

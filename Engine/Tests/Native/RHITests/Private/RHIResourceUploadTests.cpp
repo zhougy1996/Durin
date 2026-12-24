@@ -131,7 +131,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_TRUE(Context.ObservedBufferTransitions.empty());
 
 		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
-		Immediate.TransitionInternal({Buffer, 4, 4, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
+		Immediate.TransitionInternal({Buffer, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.ObservedBufferTransitions.size(), 1u);
 		EXPECT_EQ(Context.ObservedBufferTransitions[0].ExpectedBefore, ERHIAccess::TransferWrite);

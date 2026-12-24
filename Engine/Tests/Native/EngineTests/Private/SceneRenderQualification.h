@@ -123,7 +123,7 @@ namespace Durin
 			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("CullingDepthBits", Bytes,
 				sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
 			ASSERT_NE(Buffer, nullptr);
-			Commands.Transition({Buffer, 0, Bytes, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite});
+			Commands.Transition({Buffer, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite});
 			auto BufferView = Commands.CreateUnorderedAccessView(Buffer, FRHIViewDesc::CreateBufferUAV());
 			ASSERT_NE(BufferView, nullptr);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -133,7 +133,7 @@ namespace Durin
 			Commands.SetShaderParameters(GCullingDepthShader, Parameters);
 			Commands.Dispatch((Source->GetSizeX() + 7) / 8, (Source->GetSizeY() + 7) / 8, 1);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.Transition({Buffer, 0, Bytes, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
+			Commands.Transition({Buffer, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
 			Commands.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{
 				.TextureExtent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
 			Readback = Commands.EnqueueTextureReadback(Copy);
@@ -680,7 +680,7 @@ namespace Durin
 			const FRHITextureSubresourceRange AtlasRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
 			EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
 				return Transition.ResourceId == Shadow->ResourceId && Transition.TextureRange == AtlasRange
-					&& Transition.bDiscardContents && !Transition.bFinal;
+					&& Transition.bDiscardTextureContents && !Transition.bFinal;
 			}), 1) << "shadow atlas clear capture=" << Index;
 			EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
 				return Transition.ResourceId == Shadow->ResourceId && Transition.TextureRange == AtlasRange

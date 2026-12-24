@@ -150,16 +150,13 @@ namespace Durin
 				Event.TextureRange = Barrier.Range;
 				Event.Before = Barrier.ExpectedBefore;
 				Event.After = Barrier.RequiredAfter;
-				Event.bDiscardContents = Barrier.bDiscardContents;
+				Event.bDiscardTextureContents = Barrier.bDiscardContents;
 			}
 			else
 			{
 				const auto& Barrier = Batch.GetBufferTransitions()[Handoff.TransitionIndex];
-				Event.BufferOffset = Barrier.Offset;
-				Event.BufferSize = Barrier.Size;
 				Event.Before = Barrier.ExpectedBefore;
 				Event.After = Barrier.RequiredAfter;
-				Event.bDiscardContents = Barrier.bDiscardContents;
 			}
 			Result.Transitions.push_back(Event);
 		}
