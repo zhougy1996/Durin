@@ -174,11 +174,12 @@ namespace Durin
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action };
+	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
 	enum class EMonaAction { None, Accept, Back };
-	enum class EMonaNavigationRule { Escape, Stop, Wrap, Explicit };
+	enum class EMonaNavigationRule { Escape, Stop, Wrap, Explicit, WrapSequential };
 
 	struct FMonaNavigationReply
 	{
@@ -188,7 +189,7 @@ namespace Durin
 
 	struct FMonaInput
 	{
-		EMonaInput Type;
+		EMonaInput Type{};
 		FVector2f Position{}; // Logical surface coordinates
 		EKey Key = EKey::None;
 		float WheelDelta = 0;
@@ -196,7 +197,34 @@ namespace Durin
 		bool bRepeat = false;
 		uint32 Codepoint = 0;
 		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
+		EMonaInputSource Source = DefaultSource(Type);
+		EMonaAction Action = EMonaAction::None;
 
+		static constexpr auto DefaultSource(EMonaInput Kind) -> EMonaInputSource
+		{
+			switch (Kind)
+			{
+			case EMonaInput::KeyDown:
+			case EMonaInput::KeyUp:
+			case EMonaInput::Character: return EMonaInputSource::Keyboard;
+			case EMonaInput::Down:
+			case EMonaInput::Move:
+			case EMonaInput::Up:
+			case EMonaInput::Wheel:
+			case EMonaInput::PointerLeave: return EMonaInputSource::Pointer;
+			default: return EMonaInputSource::Direct;
+			}
+		}
+
+		// Editors reserve Space for text and retain their raw Enter/Escape shortcuts.
+		auto IsSubmit() const -> bool
+		{
+			return Type == EMonaInput::Action ? Action == EMonaAction::Accept : Type == EMonaInput::KeyDown && Key == EKey::Enter;
+		}
+		auto IsCancel() const -> bool
+		{
+			return Type == EMonaInput::Action ? Action == EMonaAction::Back : Type == EMonaInput::KeyDown && Key == EKey::Escape;
+		}
 		auto Has(EKeyModFlags Flag) const -> bool { return (Mods & Flag) != EKeyModFlags::None; }
 		MONACORE_API auto GetNavigation() const -> EMonaNavigation;
 		MONACORE_API auto GetAction() const -> EMonaAction;
@@ -240,7 +268,16 @@ namespace Durin
 		MONACORE_API auto SetCollapsed(bool Value) -> bool;
 
 	protected:
-		using FArrangeChild = std::function<void(MWidget&, FMonaRect)>;
+		// A query projects one measured child without publishing layout or changing interaction state.
+		struct FArrangeChild
+		{
+			std::function<void(MWidget&, FMonaRect)> Visit;
+			MWidget* Query = nullptr;
+			auto operator()(MWidget& Child, FMonaRect Bounds) const -> void
+			{
+				if (!Query || Query == &Child) Visit(Child, Bounds);
+			}
+		};
 		virtual auto OnHoverChanged(bool Hovered) -> void {}
 		// Checked after arrangement, before routing more events to a captured widget.
 		virtual auto IsCaptureGeometryValid() const -> bool { return true; }
@@ -249,8 +286,18 @@ namespace Durin
 		MONACORE_API auto GetStyleSet() const -> const FMonaStyleSet*;
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
 		// Query only. Escape continues to the parent, Stop and Wrap bound the search.
-		virtual auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply { return {}; }
-		virtual auto RevealChild(const MWidget&) -> void {}
+		virtual auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply { return {}; }
+		MONACORE_API auto RevealDelta(FMonaRect Target, float Padding = 0) const -> float;
+		virtual auto IsVerticalScrollOwner() const -> bool { return false; }
+		// Return the applied offset so outer owners can use the translated rectangle.
+		virtual auto RevealRect(FMonaRect) -> float { return 0; }
+		struct FRowRequest
+		{
+			FMonaRect Bounds{};
+			// Losing focus during realization is valid only if the source row left the viewport.
+			std::function<std::shared_ptr<MWidget>(bool LostSource)> Resolve;
+		};
+		virtual auto RequestAdjacentRow(const MWidget&, bool) const -> FRowRequest { return {}; }
 		// A popup is attached to the surface, outside the anchor's measured subtree.
 		using FPlacement = FMonaRect (*)(FMonaRect Anchor, FVector2f Desired, FVector2f Extent);
 		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content, FPlacement Place) -> bool;
@@ -435,6 +482,10 @@ namespace Durin
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
+		auto IsVerticalScrollOwner() const -> bool override { return true; }
+		MONACORE_API auto RevealRect(FMonaRect Target) -> float override;
+		MONACORE_API auto RequestAdjacentRow(const MWidget& Child, bool Reverse) const -> FRowRequest override;
+		uint64 Generation = 0;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
 		FGenerate Generate;

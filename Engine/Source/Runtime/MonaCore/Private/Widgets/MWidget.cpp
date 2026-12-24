@@ -12,6 +12,7 @@ namespace Durin
 	auto MListView::RefreshItems(int32 Count) -> void
 	{
 		if (!CanChange()) return;
+		++Generation;
 		ItemCount = std::max(0, Count);
 		bRefresh = true;
 		Invalidate(EMonaDirty::Arrange);
@@ -27,6 +28,39 @@ namespace Durin
 		Offset = Next;
 		Invalidate(EMonaDirty::Arrange);
 		return true;
+	}
+
+	auto MWidget::RevealDelta(FMonaRect Target, float Padding) const -> float
+	{
+		const auto View = GetArrangedBounds();
+		const float Start = Target.Min.y - View.Min.y;
+		const float End = Target.Max.y - View.Max.y;
+		if (Start >= 0 && End <= 0) return 0;
+		if (End >= Start) return Start;
+		Padding = std::min(Padding, (Start - End) * 0.5f);
+		return Start < 0 ? Start - Padding : End + Padding;
+	}
+
+	auto MListView::RevealRect(FMonaRect Target) -> float
+	{
+		const auto Before = Offset;
+		ScrollBy(RevealDelta(Target));
+		return Offset - Before;
+	}
+
+	auto MListView::RequestAdjacentRow(const MWidget& Child, bool Reverse) const -> FRowRequest
+	{
+		if (bRefresh || Children.empty() || (Reverse ? Children.front() : Children.back()).get() != &Child) return {};
+		const int32 Index = Reverse ? First - 1 : First + static_cast<int32>(Children.size());
+		if (Index < 0 || Index >= ItemCount) return {};
+		auto Row = GetArrangedBounds();
+		Row.Min.y += Index * RowHeight - Offset;
+		Row.Max.y = Row.Min.y + RowHeight;
+		const int32 Source = Reverse ? Index + 1 : Index - 1;
+		return {Row, [this, Index, Source, Version = Generation](bool LostSource) -> std::shared_ptr<MWidget> {
+			if (Version != Generation || (LostSource && GetVisibleRow(Source))) return {};
+			return GetVisibleRow(Index);
+		}};
 	}
 
 	auto MListView::OnInput(const FMonaInput& Event) -> FMonaReply
@@ -333,6 +367,7 @@ namespace Durin
 
 	auto MWidget::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
+		if (auto* Child = Arrange.Query) return Arrange(*Child, Child->AlignIn(Bounds));
 		for (const auto& Child : Children)
 			if (!Child->IsCollapsed()) Arrange(*Child, Child->AlignIn(Bounds));
 	}

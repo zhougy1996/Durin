@@ -24,7 +24,7 @@ namespace Durin
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
 		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
-		MONACORE_API auto Navigate(EMonaNavigation Direction) -> bool;
+		MONACORE_API auto Navigate(EMonaNavigation Direction, EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
 		MONACORE_API auto CancelInteraction() -> void;
@@ -48,11 +48,17 @@ namespace Durin
 		auto ResolveFocusPath(const std::shared_ptr<MWidget>& Target) const -> FFocusPath;
 		auto FindSequential(const FFocusPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*;
 		auto FindDirectional(MWidget& Source, MWidget& Scope, EMonaNavigation Direction, bool Wrap) const -> MWidget*;
-		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> bool;
+		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
+			EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
 		auto ClosePopup() -> void;
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
 		auto ArrangeTree() -> void;
+		auto RevealFocus(const FFocusPath& Path) -> void;
+		auto RevealPath(const FFocusPath& Path, size_t First, FMonaRect Target) -> bool;
+		auto FindVertical(const FFocusPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
+		uint64 RevealVersion = 0;
+		size_t RevealBudget = 0;
 		auto ChangeHover(std::shared_ptr<MWidget> Next) -> void;
 		auto EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 		auto Measure() -> void;

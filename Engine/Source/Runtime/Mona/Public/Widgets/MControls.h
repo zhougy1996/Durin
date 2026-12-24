@@ -72,7 +72,7 @@ namespace Durin
 		using MBorder::MBorder;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto IsPressed() const -> bool override { return bPressed; }
-		virtual auto Activate(bool Keyboard) -> void = 0;
+		virtual auto Activate(EMonaInputSource Source) -> void = 0;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
@@ -89,7 +89,7 @@ namespace Durin
 		MONA_API auto SetText(std::string Caption) -> void;
 
 	private:
-		auto Activate(bool) -> void override { if (Click) Click(); }
+		auto Activate(EMonaInputSource) -> void override { if (Click) Click(); }
 		MONA_API auto ApplyStyle(const FMonaButtonStyle& Style) -> void override;
 		std::weak_ptr<MLabel> CaptionLabel;
 		std::function<void()> Click;
@@ -111,7 +111,7 @@ namespace Durin
 		using MBorder::SetContent;
 		MCheckBox(bool Initial, FChange Handler)
 			: Change(std::move(Handler)), bChecked(Initial) {}
-		auto Activate(bool) -> void override { if (Change) Change(!bChecked); }
+		auto Activate(EMonaInputSource) -> void override { if (Change) Change(!bChecked); }
 		MONA_API auto ApplyStyle(const FMonaCheckBoxStyle& Style) -> void override;
 		std::shared_ptr<MHorizontalBox> Row;
 		std::shared_ptr<class MStateImage> Indicator;
@@ -136,7 +136,7 @@ namespace Durin
 		using MWidget::DismissPopup;
 		MComboBox() = default;
 		auto SupportsKeyboardFocus() const -> bool override { return !Options.empty(); }
-		MONA_API auto Activate(bool Keyboard) -> void override;
+		MONA_API auto Activate(EMonaInputSource Source) -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		class MOption;
 		class MMenu;
@@ -156,7 +156,7 @@ namespace Durin
 		std::weak_ptr<MMenu> Menu;
 	};
 
-	enum class EMonaTextCommit { Enter, FocusTransfer };
+	enum class EMonaTextCommit { Enter, FocusTransfer, Accept };
 
 	// Shared draft, selection and text gestures. The owner accepts or rejects a complete draft.
 	class MTextEntry : public TMonaStyled<MTextBlock, &FMonaStyles::Editable>
@@ -267,6 +267,7 @@ namespace Durin
 	class MScrollBox : public MPanel
 	{
 	public:
+		explicit MScrollBox(float Padding = 0) : RevealPadding(std::isfinite(Padding) ? std::max(0.f, Padding) : 0.f) {}
 		MONA_API auto RevealRow(size_t Index) -> void;
 		MONA_API auto ScrollBy(float Delta) -> void;
 		auto GetOffset() const -> float { return Offset; }
@@ -274,11 +275,13 @@ namespace Durin
 	protected:
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
-		MONA_API auto RevealChild(const MWidget& Child) -> void override;
+		auto IsVerticalScrollOwner() const -> bool override { return true; }
+		MONA_API auto RevealRect(FMonaRect Target) -> float override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
 		mutable float Offset = 0;
+		float RevealPadding;
 		mutable std::vector<float> RowEnds;
 		mutable std::optional<size_t> RequestedRow;
 	};

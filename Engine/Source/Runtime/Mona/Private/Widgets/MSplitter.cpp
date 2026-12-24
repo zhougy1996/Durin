@@ -83,12 +83,14 @@ namespace Durin
 	auto MSplitter::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
 		const auto& Children = GetChildren();
-		Layout.Bounds = Bounds;
-		Layout.Scale = GetSurfaceScale();
-		Layout.Thickness = Style.Thickness;
-		Layout.HitWidth = Style.HitWidth;
-		auto& Visible = Layout.Visible;
-		auto& Tracks = Layout.Tracks;
+		std::optional<FLayout> Scratch;
+		auto& State = Arrange.Query ? Scratch.emplace() : Layout;
+		State.Bounds = Bounds;
+		State.Scale = GetSurfaceScale();
+		State.Thickness = Style.Thickness;
+		State.HitWidth = Style.HitWidth;
+		auto& Visible = State.Visible;
+		auto& Tracks = State.Tracks;
 		Visible.clear();
 		Tracks.clear();
 		for (size_t I = 0; I < Sizes.size(); ++I)
@@ -102,7 +104,7 @@ namespace Durin
 		if (Tracks.empty()) return;
 		// Apply the preview before allocation. A third pane's minimum can borrow
 		// from this pair, so directly shifting their edges would jump on release.
-		const bool Preview = Drag && Drag->Initial.Matches(Layout);
+		const bool Preview = Drag && Drag->Initial.Matches(State);
 		if (Preview)
 		{
 			Tracks[Drag->Boundary].Share = Drag->Left;
@@ -121,12 +123,14 @@ namespace Durin
 			if (I + 1 == Tracks.size()) break;
 			auto& Handle = static_cast<MHandle&>(*Children[Sizes.size() + I]);
 			Edge = End + Style.Thickness;
+			if (Arrange.Query) continue;
 			Handle.Strip = Rect(End, Edge);
 			const auto& A = Tracks[I];
 			const auto& B = Tracks[I + 1];
 			Handle.Resizable = (Preview && Drag->Boundary == I) || (Fits && A.Share && B.Share
 				&& (A.Unconstrained > 0 || B.Unconstrained > 0) && A.Length + B.Length > A.Minimum + B.Minimum);
 		}
+		if (Arrange.Query) return;
 		for (size_t I = 0; I + 1 < Tracks.size(); ++I)
 		{
 			auto& Handle = static_cast<MHandle&>(*Children[Sizes.size() + I]);

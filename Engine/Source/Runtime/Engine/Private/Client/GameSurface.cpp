@@ -103,14 +103,15 @@ namespace Durin
 		if (Action == EMenuAction::None || !IsCurrent()) return;
 		auto Native = Window.lock();
 		if (!Native || !Native->IsFocused()) return;
-		if (Action == EMenuAction::Toggle) Toggle();
+		if (Action == EMenuAction::Toggle) Toggle(EMonaInputSource::Gamepad);
 		else if (bMenu)
 		{
-			if (Action == EMenuAction::Back) Toggle();
-			else if (Action == EMenuAction::Confirm) Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+			if (Action == EMenuAction::Back || Action == EMenuAction::Confirm)
+				Dispatch({.Type = EMonaInput::Action, .Source = EMonaInputSource::Gamepad,
+					.Action = Action == EMenuAction::Back ? EMonaAction::Back : EMonaAction::Accept});
 			else if (Action == EMenuAction::Previous || Action == EMenuAction::Next)
-				Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0,
-					Action == EMenuAction::Previous ? EKeyModFlags::Shift : EKeyModFlags::None});
+				Root.Navigate(Action == EMenuAction::Previous ? EMonaNavigation::Previous : EMonaNavigation::Next,
+					EMonaInputSource::Gamepad);
 		}
 	}
 
@@ -119,7 +120,7 @@ namespace Durin
 		Root.CancelInteraction();
 	}
 
-	auto FGameLayerHost::Toggle() -> void
+	auto FGameLayerHost::Toggle(EMonaInputSource Source) -> void
 	{
 		auto Native = Window.lock();
 		if (!IsCurrent() || !Native || !Native->IsFocused()) return;
@@ -134,7 +135,7 @@ namespace Durin
 			bRestoreCapture = Engine.IsGameMouseCaptured();
 			bRestoreInput = Engine.GetGameInputState().IsEnabled();
 			Engine.ReleaseGameMouseCapture();
-			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+			Root.Navigate(EMonaNavigation::Next, Source);
 		}
 		else
 		{
@@ -147,24 +148,22 @@ namespace Durin
 
 	auto FGameLayerHost::Dispatch(FMonaInput Event) -> void
 	{
-		Root.Dispatch(Event);
-		if (Layer->TakeResumeRequest()) Toggle();
+		const bool Handled = Root.Dispatch(Event);
+		if (Layer->TakeResumeRequest() || (!Handled && !Event.bRepeat && Event.GetAction() == EMonaAction::Back))
+			Toggle(Event.Source);
 	}
 
-	auto FGameLayerHost::Key(EKey Key, EKeyModFlags Mods, bool bRepeat) -> bool
+	auto FGameLayerHost::Keyboard(FMonaInput Event) -> bool
 	{
 		auto Native = Window.lock();
 		if (!Native || !Native->IsFocused() || !IsCurrent()) return false;
-		if (Key == EKey::F10 || (bMenu && Key == EKey::Escape))
+		if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::F10)
 		{
-			if (!bRepeat) Toggle();
+			if (!Event.bRepeat) Toggle(Event.Source);
 			return true;
 		}
 		if (!bMenu) return false;
-		const bool bPrevious = Key == EKey::Up || Key == EKey::Left;
-		const bool bNext = Key == EKey::Down || Key == EKey::Right;
-		Dispatch({EMonaInput::KeyDown, {}, bPrevious || bNext ? EKey::Tab : Key, 0,
-			bPrevious ? Mods | EKeyModFlags::Shift : Mods, bRepeat});
+		Dispatch(Event);
 		return true;
 	}
 
@@ -187,7 +186,7 @@ namespace Durin
 		auto* Pawn = Player.Get()->GetPawn();
 		auto* Component = Pawn ? Pawn->GetRootComponent() : nullptr;
 		Layer->UpdatePosition(Component ? std::optional(Component->GetWorldLocation()) : std::nullopt);
-		if (bMenu && !Root.GetFocus() && Native->IsFocused()) Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+		if (bMenu && !Root.GetFocus() && Native->IsFocused()) Root.Navigate(EMonaNavigation::Next);
 		return Root.Update();
 	}
 

@@ -96,9 +96,9 @@ namespace Durin
 		Widget.ArrangedBounds = Bounds;
 		Widget.ArrangedClip = Clip;
 		Entries.push_back({&Widget, Bounds, Clip});
-		Widget.OnArrangeChildren(Bounds, [&](MWidget& Child, FMonaRect ChildBounds) {
+		Widget.OnArrangeChildren(Bounds, {[&](MWidget& Child, FMonaRect ChildBounds) {
 			if (Child.GetParent().get() == &Widget) Arrange(Child, ChildBounds, Clip);
-		});
+		}});
 	}
 
 	auto FMonaWidgetRoot::EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>
@@ -164,6 +164,56 @@ namespace Durin
 		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover || Style != RequestedStyle);
 	}
 
+	auto FMonaWidgetRoot::RevealPath(const FFocusPath& Path, size_t First, FMonaRect Target) -> bool
+	{
+		bool Moved = false;
+		for (size_t I = First; I < Path.size(); ++I)
+		{
+			if (!Path[I]->IsVerticalScrollOwner()) continue;
+			const float Delta = Path[I]->RevealRect(Target);
+			Target.Min.y -= Delta;
+			Target.Max.y -= Delta;
+			Moved |= Delta != 0;
+		}
+		return Moved;
+	}
+
+	auto FMonaWidgetRoot::RevealFocus(const FFocusPath& Path) -> void
+	{
+		if (Path.empty() || RevealVersion != FocusVersion || !RevealBudget)
+		{
+			RevealBudget = 0;
+			return;
+		}
+		if (bLayout) return;
+		--RevealBudget;
+
+		// Project from the nearest arranged ancestor. Clipped widgets can
+		// still hold bounds from an earlier layout.
+		size_t First = 0;
+		while (First < Path.size() && std::ranges::find(Entries, Path[First].get(), &FEntry::Widget) == Entries.end())
+			++First;
+		if (First < Path.size())
+		{
+			auto Bounds = Path[First]->ArrangedBounds;
+			bTraversing = true;
+			for (size_t I = First; I; --I)
+			{
+				// An unarranged inner viewport needs a real layout before it can scroll.
+				if (I != First && Path[I]->IsVerticalScrollOwner()) break;
+				std::optional<FMonaRect> ChildBounds;
+				Path[I]->OnArrangeChildren(Bounds, {[&](MWidget&, FMonaRect Rect) {
+					ChildBounds = Rect;
+				}, Path[I - 1].get()});
+				if (!ChildBounds) break;
+				Bounds = *ChildBounds;
+			}
+			bTraversing = false;
+			if (RevealPath(Path, std::max(size_t{1}, First), Bounds)) return;
+		}
+		RevealBudget = 0;
+	}
+
 	auto FMonaWidgetRoot::ArrangeTree() -> void
 	{
 		while (bLayout || !DirtyLeaves.empty())
@@ -202,6 +252,7 @@ namespace Durin
 				if (Parent->Root == this) Parent->UpdateChildrenAfterLayout();
 			bFlushing = false;
 			FlushEdits();
+			if (RevealBudget) RevealFocus(ResolveFocusPath(GetFocus()));
 		}
 	}
 
@@ -376,7 +427,8 @@ namespace Durin
 		return Accepted && Target == GetFocus();
 	}
 
-	auto FMonaWidgetRoot::ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause) -> bool
+	auto FMonaWidgetRoot::ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
+		EMonaInputSource Source) -> bool
 	{
 		if (Next && ResolveFocusPath(Next).empty()) return false;
 		auto Previous = GetFocus();
@@ -386,10 +438,10 @@ namespace Durin
 		Focus = Next;
 		bPaint = true;
 		if (Previous && Previous == Anchor.lock()) Previous->DismissPopup();
-		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause});
+		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source});
 		if (!Next) return true;
 		// Loss handlers may remove the new target before it receives focus.
-		Pending.emplace_back([this, Cause, Version] {
+		Pending.emplace_back([this, Cause, Version, Source] {
 			if (FocusVersion != Version) return;
 			const auto Path = ResolveFocusPath(GetFocus());
 			bDispatch = true;
@@ -397,9 +449,14 @@ namespace Durin
 			else
 			{
 				if (Cause != EMonaFocusCause::Pointer)
-					for (size_t I = 1; I < Path.size(); ++I)
-						Path[I]->RevealChild(*Path[I - 1]);
-				Path.front()->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause});
+				{
+					RevealVersion = Version;
+					RevealBudget = 2 * std::ranges::count_if(Path, [](const auto& Node) {
+						return Node->IsVerticalScrollOwner();
+					});
+					if (RevealBudget) RevealFocus(Path);
+				}
+				Path.front()->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause, .Source = Source});
 			}
 			bDispatch = false;
 		});
@@ -413,8 +470,10 @@ namespace Durin
 			return false;
 		if (Event.Type == EMonaInput::Character && (Event.Codepoint > 0x10ffff
 			|| (Event.Codepoint >= 0xd800 && Event.Codepoint <= 0xdfff))) return false;
-		const bool bKey = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp || Event.Type == EMonaInput::Character;
-		if (!bKey && PointerPixels != Event.Position)
+		if (Event.Type == EMonaInput::Action && Event.Action == EMonaAction::None) return false;
+		const bool bFocusRoute = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp
+			|| Event.Type == EMonaInput::Character || Event.Type == EMonaInput::Action;
+		if (!bFocusRoute && PointerPixels != Event.Position)
 		{
 			PointerPixels = Event.Position;
 			bRefreshHover = true;
@@ -423,12 +482,12 @@ namespace Durin
 		RefreshLayout();
 		// Recycling may leave no focus. Tab can enter the new visible rows,
 		// but a redirect during layout already chose a destination.
-		if (bKey && BeforeLayout != FocusVersion && GetFocus()) return false;
+		if (bFocusRoute && BeforeLayout != FocusVersion && GetFocus()) return false;
 		const auto SourceVersion = FocusVersion;
 		Event.Position /= Scale;
 		const auto OldCapture = GetCapture();
-		auto Path = bKey ? ResolveFocusPath(GetFocus()) : FFocusPath{};
-		if (bKey && Path.empty() && GetFocus())
+		auto Path = bFocusRoute ? ResolveFocusPath(GetFocus()) : FFocusPath{};
+		if (bFocusRoute && Path.empty() && GetFocus())
 		{
 			bDispatch = true;
 			ChangeFocus({}, EMonaFocusCause::Cancel);
@@ -436,9 +495,9 @@ namespace Durin
 			FlushEdits();
 			return false;
 		}
-		auto Target = bKey ? (Path.empty() ? nullptr : Path.front()) : OldCapture;
+		auto Target = bFocusRoute ? (Path.empty() ? nullptr : Path.front()) : OldCapture;
 		// Without capture the reconciled hover leaf is the eligible hit.
-		if (!Target && !bKey) Target = Hover.lock();
+		if (!Target && !bFocusRoute) Target = Hover.lock();
 		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !Owner->ContainsWidget(Target)
 			&& !Popup->ArrangedClip.Contains(Event.Position))
 		{
@@ -454,7 +513,7 @@ namespace Durin
 		{
 			Reply = Target->OnInput(Event);
 			if (Reply.bHandled) break;
-			if (bKey) Target = ++Index < Path.size() ? Path[Index] : nullptr;
+			if (bFocusRoute) Target = ++Index < Path.size() ? Path[Index] : nullptr;
 			else Target = Target->GetParent();
 		}
 		Path.clear();
@@ -475,9 +534,10 @@ namespace Durin
 			}
 			Requester.reset();
 		}
-		if (Target && Reply.bFocus) ChangeFocus(Target, bKey ? EMonaFocusCause::Direct : EMonaFocusCause::Pointer);
+		if (Target && Reply.bFocus)
+			ChangeFocus(Target, bFocusRoute ? EMonaFocusCause::Direct : EMonaFocusCause::Pointer, Event.Source);
 		else if (!Reply.bHandled && Event.Type == EMonaInput::Down && !GetCapture())
-			ChangeFocus({}, EMonaFocusCause::Pointer);
+			ChangeFocus({}, EMonaFocusCause::Pointer, Event.Source);
 		if (Target && Reply.bCapture && Event.Type != EMonaInput::Up && Target != GetCapture())
 		{
 			auto Previous = GetCapture();
@@ -488,10 +548,11 @@ namespace Durin
 		FlushEdits();
 		if (OldCapture != GetCapture()) bRefreshHover = bPaint = true;
 		// A handled edit, a redirected focus or a captured gesture owns this key.
-		if (Event.Type == EMonaInput::KeyDown && !OldCapture && SourceVersion == FocusVersion)
+		if ((Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::Action)
+			&& !OldCapture && SourceVersion == FocusVersion)
 		{
 			const auto Direction = Reply.bHandled ? Reply.Navigation : Event.GetNavigation();
-			if (Direction != EMonaNavigation::None) return Navigate(Direction) || Reply.bHandled;
+			if (Direction != EMonaNavigation::None) return Navigate(Direction, Event.Source) || Reply.bHandled;
 		}
 		return Reply.bHandled;
 	}

@@ -188,6 +188,7 @@ namespace Durin
 	auto MOverlay::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
 		const auto& Children = GetChildren();
+		if (auto* Child = Arrange.Query) return Arrange(*Child, Align(*Child, Bounds));
 		if (Order.empty())
 		{
 			for (size_t I = 0; I < Children.size(); ++I) Order.push_back(I);
@@ -265,12 +266,13 @@ namespace Durin
 	{
 		const auto X = Columns.Edges(Bounds.Min.x, Bounds.Max.x);
 		const auto Y = Rows.Edges(Bounds.Min.y, Bounds.Max.y);
-		for (const auto& Child : GetChildren())
-		{
-			if (Child->IsCollapsed()) continue;
-			const auto& Cell = PlacementOf(*Child);
+		auto ArrangeCell = [&](MWidget& Child) {
+			const auto& Cell = PlacementOf(Child);
 			const FMonaRect Area{{X[Cell.Column], Y[Cell.Row]}, {X[Cell.Column + Cell.ColumnSpan], Y[Cell.Row + Cell.RowSpan]}};
-			Arrange(*Child, Align(*Child, Area));
-		}
+			Arrange(Child, Align(Child, Area));
+		};
+		if (Arrange.Query) return ArrangeCell(*Arrange.Query);
+		for (const auto& Child : GetChildren())
+			if (!Child->IsCollapsed()) ArrangeCell(*Child);
 	}
 }

@@ -57,7 +57,7 @@ namespace Durin::MonaSample
 					return {.bHandled = true};
 				}
 				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
-					|| (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape))
+					|| Event.IsCancel())
 				{
 					Value = *Original;
 					Invalidate(EMonaDirty::Paint);

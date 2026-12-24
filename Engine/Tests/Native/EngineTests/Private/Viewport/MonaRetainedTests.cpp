@@ -1016,6 +1016,61 @@ TEST_F(FMonaRetainedTests, NavigationDoesNotAdvanceAgainAfterLayoutRedirectsFocu
 	EXPECT_EQ(Root.GetFocus(), B);
 }
 
+TEST_F(FMonaRetainedTests, SemanticActionsCarrySourceWithoutSynthesizingKeys)
+{
+	struct FStop final : MBox
+	{
+		FStop() : MBox({40, 20}, 1) {}
+		std::vector<FMonaInput> Events;
+		mutable EMonaInputSource NavigationSource = EMonaInputSource::Direct;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			Events.push_back(Event);
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true};
+			if (Event.GetAction() == EMonaAction::Accept)
+				return {.bHandled = true, .Navigation = EMonaNavigation::Next};
+			return {};
+		}
+		auto OnNavigation(EMonaNavigation, EMonaInputSource Source) const -> FMonaNavigationReply override
+		{
+			NavigationSource = Source;
+			return {};
+		}
+	};
+	auto A = std::make_shared<FStop>();
+	auto B = std::make_shared<FStop>();
+	auto Stack = std::make_shared<MVerticalBox>();
+	Stack->AddChild(A);
+	Stack->AddChild(B);
+	FMonaWidgetRoot Root;
+	Root.SetContent(Stack);
+	Root.SetSurface({40, 40}, 1);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	ASSERT_EQ(A->Events.back().Source, EMonaInputSource::Direct);
+	ASSERT_FALSE(Root.Dispatch({.Type = EMonaInput::Action}));
+	ASSERT_EQ(A->Events.size(), 1u);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Action, .Source = EMonaInputSource::Gamepad,
+		.Action = EMonaAction::Accept}));
+	ASSERT_EQ(A->Events.size(), 3u);
+	EXPECT_EQ(A->Events[1].Type, EMonaInput::Action);
+	EXPECT_EQ(A->Events[1].Key, EKey::None);
+	EXPECT_EQ(A->Events[1].Source, EMonaInputSource::Gamepad);
+	EXPECT_EQ(A->NavigationSource, EMonaInputSource::Gamepad);
+	EXPECT_EQ(A->Events.back().Source, EMonaInputSource::Gamepad);
+	ASSERT_EQ(Root.GetFocus(), B);
+	EXPECT_EQ(B->Events.back().Source, EMonaInputSource::Gamepad);
+	EXPECT_EQ(B->Events.back().FocusCause, EMonaFocusCause::Navigation);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	EXPECT_EQ(B->NavigationSource, EMonaInputSource::Keyboard);
+	EXPECT_EQ(A->Events.back().Source, EMonaInputSource::Keyboard);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 25}}));
+	EXPECT_EQ(B->Events.back().Source, EMonaInputSource::Pointer);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Previous, EMonaInputSource::Gamepad));
+	EXPECT_EQ(B->NavigationSource, EMonaInputSource::Gamepad);
+	EXPECT_EQ(A->Events.back().Source, EMonaInputSource::Gamepad);
+}
+
 TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBoundaries)
 {
 	struct FStop final : MBox
@@ -1036,7 +1091,7 @@ TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBounda
 	struct FGroup final : MPanel
 	{
 		FMonaNavigationReply Rule;
-		auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply override { return Rule; }
+		auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply override { return Rule; }
 	};
 	FMonaWidgetRoot Root, Other;
 	auto Stack = std::make_shared<MVerticalBox>();

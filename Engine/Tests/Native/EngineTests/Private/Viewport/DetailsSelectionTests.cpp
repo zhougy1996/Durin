@@ -389,6 +389,29 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	}
 	ASSERT_TRUE(Drag);
 	const double Before = Cloud->GetMaximumDistance();
+	const auto BeforeSearch = History->GetQueueLength();
+	int Writes = 0;
+	auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Changed, const FPropertyChangedEvent&) {
+		if (&Changed == Cloud) ++Writes;
+	});
+	EXPECT_TRUE(Key(EKey::Tab));
+	Root.Update();
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Previous));
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), Drag);
+	EXPECT_TRUE(Key(EKey::Enter));
+	EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '9'}));
+	EXPECT_TRUE(Key(EKey::Escape));
+	EXPECT_TRUE(Key(EKey::Enter));
+	EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '-'}));
+	EXPECT_TRUE(Key(EKey::Tab));
+	EXPECT_FALSE(Drag->IsEditingText());
+	EXPECT_NE(Root.GetFocus(), Drag);
+	EXPECT_TRUE(Root.SetFocus(Drag));
+	OnObjectPropertyChanged().Remove(Listener);
+	EXPECT_EQ(Writes, 0);
+	EXPECT_EQ(History->GetQueueLength(), BeforeSearch);
+	EXPECT_EQ(Cloud->GetMaximumDistance(), Before);
 	ASSERT_TRUE(Key(EKey::Right));
 	EXPECT_GT(Cloud->GetMaximumDistance(), Before);
 	EXPECT_EQ(Drag->GetNumber(), Cloud->GetMaximumDistance());
@@ -401,7 +424,8 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ResizeWithFocus(*Cloud);
 	EXPECT_TRUE(Drag->IsEditingText());
 	EXPECT_EQ(Cloud->GetMaximumDistance(), Before);
-	ASSERT_TRUE(Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Tab));
+	EXPECT_NE(Root.GetFocus(), Drag);
 	Details->Refresh();
 	EXPECT_EQ(Drag->GetNumber(), Cloud->GetMaximumDistance());
 	EXPECT_NE(Drag->GetNumber(), Before);
@@ -412,6 +436,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ASSERT_TRUE(History->Redo());
 	Details->Refresh();
 	const auto Accepted = Cloud->GetMaximumDistance();
+	ASSERT_TRUE(Root.SetFocus(Drag));
 	ASSERT_TRUE(Key(EKey::Enter));
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '9'}));
 	Selection.SelectComponent(Sky);

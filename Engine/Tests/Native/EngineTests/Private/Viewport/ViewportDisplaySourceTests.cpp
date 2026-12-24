@@ -1211,7 +1211,7 @@ TEST(FMonaControls, DirectionalSweepUsesClippedGridEdgesAndDefersToControls)
 	struct FScope final : MPanel
 	{
 		bool Wrap = false;
-		auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply override
+		auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply override
 		{
 			return {Wrap ? EMonaNavigationRule::Wrap : EMonaNavigationRule::Escape};
 		}
@@ -1283,7 +1283,7 @@ TEST(FMonaControls, NavigationBoundaryKeepsArrowsInsideTheModalBranch)
 	using namespace Durin;
 	struct FModal final : MPanel
 	{
-		auto OnNavigation(EMonaNavigation) const -> FMonaNavigationReply override
+		auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply override
 		{
 			return {EMonaNavigationRule::Stop};
 		}
@@ -1665,7 +1665,7 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 		ASSERT_TRUE(Out);
 		Out << "typing_us,popup_us,idle_us,reopen_us\n";
 	}
-	for (int I = 0; I < (Path ? 120 : 1); ++I)
+	for (int I = 0; I < (Path ? 3 * 780 : 1); ++I)
 	{
 		auto Combo = MComboBox::Create("Mode", std::vector<std::string>{"A", "B", "C"}, [](size_t) {});
 		ASSERT_TRUE(Stack->AddChild(Combo));
@@ -1696,7 +1696,7 @@ TEST(FMonaControls, PopupAndTypingReuseCleanSnapshots)
 		ASSERT_TRUE(Reopened && Combo->IsOpen());
 		ASSERT_TRUE(Stack->RemoveChild(Combo));
 		EXPECT_FALSE(Combo->IsOpen());
-		if (I >= 20) Out << Typing << ',' << Us(End - Before).count() << ',' << Idle << ',' << Reopen << '\n';
+		if (I % 780 >= 180) Out << Typing << ',' << Us(End - Before).count() << ',' << Idle << ',' << Reopen << '\n';
 	}
 }
 
@@ -1740,6 +1740,238 @@ TEST(FMonaControls, CompoundButtonRoutesContentAndPaddingOnce)
 	ASSERT_TRUE(Press(30) && Release(30));
 	EXPECT_EQ(Inner, 1);
 	EXPECT_EQ(Outer, 2);
+}
+
+namespace
+{
+	using namespace Durin;
+	struct FRevealStack final : MScrollBox
+	{
+		mutable int Passes = 0;
+		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
+		{
+			if (!Arrange.Query) ++Passes;
+			MScrollBox::OnArrangeChildren(Bounds, Arrange);
+		}
+	};
+	struct FRevealTarget final : MBox
+	{
+		using MBox::MBox;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+	};
+}
+
+TEST(FMonaControls, ProjectsAnOffscreenSplitPaneBeforeScrollingItsRow)
+{
+	using namespace Durin;
+	auto Target = std::make_shared<FRevealTarget>(FVector2f{40, 20}, 1);
+	auto Grid = std::make_shared<MGridPanel>();
+	Grid->AddChild(std::make_shared<MBox>(FVector2f{40, 100}, 2));
+	Grid->AddChild(Target, {.Row = 1});
+	Grid->AddChild(std::make_shared<MBox>(FVector2f{40, 80}, 3), {.Row = 2});
+	auto Split = MSplitter::Create(EMonaOrientation::Horizontal,
+		{{Grid, 1.f, 20}, {std::make_shared<MBox>(FVector2f{40, 10}, 4), 1.f, 20}});
+	auto Stack = std::make_shared<FRevealStack>();
+	Stack->AddChild(std::make_shared<MBox>(FVector2f{100, 200}, 5));
+	Stack->AddChild(Split);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(Stack);
+	auto Published = Root.Update();
+	ASSERT_EQ(Root.GetArrangedWidgetCount(), 2u);
+	ASSERT_TRUE(Root.SetFocus(Target));
+	EXPECT_EQ(Stack->GetOffset(), 280);
+	EXPECT_EQ(Root.GetSnapshot(), Published);
+	EXPECT_EQ(Root.GetArrangedWidgetCount(), 2u);
+	EXPECT_EQ(Stack->Passes, 1);
+	EXPECT_EQ(Root.Pick({5, 39}), Target);
+	EXPECT_EQ(Stack->Passes, 2);
+	EXPECT_EQ(Split->GetShare(0), 1.f);
+	EXPECT_FALSE(Root.GetCapture());
+}
+
+TEST(FMonaControls, RevealsClippedGridDescendantsInsideOutAndStopsWhenIdle)
+{
+	using namespace Durin;
+	struct FViewport final : MPanel
+	{
+		auto ComputeDesiredSize() const -> FVector2f override { return {80, 50}; }
+	};
+	auto Outer = std::make_shared<FRevealStack>();
+	auto Inner = std::make_shared<MScrollBox>(100);
+	auto View = std::make_shared<FViewport>();
+	auto Grid = std::make_shared<MGridPanel>();
+	auto First = std::make_shared<FRevealTarget>(FVector2f{80, 10}, 1);
+	auto Last = std::make_shared<FRevealTarget>(FVector2f{80, 20}, 2);
+	auto Huge = std::make_shared<FRevealTarget>(FVector2f{80, 90}, 3);
+	Outer->AddChild(std::make_shared<MBox>(FVector2f{80, 100}, 0));
+	Outer->AddChild(View);
+	View->AddChild(Inner);
+	Inner->AddChild(Grid);
+	Grid->AddChild(First);
+	Grid->AddChild(std::make_shared<MBox>(FVector2f{80, 100}, 0), {.Row = 1});
+	Grid->AddChild(Last, {.Row = 2});
+	Grid->AddChild(Huge, {.Row = 3});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(Outer);
+	ASSERT_TRUE(Root.SetFocus(Last));
+	Root.Update();
+	EXPECT_EQ(Inner->GetOffset(), 95);
+	EXPECT_EQ(Outer->GetOffset(), 100);
+	EXPECT_EQ(Root.Pick({5, 15}), Last);
+	EXPECT_EQ(Root.Pick({5, 34}), Last);
+	EXPECT_LE(Outer->Passes, 4);
+	const int Settled = Outer->Passes;
+	for (int I = 0; I < 10; ++I) Root.Update();
+	EXPECT_EQ(Outer->Passes, Settled);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Up));
+	EXPECT_EQ(Root.GetFocus(), First);
+	EXPECT_EQ(Root.Pick({5, 0}), First);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	EXPECT_EQ(Root.GetFocus(), Last);
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(Huge));
+	EXPECT_EQ(Root.Pick({5, 0}), Huge);
+	EXPECT_EQ(Inner->GetOffset(), 130);
+	Inner->ScrollBy(10);
+	Root.Update();
+	EXPECT_EQ(Inner->GetOffset(), 140);
+}
+
+TEST(FMonaControls, VirtualNavigationCanMoveAnAncestorAndRevokesStaleRequests)
+{
+	using namespace Durin;
+	struct FViewport final : MPanel
+	{
+		auto ComputeDesiredSize() const -> FVector2f override { return {80, 100}; }
+	};
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<MScrollBox>();
+	auto View = std::make_shared<FViewport>();
+	auto Redirect = MButton::Create("Other", {});
+	std::function<void()> DuringBind;
+	auto List = std::make_shared<MListView>(20, [&](int32, std::shared_ptr<MWidget> Row) {
+		if (auto Callback = std::exchange(DuringBind, {})) Callback();
+		if (Row) Row->SetEnabled(true);
+		return Row ? Row : MButton::Create("Row", {});
+	});
+	List->RefreshItems(10000);
+	View->AddChild(List);
+	Stack->AddChild(View);
+	Stack->AddChild(Redirect);
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(Stack);
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(1)));
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	EXPECT_EQ(List->GetOffset(), 0);
+	EXPECT_EQ(Stack->GetOffset(), 20);
+	ASSERT_TRUE(Root.GetFocus());
+	EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(2));
+	DuringBind = [&] { Root.GetFocus()->SetEnabled(false); };
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	EXPECT_FALSE(Root.GetFocus());
+	ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(3)));
+	DuringBind = [&] { Root.SetFocus(Redirect); };
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	EXPECT_EQ(Root.GetFocus(), Redirect);
+	Stack->ScrollBy(-1000);
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(1)));
+	DuringBind = [&] {
+		Root.SetContent({});
+		Root.SetContent(Stack);
+	};
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	EXPECT_FALSE(Root.GetFocus());
+}
+
+TEST(FMonaControls, VirtualNavigationResolvesAnIndexOnlyAfterRecycling)
+{
+	using namespace Durin;
+	struct FTarget final : MBox
+	{
+		FTarget() : MBox({80, 20}, 1) {}
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+	};
+	struct FSurface final : MPanel
+	{
+		mutable int Passes = 0;
+		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
+		{
+			++Passes;
+			MPanel::OnArrangeChildren(Bounds, Arrange);
+		}
+	};
+	FMonaWidgetRoot Root;
+	int Created = 0, Bound = 0;
+	auto Surface = std::make_shared<FSurface>();
+	std::function<void()> DuringBind;
+	bool Fail = false;
+	auto List = std::make_shared<MListView>(20, [&](int32, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
+		++Bound;
+		if (auto Callback = std::exchange(DuringBind, {})) Callback();
+		if (Fail) return {};
+		if (!Row)
+		{
+			++Created;
+			auto Panel = std::make_shared<MPanel>();
+			Panel->AddChild(std::make_shared<FTarget>());
+			Row = Panel;
+		}
+		return Row;
+	});
+	Surface->AddChild(List);
+	List->RefreshItems(10000);
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(Surface);
+	Root.Update();
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	EXPECT_FALSE(Root.Navigate(EMonaNavigation::Up));
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	auto Reused = List->GetVisibleRow(0);
+	const int Before = Surface->Passes;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+	ASSERT_TRUE(Root.GetFocus());
+	EXPECT_EQ(Root.GetFocus()->GetParent(), List->GetVisibleRow(2));
+	EXPECT_EQ(List->GetVisibleRow(2), Reused);
+	EXPECT_EQ(Created, 2);
+	EXPECT_EQ(Bound, 3);
+	EXPECT_EQ(Surface->Passes - Before, 2);
+	for (int I = 0; I < 10; ++I) Root.Update();
+	EXPECT_EQ(Surface->Passes - Before, 2);
+	EXPECT_EQ(Bound, 3);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	EXPECT_EQ(Root.GetFocus()->GetParent(), List->GetVisibleRow(1));
+	EXPECT_EQ(Bound, 3);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Up));
+	EXPECT_EQ(Root.GetFocus()->GetParent(), List->GetVisibleRow(0));
+	List->ScrollBy(200000);
+	Root.Update();
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Previous));
+	EXPECT_EQ(Root.GetFocus()->GetParent(), List->GetVisibleRow(9999));
+	EXPECT_FALSE(Root.Navigate(EMonaNavigation::Down));
+	Root.SetSurface({80, 20}, 1);
+	Root.Update();
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	ASSERT_TRUE(Root.GetFocus());
+	EXPECT_EQ(Root.GetFocus()->GetParent(), List->GetVisibleRow(9999));
+	DuringBind = [&] { List->RefreshItems(10000); };
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Up));
+	EXPECT_FALSE(Root.GetFocus());
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	DuringBind = [&] { Root.CancelInteraction(); };
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Up));
+	EXPECT_FALSE(Root.GetFocus());
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	Fail = true;
+	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Up));
+	EXPECT_FALSE(Root.GetFocus());
+	const int Failed = Bound;
+	Root.Update();
+	EXPECT_EQ(Bound, Failed);
 }
 
 TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
@@ -1884,6 +2116,36 @@ TEST(FMonaControls, SingleLineTextKeepsUnicodeDraftLocalUntilAccepted)
 	Text->SetReadOnly(true);
 	EXPECT_FALSE(Root.SetFocus(Text));
 	EXPECT_EQ(Commits.size(), 2u);
+}
+
+TEST(FMonaControls, SemanticSubmitAndBackPreserveNumericEditBoundaries)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({200, 40}, 1);
+	std::vector<EMonaEdit> Events;
+	auto Number = MNumericDrag::Create(3, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	Root.SetContent(Number);
+	ASSERT_TRUE(Root.SetFocus(Number));
+	auto Pad = [&](EMonaAction Action, bool Repeat = false) {
+		return Root.Dispatch({.Type = EMonaInput::Action, .bRepeat = Repeat,
+			.Source = EMonaInputSource::Gamepad, .Action = Action});
+	};
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space});
+	Pad(EMonaAction::Accept, true);
+	EXPECT_FALSE(Number->IsEditingText());
+	ASSERT_TRUE(Pad(EMonaAction::Accept));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '-'}));
+	ASSERT_TRUE(Pad(EMonaAction::Accept));
+	EXPECT_TRUE(Number->HasValidationError());
+	ASSERT_TRUE(Pad(EMonaAction::Back));
+	EXPECT_EQ(Root.GetFocus(), Number);
+	EXPECT_TRUE(Events.empty());
+	ASSERT_TRUE(Pad(EMonaAction::Accept));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '7'}));
+	ASSERT_TRUE(Pad(EMonaAction::Accept));
+	EXPECT_EQ(Number->GetNumber(), 7);
+	EXPECT_EQ(Events, (std::vector{EMonaEdit::Begin, EMonaEdit::PreviewText, EMonaEdit::Commit}));
 }
 
 TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
@@ -2668,6 +2930,9 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_TRUE(Handler->OnKeyChar(Native, 0xd800));
 	EXPECT_EQ(Probe->Characters, (std::vector<uint32>{0x1f680}));
 	EXPECT_EQ(Immediate->Characters + Gameplay->Characters, 0);
+	EXPECT_TRUE(Handler->OnKeyChar(Legacy->GetNativeWindow(), 'a'));
+	EXPECT_EQ(Gameplay->Characters, 1);
+	EXPECT_EQ(Immediate->Characters, 0);
 	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::Control, true);
 	Handler->OnKeyUp(Native, EKey::Escape, EKeyModFlags::None);
 	EXPECT_EQ(Gameplay->Releases, 1);
@@ -3082,6 +3347,109 @@ namespace
 			MVerticalBox::OnArrangeChildren(Bounds, Arrange);
 		}
 	};
+}
+
+TEST(FMonaControls, NavigationBoundsSearchAndReusesVisibleText)
+{
+	using namespace Durin;
+	using Clock = std::chrono::steady_clock;
+	using Us = std::chrono::duration<double, std::micro>;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		std::shared_ptr<FGenericApplication> Previous = GApp;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+	} Restore;
+	Mona::FMonaApplication::Create();
+	struct FRow final : MLabel
+	{
+		int& Visits;
+		explicit FRow(int& Count) : MLabel(""), Visits(Count) {}
+		auto SupportsKeyboardFocus() const -> bool override { ++Visits; return true; }
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			return {MLabel::ComputeDesiredSize().x, 40};
+		}
+	};
+	const auto* Path = std::getenv("DURIN_MONA_CONTROLS");
+	std::ofstream Out;
+	if (Path)
+	{
+		Out.open(std::string(Path) + ".navigation.csv", std::ios::out | std::ios::noreplace);
+		ASSERT_TRUE(Out);
+		Out << "pair,frame,mode,us,focus_queries,measure,arrange,visible,binds,reused\n";
+	}
+	const int Frames = Path ? 780 : 4;
+	auto Run = [&](int Pair, std::string_view Mode) {
+		SCOPED_TRACE(std::string(Mode));
+		const bool Recycle = Mode == "recycle";
+		const bool Scroll = Recycle || Mode == "reveal";
+		const bool Idle = Mode == "idle";
+		int Visits = 0, Binds = 0, Created = 0;
+		auto Generate = [&](int32 Index, std::shared_ptr<MWidget> Old) {
+			++Binds;
+			if (!Old) ++Created;
+			auto Row = Old ? std::static_pointer_cast<FRow>(Old) : std::make_shared<FRow>(Visits);
+			Row->SetText(std::format("Row {}", Index));
+			return Row;
+		};
+		FMonaWidgetRoot Root;
+		auto Form = std::make_shared<FLayoutProbe>();
+		Root.SetSurface({240, 400}, 1);
+		Root.SetContent(Form);
+		if (Recycle)
+		{
+			auto List = std::make_shared<MListView>(40, Generate);
+			List->RefreshItems(10000);
+			Form->AddChild(List, FMonaBoxSize::Fill());
+		}
+		else
+		{
+			auto Stack = std::make_shared<MScrollBox>();
+			for (int I = 0; I < 10 + (Scroll ? Frames : 0); ++I) Stack->AddChild(Generate(I, {}));
+			Form->AddChild(Stack, FMonaBoxSize::Fill());
+		}
+		ASSERT_TRUE(Root.SetFocus(Root.Pick({10, Scroll ? 380.f : 180.f})));
+		auto Previous = Root.Update();
+		ASSERT_EQ(Previous->size(), 10u);
+		for (int I = 0; I < Frames; ++I)
+		{
+			const bool Reverse = !Scroll && I % 2;
+			const bool Tab = Mode == "tab";
+			const FMonaInput Key{EMonaInput::KeyDown, {}, Tab ? EKey::Tab : Reverse ? EKey::Up : EKey::Down,
+				0, Tab && Reverse ? EKeyModFlags::Shift : EKeyModFlags::None};
+			Visits = Binds = Form->Measures = Form->Arrangements = 0;
+			const auto Start = Clock::now();
+			const bool Handled = Idle || Root.Dispatch(Key);
+			auto Current = Root.Update();
+			const auto Duration = Us(Clock::now() - Start).count();
+			ASSERT_TRUE(Handled);
+			ASSERT_EQ(Current->size(), 10u);
+			EXPECT_EQ(Current == Previous, Idle);
+			EXPECT_EQ(Root.GetFocus(), Root.Pick({10, Scroll ? 380.f : Reverse || Idle ? 180.f : 220.f}));
+			EXPECT_LE(Visits, Idle ? 0 : 20);
+			EXPECT_EQ(Form->Arrangements, Recycle ? 2 : Scroll ? 1 : 0);
+			EXPECT_EQ(Binds, int(Recycle));
+			if (!Recycle) EXPECT_EQ(Form->Measures, 0);
+			if (Recycle) EXPECT_EQ(Created, 10);
+			int Reused = 0;
+			for (size_t J = 0; J < Current->size() - Scroll; ++J)
+				if (Current->at(J).Text && Current->at(J).Text == Previous->at(J + Scroll).Text) ++Reused;
+			EXPECT_EQ(Reused, Scroll ? 9 : 10);
+			if (I >= 180)
+				Out << Pair << ',' << I << ',' << Mode << ',' << Duration << ',' << Visits << ','
+					<< Form->Measures << ',' << Form->Arrangements << ',' << Current->size() << ',' << Binds << ',' << Reused << '\n';
+			Previous = std::move(Current);
+		}
+	};
+	for (int Pair = 0; Pair < (Path ? 3 : 1); ++Pair)
+	{
+		Run(Pair, "idle");
+		Run(Pair, Pair % 2 ? "direction" : "tab");
+		Run(Pair, Pair % 2 ? "tab" : "direction");
+		Run(Pair, "reveal");
+		Run(Pair, "recycle");
+	}
 }
 
 #if !DURIN_BUILD_SHIPPING

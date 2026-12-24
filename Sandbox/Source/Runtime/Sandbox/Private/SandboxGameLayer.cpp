@@ -7,6 +7,14 @@ namespace Durin::Sandbox
 {
 	namespace
 	{
+		class MPauseMenu final : public MScrollBox
+		{
+			auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply override
+			{
+				return {EMonaNavigationRule::WrapSequential};
+			}
+		};
+
 		class MCard final : public MVerticalBox
 		{
 			FMonaBrush Background = FMonaBrush::Solid(0xe2231a12);
@@ -75,7 +83,7 @@ namespace Durin::Sandbox
 			FSandboxLayer()
 			{
 				auto Card = std::make_shared<MCard>();
-				auto Scroll = std::make_shared<MScrollBox>();
+				auto Scroll = std::make_shared<MPauseMenu>();
 				Hud = MGameInset::Wrap(Card, 350, EMonaAlign::Start);
 				Menu = MGameInset::Wrap(Scroll, 360, EMonaAlign::Center);
 				Layers->AddChild(Hud, 0);
@@ -104,6 +112,7 @@ namespace Durin::Sandbox
 
 			auto ShowMenu(bool bShow) -> void override
 			{
+				Hud->SetEnabled(!bShow);
 				Menu->SetCollapsed(!bShow);
 				Shade->SetCollapsed(!bShow);
 			}

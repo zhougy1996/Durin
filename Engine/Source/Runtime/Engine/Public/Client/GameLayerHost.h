@@ -24,7 +24,7 @@ namespace Durin
 		ENGINE_API auto Bind(const std::shared_ptr<FGenericWindow>& Native) -> void;
 		ENGINE_API auto Detach() -> void;
 		ENGINE_API auto Paint(FVector2f Logical) -> std::shared_ptr<const FMonaPaintList>;
-		ENGINE_API auto Key(EKey Key, EKeyModFlags Mods, bool bRepeat) -> bool;
+		ENGINE_API auto Keyboard(FMonaInput Event) -> bool;
 		ENGINE_API auto Navigate(EMenuAction Action) -> void;
 		ENGINE_API auto Pointer(EMonaInput Type, FVector2d Position, float WheelDelta = 0) -> void;
 		ENGINE_API auto FocusLost() -> void;
@@ -40,7 +40,7 @@ namespace Durin
 		std::shared_ptr<IGameLayer> Layer;
 
 	private:
-		auto Toggle() -> void;
+		auto Toggle(EMonaInputSource Source) -> void;
 		auto Dispatch(FMonaInput Event) -> void;
 		FMonaWidgetRoot Root;
 		bool bMenu = false;

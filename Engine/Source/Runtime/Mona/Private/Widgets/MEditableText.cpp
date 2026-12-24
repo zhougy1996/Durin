@@ -167,21 +167,22 @@ namespace Durin
 	{
 		if (!Draft) return {};
 		auto& State = Draft->Current;
-		const bool Key = Event.Type == EMonaInput::KeyDown;
-		if (Event.Type == EMonaInput::CaptureLost || (Key && Event.Key == EKey::Escape)
+		if (Event.Type == EMonaInput::CaptureLost || Event.IsCancel()
 			|| (Event.Type == EMonaInput::FocusLost && Event.FocusCause == EMonaFocusCause::Cancel))
 		{
 			CancelText();
 			return {.bHandled = true, .bRelease = true};
 		}
-		if (Event.Type == EMonaInput::FocusLost || (Key && Event.Key == EKey::Enter))
+		const bool Transfer = Event.Type == EMonaInput::FocusLost;
+		if (Transfer || Event.IsSubmit())
 		{
 			auto Editing = Draft;
-			const auto Reason = Key ? EMonaTextCommit::Enter : EMonaTextCommit::FocusTransfer;
+			const auto Reason = Transfer ? EMonaTextCommit::FocusTransfer
+				: Event.Type == EMonaInput::Action ? EMonaTextCommit::Accept : EMonaTextCommit::Enter;
 			const bool Accepted = State.Text == Editing->Baseline || AcceptText(State.Text, Reason);
 			if (Editing == Draft)
 			{
-				if (Accepted || !Key) CancelText();
+				if (Accepted || Transfer) CancelText();
 				else
 				{
 					Draft->Invalid = true;
@@ -274,7 +275,8 @@ namespace Durin
 	{
 		if (bReadOnly) return {};
 		if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
-			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && Event.Key != EKey::Escape))
+			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
+			|| (Event.Type == EMonaInput::Action && Event.IsSubmit()))
 			BeginText(GetText(), false);
 		return MTextEntry::OnInput(Event);
 	}

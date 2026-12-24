@@ -667,7 +667,8 @@ namespace Durin::Mona
 			Surface->Dispatch({.Type = EMonaInput::Character, .Codepoint = Codepoint});
 			return true;
 		}
-		return MonaEventHandler ? MonaEventHandler->OnKeyChar(InPlatformWindow, Codepoint) : false;
+		if (GameEventHandler && GameEventHandler->OnKeyChar(InPlatformWindow, Codepoint)) return true;
+		return MonaEventHandler && MonaEventHandler->OnKeyChar(InPlatformWindow, Codepoint);
 	}
 
 	auto FMonaApplication::OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, const FVector2d CursorPos) -> bool

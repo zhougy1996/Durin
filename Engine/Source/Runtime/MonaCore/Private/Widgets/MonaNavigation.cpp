@@ -20,6 +20,7 @@ namespace Durin
 
 	auto FMonaInput::GetAction() const -> EMonaAction
 	{
+		if (Type == EMonaInput::Action) return Action;
 		if (Type != EMonaInput::KeyDown || Mods != EKeyModFlags::None) return EMonaAction::None;
 		if (Key == EKey::Enter || Key == EKey::Space) return EMonaAction::Accept;
 		if (Key == EKey::Escape) return EMonaAction::Back;
@@ -97,7 +98,45 @@ namespace Durin
 		return Best;
 	}
 
-	auto FMonaWidgetRoot::Navigate(EMonaNavigation Direction) -> bool
+	// A realized destination or a consumed virtual request ends the search.
+	auto FMonaWidgetRoot::FindVertical(const FFocusPath& Path, MWidget& Scope, EMonaNavigation Direction,
+		MWidget*& Found) -> bool
+	{
+		const bool Reverse = Direction == EMonaNavigation::Up;
+		for (size_t I = 1; I < Path.size() && Path[I - 1].get() != &Scope; ++I)
+		{
+			auto& Owner = *Path[I];
+			if (!Owner.IsVerticalScrollOwner()) continue;
+			Found = FindDirectional(*Path.front(), Owner, Direction, false);
+			if (Found) return true;
+			// Retained rows can be focused before layout. Do not substitute
+			// a visible sideways candidate for a vertical miss.
+			auto* Next = FindSequential(Path, Owner, Reverse, false);
+			if (Next && std::ranges::find(Entries, Next, &FEntry::Widget) == Entries.end())
+			{
+				Found = Next;
+				return true;
+			}
+			auto Request = Owner.RequestAdjacentRow(*Path[I - 1], Reverse);
+			if (!Request.Resolve || !RevealPath(Path, I, Request.Bounds)) continue;
+
+			// A one-row viewport can recycle the source itself. The owner must
+			// survive layout, and no other transfer may intervene.
+			Requester = Path[I];
+			const auto Before = FocusVersion;
+			RefreshLayout();
+			const bool Live = !Requester.expired();
+			Requester.reset();
+			const bool LostSource = FocusVersion == Before + 1 && !GetFocus()
+				&& FocusCause == EMonaFocusCause::Cancel;
+			if (!Live || GetCapture() || (FocusVersion != Before && !LostSource)) return true;
+			if (auto Row = Request.Resolve(LostSource)) Found = FindSequential({}, *Row, Reverse, false);
+			return true;
+		}
+		return false;
+	}
+
+	auto FMonaWidgetRoot::Navigate(EMonaNavigation Direction, EMonaInputSource Source) -> bool
 	{
 		if (Direction == EMonaNavigation::None || bDispatch || bTraversing || bFlushing || GetCapture()) return false;
 		const auto Version = FocusVersion;
@@ -112,13 +151,14 @@ namespace Durin
 		bTraversing = true;
 		for (const auto& Node : Path)
 		{
-			Reply = Node->OnNavigation(Direction);
+			Reply = Node->OnNavigation(Direction, Source);
 			if (Reply.Rule == EMonaNavigationRule::Escape) continue;
 			Scope = Node.get();
 			break;
 		}
 		bTraversing = false;
-		const bool Wrap = Reply.Rule == EMonaNavigationRule::Wrap;
+		const bool Linear = Reply.Rule == EMonaNavigationRule::WrapSequential;
+		const bool Wrap = Linear || Reply.Rule == EMonaNavigationRule::Wrap;
 		std::shared_ptr<MWidget> Destination;
 		if (Reply.Rule == EMonaNavigationRule::Explicit)
 		{
@@ -128,12 +168,15 @@ namespace Durin
 		else
 		{
 			MWidget* Found = nullptr;
-			if (Sequential)
-				Found = FindSequential(Path, *Scope, Direction == EMonaNavigation::Previous,
+			if (Sequential || Linear)
+				Found = FindSequential(Path, *Scope, Direction == EMonaNavigation::Previous
+					|| Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Left,
 					Wrap || Reply.Rule == EMonaNavigationRule::Escape);
 			else
 			{
-				Found = FindDirectional(*Path.front(), *Scope, Direction, false);
+				if ((Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Down)
+					&& FindVertical(Path, *Scope, Direction, Found) && !Found) return true;
+				if (!Found) Found = FindDirectional(*Path.front(), *Scope, Direction, false);
 				if (!Found && Wrap) Found = FindDirectional(*Path.front(), *Scope, Direction, true);
 			}
 			if (!Found) return Reply.Rule != EMonaNavigationRule::Escape;
@@ -141,7 +184,7 @@ namespace Durin
 		}
 		Path.clear();
 		bDispatch = true;
-		const bool Accepted = ChangeFocus(Destination, EMonaFocusCause::Navigation);
+		const bool Accepted = ChangeFocus(Destination, EMonaFocusCause::Navigation, Source);
 		bDispatch = false;
 		FlushEdits();
 		return Accepted;

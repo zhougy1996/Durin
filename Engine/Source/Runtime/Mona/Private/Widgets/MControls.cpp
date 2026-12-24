@@ -69,7 +69,7 @@ namespace Durin
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
 		}
 		if (bPressed && (Event.Type == EMonaInput::Up || Event.Type == EMonaInput::CaptureLost
-			|| Event.Type == EMonaInput::FocusLost || (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape)))
+			|| Event.Type == EMonaInput::FocusLost || Event.IsCancel()))
 		{
 			bPressed = false;
 			if (Event.Type == EMonaInput::Up && Inside) Activate();
@@ -86,7 +86,7 @@ namespace Durin
 	auto MPressable::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		auto Reply = HandlePress(Event, bPressed, GetArrangedClip().Contains(Event.Position), [&] {
-			Activate(Event.Type == EMonaInput::KeyDown);
+			Activate(Event.Source);
 		});
 		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
 		return Reply;
@@ -307,10 +307,10 @@ namespace Durin
 		if (Index != Selected && Select) Select(Index);
 	}
 
-	auto MComboBox::Activate(bool Keyboard) -> void
+	auto MComboBox::Activate(EMonaInputSource Source) -> void
 	{
 		if (!IsOpen()) OpenMenu();
-		else if (Keyboard) Choose(Highlight);
+		else if (Source != EMonaInputSource::Pointer) Choose(Highlight);
 		else DismissPopup();
 	}
 
@@ -538,7 +538,7 @@ namespace Durin
 	auto MNumericDrag::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (IsEditingText()) return {};
-		if (!bEditing && Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Enter && !Event.bRepeat)
+		if (!bEditing && Event.IsSubmit() && !Event.bRepeat)
 		{
 			ShowEditor();
 			return {.bHandled = true};
@@ -566,7 +566,7 @@ namespace Durin
 				return {.bHandled = true, .bRelease = !bEditing};
 			}
 			if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
-				|| (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape))
+				|| Event.IsCancel())
 			{
 				Finish(false);
 				return {.bHandled = true, .bRelease = true};
@@ -631,6 +631,20 @@ namespace Durin
 
 	auto MScrollBox::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
+		const auto& Children = GetChildren();
+		auto RowBounds = [&](size_t I) {
+			auto Row = Bounds;
+			const float Origin = Bounds.Min.y - Offset;
+			Row.Min.y = Origin + (I ? RowEnds[I - 1] : 0.f);
+			Row.Max.y = Origin + RowEnds[I];
+			return Row;
+		};
+		if (auto* Child = Arrange.Query)
+		{
+			const auto It = std::ranges::find(Children, Child, &std::shared_ptr<MWidget>::get);
+			if (It != Children.end()) Arrange(*Child, RowBounds(It - Children.begin()));
+			return;
+		}
 		const float Height = Bounds.Max.y - Bounds.Min.y;
 		if (auto Index = std::exchange(RequestedRow, {}); Index && *Index < RowEnds.size())
 		{
@@ -638,35 +652,21 @@ namespace Durin
 			Offset = std::min(Top, std::max(Offset, RowEnds[*Index] - Height));
 		}
 		Offset = std::min(Offset, std::max(0.f, GetCachedDesiredSize().y - Height));
-		const float Origin = Bounds.Min.y - Offset;
 		const auto Clip = GetArrangedClip();
-		const auto First = std::ranges::upper_bound(RowEnds, Clip.Min.y - Origin);
-		const auto& Children = GetChildren();
+		const auto First = std::ranges::upper_bound(RowEnds, Clip.Min.y - (Bounds.Min.y - Offset));
 		for (size_t I = First - RowEnds.begin(); I < RowEnds.size(); ++I)
 		{
-			Bounds.Min.y = Origin + (I ? RowEnds[I - 1] : 0.f);
-			if (Bounds.Min.y >= Clip.Max.y) break;
-			Bounds.Max.y = Origin + RowEnds[I];
-			if (Bounds.Max.y > Bounds.Min.y) Arrange(*Children[I], Bounds);
+			const auto Row = RowBounds(I);
+			if (Row.Min.y >= Clip.Max.y) break;
+			if (Row.Max.y > Row.Min.y) Arrange(*Children[I], Row);
 		}
 	}
 
-	auto MScrollBox::RevealChild(const MWidget& Child) -> void
+	auto MScrollBox::RevealRect(FMonaRect Target) -> float
 	{
-		const auto Bounds = GetArrangedBounds();
-		const float Height = Bounds.Max.y - Bounds.Min.y;
-		float Y = -Offset;
-		for (const auto& Item : GetChildren())
-		{
-			const float Size = Item->GetCachedDesiredSize().y;
-			if (Item.get() == &Child)
-			{
-				if (Y < 0 || Size > Height) ScrollBy(Y);
-				else if (Y + Size > Height) ScrollBy(Y + Size - Height);
-				return;
-			}
-			Y += Size;
-		}
+		const float Before = Offset;
+		ScrollBy(RevealDelta(Target, RevealPadding));
+		return Offset - Before;
 	}
 
 	auto MScrollBox::OnInput(const FMonaInput& Event) -> FMonaReply

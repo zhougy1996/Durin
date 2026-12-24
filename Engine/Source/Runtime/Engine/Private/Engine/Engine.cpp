@@ -63,16 +63,22 @@ namespace Durin
 		auto OnKeyDown(const std::shared_ptr<FGenericWindow>& Window, EKey Key, EKeyModFlags Mods, bool bRepeat) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
-			if (GEngine->GameSurface && GEngine->GameSurface->Key(Key, Mods, bRepeat)) return true;
+			if (GEngine->GameSurface && GEngine->GameSurface->Keyboard({EMonaInput::KeyDown, {}, Key, 0, Mods, bRepeat})) return true;
 			if (GEngine->HandleGameInputKeyDown(Window, Key, bRepeat)) return true;
 			GEngine->GameInputState.SetKey(Key, true, bRepeat);
 			return GEngine->GameInputState.IsEnabled();
 		}
-		auto OnKeyUp(const std::shared_ptr<FGenericWindow>& Window, EKey Key, EKeyModFlags) -> bool override
+		auto OnKeyUp(const std::shared_ptr<FGenericWindow>& Window, EKey Key, EKeyModFlags Mods) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
 			GEngine->GameInputState.SetKey(Key, false);
+			if (GEngine->GameSurface && GEngine->GameSurface->Keyboard({EMonaInput::KeyUp, {}, Key, 0, Mods})) return true;
 			return GEngine->GameInputState.IsEnabled();
+		}
+		auto OnKeyChar(const std::shared_ptr<FGenericWindow>& Window, uint32 Codepoint) -> bool override
+		{
+			return IsTarget(Window) && GEngine->GameSurface
+				&& GEngine->GameSurface->Keyboard({.Type = EMonaInput::Character, .Codepoint = Codepoint});
 		}
 		auto OnMouseLeave(const std::shared_ptr<FGenericWindow>& Window) -> void override
 		{

@@ -76,11 +76,14 @@ capped at 24 logical units. Size boxes request 350 units for the top-left HUD
 and 360 for the centered menu. Both fit the available inset area.
 
 - Press F10 or Start to pause. The pilot reserves F10 before gameplay bindings.
-- Select Resume or Hide/Show HUD with Tab, Shift+Tab, arrows or D-pad up/down.
+- The menu starts on Resume and wraps between Resume and Hide/Show HUD.
+  Tab, Down and Right advance. Shift+Tab, Up and Left go back. D-pad up/down
+  use the same previous and next commands. Focus stays inside the menu.
   Confirm with Enter, Space or A. Click a button to activate it. Scroll over
   the menu if the window is too short.
-- Escape, Back, B, F10 and Start dismiss the menu. Outside the menu Escape
-  still releases the pointer. A game already paused stays paused.
+- Escape, Back and B cancel an active edit or popup first. An unhandled
+  Back dismisses the menu. F10 and Start toggle it directly. Outside the menu
+  Escape still releases the pointer. A game already paused stays paused.
 - The first mapped GLFW gamepad is sampled while focused. Reconnect with
   buttons released. Keyboard and pointer remain available without a pad.
   Focus loss cancels a pressed button. Resume restores prior mouse capture

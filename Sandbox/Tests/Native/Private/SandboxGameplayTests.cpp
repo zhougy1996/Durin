@@ -5,6 +5,7 @@
 #include "Input/MenuGamepad.h"
 #include "Rendering/MonaSurface.h"
 #include "Window/GenericWindow.h"
+#include "Widgets/MControls.h"
 #include "Actors/PlayerStart.h"
 #include "Actors/CameraActor.h"
 #include "Components/CameraComponent.h"
@@ -211,7 +212,12 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	ASSERT_TRUE(Engine->SetWorld(World));
 	Engine->SetGameInputWindow(Window);
 	ASSERT_TRUE(Engine->RequestGameMouseCapture(Window));
-	FGameLayerHost Host(*Engine.Get());
+	struct FHost final : FGameLayerHost
+	{
+		using FGameLayerHost::FGameLayerHost;
+		auto Layers() const { return std::dynamic_pointer_cast<MOverlay>(Layer->Content()); }
+	};
+	FHost Host(*Engine.Get());
 	Host.Bind(Window);
 	const FVector2f Size{1280, 720};
 	const auto Hud = Host.Paint(Size);
@@ -235,10 +241,10 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	ASSERT_TRUE(World->GetGameMode()->RestartPlayer(World->GetLocalPlayerController()));
 	EXPECT_NE(Host.Paint(Size), Missing);
 
-	auto Press = [&](EKey Key) { return Host.Key(Key, EKeyModFlags::None, false); };
+	auto Press = [&](EKey Key) { return Host.Keyboard({EMonaInput::KeyDown, {}, Key}); };
 	EXPECT_FALSE(Press(EKey::Escape));
 	ASSERT_TRUE(Press(EKey::F10));
-	EXPECT_TRUE(Host.Key(EKey::F10, EKeyModFlags::None, true));
+	EXPECT_TRUE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10, 0, {}, true}));
 	EXPECT_TRUE(World->IsPaused());
 	EXPECT_FALSE(Engine->IsGameMouseCaptured());
 	EXPECT_FALSE(Engine->GetGameInputState().IsEnabled());
@@ -308,6 +314,73 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	Host.Pointer(EMonaInput::Up, Center);
 	EXPECT_FALSE(Host.IsModal());
 	EXPECT_TRUE(Engine->IsGameMouseCaptured());
+	// The single-column policy belongs to the menu. Both axes wrap even
+	// when another focus stop exists outside the menu boundary.
+	auto Layers = Host.Layers();
+	ASSERT_TRUE(Layers);
+	std::vector<EMonaTextCommit> Commits;
+	auto Field = std::make_shared<MEditableText>("abc", [&](const std::string&, EMonaTextCommit Reason) {
+		Commits.push_back(Reason);
+		return true;
+	});
+	ASSERT_TRUE(Layers->AddChild(Field, 3));
+	for (auto Arrow : {EKey::Right, EKey::Left, EKey::Down, EKey::Up})
+	{
+		SCOPED_TRACE(static_cast<int>(Arrow));
+		ASSERT_TRUE(Press(EKey::F10));
+		ASSERT_TRUE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
+		EXPECT_FALSE(Field->HasFocus());
+		ASSERT_TRUE(Press(Arrow));
+		EXPECT_FALSE(Field->HasFocus());
+		ASSERT_TRUE(Press(EKey::Space));
+		ASSERT_FALSE(Host.IsModal());
+	}
+	ASSERT_TRUE(Press(EKey::F10));
+	Host.Paint(Size);
+	Host.Pointer(EMonaInput::Down, {10, 10});
+	Host.Pointer(EMonaInput::Up, {10, 10});
+	ASSERT_TRUE(Field->HasFocus());
+	Press(EKey::End);
+	Press(EKey::Left);
+	ASSERT_TRUE(Host.Keyboard({.Type = EMonaInput::Character, .Codepoint = 'x'}));
+	EXPECT_EQ(Field->GetDraft(), "abxc");
+	ASSERT_TRUE(Host.Keyboard({EMonaInput::KeyUp, {}, EKey::Escape}));
+	EXPECT_EQ(Field->GetDraft(), "abxc");
+	Host.Navigate(EMenuAction::Back);
+	EXPECT_TRUE(Host.IsModal());
+	EXPECT_FALSE(Field->IsEditingText());
+	EXPECT_TRUE(Commits.empty());
+	ASSERT_TRUE(Host.Keyboard({.Type = EMonaInput::Character, .Codepoint = 'Z'}));
+	Host.Navigate(EMenuAction::Confirm);
+	EXPECT_EQ(Commits, (std::vector{EMonaTextCommit::Accept}));
+	EXPECT_TRUE(Host.IsModal());
+	ASSERT_TRUE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::Escape, 0, {}, true}));
+	EXPECT_TRUE(Host.IsModal());
+	ASSERT_TRUE(Layers->RemoveChild(Field));
+	int Selections = 0;
+	auto Combo = MComboBox::Create("Mode", {"A", "B"}, [&](size_t) { ++Selections; });
+	Combo->SetSelection(0);
+	ASSERT_TRUE(Layers->AddChild(Combo, 3, {.Vertical = EMonaAlign::Start}));
+	Host.Paint(Size);
+	Host.Pointer(EMonaInput::Down, {10, 10});
+	Host.Pointer(EMonaInput::Up, {10, 10});
+	ASSERT_TRUE(Combo->IsOpen());
+	Press(EKey::Down);
+	Press(EKey::Escape);
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_TRUE(Host.IsModal());
+	EXPECT_EQ(Combo->GetSelection(), 0u);
+	EXPECT_EQ(Selections, 0);
+	Host.Navigate(EMenuAction::Confirm);
+	ASSERT_TRUE(Combo->IsOpen());
+	Press(EKey::Down);
+	Host.Navigate(EMenuAction::Confirm);
+	EXPECT_FALSE(Combo->IsOpen());
+	EXPECT_EQ(Selections, 1);
+	Host.Navigate(EMenuAction::Back);
+	EXPECT_FALSE(Host.IsModal());
+	ASSERT_TRUE(Layers->RemoveChild(Combo));
+	Layers.reset();
 	Engine->ReleaseGameMouseCapture();
 	World->SetPaused(true);
 	Press(EKey::F10);
@@ -342,7 +415,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	EXPECT_EQ(Replacement->size(), Hud->size());
 	EXPECT_NE(Replacement, Hud);
 	EXPECT_TRUE(Press(EKey::F10));
-	EXPECT_TRUE(Host.Key(EKey::F10, EKeyModFlags::None, true));
+	EXPECT_TRUE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10, 0, {}, true}));
 	EXPECT_TRUE(NextWorld->IsPaused());
 	Host.Detach();
 	EXPECT_FALSE(Press(EKey::F10));
@@ -377,7 +450,7 @@ TEST(FSandboxGameLayerTests, RebindingReleasesOldHudAndRequiresFreshMovementAfte
 		ASSERT_NE(Pawn, nullptr);
 		ASSERT_TRUE(Engine->SetWorld(World));
 		ASSERT_TRUE(Engine->RequestGameMouseCapture(Window));
-		EXPECT_FALSE(Host.Key(EKey::F10, {}, false));
+		EXPECT_FALSE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10}));
 		EXPECT_FALSE(Host.Paint(Size));
 		Host.Bind(Window);
 		auto Hud = Host.Paint(Size);
@@ -385,8 +458,8 @@ TEST(FSandboxGameLayerTests, RebindingReleasesOldHudAndRequiresFreshMovementAfte
 		EXPECT_EQ(Host.Paint(Size), Hud);
 		FGameInputStateTestAccess::SetKey(Input, EKey::W, true);
 		ASSERT_TRUE(Input.IsKeyDown(EKey::W));
-		ASSERT_TRUE(Host.Key(EKey::F10, {}, false));
-		EXPECT_TRUE(Host.Key(EKey::F10, {}, true));
+		ASSERT_TRUE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10}));
+		EXPECT_TRUE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10, 0, {}, true}));
 		ASSERT_TRUE(World->IsPaused());
 		EXPECT_FALSE(Input.IsKeyDown(EKey::W));
 		const auto Menu = Host.Paint(Size);
@@ -416,7 +489,7 @@ TEST(FSandboxGameLayerTests, RebindingReleasesOldHudAndRequiresFreshMovementAfte
 		Moving.reset();
 		EXPECT_TRUE(Retired.expired());
 		EXPECT_FALSE(Host.Paint(Size));
-		EXPECT_FALSE(Host.Key(EKey::F10, {}, false));
+		EXPECT_FALSE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10}));
 		const auto DirectStart = Pawn->GetActorTransform().Translation.x;
 		Advance();
 		EXPECT_GT(Pawn->GetActorTransform().Translation.x, DirectStart);
