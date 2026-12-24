@@ -142,7 +142,7 @@ namespace Durin
 	class FVisibilityTaskData final
 	{
 	public:
-		RENDERER_API explicit FVisibilityTaskData(Tasks::FTask Publication = {}, bool bAllowInstanceRanges = false);
+		RENDERER_API explicit FVisibilityTaskData(Tasks::FTask Publication = {});
 		RENDERER_API ~FVisibilityTaskData();
 		FVisibilityTaskData(const FVisibilityTaskData&) = delete;
 		auto operator=(const FVisibilityTaskData&) -> FVisibilityTaskData& = delete;
@@ -159,7 +159,6 @@ namespace Durin
 		std::unique_ptr<FViewPacket[]> Packets;
 		size_t NumViews = 0;
 		Tasks::FTask Publication;
-		bool bAllowInstanceRanges;
 	};
 
 	// One packed primitive range for one projection. Only frame builds retain relevance.
@@ -172,8 +171,9 @@ namespace Durin
 		size_t InvalidBoundsFallbacks = 0;
 
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-			FProjectedScreenSizeResult Projected, uint16 CachedPasses);
-		RENDERER_API void GatherThreadBound(const FSceneView& View);
+			FProjectedScreenSizeResult Projected, uint16 CachedPasses, bool bAllowInstanceRanges);
+		// Selection borrows Builds until the cascade has consumed its requests.
+		RENDERER_API void AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges);
 	};
 
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,

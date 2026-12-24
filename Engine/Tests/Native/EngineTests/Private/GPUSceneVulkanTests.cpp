@@ -157,20 +157,20 @@ namespace Durin
 					{
 						ASSERT_TRUE(Buffers[Index]);
 						const auto& View = *Buffers[Index];
-						const uint32 Width = View.Size / 4;
+						const uint32 Width = static_cast<uint32>(View.GetRange().Size / 4);
 						const auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 							"GPUSceneReadback", Width, 1, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback)}, std::format("GPUScene.Readback{}", Index));
 						auto Parameters = Graph.AllocParameters<FGPUSceneReadbackParameters>();
-						Parameters->Source = RDGCopySource({View.Buffer, View.Offset, View.Size});
+						Parameters->Source = RDGCopySource(View);
 						Parameters->Destination = {Texture, {.Aspects = ERHITextureAspect::Color, .NumMips = 1, .NumArrayLayers = 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true};
 						Graph.AddPass(std::format("GPUScene.Copy{}", Index), ERDGPassType::Copy, Parameters,
 							[Request = &BufferReadbacks[Index]](FRHICommandListImmediate& List, const FGPUSceneReadbackParameters& P) {
-								const std::array Regions{FRHIBufferTextureCopyRegion{.BufferOffset = P.Source.Offset,
+								const std::array Regions{FRHIBufferTextureCopyRegion{.BufferOffset = P.Source.Binding.GetRange().Offset,
 									.TextureAspect = P.Destination.Range.Aspects, .TextureMip = P.Destination.Range.FirstMip,
 									.TextureFirstArrayLayer = P.Destination.Range.FirstArrayLayer, .TextureNumArrayLayers = P.Destination.Range.NumArrayLayers,
-									.TextureExtent = {static_cast<uint32>(P.Source.Size / 4), 1, 1}}};
-								List.CopyBufferToTexture(P.Source.Buffer->GetRHI(), P.Destination.Texture->GetRHI(), Regions);
+									.TextureExtent = {static_cast<uint32>(P.Source.Binding.GetRange().Size / 4), 1, 1}}};
+								List.CopyBufferToTexture(P.Source.Binding.GetBuffer()->GetRHI(), P.Destination.Texture->GetRHI(), Regions);
 								EnqueueRDGBufferReadback(List, P.Source, *Request);
 							});
 						Graph.QueueTextureExtraction(Texture, &Readback[Index], ERHIAccess::TransferRead);

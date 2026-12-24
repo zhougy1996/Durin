@@ -49,8 +49,7 @@ namespace Durin::RDGPrivate
 		bool bStore = true;
 		bool bPassManagedTransition = false;
 		FRHITextureSubresourceRange TextureRange{};
-		uint64 BufferOffset = 0;
-		uint64 BufferSize = 0;
+		FRDGBufferParameter BufferBinding;
 		const FRDGBufferView* BufferView = nullptr;
 		const FRDGTextureView* TextureView = nullptr;
 		bool bGraphAttachment = false;
@@ -109,7 +108,7 @@ namespace Durin::RDGPrivate
 			check(Index < GetTrackingStates().size());
 			if (GraphTexture) return {GraphTexture->GetSubresourceRange(static_cast<uint32>(Index))};
 			check(GraphBuffer);
-			return {{}, 0, GraphBuffer->Desc.Size};
+			return {{}, 0, GraphBuffer->GetDesc().Size};
 		}
 		ERHIAccess InitialAccess = ERHIAccess::Discard;
 		ERHIAccess DeclaredFinalAccess = ERHIAccess::None;
@@ -270,6 +269,7 @@ namespace Durin::RDGPrivate
 	auto SafetyLimit(std::string_view Dimension, size_t Actual, size_t Limit) -> std::string;
 
 	using FSubresourceState = FRDGPass::FSubresourceState;
+	auto CanDiscardContents(const FRDGPass& Pass, const FSubresourceState& Use, const FResourceRange& Range) -> bool;
 
 	// Coalesce layers before mips. Both the resource index and the compact
 	// pass slot remain mip-contiguous, even for a partial selection.
@@ -300,14 +300,14 @@ namespace Durin::RDGPrivate
 		if (Entry.Texture->GetSubresourceCount() == 1)
 		{
 			auto Visit = Begin(Entry, 1);
-			return Visit(0, 0, State, State.bDiscard, true);
+			return Visit(0, 0, State, true);
 		}
 		if (!Entry.PassSubresources.empty())
 		{
 			auto Visit = Begin(Entry, Entry.PassSubresources.size());
 			size_t PassSlot = 0;
 			for (const auto& Subresource : Entry.PassSubresources)
-				if (!Visit(PassSlot++, Subresource.SubresourceIndex, Subresource.State, Subresource.State.bDiscard, Subresource.bFirstInRange)) return false;
+				if (!Visit(PassSlot++, Subresource.SubresourceIndex, Subresource.State, Subresource.bFirstInRange)) return false;
 			return true;
 		}
 		const auto& Range = Entry.Range;
@@ -315,7 +315,7 @@ namespace Durin::RDGPrivate
 			* std::popcount(static_cast<uint32>(Range.Aspects));
 		auto Visit = Begin(Entry, Count);
 		return EnumerateBarrierSubresources(*Entry.Texture, Range, [&](uint32 SubresourceIndex, uint32 PassSlot) {
-			return Visit(PassSlot, SubresourceIndex, State, State.bDiscard, PassSlot == 0);
+			return Visit(PassSlot, SubresourceIndex, State, PassSlot == 0);
 		});
 	}
 
@@ -329,9 +329,9 @@ namespace Durin::RDGPrivate
 			}
 			auto* Slots = Count == 1 ? &Entry.MergeState : Entry.SubresourceMerges;
 			return [Slots, Count, &Visit](size_t PassSlot, size_t SubresourceIndex, const FSubresourceState& State,
-				bool bDiscard, bool bFirst) {
+				bool bFirst) {
 				check(PassSlot < Count);
-				return Visit(State, SubresourceIndex, bDiscard, bFirst, Slots ? Slots + PassSlot : nullptr);
+				return Visit(State, SubresourceIndex, bFirst, Slots ? Slots + PassSlot : nullptr);
 			};
 		};
 		for (const auto& Texture : Pass.TextureStates)
@@ -340,7 +340,7 @@ namespace Durin::RDGPrivate
 		{
 			const auto& State = Buffer.State;
 			if constexpr (!std::is_same_v<FResource, std::nullptr_t>) OnResource(State, Buffer.ReferenceCount, 1);
-			if (!Visit(State, 0, State.bDiscard, true, &Buffer.MergeState)) return false;
+			if (!Visit(State, 0, true, &Buffer.MergeState)) return false;
 		}
 		return true;
 	}
@@ -363,23 +363,25 @@ namespace Durin::RDGPrivate
 		for (uint32 PassIndex = 0; PassIndex < ScheduledPasses.size(); ++PassIndex)
 		{
 			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
-			const auto Queue = bAsyncEnabled && Passes[DeclarationIndex].bAsyncComputeEligible
+			const auto& Pass = Passes[DeclarationIndex];
+			const auto Queue = bAsyncEnabled && Pass.bAsyncComputeEligible
 				? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
-			if (!VisitPass(Passes[DeclarationIndex], [&](const FSubresourceState& Use, size_t SubresourceIndex,
-				bool bDiscard, bool bFirstSubresource, const FMergeState* MergeState) {
+			if (!VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
+				bool bFirstSubresource, const FMergeState* MergeState) {
 					auto& Resource = Resources[Use.ResourceIndex];
 					auto& History = Resource.GetTrackingState(SubresourceIndex).Barrier;
 					check(MergeState);
 					const auto Access = MergeState->Shared ? MergeState->Shared->Access : Use.Access;
 					check(EnumHasAllFlags(Access, Use.Access));
 					if (bFirstSubresource && !OnUseBegin(DeclarationIndex)) return false;
-					if (NeedsRangeBarrier(History, Access, bDiscard) || History.Queue != Queue)
+					if (NeedsRangeBarrier(History, Access, Use.bDiscard) || History.Queue != Queue)
 					{
 						const auto Range = Resource.GetRange(SubresourceIndex);
 						// A tracked import keeps its contents until the pass records its clear.
 						if (!OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
 							Range.TextureRange, Range.BufferOffset, Range.BufferSize, false,
-							bDiscard && History.Access != ERHIAccess::Tracked, History.Queue, Queue}, History.LastUsers)) return false;
+							History.Access != ERHIAccess::Tracked && CanDiscardContents(Pass, Use, Range),
+							History.Queue, Queue}, History.LastUsers)) return false;
 					}
 					History.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
 					History.Queue = Queue;

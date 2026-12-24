@@ -32,6 +32,7 @@ namespace Durin
 		struct FLogical final
 		{
 			FMainViewCullingPolicy MainViewCulling;
+			bool bAllowInstanceRanges = false;
 			FSceneVisibilityResult Visibility;
 			std::optional<FSceneRenderPlan> PreparedView;
 			Tasks::TTask<bool> ShadowGather;

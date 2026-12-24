@@ -400,11 +400,20 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 	EXPECT_EQ(Stats.ShadowMembershipPopcount, Membership);
 	EnqueueRenderCommand("FinishShadowRanges", [&](FRHICommandListImmediate&) {
 		for (uint32 C = 0; C < Shadow.CascadeCount; ++C)
+		{
+			const auto Expected = ShadowBuilds(View, C);
+			FSceneVisibilityResult Selection;
 			for (auto& Packet : View.Resolved.Scene.DirectionalShadows[0].Cascades[C].Casters)
+				Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection, View.Logical.bAllowInstanceRanges);
+			ASSERT_EQ(Selection.BuildRequests.size(), Expected.size());
+			for (size_t Index = 0; Index < Expected.size(); ++Index)
 			{
-				Packet.GatherThreadBound(Shadow.Cascades[C].CasterView);
-				for (const auto& [Info, Item] : Packet.Builds) EXPECT_TRUE(Item.Dynamic);
+				const auto& Request = Selection.BuildRequests[Index];
+				EXPECT_EQ(Request.Info, Expected[Index]);
+				ASSERT_TRUE(Request.Relevance);
+				EXPECT_TRUE(Request.Relevance->Dynamic);
 			}
+		}
 	});
 	FlushRenderingCommands();
 }
@@ -815,6 +824,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 		{
 			EXPECT_EQ(Context.Purpose, Context.PrimitiveId.Value == 3 ? EMeshCollectionPurpose::Receiver : EMeshCollectionPurpose::Shadow);
 			EXPECT_TRUE(Context.PreparedLOD);
+			EXPECT_TRUE(Context.bAllowInstanceRanges);
 			++Visits;
 		}
 	};
@@ -833,6 +843,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_TRUE(IsTaskSchedulerRunning());
 	FViewInfo View;
+	View.Logical.bAllowInstanceRanges = true;
 	auto& Fit = View.Logical.PreparedView.emplace().DirectionalShadows.emplace_back().View;
 	Fit.CascadeCount = 2;
 	Fit.Cascades[0].bEnabled = Fit.Cascades[1].bEnabled = true;

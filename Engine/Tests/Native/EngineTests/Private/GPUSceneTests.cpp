@@ -45,10 +45,12 @@ namespace Durin::RendererPrivate
         static auto SetCommands(FParallelMeshDrawCommandPass& Pass, FMeshCommandOneFrameArray Commands) -> void
         { Pass.VisibleMeshDrawCommands = std::move(Commands); Pass.bFinalized = true; }
 
+        static auto DirectIdBase(const FParallelMeshDrawCommandPass& Pass) -> uint32 { return Pass.DirectIdByteOffset; }
+
         static void DelaySetup(FParallelMeshDrawCommandPass& Pass, const Tasks::FTaskEvent& Gate)
         {
             Pass.WaitForSetupTask();
-            Pass.SetupTask = Tasks::Launch("Test.HoldTranslucency", [Gate] { EXPECT_TRUE(Gate.Wait(5.0)); });
+            Pass.SetupTask = Tasks::Launch("Test.HoldMeshPassSetup", [Gate] { EXPECT_TRUE(Gate.Wait(5.0)); });
         }
 
         static void DelayCompaction(FParallelMeshDrawCommandPass& Pass, const Tasks::FTaskEvent& Gate)
@@ -207,10 +209,19 @@ namespace
 				Capabilities.ColorSampleCounts = ERHISampleCountFlags::Samples1;
 				Capabilities.DepthSampleCounts = ERHISampleCountFlags::Samples1;
 				Capabilities.MaxComputeWorkGroupCount = {65535, 65535, 65535};
+				Capabilities.MaxStorageBufferRange = 128u << 20;
 				Capabilities.bSupportsIndirectDraw = true;
 				Capabilities.bSupportsIndirectDispatch = true;
 				PublishCapabilities(Capabilities);
 			}
+            void SetCullingLimits(uint32 Groups, uint32 Bytes)
+            {
+                auto Caps = *RHIGetCapabilities();
+                Caps.MaxComputeWorkGroupCount[0] = Groups;
+                Caps.MaxStorageBufferRange = Bytes;
+                ClearCapabilities();
+                PublishCapabilities(Caps);
+            }
             auto EnableIndependentComputeForCompilation() -> void
             {
                 Queues.bIndependentCompute = true; Queues.Compute = {1};
@@ -350,9 +361,9 @@ namespace
 			const auto Buffers = (*Scene)->GPUScene->GetResourceBuffers();
 			const auto& Params = Result.Parameters;
 			ASSERT_TRUE(Params.GPUScenePrimitiveSceneData && Params.GPUSceneInstanceSceneData && Params.GPUSceneInstancePayloadData);
-			EXPECT_EQ(Graph.FindExternalBuffer(Buffers[0]), Params.GPUScenePrimitiveSceneData->Buffer);
-			EXPECT_EQ(Graph.FindExternalBuffer(Buffers[1]), Params.GPUSceneInstanceSceneData->Buffer);
-			EXPECT_EQ(Graph.FindExternalBuffer(Buffers[2]), Params.GPUSceneInstancePayloadData->Buffer);
+			EXPECT_EQ(Graph.FindExternalBuffer(Buffers[0]), Params.GPUScenePrimitiveSceneData->GetBuffer());
+			EXPECT_EQ(Graph.FindExternalBuffer(Buffers[1]), Params.GPUSceneInstanceSceneData->GetBuffer());
+			EXPECT_EQ(Graph.FindExternalBuffer(Buffers[2]), Params.GPUSceneInstancePayloadData->GetBuffer());
 			});
 			FlushRenderingCommands();
 			return Result;
@@ -538,8 +549,8 @@ namespace
 			const auto Again = GPU.GetShaderParameters(FirstGraph);
 			const auto Second = GPU.GetShaderParameters(SecondGraph);
 			ASSERT_TRUE(First.GPUSceneInstanceSceneData); ASSERT_TRUE(Second.GPUSceneInstanceSceneData);
-			EXPECT_EQ(First.GPUSceneInstanceSceneData->Buffer, Again.GPUSceneInstanceSceneData->Buffer);
-			EXPECT_NE(First.GPUSceneInstanceSceneData->Buffer, Second.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(First.GPUSceneInstanceSceneData->GetBuffer(), Again.GPUSceneInstanceSceneData->GetBuffer());
+			EXPECT_NE(First.GPUSceneInstanceSceneData->GetBuffer(), Second.GPUSceneInstanceSceneData->GetBuffer());
 			const auto Allocation = GPU.AllocateDynamicPrimitiveRange(32);
 			{
 				FRDGBuilder Abandoned;
@@ -561,14 +572,14 @@ namespace
 			const auto New = GPU.GetShaderParameters(NewGraph);
 			EXPECT_GT(New.GPUSceneResourceGeneration, First.GPUSceneResourceGeneration);
 			EXPECT_NE(GPU.GetResourceBuffers()[1], OldBuffers[1]);
-			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData->GetBuffer());
 			GPU.ReleaseDynamicPrimitiveRange(Allocation);
 			GPU.ReleaseRHI();
 			FRDGBuilder EmptyGraph;
 			const auto Empty = GPU.GetShaderParameters(EmptyGraph);
 			EXPECT_FALSE(Empty.GPUSceneInstanceSceneData);
 			EXPECT_EQ(Empty.GPUSceneNumAllocatedInstances, 0u);
-			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData->GetBuffer());
 		});
 		FlushRenderingCommands();
 	}
@@ -589,7 +600,7 @@ namespace
 			ASSERT_EQ(&*Graph, Address);
 			const auto Read = GPU.GetShaderParameters(*Graph);
 			ASSERT_TRUE(Read.GPUSceneInstanceSceneData);
-			EXPECT_EQ(Read.GPUSceneInstanceSceneData->Buffer, Graph->FindExternalBuffer(GPU.GetResourceBuffers()[1]));
+			EXPECT_EQ(Read.GPUSceneInstanceSceneData->GetBuffer(), Graph->FindExternalBuffer(GPU.GetResourceBuffers()[1]));
 			EXPECT_EQ(Read.GPUSceneResourceGeneration, Generation);
 			EXPECT_LT(Read.GPUSceneNumAllocatedInstances, Abandoned.Parameters.GPUSceneNumAllocatedInstances);
 			EXPECT_TRUE(GPU.IsDirty());
@@ -615,17 +626,17 @@ namespace
 			const auto Shared = Graph.CreateUniformBuffer(FGPUSceneResourceParameters::Register(Graph, Set, 0, 0, 0));
 			FInstanceCullingDrawParams First{.Scene = Shared};
 			First.SetDirectInstanceIds(Graph, Graph.RegisterExternalBuffer(Ids, "Direct", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead));
-			ASSERT_TRUE(First.Scene->GPUScenePrimitiveSceneData); ASSERT_TRUE(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->Buffer);
-			EXPECT_EQ(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->Buffer, Graph.FindExternalBuffer(Ids));
+			ASSERT_TRUE(First.Scene->GPUScenePrimitiveSceneData); ASSERT_TRUE(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->GetBuffer());
+			EXPECT_EQ(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->GetBuffer(), Graph.FindExternalBuffer(Ids));
 			// Independent pass ID lists do not accumulate into a receiver/cascade-shaped fixed array.
 			for (int Index = 0; Index < 64; ++Index)
 			{
 				const auto Other = MakeBuffer();
 				FInstanceCullingDrawParams Parameters{.Scene = Shared};
 				Parameters.SetDirectInstanceIds(Graph, Graph.RegisterExternalBuffer(Other, "Other", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead));
-				ASSERT_TRUE(Parameters.InstanceIds[Parameters.Direct]->GPUSceneInstanceIds->Buffer);
-				EXPECT_EQ(Parameters.Scene->GPUSceneInstanceSceneData->Buffer, First.Scene->GPUSceneInstanceSceneData->Buffer);
-				EXPECT_EQ(Parameters.InstanceIds[Parameters.Direct]->GPUSceneInstanceIds->Buffer, Graph.FindExternalBuffer(Other));
+				ASSERT_TRUE(Parameters.InstanceIds[Parameters.Direct]->GPUSceneInstanceIds->GetBuffer());
+				EXPECT_EQ(Parameters.Scene->GPUSceneInstanceSceneData->GetBuffer(), First.Scene->GPUSceneInstanceSceneData->GetBuffer());
+				EXPECT_EQ(Parameters.InstanceIds[Parameters.Direct]->GPUSceneInstanceIds->GetBuffer(), Graph.FindExternalBuffer(Other));
 			}
 			FRDGBuilder Conflict;
 			Conflict.RegisterExternalBuffer(Set[0], "ConflictingRead", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);
@@ -675,8 +686,8 @@ namespace
 				ASSERT_TRUE(FirstDraw.Scene.operator->());
 				EXPECT_TRUE(Graph.ContainsUniformBuffer(FirstDraw.Scene.operator->()));
 				EXPECT_EQ(FirstDraw.Scene.operator->(), SecondDraw.Scene.operator->());
-				EXPECT_NE(FirstDraw.InstanceIds[FirstDraw.Direct]->GPUSceneInstanceIds->Buffer,
-					SecondDraw.InstanceIds[SecondDraw.Direct]->GPUSceneInstanceIds->Buffer);
+				EXPECT_NE(FirstDraw.InstanceIds[FirstDraw.Direct]->GPUSceneInstanceIds->GetBuffer(),
+					SecondDraw.InstanceIds[SecondDraw.Direct]->GPUSceneInstanceIds->GetBuffer());
 				EXPECT_EQ(GPU->GetResourceBuffers(), Previous);
 				EXPECT_EQ(GPU->GetStatistics().InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
 				if (!bAbandon)
@@ -712,7 +723,7 @@ namespace
 				}
 				else
 				{
-					EXPECT_EQ(Graph.FindExternalBuffer(GPU->GetResourceBuffers()[1]), SceneUniformBuffer->GPUSceneInstanceSceneData->Buffer);
+					EXPECT_EQ(Graph.FindExternalBuffer(GPU->GetResourceBuffers()[1]), SceneUniformBuffer->GPUSceneInstanceSceneData->GetBuffer());
 					EXPECT_FALSE(GPU->IsDirty());
 					EXPECT_EQ(GPU->GetStatistics().UploadRanges - Before.UploadRanges, 3u);
 					EXPECT_EQ(GPU->GetStatistics().InstanceIdUploadBytes - Before.InstanceIdUploadBytes, (LeftIds.size() + RightIds.size()) * sizeof(uint32));
@@ -857,9 +868,9 @@ namespace
 			FRDGBuilder PreviousGraph;
 			const auto Previous = GPU->GetShaderParameters(PreviousGraph);
 			ASSERT_TRUE(Previous.GPUSceneInstanceSceneData);
-			PreviousGraph.QueueBufferExtraction(Previous.GPUSceneInstanceSceneData->Buffer, &Extracted, ERHIAccess::GraphicsShaderRead);
+			PreviousGraph.QueueBufferExtraction(Previous.GPUSceneInstanceSceneData->GetBuffer(), &Extracted, ERHIAccess::GraphicsShaderRead);
 			auto* OldBuffer = GPU->GetResourceBuffers()[1].GetReference();
-			EXPECT_EQ(PreviousGraph.FindExternalBuffer(OldBuffer), Previous.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(PreviousGraph.FindExternalBuffer(OldBuffer), Previous.GPUSceneInstanceSceneData->GetBuffer());
 			FGPUSceneDynamicContext Next{GPU};
 			std::vector<FDynamicMeshBatch> Larger(128);
 			FGPUSceneView LargeView;
@@ -868,12 +879,12 @@ namespace
 			ASSERT_TRUE(Next.Upload(Growth));
 			const auto Updated = GPU->GetShaderParameters(Growth);
 			ASSERT_TRUE(Updated.GPUSceneInstanceSceneData);
-			EXPECT_GT(Updated.GPUSceneInstanceSceneData->Size, Previous.GPUSceneInstanceSceneData->Size);
+			EXPECT_GT(Updated.GPUSceneInstanceSceneData->GetRange().Size, Previous.GPUSceneInstanceSceneData->GetRange().Size);
 			EXPECT_EQ(GPU->GetResourceBuffers()[1].GetReference(), OldBuffer);
 			Growth.Execute(Commands, &Allocator);
 			ASSERT_TRUE(Next.RegisterGraphUse(Growth));
 			EXPECT_NE(GPU->GetResourceBuffers()[1].GetReference(), OldBuffer);
-			EXPECT_EQ(Growth.FindExternalBuffer(GPU->GetResourceBuffers()[1]), Updated.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(Growth.FindExternalBuffer(GPU->GetResourceBuffers()[1]), Updated.GPUSceneInstanceSceneData->GetBuffer());
 			PreviousGraph.Execute(Commands, &Allocator);
 			Executor.Submit(ERHISubmitFlags::None);
 			EXPECT_EQ(Extracted.GetReference(), OldBuffer);
@@ -997,6 +1008,43 @@ namespace
 				Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData =
 					Resolved.GPUSceneView.GetPersistentInstance(Info(), {.InstanceSceneDataId = {Id}})}));
 			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, Context, false, 4));
+
+			// Both unavailable preparation and rejected admission must preserve the sparse shadow IDs.
+			FSceneUniformBuffer Uniforms;
+			Uniforms.Set(Context.GetGPUScene());
+			FInstanceCullingResources Resources;
+			RHI.SetCullingLimits(1, sizeof(FRHIDrawIndexedIndirectArguments) - 1);
+			FInstanceCullingManager Manager(SetupGraph, Uniforms, Resources);
+			RHI.SetCullingLimits(65535, 128u << 20);
+			constexpr auto Type = EMeshPipelinePass::ShadowDepth;
+			FMeshPassShaderBindings Pipeline(Type, {.VertexDeclaration = new FTestMeshDeclaration});
+			FMeshDrawCommand ShadowCommand;
+			ShadowCommand.bCached = ShadowCommand.bFinalized = true;
+			ShadowCommand.CachedPipelineId = Pipeline.GetPipelineId();
+			ShadowCommand.IndexBuffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("ShadowIndices", 12, 4, EBufferUsageFlags::IndexBuffer));
+			ShadowCommand.DrawParameters = FRHIDrawIndexedArguments{3, 1, 0, 0, 0};
+			std::array<FBufferRHIRef, 2> ShadowExtracted;
+			for (const bool WithContext : {false, true})
+			{
+				auto& Draws = *SetupGraph.AllocObject<FMeshDrawCommandPassSet>();
+				Draws.GPUSceneView = Resolved.GPUSceneView;
+				auto& Depth = Draws.Get(Type);
+				Depth.AddCachedMeshDrawCommand(ShadowCommand, {}, Depth.AddInstance({
+					.SceneData = Data, .bSupportsInstanceCulling = true, .bForceCulling = true}));
+				auto Plan = WithContext ? Manager.CreateContext(Manager.RegisterView(FSceneView{}), Type, false) : nullptr;
+				ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Draws, Context, true, 4, Plan));
+				FInstanceCullingTelemetry Stats;
+				FInstanceCullingDrawParams Shadow;
+				Manager.AddBatch(Draws, Type, Stats, Shadow, false, false);
+				ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
+				EXPECT_EQ(Stats.GPUCullingOverflowCandidates, WithContext ? 3u : 0u);
+				EXPECT_FALSE(Shadow.DrawIndirectArgsBuffer.GetBuffer());
+				ASSERT_TRUE(Shadow.InstanceIds[Shadow.Direct].operator->());
+				ASSERT_EQ(Depth.GetMeshDrawCommands().size(), 1u);
+				EXPECT_EQ(Depth.GetMeshDrawCommands().front().NumInstances, 3u);
+				SetupGraph.QueueBufferExtraction(Shadow.InstanceIds[Shadow.Direct]->GPUSceneInstanceIds->GetBuffer(),
+					&ShadowExtracted[WithContext], ERHIAccess::GraphicsShaderRead);
+			}
 			FInstanceCullingDrawParams Params;
 			ASSERT_TRUE(Resolved.UploadInstanceIds(SetupGraph, {Pass.GetPass()}, Params));
 			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
@@ -1008,13 +1056,21 @@ namespace
 			EXPECT_EQ(Pass.GetMeshDrawCommands()[0].InstanceIdStream, FInstanceCullingDrawParams::Direct);
 			EXPECT_EQ(Pass.GetMeshDrawCommands()[0].PrimitiveIdBufferOffset, 0u);
 			FBufferRHIRef Extracted;
-			SetupGraph.QueueBufferExtraction(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->Buffer, &Extracted, ERHIAccess::GraphicsShaderRead);
+			SetupGraph.QueueBufferExtraction(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->GetBuffer(), &Extracted, ERHIAccess::GraphicsShaderRead);
 			SetupGraph.Execute(Commands, &Allocator);
 			ASSERT_TRUE(Context.RegisterGraphUse(SetupGraph));
 			ASSERT_TRUE(Extracted);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto Base = Info().InstanceSceneDataOffset;
 			const std::array Expected{Base + 2, Base + 3, Base, Base + 3, Base + 1};
+			const auto ExpectedShadow = std::as_bytes(std::span(Expected).first(3));
+			for (const auto& Buffer : ShadowExtracted)
+			{
+				ASSERT_TRUE(Buffer);
+				const auto& ShadowBytes = static_cast<FSceneBuffer*>(Buffer.GetReference())->Bytes;
+				ASSERT_GE(ShadowBytes.size(), ExpectedShadow.size());
+				EXPECT_TRUE(std::ranges::equal(std::span(ShadowBytes).first(ExpectedShadow.size()), ExpectedShadow));
+			}
 			const auto& Bytes = static_cast<FSceneBuffer*>(Extracted.GetReference())->Bytes;
 			ASSERT_GE(Bytes.size(), sizeof(Expected));
 			EXPECT_TRUE(std::ranges::equal(std::span(Bytes).first(sizeof(Expected)), std::as_bytes(std::span(Expected))));
@@ -1318,7 +1374,7 @@ namespace
             Commands.SwitchPipeline(ERHIPipeline::Graphics);
             Commands.Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead});
             const auto Resource = Graph.RegisterExternalBuffer(Buffer, "InstanceData", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-            const auto View = Graph.CreateSRV(Resource, 16, 64);
+            const auto View = Graph.CreateSRV({Resource, 16, 64});
             const auto SceneUB = Graph.CreateUniformBuffer(FGPUSceneResourceParameters{View, View, View});
             const auto Ids = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{View});
             const auto PrivateIds = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{View});
@@ -1435,19 +1491,18 @@ namespace
             Executor.GetImmediateCommandList().Transition(std::array{
                 FRHITransitionInfo::Whole(Ids.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead),
                 FRHITransitionInfo::Whole(Arguments.GetReference(), ERHIAccess::None, ERHIAccess::IndirectArgumentRead)});
-            P->InstanceIds[P->Visible] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Graph.RegisterExternalBuffer(Ids, "Ids", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead), 16, 64)});
+            P->InstanceIds[P->Visible] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV({Graph.RegisterExternalBuffer(Ids, "Ids", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead), 16, 64})});
             const auto SceneBuffer = Graph.FindExternalBuffer(Ids);
             P->Scene = Graph.CreateUniformBuffer(FGPUSceneResourceParameters{
-                .GPUScenePrimitiveSceneData = Graph.CreateSRV(SceneBuffer, 32, 48),
-                .GPUSceneInstanceSceneData = Graph.CreateSRV(SceneBuffer, 0, 16),
-                .GPUSceneInstancePayloadData = Graph.CreateSRV(SceneBuffer, 64, 32)});
+                .GPUScenePrimitiveSceneData = Graph.CreateSRV({SceneBuffer, 32, 48}),
+                .GPUSceneInstanceSceneData = Graph.CreateSRV({SceneBuffer, 0, 16}),
+                .GPUSceneInstancePayloadData = Graph.CreateSRV({SceneBuffer, 64, 32})});
             P->InstanceIds[P->Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{
-                Graph.CreateSRV(SceneBuffer, 8, 32)});
-            const auto UndeclaredView = Graph.CreateSRV(SceneBuffer, 32, 48);
+                Graph.CreateSRV({SceneBuffer, 8, 32})});
+            const auto UndeclaredView = Graph.CreateSRV({SceneBuffer, 32, 48});
             const auto UndeclaredScene = Graph.CreateUniformBuffer(*P->Scene.operator->());
             const auto Undeclared = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{P->InstanceIds[P->Direct]->GPUSceneInstanceIds});
             P->DrawIndirectArgsBuffer = FRDGBufferParameter{Graph.RegisterExternalBuffer(Arguments, "Args", ERHIAccess::IndirectArgumentRead, ERHIAccess::IndirectArgumentRead), 20, 80};
-            P->InstanceDataByteOffset = 4; P->IndirectArgsByteOffset = 20;
             const auto Pass = Graph.AddPass("DrawParams", ERDGPassType::Graphics, P, [&](FRHICommandListImmediate& Parent, const FInstanceCullingDrawParams& Data) {
                 const auto Native = GetMeshDrawCommandOverrideArgs(Data);
                 using namespace RendererPrivate;
@@ -1514,7 +1569,7 @@ namespace
                         ASSERT_TRUE(List.GetStaticUniformBuffer(Slot).ResolveStorageView(0, sizeof(uint32), Range, Offset));
                         EXPECT_EQ(Range.Buffer, Ids.GetReference());
                         EXPECT_EQ(Range.Offset + Offset, Expected);
-                        EXPECT_EQ(Range.Offset + Range.Size, Stream->GPUSceneInstanceIds->Offset + Stream->GPUSceneInstanceIds->Size);
+                        EXPECT_EQ(Range.Offset + Range.Size, Stream->GPUSceneInstanceIds->GetRange().Offset + Stream->GPUSceneInstanceIds->GetRange().Size);
                     };
                     const auto Direct = Data.InstanceIds[Data.Direct];
                     const auto Generated = Data.InstanceIds[Data.Visible];
@@ -1528,7 +1583,7 @@ namespace
                     EXPECT_EQ(Recorder.GetStaticUniformBuffer(Slot).Uniform.GetReference(), Direct.GetRHI());
                     EXPECT_EQ(Recorder.GetStaticUniformBuffer(Slot).ByteOffset, 0u);
                     EXPECT_FALSE(Batch.SelectInstanceIdUniform(Recorder, Undeclared));
-                    CheckOffset(Recorder, Batch, Data.InstanceIds[Data.Visible], Native.InstanceIdByteOffset, 20);
+                    CheckOffset(Recorder, Batch, Data.InstanceIds[Data.Visible], Native.InstanceIdByteOffset, 16);
                     Recorder.SetStaticUniformBuffer(SceneSlot, nullptr);
                     EXPECT_FALSE(Bindings.SetOnCommandList(Recorder, Batch.Vertex));
                     EXPECT_EQ(Undeclared.GetRHI(), nullptr);
@@ -1570,10 +1625,10 @@ namespace
                     EXPECT_EQ(Parent.GetStaticUniformBuffer(Slot).ByteOffset, 12u);
                     Parent.EndRenderPass();
                 }
-                EXPECT_EQ(Native.InstanceIdByteOffset, 4u);
+                EXPECT_EQ(Native.InstanceIdByteOffset, 0u);
                 EXPECT_EQ(Native.IndirectArgsBuffer, Arguments.GetReference());
-                EXPECT_EQ(Native.IndirectArgsByteOffset, 40u);
-                EXPECT_EQ(Native.IndirectArgsByteSize, 60u);
+                EXPECT_EQ(Native.IndirectArgsByteOffset, 20u);
+                EXPECT_EQ(Native.IndirectArgsByteSize, 80u);
                 const FInstanceCullingDrawParams EmptyParams;
                 const auto Empty = GetMeshDrawCommandOverrideArgs(EmptyParams);
                 EXPECT_EQ(Empty.InstanceIdByteOffset, 0u);
@@ -1597,7 +1652,7 @@ namespace
             EXPECT_FALSE(Disabled.CreatePassStats({}));
             FMeshDrawCommandStatsManager CPUOnly({.bDrawStats = true});
             EXPECT_TRUE(CPUOnly.CreatePassStats({})); EXPECT_FALSE(CPUOnly.CollectGPUVisibilityStats());
-            EXPECT_FALSE(CPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {}, 64, Expected, {}, [] { return true; }));
+            EXPECT_FALSE(CPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {}, {}, [] { return FGPUCullingVisibilityQuery::FInput{}; }));
             auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("StatsArgs", sizeof(Expected), 4, EBufferUsageFlags::SourceCopy));
             Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
             Executor.GetImmediateCommandList().Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead});
@@ -1608,7 +1663,7 @@ namespace
             {
                 FMeshDrawCommandStatsManager GPUOnly({.bGPUVisibility = true});
                 EXPECT_FALSE(GPUOnly.CreatePassStats({})); EXPECT_FALSE(GPUOnly.CollectStats());
-                Query = GPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {Handle, 0, sizeof(Expected)}, 64, Expected, Producer, [&] { EXPECT_TRUE(bDrawRecorded); return false; });
+                Query = GPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {Handle, 0, sizeof(Expected)}, Producer, [&] { EXPECT_TRUE(bDrawRecorded); return FGPUCullingVisibilityQuery::FInput{}; });
                 ASSERT_TRUE(Query); EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Pending);
             }
             Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
@@ -1673,6 +1728,52 @@ namespace
 		FlushRenderingCommands();
 	}
 
+	TEST_F(FGPUSceneTests, RegistrationDefersReceiverWaitAndGBufferLeavesCascadesPending)
+	{
+		using namespace RendererPrivate;
+		EnqueueRenderCommand("InstanceAdmission", [](FRHICommandListImmediate&) {
+			constexpr auto Base = EMeshPipelinePass::GBuffer;
+			constexpr auto Depth = EMeshPipelinePass::ShadowDepth;
+			FGPUSceneDynamicContext Submission;
+			FSceneUniformBuffer SceneUniforms;
+			FInstanceCullingResources Resources;
+			FMeshDrawCommand Command;
+			Command.bCached = Command.bFinalized = true;
+			FMeshDrawCommandPassSet Receivers[2], Cascades[2];
+			FInstanceCullingDrawParams Colors[2], Shadows[2];
+			FInstanceCullingTelemetry Stats;
+			FRDGBuilder Graph;
+			FInstanceCullingManager Manager(Graph, SceneUniforms, Resources);
+			Tasks::FTaskEvent LastReceiver("Test.LastReceiver"), LastCascade("Test.LastCascade");
+			// Hold completion at the consumer boundary, including the direct-only
+			// case where no compute dispatch can explain a phase dependency.
+			auto Register = [&](FMeshDrawCommandPassSet& Draws, EMeshPipelinePass Type,
+				FInstanceCullingDrawParams& Output, const Tasks::FTaskEvent* Gate) {
+				ASSERT_TRUE(Draws.GPUSceneView.Bind(Submission, 0));
+				auto& Pass = Draws.Get(Type);
+				Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData = {0}}));
+				ASSERT_TRUE(SetupMeshDrawCommands(Graph, Draws, Submission, false, 1));
+				if (Gate) FMeshDrawCommandPassTestAccess::DelaySetup(Pass, *Gate);
+				Manager.AddBatch(Draws, Type, Stats, Output, false, false);
+			};
+			Register(Receivers[0], Base, Colors[0], nullptr);
+			Register(Cascades[0], Depth, Shadows[0], nullptr);
+			Register(Receivers[1], Base, Colors[1], &LastReceiver);
+			Register(Cascades[1], Depth, Shadows[1], &LastCascade);
+			EXPECT_FALSE(Receivers[1].Get(Base).GetSetupTask().IsCompleted());
+			LastReceiver.Trigger();
+			EXPECT_TRUE(Manager.BuildRenderingCommands(Base));
+			for (const auto& Color : Colors) EXPECT_TRUE(Color.InstanceIds[Color.Direct].operator->());
+			EXPECT_FALSE(Cascades[1].Get(Depth).GetSetupTask().IsCompleted());
+			for (const auto& Shadow : Shadows) EXPECT_FALSE(Shadow.InstanceIds[Shadow.Direct].operator->());
+			LastCascade.Trigger();
+			ASSERT_TRUE(Manager.BuildRenderingCommands(Depth));
+			for (const auto& Shadow : Shadows) EXPECT_TRUE(Shadow.InstanceIds[Shadow.Direct].operator->());
+			EXPECT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST_F(FGPUSceneTests, GBufferUploadsDirectIdsBeforeSameViewTranslucencySetupCompletes)
 	{
 		using namespace RendererPrivate;
@@ -1697,17 +1798,44 @@ namespace
 			Manager.AddBatch(Receiver, Base.GetPass(), Stats, GBuffer, false, false);
 			Tasks::FTaskEvent Gate("Test.ReleaseTranslucency");
 			FMeshDrawCommandPassTestAccess::DelaySetup(Later, Gate);
-			EXPECT_TRUE(Manager.BuildRenderingCommands(Receiver));
+			EXPECT_TRUE(Manager.BuildRenderingCommands(Base.GetPass()));
 			EXPECT_FALSE(Later.GetSetupTask().IsCompleted());
 			Gate.Trigger();
 			EXPECT_EQ(Stats.GPUCullingNoEligibleGroupViews, 1u);
 			ASSERT_TRUE(GBuffer.InstanceIds[GBuffer.Direct].operator->());
 			ASSERT_TRUE(Receiver.UploadInstanceIds(Graph, {Later.GetPass()}, Translucency));
 			ASSERT_TRUE(Translucency.InstanceIds[Translucency.Direct].operator->());
-			EXPECT_NE(GBuffer.InstanceIds[GBuffer.Direct]->GPUSceneInstanceIds->Buffer,
-				Translucency.InstanceIds[Translucency.Direct]->GPUSceneInstanceIds->Buffer);
+			EXPECT_NE(GBuffer.InstanceIds[GBuffer.Direct]->GPUSceneInstanceIds->GetBuffer(),
+				Translucency.InstanceIds[Translucency.Direct]->GPUSceneInstanceIds->GetBuffer());
 			EXPECT_EQ(Base.GetMeshDrawCommands().front().PrimitiveIdBufferOffset, 0u);
 			EXPECT_EQ(Later.GetMeshDrawCommands().front().PrimitiveIdBufferOffset, 0u);
+		});
+		FlushRenderingCommands();
+	}
+
+	TEST_F(FGPUSceneTests, ShadowDirectIdsFollowUnsortedCommandOrder)
+	{
+		using namespace RendererPrivate;
+		EnqueueRenderCommand("ShadowIds", [](FRHICommandListImmediate&) {
+			FRDGBuilder Graph;
+			FGPUSceneDynamicContext Submission;
+			FMeshDrawCommandPassSet Cascade;
+			ASSERT_TRUE(Cascade.GPUSceneView.Bind(Submission, 0));
+			FMeshDrawCommand Command;
+			Command.bCached = Command.bFinalized = true;
+			auto& Shadow = Cascade.Get(EMeshPipelinePass::ShadowDepth);
+			Shadow.AddCachedMeshDrawCommand(Command, {}, Shadow.AddInstance({.SceneData = {0}, .BasePass = EMeshBasePass::Masked}));
+			Shadow.AddCachedMeshDrawCommand(Command, {}, Shadow.AddInstance({.SceneData = {1}, .BasePass = EMeshBasePass::Opaque}));
+			ASSERT_TRUE(SetupMeshDrawCommands(Graph, Cascade, Submission, false, 2));
+			FInstanceCullingDrawParams Params;
+			ASSERT_TRUE(Cascade.UploadInstanceIds(Graph, {Shadow.GetPass()}, Params));
+			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
+			EXPECT_EQ(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->GetBuffer()->GetDesc().Size, 2u * sizeof(uint32));
+			const auto& Draws = Shadow.GetMeshDrawCommands();
+			ASSERT_EQ(Draws.size(), 2u);
+			EXPECT_EQ(Draws[0].BasePass, EMeshBasePass::Masked);
+			EXPECT_EQ(Draws[0].PrimitiveIdBufferOffset, 0u);
+			EXPECT_EQ(Draws[1].PrimitiveIdBufferOffset, 1u);
 		});
 		FlushRenderingCommands();
 	}
@@ -1730,9 +1858,10 @@ namespace
 			FInstanceCullingDrawParams Params;
 			ASSERT_TRUE(Receiver.UploadInstanceIds(Graph, {Sky.GetPass(), Forward.GetPass()}, Params));
 			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
-			EXPECT_EQ(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->Buffer->Desc.Size, 3u * sizeof(uint32));
+			EXPECT_EQ(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->GetBuffer()->GetDesc().Size, 3u * sizeof(uint32));
 			EXPECT_EQ(Sky.GetMeshDrawCommands().front().PrimitiveIdBufferOffset, 0u);
-			EXPECT_EQ(Forward.GetMeshDrawCommands().front().PrimitiveIdBufferOffset, 2u);
+			EXPECT_EQ(Forward.GetMeshDrawCommands().front().PrimitiveIdBufferOffset, 0u);
+			EXPECT_EQ(FMeshDrawCommandPassTestAccess::DirectIdBase(Forward), 2u * sizeof(uint32));
 		});
 		FlushRenderingCommands();
 	}
@@ -1835,7 +1964,7 @@ namespace
 			EXPECT_EQ(Visible[1].DepthBias[0], 1.f);
 			EXPECT_EQ(Visible[3].BasePass, EMeshBasePass::Translucent);
 			FBufferRHIRef Extracted;
-			SetupGraph.QueueBufferExtraction(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->Buffer, &Extracted, ERHIAccess::GraphicsShaderRead);
+			SetupGraph.QueueBufferExtraction(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->GetBuffer(), &Extracted, ERHIAccess::GraphicsShaderRead);
 			SetupGraph.Execute(Commands, &Allocator);
 			ASSERT_TRUE(Extracted);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -1890,7 +2019,7 @@ namespace
             const std::weak_ptr<FGPUSceneDynamicContext> OwnerLife = Submission;
             Resolved.GPUSceneView = {};
             FBufferRHIRef Extracted;
-            SetupGraph.QueueBufferExtraction(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->Buffer, &Extracted, ERHIAccess::GraphicsShaderRead);
+            SetupGraph.QueueBufferExtraction(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->GetBuffer(), &Extracted, ERHIAccess::GraphicsShaderRead);
             SetupGraph.Execute(Commands, &Allocator);
             ASSERT_TRUE(Submission->RegisterGraphUse(SetupGraph));
             Submission.reset();
@@ -2063,53 +2192,114 @@ namespace
                 FGraphicsMinimalPipelineStateInitializer{.VertexDeclaration = new FDeclaration});
             auto IndexBuffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("CullingIndices", 12, 4, EBufferUsageFlags::IndexBuffer));
             const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
-            auto& Pass = Resolved.Get(EMeshPipelinePass::GBuffer);
-            for (uint32 Index = 0; Index < 128; ++Index)
-            {
-                FMeshDrawCommand Command; Command.CachedPipelineId = Pipeline.GetPipelineId(); Command.bFinalized = true;
-                Command.IndexBuffer = IndexBuffer; Command.DrawParameters = FRHIDrawIndexedArguments{3, 1, 0, 0, 0};
-                Command.DepthBias[0] = Index < 64 ? 0.f : 1.f;
-                Command.FragmentBindings.Shader = Shader;
-                AddTestMeshDrawCommand(Pass, Command, Pass.AddInstance({.SceneData = {Index}, .bSupportsGBuffer = true,
-                    .bSupportsDynamicInstancing = true, .bSupportsInstanceCulling = true}));
-            }
+            FMeshDrawCommand Command;
+            Command.CachedPipelineId = Pipeline.GetPipelineId();
+            Command.bCached = Command.bFinalized = true;
+            Command.IndexBuffer = IndexBuffer;
+            Command.DrawParameters = FRHIDrawIndexedArguments{3, 1, 0, 0, 0};
+            Command.FragmentBindings.Shader = Shader;
             FRDGBuilder SetupGraph;
             ASSERT_TRUE(Persistent->Upload(SetupGraph));
-            ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, *Persistent, false, 128));
             FInstanceCullingResources CullingResources;
             FSceneView FirstView, SecondView;
             SecondView.ViewLocation = FVector3(1099511627776.0, 0.0, 0.0);
-            auto MakeContext = [&](FRDGBuilder& Graph, const FSceneView& View) {
+            constexpr auto Type = EMeshPipelinePass::GBuffer;
+            auto MakeManager = [&](FRDGBuilder& Graph) -> FInstanceCullingManager& {
                 auto& SceneUniforms = *Graph.AllocObject<FSceneUniformBuffer>();
                 SceneUniforms.Set(*(*Scene)->GPUScene);
-                auto& Manager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
-                auto Context = Manager.CreateContext(Manager.RegisterView(View), EMeshPipelinePass::GBuffer);
-                auto Visible = Resolved.Get(EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
-                FMeshCommandOneFrameArray Commands(Visible.begin(), Visible.end());
-                auto Sources = Pass.GetInstances();
+                return *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
+            };
+            auto Register = [&](FRDGBuilder& Graph, FInstanceCullingManager& Manager, const FSceneView& View,
+                FInstanceCullingTelemetry& Stats, FInstanceCullingDrawParams& Output, uint32 Count, bool Async) {
+                auto& Draws = *Graph.AllocObject<FMeshDrawCommandPassSet>();
+                Draws.GPUSceneView = Resolved.GPUSceneView;
+                auto& Pass = Draws.Get(Type);
+                Pass.ReservePassInputs(Count);
+                for (uint32 Index = 0; Index < Count; ++Index)
+                    Pass.AddCachedMeshDrawCommand(Command, std::array{Index < 64 ? 0.f : 1.f, 0.f, 0.f},
+                        Pass.AddInstance({.SceneData = {Index % 128}, .bSupportsGBuffer = true,
+                            .bSupportsDynamicInstancing = true, .bSupportsInstanceCulling = true}));
+                auto Context = Manager.CreateContext(Manager.RegisterView(View), Type);
+                EXPECT_TRUE(SetupMeshDrawCommands(Graph, Draws, *Persistent, false, 128, Context));
+                Manager.AddBatch(Draws, Type, Stats, Output, Async, false);
+                return Context;
+            };
+            auto Build = [&](FRDGBuilder& Graph, const FSceneView& View, FInstanceCullingTelemetry& Stats,
+                FInstanceCullingDrawParams& Output, bool Async) {
+                auto& Manager = MakeManager(Graph);
                 const auto SubmissionReferences = Persistent.use_count();
-                EXPECT_TRUE(SceneUniforms.GetBuffer(Graph)->GPUSceneInstanceSceneData);
+                EXPECT_TRUE(Manager.SceneUniforms.GetBuffer(Graph)->GPUSceneInstanceSceneData);
                 const auto InstanceBuffer = Persistent->GetGPUScene().GetResourceBuffers()[1];
                 const auto References = InstanceBuffer->GetRefCount();
-                EXPECT_TRUE(Context->SetupDrawCommands(Commands, Sources, Persistent.get()));
+                auto Context = Register(Graph, Manager, View, Stats, Output, 128, Async);
+                EXPECT_TRUE(Manager.BuildRenderingCommands(Type));
                 EXPECT_EQ(InstanceBuffer->GetRefCount(), References);
                 EXPECT_EQ(Persistent.use_count(), SubmissionReferences);
                 EXPECT_EQ(Context->GetCandidateCount(), 128u);
                 EXPECT_EQ(Context->GetRuns().size(), 2u);
-                EXPECT_EQ(Context->GetRuns()[0].FirstInstance, 0u);
-                EXPECT_EQ(Context->GetRuns()[1].FirstInstance, 64u);
-                EXPECT_EQ(Context->GetRuns()[1].GetFirstCandidate(), 64u);
+                if (Context->GetRuns().size() == 2)
+                {
+                    EXPECT_EQ(Context->GetRuns()[0].FirstInstance, 0u);
+                    EXPECT_EQ(Context->GetRuns()[1].FirstInstance, 64u);
+                    EXPECT_EQ(Context->GetRuns()[1].GetFirstCandidate(), 64u);
+                }
                 return Context;
             };
+            {
+                FInstanceCullingTelemetry Stats;
+                FRDGBuilder Graph;
+                Graph.BeginCapture();
+                auto& Manager = MakeManager(Graph);
+                FInstanceCullingDrawParams Empty;
+                Register(Graph, Manager, FirstView, Stats, Empty, 0, false);
+                ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
+                ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
+                EXPECT_EQ(Stats.GPUCullingNoEligibleGroupViews, 1u);
+                EXPECT_FALSE(Empty.DrawIndirectArgsBuffer.GetBuffer());
+                EXPECT_FALSE(Empty.InstanceIds[Empty.Visible].operator->());
+                EXPECT_FALSE(Empty.InstanceIds[Empty.Direct].operator->());
+                EXPECT_TRUE(Graph.GetPasses().empty());
+            }
+            // Two contexts exceed the 16-bit local candidate ceiling in aggregate.
+            // A third must split at either independently imposed hardware limit.
+            for (const bool LimitGroups : {true, false})
+            {
+                constexpr uint32 Count = 32769;
+                RHI.SetCullingLimits(LimitGroups ? 1026 : 65535, LimitGroups ? 128u << 20 : 2 * Count * sizeof(uint32));
+                FInstanceCullingTelemetry Stats;
+                FRDGBuilder Graph;
+                Graph.BeginCapture();
+                auto& Manager = MakeManager(Graph);
+                FInstanceCullingDrawParams A, Empty, B, C;
+                Register(Graph, Manager, FirstView, Stats, A, Count, false);
+                Register(Graph, Manager, FirstView, Stats, Empty, 0, false);
+                Register(Graph, Manager, SecondView, Stats, B, Count, false);
+                Register(Graph, Manager, FirstView, Stats, C, 1, false);
+                ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
+                ASSERT_FALSE(B.DrawIndirectArgsBuffer.IsResolved());
+                ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
+                EXPECT_EQ(Stats.GPUCullingCandidates, 2 * Count + 1);
+                EXPECT_EQ(Stats.GPUCullingNoEligibleGroupViews, 1u);
+                EXPECT_EQ(A.DrawIndirectArgsBuffer.GetBuffer(), B.DrawIndirectArgsBuffer.GetBuffer());
+                EXPECT_NE(A.DrawIndirectArgsBuffer.GetBuffer(), C.DrawIndirectArgsBuffer.GetBuffer());
+                EXPECT_EQ(B.DrawIndirectArgsBuffer.GetRange().Offset, 2 * sizeof(FRHIDrawIndexedIndirectArguments));
+                EXPECT_EQ(C.DrawIndirectArgsBuffer.GetRange().Offset, 0u);
+                const auto* Ids = B.InstanceIds[B.Visible]->GPUSceneInstanceIds;
+                EXPECT_EQ(Ids->GetRange().Offset, Count * sizeof(uint32));
+                EXPECT_EQ(Ids->GetRange().Size, Count * sizeof(uint32));
+                EXPECT_EQ(Ids->GetBuffer()->GetDesc().Size, 2 * Count * sizeof(uint32));
+            }
+            RHI.SetCullingLimits(65535, 128u << 20);
             FRDGBuilder Rejected; Rejected.Configure({.bEnableAsyncCompute = true});
             Rejected.BeginCapture();
-            auto Second = MakeContext(Rejected, SecondView);
             FInstanceCullingTelemetry FirstTelemetry, SecondTelemetry;
+            FInstanceCullingDrawParams Params;
+            auto Second = Build(Rejected, SecondView, SecondTelemetry, Params, true);
             // Unprepared culling resources cannot dispatch, even if the graph is submitted.
             {
                 FRDGBuilder Abandoned;
-                auto First = MakeContext(Abandoned, FirstView);
-                First->BuildRenderingCommands(FirstTelemetry, true, false);
+                FInstanceCullingDrawParams Output;
+                auto First = Build(Abandoned, FirstView, FirstTelemetry, Output, true);
                 EXPECT_FALSE(First->IsCullingDispatched());
             }
             EXPECT_FALSE(Second->IsCullingDispatched());
@@ -2118,7 +2308,6 @@ namespace
             EXPECT_EQ(FirstTelemetry.GPUCullingStandaloneSceneCapacityBytes, 0u);
             RHI.EnableIndependentComputeForCompilation();
             {
-                const auto Params = Second->BuildRenderingCommands(SecondTelemetry, true, false);
                 auto Reads = Rejected.AllocParameters<FInstanceCullingDrawParams>();
                 Reads->InstanceIds = Params.InstanceIds;
                 Reads->DrawIndirectArgsBuffer = Params.DrawIndirectArgsBuffer;
@@ -2142,8 +2331,8 @@ namespace
             {
                 FInstanceCullingTelemetry Telemetry;
                 FRDGBuilder Graph;
-                auto CompileRejected = MakeContext(Graph, FirstView);
-                CompileRejected->BuildRenderingCommands(Telemetry, false, false);
+                FInstanceCullingDrawParams Output;
+                auto CompileRejected = Build(Graph, FirstView, Telemetry, Output, false);
                 FRDGBudget Budget; Budget.MaxPasses = 0; Graph.Configure({.Budget = Budget});
                 EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
                 EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->IsCullingDispatched());
@@ -2151,8 +2340,8 @@ namespace
             FInstanceCullingTelemetry RetryTelemetry;
             {
                 FRDGBuilder Graph;
-                auto Retry = MakeContext(Graph, FirstView);
-                Retry->BuildRenderingCommands(RetryTelemetry, false, false);
+                FInstanceCullingDrawParams Output;
+                auto Retry = Build(Graph, FirstView, RetryTelemetry, Output, false);
                 Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
                 Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -2491,7 +2680,7 @@ namespace
 			const auto Buffer = GPU.GetResourceBuffers()[1];
 			const auto Handle = Drawing.RegisterExternalBuffer(Buffer, "DynamicSharedRead", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			auto Reads = Drawing.AllocParameters<FInstanceCullingDrawParams>();
-			Reads->InstanceIds[Reads->Direct] = Drawing.CreateUniformBuffer(FInstanceIdShaderParameters{Drawing.CreateSRV(Handle, 0, Buffer->GetSize())});
+			Reads->InstanceIds[Reads->Direct] = Drawing.CreateUniformBuffer(FInstanceIdShaderParameters{Drawing.CreateSRV(Handle)});
 			Drawing.AddPass("DrawingUsesDynamicRange", ERDGPassType::Graphics, Reads,
 				[](FRHICommandListImmediate&, const FInstanceCullingDrawParams&) {});
 			Drawing.Execute(Executor.GetImmediateCommandList(), &Allocator);

@@ -156,7 +156,7 @@ namespace Durin
 			if (!Caps || Caps->MaxStorageBufferRange < Empty->GetSize()) return false;
 			const auto Buffer = Graph.RegisterExternalBuffer(Empty, "Scene.EmptyLocalLights",
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Empty->GetSize());
+			View.GraphResources.LocalLights = Graph.CreateSRV(Buffer);
 			return true;
 		}
 
@@ -173,9 +173,9 @@ namespace Durin
 		Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Grid.Upload));
 		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
 		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
-		Params->LightGrid = Graph.CreateUAV(Buffer, 0, Grid.BufferBytes);
+		Params->LightGrid = Graph.CreateUAV(Buffer);
 		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Grid.Groups);
-		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Grid.BufferBytes);
+		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer);
 		return true;
 	}
 

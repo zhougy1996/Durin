@@ -224,6 +224,7 @@ namespace Durin
 		for (auto& ViewInfo : Views)
 		{
 			BeginViewSubmission_RenderThread(ViewInfo);
+			ViewInfo.Logical.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor() && Family.Options.bEnableDynamicInstancing;
 			auto& PreparedView = ViewInfo.Logical.PreparedView.emplace();
 			PreparedView.PreparationConfig = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
 			if (!PreparedView.PreparationConfig.Version
@@ -235,8 +236,7 @@ namespace Durin
 				|| ViewInfo.MaterialTimeSeconds < 0.0)
 				ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
 		}
-		FVisibilityTaskData Visibility(Publication,
-			FamilyPipelineState.UsesDeferredSceneColor() && Family.Options.bEnableDynamicInstancing);
+		FVisibilityTaskData Visibility(Publication);
 		if (!LaunchVisibilityAndPrepareLights(Visibility)) return ERenderViewResult::RendererResourcesUnavailable;
 		for (auto& View : Views) LaunchShadowGather(View, Publication);
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -295,12 +295,7 @@ namespace Durin
 					Selection.PersistentRevision = View.Logical.Visibility.PersistentRevision;
 					Selection.CommandPackets.reserve(Packets.size());
 					for (auto& Packet : Packets)
-					{
-						Packet.GatherThreadBound(Projection.CasterView);
-						Selection.NumDynamicPrimitives += Packet.NumDynamicPrimitives;
-						if (Packet.Commands) Selection.CommandPackets.push_back(std::move(Packet.Commands));
-						for (auto& [Info, Item] : Packet.Builds) Selection.BuildRequests.push_back({Info, &Item});
-					}
+						Packet.AppendToSelection(Projection.CasterView, Selection, View.Logical.bAllowInstanceRanges);
 					const auto& Bias = Projection.Bias;
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Resolved.Passes, ERenderPreparationMode::ShadowDepth,

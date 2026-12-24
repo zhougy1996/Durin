@@ -56,12 +56,6 @@ namespace Durin::RDGTest
 			false, ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store, true, ERHIAccess::TransferRead);
 	}
 
-	BEGIN_RDG_PARAMETERS(FBufferPair)
-		RDG_PARAMETER_FIELD(Buffer1, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-		RDG_PARAMETER_FIELD(Buffer2, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FBufferPair)
-
 	BEGIN_RDG_PARAMETERS(FWordBufferWrite)
 		RDG_PARAMETER_FIELD(Output, (FRDGBufferParameter), WordBufferMetadata, ERDGUse::Write)
 	END_RDG_PARAMETERS();
@@ -1479,35 +1473,6 @@ namespace Durin
 		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 	}
 
-	TEST_F(FScheduledRDGTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
-	{
-		for (bool bFailCompile : {false, true})
-		{
-			Tasks::FTask Done;
-			std::weak_ptr<int> Borrowed;
-			{
-				FRDGBuilder Graph;
-				Graph.Configure({.Budget = {.MaxPasses = 0}});
-				RDGTest::AddPass(Graph, "ExceedsBudget", ERDGPassType::Copy, RDGTest::FEmpty{});
-				auto& Input = Graph.GetBlackboard().GetOrCreate<std::shared_ptr<int>>();
-				Input = std::make_shared<int>(42);
-				Borrowed = Input;
-				Done = Graph.AddSetupTask([Borrowed] {
-					auto Pin = Borrowed.lock();
-					ASSERT_TRUE(Pin);
-					EXPECT_EQ(*Pin, 42);
-				}, true, ERDGSetupTaskWaitPoint::Execute);
-				if (bFailCompile)
-				{
-					EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
-					EXPECT_TRUE(Done.IsCompleted());
-				}
-			}
-			EXPECT_TRUE(Done.IsCompleted());
-			EXPECT_TRUE(Borrowed.expired());
-		}
-	}
-
 	TEST_F(FScheduledRDGTests, OwnedRasterProloguesStayWithTheirPassRegardlessOfDependencies)
 	{
 		class FContext final : public FBarrierRecordingContext
@@ -2025,58 +1990,6 @@ namespace Durin
 		EXPECT_EQ(Events[3].Release, (std::vector<uint32>{0, 1}));
 	}
 
-	TEST_F(FRDGTests, TransientAliasingRequiresAllTerminalQueueUsersAndExcludesExports)
-	{
-		for (uint32 Scenario = 0; Scenario != 6; ++Scenario)
-		{
-			FRDGBuilder Builder;
-			Builder.Configure({.bEnableAsyncCompute = Scenario != 0, .bEnableTransientAliasing = true});
-			const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
-			const auto A = Builder.CreateBuffer(Desc, "A");
-			const auto B = Builder.CreateBuffer(Desc, "B");
-			const auto Write = RDGTest::AddPass(Builder, "WriteA", ERDGPassType::Compute,
-				RDGTest::FBuffer{{A, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-			Builder.SetPassAsyncComputeEligible(Write);
-			RDGTest::AddPass(Builder, "GraphicsReadA", ERDGPassType::Graphics,
-				RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
-			const auto AsyncRead = RDGTest::AddPass(Builder, "AsyncReadA", ERDGPassType::Compute,
-				RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
-			Builder.SetPassAsyncComputeEligible(AsyncRead);
-			if (Scenario >= 2)
-			{
-				RDGTest::AddPass(Builder, "GraphicsJoinA", ERDGPassType::Graphics,
-					RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
-			}
-			const auto WriteB = RDGTest::AddPass(Builder, "WriteB", ERDGPassType::Compute,
-				RDGTest::FBuffer{{B, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-			if (Scenario >= 2) Builder.AddPassDependency(AsyncRead, WriteB);
-			// B's release would be recorded before A's very first use.
-			if (Scenario == 5) Builder.SetPassAsyncComputeEligible(WriteB);
-			FBufferRHIRef Export;
-			if (Scenario == 3) Builder.QueueBufferExtraction(A, &Export, ERHIAccess::GraphicsShaderRead);
-			if (Scenario == 4) Builder.QueueBufferExtraction(B, &Export, ERHIAccess::GraphicsShaderRead);
-			ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
-			const auto& Plan = Builder.GetExecutionPlan();
-			ASSERT_EQ(Plan.PassResourceEvents.size(), Builder.GetPasses().size());
-			ASSERT_EQ(Plan.AliasingHandoffs.size(), Scenario == 0 || Scenario == 2 ? 1u : 0u);
-			EXPECT_EQ(Plan.PassResourceEvents.front().Acquire, (std::vector<uint32>{0u}));
-			if (!Plan.AliasingHandoffs.empty())
-			{
-				const auto& Events = Plan.PassResourceEvents[Plan.AliasingHandoffs.front().ConsumerPass];
-				EXPECT_EQ(Events.Acquire, (std::vector<uint32>{1u}));
-				EXPECT_EQ(Events.Release, (std::vector<uint32>{0u, 1u}));
-			}
-			if (Scenario == 1) EXPECT_EQ(Plan.EpilogueReleases, (std::vector<uint32>{0u}));
-			if (Scenario == 3 || Scenario == 4)
-			{
-				const uint32 ExportId = Scenario == 3 ? 0u : 1u;
-				for (const auto& Events : Plan.PassResourceEvents)
-					EXPECT_FALSE(std::ranges::contains(Events.Release, ExportId));
-				EXPECT_FALSE(std::ranges::contains(Plan.EpilogueReleases, ExportId));
-			}
-		}
-	}
-
 	TEST_F(FRDGTests, PooledDiscardDoesNotPublishRetiredLifetimes)
 	{
 		class FContext final : public FBarrierRecordingContext
@@ -2501,7 +2414,7 @@ namespace Durin
 				[&](FRHICommandListImmediate&, const FInstanceAccessParameters& Values) {
 					EXPECT_EQ(Values.Textures[0].Texture, nullptr);
 					EXPECT_EQ(Values.Textures[1].Texture->GetRHI(), Texture.GetReference());
-					EXPECT_EQ(Values.Buffer.Buffer->GetRHI(), Buffer.GetReference());
+					EXPECT_EQ(Values.Buffer.Binding.GetBuffer()->GetRHI(), Buffer.GetReference());
 					++Calls;
 				});
 			Builder.Execute(GetCommandList());
@@ -2990,6 +2903,46 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FRDGTests, DeferredUploadsMatchFixedRangesAndDiscardOnlyCompleteParents)
+	{
+		for (bool Deferred : {false, true})
+		{
+			FUploadRecordingContext Context;
+			FRHICommandListExecutor Executor(Context);
+			FTestRDGAllocator Allocator;
+			FRDGBuilder Graph;
+			Graph.BeginCapture();
+			uint32 Calls = 0;
+			auto Payload = [&] { ++Calls; return FByteBuffer(16, std::byte{1}); };
+			const auto Buffer = Deferred ? Graph.CreateStructuredBufferOwned("Data", 4, Payload)
+				: Graph.CreateStructuredBufferOwned("Data", 4, Payload());
+			auto Tail = [&] { ++Calls; return FByteBuffer(4, std::byte{2}); };
+			if (Deferred) Graph.QueueBufferUploadOwned(Buffer, 12, Tail);
+			else Graph.QueueBufferUploadOwned(Buffer, 12, Tail());
+			const auto View = Graph.CreateSRV(Buffer);
+			EXPECT_EQ(View->IsResolved(), !Deferred);
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			Executor.Submit(ERHISubmitFlags::None);
+			EXPECT_EQ(Calls, 2u);
+			EXPECT_EQ(View->GetRange().Size, 16u);
+			ASSERT_EQ(Context.Uploads.size(), 2u);
+			EXPECT_EQ(Context.Uploads[0].Data, FByteBuffer(16, std::byte{1}));
+			EXPECT_EQ(Context.Uploads[1].Data, FByteBuffer(4, std::byte{2}));
+			EXPECT_EQ(Context.Uploads[1].Offset, 12u);
+			const auto Capture = Graph.Capture();
+			const auto Fields = PresentFields(Capture);
+			ASSERT_EQ(Fields.size(), 2u);
+			EXPECT_EQ(Fields[0].BufferSize, 16u);
+			EXPECT_EQ(Fields[1].BufferOffset, 12u);
+			EXPECT_EQ(Fields[1].BufferSize, 4u);
+			ASSERT_EQ(Graph.GetPasses().size(), 2u);
+			ASSERT_EQ(Graph.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);
+			ASSERT_EQ(Graph.GetPasses()[1].Barriers.GetBufferTransitions().size(), 1u);
+			EXPECT_TRUE(Graph.GetPasses()[0].Barriers.GetBufferTransitions().front().bDiscardContents);
+			EXPECT_FALSE(Graph.GetPasses()[1].Barriers.GetBufferTransitions().front().bDiscardContents);
+		}
+	}
+
 	TEST_F(FRDGTests, QueuedBufferUploadsCopySourcesAndDeclareExactRanges)
 	{
 		FUploadRecordingContext Context;
@@ -3246,20 +3199,6 @@ namespace Durin
 		EXPECT_TRUE(Edges.back().HandoffIndices.empty());
 		for (const auto& Edge : Plan.Dependencies) EXPECT_LT(Edge.Before.Index, Edge.After.Index);
 		ExpectCapturedBarriersMatchPlan(Builder);
-	}
-
-	TEST_F(FRDGTests, QueuedBufferUploadRejectsOutOfRangeData)
-	{
-		FRDGBuilder Builder;
-		const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
-			16, 4, EBufferUsageFlags::DestinationCopy)}, "UploadTarget");
-		const std::array Data{std::byte{1}, std::byte{2}};
-		EXPECT_DEATH(Builder.QueueBufferUpload(Buffer, 15, Data), "buffer range invalid");
-		FRDGBuilder EmptyBuilder;
-		const auto EmptyBuffer = EmptyBuilder.CreateBuffer({.Buffer = FRHIBufferDesc(
-			16, 4, EBufferUsageFlags::DestinationCopy)}, "EmptyTarget");
-		EXPECT_DEATH(EmptyBuilder.QueueBufferUpload(EmptyBuffer, 0, {}), "Data.empty");
-		EXPECT_DEATH(EmptyBuilder.QueueBufferUploadOwned(EmptyBuffer, 0, {}), "Data.empty");
 	}
 
 	TEST_F(FRDGTests, StructuredBufferHelperCopiesAndUploadsInitialContents)
@@ -3547,7 +3486,7 @@ namespace Durin
 				EXPECT_EQ(Frozen.FirstInput.Texture, Input);
 				EXPECT_EQ(Frozen.SecondInput.Texture, Input);
 				EXPECT_EQ(Frozen.PassInput.Texture, Input);
-				EXPECT_EQ(Frozen.Arguments.Buffer, Arguments);
+				EXPECT_EQ(Frozen.Arguments.GetBuffer(), Arguments);
 				bExecuted = true;
 			});
 		Builder.MarkPassRoot(Consumer);
@@ -3581,8 +3520,8 @@ namespace Durin
 		ClearUnusedGraphResources(Parameters, {&Shader});
 		const auto Pass = Builder.AddPass("Compute", ERDGPassType::Compute, Parameters,
 			[&](FRHICommandListImmediate&, const FComposedComputeBufferParameters& Frozen) {
-				EXPECT_EQ(Frozen.InputBuffer.Buffer, Input);
-				EXPECT_FALSE(Frozen.OutputBuffer.Buffer);
+				EXPECT_EQ(Frozen.InputBuffer.GetBuffer(), Input);
+				EXPECT_FALSE(Frozen.OutputBuffer.GetBuffer());
 				bExecuted = true;
 			});
 		Builder.MarkPassRoot(Pass);
@@ -3701,10 +3640,10 @@ namespace Durin
 
 		EXPECT_EQ(Parameters->Input.Texture, TextureHandle);
 		EXPECT_EQ(Parameters->Input.Range.FirstMip, 1u);
-		EXPECT_FALSE(Parameters->Buffers[0].Buffer);
+		EXPECT_FALSE(Parameters->Buffers[0].GetBuffer());
 		ASSERT_TRUE(Parameters->Color.Texture);
 		EXPECT_EQ(Parameters->Color.Range.NumMips, 2u);
-		EXPECT_EQ(Parameters->Nested.Completion.Buffer, BufferHandle);
+		EXPECT_EQ(Parameters->Nested.Completion.GetBuffer(), BufferHandle);
 	}
 
 	TEST_F(FRDGTests, ParameterReferencesSurviveGrowthMovesAndReverseSubmission)
@@ -3845,8 +3784,8 @@ namespace Durin
 			const auto* Declared = &Parameters.Get();
 			Builder.AddPass(bCull ? "Cull" : "Consume", ERDGPassType::Compute, Parameters,
 				[&, Index, Declared](FRHICommandList& Commands) {
-					EXPECT_EQ(Declared->Arguments.Buffer->GetRHI(), ArgumentsRHI.GetReference());
-					EXPECT_EQ(Declared->Visibility.Buffer->GetRHI(), VisibilityRHI.GetReference());
+					EXPECT_EQ(Declared->Arguments.Binding.GetBuffer()->GetRHI(), ArgumentsRHI.GetReference());
+					EXPECT_EQ(Declared->Visibility.Binding.GetBuffer()->GetRHI(), VisibilityRHI.GetReference());
 					if (Entered.fetch_add(1) == 1) RHI.BothRecordersStarted.Trigger();
 					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 					while (Entered.load() != 2 && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
@@ -4657,7 +4596,7 @@ namespace Durin
 				const FGraphParameterLayoutFixture& Values) {
 				static_assert(std::is_const_v<std::remove_reference_t<decltype(Values)>>);
 				EXPECT_EQ(Values.Input.Texture->GetRHI(), InputTexture.GetReference());
-				EXPECT_EQ(Values.Buffers[0].Buffer, nullptr);
+				EXPECT_EQ(Values.Buffers[0].GetBuffer(), nullptr);
 				EXPECT_EQ(Values.Color.Texture->GetRHI(), ColorTexture.GetReference());
 				EXPECT_EQ(Values.RenderTargets.DepthStencil.Texture->GetRHI(), DepthTexture.GetReference());
 				EXPECT_EQ(Values.Managed.Texture->GetRHI(), ManagedTexture.GetReference());
@@ -4715,7 +4654,7 @@ namespace Durin
 		uint32 CallbackCount = 0;
 		Builder.AddPass("ResolveCompute", ERDGPassType::Compute, ComputeParameters, [&](FRHICommandListImmediate&, const FComputeResolutionParameters& Values) {
 			EXPECT_EQ(Values.Texture.Texture->GetRHI(), ComputeTexture.GetReference());
-			EXPECT_EQ(Values.Buffer.Buffer->GetRHI(), Buffer.GetReference());
+			EXPECT_EQ(Values.Buffer.GetBuffer()->GetRHI(), Buffer.GetReference());
 			++CallbackCount;
 		});
 		const FRHITextureSubresourceRange CopyRange{ERHITextureAspect::Color, 1, 1, 0, 1};
@@ -5077,8 +5016,8 @@ namespace Durin
 				Commands.BeginRenderPass(FRHIRenderPassInfo{}, "RDGIndirectDraw");
 				Commands.BindIndexBuffer(Indices, 0);
 				Commands.DrawIndexedIndirect(
-					Parameters.Arguments.Buffer->GetRHI(),
-					Parameters.Arguments.Offset);
+					Parameters.Arguments.GetBuffer()->GetRHI(),
+					Parameters.Arguments.GetRange().Offset);
 				Commands.EndRenderPass();
 			});
 
@@ -5099,8 +5038,8 @@ namespace Durin
 				const FIndirectArgumentParameters& Parameters) {
 				Commands.SetComputePipelineState(*ComputePipeline);
 				Commands.DispatchIndirect(
-					Parameters.Arguments.Buffer->GetRHI(),
-					Parameters.Arguments.Offset);
+					Parameters.Arguments.GetBuffer()->GetRHI(),
+					Parameters.Arguments.GetRange().Offset);
 			});
 		Builder.MarkPassRoot(DrawPass, "synthetic indirect draw");
 		Builder.MarkPassRoot(DispatchPass, "synthetic indirect dispatch");
@@ -5619,11 +5558,11 @@ namespace Durin
 		FRDGBuilder Graph;
 		const auto Buffer = Graph.RegisterExternalBuffer(Native, "Source", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
 		auto Parameters = Graph.AllocParameters<FRDGBufferReadbackParameters>();
-		Parameters->Source = RDGCopySource({Buffer, 16, 8});
+		Parameters->Source = RDGCopySource(Graph.CreateBufferRange(Buffer, [] { return FRDGBufferInterval{16, 8}; }));
 		Graph.AddPass("Readback", ERDGPassType::Copy, Parameters,
 			[](FRHICommandListImmediate& Commands, const FRDGBufferReadbackParameters& P) {
 				auto Source = P.Source;
-				Source.Offset += 4;
+				Source.Binding = {Source.Binding.GetBuffer(), 20, 8};
 				FRHIGPUBufferReadback Request;
 				EnqueueRDGBufferReadback(Commands, Source, Request);
 			});
@@ -5646,7 +5585,8 @@ namespace Durin
 			const auto Buffer = Graph.RegisterExternalBuffer(Backing, "Result",
 				ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite);
 			auto Parameters = Graph.AllocParameters<FTypedGraphOutput::FParameters>();
-			Parameters->Output = Graph.CreateUAV(Buffer, 256, 16, Format);
+			const auto Slice = Graph.CreateBufferRange(Buffer, [] { return FRDGBufferInterval{256, 16}; });
+			Parameters->Output = Graph.CreateUAV(Slice, Format);
 			bool Executed = false;
 			Graph.MarkPassRoot(Graph.AddPass("Produce", ERDGPassType::Compute, Parameters,
 				[&](FRHICommandListImmediate&, const FTypedGraphOutput::FParameters& P) {
@@ -5677,9 +5617,9 @@ namespace Durin
 		const auto UAV = Graph.CreateUAV(Texture, WholeColor());
 		const auto Buffer = Graph.CreateBuffer(BufferDesc, "Buffer");
 		EXPECT_DEATH(Buffer->GetRHI(), "outside pass recording");
-		EXPECT_DEATH(Graph.CreateSRV(Buffer, 2, 12), "Invalid RDG storage buffer view");
-		const auto BufferRead = Graph.CreateSRV(Buffer, 4, 12);
-		const auto BufferWrite = Graph.CreateUAV(Buffer, 16, 48);
+		EXPECT_DEATH(Graph.CreateSRV({Buffer, 2, 12}), "Invalid RDG storage buffer view");
+		const auto BufferRead = Graph.CreateSRV({Buffer, 4, 12});
+		const auto BufferWrite = Graph.CreateUAV({Buffer, 16, 48});
 		for (uint32 Index = 0; Index < 64; ++Index)
 		{
 			const auto Other = CreateTestTexture(Graph, "Other", MakeGraphTexture("Other"));
@@ -5690,15 +5630,15 @@ namespace Durin
 		EXPECT_EQ(SRV->Texture, Texture);
 		EXPECT_EQ(UAV->Texture, Texture);
 		EXPECT_EQ(SRV->Range, WholeColor());
-		EXPECT_EQ(Buffer->Desc.Size, BufferDesc.Buffer.Size);
-		EXPECT_EQ(BufferRead->Buffer, Buffer);
-		EXPECT_EQ(BufferRead->Offset, 4u);
-		EXPECT_EQ(BufferRead->Size, 12u);
-		EXPECT_EQ(BufferWrite->Offset, 16u);
-		EXPECT_EQ(BufferWrite->Size, 48u);
-		EXPECT_DEATH(Graph.CreateUAV(Buffer, 16, 49), "buffer view range invalid");
+		EXPECT_EQ(Buffer->GetDesc().Size, BufferDesc.Buffer.Size);
+		EXPECT_EQ(BufferRead->GetBuffer(), Buffer);
+		EXPECT_EQ(BufferRead->GetRange().Offset, 4u);
+		EXPECT_EQ(BufferRead->GetRange().Size, 12u);
+		EXPECT_EQ(BufferWrite->GetRange().Offset, 16u);
+		EXPECT_EQ(BufferWrite->GetRange().Size, 48u);
+		EXPECT_DEATH(Graph.CreateUAV({Buffer, 16, 49}), "buffer view range invalid");
 		FRDGBuilder OtherGraph;
-		EXPECT_DEATH(OtherGraph.CreateSRV(Buffer, 0, 4), "resource from this graph");
+		EXPECT_DEATH(OtherGraph.CreateSRV({Buffer, 0, 4}), "resource from this graph");
 		CheckReference(Texture);
 		CheckReference(SRV);
 		CheckReference(UAV);
@@ -7410,53 +7350,6 @@ namespace Durin
 			}
 	}
 
-	TEST_F(FRDGTests, PartialBufferWritesRetainPriorProducersAcrossGapsAtExport)
-	{
-		for (const bool bCull : {false, true})
-			for (const bool bCloseGap : {false, true})
-			{
-				FRDGBuilder Builder;
-				Builder.Configure({.bEnablePassCulling = bCull});
-				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "PartialOutput");
-				// Initialize out of order, then optionally bridge the middle gap.
-				const std::array<std::pair<uint64, uint64>, 3> Ranges{{{32, 32}, {0, 16}, {16, 16}}};
-				for (uint32 Index = 0; Index < (bCloseGap ? 3u : 2u); ++Index)
-				{
-					const auto Write = RDGTest::AddPass(Builder, "Write" + std::to_string(Index), ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, Ranges[Index].first, Ranges[Index].second, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-				}
-				FBufferRHIRef Destination;
-				Builder.QueueBufferExtraction(Buffer, &Destination, ERHIAccess::ComputeShaderRead);
-				const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-				ASSERT_TRUE(Result.has_value()) << Result.error();
-				EXPECT_EQ(Builder.GetPasses().size(), bCloseGap ? 4u : 3u);
-			}
-	}
-
-	TEST_F(FRDGTests, BufferReadsRequireAnEarlierProducerRegardlessOfBindingRange)
-	{
-		for (const bool bInitialize : {false, true})
-			for (const uint64 ReadOffset : {0u, 8u, 16u})
-			{
-				FRDGBuilder Builder;
-				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "PartialInput");
-				if (bInitialize)
-				{
-					RDGTest::AddPass(Builder, "Initialize", ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, 0, 16, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-				}
-				RDGTest::AddPass(Builder, "Mixed", ERDGPassType::Compute,
-					RDGTest::FBufferPair{
-						{Buffer, 32, 32, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true},
-						{Buffer, ReadOffset, 16, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
-				const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-				EXPECT_EQ(Result.has_value(), bInitialize) << (Result ? "success" : Result.error());
-				if (!Result.has_value()) EXPECT_TRUE(Result.error().contains("resource producer missing"));
-			}
-	}
-
 	TEST_F(FRDGTests, SamePassDiscardWritesCanInitializeDisjointBufferRanges)
 	{
 		FRDGBuilder Builder;
@@ -7472,7 +7365,10 @@ namespace Durin
 		Builder.QueueBufferExtraction(Buffer, &Destination, ERHIAccess::ComputeShaderRead);
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		EXPECT_EQ(Builder.GetPasses().size(), 2u);
+		ASSERT_EQ(Builder.GetPasses().size(), 2u);
+		const auto& Barriers = Builder.GetPasses()[0].Barriers.GetBufferTransitions();
+		ASSERT_EQ(Barriers.size(), 1u);
+		EXPECT_FALSE(Barriers[0].bDiscardContents);
 		ExpectCapturedBarriersMatchPlan(Builder);
 	}
 
@@ -7498,6 +7394,15 @@ namespace Durin
 			const auto Snapshot = Builder.Capture();
 			ASSERT_FALSE(Snapshot.Dependencies.empty());
 			EXPECT_EQ(Snapshot.Dependencies[0], (FRDGDependency{0, 1, "Buffer"}));
+			const auto& Barriers = Builder.GetPasses()[1].Barriers.GetBufferTransitions();
+			ASSERT_EQ(Barriers.size(), 1u);
+			EXPECT_EQ(Barriers[0].Offset, 0u);
+			EXPECT_EQ(Barriers[0].Size, 64u);
+			EXPECT_EQ(Barriers[0].bDiscardContents, WrittenSize == 64);
+			const auto Fields = PresentFields(Snapshot);
+			ASSERT_EQ(Fields.size(), 2u);
+			EXPECT_TRUE(Fields[1].bDiscard);
+			EXPECT_EQ(Fields[1].BufferSize, WrittenSize);
 			ExpectCapturedBarriersMatchPlan(Builder);
 		}
 	}

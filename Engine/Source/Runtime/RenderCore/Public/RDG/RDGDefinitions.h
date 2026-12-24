@@ -221,17 +221,45 @@ namespace Durin
 		};
 	}
 
+	namespace RDGPrivate
+	{
+		struct FTextureDescription
+		{
+			const FRHITextureDesc Desc;
+		};
+
+		class FBufferDescription
+		{
+		public:
+			auto HasSize() const -> bool { return Description.Size != 0; }
+			auto GetUsage() const { return Description.Usage; }
+			auto GetStride() const { return Description.Stride; }
+			auto GetDesc() const -> const FRHIBufferDesc&
+			{
+				requiref(HasSize(), "RDG buffer size has not been resolved");
+				return Description;
+			}
+
+		protected:
+			explicit FBufferDescription(const FRHIBufferDesc& InDesc) : Description(InDesc) {}
+			FRHIBufferDesc Description;
+		};
+
+		template<ERDGResourceKind Kind>
+		using TResourceDescription = std::conditional_t<Kind == ERDGResourceKind::Texture,
+			FTextureDescription, FBufferDescription>;
+	}
+
 	// Logical resources live at stable addresses until their graph is destroyed.
 	template<ERDGResourceKind Kind>
-	class TRDGResource final
+	class TRDGResource final : public RDGPrivate::TResourceDescription<Kind>
 	{
 	public:
 		using FDesc = std::conditional_t<Kind == ERDGResourceKind::Texture, FRHITextureDesc, FRHIBufferDesc>;
 		using FNative = std::conditional_t<Kind == ERDGResourceKind::Texture, FRHITexture, FRHIBuffer>;
-		const FDesc Desc;
 		auto GetSubresourceLayout() const -> FRDGTextureSubresourceLayout requires (Kind == ERDGResourceKind::Texture)
 		{
-			return {Desc.NumMips, Desc.ArraySize, static_cast<uint32>(std::popcount(static_cast<uint32>(Aspects)))};
+			return {this->Desc.NumMips, this->Desc.ArraySize, static_cast<uint32>(std::popcount(static_cast<uint32>(Aspects)))};
 		}
 
 		auto GetSubresourceCount() const -> uint32 requires (Kind == ERDGResourceKind::Texture)
@@ -255,7 +283,7 @@ namespace Durin
 
 		auto GetSubresourceRange() const -> FRHITextureSubresourceRange requires (Kind == ERDGResourceKind::Texture)
 		{
-			return {Aspects, 0, Desc.NumMips, 0, Desc.ArraySize};
+			return {Aspects, 0, this->Desc.NumMips, 0, this->Desc.ArraySize};
 		}
 
 		auto GetSubresourceRange(uint32 Index) const -> FRHITextureSubresourceRange requires (Kind == ERDGResourceKind::Texture)
@@ -271,14 +299,14 @@ namespace Durin
 		bool EnumerateSubresources(const FRHITextureSubresourceRange& Range, F&& Visit) const
 			requires (Kind == ERDGResourceKind::Texture)
 		{
-			check(Range.NumMips && Range.FirstMip < Desc.NumMips && Range.NumMips <= Desc.NumMips - Range.FirstMip);
-			check(Range.NumArrayLayers && Range.FirstArrayLayer < Desc.ArraySize
-				&& Range.NumArrayLayers <= Desc.ArraySize - Range.FirstArrayLayer);
+			check(Range.NumMips && Range.FirstMip < this->Desc.NumMips && Range.NumMips <= this->Desc.NumMips - Range.FirstMip);
+			check(Range.NumArrayLayers && Range.FirstArrayLayer < this->Desc.ArraySize
+				&& Range.NumArrayLayers <= this->Desc.ArraySize - Range.FirstArrayLayer);
 			for (auto Bits = static_cast<uint32>(Range.Aspects); Bits; Bits &= Bits - 1)
 			{
 				const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Bits));
 				auto First = GetSubresourceIndex(Aspect, Range.FirstMip, Range.FirstArrayLayer);
-				for (uint32 Layer = 0; Layer < Range.NumArrayLayers; ++Layer, First += Desc.NumMips)
+				for (uint32 Layer = 0; Layer < Range.NumArrayLayers; ++Layer, First += this->Desc.NumMips)
 					for (uint32 Mip = 0; Mip < Range.NumMips; ++Mip)
 						if (!Visit(First + Mip)) return false;
 			}
@@ -302,9 +330,10 @@ namespace Durin
 		std::conditional_t<Kind == ERDGResourceKind::Texture,
 			RDGPrivate::FTextureTrackingStates, RDGPrivate::FSubresourceTrackingState> TrackingStates;
 		FNative* Native = nullptr;
-		TRDGResource(uint64 InOwner, uint32 InIndex, const FDesc& InDesc) : Desc(InDesc), Owner(InOwner), Index(InIndex)
+		TRDGResource(uint64 InOwner, uint32 InIndex, const FDesc& InDesc)
+			: RDGPrivate::TResourceDescription<Kind>{InDesc}, Owner(InOwner), Index(InIndex)
 		{
-			if constexpr (Kind == ERDGResourceKind::Texture) Aspects = GetTextureAspects(Desc.Format);
+			if constexpr (Kind == ERDGResourceKind::Texture) Aspects = GetTextureAspects(this->Desc.Format);
 		}
 		uint64 Owner;
 		uint32 Index;
@@ -358,12 +387,45 @@ namespace Durin
 	using FRDGTextureSRVRef = const FRDGTextureSRV*;
 	using FRDGTextureUAVRef = const FRDGTextureUAV*;
 
-	class FRDGBufferView
+	struct FRDGBufferInterval final
+	{
+		uint64 Offset = 0;
+		uint64 Size = 0;
+		auto Fits(uint64 Capacity) const -> bool
+		{
+			return Size && Offset <= Capacity && Size <= Capacity - Offset;
+		}
+	};
+
+	// Copies of a deferred binding share a graph-owned interval. Only the graph publishes it.
+	class FRDGBufferParameter
 	{
 	public:
-		const FRDGBufferRef Buffer;
-		const uint32 Offset;
-		const uint32 Size;
+		constexpr FRDGBufferParameter() = default;
+		constexpr FRDGBufferParameter(FRDGBufferRef Parent) : Buffer(Parent), bWhole(true) {}
+		constexpr FRDGBufferParameter(FRDGBufferRef Parent, uint64 Offset, uint64 Size)
+			: Buffer(Parent), Literal{Offset, Size} {}
+
+		auto IsResolved() const -> bool { return Buffer && Buffer->HasSize() && (!Deferred || Deferred->Size); }
+		auto GetRange() const -> FRDGBufferInterval
+		{
+			requiref(IsResolved(), "RDG buffer range has not been resolved");
+			return bWhole ? FRDGBufferInterval{0, Buffer->GetDesc().Size} : Deferred ? *Deferred : Literal;
+		}
+
+		auto GetBuffer() const -> FRDGBufferRef { return Buffer; }
+
+	private:
+		friend class FRDGBuilder;
+		FRDGBufferRef Buffer = nullptr;
+		FRDGBufferInterval Literal{};
+		const FRDGBufferInterval* Deferred = nullptr;
+		bool bWhole = false;
+	};
+
+	class FRDGBufferView : public FRDGBufferParameter
+	{
+	public:
 		const EPixelFormat Format;
 		FRDGBufferView(const FRDGBufferView&) = delete;
 		RENDERCORE_API auto GetRHI() const -> FRHIView*;
@@ -376,7 +438,7 @@ namespace Durin
 		friend class FRDGPass;
 		mutable uint32 LastPass = UINT32_MAX;
 		const ERDGParameterMemberKind ViewKind;
-		FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize, ERDGParameterMemberKind InKind, EPixelFormat InFormat);
+		FRDGBufferView(FRDGBufferParameter Binding, ERDGParameterMemberKind InKind, EPixelFormat InFormat);
 		auto GetNativeDesc() const -> FRHIBufferViewDesc;
 	};
 
@@ -389,8 +451,8 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
-		TRDGBufferView(FRDGBufferRef Parent, uint32 First, uint32 Count, EPixelFormat Format)
-			: FRDGBufferView(Parent, First, Count, Kind, Format) {}
+		TRDGBufferView(FRDGBufferParameter Binding, EPixelFormat Format)
+			: FRDGBufferView(Binding, Kind, Format) {}
 	};
 
 	using FRDGBufferSRV = TRDGBufferView<ERDGParameterMemberKind::BufferSRV>;

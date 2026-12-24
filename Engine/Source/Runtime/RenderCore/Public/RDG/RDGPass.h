@@ -174,7 +174,7 @@ namespace Durin
 		uint32 CrossPipelineProducer = UINT32_MAX;
 		RDGPrivate::TRDGArray<uint32> CrossPipelineConsumers;
 		// Nonzero only for owned upload helpers; declarations stay independently addressable.
-		uint64 BufferUploadBytes = 0;
+		const FRDGBufferParameter* BufferUpload = nullptr;
 		bool bRoot = false;
 		bool bDispatchAfter = false;
 

@@ -732,8 +732,8 @@ namespace Durin
 		bool bLightsReady = false;
 	};
 
-	FVisibilityTaskData::FVisibilityTaskData(Tasks::FTask InPublication, bool bInAllowInstanceRanges)
-		: Publication(std::move(InPublication)), bAllowInstanceRanges(bInAllowInstanceRanges) {}
+	FVisibilityTaskData::FVisibilityTaskData(Tasks::FTask InPublication)
+		: Publication(std::move(InPublication)) {}
 	FVisibilityTaskData::~FVisibilityTaskData() { Finish(); }
 
 	void FVisibilityTaskData::LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views, bool bAllowTasks)
@@ -766,7 +766,7 @@ namespace Durin
 			auto& View = Views[Index];
 			Packet.Frustum.View = &View;
 			Packet.Frustum.Publication = Publication;
-			Packet.Frustum.bAllowInstanceRanges = bAllowInstanceRanges;
+			Packet.Frustum.bAllowInstanceRanges = View.Logical.bAllowInstanceRanges;
 			Packet.Frustum.InitView(Scene, View.Logical.MainViewCulling, View.Logical.Visibility);
 			if (bParallel) Packet.Frustum.Launch(true);
 		}
@@ -911,7 +911,7 @@ namespace Durin
 	}
 
 	void FShadowCasterPacket::AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-		FProjectedScreenSizeResult Projected, uint16 CachedPasses)
+		FProjectedScreenSizeResult Projected, uint16 CachedPasses, bool bAllowInstanceRanges)
 	{
 		++Members;
 		FPrimitiveViewRelevance Item;
@@ -927,20 +927,25 @@ namespace Durin
 		else if (const auto* Provider = dynamic_cast<const FParallelMeshBatchProvider*>(&Info.GetProxy()))
 		{
 			if (const auto LODs = Provider->GetParallelLODs(); !LODs.empty()) Item.ViewFact.SelectLOD(LODs, Force);
-			NumDynamicPrimitives += GatherDynamicMeshElements(Info, View, Item, false, EMeshCollectionPurpose::Shadow);
+			NumDynamicPrimitives += GatherDynamicMeshElements(Info, View, Item, bAllowInstanceRanges, EMeshCollectionPurpose::Shadow);
 		}
 		Builds.emplace_back(&Info, std::move(Item));
 	}
 
-	void FShadowCasterPacket::GatherThreadBound(const FSceneView& View)
+	void FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges)
 	{
 		check(IsInRenderingThread());
+		Selection.NumDynamicPrimitives += NumDynamicPrimitives;
+		if (Commands) Selection.CommandPackets.push_back(std::move(Commands));
 		for (auto& [Info, Item] : Builds)
 		{
-			if (Item.Dynamic || !Item.UncachedMeshes.empty()) continue;
-			if (const auto LODs = Info->GetProxy().CaptureLODSelection_RenderThread())
-				Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
-			NumDynamicPrimitives += GatherDynamicMeshElements(*Info, View, Item, false, EMeshCollectionPurpose::Shadow);
+			if (!Item.Dynamic && Item.UncachedMeshes.empty())
+			{
+				if (const auto LODs = Info->GetProxy().CaptureLODSelection_RenderThread())
+					Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
+				Selection.NumDynamicPrimitives += GatherDynamicMeshElements(*Info, View, Item, bAllowInstanceRanges, EMeshCollectionPurpose::Shadow);
+			}
+			Selection.BuildRequests.push_back({Info, &Item});
 		}
 	}
 

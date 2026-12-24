@@ -469,13 +469,15 @@ namespace Durin
 			for (const auto* View : State->Compiled->RuntimePasses[Index].Declaration.BufferViews)
 			{
 				if (View->Native) continue;
-				auto* Buffer = View->Buffer->Native;
-				auto& Views = State->Execution.Backings[View->Buffer->Index].BufferViews;
+				auto* Buffer = View->GetBuffer()->Native;
+				auto& Views = State->Execution.Backings[View->GetBuffer()->Index].BufferViews;
 				const bool Read = View->ViewKind == ERDGParameterMemberKind::BufferSRV;
 				const auto Type = View->Format == EPixelFormat::Unknown
 					? (Read ? ERHIBindingType::BufferSRV : ERHIBindingType::BufferUAV)
 					: (Read ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV);
-				auto Native = CreateShaderBufferView(CommandList, Buffer, Type, View->Offset, View->Size, View->Format);
+				const auto Range = View->GetRange();
+				auto Native = CreateShaderBufferView(CommandList, Buffer, Type,
+					static_cast<uint32>(Range.Offset), static_cast<uint32>(Range.Size), View->Format);
 				require(Native);
 				View->Native = Views.emplace_back(std::move(Native)).GetReference();
 			}
@@ -872,16 +874,18 @@ namespace Durin
 
 	auto FRDGPassResources::ValidateReadback(const FRDGBufferAccess& Source) const -> void
 	{
-		require(Source.Buffer && Source.Buffer->Owner == Graph.Owner);
+		const auto SourceRange = Source.Binding.GetRange();
+		require(Source.Binding.GetBuffer()->Owner == Graph.Owner);
 		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
 		bool bDeclared = false;
 		const auto& Parameters = Pass.GetParameters();
 		Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
 			FLoweredParameter Use;
 			if (!Parameters.LowerParameter(Parameter, Use)) return;
-			bDeclared |= Use.ResourceIndex == Source.Buffer->Index && Use.Access == ERHIAccess::TransferRead
-				&& Use.Use == ERDGUse::Read && Source.Offset >= Use.BufferOffset && Source.Size <= Use.BufferSize
-				&& Source.Offset - Use.BufferOffset <= Use.BufferSize - Source.Size;
+			const auto Range = Use.BufferBinding.GetRange();
+			bDeclared |= Use.ResourceIndex == Source.Binding.GetBuffer()->Index && Use.Access == ERHIAccess::TransferRead
+				&& Use.Use == ERDGUse::Read && SourceRange.Offset >= Range.Offset && SourceRange.Size <= Range.Size
+				&& SourceRange.Offset - Range.Offset <= Range.Size - SourceRange.Size;
 		});
 		requiref(bDeclared, "RDG pass '{}' readback exceeds its declared transfer read.", Pass.Name);
 	}

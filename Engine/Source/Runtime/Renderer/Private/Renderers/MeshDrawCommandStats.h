@@ -15,6 +15,12 @@ namespace Durin
 	class RENDERER_API FGPUCullingVisibilityQuery final
 	{
 	public:
+		struct FInput
+		{
+			uint32 Candidates = 0;
+			std::span<const FRHIDrawIndexedIndirectArguments> Arguments;
+		};
+		FGPUCullingVisibilityQuery() = default;
 		FGPUCullingVisibilityQuery(uint32 Candidates,
 			std::span<const FRHIDrawIndexedIndirectArguments> ExpectedArguments);
 		auto GetState() const -> ERHIGPUReadbackState;
@@ -23,7 +29,7 @@ namespace Durin
 		friend class RendererPrivate::FMeshDrawCommandStatsManager;
 		friend struct FGPUCullingVisibilityQueryTestAccess;
 		auto ResolveLocked() const -> void;
-		uint32 CandidateCount;
+		uint32 CandidateCount = 0;
 		std::vector<FRHIDrawIndexedIndirectArguments> Expected;
 		mutable FRHIGPUBufferReadback Readback;
 		mutable std::mutex Mutex;
@@ -61,24 +67,26 @@ namespace Durin::RendererPrivate
 		auto CreatePassStats(EMeshPipelinePass Pass) -> FMeshDrawCommandPassStats*
 		{ return CollectStats() ? &GetPassStats(Pass) : nullptr; }
 
-		template<typename TReady>
+		template<typename TObserve>
 		auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, EMeshPipelinePass Pass,
-			FRDGBufferParameter Arguments, uint32 Candidates,
-			std::span<const FRHIDrawIndexedIndirectArguments> Expected,
-			FRDGPassHandle DrawPass, TReady Ready) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
+			FRDGBufferParameter Arguments, FRDGPassHandle DrawPass,
+			TObserve Observe) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
 		{
 			if (!CollectGPUVisibilityStats()) return {};
-			require(Arguments.Size && Arguments.Size <= UINT32_MAX && Arguments.Offset <= UINT32_MAX);
 			auto& Statistics = GetPassStats(Pass);
 			require(!Statistics.GPUVisibility);
-			auto Query = std::make_shared<FGPUCullingVisibilityQuery>(Candidates, Expected);
+			auto Query = std::make_shared<FGPUCullingVisibilityQuery>();
 			Statistics.GPUVisibility = Query;
 			using P = FRDGBufferReadbackParameters;
 			auto Parameters = Graph.AllocParameters<P>();
 			Parameters->Source = RDGCopySource(Arguments);
 			const auto ReadbackPass = Graph.AddPass(RDG_EVENT_NAME("MeshDrawCommandStats.Readback"), ERDGPassType::Copy, Parameters,
-				[Query, Ready = std::move(Ready)](FRHICommandListImmediate& Commands, const P& Parameters) {
-					if (!Ready()) { Query->Readback.Cancel(); return; }
+				[Query, Observe = std::move(Observe)](FRHICommandListImmediate& Commands, const P& Parameters) {
+					const auto Input = Observe();
+					if (!Input.Candidates) { Query->Readback.Cancel(); return; }
+					require(Input.Arguments.size_bytes() == Parameters.Source.Binding.GetRange().Size);
+					Query->CandidateCount = Input.Candidates;
+					Query->Expected.assign(Input.Arguments.begin(), Input.Arguments.end());
 					EnqueueRDGBufferReadback(Commands, Parameters.Source, Query->Readback);
 				});
 			Graph.AddPassDependency(DrawPass, ReadbackPass);

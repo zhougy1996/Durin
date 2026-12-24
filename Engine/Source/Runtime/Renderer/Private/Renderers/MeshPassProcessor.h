@@ -149,12 +149,12 @@ namespace Durin::RendererPrivate
 				|| Override.IndirectArgsByteSize > Override.IndirectArgsBuffer->GetSize() - Override.IndirectArgsByteOffset)) return false;
 			const uint32 FirstInstance = PrimitiveIdBufferOffset != INDEX_NONE_U32 ? PrimitiveIdBufferOffset
 				: std::visit([](const auto& Draw) { return Draw.FirstInstance; }, Command->DrawParameters);
-			const uint64 ViewOffset = InstanceIdStream == FInstanceCullingDrawParams::Visible && Override.PassParameters
-				? Override.PassParameters->InstanceDataByteOffset : 0;
+			const uint64 ByteOffset = Override.InstanceIdByteOffset + (bIndirect ? 0 : uint64(FirstInstance) * sizeof(uint32));
 			return Command->SubmitVisible(Commands, DepthBias, Cache,
 				{.IndirectArgsBuffer = Override.IndirectArgsBuffer,
-					.PrimitiveIdOffset = bIndirect ? INDEX_NONE_U32 : PrimitiveIdBufferOffset,
-					.InstanceIdByteOffset = bIndirect ? Override.InstanceIdByteOffset : ViewOffset + uint64(FirstInstance) * sizeof(uint32),
+					.PrimitiveIdOffset = bIndirect || PrimitiveIdBufferOffset == INDEX_NONE_U32
+						? INDEX_NONE_U32 : static_cast<uint32>(ByteOffset / sizeof(uint32)),
+					.InstanceIdByteOffset = ByteOffset,
 					.IndirectArgsByteOffset = Override.IndirectArgsByteOffset,
 					.NumInstances = bIndirect ? std::max(NumInstances, NumSourceDraws) : NumInstances,
 					.InstanceIdUniform = Override.PassParameters
@@ -211,7 +211,6 @@ namespace Durin::RendererPrivate
 		RENDERER_API void DispatchPassSetup(uint32 NumDynamicElements = 0, TMoveOnlyFunction<void()> Generate = {});
 		void DispatchInstanceSetup(FRDGBuilder& Graph, const FGPUSceneDynamicContext* Context, bool bMerge,
 			uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling);
-		auto AppendInstanceIds(std::vector<uint32>& DirectIds) -> bool;
 		void ReservePassInputs(size_t Count)
 		{
 			require(!SetupTask.IsValid() && !bFinalized);
@@ -243,7 +242,11 @@ namespace Durin::RendererPrivate
 		friend class FMeshPassProcessor;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		friend struct FMeshDrawCommandPassTestAccess;
+		friend struct Durin::FMeshDrawCommandPassSet;
 		Tasks::FTask SetupTask;
+		std::vector<uint32> DirectIds;
+		uint32 DirectIdByteOffset = 0;
+		bool bValidIds = true;
 		uint32 MaxNumDraws = 0;
 		FDynamicMeshDrawCommandStorage MeshDrawCommandStorage;
 		uint64 RenderFrame = GRenderFrameCounterRenderThread;

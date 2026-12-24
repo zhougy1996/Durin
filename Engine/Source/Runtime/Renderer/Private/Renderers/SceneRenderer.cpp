@@ -135,6 +135,7 @@ namespace Durin
 			Graph.SetDrawCounter(Views[Index].Observation.DrawCounter);
 		};
 
+		if (!InstanceCullingManager.BuildRenderingCommands(RendererPrivate::EMeshPipelinePass::GBuffer)) return false;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -146,7 +147,6 @@ namespace Durin
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
 			if (!AddLightGridPass(Graph, View, SortedLights)) return false;
-			if (!InstanceCullingManager.BuildRenderingCommands(View.Resolved.Scene.Receiver)) return false;
 			AddBasePasses(Graph, View, Bindings);
 			if (View.GBufferOutput.Textures)
 				for (const auto& Extension : Extensions)
@@ -155,15 +155,13 @@ namespace Durin
 				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
 		}
 
+		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
+		if (!InstanceCullingManager.BuildRenderingCommands(RendererPrivate::EMeshPipelinePass::ShadowDepth)) return false;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			SetViewScope(Index);
 			if (View.SceneResult != ERenderViewResult::Success) continue;
-			for (auto& Shadow : View.Resolved.Scene.DirectionalShadows)
-				if (Shadow.IsEnabled())
-					for (auto& Cascade : Shadow.Cascades)
-						if (!InstanceCullingManager.BuildRenderingCommands(Cascade.Passes)) return false;
 			if (!AddLightingPasses(Graph, Commands, View, SortedLights)) return false;
 		}
 

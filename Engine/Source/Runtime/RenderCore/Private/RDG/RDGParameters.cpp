@@ -408,9 +408,8 @@ namespace Durin
 		};
 		auto ReadBufferView = [&](const auto* View) {
 			Use.BufferView = View;
-			Use.ResourceIndex = GetResourceIndex(View->Buffer);
-			Use.BufferOffset = View->Offset;
-			Use.BufferSize = View->Size;
+			Use.ResourceIndex = GetResourceIndex(View->GetBuffer());
+			Use.BufferBinding = *View;
 		};
 		auto ReadTextureView = [&](const auto& Handle) {
 			const auto* View = Handle;
@@ -442,9 +441,8 @@ namespace Durin
 		case ERDGParameterMemberKind::BufferAccess:
 			return Visit.template operator()<FRDGBufferAccess>(
 				[&](const auto& Value) {
-					Use.ResourceIndex = GetResourceIndex(Value.Buffer);
-					Use.BufferOffset = Value.Offset;
-					Use.BufferSize = Value.Size;
+					Use.ResourceIndex = GetResourceIndex(Value.Binding.GetBuffer());
+					Use.BufferBinding = Value.Binding;
 					Use.Use = Value.Use;
 					Use.Access = Value.Access;
 					Use.bDiscard = Value.bDiscard;
@@ -466,9 +464,8 @@ namespace Durin
 		case ERDGParameterMemberKind::Buffer:
 			return Visit.template operator()<
 				FRDGBufferParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetResourceIndex(Value.Buffer);
-					Use.BufferOffset = Value.Offset;
-					Use.BufferSize = Value.Size;
+					Use.ResourceIndex = GetResourceIndex(Value.GetBuffer());
+					Use.BufferBinding = Value;
 				});
 		case ERDGParameterMemberKind::ColorAttachment:
 			return Visit.template operator()<

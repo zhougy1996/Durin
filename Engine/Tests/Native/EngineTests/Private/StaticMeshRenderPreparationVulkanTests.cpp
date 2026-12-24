@@ -1503,8 +1503,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 		const auto& Infos = Scene.GetPrimitiveSceneInfos();
 		const auto Found = std::ranges::find_if(Infos, [](const auto* Info) { return Info->GetId() == FPrimitiveComponentId(501); });
 		ASSERT_NE(Found, Infos.end());
-		FPrimitiveViewRelevance Item;
-		EXPECT_EQ(GatherDynamicMeshElements(**Found, Request.View, Item, true), 0u);
+		FShadowCasterPacket Packet;
+		Packet.AddPrimitive(**Found, Request.View, ComputeProjectedScreenSize(Request.View, (*Found)->GetWorldBounds()), 0, true);
+		FSceneVisibilityResult Selection;
+		Packet.AppendToSelection(Request.View, Selection, true);
+		ASSERT_EQ(Selection.BuildRequests.size(), 1u);
+		const auto& Item = *Selection.BuildRequests.front().Relevance;
+		ASSERT_TRUE(Item.ViewFact.LOD);
 		ASSERT_TRUE(Item.Dynamic);
 		ASSERT_TRUE((*Found)->bHasInactiveInstances);
 		ASSERT_EQ(Item.Dynamic->Batches.size(), 2u);
@@ -1693,13 +1698,17 @@ static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, Durin::FMate
 			const auto View = MakeOrthographicView(2.0);
 			FShadowCasterPacket Packet;
 			Packet.AddPrimitive(Info, View, ComputeProjectedScreenSize(View, Info.GetWorldBounds()),
-				MeshPassMask(EMeshPipelinePass::ShadowDepth));
+				MeshPassMask(EMeshPipelinePass::ShadowDepth), true);
 			if (bDynamic)
 			{
 				ASSERT_EQ(Packet.Builds.size(), 1u);
-				Packet.GatherThreadBound(View);
-				ASSERT_TRUE(Packet.Builds.front().second.Dynamic);
-				const auto& Batches = Packet.Builds.front().second.Dynamic->Batches;
+				FSceneVisibilityResult Selection;
+				Packet.AppendToSelection(View, Selection, true);
+				ASSERT_EQ(Selection.BuildRequests.size(), 1u);
+				const auto& Request = Selection.BuildRequests.front();
+				ASSERT_EQ(Request.Relevance, &Packet.Builds.front().second);
+				ASSERT_TRUE(Request.Relevance->Dynamic);
+				const auto& Batches = Request.Relevance->Dynamic->Batches;
 				ASSERT_FALSE(Batches.empty());
 				EXPECT_EQ(Batches.front().GetElement(0).Indices.Buffer, Data.LODResources[0].IndexBuffer.GetRHI());
 			}
@@ -2032,11 +2041,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			const auto View = MakeOrthographicView(Extent);
 			FShadowCasterPacket Packet;
 			Packet.AddPrimitive(Owner, View, ComputeProjectedScreenSize(View, Owner.GetWorldBounds()),
-				MeshPassMask(EMeshPipelinePass::ShadowDepth));
+				MeshPassMask(EMeshPipelinePass::ShadowDepth), true);
 			ASSERT_TRUE(Packet.Builds.empty());
 			ASSERT_TRUE(Packet.Commands);
 			FSceneVisibilityResult Selection;
-			Selection.CommandPackets.push_back(std::move(Packet.Commands));
+			Packet.AppendToSelection(View, Selection, true);
 			Selection.PersistentRevision = Scene->GPUScene->GetPersistentRevision();
 			const uint32 LOD = Extent == 2.0 ? 0u : 2u;
 			FMeshDrawCommandPassSet Output;

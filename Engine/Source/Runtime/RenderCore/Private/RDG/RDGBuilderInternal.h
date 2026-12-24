@@ -109,7 +109,10 @@ namespace Durin
 
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;
 		std::vector<Tasks::FTask> CompileSetupTasks;
+		std::vector<Tasks::FTask> ResourceSetupTasks;
 		std::vector<Tasks::FTask> ExecuteSetupTasks;
+		// Declarations precede consumers, so a single forward walk resolves all projections and checks.
+		std::vector<TMoveOnlyFunction<void()>> BufferFinalizers;
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
 		std::unique_ptr<const FCompiledState> Compiled;

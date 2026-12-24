@@ -176,7 +176,7 @@ float4 FragmentMain() : SV_Target
 					Params->Buffer = {Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
 					const auto Pass = Graph.AddPass("Write", ERDGPassType::Compute, Params,
 						[&Observed](FRHICommandListImmediate&, const FPoolWriteParameters& P) {
-							Observed = P.Buffer.Buffer->GetRHI();
+							Observed = P.Buffer.Binding.GetBuffer()->GetRHI();
 						});
 					Graph.SetPassAsyncComputeEligible(Pass);
 					if (Export) Graph.QueueBufferExtraction(Buffer, Export, ERHIAccess::ComputeShaderReadWrite);

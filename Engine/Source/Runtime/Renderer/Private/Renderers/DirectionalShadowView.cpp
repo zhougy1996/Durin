@@ -700,7 +700,8 @@ namespace Durin
 								if (Classification == EDirectionalShadowBoundsClassification::Outside) continue;
 								Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
 							}
-							Packet.AddPrimitive(Info, P.Shadow.CasterView, P.ScreenSize.Project(Info.GetWorldBounds()), CachedPasses);
+							Packet.AddPrimitive(Info, P.Shadow.CasterView, P.ScreenSize.Project(Info.GetWorldBounds()),
+								CachedPasses, View.Logical.bAllowInstanceRanges);
 						}
 					}
 					Counts.bSucceeded = true;

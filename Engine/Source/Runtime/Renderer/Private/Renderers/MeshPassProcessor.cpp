@@ -434,8 +434,10 @@ namespace Durin::RendererPrivate
 			const auto* View = SceneArgs.InstanceIdUniform->GPUSceneInstanceIds;
 			const auto Count = SceneArgs.NumInstances ? SceneArgs.NumInstances
 				: std::visit([](const auto& Draw) { return Draw.InstanceCount; }, DrawParameters);
-			if (!View || SceneArgs.InstanceIdByteOffset % sizeof(uint32) || SceneArgs.InstanceIdByteOffset >= View->Size
-				|| uint64(Count) * sizeof(uint32) > View->Size - SceneArgs.InstanceIdByteOffset) return false;
+			if (!View || SceneArgs.InstanceIdByteOffset % sizeof(uint32)) return false;
+			const auto Size = View->GetRange().Size;
+			if (SceneArgs.InstanceIdByteOffset >= Size || uint64(Count) * sizeof(uint32) > Size - SceneArgs.InstanceIdByteOffset)
+				return false;
 			Commands.SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot::InstanceCulling, SceneArgs.InstanceIdByteOffset);
 		}
 		if (!VertexBindings.SetOnCommandList(Commands, Cache.Vertex)) return false;
@@ -1003,7 +1005,7 @@ namespace Durin
 {
 	void FInstanceCullingDrawParams::SetDirectInstanceIds(FRDGBuilder& Graph, FRDGBufferRef Buffer)
 	{
-		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer, 0, Buffer->Desc.Size)});
+		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer)});
 	}
 
 	auto FMeshDrawCommandPassSet::UploadInstanceIds(FRDGBuilder& Graph, std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes,
@@ -1014,7 +1016,13 @@ namespace Durin
 		{
 			const auto& Entry = Entries[static_cast<size_t>(Type)];
 			if (!Entry) continue;
-			if (!GPUSceneView.Context || !Entry->AppendInstanceIds(Ids)) return false;
+			Entry->WaitForSetupTask();
+			if (!GPUSceneView.Context || !Entry->bValidIds
+				|| Ids.size() + Entry->DirectIds.size() > UINT32_MAX / sizeof(uint32)) return false;
+			// Sky and forward share a raster binding. Commands retain pass-local offsets.
+			Entry->DirectIdByteOffset = static_cast<uint32>(Ids.size() * sizeof(uint32));
+			if (Ids.empty()) Ids = std::move(Entry->DirectIds);
+			else Ids.insert(Ids.end(), Entry->DirectIds.begin(), Entry->DirectIds.end());
 		}
 		if (Ids.empty()) return true;
 		const auto Buffer = GPUSceneView.Context->UploadInstanceIds(Graph, Ids);

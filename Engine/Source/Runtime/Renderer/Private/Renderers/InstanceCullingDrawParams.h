@@ -32,8 +32,6 @@ namespace Durin
 		enum EInstanceIdStream : uint32 { Direct, Visible, StreamCount };
 		std::array<TRDGUniformBufferRef<FInstanceIdShaderParameters>, StreamCount> InstanceIds;
 		FRDGBufferParameter DrawIndirectArgsBuffer;
-		uint32 InstanceDataByteOffset = 0;
-		uint64 IndirectArgsByteOffset = 0;
 		RENDERER_API void SetDirectInstanceIds(FRDGBuilder& Graph, FRDGBufferRef Buffer);
 		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
