@@ -211,12 +211,18 @@ namespace Durin
 			Index += Step;
 			if (Index < 0 || Index > Last) return {true};
 		}
-		const auto Item = Source->GetItems()[Index];
-		RequestScrollIntoView(Item);
-		auto Operation = Multi && Control ? EOperation::Add : EOperation::Replace;
-		if (Multi && Shift) Operation = Control ? EOperation::AddRange : EOperation::Range;
-		ApplySelection(Operation, Item, EMonaSelectInfo::Navigation);
+		NavigationSelect(Source->GetItems()[Index], Event);
 		return {true};
+	}
+
+	auto MListView::NavigationSelect(FMonaListItemId Item, const FMonaInput& Event) -> void
+	{
+		if (!Source || !Source->IsSelectable(Item) || !RequestScrollIntoView(Item)) return;
+		const bool Multi = Selection.GetMode() == EMonaSelectionMode::Multi;
+		const bool Control = Event.Has(EKeyModFlags::Control);
+		auto Operation = Multi && Control ? EOperation::Add : EOperation::Replace;
+		if (Multi && Event.Has(EKeyModFlags::Shift)) Operation = Control ? EOperation::AddRange : EOperation::Range;
+		ApplySelection(Operation, Item, EMonaSelectInfo::Navigation);
 	}
 
 	auto MListView::GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>

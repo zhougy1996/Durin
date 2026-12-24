@@ -18,6 +18,7 @@
 #include "Widgets/MHeaderRow.h"
 #include "Widgets/MSplitter.h"
 #include "Widgets/MTableView.h"
+#include "Widgets/MTreeExpander.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -702,6 +703,53 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 	EXPECT_GT(Root.GetSnapshot()->front().Text->Mask->Height, Mask->Height);
 }
 #endif
+
+TEST(FMonaControls, TreeExpanderUsesTheBoundColumnRowAndTracksReparenting)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	struct FRow final : MMultiColumnTableRow
+	{
+		std::shared_ptr<MTreeExpander> Arrow;
+		auto GenerateWidgetForColumn(FName, FId) -> std::shared_ptr<MWidget> override
+		{
+			auto Box = std::make_shared<MHorizontalBox>();
+			Arrow = std::make_shared<MTreeExpander>();
+			Box->AddChild(Arrow);
+			Box->AddChild(std::make_shared<MBox>(FVector2f{60, 20}, 1), FMonaBoxSize::Fill());
+			return Box;
+		}
+	};
+	std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {1}}, {{3}, {2}}};
+	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
+		[](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<FRow>(); });
+	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Single));
+	auto Header = MHeaderRow::Create({{"Node", "Node"}});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({200, 180}, 1);
+	Root.SetContent(MTableView::Create(Tree, Header));
+	Root.Update();
+	const float Top = Header->GetCachedDesiredSize().y;
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {8, Top + 10}, .Mods = EKeyModFlags::Shift}));
+	Root.Dispatch({EMonaInput::Up, {8, Top + 10}});
+	Root.Update();
+	ASSERT_TRUE(Tree->IsItemExpanded({2}));
+	EXPECT_TRUE(Tree->GetSelectedItems().empty());
+	auto Child = std::dynamic_pointer_cast<FRow>(Tree->GetVisibleRow(FId{2}));
+	ASSERT_TRUE(Child && Child->Arrow);
+	EXPECT_EQ(Child->Arrow->GetCachedDesiredSize().x, 32.f);
+	ASSERT_TRUE(Tree->SetSelection({3}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {24, Top + 30}}));
+	Root.Dispatch({EMonaInput::Up, {24, Top + 30}});
+	Root.Update();
+	EXPECT_FALSE(Tree->GetVisibleRow(FId{3}));
+	EXPECT_TRUE(Tree->GetSelectedItems().empty());
+	Nodes[1].Parent = {};
+	ASSERT_TRUE(Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes)));
+	Root.Update();
+	EXPECT_EQ(Child, Tree->GetVisibleRow(FId{2}));
+	EXPECT_EQ(Child->Arrow->GetCachedDesiredSize().x, 16.f);
+}
 
 TEST(FMonaControls, TableViewPinsHeaderAndSharesTheBodyWidthAndScrollState)
 {
@@ -4076,7 +4124,7 @@ TEST(FMonaControls, InvalidRolesFallBackAndPublishedArtOutlivesItsStyleSet)
 		EXPECT_EQ(Set->FallbackRoles, (std::vector<std::string_view>{"Combo", "Numeric"}));
 		EXPECT_EQ(Set->Values.Numeric, FMonaNumericStyle{});
 		EXPECT_EQ(Set->Values.Combo, FMonaComboStyle{});
-		ASSERT_EQ(Set->GetResources().size(), 5u);
+		ASSERT_EQ(Set->GetResources().size(), 6u);
 		Theme = Set;
 		Pixels = Set->Values.Button.Frame.Background.Image;
 		Root.SetStyleSet(Set);

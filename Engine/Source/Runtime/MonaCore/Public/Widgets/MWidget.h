@@ -522,15 +522,15 @@ namespace Durin
 
 	protected:
 		// Return the proposed zone, redirect it, or reject with nullopt. Commit only in OnAcceptDrop.
-		virtual auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const
-			-> std::optional<EMonaItemDropZone> { return {}; }
-		virtual auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool { return false; }
+		MONACORE_API virtual auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const
+			-> std::optional<EMonaItemDropZone>;
+		MONACORE_API virtual auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool;
 		MONACORE_API auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
 		MONACORE_API auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
 		MONACORE_API auto OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void override;
 		virtual auto InitializeRow() -> void {}
 		virtual auto ResetRow() -> void {}
-		virtual auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
+		MONACORE_API virtual auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation>;
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
@@ -599,7 +599,7 @@ namespace Durin
 	};
 
 	// Fixed-height rows. A generator receives only detached widgets for recycling.
-	class MListView final : public MTableViewBase
+	class MListView : public MTableViewBase
 	{
 	public:
 		using FGenerate = std::function<std::shared_ptr<MWidget>(int32, std::shared_ptr<MWidget>)>;
@@ -609,7 +609,8 @@ namespace Durin
 		MONACORE_API MListView(float InRowHeight, FSource Items, FGenerateItem InGenerate);
 		// Count refresh resets index bindings. Snapshot refresh retains rows by identity.
 		MONACORE_API auto RefreshItems(int32 Count) -> bool;
-		MONACORE_API auto RefreshItems(FSource Items) -> bool;
+		MONACORE_API virtual auto RefreshItems(FSource Items) -> bool;
+		auto GetItemsSource() const -> FSource { return Source; }
 		MONACORE_API auto RebuildList() -> void;
 
 		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
@@ -632,6 +633,12 @@ namespace Durin
 		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
+		// Default table rows defer drag policy to the view. Custom row overrides take priority.
+		virtual auto BeginRowDrag(FMonaListItemId) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
+		virtual auto CanDropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const -> bool { return false; }
+		virtual auto DropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool { return false; }
+		virtual auto UpdateRowHover(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId, float) -> void {}
+		MONACORE_API auto NavigationSelect(FMonaListItemId Item, const FMonaInput& Event) -> void;
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 

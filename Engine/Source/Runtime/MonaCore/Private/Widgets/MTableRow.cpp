@@ -44,6 +44,26 @@ namespace Durin
 		return IsDragOverHandler() && GetOwnerList() ? DropZone : std::nullopt;
 	}
 
+	auto MTableRowBase::OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation>
+	{
+		auto List = GetOwnerList();
+		return List ? List->BeginRowDrag(Item) : nullptr;
+	}
+
+	auto MTableRowBase::OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FMonaListItemId Id) const
+		-> std::optional<EMonaItemDropZone>
+	{
+		auto List = GetOwnerList();
+		if (List && List->CanDropOnRow(Event, Zone, Id)) return Zone;
+		return {};
+	}
+
+	auto MTableRowBase::OnAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FMonaListItemId Id) -> bool
+	{
+		auto List = GetOwnerList();
+		return List && List->DropOnRow(Event, Zone, Id);
+	}
+
 	auto MTableRowBase::ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>
 	{
 		const auto Id = GetItemId();
@@ -76,7 +96,8 @@ namespace Durin
 	{
 		auto List = GetOwnerList();
 		if (!List || !DropZone) return;
-		List->ScrollAtEdge(Event.Pointer.Position, DeltaSeconds);
+		if (!List->ScrollAtEdge(Event.Pointer.Position, DeltaSeconds))
+			List->UpdateRowHover(Event, *DropZone, Item, DeltaSeconds);
 	}
 
 	auto MTableRowBase::IsCaptureGeometryValid() const -> bool

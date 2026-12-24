@@ -67,6 +67,7 @@ namespace Durin
 		uint32 DisabledTint = 0xff999999;
 		MONA_API static auto Check() -> FMonaIconStyle;
 		MONA_API static auto Arrow() -> FMonaIconStyle;
+		MONA_API static auto TreeArrow() -> FMonaIconStyle;
 		MONA_API auto IsValid() const -> bool;
 		auto Extent() const -> FVector2f
 		{
@@ -183,6 +184,7 @@ namespace Durin
 		FMonaSplitterStyle Splitter;
 		FMonaTableRowStyle TableRow;
 		FMonaTableScrollBarStyle TableScrollBar;
+		FMonaIconStyle TreeExpander = FMonaIconStyle::TreeArrow();
 	};
 
 	// Copy a parent's Values, edit typed roles, then publish a validated immutable set.

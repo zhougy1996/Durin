@@ -36,6 +36,15 @@ namespace Durin
 		return Style;
 	}
 
+	auto FMonaIconStyle::TreeArrow() -> FMonaIconStyle
+	{
+		static const FMonaIconStyle Style{
+			Icon({0, 0, 0x0600, 0x0700, 0x0780, 0x07c0, 0x07e0, 0x07f0,
+				0x07f0, 0x07e0, 0x07c0, 0x0780, 0x0700, 0x0600}),
+			Arrow().Normal};
+		return Style;
+	}
+
 	auto FMonaIconStyle::IsValid() const -> bool
 	{
 		return ValidBrush(Normal) && ValidBrush(Alternate);
@@ -106,6 +115,7 @@ namespace Durin
 		Validate(&FMonaStyles::Splitter, "Splitter");
 		Validate(&FMonaStyles::TableRow, "TableRow");
 		Validate(&FMonaStyles::TableScrollBar, "TableScrollBar");
+		Validate(&FMonaStyles::TreeExpander, "TreeExpander");
 		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
 	}
 
@@ -118,7 +128,7 @@ namespace Durin
 		for (const auto* Frame : {&Values.Border, &Values.Button.Frame, &Values.Primary.Frame, &Values.CheckBox.Button.Frame,
 			&Values.Combo.Button.Frame, &Values.Combo.Option.Frame, &Values.Editable.Frame, &Values.Numeric.Field.Frame})
 			for (const auto* Brush : Frame->Brushes()) Add(*Brush);
-		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow})
+		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow, &Values.TreeExpander})
 		{
 			Add(IconStyle->Normal);
 			Add(IconStyle->Alternate);

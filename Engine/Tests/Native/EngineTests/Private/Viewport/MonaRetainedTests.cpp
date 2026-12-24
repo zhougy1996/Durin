@@ -4,6 +4,7 @@
 #include "DynamicRHI.h"
 #include "MonaCore.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MTreeView.h"
 
 namespace
 {
@@ -331,6 +332,296 @@ TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
 	EXPECT_EQ(Source, List->GetVisibleRow(1));
 	EXPECT_EQ(Payload->Results, (std::vector{EMonaDropResult::Accepted}));
 	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+}
+
+TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelection)
+{
+	using FId = FMonaListItemId;
+	using FSource = FMonaTreeItemsSource;
+	auto Make = [](const std::vector<FSource::FItem>& Items) { return FSource::Create(Items); };
+	EXPECT_TRUE(Make({}));
+	EXPECT_FALSE(Make({{{}, {}}}));
+	EXPECT_FALSE(Make({{{1}, {}}, {{1}, {}}}));
+	EXPECT_FALSE(Make({{{1}, {2}}}));
+	EXPECT_FALSE(Make({{{1}, {2}}, {{2}, {1}}, {{3}, {}}}));
+	auto Source = Make({{{4}, {2}}, {{1}, {}}, {{2}, {1}}, {{3}, {1}, false}, {{5}, {}}});
+	ASSERT_TRUE(Source);
+	ASSERT_EQ(Source->Find({4})->Depth, 2);
+	MTreeView Tree(20.f, Source, {}), Other(20.f, Source, {});
+	auto Visible = [&] {
+		const auto Items = Tree.GetItemsSource()->GetItems();
+		return std::vector<FId>(Items.begin(), Items.end());
+	};
+	EXPECT_EQ(Visible(), (std::vector<FId>{{1}, {5}}));
+	EXPECT_FALSE(static_cast<MListView&>(Tree).RefreshItems(Tree.GetItemsSource()));
+	ASSERT_TRUE(Tree.SetSelectionMode(EMonaSelectionMode::Multi));
+	std::vector<FId> Changes;
+	Tree.SetOnExpansionChanged([&](FId Id, bool Expanded) {
+		EXPECT_EQ(Tree.IsItemExpanded(Id), Expanded);
+		Changes.push_back(Id);
+	});
+	EXPECT_TRUE(Tree.SetItemExpansion({1}, true, true));
+	EXPECT_FALSE(Tree.SetItemExpansion({1}, true));
+	EXPECT_FALSE(Tree.SetItemExpansion({4}, true));
+	EXPECT_EQ(Changes, (std::vector<FId>{{1}, {2}}));
+	EXPECT_FALSE(Other.IsItemExpanded({1}));
+	EXPECT_EQ(Visible(), (std::vector<FId>{{1}, {2}, {4}, {3}, {5}}));
+	EXPECT_TRUE(Tree.SelectAll());
+	EXPECT_EQ(Tree.GetSelectedItems(), (std::vector<FId>{{1}, {2}, {4}, {5}}));
+	EXPECT_TRUE(Tree.SetItemExpansion({1}, false));
+	EXPECT_TRUE(Tree.IsItemExpanded({2}));
+	EXPECT_EQ(Tree.GetSelectedItems(), (std::vector<FId>{{1}, {5}}));
+	EXPECT_TRUE(Tree.SetItemExpansion({1}, true));
+	EXPECT_FALSE(Tree.RefreshTree(nullptr));
+	EXPECT_TRUE(Tree.RefreshTree(Make({{{5}, {}}, {{2}, {}}, {{1}, {}}, {{4}, {1}}})));
+	EXPECT_FALSE(Tree.IsItemExpanded({2}));
+	EXPECT_EQ(Visible(), (std::vector<FId>{{5}, {2}, {1}, {4}}));
+	EXPECT_TRUE(Tree.ClearExpandedItems());
+	EXPECT_EQ(Visible(), (std::vector<FId>{{5}, {2}, {1}}));
+
+	// Selection reconciliation can replace the tree before expansion notifications run.
+	ASSERT_TRUE(Tree.SetItemExpansion({1}, true));
+	ASSERT_TRUE(Tree.SetSelection({4}));
+	Tree.SetOnSelectionChanged([&](const auto&, EMonaSelectInfo) {
+		EXPECT_TRUE(Tree.RefreshTree(Make({{{7}, {}}})));
+	});
+	Changes.clear();
+	EXPECT_TRUE(Tree.SetItemExpansion({1}, false));
+	EXPECT_TRUE(Changes.empty());
+	EXPECT_EQ(Visible(), (std::vector<FId>{{7}}));
+}
+
+TEST_F(FMonaRetainedTests, TreeMovesUsePostRemovalSiblingIndicesAndRejectCycles)
+{
+	using FId = FMonaListItemId;
+	using FZone = EMonaItemDropZone;
+	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {
+		{{1}, {}}, {{2}, {1}}, {{3}, {1}}, {{4}, {1}}, {{5}, {2}}, {{6}, {5}, false}, {{7}, {}}, {{8}, {}}};
+	auto Tree = FMonaTreeItemsSource::Create(Nodes);
+	ASSERT_TRUE(Tree);
+	for (auto Zone : {FZone::AboveItem, FZone::BelowItem, FZone::OntoItem})
+	{
+		EXPECT_FALSE(Tree->ResolveMove({1}, {6}, Zone));
+		EXPECT_FALSE(Tree->ResolveMove({2}, {2}, Zone));
+		EXPECT_FALSE(Tree->ResolveMove({9}, {2}, Zone));
+		EXPECT_FALSE(Tree->ResolveMove({2}, {9}, Zone));
+	}
+	EXPECT_FALSE(Tree->ResolveMove({2}, {3}, FZone::AboveItem));
+	EXPECT_FALSE(Tree->ResolveMove({3}, {2}, FZone::BelowItem));
+	EXPECT_FALSE(Tree->ResolveMove({4}, {1}, FZone::OntoItem));
+	auto Down = Tree->ResolveMove({2}, {4}, FZone::BelowItem);
+	ASSERT_TRUE(Down);
+	EXPECT_EQ(Down->Index, 2);
+	auto Sorted = Tree->WithMove(*Down);
+	ASSERT_TRUE(Sorted);
+	EXPECT_EQ(Sorted->Find({1})->Children, (std::vector<FId>{{3}, {4}, {2}}));
+	EXPECT_EQ(Tree->Find({1})->Children.front(), FId{2});
+	EXPECT_FALSE(Sorted->WithMove(*Down));
+	auto Up = Sorted->ResolveMove({2}, {3}, FZone::AboveItem);
+	ASSERT_TRUE(Up);
+	EXPECT_EQ(Up->Index, 0);
+	auto Restored = Sorted->WithMove(*Up);
+	ASSERT_TRUE(Restored);
+	EXPECT_EQ(Restored->Find({1})->Children, Tree->Find({1})->Children);
+	auto Promote = Tree->ResolveMove({2}, {7}, FZone::AboveItem);
+	ASSERT_TRUE(Promote);
+	EXPECT_EQ(Promote->Parent, FId{});
+	EXPECT_EQ(Promote->Index, 1);
+	auto Roots = Tree->WithMove(*Promote);
+	ASSERT_TRUE(Roots);
+	EXPECT_EQ(Roots->GetRoots()[1], FId{2});
+	EXPECT_EQ(Roots->Find({6})->Depth, 2);
+	EXPECT_FALSE(Roots->Find({6})->bSelectable);
+	auto Append = Roots->ResolveMove({2}, {1}, FZone::OntoItem);
+	ASSERT_TRUE(Append);
+	EXPECT_EQ(Append->Index, 2);
+	++Append->Index;
+	EXPECT_FALSE(Roots->WithMove(*Append));
+}
+
+TEST_F(FMonaRetainedTests, TreeRowDragUsesReleaseZoneAndPreservesExpandedSubtrees)
+{
+	using FId = FMonaListItemId;
+	using FZone = EMonaItemDropZone;
+	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {1}}, {{3}, {}}, {{4}, {}}};
+	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
+		[](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<MTableRowBase>(); });
+	Tree->SetSelectionMode(EMonaSelectionMode::Single);
+	Tree->SetItemExpansion({1}, true);
+	Tree->SetOnReparent([](const auto& Move, auto) {
+		return Move.Zone == FZone::BelowItem && Move.Index == 2;
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 120}, 1);
+	Root.SetContent(Tree);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 30}}));
+	auto Child = std::dynamic_pointer_cast<MTableRowBase>(Tree->GetVisibleRow(FId{2}));
+	ASSERT_TRUE(Child);
+	EXPECT_FALSE(Child->GetItemDropZone());
+	Root.Dispatch({EMonaInput::Move, {10, 61}});
+	auto Target = std::dynamic_pointer_cast<MTableRowBase>(Tree->GetVisibleRow(FId{4}));
+	ASSERT_TRUE(Target);
+	EXPECT_EQ(Target->GetItemDropZone(), FZone::AboveItem);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 79}}));
+	Root.Update();
+	EXPECT_TRUE(Tree->IsItemExpanded({1}));
+	EXPECT_EQ(Child, Tree->GetVisibleRow(3));
+	const auto Items = Tree->GetItemsSource()->GetItems();
+	EXPECT_EQ(std::vector<FId>(Items.begin(), Items.end()), (std::vector<FId>{{3}, {4}, {1}, {2}}));
+}
+
+TEST_F(FMonaRetainedTests, TreeRowDropExpandsOnlyAfterContinuousAcceptedHover)
+{
+	using FId = FMonaListItemId;
+	using FZone = EMonaItemDropZone;
+	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {}}, {{3}, {2}}, {{4}, {}}};
+	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
+		[](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<MTableRowBase>(); });
+	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Single));
+	int Commits = 0;
+	bool Allowed = true;
+	Tree->SetOnReparent([&](const auto& Move, auto Proposal) {
+		++Commits;
+		EXPECT_EQ(Move.Zone, FZone::OntoItem);
+		EXPECT_EQ(Move.Parent, FId{2});
+		EXPECT_EQ(Move.Index, 1);
+		EXPECT_EQ(Proposal->Find({1})->Parent, FId{2});
+		return true;
+	}, [&](const auto&) { return Allowed; }, 0.15f);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 120}, 1);
+	Root.SetContent(Tree);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 30}}));
+	ASSERT_TRUE(Root.IsDragDropping());
+	auto Target = std::dynamic_pointer_cast<MTableRowBase>(Tree->GetVisibleRow(FId{2}));
+	ASSERT_TRUE(Target);
+	EXPECT_EQ(Target->GetItemDropZone(), FZone::OntoItem);
+	Root.Update(0.1f);
+	EXPECT_FALSE(Tree->IsItemExpanded({2}));
+	Root.Dispatch({EMonaInput::Move, {10, 39}});
+	EXPECT_EQ(Target->GetItemDropZone(), FZone::BelowItem);
+	Root.Dispatch({EMonaInput::Move, {10, 30}});
+	Root.Update(0.1f);
+	EXPECT_FALSE(Tree->IsItemExpanded({2}));
+	Allowed = false;
+	Root.Update(0.1f);
+	EXPECT_FALSE(Tree->IsItemExpanded({2}));
+	Root.Dispatch({EMonaInput::Move, {10, 31}});
+	EXPECT_FALSE(Target->GetItemDropZone());
+	Allowed = true;
+	Root.Dispatch({EMonaInput::Move, {10, 30}});
+	Root.Update(0.1f);
+	Root.Update(0.1f);
+	EXPECT_TRUE(Tree->IsItemExpanded({2}));
+	EXPECT_EQ(Commits, 0);
+	EXPECT_EQ(Tree->GetTreeItemsSource()->Find({1})->Parent, FId{});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 30}}));
+	EXPECT_EQ(Commits, 1);
+	EXPECT_EQ(Tree->GetTreeItemsSource()->Find({2})->Children, (std::vector<FId>{{3}, {1}}));
+	EXPECT_TRUE(Tree->GetSelection().IsSelected({1}));
+}
+
+TEST_F(FMonaRetainedTests, TreeDropRechecksPolicyAndSnapshotAndPublishesOnce)
+{
+	using FId = FMonaListItemId;
+	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {}}, {{3}, {1}}};
+	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
+		[](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<MTableRowBase>(); });
+	Tree->SetSelectionMode(EMonaSelectionMode::Single);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 120}, 1);
+	Root.SetContent(Tree);
+	int Commits = 0;
+	bool Allowed = true, Accept = false;
+	Tree->SetOnReparent([&](const auto&, auto) { ++Commits; return Accept; }, [&](const auto&) { return Allowed; });
+	auto Start = [&] {
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 30}}));
+		EXPECT_TRUE(Root.IsDragDropping());
+	};
+	Start();
+	Allowed = false;
+	Root.Dispatch({EMonaInput::Up, {10, 30}});
+	EXPECT_EQ(Commits, 0);
+	Allowed = true;
+	Start();
+	ASSERT_TRUE(Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes)));
+	Root.Dispatch({EMonaInput::Up, {10, 30}});
+	EXPECT_EQ(Commits, 0);
+	Start();
+	Root.Dispatch({EMonaInput::Up, {10, 30}});
+	EXPECT_EQ(Commits, 1);
+	EXPECT_FALSE(Tree->IsItemExpanded({2}));
+	EXPECT_EQ(Tree->GetTreeItemsSource()->Find({1})->Parent, FId{});
+	Accept = true;
+	Start();
+	Root.CancelDragDrop();
+	EXPECT_EQ(Commits, 1);
+	Start();
+	Root.Dispatch({EMonaInput::Up, {10, 30}});
+	EXPECT_EQ(Commits, 2);
+	EXPECT_TRUE(Tree->IsItemExpanded({2}));
+	EXPECT_EQ(Tree->GetTreeItemsSource()->Find({3})->Depth, 2);
+	EXPECT_TRUE(Tree->GetSelection().IsSelected({1}));
+}
+
+TEST_F(FMonaRetainedTests, TreeKeysNavigateBranchesAndVisibleRows)
+{
+	using FId = FMonaListItemId;
+	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {
+		{{1}, {}}, {{2}, {1}, false}, {{3}, {1}}, {{4}, {3}}, {{5}, {}}};
+	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
+		[](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<MTableRowBase>(); });
+	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Single));
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 60}, 1);
+	Root.SetContent(Tree);
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(Tree));
+	auto Press = [&](EKey Key, FId Expected, EKeyModFlags Mods = {}) {
+		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods}));
+		EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), Expected);
+	};
+	Press(EKey::Down, {1});
+	Press(EKey::Right, {1});
+	Press(EKey::Right, {3});
+	Press(EKey::Right, {3});
+	Press(EKey::Right, {4});
+	Press(EKey::Left, {3});
+	Press(EKey::Left, {3});
+	EXPECT_FALSE(Tree->IsItemExpanded({3}));
+	Press(EKey::Left, {1});
+	Press(EKey::Right, {1}, EKeyModFlags::Shift);
+	EXPECT_TRUE(Tree->IsItemExpanded({3}));
+	Press(EKey::Left, {1}, EKeyModFlags::Shift);
+	EXPECT_FALSE(Tree->IsItemExpanded({3}));
+	Press(EKey::Down, {5});
+}
+
+TEST_F(FMonaRetainedTests, TreeRevealsDeepPathsWithoutRealizingOffscreenRows)
+{
+	using FId = FMonaListItemId;
+	std::vector<FMonaTreeItemsSource::FItem> Nodes;
+	for (uint64 I = 1; I <= 10000; ++I) Nodes.push_back({{I}, {I - 1}});
+	int Generated = 0;
+	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
+		[&](FId, std::shared_ptr<MWidget>) {
+			++Generated;
+			return std::make_shared<MTableRowBase>();
+		});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(Tree);
+	EXPECT_FALSE(Tree->RequestRevealItem({10001}));
+	ASSERT_TRUE(Tree->RequestRevealItem({10000}));
+	Root.Update();
+	EXPECT_EQ(Tree->GetOffset(), 199960.f);
+	EXPECT_TRUE(Tree->GetVisibleRow(FId{10000}));
+	EXPECT_EQ(Generated, 2);
+	EXPECT_TRUE(Tree->SetItemExpansion({1}, false, true));
+	EXPECT_FALSE(Tree->IsItemExpanded({9999}));
 }
 
 TEST_F(FMonaRetainedTests, TableViewportOwnsClippingRefreshAndScrollPublication)
