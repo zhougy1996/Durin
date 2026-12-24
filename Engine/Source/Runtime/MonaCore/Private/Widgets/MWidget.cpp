@@ -46,9 +46,7 @@ namespace Durin
 	auto MWidget::EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot, FPlacementData Data) -> bool
 	{
 		if (!CanChange()) return false;
-		const auto& P = Slot.Padding;
-		if (P.Left < 0 || P.Top < 0 || P.Right < 0 || P.Bottom < 0
-			|| !std::isfinite(P.Left + P.Right) || !std::isfinite(P.Top + P.Bottom)) return false;
+		if (!Slot.IsValid()) return false;
 		if (const auto* Size = std::get_if<FMonaBoxSize>(&Data); Size && !Size->IsValid()) return false;
 		if (const auto* Cell = std::get_if<FMonaGridCell>(&Data); Cell && !Cell->IsValid()) return false;
 		if (Root && Root->bDispatch)
@@ -61,7 +59,7 @@ namespace Durin
 		{
 			if (!Child || Child->GetParent().get() != this) return false;
 			if (Child->ParentSlot == Slot && Child->PlacementData == Data) return true;
-			bool MeasureAgain = Child->ParentSlot.Padding != P;
+			bool MeasureAgain = Child->ParentSlot.Padding != Slot.Padding;
 			if (Child->PlacementData != Data)
 			{
 				if (const auto* Size = std::get_if<FMonaBoxSize>(&Data))
@@ -111,6 +109,27 @@ namespace Durin
 		OnSlotsChanged();
 		Invalidate(EMonaDirty::Layout);
 		if (Root) Root->FlushEdits();
+		return true;
+	}
+
+	auto MWidget::SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool
+	{
+		if (!CanChange()) return false;
+		if (Root && Root->bDispatch)
+		{
+			Root->Pending.emplace_back([Self = shared_from_this(), Order = std::move(Order)]() mutable {
+				Self->SetChildOrder(std::move(Order));
+			});
+			return true;
+		}
+		if (Children == Order) return true;
+		if (Children.size() != Order.size()) return false;
+		std::unordered_set<MWidget*> Seen;
+		for (const auto& Child : Order)
+			if (!Child || Child->GetParent().get() != this || !Seen.insert(Child.get()).second) return false;
+		Children.swap(Order);
+		OnSlotsChanged();
+		Invalidate(EMonaDirty::Layout);
 		return true;
 	}
 

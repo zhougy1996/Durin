@@ -138,6 +138,19 @@ namespace Durin
 		auto operator==(const FMonaSplitterStyle&) const -> bool = default;
 	};
 
+	struct FMonaTableScrollBarStyle
+	{
+		float Thickness = 12;
+		float MinimumThumb = 16;
+		FMonaBrush Track = FMonaBrush::Solid(0xff302b29);
+		FMonaBrush Thumb = FMonaBrush::Solid(0xff786138);
+		FMonaBrush Hovered = FMonaBrush::Solid(0xffa58a55);
+		FMonaBrush Active = FMonaBrush::Solid(0xffedc36a);
+		auto Brushes() const -> std::array<const FMonaBrush*, 4> { return {&Track, &Thumb, &Hovered, &Active}; }
+		MONA_API auto IsValid() const -> bool;
+		auto operator==(const FMonaTableScrollBarStyle&) const -> bool = default;
+	};
+
 	struct FMonaTableRowStyle
 	{
 		FMonaBrush Even, Odd;
@@ -169,6 +182,7 @@ namespace Durin
 		FMonaNumericStyle Numeric;
 		FMonaSplitterStyle Splitter;
 		FMonaTableRowStyle TableRow;
+		FMonaTableScrollBarStyle TableScrollBar;
 	};
 
 	// Copy a parent's Values, edit typed roles, then publish a validated immutable set.

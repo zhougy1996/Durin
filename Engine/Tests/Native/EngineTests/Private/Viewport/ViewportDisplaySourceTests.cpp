@@ -15,7 +15,9 @@
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MHeaderRow.h"
 #include "Widgets/MSplitter.h"
+#include "Widgets/MTableView.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -700,6 +702,212 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 	EXPECT_GT(Root.GetSnapshot()->front().Text->Mask->Height, Mask->Height);
 }
 #endif
+
+TEST(FMonaControls, TableViewPinsHeaderAndSharesTheBodyWidthAndScrollState)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	struct FRow final : MMultiColumnTableRow
+	{
+		auto GenerateWidgetForColumn(FName Id, FId) -> std::shared_ptr<MWidget> override
+		{
+			return std::make_shared<MBox>(FVector2f{100, 20}, Id == "A" ? 1 : 2);
+		}
+	};
+	auto Header = MHeaderRow::Create({{"A", "First"}, {"B", "Second"}});
+	std::vector<FId> Items;
+	for (uint64 I = 1; I <= 10000; ++I) Items.push_back({I});
+	int Generated = 0;
+	auto Body = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
+		[&](FId, std::shared_ptr<MWidget> Row) {
+			++Generated;
+			return Row ? Row : std::make_shared<FRow>();
+		});
+	ASSERT_TRUE(Body->SetSelectionMode(EMonaSelectionMode::Single));
+	auto Table = MTableView::Create(Body, Header);
+	ASSERT_TRUE(Table);
+	EXPECT_EQ(Table->GetBody(), Body);
+	EXPECT_EQ(Table->GetHeaderRow(), Header);
+	EXPECT_FALSE(MTableView::Create(Body));
+	FMonaWidgetRoot Root;
+	FMonaStyles Styles;
+	Styles.TableScrollBar.Thickness = 20;
+	Styles.TableScrollBar.MinimumThumb = 16;
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	Root.SetSurface({200, 120}, 1);
+	Root.SetContent(Table);
+	Root.Update();
+	const float Top = Header->GetCachedDesiredSize().y;
+	ASSERT_GT(Top, 0.f);
+	Root.SetSurface({200, Top + 80}, 1);
+	Root.Update();
+	EXPECT_LT(Generated, 10);
+	EXPECT_EQ(Body->GetScrollMetrics().Viewport, 80);
+	auto Row = std::dynamic_pointer_cast<FRow>(Body->GetVisibleRow(0));
+	ASSERT_TRUE(Row);
+	ASSERT_TRUE(Row->GetWidgetForColumn("A"));
+	EXPECT_EQ(Root.Pick({89, Top + 1}), Row->GetWidgetForColumn("A"));
+	EXPECT_EQ(Root.Pick({90, Top + 1}), Row->GetWidgetForColumn("B"));
+	auto Pinned = Root.Pick({89, 2});
+	ASSERT_TRUE(Header->ContainsWidget(Pinned));
+	EXPECT_NE(Pinned, Root.Pick({90, 2}));
+	EXPECT_EQ(Root.Pick({190, Top + 1}), Table->GetScrollBar());
+	ASSERT_TRUE(Root.SetFocus(Body));
+	ASSERT_TRUE(Body->SetSelection({1}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {190, Top + 50}}));
+	EXPECT_EQ(Body->GetOffset(), 80);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {190, Top + 5}}));
+	EXPECT_EQ(Root.GetCapture(), Table->GetScrollBar());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {190, Top + 100}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {190, Top + 100}}));
+	Root.Update();
+	EXPECT_EQ(Body->GetOffset(), 199920);
+	EXPECT_TRUE(Body->GetVisibleRow(FId{10000}));
+	EXPECT_EQ(Root.Pick({89, 2}), Pinned);
+	EXPECT_EQ(Root.GetFocus(), Body);
+	EXPECT_TRUE(Body->GetSelection().IsSelected({1}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {190, Top + 75}}));
+	ASSERT_TRUE(Root.GetCapture());
+	Items.resize(2);
+	ASSERT_TRUE(Body->RefreshItems(FMonaListItemsSource::Create(Items)));
+	Root.Update();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(Body->GetOffset(), 0);
+	EXPECT_EQ(Root.Pick({99, 2}), Pinned);
+	EXPECT_NE(Root.Pick({190, Top + 1}), Table->GetScrollBar());
+	Table->SetScrollBarVisibility(EMonaTableScrollBar::Always);
+	EXPECT_EQ(Root.Pick({190, Top + 1}), Table->GetScrollBar());
+	Table->SetScrollBarVisibility(EMonaTableScrollBar::Hidden);
+	EXPECT_NE(Root.Pick({190, Top + 1}), Table->GetScrollBar());
+}
+
+TEST(FMonaControls, MultiColumnRowsKeepCellsByNameAndRebindByItem)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	using ESize = EMonaColumnSize;
+	struct FRow final : MMultiColumnTableRow
+	{
+		using MMultiColumnTableRow::MMultiColumnTableRow;
+		int Generated = 0;
+		auto GenerateWidgetForColumn(FName Id, FId Item) -> std::shared_ptr<MWidget> override
+		{
+			++Generated;
+			if (Id == "Gap") return {};
+			if (Id == "Editor") return MButton::Create(std::to_string(Item.Value), [] {});
+			return std::make_shared<MBox>(FVector2f{500, 20}, static_cast<uint32>(Item.Value));
+		}
+	};
+	MHeaderRow::FColumns Columns = {
+		{"Name", "Name", ESize::Fixed, 60},
+		{"Gap", "Gap", ESize::Fill, 1},
+		{"Editor", "Editable", ESize::Fill, 2},
+		{"Extra", "Extra", ESize::Fixed, 40, false}
+	};
+	auto Header = MHeaderRow::Create(Columns);
+	ASSERT_TRUE(Header);
+	EXPECT_FALSE(Header->SetColumns({Columns.front(), Columns.front()}));
+	EXPECT_FALSE(Header->SetColumns({{}}));
+	EXPECT_FALSE(Header->SetColumnWidth("Gap", 0));
+	EXPECT_FALSE(Header->SetColumnWidth("Name", std::numeric_limits<float>::infinity()));
+	EXPECT_EQ(Header->GetColumns(), Columns);
+	const FId Order[] = {{1}, {2}, {3}};
+	auto List = std::make_shared<MListView>(30.f, FMonaListItemsSource::Create(Order),
+		[Header](FId, std::shared_ptr<MWidget> Old) { return Old ? Old : std::make_shared<FRow>(Header); });
+	FMonaWidgetRoot Root;
+	auto Panel = std::make_shared<MVerticalBox>();
+	Panel->AddChild(Header, {.Limits = {30.f, 30.f}});
+	Panel->AddChild(List, FMonaBoxSize::Fill());
+	Root.SetSurface({300, 90}, 1);
+	Root.SetContent(Panel);
+	Root.Update();
+	auto Row = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(0));
+	ASSERT_TRUE(Row);
+	EXPECT_EQ(Row->Generated, 3);
+	auto Name = Row->GetWidgetForColumn("Name");
+	auto Editor = Row->GetWidgetForColumn("Editor");
+	ASSERT_TRUE(Name);
+	ASSERT_TRUE(Editor);
+	EXPECT_FALSE(Row->GetWidgetForColumn("Gap"));
+	EXPECT_FALSE(Row->GetWidgetForColumn("Extra"));
+	EXPECT_EQ(Root.Pick({59, 40}), Name);
+	EXPECT_NE(Root.Pick({60, 40}), Name);
+	EXPECT_FALSE(Editor->ContainsWidget(Root.Pick({139, 40})));
+	EXPECT_TRUE(Editor->ContainsWidget(Root.Pick({140, 40})));
+	EXPECT_NE(Root.Pick({139, 10}), Root.Pick({140, 10}));
+	ASSERT_TRUE(Root.SetFocus(Editor));
+	ASSERT_TRUE(Header->SetColumnWidth("Name", 90));
+	Root.Update();
+	EXPECT_FALSE(Editor->ContainsWidget(Root.Pick({159, 40})));
+	EXPECT_TRUE(Editor->ContainsWidget(Root.Pick({160, 40})));
+	EXPECT_EQ(Row->Generated, 3);
+	std::swap(Columns[0], Columns[2]);
+	ASSERT_TRUE(Header->SetColumns(Columns));
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), Editor);
+	EXPECT_EQ(Row->GetWidgetForColumn("Editor"), Editor);
+	EXPECT_TRUE(Editor->ContainsWidget(Root.Pick({10, 40})));
+	EXPECT_EQ(Root.Pick({299, 40}), Name);
+	ASSERT_TRUE(Header->SetColumnVisible("Extra", true));
+	Root.Update();
+	EXPECT_EQ(Row->Generated, 4);
+	ASSERT_TRUE(Row->GetWidgetForColumn("Extra"));
+	ASSERT_TRUE(Header->SetColumnVisible("Editor", false));
+	Root.Update();
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_FALSE(Row->GetWidgetForColumn("Editor"));
+	EXPECT_EQ(Row->GetWidgetForColumn("Name"), Name);
+	const FId Sorted[] = {{2}, {1}, {3}};
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	Root.Update();
+	EXPECT_EQ(List->GetVisibleRow(1), Row);
+	EXPECT_EQ(Row->GetWidgetForColumn("Name"), Name);
+	EXPECT_EQ(Row->Generated, 4);
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Order)));
+	Root.Update();
+	ASSERT_TRUE(List->ScrollBy(30));
+	Root.Update();
+	EXPECT_EQ(Row->GetItemId(), FId{3});
+	EXPECT_NE(Row->GetWidgetForColumn("Name"), Name);
+	EXPECT_EQ(Row->Generated, 7);
+}
+
+TEST(FMonaControls, HeaderSortIsOwnerControlledAndManualWidthTracksThePointer)
+{
+	using namespace Durin;
+	using ESort = EMonaColumnSort;
+	using ESize = EMonaColumnSize;
+	std::vector<ESort> Requests;
+	auto Header = MHeaderRow::Create({{"Name", "Name", ESize::Manual, 100, true, ESort::Descending},
+		{"Detail", "Detail"}}, [&](FName Id, ESort Mode) {
+			EXPECT_EQ(Id, FName("Name"));
+			Requests.push_back(Mode);
+		});
+	ASSERT_TRUE(Header);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({250, 40}, 1);
+	Root.SetContent(Header);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 10}}));
+	EXPECT_EQ(Requests, (std::vector{ESort::Descending}));
+	EXPECT_EQ(Header->GetSortMode(), ESort::None);
+	EXPECT_FALSE(Header->SetSort("Detail", ESort::Ascending));
+	ASSERT_TRUE(Header->SetSort("Name", ESort::Descending));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_EQ(Requests, (std::vector{ESort::Descending, ESort::Ascending}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {99, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {119, 10}}));
+	EXPECT_EQ(Header->GetColumns()[0].Width, 120);
+	Root.LoseCapture();
+	EXPECT_EQ(Header->GetColumns()[0].Width, 100);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {99, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {129, 10}}));
+	EXPECT_EQ(Header->GetColumns()[0].Width, 130);
+	EXPECT_EQ(Requests.size(), 2u);
+	ASSERT_TRUE(Header->SetColumns({{"Detail", "Detail"}}));
+	EXPECT_EQ(Header->GetSortMode(), ESort::None);
+	EXPECT_TRUE(Header->GetSortedColumn().IsNone());
+}
 
 TEST(FMonaControls, TableRowsPublishAfterBindingAndResetBeforeReuse)
 {

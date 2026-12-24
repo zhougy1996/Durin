@@ -333,6 +333,87 @@ TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
 	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
 }
 
+TEST_F(FMonaRetainedTests, TableViewportOwnsClippingRefreshAndScrollPublication)
+{
+	struct FView final : MTableViewBase
+	{
+		FView() : MTableViewBase(20) {}
+		int32 Count = 10000, Begin = 0, End = 0, Resets = 0;
+		auto GetLineCount() const -> int32 override { return Count; }
+		auto Refresh() -> void { RequestListRefresh(); }
+		auto RegenerateItems(int32 First, int32 Limit, bool Reset) -> void override
+		{
+			Begin = First;
+			End = Limit;
+			if (Reset) ++Resets;
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto View = std::make_shared<FView>();
+	Root.SetSurface({100, 55}, 1);
+	Root.SetContent(View);
+	View->Refresh();
+	View->Refresh();
+	EXPECT_TRUE(View->IsPendingRefresh());
+	Root.Update();
+	EXPECT_FALSE(View->IsPendingRefresh());
+	EXPECT_EQ(View->Resets, 1);
+	EXPECT_EQ(View->Begin, 0);
+	EXPECT_EQ(View->End, 3);
+	std::vector<float> Changes;
+	View->SetOnScrolled([&](FMonaTableScrollMetrics Metrics) {
+		Changes.push_back(Metrics.Offset);
+		EXPECT_EQ(View->Begin, static_cast<int32>(Metrics.Offset / 20));
+	});
+	EXPECT_TRUE(View->ScrollBy(15));
+	EXPECT_TRUE(View->ScrollBy(10));
+	EXPECT_FALSE(View->ScrollBy(std::numeric_limits<float>::infinity()));
+	EXPECT_TRUE(Changes.empty());
+	Root.Update();
+	EXPECT_EQ(Changes, (std::vector<float>{25}));
+	EXPECT_EQ(View->Begin, 1);
+	EXPECT_EQ(View->End, 4);
+	EXPECT_TRUE(View->SetScrollOffset(200000));
+	Root.Update();
+	EXPECT_EQ(View->GetScrollMetrics().Position(), 1);
+	EXPECT_EQ(View->End, 10000);
+	EXPECT_FALSE(Root.Dispatch({EMonaInput::Wheel, {2, 2}, EKey::None, -1}));
+	View->Count = 2;
+	View->Refresh();
+	Root.Update();
+	EXPECT_EQ(View->GetOffset(), 0);
+	EXPECT_EQ(View->GetScrollMetrics().ThumbFraction(), 1);
+	EXPECT_EQ(Changes, (std::vector<float>{25, 199945, 0}));
+}
+
+TEST_F(FMonaRetainedTests, PanelReorderingRequiresAnExactPermutationAndRetainsCapture)
+{
+	struct FPanel final : MHorizontalBox
+	{
+		using MWidget::SetChildOrder;
+	};
+	FMonaWidgetRoot Root;
+	auto Panel = std::make_shared<FPanel>();
+	auto Source = std::make_shared<FDragSource>();
+	auto Other = std::make_shared<MBox>(FVector2f{40, 20}, 1);
+	Panel->AddChild(Source);
+	Panel->AddChild(Other);
+	Root.SetSurface({80, 20}, 1);
+	Root.SetContent(Panel);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 5}}));
+	ASSERT_EQ(Root.GetCapture(), Source);
+	EXPECT_FALSE(Panel->SetChildOrder({Source}));
+	EXPECT_FALSE(Panel->SetChildOrder({Other, Other}));
+	EXPECT_FALSE(Panel->SetChildOrder({Source, std::make_shared<MWidget>()}));
+	EXPECT_EQ(Root.Pick({5, 5}), Source);
+	ASSERT_TRUE(Panel->SetChildOrder({Other, Source}));
+	EXPECT_EQ(Root.Pick({5, 5}), Other);
+	EXPECT_EQ(Root.GetCapture(), Source);
+	EXPECT_EQ(Source->Lost, 0);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {5, 5}}));
+	EXPECT_EQ(Source->Releases, 1);
+}
+
 TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 {
 	FMonaWidgetRoot Root;

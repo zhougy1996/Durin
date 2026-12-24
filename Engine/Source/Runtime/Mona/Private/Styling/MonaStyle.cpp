@@ -57,6 +57,12 @@ namespace Durin
 		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
 	}
 
+	auto FMonaTableScrollBarStyle::IsValid() const -> bool
+	{
+		return std::isfinite(Thickness) && Thickness > 0 && std::isfinite(MinimumThumb) && MinimumThumb > 0
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+	}
+
 	auto FMonaTableRowStyle::IsValid() const -> bool
 	{
 		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
@@ -99,6 +105,7 @@ namespace Durin
 		Validate(&FMonaStyles::Numeric, "Numeric");
 		Validate(&FMonaStyles::Splitter, "Splitter");
 		Validate(&FMonaStyles::TableRow, "TableRow");
+		Validate(&FMonaStyles::TableScrollBar, "TableScrollBar");
 		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
 	}
 
@@ -123,6 +130,7 @@ namespace Durin
 		Add(Values.Numeric.Range);
 		for (const auto* Brush : Values.Splitter.Brushes()) Add(*Brush);
 		for (const auto* Brush : Values.TableRow.Brushes()) Add(*Brush);
+		for (const auto* Brush : Values.TableScrollBar.Brushes()) Add(*Brush);
 		return Images;
 	}
 }

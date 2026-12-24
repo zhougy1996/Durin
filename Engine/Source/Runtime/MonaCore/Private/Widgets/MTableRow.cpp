@@ -76,13 +76,7 @@ namespace Durin
 	{
 		auto List = GetOwnerList();
 		if (!List || !DropZone) return;
-		const auto Clip = List->GetArrangedClip();
-		const float Band = std::min(24.f, (Clip.Max.y - Clip.Min.y) * 0.25f);
-		if (Band <= 0 || !Clip.Contains(Event.Pointer.Position)) return;
-		const float Y = Event.Pointer.Position.y;
-		const float Speed = std::max(0.f, 1.f - (Clip.Max.y - Y) / Band)
-			- std::max(0.f, 1.f - (Y - Clip.Min.y) / Band);
-		if (Speed != 0) List->ScrollBy(Speed * List->RowHeight * 10.f * DeltaSeconds);
+		List->ScrollAtEdge(Event.Pointer.Position, DeltaSeconds);
 	}
 
 	auto MTableRowBase::IsCaptureGeometryValid() const -> bool

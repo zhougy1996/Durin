@@ -39,6 +39,11 @@ namespace Durin
 		FMonaMargin Padding{};
 		EMonaAlign Horizontal = EMonaAlign::Fill;
 		EMonaAlign Vertical = EMonaAlign::Fill;
+		auto IsValid() const -> bool
+		{
+			return Padding.Left >= 0 && Padding.Right >= 0 && Padding.Top >= 0 && Padding.Bottom >= 0
+				&& std::isfinite(Padding.Left + Padding.Right) && std::isfinite(Padding.Top + Padding.Bottom);
+		}
 		auto operator==(const FMonaSlot&) const -> bool = default;
 	};
 
@@ -338,6 +343,8 @@ namespace Durin
 		MONACORE_API auto CanChange() const -> bool;
 		auto GetChildren() const -> const std::vector<std::shared_ptr<MWidget>>& { return Children; }
 		MONACORE_API auto Invalidate(EMonaDirty Reason) -> void;
+		// Reorder an exact permutation without detaching surviving interactive subtrees.
+		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
 		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
 		MONACORE_API virtual auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void;
 		virtual auto HasDynamicChildren() const -> bool { return false; }
@@ -359,7 +366,7 @@ namespace Durin
 		friend class MPanel;
 		friend class MFixedPanel;
 		friend class MCompoundWidget;
-		friend class MListView;
+		friend class MTableViewBase;
 		template<typename> friend class TMonaPanel;
 		using FPlacementData = std::variant<std::monostate, FMonaBoxSize, int32, FMonaGridCell>;
 		virtual auto OnSlotsChanged() -> void {}
@@ -539,8 +546,60 @@ namespace Durin
 		bool bDeferred = false;
 	};
 
+	// Logical units. Offset and viewport describe the scrolling body only.
+	struct FMonaTableScrollMetrics
+	{
+		float Offset, Viewport, Content;
+		auto MaxOffset() const -> float { return std::max(0.f, Content - Viewport); }
+		auto ThumbFraction() const -> float { return Content > Viewport ? Viewport / Content : 1.f; }
+		auto Position() const -> float { return MaxOffset() > 0 ? std::clamp(Offset / MaxOffset(), 0.f, 1.f) : 0.f; }
+	};
+
+	// A vertical virtual viewport. Derived views map visible lines to model items and widgets.
+	class MTableViewBase : public MWidget
+	{
+	public:
+		using FOnScrolled = std::function<void(FMonaTableScrollMetrics)>;
+		auto GetOffset() const -> float { return Offset; }
+		auto GetLineHeight() const -> float { return LineHeight; }
+		auto IsPendingRefresh() const -> bool { return bRefresh; }
+		MONACORE_API auto GetContentHeight() const -> float;
+		MONACORE_API auto GetScrollMetrics() const -> FMonaTableScrollMetrics;
+		MONACORE_API auto SetScrollOffset(float Value) -> bool;
+		MONACORE_API auto ScrollBy(float Delta) -> bool;
+		MONACORE_API auto SetOnScrolled(FOnScrolled Callback) -> void;
+		MONACORE_API auto ScrollAtEdge(FVector2f Position, float DeltaSeconds) -> bool;
+
+	protected:
+		MONACORE_API explicit MTableViewBase(float InLineHeight);
+		enum class ERowEdge { Start, End };
+		MONACORE_API auto InsertRow(ERowEdge Edge, std::shared_ptr<MWidget> Row) -> bool;
+		MONACORE_API auto RemoveRow(const std::shared_ptr<MWidget>& Row) -> bool;
+		MONACORE_API auto RequestListRefresh() -> void;
+		auto GetRefreshVersion() const -> uint64 { return Generation; }
+		MONACORE_API auto LineBounds(int32 Index) const -> FMonaRect;
+		virtual auto GetLineCount() const -> int32 = 0;
+		virtual auto ResolveOffset(bool Reset) -> float { return Offset; }
+		virtual auto OnManualScroll() -> void {}
+		virtual auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void = 0;
+		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
+		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+
+	private:
+		auto IsVerticalScrollOwner() const -> bool final { return true; }
+		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
+		auto HasDynamicChildren() const -> bool final { return true; }
+		MONACORE_API auto UpdateChildrenAfterLayout() -> void final;
+		auto ApplyOffset(float Value) -> bool;
+		const float LineHeight;
+		float Offset = 0, PublishedOffset = 0;
+		uint64 Generation = 0;
+		bool bRefresh = false;
+		FOnScrolled OnScrolled;
+	};
+
 	// Fixed-height rows. A generator receives only detached widgets for recycling.
-	class MListView final : public MWidget
+	class MListView final : public MTableViewBase
 	{
 	public:
 		using FGenerate = std::function<std::shared_ptr<MWidget>(int32, std::shared_ptr<MWidget>)>;
@@ -567,33 +626,27 @@ namespace Durin
 		MONACORE_API auto ClearSelection() -> bool;
 
 		MONACORE_API auto RequestScrollIntoView(FMonaListItemId Item) -> bool;
-		MONACORE_API auto ScrollBy(float Delta) -> bool;
-		auto GetOffset() const -> float { return Offset; }
 		// Lookups describe mounted rows only. A pending refresh revokes the old mapping.
 		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto GetVisibleRow(FMonaListItemId Item) const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
-		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
-		auto IsVerticalScrollOwner() const -> bool override { return true; }
-		MONACORE_API auto RevealRect(FMonaRect Target) -> float override;
 		MONACORE_API auto RequestAdjacentRow(const MWidget& Child, bool Reverse) const -> FRowRequest override;
-		uint64 Generation = 0;
-		auto HasDynamicChildren() const -> bool override { return true; }
-		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
+		auto GetLineCount() const -> int32 override { return ItemCount(); }
+		auto OnManualScroll() -> void override { ScrollTarget.reset(); }
+		MONACORE_API auto ResolveOffset(bool Reset) -> float override;
+		MONACORE_API auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override;
 		friend class MTableRowBase;
 		uint64 RowInteractionRevision = 0;
-		auto UpdateRows() -> void;
+		auto UpdateRows(int32 Begin, int32 End, bool Reset) -> void;
 		auto SelectOnClick(FMonaListItemId Item, EKeyModFlags Mods) -> void;
 		auto RequestRefresh() -> void;
-		auto AdjustOffset(const FSource& Old) -> void;
 		auto GenerateRow(int32 Index, std::shared_ptr<MWidget> Row) const -> std::shared_ptr<MWidget>;
-		auto RowBounds(int32 Index) const -> FMonaRect;
 		using EOperation = FMonaListSelectionModel::EOperation;
 		auto SupportsKeyboardFocus() const -> bool override { return Selection.GetMode() != EMonaSelectionMode::None; }
 		auto ApplySelection(EOperation Operation, FMonaListItemId Item, EMonaSelectInfo Info) -> bool;
@@ -604,11 +657,8 @@ namespace Durin
 		std::variant<FGenerate, FGenerateItem> Generate;
 		FSource Source, BoundSource;
 		std::optional<FMonaListItemId> ScrollTarget;
-		float RowHeight;
-		float Offset = 0;
 		int32 Count = 0;
 		int32 First = 0;
-		bool bRefresh = false;
 	};
 
 	class MLeafWidget : public MWidget {};
