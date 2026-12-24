@@ -499,9 +499,6 @@ namespace Durin
 					"Metal vertex buffer has no native allocation.");
 				RenderEncoder->setVertexBuffer(Buffer->GetHandle(), Offset, Stream);
 				BoundVertexStreams |= uint16(1u << Stream);
-#if ENABLE_RHI_VALIDATION
-				Streams[Stream] = {Resource, Offset};
-#endif
 				Active->NativeResources.push_back(NS::RetainPtr(Buffer->GetHandle()));
 				Active->ResourceOwners.emplace_back(Buffer);
 			}
@@ -1439,11 +1436,6 @@ namespace Durin
 			uint32 RenderHeight = 0;
 			TRefCountPtr<FMetalGraphicsPipelineState> GraphicsPipeline;
 			uint16 BoundVertexStreams = 0;
-#if ENABLE_RHI_VALIDATION
-			// Active owns these buffers. BoundVertexStreams gates access across encoder resets.
-			struct FStream { FRHIBuffer* Buffer; uint32 Offset; };
-			std::array<FStream, 16> Streams{};
-#endif
 			FBufferRHIRef IndexBuffer;
 			uint32 IndexBufferOffset = 0;
 			FMetalParameterState GraphicsParameters;

@@ -83,7 +83,6 @@ namespace Durin::VulkanRHI
 			: Payloads(std::move(InPayloads)) {}
 		FVulkanRecordedAccess RecordedAccess;
 		uint32 Family = VK_QUEUE_FAMILY_IGNORED;
-		void ReplayAccess();
 		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
 	};
 

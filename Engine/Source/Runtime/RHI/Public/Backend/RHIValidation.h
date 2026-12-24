@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RHITransition.h"
 #include "RHIContext.h"
+#include "Backend/RHIValidationTracker.h"
 
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
@@ -52,13 +53,11 @@ namespace Durin::RHIValidation
 		} while (false)
 
 	RHI_API void SetAccess(const FRHIResourceRange& Resource, ERHIAccess Access, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
-	RHI_API void Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
 #else
 	#define RHI_VALIDATION_CHECK(Expression) ((void)0)
 	#define RHI_VALIDATION_CHECKF(Expression, ...) ((void)0)
 
 	inline void SetAccess(const FRHIResourceRange&, ERHIAccess, ERHIPipeline = ERHIPipeline::Graphics) {}
-	inline void Commit(const FRHITransitionInfo&, ERHIPipeline = ERHIPipeline::Graphics) {}
 #endif
 
 	// The containing state identifies the generation. Never keep a borrowed
@@ -83,7 +82,12 @@ namespace Durin::RHIValidation
 	{
 		std::array<ERHIAccess, size_t(ERHIPipeline::Num)> Access{};
 		ERHIPipeline Pipelines = ERHIPipeline::None;
+#if ENABLE_RHI_VALIDATION
+		// Keep the last access for barrier sources and publication after a UAV write.
+		bool bUAVWritten = false;
+#endif
 		std::array<uint64, size_t(ERHIPipeline::Num)> LastTransitionFences{};
+		bool operator==(const FSubresourceState&) const = default;
 		bool Validate(ERHIAccess Expected, ERHIAccess& Tracked, EAccessCheck Mode,
 			ERHIPipeline RequiredPipelines, ERHIAccess AllowedReads) const;
 		void Apply(ERHIAccess After, ERHIPipeline Target, ERHIPipeline Participant);

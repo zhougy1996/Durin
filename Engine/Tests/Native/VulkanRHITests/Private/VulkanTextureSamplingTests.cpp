@@ -1059,6 +1059,8 @@ namespace Durin
 				}
 				if (bCompute)
 				{
+					if (Pixel) Commands.Transition(std::array{FRHITransitionInfo::Whole(Output,
+						ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite)});
 					Commands.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Pixel), &Pixel);
 					if (bIndirect) Commands.DispatchIndirect(Indirect, 0);
 					else Commands.Dispatch(1, 1, 1);
@@ -1221,6 +1223,8 @@ namespace Durin
 				if (I == 1) Discard(Color, 11);
 				if (I == 2) Discard(Green, 21);
 				if (I == 3) Discard(Blue, 31);
+				if (I) Cmd.Transition(std::array{FRHITransitionInfo::Whole(Result,
+					ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite)});
 				Cmd.PushConstants(EShaderStageFlags::Compute, 0, sizeof(I), &I);
 				if (I == 3) Cmd.DispatchIndirect(Arguments, Offset);
 				else Cmd.Dispatch(1, 1, 1);

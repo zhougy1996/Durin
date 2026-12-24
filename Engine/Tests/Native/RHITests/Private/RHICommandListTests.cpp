@@ -556,6 +556,8 @@ namespace Durin::RHICommandListTest
 			public:
 				explicit FChild(FParallelTestContext& InParent) : Parent(InParent)
 				{ bRetainGPUStorage = Parent.bRetainGPUStorage; }
+				// The synthetic history below participates in replay only.
+				void RHITransition(std::span<const FRHITransitionInfo>) override {}
 				auto RHIDraw(const FRHIDrawArguments& Args) -> void override
 				{
 					EXPECT_TRUE(IsExecutingRHICommands());
@@ -573,10 +575,9 @@ namespace Durin::RHICommandListTest
 					if (Parent.ChildHistory)
 					{
 						const bool First = Args.VertexCount == 1;
-						RecordValidationTransfer(RHIValidation::FTransition::Capture(std::array{FRHITransitionInfo{Parent.ChildHistory, 0, 16,
+						GetHighestLevelContext().RHITransition(std::array{FRHITransitionInfo{Parent.ChildHistory, 0, 16,
 							First ? ERHIAccess::Discard : ERHIAccess::TransferRead,
-							First ? ERHIAccess::TransferRead : ERHIAccess::TransferWrite}},
-							ERHIPipeline::Graphics));
+							First ? ERHIAccess::TransferRead : ERHIAccess::TransferWrite}});
 					}
 #endif
 					if (Args.VertexCount == 1)
@@ -2940,6 +2941,10 @@ namespace Durin::RHICommandListTest
 
 	TEST(FRHICommandListTests, DeviceDecoratorPreservesNativeResultsAndScopedContextLifetime)
 	{
+#if !ENABLE_RHI_VALIDATION
+		static_assert(!RHIValidation::IsEnabled());
+		static_assert(std::is_empty_v<RHIValidation::FContextScope>);
+#endif
 		EXPECT_FALSE(RHIValidation::CreateDevice(nullptr));
 		struct FDevice final : FIndirectTestRHI
 		{
@@ -2964,6 +2969,8 @@ namespace Durin::RHICommandListTest
 			auto* Default = Device->RHIGetDefaultContext();
 			ASSERT_TRUE(Default);
 			{
+				FRHICommandListExecutor FromNative(Native->Default);
+				FRHICommandListExecutor FromOuter(*Default);
 				RHIValidation::FContextScope Override;
 				EXPECT_EQ(Override.Get(Default), Default);
 				EXPECT_EQ(Override.Get(&Native->Default), Default);
@@ -3045,16 +3052,16 @@ namespace Durin::RHICommandListTest
 					constexpr auto Read = ERHIAccess::ComputeShaderRead;
 					const auto Bytes = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::Discard, Read);
 					const auto Texture = FRHITransitionInfo::Whole(Image.GetReference(), ERHIAccess::Discard, Read);
-					auto UseBuffer = [&] { Compute.ValidateBufferAccess(Buffer, 0, 64, Read); };
+					auto UseBuffer = [&] { Compute.ValidateAccess({Buffer, 0, 64}, Read); };
 					auto UseImage = [&] {
-						Compute.ValidateTextureAccess(Image, Texture.Range, Read, RHIValidation::EAccessCheck::Binding);
+						Compute.ValidateAccess({Image, Texture.Range}, Read, RHIValidation::EAccessCheck::Binding);
 					};
-					RHIValidation::Commit(Bytes, ERHIPipeline::Graphics);
-					RHIValidation::Commit(Texture, ERHIPipeline::Graphics);
+					RHIValidation::SetAccess(Bytes, Read, ERHIPipeline::Graphics);
+					RHIValidation::SetAccess(Texture, Read, ERHIPipeline::Graphics);
 					EXPECT_DEATH({ UseBuffer(); Queue->RHISubmitCommands(); }, "RHI buffer use mismatch");
 					EXPECT_DEATH({ UseImage(); Queue->RHISubmitCommands(); }, "RHI texture use mismatch");
-					RHIValidation::Commit(Bytes, ERHIPipeline::All);
-					RHIValidation::Commit(Texture, ERHIPipeline::All);
+					RHIValidation::SetAccess(Bytes, Read, ERHIPipeline::All);
+					RHIValidation::SetAccess(Texture, Read, ERHIPipeline::All);
 					UseBuffer();
 					UseImage();
 					Queue->RHISubmitCommands();
@@ -3421,13 +3428,13 @@ namespace Durin::RHICommandListTest
 		constexpr auto Graphics = ERHIPipeline::Graphics;
 		constexpr auto Async = ERHIPipeline::AsyncCompute;
 		const auto Whole = FRHITransitionInfo::Whole(Raw, ERHIAccess::Discard, Read);
-		RHIValidation::Commit(Whole, Graphics);
-		RHIValidation::Commit({Raw, 16, 16, Read, Read}, Async);
+		RHIValidation::SetAccess(Whole, Read, Graphics);
+		RHIValidation::SetAccess({Raw, 16, 16}, Read, Async);
 		EXPECT_TRUE(RHIValidation::FResourceIdentity(Raw, 48, 16).Validate(Read, Async));
 		FPublicationContext Context;
 		const std::array Publication{FRHITrackedAccessInfo{Raw, Read, Graphics}};
 		EXPECT_DEATH(Context.Publish(Publication), "Invalid access publication");
-		RHIValidation::Commit({Raw, 16, 16, Read, Read}, Graphics);
+		RHIValidation::SetAccess({Raw, 16, 16}, Read, Graphics);
 		EXPECT_TRUE(RHIValidation::FResourceIdentity(Raw, 48, 16).Validate(Read, Graphics));
 		Context.Publish(Publication);
 
@@ -3435,14 +3442,14 @@ namespace Durin::RHICommandListTest
 			"Layers", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource));
 		constexpr auto Sample = ERHIAccess::ComputeShaderRead;
 		const auto Initial = FRHITransitionInfo::Whole(Image.GetReference(), ERHIAccess::Discard, Sample);
-		RHIValidation::Commit(Initial, Async);
-		RHIValidation::Commit({Image.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1}, Sample, Sample}, Graphics);
+		RHIValidation::SetAccess(Initial, Sample, Async);
+		RHIValidation::SetAccess({Image.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1}}, Sample, Graphics);
 		const std::array Final{FRHITrackedAccessInfo{Image.GetReference(), Sample, Async}};
 		EXPECT_DEATH(Context.Publish(Final), "Invalid access publication");
 		// Shared access permits async reads but cannot be published as async-only.
-		RHIValidation::Commit(Initial, ERHIPipeline::All);
+		RHIValidation::SetAccess(Initial, Sample, ERHIPipeline::All);
 		EXPECT_DEATH(Context.Publish(Final), "Invalid access publication");
-		RHIValidation::Commit(Initial, Async);
+		RHIValidation::SetAccess(Initial, Sample, Async);
 		Context.Publish(Final);
 		EXPECT_EQ(Image->GetTrackedAccess().Pipelines, Async);
 #endif
@@ -4154,6 +4161,18 @@ namespace Durin::RHICommandListTest
 		EXPECT_TRUE(FResourceIdentity(A, 8, 16).Validate(Read, Graphics));
 		EXPECT_TRUE(FResourceIdentity(A, 32, 32).Validate(Read, Graphics));
 		EXPECT_TRUE(FResourceIdentity(B, 0, 32).Validate(ERHIAccess::None, Graphics));
+		constexpr auto UAV = ERHIAccess::ComputeShaderReadWrite;
+		A->GetValidationState().Apply(UAV);
+		B->GetValidationState().Apply(UAV);
+		View = MakeRefCount<FView>();
+		View->Backing = A.GetReference();
+		FUAVWrites Writes{UAV, Graphics, {"Dispatch"}};
+		Writes.Resources.Push({View, 0, 16});
+		Tracker.AddOp(std::move(Writes));
+		View->Backing = B.GetReference();
+		Replay.Submit(Tracker.Finalize());
+		EXPECT_FALSE(FResourceIdentity(A, 32, 16).Validate(UAV, Graphics, EAccessCheck::Binding));
+		EXPECT_TRUE(FResourceIdentity(View, 0, 16).Validate(UAV, Graphics, EAccessCheck::Binding));
 		EXPECT_EQ(A->GetRefCount(), 1u);
 	}
 
@@ -4580,6 +4599,37 @@ namespace Durin::RHICommandListTest
 		EXPECT_DEATH(Write(B, 0, 1, 1, Depth), "source pipelines mismatch.*mip=1 layer=1");
 		Write(B, 1, 1, 1, Depth);
 		Replay.Drain(true);
+	}
+
+	TEST(FRHICommandListTests, UAVDecayPreservesBarrierSourceAndOnlyRearmsTransitionedMips)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto Write = ERHIAccess::GraphicsShaderReadWrite;
+		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
+			"Decay", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2).SetFlags(ETextureCreateFlags::Storage));
+		const FRHITextureSubresourceRange All{ERHITextureAspect::Color, 0, 2, 0, 1};
+		const FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const FRHITextureSubresourceRange Second{ERHITextureAspect::Color, 1, 1, 0, 1};
+		FQueueReplay Replay;
+		FTracker Tracker;
+		auto Draw = [&](FRHITextureSubresourceRange Range) {
+			FUAVWrites Writes{Write, G, {"Draw", "Storage"}};
+			Writes.Resources.Push({Image, Range});
+			Tracker.AddOp(std::move(Writes));
+			Replay.Submit(Tracker.Finalize());
+		};
+		Tracker.Transition(std::array{FRHITransitionInfo{Image, All, ERHIAccess::Discard, Write}}, G);
+		Draw(All);
+		Tracker.AddOp(FSetTrackedAccess{{Image, All}, {Write, G}});
+		Tracker.Transition(std::array{FRHITransitionInfo{Image, First, Write, Write}}, G);
+		Draw(First);
+		EXPECT_DEATH(Draw(Second), "Draw pass=Storage.*Missing UAV barrier.*mip=1");
+		Tracker.Transition(std::array{FRHITransitionInfo{Image, All, Write, Write}}, G);
+		Draw(Second);
+		Draw(First);
+		EXPECT_DEATH(Draw(First), "Missing UAV barrier.*mip=0");
 	}
 
 	TEST(FRHICommandListTests, PartialUseAfterSignalLeavesTextureCompactUntilTransition)
@@ -5011,8 +5061,8 @@ namespace Durin::RHICommandListTest
 		EXPECT_TRUE(Is(ERHIAccess::None));
 		std::array Ready{std::move(Prefix), std::move(First), std::move(Second)};
 		EXPECT_DEATH({
-			Native.Default.ValidateBufferAccess(Buffer, 0, 16, Read);
-			Native.Default.ValidateBufferAccess(Buffer, 16, 16, Write);
+			Parent.ValidateAccess({Buffer, 0, 16}, Read);
+			Parent.ValidateAccess({Buffer, 16, 16}, Write);
 			auto Invalid = Parent.RHIFinalizeLocalCommands();
 			std::swap(Ready.back(), Invalid);
 			Submission.Submit(Ready);
@@ -5020,8 +5070,8 @@ namespace Durin::RHICommandListTest
 		EXPECT_DEATH({
 			Native.Default.Record(Buffer, ERHIAccess::Discard, Read);
 			Native.Default.Record(Buffer, Read, Write);
-			Native.Default.ValidateBufferAccess(Buffer, 0, 16, Read);
-			Native.Default.ValidateBufferAccess(Buffer, 16, 16, Write);
+			Parent.ValidateAccess({Buffer, 0, 16}, Read);
+			Parent.ValidateAccess({Buffer, 16, 16}, Write);
 			Parent.RHISubmitCommands();
 		}, "RHI buffer use mismatch.*offset=0, size=16");
 		Submission.Submit(Ready);
@@ -6150,6 +6200,42 @@ namespace Durin::RHICommandListTest
 #endif
 	}
 
+	TEST(FRHICommandListTests, DispatchConsumesUAVPermissionOncePerBackingAcrossSubmissions)
+	{
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		struct FPipeline final : FRHIComputePipelineState
+		{
+			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
+			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		};
+		FRecordingCommandContext Native;
+		RHIValidation::FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto PSO = MakeRefCount<FPipeline>();
+		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+			EShaderStageFlags::Compute, 0, ERHIBindingType::BufferUAV, 2);
+		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, FXxHash128{}));
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Output", 64, 4,
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
+		FRHICommandList Commands;
+		auto A = CreateShaderBufferView(Commands, Buffer, ERHIBindingType::BufferUAV, 0, 16);
+		auto B = CreateShaderBufferView(Commands, Buffer, ERHIBindingType::BufferUAV, 32, 16);
+		constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
+		Buffer->GetValidationState().Apply(Write);
+		Context->RHISetComputePipelineState(*PSO);
+		Context->RHISetShaderParameters(Shader, std::array{
+			FRHIShaderParameterResource{A, 0, 0, 0, ERHIBindingType::BufferUAV},
+			FRHIShaderParameterResource{B, 0, 0, 1, ERHIBindingType::BufferUAV}});
+		auto Dispatch = [&] { Context->RHIDispatch(1, 1, 1); Context->RHISubmitCommands(); };
+		Context->RHIDispatch(0, 1, 1);
+		Dispatch();
+		EXPECT_DEATH(Dispatch(), "Dispatch.*Missing UAV barrier.*offset=0, size=16");
+		Context->RHITransition(std::array{FRHITransitionInfo::Whole(Buffer, Write, Write)});
+		Dispatch();
+#endif
+	}
+
 	TEST(FRHICommandListTests, IndexedDrawValidatesStreamBoundsAndUnbinds)
 	{
 #if ENABLE_RHI_VALIDATION
@@ -6247,6 +6333,20 @@ namespace Durin::RHICommandListTest
 		Use(ERHIAccess::GraphicsShaderRead | ERHIAccess::TransferRead);
 		EXPECT_DEATH(Use(ERHIAccess::GraphicsShaderReadWrite), "Draw pass=Storage.*offset=4, size=16");
 		EXPECT_DEATH(Use(ERHIAccess::TransferWrite), "Draw pass=Storage.*offset=4, size=16");
+
+		auto Writer = MakeRefCount<FPipeline>();
+		Writer->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+			EShaderStageFlags::Fragment, 0, ERHIBindingType::BufferUAV);
+		Context->RHISetGraphicsPipelineState(*Writer);
+		Context->RHISetShaderParameters(Shader, std::array{FRHIShaderParameterResource{
+			.Resource = UAV, .Type = ERHIBindingType::BufferUAV}});
+		Buffer->GetValidationState().Apply(ERHIAccess::GraphicsShaderReadWrite);
+		Context->RHIBeginRenderPass({}, "Writer");
+		Context->RHIDraw({.VertexCount = 3});
+		EXPECT_DEATH({ Context->RHIDraw({.VertexCount = 3}); Context->RHISubmitCommands(); },
+			"Draw pass=Writer.*Missing UAV barrier");
+		Context->RHIEndRenderPass();
+		Context->RHISubmitCommands();
 #endif
 	}
 

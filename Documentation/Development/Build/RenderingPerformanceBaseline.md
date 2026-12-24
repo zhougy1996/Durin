@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Selection
 
@@ -88,6 +88,12 @@ reuse unchanged bindings, replace one uniform binding while retaining storage,
 or reset the same pipeline and restore its bindings. Pipeline reset measures
 the existing reset boundary; it does not measure a change to a different PSO.
 The fixture checks all output pixels, including alternating uniform values.
+
+The compute loop orders consecutive writes to the same image with a
+[UAV barrier](../../Runtime/Rendering/RHI/RHIResourceTransitions.md#uav-write-decay),
+including across frames. The barrier is outside the per-command producer
+timers and contributes to combined and replay time. Compare compute timings
+only with runs using the same barriers.
 
 For each scenario, six runs provide three reference A/A pairs, with 30 warm-up
 and 120 measured samples per run. `BindingTiming/samples.csv` records producer
@@ -181,3 +187,4 @@ target inventory or quietly redefine authority.
 - [2026-12-15 Vulkan translation diagnostic receipt](RenderingPerformanceBaselineReceipt20261215.md)
 - [2026-12-15 ordinary translation follow-up](RenderingPerformanceBaselineReceipt20261215P7.md)
 - [2026-12-15 independent raster replay](RenderingPerformanceBaselineReceipt20261215P8.md)
+- [2026-12-24 RHI validation costs on Vulkan](RenderingPerformanceBaselineReceipt20261224.md)

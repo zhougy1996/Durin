@@ -144,6 +144,11 @@ namespace Durin
 			return Recorder;
 		}
 
+		static auto From(IRHICommandContext& Context) -> FValidationContext*
+		{
+			return static_cast<FValidationContext*>(Context.GetLowestLevelContext().WrappingContext);
+		}
+
 		void Flush(bool bSubmitting)
 		{
 			require(Serial);
@@ -152,6 +157,13 @@ namespace Durin
 		}
 
 		RHIValidation::FDiagnostic Diagnostic;
+
+		void AssertAccess(RHIValidation::FResourceIdentity Identity, ERHIAccess Access,
+			RHIValidation::EAccessCheck Mode, uint32 CopyRegion = UINT32_MAX)
+		{
+			Tracker().AddOp(RHIValidation::FAssert{std::move(Identity), Access, GetPipeline(), Mode, CopyRegion, Diagnostic});
+		}
+
 		TRefCountPtr<FRHIGraphicsPipelineState> GraphicsPSO;
 		TRefCountPtr<FRHIComputePipelineState> ComputePSO;
 		FValidationBindings Graphics, Compute;
@@ -166,7 +178,7 @@ namespace Durin
 		FName PassName;
 		std::optional<FRHIRenderTargetLayout> PassLayout;
 
-		void CheckParameter(const FRHIShaderParameterResource& P, bool IsCompute, bool Consume)
+		void CheckParameter(const FRHIShaderParameterResource& P, bool IsCompute, RHIValidation::FUAVWrites* Writes = nullptr)
 		{
 			RHI_VALIDATION_CHECKF(P.Resource, "Null resource set={} binding={} pass={}", P.SetIndex, P.BindingIndex, PassName.ToString());
 			const auto Type = P.Resource->GetResourceType();
@@ -183,13 +195,10 @@ namespace Durin
 				auto* Texture = View ? View->GetTexture() : static_cast<FRHITexture*>(P.Resource);
 				const auto Usage = Sampled ? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
 				const auto Desc = View ? View->GetDesc().Texture : MakeDefaultTextureViewDesc(*Texture, Usage);
-				if (!Consume) RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
-				if (Consume)
-				{
-					const auto Read = IsCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
-					const auto Write = IsCompute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
-					WrappedContext->ValidateTextureAccess(Texture, Desc.Range, Sampled ? Read : Write, RHIValidation::EAccessCheck::Binding);
-				}
+				if (!Writes) RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
+				else if (!Sampled) Writes->Resources.Push({Texture, Desc.Range});
+				else AssertAccess({Texture, Desc.Range}, IsCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead,
+					RHIValidation::EAccessCheck::Binding);
 				return;
 			}
 			const bool Uniform = P.Type == ERHIBindingType::UniformBuffer || P.Type == ERHIBindingType::UniformBufferDynamic;
@@ -207,7 +216,7 @@ namespace Durin
 				&& Range.Size && Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
 				"Invalid shader buffer range set={} binding={} offset={} size={} capacity={}",
 				P.SetIndex, P.BindingIndex, Offset, Range.Size, Buffer->GetSize());
-			if (!Consume)
+			if (!Writes)
 			{
 				RHI_VALIDATION_CHECK(ValidateBufferViewDesc(Buffer, Range));
 				if (Uniform)
@@ -220,7 +229,8 @@ namespace Durin
 				}
 				return;
 			}
-			WrappedContext->ValidateBufferAccess(Buffer, Offset, Range.Size, ShaderBufferAccess(P.Type, IsCompute),
+			if (IsBufferUAVBinding(P.Type)) Writes->Resources.Push({Buffer, Offset, Range.Size});
+			else AssertAccess({Buffer, Offset, Range.Size}, ShaderBufferAccess(P.Type, IsCompute),
 				RHIValidation::EAccessCheck::Binding);
 		}
 
@@ -228,7 +238,10 @@ namespace Durin
 		{
 			if (!Bindings.Layout) return;
 			Bindings.CheckComplete(PassName);
-			for (const auto& P : Bindings.Resources) CheckParameter(P, IsCompute, true);
+			RHIValidation::FUAVWrites Writes{IsCompute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite,
+				GetPipeline(), Diagnostic};
+			for (const auto& P : Bindings.Resources) CheckParameter(P, IsCompute, &Writes);
+			if (!Writes.Resources.View().empty()) Tracker().AddOp(std::move(Writes));
 		}
 
 		void ValidateDispatch()
@@ -252,7 +265,7 @@ namespace Durin
 					&& (GPUSelected ? 1 : Start + Length) <= (Buffer->GetSize() - Stream.Offset) / Stride,
 					"Invalid draw stream range pass={} first={} count={} stride={}", PassName.ToString(), Start, Length, Stride);
 				const uint64 Offset = Stream.Offset + (GPUSelected ? 0 : Start * Stride);
-				WrappedContext->ValidateBufferAccess(Buffer, Offset, GPUSelected ? Buffer->GetSize() - Offset : Length * Stride,
+				AssertAccess({Buffer, Offset, GPUSelected ? Buffer->GetSize() - Offset : Length * Stride},
 					Access, RHIValidation::EAccessCheck::Binding);
 			};
 			if constexpr (Indexed)
@@ -299,7 +312,7 @@ namespace Durin
 				for (const auto& Prior : Used)
 					RHI_VALIDATION_CHECKF(!Range.Overlaps(Prior), "Overlapping attachments pass={}", Diagnostic.Pass.ToString());
 				Used.push_back(Range);
-				WrappedContext->ValidateTextureAccess(Texture, Desc.Range, Access,
+				AssertAccess({Texture, Desc.Range}, Access,
 					Access == ERHIAccess::DepthStencilRead ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
 			};
 			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
@@ -354,7 +367,7 @@ namespace Durin
 		{
 			const auto Result = ValidateIndirectArgumentBuffer(Buffer, Offset, Size, true);
 			RHI_VALIDATION_CHECKF(Result.has_value(), "Invalid indirect arguments: {}", ToString(Result.error()));
-			WrappedContext->ValidateBufferAccess(Buffer, Offset, Size, ERHIAccess::IndirectArgumentRead,
+			AssertAccess({Buffer, Offset, Size}, ERHIAccess::IndirectArgumentRead,
 				RHIValidation::EAccessCheck::Binding);
 		}
 
@@ -456,7 +469,7 @@ namespace Durin
 				if (!IsCompute)
 					for (const auto& Shader : GraphicsPSO->GetShaders())
 						if (Shader && Shader.GetReference() != InShader) ValidateUniform(*Shader, Parameter);
-				if (Layout) CheckParameter(Parameter, IsCompute, false);
+				if (Layout) CheckParameter(Parameter, IsCompute);
 			}
 			if (Layout) Bindings.Update(InResourceParameters);
 			WrappedContext->RHISetShaderParameters(InShader, InResourceParameters);
@@ -543,14 +556,9 @@ namespace Durin
 		}
 
 	private:
-		void CopyUse(FRHIBuffer* Buffer, uint64 Offset, uint64 Size, ERHIAccess Access, uint32 Index)
+		void CopyUse(RHIValidation::FResourceIdentity Identity, ERHIAccess Access, uint32 Index)
 		{
-			WrappedContext->ValidateBufferAccess(Buffer, Offset, Size, Access, RHIValidation::EAccessCheck::Exact, Index);
-		}
-
-		void CopyUse(FRHITexture* Texture, FRHITextureSubresourceRange Range, ERHIAccess Access, uint32 Index)
-		{
-			WrappedContext->ValidateTextureAccess(Texture, Range, Access, RHIValidation::EAccessCheck::Exact, Index);
+			AssertAccess(std::move(Identity), Access, RHIValidation::EAccessCheck::Exact, Index);
 		}
 
 		void ValidateBufferTextureUses(FRHIBuffer* Buffer, FRHITexture* Texture,
@@ -565,13 +573,13 @@ namespace Durin
 					Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers};
 				if (bUpload)
 				{
-					CopyUse(Buffer, Region.BufferOffset, *Size, ERHIAccess::TransferRead, Index);
-					CopyUse(Texture, Range, ERHIAccess::TransferWrite, Index);
+					CopyUse({Buffer, Region.BufferOffset, *Size}, ERHIAccess::TransferRead, Index);
+					CopyUse({Texture, Range}, ERHIAccess::TransferWrite, Index);
 				}
 				else
 				{
-					CopyUse(Texture, Range, ERHIAccess::TransferRead, Index);
-					CopyUse(Buffer, Region.BufferOffset, *Size, ERHIAccess::TransferWrite, Index);
+					CopyUse({Texture, Range}, ERHIAccess::TransferRead, Index);
+					CopyUse({Buffer, Region.BufferOffset, *Size}, ERHIAccess::TransferWrite, Index);
 				}
 			}
 		}
@@ -586,8 +594,8 @@ namespace Durin
 			for (uint32 Index = 0; Index < Regions.size(); ++Index)
 			{
 				const auto& Region = Regions[Index];
-				CopyUse(Source, Region.SourceOffset, Region.Size, ERHIAccess::TransferRead, Index);
-				CopyUse(Destination, Region.DestinationOffset, Region.Size, ERHIAccess::TransferWrite, Index);
+				CopyUse({Source, Region.SourceOffset, Region.Size}, ERHIAccess::TransferRead, Index);
+				CopyUse({Destination, Region.DestinationOffset, Region.Size}, ERHIAccess::TransferWrite, Index);
 			}
 			WrappedContext->RHICopyBuffer(Source, Destination, Regions);
 		}
@@ -621,10 +629,10 @@ namespace Durin
 			for (uint32 Index = 0; Index < Regions.size(); ++Index)
 			{
 				const auto& Region = Regions[Index];
-				CopyUse(Source, {Region.SourceAspect, Region.SourceMip, 1, Region.SourceFirstArrayLayer,
-					Region.NumArrayLayers}, ERHIAccess::TransferRead, Index);
-				CopyUse(Destination, {Region.DestinationAspect, Region.DestinationMip, 1, Region.DestinationFirstArrayLayer,
-					Region.NumArrayLayers}, ERHIAccess::TransferWrite, Index);
+				CopyUse({Source, {Region.SourceAspect, Region.SourceMip, 1, Region.SourceFirstArrayLayer,
+					Region.NumArrayLayers}}, ERHIAccess::TransferRead, Index);
+				CopyUse({Destination, {Region.DestinationAspect, Region.DestinationMip, 1, Region.DestinationFirstArrayLayer,
+					Region.NumArrayLayers}}, ERHIAccess::TransferWrite, Index);
 			}
 			WrappedContext->RHICopyTexture(Source, Destination, Regions);
 		}
@@ -915,31 +923,30 @@ namespace Durin
 
 	void IRHICommandContext::FlushValidation(bool bSubmitting)
 	{
-		if (auto* Outer = GetLowestLevelContext().WrappingContext)
-			static_cast<FValidationContext&>(*Outer).Flush(bSubmitting);
+		if (auto* Outer = FValidationContext::From(*this))
+			Outer->Flush(bSubmitting);
 	}
 
-	void IRHICommandContext::ValidateAccess(RHIValidation::FResourceIdentity Identity, ERHIAccess Access,
-		RHIValidation::EAccessCheck Mode, uint32 CopyRegion)
+	void IRHICommandContext::ValidateAccess(const FRHIResourceRange& Range, ERHIAccess Access,
+		RHIValidation::EAccessCheck Mode)
 	{
-		auto& Outer = static_cast<FValidationContext&>(*WrappingContext);
-		RHIValidation::FAssert Op{std::move(Identity), Access, GetPipeline(), Mode, CopyRegion, Outer.Diagnostic};
-		Outer.Tracker().AddOp(std::move(Op));
+		if (auto* Outer = FValidationContext::From(*this))
+			Outer->AssertAccess(RHIValidation::FResourceIdentity(Range), Access, Mode);
 	}
 
-	void IRHICommandContext::RecordValidationTransfer(RHIValidation::FOperation Operation)
+	void IRHICommandContext::RecordValidationPoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event)
 	{
-		if (WrappingContext)
-			static_cast<FValidationContext&>(*WrappingContext).Tracker().AddOp(std::move(Operation));
+		if (auto* Outer = FValidationContext::From(*this))
+			Outer->Tracker().AddOp(RHIValidation::FTransientLifetime(Resource, Event));
 	}
 
 	void IRHICommandContext::RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access)
 	{
-		if (auto* Outer = GetLowestLevelContext().WrappingContext)
+		if (auto* Outer = FValidationContext::From(*this))
 		{
-			RHIValidation::FTransition Write{{}, GetPipeline(), RHIValidation::ETransitionPhase::Full};
+			RHIValidation::FTransition Write{{}, Outer->GetPipeline(), RHIValidation::ETransitionPhase::Full};
 			Write.Entries.push_back({RHIValidation::FResourceIdentity(Range), ERHIAccess::Discard, Access, true});
-			static_cast<FValidationContext&>(*Outer).Tracker().AddOp(std::move(Write));
+			Outer->Tracker().AddOp(std::move(Write));
 		}
 	}
 

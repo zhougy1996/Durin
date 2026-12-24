@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
-#include "Backend/RHIValidationTracker.h"
 
 #include "RHIShaderParameters.h"
 #include "RHIResources.h"
@@ -139,39 +138,16 @@ namespace Durin
 			return &GetHighestLevelContext() != this;
 		}
 
-#if ENABLE_RHI_VALIDATION
-		RHI_API void ValidateAccess(RHIValidation::FResourceIdentity Identity, ERHIAccess Access,
-			RHIValidation::EAccessCheck Mode, uint32 CopyRegion);
-
-		void ValidateBufferAccess(const FRHIBuffer* Buffer, uint64 Offset, uint64 Size, ERHIAccess Access,
-			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact, uint32 CopyRegion = UINT32_MAX)
-		{
-			if (HasValidationContext())
-				ValidateAccess({Buffer, Offset, Size}, Access, Mode, CopyRegion);
-		}
-
-		void ValidateTextureAccess(const FRHITexture* Texture, FRHITextureSubresourceRange Range, ERHIAccess Access,
-			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact, uint32 CopyRegion = UINT32_MAX)
-		{
-			if (HasValidationContext())
-				ValidateAccess({Texture, Range}, Access, Mode, CopyRegion);
-		}
-#endif
 	public:
-		// Capture the outgoing backing before either discard path changes it.
-		void ValidateBufferDiscard(const FRHIBuffer* Buffer)
-		{
+		// Native writes and command-list lifetime events have no matching decorated call.
 #if ENABLE_RHI_VALIDATION
-			GetLowestLevelContext().ValidateBufferAccess(Buffer, 0, Buffer->GetSize(), ERHIAccess::Discard, RHIValidation::EAccessCheck::Rename);
-#endif
-		}
-
-		// Backend-internal drains must accept the serial prefix before bypassing submission.
-#if ENABLE_RHI_VALIDATION
+		RHI_API void ValidateAccess(const FRHIResourceRange& Range, ERHIAccess Access,
+			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
+		RHI_API void RecordValidationPoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event);
 		RHI_API void FlushValidation(bool bSubmitting = false);
-		RHI_API void RecordValidationTransfer(RHIValidation::FOperation Operation);
 		RHI_API void RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access);
 #else
+		void ValidateAccess(const FRHIResourceRange&, ERHIAccess, RHIValidation::EAccessCheck = RHIValidation::EAccessCheck::Exact) {}
 		void FlushValidation(bool bSubmitting = false) {}
 		void RecordValidationAccess(const FRHIResourceRange&, ERHIAccess) {}
 #endif

@@ -1092,8 +1092,7 @@ namespace Durin
 			RHIValidation::EPoolEvent Event;
 			void Execute(FRHICommandListBase& List)
 			{
-				List.GetQueueContext().GetLowestLevelContext().RecordValidationTransfer(
-					RHIValidation::FTransientLifetime(Resource.GetReference(), Event));
+				List.GetQueueContext().RecordValidationPoolEvent(Resource.GetReference(), Event);
 			}
 		};
 #endif
@@ -1338,6 +1337,14 @@ namespace Durin
 			std::span<const std::byte> Data;
 		};
 
+		// Both discard paths must capture the outgoing backing before it changes.
+		static void ValidateBufferDiscard(IRHICommandContext& Context, FRHIBuffer* Buffer)
+		{
+#if ENABLE_RHI_VALIDATION
+			Context.ValidateAccess({Buffer, 0, Buffer->GetSize()}, ERHIAccess::Discard, RHIValidation::EAccessCheck::Rename);
+#endif
+		}
+
 		struct FBufferWriteCommand
 		{
 			TRefCountPtr<FRHIBuffer> Buffer;
@@ -1349,7 +1356,7 @@ namespace Durin
 				auto& Context = ExecutingList.GetQueueContext();
 				if (bDiscard)
 				{
-					Context.ValidateBufferDiscard(Buffer);
+					ValidateBufferDiscard(Context, Buffer);
 					Buffer->PrepareDiscardWrite(Context);
 				}
 				Context.RHIWriteBuffer(ExecutingList.Retain(Buffer), Offset, Data->GetData());
@@ -1366,7 +1373,7 @@ namespace Durin
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
 				auto& Context = ExecutingList.GetQueueContext();
-				Context.ValidateBufferDiscard(Buffer);
+				ValidateBufferDiscard(Context, Buffer);
 				Write->Commit(Context, ExecutingList.Retain(Buffer), Offset, Size);
 			}
 		};
@@ -2341,9 +2348,21 @@ namespace Durin
 		explicit FState(
 			IRHICommandContext* GraphicsContext = nullptr,
 			FRHIThread* InRHIThread = nullptr)
-			: Immediate{.Override = OverrideContexts.Get(GraphicsContext)}
+			: Immediate{.Override = GraphicsContext}
 			, RHIThread(InRHIThread)
 		{
+#if ENABLE_RHI_VALIDATION
+			// Device contexts already own their replay queues. Only wrap a bare external context.
+			if (GraphicsContext && RHIValidation::IsEnabled())
+			{
+				Immediate.Override = &GraphicsContext->GetHighestLevelContext();
+				if (Immediate.Override == &GraphicsContext->GetLowestLevelContext())
+				{
+					OverrideContexts = std::make_unique<RHIValidation::FContextScope>();
+					Immediate.Override = OverrideContexts->Get(GraphicsContext);
+				}
+			}
+#endif
 		}
 
 		std::vector<FBatch> PendingBatches;
@@ -2391,7 +2410,9 @@ namespace Durin
 			Completion.Trigger();
 		}
 
-		RHIValidation::FContextScope OverrideContexts;
+#if ENABLE_RHI_VALIDATION
+		std::unique_ptr<RHIValidation::FContextScope> OverrideContexts;
+#endif
 		FEncoderState Immediate;
 		// Only the ordered replay owner mutates this count. Dispatches may split a pair.
 		size_t OpenTransitions = 0;

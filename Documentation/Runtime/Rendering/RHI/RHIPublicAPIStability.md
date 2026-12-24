@@ -4,7 +4,7 @@ Summary: Define the source and semantic stability boundary of public RHI headers
 
 Modules: RHI, RenderCore, ShaderFormat, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-24
 
 ## Directory Contract
 
@@ -198,6 +198,26 @@ The [resource-view contract](RHIResourceViewsAndTransfers.md#uniform-and-storage
 owns this behavior; [the selected migration plan](../../../Plans/Archive/2026-10/UnifiedRhiBuffers.md)
 records implementation and acceptance evidence.
 
+## Validation boundary
+
+Portable callers record through the published device and command lists
+in every [validation mode](RHIDiagnosticsAndConformance.md#portable-rhi-validation).
+They may rely on command ordering, resource ownership, publication and
+completion semantics. Device pointer identity, decorator presence and
+diagnostic text are implementation details.
+
+Platform extensions use `CastDynamicRHI` or `GetDynamicRHI` to reach
+`GetNativeRHI()`. Translation uses `FRecordingContext::Get()` for execution.
+Native helpers re-enter the outer context for portable commands.
+The links, backing-generation hooks and pipeline metadata on shared
+interfaces serve backend implementations. Renderer code must not bypass
+the decorator or inspect its state.
+
+`Backend/RHIValidationTracker.h` owns the operation representation and
+queue replay. Their lifetimes and storage are internal. The public
+transition contract does not expose a validation fence or provide a way
+to signal one from a completion point.
+
 ## Stable synchronization boundary
 
 `RHITransition.h` owns `FRHITransitionDesc` and `FRHITransition`.
@@ -219,7 +239,10 @@ backend qualification and remaining platform gates.
 Transient aliasing now has an explicit value boundary in
 `Experimental/RHITransientAliasing.h`. Its creation selectors, DynamicRHI query
 and aliased factories, and recorded aliasing barrier remain experimental; the
-mixed stable headers include this boundary transitively. The owning
+mixed stable headers include this boundary transitively. RDG uses
+`EPoolEvent` and the conditional `ValidatePoolEvent` command to describe
+ordinary pool lifetimes to validation. These experimental events issue
+no GPU commands and provide no synchronization. The owning
 [resource contract](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
 defines capability fallback, ordering and backing retention. Default production
 adoption and performance qualification remain open.

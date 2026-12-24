@@ -4,6 +4,8 @@ Summary: Define recorded GPU command ownership, submission, synchronization, and
 
 Modules: RHI, RenderCore
 
+Last reviewed: 2026-12-24
+
 Durin's renderer records backend-neutral RHI commands into owned command-list
 storage and replays them through one executor. The normal runtime uses one
 dedicated RHI thread; setting `DURIN_RHI_EXECUTION=inline` keeps the same
@@ -575,6 +577,8 @@ Queue operations, uploads and diagnostics can still request
 an encoder directly for their physical queue. Replay routes ownership releases
 to the source queue and acquires to the destination.
 
+### Validation and native submission
+
 With validation enabled the device factory installs `FValidationRHI`
 before initialization. The native device owns capabilities and the pipeline
 cache. Native extensions use `CastDynamicRHI` or `GetDynamicRHI` to access
@@ -599,13 +603,12 @@ the decorator before native context consumption. A nonempty validation
 list requires a result even without native commands. Cancellation destroys
 the decorator before the encoder and drops unpublished operations.
 
-FValidationContext keeps separate immutable graphics and compute layouts.
-Each pipeline bind replaces the corresponding layout. The wrapper validates
-stage, set, binding type, array index and uniform size before forwarding
-updates. It never retains native pipelines or descriptor resources.
-Completeness and access checks use the effective native snapshot at draw
-or dispatch. Optional failures use the RHI validation
-reporter and terminate through the core assertion path.
+The decorator retains the bound RHI pipelines, streams and descriptor
+resources in its own [binding state](GraphicsStateAndBindings.md#validation-at-draw-and-dispatch).
+It checks completeness at execution and records resource uses for ordered
+replay. Replacing a binding can release its slot reference while a recorded
+operation still owns the captured generation. The backend independently
+retains native objects through GPU retirement.
 
 Vulkan's default context targets the device immediate encoder.
 Serial AsyncCompute uses the device's separate compute queue context.
@@ -625,8 +628,11 @@ chain order. Children join the parent pass separately. Empty runs leave
 the encoder untouched.
 
 `IRHICommandSubmission::Submit` consumes a span of complete batches.
-`FValidationSubmission` replays operations and removes validation-only
-entries before forwarding the remaining batches in order. A gap suspends
+`FValidationSubmission` submits each list to [queue replay](#queue-dependency-validation)
+and removes validation-only entries. A validation-only prefix can leave a
+queue blocked at a wait. If any native batches remain, replay checks for
+missing producers and cycles before forwarding those batches in order.
+A gap suspends
 collection after submitting the ready prefix. Resumption starts at the
 first missing chain. As in UE's eager parallel translation path, closed
 chains can reach the GPU before an explicit `SubmitToGPU`. This flag

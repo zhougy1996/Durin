@@ -440,7 +440,8 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Buffer->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 				FDynamicRHI::FRHIFinalizeContextsArgs Uses;
 				Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
-				FVulkanCommandListContext::FromContext(*Uses.Graphics.Get()).AssertAccess(Bytes, 0, 16, Read);
+				FVulkanCommandListContext::FromContext(*Uses.Graphics.Get()).UseBufferRange(Bytes, 0, 16);
+				Uses.Graphics.Get()->ValidateAccess({Bytes, 0, 16}, Read);
 				auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
 				ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
 #if ENABLE_RHI_VALIDATION
@@ -520,8 +521,10 @@ namespace Durin::VulkanRHI
 						Args.Graphics.Get()->RHISetReplayStorageOwner(Lease);
 						Args.Graphics.Get()->RHIBindVertexBuffer(0, Buffer, Offset);
 						if (!Index) PrimarySignal = Context.GetRecordingSyncPoint();
-						Context.AssertAccess(Bytes, Offset, 16, ERHIAccess::VertexBufferRead);
-						Context.AssertAccess(Texture, Range(Index), ERHIAccess::GraphicsShaderRead);
+						Context.UseBufferRange(Bytes, Offset, 16);
+						Args.Graphics.Get()->ValidateAccess({Bytes, Offset, 16}, ERHIAccess::VertexBufferRead);
+						Context.UseTextureRange(Texture, Range(Index));
+						Args.Graphics.Get()->ValidateAccess({Texture, Range(Index)}, ERHIAccess::GraphicsShaderRead);
 						Args.Graphics.Get()->RHISetReplayStorageOwner({});
 						return GDynamicRHI->RHIFinalizeContexts(std::move(Args));
 					};

@@ -282,6 +282,8 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				Commands.UpdateUniformBuffer(Uniform, std::as_bytes(std::span{Values}));
 				// Parameter binding captures an allocation; explicitly bind the new version.
 				Commands.SetShaderParameters(Shader.GetReference(), std::span(Parameters).first(1));
+				Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo::Whole(Result.GetReference(),
+					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite)});
 				Commands.Dispatch(1, 1, 1);
 				Commands.EndGPUSubmission();
 				Uniform = nullptr;
@@ -473,6 +475,8 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				Commands.SetShaderParameters(Shader.GetReference(),
 					std::span(&Parameter, 1));
 				const uint32_t IndirectScale = 9;
+				Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo::Whole(Buffer.GetReference(),
+					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite)});
 				Commands.PushConstants(Durin::EShaderStageFlags::Compute,
 					0, sizeof(IndirectScale), &IndirectScale);
 				Commands.DispatchIndirect(ArgsBuffer.GetReference(), 0);
@@ -581,21 +585,26 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 				Durin::ERHIAccess::GraphicsShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite)});
 			Commands.SetComputePipelineState(*FirstPipeline);
 			Commands.SetShaderParameters(First.GetReference(), Parameters);
+			const std::array WriteBarrier{Durin::FRHITransitionInfo::Whole(Output.GetReference(),
+				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite)};
 			uint32_t Index = 0;
 			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
 			Commands.Dispatch(1, 1, 1);
 			// Each dispatch creates a fresh native encoder. Only one dense element changes.
+			Commands.TransitionInternal(WriteBarrier);
 			Parameters[1].Offset = 768;
 			Commands.SetShaderParameters(First.GetReference(), std::span(Parameters).subspan(1, 1));
 			Index = 1;
 			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
 			Commands.DispatchIndirect(Arguments.GetReference(), 0);
+			Commands.TransitionInternal(WriteBarrier);
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Commands.SetShaderParameters(Second.GetReference(), Parameters);
 			Index = 2;
 			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
 			Commands.Dispatch(1, 1, 1);
 			// Even rebinding the same PSO resets state; republish every resource and push byte.
+			Commands.TransitionInternal(WriteBarrier);
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Parameters[0].Offset = 512;
 			Parameters[1].Offset = 256;

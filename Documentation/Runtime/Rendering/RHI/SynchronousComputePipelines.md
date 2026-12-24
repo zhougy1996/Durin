@@ -4,7 +4,7 @@ Summary: Define portable compute PSO identity, recorded dispatch, reflected bind
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-24
 
 Ordinary compute dispatch runs on the graphics pipeline. Selecting a compute
 PSO does not request another queue or introduce a synchronization dependency.
@@ -103,6 +103,8 @@ write is made visible to its next consumer only by an explicit transition:
 - compute to copy: storage write to `TransferRead`
 - compute to CPU: transition through the existing copy/readback contract
 
+The [UAV write check](RHIResourceTransitions.md#uav-write-decay) applies
+across submissions and to both direct and indirect dispatches.
 Queue order alone is not the memory dependency, and device idle is not required
 between dispatch and a consumer. GPU-idle remains a lifecycle/debugging
 operation rather than part of compute correctness.

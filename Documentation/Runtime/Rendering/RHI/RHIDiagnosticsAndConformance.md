@@ -6,7 +6,28 @@ and diagnostic shutdown ownership.
 
 Modules: RHI, VulkanRHI, MetalRHI, RenderCore, ApplicationCore
 
-Last reviewed: 2026-11-24
+Last reviewed: 2026-12-24
+
+## Portable RHI validation
+
+`ENABLE_RHI_VALIDATION` defaults to enabled in Debug and Release and
+disabled in Shipping. Use one value across all modules because it changes
+public type layouts. When compiled in, the first `RHIValidation::IsEnabled()`
+call caches the process setting. Only the exact value
+`DURIN_RHI_VALIDATION=off` disables the decorators. Set it before startup
+and compare modes in separate processes.
+
+The [context decorator](RHICommandExecution.md#validation-and-native-submission)
+checks execution state before forwarding commands. Resource access
+failures can surface later in [ordered replay](RHICommandExecution.md#queue-dependency-validation).
+`RHI_VALIDATION_CHECKF` reports a terminal assertion with the
+`RHI validation:` prefix independently of `DO_CHECK`. Inspect the operation,
+pass, binding or copy region and captured range where available. Exercise
+terminal failures in isolated processes.
+
+The Vulkan setting below controls native diagnostics independently.
+Neither switch relaxes command admission, required creation, thread
+affinity, native safety or GPU retirement requirements.
 
 ## Diagnostic Configuration and Lifetime
 
@@ -22,7 +43,7 @@ VulkanRHI:
 
 `on` requests diagnostics in Debug and Release. `off` and an absent setting
 disable them. Invalid values are logged once and resolve to `off`.
-Shipping always disables diagnostics. The Khronos validation layer and
+Shipping always disables these Vulkan diagnostics. The Khronos validation layer and
 `VK_EXT_debug_utils` are independent optional facilities requested by this setting.
 Their absence or debug-messenger creation failure never prevents an otherwise
 supported backend from starting.

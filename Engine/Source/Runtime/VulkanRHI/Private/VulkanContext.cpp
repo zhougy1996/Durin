@@ -812,15 +812,6 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	void FVulkanCommandListContext::AssertAccess(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size,
-		ERHIAccess Access, RHIValidation::EAccessCheck Mode)
-	{
-		UseBufferRange(Buffer, Offset, Size);
-#if ENABLE_RHI_VALIDATION
-		ValidateBufferAccess(Buffer, Offset, Size, Access, Mode);
-#endif
-	}
-
 	void FVulkanCommandListContext::UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range)
 	{
 		auto& Owner = Texture->GetStateTracker();
@@ -828,15 +819,6 @@ namespace Durin::VulkanRHI
 			RecordedAccess.Images.push_back({&Owner, Range});
 		else
 			require(Owner.ClaimOwnership(Range, Queue->GetFamilyIndex()));
-	}
-
-	void FVulkanCommandListContext::AssertAccess(FVulkanTexture* Texture, FRHITextureSubresourceRange Range,
-		ERHIAccess Access, RHIValidation::EAccessCheck Mode)
-	{
-		UseTextureRange(Texture, Range);
-#if ENABLE_RHI_VALIDATION
-		ValidateTextureAccess(Texture, Range, Access, Mode);
-#endif
 	}
 
 	void FVulkanCommandListContext::RecordBarriers(const FVulkanTransitionBatch& Batch)

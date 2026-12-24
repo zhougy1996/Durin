@@ -4,7 +4,7 @@ Summary: Define portable graphics-pipeline identity, draw submission, reflected 
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI, Renderer
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Graphics Pipeline Contract
 
@@ -56,8 +56,9 @@ published nor emulated.
 
 ## Validation at Draw and Dispatch
 
-With RHI validation enabled, each command context keeps separate graphics
-and compute bindings. An independent pass child inherits the pass name and
+With RHI validation enabled, each `FValidationContext` tracks graphics
+and compute bindings separately from the native descriptor writers.
+An independent pass child inherits the pass name and
 target layout and starts with no PSO, streams or descriptor values. A
 serial context may reuse a PSO across passes. Binding inside a pass checks
 compatibility immediately. An inherited graphics PSO must match at draw,
@@ -83,6 +84,12 @@ counts it checks the remaining bound stream starting at the binding
 offset. The indirect argument record retains its exact byte range.
 Backend encoders still own native descriptor allocation, backing lifetime,
 queue ownership and device limits.
+
+Each nonempty direct draw or dispatch and each indirect command consumes
+its writable buffer and storage-image bindings once. Multiple slots in
+one command may name the same backing. All see the same pre-command
+permission. Rebinding descriptors, changing PSO or ending a pass does
+not restore [UAV write permission](RHIResourceTransitions.md#uav-write-decay).
 
 ## Reflected Binding Snapshots
 
@@ -161,14 +168,13 @@ participate in immutable descriptor identity. Binding a different PSO selects
 state for that complete PSO identity, so an incompatible layout cannot inherit
 stale values.
 
-For texture descriptors, sampled bindings require the exact view range to be
-in `GraphicsShaderRead` and declare `ShaderReadOnlyOptimal`; storage-image
-bindings require `GraphicsShaderReadWrite` and declare `General`. Binding usage
-and the common texture state tracker, never the parent texture's complete
-creation flags, select this layout. Validation runs before descriptor-cache
-reuse.
+For the selected view range, sampled bindings require the graphics or
+compute shader read bit for the consuming stage. Storage images require
+the corresponding exact read-write access. Vulkan selects
+`ShaderReadOnlyOptimal` or `General` from descriptor usage. A descriptor
+cache hit cannot skip the [ordered access check](RHIResourceTransitions.md#vulkan-state-authority).
 
-`FRHIBindingSet` is not part of the public model. Graphics and future compute
+`FRHIBindingSet` is not part of the public model. Graphics and compute
 work share this reflected location and snapshot vocabulary.
 
 Binding completeness diagnostic validation is pure and returns typed location

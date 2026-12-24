@@ -5,6 +5,8 @@ semantics, recorded command behavior, and the authoritative Vulkan state model.
 
 Modules: RHI, VulkanRHI, MetalRHI
 
+Last reviewed: 2026-12-24
+
 ## Portable Access Contract
 
 `RHIAccess.h` defines access flags, layouts, aspects and subresource ranges.
@@ -237,6 +239,22 @@ begin a join while the other still awaits the fork. A join checks both
 readers before committing a single destination. A partial fork completion
 cannot replace the other reader's state or publish the shared result.
 
+### UAV write decay
+
+Ordered validation replay treats each bound UAV as a potential write.
+It checks the writable slots of one command together, then consumes
+permission for each affected buffer backing or texture aspect, mip and
+layer. A later write without a barrier reports `Missing UAV barrier`.
+Disjoint buffer views still share one backing. Untouched texture
+subresources retain their permissions.
+
+The last declared access remains the source for transitions and tracked
+publication. Publishing it or waiting for completion cannot rearm a UAV.
+A full barrier or matching split End restores permission for its range,
+even when the access is unchanged. For example, two dispatches writing
+the same storage image require a `ComputeShaderReadWrite` to
+`ComputeShaderReadWrite` barrier. Durin has no UAV overlap scope.
+
 ## Transient ownership and reuse
 
 The [RDG allocator](../Pipeline/RenderGraph.md#transient-backing-aliasing)
@@ -375,24 +393,20 @@ changing access. An invalid tail leaves the earlier entries unchanged.
 The validation decorator submits the operations before the corresponding
 native batches. Physical queue ownership remains a backend responsibility.
 
-`ENABLE_RHI_VALIDATION` in RHIDefinitions.h defaults to one in Debug and
-Release and zero in Shipping. A build override must be identical across
-modules because it changes public RHI types. Zero removes context links,
-shader validation metadata, per-resource states and deferred operation lists.
-The standalone state algorithms remain available for CPU conformance tests.
+[Compiling validation out](RHIDiagnosticsAndConformance.md#portable-rhi-validation)
+removes context links, shader validation metadata, per-resource states and
+operation lists. Standalone state algorithms remain available for CPU tests.
+Runtime disablement skips decorator and replay allocation while preserving
+type layout. Source resolution, publication and native ownership still apply.
+Preserved image ranges must have a single source layout.
 
-When compiled in, validation is on unless `DURIN_RHI_VALIDATION=off` is set
-before startup. RHI caches this decision for the process. Disabling validation
-skips wrapper and tracker allocation without changing type layout. Backends
-initialize new resources through `RHIValidation::SetAccess` before first use.
-Host and staging writes during recording use `RecordValidationAccess`.
-Native helpers route their internal barriers and copies through the outer
-context. Internal drains accept preceding checks before bypassing normal
-submission.
-General assertions still follow `DO_CHECK`.
-Mandatory legality, lifetime, queue ownership, source resolution and
-publication remain independent. Native Vulkan diagnostics use their own
-setting. Preserved image ranges must have a single source layout.
+Backends may seed private initial data with `RHIValidation::SetAccess`
+before first use. During execution, report backing changes and host or
+staging writes through `RecordValidationAccess` at their command position.
+Route internal RHI barriers and copies through `GetHighestLevelContext()`.
+`FlushValidation()` submits the serial prefix to replay. Before an internal
+native submit, `FlushValidation(true)` also checks for stalled dependencies.
+Neither operation proves GPU completion.
 
 Color and resolve targets require `ColorAttachmentReadWrite`. The pass declares
 `DepthStencilAccess` for depth/stencil targets, including read-only and sampled

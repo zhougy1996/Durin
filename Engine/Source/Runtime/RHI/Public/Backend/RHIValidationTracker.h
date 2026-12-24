@@ -42,6 +42,16 @@ namespace Durin::RHIValidation
 		void Apply(ERHIAccess Access, ERHIPipeline Pipeline, ERHIPipeline Participant = ERHIPipeline::None) const;
 		template<class F> void VisitStates(F&& Function) const;
 		void RecordTransition(ERHIPipeline Pipeline, uint64 FenceValue) const;
+		void MarkUAVWrite() const;
+	};
+
+	// All writable slots of one draw or dispatch consume permission together.
+	struct FUAVWrites
+	{
+		ERHIAccess Access;
+		ERHIPipeline Pipeline;
+		FDiagnostic Diagnostic;
+		TInlineArray<FResourceIdentity, 1> Resources;
 	};
 
 	struct FAssert
@@ -96,7 +106,7 @@ namespace Durin::RHIValidation
 	// Failure evidence for blocked work. This never signals or waits on a fence.
 	struct FSubmissionStatus { FRHIGPUSyncPointRef Point; };
 
-	using FOperation = std::variant<FAssert, FTransition, FSetTrackedAccess, FTransientLifetime,
+	using FOperation = std::variant<FAssert, FUAVWrites, FTransition, FSetTrackedAccess, FTransientLifetime,
 		FFenceSignal, FFenceWait, FSubmissionStatus, std::monostate>;
 
 	struct FOpQueueState

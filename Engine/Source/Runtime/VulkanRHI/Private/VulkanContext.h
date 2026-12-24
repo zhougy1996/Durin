@@ -180,12 +180,8 @@ namespace Durin::VulkanRHI
 		auto AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
-		void UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range);
-		void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
-		VULKANRHI_API void AssertAccess(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size,
-			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
-		VULKANRHI_API void AssertAccess(FVulkanTexture* Texture, FRHITextureSubresourceRange Range,
-			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
+		VULKANRHI_API void UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range);
+		VULKANRHI_API void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
 
 	protected:
 		void RecordBarriers(const FVulkanTransitionBatch& Batch);

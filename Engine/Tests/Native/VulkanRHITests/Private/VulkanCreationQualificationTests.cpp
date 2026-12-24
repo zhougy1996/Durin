@@ -209,6 +209,9 @@ namespace Durin::VulkanRHI
 					uint64 UpdateTime = 0, SubmitTime = 0;
 					for (uint32 Pixel = 0; Pixel < DrawCount; ++Pixel)
 					{
+						if (bCompute && (Run || Sample || Pixel))
+							Commands.Transition(std::array{FRHITransitionInfo::Whole(Output,
+								ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite)});
 						const auto UpdateStart = VulkanCreationTimestamp();
 						if (Scenario == "pipeline_reset") Bind();
 						const uint32 UniformIndex = Scenario == "partial_change" ? Pixel % 2 : 0;

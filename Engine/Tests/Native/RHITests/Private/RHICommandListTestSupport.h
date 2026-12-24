@@ -76,11 +76,6 @@ namespace Durin::RHICommandListTest
 	class FRecordingCommandContext : public IRHICommandContext, public IRHICommandSubmission
 	{
 	public:
-#if ENABLE_RHI_VALIDATION
-		// Exercise native access checks on the pipeline selected by command replay.
-		using IRHICommandContext::ValidateBufferAccess;
-		using IRHICommandContext::ValidateTextureAccess;
-#endif
 		bool bCaptureTextureReadbacks = false;
 		std::vector<std::shared_ptr<RHIPrivate::FReadbackState>> TextureReadbacks;
 		auto RHIEnqueueTextureReadback(FRHITexture*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override

@@ -145,6 +145,9 @@ namespace Durin::RHIValidation
 		ERHIPipeline RequiredPipelines, ERHIAccess AllowedReads) const
 	{
 		Tracked = Access[RequiredPipelines == ERHIPipeline::AsyncCompute ? 1 : 0];
+#if ENABLE_RHI_VALIDATION
+		if (Mode == EAccessCheck::Binding && bUAVWritten) return false;
+#endif
 		if (!MatchesPipelines(Pipelines, RequiredPipelines, Mode)) return false;
 		if (Expected == ERHIAccess::Discard) return true;
 		if (!MatchesAccess(Tracked, Expected, Mode, AllowedReads)) return false;
@@ -153,6 +156,9 @@ namespace Durin::RHIValidation
 
 	void FSubresourceState::Apply(ERHIAccess After, ERHIPipeline Target, ERHIPipeline Participant)
 	{
+#if ENABLE_RHI_VALIDATION
+		bUAVWritten = false;
+#endif
 		Pipelines = Target;
 		if (Participant == ERHIPipeline::None) Access.fill(After);
 		else
@@ -239,7 +245,7 @@ namespace Durin::RHIValidation
 		{
 			auto Updated = Whole;
 			Updated.Apply(Access, Pipelines, Participant);
-			if (Updated.Pipelines == Whole.Pipelines && Updated.Access == Whole.Access) return;
+			if (Updated == Whole) return;
 		}
 		// An independent fork End cannot overwrite the other reader.
 		if (Range == FullRange && Participant == ERHIPipeline::None && !States.empty())
@@ -384,6 +390,12 @@ namespace Durin::RHIValidation
 				&& Mode == EAccessCheck::Rename) return false;
 			return Pipeline == ERHIPipeline::None || EnumHasAnyFlags(Split.Blocked, Pipeline);
 		};
+		const auto Failure = [&](const char* Mismatch) {
+			if (Mode != EAccessCheck::Binding) return Mismatch;
+			bool NeedsBarrier = false;
+			Identity.VisitStates([&](const FSubresourceState& State, auto...) { NeedsBarrier |= State.bUAVWritten; });
+			return NeedsBarrier ? "Missing UAV barrier" : Mismatch;
+		};
 		ERHIAccess Tracked{};
 		if (const auto* Bytes = std::get_if<FResourceIdentity::FBuffer>(&Identity.Resource))
 		{
@@ -395,7 +407,8 @@ namespace Durin::RHIValidation
 			if (!bClosingSplit && std::ranges::any_of(Tracker.PendingSplits, Blocks))
 				return std::unexpected("Buffer use overlaps an open split.");
 			if (!Tracker.Whole.Validate(Access, Tracked, Mode, Pipeline, ReadMask))
-				return std::unexpected(std::format("RHI buffer use mismatch: resource={}, offset={}, size={}, expected={}, tracked={}, pipeline={}.",
+				return std::unexpected(std::format("{}: resource={}, offset={}, size={}, expected={}, tracked={}, pipeline={}.",
+					Failure("RHI buffer use mismatch"),
 					static_cast<const void*>(Buffer.GetReference()), Offset, Size, uint32(Access), uint32(Tracked), uint32(Pipeline)));
 		}
 		else
@@ -406,7 +419,8 @@ namespace Durin::RHIValidation
 				return std::unexpected("Texture use overlaps an open split.");
 			if (!State->Validate(Range, Access, Tracked, Mode, Pipeline))
 				return std::unexpected(std::format(
-					"RHI texture use mismatch: resource={}, aspects={}, mip={}+{}, layer={}+{}, expected={}, tracked={}, pipeline={}.",
+					"{}: resource={}, aspects={}, mip={}+{}, layer={}+{}, expected={}, tracked={}, pipeline={}.",
+					Failure("RHI texture use mismatch"),
 					static_cast<const void*>(Image.GetReference()), uint32(Range.Aspects), Range.FirstMip,
 					Range.NumMips, Range.FirstArrayLayer, Range.NumArrayLayers, uint32(Access), uint32(Tracked), uint32(Pipeline)));
 		}
@@ -606,6 +620,16 @@ namespace Durin::RHIValidation
 		return Pipeline == ERHIPipeline::Graphics ? 0 : 1;
 	}
 
+	void FResourceIdentity::MarkUAVWrite() const
+	{
+		if (const auto* Image = std::get_if<FTexture>(&Resource))
+		{
+			Image->State->ExpandForWrite(Image->Range);
+			FTextureState::Visit(*Image->State, Image->Range, [](FSubresourceState& Part, auto...) { Part.bUAVWritten = true; });
+		}
+		else GetState().Whole.bUAVWritten = true;
+	}
+
 	void FResourceIdentity::RecordTransition(ERHIPipeline Pipeline, uint64 FenceValue) const
 	{
 		const auto Slot = PipelineIndex(Pipeline);
@@ -655,6 +679,16 @@ namespace Durin::RHIValidation
 			RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines) || Pipelines == ERHIPipeline::All);
 			const auto Valid = Publication->Identity.Validate(Access, Pipelines, EAccessCheck::Publication);
 			RHI_VALIDATION_CHECKF(Valid, "Invalid access publication: {}", Valid.error());
+		}
+		else if (auto* Writes = std::get_if<FUAVWrites>(&Op))
+		{
+			RHI_VALIDATION_CHECK(Queues[PipelineIndex(Writes->Pipeline)].Queue == Queue);
+			for (const auto& Identity : Writes->Resources.View())
+			{
+				const auto Valid = Identity.Validate(Writes->Access, Writes->Pipeline, EAccessCheck::Binding);
+				RHI_VALIDATION_CHECKF(Valid, "{} pass={}: {}", Writes->Diagnostic.Operation, Writes->Diagnostic.Pass.ToString(), Valid.error());
+			}
+			for (const auto& Identity : Writes->Resources.View()) Identity.MarkUAVWrite();
 		}
 		else if (auto* Lifetime = std::get_if<FTransientLifetime>(&Op))
 		{
@@ -845,11 +879,6 @@ namespace Durin
 		if (!IsEnabled()) return;
 		if (Resource.Buffer) Resource.Buffer->GetValidationState().Apply(Access, Pipeline);
 		else Resource.Texture->GetValidationState().Apply(Resource.Range, Access, Pipeline);
-	}
-
-	void RHIValidation::Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline)
-	{
-		SetAccess(Info, Info.RequiredAfter, Pipeline);
 	}
 #endif
 

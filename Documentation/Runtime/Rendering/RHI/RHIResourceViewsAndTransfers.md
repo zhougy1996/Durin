@@ -5,6 +5,8 @@ lowering, validated recorded copies and asynchronous GPU readback shared by RHI 
 
 Modules: RHI, RenderCore, VulkanRHI, MetalRHI
 
+Last reviewed: 2026-12-24
+
 GPUScene is a client of ordinary structured `FRHIBuffer` storage and counted
 ranges. Dirty updates use ordered `WriteBuffer` patches; culling declares scene
 reads, ID writes and indirect reads through RDG. No GPUScene-specific RHI resource
@@ -251,10 +253,11 @@ With RHI validation enabled, FValidationContext checks the complete batch
 before emitting one source and one destination use per region. A buffer
 use retains the backing selected at encoding. Buffer/texture uses include
 the padded footprint. Texture uses select only the named aspect, mip and
-layers. Failures report the side and zero-based region index. The inner
-encoder checks immediate uses before forwarding or retains deferred uses
-in its existing ordered stream. Barrier prefixes and the final tail replay
-before native submission. Cancelling a batch releases the uses.
+layers. Access failures identify the side and zero-based region index.
+The decorator records these assertions alongside transitions for both
+serial and independent contexts. [Ordered submission](RHICommandExecution.md#queue-dependency-validation)
+checks each use against its captured generation. Cancelling unpublished
+work drops its assertions without changing access.
 
 Vulkan staging uploads and readbacks enter through the same wrapper.
 Physical queue ownership, retention and native encoding remain backend
