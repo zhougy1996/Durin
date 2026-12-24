@@ -240,10 +240,17 @@ namespace Durin
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 		std::vector<std::shared_ptr<const void>> Owners;
 		std::vector<IRHIComputeContext*> Attached;
+		FRHIReplayResourceView View;
+
+		void RetainOwner(std::shared_ptr<const void> Owner)
+		{
+			Owners.emplace_back(std::move(Owner));
+			View.Owners = std::span(Owners).last(View.Owners.size() + 1);
+		}
 
 		auto Detach() -> void
 		{
-			for (auto* Context : Attached) Context->RHISetReplayStorageOwner({});
+			for (auto* Context : Attached) Context->RHISetReplayResourceView({}, nullptr);
 			Attached.clear();
 		}
 	};
@@ -259,7 +266,7 @@ namespace Durin
 	template<typename T>
 	auto FRHICommandListBase::Retain(const std::shared_ptr<T>& Owner) -> void
 	{
-		if (Owner && StorageOwner) StorageOwner->Owners.emplace_back(Owner);
+		if (Owner && StorageOwner) StorageOwner->RetainOwner(Owner);
 	}
 
 	auto FRHICommandListBase::RetainBindings(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void
@@ -374,7 +381,7 @@ namespace Durin
 		if (StorageOwner && !std::ranges::contains(StorageOwner->Attached, &Context))
 		{
 			StorageOwner->Attached.push_back(&Context);
-			Context.RHISetReplayStorageOwner(StorageOwner);
+			Context.RHISetReplayResourceView(StorageOwner, &StorageOwner->View);
 		}
 	}
 
@@ -724,6 +731,7 @@ namespace Durin
 			{
 				auto* Next = Storage->Head->Next;
 				Storage->Head->ExecuteAndDestruct(*this);
+				if (StorageOwner) StorageOwner->View = {};
 				Storage->Head = Next;
 			}
 		};
@@ -2388,6 +2396,9 @@ namespace Durin
 					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.DeleteDeferredResources");
 					DeleteDeferredResources();
 				}
+				if (GDynamicRHI && !Owner.Immediate.Override
+					&& EnumHasAnyFlags(Flags, ERHISubmitFlags::DeleteResources | ERHISubmitFlags::EndFrame))
+					GDynamicRHI->RHIProcessDeleteQueue();
 				DURIN_RENDER_TRACE(RHISubmission, Emit(EEvent::SubmitEnd, {Executor.SubmissionId, 1}));
 			}
 

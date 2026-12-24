@@ -226,13 +226,20 @@ capture guarantees CPU replay lifetime only. Native work must retain its
 own GPU dependencies. Queue byte charges track admission and late publication
 through ordered retirement independently of live block capacity.
 
-Before replay, `RHISetReplayStorageOwner` gives GPU contexts an opaque lease
-on a resource set. The translator populates it before each native use.
-It holds references to buffers, textures, views, shaders, native pipeline
-wrappers, attachment owners, transitions, transfers, viewports and timing
-reservations. Command nodes, parameter arrays, compile requests, lambdas and
-recording tasks stay outside this set. Each parallel translation job has
-one writer and one lease shared by its lists. A complete parallel pass
+Before replay, `RHISetReplayResourceView` installs a recording owner and a
+borrowed view on each context. The translator appends references before
+native use. `FRHIReplayResourceView` exposes only the current command's
+shared owners, such as event transitions and timing reservations. A retain
+can reallocate the span. Read it synchronously and discard the view at
+detach. Command boundaries reset the span. Validation forwards both
+arguments. The default implementation delegates to
+`RHISetReplayStorageOwner` for contexts that consume an opaque lease.
+
+The recording owner keeps buffers, textures, views, shaders, pipeline
+wrappers, attachments, transitions, transfers, viewports and timing
+reservations alive during translation. Command nodes, parameter arrays,
+compile requests, lambdas and recording tasks stay outside this set.
+Each parallel translation job has one writer. A complete parallel pass
 contributes one begin command and one end command in addition to the child
 commands. Inserting children inside an already open pass adds no pass commands.
 Each segment contributes its own command count to the chain budget. Submission
@@ -248,13 +255,15 @@ counts before PSO readiness or replay is required. Exact scope deltas use
 `WaitAndGetNumRecordedCommands` or `WaitAndGetNumRecordedDrawCommands` only
 where recording can finish independently. Disabled draw counters skip both reads.
 
-Every touched backend payload retains its lease, including intermediate
-upload/readback submissions and work recorded without `SubmitToGPU`.
-All serial segments in the group share the set, so the last retaining
-payload bounds resource release. Backends copy borrowed spans while encoding
-and independently own staging allocations, mapped ranges and readback requests.
-Clearing active context leases leaves pending and in-flight leases intact.
-CPU-only contexts need no GPU retention.
+Each payload must own the dependencies it needs, including intermediate
+uploads, readbacks and pending work without `SubmitToGPU`. Serial segments
+share a recording owner. [Vulkan primary payloads](VulkanMemoryAndGPUCompletion.md#payload-resource-ownership)
+capture these special owners. Ordinary wrappers can retire after CPU use.
+The Vulkan deletion queue protects deferred native handles. Opaque backends
+can retain the recording owner through their final use. Backends copy
+borrowed spans while encoding and independently own staging allocations,
+mapped ranges and readback requests. Detaching the recording view leaves
+pending and in-flight references intact.
 
 Backend pending shader bindings also retain their resource views independently
 of command storage. A partial parameter update preserves unchanged bindings.
@@ -268,8 +277,8 @@ operation context for the ordered queue handoff. Pipeline and non-pipeline
 commands use the selected context until
 the matching end restores the default context. Pipeline switches change the
 command domain without changing the selected physical queue. Each newly
-selected context receives the group's resource lease before its first command;
-normal completion and exception unwinding detach active owners from every
+selected context receives the group's replay binding before its first command.
+Normal completion and exception unwinding detach active owners from every
 touched context. Their retained GPU leases remain independent. Single-context
 backends keep the default resolver and validate their supported queue at begin.
 
@@ -768,7 +777,10 @@ Each submission follows this order.
 4. On the split path, release executor leases after backend handoff.
 5. Confirm driver acceptance before retiring the prefix. Synchronous paths
    release their executor leases here. Backend leases survive both paths.
-6. Optionally drain deferred RHI deletion.
+6. For `DeleteResources`, drain the intrusive RHI delete queue, including
+   references released by destructors. Invoke `RHIProcessDeleteQueue` on
+   the backend after that drain or at frame end. This hook runs on the RHI
+   owner and may seal native work for later deletion without a GPU wait.
 7. Update queue statistics and signal the CPU completion event.
 
 At the render-thread fence command, the immediate list’s owning executor seals the current prefix with `SubmitFence`. The returned CPU fence covers that submission and its ordered trailing actions.

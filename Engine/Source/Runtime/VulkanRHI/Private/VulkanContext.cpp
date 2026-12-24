@@ -248,6 +248,16 @@ namespace Durin::VulkanRHI
 		else CheckRHIExecutionThread();
 	}
 
+	void FVulkanCommandListContext::RHISetReplayResourceView(
+		std::shared_ptr<void> Owner, const FRHIReplayResourceView* View)
+	{
+		CheckRecordingThread();
+		// A secondary has a single parent payload. Its recorded access
+		// pointers must also survive until the parent collects the result.
+		if (Inheritance) return RHISetReplayStorageOwner(std::move(Owner));
+		ReplayView = View;
+	}
+
 	auto FVulkanCommandListContext::RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void
 	{
 		CheckRecordingThread();
@@ -916,7 +926,7 @@ namespace Durin::VulkanRHI
 		auto& Payload = GetPayload(Phase);
 		auto* Commands = GetPrimaryCommandBuffer(Payload);
 		Transition->RecordHandoff(Commands->GetHandle(), Release, Payload.GetSyncPoint());
-		Payload.RetainedTransitions.push_back(Transition);
+		Payload.Owners.insert(Transition);
 		if (Release)
 		{
 			if (!Batch) GetPayload(EPhase::Signal);
@@ -1668,6 +1678,10 @@ namespace Durin::VulkanRHI
 		}
 		CurrentPhase = Phase;
 		auto& Payload = CurrentPayload();
+		// Capture after phase rollover. A command may acquire more than
+		// one payload (e.g. upload pressure), so never consume the view.
+		if (ReplayView)
+			for (const auto& Owner : ReplayView->Owners) Payload.Owners.insert(Owner);
 		if (Phase >= EPhase::Release) Payload.bRequiresSignal = true;
 		return Payload;
 	}
@@ -1678,9 +1692,7 @@ namespace Durin::VulkanRHI
 		if (!ActivePayload)
 			ActivePayload = std::make_unique<FVulkanPayload>(*Queue, Queue->CreateSyncPoint());
 		auto& Payload = *ActivePayload;
-		if (ReplayStorageOwner && (Payload.ReplayStorageOwners.empty()
-			|| Payload.ReplayStorageOwners.back() != ReplayStorageOwner))
-			Payload.ReplayStorageOwners.push_back(ReplayStorageOwner);
+		if (ReplayStorageOwner) Payload.Owners.insert(ReplayStorageOwner);
 		return Payload;
 	}
 

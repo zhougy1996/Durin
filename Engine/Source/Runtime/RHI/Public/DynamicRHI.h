@@ -343,6 +343,10 @@ namespace Durin
 		// The returned resource owns the shared backing independently of graph lifetime.
 		RHI_API virtual auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef;
 		RHI_API virtual auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef;
+		// Called on the RHI owner after cascading wrapper destruction.
+		// Seal native deletes without flushing recordings or waiting for the GPU.
+		virtual void RHIProcessDeleteQueue() {}
+
 		// Process CPU retirement and completed GPU deletions without waiting for GPU idle.
 		// Called on the rendering thread before allocating under memory pressure.
 		RHI_API virtual auto RHICollectCompletedResources() -> void;

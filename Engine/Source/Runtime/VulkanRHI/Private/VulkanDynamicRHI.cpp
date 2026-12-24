@@ -214,12 +214,17 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
+	void FVulkanDynamicRHI::RHIProcessDeleteQueue()
+	{
+		Device->GetDeferredDeletionQueue().ReleaseResources();
+	}
+
 	auto FVulkanDynamicRHI::RHICollectCompletedResources() -> void
 	{
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [this] {
-			RHIFlushDeferredResources();
 			Device->PollQueues();
-			Device->GetDeferredDeletionQueue().ReleaseResources(false);
+			RHIFlushDeferredResources();
+			RHIProcessDeleteQueue();
 		});
 	}
 
@@ -270,7 +275,6 @@ namespace Durin::VulkanRHI
 		Device->GetImmediateContext()->RHIEndFrame();
 		Device->PollQueues();
 		Device->GetDescriptorPoolsManager().GC();
-		Device->GetDeferredDeletionQueue().ReleaseResources();
 	}
 
 	auto FVulkanDynamicRHI::RHIGetMemoryStatistics() const

@@ -2200,6 +2200,105 @@ namespace Durin::VulkanRHI
 		});
 	}
 
+	TEST_F(FVulkanInlineCompletionTests, SubmittedPrefixCanDropWrappersWhileASealedSuffixStillProtectsNativeDeletes)
+	{
+		for (bool DiscardSuffix : {false, true})
+		RunVulkanTestFrame([&] {
+			SCOPED_TRACE(DiscardSuffix);
+			auto& Commands = FRHICommandListImmediate::Get();
+			auto& Context = *GDynamicRHI->RHIGetDefaultContext();
+			auto& Deletes = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetDeferredDeletionQueue();
+			auto Make = [&] {
+				return GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+					"PrefixDelete", 256, 16, EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static));
+			};
+			auto First = Make(), Second = Make(), Shared = Make();
+			ASSERT_TRUE(First && Second && Shared);
+			const std::array<uint8, 16> Bytes{};
+			FRHIGPUSyncPointRef Prefix;
+			std::unique_ptr<IRHIPlatformCommandBatch> Sealed;
+			Commands.WriteBuffer(First.GetReference(), Bytes.data(), Bytes.size(), 0);
+			Commands.WriteBuffer(Shared.GetReference(), Bytes.data(), Bytes.size(), 0);
+			Commands.EnqueueLambda([&] {
+				Prefix = GetLastVulkanSyncPointForTesting();
+				Sealed = Context.RHIFinalizePendingCommands();
+			});
+			Commands.WriteBuffer(Second.GetReference(), Bytes.data(), Bytes.size(), 0);
+			Commands.WriteBuffer(Shared.GetReference(), Bytes.data(), Bytes.size(), 16);
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+			const auto Suffix = GetLastVulkanSyncPointForTesting();
+			auto Tail = Context.RHIFinalizePendingCommands();
+			ASSERT_TRUE(Sealed && Tail);
+			Context.RHISubmitCommands(std::move(Sealed));
+			ASSERT_EQ(Prefix.GetState(), ERHIGPUSubmissionState::Submitted);
+			EXPECT_EQ(First->GetRefCount(), 1u);
+			First = nullptr;
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::DeleteResources).Wait();
+			ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Prefix, 1'000'000'000), ERHIGPUWaitResult::Complete);
+			ReleaseCompletedVulkanResourcesForTesting();
+			EXPECT_EQ(Suffix.GetState(), ERHIGPUSubmissionState::Pending);
+			EXPECT_GT(Deletes.GetPendingBatchCount(), 0u);
+			if (DiscardSuffix)
+			{
+				Tail.reset();
+				EXPECT_EQ(Suffix.GetState(), ERHIGPUSubmissionState::Canceled);
+			}
+			else
+			{
+				Context.RHISubmitCommands(std::move(Tail));
+				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Suffix, 1'000'000'000), ERHIGPUWaitResult::Complete);
+			}
+			EXPECT_EQ(Shared->GetRefCount(), 1u);
+			EXPECT_EQ(Second->GetRefCount(), 1u);
+			ReleaseCompletedVulkanResourcesForTesting();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 0u);
+		});
+	}
+
+	TEST_F(FVulkanInlineCompletionTests, DeleteBatchesCaptureOnlyRecordingsPresentAtTheirCut)
+	{
+		RunVulkanTestFrame([&] {
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			auto& Deletes = Device.GetDeferredDeletionQueue();
+			auto& Queue = *Device.GetGraphicsQueue();
+			auto& Commands = FRHICommandListImmediate::Get();
+			auto Delete = [&] { Commands.GetExecutor().SubmitFence(ERHISubmitFlags::DeleteResources).Wait(); };
+			auto Record = [&] { return std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()); };
+			auto Drop = [&] {
+				auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+					"BatchDelete", 256, 16, EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static));
+				ASSERT_TRUE(Buffer);
+			};
+			Commands.BlockUntilGPUIdle();
+			Delete();
+			ASSERT_EQ(Deletes.GetPendingBatchCount(), 0u);
+			const auto Baseline = GDynamicRHI->RHIGetMemoryStatistics().RetirementReleasedCount;
+			auto First = Record();
+			for (int Index = 0; Index < 16; ++Index) Drop();
+			Delete();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 1u);
+			EXPECT_GE(GDynamicRHI->RHIGetMemoryStatistics().RetirementPendingCount, 16u);
+			Delete();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 1u);
+			auto Later = Record();
+			Drop();
+			Delete();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 2u);
+			EXPECT_EQ(GDynamicRHI->RHIGetMemoryStatistics().RetirementReleasedCount, Baseline);
+
+			// Canceling an unassigned recording satisfies only its own obligation.
+			First.reset();
+			Delete();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 1u);
+			EXPECT_GE(GDynamicRHI->RHIGetMemoryStatistics().RetirementReleasedCount, Baseline + 16);
+			EXPECT_EQ(Later->GetSyncPoint().GetState(), ERHIGPUSubmissionState::Pending);
+			Later.reset();
+			Delete();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 0u);
+			EXPECT_GE(GDynamicRHI->RHIGetMemoryStatistics().RetirementReleasedCount, Baseline + 17);
+		});
+	}
+
 	TEST_F(FVulkanInlineCompletionTests,
 		SubmissionPublishesTokenAndRetirementWaitsForItsFence)
 	{
@@ -2235,15 +2334,19 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(GDynamicRHI->RHIGetCompletionStatus(SyncPoint), ERHIGPUSubmissionState::Submitted);
 			EXPECT_EQ(GDynamicRHI->RHIGetCompletionStatus({}), ERHIGPUSubmissionState::Invalid);
 			EXPECT_FALSE(SyncPoint.IsRetirementEligible());
-			// The native payload now retains the RHI wrapper as well as its allocation.
-			EXPECT_GT(Buffer->GetRefCount(), 1u);
+			// Only the caller owns the wrapper. Its allocation is protected
+			// independently by the physical queue's end-of-pipe cut.
+			EXPECT_EQ(Buffer->GetRefCount(), 1u);
+			auto& Deletes = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetDeferredDeletionQueue();
 
 			Buffer = nullptr;
 			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::DeleteResources).Wait();
 			EXPECT_FALSE(SyncPoint.IsRetirementEligible());
+			EXPECT_GT(Deletes.GetPendingBatchCount(), 0u);
 
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(SyncPoint, 1'000'000'000), ERHIGPUWaitResult::Complete);
 			ReleaseCompletedVulkanResourcesForTesting();
+			EXPECT_EQ(Deletes.GetPendingBatchCount(), 0u);
 			const FVulkanCompletionTestStats Completed =
 				GetVulkanCompletionTestStats();
 			EXPECT_EQ(Completed.CompletedToken, Submitted.LastSubmittedToken);

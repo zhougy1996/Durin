@@ -51,6 +51,7 @@ namespace Durin::VulkanRHI
 		}
 
 		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override;
+		void RHISetReplayResourceView(std::shared_ptr<void> Owner, const FRHIReplayResourceView* View) override;
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override;
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override;
 		auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override;
@@ -248,6 +249,7 @@ namespace Durin::VulkanRHI
 
 		std::unique_ptr<FVulkanPayload> ActivePayload;
 		EPhase CurrentPhase = EPhase::Wait;
+		const FRHIReplayResourceView* ReplayView = nullptr;
 		std::shared_ptr<void> ReplayStorageOwner;
 		bool bInsideGPUSubmission = false;
 		std::vector<std::string> DiagnosticRegions;

@@ -5,6 +5,7 @@
 #include "Backend/RHICompletionBackend.h"
 #include "VulkanCompletion.h"
 #include "VulkanDiagnostics.h"
+#include "Profiling/Profiling.h"
 
 #include "RHICommandList.h"
 #include "Threading/RunnableThread.h"
@@ -171,47 +172,46 @@ namespace Durin::VulkanRHI
 	auto FDeferredDeletionQueue::ReleaseResources(bool bDeleteImmediately) -> void
 	{
 		CheckRHIExecutionThread();
-		if (bDeleteImmediately)
+		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.ProcessDeleteQueue");
 		{
-			std::lock_guard<std::mutex> Lock(Mutex);
-			uint64 MaxTokenLag = 0;
-			// Final teardown also drains the deletion queue after native queues are gone.
-			const auto* Graphics = Device->GetGraphicsQueue();
-			const uint64 LastSubmitted = Graphics ? Graphics->GetLastSubmittedTimelineSemaphoreValue() : 0;
-			for (const FEntry& Entry : Entries)
-				MaxTokenLag = std::max(MaxTokenLag, LastSubmitted - std::min(Entry.CompletionToken, LastSubmitted));
-			GVulkanMemoryBaselineTracker.RecordDeferredDeletesReleased(
-				Entries.size(), MaxTokenLag);
-			ReleaseResourceImmediately(Entries);
-			Entries.clear();
+			// A concurrent enqueue belongs to the next cut. No queue locks,
+			// prerequisite collection or native destruction under this mutex.
+			std::lock_guard Lock(Mutex);
+			// If snapshot allocation previously threw, retry that cut first.
+			if (!Incoming.empty() && (bDeleteImmediately || Batches.empty() || Batches.back().EndOfPipe))
+				Batches.emplace_back().Entries.swap(Incoming);
 		}
-		else
+		if (Batches.empty()) return;
+
+		if (!bDeleteImmediately)
 		{
-			std::vector<FEntry> EntriesToDelete;
-			{
-				std::lock_guard<std::mutex> Lock(Mutex);
+			// Failed timelines can clear their recording maps. An empty
+			// snapshot in that state would not prove GPU completion.
+			auto Failed = [&] {
+				return std::ranges::any_of(Device->GetPhysicalQueues(),
+					[](const FVulkanQueue* Queue) { return Queue->HasFailed(); });
+			};
+			if (Failed()) return;
+			auto& Boundary = Batches.back().EndOfPipe;
+			if (!Boundary) Boundary = Device->GetOutstandingUses();
+			if (Failed()) return;
+		}
 
-				auto DeleteSubRange = std::ranges::partition(Entries, [&](const FEntry& Entry) {
-					return !Entry.Prerequisites.IsRetirementEligible();
-				});
-
-				if (DeleteSubRange.begin() != Entries.end())
-				{
-					EntriesToDelete.insert(EntriesToDelete.end(), std::make_move_iterator(DeleteSubRange.begin()), std::make_move_iterator(DeleteSubRange.end()));
-					Entries.erase(DeleteSubRange.begin(), DeleteSubRange.end());
-				}
-			}
-
-			if (!EntriesToDelete.empty())
-			{
-				uint64 MaxTokenLag = 0;
-				const auto Completed = Device->GetGraphicsQueue()->GetCompletedTimelineSemaphoreValue();
-				for (const FEntry& Entry : EntriesToDelete)
-					MaxTokenLag = std::max(MaxTokenLag, Completed - std::min(Entry.CompletionToken, Completed));
-				GVulkanMemoryBaselineTracker.RecordDeferredDeletesReleased(
-					EntriesToDelete.size(), MaxTokenLag);
-				ReleaseResourceImmediately(EntriesToDelete);
-			}
+		const auto* Graphics = Device->GetGraphicsQueue();
+		const uint64 Watermark = !Graphics ? 0 : bDeleteImmediately
+			? Graphics->GetLastSubmittedTimelineSemaphoreValue() : Graphics->GetCompletedTimelineSemaphoreValue();
+		// Like chained end-of-pipe tasks, later batches cannot overtake
+		// earlier destruction (e.g. image views before their allocation).
+		while (!Batches.empty())
+		{
+			auto& Batch = Batches.front();
+			if (!bDeleteImmediately && (!Batch.EndOfPipe || !Batch.EndOfPipe->IsRetirementEligible())) break;
+			uint64 MaxTokenLag = 0;
+			for (const FEntry& Entry : Batch.Entries)
+				MaxTokenLag = std::max(MaxTokenLag, Watermark - std::min(Entry.CompletionToken, Watermark));
+			ReleaseResourceImmediately(Batch.Entries);
+			GVulkanMemoryBaselineTracker.RecordDeferredDeletesReleased(Batch.Entries.size(), MaxTokenLag);
+			Batches.pop_front();
 		}
 	}
 
@@ -220,22 +220,12 @@ namespace Durin::VulkanRHI
 		ReleaseResources(true);
 	}
 
-	auto FDeferredDeletionQueue::EnqueueGenericResource(EType Type, uint64 Handle) -> void
+	void FDeferredDeletionQueue::Enqueue(EType Type, uint64 Handle, const FVulkanAllocation& Allocation)
 	{
-		FEntry Entry{.Type = Type, .CompletionToken = Device->GetGraphicsQueue()->GetLastSubmittedTimelineSemaphoreValue(), .Handle = Handle};
-		Entry.Prerequisites = Device->GetOutstandingUses();
-		std::lock_guard<std::mutex> Lock(Mutex);
-		Entries.push_back(std::move(Entry));
-		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
-	}
-
-	auto FDeferredDeletionQueue::EnqueueAllocatedResource(EType Type, uint64 Handle, const FVulkanAllocation& Allocation) -> void
-	{
-		FEntry Entry{.Type = Type, .CompletionToken = Device->GetGraphicsQueue()->GetLastSubmittedTimelineSemaphoreValue(),
-			.Handle = Handle, .Allocation = Allocation};
-		Entry.Prerequisites = Device->GetOutstandingUses();
-		std::lock_guard<std::mutex> Lock(Mutex);
-		Entries.push_back(std::move(Entry));
+		const auto* Queue = Device->GetGraphicsQueue();
+		const uint64 Token = Queue ? Queue->GetLastSubmittedTimelineSemaphoreValue() : 0;
+		std::lock_guard Lock(Mutex);
+		Incoming.push_back({Type, Token, Handle, Allocation});
 		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
 	}
 

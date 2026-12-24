@@ -97,6 +97,7 @@ namespace Durin::VulkanRHI
 		auto RHISupportsTransientAliasing() const -> bool override { return true; }
 		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override;
 		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override;
+		void RHIProcessDeleteQueue() override;
 		auto RHICollectCompletedResources() -> void override;
 		auto RHICreateSampler(const FRHISamplerDesc& CreateDesc) noexcept -> TRefCountPtr<FRHISampler> override;
 		auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef override;

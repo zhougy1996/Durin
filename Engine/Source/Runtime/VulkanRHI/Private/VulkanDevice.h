@@ -133,7 +133,7 @@ namespace Durin::VulkanRHI
 			static_assert(sizeof(T) <= sizeof(uint64), "Vulkan resource handle type size too large.");
 			// Convert cpp-style handle to c-style handle
 			typename T::NativeType RawHandle = static_cast<typename T::NativeType>(Handle);
-			EnqueueGenericResource(Type, reinterpret_cast<uint64>(RawHandle));
+			Enqueue(Type, reinterpret_cast<uint64>(RawHandle));
 		}
 
 		template<typename T>
@@ -142,36 +142,43 @@ namespace Durin::VulkanRHI
 			static_assert(sizeof(T) <= sizeof(uint64), "Vulkan resource handle type size too large.");
 			// Convert cpp-style handle to c-style handle
 			typename T::NativeType RawHandle = static_cast<typename T::NativeType>(Handle);
-			EnqueueAllocatedResource(Type, reinterpret_cast<uint64>(RawHandle), Allocation);
+			Enqueue(Type, reinterpret_cast<uint64>(RawHandle), Allocation);
 		}
 
 		VULKANRHI_API auto ReleaseResources(bool bDeleteImmediately = false) -> void;
 
-		// Called from the game thread to clear the queue,
-		// Should only be called when the device is being destroyed at which point the render thread should have already been shut down and all resources should be safe to delete immediately.
+		// RHI owner diagnostics. Incoming handles have no batch yet.
+		auto GetPendingBatchCount() const -> size_t { return Batches.size(); }
+
+		// Teardown only, after all native consumers have stopped.
 		auto Clear() -> void;
 
 	private:
-		// Records one handle and the exact queue token required for destruction.
+		// The graphics token is diagnostic only. One batch owns the safety boundary.
 		struct FEntry
 		{
 			EType Type;
 			uint64 CompletionToken;
 			uint64 Handle;
 			FVulkanAllocation Allocation;
-			FRHIRetirementPrerequisites Prerequisites;
 		};
 
-		auto EnqueueGenericResource(EType Type, uint64 Handle) -> void;
+		struct FDeletionBatch
+		{
+			std::vector<FEntry> Entries;
+			std::optional<FRHIRetirementPrerequisites> EndOfPipe;
+		};
 
-		auto EnqueueAllocatedResource(EType Type, uint64 Handle, const FVulkanAllocation& Allocation) -> void;
+		void Enqueue(EType Type, uint64 Handle, const FVulkanAllocation& Allocation = {});
 
 		auto ReleaseResourceImmediately(std::vector<FEntry>& InEntries) const -> void;
 
 		FVulkanDevice* Device;
 
 		std::mutex Mutex;
-		std::vector<FEntry> Entries;
+		std::vector<FEntry> Incoming;
+		// Only the RHI owner seals and drains batches.
+		std::deque<FDeletionBatch> Batches;
 	};
 
 	// Owns the selected physical/logical device and all device-scoped backend services.

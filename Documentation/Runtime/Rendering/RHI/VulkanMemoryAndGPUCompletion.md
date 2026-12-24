@@ -172,8 +172,8 @@ budget. Completion permits publication. Canceling the result does
 not release an in-flight allocation. An explicit infinite wait for a
 pending point first joins acceptance. After native handoff the executor
 can detach encoder bindings, release its translation state and start
-another replay. Each payload retains the leases attached by
-`FVulkanCommandListContext::CurrentPayload`. Ordered retirement still
+another replay. Each payload retains its own
+[recorded dependencies](#payload-resource-ownership). Ordered retirement still
 requires acceptance before deferred deletion or CPU completion.
 
 Presentation, swapchain idle, device idle, queue drains, synchronous
@@ -317,11 +317,77 @@ buffer return and payload destruction. Inline execution, disabled
 interrupt processing and fence fallback keep polling and native waits on
 the RHI executor. No queue has two publishers.
 
+### Payload resource ownership
+
+UE 5.8 separates two lifetimes. `FVulkanQueue::ProcessInterruptQueue`
+in `VulkanQueue.cpp` destroys completed payloads.
+`FDeferredDeletionQueue2::ReleaseResources` in `VulkanMemory.cpp` uses
+`EnqueueEndOfPipeTask` for deferred native destruction, joining queue
+sync points. Durin uses a snapshot of outstanding uses for that second
+responsibility. A wrapper reference count alone cannot authorize native
+destruction.
+
+A primary payload used to keep a second strong-reference table for
+ordinary wrappers, including descriptor slots and restored buffer bindings.
+That held wrappers until GPU completion. Their destructors then captured
+all outstanding queues for each native handle, potentially including work
+recorded after the original use. The replay owner and validation records
+already cover CPU translation. Pending bindings retain their own resource
+views. Native deletion protects handles after wrappers die.
+
+`FVulkanCommandListContext::GetPayload` still captures the command's shared
+owners after phase rollover. An event transition can destroy its event
+directly, a timing reservation can cancel recording, and an attachment
+owner can cover an entire pass. Mapped write ranges, transfer and uniform
+slices, queries, descriptor pools and secondary results need independent
+retention because their storage can be recycled while its native handle
+remains valid. Restored bindings register mapped ranges on the new signal.
+The secondary's recorded ownership pointers require its translation
+lease through collection. Manual opaque leases also remain supported.
+
+### Native deletion batches
+
+1. Final `FRHIResource::Release` queues a wrapper. Ordered RHI deletion
+   gathers and destroys wrappers until the queue is empty. Vulkan
+   destructors enqueue handles and optional allocations in producer order.
+2. `RHIProcessDeleteQueue` detaches the incoming vector under the deletion
+   mutex. It collects one end-of-pipe boundary for that entire batch
+   outside the mutex. A concurrent enqueue belongs to the next batch.
+3. The RHI owner drains eligible batches in FIFO order. An empty pump
+   only checks existing batches. No pump waits, forces a recording to
+   submit or moves a sealed boundary forward. Explicit collection polls
+   queues before draining the RHI delete queue and processing native work.
+4. Failure can clear a timeline's recording table. A failed queue stops
+   normal batch release even if a later snapshot would appear empty.
+   Device teardown drains both incoming and sealed handles after consumers
+   stop and before the allocator is destroyed.
+
+UE 5.8 gathers normal wrapper deletions at submission and can drain
+recursively on a flush. `Submit_Close` calls `RHIProcessDeleteQueue`.
+The base hook is empty. UE Vulkan processes its deferred queue in the
+end-frame path in `VulkanRHI.cpp` after an optional frame delay. Durin
+uses the hook to include handles created by the current destructor pass
+and does not delay eligibility by frame number.
+Each UE end-of-pipe task depends on the prior
+task and fresh GPU/CPU signals on every queue. Durin instead reuses the
+physical queues' assigned tails and outstanding recordings. A fresh signal
+could overtake a previously sealed, unsubmitted recording. Its cancellation
+or eventual completion must still be observed. The owner checks the FIFO
+during maintenance, so GPU completion alone does not run destruction.
+
+`DeleteBatchesCaptureOnlyRecordingsPresentAtTheirCut` checks grouped
+deletion with two independent unsubmitted recordings.
+`SubmissionPublishesTokenAndRetirementWaitsForItsFence` checks that a
+buffer wrapper can die before its native allocation becomes eligible.
+`SubmittedPrefixCanDropWrappersWhileASealedSuffixStillProtectsNativeDeletes`
+also submits a real prefix while a detached suffix is waiting to submit,
+then checks both cancellation and submission of that suffix.
+
 Submitted payloads, [GPU resource leases](RHICommandExecution.md#ownership-through-replay), command buffers, and fences stay
 owned by their physical queue until their sync point retires. Native buffers,
 images, views, samplers,
 pipelines, layouts, framebuffers, descriptor objects, and other deferred
-handles retain queue-qualified retirement prerequisites. Native deletion
+handles retain queue-qualified retirement prerequisites. Each batch
 captures each queue's last outstanding assigned signal and every unassigned
 sync point in one snapshot per queue. The assigned signal covers its FIFO prefix.
 Creation order provides no such guarantee for unassigned producers. The numeric graphics token is

@@ -503,6 +503,11 @@ namespace Durin
 			WrappedContext->RHISetReplayStorageOwner(std::move(Owner));
 		}
 
+		void RHISetReplayResourceView(std::shared_ptr<void> Owner, const FRHIReplayResourceView* View) override
+		{
+			WrappedContext->RHISetReplayResourceView(std::move(Owner), View);
+		}
+
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 		{
 			Queue = Desc.Queue;
@@ -1213,6 +1218,8 @@ namespace Durin
 			if (Alias) Alias->GetValidationState().InitTransient(&Source->GetValidationState());
 			return Alias;
 		}
+
+		void RHIProcessDeleteQueue() override { Inner->RHIProcessDeleteQueue(); }
 
 		auto RHICollectCompletedResources() -> void override
 		{

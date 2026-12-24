@@ -66,7 +66,7 @@ namespace Durin::VulkanRHI
 		auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void
 		{
 			require(Owner);
-			AllocationOwners.insert(Owner);
+			Owners.insert(Owner);
 		}
 		auto AddCompletionWait(const FRHIGPUSyncPointRef& SyncPoint) -> void
 		{
@@ -86,10 +86,10 @@ namespace Durin::VulkanRHI
 		FRHIGPUSyncPointRef SyncPoint;
 		std::vector<FRHIGPUSyncPointRef> SyncPoints;
 		std::vector<FVulkanDescriptorPoolSetContainer*> DescriptorPoolSetContainers;
-		std::unordered_set<std::shared_ptr<void>> AllocationOwners;
 		std::vector<TRefCountPtr<FVulkanGPUTimingQuery>> TimingQueries;
-		std::vector<std::shared_ptr<void>> ReplayStorageOwners;
-		std::vector<std::shared_ptr<void>> RetainedTransitions;
+		// Native handles retire in deletion batches. Regions that can be
+		// reused, events and recording reservations need payload ownership.
+		std::unordered_set<std::shared_ptr<const void>> Owners;
 		std::vector<FRHIGPUSyncPointRef> CompletionWaits;
 
 		std::vector<vk::PipelineStageFlags> WaitFlags; // Pipeline stages to wait on for each wait semaphore. Must match 1:1 with WaitSemaphores.

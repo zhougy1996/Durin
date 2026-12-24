@@ -12,6 +12,13 @@
 namespace Durin
 {
 	struct FRHIRenderPassInfo;
+
+	// Command-specific owners with lifetimes beyond native handle destruction.
+	// Borrowed on the recording thread until the next retain or command end.
+	struct FRHIReplayResourceView
+	{
+		std::span<const std::shared_ptr<const void>> Owners;
+	};
 	class FRHIGraphicsPipelineState;
 	class FRHIComputePipelineState;
 	class FRHIViewport;
@@ -85,6 +92,12 @@ namespace Durin
 		// including intermediate submissions. Command storage retires separately.
 		// Copy borrowed spans during translation. CPU-only contexts need no lease.
 		virtual auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void {}
+		// The view is valid until detach. Read its spans only during a command.
+		// Backends without native payload capture keep the complete replay lease.
+		virtual void RHISetReplayResourceView(std::shared_ptr<void> Owner, const FRHIReplayResourceView* View)
+		{
+			RHISetReplayStorageOwner(std::move(Owner));
+		}
 		// Explicit execution batches may coalesce on one physical queue.
 		virtual auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void
 		{ requiref(false, "This RHI context does not support explicit GPU submissions."); }
