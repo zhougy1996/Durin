@@ -142,7 +142,8 @@ namespace Durin::RHIValidation
 		FQueueReplay(const FQueueReplay&) = delete;
 		FQueueReplay& operator=(const FQueueReplay&) = delete;
 		RHI_API void Submit(FOperationList List);
-		RHI_API void Drain(bool bIdle);
+		RHI_API void CheckSubmission();
+		RHI_API void Drain();
 		RHI_API void Abandon();
 		RHI_API uint64 MaxAwaited(FRHIQueueId Destination, FRHIQueueId Source) const;
 

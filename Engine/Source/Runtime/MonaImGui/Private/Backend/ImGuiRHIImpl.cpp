@@ -551,9 +551,8 @@ namespace Durin::MonaImGui
 
 			ENQUEUE_RENDER_COMMAND(ImGuiImpl_UpdateTexture)([=](FRHICommandListImmediate& CommandList) {
 				CommandList.UpdateTexture2D(BackendTexture->Texture, 0, 0, UpdateRegion, SourcePitch, TexPixels);
-				CommandList.Transition(std::array{Durin::FRHITransitionInfo{
-					BackendTexture->Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
+				CommandList.Transition({BackendTexture->Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 			});
 
 			{
@@ -587,9 +586,7 @@ namespace Durin::MonaImGui
 				}
 				if (bUploaded)
 				{
-					const std::array Transitions{FRHITransitionInfo::Whole(
-						Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)};
-					CommandList.Transition(Transitions);
+					CommandList.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 				}
 			});
 
@@ -849,8 +846,8 @@ namespace Durin::MonaImGui
 			const FGraphicsPipelineStateRHIRef PipelineState =
 				ImGuiRHIImplRT_GetPipeline(BackBuffer->GetFormat());
 			FConsumedOutputs Consumed;
-			CommandList.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
-				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+			CommandList.Transition({BackBuffer.GetReference(),
+				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 			if (DrawData != nullptr
 				&& DrawData->TotalVtxCount > 0
 				&& DrawData->TotalIdxCount > 0
@@ -883,8 +880,8 @@ namespace Durin::MonaImGui
 			{
 				ImGuiRHIImplRT_ClearViewport(CommandList, BackBuffer, ClearValue);
 			}
-			CommandList.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
-				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
+			CommandList.Transition({BackBuffer.GetReference(),
+				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present});
 
 #if DURIN_WITH_TRACY
 			if (TracyIsConnected)

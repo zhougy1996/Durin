@@ -248,7 +248,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanSubmissionCoordinator::SubmitPendingContexts(FVulkanCommandListContext* CallingContext) -> void
 	{
-		if (auto* Immediate = Device.GetImmediateContext()) Immediate->FlushValidation(true);
+		if (auto* Immediate = Device.GetImmediateContext()) Immediate->FlushValidationForSubmit();
 		if (auto Batch = FinalizePendingContexts(CallingContext)) SubmitOrdered(Batch->Payloads);
 	}
 

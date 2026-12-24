@@ -144,11 +144,13 @@ namespace Durin
 		RHI_API void ValidateAccess(const FRHIResourceRange& Range, ERHIAccess Access,
 			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
 		RHI_API void RecordValidationPoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event);
-		RHI_API void FlushValidation(bool bSubmitting = false);
+		RHI_API void FlushValidation();
+		RHI_API void FlushValidationForSubmit();
 		RHI_API void RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access);
 #else
 		void ValidateAccess(const FRHIResourceRange&, ERHIAccess, RHIValidation::EAccessCheck = RHIValidation::EAccessCheck::Exact) {}
-		void FlushValidation(bool bSubmitting = false) {}
+		void FlushValidation() {}
+		void FlushValidationForSubmit() {}
 		void RecordValidationAccess(const FRHIResourceRange&, ERHIAccess) {}
 #endif
 		// Native helpers may submit another public operation through the existing chain.

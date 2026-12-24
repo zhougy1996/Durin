@@ -410,10 +410,9 @@ namespace Durin::VulkanRHI
 			if (InitialAccess != ERHIAccess::None)
 			{
 				if (InitialData.Size == CreatedBuffer->GetSize())
-					RHICmdList.Transition(std::array{FRHITransitionInfo::Whole(CreatedBuffer, ERHIAccess::TransferWrite, InitialAccess)});
+					RHICmdList.Transition({CreatedBuffer, ERHIAccess::TransferWrite, InitialAccess});
 				else
-					RHICmdList.TransitionInternal(std::array{FRHITransitionInfo{
-						CreatedBuffer, 0, InitialData.Size, ERHIAccess::TransferWrite, InitialAccess}});
+					RHICmdList.TransitionInternal({CreatedBuffer, 0, InitialData.Size, ERHIAccess::TransferWrite, InitialAccess});
 			}
 		}
 		return Result;

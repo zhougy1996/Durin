@@ -114,10 +114,7 @@ namespace Durin
 				if (!IsTextureViewDescValid(Candidate.Depth, Attachment)) return Failure();
 				Candidate.Sampler = RHICreateSampler(MakeDirectionalShadowSamplerDesc());
 				if (!Candidate.Sampler) return Failure();
-				const std::array InitialTransition{FRHITransitionInfo::Whole(
-					Candidate.Depth, ERHIAccess::Discard,
-					ERHIAccess::GraphicsShaderRead)};
-				CommandList.Transition(InitialTransition);
+				CommandList.Transition({Candidate.Depth, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead});
 				return FResult::Success(std::move(Candidate));
 			}, ReportRendererResourceCreateDiagnostic);
 		if (!Resources) return;

@@ -266,8 +266,7 @@ namespace Durin
 			require(Black);
 			constexpr std::array<uint8, 4> Pixel{0, 0, 0, 255};
 			Commands.UpdateTexture2D(Black, 0, 0, {0, 0, 0, 0, 1, 1}, 4, std::as_bytes(std::span(Pixel)));
-			Commands.Transition(std::array{FRHITransitionInfo::Whole(
-				Black, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+			Commands.Transition({Black, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 		});
 	}
 

@@ -33,12 +33,10 @@ namespace Durin
 				Attachment.Format = Target->GetFormat();
 				Clear.ColorRenderTargets[0] = Target;
 				Clear.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Target,
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({Target, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.BeginRenderPass(Clear, "PendingSceneWindow");
 				Commands.EndRenderPass();
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Target,
-					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
+				Commands.Transition({Target, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present});
 				Commands.EndDrawingViewport(WindowTarget, true, false);
 				return;
 			}
@@ -214,10 +212,7 @@ namespace Durin
 					*Result = GDynamicRHI->RHICreateTexture(CommandList, Desc);
 					if (*Result)
 					{
-						const std::array Transition{FRHITransitionInfo::Whole(
-							*Result, ERHIAccess::Discard,
-							ERHIAccess::GraphicsShaderRead)};
-						CommandList.Transition(Transition);
+						CommandList.Transition({*Result, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead});
 					}
 				});
 			if (!IsInRenderingThread())

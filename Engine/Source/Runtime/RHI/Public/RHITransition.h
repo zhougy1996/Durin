@@ -58,8 +58,11 @@ namespace Durin
 			ERHIAccess Before, ERHIAccess After, bool Discard = false)
 			: FRHIResourceRange(InTexture, InRange), ExpectedBefore(Before), RequiredAfter(After), bDiscardContents(Discard) {}
 
-		RHI_API static auto Whole(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo;
-		RHI_API static auto Whole(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo;
+		RHI_API FRHITransitionInfo(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After);
+		RHI_API FRHITransitionInfo(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After);
+
+		static auto Whole(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo { return {Buffer, Before, After}; }
+		static auto Whole(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo { return {Texture, Before, After}; }
 		auto operator==(const FRHITransitionInfo&) const -> bool = default;
 	};
 

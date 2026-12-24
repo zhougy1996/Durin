@@ -733,9 +733,13 @@ namespace
 			const auto ReadData = Data.GetPersistentInstance(Info(), {});
 			ASSERT_TRUE(ReadData.HasInstanceId());
 			std::vector<uint32> DirectIds(3, ReadData.InstanceId);
+			// Compare ownership after both submissions have released transient views.
+			auto& Commands = Executor.GetImmediateCommandList();
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			const auto Buffers = Context.GetGPUScene().GetResourceBuffers();
 			const std::array References{Buffers[0]->GetRefCount(), Buffers[1]->GetRefCount(), Buffers[2]->GetRefCount()};
 			const auto UploadedIds = UploadDirectIds(Context, DirectIds);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			for (size_t Index = 0; Index < Buffers.size(); ++Index)
 				EXPECT_EQ(Buffers[Index]->GetRefCount(), References[Index]);
 			ASSERT_TRUE(UploadedIds);
@@ -757,7 +761,6 @@ namespace
 			EXPECT_TRUE(OtherGraph.ContainsUniformBuffer(OtherBinding.operator->()));
 			EXPECT_EQ(FirstBinding.operator->(), FirstUniforms.GetBuffer(ParametersGraph).operator->());
 			EXPECT_NE(FirstBinding->GPUSceneInstanceSceneData, OtherBinding->GPUSceneInstanceSceneData);
-			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto& Ids = static_cast<FSceneBuffer*>(UploadedIds.GetReference())->Bytes;
 			ASSERT_GE(Ids.size(), 3 * sizeof(uint32));
 			for (uint32 Index = 0; Index < 3; ++Index)
@@ -1164,7 +1167,7 @@ namespace
                 PassInfo.RenderTargetLayout = Description.RenderTargetLayout;
                 PassInfo.ColorRenderTargets[0] = Color;
                 FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics);
-                Parent.Transition(std::array{FRHITransitionInfo::Whole(Color, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+                Parent.Transition({Color, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
                 const auto CompletePass = Mode == ERecording::CompletePass
                     ? std::make_shared<FRHIParallelRenderPassInfo>(PassInfo, FName("DrawTest")) : nullptr;
                 if (!CompletePass) Parent.BeginRenderPass(PassInfo, "DrawTest");
@@ -1313,7 +1316,7 @@ namespace
             Graph.Configure({.bEnablePassCulling = true});
             auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("InstanceData", 128, 4, EBufferUsageFlags::StructuredBuffer));
             Commands.SwitchPipeline(ERHIPipeline::Graphics);
-            Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
+            Commands.Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead});
             const auto Resource = Graph.RegisterExternalBuffer(Buffer, "InstanceData", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
             const auto View = Graph.CreateSRV(Resource, 16, 64);
             const auto SceneUB = Graph.CreateUniformBuffer(FGPUSceneResourceParameters{View, View, View});
@@ -1597,7 +1600,7 @@ namespace
             EXPECT_FALSE(CPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {}, 64, Expected, {}, [] { return true; }));
             auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("StatsArgs", sizeof(Expected), 4, EBufferUsageFlags::SourceCopy));
             Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
-            Executor.GetImmediateCommandList().Transition(std::array{FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead)});
+            Executor.GetImmediateCommandList().Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead});
             const auto Handle = Graph.RegisterExternalBuffer(Buffer, "StatsArgs", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
             const auto Producer = RDGTest::AddPass(Graph, "DrawProducer", ERDGPassType::Copy, RDGTest::FEmpty{},
                 [&](FRHICommandListImmediate&) { bDrawRecorded = true; });

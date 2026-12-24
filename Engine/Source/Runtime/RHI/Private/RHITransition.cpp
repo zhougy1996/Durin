@@ -782,7 +782,7 @@ namespace Durin::RHIValidation
 		return Signal && Signal->Fence == std::get<FFenceWait>(Blocker).Fence;
 	}
 
-	void FQueueReplay::Drain(bool bIdle)
+	void FQueueReplay::CheckSubmission()
 	{
 		// A terminal native failure invalidates the device, including blocked
 		// work. Never synthesize a signal to release a validation reference.
@@ -810,7 +810,12 @@ namespace Durin::RHIValidation
 		if (!Blocked.empty())
 			RHI_VALIDATION_CHECKF(false, "Dependency cycle queue={} dependency={}", Blocked.front().Queue.Index,
 				DescribeDependency(Blocked.front().Pending().front()));
-		if (bIdle && !Outstanding.empty())
+	}
+
+	void FQueueReplay::Drain()
+	{
+		CheckSubmission();
+		if (!Outstanding.empty())
 		{
 			const auto& Fence = **Outstanding.begin();
 			if (Fence.Resources)

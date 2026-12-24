@@ -130,10 +130,8 @@ namespace Durin::RHICommandListTest
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_TRUE(Context.ObservedBufferTransitions.empty());
 
-		const std::array Transitions{FRHITransitionInfo{
-			Buffer, 4, 4, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead}};
 		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
-		Immediate.TransitionInternal(Transitions);
+		Immediate.TransitionInternal({Buffer, 4, 4, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.ObservedBufferTransitions.size(), 1u);
 		EXPECT_EQ(Context.ObservedBufferTransitions[0].ExpectedBefore, ERHIAccess::TransferWrite);

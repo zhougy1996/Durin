@@ -213,6 +213,11 @@ The links, backing-generation hooks and pipeline metadata on shared
 interfaces serve backend implementations. Renderer code must not bypass
 the decorator or inspect its state.
 
+Backend callers of `FlushValidation(true)` migrate to `FlushValidationForSubmit()`.
+Use `FlushValidation()` for a prefix that can still receive a producer.
+In queue replay, `CheckSubmission()` checks stalled dependencies and permits
+outstanding releases. At idle, `Drain()` also requires matching acquires.
+
 `Backend/RHIValidationTracker.h` owns the operation representation and
 queue replay. Their lifetimes and storage are internal. The public
 transition contract does not expose a validation fence or provide a way
@@ -221,6 +226,8 @@ to signal one from a completion point.
 ## Stable synchronization boundary
 
 `RHITransition.h` owns `FRHITransitionDesc` and `FRHITransition`.
+The single-descriptor and span overloads of `Transition` and
+`TransitionInternal` share [recording and publication rules](RHIResourceTransitions.md#recording-and-replay).
 `FDynamicRHI::RHICreateTransition`, `BeginTransition` and `EndTransition`
 are stable for the [qualified pipeline combinations](RHIResourceTransitions.md#split-transition-contract).
 The same object orders execution and carries any resource handoff.

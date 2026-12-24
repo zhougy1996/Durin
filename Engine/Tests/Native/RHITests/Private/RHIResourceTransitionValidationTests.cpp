@@ -17,7 +17,7 @@ namespace Durin
 			ERHIPipeline::Graphics);
 		RHIValidation::FQueueReplay Replay;
 		Replay.Submit(Tracker.Finalize());
-		Replay.Drain(true);
+		Replay.Drain();
 		EXPECT_TRUE(Last.Validate(ERHIAccess::TransferWrite, ERHIPipeline::Graphics));
 		EXPECT_FALSE(Last.Validate(ERHIAccess::None, ERHIPipeline::Graphics));
 		EXPECT_FALSE(Last.Validate(ERHIAccess::TransferWrite, ERHIPipeline::AsyncCompute));

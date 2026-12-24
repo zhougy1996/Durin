@@ -56,14 +56,16 @@ Use distinct buffers for simultaneous uses that require incompatible states.
 
 ## Recording and Replay
 
-Use `FRHIComputeCommandList::Transition` for a batch of whole resources.
-`FRHITransitionInfo::Whole` selects all bytes or all format aspects, mips
-and array layers. Every entry must cover its complete resource, even if a
+Use `Commands.Transition({Resource, Before, After})` for a whole buffer
+or texture. The three-argument `FRHITransitionInfo` constructors and
+`Whole` select all bytes or all format aspects, mips and array layers.
+Pass a span for a batch. Every entry must cover its complete resource, even if a
 set of partial entries would collectively cover it. Invalid batches fail
 before recording. One command owns the mixed descriptors and references,
 encodes barriers, then publishes under a mutation fence.
 
-Use `TransitionInternal` for explicit barriers, including partial ranges.
+Use `TransitionInternal` for a single explicit barrier or a batch, including
+partial ranges such as `Commands.TransitionInternal({Texture, Range, Before, After})`.
 It shares the backend operation with manual transitions. It leaves access
 publication to the owner. `SetTrackedAccess` takes publication descriptors
 without source or discard fields. Repeated resources and empty pipeline
@@ -405,7 +407,7 @@ before first use. During execution, report backing changes and host or
 staging writes through `RecordValidationAccess` at their command position.
 Route internal RHI barriers and copies through `GetHighestLevelContext()`.
 `FlushValidation()` submits the serial prefix to replay. Before an internal
-native submit, `FlushValidation(true)` also checks for stalled dependencies.
+native submit, `FlushValidationForSubmit()` also checks for stalled dependencies.
 Neither operation proves GPU completion.
 
 Color and resolve targets require `ColorAttachmentReadWrite`. The pass declares

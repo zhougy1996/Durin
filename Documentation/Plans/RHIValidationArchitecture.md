@@ -9,9 +9,10 @@ Completed:
 
 ## Current Status
 
+[Stage 8E](#stage-8e-simplify-transition-calls-and-validation-internals) passed on Windows on 2026-12-24.
 The [UAV write decay](../Runtime/Rendering/RHI/RHIResourceTransitions.md#uav-write-decay)
-follow-up passed on Windows on 2026-12-24. Only macOS consumer builds and
-Metal integration remain before [Stage 8 exit](#stage-8-remove-legacy-paths-and-qualify-the-final-architecture).
+follow-up passed on Windows on 2026-12-24. macOS consumer builds and
+Metal integration remain required for Stage 8 exit.
 Metal test barriers have source review only.
 
 Tested `bca0f8459` plus the UAV changes on GTX 1060 6GB, Vulkan 1.4.312.
@@ -355,6 +356,36 @@ Transition fences cannot certify retirement or alias reuse.
   at the intended boundary, and costs meet the recorded budgets except
   for the Stage 8C CPU waiver. Keep missing platform and hardware evidence
   open. Record accepted deviations from UE and their rationale before closing the plan.
+
+#### Stage 8E: Simplify transition calls and validation internals
+
+- [x] Follow UE 5.8's single-descriptor overload in `RHICommandList.h`.
+  Both paths share admission checks. Only manual whole-resource transitions
+  publish tracked access. Keep `Whole` for existing callers and batch spans.
+- [x] Name submit and idle checks and keep each binding with its owner.
+  UE's `FUAVTracker::DrawOrDispatch` deduplicates identical views. Durin
+  retains `FUAVWrites` to check all views before access decays. Overlapping
+  mips or different offsets in one buffer generation could otherwise report
+  a missing barrier within a single draw or dispatch.
+- [x] **Exit** Build Win64 Debug Editor and Shipping Game `all` for the
+  shared headers. Exercise transition, binding and affected Vulkan consumers
+  with validation on, off and compiled out. Leave Metal execution to macOS.
+
+Tested `a4e295ab3` plus Stage 8E on 2026-12-24. Both Win64 `all` builds
+passed. Local reports use `Build/Stage8E<run>.{xml,cases.log}`.
+
+| Run | Coverage | Passed |
+| --- | --- | --- |
+| On, Off | Debug Editor, 20 targets including RHI, RDG, Vulkan, renderer, editor and Sandbox | 995 per mode |
+| Binding | Debug Vulkan BindingUpdateAndSubmission, short pixel checks | 1 |
+| Shipping | Shipping Game with validation requested on, both RHI suites, RenderContractTests, RendererSceneContractTests, RendererSceneVulkanTests and SandboxGameplayTests | 714 |
+
+The Shipping RHI DLL omitted the validation switch, UAV operation and
+diagnostic, submit flush and replay check markers present in Debug.
+Five Debug and three Shipping qualification targets were compile-only.
+Rechecked both contract suites after aligning PSO tests with their feature
+guard, expecting unconditional RDG failures and comparing GPUScene ownership
+after deferred releases. No runtime checks were relaxed.
 
 ## Earlier validation results
 

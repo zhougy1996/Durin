@@ -1021,6 +1021,13 @@ namespace Durin
 				"Resource barriers and publication require an active pipeline outside a render pass.");
 		}
 
+		static void CheckTransitions(const FRHICommandListBase& List, std::span<const FRHITransitionInfo> Infos)
+		{
+			CheckBarrierScope(List);
+			const auto Valid = ValidateTransitions(Infos);
+			requiref(Valid, "Invalid RHI transition: {}", Valid.error());
+		}
+
 		template<typename T>
 		struct TAccessCommand
 		{
@@ -3142,9 +3149,7 @@ namespace Durin
 	void FRHIComputeCommandList::Transition(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (Infos.empty()) return;
-		FCommands::CheckBarrierScope(*this);
-		const auto Valid = ValidateTransitions(Infos);
-		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
+		FCommands::CheckTransitions(*this, Infos);
 		for (const auto& Info : Infos)
 			requiref(Info.IsWholeResource(), "Transition requires whole resources.");
 		RecordMutation<FCommands::FTransitionCommand>(Infos);
@@ -3154,9 +3159,7 @@ namespace Durin
 	void FRHIComputeCommandList::TransitionInternal(std::span<const FRHITransitionInfo> Infos)
 	{
 		if (Infos.empty()) return;
-		FCommands::CheckBarrierScope(*this);
-		const auto Valid = ValidateTransitions(Infos);
-		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
+		FCommands::CheckTransitions(*this, Infos);
 		// Only explicit inputs can be encoded without consulting the ordered owner.
 		const bool Independent = ActivePipeline == ERHIPipeline::Graphics && std::ranges::all_of(Infos, [](const auto& Info) {
 			if (Info.ExpectedBefore == ERHIAccess::None

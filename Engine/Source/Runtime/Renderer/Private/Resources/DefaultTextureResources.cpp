@@ -20,8 +20,7 @@ namespace Durin
 			const auto Bytes = std::as_bytes(std::span(Color));
 			for (uint32 Slice = 0; Slice < Slices; ++Slice)
 				CommandList.UpdateTexture2D(Texture, 0, Slice, Region, static_cast<uint32>(Bytes.size()), Bytes);
-			CommandList.Transition(std::array{FRHITransitionInfo::Whole(
-				Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+			CommandList.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			return Texture;
 		}
 
@@ -34,9 +33,7 @@ namespace Durin
 					.SetFlags(ETextureCreateFlags::ShaderResource);
 			FTextureRHIRef Texture =
 				GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			const std::array Transition{FRHITransitionInfo::Whole(
-				Texture, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead)};
-			CommandList.Transition(Transition);
+			CommandList.Transition({Texture, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead});
 			return Texture;
 		}
 

@@ -4582,7 +4582,7 @@ namespace Durin
 			Parameters->Completion = {Word, 0, 4};
 			EXPECT_TRUE(Builder.AddPass("First", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
 			EXPECT_TRUE(Parameters.IsValid());
-			EXPECT_RDG_CHECK((void)Parameters.Get(), "read-only");
+			EXPECT_DEATH((void)Parameters.Get(), "read-only");
 			EXPECT_TRUE(Builder.AddPass("Second", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
 		}
 
@@ -5073,7 +5073,7 @@ namespace Durin
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetGraphicsPipelineState(*GraphicsPipeline);
 				auto Indices = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Indices", 64, 4, EBufferUsageFlags::IndexBuffer));
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Indices, ERHIAccess::Discard, ERHIAccess::IndexBufferRead)});
+				Commands.Transition({Indices, ERHIAccess::Discard, ERHIAccess::IndexBufferRead});
 				Commands.BeginRenderPass(FRHIRenderPassInfo{}, "RDGIndirectDraw");
 				Commands.BindIndexBuffer(Indices, 0);
 				Commands.DrawIndexedIndirect(
@@ -7786,7 +7786,7 @@ namespace Durin
 			ERHIAccess::GraphicsShaderRead), "texture extraction duplicate");
 		const auto Other = Builder.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 			"Other", 8, 8, EPixelFormat::RGBA8_UNORM)}, "Other");
-		EXPECT_RDG_CHECK(Builder.QueueTextureExtraction(Other, &First, ERHIAccess::GraphicsShaderRead),
+		EXPECT_DEATH(Builder.QueueTextureExtraction(Other, &First, ERHIAccess::GraphicsShaderRead),
 			"extraction destination reused");
 	}
 

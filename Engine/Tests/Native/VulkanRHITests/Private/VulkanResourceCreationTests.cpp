@@ -135,12 +135,12 @@ namespace Durin::VulkanRHI
 				Pass.ColorRenderTargets[0] = BackBuffer;
 				Pass.ColorRenderTargetRanges[0] = Desc.Range;
 				Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({BackBuffer.GetReference(),
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.BeginRenderPass(Pass, "UnavailableBackBuffer");
 				Commands.EndRenderPass();
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
-					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
+				Commands.Transition({BackBuffer.GetReference(),
+					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				auto* Dummy = FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(BackBuffer.GetReference()));
 				ASSERT_NE(Dummy, nullptr);
@@ -214,7 +214,7 @@ namespace Durin::VulkanRHI
 				std::memset(Bytes, 7, 16);
 				Commands.UnlockBuffer(Buffer);
 				// Full logical transitions must not cover neighboring page slices.
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
+				Commands.Transition({Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
 			}
 			Commands.BindVertexBuffer(0, First, 0);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -229,8 +229,7 @@ namespace Durin::VulkanRHI
 			});
 			const std::array Patch{std::byte{9}};
 			Commands.WriteBuffer(First, 32, Patch);
-			Commands.TransitionInternal(std::array{FRHITransitionInfo{First, 32, 1,
-				ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead}});
+			Commands.TransitionInternal({First, 32, 1, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			Commands.BlockUntilGPUIdle();
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				auto* A = FVulkanBuffer::Cast(First.GetReference());
@@ -255,7 +254,7 @@ namespace Durin::VulkanRHI
 			{
 				std::memset(Commands.LockBuffer(First, 0, 16, EResourceLockMode::WriteOnlyDiscard), Value, 16);
 				Commands.UnlockBuffer(First);
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(First, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
+				Commands.Transition({First, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 					const auto* A = FVulkanBuffer::Cast(First.GetReference());
@@ -522,9 +521,8 @@ namespace Durin::VulkanRHI
 		const auto TextureViewDesc = FRHIViewDesc::CreateTextureSRV();
 		FShaderResourceViewRHIRef TextureView = RHICmdList.CreateShaderResourceView(Texture, TextureViewDesc);
 		ASSERT_TRUE(TextureView);
-		RHICmdList.Transition(std::array{FRHITransitionInfo{
-			Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
-			ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead}});
+		RHICmdList.Transition({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
+			ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead});
 		RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 			ERHISubmitFlags::SubmitToGPU);
 

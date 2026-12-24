@@ -170,7 +170,7 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Image); ASSERT_TRUE(Readback);
 				const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
 				Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 256, 256, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
+				Commands.TransitionInternal({Buffer, 256, 256, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite});
 				Commands.Transition(std::array{FRHITransitionInfo{Image, Whole, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite},
 					FRHITransitionInfo{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -192,8 +192,8 @@ namespace Durin::VulkanRHI
 				const FRHITransitionInfo ImageBarrier{Image, Whole, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
 				if (Shape != 1) Desc.Infos.push_back(BufferBarrier);
 				if (Shape != 0) Desc.Infos.push_back(ImageBarrier);
-				if (Shape == 1) Commands.TransitionInternal(std::array{BufferBarrier});
-				if (Shape == 0) Commands.Transition(std::array{ImageBarrier});
+				if (Shape == 1) Commands.TransitionInternal(BufferBarrier);
+				if (Shape == 0) Commands.Transition(ImageBarrier);
 				std::shared_ptr<FRHITransition> Transition;
 				if (Split)
 				{
@@ -249,9 +249,9 @@ namespace Durin::VulkanRHI
 				FRHITextureCreateDesc::Create2D("GraphEventOutput", 8, 8, EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
 			ASSERT_TRUE(Buffer); ASSERT_TRUE(Output);
-			Commands.Transition(std::array{FRHITransitionInfo{Buffer, 0, 512, ERHIAccess::None, ERHIAccess::TransferRead}});
+			Commands.Transition({Buffer, 0, 512, ERHIAccess::None, ERHIAccess::TransferRead});
 			const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
-			Commands.Transition(std::array{FRHITransitionInfo{Output, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+			Commands.Transition({Output, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 			FRDGBuilder Graph;
 			const auto B = Graph.RegisterExternalBuffer(Buffer, "Buffer", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
 			const auto T = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
@@ -309,8 +309,8 @@ namespace Durin::VulkanRHI
 				Commands.WriteBuffer(Root, 0, Initial);
 				Commands.AliasingBarrier({Root, Alias});
 				Commands.WriteBuffer(Alias, 0, Expected);
-				Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 256, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
-				Commands.Transition(std::array{FRHITransitionInfo{Readback, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				Commands.Transition({Alias, 0, 256, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+				Commands.Transition({Readback, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 				Commands.CopyBufferToTexture(Alias, Readback, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {8, 8, 1}}});
 				Commands.AliasingBarrier({Alias, nullptr});
 				FByteBuffer Actual;

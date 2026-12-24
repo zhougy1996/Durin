@@ -172,8 +172,8 @@ namespace Durin::VulkanRHI
 							| (bCompute ? ETextureCreateFlags::Storage : ETextureCreateFlags::RenderTargetable)));
 				ASSERT_TRUE(Output);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				if (bCompute) Commands.Transition(std::array{FRHITransitionInfo{Output,
-					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite}});
+				if (bCompute) Commands.Transition({Output,
+					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
 				FUnorderedAccessViewRHIRef OutputUAV;
 				if (bCompute) OutputUAV = Commands.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV());
 				const auto Bind = [&] {
@@ -200,8 +200,8 @@ namespace Durin::VulkanRHI
 						FRHIRenderPassInfo Pass;
 						Pass.RenderTargetLayout = TargetLayout;
 						Pass.ColorRenderTargets[0] = Output;
-						Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
-							ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+						Commands.Transition({Pass.ColorRenderTargets[0],
+							ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 						Commands.BeginRenderPass(Pass, "BindingTiming");
 						Commands.SetViewport(0, 0, 0, DrawCount, 1, 1);
 					}
@@ -210,8 +210,8 @@ namespace Durin::VulkanRHI
 					for (uint32 Pixel = 0; Pixel < DrawCount; ++Pixel)
 					{
 						if (bCompute && (Run || Sample || Pixel))
-							Commands.Transition(std::array{FRHITransitionInfo::Whole(Output,
-								ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite)});
+							Commands.Transition({Output,
+								ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite});
 						const auto UpdateStart = VulkanCreationTimestamp();
 						if (Scenario == "pipeline_reset") Bind();
 						const uint32 UniformIndex = Scenario == "partial_change" ? Pixel % 2 : 0;

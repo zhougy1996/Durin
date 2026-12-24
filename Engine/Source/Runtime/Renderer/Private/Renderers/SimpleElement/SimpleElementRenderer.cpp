@@ -183,9 +183,8 @@ namespace Durin
 				CommandList.UpdateTexture2D(Base.EditorIconAtlas, 0, 0, Region,
 					FEditorIconAtlasLayout::RowPitchBytes,
 					std::as_bytes(std::span(Pixels)));
-				CommandList.Transition(std::array{Durin::FRHITransitionInfo{
-					Base.EditorIconAtlas, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
+				CommandList.Transition({Base.EditorIconAtlas, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 			}
 		}
 		if (!Base.Sampler) Base.Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());

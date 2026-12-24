@@ -100,7 +100,7 @@ namespace Durin::Mona
 			R->White = RHICreateTexture(Desc);
 			static constexpr uint32 Pixel = 0xffffffffu;
 			Cmd.UpdateTexture2D(R->White, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4, std::as_bytes(std::span(&Pixel, 1)));
-			Cmd.Transition(std::array{FRHITransitionInfo::Whole(R->White, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+			Cmd.Transition({R->White, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 		});
 		return R;
 	}
@@ -123,7 +123,7 @@ namespace Durin::Mona
 				Run.Texture = RHICreateTexture(Desc);
 			}
 			else if (Run.Revision != Mask.Revision)
-				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Run.Texture, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferWrite)});
+				Cmd.Transition({Run.Texture, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferWrite});
 
 			if (First || Run.Revision != Mask.Revision)
 			{
@@ -136,7 +136,7 @@ namespace Durin::Mona
 					Mask.Width, std::as_bytes(Data));
 				Run.Revision = Mask.Revision;
 				Run.RowStart = Mask.RowStart;
-				Cmd.Transition(std::array{FRHITransitionInfo::Whole(Run.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+				Cmd.Transition({Run.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			}
 			Run.bVisible = true;
 			Batch.Texture = Run.Texture;
@@ -158,7 +158,7 @@ namespace Durin::Mona
 			if (!Texture) return {};
 			Cmd.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Image.Width, Image.Height),
 				Image.Width * 4, std::as_bytes(std::span(Image.Pixels)));
-			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+			Cmd.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			return Texture;
 		});
 		FRHIRenderPassInfo Pass{};
@@ -183,10 +183,10 @@ namespace Durin::Mona
 			void* Data = GDynamicRHI->RHILockBuffer(Cmd, Buffer, 0, Bytes, EResourceLockMode::WriteOnlyDiscard);
 			std::memcpy(Data, Packet.Vertices.data(), Bytes);
 			GDynamicRHI->RHIUnlockBuffer(Cmd, Buffer);
-			Cmd.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead)});
+			Cmd.Transition({Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
 		}
 		const auto CopyEnd = Review::Now();
-		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, bOverlay ? ERHIAccess::Present : ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+		Cmd.Transition({Back, bOverlay ? ERHIAccess::Present : ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 		Cmd.BeginRenderPass(Pass, "MonaSurface");
 		if (!Packet.Batches.empty())
 		{
@@ -237,7 +237,7 @@ namespace Durin::Mona
 		FSurfaceBuffers& Buffers, FSurfacePacket& Packet, bool bOverlay, FConsumedViewportOutputs& Outputs) -> bool
 	{
 		if (!DrawSurface(Cmd, Back, R, Buffers, Packet, bOverlay, Outputs)) return false;
-		Cmd.Transition(std::array{FRHITransitionInfo::Whole(Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
+		Cmd.Transition({Back, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present});
 		return true;
 	}
 

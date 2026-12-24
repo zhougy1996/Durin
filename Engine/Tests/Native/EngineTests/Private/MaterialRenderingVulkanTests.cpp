@@ -265,9 +265,8 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 				ASSERT_TRUE(Textures[Index]);
 				Commands.UpdateTexture2D(Textures[Index], 0, 0,
 					{0, 0, 0, 0, 1, 1}, 4, std::as_bytes(std::span(Colors[Index])));
-				Commands.Transition(std::array{Durin::FRHITransitionInfo{
-					Textures[Index], {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
+				Commands.Transition({Textures[Index], {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 			}
 			Reference.SetReferencedTexture_RenderThread(Textures[0]);
 			ASSERT_TRUE(MaterialProxy->EvaluateUniformExpressions_RenderThread());

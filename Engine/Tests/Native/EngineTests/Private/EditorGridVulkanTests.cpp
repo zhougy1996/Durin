@@ -402,7 +402,7 @@ namespace Durin
 								.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
 						Cmd.UpdateTexture2D(Batch.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask->Width, Mask->Height),
 							Mask->Width * 4, std::as_bytes(std::span(RGBA)));
-						Cmd.Transition(std::array{FRHITransitionInfo::Whole(Batch.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+						Cmd.Transition({Batch.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 						for (uint32 I = Batch.First; I < Batch.First + Batch.Count; ++I) Packet.Vertices[I].IsText = 0;
 					}
 				}
@@ -598,9 +598,8 @@ namespace Durin
 				Commands.UpdateTexture2D(Font.GetReference(),
 					0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4,
 					std::as_bytes(std::span(FontPixel)));
-				Commands.Transition(std::array{FRHITransitionInfo{
-					Font.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
-					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
+				Commands.Transition({Font.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
+					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 				auto FontView = Commands.CreateShaderResourceView(Font.GetReference(), FRHIViewDesc::CreateTextureSRV());
 				auto Sampler = GDynamicRHI->RHICreateSampler(
 					FRHISamplerDesc::PointClamp());
@@ -656,8 +655,8 @@ namespace Durin
                     Bind(1, "FontSampler", Sampler.GetReference())};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.BeginRenderPass(Pass, "AuthoredImGui");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
@@ -723,8 +722,8 @@ namespace Durin
 				HDRPass.ColorRenderTargets[0] = HDRTarget;
 				HDRPass.ColorClearValues[0] =
 					FClearValueBinding(4.0f, 2.0f, 0.5f, 0.5f);
-				CommandList.Transition(std::array{FRHITransitionInfo::Whole(HDRPass.ColorRenderTargets[0],
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				CommandList.Transition({HDRPass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				CommandList.BeginRenderPass(HDRPass, "HDRPreservationValidationPass");
 				CommandList.EndRenderPass();
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(

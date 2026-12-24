@@ -2,6 +2,7 @@
 #include "DynamicRHI.h"
 #include "Templates/GuardValue.h"
 #include "Backend/RHIShaderBufferBinding.h"
+#include "Backend/RHIShaderParameterValidationInternal.h"
 #include "Backend/RHITextureUpload.h"
 
 namespace Durin
@@ -52,7 +53,7 @@ namespace Durin
 			}
 			if (Count)
 			{
-				Replay.Drain(false);
+				Replay.CheckSubmission();
 				Inner.Submit(Batches.first(Count));
 			}
 		}
@@ -62,41 +63,43 @@ namespace Durin
 	// survive a pipeline switch, but cannot supply missing logical bindings.
 	struct FValidationBindings
 	{
+		struct FBinding
+		{
+			FRHIShaderParameterResource Parameter;
+			TRefCountPtr<FRHIResource> Owner;
+
+			explicit FBinding(const FRHIShaderParameterResource& P) : Parameter(P), Owner(P.Resource) {}
+		};
+
 		std::shared_ptr<const FPipelineLayoutDesc> Layout;
-		std::vector<FRHIShaderParameterResource> Resources;
-		std::vector<TRefCountPtr<FRHIResource>> Owners;
+		std::vector<FBinding> Bindings;
 		std::vector<EShaderStageFlags> Written;
 		bool bComplete = false;
 
 		void Reset(std::shared_ptr<const FPipelineLayoutDesc> NewLayout)
 		{
-			Resources.clear();
-			Owners.clear();
+			Bindings.clear();
 			Written.clear();
 			bComplete = false;
 			Layout = std::move(NewLayout);
 		}
 
+		auto Resources() const { return Bindings | std::views::transform(&FBinding::Parameter); }
+
 		void Update(std::span<const FRHIShaderParameterResource> Parameters)
 		{
+			const auto Slot = [](const FRHIShaderParameterResource& P) {
+				return std::tuple{P.SetIndex, P.BindingIndex, P.ArrayElement};
+			};
 			for (const auto& P : Parameters)
 			{
-				const auto Slot = [](const auto& Value) {
-					return std::tuple{Value.SetIndex, Value.BindingIndex, Value.ArrayElement};
-				};
-				auto It = std::ranges::lower_bound(Resources, Slot(P), {}, Slot);
-				const auto Index = It - Resources.begin();
-				if (It == Resources.end() || Slot(*It) != Slot(P))
+				auto It = std::ranges::lower_bound(Bindings, Slot(P), {}, [&](const FBinding& B) { return Slot(B.Parameter); });
+				if (It == Bindings.end() || Slot(It->Parameter) != Slot(P))
 				{
 					bComplete = false;
-					Resources.insert(It, P);
-					Owners.emplace(Owners.begin() + Index, P.Resource);
+					Bindings.emplace(It, P);
 				}
-				else
-				{
-					*It = P;
-					Owners[Index] = P.Resource;
-				}
+				else *It = FBinding(P);
 			}
 		}
 
@@ -120,7 +123,7 @@ namespace Durin
 			// Slot membership and push coverage only grow until Reset. Replacements
 			// already pass ValidateShaderParameterUpdate and cannot remove a slot.
 			if (bComplete) return;
-			const auto Valid = ValidateShaderBindingCompleteness(*Layout, Resources);
+			const auto Valid = RHIShaderParameterValidationInternal::ValidateOrderedBindings(*Layout, Resources());
 			RHI_VALIDATION_CHECKF(Valid, "Invalid shader binding snapshot: {} pass={}", ToString(Valid.error()), PassName.ToString());
 			for (const auto& Range : Layout->PushConstantRanges)
 				for (uint64 Byte = Range.Offset; Byte < uint64(Range.Offset) + Range.Size; Byte += 4)
@@ -149,11 +152,11 @@ namespace Durin
 			return static_cast<FValidationContext*>(Context.GetLowestLevelContext().WrappingContext);
 		}
 
-		void Flush(bool bSubmitting)
+		auto Flush() -> RHIValidation::FQueueReplay&
 		{
 			require(Serial);
 			Serial->Replay.Submit(Serial->Tracker.Finalize());
-			if (bSubmitting) Serial->Replay.Drain(false);
+			return Serial->Replay;
 		}
 
 		RHIValidation::FDiagnostic Diagnostic;
@@ -240,7 +243,7 @@ namespace Durin
 			Bindings.CheckComplete(PassName);
 			RHIValidation::FUAVWrites Writes{IsCompute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite,
 				GetPipeline(), Diagnostic};
-			for (const auto& P : Bindings.Resources) CheckParameter(P, IsCompute, &Writes);
+			for (const auto& P : Bindings.Resources()) CheckParameter(P, IsCompute, &Writes);
 			if (!Writes.Resources.View().empty()) Tracker().AddOp(std::move(Writes));
 		}
 
@@ -708,8 +711,7 @@ namespace Durin
 
 		auto RHIBlockUntilGPUIdle() -> void override
 		{
-			Flush(false);
-			Serial->Replay.Drain(true);
+			Flush().Drain();
 			WrappedContext->RHIBlockUntilGPUIdle();
 		}
 
@@ -921,10 +923,16 @@ namespace Durin
 		}
 	};
 
-	void IRHICommandContext::FlushValidation(bool bSubmitting)
+	void IRHICommandContext::FlushValidation()
 	{
 		if (auto* Outer = FValidationContext::From(*this))
-			Outer->Flush(bSubmitting);
+			Outer->Flush();
+	}
+
+	void IRHICommandContext::FlushValidationForSubmit()
+	{
+		if (auto* Outer = FValidationContext::From(*this))
+			Outer->Flush().CheckSubmission();
 	}
 
 	void IRHICommandContext::ValidateAccess(const FRHIResourceRange& Range, ERHIAccess Access,
@@ -982,7 +990,7 @@ namespace Durin
 			if (Serial)
 			{
 				Serial->Tracker = {};
-				Serial->Replay.Drain(true);
+				Serial->Replay.Drain();
 				Serial->Replay.Abandon();
 				Serial->Submission.reset();
 				Serial->Contexts.clear();

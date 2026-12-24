@@ -391,8 +391,7 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 	FRDGBuilder Graph;
 	Graph.BeginCapture();
 	Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
-	Executor.GetImmediateCommandList().Transition(std::array{FRHITransitionInfo::Whole(
-		Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
+	Executor.GetImmediateCommandList().Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead});
 	const auto Imported = Graph.RegisterExternalBuffer(Buffer, "Lights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
 	Pass->LocalLights = Graph.CreateSRV(Imported, Offset, Size);
@@ -453,8 +452,7 @@ TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV
 	FRHICommandListExecutor Executor(Context);
 	FRDGBuilder Graph;
 	Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
-	Executor.GetImmediateCommandList().Transition(std::array{FRHITransitionInfo::Whole(
-		GraphBuffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
+	Executor.GetImmediateCommandList().Transition({GraphBuffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead});
 	const auto Imported = Graph.RegisterExternalBuffer(GraphBuffer, "GraphLights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
 	Pass->LocalLights = Graph.CreateSRV(Imported, 256, 128);

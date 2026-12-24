@@ -379,7 +379,9 @@ namespace Durin
 		// Manual transitions publish whole resources. Internal barriers and
 		// split Begin/End do not publish access.
 		RHI_API void Transition(std::span<const FRHITransitionInfo> Infos);
+		void Transition(const FRHITransitionInfo& Info) { Transition(std::span{&Info, 1}); }
 		RHI_API void TransitionInternal(std::span<const FRHITransitionInfo> Infos);
+		void TransitionInternal(const FRHITransitionInfo& Info) { TransitionInternal(std::span{&Info, 1}); }
 		RHI_API void SetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos);
 		RHI_API auto BeginTransition(std::shared_ptr<FRHITransition> Transition) -> void;
 		RHI_API auto EndTransition(std::shared_ptr<FRHITransition> Transition) -> void;

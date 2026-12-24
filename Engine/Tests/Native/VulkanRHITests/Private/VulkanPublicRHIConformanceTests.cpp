@@ -132,8 +132,7 @@ namespace Durin::VulkanRHI
 				}
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				if (!Deferred)
-					Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer,
-						ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead)});
+					Commands.Transition({Buffer, ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead});
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
@@ -148,7 +147,7 @@ namespace Durin::VulkanRHI
 					{
 						// The second pass must preserve the left half from the first.
 						List.EndRenderPass();
-						List.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Color, Color)});
+						List.TransitionInternal({Target, Color, Color});
 						auto Right = Pass;
 						Right.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
 						List.BeginRenderPass(Right, "DynamicOffsetRight");
@@ -164,7 +163,7 @@ namespace Durin::VulkanRHI
 				constexpr auto Read = ERHIAccess::GraphicsShaderRead;
 				if (!Order)
 				{
-					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target, ERHIAccess::Discard, Color)});
+					Commands.Transition({Target, ERHIAccess::Discard, Color});
 					DrawColors(Commands);
 				}
 				else
@@ -181,17 +180,17 @@ namespace Durin::VulkanRHI
 						FRHITextureCreateDesc::Create2D("SampledColors", 8, 8, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 					ASSERT_TRUE(Reader && ReadPipeline && View && Output);
-					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target, ERHIAccess::Discard, Read)});
+					Commands.Transition({Target, ERHIAccess::Discard, Read});
 					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 
 					FRHICommandList A, B;
 					A.SwitchPipeline(ERHIPipeline::Graphics);
-					A.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Read, Color)});
+					A.TransitionInternal({Target, Read, Color});
 					DrawColors(A);
-					A.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Color, Read)});
+					A.TransitionInternal({Target, Color, Read});
 					A.FinishRecording();
 					B.SwitchPipeline(ERHIPipeline::Graphics);
-					B.TransitionInternal(std::array{FRHITransitionInfo::Whole(Output, ERHIAccess::Discard, Color)});
+					B.TransitionInternal({Output, ERHIAccess::Discard, Color});
 					Pass.ColorRenderTargets[0] = Output;
 					B.BeginRenderPass(Pass, "ReadDynamicColors");
 					B.SetGraphicsPipelineState(*ReadPipeline);
@@ -200,7 +199,7 @@ namespace Durin::VulkanRHI
 						.Resource = View.GetReference(), .Type = ERHIBindingType::Texture}});
 					B.Draw({.VertexCount = 3});
 					B.EndRenderPass();
-					B.TransitionInternal(std::array{FRHITransitionInfo::Whole(Output, Color, Read)});
+					B.TransitionInternal({Output, Color, Read});
 					B.FinishRecording();
 
 					SubmitPrimaryPair(std::move(A), std::move(B), *Order);
@@ -334,13 +333,11 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Common && Red && Green && AlternateCommon && AlternateRed);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				for (auto& Buffer : Buffers)
-					Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer,
-						ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead)});
+					Commands.Transition({Buffer, ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead});
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Target.GetReference(),
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({Target.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 2, 8, 1);
@@ -524,8 +521,7 @@ namespace Durin::VulkanRHI
 				OtherPass.ColorRenderTargets[0] = Other;
 				OtherPass.ColorRenderTargetRanges[0] = MakeDefaultTextureViewDesc(*Other,
 					ERHITextureViewUsage::ColorAttachment).Range;
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Other.GetReference(),
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({Other.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				FThreadEvent Entered[2];
 				std::thread::id Threads[2];
@@ -556,8 +552,8 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
 
 				// One job resolves both framebuffers and retains both sets of resources.
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Target.GetReference(),
-					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({Target.GetReference(),
+					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite});
 				for (const auto* Info : {&Pass, &OtherPass})
 				{
 					Commands.BeginRenderPass(*Info, "GroupedPrefix");
@@ -663,9 +659,8 @@ namespace Durin::VulkanRHI
 				Commands.UpdateTexture2D(Sampled, 0, 0,
 					FUpdateTextureRegion2D(0, 0, 0, 0, 4, 4), 16,
 					std::as_bytes(std::span{SampledBytes}));
-				Commands.Transition(std::array{Durin::FRHITransitionInfo{
-					Sampled, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
+				Commands.Transition({Sampled, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 				FShaderResourceViewRHIRef SampledView = Commands.CreateShaderResourceView(Sampled, FRHIViewDesc::CreateTextureSRV());
 				TRefCountPtr<FRHISampler> Sampler =
 					GDynamicRHI->RHICreateSampler(FRHISamplerDesc{});
@@ -714,8 +709,8 @@ namespace Durin::VulkanRHI
 				Commands.BeginDiagnosticRegion("PublicRHI.Conformance.Draw");
 				Commands.BeginGPUTimingQuery(Timing);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+				Commands.Transition({Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Commands.BeginRenderPass(Pass, "PublicRHIConformancePass");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 8, 8, 1);

@@ -323,9 +323,8 @@ namespace Durin
 					if (Texture)
 					{
 						CommandList.UpdateTexture3D(Texture, 0, FUpdateTextureRegion3D(0, 0, 0, 0, 0, 0, Size, Size, Size), Size, Size * Size, Bytes);
-						CommandList.Transition(std::array{Durin::FRHITransitionInfo{
-							Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
+						CommandList.Transition({Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 					}
 					return Texture;
 				};
@@ -344,9 +343,8 @@ namespace Durin
 				if (Weather)
 				{
 					CommandList.UpdateTexture2D(Weather, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 64, 64), 64, WeatherBytes);
-					CommandList.Transition(std::array{Durin::FRHITransitionInfo{
-						Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
+					CommandList.Transition({Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 				}
 				FSamplerRHIRef Sampler = RHICreateSampler(FRHISamplerDesc::LinearRepeat());
 				if (!Base || !Detail || !Weather || !Sampler) return;
@@ -373,14 +371,14 @@ namespace Durin
 					DepthPass.DepthStencilClearValue = FClearValueBinding(
 						0.0f, 0u
 					);
-					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
-						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
+					CommandList.Transition({DepthPass.DepthStencilRenderTarget,
+						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite});
 					CommandList.BeginRenderPass(
 						DepthPass, "CloudQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
-						Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
+					CommandList.Transition({DepthPass.DepthStencilRenderTarget,
+						Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead});
 					CommandList.GetExecutor().SubmitEndFrame();
 
 					FSceneView View;
@@ -494,14 +492,14 @@ namespace Durin
 						RenderTargetLayouts::MakeDirectionalShadowDepth();
 					DepthPass.DepthStencilRenderTarget = QualificationDepth;
 					DepthPass.DepthStencilClearValue = FClearValueBinding(0.0f, 0u);
-					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
-						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
+					CommandList.Transition({DepthPass.DepthStencilRenderTarget,
+						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite});
 					CommandList.BeginRenderPass(
 						DepthPass, "CloudTierQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
-						Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
+					CommandList.Transition({DepthPass.DepthStencilRenderTarget,
+						Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead});
 					CommandList.GetExecutor().SubmitEndFrame();
 				}
 
@@ -561,14 +559,14 @@ namespace Durin
 						ScenePass.ColorRenderTargets[0] = SceneColor;
 						ScenePass.ColorClearValues[0] =
 							FClearValueBinding(0.25f, 0.5f, 0.75f, 1.0f);
-						CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(ScenePass.ColorRenderTargets[0],
-							Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
+						CommandList.Transition({ScenePass.ColorRenderTargets[0],
+							Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite});
 						CommandList.BeginRenderPass(
 							ScenePass, "CloudTierQualificationSceneClear"
 						);
 						CommandList.EndRenderPass();
-						CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(ScenePass.ColorRenderTargets[0],
-							Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
+						CommandList.Transition({ScenePass.ColorRenderTargets[0],
+							Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead});
 					};
 
 					auto RenderFrame = [&](FSceneViewState& ViewState,

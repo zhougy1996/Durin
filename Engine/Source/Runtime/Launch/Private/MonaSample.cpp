@@ -80,7 +80,7 @@ namespace Durin::MonaSample
 					Texture = RHICreateTexture(Desc);
 					static constexpr uint32 Colors[]{0xff0000ff, 0xff00ff00, 0xffff0000, 0xffffffff};
 					Cmd.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 2, 2), 8, std::as_bytes(std::span(Colors, 4)));
-					Cmd.Transition(std::array{FRHITransitionInfo::Whole(Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+					Cmd.Transition({Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 				});
 				FlushRenderingCommands();
 			}

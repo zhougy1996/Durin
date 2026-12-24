@@ -551,6 +551,7 @@ TEST(FPSOPrecacheTests, InitializerSettersCaptureAndReplaceOwnershipBeforeLocalO
     static_assert(std::is_const_v<std::remove_reference_t<decltype(Data.GetComputeInitializer())>>);
 }
 
+#if PSO_PRECACHING_VALIDATE
 TEST(FPSOPrecacheTests, ValidationCompactsRepeatedSuccessfulCanceledAndConcurrentAttempts)
 {
     using namespace Durin; using namespace PSOPrecacheValidation;
@@ -584,6 +585,7 @@ TEST(FPSOPrecacheTests, ValidationCompactsRepeatedSuccessfulCanceledAndConcurren
     EXPECT_EQ(Stats.Identities, 1u); EXPECT_EQ(Stats.RetainedAttempts, 0u); EXPECT_EQ(Stats.Hit, 1u);
     Clear(); EXPECT_EQ(GetStatistics().Identities, 0u);
 }
+#endif
 
 // These cases compile authored materials. Game exercises accepted programs in MaterialCookGameDrawTests.
 #if DURIN_WITH_EDITOR

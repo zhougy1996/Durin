@@ -31,7 +31,7 @@ namespace Durin::RHIShaderParameterValidationInternal
 		// Shared linear walk; the caller selects diagnostic or invariant failure handling.
 		template <typename FVisitor, typename FFailure>
 		auto WalkOrderedBindings(const FPipelineLayoutDesc& Layout,
-			std::span<const FRHIShaderParameterResource> Resources,
+			const auto& Resources,
 			FVisitor&& Visitor, FFailure&& Failure,
 			uint64* ValidationVisits) -> void
 		{
@@ -87,7 +87,7 @@ namespace Durin::RHIShaderParameterValidationInternal
 
 	// Pure diagnostic validation; no visitor observes partially validated input.
 	inline auto ValidateOrderedBindings(const FPipelineLayoutDesc& Layout,
-		std::span<const FRHIShaderParameterResource> Resources,
+		const auto& Resources,
 		uint64* ValidationVisits = nullptr) -> std::expected<void, FRHIShaderBindingError>
 	{
 		std::expected<void, FRHIShaderBindingError> Result;

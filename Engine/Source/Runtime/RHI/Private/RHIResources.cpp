@@ -1076,17 +1076,12 @@ namespace Durin
 	}
 #endif
 
-	auto FRHITransitionInfo::Whole(FRHIBuffer* Buffer, ERHIAccess ExpectedBefore,
-		ERHIAccess RequiredAfter) -> FRHITransitionInfo
-	{
-		return {Buffer, 0, Buffer ? Buffer->GetSize() : 0, ExpectedBefore, RequiredAfter};
-	}
+	FRHITransitionInfo::FRHITransitionInfo(FRHIBuffer* InBuffer, ERHIAccess Before, ERHIAccess After)
+		: FRHITransitionInfo(InBuffer, 0, InBuffer ? InBuffer->GetSize() : 0, Before, After) {}
 
-	auto FRHITransitionInfo::Whole(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo
-	{
-		return {Texture, {Texture ? GetTextureAspects(Texture->GetFormat()) : ERHITextureAspect::None,
-			0, Texture ? uint32(Texture->GetNumMips()) : 0u, 0, Texture ? uint32(Texture->GetArraySize()) : 0u}, Before, After};
-	}
+	FRHITransitionInfo::FRHITransitionInfo(FRHITexture* InTexture, ERHIAccess Before, ERHIAccess After)
+		: FRHITransitionInfo(InTexture, {InTexture ? GetTextureAspects(InTexture->GetFormat()) : ERHITextureAspect::None,
+			0, InTexture ? uint32(InTexture->GetNumMips()) : 0u, 0, InTexture ? uint32(InTexture->GetArraySize()) : 0u}, Before, After) {}
 
 	auto FRHIResourceRange::GetResource() const -> FRHIViewableResource*
 	{
