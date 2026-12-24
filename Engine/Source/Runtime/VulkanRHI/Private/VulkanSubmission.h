@@ -29,6 +29,7 @@ namespace Durin::VulkanRHI
 	public:
 		using FClock = std::chrono::steady_clock;
 		enum class EWait { Native, Publication, DeviceIdle };
+		virtual void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
 		virtual void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,
 			FClock::time_point Begin, FClock::time_point End) noexcept = 0;
 		virtual void OnWait(EWait Kind, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
@@ -72,6 +73,8 @@ namespace Durin::VulkanRHI
 		FVulkanPayload* NextInterrupt = nullptr;
 		FVulkanFence* Fence = nullptr;
 		uint64 TimelineSemaphoreValue = 0;
+		bool bRequiresSignal = false;
+		bool bEndsSubmit = true;
 		FVulkanQueue& Queue;
 		FRHIGPUSyncPointRef SyncPoint;
 		std::vector<FRHIGPUSyncPointRef> SyncPoints;
@@ -116,11 +119,11 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto TrySubmitPending(const FRHIGPUSyncPointRef& Target) -> bool;
 		VULKANRHI_API void WaitForUpload(const FRHIGPUSyncPointRef& Target);
 	private:
-		void SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads);
+		class FSchedule;
+		auto SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads,
+			const FRHIGPUSyncPointRef& Target = {}) -> bool;
 		auto Append(std::unique_ptr<FVulkanPayload> Payload) -> void;
 		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
-		auto BuildSubmissionOrder(std::span<const std::unique_ptr<FVulkanPayload>> Payloads,
-			const FRHIGPUSyncPointRef& Target = {}) -> std::vector<size_t>;
 		auto SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void;
 		FVulkanDevice& Device;
 		std::vector<std::unique_ptr<FVulkanPayload>> PendingPayloads;

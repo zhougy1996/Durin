@@ -712,8 +712,9 @@ Ordered events execute in this sequence:
 
 At the render-thread fence command, the immediate list’s owning executor seals the current prefix with `SubmitFence`. The returned CPU fence covers that submission and its ordered trailing actions.
 A fence created with no open work captures the last submission event. GPU work may still be in flight.
-Vulkan observes queue completion per payload through timeline semaphore
-values or individual fallback fences.
+Vulkan observes queue completion through timeline semaphore values shared
+by compatible payloads or individual fallback fences. A shared value retires
+only after every payload in that native submit info has released its owners.
 
 `FRHIGPUSyncPoint` is a noncopyable one-shot metadata object; owning
 `FRHIGPUSyncPointRef` copies retain the same identity from recording through

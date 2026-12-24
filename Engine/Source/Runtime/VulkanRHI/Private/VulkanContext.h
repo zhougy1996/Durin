@@ -200,10 +200,15 @@ namespace Durin::VulkanRHI
 			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed, bool bIndirect = false) -> void;
 		auto PrepareNewCommandBuffer(FVulkanPayload& InPayload) -> void;
 
-		enum class EPhase : uint8 { Wait, Execute, Signal };
+		// Only an acquire prefix may accumulate new resource waits. A release
+		// suffix pins one producer point until the next command or explicit signal.
+		enum class EPhase : uint8 { Wait, Acquire, Execute, Release, Signal };
+		auto CanBatchTransitions() const -> bool;
+		auto GetPrimaryCommandBuffer(FVulkanPayload& Payload) -> FVulkanCommandBuffer*;
+		void RecordHandoff(const std::shared_ptr<FVulkanTransition>& Transition, bool Release);
 		auto GetPayload(EPhase Phase = EPhase::Execute) -> FVulkanPayload&;
 		auto CurrentPayload() -> FVulkanPayload&;
-		void AddPayloadWait(const FRHIGPUSyncPointRef& Producer);
+		void AddTransitionWait(const FVulkanTransition& Transition);
 
 		FVulkanDynamicRHI* RHI = nullptr;
 

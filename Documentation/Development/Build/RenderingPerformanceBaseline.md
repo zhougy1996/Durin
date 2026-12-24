@@ -91,6 +91,23 @@ a representative renderer workload also passes the quiet-lane protocol.
 
 ### Vulkan submission measurements
 
+For a submission policy comparison, run the same non-shipping executable
+twice under the same conditions. Set `DURIN_VULKAN_MINIMAL_SUBMITS=off` for
+the reference and `on` for grouping. Verify `[AsyncRDG.Policy]` and preserve
+each full log and JUnit file before the next run. The historical `payloads`
+field in `[AsyncRDG.Counts]` counts native submit infos. Sum the inspected
+command buffer counts separately to check that grouping preserved work.
+The reference may contain numerically covered waits. Grouping checks that
+none remain in this single-call-per-leg fixture.
+
+To isolate transition recording, keep `DURIN_VULKAN_MINIMAL_SUBMITS=on`
+and vary `DURIN_VULKAN_BATCH_TRANSITIONS=off` and `on` in separate
+non-shipping processes. Check `batch_transitions` in the policy log.
+The default groups acquire prefixes and release suffixes inside explicit
+GPU submissions. Command buffer counts may change here. Compare the end
+query points with the logical batch signals and check the raster reader's
+actual wait before interpreting submission counts.
+
 The same async compute qualification attaches a device-local observer for
 the headless graphics and compute queues. In the inspection frame,
 `[AsyncRDG.Submit]` lists each accepted submit info with its native call
@@ -98,7 +115,18 @@ number, queue, timeline value, command buffer count, opposite queue wait
 value and hexadecimal destination stage mask. `[AsyncRDG.Signal]` maps
 RDG batch IDs to queue values. `[AsyncRDG.Readers]` locates each reader's
 end timestamp in a payload. The fixture checks actual wait placement
-against the dependency plan and the final graphics join.
+against the dependency plan and the final graphics join. Check the call
+containing the reader end as well. With equal call counts the compute
+reader launches in the second call and raster in the return call.
+Compare individual submit infos even when calls are shared.
+
+Each `[AsyncRDG.Schedule]` tuple gives the number of successful plans,
+the number of original payloads and total host nanoseconds for those plans
+in the corresponding frame. The `schedule` metric includes producer
+indexing, dependency resolution and rearranging payload ownership. It
+excludes recording, native submit-info preparation, driver calls and GPU
+execution. This work precedes the first submit of each plan. The host
+`between` metric cannot measure the initial plan.
 
 Each `[AsyncRDG.Host]` tuple matches one `[AsyncRDG.Raw]` tuple by policy,
 size, round and frame index. The first four fields count calls, submit infos,
@@ -265,3 +293,6 @@ target inventory or quietly redefine authority.
 - [2026-12-24 RHI validation costs on Vulkan](RenderingPerformanceBaselineReceipt20261224.md)
 - [2026-12-24 RDG async compute on Vulkan](RenderingPerformanceBaselineReceipt20261224Async.md)
 - [2026-12-24 Vulkan cross-queue submits and waits](RenderingPerformanceBaselineReceipt20261224Submit.md)
+- [2026-12-24 Vulkan payload grouping](RenderingPerformanceBaselineReceipt20261224Payload.md)
+- [2026-12-24 Vulkan transition batching](RenderingPerformanceBaselineReceipt20261224Transitions.md)
+- [2026-12-25 Vulkan queue scheduling](RenderingPerformanceBaselineReceipt20261225Coordinator.md)

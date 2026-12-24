@@ -403,6 +403,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		// Only the graphics point paces frame reuse. Resource retirement retains its multi-queue prerequisites.
+		CurrentPayload().bRequiresSignal = true;
 		FrameEndSignal = CurrentPayload().GetSyncPoint();
 		return RHIFinalizePendingCommands();
 	}
@@ -897,6 +898,31 @@ namespace Durin::VulkanRHI
 			vk::PipelineStageFlagBits::eAllCommands, {}, Barrier, {}, {});
 	}
 
+	auto FVulkanCommandListContext::CanBatchTransitions() const -> bool
+	{
+		return bInsideGPUSubmission && Device.BatchTransitions();
+	}
+
+	void FVulkanCommandListContext::RecordHandoff(
+		const std::shared_ptr<FVulkanTransition>& Transition, bool Release)
+	{
+		// An already covered wait can also occur after ordinary commands.
+		// Keep that acquire in Execute so it cannot reopen the prefix.
+		const bool Batch = CanBatchTransitions();
+		auto Phase = EPhase::Execute;
+		if (Batch && Release) Phase = EPhase::Release;
+		else if (Batch && CurrentPhase <= EPhase::Acquire) Phase = EPhase::Acquire;
+		auto& Payload = GetPayload(Phase);
+		auto* Commands = GetPrimaryCommandBuffer(Payload);
+		Transition->RecordHandoff(Commands->GetHandle(), Release, Payload.GetSyncPoint());
+		Payload.RetainedTransitions.push_back(Transition);
+		if (Release)
+		{
+			if (!Batch) GetPayload(EPhase::Signal);
+			Transition->ExecutionSignal = Payload.GetSyncPoint();
+		}
+	}
+
 	auto FVulkanCommandListContext::RHIBeginTransition(
 		const std::shared_ptr<FRHITransition>& Transition) -> void
 	{
@@ -907,14 +933,8 @@ namespace Durin::VulkanRHI
 		if (VulkanTransition->Handoff) VulkanTransition->PrepareHandoff();
 		if (GetPipeline() == Transition->GetSignalPipeline())
 		{
-			if (VulkanTransition->Handoff)
-			{
-				auto* Commands = GetCommandBuffer();
-				auto& Payload = CurrentPayload();
-				VulkanTransition->RecordHandoff(Commands->GetHandle(), true, Payload.GetSyncPoint());
-				Payload.RetainedTransitions.push_back(Transition);
-			}
-			VulkanTransition->ExecutionSignal = GetPayload(EPhase::Signal).GetSyncPoint();
+			if (VulkanTransition->Handoff) RecordHandoff(VulkanTransition, true);
+			else VulkanTransition->ExecutionSignal = GetPayload(EPhase::Signal).GetSyncPoint();
 			return;
 		}
 		if (VulkanTransition->Handoff || Transition->GetInfos().empty()) return;
@@ -949,16 +969,9 @@ namespace Durin::VulkanRHI
 			"Vulkan split transition has an incompatible backend object.");
 		if (GetPipeline() == Transition->GetWaitPipeline())
 		{
-			require(VulkanTransition->ExecutionSignal);
-			AddPayloadWait(VulkanTransition->ExecutionSignal);
+			AddTransitionWait(*VulkanTransition);
 			VulkanTransition->ExecutionSignal = {};
-			if (VulkanTransition->Handoff)
-			{
-				auto* Commands = GetCommandBuffer();
-				auto& Payload = CurrentPayload();
-				VulkanTransition->RecordHandoff(Commands->GetHandle(), false, Payload.GetSyncPoint());
-				Payload.RetainedTransitions.push_back(Transition);
-			}
+			if (VulkanTransition->Handoff) RecordHandoff(VulkanTransition, false);
 		}
 		if (VulkanTransition->Handoff) return;
 		if (Transition->GetInfos().empty())
@@ -1112,7 +1125,11 @@ namespace Durin::VulkanRHI
 		}
 		auto& Payload = GetPayload();
 		auto Result = Device.GetReadbackArena().Acquire(Size, Alignment, Payload.GetSyncPoint());
-		if (Result.Range) Payload.RetainAllocation(Result.Range.GetAllocationOwner());
+		if (Result.Range)
+		{
+			Payload.bRequiresSignal = true;
+			Payload.RetainAllocation(Result.Range.GetAllocationOwner());
+		}
 		return std::move(Result.Range);
 	}
 
@@ -1402,7 +1419,11 @@ namespace Durin::VulkanRHI
 			}
 			return Secondary;
 		}
-		FVulkanPayload& Payload = GetPayload();
+		return GetPrimaryCommandBuffer(GetPayload());
+	}
+
+	auto FVulkanCommandListContext::GetPrimaryCommandBuffer(FVulkanPayload& Payload) -> FVulkanCommandBuffer*
+	{
 		if (Payload.CommandBuffers.empty())
 		{
 			PrepareNewCommandBuffer(Payload);
@@ -1537,6 +1558,7 @@ namespace Durin::VulkanRHI
 	{
 		auto& Payload = GetPayload();
 		auto Range = Device.GetReadbackArena().AcquireSynchronousReadback(Size, Alignment, Payload.GetSyncPoint());
+		Payload.bRequiresSignal = true;
 		Payload.RetainAllocation(Range.GetAllocationOwner());
 		return Range;
 	}
@@ -1618,14 +1640,18 @@ namespace Durin::VulkanRHI
 		return ActivePayload ? ActivePayload->GetSyncPoint() : FRHIGPUSyncPointRef{};
 	}
 
-	void FVulkanCommandListContext::AddPayloadWait(const FRHIGPUSyncPointRef& Producer)
+	void FVulkanCommandListContext::AddTransitionWait(const FVulkanTransition& Transition)
 	{
+		const auto& Producer = Transition.ExecutionSignal;
 		require(Producer);
 		// Several acquires can depend on the same release. A covered wait
 		// must not split the commands that already follow it.
 		if (ActivePayload && (ActivePayload->HasSyncPoint(Producer)
 			|| std::ranges::contains(ActivePayload->CompletionWaits, Producer))) return;
-		GetPayload(EPhase::Wait).AddCompletionWait(Producer);
+		// Native waits precede every barrier in the acquire prefix. Regress
+		// to Wait for a new dependency after work, even in the same scope.
+		const bool Extend = Transition.Handoff && CurrentPhase == EPhase::Acquire;
+		GetPayload(Extend ? EPhase::Acquire : EPhase::Wait).AddCompletionWait(Producer);
 	}
 
 	auto FVulkanCommandListContext::GetPayload(EPhase Phase) -> FVulkanPayload&
@@ -1639,7 +1665,9 @@ namespace Durin::VulkanRHI
 			Device.GetSubmissionCoordinator().EnqueueContext(*this);
 		}
 		CurrentPhase = Phase;
-		return CurrentPayload();
+		auto& Payload = CurrentPayload();
+		if (Phase >= EPhase::Release) Payload.bRequiresSignal = true;
+		return Payload;
 	}
 
 	auto FVulkanCommandListContext::CurrentPayload() -> FVulkanPayload&

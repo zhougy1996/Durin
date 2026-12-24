@@ -10,6 +10,7 @@
 #include "VulkanMemory.h"
 #include "VulkanGPUTiming.h"
 #include "VulkanSubmission.h"
+#include "VulkanSubmitPlan.h"
 #include "VulkanRHIPrivate.h"
 #include "Profiling/Profiling.h"
 
@@ -79,6 +80,25 @@ namespace Durin::VulkanRHI
 		std::vector<uint64> WaitValues;
 		std::vector<uint64> SignalValues;
 		vk::TimelineSemaphoreSubmitInfo TimelineInfo;
+		FVulkanPayload* Tail = nullptr;
+		std::vector<FRHIGPUSyncPointRef> Aliases;
+
+		auto MakeInfo(vk::Semaphore Timeline, uint64 Value) -> vk::SubmitInfo
+		{
+			vk::SubmitInfo Info;
+			Info.setWaitDstStageMask(WaitStages).setWaitSemaphores(WaitSemaphores);
+			Info.setCommandBuffers(CmdBuffers);
+			if (Timeline)
+			{
+				SignalValues.resize(SignalSemaphores.size(), 0);
+				SignalSemaphores.push_back(Timeline);
+				SignalValues.push_back(Value);
+				TimelineInfo.setWaitSemaphoreValues(WaitValues).setSignalSemaphoreValues(SignalValues);
+				Info.setPNext(&TimelineInfo);
+			}
+			Info.setSignalSemaphores(SignalSemaphores);
+			return Info;
+		}
 	};
 
 	auto FVulkanQueue::SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool
@@ -96,62 +116,62 @@ namespace Durin::VulkanRHI
 		PendingInterrupt.Reserve();
 		// Keep native values private until acceptance. Failed preparation
 		// leaves the recordings unassigned and creates no timeline gaps.
-		uint64 NextValue = LastSubmittedValue.load(std::memory_order_relaxed) + 1;
-		require(Payloads.size() <= UINT64_MAX - NextValue);
+		const uint64 Base = LastSubmittedValue.load(std::memory_order_relaxed);
+		require(Payloads.size() < UINT64_MAX - Base);
+		FVulkanSubmitPlan Plan(TimelineSemaphore && Device->UseMinimalSubmits());
 		for (const auto& Payload : Payloads)
 		{
 			requiref(&Payload->Queue == this, "A Vulkan payload must submit on its owning physical queue.");
-			Payload->TimelineSemaphoreValue = NextValue++;
-			auto& Storage = SubmitInfoStorages.emplace_back();
-			vk::SubmitInfo SubmitInfo;
-
-			auto& WaitSemaphores = Storage.WaitSemaphores;
-			auto& CmdBuffers = Storage.CmdBuffers;
-			auto& SignalSemaphores = Storage.SignalSemaphores;
-
-			std::ranges::transform(Payload->WaitSemaphores, std::back_inserter(WaitSemaphores), &FVulkanSemaphore::GetHandle);
-			Storage.WaitStages = Payload->WaitFlags;
-			Storage.WaitValues.resize(WaitSemaphores.size(), 0);
+			Plan.BeginPayload();
 			for (const auto& SyncPoint : Payload->CompletionWaits)
 			{
-				auto* Producer = Device->FindQueue(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
+				const auto Point = FRHIGPUSyncPointBackend::GetPoint(SyncPoint);
+				auto* Producer = Device->FindQueue(Point.Queue);
 				if (Producer == this) continue; // FIFO order was validated before native submission.
 				const auto Status = SyncPoint.GetState();
 				requiref(Producer && Producer->Owns(SyncPoint)
 					&& (Status == ERHIGPUSubmissionState::Submitted || Status == ERHIGPUSubmissionState::Complete),
 					"Cross-queue waits require an accepted producer on this device.");
 				requiref(TimelineSemaphore && Producer->GetTimelineSemaphore(), "Cross-queue waits require timeline semaphores.");
-				const auto Existing = std::ranges::find(WaitSemaphores, Producer->GetTimelineSemaphore());
-				if (Existing != WaitSemaphores.end())
-				{
-					auto& Value = Storage.WaitValues[static_cast<size_t>(Existing - WaitSemaphores.begin())];
-					Value = std::max(Value, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value);
-					continue;
-				}
-				WaitSemaphores.push_back(Producer->GetTimelineSemaphore());
-				Storage.WaitValues.push_back(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value);
-				Storage.WaitStages.push_back(vk::PipelineStageFlagBits::eAllCommands);
+				Plan.AddWait(Point);
 			}
-			SubmitInfo.setWaitDstStageMask(Storage.WaitStages);
-			SubmitInfo.setWaitSemaphores(WaitSemaphores);
-
-			std::ranges::transform(Payload->CommandBuffers, std::back_inserter(CmdBuffers), &FVulkanCommandBuffer::GetHandle);
-			SubmitInfo.setCommandBuffers(CmdBuffers);
-
-			std::ranges::transform(Payload->SignalSemaphores, std::back_inserter(SignalSemaphores), &FVulkanSemaphore::GetHandle);
-			Storage.SignalValues.resize(SignalSemaphores.size(), 0);
-			if (TimelineSemaphore)
+			const bool Start = Plan.FinishPayload({
+				.HasCommands = !Payload->CommandBuffers.empty(),
+				.BinarySemaphore = !Payload->WaitSemaphores.empty() || !Payload->SignalSemaphores.empty(),
+				.Signal = Payload->bRequiresSignal || !Payload->SyncPoints.empty(),
+				.TimingEnd = !Payload->TimingQueries.empty()});
+			if (Start)
 			{
-				SignalSemaphores.push_back(TimelineSemaphore);
-				Storage.SignalValues.push_back(Payload->TimelineSemaphoreValue);
-				Storage.TimelineInfo.setWaitSemaphoreValues(Storage.WaitValues);
-				Storage.TimelineInfo.setSignalSemaphoreValues(Storage.SignalValues);
-				SubmitInfo.setPNext(&Storage.TimelineInfo);
+				auto& Storage = SubmitInfoStorages.emplace_back();
+				std::ranges::transform(Payload->WaitSemaphores, std::back_inserter(Storage.WaitSemaphores), &FVulkanSemaphore::GetHandle);
+				Storage.WaitStages = Payload->WaitFlags;
+				Storage.WaitValues.resize(Storage.WaitSemaphores.size(), 0);
+				for (const auto& Point : Plan.PendingWaits())
+				{
+					Storage.WaitSemaphores.push_back(Device->FindQueue(Point.Queue)->GetTimelineSemaphore());
+					Storage.WaitValues.push_back(Point.Value);
+					Storage.WaitStages.push_back(vk::PipelineStageFlagBits::eAllCommands);
+				}
+				std::ranges::transform(Payload->SignalSemaphores, std::back_inserter(Storage.SignalSemaphores), &FVulkanSemaphore::GetHandle);
 			}
-			SubmitInfo.setSignalSemaphores(SignalSemaphores);
-
-			SubmitInfos.push_back(SubmitInfo);
+			auto& Storage = SubmitInfoStorages.back();
+			if (Storage.Tail)
+			{
+				// Registration and ownership stay on the original payloads. Collect
+				// references before submit so publication never allocates or rebinds.
+				check(Storage.Tail->SyncPoints.empty());
+				Storage.Tail->bEndsSubmit = false;
+				Storage.Aliases.push_back(Storage.Tail->SyncPoint);
+				Storage.Aliases.append_range(Payload->SyncPoints);
+			}
+			Storage.Tail = Payload.get();
+			Payload->TimelineSemaphoreValue = Base + SubmitInfoStorages.size();
+			std::ranges::transform(Payload->CommandBuffers, std::back_inserter(Storage.CmdBuffers), &FVulkanCommandBuffer::GetHandle);
 		}
+
+		// Bind pointers only after all command buffer and semaphore lists are final.
+		for (auto& Storage : SubmitInfoStorages)
+			SubmitInfos.push_back(Storage.MakeInfo(TimelineSemaphore, Storage.Tail->TimelineSemaphoreValue));
 
 		FVulkanFence* Fence = TimelineSemaphore ? nullptr : [&] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.AllocateFence");
@@ -172,13 +192,13 @@ namespace Durin::VulkanRHI
 		catch (const vk::SystemError& Error)
 		{
 			FailSubmission(Error.code().value() == static_cast<int>(vk::Result::eErrorDeviceLost));
-			EnqueueInterrupt(Payloads);
+			PendingInterrupt.Enqueue(Payloads);
 			throw;
 		}
 		catch (...)
 		{
 			FailSubmission();
-			EnqueueInterrupt(Payloads);
+			PendingInterrupt.Enqueue(Payloads);
 			throw;
 		}
 		for (const auto& Payload : Payloads)
@@ -187,7 +207,21 @@ namespace Durin::VulkanRHI
 			if (!Payload->TimingQueries.empty())
 				Device->GetGPUTimingManager().MarkSubmitted(Payload->TimingQueries, Payload->TimelineSemaphoreValue);
 		}
-		return EnqueueInterrupt(Payloads);
+		{
+			std::lock_guard Lock(SubmissionMutex);
+			if (!bFailed)
+			{
+				for (const auto& Storage : SubmitInfoStorages)
+				{
+					const auto& Tail = *Storage.Tail;
+					const auto& Additional = Storage.Aliases.empty() ? Tail.SyncPoints : Storage.Aliases;
+					require(Timeline.MarkSubmittedInOrder(Tail.SyncPoint, Tail.TimelineSemaphoreValue, Additional));
+				}
+				LastAssignedSyncPoint = Payloads.back()->SyncPoint;
+				LastSubmittedValue = Payloads.back()->TimelineSemaphoreValue;
+			}
+		}
+		return PendingInterrupt.Enqueue(Payloads) && !bFailed;
 	}
 
 	auto FVulkanQueue::GetHandle() const -> vk::Queue
@@ -276,22 +310,6 @@ namespace Durin::VulkanRHI
 		return nullptr;
 	}
 
-	bool FVulkanQueue::EnqueueInterrupt(std::span<std::unique_ptr<FVulkanPayload>> Payloads)
-	{
-		{
-			std::lock_guard Lock(SubmissionMutex);
-			if (!bFailed)
-			{
-				for (const auto& Payload : Payloads)
-					require(Timeline.MarkSubmittedInOrder(Payload->SyncPoint, Payload->TimelineSemaphoreValue, Payload->SyncPoints));
-				LastAssignedSyncPoint = Payloads.back()->SyncPoint;
-				LastSubmittedValue = Payloads.back()->TimelineSemaphoreValue;
-			}
-		}
-		// Failed groups stay quarantined until the device stops.
-		return PendingInterrupt.Enqueue(Payloads) && !bFailed;
-	}
-
 	auto FVulkanQueue::FailSubmission(bool bDeviceLost) -> void
 	{
 		std::scoped_lock Lock(SubmissionMutex, PublicationMutex);
@@ -335,17 +353,20 @@ namespace Durin::VulkanRHI
 
 			// Publish only after releasing every owner. No queue lock spans destructors.
 			if (bFailed) return 0;
+			const bool Publish = Payload->bEndsSubmit;
 			const auto Signal = Payload->SyncPoint;
 			PendingInterrupt.Pop();
 			for (auto* Buffer : Payload->CommandBuffers) Buffer->Retire();
 			if (Payload->Fence) Device->GetFenceManager().ReleaseFence(Payload->Fence);
 			delete Payload;
+			Payload = PendingInterrupt.Peek();
+			// All aliases share one watermark. Release every owner before exposing it.
+			if (!Publish) continue;
 
 			std::lock_guard Lock(PublicationMutex);
 			if (bFailed) return 0;
 			require(Timeline.ObserveCompletedInOrder(Signal));
 			Published.notify_one();
-			Payload = PendingInterrupt.Peek();
 		}
 		return 0;
 	}

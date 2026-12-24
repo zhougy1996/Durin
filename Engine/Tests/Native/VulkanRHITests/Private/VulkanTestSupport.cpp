@@ -657,7 +657,8 @@ namespace Durin::VulkanRHI
 		{
 			FVulkanQueue Queue(&Graphics.GetDevice(), Graphics.GetFamilyIndex(), Graphics.GetIndex(), Graphics.GetId());
 			const auto Signal = Queue.CreateSyncPoint();
-			if (!Queue.Timeline.MarkSubmittedInOrder(Signal, 1)) return false;
+			const auto Alias = Queue.CreateSyncPoint();
+			if (!Queue.Timeline.MarkSubmittedInOrder(Signal, 1, std::array{Alias})) return false;
 			// Matching physical coordinates must not confer ownership of a foreign reservation.
 			if (Graphics.WaitForSyncPoint(Signal, 0) != ERHIGPUWaitResult::Invalid) return false;
 			if (Queue.WaitForSyncPoint(Signal, 0) != ERHIGPUWaitResult::Timeout) return false;
@@ -667,7 +668,9 @@ namespace Durin::VulkanRHI
 			});
 			const auto Expected = Lost ? ERHIGPUWaitResult::DeviceLost : ERHIGPUWaitResult::Failed;
 			if (Queue.WaitForSyncPoint(Signal, 1'000'000'000) != Expected
-				|| Signal.IsRetirementEligible() || Queue.GetCompletedTimelineSemaphoreValue()) return false;
+				|| Queue.WaitForSyncPoint(Alias, 0) != Expected
+				|| Signal.IsRetirementEligible() || Alias.IsRetirementEligible()
+				|| Queue.GetCompletedTimelineSemaphoreValue()) return false;
 		}
 		return true;
 	}

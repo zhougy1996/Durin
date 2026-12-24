@@ -1516,9 +1516,12 @@ namespace Durin
 			RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			SetRenderPassTranslationProbe(nullptr);
-			// The serial prefix and both translated primaries submit as they become ready.
+			// The serial prefix and both translated primaries are ready together.
+			// Translation stays independent even when they share one native signal.
 			const auto Ready = Snapshot();
-			EXPECT_EQ(Ready.LastSubmittedToken, Before.LastSubmittedToken + 3);
+			const auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
+			const bool Grouped = Device->SupportsTimelineSemaphores() && Device->UseMinimalSubmits();
+			EXPECT_EQ(Ready.LastSubmittedToken, Before.LastSubmittedToken + (Grouped ? 1 : 3));
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
 			const auto Submitted = Snapshot();
 			// The explicit submit owns only the tail.

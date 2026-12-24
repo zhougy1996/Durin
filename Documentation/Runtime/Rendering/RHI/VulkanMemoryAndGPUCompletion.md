@@ -24,14 +24,21 @@ unsubmitted payload cancels all of them and returns its command buffers
 for reuse. Ambiguous native
 submission failure transfers ownership to quarantine instead of this path.
 
-One context owns one open payload. Native waits, command execution and
-signals advance in that order. A new wait after execution or a new command
-after a signal seals the old payload into the coordinator. A wait already
-covered by the open payload needs no additional boundary. Sealing does
-not flush the device or close the caller's logical submission. Recording
-storage and logical completion tokens attach without advancing the phase.
-Finalization preserves signal-only and wait-only payloads without allocating
-a command buffer or restoring graphics state.
+One context owns one open payload. Within an explicit GPU submission,
+recording advances through Wait, Acquire, Execute, Release and Signal.
+An acquire prefix collects the waits of consecutive resource handoffs.
+Native waits apply before the first acquire barrier. A new dependency
+after ordinary work seals the prefix, even inside the same submission.
+A covered wait needs no extra boundary and cannot reopen the prefix.
+
+Consecutive resource releases share a pinned producer point. Ordinary
+work after a release seals the payload. An explicit execution signal
+closes the release suffix so a later release cannot delay that signal.
+Outside explicit scopes each handoff uses ordinary execution and an
+individual release signal. Sealing enqueues work without flushing the
+device or closing the caller's logical submission. Recording storage and
+logical completion tokens attach without advancing the phase. Wait-only
+and signal-only payloads need no command buffer or graphics state restore.
 
 Payload waits are private to the backend. Recorded submission scopes
 select the queue and publish completion. Transition Begin and End provide
@@ -54,13 +61,32 @@ and participating tails into a detached batch. Submitting that batch consumes
 only its contents. Dropping it cancels its unsubmitted reservations. Cancellation and device shutdown
 discard queued recordings while their context command pools still exist.
 These submission paths seal all participating contexts before submitting a batch.
-The coordinator validates dependency authority and success state. It links
-each payload to its preceding payload on the same physical queue in enqueue
-order, placing sealed work before the new tail. Pending waits resolve by
-mapping each sync point to its owning payload. A missing producer or dependency cycle
-rejects the entire batch before any physical values are assigned. Unrelated
-open recordings impose no ordering. Allocation pressure follows the same
-dependency and FIFO edges and leaves unrelated suffixes pending.
+
+The coordinator plans a detached batch on the RHI thread. Each physical
+queue gets a FIFO in first appearance order. Every producer and logical
+alias maps to a queue and a prefix length. This coordinate is local to
+the plan. Only the owning queue can assign a native timeline value.
+
+The planner checks authority and success state at each FIFO head. It
+drains consecutive ready payloads until an unscheduled producer blocks
+the head. It then visits the other queues before retrying that wait.
+Independent commands on a queue can therefore share one native call
+even if another queue's commands separated them during replay. Their
+waits still apply at individual submit infos.
+
+For a full batch the planner tracks whether all pending dependencies
+point backward in replay order. If so, it keeps replay order unless
+draining queues saves native calls. This tie break preserves compute
+launch before independent raster work at a fork. If a producer follows
+its consumer in replay order, only the validated queue plan is eligible.
+
+A full submission requests all FIFO entries. Allocation pressure requests
+only the target prefix and grows other prefixes on demand when a head
+blocks. Waits in unrelated suffixes remain unexamined. A missing producer
+or a sweep with outstanding work and no scheduling or prefix growth
+rejects the plan before any payload moves. Pressure leaves pending work
+intact on rejection. Normal submission discards the rejected batch.
+The plan holds no persistent queue state across batches.
 
 Native submission still requires accepted producers. If a native call fails after
 earlier payloads were accepted, earlier submissions on other queues retain their normal completion ownership.
@@ -79,7 +105,8 @@ queues, including the return from a compute scope to the default graphics contex
 
 The optional device submission observer runs synchronously on the RHI
 execution thread. Attach and detach there and drain before reading its data.
-A successful native submit reports the physical queue, first assigned value,
+A successful plan reports the payload count and CPU planning interval
+before the first native call. A successful native submit reports the physical queue, first assigned value,
 borrowed submit infos and host call interval. Values advance once per submit
 info. The observer must never retain these views, allocate, throw or reenter
 the submission path. It also receives device idle, native queue wait and
@@ -102,16 +129,39 @@ provisioning can add an independent compute queue. Recording leaves the physical
 value at zero. After topological ordering, the queue assigns increasing
 tokens as it constructs native submit infos. Consecutive
 payloads on the same timeline-enabled queue can share one `vkQueueSubmit`.
-Each has its own submit info, waits, signals and completion value. The
-queue signals its timeline semaphore for every payload without a submission
-fence. With no timeline semaphore, each payload gets its own submit and pooled fence.
-Same-queue dependencies use validated FIFO order.
+The queue builds one submission plan per native call after validating the
+dependency order. The default policy groups compatible command buffers into
+a single submit info. In non-shipping builds set
+`DURIN_VULKAN_MINIMAL_SUBMITS=off` before device creation to retain one info
+per payload and restrict wait reduction to that payload. The reference mode
+still batches consecutive infos into one call. Without timeline support each
+payload retains its own submit and pooled fence.
+
+The planner tracks the highest required value per physical producer within
+one call. Only backend-owned timelines waited at ALL_COMMANDS participate.
+A signal on the same timeline includes earlier producer work and an earlier
+wait covers later consumer commands in submission order. Equal or lower
+values need no second wait. A higher value or another producer starts a
+new info at the first dependent payload. Every original dependency is
+validated, including a wait removed by coverage. See the Vulkan rules for
+[queue submission](https://docs.vulkan.org/spec/latest/chapters/cmdbuffers.html#vkQueueSubmit)
+and [semaphore waits](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-semaphores-waiting).
+
+Binary semaphores and commandless payloads keep separate infos. A transition
+signal, logical submission signal, frame pacing point, readback or timing end
+closes its group. No later command buffer can delay that signal. A group may
+absorb a payload with a closing signal when no new wait is needed. This keeps
+the first dependent command and the last signaling command in place.
+Command buffers remain in recording order. Native storage and signal aliases
+are prepared before submission. Each accepted info signals a consecutive
+queue value shared by its member payloads and their logical signals.
 
 Each payload embeds its queue link, token and optional fence. Successful submission
 transfers ownership only after command buffer submission and timestamp
 registration. An ambiguous native failure quarantines the entire attempted
-group. Each queue publishes only its contiguous completed prefix. A payload's timing results resolve
-before its completion is published. Later work blocked by a semaphore
+group. Each queue publishes only its contiguous completed prefix. Only the last payload in a group publishes its value, after
+all member command buffers and retained owners have retired and all timing
+results have resolved. Later work blocked by a semaphore
 can remain pending while earlier payloads retire. Diagnostic
 `PendingSubmissions` counts queued payloads, including those
 sharing a native call. Submission failure publishes no completion and is

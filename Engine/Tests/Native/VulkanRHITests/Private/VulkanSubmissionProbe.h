@@ -14,6 +14,7 @@ namespace Durin::VulkanRHI
 	struct FSubmissionSample
 	{
 		uint64 Calls = 0, Payloads = 0, Waits = 0, Covered = 0;
+		uint64 Schedules = 0, ScheduledPayloads = 0, ScheduleNs = 0;
 		uint64 FirstNs = 0, ComputeNs = 0, ReturnNs = 0;
 		uint64 SubmitNs = 0, BetweenNs = 0, IdleNs = 0, PublicationNs = 0, NativeWaitNs = 0;
 	};
@@ -47,6 +48,7 @@ namespace Durin::VulkanRHI
 			EXPECT_FALSE(Invalid) << "Unexpected submit layout or probe capacity exceeded";
 			EXPECT_FALSE(WaitBeforeLastSubmit) << "Host wait before submission completed";
 			EXPECT_GT(Sample.Calls, 0u);
+			if (Device.UseMinimalSubmits()) EXPECT_EQ(Sample.Covered, 0u);
 			return Sample;
 		}
 
@@ -82,10 +84,17 @@ namespace Durin::VulkanRHI
 			ASSERT_GT(ComputeEnd, 0u);
 			ASSERT_GT(RasterEnd, 0u);
 			ASSERT_LE(ComputeEnd, C.Value);
+			if (Device.BatchTransitions()) EXPECT_EQ(ComputeEnd, C.Value);
 			ASSERT_LE(RasterEnd, G.Value);
 			const auto View = std::span(Payloads).first(Sample.Payloads);
-			EXPECT_TRUE(std::ranges::contains(View, FRHIGPUCompletionPoint{C.Queue, ComputeEnd}, &FPayload::Point));
-			EXPECT_TRUE(std::ranges::contains(View, FRHIGPUCompletionPoint{G.Queue, RasterEnd}, &FPayload::Point));
+			const auto ComputeInfo = std::ranges::find(View, FRHIGPUCompletionPoint{C.Queue, ComputeEnd}, &FPayload::Point);
+			const auto RasterInfo = std::ranges::find(View, FRHIGPUCompletionPoint{G.Queue, RasterEnd}, &FPayload::Point);
+			ASSERT_NE(ComputeInfo, View.end());
+			ASSERT_NE(RasterInfo, View.end());
+			// Both orders take three calls. Preserve the compute launch before
+			// raster while checking its actual wait separately below.
+			EXPECT_EQ(RasterInfo->Call, 3u);
+			EXPECT_EQ(ComputeInfo->Call, 2u);
 			std::printf("[AsyncRDG.Readers] policy=%s compute_end=%llu raster_end=%llu\n", Policy,
 				static_cast<unsigned long long>(ComputeEnd), static_cast<unsigned long long>(RasterEnd));
 			// Queue FIFO covers waits in earlier submit infos, even in the same native call.
@@ -110,6 +119,13 @@ namespace Durin::VulkanRHI
 		static auto Ns(FClock::duration Delta) noexcept -> uint64
 		{
 			return std::chrono::duration_cast<std::chrono::nanoseconds>(Delta).count();
+		}
+
+		void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept override
+		{
+			++Sample.Schedules;
+			Sample.ScheduledPayloads += PayloadCount;
+			Sample.ScheduleNs += Ns(End - Begin);
 		}
 
 		void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,

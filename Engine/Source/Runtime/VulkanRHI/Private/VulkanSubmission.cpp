@@ -94,57 +94,132 @@ namespace Durin::VulkanRHI
 		SubmitOrdered(Payloads);
 	}
 
-	void FVulkanSubmissionCoordinator::SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads)
+	// Simulate queue admission before moving any payload or assigning a timeline
+	// value. A position is a FIFO prefix length, never a native semaphore value.
+	class FVulkanSubmissionCoordinator::FSchedule
 	{
-		const auto Order = BuildSubmissionOrder(Payloads);
-		std::vector<std::unique_ptr<FVulkanPayload>> Ordered;
-		Ordered.reserve(Order.size());
-		for (size_t Index : Order) Ordered.push_back(std::move(Payloads[Index]));
-		SubmitNative(Ordered);
-	}
+		struct FPosition
+		{
+			size_t Queue;
+			size_t Prefix;
+		};
 
-	auto FVulkanSubmissionCoordinator::BuildSubmissionOrder(
-		std::span<const std::unique_ptr<FVulkanPayload>> Payloads, const FRHIGPUSyncPointRef& Target) -> std::vector<size_t>
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.BuildOrder");
-		// Build the entire dependency order before accepting any native work.
-		// Enqueue order supplies FIFO edges. Logical signals may alias the same
-		// producer and have no numeric timeline coordinate at this point.
-		std::unordered_map<const FRHIGPUSyncPoint*, size_t> Producers;
-		std::unordered_map<FVulkanQueue*, size_t> Tails;
-		std::vector<std::vector<size_t>> Dependencies(Payloads.size());
-		for (size_t Index = 0; Index < Payloads.size(); ++Index)
+		struct FFifo
 		{
-			auto* Payload = Payloads[Index].get();
-			require(Payload && Device.FindQueue(Payload->Queue.GetId()) == &Payload->Queue);
-			const auto& Signal = Payload->SyncPoint;
-			if (!Payload->Queue.Owns(Signal)
-				|| Signal.GetState() != ERHIGPUSubmissionState::Pending
-				|| FRHIGPUSyncPointBackend::GetPoint(Signal).Value != 0
-				|| !Producers.emplace(Signal.GetReference(), Index).second)
-				throw std::runtime_error("Vulkan submission requires distinct unassigned queue producers.");
-			for (const auto& Point : Payload->SyncPoints)
-				require(Producers.emplace(Point.GetReference(), Index).second);
-			auto [It, First] = Tails.try_emplace(&Payload->Queue, Index);
-			if (!First) Dependencies[Index].push_back(std::exchange(It->second, Index));
-		}
-		// For pressure, expand only the producer's dependency closure. Unrelated open
-		// waits in a sealed suffix must not force that suffix into this submission.
-		std::vector<size_t> Work;
-		std::vector<bool> Pending(Payloads.size(), !Target);
-		if (Target)
+			FVulkanQueue* Queue;
+			std::vector<size_t> Indices;
+			size_t Required = 0;
+			size_t Scheduled = 0;
+			size_t NextWait = 0;
+		};
+
+	public:
+		explicit FSchedule(FVulkanDevice& InDevice) : Device(InDevice) {}
+
+		auto Build(std::span<const std::unique_ptr<FVulkanPayload>> Payloads,
+			const FRHIGPUSyncPointRef& Target) -> std::vector<size_t>
 		{
-			const auto It = Producers.find(Target.GetReference());
-			if (It == Producers.end()) return {};
-			Work.push_back(It->second);
-			Pending[It->second] = true;
-		}
-		for (size_t Cursor = 0; Cursor < (Target ? Work.size() : Payloads.size()); ++Cursor)
-		{
-			const auto Index = Target ? Work[Cursor] : Cursor;
-			const auto& Payload = Payloads[Index];
-			for (const auto& Wait : Payload->CompletionWaits)
+			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.BuildOrder");
+			Queues.reserve(Device.GetPhysicalQueues().size());
+			Producers.reserve(Payloads.size());
+			for (size_t Index = 0; Index < Payloads.size(); ++Index)
 			{
+				require(Payloads[Index]);
+				IndexProducer(*Payloads[Index], Index);
+			}
+			if (Target)
+			{
+				const auto It = Producers.find(Target.GetReference());
+				if (It == Producers.end()) return {};
+				Request(It->second);
+			}
+			else
+			{
+				for (auto& Fifo : Queues) Fifo.Required = Fifo.Indices.size();
+				Required = Payloads.size();
+			}
+
+			// Visit physical queues in first appearance order. Drain each ready
+			// prefix, then revisit blocked heads after their producers advance.
+			std::vector<size_t> Order;
+			Order.reserve(Required);
+			while (Order.size() < Required)
+			{
+				const auto Before = Order.size();
+				const auto Requested = Required;
+				for (auto& Fifo : Queues)
+				{
+					while (Fifo.Scheduled < Fifo.Required)
+					{
+						const auto Index = Fifo.Indices[Fifo.Scheduled];
+						if (!Ready(Fifo, *Payloads[Index])) break;
+						Order.push_back(Index);
+						++Fifo.Scheduled;
+						Fifo.NextWait = 0;
+					}
+				}
+				if (Order.size() == Before && Required == Requested)
+					throw std::runtime_error("Vulkan submission batch contains a dependency cycle.");
+			}
+			// Preserve fork launch order on ties. Moving an independent raster
+			// reader into the first graphics submit can starve a compute reader
+			// even though the two have no dependency.
+			if (!Target && bReplayOrdered && Queues.size() > 1)
+			{
+				auto StartsCall = [&](size_t Previous, size_t Next) {
+					auto& Queue = Payloads[Previous]->Queue;
+					return &Queue != &Payloads[Next]->Queue || !Queue.GetTimelineSemaphore();
+				};
+				size_t ReplayCalls = 1, PlannedCalls = 1;
+				for (size_t I = 1; I < Order.size(); ++I)
+				{
+					ReplayCalls += StartsCall(I - 1, I);
+					PlannedCalls += StartsCall(Order[I - 1], Order[I]);
+				}
+				if (ReplayCalls <= PlannedCalls)
+					for (size_t I = 0; I < Order.size(); ++I) Order[I] = I;
+			}
+			return Order;
+		}
+
+	private:
+		void IndexProducer(const FVulkanPayload& Payload, size_t Index)
+		{
+			require(Device.FindQueue(Payload.Queue.GetId()) == &Payload.Queue);
+			const auto& Signal = Payload.SyncPoint;
+			if (!Payload.Queue.Owns(Signal) || Signal.GetState() != ERHIGPUSubmissionState::Pending
+				|| FRHIGPUSyncPointBackend::GetPoint(Signal).Value != 0)
+				throw std::runtime_error("Vulkan submission requires unassigned queue producers.");
+
+			auto It = std::ranges::find(Queues, &Payload.Queue, &FFifo::Queue);
+			if (It == Queues.end())
+			{
+				Queues.push_back({&Payload.Queue, {}});
+				It = Queues.end() - 1;
+			}
+			It->Indices.push_back(Index);
+			const FPosition Position{static_cast<size_t>(It - Queues.begin()), It->Indices.size()};
+			if (!Producers.emplace(Signal.GetReference(), Position).second)
+				throw std::runtime_error("Vulkan submission requires distinct queue producers.");
+			for (const auto& Alias : Payload.SyncPoints)
+				require(Producers.emplace(Alias.GetReference(), Position).second);
+		}
+
+		// Pressure starts with just the target. A blocked head can extend
+		// another queue's required prefix without inspecting its unrelated tail.
+		void Request(FPosition Position)
+		{
+			auto& Limit = Queues[Position.Queue].Required;
+			if (Position.Prefix <= Limit) return;
+			Required += Position.Prefix - Limit;
+			Limit = Position.Prefix;
+		}
+
+		auto Ready(FFifo& Fifo, const FVulkanPayload& Payload) -> bool
+		{
+			for (; Fifo.NextWait < Payload.CompletionWaits.size(); ++Fifo.NextWait)
+			{
+				const auto& Wait = Payload.CompletionWaits[Fifo.NextWait];
 				auto* Producer = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(Wait).Queue);
 				if (!Producer || !Producer->Owns(Wait))
 					throw std::runtime_error("Vulkan batch dependency has foreign completion authority.");
@@ -155,49 +230,54 @@ namespace Durin::VulkanRHI
 				const auto It = Producers.find(Wait.GetReference());
 				if (It == Producers.end())
 					throw std::runtime_error("Vulkan batch is missing an unsubmitted producer.");
-				Dependencies[Index].push_back(It->second);
-			}
-			if (Target)
-				for (size_t Producer : Dependencies[Index])
-					if (!Pending[Producer])
-					{
-						Pending[Producer] = true;
-						Work.push_back(Producer);
-					}
-		}
-		const size_t Count = Target ? Work.size() : Payloads.size();
-		std::vector<size_t> Order;
-		Order.reserve(Count);
-		while (Order.size() != Count)
-		{
-			const auto Before = Order.size();
-			for (size_t Index = 0; Index < Payloads.size(); ++Index)
-				if (Pending[Index] && std::ranges::all_of(Dependencies[Index],
-					[&](size_t Producer) { return !Pending[Producer]; }))
+				const auto Position = It->second;
+				const auto& Source = Queues[Position.Queue];
+				if (Source.Indices[Position.Prefix - 1] >= Fifo.Indices[Fifo.Scheduled])
+					bReplayOrdered = false;
+				if (Source.Scheduled < Position.Prefix)
 				{
-					Pending[Index] = false;
-					Order.push_back(Index);
+					Request(Position);
+					return false;
 				}
-			if (Order.size() == Before)
-				throw std::runtime_error("Vulkan submission batch contains a dependency cycle.");
+			}
+			return true;
 		}
-		return Order;
+
+		FVulkanDevice& Device;
+		std::vector<FFifo> Queues;
+		std::unordered_map<const FRHIGPUSyncPoint*, FPosition> Producers;
+		size_t Required = 0;
+		bool bReplayOrdered = true;
+	};
+
+	auto FVulkanSubmissionCoordinator::SubmitOrdered(std::vector<std::unique_ptr<FVulkanPayload>>& Payloads,
+		const FRHIGPUSyncPointRef& Target) -> bool
+	{
+		auto* Observer = Device.GetSubmissionObserver();
+		using FClock = IVulkanSubmissionObserver::FClock;
+		const auto Begin = Observer ? FClock::now() : FClock::time_point{};
+		std::vector<size_t> Order;
+		try { Order = FSchedule(Device).Build(Payloads, Target); }
+		catch (const std::runtime_error&)
+		{
+			if (Target) return false;
+			throw;
+		}
+		if (Order.empty()) return false;
+		std::vector<std::unique_ptr<FVulkanPayload>> Batch;
+		Batch.reserve(Order.size());
+		for (size_t Index : Order) Batch.push_back(std::move(Payloads[Index]));
+		if (Target) std::erase_if(Payloads, [](const auto& Payload) { return !Payload; });
+		if (Observer) Observer->OnSchedule(Batch.size(), Begin, FClock::now());
+		SubmitNative(Batch);
+		return true;
 	}
 
 	auto FVulkanSubmissionCoordinator::TrySubmitPending(const FRHIGPUSyncPointRef& Target) -> bool
 	{
 		CheckRHIExecutionThread();
 		if (PendingPayloads.empty() || Target.GetState() != ERHIGPUSubmissionState::Pending) return false;
-		std::vector<size_t> Order;
-		try { Order = BuildSubmissionOrder(PendingPayloads, Target); }
-		catch (const std::runtime_error&) { return false; }
-		if (Order.empty()) return false;
-		std::vector<std::unique_ptr<FVulkanPayload>> Batch;
-		Batch.reserve(Order.size());
-		for (size_t Index : Order) Batch.push_back(std::move(PendingPayloads[Index]));
-		std::erase_if(PendingPayloads, [](const auto& Payload) { return !Payload; });
-		SubmitNative(Batch);
-		return true;
+		return SubmitOrdered(PendingPayloads, Target);
 	}
 
 	auto FVulkanSubmissionCoordinator::SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void

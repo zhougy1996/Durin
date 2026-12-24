@@ -218,6 +218,8 @@ namespace Durin::VulkanRHI
 		auto SupportsShaderDrawParameters() const -> bool { return bSupportsShaderDrawParameters; }
 		auto SupportsSynchronization2() const -> bool { return bSupportsSynchronization2; }
 		auto SupportsCalibratedTimestamps() const -> bool { return bSupportsCalibratedTimestamps; }
+		auto BatchTransitions() const -> bool { return bBatchTransitions; }
+		auto UseMinimalSubmits() const -> bool { return bMinimalSubmits; }
 		auto SupportsTimelineSemaphores() const -> bool { return bSupportsTimelineSemaphores; }
 		auto GetComputeQueue() const -> FVulkanQueue* { return ComputeQueue; }
 
@@ -315,6 +317,8 @@ namespace Durin::VulkanRHI
 
 		FVulkanFenceManager FenceManager;
 		bool bSupportsCalibratedTimestamps = false;
+		bool bBatchTransitions = true;
+		bool bMinimalSubmits = true;
 		bool bSupportsTimelineSemaphores = false;
 		uint32 ComputeQueueIndex = 0;
 		// Owns each physical queue once; role pointers may alias these entries.

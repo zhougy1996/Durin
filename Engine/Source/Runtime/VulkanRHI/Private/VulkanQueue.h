@@ -57,7 +57,6 @@ namespace Durin::VulkanRHI
 		friend class FVulkanPayload;
 		friend class FVulkanInterruptThread;
 		friend bool TestVulkanInterruptFailure();
-		bool EnqueueInterrupt(std::span<std::unique_ptr<FVulkanPayload>> Payloads);
 		// Returns the next value for the device wait set, or zero when idle.
 		uint64 ProcessInterruptQueue();
 		bool WaitForPublication(uint64 Token, uint64 Timeout);

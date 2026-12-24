@@ -256,6 +256,10 @@ namespace Durin::VulkanRHI
 					S.SubmitNs, S.FirstNs, S.ComputeNs, S.ReturnNs, S.BetweenNs, S.IdleNs, S.PublicationNs, S.NativeWaitNs);
 			}
 			std::printf("[AsyncRDG.Host] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
+			Raw.clear();
+			for (const auto& T : Frames)
+				Raw += std::format(" {},{},{}", T.CPU.Schedules, T.CPU.ScheduledPayloads, T.CPU.ScheduleNs);
+			std::printf("[AsyncRDG.Schedule] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
 			const auto Metric = [&](const char* Name, auto Read) {
 				std::vector<uint64> Values;
 				for (const auto& T : Frames) Values.push_back(Read(T));
@@ -275,6 +279,11 @@ namespace Durin::VulkanRHI
 				EXPECT_TRUE(std::ranges::all_of(Frames, [&](const auto& T) { return T.CPU.*Member == First.*Member; }));
 				testing::Test::RecordProperty(Key + "_" + Name + "_count", std::to_string(First.*Member));
 			};
+			EXPECT_GT(First.Schedules, 0u);
+			EXPECT_GE(First.ScheduledPayloads, First.Payloads);
+			CountMetric("schedule", &FSubmissionSample::Schedules);
+			CountMetric("scheduled_payload", &FSubmissionSample::ScheduledPayloads);
+			Metric("schedule", [](const auto& T) { return T.CPU.ScheduleNs; });
 			CountMetric("submit", &FSubmissionSample::Calls);
 			CountMetric("payload", &FSubmissionSample::Payloads);
 			CountMetric("wait", &FSubmissionSample::Waits);
@@ -393,6 +402,10 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Readers.Raster && Readers.Compute);
 			auto* Native = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			ASSERT_TRUE(Native);
+			RecordProperty("minimal_submits", Native->UseMinimalSubmits() ? "on" : "off");
+			RecordProperty("batch_transitions", Native->BatchTransitions() ? "on" : "off");
+			std::printf("[AsyncRDG.Policy] policy=%s minimal=%d batch_transitions=%d\n", Variant.Name,
+				Native->UseMinimalSubmits(), Native->BatchTransitions());
 			FVulkanSubmissionProbe Probe(*Native);
 			for (uint32 Size : {8u, 1024u, 2048u})
 			{

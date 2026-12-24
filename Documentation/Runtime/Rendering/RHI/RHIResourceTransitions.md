@@ -457,6 +457,10 @@ while the transition still needs it for a late acquire.
 `FVulkanTransition` owns the release and acquire mappings. Its release
 barrier precedes the producer signal. The destination waits before the
 acquire barrier. Both use the [payload phase rules](VulkanMemoryAndGPUCompletion.md#completion-domains).
+Adjacent handoffs can share a payload point. Each transition still records
+its own barriers in replay order, retains its backing and consumes its own
+validation fence. The backend collects dependencies before native submission
+without deferring ownership changes to submission time.
 Distinct queues in one family still synchronize and claim first use but
 use `VK_QUEUE_FAMILY_IGNORED`. The layout changes once at release for a
 single source. A join changes layout on the destination after both readers

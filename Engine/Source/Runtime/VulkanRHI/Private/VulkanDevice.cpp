@@ -340,6 +340,12 @@ namespace Durin::VulkanRHI
 		DURIN_TRACE("Vulkan enabled extensions: instance={}, device={}.",
 			EnabledInstanceExtensionCount, DeviceExtensions.size());
 		MemoryManager.Init(this);
+#if !DURIN_BUILD_SHIPPING
+		if (const char* Policy = std::getenv("DURIN_VULKAN_BATCH_TRANSITIONS"))
+			bBatchTransitions = std::string_view(Policy) != "off";
+		if (const char* Policy = std::getenv("DURIN_VULKAN_MINIMAL_SUBMITS"))
+			bMinimalSubmits = std::string_view(Policy) != "off";
+#endif
 		const char* SplitPolicy = std::getenv("DURIN_VULKAN_SPLIT_BARRIERS");
 		QueueCapabilities.bSplitBarriers = bSupportsSynchronization2 && bSupportsEvents && SplitPolicy
 			&& std::string_view(SplitPolicy) == "1";
