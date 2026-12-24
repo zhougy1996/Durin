@@ -404,7 +404,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 			const auto Expected = ShadowBuilds(View, C);
 			FSceneVisibilityResult Selection;
 			for (auto& Packet : View.Resolved.Scene.DirectionalShadows[0].Cascades[C].Casters)
-				Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection);
+				Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection, View.Logical.bAllowInstanceRanges);
 			ASSERT_EQ(Selection.BuildRequests.size(), Expected.size());
 			for (size_t Index = 0; Index < Expected.size(); ++Index)
 			{
@@ -824,6 +824,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 		{
 			EXPECT_EQ(Context.Purpose, Context.PrimitiveId.Value == 3 ? EMeshCollectionPurpose::Receiver : EMeshCollectionPurpose::Shadow);
 			EXPECT_TRUE(Context.PreparedLOD);
+			EXPECT_TRUE(Context.bAllowInstanceRanges);
 			++Visits;
 		}
 	};
@@ -842,6 +843,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_TRUE(IsTaskSchedulerRunning());
 	FViewInfo View;
+	View.Logical.bAllowInstanceRanges = true;
 	auto& Fit = View.Logical.PreparedView.emplace().DirectionalShadows.emplace_back().View;
 	Fit.CascadeCount = 2;
 	Fit.Cascades[0].bEnabled = Fit.Cascades[1].bEnabled = true;

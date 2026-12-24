@@ -554,14 +554,25 @@ for individual draws and derives winding runs from the stable-ID index.
 If a transform cannot supply a finite shader normal matrix, grouping falls
 back to individual draws while retaining all bounds.
 
-The deferred receiver can collect an opaque indexed ISM LOD as one mesh batch
-per winding when dynamic instancing is enabled. Its sections
-share a draw per compatible material and instance run set. The proxy prepares
-these runs from stable instance IDs when the instance snapshot changes. GPUScene
-resolves the beginning of each run in the current allocation. Other LODs can
-emit individual ISM draws with stable instance IDs. Both forms use per-instance
-visibility when eligible, even for small groups. Direct submission expands
-ranges in final command order.
+`BeginInitViews` enables instance ranges for deferred scene color with
+dynamic instancing. Receiver collection and both parallel and render-thread
+directional shadow collection read that decision from the owning view.
+Each projection selects its own LOD. Inactive rows disable ranges for the
+primitive. Individual draws still have to resolve to an active GPUScene row.
+
+The ISM proxy derives runs from stable IDs when the instance snapshot
+changes. A valid selected LOD with at least one multi-instance winding
+group can emit one batch per winding. All sections must be opaque,
+indexed, non-water and single-instance with no independent instance
+streams. Masked sections keep the entire LOD on individual draws.
+Opaque WPO still reads each row's transform and custom data. GPUScene
+resolves run offsets against the current allocation.
+
+GBuffer can test per-instance visibility. Ordinary shadow depth keeps
+CPU caster selection and uses unculled instance setup. Without an
+indirect context or when admission exceeds capacity, direct submission
+expands the same runs in final command order. Prepared triangle totals
+include each represented instance.
 
 The render graph allocates one `FInstanceCullingManager` before `BeginInitViews`.
 The manager borrows its graph, the renderer's `SceneUniforms` and the graph's

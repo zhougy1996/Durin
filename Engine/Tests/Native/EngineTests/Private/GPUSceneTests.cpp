@@ -50,7 +50,7 @@ namespace Durin::RendererPrivate
         static void DelaySetup(FParallelMeshDrawCommandPass& Pass, const Tasks::FTaskEvent& Gate)
         {
             Pass.WaitForSetupTask();
-            Pass.SetupTask = Tasks::Launch("Test.HoldTranslucency", [Gate] { EXPECT_TRUE(Gate.Wait(5.0)); });
+            Pass.SetupTask = Tasks::Launch("Test.HoldMeshPassSetup", [Gate] { EXPECT_TRUE(Gate.Wait(5.0)); });
         }
 
         static void DelayCompaction(FParallelMeshDrawCommandPass& Pass, const Tasks::FTaskEvent& Gate)
@@ -1005,6 +1005,43 @@ namespace
 				Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData =
 					Resolved.GPUSceneView.GetPersistentInstance(Info(), {.InstanceSceneDataId = {Id}})}));
 			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, Context, false, 4));
+
+			// Both unavailable preparation and rejected admission must preserve the sparse shadow IDs.
+			FSceneUniformBuffer Uniforms;
+			Uniforms.Set(Context.GetGPUScene());
+			FInstanceCullingResources Resources;
+			RHI.SetCullingLimits(1, sizeof(FRHIDrawIndexedIndirectArguments) - 1);
+			FInstanceCullingManager Manager(SetupGraph, Uniforms, Resources);
+			RHI.SetCullingLimits(65535, 128u << 20);
+			constexpr auto Type = EMeshPipelinePass::ShadowDepth;
+			FMeshPassShaderBindings Pipeline(Type, {.VertexDeclaration = new FTestMeshDeclaration});
+			FMeshDrawCommand ShadowCommand;
+			ShadowCommand.bCached = ShadowCommand.bFinalized = true;
+			ShadowCommand.CachedPipelineId = Pipeline.GetPipelineId();
+			ShadowCommand.IndexBuffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("ShadowIndices", 12, 4, EBufferUsageFlags::IndexBuffer));
+			ShadowCommand.DrawParameters = FRHIDrawIndexedArguments{3, 1, 0, 0, 0};
+			std::array<FBufferRHIRef, 2> ShadowExtracted;
+			for (const bool WithContext : {false, true})
+			{
+				auto& Draws = *SetupGraph.AllocObject<FMeshDrawCommandPassSet>();
+				Draws.GPUSceneView = Resolved.GPUSceneView;
+				auto& Depth = Draws.Get(Type);
+				Depth.AddCachedMeshDrawCommand(ShadowCommand, {}, Depth.AddInstance({
+					.SceneData = Data, .bSupportsInstanceCulling = true, .bForceCulling = true}));
+				auto Plan = WithContext ? Manager.CreateContext(Manager.RegisterView(FSceneView{}), Type, false) : nullptr;
+				ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Draws, Context, true, 4, Plan));
+				FInstanceCullingTelemetry Stats;
+				FInstanceCullingDrawParams Shadow;
+				Manager.AddBatch(Draws, Type, Stats, Shadow, false, false);
+				ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
+				EXPECT_EQ(Stats.GPUCullingOverflowCandidates, WithContext ? 3u : 0u);
+				EXPECT_FALSE(Shadow.DrawIndirectArgsBuffer.GetBuffer());
+				ASSERT_TRUE(Shadow.InstanceIds[Shadow.Direct].operator->());
+				ASSERT_EQ(Depth.GetMeshDrawCommands().size(), 1u);
+				EXPECT_EQ(Depth.GetMeshDrawCommands().front().NumInstances, 3u);
+				SetupGraph.QueueBufferExtraction(Shadow.InstanceIds[Shadow.Direct]->GPUSceneInstanceIds->GetBuffer(),
+					&ShadowExtracted[WithContext], ERHIAccess::GraphicsShaderRead);
+			}
 			FInstanceCullingDrawParams Params;
 			ASSERT_TRUE(Resolved.UploadInstanceIds(SetupGraph, {Pass.GetPass()}, Params));
 			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
@@ -1023,6 +1060,14 @@ namespace
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto Base = Info().InstanceSceneDataOffset;
 			const std::array Expected{Base + 2, Base + 3, Base, Base + 3, Base + 1};
+			const auto ExpectedShadow = std::as_bytes(std::span(Expected).first(3));
+			for (const auto& Buffer : ShadowExtracted)
+			{
+				ASSERT_TRUE(Buffer);
+				const auto& ShadowBytes = static_cast<FSceneBuffer*>(Buffer.GetReference())->Bytes;
+				ASSERT_GE(ShadowBytes.size(), ExpectedShadow.size());
+				EXPECT_TRUE(std::ranges::equal(std::span(ShadowBytes).first(ExpectedShadow.size()), ExpectedShadow));
+			}
 			const auto& Bytes = static_cast<FSceneBuffer*>(Extracted.GetReference())->Bytes;
 			ASSERT_GE(Bytes.size(), sizeof(Expected));
 			EXPECT_TRUE(std::ranges::equal(std::span(Bytes).first(sizeof(Expected)), std::as_bytes(std::span(Expected))));
@@ -1676,6 +1721,52 @@ namespace
 			EXPECT_EQ(Draws.front().BasePass, EMeshBasePass::Opaque);
 			EXPECT_EQ(Draws.back().Command, &Command);
 			EXPECT_EQ(Pass.GetInstances().front().SceneData.InstanceId, 1u);
+		});
+		FlushRenderingCommands();
+	}
+
+	TEST_F(FGPUSceneTests, RegistrationDefersReceiverWaitAndGBufferLeavesCascadesPending)
+	{
+		using namespace RendererPrivate;
+		EnqueueRenderCommand("InstanceAdmission", [](FRHICommandListImmediate&) {
+			constexpr auto Base = EMeshPipelinePass::GBuffer;
+			constexpr auto Depth = EMeshPipelinePass::ShadowDepth;
+			FGPUSceneDynamicContext Submission;
+			FSceneUniformBuffer SceneUniforms;
+			FInstanceCullingResources Resources;
+			FMeshDrawCommand Command;
+			Command.bCached = Command.bFinalized = true;
+			FMeshDrawCommandPassSet Receivers[2], Cascades[2];
+			FInstanceCullingDrawParams Colors[2], Shadows[2];
+			FInstanceCullingTelemetry Stats;
+			FRDGBuilder Graph;
+			FInstanceCullingManager Manager(Graph, SceneUniforms, Resources);
+			Tasks::FTaskEvent LastReceiver("Test.LastReceiver"), LastCascade("Test.LastCascade");
+			// Hold completion at the consumer boundary, including the direct-only
+			// case where no compute dispatch can explain a phase dependency.
+			auto Register = [&](FMeshDrawCommandPassSet& Draws, EMeshPipelinePass Type,
+				FInstanceCullingDrawParams& Output, const Tasks::FTaskEvent* Gate) {
+				ASSERT_TRUE(Draws.GPUSceneView.Bind(Submission, 0));
+				auto& Pass = Draws.Get(Type);
+				Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData = {0}}));
+				ASSERT_TRUE(SetupMeshDrawCommands(Graph, Draws, Submission, false, 1));
+				if (Gate) FMeshDrawCommandPassTestAccess::DelaySetup(Pass, *Gate);
+				Manager.AddBatch(Draws, Type, Stats, Output, false, false);
+			};
+			Register(Receivers[0], Base, Colors[0], nullptr);
+			Register(Cascades[0], Depth, Shadows[0], nullptr);
+			Register(Receivers[1], Base, Colors[1], &LastReceiver);
+			Register(Cascades[1], Depth, Shadows[1], &LastCascade);
+			EXPECT_FALSE(Receivers[1].Get(Base).GetSetupTask().IsCompleted());
+			LastReceiver.Trigger();
+			EXPECT_TRUE(Manager.BuildRenderingCommands(Base));
+			for (const auto& Color : Colors) EXPECT_TRUE(Color.InstanceIds[Color.Direct].operator->());
+			EXPECT_FALSE(Cascades[1].Get(Depth).GetSetupTask().IsCompleted());
+			for (const auto& Shadow : Shadows) EXPECT_FALSE(Shadow.InstanceIds[Shadow.Direct].operator->());
+			LastCascade.Trigger();
+			ASSERT_TRUE(Manager.BuildRenderingCommands(Depth));
+			for (const auto& Shadow : Shadows) EXPECT_TRUE(Shadow.InstanceIds[Shadow.Direct].operator->());
+			EXPECT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
 		});
 		FlushRenderingCommands();
 	}

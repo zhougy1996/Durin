@@ -41,8 +41,14 @@ RenderCore now [resolves physical discard at barrier emission](#stage-7-logical-
 [Deferred buffer resolution](#stage-7-deferred-buffer-resolution) now
 covers views, owned uploads and exact slices.
 [Merged instance culling](#stage-7-merged-instance-culling) uses that path for
-GBuffer and shadow depth. Measure phase waits, allocation and end-to-end
-frame time before closing the remaining Stage 7 gates.
+GBuffer and shadow depth. [Cross-view isolation](#stage-7-cross-view-isolation-results)
+locates the long shadow wait upstream of RDG. Keep logical resource
+declaration unchanged. [Shadow instance ranges](#stage-7-shadow-instance-ranges)
+now share receiver eligibility and direct fallback. The
+[production replay](#stage-7-production-shadow-range-replay) confirms
+that the remaining joins do not warrant a declaration change on this
+workload. Next reconcile the Stage 0 traversal and wait inventory.
+Final timing and platform gates remain open.
 
 ## Goal
 
@@ -1398,7 +1404,7 @@ prerequisites for moving the wait. No deferred resource API was added.
    clamps physical element count to at least one and clears the callback.
    Logical work can still be empty.
 
-**Durin today.** `InstanceCulling.cpp:354–420` coalesces ready peers.
+**Durin before the migration.** `InstanceCulling.cpp:354–420` coalesces ready peers.
 The required pass enters `AppendInstanceIds` before the manager reads
 admission and runs (`MeshDrawCommandInstancing.cpp:431–456`). Even a
 visible-only stream can join setup here. The merge captures group count
@@ -1549,8 +1555,9 @@ Do not require a fixed-range refactor or a global size wait as a first step.
 3. [x] Switch instance setup, merging, graphics and observations together.
    See [merged instance culling](#stage-7-merged-instance-culling) for empty
    work, device limits, mixed draws, multiple views, cascades and readback.
-   - [ ] Measure dependency overlap, residual waits, allocation and total
-     frame time in matched runs. Final Stage 7 gates remain open.
+   - [x] Measure dependency overlap, residual waits, allocation and total
+     test frame time in [matched runs](#stage-7-production-shadow-range-replay).
+     Final Stage 7 gates remain open.
 
 #### Stage 7 logical buffer dependencies
 
@@ -1620,8 +1627,8 @@ suite, cooked Game and Metal gates remain open.
 
 #### Stage 7 merged instance culling
 
-UE 5.8.0 CL 53629095 uses ordered registration, setup completion, empty
-context rejection and per-context bases in
+UE 5.8.0 CL 53629095 separates contexts with pending callbacks from those
+already finalized. It uses setup completion, empty context rejection and per-context bases in
 `Renderer/Private/InstanceCulling/InstanceCullingMergedContext.cpp:30–38,126–214`.
 `InstanceCullingContext.cpp:989–1019,1133,1255` supplies deferred buffer
 inputs and wrapped dispatch. Durin keeps its X-only shader and partitions
@@ -1645,9 +1652,9 @@ See [GPUScene](../Runtime/Rendering/Scene/GPUScene.md).
 producer exists and whether a new batch is required. Logical dependencies
 need those answers at declaration. A late view can therefore hold up earlier
 views in its phase. Shadow setup does not gate GBuffer. Packing can overlap
-logical compilation, but moving admission past declaration would require a
-contract for conditional dependencies. No placeholder upload or alternate
-renderer scheduling path was added.
+logical compilation. The [follow-up audit](#stage-7-cross-view-admission-audit)
+separates late logical decisions from physical sizing and supersedes the
+assumption that a general conditional dependency mechanism is required.
 
 **Vulkan evidence, 2026-12-24.** The Debug and Release
 `MaterialRenderingVulkanTests` case
@@ -1670,3 +1677,406 @@ next context at independently forced storage and dispatch limits. They also
 cover empty graphs, cancellation, allocation failure, unsorted shadow IDs
 and the shared sky/forward base. See
 `Build/.agent-state/logs/20261224-130832-041506-29116-ctest.log`.
+
+#### Stage 7 cross-view admission audit
+
+2026-12-24. Durin `932c33b91` and UE 5.8.0 CL 53629095. Source inspection
+only. UE paths below are relative to Renderer/Private unless qualified.
+Culling sources are in InstanceCulling. Durin paths use Renderer/Private/Renderers
+and RenderCore/Private/RDG. This updates the [earlier audit](#stage-7-deferred-culling-audit).
+
+**Where UE waits**
+
+1. `MeshDrawCommands.h:174` tests an upper bound. In
+   `MeshDrawCommands.cpp:54–58,1491–1508,1521–1529,1643–1661` the default
+   `r.DeferredMeshPassSetupTaskSync=1` leaves a one-shot prerequisite
+   on the context. It waits for the pass task and reads the uploaded
+   dynamic collector offsets. Disabling the setting forces that join at
+   build. Synchronous and non-normal paths also wait locally
+   (`InstanceCullingContext.cpp:283–300,717–741`).
+2. `InstanceCullingManager.cpp:17–20,94–122` flushes registered views
+   and creates shared resources when GPUScene and batching are enabled,
+   execution is deferred and views and scene instances exist. Scope follows
+   the scene inputs. Shadow setup can introduce new dynamic primitives and
+   views. Occlusion policy or post-opaque GPU writes can start another scope
+   (`ShadowDepthRendering.cpp:1849–1857,2129–2132`,
+   `DeferredShadingRenderer.cpp:2259,3821–3824`). Starting a scope does
+   not itself join the preceding scope's mesh tasks.
+3. Base and shadow passes register actual parameter storage
+   (`BasePassRendering.cpp:1636,1720`, `ShadowDepthRendering.cpp:1255`).
+   The buffer handles and uniform are known before admission. RDG sees
+   buffer accesses while offsets remain draw constants
+   (`Renderer/Public/InstanceCulling/InstanceCullingContext.h:33–40`).
+   Both direct and indirect commands can address the shared instance data.
+   Submission selects the argument record per draw
+   (`InstanceCullingContext.cpp:94–109,723–729,1766–1786`).
+4. `InstanceCullingMergedContext.cpp:162–222,30–55,130–137` bins by
+   previous HZB and separates contexts by pending callback, without polling
+   task readiness. Already finalized contexts contribute immediately.
+   Merge visits pending callbacks in order, admits nonempty results, then
+   packs the combined list and writes offsets. An unfinished view delays
+   packing for **all bins in that context**. Tasks can run concurrently.
+   There is no independent early dispatch of the first ready view.
+5. The first count callback normally runs the guarded merge. Data, size
+   and dispatch callbacks reuse it. Optional statistics associate one
+   shared readback with per-pass argument offsets
+   (`InstanceCullingContext.cpp:989–1019,1047–1067,1133–1151,1255–1260,1344–1349`).
+   In RenderCore, `Private/RenderGraphBuilder.cpp:1816,1848–1856,1896–1902,1983–1997,3580–3588`
+   runs one descriptor loop. Upload submission depends on it and allocation
+   waits for it. With parallel compilation enabled and over 32 buffers it
+   can overlap graph compilation. Otherwise it can run inline before
+   `Compile()` (`Public/RenderGraphBuilder.inl:585–614`). A blocked callback
+   can thus delay unrelated descriptors too. UE moves the join out of
+   ordinary view registration. It does not eliminate cross-view waits.
+
+**What Durin must know and when**
+
+| Boundary | Information and consequence |
+| --- | --- |
+| Family upload and registration | The frozen scene, phase, queue, policy, observation request and pass task are available (`SceneRenderPipeline.cpp:99–139,311–329`, `MeshDrawCommandInstancing.cpp:414–475`). The draw bound cannot predict runs, pipeline compatibility or fallback. |
+| First logical consumer | `SceneRenderer.cpp:138,159` drains registrations before the first base or lighting loop. `InstanceCulling.cpp:458–493` calls `MeshPassProcessor.cpp:1011–1033` even without a GPU context. It joins each setup and publishes direct uploads. A slow second receiver currently blocks even view zero's pre-render hook and light grid. A late cascade can block lighting but does not gate GBuffer. |
+| Admission | Final commands select CPU IDs, GPU IDs, indirect arguments or a mixture. Rejection can introduce a real transfer pass (`GPUSceneRendering.cpp:61–68,89–91`). Exact totals decide storage splits. Visibility can add copy usage and a rooted readback. Raster parameters copy bindings by value (`GBufferRendering.cpp:141,163–171`, `DirectionalShadowRendering.cpp:56`). Updating the manager's output later cannot repair these copies. |
+| Logical compilation | `RDG.cpp:809–818` lowers parameters on pass addition. Use counts, hazards and retention consume those identities (`RDGCompile.cpp:392–424,1251–1270,1299–1311`). A Compile task alone is already too late for lowering. |
+| Physical resolution | Existing graph tasks support prerequisites. Each batch launches packing in `DeclareBatch` (`InstanceCulling.cpp:497–505`). The Resources join precedes range validation and barriers (`RDG.cpp:203–241`, `RDGCompile.cpp:1366–1379`). It can resolve sizes and slices, never producer existence, buffer identity or pass ordering. |
+
+**Decisions and implementation gates**
+
+- [x] **Measure the first blocking consumer.** See the
+  [cross-view isolation results](#stage-7-cross-view-isolation-results).
+  The remaining changes below are conditional on the measured boundary.
+- **Keep one admission decision.** Existing pass setup owns stream selection,
+  partition counts and errors. Preserve registration order, scene revision,
+  extension order and producer-before-consumer order. Keep readiness scans
+  and waits out of RDG callbacks.
+- **Limits on earlier declaration.** A context contributes at
+  most 1,024 X groups (65,536 slots divided by 64). Two such bounds
+  exceed a 1,026-group test device even though two actual 32,769-slot
+  contexts fit exactly. Use upper bounds to prove fit, never to force
+  avoidable splits or reserve worst-case buffers. A proven fit still
+  says nothing about empty streams. Reuse existing deferred ranges when
+  producers and bindings are fixed. For variable membership
+  the missing capability is to finalize logical bindings and their producers
+  together before the first lowering of affected parameters. If measured
+  stalls justify it, design that boundary in the ordinary builder with one
+  ordered lowering per pass, stable consumer storage and forward dependencies.
+  Include direct transfers, split buffers, uniform references, copy usage,
+  readback roots, capture and budget checks. Keep the phase join where this
+  cannot be proved. Avoid worker graph mutation, a second graph,
+  declaration replay and a general conditional-pass API.
+- **Empty work.** UE clamps physical
+  counts, skips empty upload copies and guards zero dispatch
+  (RenderCore `Private/RenderGraphResources.cpp:215–223`,
+  `Private/RenderGraphBuilder.cpp:2756–2766`, `Public/RenderGraphUtils.h:591–596`).
+  Durin's upload is an initializing pass (`RDG.cpp:498–512,548–557,648–675`).
+  An absent stream must omit its producers, reads and observation without
+  suppressing raster clears. Preserve the required UAV for real unculled
+  work. Neither dummy storage nor a zero-byte write proves initialization.
+- **Treat dispatch and storage separately.** UE wraps groups into Y/Z
+  (`InstanceCullingLoadBalancer.cpp:37–39`, RenderCore
+  `Public/RenderGraphUtils.h:388–412`). Durin indexes X directly
+  (`Engine/Shaders/Slang/InstanceCulling.slang:73–75`). Retain checked
+  pre-declaration splits. Only pursue wrapping with matching shader
+  linearization, padded-group rejection and device checks if X alone
+  frequently forces extra batches. Storage limits and 32-bit byte ranges still apply.
+- [ ] If declaration changes, verify delayed and inline execution, reversed
+  completion order, empty and mixed views, unsupported hardware, exact
+  limits and one-over splits.
+  Compare pixels, disjoint slices, draw and upload counts, observation
+  cancellation, graph abandonment and allocation failure. Require progress
+  before releasing the held task at every boundary claimed independent.
+  Reuse the [merged tests](#stage-7-merged-instance-culling). Keep final
+  Stage 7 acceptance open.
+
+#### Stage 7 cross-view isolation results
+
+2026-12-24. The tested tree at `78c00233c` differs from `932c33b91` only
+in this plan. Local diagnostic evidence under `Build/.agent-state/admission/`
+uses the [two-view Vulkan case](#stage-7-merged-instance-culling), Win64
+Release Editor, Tracy off, GTX 1060 6 GB, 384 × 192, 1,024 opaque indexed
+ISM instances, 30 warmups and 120 samples per run. Temporary probes are
+absent from shipped code. Timing is diagnostic. No exclusive GPU lane or
+Stage 7 performance acceptance is claimed.
+
+**Controlled task events.** Add a prerequisite to the real instance setup
+after preserving the pass task. Alternate view 1 GBuffer and view 1's
+last cascade, using a nominal 6 ms release thread. Validate by timestamps,
+not the requested delay. The original layout reached only four populated
+cascades. Discard that pilot. Distribute rows over three depths and select
+the last cascade by view and cascade index. All six cascades and both
+receivers then took the asynchronous path. The following counts use
+`gates.csv.trace` after warmup.
+
+- All 60 receiver holds reached the wait before release. View 0's pre-render
+  hook site, light grid and base pass were downstream. Median time from
+  entering that wait to release was 7.015 ms. The held setup body itself
+  took 0.176 ms median after release.
+- In 50 of 60 shadow trials the first base pass finished and the shadow
+  phase reached the held task before release. Lighting followed completion.
+  Median pre-release wait was 5.732 ms and setup took 0.128 ms. Exclude
+  seven releases earlier in the shadow loop and three before phase entry.
+  These holds prove ordering only. They are excluded from natural timing.
+
+**No injected delay.** Median/P95 in microseconds. The two cascade runs
+use the same views, camera, light and three populated cascades per view.
+Grouping changes the receiver source count from 1,024 to one per view.
+Both paths retain one indirect GBuffer draw per view. The reference uses
+the original view family without active cascades.
+
+| CPU interval | Reference | Grouped cascades | Expanded cascades |
+| --- | ---: | ---: | ---: |
+| GBuffer setup joins | 0/41.4 | 6.0/8.2 | 240.4/350.3 |
+| ShadowDepth setup joins | 0/0 | 2189/2623 | 2118/4639 |
+| Sum of merge task bodies | 2.2/4.8 | 6.6/8.5 | 6.9/10.1 |
+| Graph authoring | 233/335 | 2503/2988 | 2684/5208 |
+| Hazards through lifetimes | 18/28 | 25/28 | 26/29 |
+| Resources join | 0.4/0.8 | 0.8/1.1 | 0.9/1.1 |
+| RDG compile including join | 72/110 | 101/116 | 101/118 |
+| RDG execution | 261/404 | 477/687 | 130315/181585 |
+| Family submission | 712/1026 | 14985/16756 | 199834/212961 |
+| CPU test frame including begin/end submission | 726/1048 | 15021/16795 | 199876/213000 |
+
+`reference.csv`, `grouped.csv` and `expanded.csv` have matching `.trace`
+and `.rdg` files. Declared buffer totals were 10 / 435,512 bytes for
+reference and 15 / 462,556 bytes for both cascade runs, including imports.
+These are logical descriptors, not physical allocation peaks. All grouped
+merges and 119/120 expanded shadow merges finished before hazard traversal.
+The expanded CPU execution cost is outside admission. A separate expanded
+whole-graph GPU query run (`gpu.csv.gpu`) recorded 1.377/4.647 ms. Enabling
+that query changes RHI dispatch timing. Do not mix those CPU samples with
+the table or equate graph GPU time with presentation latency.
+
+**Attribution.** A task wait can execute prerequisites. Separate runs
+(`attribution`, `stress`, `breakdown.py`) timed retraction and progress
+waiting in `Core/Private/Tasks/TaskPrivate.cpp:461–479`. Grouped shadow
+medians were 338 µs helping and 1,720 µs waiting for progress. Expanded
+medians were 388 and 1,753 µs. GBuffer progress waiting had zero median
+in both runs. These are elapsed intervals including scheduler overhead,
+not CPU idle counters. Logging perturbs short waits. Only about 208 µs
+median elapsed from first lighting entry to resource resolution in the
+grouped run. Moving the join there would still leave the producer cost.
+
+In `order.csv.order`, 236 of 720 cascade generators were unfinished at
+shadow phase entry. The final generator ended 2,323 µs later at the median.
+Per-cascade generation took 2,505 µs median, subsequent ordering 4.6 µs
+and instance setup 90 µs. Generator spans overlap. Do not sum them as
+frame latency. The expanded repeat (`order2`) found 306 unfinished and
+2,028 µs to final generation. See `order.py` and `analyze.py`.
+
+**Shadow range experiment.** UE 5.8.0 CL 53629095 sets the ISM count on
+the mesh element (`Engine/Private/InstancedStaticMesh.cpp:1659–1660`),
+dispatches ordinary shadow setup (`Renderer/Private/ShadowSetup.cpp:2721–2728`)
+and sets up culling commands in the mesh task (`MeshDrawCommands.cpp:1166–1174`).
+Its deferred join still waits for outstanding tasks. See the
+[registration audit](#stage-7-cross-view-admission-audit).
+
+The pre-migration baseline passed false for shadow ranges on both collection paths
+(`SceneVisibility.cpp:930,946`). Eligible receivers can use stable winding
+runs. Shadows emitted individual rows
+(`Engine/Private/Rendering/InstancedStaticMeshSceneProxy.cpp:148–194`),
+built commands per input (`StaticMeshRenderer.cpp:665–681`) and only
+then grouped them. The held cascade had a draw bound of 1,024.
+
+Two alternating pairs used the same binary and shifted the second camera
+by 0.02. The temporary experiment changed only the two shadow range
+permissions, reusing existing proxy guards, mesh processing and RDG.
+Measured median/P95 in milliseconds, except the generator median in µs.
+
+| Run | Per-cascade generation | Shadow joins | CPU test frame |
+| --- | ---: | ---: | ---: |
+| `baseA` | 3884 | 3.766/4.997 | 21.902/25.976 |
+| `rangeA` | 4.4 | 0/0.060 | 1.210/1.919 |
+| `baseB` | 2292 | 2.146/2.709 | 15.117/16.452 |
+| `rangeB` | 3.6 | 0/0.030 | 1.014/1.248 |
+
+Both range runs still encountered pending shadow tasks in some frames
+(43 and 16 of 120). All four runs declared 15 buffers. Total bytes rose
+by 100, consistent with six indirect records replacing one unused record.
+`compare.py` verified identical 294,912-byte family color and both
+786,432-byte depth atlases across all four runs. The views differed from
+each other. Capture the shared target after writes three and six
+(zero-based versions 2 and 5) in the final warmup. Discard the pilot that
+captured only the first version. This is pixel evidence for this workload
+only. The test probes and range permission change were removed.
+
+**Retained coverage.** `GPUSceneTests.cpp` uses completion events to
+verify that registration can return with the second receiver pending and
+GBuffer can publish direct bindings with a cascade still pending. The
+existing translucency hold covers an unrelated later pass. These tests
+protect independent progress without requiring a future implementation
+to retain the current early joins. With all temporary edits removed,
+164 Debug `RendererSceneContractTests` cases and the focused Release
+`MaterialRenderingVulkanTests` case passed. See
+`Build/.agent-state/logs/20261224-154309-973823-36752-ctest.log` and
+`Build/.agent-state/logs/20261224-154555-987246-51136-ctest.log`.
+The local evidence directory contains the probe snapshots, analysis
+scripts and a README mapping each run to the inputs.
+
+**Refactoring boundary**
+
+- [x] Keep RenderCore's present split. The ordinary builder owns logical
+  identities, access flags, producers and roots at pass addition. The
+  Resources join owns positive capacities, exact slices and data. A later
+  join cannot remove upstream command generation. Leave
+  `SetupPassResources`, compile ordering and the upload contract intact.
+  Do not add conditional passes, mutable graph handles, empty producers,
+  speculative allocations or a separate shadow uploader.
+- [x] Resolve the repeated work in Renderer and Engine first. Share one
+  eligibility decision across receiver and shadow collection, including
+  parallel and render-thread providers. Keep LOD, caster selection, depth
+  bias, winding, custom data, material and per-instance stream restrictions.
+  Prove the existing direct ID expansion handles unavailable GPU preparation,
+  budget overflow and unsupported indirect drawing. Preserve inactive-row
+  exclusion and the dynamic-instancing option. Do not copy the prototype's
+  unconditional opt-in into production.
+- [x] Repeat the holds, natural timings and atlas comparison for the
+  [two-view opaque WPO workload](#stage-7-production-shadow-range-replay).
+  Check recording policies, native draws, spill, allocation and total cost.
+- [ ] Extend the matched performance runs to mixed winding, masked
+  materials, inactive and updated instances, different LODs, empty
+  cascades and direct fallback. Correctness tests cover only part of
+  this matrix. Reopen logical declaration only if residual waits
+  still block measured independent work after this change. A proposal must
+  show which stream identities can remain stable, which producers really
+  vary and how a single lowering preserves forward edges and cancellation.
+
+#### Stage 7 shadow instance ranges
+
+UE 5.8.0 keeps ISM counts on mesh elements and uses `UnCulled` setup
+for ordinary non-VSM shadows. See the [source comparison](#stage-7-cross-view-isolation-results).
+Durin now freezes the deferred dynamic-instancing decision in
+`FViewInfo::Logical` before visibility launch. Receiver frustum tasks,
+`FShadowCasterPacket::AddPrimitive` (parallel providers) and
+`AppendToSelection` (render-thread providers, including ISM) consume it.
+The existing [GPUScene collection rules](../Runtime/Rendering/Scene/GPUScene.md)
+own eligibility. No RDG, RHI, shader or proxy changes were needed.
+
+- Selection still uses caster projection, LOD fallback and per-cascade
+  bias. Parallel-provider coverage checks the range flag and selected
+  LOD. The inactive-row test now gathers a shadow packet with a selected
+  LOD and verifies that only the active individual ID resolves.
+- The Vulkan custom-data test compares ten reverse-ordered opaque WPO
+  instances with alternating winding against expanded submission. Two
+  sources replace ten per selected cascade. Final atlas and color bytes
+  match with GPU visibility disabled. Prepared triangles count represented
+  instances while dynamic builds count generated commands. Masked WPO
+  retains all 64 sources and matches the reference shadow.
+- Unsupported indirect drawing and unavailable preparation both leave
+  the setup context null in `SceneRenderPipeline.cpp`. The contract test
+  exercises that shared outcome and a storage-limit rejection with a
+  context. Both yield a direct three-instance shadow command and uploaded
+  IDs at offsets 2, 3, 0. The rejection reports three overflow candidates.
+  This checks command setup and RDG upload on the test RHI. It does not
+  simulate a device losing capabilities mid-frame.
+
+All seven affected Debug targets passed. The focused Vulkan case also
+passed with `DURIN_SHADOW_RECORDING=serial` and `immediate`. See
+`Build/.agent-state/logs/20261224-160151-835163-49624-ctest.log`,
+`20261224-160258-500498-41136-ctest.log` and
+`20261224-160306-619316-41440-ctest.log`.
+
+The earlier timings belong to the prototype. The production replay follows.
+
+#### Stage 7 production shadow range replay
+
+2026-12-24. **Keep the RDG declaration boundary.** The two pass-level
+joins still order views, but the long natural wait disappeared when
+shadow collection stopped expanding eligible ISMs. No new resource
+identity, conditional pass, per-view dispatch or wait API is justified
+by this workload. Keep exact slices, uploads and physical resolution
+on the existing path. Reopen only with repeatable evidence that a
+pending view delays useful independent work on a representative frame.
+
+**Method.** Durin `c6c63f43e`, Win64 Release Editor, Tracy off, Vulkan
+GTX 1060 6 GB. Repeat the [isolation workload](#stage-7-cross-view-isolation-results)
+in `FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`.
+Two views offset by 0.02, 384 × 192 family, 1,024 opaque indexed WPO
+instances distributed over three depths, three populated cascades per
+view. Dynamic instancing and GBuffer visibility enabled. Each process
+warms up for 30 frames then measures 120. Values are median / nearest-rank
+P95 per run. Separate runtime traces, allocation diagnostics, GPU queries
+and clean-runtime CPU samples. CPU frame covers the test's begin/end
+submission, excluding presentation. The machine was not isolated.
+
+**Instrumented intervals in µs.** All three default runs scheduled two
+receiver and six shadow setups asynchronously. Phase waits time calls
+that observed unfinished tasks. The Resources join waits for the graph's
+resource prerequisites after hazard and lifetime analysis.
+
+| Run | GBuffer wait | Shadow wait | Merge bodies, sum | Resources join | CPU test frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| naturalA | 4.6 / 34.8 | 0 / 49.9 | 8.1 / 12.8 | 0.9 / 12.2 | 1446 / 1911 |
+| naturalB | 0 / 21.7 | 0 / 34.5 | 5.5 / 10.9 | 0.6 / 7.2 | 1067 / 1622 |
+| naturalC | 0 / 27.6 | 0 / 49.3 | 5.2 / 6.6 | 0.6 / 6.3 | 967 / 1394 |
+
+Shadow waits occurred in 44, 31 and 24 frames respectively. Per-cascade
+generation medians were 5.1, 4.0 and 3.6 µs, versus 3,884 and 2,292 µs
+in the historical expanded shadow controls. Both setup waits together
+consumed 1.84%, 1.18% and 1.48% of summed CPU frame time. At Resources
+entry a merge was still pending in 28, 10 and 8 frames. No join above
+5 µs occurred with both merges already done. The join consumed 0.10–0.21%
+of summed frame time. These intervals include scheduling and overlap
+other work. They do not predict savings from moving a wait.
+
+**Ordering.** With a nominal 6 ms prerequisite on view 1, all 60 receiver
+trials reached the wait before release and delayed view 0's pre-render
+hook. All 60 last-cascade trials reached it after the first base pass
+and before lighting. Median wait until release was 7.172 and 6.980 ms
+respectively. Exclude these artificial stalls from natural timing.
+`SceneRenderer.cpp:138–165` builds GBuffer then shadow batches in separate
+phases. `UploadInstanceIds` joins setup before choosing direct uploads
+and indirect producers. UE 5.8.0 CL 53629095 can declare shared buffers
+earlier, but `InstanceCullingContext.cpp:989–997,1133–1145` still calls
+`MergeBatches`, which waits for pending contexts before packing
+(`InstanceCullingMergedContext.cpp:30–42`). RenderCore waits for counts
+before pool allocation (`RenderGraphBuilder.cpp:1852–1856,1983–1987`).
+See the [contract differences](#stage-7-cross-view-admission-audit).
+
+**Allocation and draws.** Default and serial diagnostic runs agreed in
+all 240 measured frames. Each view recorded one GBuffer indirect draw,
+three shadow command builds and three native shadow submissions covering
+3,072 prepared triangles. Neither pass reported direct spill or overflow
+candidates. Of 15 logical buffers (462,656 bytes including imports),
+ten graph-created culling buffers used ten distinct backing IDs per
+frame, 36,192 bytes total. Two five-buffer sets served two receivers
+and six cascades. Each run recorded 1,200 buffer reuse hits, 2,880
+whole-pool hits including textures, zero new misses and zero evictions.
+The allocator reported 2,199,672 peak active bytes and 3,550,344
+retained bytes. These are descriptor-based pool counters
+(`RendererRDGAllocator.cpp:280,395–410`), not driver VRAM residency.
+
+**Production runtime, test harness only.** Rebuild after removing all
+runtime probes. CPU times in ms. The two auto runs bracket serial and
+immediate shadow recording. Host variation prevents ranking policies
+or deriving a speedup from the historical controls.
+
+| Run | Family submission | CPU test frame |
+| --- | ---: | ---: |
+| releaseA (auto) | 2.178 / 4.267 | 2.224 / 4.329 |
+| releaseSerial | 2.037 / 4.736 | 2.078 / 4.801 |
+| releaseImmediate | 1.589 / 2.426 | 1.628 / 2.467 |
+| releaseB (auto) | 1.775 / 2.375 | 1.819 / 2.422 |
+
+All four runs matched `baseA` byte for byte on the last warmup:
+294,912 bytes of color and two distinct 786,432-byte depth atlases
+after writes three and six. This validates the sampled frame only.
+The separate `gpuOnly` run measured 0.410 / 0.418 ms across the
+whole graph after warmup. Do not add it to the CPU intervals.
+
+Discard the first GPU probe. It stopped after 29 frames with
+`InvalidCommandList` when the test requested synchronous depth readback
+inside a still-open whole-graph query. See `SceneRenderPipeline.cpp:541–549`,
+`GeometryDepthCaptureTestSupport.h:112,120–128` and
+`RHICommandList.cpp:3726–3739,3935–3941`. Measure queries without
+in-graph readback. No production synchronization change is needed.
+
+**Local evidence.** `Build/.agent-state/admission/formal/` retains
+the probe snapshots, CSV files, `check.py` and `summarize.py`.
+Use the parent directory's `analyze.py` and `order.py` on
+`formal/naturalA`, `formal/naturalB`, `formal/naturalC` and
+`formal/gates`. Exclude warmups and post-sample verification renders.
+The allocator and draw counters are in `alloc` and `allocSerial`.
+After restoring every temporary edit, the original focused Release
+case passed (`Build/.agent-state/logs/20261224-174906-625035-34512-ctest.log`).
+These samples qualify this workload only. Keep the broader Stage 7
+acceptance matrix open.
+  Retain the phase join until that proof exists.

@@ -525,7 +525,21 @@ TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsForPublishedDynam
 		FlushRenderingCommands();
 		Owner.Reset();
 	}
+}
 
+namespace
+{
+	auto CountShadowPixels(const Durin::FByteBuffer& Pixels) -> size_t
+	{
+		size_t Count = 0;
+		for (size_t Offset = 0; Offset < Pixels.size(); Offset += sizeof(float))
+		{
+			float Depth = 1.0f;
+			std::memcpy(&Depth, Pixels.data() + Offset, sizeof(float));
+			Count += Depth < 1.0f;
+		}
+		return Count;
+	}
 }
 
 TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping)
@@ -716,6 +730,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			if (bCaptureOutputs && Readback == EReadback::All)
 			{
 				CaptureFirstShadowCascade(Reads, Result.Shadow);
+				if (ShadowCandidate == EDirectionalShadowCandidate::ThreeCascades)
+					Reads.TextureCaptures.back().Version = 2; // Read the atlas after its final writer.
 			}
 			if (bCaptureOutputs && Readback != EReadback::ColorOnly)
 			{
@@ -1036,7 +1052,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				EXPECT_EQ(Direct.GBuffer, Grouped.GBuffer); EXPECT_EQ(Direct.GBuffer, Baseline.GBuffer);
 				ASSERT_FALSE(Direct.GBuffer[0].empty());
 				EXPECT_EQ(Direct.Shadow, Grouped.Shadow); EXPECT_EQ(Direct.Shadow, Baseline.Shadow);
-				ASSERT_FALSE(Direct.Shadow.empty());
+				ASSERT_GT(CountShadowPixels(Direct.Shadow), 0u);
+				// Masked WPO keeps individual sources even when draw setup can combine them.
+				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowDynamicBuilds, Instances.size());
+				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowPreparedTriangles, Direct.Telemetry.DirectionalShadow.ShadowPreparedTriangles);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingGroups, 1u);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingCandidates, 64u);
@@ -1604,6 +1623,27 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 std::ranges::reverse(Mirrored);
                 OpaqueISM->UpdatePrimitiveInstances(FPrimitiveComponentId(1100),
                     FStaticMeshRenderInstances::TryCreate(Mirrored).value());
+                if (!SampleFile)
+                {
+                    // Opaque WPO uses one source per winding in each selected cascade.
+                    FObservation Expanded, Grouped;
+                    ShadowCandidate = EDirectionalShadowCandidate::ThreeCascades;
+                    bDynamicInstancing = false;
+                    Render(OpaqueISM.Get(), false, ERenderMode::Lit, Expanded);
+                    bDynamicInstancing = true;
+                    Render(OpaqueISM.Get(), false, ERenderMode::Lit, Grouped);
+                    ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
+                    ASSERT_GT(CountShadowPixels(Expanded.Shadow), 0u);
+                    EXPECT_EQ(Grouped.Shadow, Expanded.Shadow);
+                    EXPECT_EQ(Grouped.Pixels, Expanded.Pixels);
+                    const auto& Ranges = Grouped.Telemetry.DirectionalShadow;
+                    const auto& Individual = Expanded.Telemetry.DirectionalShadow;
+                    EXPECT_GT(Ranges.ShadowPreparedTriangles, 0u);
+                    EXPECT_EQ(Ranges.ShadowPreparedTriangles, Individual.ShadowPreparedTriangles);
+                    EXPECT_EQ(Ranges.ShadowDynamicBuilds * 5, Individual.ShadowDynamicBuilds);
+                    EXPECT_GT(Grouped.Telemetry.ShadowDepth.GPUCullingCommands, 0u);
+                    EXPECT_EQ(Expanded.Telemetry.ShadowDepth.GPUCullingCommands, 0u);
+                }
                 // One ordinary draw must use the unculled tail of each view's shared output.
                 FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1101),
                     std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector<Durin::FMaterialRenderProxy*>{Dynamics.back()->GetRenderProxy()}),
@@ -2210,16 +2250,6 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				FRHITextureCreateDesc::Create2D("CollectionLitPreparation", 192, 108, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)),
 				ERenderViewResult::Success);
-		auto Covered = [](const FByteBuffer& Pixels) {
-			size_t Count = 0;
-			for (size_t Offset = 0; Offset < Pixels.size(); Offset += sizeof(float))
-			{
-				float Depth = 1.0f;
-				std::memcpy(&Depth, Pixels.data() + Offset, sizeof(float));
-				Count += Depth < 1.0f;
-			}
-			return Count;
-		};
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
 				std::array<FByteBuffer, 2> GBufferMaterial;
@@ -2253,8 +2283,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				for (const auto& Pixels : GBufferMaterial)
 					ASSERT_EQ(Pixels.size(), 192u * 108u * 4u);
 				EXPECT_NE(GBufferMaterial[0], GBufferMaterial[1]);
-				EXPECT_GT(Covered(ShadowDepth[0]), 100u);
-				EXPECT_GT(Covered(ShadowDepth[1]), 100u);
+				EXPECT_GT(CountShadowPixels(ShadowDepth[0]), 100u);
+				EXPECT_GT(CountShadowPixels(ShadowDepth[1]), 100u);
 			});
 		FlushRenderingCommands();
 
@@ -2276,7 +2306,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				FGeometryQualificationFrame FrameScope(Commands);
 				ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
 				ASSERT_FALSE(MaskedShadow.empty());
-				EXPECT_EQ(Covered(MaskedShadow), 0u);
+				EXPECT_EQ(CountShadowPixels(MaskedShadow), 0u);
 			});
 		FlushRenderingCommands();
 		// Identical local layouts must not merge different Collection contracts.

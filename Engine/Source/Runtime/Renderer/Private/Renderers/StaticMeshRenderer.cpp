@@ -623,7 +623,7 @@ namespace Durin
 						// Lighting needs pass relevance before asynchronous generation reports success.
 						if (Receiver && !Props.bIsSky && Props.ShadingModel != EMaterialShadingModel::Unlit)
 							Output.LitMeshPassMask |= MeshPassMask(Type);
-						Work.Sources.push_back({Mesh, Triangles, Count, Bucket, Type});
+						Work.Sources.push_back({Mesh, Triangles * std::max(1u, Data.GetRunInstanceCount()), Count, Bucket, Type});
 					}
 					else { Missing = true; Stats.ResourcePreparationRejectedDraws += Count; }
 					Index += Count - 1;
