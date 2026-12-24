@@ -5,9 +5,15 @@
 #include "RDG/RDGResourceAllocator.h"
 #include "RDG/RDGParameters.h"
 #include "RHICompletion.h"
+#include "RHIDefinitions.h"
 
 namespace Durin
 {
+
+	constexpr auto RDGLogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline
+	{
+		return Queue == ERDGQueueAssignment::AsyncCompute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+	}
 
 	// Records one exact pointer-free transition at a pass or graph boundary.
 	struct FRDGTransition final
@@ -19,8 +25,10 @@ namespace Durin
 		FRHITextureSubresourceRange TextureRange{};
 		bool bFinal = false;
 		bool bDiscardTextureContents = false;
-		ERDGQueueAssignment SourceQueue = ERDGQueueAssignment::Graphics;
-		ERDGQueueAssignment DestinationQueue = ERDGQueueAssignment::Graphics;
+		ERHIPipeline SrcPipelines = ERHIPipeline::Graphics;
+		ERHIPipeline DstPipelines = ERHIPipeline::Graphics;
+		// Index into the captured plan for exact submission locations.
+		std::optional<uint32> BatchIndex;
 	};
 
 	struct FRDGPassQueueInfo final
@@ -63,7 +71,7 @@ namespace Durin
 	struct FRDGSubmissionId final
 	{
 		uint32 Index = 0;
-		auto operator==(const FRDGSubmissionId&) const -> bool = default;
+		auto operator<=>(const FRDGSubmissionId&) const = default;
 	};
 
 	enum class ERDGSubmissionBatchType : uint8
@@ -73,9 +81,38 @@ namespace Durin
 		Epilogue
 	};
 
-	// One producer tail and one consumer prologue. Empty ranges still carry
-	// execution order. The owning batch (or graphics preamble) is the producer.
-	struct FRDGTransitionBatch final
+	// Indexed by logical queue. A present UINT32_MAX denotes the graphics preamble.
+	struct FRDGTransitionEndpoints final
+	{
+		std::array<std::optional<FRDGSubmissionId>, 2> Locations{};
+		auto Pipelines() const -> ERHIPipeline
+		{
+			if (Locations[0]) return Locations[1] ? ERHIPipeline::All : ERHIPipeline::Graphics;
+			return Locations[1] ? ERHIPipeline::AsyncCompute : ERHIPipeline::None;
+		}
+		auto operator<=>(const FRDGTransitionEndpoints&) const = default;
+	};
+
+	struct FRDGResourceTransitionBatch final
+	{
+		FRDGTransitionEndpoints Begins;
+		FRDGTransitionEndpoints Ends;
+		std::vector<uint32> HandoffIndices;
+		// A single prior owner can still split when both queues map to graphics.
+		bool bAllowLocalSplit = false;
+		auto operator==(const FRDGResourceTransitionBatch&) const -> bool = default;
+	};
+
+	struct FRDGTransitionSchedule final
+	{
+		std::vector<uint32> PrologueEnds;
+		std::vector<uint32> EpilogueBegins;
+		std::vector<uint32> EpilogueEnds;
+		auto operator==(const FRDGTransitionSchedule&) const -> bool = default;
+	};
+
+	// Pairwise ordering only. A resource signal/wait can also satisfy this edge.
+	struct FRDGExecutionEdge final
 	{
 		struct FFenceCoverage
 		{
@@ -84,10 +121,10 @@ namespace Durin
 			auto operator==(const FFenceCoverage&) const -> bool = default;
 		};
 		FRDGSubmissionId Consumer;
-		std::vector<uint32> HandoffIndices;
+		bool bResourceSignal = false;
 		// A retained cross-queue edge, valid only on independent queues.
 		std::optional<FFenceCoverage> CoveredBy;
-		auto operator==(const FRDGTransitionBatch&) const -> bool = default;
+		auto operator==(const FRDGExecutionEdge&) const -> bool = default;
 	};
 
 	// Contiguous scheduled pass interval, or a graph epilogue with no pass callback.
@@ -101,7 +138,8 @@ namespace Durin
 		bool bDispatchAfter = false;
 		// Predecessors remain the reachability proof for allocation and aliasing.
 		std::vector<FRDGSubmissionId> Predecessors;
-		std::vector<FRDGTransitionBatch> Transitions;
+		std::vector<FRDGExecutionEdge> Transitions;
+		FRDGTransitionSchedule Schedule;
 		auto operator==(const FRDGSubmissionBatch&) const -> bool = default;
 	};
 
@@ -135,8 +173,9 @@ namespace Durin
 		uint32 ProducerCount = 0;
 		auto GetProducers() const -> std::span<const FRDGSubmissionId>
 		{ return std::span(ProducerStorage).first(ProducerCount); }
-		ERDGQueueAssignment SourceQueue = ERDGQueueAssignment::Graphics;
-		// Compiled pass whose barrier owns TransitionIndex; unused for the epilogue.
+		// A local prologue without a split has no batch.
+		std::optional<uint32> BatchIndex;
+		// Compiled pass owning TransitionIndex, or the pass count for the epilogue.
 		uint32 ConsumerPass = UINT32_MAX;
 		auto operator==(const FRDGResourceHandoff&) const -> bool = default;
 	};
@@ -163,10 +202,16 @@ namespace Durin
 		std::vector<FRDGSubmissionBatch> Batches;
 		std::vector<FRDGSubmissionDependency> Dependencies;
 		std::vector<FRDGResourceHandoff> Handoffs;
-		std::vector<FRDGTransitionBatch> InitialTransitions;
+		std::vector<FRDGResourceTransitionBatch> ResourceTransitions;
+		FRDGTransitionSchedule Preamble;
 		std::vector<FRDGAliasingHandoff> AliasingHandoffs;
 		std::vector<FRDGPassResourceEvents> PassResourceEvents;
 		std::vector<uint32> EpilogueReleases;
+		auto SourcePipelines(const FRDGResourceHandoff& Range) const -> ERHIPipeline
+		{
+			if (Range.BatchIndex) return ResourceTransitions[*Range.BatchIndex].Begins.Pipelines();
+			return RDGLogicalPipeline(Batches[Range.Consumer.Index].Queue);
+		}
 		auto operator==(const FRDGExecutionPlan&) const -> bool = default;
 	};
 

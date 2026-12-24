@@ -144,9 +144,8 @@ namespace Durin
 				const bool Independent = IsAsync() && Queue == ERDGQueueAssignment::AsyncCompute;
 				return {Queue, Independent, Independent ? std::optional{Compute} : Graphics};
 			}
-			static auto LogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline;
 			auto Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline;
-			bool UsesResourceEdge(const FRDGExecutionPlan& Plan, const FRDGResourceHandoff& Handoff) const;
+			bool UsesResourceBatch(const FRDGResourceTransitionBatch& Batch) const;
 		};
 	}
 

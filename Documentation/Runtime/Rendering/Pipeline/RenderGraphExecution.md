@@ -144,23 +144,24 @@ queue ownership and the most recent user on each queue.
 
 After culling, the forward scheduling loop collects resource lifetimes
 by identity. The merge traversal visits retained passes in compiled order
-once the physical queue policy is known. The
-terminal export reads the parent buffer by identity. Each subresource can share a read mask across passes
-on the same queue, including passes separated by unrelated work. Texture
-shader reads share one layout.
-Buffers can combine shader, uniform, vertex, index and indirect reads. Writes,
-discards, managed transitions, export requests, queue changes and unsupported
-access combinations end the chain for that subresource.
+once the physical queue policy is known. Each pass resource stores one
+`FMergeState` or a compact array in selection order. Mixed ranges visit each
+resolved subresource once, even when several fields overlap.
 
-Each local state carries the active merge pointer used during this traversal.
+On one queue, compatible reads of a range share the first reader's state.
+Texture shader reads share a layout. Buffers can combine shader, uniform,
+vertex, index and indirect reads. A retained reader on another queue can
+link these runs into a shared interval if the complete union is a supported
+graphics and compute shader pair or buffer uniform pair. Each extension
+rechecks that union. The interval records first and last compiled uses on
+each queue. Writes, managed transitions, discard and export end the interval.
+An incompatible run stays exclusive between shared intervals. A texture
+discard exit rejects the preceding interval and preserves the local runs.
 
-Each pass resource stores one inline `FMergeState` or a compact array in
-selection order. Mixed ranges visit each resolved subresource once, even when
-several fields overlap. Compatible readers point directly to the first
-reader's state. Its access mask accumulates the union for barrier planning.
-The first reader transitions to that union when needed. The next write or
-final transition uses the union as its source. Dependency analysis and
-captured field accesses retain the original declarations. Capture reads the final executable barriers.
+Planning consumes each accepted interval once. The entry transitions to the
+union and the exit transitions from it. A change in pipeline mask alone
+requires a transition. Captured fields and dependency analysis retain
+declared accesses. The capture also records the final executable barriers.
 
 Each compiled pass owns the buffer and texture transition batches that precede
 its callback. Textures track each aspect, mip and array layer. Every buffer
@@ -404,13 +405,18 @@ Dependencies preserve compiler causes, add FIFO edges within each logical
 queue and join both terminal prefixes at the epilogue. Independent branches on
 different logical queues receive no artificial consecutive-pass edge.
 The compiler retains a sorted, unique `Predecessors` list for alias
-reachability. Each producer batch also owns outgoing `Transitions` grouped
-by consumer batch. Multiple causes at the same boundaries share one
-`FRDGTransitionBatch`. Only the current owner contributes a resource range.
-Other required producers still contribute execution order. A transition
-batch with no ranges carries an execution-only edge. Queue order alone
-uses FIFO. `InitialTransitions` groups first-use releases from the graphics
-preamble by consumer.
+reachability. A producer's outgoing `Transitions` contain one
+`FRDGExecutionEdge` per remote consumer. A resource signal and wait at
+that pair satisfy the edge. Other required pairs carry execution-only
+transitions. Queue order alone uses FIFO.
+
+`ResourceTransitions` owns the resource batches. Each records the Begin
+and End submissions per logical queue and indexes exact ranges in
+`Handoffs`. Each submission and the graphics `Preamble` schedule batch
+indices at prologue End, epilogue Begin or epilogue End. A local fork End
+follows its Begin in the same epilogue. All releases of a join precede
+its End. Recording shares one RHI object per enabled batch. Captured
+events expose both pipeline masks and the batch index when present.
 
 For two independent FIFO queues, an empty edge from producer P to
 consumer C needs no separate fence if a retained transition in the same
@@ -430,38 +436,41 @@ remain explicit.
 Resource handoffs identify exact transition indices in their
 consumer prologue or epilogue without retaining a physical resource pointer.
 `ConsumerPass` identifies the compiled pass owning a prologue transition even
-when several passes share the consumer submission; epilogue transitions do not
-use this field. Submission endpoints are remapped after grouping. Dependencies
+when several passes share the consumer submission. The pass count denotes
+the graph epilogue. Submission endpoints are remapped after grouping. Dependencies
 within a batch remain ordered by pass barriers and do not create self edges.
 Each handoff also records the submission containing the latest prior use of
 that tracked range on each logical queue, omitting the consumer submission
 itself after grouping. Queue FIFO makes each recorded use cover earlier uses on the
-same queue; it never replaces a use on another queue. Cross-queue producers add
-execution dependencies to the handoff consumer. Initial transitions have no
-graph producer. Texture ranges use exact aspect/mip/layer subresources; buffers retain
-the compiler's conservative whole-resource tracking. Captures retain
-these producer endpoints separately from runtime completion sync points.
-Range ownership starts on the logical graphics queue. A queue change emits a
-handoff even for equal read access, and records the source queue independently
-of its producer endpoints. The epilogue returns ranges last used on async
-compute to graphics, preserving the current access when no final access was
-requested for a transient resource. Disabling async policy removes these
-queue-only transitions. Logical ownership changes are conservatively ordered;
-they do not claim concurrent cross-queue sharing of one range.
+same queue. A fork signals at the preceding owner and waits at the first
+remote reader. A join begins at the last reader on each queue and ends
+before the next exclusive use. The remote signal and wait determine the
+execution edge. Declaration order alone adds no edge between readers.
+Explicit dependencies and dependencies through other resources still apply.
+
+Ownership starts on graphics. A first-use fork begins in the graphics
+preamble. An exclusive range last used on compute returns to graphics
+at the epilogue. A terminal shared range joins to graphics before publication,
+extraction or pool return, even when no final access was requested.
+A preamble user cannot be an alias successor. A terminal join prevents
+reuse earlier in the graph. Captures retain the logical batch endpoints
+separately from runtime completion sync points.
 
 Compilation resolves physical execution once before barrier planning.
 Physical async execution requires graph opt-in, explicit submissions,
 distinct independent queues, execution and resource transition support,
 and either no allocation requests or an allocator that explicitly supports
-async compute. If any requirement fails, both logical roles use graphics.
+async compute. Opting in guarantees queue handoffs for all supplied buffer
+backings, including uniforms and aliases. A retained async pass using an
+imported buffer that rejects handoffs forces graphics execution. If any
+requirement fails, both logical roles use graphics.
 External resources and culled transients do not require allocator support.
 A missing device selects implicit graphics without a physical queue ID.
 
 Independent queues can still require exclusive ownership transfers.
 Only queues satisfying the [RHI shared-read requirements](../RHI/RHIResourceTransitions.md#split-transition-contract)
-qualify for shared reads. The policy records eligibility. A queue change
-still ends the current read chain. Recording and pass diagnostics use the
-same compiled queue mapping. Compile-only tests supply capabilities and
+qualify for shared reads. Other queue changes end the read chain.
+Recording and pass diagnostics use the same compiled queue mapping. Compile-only tests supply capabilities and
 allocator support explicitly and default to implicit graphics.
 
 Before recording workers start, RDG decides which ranges to omit from
@@ -472,9 +481,10 @@ policy disables an available compute queue.
 
 Recording resolves ranges against live producer backings and creates one
 [FRHITransition](../RHI/RHIResourceTransitions.md#split-transition-contract)
-per selected edge. The producer records Begin after its work and before
-closing its submission. Each consumer records End before its prologue.
-This includes the graphics preamble and graphics epilogue. A rejected
+per selected resource batch or uncovered execution edge. Producers record
+Begin after their work and before closing the submission. Remote consumers
+record End before their prologues. This includes releases in the graphics
+preamble and acquisitions in the graph epilogue. A rejected
 transition stops execution. RDG submission scopes select physical queues
 and return completion signals. Only the transitions order the queues.
 
@@ -485,7 +495,7 @@ covering the last compute batch satisfies the join. Otherwise the epilogue
 records its own execution edge. The epilogue signal covers both tails
 for graph completion and allocation retirement. Unrelated earlier graphics
 batches do not wait for this join.
-The current single-queue Vulkan mapping coalesces same-queue batches into
+When Vulkan uses a single queue, it coalesces same-queue batches into
 native payloads and satisfies their dependencies through FIFO execution and
 resource barriers, without a CPU wait between passes. The native test accessor
 exposes runtime submission signals in batch order; these are separate from the
@@ -495,6 +505,15 @@ batch identities, queue roles, dependency causes and handoff locations.
 `ERDGSubmissionDependencyCause` distinguishes cross-pipeline dependencies,
 queue order, queue joins and resource handoffs. No
 native completion values or physical queue-family indices enter this data.
+
+To verify reader independence, check reachability between the reader
+submissions through `Predecessors` in both declaration orders. A shared
+mask alone cannot rule out a wait caused by another range or an explicit
+dependency. `FVulkanSharedReadTests` pairs that check with native queue
+signals, readback of both shader results and the partial overwrite, and
+an allocation identity check across a terminal join. This establishes
+correctness and permitted concurrency. Measuring GPU overlap requires a
+separate timing run.
 
 ## Related Contracts
 

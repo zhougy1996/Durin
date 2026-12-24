@@ -154,6 +154,7 @@ durin_add_native_test(RenderContractTests
 		Private/RenderResourceLifecycleTests.cpp
 		Private/RDGBufferTests.cpp
 		Private/RDGTests.cpp
+		Private/RDGTransitionTests.cpp
 		Private/RenderTargetLayoutTests.cpp
 		Private/RHITextureTests.cpp
 		Private/TextureReferenceTests.cpp

@@ -1,6 +1,7 @@
 #include "RenderingThreadTest.h"
 #include "RDGAllocationTestRHI.h"
 #include "../../RDGTestAccess.h"
+#include "../../RDGBarrierTestSupport.h"
 #include "../../RDGTestParameters.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RDG/RDG.h"
@@ -15,6 +16,22 @@ namespace Durin::Tests
 	namespace
 	{
 		constexpr uint64 MiB = 1024ull * 1024ull;
+
+		struct FJoinRecordingContext final : FBarrierRecordingContext
+		{
+			uint32 Joins = 0;
+			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
+			void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
+			void RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) override {}
+			void RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) override
+			{
+				if (Transition->GetSrcPipelines() == ERHIPipeline::All)
+				{
+					EXPECT_EQ(GetPipeline(), ERHIPipeline::Graphics);
+					++Joins;
+				}
+			}
+		};
 
 		class FUnpublishedAllocator final : public FRDGResourceAllocator
 		{
@@ -103,6 +120,52 @@ namespace Durin::Tests
 	}
 
 	using FRendererRDGAllocatorTests = Durin::Testing::FRenderingThreadTest;
+
+	TEST_F(FRendererRDGAllocatorTests, TerminalSharedReadsJoinBeforePoolReturnOrExtraction)
+	{
+		EnqueueRenderCommand("SharedReadRetirement", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			RHI.Queues = SubmissionQueues(true);
+			RHI.bSupportAliasing = true;
+			FRendererRDGAllocator Allocator;
+			for (bool bExtract : {false, true})
+			{
+				FJoinRecordingContext Backend;
+				FRHICommandListExecutor Executor(Backend);
+				FBufferRHIRef Output;
+				FRDGBuilder Graph;
+				Graph.BeginCapture();
+				Graph.Configure({.bEnableAsyncCompute = true, .bEnableTransientAliasing = true});
+				const FRHIBufferDesc Desc(64, 4, EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource);
+				const auto A = Graph.CreateBuffer({.Buffer = Desc}, "Shared");
+				const auto B = Graph.CreateBuffer({.Buffer = Desc}, "Later");
+				auto Write = [&](FRDGBufferRef Buffer) {
+					RDGTest::AddPass(Graph, "Write", ERDGPassType::Compute,
+						RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+				};
+				Write(A);
+				const auto Async = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute,
+					RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
+				Graph.SetPassAsyncComputeEligible(Async);
+				const auto Graphics = RDGTest::AddPass(Graph, "Graphics", ERDGPassType::Graphics,
+					RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
+				// Even a wait covering both readers does not cover the terminal join.
+				Graph.AddPassDependency(Async, Graphics);
+				Write(B);
+				if (bExtract) Graph.QueueBufferExtraction(A, &Output, ERHIAccess::GraphicsShaderRead);
+				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+				Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				EXPECT_EQ(Backend.Joins, 1u);
+				EXPECT_EQ(bool(Output), bExtract);
+				const auto Capture = Graph.Capture();
+				EXPECT_NE(Capture.Resources[0].PhysicalAllocationId, Capture.Resources[1].PhysicalAllocationId);
+				EXPECT_TRUE(Capture.ExecutionPlan.AliasingHandoffs.empty());
+				EXPECT_EQ(std::ranges::contains(Capture.ExecutionPlan.EpilogueReleases, 0u), !bExtract);
+			}
+			Allocator.Release_RenderThread();
+		});
+		FlushRenderingCommands();
+	}
 
 	TEST_F(FRendererRDGAllocatorTests, GraphAliasingSharesOnePoolEntryAcrossExecutions)
 	{

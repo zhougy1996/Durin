@@ -34,6 +34,7 @@ set(_vulkan_integration_sources
 	Private/VulkanPublicRHIConformanceTests.cpp
 	Private/VulkanMemoryPolicyTests.cpp
 	Private/VulkanTextureSamplingTests.cpp
+	Private/VulkanSharedReadTests.cpp
 	Private/VulkanResourceTransitionTests.cpp
 	Private/VulkanSwapchainSelectionTests.cpp
 )

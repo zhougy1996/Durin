@@ -43,6 +43,8 @@ namespace Durin
 		const bool Async = bAllowAsyncCompute && Queues.HasIndependentComputeQueue();
 		if (SrcPipelines == DstPipelines)
 			return IsSingleRHIPipeline(SrcPipelines) && ResolveRHIPipelines(SrcPipelines, Async) == SrcPipelines;
+		for (const auto& Info : Infos)
+			if (Info.Buffer && !Info.Buffer->SupportsQueueHandoffs()) return false;
 		if (IsSingleRHIPipeline(SrcPipelines) && IsSingleRHIPipeline(DstPipelines))
 			return Queues.bResourceHandoffs && Async;
 

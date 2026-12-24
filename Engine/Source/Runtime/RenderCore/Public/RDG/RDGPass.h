@@ -48,11 +48,24 @@ namespace Durin::RDGPrivate
 
 	// Compilation links compatible readers directly to the first reader.
 	// The declared access stays intact for validation and explicit capture.
+	struct FSharedReadInterval
+	{
+		ERHIAccess Access = ERHIAccess::None;
+		std::array<uint32, 2> First;
+		std::array<uint32, 2> Last;
+		bool bRejected = false;
+	};
+
+	// Keep each single-queue run intact until the exit of the interval is known.
 	struct FMergeState
 	{
-		FMergeState* Shared = nullptr;
+		FMergeState* Local = nullptr;
+		FSharedReadInterval* Interval = nullptr;
 		ERHIAccess Access = ERHIAccess::None;
+		uint32 First = 0;
+		uint32 Last = 0;
 		bool bAsync = false;
+		bool bFollowsShared = false;
 	};
 }
 

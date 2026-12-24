@@ -39,6 +39,8 @@ namespace Durin::Tests
 		uint64 LiveBytes = 0, PeakBytes = 0;
 		uint32 Creates = 0, Collections = 0;
 		bool bSupportAliasing = false;
+		FRHIQueueCapabilities Queues;
+		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
 		uint32 AliasCreates = 0;
 		auto RHISupportsTransientAliasing() const -> bool override { return bSupportAliasing; }
 		template<typename Resource> class TAlias final : public Resource

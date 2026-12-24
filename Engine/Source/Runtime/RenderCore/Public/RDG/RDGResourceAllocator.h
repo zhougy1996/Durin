@@ -75,7 +75,8 @@ namespace Durin
 	{
 	public:
 		virtual ~FRDGResourceAllocator() = default;
-		// Opt in only when reuse accounts for all prior GPU queue uses.
+		// Opt in only when reuse accounts for all prior GPU queue uses and
+		// every buffer backing (including uniforms and aliases) supports queue handoffs.
 		virtual auto SupportsAsyncCompute() const -> bool { return false; }
 		// Async executions share one retirement proof across all pool borrows.
 		virtual auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,

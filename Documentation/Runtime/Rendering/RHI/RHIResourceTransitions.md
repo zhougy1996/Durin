@@ -97,8 +97,10 @@ Extraction slots and GPU completion do not update access.
   Before a backing exists, `FRHIQueueCapabilities::SupportsSharedResourceReads`
   checks the queue topology and resource handoff capability.
   `IsRHISharedReadAccess` checks the complete proposed access union.
-  Creation still validates the descriptor, resource usage and backend
-  restrictions. Execution-only edges have their own capability check.
+  `FRHIBuffer::SupportsQueueHandoffs` identifies backing restrictions for
+  both exclusive transfers and shared reads. Vulkan uniform binding pages
+  reject handoffs. Creation checks each buffer along with the descriptor,
+  resource usage and backend restrictions. Execution-only edges have their own capability check.
 - With empty `Infos`, a device advertising `bExecutionTransitions` accepts
   unequal logical masks drawn from `Graphics`, `AsyncCompute` and `All`.
   The factory resolves both masks to graphics on a shared queue or when
@@ -467,7 +469,9 @@ destination and token can complete it. Released resources reject all uses,
 including discard. Textures match exact subresource sets and preserve other
 subresources. Each half checks the entire batch before changing any owner.
 Only cross-family texture changes require temporary tracker copies.
-Synchronization2 and legacy barriers use the same saved mappings. Context
+Synchronization2 and legacy barriers use the same saved mappings. The
+[device startup overrides](RHICapabilitiesAndVulkanStartup.md#device-and-queue-publication)
+select the barrier path and queue topology independently. Context
 payloads retain the pair and resources through queue completion. Recorded
 ownership alone cannot establish GPU completion or permit recycling.
 
@@ -475,9 +479,10 @@ Select the effective pipeline for each participant. A pinned submission
 must match its physical queue. Put the handoff ranges on the transition
 that orders the work. A separate queue-ID release or acquire is unnecessary.
 A pending producer remains eligible for targeted submission. No CPU
-wait is inserted. Production RDG scheduling
-uses graphics by default; explicitly opted-in async compute additionally requires
-a distinct provisioned queue and a multi-queue-aware allocator.
+wait is inserted. [RDG](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+uses graphics by default. Async compute requires graph opt-in, a distinct
+provisioned queue and a multi-queue-aware allocator when the graph requests
+transient storage.
 
 Ordinary transition commands still emit full barriers on their recording queue.
 Counted resource views and recorded transfers

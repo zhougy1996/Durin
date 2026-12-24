@@ -1,4 +1,5 @@
 #include "RDGBuilderInternal.h"
+#include "RDGTransitionSchedule.h"
 #include "RHICompletion.h"
 #include "Containers/InlineAllocator.h"
 #include "Misc/Time.h"
@@ -240,27 +241,52 @@ namespace Durin::RDGPrivate
 	namespace
 	{
 		void MergeAccess(FMergeState*& Active, FMergeState& State, const FSubresourceState& Use,
-			bool bAsync, bool bBoundary)
+			bool bAsync, bool bBoundary, uint32 Pass, bool bAllowSharing, FRDGAllocator& Arena)
 		{
 			constexpr auto ShaderReads = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
 			constexpr auto BufferReads = ShaderReads | ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead
 				| ERHIAccess::VertexBufferRead | ERHIAccess::IndexBufferRead | ERHIAccess::IndirectArgumentRead;
 			const auto Mask = Use.Kind == ERDGResourceKind::Texture ? ShaderReads : BufferReads;
-			if (bBoundary || Use.Use != ERDGUse::Read
+			auto* Interval = Active ? Active->Interval : nullptr;
+			if (bBoundary || Use.Use != ERDGUse::Read || Use.bDiscard
 				|| Use.bPassManagedTransition || !EnumHasAllFlags(Mask, Use.Access))
 			{
-				State.Shared = nullptr;
+				// An All-to-single transition must preserve texture contents.
+				if (Interval && Use.bDiscard) Interval->bRejected = true;
+				State.Local = nullptr;
 				Active = nullptr;
 				return;
 			}
-			if (!Active || Active->bAsync != bAsync)
+
+			const auto Union = (Interval ? Interval->Access : Active ? Active->Access : ERHIAccess::None) | Use.Access;
+			const bool bCross = Active && Active->bAsync != bAsync;
+			const bool bShare = bAllowSharing && Active && !Active->bFollowsShared && (Interval || bCross)
+				&& IsRHISharedReadAccess(Union);
+			if (bShare)
 			{
-				Active = &State;
-				State.Access = Use.Access;
-				State.bAsync = bAsync;
+				if (!Interval)
+				{
+					Interval = Active->Interval = Arena.AllocArray<FSharedReadInterval>(1);
+					Interval->First[!bAsync] = Active->First;
+					Interval->Last[!bAsync] = Active->Last;
+					Interval->First[bAsync] = Pass;
+				}
+				Interval->Last[bAsync] = Pass;
+				Interval->Access = Union;
 			}
-			else Active->Access |= Use.Access;
-			State.Shared = Active;
+			if (!Active || bCross || (Interval && !bShare))
+			{
+				// Keep a single-owner run between incompatible shared states.
+				State.bFollowsShared = Interval && !bShare;
+				State.Interval = bShare ? Interval : nullptr;
+				State.bAsync = bAsync;
+				State.First = Pass;
+				State.Access = ERHIAccess::None;
+				Active = &State;
+			}
+			Active->Last = Pass;
+			Active->Access |= Use.Access;
+			State.Local = Active;
 		}
 	}
 
@@ -609,7 +635,15 @@ namespace Durin
 		{
 			FRDGTransition Event;
 			std::array<uint32, 2> Producers;
+			// Only forks have two first readers. The local End moves to the source tail.
+			uint32 RemoteReader;
 			bool bTexture;
+
+			auto SourceIndex() const -> size_t
+			{
+				check(IsSingleRHIPipeline(Event.SrcPipelines));
+				return Event.SrcPipelines == ERHIPipeline::AsyncCompute ? 1 : 0;
+			}
 		};
 
 		auto CollectPassTransitions(FGraphPassView Passes,
@@ -639,8 +673,8 @@ namespace Durin
 						|| A.bDiscardTextureContents != B.bDiscardTextureContents
 						// Different origin or destination queues need distinct ownership
 						// transfers even when the access pair matches.
-						|| A.SourceQueue != B.SourceQueue
-						|| A.DestinationQueue != B.DestinationQueue
+						|| A.SrcPipelines != B.SrcPipelines
+						|| A.DstPipelines != B.DstPipelines
 						|| A.TextureRange.Aspects != B.TextureRange.Aspects) return false;
 					return bLayers
 						? A.TextureRange.FirstMip == B.TextureRange.FirstMip
@@ -661,6 +695,7 @@ namespace Durin
 						auto& Previous = Pending[Count - 1];
 						if (Previous.bTexture
 							&& Previous.Producers == Entry.Producers
+							&& Previous.RemoteReader == Entry.RemoteReader
 							&& Mergeable(Previous.Event, Entry.Event))
 						{
 							if (bLayers)
@@ -699,10 +734,11 @@ namespace Durin
 
 			const bool bTraversed = TraverseExecutionStates(Resources,
 				Passes, ScheduledPasses, Lifetimes, bAsyncEnabled,
-				[&](const FRDGTransition& Event, const std::array<uint32, 2>& LastUsers) -> bool
+				[&](const FRDGTransition& Event, const std::array<uint32, 2>& LastUsers, const FSharedReadInterval* Interval) -> bool
 				{
-					Pending.push_back({Event, LastUsers,
-						Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture});
+					auto& Entry = Pending.emplace_back(Event, LastUsers, UINT32_MAX,
+						Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture);
+					if (Interval) Entry.RemoteReader = Interval->First[1 - Entry.SourceIndex()];
 					return true;
 				}, [&](uint32) { return FlushPending(); });
 			if (!bTraversed || !FlushPending())
@@ -746,7 +782,26 @@ namespace Durin
 			{
 				const auto& Event = Transition.Event;
 				const uint32 Consumer = Event.bFinal ? ScheduledCount : Event.PassIndex;
-				if (!Event.bFinal && Event.SourceQueue != QueueForPass(Consumer))
+				if (Event.DstPipelines == ERHIPipeline::All)
+				{
+					const auto Source = Transition.SourceIndex();
+					const auto Remote = Transition.RemoteReader;
+					require(Remote < ScheduledCount);
+					Boundaries[Remote].bAcquire = true;
+					if (Transition.Producers[Source] != UINT32_MAX)
+						PreserveQueueBoundary(Transition.Producers[Source], Remote);
+					continue;
+				}
+				if (Event.SrcPipelines == ERHIPipeline::All)
+				{
+					// The local release also needs its own tail before the joining use.
+					for (uint32 Producer : Transition.Producers)
+					{
+						require(Producer < Consumer);
+						Boundaries[Producer].bRelease = true;
+					}
+				}
+				if (!Event.bFinal && Event.SrcPipelines != RDGLogicalPipeline(QueueForPass(Consumer)))
 					Boundaries[Consumer].bAcquire = true;
 				for (const uint32 Producer : Transition.Producers)
 					if (Producer != UINT32_MAX) PreserveQueueBoundary(Producer, Consumer);
@@ -844,6 +899,7 @@ namespace Durin
 				for (const auto& Transition : Incoming)
 				{
 					const auto& Barrier = Transition.Event;
+					if (Barrier.SrcPipelines == ERHIPipeline::All || Barrier.DstPipelines == ERHIPipeline::All) return false;
 					const bool bUsedInGroup = std::ranges::any_of(Transition.Producers,
 						[&](uint32 Producer) { return Producer != UINT32_MAX && Producer >= GroupBegin; });
 					if (!Transition.bTexture)
@@ -877,12 +933,55 @@ namespace Durin
 			return Intervals;
 		}
 
+		struct FResourceBatchKey
+		{
+			FRDGTransitionEndpoints Begins;
+			FRDGTransitionEndpoints Ends;
+			bool bAllowLocalSplit = false;
+			auto operator<=>(const FResourceBatchKey&) const = default;
+		};
+
+		auto GetResourceBatchKey(const FPassTransition& Transition, const FRDGResourceHandoff& Range,
+			std::span<const FRDGSubmissionId> PassToSubmission, const FRDGExecutionPlan& Plan)
+			-> std::optional<FResourceBatchKey>
+		{
+			const auto& Event = Transition.Event;
+			const auto Destination = size_t(Plan.Batches[Range.Consumer.Index].Queue);
+			FResourceBatchKey Key;
+			if (Event.SrcPipelines == ERHIPipeline::All)
+			{
+				for (size_t Queue = 0; Queue < 2; ++Queue)
+					Key.Begins.Locations[Queue] = PassToSubmission[Transition.Producers[Queue]];
+				Key.Ends.Locations[Destination] = Range.Consumer;
+				return Key;
+			}
+
+			const auto Source = Transition.SourceIndex();
+			const auto Last = Transition.Producers[Source];
+			const auto Owner = Last == UINT32_MAX ? FRDGSubmissionId{UINT32_MAX} : PassToSubmission[Last];
+			Key.Begins.Locations[Source] = Owner;
+			if (Event.DstPipelines == ERHIPipeline::All)
+			{
+				Key.Ends.Locations[Source] = Owner;
+				Key.Ends.Locations[1 - Source] = PassToSubmission[Transition.RemoteReader];
+			}
+			else
+			{
+				Key.bAllowLocalSplit = Last != UINT32_MAX && Owner != Range.Consumer && Range.ProducerCount == 1;
+				if (Source == Destination && !Key.bAllowLocalSplit) return std::nullopt;
+				Key.Ends.Locations[Destination] = Range.Consumer;
+			}
+			require(Last != UINT32_MAX || Source == 0);
+			return Key;
+		}
+
 		auto EmitBarriersAndHandoffs(std::span<const FPassTransition> Transitions,
 			std::span<const FRasterPassInterval> Intervals, std::span<FRDGCompiledPass> Passes,
 			std::span<const FRDGSubmissionId> PassToSubmission, FRDGBarrierBatch& FinalBarriers,
 			FRDGExecutionPlan& Execution) -> void
 		{
 			Execution.Handoffs.reserve(Transitions.size());
+			std::map<FResourceBatchKey, uint32> Indices;
 			for (const auto& Transition : Transitions)
 			{
 				auto Event = Transition.Event;
@@ -896,16 +995,29 @@ namespace Durin
 					Batch.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.Before, Event.After});
 				FRDGResourceHandoff Handoff{Event.ResourceId, PassToSubmission[ConsumerPass], static_cast<uint32>(Index), Transition.bTexture};
 				Handoff.ConsumerPass = ConsumerPass;
-				Handoff.SourceQueue = Event.SourceQueue;
 				for (const uint32 ProducerPass : Transition.Producers)
 				{
 					if (ProducerPass == UINT32_MAX) continue;
 					const auto Producer = PassToSubmission[ProducerPass];
 					if (Producer != Handoff.Consumer
 						&& (Handoff.ProducerCount == 0 || Handoff.ProducerStorage[Handoff.ProducerCount - 1] != Producer))
+					{
+						require(Handoff.ProducerCount < Handoff.ProducerStorage.size());
 						Handoff.ProducerStorage[Handoff.ProducerCount++] = Producer;
+					}
 				}
+				const auto RangeIndex = static_cast<uint32>(Execution.Handoffs.size());
 				Execution.Handoffs.push_back(Handoff);
+				const auto Key = GetResourceBatchKey(Transition, Handoff, PassToSubmission, Execution);
+				if (!Key) continue;
+				const auto [It, Added] = Indices.try_emplace(*Key);
+				if (Added)
+				{
+					It->second = AddResourceBatch(Execution, Key->Begins, Key->Ends);
+					Execution.ResourceTransitions[It->second].bAllowLocalSplit = Key->bAllowLocalSplit;
+				}
+				Execution.ResourceTransitions[It->second].HandoffIndices.push_back(RangeIndex);
+				Execution.Handoffs.back().BatchIndex = It->second;
 			}
 		}
 
@@ -913,20 +1025,19 @@ namespace Durin
 		// this producer or a later one. Never move a wait or omit a release.
 		void ProveFenceCoverage(FRDGExecutionPlan& Plan)
 		{
-			std::array<std::optional<FRDGTransitionBatch::FFenceCoverage>, 2> Earliest;
+			std::array<std::optional<FRDGExecutionEdge::FFenceCoverage>, 2> Earliest;
 			for (auto& Producer : Plan.Batches | std::views::reverse)
 			{
 				auto& Cover = Earliest[static_cast<size_t>(Producer.Queue)];
 				for (const auto& Edge : Producer.Transitions)
 				{
-					if (Producer.Queue == Plan.Batches[Edge.Consumer.Index].Queue) continue;
 					if (!Cover || Edge.Consumer.Index < Cover->Consumer.Index)
 						Cover.emplace(Producer.Id, Edge.Consumer);
 				}
 				if (!Cover) continue;
 				for (auto& Edge : Producer.Transitions)
 				{
-					if (!Edge.HandoffIndices.empty() || Producer.Queue == Plan.Batches[Edge.Consumer.Index].Queue) continue;
+					if (Edge.bResourceSignal) continue;
 					if (Producer.Id != Cover->Producer || Edge.Consumer != Cover->Consumer)
 						Edge.CoveredBy = Cover;
 				}
@@ -948,39 +1059,39 @@ namespace Durin
 					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGSubmissionDependencyCause::QueueJoin});
 				Tail = Batch.Id.Index;
 			}
-			// Group only identical release / acquire boundaries. The other
-			// producers still contribute ordering even when they own no ranges.
+			for (const auto& Range : Execution.Handoffs)
+			{
+				// A fork's logical barrier can belong to either reader. Only the remote
+				// End waits on the producer. Project it from the actual batch below.
+				if (Range.BatchIndex && Execution.ResourceTransitions[*Range.BatchIndex].Ends.Pipelines() == ERHIPipeline::All)
+					continue;
+				for (const auto Producer : Range.GetProducers())
+					if (Execution.Batches[Producer.Index].Queue != Execution.Batches[Range.Consumer.Index].Queue)
+						Execution.Dependencies.push_back({Producer, Range.Consumer,
+							ERDGSubmissionDependencyCause::ResourceHandoff});
+			}
+
 			std::unordered_map<uint64, size_t> EdgeIndices;
-			const auto EdgeFor = [&](FRDGSubmissionBatch* Producer, FRDGSubmissionId Consumer) -> FRDGTransitionBatch& {
-				auto& Edges = Producer ? Producer->Transitions : Execution.InitialTransitions;
-				const uint32 Source = Producer ? Producer->Id.Index : UINT32_MAX;
-				const uint64 Key = (uint64(Source) << 32) | Consumer.Index;
+			const auto EdgeFor = [&](FRDGSubmissionBatch& Producer, FRDGSubmissionId Consumer) -> FRDGExecutionEdge& {
+				auto& Edges = Producer.Transitions;
+				const uint64 Key = (uint64(Producer.Id.Index) << 32) | Consumer.Index;
 				const auto [It, Added] = EdgeIndices.try_emplace(Key, Edges.size());
 				if (Added) Edges.emplace_back(Consumer);
 				return Edges[It->second];
 			};
-			for (uint32 Index = 0; Index < Execution.Handoffs.size(); ++Index)
+			for (const auto& Batch : Execution.ResourceTransitions)
 			{
-				const auto& Handoff = Execution.Handoffs[Index];
-				const auto& Consumer = Execution.Batches[Handoff.Consumer.Index];
-				FRDGSubmissionBatch* Owner = nullptr;
-				for (const auto Producer : Handoff.GetProducers())
+				for (const auto Source : Batch.Begins.Locations)
 				{
-					auto& Batch = Execution.Batches[Producer.Index];
-					if (Batch.Queue == Handoff.SourceQueue) Owner = &Batch;
-					if (Batch.Queue != Consumer.Queue)
-						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
-							ERDGSubmissionDependencyCause::ResourceHandoff});
-				}
-				if (Handoff.SourceQueue != Consumer.Queue)
-				{
-					require(Owner || Handoff.SourceQueue == ERDGQueueAssignment::Graphics);
-					EdgeFor(Owner, Consumer.Id).HandoffIndices.push_back(Index);
-				}
-				else if (Owner && Handoff.ProducerCount == 1)
-				{
-					// Optional same-queue split. Multiple readers require a full prologue.
-					EdgeFor(Owner, Consumer.Id).HandoffIndices.push_back(Index);
+					if (!Source || Source->Index == UINT32_MAX) continue;
+					auto& Producer = Execution.Batches[Source->Index];
+					for (const auto End : Batch.Ends.Locations)
+					{
+						if (!End || Producer.Queue == Execution.Batches[End->Index].Queue) continue;
+						EdgeFor(Producer, *End).bResourceSignal = true;
+						if (Batch.Ends.Pipelines() == ERHIPipeline::All)
+							Execution.Dependencies.push_back({*Source, *End, ERDGSubmissionDependencyCause::ResourceHandoff});
+					}
 				}
 			}
 
@@ -989,7 +1100,7 @@ namespace Durin
 				auto& Producer = Execution.Batches[Edge.Before.Index];
 				auto& Consumer = Execution.Batches[Edge.After.Index];
 				Consumer.Predecessors.push_back(Edge.Before);
-				if (Producer.Queue != Consumer.Queue) EdgeFor(&Producer, Consumer.Id);
+				if (Producer.Queue != Consumer.Queue) EdgeFor(Producer, Consumer.Id);
 			}
 			for (auto& Batch : Execution.Batches)
 			{
@@ -1062,8 +1173,8 @@ namespace Durin
 			// A graphics preamble release touches the allocation before any pass.
 			// Such a resource can head a chain, but cannot follow another occupant.
 			std::vector<bool> StartsInPreamble(Resources.size());
-			for (const auto& Edge : Plan.InitialTransitions)
-				for (uint32 Index : Edge.HandoffIndices)
+			for (uint32 Batch : Plan.Preamble.EpilogueBegins)
+				for (uint32 Index : Plan.ResourceTransitions[Batch].HandoffIndices)
 					StartsInPreamble[Plan.Handoffs[Index].ResourceId] = true;
 			std::vector<FQueueFrontier> LastUsers(Resources.size(), {0, 0});
 			for (uint32 Index = 0; Index < ScheduledPasses.size(); ++Index)
@@ -1321,6 +1432,7 @@ namespace Durin
 			CompiledState->Passes.reserve(PassCount);
 			CompiledState->RuntimePasses.reserve(PassCount);
 			CompiledState->ResourceLifetimes.resize(ResourceCount);
+			bool bAllowAsync = State->Options.bEnableAsyncCompute;
 
 			for (uint32 ScheduledIndex = 0; ScheduledIndex < PassCount; ++ScheduledIndex)
 			{
@@ -1346,7 +1458,14 @@ namespace Durin
 				CompiledPass.bRaster = Pass.Raster.has_value();
 				uint32 BufferUses = 0, TextureUses = 0;
 				Pass.EnumerateResources([&](uint32 ResourceIndex, ERDGResourceKind Kind, uint32 ReferenceCount) {
-					if (Kind == ERDGResourceKind::Buffer) BufferUses += ReferenceCount;
+					if (Kind == ERDGResourceKind::Buffer)
+					{
+						BufferUses += ReferenceCount;
+						// A restricted import cannot take even an exclusive handoff.
+						const auto& Buffer = State->Resources[ResourceIndex].Buffer;
+						if (bAllowAsync && Pass.bAsyncComputeEligible && Buffer && !Buffer->SupportsQueueHandoffs())
+							bAllowAsync = false;
+					}
 					else TextureUses += ReferenceCount;
 					auto& Lifetime = CompiledState->ResourceLifetimes[ResourceIndex];
 					if (Lifetime.IsCulled()) Lifetime.FirstPass = CompiledPassIndex;
@@ -1363,7 +1482,7 @@ namespace Durin
 			State->BufferFinalizers.clear();
 
 			CompiledState->AllocationRequests = BuildAllocationRequests(CompiledState->Resources, CompiledState->ResourceLifetimes);
-			CompiledState->Queues = ResolveQueuePolicy(Queues, State->Options.bEnableAsyncCompute,
+			CompiledState->Queues = ResolveQueuePolicy(Queues, bAllowAsync,
 				!CompiledState->AllocationRequests.empty(), Allocator);
 
 			const uint32 ScheduledCount = static_cast<uint32>(CompiledState->Passes.size());
@@ -1378,7 +1497,8 @@ namespace Durin
 					auto& Resource = State->Resources[Use.ResourceIndex];
 					check(MergeState);
 					auto& Active = Resource.GetTrackingState(SubresourceIndex).ActiveMerge;
-					MergeAccess(Active, *MergeState, Use, bAsync, Pass.IsSentinel());
+					MergeAccess(Active, *MergeState, Use, bAsync, Pass.IsSentinel(), Index,
+						CompiledState->Queues.Mode == EQueueMode::IndependentSharedReads, State->Root);
 					return true;
 				}, [&](const FSubresourceState&, uint32, size_t SelectionCount) -> FMergeState* {
 					return SelectionCount > 1 ? State->Root.AllocArray<FMergeState>(SelectionCount) : nullptr;

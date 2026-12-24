@@ -362,22 +362,32 @@ namespace Durin::RDGPrivate
 					auto& Resource = Resources[Use.ResourceIndex];
 					auto& History = Resource.GetTrackingState(SubresourceIndex).Barrier;
 					check(MergeState);
-					const auto Access = MergeState->Shared ? MergeState->Shared->Access : Use.Access;
-					check(EnumHasAllFlags(Access, Use.Access));
+					const auto* Local = MergeState->Local;
+					const auto* Interval = Local ? Local->Interval : nullptr;
+					if (Interval && Interval->bRejected) Interval = nullptr;
 					if (bFirstSubresource && !OnUseBegin(DeclarationIndex)) return false;
-					if (NeedsRangeBarrier(History, Access, Use.bDiscard) || History.Queue != Queue)
+					// Consume the whole interval once. Later declarations remain visible
+					// for hazards, lifetimes and capture, but cannot transfer ownership.
+					if (Interval && PassIndex != std::min(Interval->First[0], Interval->First[1])) return true;
+					const auto Access = Interval ? Interval->Access : Local ? Local->Access : Use.Access;
+					const auto Pipelines = Interval ? ERHIPipeline::All : RDGLogicalPipeline(Queue);
+					check(EnumHasAllFlags(Access, Use.Access));
+					if (NeedsRangeBarrier(History, Access, Use.bDiscard) || History.Pipelines != Pipelines)
 					{
 						const auto Range = Resource.GetTextureRange(SubresourceIndex);
-						// A tracked import keeps its contents until the pass records its clear.
 						if (!OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
-							Range, false,
-							Use.bDiscard && History.Access != ERHIAccess::Tracked,
-							History.Queue, Queue}, History.LastUsers)) return false;
+							Range, false, Use.bDiscard && History.Access != ERHIAccess::Tracked,
+							History.Pipelines, Pipelines}, History.LastUsers, Interval)) return false;
 					}
 					History.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
-					History.Queue = Queue;
+					if (Interval) History.LastUsers = Interval->Last;
+					else
+					{
+						if (History.Pipelines == ERHIPipeline::All) History.LastUsers.fill(UINT32_MAX);
+						History.LastUsers[size_t(Queue)] = PassIndex;
+					}
+					History.Pipelines = Pipelines;
 					History.bUsed = true;
-					History.LastUsers[Queue == ERDGQueueAssignment::AsyncCompute ? 1 : 0] = PassIndex;
 					return true;
 				})) return false;
 		}
@@ -401,13 +411,13 @@ namespace Durin::RDGPrivate
 			}
 			const auto EmitFinal = [&](size_t I) {
 				const auto& History = Resource.GetTrackingState(I).Barrier;
-				if (History.Queue == ERDGQueueAssignment::Graphics
+				if (History.Pipelines == ERHIPipeline::Graphics
 					&& (FinalAccess == ERHIAccess::None || FinalAccess == History.Access)) return true;
 				const auto Range = Resource.GetTextureRange(I);
 				return OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
 					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,
 					Range, true, false,
-					History.Queue, ERDGQueueAssignment::Graphics}, History.LastUsers);
+					History.Pipelines, ERHIPipeline::Graphics}, History.LastUsers, nullptr);
 			};
 			if (Resource.GraphTexture && Resource.GetTrackingStates().size() > 1)
 			{

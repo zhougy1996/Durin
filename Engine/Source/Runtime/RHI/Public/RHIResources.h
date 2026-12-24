@@ -1708,6 +1708,8 @@ namespace Durin
 	public:
 		RHI_API explicit FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc);
 		RHI_API ~FRHIBuffer() override;
+		// Suballocated pages can have ownership outside the graph's control.
+		virtual bool SupportsQueueHandoffs() const { return true; }
 #if ENABLE_RHI_VALIDATION
 		// Deferred uses must retain the backing selected at encoding, even after a discard write.
 		virtual auto GetValidationBacking() const -> const FRHIBuffer* { return this; }

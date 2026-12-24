@@ -643,6 +643,11 @@ namespace Durin::VulkanRHI
 				Gpu.getFeatures2(&Features2);
 				Candidate.Input.bSynchronization2Feature = Synchronization2Features.synchronization2 == vk::True;
 			}
+#if !DURIN_BUILD_SHIPPING
+			// Exercise the complete legacy submission and barrier path on sync2 devices.
+			if (const char* Mode = std::getenv("DURIN_VULKAN_SYNCHRONIZATION2"); Mode && std::string_view(Mode) == "off")
+				Candidate.Input.bSynchronization2Feature = false;
+#endif
 			if (std::ranges::contains(Candidate.Input.AvailableExtensions,
 				VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
 			{

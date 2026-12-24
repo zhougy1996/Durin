@@ -76,6 +76,7 @@ namespace Durin::VulkanRHI
 		auto GetDebugName() const -> std::string_view { return DebugName; }
 		// Uniform pages are read-only across all active families.
 		auto IsUniformPage() const -> bool { return bUniformBacking; }
+		bool SupportsQueueHandoffs() const override { return !IsUniformPage(); }
 		auto IsAliasable() const -> bool { return bAllowAliasing; }
 		auto SharesBackingAllocationWith(const FVulkanBuffer& Other) const -> bool
 		{ return Allocation.IsValid() && Allocation.Handle == Other.Allocation.Handle; }

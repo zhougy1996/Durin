@@ -4,8 +4,8 @@ Summary: Compile compatible graphics and async compute readers into one shared r
 
 Last reviewed: 2026-12-24
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-24
 
 ## Current Status
 
@@ -13,8 +13,12 @@ Stage 0 audited UE 5.8 and Durin at `a0e418ce6`. The
 [validation refactor](RHIPipelineValidation.md) is complete. Stage 1 exposed
 `FRHIQueueCapabilities::SupportsSharedResourceReads` and
 `IsRHISharedReadAccess`. Stage 2 moved physical queue selection ahead of
-read merging and barrier planning. Stage 3 is next. RDG still ends a read chain at a
-queue change. No performance gain has been measured.
+read merging and barrier planning. Stage 3 separates indexed resource
+batches from pairwise execution edges. Batch locations determine pipeline
+masks and the recording schedule, including the immediate local fork End
+used by UE 5.8. Stage 4 activates shared shader and uniform reads on
+eligible queues and backings. Stage 5 verified the Vulkan graph on all three
+requested topologies. No performance gain has been measured.
 
 Stage 1 passed on Windows from `a0e418ce6` with the changes in this commit,
 Win64-Debug-DurinEditor and `DURIN_RHI_VALIDATION=on`. RHICommandListTests
@@ -36,6 +40,66 @@ See `Build/RDGSharedRead2.log`, `Build/RDGSharedRead2-results.log` and
 capabilities independently of the installed stub device. Recording tests
 compare actual submissions and barriers against the logical plan for
 collapsed, independent and shared-read-capable queue configurations.
+
+Stage 3 passed on Windows from `c749ba24c` with the changes in this commit,
+Win64-Debug-DurinEditor and `DURIN_RHI_VALIDATION=on`. RenderContractTests
+(310) and RendererRDGAllocatorTests (8) passed with no reported skips.
+RDGQualificationTests compiled without running timing qualification.
+See `Build/RDGSharedRead3.log`, `Build/RDGSharedRead3-results.log` and
+`Build/RDGSharedRead3-consumers.log`. The counting context replayed a
+synthetic fork and join with two objects and six participant calls.
+The collapsed-queue regression requires preserving local split eligibility
+when grouping ranges. The transition tests now compile separately after
+MSVC reached its section limit in RDGTests.cpp.
+
+Stage 4 passed on Windows from `91626bcdf` with the changes in this commit,
+Win64-Debug-DurinEditor. With `DURIN_RHI_VALIDATION=on`, RenderContractTests
+(314), RendererRDGAllocatorTests (9), RendererSceneContractTests (169),
+RHICommandListTests (247), RHIResourceTransitionValidationTests (16) and
+VulkanRHIIntegrationTests (137) passed with no reported skips. With validation
+off, RenderContractTests (314) and RendererRDGAllocatorTests (9) passed.
+The buffer capability changes the virtual interface, so the `all` build
+covered production consumers. RDGQualificationTests and
+RendererResourceReloadVulkanTests compiled. See `Build/RDGSharedRead4.log`,
+`Build/RDGSharedRead4-results.log`, `Build/RDGSharedRead4-off-results.log`,
+`Build/RDGSharedRead4-final-build.log` and `Build/RDGSharedRead4-consumers.log`.
+
+The graph fixtures compare recorded fork and join calls with captured
+endpoints and submission reachability in both reader orders. They exercise
+graphics and async writers and joins, explicit dependencies, tracked and
+partial textures, distinct layer waits, mixed reads, discard fallback,
+culling and backing restrictions. The renderer allocator fixture checks
+terminal joins, alias exclusion, pool return and extraction. Stage 5 supplies graph-level GPU readback evidence.
+
+Stage 5 passed on Windows from `1179128ea` with the changes in this commit,
+Win64-Debug-DurinEditor, NVIDIA GeForce RTX 3090, Vulkan 1.4.351. With
+`DURIN_RHI_VALIDATION=on` and again with `off`, VulkanRHIIntegrationTests
+(143), RenderContractTests (314), RendererRDGAllocatorTests (9),
+RendererSceneContractTests (169), RHICommandListTests (247) and
+RHIResourceTransitionValidationTests (16) passed, 898 cases per run with
+no reported skips. VulkanQueueQualificationTests compiled. See
+`Build/RDGSharedRead5-on.log`, `Build/RDGSharedRead5-off.log`,
+`Build/RDGSharedRead5-on-results.log`, `Build/RDGSharedRead5-off-results.log`
+and `Build/RDGSharedRead5-consumer.log`.
+
+`FVulkanSharedReadTests` exercised each policy with inline and threaded
+execution, synchronization2 and forced legacy barriers, and both reader
+orders separated by an unrelated pass. Queue pairs below are physical
+queue ID / ownership domain. All requested combinations ran.
+
+| Compute policy | Graphics | Compute | Observed behavior |
+| --- | --- | --- | --- |
+| `same-family` | 0/0 | 1/0 | Shared fork and join, no path between reader submissions |
+| `dedicated` | 0/0 | 1/2 | Exclusive family handoff |
+| `disabled` | 0/0 | 0/0 | Graphics fallback |
+
+The fragment shader copied the original RGBA texels and the compute shader
+swapped red and blue into a separate storage image. A partial upload then
+replaced three texels and preserved the fourth. All three readbacks matched.
+With a terminal shared read, the Vulkan allocation stayed distinct until
+the epilogue even after both reader prefixes were ordered. Two later scratch
+images shared native memory as a positive control. This qualifies correctness
+on the tested device. GPU overlap and throughput require separate timing.
 
 ## Goal
 
@@ -207,11 +271,11 @@ additional graphics pass.
 
 ### Stage 3: Generalize transition participants
 
-- [ ] Migrate single-owner resource handoffs to plan-owned indexed batches,
+- [x] Migrate single-owner resource handoffs to plan-owned indexed batches,
   preamble/epilogue locations, capture and execution-local handles. Keep
   pairwise ordering separate. First prove equivalence for existing 1-to-1
   graphs with shared candidates disabled.
-- [ ] Test synthetic 1-to-2 and 2-to-1 recording with a counting RHI.
+- [x] Test synthetic 1-to-2 and 2-to-1 recording with a counting RHI.
   Require one object per batch, exact pipeline calls, local fork End,
   no duplicate prologue, and no open transition after replay. Check
   RenderContractTests and RendererRDGAllocatorTests. Compile the affected
@@ -219,15 +283,15 @@ additional graphics pass.
 
 ### Stage 4: Compile and activate shared read intervals
 
-- [ ] After Stages 2 and 3 build endpoints from retained uses, reject
+- [x] After Stages 2 and 3 build endpoints from retained uses, reject
   unsupported exits and emit barriers only at chain boundaries. Integrate
   coalescing, raster placement, submission reachability and fence coverage.
-- [ ] Integrate lifetime, preamble, epilogue and alias handling before
+- [x] Integrate lifetime, preamble, epilogue and alias handling before
   enabling the production path. Exercise both declaration orders, alternating
   readers, culled readers, tracked imports, partial mips, disjoint layers,
   same access with different masks, mixed buffer unions, overwrite with
   discard, explicit reader dependencies, pool return and extraction.
-- [ ] In RenderContractTests compare captured barriers and recorded endpoints.
+- [x] In RenderContractTests compare captured barriers and recorded endpoints.
   Extend `ResourceHandoffRetainsLatestReaderOnEveryLogicalQueue` with the
   supported union case. Its existing compute-only access on both queues
   remains a negative control. Keep the same-queue merge, late join,
@@ -236,17 +300,17 @@ additional graphics pass.
 
 ### Stage 5: Qualify execution and publish the contract
 
-- [ ] Add Vulkan graph readback with both readers contributing independently
+- [x] Add Vulkan graph readback with both readers contributing independently
   observable results before overwrite. Run VulkanRHIIntegrationTests and
   the affected RHI and graph targets with validation enabled and disabled.
   Cover threaded and inline execution, independent same-domain queues,
   different families and collapsed queues. Record actual topology and
   skips. A mock does not establish hardware coverage.
-- [ ] Verify no extra reader-to-reader dependency in capture and no premature
+- [x] Verify no extra reader-to-reader dependency in capture and no premature
   alias reuse. Check legacy and synchronization2 barriers where available.
   Record policy, fixture, revision and results. Claim performance only after
   separate timing qualification.
-- [ ] Update the owning graph and RHI contracts, review the final diff and
+- [x] Update the owning graph and RHI contracts, review the final diff and
   validate documentation. Keep unsupported hardware gates explicit.
 
 Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)

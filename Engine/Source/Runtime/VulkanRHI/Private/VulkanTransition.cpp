@@ -227,12 +227,8 @@ namespace Durin::VulkanRHI
 		-> std::shared_ptr<FVulkanTransition>
 	{
 		if (!Desc.IsSupported(Device.GetQueueCapabilities())) return {};
-		if (Desc.SrcPipelines != Desc.DstPipelines && !Desc.Infos.empty())
-		{
-			if (!SupportsQueueAccess(Device, Desc.SrcPipelines, Desc.Infos)) return {};
-			for (const auto& Info : Desc.Infos)
-				if (Info.Buffer && FVulkanBuffer::Cast(Info.Buffer)->IsUniformPage()) return {};
-		}
+		if (Desc.SrcPipelines != Desc.DstPipelines && !Desc.Infos.empty()
+			&& !SupportsQueueAccess(Device, Desc.SrcPipelines, Desc.Infos)) return {};
 		return std::shared_ptr<FVulkanTransition>(new FVulkanTransition(Device, std::move(Desc), bUseSynchronization2));
 	}
 

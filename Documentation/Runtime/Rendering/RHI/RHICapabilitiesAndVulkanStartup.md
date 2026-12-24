@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-24
 
 ## Public Capability Contract
 
@@ -131,7 +131,11 @@ requires the timeline-semaphore feature and either Vulkan 1.2 or the Vulkan
 owned feature chain. Non-shipping builds accept
 `DURIN_VULKAN_TIMELINE_SEMAPHORES=off` before initialization to exercise
 single-queue fence fallback. This also disables independent compute queue
-provisioning. Threaded Vulkan with timeline semaphores starts one completion
+provisioning. To qualify legacy barriers independently of queue selection,
+set `DURIN_VULKAN_SYNCHRONIZATION2=off` before non-shipping device startup.
+This disables feature negotiation and publication for synchronization2
+while leaving timeline semaphore support intact. Threaded Vulkan with
+timeline semaphores starts one completion
 thread per device. Set `DURIN_VULKAN_INTERRUPT_THREAD=off` before startup to
 retain RHI-side polling. Inline execution, fence fallback and unavailable
 thread creation also use RHI-side polling. Provisioned physical IDs appear in `RHIGetQueueCapabilities`,

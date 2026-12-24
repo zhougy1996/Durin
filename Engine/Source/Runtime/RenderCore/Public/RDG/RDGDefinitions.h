@@ -186,7 +186,7 @@ namespace Durin
 		struct FBarrierState final
 		{
 			ERHIAccess Access = ERHIAccess::Discard;
-			ERDGQueueAssignment Queue = ERDGQueueAssignment::Graphics;
+			ERHIPipeline Pipelines = ERHIPipeline::Graphics;
 			bool bUsed = false;
 			std::array<uint32, 2> LastUsers{UINT32_MAX, UINT32_MAX};
 		};

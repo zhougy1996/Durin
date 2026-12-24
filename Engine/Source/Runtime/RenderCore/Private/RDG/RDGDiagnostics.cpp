@@ -134,14 +134,17 @@ namespace Durin
 		Result.Resources = Diagnostics->Resources;
 		Result.Parameters = Diagnostics->Parameters;
 		// Each handoff indexes the final executable batch after raster placement.
-		for (const auto& Handoff : State->Compiled->ExecutionPlan.Handoffs)
+		const auto& Plan = State->Compiled->ExecutionPlan;
+		for (const auto& Handoff : Plan.Handoffs)
 		{
 			const bool bFinal = Handoff.ConsumerPass == State->Compiled->Passes.size();
 			const auto& Batch = bFinal ? State->Compiled->FinalBarriers : State->Compiled->Passes[Handoff.ConsumerPass].Barriers;
 			FRDGTransition Event{.ResourceId = Handoff.ResourceId,
 				.PassIndex = bFinal ? UINT32_MAX : Handoff.ConsumerPass, .bFinal = bFinal,
-				.SourceQueue = Handoff.SourceQueue,
-				.DestinationQueue = State->Compiled->ExecutionPlan.Batches[Handoff.Consumer.Index].Queue};
+				.SrcPipelines = Plan.SourcePipelines(Handoff),
+				.DstPipelines = Handoff.BatchIndex ? Plan.ResourceTransitions[*Handoff.BatchIndex].Ends.Pipelines()
+					: RDGLogicalPipeline(Plan.Batches[Handoff.Consumer.Index].Queue),
+				.BatchIndex = Handoff.BatchIndex};
 			if (Handoff.bTexture)
 			{
 				const auto& Barrier = Batch.GetTextureTransitions()[Handoff.TransitionIndex];
