@@ -415,7 +415,6 @@ namespace Durin::LevelEditor
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.DrawToolkit");
 		if (!IsEditorOpen() || !Context) return false;
-		if (MonaDetails) MonaDetails->Refresh();
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
 		const bool bLevelDirty = !GetUnsavedChanges().empty();
 		const FEditorTabWindowState RootWindowState = RootWindow.Begin({
@@ -431,10 +430,11 @@ namespace Durin::LevelEditor
 		});
 		if (!RootWindowState.bVisible)
 		{
-			if (MonaOutliner && MonaOutliner->IsOpen())
+			if ((MonaDetails && MonaDetails->IsOpen()) || (MonaOutliner && MonaOutliner->IsOpen()))
 			{
 				Context->SynchronizeActiveWorld();
-				MonaOutliner->Refresh();
+				if (MonaOutliner) MonaOutliner->Refresh();
+				if (MonaDetails) MonaDetails->Refresh();
 			}
 			RootWindow.End();
 			DrawSaveDialogs();
@@ -488,6 +488,8 @@ namespace Durin::LevelEditor
 			Panel->Draw(*Context);
 		}
 		if (SceneViewportPanel) SceneViewportPanel->FinalizeViewportFrame(*Context);
+		// Sample the current world after viewport gestures and immediate property edits.
+		if (MonaDetails) MonaDetails->Refresh();
 		// Apply queued workspace and viewport focus before presenting a transition modal.
 		DrawSaveDialogs();
 		return RootWindowState.bFocused || RootWindowState.bActivated;
@@ -527,12 +529,12 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::OnUndo() -> bool
 	{
-		return (!MonaDetails || MonaDetails->Settle(false)) && CanUndo() && Context->EditorHost->GetTransactor()->Undo();
+		return RequestDeactivate() && CanUndo() && Context->EditorHost->GetTransactor()->Undo();
 	}
 
 	auto FLevelEditorToolkit::OnRedo() -> bool
 	{
-		return (!MonaDetails || MonaDetails->Settle(false)) && CanRedo() && Context->EditorHost->GetTransactor()->Redo();
+		return RequestDeactivate() && CanRedo() && Context->EditorHost->GetTransactor()->Redo();
 	}
 
 	auto FLevelEditorToolkit::SetRootGameMode(DClass* GameMode) -> bool
@@ -655,10 +657,7 @@ namespace Durin::LevelEditor
 				{
 					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildComponentPropertyRows,
 						[this] { return DetailsPanel && DetailsPanel->RequestDeactivate(); },
-						[this](bool bRedo) {
-							if (!RequestDeactivate()) return;
-							if (bRedo) Redo(); else Undo();
-						});
+						GetHistoryCommands());
 				}
 				if (auto* History = Context->EditorHost->GetTransactor()) MonaDetails->Open(*History);
 			}

@@ -27,7 +27,9 @@ A checkbox activation and a confirmed enum choice each request one typed write. 
 
 The companion forwards object changes and history replay to `FRetainedPropertyRefresh`. Each registered callback may only display a value. Editing or rebuilding inside that callback would invalidate the ongoing refresh. Clear pending updates and bindings when replacing the form, and remove listeners on close. A generation check rejects callbacks from retired rows.
 
-On release the accepted net change joins the current transaction or creates one independent record. Escape, capture loss, deactivation and companion close cancel the preview. The level toolkit settles edits before component deletion and map teardown. Saving the current level requests commit on a still-current target. The companion's Undo and Redo buttons use the toolkit history commands.
+On release the accepted net change joins the current transaction or creates one independent record. Escape, capture loss, deactivation and companion close cancel the preview. The level toolkit settles edits before component deletion and map teardown. Saving the current level requests commit on a still-current target. The companion's buttons and unhandled Ctrl+Z and Ctrl+Y shortcuts share the owning toolkit's history commands. Numeric text keeps local undo and redo even when its history is exhausted. A captured slider blocks workspace replay from the form.
+
+The toolkit refreshes the companion after viewport finalization and immediate property edits. When the workspace tab is hidden, an open companion still follows active-world synchronization. Passive refresh never appends a transaction.
 
 Direct setters such as viewport gizmo writes can bypass property notifications.
 The pilot bindings compare their component getters with the last model value
@@ -35,7 +37,7 @@ held by the row. A mismatch, a pending notification or history replay triggers
 the same reflected read and silent control update. The comparison only skips
 unchanged samples. Edit sessions still validate through property handles.
 [Ordinary rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) sample their handles directly. Readable locked fields use passive labels. A change in availability or permission requests a form rebuild after refresh. If an owner revokes write permission during preview, the session reports the loss and retains the published change for undo.
-Moving a parent alone leaves the child's relative coordinates unchanged.
+Moving a parent alone leaves the child's relative coordinates unchanged. Gizmo history restores world transforms, so replay after a parent move can change the relative coordinates shown by Details.
 
 ## Actor And Component Targets
 

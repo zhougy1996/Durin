@@ -8,6 +8,7 @@
 
 namespace Durin
 {
+	struct FEditorHistoryCommands;
 	class DSceneComponent;
 	class DTransactor;
 	class MWindow;
@@ -23,10 +24,11 @@ namespace Durin::LevelEditor
 	{
 	public:
 		using FLayout = std::vector<PropertyEditor::FRetainedPropertyRow> (*)(DSceneComponent&);
-		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, std::function<void(bool)> InReplay)
-			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Replay(std::move(InReplay)) {}
+		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands)
+			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands) {}
 		~FMonaDetails();
 		static auto CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>;
+		auto IsOpen() const -> bool { return !Window.expired(); }
 		auto Open(DTransactor& History) -> void;
 		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
 		auto Refresh() -> void;
@@ -45,7 +47,7 @@ namespace Durin::LevelEditor
 		ILevelEditor& Editor;
 		FLayout Layout;
 		std::function<bool()> Prepare;
-		std::function<void(bool)> Replay;
+		const FEditorHistoryCommands& Commands;
 		std::weak_ptr<MWindow> Window;
 		TWeakObjectPtr<DSceneComponent> Selection;
 		TWeakObjectPtr<DTransactor> Transactions;

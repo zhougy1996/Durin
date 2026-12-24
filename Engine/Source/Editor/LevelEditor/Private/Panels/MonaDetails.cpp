@@ -3,6 +3,7 @@
 #include "Components/SceneComponent.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/PropertyChange.h"
+#include "Editor/EditorHistoryCommands.h"
 #include "ILevelEditor.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
@@ -11,6 +12,27 @@
 
 namespace Durin::LevelEditor
 {
+	namespace
+	{
+		class MDetailsForm final : public MScrollBox
+		{
+		public:
+			explicit MDetailsForm(const FEditorHistoryCommands& Commands) : History(Commands.Actions) {}
+
+		private:
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			{
+				if (Event.Type != EMonaInput::KeyDown) return MScrollBox::OnInput(Event);
+				// Text entries handle their own history first. Never replay over a captured slider.
+				if (std::ranges::any_of(GetChildren(), [](const auto& Row) { return Row->HasCapture(); })) return {};
+				auto List = History.lock();
+				return {List && List->ProcessCommandBindings({Event.Key, Event.Mods}, Event.bRepeat)};
+			}
+
+			std::weak_ptr<const FMonaUICommandList> History;
+		};
+	}
+
 	FMonaDetails::~FMonaDetails() { Close(); }
 
 	auto FMonaDetails::CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>
@@ -253,7 +275,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>
 	{
-		auto Form = std::make_shared<MScrollBox>();
+		auto Form = std::make_shared<MDetailsForm>(Commands);
 		Form->AddChild(std::make_shared<MLabel>(Target ? Target->GetName() : "Component details", &FMonaStyles::Heading));
 		if (!bWritable)
 		{
@@ -276,10 +298,10 @@ namespace Durin::LevelEditor
 			Form->AddChild(MakeValueWidget(*Target, Row));
 		}
 		Form->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
-		for (bool bRedo : {false, true})
-			Form->AddChild(MButton::Create(bRedo ? "Redo" : "Undo", [Weak, Version, bRedo] {
+		for (const auto& Command : {Commands.Undo, Commands.Redo})
+			Form->AddChild(MButton::Create(Command->Name, [Weak, Version, Command] {
 				if (auto Self = Weak.lock(); Self && Version == Self->Generation)
-					Self->Replay(bRedo);
+					Self->Commands.Actions->TryExecuteAction(Command);
 			}));
 		return Form;
 	}

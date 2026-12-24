@@ -7,6 +7,7 @@
 #include "PropertyEditor/ComponentNumberEdit.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
+#include "Editor/EditorHistoryCommands.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "LevelEditorModeTestHost.h"
 #include "Components/CameraComponent.h"
@@ -43,6 +44,12 @@
 namespace
 {
 	using namespace Durin;
+
+	auto MakeDetailsHistoryCommands(DTransactor& History) -> FEditorHistoryCommands
+	{
+		return FEditorHistoryCommands({[&] { EXPECT_TRUE(History.Undo()); }, [&] { return History.CanUndo(); }},
+			{[&] { EXPECT_TRUE(History.Redo()); }, [&] { return History.CanRedo(); }});
+	}
 
 	auto PickNumber(FMonaWidgetRoot& Root, FVector2f Position) -> std::shared_ptr<MNumericDrag>
 	{
@@ -285,7 +292,8 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Sky);
 	bool AllowEdit = true;
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [&] { return AllowEdit; }, [](bool) {});
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [&] { return AllowEdit; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
@@ -471,7 +479,8 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto& Selection = Context.GetMutableSelectionSet();
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [] { return true; }, [](bool) {});
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
@@ -580,7 +589,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto LockedLayout = [](DSceneComponent&) {
 		return std::vector<FRetainedPropertyRow>{{"Group", "Locked", std::make_shared<FLockedNumber>()}};
 	};
-	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, [](bool) {});
+	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, Commands);
 	Details->Attach(Window, *History.Get());
 	Root.Update();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
@@ -604,17 +613,19 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	ASSERT_TRUE(Actor);
 	auto* Parent = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Parent"));
 	ASSERT_TRUE(Parent);
-	auto* Component = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Target"));
+	auto* Component = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Target"));
 	ASSERT_TRUE(Component);
 	ASSERT_EQ(Component->GetAttachParent(), Parent);
-	Parent->SetRelativeLocation({100, 10, -5});
+	const FVector3 InitialParent{100, 10, -5};
+	Parent->SetRelativeLocation(InitialParent);
 	LevelEditor::FLevelEditorContext Context;
 	Context.SynchronizeWorld(World);
 	Tests::FLevelEditorModeTestHost Host(Context);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Component);
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
 	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
-		[] { return true; }, [](bool) {});
+		[] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
@@ -664,6 +675,42 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	CheckLocation(Offset);
 	Parent->SetRelativeLocation({200, 30, 0});
 	CheckLocation(Offset);
+
+	// A continuous Details gesture after a gizmo edit adds just one entry to the same history.
+	const auto Bounds = Axes[0]->GetArrangedGeometry().Clip;
+	const auto Start = (Bounds.Min + Bounds.Max) * 0.5f;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Start}));
+	ASSERT_EQ(Root.GetCapture(), Axes[0]);
+	auto Replay = [&](EKey Key) {
+		Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0, EKeyModFlags::Control});
+		Details->Refresh();
+		Root.Update();
+	};
+	Replay(EKey::Z);
+	CheckLocation(Offset);
+	for (float Delta : {4.f, 8.f, 12.f})
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, Start + FVector2f(Delta, 0)}));
+		Details->Refresh();
+		EXPECT_DOUBLE_EQ(Axes[0]->GetNumber(), Component->GetRelativeLocation().x);
+	}
+	Replay(EKey::Z);
+	EXPECT_EQ(Root.GetCapture(), Axes[0]);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Start + FVector2f(12, 0)}));
+	const auto Edited = Component->GetRelativeLocation();
+	EXPECT_DOUBLE_EQ(Edited.x, Offset.x + 0.3);
+	ASSERT_EQ(History->GetQueueLength(), 2u);
+	Replay(EKey::Z);
+	CheckLocation(Offset);
+	// Gizmo history replays world transforms against the parent's current location.
+	Replay(EKey::Z);
+	EXPECT_EQ(Component->GetWorldLocation(), InitialParent);
+	CheckLocation(InitialParent - Parent->GetWorldLocation());
+	Replay(EKey::Y);
+	EXPECT_EQ(Component->GetWorldLocation(), InitialParent + Offset);
+	CheckLocation(InitialParent + Offset - Parent->GetWorldLocation());
+	Replay(EKey::Y);
+	CheckLocation(Edited);
 	Details->Close();
 }
 
@@ -686,8 +733,9 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	int Prepared = 0;
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
 	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
-		[&] { return ++Prepared > 1; }, [](bool) {});
+		[&] { return ++Prepared > 1; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
@@ -758,6 +806,21 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), Original + 0.1f);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	ASSERT_TRUE(Fov->IsEditingText());
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '7'}));
+	constexpr auto Ctrl = EKeyModFlags::Control;
+	for (auto Key : {EKey::Z, EKey::Z, EKey::Y})
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0, Ctrl}));
+	EXPECT_FALSE(History->CanRedo());
+	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), Original + 0.1f);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Z, 0, Ctrl}));
+	Details->Refresh();
+	EXPECT_DOUBLE_EQ(Fov->GetNumber(), Original);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Y, 0, Ctrl}));
+	Details->Refresh();
+	EXPECT_FLOAT_EQ(Fov->GetNumber(), Original + 0.1f);
 
 	auto StartDrag = [&] {
 		for (int Y = 0; Y < 600; ++Y)
